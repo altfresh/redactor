@@ -11,25 +11,16 @@ LRESULT CALLBACK WndProc(
     LPARAM lParam   // 2nd parameter to the message passed by Windows. 
 )
 {
-    red_event(Msg, wParam, lParam);
-    
     switch (Msg) {
     case WM_CLOSE:
         PostQuitMessage(0);
         return 0;
-    case WM_NCHITTEST:
-        return HTCAPTION;
-    case WM_PAINT:
-        {
-            PAINTSTRUCT paint;
-            HDC dc = BeginPaint(hWnd, &paint);
-            red_draw(dc);
-            EndPaint(hWnd, &paint);
-        }
-        return 0;
     case WM_DESTROY: // On window destroy.
         PostQuitMessage(0);
         return 0;
+    default:
+        red_event(Msg, wParam, lParam);
+        break;
     }
 
     // Let Windows handle the rest.
@@ -38,12 +29,11 @@ LRESULT CALLBACK WndProc(
 
 
 // Entry point.
-int main()
+int main(int argc, char *argv[])
 {
     HINSTANCE hInstance = GetModuleHandle(NULL);
 
     fflush(stdout);
-    // Window classes are to identify types of windows.
     WNDCLASSA WindowClass = { 0 };
     WindowClass.lpszClassName = "YourWindowClassName";
     WindowClass.lpfnWndProc = WndProc;
@@ -57,14 +47,14 @@ int main()
     // Create the window.
     HWND Window = CreateWindowA(
         WindowClass.lpszClassName,    
-        "Your title",                 
-        WS_POPUP,          // How window appears. This value will show default window appearance.
-        100, 100, // X and Y, CW_USEDEFAULT will put the window wherever the system chooses.
-        800, 600,                     // Window size.
-        NULL,                         // Parent window, we have none.
-        NULL,                         // Menu, we have none (this is also a bit outdated nowadays).
-        hInstance,                    // Current .exe instance.
-        NULL                          // Your custom parameter to WndProc upon creation.
+        "Red",                 
+        WS_POPUP, 
+        100, 100, 
+        1280, 720,
+        NULL,     
+        NULL,     
+        hInstance,
+        NULL      
     );
 
     if (Window == NULL) {
@@ -73,7 +63,7 @@ int main()
 
     ShowWindow(Window, 1);
     
-    red_init(Window);
+    red_init(Window, argc, argv);
 
     // Poll for events.
     // This will block the thread until a message is received, such as moving the mouse.

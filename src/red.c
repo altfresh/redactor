@@ -1,4 +1,5 @@
 #include "red.h"
+#include "buffer.h"
 #include <stdio.h>
 #include <stdint.h>
 
@@ -6,9 +7,11 @@ struct red
 {
     HFONT font_ui;
     HFONT font_mono;
+    HFONT font_icon;
     HWND hwnd;
-    char buf[1000];
-    int i;
+
+    struct buffer_marker marker;
+    struct buffer buffer;
 };
 
 void CopyBytes(void *dst, const void *src, size_t size)
@@ -34,8 +37,6 @@ static HFONT make_font(const char *name, int size)
     logfont.lfPitchAndFamily = VARIABLE_PITCH;
     CopyBytes(logfont.lfFaceName, name, string_length(name)+1);
 
-    printf("%d\n", string_length(name));
-
     HFONT Font = CreateFontIndirectA(&logfont);
 
     return Font;
@@ -43,34 +44,106 @@ static HFONT make_font(const char *name, int size)
 
 struct red GLB_red;
 
-void red_init(HWND hwnd)
+void red_init(HWND hwnd, int argc, char **argv)
 {
     GLB_red.font_ui = make_font("Segoe UI", 24);
-    GLB_red.font_mono = make_font("Lucida Console", 18);
+    GLB_red.font_mono = make_font("Lucida Console", 22);
+    GLB_red.font_icon = make_font("Segoe Fluent Icons", 16);
+    GLB_red.hwnd = hwnd;
+    GLB_red.buffer = buffer_init();
+
+    printf("argc: %d\n", argc);
+
+    if (argc >= 2) {
+        char *filename = argv[1];
+        FILE *f = fopen(filename, "rb");
+        fseek(f, 0, SEEK_END);
+        int file_size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        char *file_data = malloc(file_size);
+        fread(file_data, 1, file_size, f);
+        fclose(f);
+
+        GLB_red.buffer = buffer_init();
+        buffer_insert(&GLB_red.buffer, GLB_red.marker, file_data);
+        free(file_data);
+    }
+}
+
+void red_add_char(char c)
+{
+    if (c == '\r')
+    {
+        char s[2] = { '\n', 0 };
+        GLB_red.marker = buffer_insert(&GLB_red.buffer, GLB_red.marker, s);
+    }
+    if (c == '\t')
+    {
+        char s[3] = { ' ', ' ', 0 };
+        GLB_red.marker = buffer_insert(&GLB_red.buffer, GLB_red.marker, s);
+    }
+    else if (c >= 32 && c < 128)
+    {
+        char s[2] = { c, 0 };
+        GLB_red.marker = buffer_insert(&GLB_red.buffer, GLB_red.marker, s);
+    }
+}
+
+void red_keydown(WPARAM vk)
+{
+    if (vk == VK_BACK)
+    {
+        struct buffer_range range = { buffer_move_marker(&GLB_red.buffer, GLB_red.marker, -1, 0), GLB_red.marker };
+        GLB_red.marker = buffer_remove(&GLB_red.buffer, range);
+    }
+    else if (vk == VK_UP)
+    {
+        GLB_red.marker = buffer_move_marker(&GLB_red.buffer, GLB_red.marker, 0, -1);
+    }
+    else if (vk == VK_DOWN)
+    {
+        GLB_red.marker = buffer_move_marker(&GLB_red.buffer, GLB_red.marker, 0, 1);
+    }
+    else if (vk == VK_LEFT)
+    {
+        GLB_red.marker = buffer_move_marker(&GLB_red.buffer, GLB_red.marker, -1, 0);
+    }
+    else if (vk == VK_RIGHT)
+    {
+        GLB_red.marker = buffer_move_marker(&GLB_red.buffer, GLB_red.marker, 1, 0);
+    }
 }
 
 void red_event(UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
     {
+    case WM_NCHITTEST:
+        return HTCAPTION;
+    case WM_PAINT:
+        {
+            PAINTSTRUCT paint;
+            HDC dc = BeginPaint(GLB_red.hwnd, &paint);
+            red_draw(dc);
+            EndPaint(GLB_red.hwnd, &paint);
+        }
+        return 0;
+    case WM_KEYDOWN:
+        {
+            int repeats = lparam&0xFFFF;
+            for (int i = 0; i < repeats; i++)
+                red_keydown(wparam&0xFF);
+            
+            InvalidateRect(GLB_red.hwnd, NULL, FALSE);
+        }
+        break;
     case WM_CHAR:
-        if (wparam == '\b')
         {
-            if (GLB_red.i != 0)
-            {
-                GLB_red.buf[--GLB_red.i] = 0;
-                InvalidateRect(GLB_red.hwnd, NULL, 0);
-            }
-        }
-        else if (wparam == '\r')
-        {
-            GLB_red.buf[GLB_red.i++] = '\n';
-            InvalidateRect(GLB_red.hwnd, NULL, 0);
-        }
-        else if (wparam < 128)
-        {
-            GLB_red.buf[GLB_red.i++] = wparam;
-            InvalidateRect(GLB_red.hwnd, NULL, 0);
+            int repeats = lparam&0xFFFF;
+            for (int i = 0; i < repeats; i++)
+                red_add_char(wparam&0xFF);
+            
+            InvalidateRect(GLB_red.hwnd, NULL, FALSE);
         }
         break;
     }
@@ -78,64 +151,74 @@ void red_event(UINT msg, WPARAM wparam, LPARAM lparam)
 
 void red_draw(HDC dc)
 {
+    RECT WindowRect = {0, 0, 800, 600};
+    GetWindowRect(GLB_red.hwnd, &WindowRect);
+
+    int width = WindowRect.right-WindowRect.left;
+    int height = WindowRect.bottom-WindowRect.top;
+
     HBRUSH Brush = CreateSolidBrush(0x00484b4f);
-    RECT Rect = {0, 0, 800, 600};
+    RECT Rect = {0, 0, width, height};
     FillRect(dc, &Rect, Brush);
 
-    Rect = (RECT){2, 2, 800-2, 600-2};
+    Rect = (RECT){2, 2, width-2, height-2};
     Brush = CreateSolidBrush(0x002a2c2e);
     FillRect(dc, &Rect, Brush);
-    
 
     Brush = CreateSolidBrush(0x00484b4f);
-    Rect = (RECT){0, 46, 800, 48};
+    Rect = (RECT){0, 46, width, 48};
     FillRect(dc, &Rect, Brush);
     
-    Rect = (RECT){70, 48, 72, 600};
+    Rect = (RECT){70, 48, 72, height};
     FillRect(dc, &Rect, Brush);
 
     SelectObject(dc, GLB_red.font_ui);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, 0x00EEEEEE);
-    DrawText(dc, "Redactor", -1, &(RECT){20, 14, 100, 100}, 0);
+    DrawText(dc, "Text Editor", -1, &(RECT){20, 13, 100, 100}, 0);
 
-    int lineno = 0;
-    for (int i = 0; 1; i++)
+    SelectObject(dc, GLB_red.font_icon);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, 0x00EEEEEE);
+ 
+    DrawTextW(dc, L"\ue8bb", -1, &(RECT){width-32, 16, width-16, 32}, 0);
+    DrawTextW(dc, L"\ue922", -1, &(RECT){width-75, 16, width-75+16, 32}, 0);
+    DrawTextW(dc, L"\ue921", -1, &(RECT){width-120, 16, width-120+16, 32}, 0); 
+
+    SelectObject(dc, GLB_red.font_mono);
+
+    for (int line_no = 0; line_no < GLB_red.buffer.line_count; line_no++)
     {
-        int end = 0;
-        int drawcursor = 0;
-        lineno++;
-        int start = i;
-        char line[1000] = { 0 };
-        sprintf(line, "%4d  ", lineno);
-        while (GLB_red.buf[i] != '\n' && GLB_red.buf[i] != '\0')
-            i++;
+        SetTextColor(dc, 0x00FFAAAA);
 
-        CopyBytes(line+6, GLB_red.buf+start, i-start);
-        
-        if (GLB_red.buf[i] == '\n')
-            i++;
-        else {
-            end = 1;
-            drawcursor = 1;
-        }
+        char number[10];
+        sprintf(number, "%d", line_no+1);
 
-        SelectObject(dc, GLB_red.font_mono);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, 0x00AAAAAA);
-        DrawText(dc, line, -1, &(RECT){20, 70+(lineno-1)*22, 800, 600}, DT_SINGLELINE);
-
-        if (drawcursor)
-        {
-            RECT r = {20, 70+(lineno-1)*22, 800, 600};
-            DrawText(dc, line, -1, &r, DT_CALCRECT);
-
-            Brush = CreateSolidBrush(0x00CCCCCC);
-            Rect = (RECT){r.right, r.top, r.right+2, r.bottom};
-            FillRect(dc, &Rect, Brush);
-        }
-
-        if (end)
-            break;
+        DrawText(dc, number, -1, &(RECT){10, 90+(line_no-1)*30, width, height}, DT_SINGLELINE);
     }
+
+    for (int line_no = 0; line_no < GLB_red.buffer.line_count; line_no++)
+    {
+        char *line = GLB_red.buffer.lines[line_no].data;
+
+        SetTextColor(dc, 0x00DDDDDD);
+
+        DrawText(dc, line, -1, &(RECT){82, 90+(line_no-1)*30, width, height}, DT_SINGLELINE);
+    }
+
+    RECT r = {82, 90+(GLB_red.marker.line-1)*30, width, height};
+
+    struct buffer_range pretext = buffer_marker_pretext_range(&GLB_red.buffer, GLB_red.marker);
+    char *pretext_str = buffer_get_range(&GLB_red.buffer, pretext);
+    if (pretext_str[0] != 0) {
+        DrawText(dc, pretext_str, -1, &r, DT_CALCRECT);
+    } else {
+        r.right = r.left;
+        r.bottom = r.top+25;
+    }
+    free(pretext_str);
+
+    Brush = CreateSolidBrush(0x00FFFFAA);
+    Rect = (RECT){r.right, r.top, r.right+2, r.bottom};
+    FillRect(dc, &Rect, Brush);
 }
