@@ -1,3 +1,5 @@
 #include "red.c"
-#include "win32_main.c"
+#include "ui.c"
+#include "logging.c"
 #include "buffer.c"
+#include "viasdl/sdl_main.c"

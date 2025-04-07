@@ -1,0 +1,4 @@
+-I
+vendored/SDL/include
+-I
+vendored/SDL_ttf/include

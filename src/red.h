@@ -1,7 +1,7 @@
 #ifndef RED_RED_H
 #define RED_RED_H
-#include <Windows.h>
-#include <stdio.h>
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
 
 static inline int utf8_glyphlen(const char *s_)
 {
@@ -44,7 +44,18 @@ static inline int utf8_get(const char **const restrict s_, int *restrict max)
     return c;
 }
 
-void red_init(HWND hwnd, int argc, char **argv);
-void red_event(UINT msg, WPARAM wparam, LPARAM lparam);
-void red_draw(HDC dc);
+void red_init(
+    SDL_Window *window,
+    SDL_Renderer *renderer,
+    TTF_TextEngine *text_engine,
+    TTF_Font *font_ui,
+    TTF_Font *font_mono,
+    TTF_Font *font_icon,
+    int argc, char **argv
+);
+
+void red_event(SDL_Event *event);
+
+void red_draw();
+
 #endif
