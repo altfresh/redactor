@@ -1,4 +1,5 @@
 #include "red.h"
+#include "text_editor_ui.h"
 #include "ui.h"
 #include "buffer.h"
 #include <stdio.h>
@@ -12,6 +13,7 @@ struct red
     TTF_Font *font_icon;
     SDL_Window *window;
     SDL_Renderer *renderer;
+    SDL_FPoint scroll;
 
     char *filename;
     struct buffer_marker marker;
@@ -243,106 +245,26 @@ void red_draw()
         ui_pass_pop_rect(&pass);
     }
     ui_pass_pop_rect(&pass);
-    
-
     ui_clip(&pass);
 
-    if (GLB_red.show_lines)
-    {
-        ui_pass_cut_rect(&pass, UI_CUT_DIR_LEFT, 90);
-        ui_pass_pad_rect(&pass, UI_CUT_DIR_TOP, 10);
-        ui_scroll_y(&pass, GLB_red.marker.line*30-300);
+    struct text_editor_ui_data data = { 0 };
 
-        // draw line numbers
-        for (int i = 0; i < GLB_red.buffer.line_count; i++)
-        {
-            ui_pass_cut_rect(&pass, UI_CUT_DIR_TOP, 30);
-
-            if (i == GLB_red.marker.line && !GLB_red.goto_line)
-            {
-                ui_pass_fill_rect(&pass, 0x333333FF);
-            }
-
-            ui_pass_pad_rect(&pass, UI_CUT_DIR_LEFT, 10);
-            ui_pass_pad_rect(&pass, UI_CUT_DIR_RIGHT, 10);
-
-            char number[10];
-            sprintf(number, "%d", i+1);
-            ui_pass_draw_text(&pass, GLB_red.font_mono, number, 0xc29e8cFF, true);
-            ui_pass_pop_rect(&pass);
-        }
-
-        ui_pass_pop_rect(&pass);
-    }
-
-    ui_pass_draw_border(&pass, UI_CUT_DIR_LEFT, 1);
-    ui_pass_pad_rect(&pass, UI_CUT_DIR_TOP, 10);
-    ui_scroll_y(&pass, GLB_red.marker.line*30-300);
+    data.buffer = &GLB_red.buffer;
+    data.dest = *(SDL_FRect*)&pass.rects[pass.rects_depth-1];
+    data.line_height = 35;
+    data.scroll = GLB_red.scroll;
     
-    for (int i = 0; i < GLB_red.buffer.line_count; i++)
-    {
-        ui_pass_cut_rect(&pass, UI_CUT_DIR_TOP, 30);
+    data.marker = GLB_red.marker;
+    data.text_engine = GLB_red.text_engine;
+    data.font = GLB_red.font_mono;
+    data.renderer = GLB_red.renderer;
+    data.window = GLB_red.window;
+    data.show_lines = GLB_red.show_lines;
 
-        if (i == GLB_red.marker.line && !GLB_red.goto_line)
-        {
-            ui_pass_fill_rect(&pass, 0x333333FF);
-        }
+    text_editor_ui_adjust_scroll(&data, &GLB_red.scroll);
     
-        ui_pass_pad_rect(&pass, UI_CUT_DIR_LEFT, 10);
+    data.scroll = GLB_red.scroll;
+    text_editor_ui_draw(&data);
 
-        char *line = GLB_red.buffer.lines[i].data;
-        ui_pass_draw_text(&pass, GLB_red.font_mono, line, GLB_red.goto_line ? 0x997c68FF : 0xffeee6FF, true);
-
-        if (i == GLB_red.marker.line && !GLB_red.goto_line)
-        {
-            struct buffer_range range = buffer_marker_pretext_range(&GLB_red.buffer, GLB_red.marker);
-            char *pretext = buffer_get_range(&GLB_red.buffer, range);
-            struct ui_rect pretext_rect;
-            ui_measure_text(&pass, GLB_red.font_mono, pretext, true, &pretext_rect);
-            struct ui_rect marker_rect;
-            marker_rect.x = pretext_rect.x+pretext_rect.w-2;
-            marker_rect.y = pretext_rect.y;
-            marker_rect.w = 2;
-            marker_rect.h = 30;
-
-            ui_pass_set_rect(&pass, marker_rect);
-            ui_pass_fill_rect(&pass, 0xAAFFFFFF);
-            ui_pass_pop_rect(&pass);
-            free((void*)pretext);
-        }
-
-        ui_pass_pop_rect(&pass);
-    }
-    if (GLB_red.goto_line)
-    {
-        ui_pass_set_rect(&pass, (struct ui_rect){100, 60, 500, 50});
-        ui_pass_fill_rect(&pass, 0x222222FF);
-        ui_pass_draw_border(&pass, UI_CUT_DIR_BOTTOM, 1);
-        ui_pass_draw_border(&pass, UI_CUT_DIR_TOP, 1);
-        ui_pass_draw_border(&pass, UI_CUT_DIR_LEFT, 1);
-        ui_pass_draw_border(&pass, UI_CUT_DIR_RIGHT, 1);
-
-        ui_pass_pad_rect(&pass, UI_CUT_DIR_LEFT, 20);
-
-        char text[100];
-        snprintf(text, 100, "Goto Line: %s", GLB_red.line_number);
-        ui_pass_draw_text(&pass, GLB_red.font_ui, text, 0xFFeee6FF, true);
-
-        {
-            struct ui_rect text_rect;
-            ui_measure_text(&pass, GLB_red.font_ui, text, true, &text_rect);
-            struct ui_rect marker_rect;
-            marker_rect.x = text_rect.x+text_rect.w+2;
-            marker_rect.y = text_rect.y+15;
-            marker_rect.w = 2;
-            marker_rect.h = 20;
-
-            ui_pass_set_rect(&pass, marker_rect);
-            ui_pass_fill_rect(&pass, 0xAAFFFFFF);
-            ui_pass_pop_rect(&pass);
-        }
-
-        ui_pass_pop_rect(&pass);
-    }
     ui_unclip(&pass);
 }

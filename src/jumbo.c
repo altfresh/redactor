@@ -2,4 +2,5 @@
 #include "ui.c"
 #include "logging.c"
 #include "buffer.c"
-#include "viasdl/sdl_main.c"
+#include "sdl_main.c"
+#include "text_editor_ui.c"
