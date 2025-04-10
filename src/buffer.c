@@ -128,7 +128,7 @@ struct buffer_marker buffer_sanitize_marker(struct buffer *buffer, struct buffer
     return sanitize_marker(buffer, marker);
 }
 
-struct buffer_range buffer_swap_ranges(struct buffer_range range) 
+struct buffer_range buffer_normalize_range(struct buffer_range range) 
 {
     return swap_ranges(range);
 }
@@ -153,6 +153,11 @@ static void erase_from_line(struct buffer_line *line, int from, int to)
 
 struct buffer_marker buffer_remove(struct buffer *buffer, struct buffer_range range)
 {
+    if (buffer_markers_equal(range.from, range.to))
+    {
+        range.from = buffer_move_marker(buffer, range.from, -1, 0);
+    }
+
     buffer->dirty = true;
     struct buffer_range return_range = sanitize_range(buffer, range);
     range = utify_range(buffer, return_range);
@@ -180,7 +185,12 @@ struct buffer_marker buffer_insert(struct buffer *buffer, struct buffer_marker m
     int sl = utf8_strlen(text);
     char c;
     while ((c = *text++)) {
-        if (c == '\n') {
+        if (c == '\r') {
+            // Temporary?
+            sl -= 1;
+        }
+        else if (c == '\n')
+        {
             int pl = marker.line;
             char *tail = buffer->lines[marker.line].data+marker.column;
             insert_line(buffer, ++marker.line);
@@ -339,4 +349,69 @@ int buffer_marker_cmp(struct buffer_marker a, struct buffer_marker b)
         return -1;
     else
         return 1;
+}
+
+struct buffer_range buffer_smart_insert(struct buffer *buffer, struct smart_buffer_info *info, struct buffer_range range, const char *text)
+{
+    if (!buffer_range_empty(range))
+    {
+        buffer_remove(buffer, range);
+    }
+
+    struct buffer_marker marker = range.from;
+
+    int alignment = info->tab_size - (marker.column % info->tab_size);
+
+    for (int i = 0; text[i]; i++)
+    {
+        if (text[i] == '\t')
+        {
+            // TODO: make the size not fixed
+            char s[32] = { 0 };
+            for (int j = 0; j < alignment; j++)
+                s[j] = ' ';
+            marker = buffer_insert(buffer, marker, s);
+        }
+        else
+        {
+            char s[2] = { text[i], 0 };
+            marker = buffer_insert(buffer, marker, s);
+        }
+    }
+
+    return buffer_range_from_marker(buffer, marker);
+}
+
+struct buffer_range buffer_smart_remove(struct buffer *buffer, struct smart_buffer_info *info, struct buffer_range range)
+{
+    if (!buffer_markers_equal(range.from, range.to))
+    {
+        return buffer_range_from_marker(buffer, buffer_remove(buffer, range));
+    }
+
+    if (range.from.column == 0) 
+    {
+        return buffer_range_from_marker(buffer, buffer_remove(buffer, range));
+    }
+
+    // Check if the range before is all spaces 
+    struct buffer_range pretext_range = buffer_marker_pretext_range(buffer, range.from);
+
+    // TODO: Get rid of allocations
+    char *pretext = buffer_get_range(buffer, pretext_range);
+    int pretext_len = strlen(pretext);
+    for (int i = 0; i < pretext_len; i++)
+    {
+        if (pretext[i] != ' ')
+        {
+            free(pretext);
+            return buffer_range_from_marker(buffer, buffer_remove(buffer, range));
+        }
+    }
+    free(pretext);
+
+    int closest_tab = (range.from.column-1) / info->tab_size * info->tab_size;
+    range.from.column = closest_tab;
+
+    return buffer_range_from_marker(buffer, buffer_remove(buffer, range));
 }

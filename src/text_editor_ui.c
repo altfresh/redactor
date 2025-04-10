@@ -1,80 +1,200 @@
 #include "text_editor_ui.h"
 #include "SDL3/SDL_rect.h"
+#include "gfx.h"
 #include <stdio.h>
 
-void measure_string(struct text_editor_ui_data *data, const char *str, SDL_FRect *rect)
-{
-    int measured_width;
-    size_t measured_length;
-    TTF_MeasureString(data->font, str, 0, 0, &measured_width, &measured_length);
+struct render_info {
+    int from;
+    int to;
+    float line_column_width;
+    float offs_y;
+    float offs_x;
+};
 
-    rect->x = 0;
-    rect->y = 0;
-    rect->w = measured_width;
-    rect->h = TTF_GetFontHeight(data->font);
-}
-
-void draw_string(struct text_editor_ui_data *data, uint32_t color, const char *str, int x, int y)
+void text_editor_ui_adjust_scroll(struct text_editor_ui_data *data, struct scroll_underscan underscan, SDL_FPoint *scroll)
 {
-    TTF_Text *text = TTF_CreateText(data->text_engine, data->font, str, 0);
-    TTF_SetTextColor(text, color>>24, color>>16, color>>8, color);
-    TTF_DrawRendererText(text, x, y);
-    TTF_DestroyText(text);
-}
-
-void text_editor_ui_adjust_scroll(struct text_editor_ui_data *data, SDL_FPoint *scroll)
-{
-    float cursor_y1 = data->marker.line * data->line_height;
+    float cursor_y1 = data->range.to.line * data->line_height;
     float cursor_y2 = cursor_y1 + data->line_height;
     float view_y1 = scroll->y;
     float view_y2 = view_y1 + data->dest.h;
 
-    if (cursor_y1 < view_y1)
+    if (cursor_y1 < view_y1 + underscan.vertical)
     {
-        scroll->y = cursor_y1;
+        scroll->y = cursor_y1 - underscan.vertical;
     }
-    else if (cursor_y2 > view_y2)
+
+    else if (cursor_y2 > view_y2 - underscan.vertical)
     {
-        scroll->y = cursor_y2 - data->dest.h;
+        scroll->y = cursor_y2 + underscan.vertical - data->dest.h;
+    }
+
+    if (scroll->y < 0) scroll->y = 0;
+}
+
+void text_editor_set_scroll(struct text_editor_ui_data *data, SDL_FPoint scroll)
+{
+    data->scroll = scroll;
+    if (data->scroll.y < 0) data->scroll.y = 0;
+    if (data->scroll.y > data->buffer->line_count * data->line_height) data->scroll.y = data->buffer->line_count * data->line_height;
+}
+
+static void _get_visible_range(struct text_editor_ui_data *data, int *from, int *to)
+{
+    *from = data->scroll.y / data->line_height - 1;
+    *to = (data->scroll.y + data->dest.h) / data->line_height + 1;
+    if (*from < 0) *from = 0;
+    if (*to > data->buffer->line_count) *to = data->buffer->line_count;
+}
+
+static struct render_info _get_render_info(struct text_editor_ui_data *data)
+{
+    struct render_info info = { 0 };
+    
+    char line_number_str[16] = { 0 };
+    snprintf(line_number_str, sizeof(line_number_str), "%llu", data->buffer->line_count);
+    SDL_FPoint size = gfx_measure_text(data->gfx, data->font, line_number_str);
+    info.line_column_width = size.x + 20;
+
+    _get_visible_range(data, &info.from, &info.to);
+    info.offs_y = data->dest.y - fmod(data->scroll.y, data->line_height);
+    info.offs_x = data->dest.x;
+    return info;
+}
+
+struct buffer_marker text_editor_ui_map_point(struct text_editor_ui_data *data, SDL_FPoint point)
+{
+    struct buffer_marker marker = { 0 };
+
+    struct render_info info = _get_render_info(data);
+
+    int line = (point.y - info.offs_y) / data->line_height + info.from;
+    int column = 0;
+
+    float rel_x = point.x - (data->dest.x + info.line_column_width);
+
+    if (line < 0) line = 0;
+    if (line >= data->buffer->line_count) line = data->buffer->line_count - 1;
+
+    // get the line and continously measure the width of the line until it's greater than rel_x
+    for (int i = 0; i < data->buffer->lines[line].length; i++)
+    {
+        char *slice = buffer_get_range(data->buffer, (struct buffer_range){{line, 0}, {line, i+1}});
+        SDL_FPoint size = gfx_measure_text(data->gfx, data->font, slice);
+        if (rel_x < size.x) break;
+        column += 1;
+    }
+
+    return (struct buffer_marker){line, column};
+}
+
+static void draw_aligned_text(struct gfx_state *gfx, TTF_Font *font, SDL_FRect dest, const char *text, float align_x, float align_y, uint32_t color)
+{
+    SDL_FPoint size = gfx_measure_text(gfx, font, text);
+
+    float x = dest.x + (dest.w - size.x)*align_x;
+    float y = dest.y + (dest.h - size.y)*align_y;
+
+    gfx_draw_text(gfx, font, text, (SDL_FPoint){x, y}, color);
+}
+
+static void draw_number_line(struct text_editor_ui_data *data, struct render_info info)
+{
+    // Draw line separator
+    gfx_fill_rect(data->gfx, (SDL_FRect){data->dest.x + info.line_column_width, data->dest.y, 1, data->dest.h}, 0x333333FF);
+
+    float offs_y = info.offs_y;
+    for (int i = info.from; i < info.to; i++)
+    {
+        char line_number_str[16] = { 0 };
+        snprintf(line_number_str, sizeof(line_number_str), "%d", i + 1);
+        SDL_FRect rect = { data->dest.x, offs_y + (i - info.from) * data->line_height, info.line_column_width-8, data->line_height };
+        draw_aligned_text(data->gfx, data->font, rect, line_number_str, 1, 0.5, 0xCCCCCCFF);
+    }
+}
+
+void clip_rect_f(struct gfx_state *gfx, SDL_FRect *rect)
+{
+    if (rect == NULL)
+    {
+        SDL_SetRenderClipRect(gfx->renderer, NULL);
+        return;
+    }
+    SDL_Rect r = { rect->x, rect->y, rect->w, rect->h };
+    SDL_SetRenderClipRect(gfx->renderer, &r);
+}
+
+SDL_FPoint _get_cursor_position(struct text_editor_ui_data *data, struct buffer_marker marker, struct render_info info)
+{
+    struct buffer_range pretext_range = buffer_marker_pretext_range(data->buffer, marker);
+    char *pretext = buffer_get_range(data->buffer, pretext_range);
+    SDL_FPoint pretext_size = gfx_measure_text(data->gfx, data->font, pretext);
+    free(pretext);
+    return (SDL_FPoint){info.offs_x + info.line_column_width + 10 + pretext_size.x, info.offs_y + (marker.line-info.from) * data->line_height};
+}
+
+void _draw_cursor(struct text_editor_ui_data *data, struct buffer_marker marker, struct render_info info)
+{
+    SDL_FPoint position = _get_cursor_position(data, marker, info);
+    gfx_fill_rect(data->gfx, (SDL_FRect){position.x, position.y, 2, data->line_height}, data->colorscheme.cursor);
+}
+
+void _draw_selection(struct text_editor_ui_data *data, struct buffer_range range, struct render_info info)
+{
+    range = buffer_normalize_range(range);
+
+    if (range.from.line == range.to.line)
+    {
+        SDL_FPoint pos_from = _get_cursor_position(data, range.from, info);
+        SDL_FPoint pos_to = _get_cursor_position(data, range.to, info);
+        gfx_fill_rect(data->gfx, (SDL_FRect){pos_from.x, pos_from.y, pos_to.x - pos_from.x, data->line_height}, data->colorscheme.selection);
+    }
+    else
+    {
+        for (int i = range.from.line; i <= range.to.line; i++)
+        {
+            int from_col = i == range.from.line ? range.from.column : 0;
+            int to_col = i == range.to.line ? range.to.column : 1000000;
+            
+            struct buffer_range _range = {   
+                .from = (struct buffer_marker){i, from_col},
+                .to = (struct buffer_marker){i, to_col}
+            };
+
+            _range = buffer_sanitize_range(data->buffer, _range);
+            _draw_selection(data, _range, info);
+        }
     }
 }
 
 void text_editor_ui_draw(struct text_editor_ui_data *data)
 {
-    float offs_x = data->dest.x;
-    float offs_y = data->dest.y - data->scroll.y;
+    uint32_t background_color = data->colorscheme.background;
+    uint32_t text_color = data->colorscheme.text;
+    uint32_t line_color = data->colorscheme.border;
+    uint32_t cursor_color = data->colorscheme.cursor;
 
-    float line_column_width = 70;
+    clip_rect_f(data->gfx, &data->dest);
+    gfx_fill_rect(data->gfx, data->dest, background_color);
 
-    SDL_SetRenderDrawColor(data->renderer, 0x30, 0x30, 0x30, 0xFF);
-    SDL_RenderLine(data->renderer, offs_x + line_column_width, data->dest.y, offs_x + line_column_width, offs_y + data->dest.h);
-
-    for (int i = 0; i < data->buffer->line_count; i++)
+    struct render_info info = _get_render_info(data);
+    
+    if (data->show_lines)
     {
-        char line_number_str[16] = { 0 };
-        SDL_FRect rect;
-
-        snprintf(line_number_str, sizeof(line_number_str), "%4d", i + 1);
-        measure_string(data, line_number_str, &rect);
-
-        float y = offs_y + i * data->line_height + (data->line_height - rect.h)/2;
-        float x = offs_x + (line_column_width - rect.w - 10);
-
-        draw_string(data, 0xCCCCCCFF, line_number_str, x, y);
-
-        draw_string(data, 0xFFFFFFFF, data->buffer->lines[i].data, offs_x + line_column_width + 10, y);
+        draw_number_line(data, info);
     }
 
-    SDL_SetRenderDrawColor(data->renderer, 0xFF, 0xFF, 0xFF, 0xFF);
+    _draw_selection(data, data->range, info);
 
-    struct buffer_range pretext_range = buffer_marker_pretext_range(data->buffer, data->marker);
-    char *pretext = buffer_get_range(data->buffer, pretext_range);
+    float offs_x = info.offs_x + info.line_column_width + 10;
+    float offs_y = info.offs_y;
+    for (int i = info.from; i < info.to; i++)
+    {
+        char *line = data->buffer->lines[i].data;
+        SDL_FRect rect = { offs_x, offs_y + (i-info.from) * data->line_height, data->dest.w, data->line_height };
+        draw_aligned_text(data->gfx, data->font, rect, line, 0, 0.5, text_color);
+    }
 
-    SDL_FRect pretext_rect;
-    measure_string(data, pretext, &pretext_rect);
-
-    float cursor_x = offs_x + line_column_width + 10 + pretext_rect.w;
-    float cursor_y = offs_y + data->marker.line * data->line_height;
-
-    SDL_RenderLine(data->renderer, cursor_x, cursor_y, cursor_x, cursor_y + data->line_height);
+    // Draw cursor
+    _draw_cursor(data, data->range.to, info);
+    clip_rect_f(data->gfx, NULL);
 }

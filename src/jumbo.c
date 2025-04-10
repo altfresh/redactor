@@ -1,6 +1,7 @@
 #include "red.c"
-#include "ui.c"
 #include "logging.c"
 #include "buffer.c"
 #include "sdl_main.c"
 #include "text_editor_ui.c"
+#include "gfx.c"
+#include "editor.c"

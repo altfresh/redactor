@@ -3,6 +3,16 @@
 #include "SDL3/SDL_rect.h"
 #include "SDL3_ttf/SDL_ttf.h"
 #include "buffer.h"
+#include "gfx.h"
+
+struct text_editor_colorscheme {
+    uint32_t background;
+    uint32_t text;
+    uint32_t line_numbers;
+    uint32_t cursor;
+    uint32_t border;
+    uint32_t selection;
+};
 
 struct text_editor_ui_data {
     bool show_lines;
@@ -12,17 +22,23 @@ struct text_editor_ui_data {
     SDL_FRect dest;
 
     struct buffer *buffer;
-    struct buffer_marker marker;
+    struct buffer_range range;
 
-    // TODO: Group them later, when I implement a cached renderer.
-    TTF_TextEngine *text_engine;
+    struct gfx_state *gfx;
     TTF_Font *font;
-    SDL_Window *window;
-    SDL_Renderer *renderer;
+
+    struct text_editor_colorscheme colorscheme;
 };
 
 
-void text_editor_ui_adjust_scroll(struct text_editor_ui_data *data, SDL_FPoint *scroll);
+struct scroll_underscan {
+    float vertical;
+    float horizontal;
+};
+
+struct buffer_marker text_editor_ui_map_point(struct text_editor_ui_data *data, SDL_FPoint point);
+void text_editor_set_scroll(struct text_editor_ui_data *data, SDL_FPoint scroll);
+void text_editor_ui_adjust_scroll(struct text_editor_ui_data *data, struct scroll_underscan underscan, SDL_FPoint *scroll);
 void text_editor_ui_draw(struct text_editor_ui_data *data);
 
 #endif

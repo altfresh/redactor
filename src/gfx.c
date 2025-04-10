@@ -1,0 +1,40 @@
+#include "gfx.h"
+
+struct gfx_state gfx_start(SDL_Window *window, SDL_Renderer *renderer, TTF_TextEngine *text_engine)
+{
+    struct gfx_state gfx = {
+        .window = window,
+        .renderer = renderer,
+        .text_engine = text_engine
+    };
+    return gfx;
+}
+
+void gfx_fill_rect(struct gfx_state *gfx, SDL_FRect rect, Uint32 color)
+{
+    SDL_SetRenderDrawColor(gfx->renderer, color >> 24, color >> 16, color >> 8, color);
+    SDL_RenderFillRect(gfx->renderer, &rect);
+}
+
+void gfx_draw_text(struct gfx_state *gfx, TTF_Font *font, const char *text, SDL_FPoint point, Uint32 color)
+{
+    TTF_Text *ttf_text = TTF_CreateText(gfx->text_engine, font, text, 0);
+
+    TTF_SetTextColor(ttf_text, color>>24, color>>16, color>>8, color);
+    TTF_DrawRendererText(ttf_text, point.x, point.y);
+
+    TTF_DestroyText(ttf_text);
+}
+
+SDL_FPoint gfx_measure_text(struct gfx_state *gfx, TTF_Font *font, const char *text)
+{
+    SDL_FPoint point;
+    int measured_width;
+    size_t measured_length;
+
+    TTF_MeasureString(font, text, 0, 0, &measured_width, &measured_length);
+
+    point.x = measured_width;
+    point.y = TTF_GetFontHeight(font);
+    return point;
+}
