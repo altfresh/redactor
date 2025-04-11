@@ -51,11 +51,11 @@ static struct render_info _get_render_info(struct text_editor_ui_data *data)
     struct render_info info = { 0 };
     
     char line_number_str[16] = { 0 };
-    snprintf(line_number_str, sizeof(line_number_str), "%llu", data->buffer->line_count);
+    snprintf(line_number_str, sizeof(line_number_str), "%03llu", data->buffer->line_count);
     SDL_FPoint size = gfx_measure_text(data->gfx, data->font, line_number_str);
     if (data->show_lines)
     {
-        info.line_column_width = size.x + 20;
+        info.line_column_width = size.x + 40;
     }
 
     _get_visible_range(data, &info.from, &info.to);
@@ -100,7 +100,7 @@ static void draw_number_line(struct text_editor_ui_data *data, struct render_inf
     {
         char line_number_str[16] = { 0 };
         snprintf(line_number_str, sizeof(line_number_str), "%d", i + 1);
-        SDL_FRect rect = { data->dest.x, offs_y + (i - info.from) * data->line_height, info.line_column_width-8, data->line_height };
+        SDL_FRect rect = { data->dest.x, offs_y + (i - info.from) * data->line_height, info.line_column_width-20, data->line_height };
         gfx_draw_aligned_text(data->gfx, data->font, rect, line_number_str, 1, 0.5, 0xCCCCCCFF);
     }
 }
@@ -171,12 +171,19 @@ void text_editor_ui_draw(struct text_editor_ui_data *data)
 
     struct render_info info = _get_render_info(data);
     
+    // highlight selected lines
+    struct buffer_range range = buffer_normalize_range(data->range);
+    for (int i = range.from.line; i <= range.to.line; i++)
+    {
+        gfx_fill_rect(data->gfx, (SDL_FRect){data->dest.x, info.offs_y + (i-info.from) * data->line_height, data->dest.w, data->line_height}, 0xFFFFFF05);
+    }   
+
     if (data->show_lines)
     {
         draw_number_line(data, info);
     }
 
-    _draw_selection(data, data->range, info);
+    _draw_selection(data, range, info);
 
     float offs_x = info.offs_x + info.line_column_width + 10;
     float offs_y = info.offs_y;

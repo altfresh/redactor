@@ -1,4 +1,5 @@
 #include "red.h"
+#include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_rect.h"
 #include "SDL3/SDL_stdinc.h"
 #include "buffer.h"
@@ -24,7 +25,6 @@ struct red
     SDL_Renderer *renderer;
     SDL_FPoint scroll;
 
-    char *filename;
     char line_number[32];
     int line_number_len;
 
@@ -37,7 +37,30 @@ struct red
     struct widget_list widget_list;
 };
 
+struct open_obj
+{
+    char *filename;
+};
+
+struct open_obj open_queue[10];
+int open_queue_count;
+SDL_Mutex *open_queue_mutex;
+
 struct red GLB_red;
+
+
+char *truncate_filename(char *filename)
+{
+    char *last_slash = strrchr(filename, '/');
+    if (last_slash) {
+        return last_slash + 1;
+    }
+    char *last_backslash = strrchr(filename, '\\');
+    if (last_backslash) {
+        return last_backslash + 1;
+    }
+    return filename;
+}
 
 SDL_HitTestResult red_hit_test(SDL_Window *win, const SDL_Point *area, void *data)
 {
@@ -93,6 +116,20 @@ void alloc_tab(char *filename, char *content)
     GLB_red.tab_count++;
 }
 
+char *read_file(char *filename)
+{
+    FILE *f = fopen(filename, "rb");
+    fseek(f, 0, SEEK_END);
+    int file_size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *file_data = malloc(file_size+1);
+    fread(file_data, 1, file_size, f);
+    fclose(f);
+    file_data[file_size] = 0;
+
+    return file_data;
+}
+
 void red_init(
     SDL_Window *window,
     SDL_Renderer *renderer,
@@ -104,6 +141,7 @@ void red_init(
     char **argv
 )
 {
+    open_queue_mutex = SDL_CreateMutex();
     GLB_red.font_ui = font_ui;
     GLB_red.font_mono = font_mono;
     GLB_red.font_icon = font_icon;
@@ -116,18 +154,8 @@ void red_init(
     if (argc >= 2) {
         for (int i = 1; i < argc; i++)
         {
-            GLB_red.filename = argv[i];
-            char *filename = argv[i];
-            FILE *f = fopen(filename, "rb");
-            fseek(f, 0, SEEK_END);
-            int file_size = ftell(f);
-            fseek(f, 0, SEEK_SET);
-            char *file_data = malloc(file_size+1);
-            fread(file_data, 1, file_size, f);
-            fclose(f);
-            file_data[file_size] = 0;
-
-            alloc_tab(filename, file_data);
+            char *file_data = read_file(argv[i]);
+            alloc_tab(argv[i], file_data);
             free(file_data);
         }
     }
@@ -244,8 +272,38 @@ bool icon_button_pressed(struct gfx_state *gfx, int icon_codepoint, SDL_FRect bu
     return widget_is_clicked(&GLB_red.widget_list, icon_buf);
 }
 
+void red_open_file_dialog_callback(void *userdata, const char * const *filelist, int filter)
+{
+    SDL_LockMutex(open_queue_mutex);
+    
+    while (*filelist && open_queue_count < 10)
+    {
+        open_queue[open_queue_count].filename = strdup(*filelist);
+        open_queue_count++;
+        filelist++;
+    }
+
+    SDL_UnlockMutex(open_queue_mutex);
+}
+
+void red_flush_open_queue()
+{
+    SDL_LockMutex(open_queue_mutex);
+    for (int i = 0; i < open_queue_count; i++)
+    {
+        char *file_data = read_file(open_queue[i].filename);
+        alloc_tab(open_queue[i].filename, file_data);
+        free(file_data);
+        GLB_red.tab_index = GLB_red.tab_count - 1;
+    }
+    open_queue_count = 0;
+    SDL_UnlockMutex(open_queue_mutex);
+}
+
 void red_draw()
 {
+    red_flush_open_queue();
+
     struct gfx_state gfx = gfx_start(GLB_red.window, GLB_red.renderer, GLB_red.text_engine);
     widget_list_begin(&GLB_red.widget_list);
     
@@ -271,7 +329,11 @@ void red_draw()
     {
         gfx_fill_rect(&gfx, open_button, 0x444444FF);
     }
-    gfx_draw_aligned_text(&gfx, GLB_red.font_ui, open_button, "+", 0.5, 0.5, 0xFFFFFFFF);
+    if (widget_is_clicked(&GLB_red.widget_list, "open_button"))
+    {
+        SDL_ShowOpenFileDialog(red_open_file_dialog_callback, NULL, GLB_red.window, NULL, 0, NULL, true);
+    }
+    gfx_draw_aligned_text(&gfx, GLB_red.font_ui, open_button, "Open", 0.5, 0.5, 0xFFFFFFFF);
 
     if (icon_button_pressed(&gfx, 0xe8bb, close_button))
     {
@@ -290,7 +352,7 @@ void red_draw()
     for (int i = 0; i < GLB_red.tab_count; i++)
     {
         char title[100];
-        snprintf(title, 100, "%s", GLB_red.tabs[i].filename);
+        snprintf(title, 100, "%s", truncate_filename(GLB_red.tabs[i].filename));
 
         SDL_FPoint title_size = gfx_measure_text(&gfx, GLB_red.font_ui, title);
         float tab_width = title_size.x + 40;

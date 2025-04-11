@@ -211,5 +211,12 @@ void editor_do_command(struct editor *editor, struct editor_command command)
         case EDITOR_COMMAND_UNDO:
             editor_pop_state(editor);
             break;
+        case EDITOR_COMMAND_SELECT_ALL:
+            editor->range = buffer_range_from_marker(&editor->buffer, (struct buffer_marker){0, 0});
+            editor->range.to = (struct buffer_marker){
+                .line = editor->buffer.line_count - 1,
+                .column = editor->buffer.lines[editor->buffer.line_count - 1].length,
+            };
+            break;
     }
 }

@@ -19,6 +19,7 @@ enum editor_command_type {
     EDITOR_COMMAND_SHIFT_UP,
     EDITOR_COMMAND_CTRL_DOWN,
     EDITOR_COMMAND_CTRL_UP,
+    EDITOR_COMMAND_SELECT_ALL,
 };
 
 struct editor_command {

@@ -38,7 +38,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     state->text_engine = TTF_CreateRendererTextEngine(state->renderer);
     default_sdl_error_assert(state->text_engine, "Couldn't create text engine");
 
-    state->font_code = TTF_OpenFont("C:/Windows/Fonts/lucon.ttf", 20);
+    state->font_code = TTF_OpenFont("C:/Windows/Fonts/consola.ttf", 22);
     default_sdl_error_assert(state->font_code, "Couldn't load font");
     state->font_ui = TTF_OpenFont("C:/Windows/Fonts/segoeui.ttf", 20);
     default_sdl_error_assert(state->font_ui, "Couldn't load font");
@@ -46,7 +46,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     default_sdl_error_assert(state->font_icon, "Couldn't load font");
     SDL_SetRenderDrawBlendMode(state->renderer, SDL_BLENDMODE_BLEND);
     SDL_StartTextInput(state->window);
-
+    SDL_SetWindowMinimumSize(state->window, 400, 200);
     red_init(
         state->window, state->renderer, state->text_engine, state->font_ui, state->font_code, state->font_icon, argc, argv
     );

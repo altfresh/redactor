@@ -26,8 +26,8 @@ struct text_editor_ui_data editor_view_get_ui_data(struct editor_view *view, str
         .gfx = gfx,
         .colorscheme = {
             .background = 0x222222FF,
-            .text = 0xDDDDDDFF,
-            .line_numbers = 0xCCCCCCFF,
+            .text = 0xEEEEEEFF,
+            .line_numbers = 0xAAAAAAFF,
             .cursor = view->focused ? 0x99EEFFFF : 0x666666FF,
             .border = 0x333333FF,
             .selection = 0x333333FF,
@@ -131,6 +131,20 @@ void editor_view_keydown(struct editor_view *view, SDL_Keycode keycode, bool ctr
             .type = EDITOR_COMMAND_UNDO,
         });
         update_scroll(view);
+    }
+    else if (keycode == SDLK_X && ctrl) {
+        char *clipboard = editor_copy(&view->editor);
+        editor_do_command(&view->editor, (struct editor_command){
+            .type = EDITOR_COMMAND_DELETE,
+        });
+        SDL_SetClipboardText(clipboard);
+        SDL_free(clipboard);
+        update_scroll(view);
+    }
+    else if (keycode == SDLK_A && ctrl) {
+        editor_do_command(&view->editor, (struct editor_command){
+            .type = EDITOR_COMMAND_SELECT_ALL,
+        });
     }
 }
 
