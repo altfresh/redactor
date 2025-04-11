@@ -1,10 +1,18 @@
 #include "red.h"
 #include "SDL3/SDL_rect.h"
-#include "text_editor_ui.h"
+#include "SDL3/SDL_stdinc.h"
 #include "buffer.h"
 #include <stdio.h>
 #include <stdint.h>
 #include "editor.h"
+#include "editor_view.h"
+#include "widget.h"
+
+struct tab
+{
+    char *filename;
+    struct editor_view editor_view;
+};
 
 struct red
 {
@@ -20,66 +28,69 @@ struct red
     char line_number[32];
     int line_number_len;
 
-    bool show_lines;
     bool goto_line;
 
-    struct editor editor;
+    struct tab tabs[10];
+    int tab_count;
+    int tab_index;
+
+    struct widget_list widget_list;
 };
-
-void CopyBytes(void *dst, const void *src, size_t size)
-{
-    for (int i = 0; i < size; i++) ((uint8_t*)dst)[i] = ((uint8_t*)src)[i];
-}
-
-int string_length(const char *str)
-{
-    int i = 0;
-    while (str[i++]);
-    return i;
-}
 
 struct red GLB_red;
 
-struct text_editor_ui_data _construct_editor_ui(struct red *red)
-{
-    struct text_editor_ui_data data = { 0 };
-
-    int w, h;
-    SDL_GetWindowSize(red->window, &w, &h);
-    data.dest = (SDL_FRect){0, 48, w, h-48};
-
-    data.buffer = &red->editor.buffer;
-    data.line_height = 35;
-    data.scroll = red->scroll;
-    
-    data.range = red->editor.range;
-    data.font = red->font_mono;
-    data.show_lines = red->show_lines;
-
-    data.colorscheme.background = 0x222222FF;
-    data.colorscheme.text = 0xDDDDDDFF;
-    data.colorscheme.line_numbers = 0xCCCCCCFF;
-    data.colorscheme.cursor = 0x99EEFFFF;
-    data.colorscheme.border = 0x333333FF;
-    data.colorscheme.selection = 0x333333FF;
-
-    return data;
-}
-
 SDL_HitTestResult red_hit_test(SDL_Window *win, const SDL_Point *area, void *data)
 {
-    SDL_HitTestResult result = SDL_HITTEST_NORMAL;
+    int dir_x = 0;
+    int dir_y = 0;
 
-    // Define the title bar area
-    SDL_Rect title_bar = {0, 0, 800, 48}; // Example size, adjust as needed
+    int window_width, window_height;    
+    SDL_GetWindowSize(win, &window_width, &window_height);
 
-    // Check if the cursor is within the title bar area
-    if (SDL_PointInRect(area, &title_bar))
+    if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED))
     {
-        result = SDL_HITTEST_DRAGGABLE;
+        if (area->x < 10)
+        {
+            dir_x = -1;
+        }
+        else if (area->x > window_width - 10)
+        {
+            dir_x = 1;
+        }
+
+        if (area->y < 10)
+        {
+            dir_y = -1;
+        }
+        else if (area->y > window_height - 10)
+        {
+            dir_y = 1;
+        }
     }
 
-    return result;
+    if (dir_x == -1 && dir_y ==  0) return SDL_HITTEST_RESIZE_LEFT;
+    if (dir_x ==  1 && dir_y ==  0) return SDL_HITTEST_RESIZE_RIGHT;
+    if (dir_x ==  0 && dir_y == -1) return SDL_HITTEST_RESIZE_TOP;
+    if (dir_x ==  0 && dir_y ==  1) return SDL_HITTEST_RESIZE_BOTTOM;
+    if (dir_x == -1 && dir_y == -1) return SDL_HITTEST_RESIZE_TOPLEFT;
+    if (dir_x ==  1 && dir_y == -1) return SDL_HITTEST_RESIZE_TOPRIGHT;
+    if (dir_x ==  1 && dir_y ==  1) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+    if (dir_x == -1 && dir_y ==  1) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
+
+    const char *id = widget_list_get_id_hovered_live(&GLB_red.widget_list, (SDL_FPoint){area->x, area->y});
+    if (id && strcmp(id, "title_bar") == 0)
+    {
+        return SDL_HITTEST_DRAGGABLE;
+    }
+
+    return SDL_HITTEST_NORMAL;
+}
+
+void alloc_tab(char *filename, char *content)
+{
+    GLB_red.tabs[GLB_red.tab_count].editor_view = editor_view_init(content, GLB_red.font_mono);
+    GLB_red.tabs[GLB_red.tab_count].filename = filename;
+    GLB_red.tab_count++;
 }
 
 void red_init(
@@ -99,29 +110,52 @@ void red_init(
     GLB_red.text_engine = text_engine;
     GLB_red.window = window;
     GLB_red.renderer = renderer;
-    GLB_red.show_lines = true;
 
     SDL_SetWindowHitTest(GLB_red.window, red_hit_test, NULL);
 
     if (argc >= 2) {
-        GLB_red.filename = argv[1];
-        char *filename = argv[1];
-        FILE *f = fopen(filename, "rb");
-        fseek(f, 0, SEEK_END);
-        int file_size = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        char *file_data = malloc(file_size+1);
-        fread(file_data, 1, file_size, f);
-        fclose(f);
-        file_data[file_size] = 0;
+        for (int i = 1; i < argc; i++)
+        {
+            GLB_red.filename = argv[i];
+            char *filename = argv[i];
+            FILE *f = fopen(filename, "rb");
+            fseek(f, 0, SEEK_END);
+            int file_size = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            char *file_data = malloc(file_size+1);
+            fread(file_data, 1, file_size, f);
+            fclose(f);
+            file_data[file_size] = 0;
 
-        GLB_red.editor = editor_init(file_data);
-        free(file_data);
+            alloc_tab(filename, file_data);
+            free(file_data);
+        }
     }
     else
     {
-        GLB_red.editor = editor_init("");
+        alloc_tab("<scratch>", "");
     }
+    
+    printf("Init OK\n");
+}
+
+struct tab *get_current_tab()
+{
+    if (GLB_red.tab_index >= GLB_red.tab_count)
+    {
+        return NULL;
+    }
+    return &GLB_red.tabs[GLB_red.tab_index];
+}
+
+struct editor_view *get_current_editor_view()
+{
+    struct tab *tab = get_current_tab();
+    if (!tab)
+    {
+        return NULL;
+    }
+    return &tab->editor_view;
 }
 
 void red_add_char(char c)
@@ -135,217 +169,39 @@ void red_add_char(char c)
         }
         return;
     }
-
-
-    if (c >= 32 && c < 127)
-    {
-        char s[2] = { c, 0 };
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_INSERT,
-            .p1 = 0,
-            .p2 = 0,
-            .text = s,
-        });
-    }
-
-    struct text_editor_ui_data data = _construct_editor_ui(&GLB_red);
-    struct scroll_underscan underscan = { 100, 100 };
-    text_editor_ui_adjust_scroll(&data, underscan, &GLB_red.scroll);
 }
 
 void red_keydown(SDL_Keycode keycode, bool ctrl)
 {
-    if (keycode == SDLK_L && ctrl)
-    {
-        GLB_red.show_lines = !GLB_red.show_lines;
-    }
     if (keycode == SDLK_G && ctrl)
     {
         GLB_red.line_number[0] = 0;
         GLB_red.line_number_len = 0;
         GLB_red.goto_line = !GLB_red.goto_line;
     }
-
-    if (GLB_red.goto_line)
-    {
-        if (keycode == SDLK_BACKSPACE && GLB_red.line_number_len > 0)
-        {
-            GLB_red.line_number[--GLB_red.line_number_len] = 0;
-        }
-        if (keycode == SDLK_RETURN)
-        {
-            char *endptr;
-            long number = strtol(GLB_red.line_number, &endptr, 10);
-            if (endptr != GLB_red.line_number)
-            {
-                editor_do_command(&GLB_red.editor, (struct editor_command){
-                    .type = EDITOR_COMMAND_GOTO,
-                    .p1 = number-1,
-                    .p2 = 1000,
-                });
-            }
-            GLB_red.goto_line = false;
-        }
-        return;
-    }
-
-    if (keycode == SDLK_BACKSPACE)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_DELETE
-        });
-    }
-    else if (keycode == SDLK_RETURN)
-    {
-        char s[2] = { '\n', 0 };
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_INSERT,
-            .p1 = 0,
-            .p2 = 0,
-            .text = s,
-        });
-    }
-    else if (keycode == SDLK_TAB)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_INSERT,
-            .p1 = 0,
-            .p2 = 0,
-            .text = "\t",
-        });
-    }
-    else if (keycode == SDLK_UP)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_MOVE_BY,
-            .p1 = -1,
-            .p2 = 0,
-        });
-    }
-    else if (keycode == SDLK_DOWN)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_MOVE_BY,
-            .p1 = 1,
-            .p2 = 0,
-        });
-    }
-    else if (keycode == SDLK_LEFT)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_MOVE_BY,
-            .p1 = 0,
-            .p2 = -1,
-        });
-    }
-    else if (keycode == SDLK_RIGHT)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_MOVE_BY,
-            .p1 = 0,
-            .p2 = 1,
-        });
-    }
-    else if (keycode == SDLK_LSHIFT || keycode == SDLK_RSHIFT)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_SHIFT_DOWN,
-        });
-    }
-    else if (keycode == SDLK_LCTRL || keycode == SDLK_RCTRL)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_CTRL_DOWN,
-        });
-    }
-    else if (keycode == SDLK_V && ctrl)
-    {
-        char *clipboard = SDL_GetClipboardText();
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_INSERT,
-            .text = clipboard,
-        });
-        SDL_free(clipboard);
-    }
-    else if (keycode == SDLK_C && ctrl)
-    {
-        char *clipboard = editor_copy(&GLB_red.editor);
-        SDL_SetClipboardText(clipboard);
-        SDL_free(clipboard);
-    }
-    else if (keycode == SDLK_Z && ctrl)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){
-            .type = EDITOR_COMMAND_UNDO,
-        });
-    }
-
-    struct text_editor_ui_data data = _construct_editor_ui(&GLB_red);
-    struct scroll_underscan underscan = { 100, 100 };
-    text_editor_ui_adjust_scroll(&data, underscan, &GLB_red.scroll);
-}
-
-void red_keyup(SDL_Keycode keycode)
-{
-    if (keycode == SDLK_LSHIFT || keycode == SDLK_RSHIFT)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){.type = EDITOR_COMMAND_SHIFT_UP});
-    }
-    if (keycode == SDLK_LCTRL || keycode == SDLK_RCTRL)
-    {
-        editor_do_command(&GLB_red.editor, (struct editor_command){.type = EDITOR_COMMAND_CTRL_UP});
-    }
 }
 
 void red_event(SDL_Event *event)
 {
+    if (widget_list_handle_event(&GLB_red.widget_list, event))
+    {
+        return;
+    }
+
+    struct editor_view *editor_view = get_current_editor_view();
+    if (editor_view)
+    {
+        editor_view->focused = widget_list_get_info(&GLB_red.widget_list, "editor").is_focused;
+        editor_view->hovered = widget_list_get_info(&GLB_red.widget_list, "editor").is_hovered;
+    }
+
+    if (editor_view && editor_view_handle_event(editor_view, event))
+    {
+        return;
+    }
+
     switch (event->type)
     {
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        {
-            if (event->button.button == SDL_BUTTON_LEFT)
-            {
-                struct text_editor_ui_data data = _construct_editor_ui(&GLB_red);
-                struct buffer_marker marker = text_editor_ui_map_point(&data, (SDL_FPoint){event->button.x, event->button.y});
-
-                editor_do_command(&GLB_red.editor, (struct editor_command){
-                    .type = EDITOR_COMMAND_PRESS,
-                    .p1 = marker.line,
-                    .p2 = marker.column,
-                });
-            }
-        }
-        break;
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-        {
-            if (event->button.button == SDL_BUTTON_LEFT)
-            {
-                editor_do_command(&GLB_red.editor, (struct editor_command){
-                    .type = EDITOR_COMMAND_RELEASE,
-                });
-            }
-        }
-        break;
-        case SDL_EVENT_MOUSE_MOTION:
-        {
-            struct text_editor_ui_data data = _construct_editor_ui(&GLB_red);
-            struct buffer_marker marker = text_editor_ui_map_point(&data, (SDL_FPoint){event->motion.x, event->motion.y});
-
-            editor_do_command(&GLB_red.editor, (struct editor_command){
-                .type = EDITOR_COMMAND_HOVER,
-                .p1 = marker.line,
-                .p2 = marker.column,
-            });
-        }
-        break;
-        case SDL_EVENT_MOUSE_WHEEL:
-        {
-            GLB_red.scroll.y -= event->wheel.y*50;
-            struct text_editor_ui_data data = _construct_editor_ui(&GLB_red);
-            text_editor_set_scroll(&data, GLB_red.scroll);
-            GLB_red.scroll = data.scroll;
-        }
-        break;
         case SDL_EVENT_KEY_DOWN:
         {
             SDL_Keycode keycode = event->key.key;
@@ -353,11 +209,6 @@ void red_event(SDL_Event *event)
             bool ctrl = (mod & SDL_KMOD_CTRL);
 
             red_keydown(keycode, ctrl);
-            break;
-        }
-        case SDL_EVENT_KEY_UP:
-        {
-            red_keyup(event->key.key);
             break;
         }
         case SDL_EVENT_TEXT_INPUT:
@@ -374,45 +225,115 @@ void red_event(SDL_Event *event)
     }
 }
 
+void utf8_codepoint_to_string(int codepoint, char *dst)
+{
+    SDL_UCS4ToUTF8(codepoint, dst);
+}
+
+bool icon_button_pressed(struct gfx_state *gfx, int icon_codepoint, SDL_FRect button)
+{
+    char icon_buf[5] = { 0 };
+    utf8_codepoint_to_string(icon_codepoint, icon_buf);
+    widget_list_add(&GLB_red.widget_list, icon_buf, button);
+    if (widget_is_hovered(&GLB_red.widget_list, icon_buf))
+    {
+        gfx_fill_rect(gfx, button, 0x444444FF);
+    }
+    gfx_draw_rect(gfx, button, 0x444444FF);
+    gfx_draw_aligned_text(gfx, GLB_red.font_icon, button, icon_buf, 0.5, 0.5, 0xFFFFFFFF);
+    return widget_is_clicked(&GLB_red.widget_list, icon_buf);
+}
+
 void red_draw()
 {
     struct gfx_state gfx = gfx_start(GLB_red.window, GLB_red.renderer, GLB_red.text_engine);
+    widget_list_begin(&GLB_red.widget_list);
     
-    SDL_FRect screen = { 0, 0, 0, 0 };
+    int window_width, window_height;
+    SDL_GetWindowSize(GLB_red.window, &window_width, &window_height);
+
+    SDL_FRect screen = { 0, 0, window_width, window_height };
+    SDL_FRect title_bar = { 0, 0, window_width, 48 };
+    SDL_FRect editor_view_rect = { 0, 48, window_width, window_height-48 };
+    SDL_FRect open_button = { 20, 8, 100, title_bar.h-8 };
+    SDL_FRect close_button = { window_width-48, 0, 48, 48 };
+    SDL_FRect maximize_button = { window_width-48-47, 0, 48, 48 };
+    SDL_FRect minimize_button = { window_width-48-47-47, 0, 48, 48 };
+
+    widget_list_add(&GLB_red.widget_list, "title_bar", title_bar);
 
     gfx_fill_rect(&gfx, screen, 0x333333FF);
+    gfx_draw_rect(&gfx, title_bar, 0x444444FF);
+    
+    gfx_draw_rect(&gfx, open_button, 0x444444FF);
+    widget_list_add(&GLB_red.widget_list, "open_button", open_button);
+    if (widget_is_hovered(&GLB_red.widget_list, "open_button"))
+    {
+        gfx_fill_rect(&gfx, open_button, 0x444444FF);
+    }
+    gfx_draw_aligned_text(&gfx, GLB_red.font_ui, open_button, "+", 0.5, 0.5, 0xFFFFFFFF);
 
-    float x = 80;
-    const char *tabs[2] = { "red.c", "ui.c" };
-    for (int i = 0; i < 2; i++)
+    if (icon_button_pressed(&gfx, 0xe8bb, close_button))
+    {
+        SDL_Quit();
+    }
+    if (icon_button_pressed(&gfx, 0xe922, maximize_button))
+    {
+        SDL_MaximizeWindow(GLB_red.window);
+    }
+    if (icon_button_pressed(&gfx, 0xe921, minimize_button))
+    {
+        SDL_MinimizeWindow(GLB_red.window);
+    }
+
+    float x = 140;
+    for (int i = 0; i < GLB_red.tab_count; i++)
     {
         char title[100];
-        snprintf(title, 100, "%s%c", tabs[i], GLB_red.editor.buffer.dirty ? '*' : ' ');
+        snprintf(title, 100, "%s", GLB_red.tabs[i].filename);
 
         SDL_FPoint title_size = gfx_measure_text(&gfx, GLB_red.font_ui, title);
         float tab_width = title_size.x + 40;
         float tab_height = 40;
         float y = 49 - tab_height;
+        SDL_FRect tab = { x, y, tab_width, tab_height };
 
-        uint32_t color = 0x444444FF;
+        widget_list_add(&GLB_red.widget_list, title, tab);
+        if (widget_is_hovered(&GLB_red.widget_list, title))
+        {
+            gfx_fill_rect(&gfx, tab, 0x444444FF);
+        }
+        if (widget_is_clicked(&GLB_red.widget_list, title))
+        {
+            GLB_red.tab_index = i;
+        }
 
-        gfx_fill_rect(&gfx, (SDL_FRect){x-1, y-1, tab_width+2, tab_height+1}, color);
+        uint32_t color = 0x333333FF;
+        if (i == GLB_red.tab_index) color = 0x222222FF;
 
-        color = 0x333333FF;
-        if (i == 0) color = 0x222222FF;
+        gfx_fill_rect(&gfx, tab, color);
+ 
+        color = 0x444444FF;
 
-        gfx_fill_rect(&gfx, (SDL_FRect){x, y, tab_width, tab_height}, color);
-        
+        gfx_draw_rect(&gfx, tab, color);       
+
         color = 0xCCCCCCFF;
         if (i == 0) color = 0xEEEEEEFF;
 
-        gfx_draw_text(&gfx, GLB_red.font_ui, title, (SDL_FPoint){x+tab_width/2-title_size.x/2, y+tab_height/2-title_size.y/2}, color);
+        gfx_draw_aligned_text(&gfx, GLB_red.font_ui, tab, title, 0.5, 0.5, color);
         x += tab_width + 20;
     }
 
-    struct text_editor_ui_data data = _construct_editor_ui(&GLB_red);
-    data.gfx = &gfx;
+    struct editor_view *editor_view = get_current_editor_view();
+    if (editor_view)
+    {
+        editor_view->dest = editor_view_rect;
+        widget_list_add(&GLB_red.widget_list, "editor", editor_view_rect);
+        editor_view_draw(editor_view, &gfx);
+    }
 
-    struct scroll_underscan underscan = { 100, 100 };
-    text_editor_ui_draw(&data);
+    gfx_draw_rect(&gfx, screen, 0x444444FF);
+
+    widget_list_end(&GLB_red.widget_list);
+    // widget_list_draw_debug(&GLB_red.widget_list, GLB_red.font_ui, &gfx);
 }

@@ -33,7 +33,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     struct app_state *state = (struct app_state *)*appstate;
 
     default_sdl_error_assert(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");
-    default_sdl_error_assert(SDL_CreateWindowAndRenderer("redactor", 1280, 720, SDL_WINDOW_BORDERLESS, &state->window, &state->renderer), "Couldn't create window/renderer");
+    default_sdl_error_assert(SDL_CreateWindowAndRenderer("redactor", 1280, 720, SDL_WINDOW_BORDERLESS|SDL_WINDOW_RESIZABLE, &state->window, &state->renderer), "Couldn't create window/renderer");
     default_sdl_error_assert(TTF_Init(), "Couldn't initialize SDL_ttf");
     state->text_engine = TTF_CreateRendererTextEngine(state->renderer);
     default_sdl_error_assert(state->text_engine, "Couldn't create text engine");

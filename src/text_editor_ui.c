@@ -53,7 +53,10 @@ static struct render_info _get_render_info(struct text_editor_ui_data *data)
     char line_number_str[16] = { 0 };
     snprintf(line_number_str, sizeof(line_number_str), "%llu", data->buffer->line_count);
     SDL_FPoint size = gfx_measure_text(data->gfx, data->font, line_number_str);
-    info.line_column_width = size.x + 20;
+    if (data->show_lines)
+    {
+        info.line_column_width = size.x + 20;
+    }
 
     _get_visible_range(data, &info.from, &info.to);
     info.offs_y = data->dest.y - fmod(data->scroll.y, data->line_height);
@@ -87,16 +90,6 @@ struct buffer_marker text_editor_ui_map_point(struct text_editor_ui_data *data, 
     return (struct buffer_marker){line, column};
 }
 
-static void draw_aligned_text(struct gfx_state *gfx, TTF_Font *font, SDL_FRect dest, const char *text, float align_x, float align_y, uint32_t color)
-{
-    SDL_FPoint size = gfx_measure_text(gfx, font, text);
-
-    float x = dest.x + (dest.w - size.x)*align_x;
-    float y = dest.y + (dest.h - size.y)*align_y;
-
-    gfx_draw_text(gfx, font, text, (SDL_FPoint){x, y}, color);
-}
-
 static void draw_number_line(struct text_editor_ui_data *data, struct render_info info)
 {
     // Draw line separator
@@ -108,7 +101,7 @@ static void draw_number_line(struct text_editor_ui_data *data, struct render_inf
         char line_number_str[16] = { 0 };
         snprintf(line_number_str, sizeof(line_number_str), "%d", i + 1);
         SDL_FRect rect = { data->dest.x, offs_y + (i - info.from) * data->line_height, info.line_column_width-8, data->line_height };
-        draw_aligned_text(data->gfx, data->font, rect, line_number_str, 1, 0.5, 0xCCCCCCFF);
+        gfx_draw_aligned_text(data->gfx, data->font, rect, line_number_str, 1, 0.5, 0xCCCCCCFF);
     }
 }
 
@@ -191,7 +184,7 @@ void text_editor_ui_draw(struct text_editor_ui_data *data)
     {
         char *line = data->buffer->lines[i].data;
         SDL_FRect rect = { offs_x, offs_y + (i-info.from) * data->line_height, data->dest.w, data->line_height };
-        draw_aligned_text(data->gfx, data->font, rect, line, 0, 0.5, text_color);
+        gfx_draw_aligned_text(data->gfx, data->font, rect, line, 0, 0.5, text_color);
     }
 
     // Draw cursor

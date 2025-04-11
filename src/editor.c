@@ -91,17 +91,18 @@ void editor_push_state(struct editor *editor, bool is_insert, char *text)
 
     editor->states[editor->state_index] = (struct editor_state){
         .range = editor->range,
+        .removed_text = buffer_get_range(&editor->buffer, editor->range),
         .is_insert = is_insert,
         .text = text,
     };
 
     if (is_insert)
     {
-        struct buffer_marker from = editor->range.from;
+        struct buffer_marker from = buffer_normalize_range(editor->range).from;
         editor->range = buffer_smart_insert(&editor->buffer, &smart_buffer_info, editor->range, text);
         editor->states[editor->state_index].inserted_range = (struct buffer_range){
             .from = from,
-            .to = editor->range.from,
+            .to = editor->range.to,
         };
     }
     else
@@ -136,7 +137,8 @@ void editor_pop_state(struct editor *editor)
     
     if (state.is_insert)
     {
-        buffer_remove(&editor->buffer, state.inserted_range);
+        struct buffer_marker marker = buffer_remove(&editor->buffer, state.inserted_range);
+        buffer_insert(&editor->buffer, marker, state.removed_text);
     }
     else
     {
@@ -156,6 +158,13 @@ char *_copy_under_cursor(struct editor *editor)
     return buffer_get_range(&editor->buffer, editor->range);
 }
 
+char *_copy_string(char *str)
+{
+    char *copy = malloc(strlen(str) + 1);
+    strcpy(copy, str);
+    return copy;
+}
+
 void editor_do_command(struct editor *editor, struct editor_command command)
 {
     switch (command.type)
@@ -163,7 +172,7 @@ void editor_do_command(struct editor *editor, struct editor_command command)
         case EDITOR_COMMAND_NONE:
             break;
         case EDITOR_COMMAND_INSERT:
-            editor_push_state(editor, true, command.text);
+            editor_push_state(editor, true, _copy_string(command.text));
             break;
         case EDITOR_COMMAND_DELETE:
             editor_push_state(editor, false, _copy_under_cursor(editor));

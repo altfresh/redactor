@@ -5,3 +5,5 @@
 #include "text_editor_ui.c"
 #include "gfx.c"
 #include "editor.c"
+#include "editor_view.c"
+#include "widget.c"

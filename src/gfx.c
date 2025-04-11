@@ -16,6 +16,12 @@ void gfx_fill_rect(struct gfx_state *gfx, SDL_FRect rect, Uint32 color)
     SDL_RenderFillRect(gfx->renderer, &rect);
 }
 
+void gfx_draw_rect(struct gfx_state *gfx, SDL_FRect rect, Uint32 color)
+{
+    SDL_SetRenderDrawColor(gfx->renderer, color >> 24, color >> 16, color >> 8, color);
+    SDL_RenderRect(gfx->renderer, &rect);
+}
+
 void gfx_draw_text(struct gfx_state *gfx, TTF_Font *font, const char *text, SDL_FPoint point, Uint32 color)
 {
     TTF_Text *ttf_text = TTF_CreateText(gfx->text_engine, font, text, 0);
@@ -25,6 +31,18 @@ void gfx_draw_text(struct gfx_state *gfx, TTF_Font *font, const char *text, SDL_
 
     TTF_DestroyText(ttf_text);
 }
+
+static void gfx_draw_aligned_text(struct gfx_state *gfx, TTF_Font *font, SDL_FRect dest, const char *text, float align_x, float align_y, uint32_t color)
+{
+    SDL_FPoint size = gfx_measure_text(gfx, font, text);
+
+    float x = dest.x + (dest.w - size.x)*align_x;
+    float y = dest.y + (dest.h - size.y)*align_y;
+
+    gfx_draw_text(gfx, font, text, (SDL_FPoint){x, y}, color);
+}
+
+
 
 SDL_FPoint gfx_measure_text(struct gfx_state *gfx, TTF_Font *font, const char *text)
 {

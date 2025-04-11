@@ -353,12 +353,12 @@ int buffer_marker_cmp(struct buffer_marker a, struct buffer_marker b)
 
 struct buffer_range buffer_smart_insert(struct buffer *buffer, struct smart_buffer_info *info, struct buffer_range range, const char *text)
 {
+    struct buffer_marker marker = range.from;
+
     if (!buffer_range_empty(range))
     {
-        buffer_remove(buffer, range);
+        marker = buffer_remove(buffer, range);
     }
-
-    struct buffer_marker marker = range.from;
 
     int alignment = info->tab_size - (marker.column % info->tab_size);
 

@@ -1,0 +1,92 @@
+#include "widget.h"
+
+struct widget_list widget_list_init()
+{
+    struct widget_list list = {0};
+    list.count = 0;
+    return list;
+}
+
+const char *widget_list_get_id_hovered_live(struct widget_list *list, SDL_FPoint point)
+{
+    for (int i = list->count - 1; i >= 0; i--)
+    {
+        struct widget *widget = &list->widgets[i];
+        if (SDL_PointInRectFloat(&point, &widget->rect))
+        {
+            return widget->id;
+        }
+    }
+    return NULL;
+}
+
+bool widget_list_handle_event(struct widget_list *list, SDL_Event *event)
+{
+    if (event->type == SDL_EVENT_MOUSE_MOTION)
+    {
+        list->id_hovered = widget_list_get_id_hovered_live(list, (SDL_FPoint){event->motion.x, event->motion.y});
+    }
+    else if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT)
+    {
+        list->id_focused = list->id_hovered;
+        list->mouse_pressed = true;
+    }
+        
+    return false;
+}
+
+char *alloc_id(struct widget_list *list, const char *id)
+{
+    if (list->id_buffer_len + strlen(id) + 1 > sizeof(list->id_buffer))
+    {
+        return NULL;
+    }
+
+    strcpy(list->id_buffer + list->id_buffer_len, id);
+    char *result = list->id_buffer + list->id_buffer_len;
+    list->id_buffer_len += strlen(id) + 1;
+    return result;
+}
+
+void widget_list_draw_debug(struct widget_list *list, TTF_Font *font, struct gfx_state *gfx)
+{
+    for (int i = 0; i < list->count; i++)
+    {
+        struct widget *widget = &list->widgets[i];
+
+        SDL_FRect rect = widget->rect;
+
+        uint32_t color = list->id_focused && strcmp(list->id_focused, widget->id) == 0 ? 0x00FF00FF : 0xFF0000FF;
+
+        gfx_draw_rect(gfx, rect, color);
+        // gfx_draw_text(gfx, font, widget->id, (SDL_FPoint){rect.x, rect.y}, 0xFFFFFFFF);
+    }
+}
+
+bool widget_is_hovered(struct widget_list *list, const char *id)
+{
+    return list->id_hovered && strcmp(list->id_hovered, id) == 0;
+}
+
+bool widget_is_clicked(struct widget_list *list, const char *id)
+{
+    return list->mouse_pressed && list->id_focused && strcmp(list->id_focused, id) == 0;
+}
+
+void widget_list_begin(struct widget_list *list)
+{
+    list->count = 0;
+    list->id_buffer_len = 0;
+}
+
+void widget_list_add(struct widget_list *list, const char *id, SDL_FRect rect)
+{
+    list->widgets[list->count].id = alloc_id(list, id);
+    list->widgets[list->count].rect = rect;
+    list->count++;
+}
+
+void widget_list_end(struct widget_list *list)
+{
+    list->mouse_pressed = false;
+}

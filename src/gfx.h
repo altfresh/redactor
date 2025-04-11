@@ -12,7 +12,9 @@ struct gfx_state {
 
 struct gfx_state gfx_start(SDL_Window *window, SDL_Renderer *renderer, TTF_TextEngine *text_engine);
 void gfx_fill_rect(struct gfx_state *gfx, SDL_FRect rect, Uint32 color);
+void gfx_draw_rect(struct gfx_state *gfx, SDL_FRect rect, Uint32 color);
 void gfx_draw_text(struct gfx_state *gfx, TTF_Font *font, const char *text, SDL_FPoint point, Uint32 color);
+void gfx_draw_aligned_text(struct gfx_state *gfx, TTF_Font *font, SDL_FRect dest, const char *text, float align_x, float align_y, uint32_t color);
 SDL_FPoint gfx_measure_text(struct gfx_state *gfx, TTF_Font *font, const char *text);
 
 #endif // RED_GFX_H
