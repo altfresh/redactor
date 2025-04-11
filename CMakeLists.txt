@@ -1,12 +1,18 @@
 cmake_minimum_required(VERSION 3.10)
 project(redactor)
 
-add_subdirectory(vendored/sdl EXCLUDE_FROM_ALL)
-add_subdirectory(vendored/sdl_ttf EXCLUDE_FROM_ALL)
+
+add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
+set(SDLTTF_VENDORED ON) 
+add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
+add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
 
 add_executable(${PROJECT_NAME} src/jumbo.c)
-target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3)
-target_link_libraries(${PROJECT_NAME} PRIVATE SDL3_ttf::SDL3_ttf)
+
+if(EMSCRIPTEN)
+  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets")
+endif()
 
 if(WIN32)
     add_custom_command(
@@ -20,5 +26,22 @@ if(WIN32)
         COMMAND "${CMAKE_COMMAND}" -E copy $<TARGET_FILE:SDL3_ttf::SDL3_ttf-shared> $<TARGET_FILE_DIR:${PROJECT_NAME}>
         VERBATIM
     )
+
+    add_custom_command(
+        TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy $<TARGET_FILE:SDL3_image::SDL3_image-shared> $<TARGET_FILE_DIR:${PROJECT_NAME}>
+        VERBATIM
+    )
 endif()
 
+# Copy assets
+# add_custom_command(
+#     TARGET ${PROJECT_NAME} POST_BUILD
+#     COMMAND "${CMAKE_COMMAND}" -E copy_directory assets $<TARGET_FILE_DIR:${PROJECT_NAME}>
+#     VERBATIM
+# )
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
+
+target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image)

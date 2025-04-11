@@ -2,11 +2,11 @@
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_rect.h"
 #include "SDL3/SDL_stdinc.h"
-#include "buffer.h"
 #include <stdio.h>
 #include <stdint.h>
-#include "editor.h"
+#include "SDL3_image/SDL_image.h"
 #include "editor_view.h"
+#include "logging.h"
 #include "widget.h"
 
 struct tab
@@ -20,7 +20,7 @@ struct red
     TTF_TextEngine *text_engine;
     TTF_Font *font_ui;
     TTF_Font *font_mono;
-    TTF_Font *font_icon;
+    SDL_Texture *icons;
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_FPoint scroll;
@@ -114,11 +114,56 @@ void alloc_tab(char *filename, char *content)
     GLB_red.tabs[GLB_red.tab_count].editor_view = editor_view_init(content, GLB_red.font_mono);
     GLB_red.tabs[GLB_red.tab_count].filename = filename;
     GLB_red.tab_count++;
+    GLB_red.tab_index = GLB_red.tab_count - 1;
+}
+
+void close_tab(int index)
+{
+    if (index < 0 || index >= GLB_red.tab_count)
+    {
+        return;
+    }
+
+    editor_view_deinit(&GLB_red.tabs[index].editor_view);
+    memmove(&GLB_red.tabs[index], &GLB_red.tabs[GLB_red.tab_count-1], sizeof(struct tab));
+    
+    GLB_red.tab_count--;
+    if (GLB_red.tab_index >= GLB_red.tab_count)
+    {
+        GLB_red.tab_index = GLB_red.tab_count - 1;
+    }
+}
+
+void save_tab(int index)
+{
+    if (index < 0 || index >= GLB_red.tab_count)
+    {
+        return;
+    }
+
+    FILE *f = fopen(GLB_red.tabs[index].filename, "wb");
+
+    for (int i = 0; i < GLB_red.tabs[index].editor_view.editor.buffer.line_count; i++)
+    {
+        struct buffer_line *line = &GLB_red.tabs[index].editor_view.editor.buffer.lines[i];
+        fwrite(line->data, 1, line->length, f);
+        if (i < GLB_red.tabs[index].editor_view.editor.buffer.line_count-1)
+        {
+            fwrite("\n", 1, 1, f);
+        }
+    }
+
+    fclose(f);  
 }
 
 char *read_file(char *filename)
 {
     FILE *f = fopen(filename, "rb");
+    if (!f)
+    {
+        return strdup("");
+    }
+
     fseek(f, 0, SEEK_END);
     int file_size = ftell(f);
     fseek(f, 0, SEEK_SET);
@@ -136,7 +181,6 @@ void red_init(
     TTF_TextEngine *text_engine,
     TTF_Font *font_ui,
     TTF_Font *font_mono,
-    TTF_Font *font_icon,
     int argc,
     char **argv
 )
@@ -144,10 +188,10 @@ void red_init(
     open_queue_mutex = SDL_CreateMutex();
     GLB_red.font_ui = font_ui;
     GLB_red.font_mono = font_mono;
-    GLB_red.font_icon = font_icon;
     GLB_red.text_engine = text_engine;
     GLB_red.window = window;
     GLB_red.renderer = renderer;
+    GLB_red.icons = IMG_LoadTexture(renderer, "assets/icons.png");
 
     SDL_SetWindowHitTest(GLB_red.window, red_hit_test, NULL);
 
@@ -169,7 +213,7 @@ void red_init(
 
 struct tab *get_current_tab()
 {
-    if (GLB_red.tab_index >= GLB_red.tab_count)
+    if (GLB_red.tab_index < 0 || GLB_red.tab_index >= GLB_red.tab_count)
     {
         return NULL;
     }
@@ -199,18 +243,57 @@ void red_add_char(char c)
     }
 }
 
-void red_keydown(SDL_Keycode keycode, bool ctrl)
+bool red_keydown(SDL_Keycode keycode, bool ctrl)
 {
     if (keycode == SDLK_G && ctrl)
     {
         GLB_red.line_number[0] = 0;
         GLB_red.line_number_len = 0;
         GLB_red.goto_line = !GLB_red.goto_line;
+        return true;
     }
+    else if (keycode == SDLK_W && ctrl)
+    {
+        close_tab(GLB_red.tab_index);
+        return true;
+    }
+    else if (keycode == SDLK_S && ctrl)
+    {
+        save_tab(GLB_red.tab_index);
+        return true;
+    }
+    return false;
 }
 
 void red_event(SDL_Event *event)
 {
+    switch (event->type)
+    {
+        case SDL_EVENT_KEY_DOWN:
+        {
+            SDL_Keycode keycode = event->key.key;
+            SDL_Keymod mod = SDL_GetModState();
+            bool ctrl = (mod & SDL_KMOD_CTRL);
+
+            if (red_keydown(keycode, ctrl))
+            {
+                return;
+            }
+            break;
+        }
+        case SDL_EVENT_TEXT_INPUT:
+        {
+            const char* text = event->text.text;
+            for (int i = 0; text[i]; i++)
+            {
+                red_add_char(text[i]);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+
     if (widget_list_handle_event(&GLB_red.widget_list, event))
     {
         return;
@@ -228,29 +311,7 @@ void red_event(SDL_Event *event)
         return;
     }
 
-    switch (event->type)
-    {
-        case SDL_EVENT_KEY_DOWN:
-        {
-            SDL_Keycode keycode = event->key.key;
-            SDL_Keymod mod = SDL_GetModState();
-            bool ctrl = (mod & SDL_KMOD_CTRL);
 
-            red_keydown(keycode, ctrl);
-            break;
-        }
-        case SDL_EVENT_TEXT_INPUT:
-        {
-            const char* text = event->text.text;
-            for (int i = 0; text[i]; i++)
-            {
-                red_add_char(text[i]);
-            }
-            break;
-        }
-        default:
-            break;
-    }
 }
 
 void utf8_codepoint_to_string(int codepoint, char *dst)
@@ -268,7 +329,12 @@ bool icon_button_pressed(struct gfx_state *gfx, int icon_codepoint, SDL_FRect bu
         gfx_fill_rect(gfx, button, 0x444444FF);
     }
     gfx_draw_rect(gfx, button, 0x444444FF);
-    gfx_draw_aligned_text(gfx, GLB_red.font_icon, button, icon_buf, 0.5, 0.5, 0xFFFFFFFF);
+
+    SDL_FRect icon_src = { 78*icon_codepoint, 0, 78, 76 };
+    SDL_FRect icon_dest = { button.x+(button.w-20)/2, button.y+(button.h-20)/2, 20, 20 };
+    SDL_SetTextureColorMod(GLB_red.icons, 0xAA, 0xAA, 0xAA);
+    SDL_RenderTexture(GLB_red.renderer, GLB_red.icons, &icon_src, &icon_dest);
+
     return widget_is_clicked(&GLB_red.widget_list, icon_buf);
 }
 
@@ -335,15 +401,16 @@ void red_draw()
     }
     gfx_draw_aligned_text(&gfx, GLB_red.font_ui, open_button, "Open", 0.5, 0.5, 0xFFFFFFFF);
 
-    if (icon_button_pressed(&gfx, 0xe8bb, close_button))
+    if (icon_button_pressed(&gfx, 0x2, close_button))
     {
+        log_info("Closing");
         exit(0);
     }
-    if (icon_button_pressed(&gfx, 0xe922, maximize_button))
+    if (icon_button_pressed(&gfx, 0x1, maximize_button))
     {
         SDL_MaximizeWindow(GLB_red.window);
     }
-    if (icon_button_pressed(&gfx, 0xe921, minimize_button))
+    if (icon_button_pressed(&gfx, 0x0, minimize_button))
     {
         SDL_MinimizeWindow(GLB_red.window);
     }

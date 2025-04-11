@@ -20,5 +20,6 @@ struct editor_view editor_view_init(const char *initial_text, TTF_Font *font);
 // Returns true if the event was handled
 bool editor_view_handle_event(struct editor_view *view, SDL_Event *event);
 void editor_view_draw(struct editor_view *view, struct gfx_state *gfx);
+void editor_view_deinit(struct editor_view *view);
 
 #endif // RED_EDITOR_VIEW_H 

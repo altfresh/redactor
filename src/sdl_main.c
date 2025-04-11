@@ -1,8 +1,10 @@
+#include "SDL3/SDL_video.h"
 #include <stdio.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
+#include <SDL3_image/SDL_image.h>
 #include "red.h"
 
 struct app_state
@@ -12,7 +14,6 @@ struct app_state
     TTF_TextEngine *text_engine;
     TTF_Font *font_ui;
     TTF_Font *font_code;
-    TTF_Font *font_icon;
 };
 
 void default_sdl_error_assert(bool test, const char *message)
@@ -31,24 +32,21 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     *appstate = SDL_malloc(sizeof(struct app_state));
     default_sdl_error_assert(*appstate != NULL, "Couldn't allocate memory for app state");
     struct app_state *state = (struct app_state *)*appstate;
-
     default_sdl_error_assert(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");
-    default_sdl_error_assert(SDL_CreateWindowAndRenderer("redactor", 1280, 720, SDL_WINDOW_BORDERLESS|SDL_WINDOW_RESIZABLE, &state->window, &state->renderer), "Couldn't create window/renderer");
+    default_sdl_error_assert(SDL_CreateWindowAndRenderer("redactor", 1280, 720, SDL_WINDOW_MOUSE_FOCUS|SDL_WINDOW_BORDERLESS|SDL_WINDOW_RESIZABLE, &state->window, &state->renderer), "Couldn't create window/renderer");
     default_sdl_error_assert(TTF_Init(), "Couldn't initialize SDL_ttf");
     state->text_engine = TTF_CreateRendererTextEngine(state->renderer);
     default_sdl_error_assert(state->text_engine, "Couldn't create text engine");
 
-    state->font_code = TTF_OpenFont("C:/Windows/Fonts/consola.ttf", 22);
+    state->font_code = TTF_OpenFont("assets/codefont.ttf", 22);
     default_sdl_error_assert(state->font_code, "Couldn't load font");
-    state->font_ui = TTF_OpenFont("C:/Windows/Fonts/segoeui.ttf", 20);
+    state->font_ui = TTF_OpenFont("assets/uifont.ttf", 20);
     default_sdl_error_assert(state->font_ui, "Couldn't load font");
-    state->font_icon = TTF_OpenFont("C:/Windows/Fonts/segmdl2.ttf", 16);
-    default_sdl_error_assert(state->font_icon, "Couldn't load font");
     SDL_SetRenderDrawBlendMode(state->renderer, SDL_BLENDMODE_BLEND);
     SDL_StartTextInput(state->window);
     SDL_SetWindowMinimumSize(state->window, 400, 200);
     red_init(
-        state->window, state->renderer, state->text_engine, state->font_ui, state->font_code, state->font_icon, argc, argv
+        state->window, state->renderer, state->text_engine, state->font_ui, state->font_code, argc, argv
     );
 
     

@@ -234,4 +234,9 @@ void editor_view_draw(struct editor_view *view, struct gfx_state *gfx)
     struct text_editor_ui_data data = editor_view_get_ui_data(view, gfx);
     struct scroll_underscan underscan = { 100, 100 };
     text_editor_ui_draw(&data);
-} 
+}
+
+void editor_view_deinit(struct editor_view *view)
+{
+    editor_deinit(&view->editor);
+}

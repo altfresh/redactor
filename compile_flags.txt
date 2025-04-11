@@ -2,3 +2,5 @@
 vendored/SDL/include
 -I
 vendored/SDL_ttf/include
+-I
+vendored/SDL_image/include

@@ -50,10 +50,9 @@ void red_init(
     TTF_TextEngine *text_engine,
     TTF_Font *font_ui,
     TTF_Font *font_mono,
-    TTF_Font *font_icon,
-    int argc, char **argv
+    int argc,
+    char **argv
 );
-
 void red_event(SDL_Event *event);
 
 void red_draw();

@@ -32,7 +32,7 @@ void gfx_draw_text(struct gfx_state *gfx, TTF_Font *font, const char *text, SDL_
     TTF_DestroyText(ttf_text);
 }
 
-static void gfx_draw_aligned_text(struct gfx_state *gfx, TTF_Font *font, SDL_FRect dest, const char *text, float align_x, float align_y, uint32_t color)
+void gfx_draw_aligned_text(struct gfx_state *gfx, TTF_Font *font, SDL_FRect dest, const char *text, float align_x, float align_y, uint32_t color)
 {
     SDL_FPoint size = gfx_measure_text(gfx, font, text);
 
@@ -41,8 +41,6 @@ static void gfx_draw_aligned_text(struct gfx_state *gfx, TTF_Font *font, SDL_FRe
 
     gfx_draw_text(gfx, font, text, (SDL_FPoint){x, y}, color);
 }
-
-
 
 SDL_FPoint gfx_measure_text(struct gfx_state *gfx, TTF_Font *font, const char *text)
 {

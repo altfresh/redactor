@@ -52,3 +52,12 @@ cmake --build .
 ```bash
 ./build/redactor
 ```
+
+## Building for Web
+
+```bash
+mkdir build-web
+cd build-web
+emcmake cmake ..
+emmake make
+```

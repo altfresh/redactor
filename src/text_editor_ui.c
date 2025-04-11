@@ -2,6 +2,7 @@
 #include "SDL3/SDL_rect.h"
 #include "gfx.h"
 #include <stdio.h>
+#include <math.h>
 
 struct render_info {
     int from;
