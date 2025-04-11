@@ -142,7 +142,7 @@ void editor_pop_state(struct editor *editor)
     }
     else
     {
-        buffer_insert(&editor->buffer, state.range.from, state.text);
+        buffer_insert(&editor->buffer, state.range.to, state.text);
     }
 
     editor->range = state.range;
