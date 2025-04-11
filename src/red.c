@@ -337,7 +337,7 @@ void red_draw()
 
     if (icon_button_pressed(&gfx, 0xe8bb, close_button))
     {
-        SDL_Quit();
+        exit(0);
     }
     if (icon_button_pressed(&gfx, 0xe922, maximize_button))
     {
