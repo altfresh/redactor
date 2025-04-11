@@ -38,6 +38,9 @@ Redactor is a multimedia text editor written in C using SDL3. It's intended to b
   - Text selection highlighting
   - Line number display
 
+- **Web Support**
+  - Currently it simply works pretty much the same as the native version. I'm planning to make the web version to be a minimal version of the editor that you can use for code block embeds, basic editing, e.t.c. The core idea is that it will have a button to open the editor in the desktop version.
+
 ## Building & Running
 
 Use Cmake to build the project.
