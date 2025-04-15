@@ -4,13 +4,14 @@
 #include <stdlib.h>
 #include <time.h>
 
-struct editor_view editor_view_init(const char *initial_text, TTF_Font *font)
+struct editor_view editor_view_init(const char *initial_text, TTF_Font *font, struct config config)
 {
     struct editor_view view = { 0 };
     view.scroll = (SDL_FPoint){0, 0};
     view.show_lines = true;
     view.editor = editor_init(initial_text);
     view.font = font;
+    view.config = config;
     return view;
 }
 
@@ -25,12 +26,13 @@ struct text_editor_ui_data editor_view_get_ui_data(struct editor_view *view, str
         .show_lines = view->show_lines,
         .gfx = gfx,
         .colorscheme = {
-            .background = 0x222222FF,
-            .text = 0xEEEEEEFF,
-            .line_numbers = 0xAAAAAAFF,
-            .cursor = view->focused ? 0x99EEFFFF : 0x666666FF,
-            .border = 0x333333FF,
-            .selection = 0x333333FF,
+            .background = view->config.colorscheme.background_secondary,
+            .text = view->config.colorscheme.foreground_active,
+            .line_numbers = view->config.colorscheme.line_number,
+            .cursor = view->focused ? view->config.colorscheme.cursor_focused : view->config.colorscheme.cursor_unfocused,
+            .border = view->config.colorscheme.highlight_secondary,
+            .selection = view->config.colorscheme.selection,
+            .tint = view->config.colorscheme.tint_secondary,
         }
     };
 }
@@ -230,7 +232,7 @@ bool editor_view_handle_event(struct editor_view *view, SDL_Event *event) {
 
 void editor_view_draw(struct editor_view *view, struct gfx_state *gfx)
 {
-    gfx_fill_rect(gfx, view->dest, 0x222222FF);
+    gfx_fill_rect(gfx, view->dest, view->config.colorscheme.background_secondary);
     struct text_editor_ui_data data = editor_view_get_ui_data(view, gfx);
     struct scroll_underscan underscan = { 100, 100 };
     text_editor_ui_draw(&data);

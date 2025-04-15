@@ -94,7 +94,7 @@ struct buffer_marker text_editor_ui_map_point(struct text_editor_ui_data *data, 
 static void draw_number_line(struct text_editor_ui_data *data, struct render_info info)
 {
     // Draw line separator
-    gfx_fill_rect(data->gfx, (SDL_FRect){data->dest.x + info.line_column_width, data->dest.y, 1, data->dest.h}, 0x333333FF);
+    gfx_fill_rect(data->gfx, (SDL_FRect){data->dest.x + info.line_column_width, data->dest.y, 1, data->dest.h}, data->colorscheme.border);
 
     float offs_y = info.offs_y;
     for (int i = info.from; i < info.to; i++)
@@ -102,7 +102,7 @@ static void draw_number_line(struct text_editor_ui_data *data, struct render_inf
         char line_number_str[16] = { 0 };
         snprintf(line_number_str, sizeof(line_number_str), "%d", i + 1);
         SDL_FRect rect = { data->dest.x, offs_y + (i - info.from) * data->line_height, info.line_column_width-20, data->line_height };
-        gfx_draw_aligned_text(data->gfx, data->font, rect, line_number_str, 1, 0.5, 0xCCCCCCFF);
+        gfx_draw_aligned_text(data->gfx, data->font, rect, line_number_str, 1, 0.5, data->colorscheme.line_numbers);
     }
 }
 
@@ -176,7 +176,7 @@ void text_editor_ui_draw(struct text_editor_ui_data *data)
     struct buffer_range range = buffer_normalize_range(data->range);
     for (int i = range.from.line; i <= range.to.line; i++)
     {
-        gfx_fill_rect(data->gfx, (SDL_FRect){data->dest.x, info.offs_y + (i-info.from) * data->line_height, data->dest.w, data->line_height}, 0xFFFFFF05);
+        gfx_fill_rect(data->gfx, (SDL_FRect){data->dest.x, info.offs_y + (i-info.from) * data->line_height, data->dest.w, data->line_height}, data->colorscheme.tint);
     }   
 
     if (data->show_lines)

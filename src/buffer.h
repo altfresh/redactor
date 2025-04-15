@@ -16,9 +16,9 @@ struct buffer_range {
 
 struct buffer_line {
     char *data;
-    int size;
+    size_t size;
     // UTF8 Length
-    int length;
+    size_t length;
 };
 
 struct buffer {

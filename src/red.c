@@ -8,6 +8,7 @@
 #include "editor_view.h"
 #include "logging.h"
 #include "widget.h"
+#include "config.h"
 
 struct tab
 {
@@ -17,6 +18,7 @@ struct tab
 
 struct red
 {
+    struct config config;
     TTF_TextEngine *text_engine;
     TTF_Font *font_ui;
     TTF_Font *font_mono;
@@ -100,7 +102,7 @@ SDL_HitTestResult red_hit_test(SDL_Window *win, const SDL_Point *area, void *dat
     if (dir_x ==  1 && dir_y ==  1) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
     if (dir_x == -1 && dir_y ==  1) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
 
-    const char *id = widget_list_get_id_hovered_live(&GLB_red.widget_list, (SDL_FPoint){area->x, area->y});
+    const char *id = widget_list_get_id_hovered_live(&GLB_red.widget_list, (SDL_FPoint){(float)area->x, (float)area->y});
     if (id && strcmp(id, "title_bar") == 0)
     {
         return SDL_HITTEST_DRAGGABLE;
@@ -111,7 +113,7 @@ SDL_HitTestResult red_hit_test(SDL_Window *win, const SDL_Point *area, void *dat
 
 void alloc_tab(char *filename, char *content)
 {
-    GLB_red.tabs[GLB_red.tab_count].editor_view = editor_view_init(content, GLB_red.font_mono);
+    GLB_red.tabs[GLB_red.tab_count].editor_view = editor_view_init(content, GLB_red.font_mono, GLB_red.config);
     GLB_red.tabs[GLB_red.tab_count].filename = filename;
     GLB_red.tab_count++;
     GLB_red.tab_index = GLB_red.tab_count - 1;
@@ -181,17 +183,19 @@ void red_init(
     TTF_TextEngine *text_engine,
     TTF_Font *font_ui,
     TTF_Font *font_mono,
+    struct config config,
     int argc,
     char **argv
 )
 {
     open_queue_mutex = SDL_CreateMutex();
+    GLB_red.config = config;
     GLB_red.font_ui = font_ui;
     GLB_red.font_mono = font_mono;
     GLB_red.text_engine = text_engine;
     GLB_red.window = window;
     GLB_red.renderer = renderer;
-    GLB_red.icons = IMG_LoadTexture(renderer, "assets/icons.png");
+    GLB_red.icons = IMG_LoadTexture(renderer, config.resources.icons);
 
     SDL_SetWindowHitTest(GLB_red.window, red_hit_test, NULL);
 
@@ -310,8 +314,6 @@ void red_event(SDL_Event *event)
     {
         return;
     }
-
-
 }
 
 void utf8_codepoint_to_string(int codepoint, char *dst)
@@ -330,8 +332,8 @@ bool icon_button_pressed(struct gfx_state *gfx, int icon_codepoint, SDL_FRect bu
     }
     gfx_draw_rect(gfx, button, 0x444444FF);
 
-    SDL_FRect icon_src = { 78*icon_codepoint, 0, 78, 76 };
-    SDL_FRect icon_dest = { button.x+(button.w-20)/2, button.y+(button.h-20)/2, 20, 20 };
+    SDL_FRect icon_src = { 78.0f*icon_codepoint, 0, 78.0f, 76.0f };
+    SDL_FRect icon_dest = { button.x+(button.w-20)/2, button.y+(button.h-20)/2, 20.0f, 20.0f };
     SDL_SetTextureColorMod(GLB_red.icons, 0xAA, 0xAA, 0xAA);
     SDL_RenderTexture(GLB_red.renderer, GLB_red.icons, &icon_src, &icon_dest);
 
@@ -376,13 +378,13 @@ void red_draw()
     int window_width, window_height;
     SDL_GetWindowSize(GLB_red.window, &window_width, &window_height);
 
-    SDL_FRect screen = { 0, 0, window_width, window_height };
-    SDL_FRect title_bar = { 0, 0, window_width, 48 };
-    SDL_FRect editor_view_rect = { 0, 48, window_width, window_height-48 };
-    SDL_FRect open_button = { 20, 8, 100, title_bar.h-8 };
-    SDL_FRect close_button = { window_width-48, 0, 48, 48 };
-    SDL_FRect maximize_button = { window_width-48-47, 0, 48, 48 };
-    SDL_FRect minimize_button = { window_width-48-47-47, 0, 48, 48 };
+    SDL_FRect screen = { 0, 0, (float)window_width, (float)window_height };
+    SDL_FRect title_bar = { 0, 0, (float)window_width, 48.0f };
+    SDL_FRect editor_view_rect = { 0, 48.0f, (float)window_width, (float)window_height-48.0f };
+    SDL_FRect open_button = { 20.0f, 8.0f, 100.0f, title_bar.h-8.0f };
+    SDL_FRect close_button = { (float)window_width-48.0f, 0, 48.0f, 48.0f };
+    SDL_FRect maximize_button = { (float)window_width-48.0f-47.0f, 0, 48.0f, 48.0f };
+    SDL_FRect minimize_button = { (float)window_width-48.0f-47.0f-47.0f, 0, 48.0f, 48.0f };
 
     widget_list_add(&GLB_red.widget_list, "title_bar", title_bar);
 
@@ -430,24 +432,22 @@ void red_draw()
         widget_list_add(&GLB_red.widget_list, title, tab);
         if (widget_is_hovered(&GLB_red.widget_list, title))
         {
-            gfx_fill_rect(&gfx, tab, 0x444444FF);
+            gfx_fill_rect(&gfx, tab, GLB_red.config.colorscheme.highlight_primary);
         }
         if (widget_is_clicked(&GLB_red.widget_list, title))
         {
             GLB_red.tab_index = i;
         }
 
-        uint32_t color = 0x333333FF;
-        if (i == GLB_red.tab_index) color = 0x222222FF;
+        uint32_t color = i == GLB_red.tab_index ? GLB_red.config.colorscheme.background_secondary : GLB_red.config.colorscheme.background_primary;
 
         gfx_fill_rect(&gfx, tab, color);
  
-        color = 0x444444FF;
+        color = GLB_red.config.colorscheme.highlight_primary;
 
         gfx_draw_rect(&gfx, tab, color);       
 
-        color = 0xCCCCCCFF;
-        if (i == 0) color = 0xEEEEEEFF;
+        color = i == GLB_red.tab_index ? GLB_red.config.colorscheme.foreground_active : GLB_red.config.colorscheme.foreground_inactive;
 
         gfx_draw_aligned_text(&gfx, GLB_red.font_ui, tab, title, 0.5, 0.5, color);
         x += tab_width + 20;
@@ -461,8 +461,7 @@ void red_draw()
         editor_view_draw(editor_view, &gfx);
     }
 
-    gfx_draw_rect(&gfx, screen, 0x444444FF);
+    gfx_draw_rect(&gfx, screen, GLB_red.config.colorscheme.highlight_primary);
 
     widget_list_end(&GLB_red.widget_list);
-    // widget_list_draw_debug(&GLB_red.widget_list, GLB_red.font_ui, &gfx);
 }

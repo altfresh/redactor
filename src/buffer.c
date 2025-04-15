@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <vcruntime.h>
 #include "buffer.h"
 #include "red.h"
 
@@ -33,10 +34,10 @@ static void remove_line(struct buffer *buffer, int at)
     buffer->line_count -= 1;
 }
 
-static int utf8_strlen(const char *l) 
+static size_t utf8_strlen(const char *l) 
 {
-    int len = strlen(l);
-    int ulen = 0;
+    size_t len = strlen(l);
+    size_t ulen = 0;
     while (utf8_get(&l, &len))
         ulen++;
     return ulen;
@@ -64,14 +65,14 @@ static struct buffer_marker sanitize_marker(struct buffer *buffer, struct buffer
     if (marker.line < 0)
         marker.line = 0;
     else if (marker.line >= buffer->line_count)
-        marker.line = buffer->line_count-1;
+        marker.line = (int)(buffer->line_count-1);
 
-    int ulen = utf8_strlen(buffer->lines[marker.line].data);
+    size_t ulen = utf8_strlen(buffer->lines[marker.line].data);
 
     if (marker.column < 0)
         marker.column = 0;
     else if (marker.column > ulen)
-        marker.column = ulen;
+        marker.column = (int)ulen;
     return marker;
 }
 

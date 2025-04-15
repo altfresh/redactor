@@ -6,6 +6,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <SDL3_image/SDL_image.h>
 #include "red.h"
+#include "config.h"
 
 struct app_state
 {
@@ -27,6 +28,8 @@ void default_sdl_error_assert(bool test, const char *message)
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
+    struct config config = get_default_config();
+
     SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
     
     *appstate = SDL_malloc(sizeof(struct app_state));
@@ -38,15 +41,15 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     state->text_engine = TTF_CreateRendererTextEngine(state->renderer);
     default_sdl_error_assert(state->text_engine, "Couldn't create text engine");
 
-    state->font_code = TTF_OpenFont("assets/codefont.ttf", 22);
+    state->font_code = TTF_OpenFont(config.resources.font_mono, 22);
     default_sdl_error_assert(state->font_code, "Couldn't load font");
-    state->font_ui = TTF_OpenFont("assets/uifont.ttf", 20);
+    state->font_ui = TTF_OpenFont(config.resources.font_ui, 20);
     default_sdl_error_assert(state->font_ui, "Couldn't load font");
     SDL_SetRenderDrawBlendMode(state->renderer, SDL_BLENDMODE_BLEND);
     SDL_StartTextInput(state->window);
     SDL_SetWindowMinimumSize(state->window, 400, 200);
     red_init(
-        state->window, state->renderer, state->text_engine, state->font_ui, state->font_code, argc, argv
+        state->window, state->renderer, state->text_engine, state->font_ui, state->font_code, config, argc, argv
     );
 
     

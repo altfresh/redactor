@@ -7,3 +7,4 @@
 #include "editor.c"
 #include "editor_view.c"
 #include "widget.c"
+#include "config.c"

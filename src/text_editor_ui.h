@@ -12,6 +12,7 @@ struct text_editor_colorscheme {
     uint32_t cursor;
     uint32_t border;
     uint32_t selection;
+    uint32_t tint;
 };
 
 struct text_editor_ui_data {
