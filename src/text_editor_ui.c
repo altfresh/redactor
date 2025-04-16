@@ -41,10 +41,10 @@ void text_editor_set_scroll(struct text_editor_ui_data *data, SDL_FPoint scroll)
 
 static void _get_visible_range(struct text_editor_ui_data *data, int *from, int *to)
 {
-    *from = data->scroll.y / data->line_height - 1;
-    *to = (data->scroll.y + data->dest.h) / data->line_height + 1;
+    *from = (int)(data->scroll.y / data->line_height - 1);
+    *to = (int)((data->scroll.y + data->dest.h) / data->line_height + 1);
     if (*from < 0) *from = 0;
-    if (*to > data->buffer->line_count) *to = data->buffer->line_count;
+    if (*to > data->buffer->line_count) *to = (int)data->buffer->line_count;
 }
 
 static struct render_info _get_render_info(struct text_editor_ui_data *data)
@@ -60,7 +60,7 @@ static struct render_info _get_render_info(struct text_editor_ui_data *data)
     }
 
     _get_visible_range(data, &info.from, &info.to);
-    info.offs_y = data->dest.y - fmod(data->scroll.y, data->line_height);
+    info.offs_y = data->dest.y - fmodf(data->scroll.y, data->line_height);
     info.offs_x = data->dest.x;
     return info;
 }
@@ -71,14 +71,14 @@ struct buffer_marker text_editor_ui_map_point(struct text_editor_ui_data *data, 
 
     struct render_info info = _get_render_info(data);
 
-    int line = (point.y - info.offs_y) / data->line_height + info.from;
+    int line = (int)((point.y - info.offs_y) / data->line_height) + info.from;
     int column = 0;
 
     float rel_x = point.x - (data->dest.x + info.line_column_width);
 
     if (line < 0) line = 0;
-    if (line >= data->buffer->line_count) line = data->buffer->line_count - 1;
-
+    if (line >= (int)data->buffer->line_count) line = (int)data->buffer->line_count - 1;
+    
     // get the line and continously measure the width of the line until it's greater than rel_x
     for (int i = 0; i < data->buffer->lines[line].length; i++)
     {
@@ -113,7 +113,7 @@ void clip_rect_f(struct gfx_state *gfx, SDL_FRect *rect)
         SDL_SetRenderClipRect(gfx->renderer, NULL);
         return;
     }
-    SDL_Rect r = { rect->x, rect->y, rect->w, rect->h };
+    SDL_Rect r = { (int)rect->x, (int)rect->y, (int)rect->w, (int)rect->h };
     SDL_SetRenderClipRect(gfx->renderer, &r);
 }
 

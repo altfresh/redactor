@@ -21,9 +21,9 @@ struct widget_info
 struct widget_list
 {
     char id_buffer[1024];
-    int id_buffer_len;
+    size_t id_buffer_len;
     struct widget widgets[WIDGETS_MAX];
-    int count;
+    size_t count;
 
     bool mouse_pressed;
 

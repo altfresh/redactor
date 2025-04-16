@@ -13,10 +13,10 @@ static inline int utf8_glyphlen(const char *s_)
 
 static inline int utf8_get(const char **const restrict s_, size_t *restrict max)
 {
-    const static int class[32] = { 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,2,2,2,2,3,3,4,5 };
+    const static size_t class[32] = { 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,2,2,2,2,3,3,4,5 };
     unsigned char *s = (unsigned char*)*s_;
     int c = 0;
-    int cl = class[*s>>3];
+    size_t cl = class[*s>>3];
     if (cl > *max) {
         return 0;
     }

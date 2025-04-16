@@ -1,7 +1,6 @@
-#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include <vcruntime.h>
+#include <stdint.h>
 #include "buffer.h"
 #include "red.h"
 
@@ -23,6 +22,7 @@ static void insert_line(struct buffer *buffer, int at)
     add_line(buffer);
     memmove(buffer->lines+at+1, buffer->lines+at, sizeof(struct buffer_line)*(buffer->line_count-at-1));
     buffer->lines[at].data = calloc(1, LINE_REALLOC_PERIOD+1 /* plus sentinel */);
+    buffer->lines[at].length = 0;
     buffer->lines[at].size = 0;
 }
 
@@ -55,8 +55,10 @@ static void line_put_at(struct buffer_line *line, int at, int c)
 
 static void line_write_at(struct buffer_line *line, int at, const char *s) 
 {
-    while (*s)
-        line_put_at(line, at++, *s++);
+    for (int i = 0; s[i]; i++)
+    {
+        line_put_at(line, at++, s[i]);
+    }
     line->length = utf8_strlen(line->data);
 }
 
@@ -102,12 +104,12 @@ static struct buffer_marker utify_marker(struct buffer *buffer, struct buffer_ma
 {
     const char *line = buffer->lines[marker.line].data;
     const char *line_original = line;
-    int max = buffer->lines[marker.line].size;
+    size_t max = buffer->lines[marker.line].size;
 
     while (marker.column-- && utf8_get(&line, &max)) 
         ;
 
-    marker.column = line - line_original;
+    marker.column = (int)(line - line_original);
     return marker;
 }
 
@@ -178,15 +180,16 @@ struct buffer_marker buffer_remove(struct buffer *buffer, struct buffer_range ra
 }
 
 // FIXME: SLOW!
-struct buffer_marker buffer_insert(struct buffer *buffer, struct buffer_marker marker, const char *text)
+struct buffer_marker buffer_insert_2(struct buffer *buffer, struct buffer_marker marker, const char *text, int alignment)
 {
     buffer->dirty = true;
     struct buffer_marker test_marker = sanitize_marker(buffer, marker);
     marker = utify_marker(buffer, test_marker);
-    int sl = utf8_strlen(text);
+    size_t sl = utf8_strlen(text);
     char c;
     while ((c = *text++)) {
-        if (c == '\r') {
+        if (c == '\r')
+        {
             // Temporary?
             sl -= 1;
         }
@@ -202,26 +205,36 @@ struct buffer_marker buffer_insert(struct buffer *buffer, struct buffer_marker m
             marker.column = 0;
             sl = utf8_strlen(text);
         }
-        else {
+        else if (c == '\t')
+        {
+            char s[] = { ' ', 0 };
+            for (int j = 0; j < alignment; j++)
+            {
+                line_write_at(&buffer->lines[marker.line], marker.column++, s);
+            }
+        }
+        else
+        {
             char s[] = {c, 0};
             line_write_at(&buffer->lines[marker.line], marker.column++, s);
         }
     }
     
-    if (test_marker.line == marker.line)
-        marker.column = test_marker.column+sl;
-    else 
-        marker.column = sl;
     return marker;
 }
 
-static int range_length(struct buffer *buffer, struct buffer_range range)
+struct buffer_marker buffer_insert(struct buffer *buffer, struct buffer_marker marker, const char *text)
+{
+    return buffer_insert_2(buffer, marker, text, 8);
+}
+
+static size_t range_length(struct buffer *buffer, struct buffer_range range)
 {
     if (range.from.line == range.to.line) {
         return range.to.column - range.from.column;
     }
     else {
-        int length = buffer->lines[range.from.line].size-range.from.column+range.to.column;
+        size_t length = buffer->lines[range.from.line].size-range.from.column+range.to.column;
         for (int i = range.from.line+1; i < range.to.line; i++) {
             length += buffer->lines[i].size;
         }
@@ -235,8 +248,8 @@ char *buffer_get_range(struct buffer *buffer, struct buffer_range range)
     int overline = swap_ranges(range).to.line > buffer->line_count;
     range = utify_range(buffer, sanitize_range(buffer, range));
 
-    int range_len = range_length(buffer, range);
-    int buf_len = range_len+(range.to.line-range.from.line)+2;
+    size_t range_len = range_length(buffer, range);
+    size_t buf_len = range_len+(range.to.line-range.from.line)+2;
     char *buf = malloc(buf_len);
     *buf = 0;
     char *cur = buf;
@@ -276,7 +289,7 @@ int buffer_get_char(struct buffer *buffer, struct buffer_marker at)
     } else if (at.column > buffer->lines[at.line].size)
         return 0;
     at = utify_marker(buffer, at);
-    int max = buffer->lines[at.line].size-at.column;
+    size_t max = buffer->lines[at.line].size-at.column;
     const char *l = &buffer->lines[at.line].data[at.column];
     return utf8_get(&l, &max);
 }
@@ -293,7 +306,7 @@ struct buffer_marker buffer_move_marker_(struct buffer *buffer, struct buffer_ma
     marker = sanitize_marker(buffer, marker);
     if (marker.column == 0 && hor < 0 && marker.line > 0) {
         marker.line--;
-        marker.column = buffer->lines[marker.line].length;
+        marker.column = (int)buffer->lines[marker.line].length;
         return buffer_move_marker_(buffer, marker, hor+1, 0);
     } else if (marker.line < buffer->line_count-1 && marker.column >= buffer->lines[marker.line].length && hor > 0) {
         marker.line++;
@@ -323,7 +336,7 @@ void buffer_deinit(struct buffer *buffer)
 int buffer_line_length(struct buffer *buffer, int line)
 {
     if (line >= 0 && line < buffer->line_count) {
-        return utf8_strlen(buffer->lines[line].data);
+        return (int)utf8_strlen(buffer->lines[line].data);
     } else {
         return 0;
     }
@@ -363,22 +376,7 @@ struct buffer_range buffer_smart_insert(struct buffer *buffer, struct smart_buff
 
     int alignment = info->tab_size - (marker.column % info->tab_size);
 
-    for (int i = 0; text[i]; i++)
-    {
-        if (text[i] == '\t')
-        {
-            // TODO: make the size not fixed
-            char s[32] = { 0 };
-            for (int j = 0; j < alignment; j++)
-                s[j] = ' ';
-            marker = buffer_insert(buffer, marker, s);
-        }
-        else
-        {
-            char s[2] = { text[i], 0 };
-            marker = buffer_insert(buffer, marker, s);
-        }
-    }
+    marker = buffer_insert_2(buffer, marker, text, alignment);
 
     return buffer_range_from_marker(buffer, marker);
 }
@@ -400,8 +398,9 @@ struct buffer_range buffer_smart_remove(struct buffer *buffer, struct smart_buff
 
     // TODO: Get rid of allocations
     char *pretext = buffer_get_range(buffer, pretext_range);
-    int pretext_len = strlen(pretext);
-    for (int i = 0; i < pretext_len; i++)
+    size_t pretext_len = strlen(pretext);
+    
+    for (size_t i = 0; i < pretext_len; i++)
     {
         if (pretext[i] != ' ')
         {

@@ -150,12 +150,14 @@ void editor_pop_state(struct editor *editor)
 
 char *_copy_under_cursor(struct editor *editor)
 {
-    if (buffer_range_empty(editor->range))
+    struct buffer_range range = editor->range;
+
+    if (buffer_range_empty(range))
     {
-        editor->range.from = buffer_move_marker(&editor->buffer, editor->range.from, -1, 0);
+        range.from = buffer_move_marker(&editor->buffer, range.from, -1, 0);
     }
 
-    return buffer_get_range(&editor->buffer, editor->range);
+    return buffer_get_range(&editor->buffer, range);
 }
 
 char *_copy_string(char *str)
@@ -214,8 +216,8 @@ void editor_do_command(struct editor *editor, struct editor_command command)
         case EDITOR_COMMAND_SELECT_ALL:
             editor->range = buffer_range_from_marker(&editor->buffer, (struct buffer_marker){0, 0});
             editor->range.to = (struct buffer_marker){
-                .line = editor->buffer.line_count - 1,
-                .column = editor->buffer.lines[editor->buffer.line_count - 1].length,
+                .line = (int)editor->buffer.line_count - 1,
+                .column = (int)editor->buffer.lines[editor->buffer.line_count - 1].length,
             };
             break;
     }

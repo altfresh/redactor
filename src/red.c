@@ -6,9 +6,11 @@
 #include <stdint.h>
 #include "SDL3_image/SDL_image.h"
 #include "editor_view.h"
+#include "gfx.h"
 #include "logging.h"
 #include "widget.h"
 #include "config.h"
+#include "fs.h"
 
 struct tab
 {
@@ -35,6 +37,11 @@ struct red
     struct tab tabs[10];
     int tab_count;
     int tab_index;
+
+    char *current_dir;
+    bool is_tree_view_enabled;
+    bool is_root_collapsed;
+    struct fs_entry_list file_tree;
 
     struct widget_list widget_list;
 };
@@ -200,11 +207,21 @@ void red_init(
     SDL_SetWindowHitTest(GLB_red.window, red_hit_test, NULL);
 
     if (argc >= 2) {
-        for (int i = 1; i < argc; i++)
+        if (fs_isdir(argv[1])) 
         {
-            char *file_data = read_file(argv[i]);
-            alloc_tab(argv[i], file_data);
-            free(file_data);
+            GLB_red.current_dir = strdup(argv[1]);
+            GLB_red.is_tree_view_enabled = true;
+            struct fs_entry_list list = fs_listdir(argv[1]);
+            GLB_red.file_tree = list;
+        }
+        else
+        {
+            for (int i = 1; i < argc; i++)
+            {            
+                char *file_data = read_file(argv[i]);
+                alloc_tab(argv[i], file_data);
+                free(file_data);
+            }
         }
     }
     else
@@ -378,10 +395,23 @@ void red_draw()
     int window_width, window_height;
     SDL_GetWindowSize(GLB_red.window, &window_width, &window_height);
 
+    float editor_offset = 0.0f;
+    float tab_offset = 70.0f;
+    if (GLB_red.is_tree_view_enabled)
+    {
+        editor_offset = tab_offset = 340.0f;
+        tab_offset += 20.0f;
+    }
+    if (!GLB_red.current_dir)
+    {
+        tab_offset = 20.0f;
+    }
+
     SDL_FRect screen = { 0, 0, (float)window_width, (float)window_height };
     SDL_FRect title_bar = { 0, 0, (float)window_width, 48.0f };
-    SDL_FRect editor_view_rect = { 0, 48.0f, (float)window_width, (float)window_height-48.0f };
-    SDL_FRect open_button = { 20.0f, 8.0f, 100.0f, title_bar.h-8.0f };
+    SDL_FRect editor_view_rect = { editor_offset, 48.0f, (float)window_width-editor_offset, (float)window_height-48.0f };
+    SDL_FRect open_button = { tab_offset, 8.0f, 100.0f, title_bar.h-8.0f };
+    SDL_FRect sidebar_button = { 0.0f, 0.0f, 48.0f, 48.0f };
     SDL_FRect close_button = { (float)window_width-48.0f, 0, 48.0f, 48.0f };
     SDL_FRect maximize_button = { (float)window_width-48.0f-47.0f, 0, 48.0f, 48.0f };
     SDL_FRect minimize_button = { (float)window_width-48.0f-47.0f-47.0f, 0, 48.0f, 48.0f };
@@ -401,8 +431,12 @@ void red_draw()
     {
         SDL_ShowOpenFileDialog(red_open_file_dialog_callback, NULL, GLB_red.window, NULL, 0, NULL, true);
     }
-    gfx_draw_aligned_text(&gfx, GLB_red.font_ui, open_button, "Open", 0.5, 0.5, 0xFFFFFFFF);
+    gfx_draw_aligned_text(&gfx, GLB_red.font_ui, open_button, "+", 0.5, 0.5, 0xFFFFFFFF);
 
+    if (GLB_red.current_dir && icon_button_pressed(&gfx, GLB_red.is_tree_view_enabled ? 0x3 : 0x4, sidebar_button))
+    {
+        GLB_red.is_tree_view_enabled = !GLB_red.is_tree_view_enabled;
+    }
     if (icon_button_pressed(&gfx, 0x2, close_button))
     {
         log_info("Closing");
@@ -417,7 +451,7 @@ void red_draw()
         SDL_MinimizeWindow(GLB_red.window);
     }
 
-    float x = 140;
+    float x = tab_offset + open_button.w + 10.0f;
     for (int i = 0; i < GLB_red.tab_count; i++)
     {
         char title[100];
@@ -450,7 +484,60 @@ void red_draw()
         color = i == GLB_red.tab_index ? GLB_red.config.colorscheme.foreground_active : GLB_red.config.colorscheme.foreground_inactive;
 
         gfx_draw_aligned_text(&gfx, GLB_red.font_ui, tab, title, 0.5, 0.5, color);
-        x += tab_width + 20;
+        x += tab_width + 10;
+    }
+
+
+    if (GLB_red.is_tree_view_enabled && GLB_red.current_dir)
+    {
+        SDL_FRect file_tree_rect = { 0, 48.0f, editor_offset, window_height-48.0f };
+        widget_list_add(&GLB_red.widget_list, "file_tree", file_tree_rect);
+
+        gfx_draw_rect(&gfx, file_tree_rect, 0x444444FF);
+        file_tree_rect.x -= 1;
+        gfx_fill_rect(&gfx, file_tree_rect, 0x2B2B2BFF);
+
+        SDL_FRect text_rect = { file_tree_rect.x, file_tree_rect.y, editor_offset, 35 };
+
+        char *dir_trunc = truncate_filename(GLB_red.current_dir);
+        widget_list_add(&GLB_red.widget_list, "dir_name", text_rect);
+        if (widget_is_clicked(&GLB_red.widget_list, "dir_name"))
+        {
+            GLB_red.is_root_collapsed = !GLB_red.is_root_collapsed;
+        }
+        if (widget_is_hovered(&GLB_red.widget_list, "dir_name"))
+        {
+            gfx_fill_rect(&gfx, text_rect, GLB_red.config.colorscheme.highlight_primary);
+        }
+        gfx_draw_text(&gfx, GLB_red.font_ui, dir_trunc, (SDL_FPoint){text_rect.x+20, text_rect.y}, GLB_red.config.colorscheme.foreground_inactive);
+        text_rect.y += 35;
+        if (!GLB_red.is_root_collapsed)
+        {
+            for (int i = 0; i < GLB_red.file_tree.count; i++)
+            {
+                if (GLB_red.file_tree.entries[i].is_directory)
+                {
+                    continue;
+                }
+
+                widget_list_add(&GLB_red.widget_list, GLB_red.file_tree.entries[i].path, text_rect);
+                if (widget_is_hovered(&GLB_red.widget_list, GLB_red.file_tree.entries[i].path))
+                {
+                    gfx_fill_rect(&gfx, text_rect, GLB_red.config.colorscheme.selection);
+                }
+                if (widget_is_clicked(&GLB_red.widget_list, GLB_red.file_tree.entries[i].path))
+                {
+                    char *file_data = read_file(GLB_red.file_tree.entries[i].path);
+                    alloc_tab(GLB_red.file_tree.entries[i].path, file_data);
+                    free(file_data);
+                    GLB_red.tab_index = GLB_red.tab_count - 1;
+                }
+                
+                char *file_trunc = truncate_filename(GLB_red.file_tree.entries[i].path);
+                gfx_draw_text(&gfx, GLB_red.font_ui, file_trunc, (SDL_FPoint){text_rect.x+40, text_rect.y}, GLB_red.config.colorscheme.line_number);
+                text_rect.y += 35;
+            }
+        }
     }
 
     struct editor_view *editor_view = get_current_editor_view();
@@ -464,4 +551,5 @@ void red_draw()
     gfx_draw_rect(&gfx, screen, GLB_red.config.colorscheme.highlight_primary);
 
     widget_list_end(&GLB_red.widget_list);
+    // widget_list_draw_debug(&GLB_red.widget_list, GLB_red.font_mono, &gfx);
 }

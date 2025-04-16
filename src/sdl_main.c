@@ -1,4 +1,5 @@
 #include "SDL3/SDL_video.h"
+#include <locale.h>
 #include <stdio.h>
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
@@ -28,6 +29,7 @@ void default_sdl_error_assert(bool test, const char *message)
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
+    setlocale(LC_ALL, "en_US.UTF-8");
     struct config config = get_default_config();
 
     SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
@@ -43,7 +45,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
     state->font_code = TTF_OpenFont(config.resources.font_mono, 22);
     default_sdl_error_assert(state->font_code, "Couldn't load font");
-    state->font_ui = TTF_OpenFont(config.resources.font_ui, 20);
+    state->font_ui = TTF_OpenFont(config.resources.font_ui, 22);
     default_sdl_error_assert(state->font_ui, "Couldn't load font");
     SDL_SetRenderDrawBlendMode(state->renderer, SDL_BLENDMODE_BLEND);
     SDL_StartTextInput(state->window);

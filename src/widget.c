@@ -9,7 +9,7 @@ struct widget_list widget_list_init()
 
 const char *widget_list_get_id_hovered_live(struct widget_list *list, SDL_FPoint point)
 {
-    for (int i = list->count - 1; i >= 0; i--)
+    for (int i = (int)list->count - 1; i >= 0; i--)
     {
         struct widget *widget = &list->widgets[i];
         if (SDL_PointInRectFloat(&point, &widget->rect))

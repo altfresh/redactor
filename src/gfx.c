@@ -50,7 +50,7 @@ SDL_FPoint gfx_measure_text(struct gfx_state *gfx, TTF_Font *font, const char *t
 
     TTF_MeasureString(font, text, 0, 0, &measured_width, &measured_length);
 
-    point.x = measured_width;
-    point.y = TTF_GetFontHeight(font);
+    point.x = (float)measured_width;
+    point.y = (float)TTF_GetFontHeight(font);
     return point;
 }
