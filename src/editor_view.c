@@ -1,5 +1,5 @@
 #include "editor_view.h"
-#include "text_editor_ui.h"
+#include "ui/text_editor.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>

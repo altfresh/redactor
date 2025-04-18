@@ -1,6 +1,6 @@
-#include "text_editor_ui.h"
+#include "text_editor.h"
 #include "SDL3/SDL_rect.h"
-#include "gfx.h"
+#include "../gfx.h"
 #include <stdio.h>
 #include <math.h>
 

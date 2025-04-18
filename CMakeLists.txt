@@ -7,7 +7,9 @@ set(SDLTTF_VENDORED ON)
 add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
 
-add_executable(${PROJECT_NAME} src/jumbo.c)
+file(GLOB_RECURSE SOURCES src/*.c)
+
+add_executable(${PROJECT_NAME} ${SOURCES})
 
 if(EMSCRIPTEN)
   set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")

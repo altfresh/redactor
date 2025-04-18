@@ -17,6 +17,6 @@ struct fs_entry_list
 
 bool fs_isdir(const char *path);
 struct fs_entry_list fs_listdir(const char *path);
-void fs_free_entry_list(struct fs_entry_list *list);
+void fs_entry_list_free(struct fs_entry_list *list);
 
 #endif

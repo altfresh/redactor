@@ -2,8 +2,8 @@
 #define RED_TEXT_EDITOR_UI_H
 #include "SDL3/SDL_rect.h"
 #include "SDL3_ttf/SDL_ttf.h"
-#include "buffer.h"
-#include "gfx.h"
+#include "../buffer.h"
+#include "../gfx.h"
 
 struct text_editor_colorscheme {
     uint32_t background;
@@ -30,7 +30,6 @@ struct text_editor_ui_data {
 
     struct text_editor_colorscheme colorscheme;
 };
-
 
 struct scroll_underscan {
     float vertical;
