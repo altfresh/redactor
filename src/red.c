@@ -137,7 +137,7 @@ static SDL_HitTestResult _hit_test(SDL_Window *win, const SDL_Point *area, void 
 static void _alloc_tab(struct red *red, char *filename, char *content)
 {
     red->tabs[red->tab_count].editor_view = editor_view_init(content, red->font_mono, red->config);
-    red->tabs[red->tab_count].filename = filename;
+    red->tabs[red->tab_count].filename = strdup(filename);
     red->tab_count++;
     red->tab_index = red->tab_count - 1;
 }
@@ -150,6 +150,7 @@ static void _close_tab(struct red *red, int index)
     }
 
     editor_view_deinit(&red->tabs[index].editor_view);
+    free(red->tabs[index].filename);
     memmove(&red->tabs[index], &red->tabs[red->tab_count-1], sizeof(struct tab));
     
     red->tab_count--;
@@ -541,14 +542,15 @@ static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FR
         }
 
         gfx_draw_text(gfx, red->font_ui, is_collapsed ? ">" : "V", 
-            (SDL_FPoint){text_rect->x + 20 + depth * 20, text_rect->y}, 
+            (SDL_FPoint){entry_rect.x + 20 + depth * 20, entry_rect.y}, 
             red->config.colorscheme.foreground_inactive);
         gfx_draw_text(gfx, red->font_ui, name, 
-            (SDL_FPoint){text_rect->x + 40 + depth * 20, text_rect->y}, 
+            (SDL_FPoint){entry_rect.x + 40 + depth * 20, entry_rect.y}, 
             red->config.colorscheme.foreground_inactive);
 
         if (!is_collapsed)
         {
+            // TODO: Don't fetch subdirs every frame
             struct fs_entry_list subdir = fs_listdir(entry->path);
             for (int i = 0; i < subdir.count; i++)
             {
@@ -568,7 +570,7 @@ static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FR
         }
         
         gfx_draw_text(gfx, red->font_ui, name, 
-            (SDL_FPoint){text_rect->x + 40 + depth * 20, text_rect->y}, 
+            (SDL_FPoint){entry_rect.x + 40 + depth * 20, entry_rect.y}, 
             red->config.colorscheme.line_number);
     }
 }
@@ -599,6 +601,7 @@ static void _draw_sidebar(struct red *red, struct gfx_state *gfx, float editor_o
     {
         gfx_fill_rect(gfx, text_rect, red->config.colorscheme.highlight_primary);
     }
+
     gfx_draw_text(gfx, red->font_ui, dir_trunc, (SDL_FPoint){text_rect.x+20, text_rect.y}, red->config.colorscheme.foreground_inactive);
     text_rect.y += 35;
 
