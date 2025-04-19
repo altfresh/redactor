@@ -58,7 +58,9 @@ cmake --build .
 ```
 
 ```bash
-./build/redactor
+./redactor
+./redactor filename.txt
+./redactor folder
 ```
 
 ## Building for Web
@@ -68,4 +70,8 @@ mkdir build-web
 cd build-web
 emcmake cmake ..
 emmake make
+```
+
+```bash
+firefox redactor.html
 ```
