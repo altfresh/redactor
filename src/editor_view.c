@@ -198,9 +198,11 @@ bool editor_view_handle_event(struct editor_view *view, SDL_Event *event) {
             return true;
         }
         case SDL_EVENT_MOUSE_WHEEL: {
-            struct text_editor_ui_data data = editor_view_get_ui_data(view, NULL);
-            text_editor_set_scroll(&data, (SDL_FPoint){0, view->scroll.y - event->wheel.y*50});
-            view->scroll = data.scroll;
+            if (view->hovered) {
+                struct text_editor_ui_data data = editor_view_get_ui_data(view, NULL);
+                text_editor_set_scroll(&data, (SDL_FPoint){0, view->scroll.y - event->wheel.y*50});
+                view->scroll = data.scroll;
+            }
             return true;
         }
         case SDL_EVENT_KEY_DOWN: {
@@ -234,7 +236,6 @@ void editor_view_draw(struct editor_view *view, struct gfx_state *gfx)
 {
     gfx_fill_rect(gfx, view->dest, view->config.colorscheme.background_secondary);
     struct text_editor_ui_data data = editor_view_get_ui_data(view, gfx);
-    struct scroll_underscan underscan = { 100, 100 };
     text_editor_ui_draw(&data);
 }
 

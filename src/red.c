@@ -35,7 +35,7 @@ struct red
 
     bool goto_line;
 
-    struct tab tabs[10];
+    struct tab tabs[64];
     int tab_count;
     int tab_index;
 
@@ -46,8 +46,11 @@ struct red
 
     struct widget_list widget_list;
 
-    char *collapsed_dirs[10];
+    char *collapsed_dirs[64];
     int collapsed_dirs_count;
+    
+    char *split_files[64];
+    int split_files_count;
 };
 
 struct open_obj
@@ -136,6 +139,21 @@ static SDL_HitTestResult _hit_test(SDL_Window *win, const SDL_Point *area, void 
 
 static void _alloc_tab(struct red *red, char *filename, char *content)
 {
+    if (red->tab_count >= 64)
+    {
+        return;
+    }
+
+    // Check if file is already open
+    for (int i = 0; i < red->tab_count; i++)
+    {
+        if (strcmp(red->tabs[i].filename, filename) == 0)
+        {
+            red->tab_index = i;
+            return;
+        }
+    }
+
     red->tabs[red->tab_count].editor_view = editor_view_init(content, red->font_mono, red->config);
     red->tabs[red->tab_count].filename = strdup(filename);
     red->tab_count++;
@@ -251,7 +269,7 @@ void red_init(
     printf("Init OK\n");
 }
 
-struct tab *get_current_tab(struct red *red)
+struct tab *_get_current_tab(struct red *red)
 {
     if (red->tab_index < 0 || red->tab_index >= red->tab_count)
     {
@@ -262,7 +280,7 @@ struct tab *get_current_tab(struct red *red)
 
 struct editor_view *get_current_editor_view(struct red *red)
 {
-    struct tab *tab = get_current_tab(red);
+    struct tab *tab = _get_current_tab(red);
     if (!tab)
     {
         return NULL;
@@ -270,7 +288,7 @@ struct editor_view *get_current_editor_view(struct red *red)
     return &tab->editor_view;
 }
 
-void red_add_char(struct red *red, char c)
+static void _add_char(struct red *red, char c)
 {
     if (red->goto_line)
     {
@@ -294,7 +312,10 @@ bool red_keydown(struct red *red, SDL_Keycode keycode, bool ctrl)
     }
     else if (keycode == SDLK_W && ctrl)
     {
-        _close_tab(red, red->tab_index);
+        if (red->split_files_count == 0)
+        {
+            _close_tab(red, red->tab_index);
+        }
         return true;
     }
     else if (keycode == SDLK_S && ctrl)
@@ -328,7 +349,7 @@ void red_event(SDL_Event *event)
             const char* text = event->text.text;
             for (int i = 0; text[i]; i++)
             {
-                red_add_char(red, text[i]);
+                _add_char(red, text[i]);
             }
             break;
         }
@@ -344,13 +365,53 @@ void red_event(SDL_Event *event)
     struct editor_view *editor_view = get_current_editor_view(red);
     if (editor_view)
     {
-        editor_view->focused = widget_list_get_info(&red->widget_list, "editor").is_focused;
-        editor_view->hovered = widget_list_get_info(&red->widget_list, "editor").is_hovered;
+        if (red->split_files_count > 0)
+        {
+            for (int i = 0; i < red->split_files_count; i++)
+            {
+                for (int j = 0; j < red->tab_count; j++)
+                {
+                    if (strcmp(red->tabs[j].filename, red->split_files[i]) == 0)
+                    {
+                        char id[256];
+                        snprintf(id, 256, "editor_%s", red->split_files[i]);
+                        red->tabs[j].editor_view.focused = widget_list_get_info(&red->widget_list, id).is_focused;
+                        red->tabs[j].editor_view.hovered = widget_list_get_info(&red->widget_list, id).is_hovered;
+                    }
+                }
+            }
+        }
+        else
+        {
+            editor_view->focused = widget_list_get_info(&red->widget_list, "editor").is_focused;
+            editor_view->hovered = widget_list_get_info(&red->widget_list, "editor").is_hovered;
+        }
     }
-
-    if (editor_view && editor_view_handle_event(editor_view, event))
+    
+    if (red->split_files_count > 0)
     {
-        return;
+        for (int i = 0; i < red->split_files_count; i++)
+        {
+            for (int j = 0; j < red->tab_count; j++)
+            {
+                if (strcmp(red->tabs[j].filename, red->split_files[i]) == 0)
+                {
+                    char id[256];
+                    snprintf(id, 256, "editor_%s", red->split_files[i]);
+                    if (editor_view_handle_event(&red->tabs[j].editor_view, event))
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    else if (editor_view)
+    {
+        if (editor_view_handle_event(editor_view, event))
+        {
+            return;
+        }
     }
 }
 
@@ -406,6 +467,52 @@ static void _flush_open_queue(struct red *red)
     SDL_UnlockMutex(open_queue_mutex);
 }
 
+static void _open_split_tab(struct red *red, char *filename)
+{
+    if (red->split_files_count >= 64)
+    {
+        return;
+    }
+
+    // Check if file is already split
+    for (int i = 0; i < red->split_files_count; i++)
+    {
+        if (strcmp(red->split_files[i], filename) == 0)
+        {
+            return;
+        }
+    }
+
+    red->split_files[red->split_files_count++] = strdup(filename);
+}
+
+static void _close_split_tab(struct red *red, char *filename)
+{
+    for (int i = 0; i < red->split_files_count; i++)
+    {
+        if (strcmp(red->split_files[i], filename) == 0)
+        {
+            free(red->split_files[i]);
+            memmove(&red->split_files[i], &red->split_files[i+1], 
+                (red->split_files_count - i - 1) * sizeof(char*));
+            red->split_files_count--;
+            break;
+        }
+    }
+}
+
+static bool _is_split_tab(struct red *red, char *filename)
+{
+    for (int i = 0; i < red->split_files_count; i++)
+    {
+        if (strcmp(red->split_files[i], filename) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_width, float editor_offset)
 {
     if (editor_offset < 48+10)
@@ -439,6 +546,93 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
     {
         red->is_tree_view_enabled = !red->is_tree_view_enabled;
     }
+ 
+    float x = open_button.x + open_button.w + 10.0f;
+    float max_x = minimize_button.x;
+    SDL_Rect clip_rect = { (int)x, 0, (int)(max_x - x), (int)title_bar.h };
+    SDL_SetRenderClipRect(gfx->renderer, &clip_rect);
+
+    float total_width = 0;
+    for (int i = 0; i < red->tab_count; i++)
+    {
+        char title[100];
+        snprintf(title, 100, " %s ", _truncate_filename(red->tabs[i].filename));
+        SDL_FPoint title_size = gfx_measure_text(gfx, red->font_ui, title);
+        total_width += title_size.x + 50;
+    }
+
+    float max_scroll = total_width - (max_x - x);
+
+    struct widget *title_bar_widget = widget_list_get_widget(&red->widget_list, "title_bar");
+    if (title_bar_widget->scroll > max_scroll)
+    {
+        title_bar_widget->scroll = max_scroll;
+    }
+    if (title_bar_widget->scroll < 0)
+    {
+        title_bar_widget->scroll = 0;
+    }
+
+    if (max_scroll > 0 && title_bar_widget)
+    {
+        x -= title_bar_widget->scroll;
+    }
+
+    for (int i = 0; i < red->tab_count; i++)
+    {
+        char title[100];
+        snprintf(title, 100, " %s ", _truncate_filename(red->tabs[i].filename));
+
+        SDL_FPoint title_size = gfx_measure_text(gfx, red->font_ui, title);
+        float tab_width = title_size.x + 40;
+        float tab_height = 40;
+        float y = 49 - tab_height;
+        SDL_FRect tab = { x, y, tab_width, tab_height };
+
+        widget_list_add(&red->widget_list, red->tabs[i].filename, tab);
+        if (widget_is_hovered(&red->widget_list, red->tabs[i].filename))
+        {
+            gfx_fill_rect(gfx, tab, red->config.colorscheme.highlight_primary);
+        }
+        if (widget_is_clicked(&red->widget_list, red->tabs[i].filename))
+        {
+            SDL_Keymod mod = SDL_GetModState();
+            bool ctrl = (mod & SDL_KMOD_CTRL);
+            
+            if (ctrl)
+            {
+                if (_is_split_tab(red, red->tabs[i].filename))
+                {
+                    _close_split_tab(red, red->tabs[i].filename);
+                }
+                else
+                {
+                    _open_split_tab(red, red->tabs[i].filename);
+                }
+            }
+            else
+            {
+                red->split_files_count = 0;
+                red->tab_index = i;
+            }
+        }
+
+        bool is_selected = red->split_files_count > 0 ? _is_split_tab(red, red->tabs[i].filename) : i == red->tab_index;
+
+        uint32_t color = is_selected ? red->config.colorscheme.background_secondary : red->config.colorscheme.background_primary;
+        gfx_fill_rect(gfx, tab, color);
+ 
+        color = red->config.colorscheme.highlight_primary;
+        gfx_draw_rect(gfx, tab, color);       
+
+        color = is_selected ? red->config.colorscheme.foreground_active : red->config.colorscheme.foreground_inactive;
+        gfx_draw_aligned_text(gfx, red->font_ui, tab, title, 0.5, 0.5, color);
+
+        x += tab_width + 10;
+    }
+    
+    SDL_SetRenderClipRect(gfx->renderer, NULL);
+
     if (_icon_button_pressed(red, gfx, 0x2, close_button))
     {
         log_info("Closing");
@@ -453,44 +647,6 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
         SDL_MinimizeWindow(red->window);
     }
 
-    float x = open_button.x + open_button.w + 10.0f;
-    float max_x = minimize_button.x;
-    SDL_Rect clip_rect = { (int)x, 0, (int)(max_x - x), (int)title_bar.h };
-    SDL_SetRenderClipRect(gfx->renderer, &clip_rect);
-
-    for (int i = 0; i < red->tab_count; i++)
-    {
-        char title[100];
-        snprintf(title, 100, "%s", _truncate_filename(red->tabs[i].filename));
-
-        SDL_FPoint title_size = gfx_measure_text(gfx, red->font_ui, title);
-        float tab_width = title_size.x + 40;
-        float tab_height = 40;
-        float y = 49 - tab_height;
-        SDL_FRect tab = { x, y, tab_width, tab_height };
-
-        widget_list_add(&red->widget_list, title, tab);
-        if (widget_is_hovered(&red->widget_list, title))
-        {
-            gfx_fill_rect(gfx, tab, red->config.colorscheme.highlight_primary);
-        }
-        if (widget_is_clicked(&red->widget_list, title))
-        {
-            red->tab_index = i;
-        }
-
-        uint32_t color = i == red->tab_index ? red->config.colorscheme.background_secondary : red->config.colorscheme.background_primary;
-        gfx_fill_rect(gfx, tab, color);
- 
-        color = red->config.colorscheme.highlight_primary;
-        gfx_draw_rect(gfx, tab, color);       
-
-        color = i == red->tab_index ? red->config.colorscheme.foreground_active : red->config.colorscheme.foreground_inactive;
-        gfx_draw_aligned_text(gfx, red->font_ui, tab, title, 0.5, 0.5, color);
-        x += tab_width + 10;
-    }
-
-    SDL_SetRenderClipRect(gfx->renderer, NULL);
 }
 
 static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FRect *text_rect, struct fs_entry *entry, int depth)
@@ -534,7 +690,7 @@ static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FR
             }
             else
             {
-                if (red->collapsed_dirs_count < 10)
+                if (red->collapsed_dirs_count < sizeof(red->collapsed_dirs)/sizeof(red->collapsed_dirs[0]))
                 {
                     red->collapsed_dirs[red->collapsed_dirs_count++] = strdup(entry->path);
                 }
@@ -582,8 +738,14 @@ static void _draw_sidebar(struct red *red, struct gfx_state *gfx, float editor_o
         return;
     }
 
+
     SDL_FRect file_tree_rect = { 0, 48.0f, editor_offset, window_height-48.0f };
     widget_list_add(&red->widget_list, "file_tree", file_tree_rect);
+    
+    struct widget *file_tree = widget_list_get_widget(&red->widget_list, "file_tree");
+    SDL_Rect file_tree_clip_rect = { file_tree_rect.x, file_tree_rect.y, file_tree_rect.w, file_tree_rect.h };
+    SDL_SetRenderClipRect(gfx->renderer, &file_tree_clip_rect);
+    float scroll = file_tree->scroll;
 
     gfx_draw_rect(gfx, file_tree_rect, 0x444444FF);
     file_tree_rect.x -= 1;
@@ -602,6 +764,7 @@ static void _draw_sidebar(struct red *red, struct gfx_state *gfx, float editor_o
         gfx_fill_rect(gfx, text_rect, red->config.colorscheme.highlight_primary);
     }
 
+    text_rect.y -= scroll;
     gfx_draw_text(gfx, red->font_ui, dir_trunc, (SDL_FPoint){text_rect.x+20, text_rect.y}, red->config.colorscheme.foreground_inactive);
     text_rect.y += 35;
 
@@ -612,6 +775,8 @@ static void _draw_sidebar(struct red *red, struct gfx_state *gfx, float editor_o
             _draw_file_tree_entry(red, gfx, &text_rect, &red->file_tree.entries[i], 0);
         }
     }
+
+    SDL_SetRenderClipRect(gfx->renderer, NULL);
 }
 
 static void _draw_editor_view(struct red *red, struct gfx_state *gfx, float editor_offset, int window_width, int window_height)
@@ -620,9 +785,38 @@ static void _draw_editor_view(struct red *red, struct gfx_state *gfx, float edit
     struct editor_view *editor_view = get_current_editor_view(red);
     if (editor_view)
     {
-        editor_view->dest = editor_view_rect;
-        widget_list_add(&red->widget_list, "editor", editor_view_rect);
-        editor_view_draw(editor_view, gfx);
+        if (red->split_files_count > 0)
+        {
+            // Calculate width for each view
+            float view_width = editor_view_rect.w / (red->split_files_count);
+
+            // Draw split views
+            float x = editor_view_rect.x;
+            for (int i = 0; i < red->split_files_count; i++)
+            {
+                // Find the tab for this split file
+                for (int j = 0; j < red->tab_count; j++)
+                {
+                    if (strcmp(red->tabs[j].filename, red->split_files[i]) == 0)
+                    {
+                        SDL_FRect split_view = { x, editor_view_rect.y, view_width, editor_view_rect.h };
+                        red->tabs[j].editor_view.dest = split_view;
+                        char id[256];
+                        snprintf(id, 256, "editor_%s", red->split_files[i]);
+                        widget_list_add(&red->widget_list, id, split_view);
+                        editor_view_draw(&red->tabs[j].editor_view, gfx);
+                        x += view_width;
+                        break;
+                    }
+                }
+            }
+        }
+        else
+        {
+            editor_view->dest = editor_view_rect;
+            widget_list_add(&red->widget_list, "editor", editor_view_rect);
+            editor_view_draw(editor_view, gfx);
+        }
     }
 }
 
@@ -647,8 +841,8 @@ void red_draw()
     SDL_FRect screen = { 0, 0, (float)window_width, (float)window_height };
     gfx_fill_rect(&gfx, screen, 0x333333FF);
 
-    _draw_titlebar(red, &gfx, window_width, editor_offset);
     _draw_sidebar(red, &gfx, editor_offset, window_height);
+    _draw_titlebar(red, &gfx, window_width, editor_offset);
     _draw_editor_view(red, &gfx, editor_offset, window_width, window_height);
 
     gfx_draw_rect(&gfx, screen, red->config.colorscheme.highlight_primary);

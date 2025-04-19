@@ -29,7 +29,41 @@ bool widget_list_handle_event(struct widget_list *list, SDL_Event *event)
     else if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT)
     {
         list->id_focused = list->id_hovered;
+        if (list->ctrl_pressed)
+        {
+            list->id_ctrl_clicked = list->id_focused;
+        }
         list->mouse_pressed = true;
+    }
+    else if (event->type == SDL_EVENT_MOUSE_WHEEL)
+    {
+        // find all hovered widgets
+        for (int i = 0; i < list->count; i++)
+        {
+            struct widget *widget = &list->widgets[i];
+            if (SDL_PointInRectFloat(&(SDL_FPoint){event->wheel.mouse_x, event->wheel.mouse_y}, &widget->rect))
+            {
+                widget->scroll -= event->wheel.y*20.0;
+                if (widget->scroll < 0)
+                {
+                    widget->scroll = 0;
+                }
+            }
+        }
+    }
+    else if (event->type == SDL_EVENT_KEY_DOWN)
+    {
+        if (event->key.key == SDLK_LCTRL || event->key.key == SDLK_RCTRL)
+        {
+            list->ctrl_pressed = true;
+        }
+    }
+    else if (event->type == SDL_EVENT_KEY_UP)
+    {
+        if (event->key.key == SDLK_LCTRL || event->key.key == SDLK_RCTRL)
+        {
+            list->ctrl_pressed = false;
+        }
     }
         
     return false;
@@ -56,7 +90,7 @@ void widget_list_draw_debug(struct widget_list *list, TTF_Font *font, struct gfx
 
         SDL_FRect rect = widget->rect;
 
-        uint32_t color = list->id_focused && strcmp(list->id_focused, widget->id) == 0 ? 0x00FF00FF : 0xFF0000FF;
+        uint32_t color = list->id_hovered && strcmp(list->id_hovered, widget->id) == 0 ? 0x00FF00FF : 0xFF0000FF;
 
         gfx_draw_rect(gfx, rect, color);
         // gfx_draw_text(gfx, font, widget->id, (SDL_FPoint){rect.x, rect.y}, 0xFFFFFFFF);
@@ -89,4 +123,5 @@ void widget_list_add(struct widget_list *list, const char *id, SDL_FRect rect)
 void widget_list_end(struct widget_list *list)
 {
     list->mouse_pressed = false;
+    list->id_ctrl_clicked = NULL;
 }

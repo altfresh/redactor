@@ -164,8 +164,6 @@ void text_editor_ui_draw(struct text_editor_ui_data *data)
 {
     uint32_t background_color = data->colorscheme.background;
     uint32_t text_color = data->colorscheme.text;
-    uint32_t line_color = data->colorscheme.border;
-    uint32_t cursor_color = data->colorscheme.cursor;
 
     clip_rect_f(data->gfx, &data->dest);
     gfx_fill_rect(data->gfx, data->dest, background_color);
