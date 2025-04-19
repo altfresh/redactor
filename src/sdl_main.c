@@ -8,6 +8,7 @@
 #include <SDL3_image/SDL_image.h>
 #include "red.h"
 #include "config.h"
+#include <stdlib.h>
 
 struct app_state
 {
