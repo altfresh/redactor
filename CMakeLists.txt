@@ -5,6 +5,12 @@ project(redactor)
 add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
 set(SDLTTF_VENDORED ON) 
 add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
+
+set(SDLIMAGE_VENDORED ON)
+set(SDLIMAGE_AVIF OFF)
+set(SDLIMAGE_BMP OFF)
+set(SDLIMAGE_JPEG OFF)
+set(SDLIMAGE_WEBP OFF)
 add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
 
 file(GLOB_RECURSE SOURCES src/*.c)
