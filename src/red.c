@@ -42,7 +42,7 @@ struct red
     char *current_dir;
     bool is_tree_view_enabled;
     bool is_root_collapsed;
-    struct fs_entry_list file_tree;
+    fs_entry_list_t file_tree;
 
     struct widget_list widget_list;
 
@@ -248,8 +248,7 @@ void red_init(
         {
             red->current_dir = strdup(argv[1]);
             red->is_tree_view_enabled = true;
-            struct fs_entry_list list = fs_listdir(argv[1]);
-            red->file_tree = list;
+            red->file_tree = fs_listdir(argv[1]);
         }
         else
         {

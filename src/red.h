@@ -59,6 +59,4 @@ void red_init(
 void red_event(SDL_Event *event);
 void red_draw();
 
-void fs_entry_list_free(struct fs_entry_list *list);
-
 #endif

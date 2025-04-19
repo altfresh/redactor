@@ -43,6 +43,11 @@ Redactor is a multimedia text editor written in C using SDL3. It's intended to b
 
 ## Building & Running
 
+Clone the submodules.
+```
+git submodule update --init --recursive
+```
+
 Use Cmake to build the project.
 
 ```bash

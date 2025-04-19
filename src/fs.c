@@ -90,7 +90,7 @@ struct fs_entry_list fs_listdir(const char *path)
 }
 #endif
 
-void fs_entry_list_free(struct fs_entry_list *list)
+void fs_entry_list_free(fs_entry_list_t *list)
 {
     for (size_t i = 0; i < list->count; i++)
     {

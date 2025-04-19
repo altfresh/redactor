@@ -2,6 +2,7 @@
 #define RED_FS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 struct fs_entry
 {
@@ -15,8 +16,10 @@ struct fs_entry_list
     size_t count;
 };
 
+typedef struct fs_entry_list fs_entry_list_t;
+
 bool fs_isdir(const char *path);
-struct fs_entry_list fs_listdir(const char *path);
-void fs_entry_list_free(struct fs_entry_list *list);
+fs_entry_list_t fs_listdir(const char *path);
+void fs_entry_list_free(fs_entry_list_t *list);
 
 #endif
