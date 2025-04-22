@@ -3,6 +3,8 @@
 #include "../gfx.h"
 #include <stdio.h>
 #include <math.h>
+#include "../textcmd.h"
+#include "../parse/markdown.h"
 
 struct render_info {
     int from;
@@ -160,10 +162,88 @@ void _draw_selection(struct text_editor_ui_data *data, struct buffer_range range
     }
 }
 
+typedef struct {
+    struct buffer *buffer;
+    struct buffer_range range;
+    bool finished;
+    bool new_line;
+} buffer_range_line_by_line_iter_t;
+
+buffer_range_line_by_line_iter_t buffer_range_line_by_line_iter_new(struct buffer *buffer, struct buffer_range range)
+{
+    return (buffer_range_line_by_line_iter_t){buffer, range, false};
+}
+
+struct buffer_range buffer_range_line_by_line_iter_next(buffer_range_line_by_line_iter_t *iter)
+{
+    iter->new_line = false;
+
+    if (iter->range.from.line == iter->range.to.line)
+    {
+        iter->finished = true;
+        return (struct buffer_range){{iter->range.from.line, 0}, {iter->range.from.line, iter->range.to.column}};
+    }
+
+    size_t line_size = iter->buffer->lines[iter->range.from.line].size;
+
+    struct buffer_range new_range = {{iter->range.from.line, iter->range.from.column}, {iter->range.from.line, line_size}};
+    
+    iter->range.from.line += 1;
+    iter->range.from.column = 0;
+    iter->new_line = true;
+
+    return new_range;
+}
+
+typedef struct {
+    struct text_editor_ui_data *data;
+    struct render_info info;
+    float offs_y;
+    float offs_x;
+} text_cmd_draw_iter_t;
+
+void _draw_segment(text_cmd_draw_iter_t *iter, text_cmd_t cmd)
+{
+    uint32_t text_color = iter->data->colorscheme.text;
+
+    switch (cmd.type)
+    {
+        case TEXTCMD_DEFAULT:
+            text_color = iter->data->colorscheme.text;
+            break;
+        case TEXTCMD_HEADER:
+            text_color = 0x4499FFFF;
+            break;
+        case TEXTCMD_CODE:
+            text_color = 0x444444FF;
+            break;
+        case TEXTCMD_QUOTE:
+            text_color = 0x88FF88FF;
+            break;
+    }
+
+    buffer_range_line_by_line_iter_t b_iter = buffer_range_line_by_line_iter_new(iter->data->buffer, cmd.range);
+
+    while (!b_iter.finished)
+    {
+        struct buffer_range range = buffer_range_line_by_line_iter_next(&b_iter);
+        char *text = buffer_get_range(iter->data->buffer, range);
+        SDL_FRect rect = {iter->offs_x + iter->data->dest.x + iter->info.line_column_width + 10, iter->offs_y + iter->data->dest.y, iter->data->dest.w, iter->data->line_height};
+        gfx_draw_aligned_text(iter->data->gfx, iter->data->font, rect, text, 0, 0.5, text_color);
+        SDL_FPoint size = gfx_measure_text(iter->data->gfx, iter->data->font, text);
+        free(text);
+        iter->offs_x += size.x;
+        if (b_iter.new_line)
+        {
+            iter->offs_y += iter->data->line_height;
+            iter->offs_x = 0;
+        }
+    }
+}
+
 void text_editor_ui_draw(struct text_editor_ui_data *data)
 {
     uint32_t background_color = data->colorscheme.background;
-    uint32_t text_color = data->colorscheme.text;
 
     clip_rect_f(data->gfx, &data->dest);
     gfx_fill_rect(data->gfx, data->dest, background_color);
@@ -184,14 +264,15 @@ void text_editor_ui_draw(struct text_editor_ui_data *data)
 
     _draw_selection(data, range, info);
 
-    float offs_x = info.offs_x + info.line_column_width + 10;
-    float offs_y = info.offs_y;
-    for (int i = info.from; i < info.to; i++)
+    text_cmd_list_t list = markdown_parse(data->buffer);
+
+    text_cmd_draw_iter_t iter = {data, info, -data->scroll.y, 0};
+    for (int i = 0; i < list.count; i++)
     {
-        char *line = data->buffer->lines[i].data;
-        SDL_FRect rect = { offs_x, offs_y + (i-info.from) * data->line_height, data->dest.w, data->line_height };
-        gfx_draw_aligned_text(data->gfx, data->font, rect, line, 0, 0.5, text_color);
+        _draw_segment(&iter, list.cmds[i]);
     }
+    
+    text_cmd_list_free(&list);
 
     // Draw cursor
     _draw_cursor(data, data->range.to, info);

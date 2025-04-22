@@ -1,5 +1,6 @@
 #include "red.h"
 #include "SDL3/SDL_dialog.h"
+#include "SDL3/SDL_events.h"
 #include "SDL3/SDL_rect.h"
 #include "SDL3/SDL_stdinc.h"
 #include <stdio.h>
@@ -9,6 +10,8 @@
 #include "editor_view.h"
 #include "gfx.h"
 #include "logging.h"
+#include "parse/markdown.h"
+#include "textcmd.h"
 #include "widget.h"
 #include "config.h"
 #include "fs.h"
