@@ -10,8 +10,6 @@
 #include "editor_view.h"
 #include "gfx.h"
 #include "logging.h"
-#include "parse/markdown.h"
-#include "textcmd.h"
 #include "widget.h"
 #include "config.h"
 #include "fs.h"
@@ -24,7 +22,7 @@ struct tab
 
 struct red
 {
-    struct config config;
+    config_t config;
     TTF_TextEngine *text_engine;
     TTF_Font *font_ui;
     TTF_Font *font_mono;
@@ -66,6 +64,14 @@ int open_queue_count;
 SDL_Mutex *open_queue_mutex;
 
 struct red GLB_red;
+
+static char *_copy_string(const char *str)
+{
+    size_t len = strlen(str) + 1;
+    char *copy = malloc(len);
+    memcpy(copy, str, len);
+    return copy;
+}
 
 static char *_truncate_filename(char *filename)
 {
@@ -158,7 +164,7 @@ static void _alloc_tab(struct red *red, char *filename, char *content)
     }
 
     red->tabs[red->tab_count].editor_view = editor_view_init(content, red->font_mono, red->config);
-    red->tabs[red->tab_count].filename = strdup(filename);
+    red->tabs[red->tab_count].filename = _copy_string(filename);
     red->tab_count++;
     red->tab_index = red->tab_count - 1;
 }
@@ -208,7 +214,7 @@ static char *_read_file(char *filename)
     FILE *f = fopen(filename, "rb");
     if (!f)
     {
-        return strdup("");
+        return _copy_string("");
     }
 
     fseek(f, 0, SEEK_END);
@@ -228,7 +234,7 @@ void red_init(
     TTF_TextEngine *text_engine,
     TTF_Font *font_ui,
     TTF_Font *font_mono,
-    struct config config,
+    config_t config,
     int argc,
     char **argv
 )
@@ -249,7 +255,7 @@ void red_init(
     if (argc >= 2) {
         if (fs_isdir(argv[1])) 
         {
-            red->current_dir = strdup(argv[1]);
+            red->current_dir = _copy_string(argv[1]);
             red->is_tree_view_enabled = true;
             red->file_tree = fs_listdir(argv[1]);
         }
@@ -447,7 +453,7 @@ static void _open_file_dialog_callback(void *userdata, const char * const *filel
     
     while (*filelist && open_queue_count < 10)
     {
-        open_queue[open_queue_count].filename = strdup(*filelist);
+        open_queue[open_queue_count].filename = _copy_string(*filelist);
         open_queue_count++;
         filelist++;
     }
@@ -485,7 +491,7 @@ static void _open_split_tab(struct red *red, char *filename)
         }
     }
 
-    red->split_files[red->split_files_count++] = strdup(filename);
+    red->split_files[red->split_files_count++] = _copy_string(filename);
 }
 
 static void _close_split_tab(struct red *red, char *filename)
@@ -551,8 +557,8 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
  
     float x = open_button.x + open_button.w + 10.0f;
     float max_x = minimize_button.x;
-    SDL_Rect clip_rect = { (int)x, 0, (int)(max_x - x), (int)title_bar.h };
-    SDL_SetRenderClipRect(gfx->renderer, &clip_rect);
+    SDL_FRect clip_rect = { x, 0, max_x - x, title_bar.h };
+    gfx_begin_clipping(gfx, clip_rect);
 
     float total_width = 0;
     for (int i = 0; i < red->tab_count; i++)
@@ -633,7 +639,7 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
         x += tab_width + 10;
     }
     
-    SDL_SetRenderClipRect(gfx->renderer, NULL);
+    gfx_end_clipping(gfx);
 
     if (_icon_button_pressed(red, gfx, 0x2, close_button))
     {
@@ -694,7 +700,7 @@ static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FR
             {
                 if (red->collapsed_dirs_count < sizeof(red->collapsed_dirs)/sizeof(red->collapsed_dirs[0]))
                 {
-                    red->collapsed_dirs[red->collapsed_dirs_count++] = strdup(entry->path);
+                    red->collapsed_dirs[red->collapsed_dirs_count++] = _copy_string(entry->path);
                 }
             }
         }
@@ -745,8 +751,8 @@ static void _draw_sidebar(struct red *red, struct gfx_state *gfx, float editor_o
     widget_list_add(&red->widget_list, "file_tree", file_tree_rect);
     
     struct widget *file_tree = widget_list_get_widget(&red->widget_list, "file_tree");
-    SDL_Rect file_tree_clip_rect = { file_tree_rect.x, file_tree_rect.y, file_tree_rect.w, file_tree_rect.h };
-    SDL_SetRenderClipRect(gfx->renderer, &file_tree_clip_rect);
+    SDL_FRect file_tree_clip_rect = { file_tree_rect.x, file_tree_rect.y, file_tree_rect.w, file_tree_rect.h };
+    gfx_begin_clipping(gfx, file_tree_clip_rect);
     float scroll = file_tree->scroll;
 
     gfx_draw_rect(gfx, file_tree_rect, 0x444444FF);
@@ -778,7 +784,7 @@ static void _draw_sidebar(struct red *red, struct gfx_state *gfx, float editor_o
         }
     }
 
-    SDL_SetRenderClipRect(gfx->renderer, NULL);
+    gfx_end_clipping(gfx);
 }
 
 static void _draw_editor_view(struct red *red, struct gfx_state *gfx, float editor_offset, int window_width, int window_height)
@@ -851,3 +857,16 @@ void red_draw()
 
     widget_list_end(&red->widget_list);
 }
+
+void red_destroy()
+{
+    struct red *red = &GLB_red;
+    SDL_DestroyTexture(red->icons);
+    SDL_DestroyRenderer(red->renderer);
+    for (int i = 0; i < red->tab_count; i++)
+    {
+        free(red->tabs[i].filename);
+        editor_view_deinit(&red->tabs[i].editor_view);
+    }
+}
+

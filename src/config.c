@@ -1,7 +1,7 @@
 #include "config.h"
 
-struct config get_default_config() {
-    struct config config = {
+config_t get_default_config() {
+    config_t config = {
         .colorscheme = {
             .background_primary = 0x333333FF,
             .background_secondary = 0x222222FF,
@@ -14,6 +14,10 @@ struct config get_default_config() {
             .cursor_focused = 0x99EEFFFF,
             .selection = 0x333333FF,
             .line_number = 0xAAAAAAFF,
+
+            .highlight_heading = 0x4499FFFF,
+            .highlight_code = 0x666666FF,
+            .highlight_quote = 0x88FF88FF,
         },
         .resources = {
             .font_ui = "assets/uifont.ttf",

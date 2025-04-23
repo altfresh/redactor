@@ -15,10 +15,10 @@ struct editor_view {
     struct editor editor;
     bool focused;
     bool hovered;
-    struct config config;
+    config_t config;
 };
 
-struct editor_view editor_view_init(const char *initial_text, TTF_Font *font, struct config config);
+struct editor_view editor_view_init(const char *initial_text, TTF_Font *font, config_t config);
 // Returns true if the event was handled
 bool editor_view_handle_event(struct editor_view *view, SDL_Event *event);
 void editor_view_draw(struct editor_view *view, struct gfx_state *gfx);

@@ -5,6 +5,7 @@
 #include <math.h>
 #include "../textcmd.h"
 #include "../parse/markdown.h"
+#include "../buffer_iter.h"
 
 struct render_info {
     int from;
@@ -69,8 +70,6 @@ static struct render_info _get_render_info(struct text_editor_ui_data *data)
 
 struct buffer_marker text_editor_ui_map_point(struct text_editor_ui_data *data, SDL_FPoint point)
 {
-    struct buffer_marker marker = { 0 };
-
     struct render_info info = _get_render_info(data);
 
     int line = (int)((point.y - info.offs_y) / data->line_height) + info.from;
@@ -96,7 +95,7 @@ struct buffer_marker text_editor_ui_map_point(struct text_editor_ui_data *data, 
 static void draw_number_line(struct text_editor_ui_data *data, struct render_info info)
 {
     // Draw line separator
-    gfx_fill_rect(data->gfx, (SDL_FRect){data->dest.x + info.line_column_width, data->dest.y, 1, data->dest.h}, data->colorscheme.border);
+    gfx_fill_rect(data->gfx, (SDL_FRect){data->dest.x + info.line_column_width, data->dest.y, 1, data->dest.h}, data->colorscheme.highlight_secondary);
 
     float offs_y = info.offs_y;
     for (int i = info.from; i < info.to; i++)
@@ -104,7 +103,7 @@ static void draw_number_line(struct text_editor_ui_data *data, struct render_inf
         char line_number_str[16] = { 0 };
         snprintf(line_number_str, sizeof(line_number_str), "%d", i + 1);
         SDL_FRect rect = { data->dest.x, offs_y + (i - info.from) * data->line_height, info.line_column_width-20, data->line_height };
-        gfx_draw_aligned_text(data->gfx, data->font, rect, line_number_str, 1, 0.5, data->colorscheme.line_numbers);
+        gfx_draw_aligned_text(data->gfx, data->font, rect, line_number_str, 1, 0.5, data->colorscheme.line_number);
     }
 }
 
@@ -112,11 +111,11 @@ void clip_rect_f(struct gfx_state *gfx, SDL_FRect *rect)
 {
     if (rect == NULL)
     {
-        SDL_SetRenderClipRect(gfx->renderer, NULL);
+        gfx_end_clipping(gfx);
         return;
     }
-    SDL_Rect r = { (int)rect->x, (int)rect->y, (int)rect->w, (int)rect->h };
-    SDL_SetRenderClipRect(gfx->renderer, &r);
+    SDL_FRect r = { rect->x, rect->y, rect->w, rect->h };
+    gfx_begin_clipping(gfx, r);
 }
 
 SDL_FPoint _get_cursor_position(struct text_editor_ui_data *data, struct buffer_marker marker, struct render_info info)
@@ -131,7 +130,7 @@ SDL_FPoint _get_cursor_position(struct text_editor_ui_data *data, struct buffer_
 void _draw_cursor(struct text_editor_ui_data *data, struct buffer_marker marker, struct render_info info)
 {
     SDL_FPoint position = _get_cursor_position(data, marker, info);
-    gfx_fill_rect(data->gfx, (SDL_FRect){position.x, position.y, 2, data->line_height}, data->colorscheme.cursor);
+    gfx_fill_rect(data->gfx, (SDL_FRect){position.x, position.y, 2, data->line_height}, data->colorscheme.cursor_focused);
 }
 
 void _draw_selection(struct text_editor_ui_data *data, struct buffer_range range, struct render_info info)
@@ -163,39 +162,6 @@ void _draw_selection(struct text_editor_ui_data *data, struct buffer_range range
 }
 
 typedef struct {
-    struct buffer *buffer;
-    struct buffer_range range;
-    bool finished;
-    bool new_line;
-} buffer_range_line_by_line_iter_t;
-
-buffer_range_line_by_line_iter_t buffer_range_line_by_line_iter_new(struct buffer *buffer, struct buffer_range range)
-{
-    return (buffer_range_line_by_line_iter_t){buffer, range, false};
-}
-
-struct buffer_range buffer_range_line_by_line_iter_next(buffer_range_line_by_line_iter_t *iter)
-{
-    iter->new_line = false;
-
-    if (iter->range.from.line == iter->range.to.line)
-    {
-        iter->finished = true;
-        return (struct buffer_range){{iter->range.from.line, 0}, {iter->range.from.line, iter->range.to.column}};
-    }
-
-    size_t line_size = iter->buffer->lines[iter->range.from.line].size;
-
-    struct buffer_range new_range = {{iter->range.from.line, iter->range.from.column}, {iter->range.from.line, line_size}};
-    
-    iter->range.from.line += 1;
-    iter->range.from.column = 0;
-    iter->new_line = true;
-
-    return new_range;
-}
-
-typedef struct {
     struct text_editor_ui_data *data;
     struct render_info info;
     float offs_y;
@@ -204,21 +170,21 @@ typedef struct {
 
 void _draw_segment(text_cmd_draw_iter_t *iter, text_cmd_t cmd)
 {
-    uint32_t text_color = iter->data->colorscheme.text;
+    uint32_t text_color = iter->data->colorscheme.foreground_inactive;
 
     switch (cmd.type)
     {
         case TEXTCMD_DEFAULT:
-            text_color = iter->data->colorscheme.text;
+            text_color = iter->data->colorscheme.foreground_inactive;
             break;
         case TEXTCMD_HEADER:
-            text_color = 0x4499FFFF;
+            text_color = iter->data->colorscheme.highlight_heading;
             break;
         case TEXTCMD_CODE:
-            text_color = 0x444444FF;
+            text_color = iter->data->colorscheme.highlight_code;
             break;
         case TEXTCMD_QUOTE:
-            text_color = 0x88FF88FF;
+            text_color = iter->data->colorscheme.highlight_quote;
             break;
     }
 
@@ -243,7 +209,7 @@ void _draw_segment(text_cmd_draw_iter_t *iter, text_cmd_t cmd)
 
 void text_editor_ui_draw(struct text_editor_ui_data *data)
 {
-    uint32_t background_color = data->colorscheme.background;
+    uint32_t background_color = data->colorscheme.background_secondary;
 
     clip_rect_f(data->gfx, &data->dest);
     gfx_fill_rect(data->gfx, data->dest, background_color);
@@ -254,7 +220,7 @@ void text_editor_ui_draw(struct text_editor_ui_data *data)
     struct buffer_range range = buffer_normalize_range(data->range);
     for (int i = range.from.line; i <= range.to.line; i++)
     {
-        gfx_fill_rect(data->gfx, (SDL_FRect){data->dest.x, info.offs_y + (i-info.from) * data->line_height, data->dest.w, data->line_height}, data->colorscheme.tint);
+        gfx_fill_rect(data->gfx, (SDL_FRect){data->dest.x, info.offs_y + (i-info.from) * data->line_height, data->dest.w, data->line_height}, data->colorscheme.tint_secondary);
     }   
 
     if (data->show_lines)

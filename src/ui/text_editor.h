@@ -4,16 +4,7 @@
 #include "SDL3_ttf/SDL_ttf.h"
 #include "../buffer.h"
 #include "../gfx.h"
-
-struct text_editor_colorscheme {
-    uint32_t background;
-    uint32_t text;
-    uint32_t line_numbers;
-    uint32_t cursor;
-    uint32_t border;
-    uint32_t selection;
-    uint32_t tint;
-};
+#include "../config.h"
 
 struct text_editor_ui_data {
     bool show_lines;
@@ -28,7 +19,7 @@ struct text_editor_ui_data {
     struct gfx_state *gfx;
     TTF_Font *font;
 
-    struct text_editor_colorscheme colorscheme;
+    config_colorscheme_t colorscheme;
 };
 
 struct scroll_underscan {

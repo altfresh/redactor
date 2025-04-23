@@ -4,7 +4,7 @@
 
 typedef uint32_t rgba_t;
 
-struct config_colorscheme {
+typedef struct {
     rgba_t background_primary;
     rgba_t highlight_primary;
     rgba_t background_secondary;
@@ -17,20 +17,24 @@ struct config_colorscheme {
     rgba_t selection;
     rgba_t line_number;
     rgba_t line;
-};
 
-struct config_resources {
+    rgba_t highlight_heading;
+    rgba_t highlight_code;
+    rgba_t highlight_quote;
+} config_colorscheme_t;
+
+typedef struct {
     const char *font_ui;
     const char *font_mono;
     const char *icons;
-};
+} config_resources_t;
 
-struct config {
-    struct config_colorscheme colorscheme;
-    struct config_resources resources;
-};
+typedef struct {
+    config_colorscheme_t colorscheme;
+    config_resources_t resources;
+} config_t;
 
-struct config get_default_config();
+config_t get_default_config();
 
 #endif
 

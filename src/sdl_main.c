@@ -31,7 +31,7 @@ void default_sdl_error_assert(bool test, const char *message)
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
     setlocale(LC_ALL, "en_US.UTF-8");
-    struct config config = get_default_config();
+    config_t config = get_default_config();
 
     SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
     
@@ -51,11 +51,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     SDL_SetRenderDrawBlendMode(state->renderer, SDL_BLENDMODE_BLEND);
     SDL_StartTextInput(state->window);
     SDL_SetWindowMinimumSize(state->window, 400, 200);
-    red_init(
-        state->window, state->renderer, state->text_engine, state->font_ui, state->font_code, config, argc, argv
-    );
+    red_init(state->window, state->renderer, state->text_engine, state->font_ui, state->font_code, config, argc, argv);
 
-    
     return SDL_APP_CONTINUE;
 }
 
@@ -74,19 +71,15 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 SDL_AppResult SDL_AppIterate(void *appstate)
 {
     struct app_state *state = (struct app_state *)appstate;
-
     SDL_SetRenderDrawColorFloat(state->renderer, 0, 0, 0, SDL_ALPHA_OPAQUE_FLOAT);
-
     SDL_RenderClear(state->renderer);
-
     red_draw();
-
     SDL_RenderPresent(state->renderer);
-
     return SDL_APP_CONTINUE;
 }
 
 void SDL_AppQuit(void *appstate, SDL_AppResult result)
 {
+    red_destroy();
 }
 

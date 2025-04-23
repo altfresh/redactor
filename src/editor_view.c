@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <time.h>
 
-struct editor_view editor_view_init(const char *initial_text, TTF_Font *font, struct config config)
+struct editor_view editor_view_init(const char *initial_text, TTF_Font *font, config_t config)
 {
     struct editor_view view = { 0 };
     view.scroll = (SDL_FPoint){0, 0};
@@ -25,15 +25,7 @@ struct text_editor_ui_data editor_view_get_ui_data(struct editor_view *view, str
         .font = view->font,
         .show_lines = view->show_lines,
         .gfx = gfx,
-        .colorscheme = {
-            .background = view->config.colorscheme.background_secondary,
-            .text = view->config.colorscheme.foreground_active,
-            .line_numbers = view->config.colorscheme.line_number,
-            .cursor = view->focused ? view->config.colorscheme.cursor_focused : view->config.colorscheme.cursor_unfocused,
-            .border = view->config.colorscheme.highlight_secondary,
-            .selection = view->config.colorscheme.selection,
-            .tint = view->config.colorscheme.tint_secondary,
-        }
+        .colorscheme = view->config.colorscheme,
     };
 }
 

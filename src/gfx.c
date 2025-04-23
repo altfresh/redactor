@@ -54,3 +54,14 @@ SDL_FPoint gfx_measure_text(struct gfx_state *gfx, TTF_Font *font, const char *t
     point.y = (float)TTF_GetFontHeight(font);
     return point;
 }
+
+void gfx_begin_clipping(struct gfx_state *gfx, SDL_FRect rect)
+{
+    SDL_Rect clip_rect = { (int)rect.x, (int)rect.y, (int)rect.w, (int)rect.h };
+    SDL_SetRenderClipRect(gfx->renderer, &clip_rect);
+}
+
+void gfx_end_clipping(struct gfx_state *gfx)
+{
+    SDL_SetRenderClipRect(gfx->renderer, NULL);
+}

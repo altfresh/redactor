@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include "buffer.h"
-#include "red.h"
+#include "utf8.h"
 
 #define LINE_REALLOC_PERIOD 1024
 #define LINES_REALLOC_PERIOD 32
@@ -32,15 +32,6 @@ static void remove_line(struct buffer *buffer, int at)
     free(buffer->lines[at].data);
     memmove(buffer->lines+at, buffer->lines+at+1, sizeof(struct buffer_line)*(buffer->line_count-at-1));
     buffer->line_count -= 1;
-}
-
-static size_t utf8_strlen(const char *l) 
-{
-    size_t len = strlen(l);
-    size_t ulen = 0;
-    while (utf8_get(&l, &len))
-        ulen++;
-    return ulen;
 }
 
 static void line_put_at(struct buffer_line *line, int at, int c)

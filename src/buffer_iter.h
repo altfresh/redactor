@@ -3,16 +3,25 @@
 
 #include "buffer.h"
 
-struct buffer_iter
-{
+typedef struct {
     struct buffer *buffer;
     struct buffer_marker marker;
-};
+} buffer_iter_t;
 
-struct buffer_iter buffer_iter_new(struct buffer *buffer);
-int buffer_iter_get_char(struct buffer_iter *iter);
-int buffer_iter_next(struct buffer_iter *iter);
-struct buffer_marker buffer_iter_get_marker(struct buffer_iter *iter);
+typedef struct {
+    struct buffer *buffer;
+    struct buffer_range range;
+    bool finished;
+    bool new_line;
+} buffer_range_line_by_line_iter_t;
+
+buffer_iter_t buffer_iter_new(struct buffer *buffer);
+int buffer_iter_get_char(buffer_iter_t *iter);
+int buffer_iter_next(buffer_iter_t *iter);
+struct buffer_marker buffer_iter_get_marker(buffer_iter_t *iter);
+
+buffer_range_line_by_line_iter_t buffer_range_line_by_line_iter_new(struct buffer *buffer, struct buffer_range range);
+struct buffer_range buffer_range_line_by_line_iter_next(buffer_range_line_by_line_iter_t *iter);
 
 #endif
 
