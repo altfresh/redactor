@@ -32,6 +32,8 @@ struct buffer_marker buffer_iter_get_marker(buffer_iter_t *iter)
 
 buffer_range_line_by_line_iter_t buffer_range_line_by_line_iter_new(struct buffer *buffer, struct buffer_range range)
 {
+    range = buffer_normalize_range(range);
+
     return (buffer_range_line_by_line_iter_t){buffer, range, false};
 }
 
@@ -42,7 +44,7 @@ struct buffer_range buffer_range_line_by_line_iter_next(buffer_range_line_by_lin
     if (iter->range.from.line == iter->range.to.line)
     {
         iter->finished = true;
-        return (struct buffer_range){{iter->range.from.line, 0}, {iter->range.from.line, iter->range.to.column}};
+        return (struct buffer_range){{iter->range.from.line, iter->range.from.column}, {iter->range.from.line, iter->range.to.column}};
     }
 
     size_t line_size = iter->buffer->lines[iter->range.from.line].size;

@@ -15,8 +15,8 @@ struct editor_view editor_view_init(const char *initial_text, resources_t resour
     return view;
 }
 
-struct text_editor_ui_data editor_view_get_ui_data(struct editor_view *view, struct gfx_state *gfx) {
-    return (struct text_editor_ui_data){
+text_editor_ui_data_t editor_view_get_ui_data(struct editor_view *view, struct gfx_state *gfx) {
+    return (text_editor_ui_data_t){
         .dest = view->dest,
         .buffer = &view->editor.buffer,
         .line_height = 35,
@@ -31,8 +31,8 @@ struct text_editor_ui_data editor_view_get_ui_data(struct editor_view *view, str
 }
 
 void update_scroll(struct editor_view *view) {
-    struct text_editor_ui_data data = editor_view_get_ui_data(view, NULL);
-    text_editor_ui_adjust_scroll(&data, (struct scroll_underscan){100, 100}, &view->scroll);
+    // text_editor_ui_data_t data = editor_view_get_ui_data(view, NULL);
+    // text_editor_ui_adjust_scroll(&data, (scroll_underscan_t){100, 100}, &view->scroll);
 }
 
 void editor_view_keydown(struct editor_view *view, SDL_Keycode keycode, bool ctrl) {
@@ -160,8 +160,10 @@ bool editor_view_handle_event(struct editor_view *view, SDL_Event *event) {
     switch (event->type) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN: {
             if (event->button.button == SDL_BUTTON_LEFT) {
-                struct text_editor_ui_data data = editor_view_get_ui_data(view, NULL);
-                struct buffer_marker marker = text_editor_ui_map_point(&data, (SDL_FPoint){event->button.x, event->button.y});
+                text_editor_ui_data_t data = editor_view_get_ui_data(view, NULL);
+                text_layout_data_t layout = text_layout_data_generate(data);
+                struct buffer_marker marker = text_layout_map_point(layout, (SDL_FPoint){event->button.x, event->button.y});
+                text_layout_data_free(&layout);
 
                 editor_do_command(&view->editor, (struct editor_command){
                     .type = EDITOR_COMMAND_PRESS,
@@ -180,8 +182,10 @@ bool editor_view_handle_event(struct editor_view *view, SDL_Event *event) {
             return true;
         }
         case SDL_EVENT_MOUSE_MOTION: {
-            struct text_editor_ui_data data = editor_view_get_ui_data(view, NULL);
-            struct buffer_marker marker = text_editor_ui_map_point(&data, (SDL_FPoint){event->motion.x, event->motion.y});
+            text_editor_ui_data_t data = editor_view_get_ui_data(view, NULL);
+            text_layout_data_t layout = text_layout_data_generate(data);
+            struct buffer_marker marker = text_layout_map_point(layout, (SDL_FPoint){event->motion.x, event->motion.y});
+            text_layout_data_free(&layout);
 
             editor_do_command(&view->editor, (struct editor_command){
                 .type = EDITOR_COMMAND_HOVER,
@@ -192,9 +196,11 @@ bool editor_view_handle_event(struct editor_view *view, SDL_Event *event) {
         }
         case SDL_EVENT_MOUSE_WHEEL: {
             if (view->hovered) {
-                struct text_editor_ui_data data = editor_view_get_ui_data(view, NULL);
-                text_editor_set_scroll(&data, (SDL_FPoint){0, view->scroll.y - event->wheel.y*50});
-                view->scroll = data.scroll;
+                text_editor_ui_data_t data = editor_view_get_ui_data(view, NULL);
+                text_layout_data_t layout = text_layout_data_generate(data);
+                text_layout_set_scroll(&layout, (SDL_FPoint){0, view->scroll.y - event->wheel.y*50});
+                text_layout_data_free(&layout);
+                view->scroll = layout.data.scroll;
             }
             return true;
         }
@@ -228,8 +234,10 @@ bool editor_view_handle_event(struct editor_view *view, SDL_Event *event) {
 void editor_view_draw(struct editor_view *view, struct gfx_state *gfx)
 {
     gfx_fill_rect(gfx, view->dest, view->config.colorscheme.background_secondary);
-    struct text_editor_ui_data data = editor_view_get_ui_data(view, gfx);
-    text_editor_ui_draw(&data);
+    text_editor_ui_data_t data = editor_view_get_ui_data(view, gfx);
+    text_layout_data_t layout = text_layout_data_generate(data);
+    text_layout_data_draw(layout, gfx, &view->editor.buffer);
+    text_layout_data_free(&layout);
 }
 
 void editor_view_deinit(struct editor_view *view)
