@@ -315,7 +315,6 @@ struct buffer_marker buffer_move_marker(struct buffer *buffer, struct buffer_mar
     return buffer_move_marker_(buffer, marker, hor, ver);
 }
 
-
 void buffer_deinit(struct buffer *buffer)
 {
     for (int i = 0; i < buffer->line_count; i += 1)

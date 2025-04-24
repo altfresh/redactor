@@ -13,6 +13,7 @@
 #include "widget.h"
 #include "config.h"
 #include "fs.h"
+#include "resources.h"
 
 struct tab
 {
@@ -24,9 +25,7 @@ struct red
 {
     config_t config;
     TTF_TextEngine *text_engine;
-    TTF_Font *font_ui;
-    TTF_Font *font_mono;
-    SDL_Texture *icons;
+    resources_t resources;
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_FPoint scroll;
@@ -163,7 +162,7 @@ static void _alloc_tab(struct red *red, char *filename, char *content)
         }
     }
 
-    red->tabs[red->tab_count].editor_view = editor_view_init(content, red->font_mono, red->config);
+    red->tabs[red->tab_count].editor_view = editor_view_init(content, red->resources, red->config);
     red->tabs[red->tab_count].filename = _copy_string(filename);
     red->tab_count++;
     red->tab_index = red->tab_count - 1;
@@ -232,8 +231,7 @@ void red_init(
     SDL_Window *window,
     SDL_Renderer *renderer,
     TTF_TextEngine *text_engine,
-    TTF_Font *font_ui,
-    TTF_Font *font_mono,
+    resources_t resources,
     config_t config,
     int argc,
     char **argv
@@ -243,12 +241,10 @@ void red_init(
 
     open_queue_mutex = SDL_CreateMutex();
     red->config = config;
-    red->font_ui = font_ui;
-    red->font_mono = font_mono;
+    red->resources = resources;
     red->text_engine = text_engine;
     red->window = window;
     red->renderer = renderer;
-    red->icons = IMG_LoadTexture(renderer, config.resources.icons);
 
     SDL_SetWindowHitTest(red->window, _hit_test, NULL);
 
@@ -441,8 +437,8 @@ static bool _icon_button_pressed(struct red *red, struct gfx_state *gfx, int ico
 
     SDL_FRect icon_src = { 78.0f*icon_codepoint, 0, 78.0f, 76.0f };
     SDL_FRect icon_dest = { button.x+(button.w-20)/2, button.y+(button.h-20)/2, 20.0f, 20.0f };
-    SDL_SetTextureColorMod(red->icons, 0xAA, 0xAA, 0xAA);
-    SDL_RenderTexture(red->renderer, red->icons, &icon_src, &icon_dest);
+    SDL_SetTextureColorMod(red->resources.icons, 0xAA, 0xAA, 0xAA);
+    SDL_RenderTexture(red->renderer, red->resources.icons, &icon_src, &icon_dest);
 
     return widget_is_clicked(&red->widget_list, icon_buf);
 }
@@ -548,7 +544,7 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
     {
         SDL_ShowOpenFileDialog(_open_file_dialog_callback, NULL, red->window, NULL, 0, NULL, true);
     }
-    gfx_draw_aligned_text(gfx, red->font_ui, open_button, "+", 0.5, 0.5, 0xFFFFFFFF);
+    gfx_draw_aligned_text(gfx, red->resources.font_ui, open_button, "+", 0.5, 0.5, 0xFFFFFFFF);
 
     if (red->current_dir && _icon_button_pressed(red, gfx, red->is_tree_view_enabled ? 0x3 : 0x4, sidebar_button))
     {
@@ -565,7 +561,7 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
     {
         char title[100];
         snprintf(title, 100, " %s ", _truncate_filename(red->tabs[i].filename));
-        SDL_FPoint title_size = gfx_measure_text(gfx, red->font_ui, title);
+        SDL_FPoint title_size = gfx_measure_text(gfx, red->resources.font_ui, title);
         total_width += title_size.x + 50;
     }
 
@@ -591,7 +587,7 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
         char title[100];
         snprintf(title, 100, " %s ", _truncate_filename(red->tabs[i].filename));
 
-        SDL_FPoint title_size = gfx_measure_text(gfx, red->font_ui, title);
+        SDL_FPoint title_size = gfx_measure_text(gfx, red->resources.font_ui, title);
         float tab_width = title_size.x + 40;
         float tab_height = 40;
         float y = 49 - tab_height;
@@ -634,7 +630,7 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
         gfx_draw_rect(gfx, tab, color);       
 
         color = is_selected ? red->config.colorscheme.foreground_active : red->config.colorscheme.foreground_inactive;
-        gfx_draw_aligned_text(gfx, red->font_ui, tab, title, 0.5, 0.5, color);
+        gfx_draw_aligned_text(gfx, red->resources.font_ui, tab, title, 0.5, 0.5, color);
 
         x += tab_width + 10;
     }
@@ -705,10 +701,10 @@ static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FR
             }
         }
 
-        gfx_draw_text(gfx, red->font_ui, is_collapsed ? ">" : "V", 
+        gfx_draw_text(gfx, red->resources.font_ui, is_collapsed ? ">" : "V", 
             (SDL_FPoint){entry_rect.x + 20 + depth * 20, entry_rect.y}, 
             red->config.colorscheme.foreground_inactive);
-        gfx_draw_text(gfx, red->font_ui, name, 
+        gfx_draw_text(gfx, red->resources.font_ui, name, 
             (SDL_FPoint){entry_rect.x + 40 + depth * 20, entry_rect.y}, 
             red->config.colorscheme.foreground_inactive);
 
@@ -733,7 +729,7 @@ static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FR
             red->tab_index = red->tab_count - 1;
         }
         
-        gfx_draw_text(gfx, red->font_ui, name, 
+        gfx_draw_text(gfx, red->resources.font_ui, name, 
             (SDL_FPoint){entry_rect.x + 40 + depth * 20, entry_rect.y}, 
             red->config.colorscheme.line_number);
     }
@@ -773,7 +769,7 @@ static void _draw_sidebar(struct red *red, struct gfx_state *gfx, float editor_o
     }
 
     text_rect.y -= scroll;
-    gfx_draw_text(gfx, red->font_ui, dir_trunc, (SDL_FPoint){text_rect.x+20, text_rect.y}, red->config.colorscheme.foreground_inactive);
+    gfx_draw_text(gfx, red->resources.font_ui, dir_trunc, (SDL_FPoint){text_rect.x+20, text_rect.y}, red->config.colorscheme.foreground_inactive);
     text_rect.y += 35;
 
     if (!red->is_root_collapsed)
@@ -861,8 +857,8 @@ void red_draw()
 void red_destroy()
 {
     struct red *red = &GLB_red;
-    SDL_DestroyTexture(red->icons);
     SDL_DestroyRenderer(red->renderer);
+    resources_destroy(&red->resources);
     for (int i = 0; i < red->tab_count; i++)
     {
         free(red->tabs[i].filename);

@@ -4,13 +4,13 @@
 #include <stdlib.h>
 #include <time.h>
 
-struct editor_view editor_view_init(const char *initial_text, TTF_Font *font, config_t config)
+struct editor_view editor_view_init(const char *initial_text, resources_t resources, config_t config)
 {
     struct editor_view view = { 0 };
     view.scroll = (SDL_FPoint){0, 0};
     view.show_lines = true;
     view.editor = editor_init(initial_text);
-    view.font = font;
+    view.resources = resources;
     view.config = config;
     return view;
 }
@@ -22,7 +22,8 @@ struct text_editor_ui_data editor_view_get_ui_data(struct editor_view *view, str
         .line_height = 35,
         .scroll = view->scroll,
         .range = view->editor.range,
-        .font = view->font,
+        .font = view->resources.font_mono,
+        .font_big = view->resources.font_mono_big,
         .show_lines = view->show_lines,
         .gfx = gfx,
         .colorscheme = view->config.colorscheme,

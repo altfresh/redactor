@@ -18,6 +18,7 @@ struct text_editor_ui_data {
 
     struct gfx_state *gfx;
     TTF_Font *font;
+    TTF_Font *font_big;
 
     config_colorscheme_t colorscheme;
 };

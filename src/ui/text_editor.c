@@ -6,6 +6,7 @@
 #include "../textcmd.h"
 #include "../parse/markdown.h"
 #include "../buffer_iter.h"
+#include "SDL3_ttf/SDL_ttf.h"
 
 struct render_info {
     int from;
@@ -171,6 +172,7 @@ typedef struct {
 void _draw_segment(text_cmd_draw_iter_t *iter, text_cmd_t cmd)
 {
     uint32_t text_color = iter->data->colorscheme.foreground_inactive;
+    TTF_Font *font = iter->data->font;
 
     switch (cmd.type)
     {
@@ -179,6 +181,7 @@ void _draw_segment(text_cmd_draw_iter_t *iter, text_cmd_t cmd)
             break;
         case TEXTCMD_HEADER:
             text_color = iter->data->colorscheme.highlight_heading;
+            font = iter->data->font_big;
             break;
         case TEXTCMD_CODE:
             text_color = iter->data->colorscheme.highlight_code;
@@ -195,8 +198,8 @@ void _draw_segment(text_cmd_draw_iter_t *iter, text_cmd_t cmd)
         struct buffer_range range = buffer_range_line_by_line_iter_next(&b_iter);
         char *text = buffer_get_range(iter->data->buffer, range);
         SDL_FRect rect = {iter->offs_x + iter->data->dest.x + iter->info.line_column_width + 10, iter->offs_y + iter->data->dest.y, iter->data->dest.w, iter->data->line_height};
-        gfx_draw_aligned_text(iter->data->gfx, iter->data->font, rect, text, 0, 0.5, text_color);
-        SDL_FPoint size = gfx_measure_text(iter->data->gfx, iter->data->font, text);
+        gfx_draw_aligned_text(iter->data->gfx, font, rect, text, 0, 0.5, text_color);
+        SDL_FPoint size = gfx_measure_text(iter->data->gfx, font, text);
         free(text);
         iter->offs_x += size.x;
         if (b_iter.new_line)

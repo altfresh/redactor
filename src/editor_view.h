@@ -6,11 +6,12 @@
 #include "editor.h"
 #include "gfx.h"
 #include "config.h"
+#include "resources.h"
 
 struct editor_view {
     SDL_FPoint scroll;
     SDL_FRect dest;
-    TTF_Font *font;
+    resources_t resources;
     bool show_lines;
     struct editor editor;
     bool focused;
@@ -18,7 +19,7 @@ struct editor_view {
     config_t config;
 };
 
-struct editor_view editor_view_init(const char *initial_text, TTF_Font *font, config_t config);
+struct editor_view editor_view_init(const char *initial_text, resources_t resources, config_t config);
 // Returns true if the event was handled
 bool editor_view_handle_event(struct editor_view *view, SDL_Event *event);
 void editor_view_draw(struct editor_view *view, struct gfx_state *gfx);

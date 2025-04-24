@@ -3,13 +3,13 @@
 #include "config.h"
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
+#include "resources.h"
 
 void red_init(
     SDL_Window *window,
     SDL_Renderer *renderer,
     TTF_TextEngine *text_engine,
-    TTF_Font *font_ui,
-    TTF_Font *font_mono,
+    resources_t resources,
     config_t config,
     int argc,
     char **argv

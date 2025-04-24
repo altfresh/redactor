@@ -51,13 +51,13 @@ text_cmd_list_t markdown_parse(struct buffer *buffer)
     while (buffer_iter_get_char(&recorder.iter))
     {
         int c = buffer_iter_get_char(&recorder.iter);
-        if (c == '#')
+        if (c == '#' && recorder.iter.marker.column == 0)
         {
             parse_recorder_begin(&recorder, TEXTCMD_HEADER);
             parse_until_char(&recorder, '\n');
             parse_recorder_begin(&recorder, TEXTCMD_DEFAULT);
         }
-        else if (c == '>')
+        else if (c == '>' && recorder.iter.marker.column == 0)
         {
             parse_recorder_begin(&recorder, TEXTCMD_QUOTE);
             parse_until_char(&recorder, '\n');
