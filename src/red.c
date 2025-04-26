@@ -14,12 +14,30 @@
 #include "config.h"
 #include "fs.h"
 #include "resources.h"
+#include "utils.h"
 
 struct tab
 {
     char *filename;
     struct editor_view editor_view;
 };
+
+struct split_file
+{
+    char *filename;
+};
+
+struct split_files
+{
+    struct split_file files[64];
+    int count;
+};
+
+static void split_files_init(struct split_files *split_files);
+static void split_files_add(struct split_files *split_files, char *filename);
+static void split_files_remove(struct split_files *split_files, char *filename);
+static bool split_files_contains(struct split_files *split_files, char *filename);
+static void split_files_clear(struct split_files *split_files);
 
 struct red
 {
@@ -49,8 +67,7 @@ struct red
     char *collapsed_dirs[64];
     int collapsed_dirs_count;
     
-    char *split_files[64];
-    int split_files_count;
+    struct split_files split_files;
 };
 
 struct open_obj
@@ -63,27 +80,6 @@ int open_queue_count;
 SDL_Mutex *open_queue_mutex;
 
 struct red GLB_red;
-
-static char *_copy_string(const char *str)
-{
-    size_t len = strlen(str) + 1;
-    char *copy = malloc(len);
-    memcpy(copy, str, len);
-    return copy;
-}
-
-static char *_truncate_filename(char *filename)
-{
-    char *last_slash = strrchr(filename, '/');
-    if (last_slash) {
-        return last_slash + 1;
-    }
-    char *last_backslash = strrchr(filename, '\\');
-    if (last_backslash) {
-        return last_backslash + 1;
-    }
-    return filename;
-}
 
 static SDL_HitTestResult _within_hittable_area(const SDL_Point *area, int width, int height, int border_size)
 {
@@ -149,6 +145,7 @@ static void _alloc_tab(struct red *red, char *filename, char *content)
 {
     if (red->tab_count >= 64)
     {
+        log_error("Tab limit reached (64)");
         return;
     }
 
@@ -157,24 +154,28 @@ static void _alloc_tab(struct red *red, char *filename, char *content)
     {
         if (strcmp(red->tabs[i].filename, filename) == 0)
         {
+            log_info("File already open: %s", filename);
             red->tab_index = i;
             return;
         }
     }
 
     red->tabs[red->tab_count].editor_view = editor_view_init(content, red->resources, red->config);
-    red->tabs[red->tab_count].filename = _copy_string(filename);
+    red->tabs[red->tab_count].filename = utils_copy_string(filename);
     red->tab_count++;
     red->tab_index = red->tab_count - 1;
+    log_info("Opened file: %s", filename);
 }
 
 static void _close_tab(struct red *red, int index)
 {
     if (index < 0 || index >= red->tab_count)
     {
+        log_error("Invalid tab index: %d", index);
         return;
     }
 
+    log_info("Closing file: %s", red->tabs[index].filename);
     editor_view_deinit(&red->tabs[index].editor_view);
     free(red->tabs[index].filename);
     memmove(&red->tabs[index], &red->tabs[red->tab_count-1], sizeof(struct tab));
@@ -190,10 +191,17 @@ static void _save_tab(struct red *red, int index)
 {
     if (index < 0 || index >= red->tab_count)
     {
+        log_error("Invalid tab index for save: %d", index);
         return;
     }
 
+    log_info("Saving file: %s", red->tabs[index].filename);
     FILE *f = fopen(red->tabs[index].filename, "wb");
+    if (!f)
+    {
+        log_error("Failed to open file for writing: %s", red->tabs[index].filename);
+        return;
+    }
 
     for (int i = 0; i < red->tabs[index].editor_view.editor.buffer.line_count; i++)
     {
@@ -208,25 +216,6 @@ static void _save_tab(struct red *red, int index)
     fclose(f);  
 }
 
-static char *_read_file(char *filename)
-{
-    FILE *f = fopen(filename, "rb");
-    if (!f)
-    {
-        return _copy_string("");
-    }
-
-    fseek(f, 0, SEEK_END);
-    int file_size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *file_data = malloc(file_size+1);
-    fread(file_data, 1, file_size, f);
-    fclose(f);
-    file_data[file_size] = 0;
-
-    return file_data;
-}
-
 void red_init(
     SDL_Window *window,
     SDL_Renderer *renderer,
@@ -239,6 +228,7 @@ void red_init(
 {
     struct red *red = &GLB_red;
 
+    log_info("Initializing editor");
     open_queue_mutex = SDL_CreateMutex();
     red->config = config;
     red->resources = resources;
@@ -246,12 +236,15 @@ void red_init(
     red->window = window;
     red->renderer = renderer;
 
+    split_files_init(&red->split_files);
+
     SDL_SetWindowHitTest(red->window, _hit_test, NULL);
 
     if (argc >= 2) {
         if (fs_isdir(argv[1])) 
         {
-            red->current_dir = _copy_string(argv[1]);
+            log_info("Opening directory: %s", argv[1]);
+            red->current_dir = utils_copy_string(argv[1]);
             red->is_tree_view_enabled = true;
             red->file_tree = fs_listdir(argv[1]);
         }
@@ -259,7 +252,8 @@ void red_init(
         {
             for (int i = 1; i < argc; i++)
             {            
-                char *file_data = _read_file(argv[i]);
+                log_info("Opening file from command line: %s", argv[i]);
+                char *file_data = utils_read_file(argv[i]);
                 _alloc_tab(red, argv[i], file_data);
                 free(file_data);
             }
@@ -267,10 +261,11 @@ void red_init(
     }
     else
     {
+        log_info("Starting with scratch buffer");
         _alloc_tab(red, "<scratch>", "");
     }
     
-    printf("Init OK\n");
+    log_info("Initialization complete");
 }
 
 struct tab *_get_current_tab(struct red *red)
@@ -312,18 +307,21 @@ bool red_keydown(struct red *red, SDL_Keycode keycode, bool ctrl)
         red->line_number[0] = 0;
         red->line_number_len = 0;
         red->goto_line = !red->goto_line;
+        log_info("Goto line mode %s", red->goto_line ? "enabled" : "disabled");
         return true;
     }
     else if (keycode == SDLK_W && ctrl)
     {
-        if (red->split_files_count == 0)
+        if (red->split_files.count == 0)
         {
+            log_info("Closing current tab");
             _close_tab(red, red->tab_index);
         }
         return true;
     }
     else if (keycode == SDLK_S && ctrl)
     {
+        log_info("Saving current tab");
         _save_tab(red, red->tab_index);
         return true;
     }
@@ -369,16 +367,16 @@ void red_event(SDL_Event *event)
     struct editor_view *editor_view = get_current_editor_view(red);
     if (editor_view)
     {
-        if (red->split_files_count > 0)
+        if (red->split_files.count > 0)
         {
-            for (int i = 0; i < red->split_files_count; i++)
+            for (int i = 0; i < red->split_files.count; i++)
             {
                 for (int j = 0; j < red->tab_count; j++)
                 {
-                    if (strcmp(red->tabs[j].filename, red->split_files[i]) == 0)
+                    if (strcmp(red->tabs[j].filename, red->split_files.files[i].filename) == 0)
                     {
                         char id[256];
-                        snprintf(id, 256, "editor_%s", red->split_files[i]);
+                        snprintf(id, 256, "editor_%s", red->split_files.files[i].filename);
                         red->tabs[j].editor_view.focused = widget_list_get_info(&red->widget_list, id).is_focused;
                         red->tabs[j].editor_view.hovered = widget_list_get_info(&red->widget_list, id).is_hovered;
                     }
@@ -392,16 +390,16 @@ void red_event(SDL_Event *event)
         }
     }
     
-    if (red->split_files_count > 0)
+    if (red->split_files.count > 0)
     {
-        for (int i = 0; i < red->split_files_count; i++)
+        for (int i = 0; i < red->split_files.count; i++)
         {
             for (int j = 0; j < red->tab_count; j++)
             {
-                if (strcmp(red->tabs[j].filename, red->split_files[i]) == 0)
+                if (strcmp(red->tabs[j].filename, red->split_files.files[i].filename) == 0)
                 {
                     char id[256];
-                    snprintf(id, 256, "editor_%s", red->split_files[i]);
+                    snprintf(id, 256, "editor_%s", red->split_files.files[i].filename);
                     if (editor_view_handle_event(&red->tabs[j].editor_view, event))
                     {
                         return;
@@ -449,7 +447,8 @@ static void _open_file_dialog_callback(void *userdata, const char * const *filel
     
     while (*filelist && open_queue_count < 10)
     {
-        open_queue[open_queue_count].filename = _copy_string(*filelist);
+        log_info("File selected from dialog: %s", *filelist);
+        open_queue[open_queue_count].filename = utils_copy_string(*filelist);
         open_queue_count++;
         filelist++;
     }
@@ -462,7 +461,8 @@ static void _flush_open_queue(struct red *red)
     SDL_LockMutex(open_queue_mutex);
     for (int i = 0; i < open_queue_count; i++)
     {
-        char *file_data = _read_file(open_queue[i].filename);
+        log_info("Processing queued file: %s", open_queue[i].filename);
+        char *file_data = utils_read_file(open_queue[i].filename);
         _alloc_tab(red, open_queue[i].filename, file_data);
         free(file_data);
         red->tab_index = red->tab_count - 1;
@@ -473,48 +473,19 @@ static void _flush_open_queue(struct red *red)
 
 static void _open_split_tab(struct red *red, char *filename)
 {
-    if (red->split_files_count >= 64)
-    {
-        return;
-    }
-
-    // Check if file is already split
-    for (int i = 0; i < red->split_files_count; i++)
-    {
-        if (strcmp(red->split_files[i], filename) == 0)
-        {
-            return;
-        }
-    }
-
-    red->split_files[red->split_files_count++] = _copy_string(filename);
+    log_info("Opening split view for: %s", filename);
+    split_files_add(&red->split_files, filename);
 }
 
 static void _close_split_tab(struct red *red, char *filename)
 {
-    for (int i = 0; i < red->split_files_count; i++)
-    {
-        if (strcmp(red->split_files[i], filename) == 0)
-        {
-            free(red->split_files[i]);
-            memmove(&red->split_files[i], &red->split_files[i+1], 
-                (red->split_files_count - i - 1) * sizeof(char*));
-            red->split_files_count--;
-            break;
-        }
-    }
+    log_info("Closing split view for: %s", filename);
+    split_files_remove(&red->split_files, filename);
 }
 
 static bool _is_split_tab(struct red *red, char *filename)
 {
-    for (int i = 0; i < red->split_files_count; i++)
-    {
-        if (strcmp(red->split_files[i], filename) == 0)
-        {
-            return true;
-        }
-    }
-    return false;
+    return split_files_contains(&red->split_files, filename);
 }
 
 static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_width, float editor_offset)
@@ -542,12 +513,14 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
     }
     if (widget_is_clicked(&red->widget_list, "open_button"))
     {
+        log_info("Opening file dialog");
         SDL_ShowOpenFileDialog(_open_file_dialog_callback, NULL, red->window, NULL, 0, NULL, true);
     }
     gfx_draw_aligned_text(gfx, red->resources.font_ui, open_button, "+", 0.5, 0.5, 0xFFFFFFFF);
 
     if (red->current_dir && _icon_button_pressed(red, gfx, red->is_tree_view_enabled ? 0x3 : 0x4, sidebar_button))
     {
+        log_info("Toggling tree view: %s", red->is_tree_view_enabled ? "disabled" : "enabled");
         red->is_tree_view_enabled = !red->is_tree_view_enabled;
     }
  
@@ -560,7 +533,7 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
     for (int i = 0; i < red->tab_count; i++)
     {
         char title[100];
-        snprintf(title, 100, " %s ", _truncate_filename(red->tabs[i].filename));
+        snprintf(title, 100, " %s ", utils_truncate_filename(red->tabs[i].filename));
         SDL_FPoint title_size = gfx_measure_text(gfx, red->resources.font_ui, title);
         total_width += title_size.x + 50;
     }
@@ -585,7 +558,7 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
     for (int i = 0; i < red->tab_count; i++)
     {
         char title[100];
-        snprintf(title, 100, " %s ", _truncate_filename(red->tabs[i].filename));
+        snprintf(title, 100, " %s ", utils_truncate_filename(red->tabs[i].filename));
 
         SDL_FPoint title_size = gfx_measure_text(gfx, red->resources.font_ui, title);
         float tab_width = title_size.x + 40;
@@ -616,12 +589,13 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
             }
             else
             {
-                red->split_files_count = 0;
+                log_info("Switching to tab: %s", red->tabs[i].filename);
+                red->split_files.count = 0;
                 red->tab_index = i;
             }
         }
 
-        bool is_selected = red->split_files_count > 0 ? _is_split_tab(red, red->tabs[i].filename) : i == red->tab_index;
+        bool is_selected = red->split_files.count > 0 ? _is_split_tab(red, red->tabs[i].filename) : i == red->tab_index;
 
         uint32_t color = is_selected ? red->config.colorscheme.background_secondary : red->config.colorscheme.background_primary;
         gfx_fill_rect(gfx, tab, color);
@@ -639,23 +613,24 @@ static void _draw_titlebar(struct red *red, struct gfx_state *gfx, int window_wi
 
     if (_icon_button_pressed(red, gfx, 0x2, close_button))
     {
-        log_info("Closing");
+        log_info("Closing application");
         exit(0);
     }
     if (_icon_button_pressed(red, gfx, 0x1, maximize_button))
     {
+        log_info("Maximizing window");
         SDL_MaximizeWindow(red->window);
     }
     if (_icon_button_pressed(red, gfx, 0x0, minimize_button))
     {
+        log_info("Minimizing window");
         SDL_MinimizeWindow(red->window);
     }
-
 }
 
 static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FRect *text_rect, struct fs_entry *entry, int depth)
 {
-    char *name = _truncate_filename(entry->path);
+    char *name = utils_truncate_filename(entry->path);
     SDL_FRect entry_rect = { text_rect->x, text_rect->y, text_rect->w, 35.0f };
     widget_list_add(&red->widget_list, entry->path, entry_rect);
     text_rect->y += entry_rect.h;
@@ -681,6 +656,7 @@ static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FR
         {
             if (is_collapsed)
             {
+                log_info("Expanding directory: %s", entry->path);
                 for (int i = 0; i < red->collapsed_dirs_count; i++)
                 {
                     if (strcmp(red->collapsed_dirs[i], entry->path) == 0)
@@ -694,9 +670,10 @@ static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FR
             }
             else
             {
+                log_info("Collapsing directory: %s", entry->path);
                 if (red->collapsed_dirs_count < sizeof(red->collapsed_dirs)/sizeof(red->collapsed_dirs[0]))
                 {
-                    red->collapsed_dirs[red->collapsed_dirs_count++] = _copy_string(entry->path);
+                    red->collapsed_dirs[red->collapsed_dirs_count++] = utils_copy_string(entry->path);
                 }
             }
         }
@@ -723,7 +700,8 @@ static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FR
     {
         if (widget_is_clicked(&red->widget_list, entry->path))
         {
-            char *file_data = _read_file(entry->path);
+            log_info("Opening file from tree: %s", entry->path);
+            char *file_data = utils_read_file(entry->path);
             _alloc_tab(red, entry->path, file_data);
             free(file_data);
             red->tab_index = red->tab_count - 1;
@@ -742,7 +720,6 @@ static void _draw_sidebar(struct red *red, struct gfx_state *gfx, float editor_o
         return;
     }
 
-
     SDL_FRect file_tree_rect = { 0, 48.0f, editor_offset, window_height-48.0f };
     widget_list_add(&red->widget_list, "file_tree", file_tree_rect);
     
@@ -757,10 +734,11 @@ static void _draw_sidebar(struct red *red, struct gfx_state *gfx, float editor_o
 
     SDL_FRect text_rect = { file_tree_rect.x, file_tree_rect.y, editor_offset, 35 };
 
-    char *dir_trunc = _truncate_filename(red->current_dir);
+    char *dir_trunc = utils_truncate_filename(red->current_dir);
     widget_list_add(&red->widget_list, "dir_name", text_rect);
     if (widget_is_clicked(&red->widget_list, "dir_name"))
     {
+        log_info("Toggling root directory collapse");
         red->is_root_collapsed = !red->is_root_collapsed;
     }
     if (widget_is_hovered(&red->widget_list, "dir_name"))
@@ -789,24 +767,24 @@ static void _draw_editor_view(struct red *red, struct gfx_state *gfx, float edit
     struct editor_view *editor_view = get_current_editor_view(red);
     if (editor_view)
     {
-        if (red->split_files_count > 0)
+        if (red->split_files.count > 0)
         {
             // Calculate width for each view
-            float view_width = editor_view_rect.w / (red->split_files_count);
+            float view_width = editor_view_rect.w / (red->split_files.count);
 
             // Draw split views
             float x = editor_view_rect.x;
-            for (int i = 0; i < red->split_files_count; i++)
+            for (int i = 0; i < red->split_files.count; i++)
             {
                 // Find the tab for this split file
                 for (int j = 0; j < red->tab_count; j++)
                 {
-                    if (strcmp(red->tabs[j].filename, red->split_files[i]) == 0)
+                    if (strcmp(red->tabs[j].filename, red->split_files.files[i].filename) == 0)
                     {
                         SDL_FRect split_view = { x, editor_view_rect.y, view_width, editor_view_rect.h };
                         red->tabs[j].editor_view.dest = split_view;
                         char id[256];
-                        snprintf(id, 256, "editor_%s", red->split_files[i]);
+                        snprintf(id, 256, "editor_%s", red->split_files.files[i].filename);
                         widget_list_add(&red->widget_list, id, split_view);
                         editor_view_draw(&red->tabs[j].editor_view, gfx);
                         x += view_width;
@@ -857,12 +835,76 @@ void red_draw()
 void red_destroy()
 {
     struct red *red = &GLB_red;
+    log_info("Shutting down editor");
     SDL_DestroyRenderer(red->renderer);
     resources_destroy(&red->resources);
     for (int i = 0; i < red->tab_count; i++)
     {
+        log_info("Cleaning up tab: %s", red->tabs[i].filename);
         free(red->tabs[i].filename);
         editor_view_deinit(&red->tabs[i].editor_view);
     }
+    split_files_clear(&red->split_files);
+    log_info("Shutdown complete");
+}
+
+static void split_files_init(struct split_files *split_files)
+{
+    split_files->count = 0;
+}
+
+static void split_files_add(struct split_files *split_files, char *filename)
+{
+    if (split_files->count >= 64)
+    {
+        return;
+    }
+
+    for (int i = 0; i < split_files->count; i++)
+    {
+        if (strcmp(split_files->files[i].filename, filename) == 0)
+        {
+            return;
+        }
+    }
+
+    split_files->files[split_files->count].filename = utils_copy_string(filename);
+    split_files->count++;
+}
+
+static void split_files_remove(struct split_files *split_files, char *filename)
+{
+    for (int i = 0; i < split_files->count; i++)
+    {
+        if (strcmp(split_files->files[i].filename, filename) == 0)
+        {
+            free(split_files->files[i].filename);
+            memmove(&split_files->files[i], &split_files->files[i+1], 
+                (split_files->count - i - 1) * sizeof(struct split_file));
+            split_files->count--;
+            break;
+        }
+    }
+}
+
+static bool split_files_contains(struct split_files *split_files, char *filename)
+{
+    for (int i = 0; i < split_files->count; i++)
+    {
+        if (strcmp(split_files->files[i].filename, filename) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void split_files_clear(struct split_files *split_files)
+{
+    for (int i = 0; i < split_files->count; i++)
+    {
+        free(split_files->files[i].filename);
+    }
+    split_files->count = 0;
 }
 

@@ -25,6 +25,23 @@ int buffer_iter_get_char(buffer_iter_t *iter)
     return buffer_get_char(iter->buffer, iter->marker);
 }
 
+bool buffer_iter_compare(buffer_iter_t *iter, char *str)
+{
+    struct buffer_marker marker = iter->marker;
+    for (int i = 0; str[i] != '\0'; i++)
+    {
+        int c = buffer_get_char(iter->buffer, marker);
+
+        if (c != str[i])
+        {
+            return false;
+        }
+        
+        marker = buffer_move_marker(iter->buffer, marker, 1, 0);
+    }
+    return true;
+}
+
 struct buffer_marker buffer_iter_get_marker(buffer_iter_t *iter)
 {
     return iter->marker;

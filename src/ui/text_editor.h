@@ -20,7 +20,7 @@ typedef struct
     struct gfx_state *gfx;
     TTF_Font *font;
     TTF_Font *font_big;
-
+    
     config_colorscheme_t colorscheme;
 } text_editor_ui_data_t;
 

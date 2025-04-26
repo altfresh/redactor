@@ -40,6 +40,10 @@ text_layout_segment_t _text_layout_segment_new(text_cmd_t cmd, text_editor_ui_da
             segment.color = data->colorscheme.highlight_quote;
             segment.font = data->font;
             break;
+        case TEXTCMD_BOLD:
+            segment.color = data->colorscheme.cursor_focused;
+            segment.font = data->font;
+            break;
     }
 
     return segment;

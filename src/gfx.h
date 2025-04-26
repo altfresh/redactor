@@ -18,6 +18,7 @@ void gfx_draw_char(struct gfx_state *gfx, TTF_Font *font, int c, SDL_FPoint poin
 void gfx_begin_clipping(struct gfx_state *gfx, SDL_FRect rect);
 void gfx_end_clipping(struct gfx_state *gfx);
 void gfx_draw_aligned_text(struct gfx_state *gfx, TTF_Font *font, SDL_FRect dest, const char *text, float align_x, float align_y, uint32_t color);
+void gfx_draw_aligned_text_scaled(struct gfx_state *gfx, TTF_Font *font, SDL_FRect dest, const char *text, float align_x, float align_y, uint32_t color, float scale);
 SDL_FPoint gfx_measure_text(struct gfx_state *gfx, TTF_Font *font, const char *text);
 
 #endif // RED_GFX_H

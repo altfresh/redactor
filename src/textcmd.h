@@ -8,11 +8,13 @@ typedef enum {
     TEXTCMD_HEADER,
     TEXTCMD_CODE,
     TEXTCMD_QUOTE,
+    TEXTCMD_BOLD,
 } text_cmd_type_t;
 
 typedef struct text_cmd {
     struct buffer_range range;
     text_cmd_type_t type;
+    int level;
 } text_cmd_t;
 
 typedef struct text_cmd_list{

@@ -18,6 +18,5 @@ void resources_destroy(resources_t *resources)
 {
     TTF_CloseFont(resources->font_ui);
     TTF_CloseFont(resources->font_mono);
-    TTF_CloseFont(resources->font_mono_big);
     SDL_DestroyTexture(resources->icons);
 }
