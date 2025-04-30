@@ -10,9 +10,11 @@ struct Arena : AllocArena
     size_t alignment;
     size_t used;
 
-    static Arena from_generic(AllocGeneric *allocator, size_t size, size_t alignment);
+    inline Arena() {};
+    static Arena *mk(size_t size, size_t alignment = 16);
     void *alloc(size_t size) override;
     void reset() override;
+    void free() override;
 };
 
 #endif

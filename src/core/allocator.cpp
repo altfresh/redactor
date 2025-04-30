@@ -1,9 +1,7 @@
 #include <stdlib.h>
 #include "allocator.hpp"
 
-Malloc::Malloc()
-{
-}
+Malloc Malloc::instance = Malloc();
 
 void *Malloc::alloc(size_t size)
 {

@@ -1,11 +1,15 @@
 #include "red.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_events.h"
+#include "SDL3/SDL_messagebox.h"
 #include "SDL3/SDL_rect.h"
 #include <SDL3/SDL_stdinc.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <SDL3/SDL_video.h>
+#include "core/allocator.hpp"
+#include "core/arena.hpp"
+#include "core/types.hpp"
 #include "editor_view.hpp"
 #include "gfx.hpp"
 #include "logging.hpp"
@@ -17,13 +21,13 @@
 
 struct tab
 {
-    char *filename;
+    Str filename;
     struct editor_view editor_view;
 };
 
 struct split_file
 {
-    char *filename;
+    Str filename;
 };
 
 struct split_files
@@ -33,9 +37,9 @@ struct split_files
 };
 
 static void split_files_init(struct split_files *split_files);
-static void split_files_add(struct split_files *split_files, char *filename);
-static void split_files_remove(struct split_files *split_files, char *filename);
-static bool split_files_contains(struct split_files *split_files, char *filename);
+static void split_files_add(struct split_files *split_files, Str filename);
+static void split_files_remove(struct split_files *split_files, Str filename);
+static bool split_files_contains(struct split_files *split_files, Str filename);
 static void split_files_clear(struct split_files *split_files);
 
 struct red
@@ -56,27 +60,92 @@ struct red
     int tab_count;
     int tab_index;
 
-    char *current_dir;
+    Str current_dir;
     bool is_tree_view_enabled;
     bool is_root_collapsed;
     fs_entry_list_t file_tree;
 
     struct widget_list widget_list;
 
-    char *collapsed_dirs[64];
+    Str collapsed_dirs[64];
     int collapsed_dirs_count;
     
     struct split_files split_files;
 };
 
-struct open_obj
+Str _alloc_str(AllocArena *arena, Str str)
 {
-    char *filename;
+    U8 *ptr = (U8*)arena->alloc(str.size);
+    memcpy(ptr, str.data, str.size);
+    str.data = ptr;
+    return str;
+}
+
+struct OpenMessageNode
+{
+    Str filename;
+    OpenMessageNode *next;
 };
 
-struct open_obj open_queue[10];
-int open_queue_count;
-SDL_Mutex *open_queue_mutex;
+// TODO: Data queue structure.
+struct OpenMessageQueue
+{
+    // TODO: Don't use SDL types? Easy to refactor anyway.
+    SDL_Mutex *mutex;
+    AllocArena *arena;
+    OpenMessageNode *first;
+    OpenMessageNode *last;
+
+    static OpenMessageQueue init();
+    template <typename T>
+    void handle(T &&func)
+    {
+        SDL_LockMutex(this->mutex);
+        OpenMessageNode *node = this->first;
+        while (node)
+        {
+            func(node->filename);
+            node = node->next;
+        }
+
+        this->first = nullptr;
+        this->last = nullptr;
+        SDL_UnlockMutex(this->mutex);
+    }
+    void enqueue(Str filename);
+    void free();
+};
+
+OpenMessageQueue OpenMessageQueue::init()
+{
+    OpenMessageQueue queue = {};
+    queue.mutex = SDL_CreateMutex();
+    queue.arena = Arena::mk(1024 * 1024);
+    return queue;
+}
+
+void OpenMessageQueue::enqueue(Str filename)
+{
+    SDL_LockMutex(this->mutex);
+    Str str = _alloc_str(this->arena, filename);
+    OpenMessageNode *node = this->arena->alloc_type<OpenMessageNode>();
+    node->filename = str;
+    node->next = this->first;
+    if (this->first == nullptr)
+    {
+        this->last = node;
+    }
+    this->first = node;
+    SDL_UnlockMutex(this->mutex);
+}
+
+void OpenMessageQueue::free()
+{
+    SDL_DestroyMutex(this->mutex);
+    this->arena->free();
+}
+
+OpenMessageQueue GLB_open_message_queue;
 
 struct red GLB_red;
 
@@ -140,7 +209,7 @@ static SDL_HitTestResult _hit_test(SDL_Window *win, const SDL_Point *area, void 
     return result;
 }
 
-static void _alloc_tab(struct red *red, char *filename, char *content)
+static void _alloc_tab(struct red *red, Str filename, FileData file_data)
 {
     if (red->tab_count >= 64)
     {
@@ -148,10 +217,19 @@ static void _alloc_tab(struct red *red, char *filename, char *content)
         return;
     }
 
+    for (int i = 0; i < file_data.size-1; i++)
+    {
+        if (file_data.data[i] == '\0')
+        {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", "This is a binary file", red->window);
+            return;
+        }
+    }
+
     // Check if file is already open
     for (int i = 0; i < red->tab_count; i++)
     {
-        if (strcmp(red->tabs[i].filename, filename) == 0)
+        if (utils_str_compare(red->tabs[i].filename, filename) == 0)
         {
             log_info("File already open: %s", filename);
             red->tab_index = i;
@@ -159,8 +237,10 @@ static void _alloc_tab(struct red *red, char *filename, char *content)
         }
     }
 
-    red->tabs[red->tab_count].editor_view = editor_view_init(content, red->resources, red->config);
-    red->tabs[red->tab_count].filename = utils_copy_string(filename);
+    char *cstr = utils_str_to_cstr(filename);
+    red->tabs[red->tab_count].editor_view = editor_view_init(cstr, red->resources, red->config);
+    free(cstr);
+    red->tabs[red->tab_count].filename = filename;
     red->tab_count++;
     red->tab_index = red->tab_count - 1;
     log_info("Opened file: %s", filename);
@@ -176,7 +256,7 @@ static void _close_tab(struct red *red, int index)
 
     log_info("Closing file: %s", red->tabs[index].filename);
     editor_view_deinit(&red->tabs[index].editor_view);
-    free(red->tabs[index].filename);
+    utils_str_free_allocated_by_malloc(red->tabs[index].filename);
     memmove(&red->tabs[index], &red->tabs[red->tab_count-1], sizeof(struct tab));
     
     red->tab_count--;
@@ -195,7 +275,7 @@ static void _save_tab(struct red *red, int index)
     }
 
     log_info("Saving file: %s", red->tabs[index].filename);
-    FILE *f = fopen(red->tabs[index].filename, "wb");
+    FILE *f = utils_open_file(red->tabs[index].filename);
     if (!f)
     {
         log_error("Failed to open file for writing: %s", red->tabs[index].filename);
@@ -228,7 +308,7 @@ void red_init(
     struct red *red = &GLB_red;
 
     log_info("Initializing editor");
-    open_queue_mutex = SDL_CreateMutex();
+    GLB_open_message_queue = OpenMessageQueue::init();
     red->config = config;
     red->resources = resources;
     red->text_engine = text_engine;
@@ -239,11 +319,12 @@ void red_init(
 
     SDL_SetWindowHitTest(red->window, _hit_test, NULL);
 
-    if (argc >= 2) {
+    if (argc >= 2)
+    {
         if (fs_isdir(argv[1])) 
         {
             log_info("Opening directory: %s", argv[1]);
-            red->current_dir = utils_copy_string(argv[1]);
+            red->current_dir = utils_cstr_to_str(argv[1]);
             red->is_tree_view_enabled = true;
             red->file_tree = fs_listdir(argv[1]);
         }
@@ -252,16 +333,25 @@ void red_init(
             for (int i = 1; i < argc; i++)
             {            
                 log_info("Opening file from command line: %s", argv[i]);
-                char *file_data = utils_read_file(argv[i]);
-                _alloc_tab(red, argv[i], file_data);
-                free(file_data);
+                Str str = utils_cstr_to_str(argv[i]);
+
+                FileData file_data = utils_read_file(str);
+                if (file_data.is_valid)
+                {
+                    _alloc_tab(red, str, file_data);
+                }
+                else
+                {
+                    log_error("Failed to open file: %s", argv[i]);
+                }
+
+                utils_str_free_allocated_by_malloc(str);
             }
         }
     }
     else
     {
         log_info("Starting with scratch buffer");
-        _alloc_tab(red, "<scratch>", "");
     }
     
     log_info("Initialization complete");
@@ -372,7 +462,7 @@ void red_event(SDL_Event *event)
             {
                 for (int j = 0; j < red->tab_count; j++)
                 {
-                    if (strcmp(red->tabs[j].filename, red->split_files.files[i].filename) == 0)
+                    if (utils_str_compare(red->tabs[j].filename, red->split_files.files[i].filename) == 0)
                     {
                         char id[256];
                         snprintf(id, 256, "editor_%s", red->split_files.files[i].filename);
@@ -395,7 +485,7 @@ void red_event(SDL_Event *event)
         {
             for (int j = 0; j < red->tab_count; j++)
             {
-                if (strcmp(red->tabs[j].filename, red->split_files.files[i].filename) == 0)
+                if (utils_str_compare(red->tabs[j].filename, red->split_files.files[i].filename) == 0)
                 {
                     char id[256];
                     snprintf(id, 256, "editor_%s", red->split_files.files[i].filename);
@@ -442,47 +532,37 @@ static bool _icon_button_pressed(struct red *red, struct gfx_state *gfx, int ico
 
 static void _open_file_dialog_callback(void *userdata, const char * const *filelist, int filter)
 {
-    SDL_LockMutex(open_queue_mutex);
-    
-    while (*filelist && open_queue_count < 10)
+    for (int i = 0; filelist[i]; i++)
     {
-        log_info("File selected from dialog: %s", *filelist);
-        open_queue[open_queue_count].filename = utils_copy_string(*filelist);
-        open_queue_count++;
-        filelist++;
+        Str str = utils_cstr_to_str(filelist[i]);
+        GLB_open_message_queue.enqueue(str);
+        utils_str_free_allocated_by_malloc(str);
     }
-
-    SDL_UnlockMutex(open_queue_mutex);
 }
 
 static void _flush_open_queue(struct red *red)
 {
-    SDL_LockMutex(open_queue_mutex);
-    for (int i = 0; i < open_queue_count; i++)
-    {
-        log_info("Processing queued file: %s", open_queue[i].filename);
-        char *file_data = utils_read_file(open_queue[i].filename);
-        _alloc_tab(red, open_queue[i].filename, file_data);
-        free(file_data);
-        red->tab_index = red->tab_count - 1;
-    }
-    open_queue_count = 0;
-    SDL_UnlockMutex(open_queue_mutex);
+    GLB_open_message_queue.handle([red](Str filename) {
+        log_info("Processing queued file: %s", filename.data);
+        FileData file_data = utils_read_file(filename);
+        _alloc_tab(red, filename, file_data);
+        utils_free_file_data(file_data);
+    });
 }
 
-static void _open_split_tab(struct red *red, char *filename)
+static void _open_split_tab(struct red *red, Str filename)
 {
-    log_info("Opening split view for: %s", filename);
+    log_info("Opening split view for: %s", filename.data);
     split_files_add(&red->split_files, filename);
 }
 
-static void _close_split_tab(struct red *red, char *filename)
+static void _close_split_tab(struct red *red, Str filename)
 {
-    log_info("Closing split view for: %s", filename);
+    log_info("Closing split view for: %s", filename.data);
     split_files_remove(&red->split_files, filename);
 }
 
-static bool _is_split_tab(struct red *red, char *filename)
+static bool _is_split_tab(struct red *red, Str filename)
 {
     return split_files_contains(&red->split_files, filename);
 }
@@ -700,9 +780,9 @@ static void _draw_file_tree_entry(struct red *red, struct gfx_state *gfx, SDL_FR
         if (widget_is_clicked(&red->widget_list, entry->path))
         {
             log_info("Opening file from tree: %s", entry->path);
-            char *file_data = utils_read_file(entry->path);
+            Str file_data = utils_read_file(entry->path);
             _alloc_tab(red, entry->path, file_data);
-            free(file_data);
+            free(file_data.data);
             red->tab_index = red->tab_count - 1;
         }
         
@@ -852,7 +932,7 @@ static void split_files_init(struct split_files *split_files)
     split_files->count = 0;
 }
 
-static void split_files_add(struct split_files *split_files, char *filename)
+static void split_files_add(struct split_files *split_files, Str filename)
 {
     if (split_files->count >= 64)
     {
@@ -861,7 +941,7 @@ static void split_files_add(struct split_files *split_files, char *filename)
 
     for (int i = 0; i < split_files->count; i++)
     {
-        if (strcmp(split_files->files[i].filename, filename) == 0)
+        if (utils_str_compare(split_files->files[i].filename, filename) == 0)
         {
             return;
         }
@@ -871,13 +951,13 @@ static void split_files_add(struct split_files *split_files, char *filename)
     split_files->count++;
 }
 
-static void split_files_remove(struct split_files *split_files, char *filename)
+static void split_files_remove(struct split_files *split_files, Str filename)
 {
     for (int i = 0; i < split_files->count; i++)
     {
-        if (strcmp(split_files->files[i].filename, filename) == 0)
+        if (utils_str_compare(split_files->files[i].filename, filename) == 0)
         {
-            free(split_files->files[i].filename);
+            utils_str_free_allocated_by_malloc(split_files->files[i].filename);
             memmove(&split_files->files[i], &split_files->files[i+1], 
                 (split_files->count - i - 1) * sizeof(struct split_file));
             split_files->count--;
@@ -886,11 +966,11 @@ static void split_files_remove(struct split_files *split_files, char *filename)
     }
 }
 
-static bool split_files_contains(struct split_files *split_files, char *filename)
+static bool split_files_contains(struct split_files *split_files, Str filename)
 {
     for (int i = 0; i < split_files->count; i++)
     {
-        if (strcmp(split_files->files[i].filename, filename) == 0)
+        if (utils_str_compare(split_files->files[i].filename, filename) == 0)
         {
             return true;
         }
@@ -902,7 +982,7 @@ static void split_files_clear(struct split_files *split_files)
 {
     for (int i = 0; i < split_files->count; i++)
     {
-        free(split_files->files[i].filename);
+        utils_str_free_allocated_by_malloc(split_files->files[i].filename);
     }
     split_files->count = 0;
 }

@@ -1,17 +1,21 @@
 #include "arena.hpp"
+#include "types.hpp"
+#include <stdio.h>
 
-Arena Arena::from_generic(AllocGeneric *allocator, size_t size, size_t alignment)
+Arena *Arena::mk(size_t size, size_t alignment)
 {
-    Arena arena = {};
-    arena.memory = allocator->alloc(size);
-    arena.size = size;
-    arena.alignment = alignment;
-    arena.used = 0;
+    Arena *arena = placement_new<Arena>(malloc(sizeof(Arena)+size));
+    arena->memory = (char *)arena + sizeof(Arena);
+    arena->size = size;
+    arena->alignment = alignment;
+    arena->used = 0;
     return arena;
 }
 
 void *Arena::alloc(size_t size)
 {
+    size = align_up(size, this->alignment);
+
     if (this->used + size > this->size)
     {
         return NULL;
@@ -25,4 +29,9 @@ void *Arena::alloc(size_t size)
 void Arena::reset()
 {
     this->used = 0;
+}
+
+void Arena::free()
+{
+    ::free(this);
 }

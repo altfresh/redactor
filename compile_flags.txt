@@ -4,4 +4,7 @@ vendored/SDL/include
 vendored/SDL_ttf/include
 -I
 vendored/SDL_image/include
+-I
+src
 -std=c++11
+-DCLANGD_IGNORE_PLEASE
