@@ -13,13 +13,18 @@ set(SDLIMAGE_JPEG OFF)
 set(SDLIMAGE_WEBP OFF)
 add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
 
-file(GLOB_RECURSE SOURCES src/*.cpp)
+set(SOURCES
+    src/redactor/redactor_main.cpp
+    src/ui/ui_main.cpp
+    src/core/core_main.cpp
+    src/parsers/parsers_main.cpp
+)
 
 add_executable(${PROJECT_NAME} ${SOURCES})
 
 if(EMSCRIPTEN)
-  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets")
+    set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")
+    target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets")
 else()
     add_custom_command(
         TARGET ${PROJECT_NAME} POST_BUILD
