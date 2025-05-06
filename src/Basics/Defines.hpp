@@ -1,0 +1,95 @@
+#ifndef TYPES_HPP
+#define TYPES_HPP
+
+#include <stdint.h>
+#include <SDL3/SDL.h>
+#ifndef CLANGD_IGNORE_PLEASE
+#include <new>
+#endif
+
+#define internal static inline
+
+typedef int8_t i8;
+typedef int16_t i16;
+typedef int32_t i32;
+typedef int64_t i64;
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+
+typedef size_t usz;
+
+typedef float f32;
+typedef double f64;
+
+typedef char c8;
+
+typedef char *cstr;
+typedef const char *const_cstr;
+
+typedef SDL_FPoint vector2d;
+typedef SDL_FRect rect;
+
+struct str
+{
+    u8 *data;
+    usz size;
+
+    static inline str from_cstr(const_cstr cstr)
+    {
+        return {(u8*)cstr, strlen(cstr)};
+    }
+};
+
+inline str operator""_str(const_cstr cstr)
+{
+    return str::from_cstr(cstr);
+}
+
+namespace Mem 
+{
+    internal usz AlignUp(usz size, usz alignment)
+    {
+        return (size + alignment - 1) & ~(alignment - 1);
+    }
+
+    template <typename T>
+    T *PlacementNew(void *ptr)
+    {
+        return new (ptr) T();
+    }
+}
+
+namespace Math 
+{
+    template <typename T>
+    T Min(T value, T min)
+    {
+        return value < min ? value : min;
+    }
+
+    template <typename T>
+    T Max(T value, T max)
+    {
+        return value > max ? value : max;
+    }
+
+    template <typename T>
+    T Clamp(T value, T min, T max)
+    {
+        if (value < min)
+        {
+            return min;
+        }
+        else if (value > max)
+        {
+            return max;
+        }
+        return value;
+    }
+};
+
+#endif
+
