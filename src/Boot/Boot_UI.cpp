@@ -1,3 +1,4 @@
+#include "SDL3/SDL_render.h"
 #include <cstdlib>
 #include <locale.h>
 #define SDL_MAIN_USE_CALLBACKS 1
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include "Basics/Defines.hpp"
 #include "UI/Layout.hpp"
+#include "UI/Builder.hpp"
 
 struct app_state 
 {
@@ -24,6 +26,26 @@ void DrawLabel(app_state *AppState, rect Rect, const char *Label)
     TTF_Text *Text = TTF_CreateText(AppState->TextEngine, AppState->Font, Label, 0);
     TTF_DrawRendererText(Text, Rect.x, Rect.y);
     TTF_DestroyText(Text);
+}
+
+void DrawIdRect(app_state *AppState, rect Rect, str ID)
+{
+    SDL_SetRenderDrawColor(AppState->Renderer, 128, 128, 128, 255);
+    SDL_RenderFillRect(AppState->Renderer, &Rect);
+    SDL_SetRenderDrawColor(AppState->Renderer, 255, 255, 255, 128);
+    SDL_RenderRect(AppState->Renderer, &Rect);
+
+    TTF_SetFontSize(AppState->Font, 16);
+    TTF_Text *Text = TTF_CreateText(AppState->TextEngine, AppState->Font, (char*)ID.Data, ID.Size);
+    
+    int TextWidth, TextHeight;
+    TTF_GetTextSize(Text, &TextWidth, &TextHeight);
+    f32 TextX = Rect.x + (Rect.w - TextWidth) / 2;
+    f32 TextY = Rect.y + (Rect.h - TextHeight) / 2;
+    TTF_DrawRendererText(Text, TextX, TextY);
+    TTF_DestroyText(Text);
+
+
 }
 
 void DrawDebugRect(app_state *AppState, rect Rect)
@@ -50,7 +72,7 @@ void DrawDebugLayout1(app_state *AppState)
 {
     const rect ParentRect = {50, 100, 900.0f, 100.0f};
 
-    layout_dimension Dimensions[] = {
+    flex_dimension Dimensions[] = {
         {0.0f, 100.0f, 200.0f, LAYOUT_DIMENSION_MAX},
         {1.0f, 150.0f, LAYOUT_DIMENSION_MIN, LAYOUT_DIMENSION_MAX},
         {0.2f, 0.0f, 100.0f, LAYOUT_DIMENSION_MAX},
@@ -128,6 +150,113 @@ void DrawDebugLayout2(app_state *AppState)
     free(Rects);
 }
 
+void DrawDebugLayout3(app_state *AppState)
+{
+    int w, h;
+    SDL_GetWindowSize(AppState->Window, &w, &h);
+
+    ui_builder Builder = ui_builder::BeginRoot(w, h);
+        Builder.BeginColumn();
+            Builder.SetID("Main");
+            Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
+
+            Builder.BeginRow();
+                Builder.SetDims(Builder.DimProp(1), Builder.DimAuto());
+                Builder.SetID("Titlebar");
+                Builder.BeginRow();
+                    Builder.SetDims(Builder.DimPx(48), Builder.DimPx(48));
+                    Builder.SetID("Logo");
+                Builder.End();
+                Builder.BeginRow();
+                    Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
+                    Builder.SetID(">>>");
+                Builder.End();
+                Builder.BeginRow();
+                    Builder.SetDims(Builder.DimProp(2), Builder.DimProp(1));
+                    Builder.SetID("Search");
+                Builder.End();
+                Builder.BeginRow();
+                    Builder.SetDims(Builder.DimPx(48), Builder.DimProp(1));
+                    Builder.SetID("Icon");
+                Builder.End();
+                Builder.BeginRow();
+                    Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
+                    Builder.SetID("<<<");
+                Builder.End();
+                Builder.BeginRow();
+                    Builder.SetDims(Builder.DimPx(48), Builder.DimProp(1));
+                    Builder.SetID("Min.");
+                Builder.End();
+                Builder.BeginRow();
+                    Builder.SetDims(Builder.DimPx(48), Builder.DimProp(1));
+                    Builder.SetID("Max.");
+                Builder.End();
+                Builder.BeginRow();
+                    Builder.SetDims(Builder.DimPx(48), Builder.DimProp(1));
+                    Builder.SetID("Close");
+                Builder.End();
+            Builder.End();
+            Builder.BeginRow();
+                Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
+                Builder.SetID("Content");
+                Builder.BeginColumn();
+                    Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
+                    Builder.SetID("Sidebar");
+                    for (int i = 0; i < 10; i++)
+                    {
+                        Builder.BeginRow();
+                            Builder.SetDims(Builder.DimProp(1), Builder.DimPx(24));
+                            Builder.SetID("SidebarItem");
+                        Builder.End();
+                    }
+                Builder.End();
+                Builder.BeginColumn();
+                    Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
+                    Builder.SetID("Main");
+                    Builder.BeginRow();
+                        Builder.SetDims(Builder.DimProp(1), Builder.DimAuto());
+                        Builder.SetID("Header");
+                        Builder.BeginRow();
+                            Builder.SetDims(Builder.DimPx(48), Builder.DimPx(48));
+                            Builder.SetID("Btn1");
+                        Builder.End();
+                        Builder.BeginRow();
+                            Builder.SetDims(Builder.DimPx(48), Builder.DimPx(48));
+                            Builder.SetID("Btn2");
+                        Builder.End();
+                        Builder.BeginRow();
+                            Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
+                            Builder.SetID(">>>");
+                        Builder.End();
+                        Builder.BeginRow();
+                            Builder.SetDims(Builder.DimPx(300), Builder.DimProp(1));
+                            Builder.SetID("Document Title");
+                        Builder.End();
+                        Builder.BeginRow();
+                            Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
+                            Builder.SetID("<<<");
+                        Builder.End();
+                    Builder.End();
+                    Builder.BeginRow();
+                        Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
+                        Builder.SetID("Text");
+                    Builder.End();
+                Builder.End();
+            Builder.End();
+        Builder.End();
+    Builder.End();
+    ui_builder_result Result = Builder.Leak();
+    layout_result LayoutResult = Layout(&Result);
+    for (usz i = 0; i < LayoutResult.Count; i++)
+    {
+        layout_result_obj *Obj = &LayoutResult.Results[i];
+        DrawIdRect(AppState, Obj->Rect, Obj->Element->ID);
+    }
+    free(Result.Elements);
+    free(Result.StringBuffer);
+    free(LayoutResult.Results);
+}
+
 internal void AssertSDL(bool test, const char *message)
 {
     if (!test)
@@ -181,8 +310,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     SDL_SetRenderDrawColorFloat(AppState->Renderer, 0, 0, 0, 1.0f);
     SDL_RenderClear(AppState->Renderer);
 
-    DrawDebugLayout1(AppState);
-    DrawDebugLayout2(AppState);
+    // DrawDebugLayout1(AppState);
+    // DrawDebugLayout2(AppState);
+    DrawDebugLayout3(AppState);
     SDL_RenderPresent(AppState->Renderer);
 
     return SDL_APP_CONTINUE;

@@ -34,10 +34,10 @@ typedef SDL_FRect rect;
 
 struct str
 {
-    u8 *data;
-    usz size;
+    u8 *Data;
+    usz Size;
 
-    static inline str from_cstr(const_cstr cstr)
+    static inline str FromCStr(const_cstr cstr)
     {
         return {(u8*)cstr, strlen(cstr)};
     }
@@ -45,7 +45,7 @@ struct str
 
 inline str operator""_str(const_cstr cstr)
 {
-    return str::from_cstr(cstr);
+    return str::FromCStr(cstr);
 }
 
 namespace Mem 
@@ -59,6 +59,12 @@ namespace Mem
     T *PlacementNew(void *ptr)
     {
         return new (ptr) T();
+    }
+
+    template <typename T>
+    T *Zero(T *ptr)
+    {
+        return (T*)memset(ptr, 0, sizeof(T));
     }
 }
 

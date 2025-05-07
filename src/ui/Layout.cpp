@@ -1,8 +1,11 @@
 #include <cassert>
+#include <cstddef>
+#include <cstdio>
 #include "UI/Layout.hpp"
 #include "Basics/Defines.hpp"
+#include "UI/Builder.hpp"
 
-void FitProportionsToSize(layout_dimension *Dimensions, usz Count, f32 Size)
+void FitProportionsToSize(flex_dimension *Dimensions, usz Count, f32 Size)
 {
     f32 TotalSizeTaken = 0;
     f32 TotalProportion = 0;
@@ -25,7 +28,7 @@ void FitProportionsToSize(layout_dimension *Dimensions, usz Count, f32 Size)
     }
 }
 
-void FitSizesToMinMax(layout_dimension *Dimensions, usz Count)
+void FitSizesToMinMax(flex_dimension *Dimensions, usz Count)
 {
     for (usz i = 0; i < Count; i++)
     {
@@ -42,14 +45,14 @@ void FitSizesToMinMax(layout_dimension *Dimensions, usz Count)
     }
 }
 
-void FitLayoutDimensions(layout_dimension *Dimensions, usz Count, f32 Size)
+void FitLayoutDimensions(flex_dimension *Dimensions, usz Count, f32 Size)
 {
     FitProportionsToSize(Dimensions, Count, Size);
     FitSizesToMinMax(Dimensions, Count);
     FitProportionsToSize(Dimensions, Count, Size);
 }
 
-f32 CalculateAutoSize(layout_dimension *Dimensions, usz Count)
+f32 CalculateAutoSize(flex_dimension *Dimensions, usz Count)
 {
     f32 TotalSizeTaken = 0;
     
@@ -61,7 +64,7 @@ f32 CalculateAutoSize(layout_dimension *Dimensions, usz Count)
     return TotalSizeTaken;
 }
 
-f32 CalculateMaxSize(layout_dimension *Dimensions, usz Count)
+f32 CalculateMaxSize(flex_dimension *Dimensions, usz Count)
 {
     f32 MaxSize = LAYOUT_DIMENSION_MIN;
     for (usz i = 0; i < Count; i++)
@@ -97,8 +100,8 @@ rect *layout_table_test::GetRects()
     }
 
     rect *Rects = (rect *)calloc(this->Index, sizeof(rect));
-    layout_dimension *DimensionsX = (layout_dimension *)calloc(this->Width, sizeof(layout_dimension));
-    layout_dimension *DimensionsY = (layout_dimension *)calloc(this->Height, sizeof(layout_dimension));
+    flex_dimension *DimensionsX = (flex_dimension *)calloc(this->Width, sizeof(flex_dimension));
+    flex_dimension *DimensionsY = (flex_dimension *)calloc(this->Height, sizeof(flex_dimension));
 
     for (usz i = 0; i < this->Height; i++)
     {
@@ -140,4 +143,177 @@ rect *layout_table_test::GetRects()
 void layout_table_test::Destroy()
 {
     free(this->Table);
+}
+
+internal layout_result_obj *_AddResultObj(layout_result *Result)
+{
+    return &Result->Results[Result->Count++];
+}
+
+usz ChildCount(ui_builder_element *Element)
+{
+    // TODO: Get rid of iteration here.
+    usz Count = 0;
+
+    for (ui_builder_element *Child = Element->Child; Child; Child = Child->Next)
+    {
+        Count++;
+    }
+
+    return Count;
+}
+
+void PrintFlexDimension(flex_dimension *Dimension)
+{
+    printf("Size: %f, MinSize: %f, MaxSize: %f, Proportion: %f\n", Dimension->Size, Dimension->MinSize, Dimension->MaxSize, Dimension->Proportion);
+}
+
+layout_result_obj *LayoutCalcAutoSize(layout_result *Result, ui_builder_element *Element)
+{
+    flex_dimension_2d MyDimensions = { 0 };
+    MyDimensions.X.MinSize = LAYOUT_DIMENSION_MIN;
+    MyDimensions.Y.MinSize = LAYOUT_DIMENSION_MIN;
+    MyDimensions.X.MaxSize = LAYOUT_DIMENSION_MAX;
+    MyDimensions.Y.MaxSize = LAYOUT_DIMENSION_MAX;
+
+    // TODO: Maybe combine pixel and proportional dimensions.
+    if (Element->W.Type == ui_dimension::type::Px)
+    {
+        MyDimensions.X.MinSize = Element->W.Value;
+        MyDimensions.X.MaxSize = Element->W.Value;
+        MyDimensions.X.Size = Element->W.Value;
+    }
+    if (Element->H.Type == ui_dimension::type::Px)
+    {
+        MyDimensions.Y.MinSize = Element->H.Value;
+        MyDimensions.Y.MaxSize = Element->H.Value;
+        MyDimensions.Y.Size = Element->H.Value;
+    }
+
+    if (Element->W.Type == ui_dimension::type::Proportion)
+    {
+        MyDimensions.X.Proportion = Element->W.Value;
+    }
+    if (Element->H.Type == ui_dimension::type::Proportion)
+    {
+        MyDimensions.Y.Proportion = Element->H.Value;
+    }
+
+    layout_result_obj *Obj = _AddResultObj(Result);
+    layout_result_obj *Current = nullptr;
+    for (ui_builder_element *Child = Element->Child; Child; Child = Child->Next)
+    {
+        layout_result_obj *ChildResult = LayoutCalcAutoSize(Result, Child);
+        if (Current == nullptr)
+        {
+            Obj->Child = ChildResult;
+            Current = ChildResult;
+        }
+        else
+        {
+            Current->Next = ChildResult;
+            Current = ChildResult;
+        }
+
+        switch (Element->LayoutType)
+        {
+        case ui_layout_type::Row:
+            MyDimensions.X.Size += ChildResult->Size.X.Size;
+            MyDimensions.Y.Size = Math::Max(ChildResult->Size.Y.Size, MyDimensions.Y.Size);
+            break;
+        case ui_layout_type::Column:
+            MyDimensions.Y.Size += ChildResult->Size.Y.Size;
+            MyDimensions.X.Size = Math::Max(ChildResult->Size.X.Size, MyDimensions.X.Size);
+            break;       
+        default:
+            assert(false && "TODO!");
+        }
+    }
+
+    Obj->Element = Element;
+    Obj->Size = MyDimensions;
+    return Obj;
+}
+
+void LayoutFitProportions(layout_result_obj *Obj)
+{
+    flex_dimension *Dimensions = (flex_dimension *)calloc(ChildCount(Obj->Element), sizeof(flex_dimension));
+    usz Index = 0;
+
+    switch (Obj->Element->LayoutType)
+    {
+    case ui_layout_type::Row:
+        for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
+        {
+            FitLayoutDimensions(&Child->Size.Y, 1, Obj->Size.Y.Size);
+            Dimensions[Index++] = Child->Size.X;
+        }
+
+        FitLayoutDimensions(Dimensions, Index, Obj->Size.X.Size);
+
+        Index = 0;
+        for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
+        {
+            Child->Size.X = Dimensions[Index++];
+            LayoutFitProportions(Child);
+        }
+        break;
+    case ui_layout_type::Column:
+        for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
+        {
+            FitLayoutDimensions(&Child->Size.X, 1, Obj->Size.X.Size);
+            Dimensions[Index++] = Child->Size.Y;
+        }
+
+        FitLayoutDimensions(Dimensions, Index, Obj->Size.Y.Size);
+
+        Index = 0;
+        for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
+        {
+            Child->Size.Y = Dimensions[Index++];
+            LayoutFitProportions(Child);
+        }
+        break;
+    default:
+        assert(false && "TODO!");
+    }
+    free(Dimensions);
+}
+
+void LayoutPosition(layout_result_obj *Obj, vector2d Offset)
+{
+    f32 OffsetX = Offset.x;
+    f32 OffsetY = Offset.y;
+
+    for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
+    {
+        switch (Obj->Element->LayoutType)
+        {
+        case ui_layout_type::Row:
+            LayoutPosition(Child, {OffsetX, OffsetY});
+            OffsetX += Child->Size.X.Size;
+            break;
+        case ui_layout_type::Column:
+            LayoutPosition(Child, {OffsetX, OffsetY});
+            OffsetY += Child->Size.Y.Size;
+            break;
+        default:
+            assert(false && "TODO!");
+        }
+    }
+    
+    Obj->Rect = {Offset.x, Offset.y, Obj->Size.X.Size, Obj->Size.Y.Size};
+}
+
+layout_result Layout(ui_builder_result *BuilderResult)
+{
+    layout_result Result = {};
+    Result.Results = (layout_result_obj *)calloc(BuilderResult->ElementCount, sizeof(layout_result_obj));
+    layout_result_obj *Root = LayoutCalcAutoSize(&Result, BuilderResult->Root);
+    Root->Size.X.Size = Root->Size.X.MinSize;
+    Root->Size.Y.Size = Root->Size.Y.MinSize;
+    LayoutFitProportions(Root);
+    LayoutPosition(Root, {0, 0});
+
+    return Result;
 }
