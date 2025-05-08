@@ -4,9 +4,9 @@
 #include <SDL3/SDL_rect.h>
 #include <SDL3_ttf/SDL_ttf.h>
 #include "editor.hpp"
-#include "gfx.hpp"
 #include "config.hpp"
 #include "resources.hpp"
+#include "Redactor/Graphics.hpp"
 
 struct editor_view {
     SDL_FPoint scroll;
@@ -22,7 +22,7 @@ struct editor_view {
 struct editor_view editor_view_init(const char *initial_text, resources_t resources, config_t config);
 // Returns true if the event was handled
 bool editor_view_handle_event(struct editor_view *view, SDL_Event *event);
-void editor_view_draw(struct editor_view *view, struct gfx_state *gfx);
+void editor_view_draw(struct editor_view *view, graphics_builder *builder);
 void editor_view_deinit(struct editor_view *view);
 
 #endif // RED_EDITOR_VIEW_H 

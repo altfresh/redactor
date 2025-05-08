@@ -1,0 +1,37 @@
+#ifndef FOCUS_HPP
+#define FOCUS_HPP
+
+#include "Basics/Defines.hpp"
+
+struct focus_element
+{
+    u64 Hash;
+    rect Rect;
+    bool IsHovered;
+};
+
+struct focus_manager
+{
+    focus_element *Elements;
+    usz ElementCount;
+    int MouseX;
+    int MouseY;
+
+    u64 HoveredElementHash;
+    u64 FocusedElementHash;
+    u64 PressedElementHash;
+
+    static focus_manager Create();
+    void Clear();
+
+    void AddElement(u64 Hash, rect Rect);
+    void EventMouseMove(int X, int Y);
+    void EventClick();
+
+    bool IsHovered(u64 Hash);
+    bool IsFocused(u64 Hash);
+    bool IsPressed(u64 Hash);
+};
+
+#endif
+

@@ -7,8 +7,6 @@
 #include <new>
 #endif
 
-#define internal static inline
-
 typedef int8_t i8;
 typedef int16_t i16;
 typedef int32_t i32;
@@ -31,11 +29,26 @@ typedef const char *const_cstr;
 
 typedef SDL_FPoint vector2d;
 typedef SDL_FRect rect;
+typedef uint32_t rgba;
 
 struct str
 {
     u8 *Data;
     usz Size;
+
+    bool Equals(str other)
+    {
+        if (Size != other.Size)
+        {
+            return false;
+        }
+        return memcmp(Data, other.Data, Size) == 0;
+    }
+
+    const_cstr ToCStr()
+    {
+        return (const_cstr)Data;
+    }
 
     static inline str FromCStr(const_cstr cstr)
     {
@@ -50,7 +63,7 @@ inline str operator""_str(const_cstr cstr)
 
 namespace Mem 
 {
-    internal usz AlignUp(usz size, usz alignment)
+    static usz AlignUp(usz size, usz alignment)
     {
         return (size + alignment - 1) & ~(alignment - 1);
     }

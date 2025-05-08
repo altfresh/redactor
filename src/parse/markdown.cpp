@@ -1,6 +1,7 @@
 #include "markdown.hpp"
-#include "../buffer_iter.hpp"
-#include "../core/types.hpp"
+#include "Redactor/buffer_iter.hpp"
+#include "Redactor/buffer.hpp"
+#include "Redactor/textcmd.hpp"
 #include <string.h>
 
 typedef struct {
@@ -61,7 +62,7 @@ void parse_until_char(parse_recorder_t *recorder, int c)
     }
 }
 
-void parse_until_str_or_newline(parse_recorder_t *recorder, ConstCstr str)
+void parse_until_str_or_newline(parse_recorder_t *recorder, const_cstr str)
 {
     while (buffer_iter_get_char(&recorder->iter))
     {

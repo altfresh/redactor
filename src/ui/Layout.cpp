@@ -145,7 +145,7 @@ void layout_table_test::Destroy()
     free(this->Table);
 }
 
-internal layout_result_obj *_AddResultObj(layout_result *Result)
+static layout_result_obj *_AddResultObj(layout_result *Result)
 {
     return &Result->Results[Result->Count++];
 }
@@ -171,23 +171,22 @@ void PrintFlexDimension(flex_dimension *Dimension)
 layout_result_obj *LayoutCalcAutoSize(layout_result *Result, ui_builder_element *Element)
 {
     flex_dimension_2d MyDimensions = { 0 };
-    MyDimensions.X.MinSize = LAYOUT_DIMENSION_MIN;
-    MyDimensions.Y.MinSize = LAYOUT_DIMENSION_MIN;
     MyDimensions.X.MaxSize = LAYOUT_DIMENSION_MAX;
     MyDimensions.Y.MaxSize = LAYOUT_DIMENSION_MAX;
 
-    // TODO: Maybe combine pixel and proportional dimensions.
     if (Element->W.Type == ui_dimension::type::Px)
     {
-        MyDimensions.X.MinSize = Element->W.Value;
-        MyDimensions.X.MaxSize = Element->W.Value;
-        MyDimensions.X.Size = Element->W.Value;
+        f32 Width = Element->W.Value;
+        MyDimensions.X.MinSize = Width;
+        MyDimensions.X.MaxSize = Width;
+        MyDimensions.X.Size = Width;
     }
     if (Element->H.Type == ui_dimension::type::Px)
     {
-        MyDimensions.Y.MinSize = Element->H.Value;
-        MyDimensions.Y.MaxSize = Element->H.Value;
-        MyDimensions.Y.Size = Element->H.Value;
+        f32 Height = Element->H.Value;
+        MyDimensions.Y.MinSize = Height;
+        MyDimensions.Y.MaxSize = Height;
+        MyDimensions.Y.Size = Height;
     }
 
     if (Element->W.Type == ui_dimension::type::Proportion)
@@ -230,6 +229,9 @@ layout_result_obj *LayoutCalcAutoSize(layout_result *Result, ui_builder_element 
         }
     }
 
+    MyDimensions.X.Size += Element->PaddingX * 2;
+    MyDimensions.Y.Size += Element->PaddingY * 2;
+
     Obj->Element = Element;
     Obj->Size = MyDimensions;
     return Obj;
@@ -240,16 +242,19 @@ void LayoutFitProportions(layout_result_obj *Obj)
     flex_dimension *Dimensions = (flex_dimension *)calloc(ChildCount(Obj->Element), sizeof(flex_dimension));
     usz Index = 0;
 
+    f32 InnerWidth = Obj->Size.X.Size - Obj->Element->PaddingX * 2;
+    f32 InnerHeight = Obj->Size.Y.Size - Obj->Element->PaddingY * 2;
+
     switch (Obj->Element->LayoutType)
     {
     case ui_layout_type::Row:
         for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
         {
-            FitLayoutDimensions(&Child->Size.Y, 1, Obj->Size.Y.Size);
+            FitLayoutDimensions(&Child->Size.Y, 1, InnerHeight);
             Dimensions[Index++] = Child->Size.X;
         }
 
-        FitLayoutDimensions(Dimensions, Index, Obj->Size.X.Size);
+        FitLayoutDimensions(Dimensions, Index, InnerWidth);
 
         Index = 0;
         for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
@@ -261,11 +266,11 @@ void LayoutFitProportions(layout_result_obj *Obj)
     case ui_layout_type::Column:
         for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
         {
-            FitLayoutDimensions(&Child->Size.X, 1, Obj->Size.X.Size);
+            FitLayoutDimensions(&Child->Size.X, 1, InnerWidth);
             Dimensions[Index++] = Child->Size.Y;
         }
 
-        FitLayoutDimensions(Dimensions, Index, Obj->Size.Y.Size);
+        FitLayoutDimensions(Dimensions, Index, InnerHeight);
 
         Index = 0;
         for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
@@ -282,19 +287,25 @@ void LayoutFitProportions(layout_result_obj *Obj)
 
 void LayoutPosition(layout_result_obj *Obj, vector2d Offset)
 {
-    f32 OffsetX = Offset.x;
-    f32 OffsetY = Offset.y;
+    f32 InnerWidth = Obj->Size.X.Size - Obj->Element->PaddingX * 2;
+    f32 InnerHeight = Obj->Size.Y.Size - Obj->Element->PaddingY * 2;
+
+    f32 OffsetX = Offset.x + Obj->Element->PaddingX;
+    f32 OffsetY = Offset.y + Obj->Element->PaddingY;
 
     for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
     {
+        f32 AlignOffsX = (InnerWidth - Child->Size.X.Size) * Obj->Element->AlignX;
+        f32 AlignOffsY = (InnerHeight - Child->Size.Y.Size) * Obj->Element->AlignY;
+
         switch (Obj->Element->LayoutType)
         {
         case ui_layout_type::Row:
-            LayoutPosition(Child, {OffsetX, OffsetY});
+            LayoutPosition(Child, {OffsetX + AlignOffsX, OffsetY + AlignOffsY});
             OffsetX += Child->Size.X.Size;
             break;
         case ui_layout_type::Column:
-            LayoutPosition(Child, {OffsetX, OffsetY});
+            LayoutPosition(Child, {OffsetX + AlignOffsX, OffsetY + AlignOffsY});
             OffsetY += Child->Size.Y.Size;
             break;
         default:

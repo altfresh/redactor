@@ -155,7 +155,7 @@ void DrawDebugLayout3(app_state *AppState)
     int w, h;
     SDL_GetWindowSize(AppState->Window, &w, &h);
 
-    ui_builder Builder = ui_builder::BeginRoot(w, h);
+    ui_builder Builder = ui_builder::BeginRoot(nullptr, w, h);
         Builder.BeginColumn();
             Builder.SetID("Main");
             Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
@@ -252,12 +252,11 @@ void DrawDebugLayout3(app_state *AppState)
         layout_result_obj *Obj = &LayoutResult.Results[i];
         DrawIdRect(AppState, Obj->Rect, Obj->Element->ID);
     }
-    free(Result.Elements);
-    free(Result.StringBuffer);
-    free(LayoutResult.Results);
+
+    Builder.Free();
 }
 
-internal void AssertSDL(bool test, const char *message)
+static void AssertSDL(bool test, const char *message)
 {
     if (!test)
     {

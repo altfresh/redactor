@@ -2,9 +2,9 @@
 #define RED_TEXT_EDITOR_UI_H
 #include <SDL3/SDL_rect.h>
 #include <SDL3_ttf/SDL_ttf.h>
-#include "../buffer.hpp"
-#include "../gfx.hpp"
-#include "../config.hpp"
+#include "Redactor/buffer.hpp"
+#include "Redactor/config.hpp"
+#include "Redactor/Graphics.hpp"
 
 struct text_editor_ui_data_t
 {
@@ -17,7 +17,7 @@ struct text_editor_ui_data_t
     struct buffer *buffer;
     struct buffer_range range;
 
-    struct gfx_state *gfx;
+    graphics_builder *gfx;
     TTF_Font *font;
     TTF_Font *font_big;
     
@@ -54,7 +54,7 @@ struct scroll_underscan_t
 
 text_layout_data_t text_layout_data_generate(text_editor_ui_data_t data);
 void text_layout_data_free(text_layout_data_t *data);
-void text_layout_data_draw(text_layout_data_t data, struct gfx_state *gfx, struct buffer *buffer);
+void text_layout_data_draw(text_layout_data_t data, graphics_builder *GraphicsBuilder, struct buffer *buffer);
 struct buffer_marker text_layout_map_point(text_layout_data_t data, SDL_FPoint point);
 void text_layout_set_scroll(text_layout_data_t *data, SDL_FPoint scroll);
 

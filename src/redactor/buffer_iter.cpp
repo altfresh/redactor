@@ -23,7 +23,7 @@ int buffer_iter_get_char(buffer_iter_t *iter)
     return buffer_get_char(iter->buffer, iter->marker);
 }
 
-bool buffer_iter_compare(buffer_iter_t *iter, ConstCstr str)
+bool buffer_iter_compare(buffer_iter_t *iter, const_cstr str)
 {
     struct buffer_marker marker = iter->marker;
     for (int i = 0; str[i] != '\0'; i++)

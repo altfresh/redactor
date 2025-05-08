@@ -1,10 +1,10 @@
 #include "text_editor.hpp"
 #include "SDL3/SDL_rect.h"
-#include "../gfx.hpp"
+#include "Redactor/Graphics.hpp"
 #include <cstdio>
-#include "../textcmd.hpp"
-#include "../parse/markdown.hpp"
-#include "../buffer_iter.hpp"
+#include "Redactor/textcmd.hpp"
+#include "parse/markdown.hpp"
+#include "Redactor/buffer_iter.hpp"
 #include "SDL3_ttf/SDL_ttf.h"
 
 struct cursor_location_t
@@ -121,6 +121,13 @@ void text_layout_data_free(text_layout_data_t *data)
     free(data->lines);
 }
 
+vector2d gfx_measure_text(graphics_builder *gfx, TTF_Font *font, const char *text)
+{
+    int W;
+    TTF_MeasureString(font, text, 0, 0, &W, nullptr);
+    return vector2d{(float)W, (float)TTF_GetFontHeight(font)};
+}
+
 cursor_location_t _get_cursor_location(text_layout_data_t data, struct buffer_marker marker)
 {
     cursor_location_t loc = {};
@@ -173,7 +180,7 @@ cursor_location_t _get_cursor_location(text_layout_data_t data, struct buffer_ma
     return loc;
 }
 
-void _draw_selection_line_by_line(text_layout_data_t data, struct gfx_state *gfx, struct buffer_range range)
+void _draw_selection_line_by_line(text_layout_data_t data, graphics_builder *gfx, struct buffer_range range)
 {
     buffer_range_line_by_line_iter_t iter = buffer_range_line_by_line_iter_new(data.data.buffer, range);
     while (!iter.finished)
@@ -194,13 +201,13 @@ void _draw_selection_line_by_line(text_layout_data_t data, struct gfx_state *gfx
             rect.w += 10;
         }
 
-        gfx_fill_rect(gfx, rect, data.data.colorscheme.selection);
+        data.data.gfx->AddRect(data.data.colorscheme.selection, rect);
     }
 }
 
-void _draw_text_box(text_layout_data_t data, struct gfx_state *gfx, struct buffer *buffer, SDL_FRect dest)
+void _draw_text_box(text_layout_data_t data, graphics_builder *gfx, struct buffer *buffer, SDL_FRect dest)
 {
-    gfx_begin_clipping(data.data.gfx, data.data.dest);
+    gfx->BeginClip(dest);
     _draw_selection_line_by_line(data, gfx, data.data.range);
 
     float y = dest.y - data.data.scroll.y;
@@ -213,7 +220,7 @@ void _draw_text_box(text_layout_data_t data, struct gfx_state *gfx, struct buffe
             char line_num[16];
             snprintf(line_num, sizeof(line_num), "%d", i + 1);
             SDL_FRect line_num_rect = {dest.x, y, 100, line->height};
-            gfx_draw_aligned_text(gfx, data.data.font, line_num_rect, line_num, 0.7, 0.5, data.data.colorscheme.foreground_inactive);
+            gfx->AddText("font.code", line_num, data.data.colorscheme.foreground_inactive, {line_num_rect.x, line_num_rect.y});
         }
 
         float x = dest.x + (data.data.show_lines ? 120 : 0);
@@ -223,7 +230,7 @@ void _draw_text_box(text_layout_data_t data, struct gfx_state *gfx, struct buffe
             char *text = buffer_get_range(buffer, segment->range);
             if (text)
             {
-                gfx_draw_text(gfx, segment->font, text, {x, y}, segment->color);
+                gfx->AddText("font.code", text, segment->color, {x, y});
                 x += gfx_measure_text(gfx, segment->font, text).x;
                 free(text);
             }
@@ -234,17 +241,17 @@ void _draw_text_box(text_layout_data_t data, struct gfx_state *gfx, struct buffe
     if (data.data.show_lines)
     {
         SDL_FRect line_num_rect = {dest.x + 100, dest.y, 1, dest.h};
-        gfx_draw_rect(gfx, line_num_rect, data.data.colorscheme.selection);
+        gfx->AddRect(data.data.colorscheme.selection, line_num_rect);
     }
 
     cursor_location_t cursor = _get_cursor_location(data, data.data.range.to);
     SDL_FRect cursor_rect = {cursor.x, cursor.y0, 2, cursor.y1 - cursor.y0};
-    gfx_draw_rect(gfx, cursor_rect, data.data.colorscheme.cursor_focused);
+    gfx->AddRect(data.data.colorscheme.cursor_focused, cursor_rect);
 
-    gfx_end_clipping(data.data.gfx);
+    gfx->EndClip();
 }
 
-void text_layout_data_draw(text_layout_data_t data, struct gfx_state *gfx, struct buffer *buffer)
+void text_layout_data_draw(text_layout_data_t data, graphics_builder *gfx, struct buffer *buffer)
 {
     _draw_text_box(data, gfx, buffer, data.data.dest);
 }

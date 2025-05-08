@@ -1,4 +1,5 @@
 #include "Builder.hpp"
+#include "Basics/Defines.hpp"
 #include <assert.h>
 #include <stdio.h>
 
@@ -10,21 +11,8 @@ ui_builder_result AllocResultMalloc()
 {
     ui_builder_result Result = {};
     Result.Elements = (ui_builder_element *)malloc(sizeof(ui_builder_element) * UI_BUILDER_ELEMENT_COUNT);
-    Result.ElementCount = 0;
-    Result.StringBuffer = (uint8_t *)malloc(UI_BUILDER_STRING_BUFFER_SIZE);
-    Result.StringBufferSize = 0;
+    Result.StringBuf = stringbuf::Make(1<<16);
     return Result;
-}
-
-str AllocString(ui_builder_result *Result, str Str)
-{
-    assert(Result->StringBufferSize + Str.Size < UI_BUILDER_STRING_BUFFER_SIZE);
-    memcpy(Result->StringBuffer + Result->StringBufferSize, Str.Data, Str.Size);
-    str ResultStr = {};
-    ResultStr.Data = Result->StringBuffer + Result->StringBufferSize;
-    ResultStr.Size = Str.Size;
-    Result->StringBufferSize += Str.Size;
-    return ResultStr;
 }
 
 ui_builder_element *AllocElement(ui_builder_result *Result)
@@ -69,11 +57,14 @@ void ExitElement(ui_builder *Builder)
     Builder->Current = Builder->Current->Parent;
 }
 
-ui_builder ui_builder::BeginRoot(f32 W, f32 H)
+ui_builder ui_builder::BeginRoot(focus_manager *Focus, resource_pack *Res, f32 W, f32 H)
 {
     ui_builder Builder = {};
     Builder.Result = AllocResultMalloc();
+    Builder.Res = Res;
+    Builder.Focus = Focus;
     ui_builder_element *Root = EnterElement(&Builder);
+    Root->Hash = Fnv64_Init();
     Root->W = Builder.DimPx(W);
     Root->H = Builder.DimPx(H);
     Root->LayoutType = ui_layout_type::Row;
@@ -105,6 +96,13 @@ void ui_builder::End()
     ExitElement(this);
 }
 
+void ui_builder::Spring(f32 Power)
+{
+    BeginRow();
+    SetDims(DimProp(Power), DimProp(Power));
+    End();
+}
+
 void ui_builder::SetDims(ui_dimension W, ui_dimension H)
 {
     assert(Current != nullptr);
@@ -112,10 +110,67 @@ void ui_builder::SetDims(ui_dimension W, ui_dimension H)
     Current->H = H;
 }
 
+void ui_builder::SetPadding(f32 X, f32 Y)
+{
+    assert(Current != nullptr);
+    Current->PaddingX = X;
+    Current->PaddingY = Y;
+}
+
+void ui_builder::SetAlign(f32 X, f32 Y)
+{
+    assert(Current != nullptr);
+    Current->AlignX = X;
+    Current->AlignY = Y;
+}
+
 void ui_builder::SetID(const_cstr ID)
 {
     assert(Current != nullptr);
-    Current->ID = AllocString(&Result, str::FromCStr(ID));
+    Current->ID = Result.StringBuf.AddCstr(ID);
+    if (Current->Parent != nullptr)
+    {
+        Current->Hash = Fnv64_Str(Current->Parent->Hash, Current->ID);
+    }
+    else
+    {
+        assert(false && "Don't set ID on root element");
+    }
+}
+
+void ui_builder::SetBorder(rgba ColorTop, rgba ColorBottom, rgba ColorLeft, rgba ColorRight)
+{
+    assert(Current != nullptr);
+    Current->ColorTop = ColorTop;
+    Current->ColorBottom = ColorBottom;
+    Current->ColorLeft = ColorLeft;
+    Current->ColorRight = ColorRight;
+}
+
+void ui_builder::SetBorder(rgba Color)
+{
+    SetBorder(Color, Color, Color, Color);
+}   
+
+void ui_builder::SetColor(rgba Color)
+{
+    assert(Current != nullptr);
+    Current->Color = Color;
+}
+
+bool ui_builder::IsHovered()
+{
+    return Focus->IsHovered(Current->Hash);
+}
+
+bool ui_builder::IsFocused()
+{
+    return Focus->IsFocused(Current->Hash);
+}
+
+bool ui_builder::IsPressed()
+{
+    return Focus->IsPressed(Current->Hash);
 }
 
 ui_dimension ui_builder::DimPx(f32 Value)
@@ -139,6 +194,52 @@ ui_dimension ui_builder::DimAuto()
     ui_dimension Dimension = {};
     Dimension.Type = ui_dimension::type::Auto;
     return Dimension;
+}
+
+ui_builder_element *PlaceMedia(ui_builder *Builder, ui_media_type MediaType, const_cstr Resource, f32 W, f32 H)
+{
+    Builder->BeginRow();
+    ui_builder_element *Element = Builder->Current;
+    Builder->SetDims(Builder->DimPx(W), Builder->DimPx(H));
+    Element->Resource = str::FromCStr(Resource);
+    Element->MediaType = MediaType;
+    Builder->End();
+    return Element;
+}
+
+void ui_builder::MediaImage(const_cstr Resource, f32 Size)
+{
+    resource_image *Image = Res->GetImage(str::FromCStr(Resource));
+    assert(Image != nullptr);
+
+    f32 W = 0;
+    f32 H = 0;
+    if (Image->Trim)
+    {
+        W = Image->ClipRect.w;
+        H = Image->ClipRect.h;
+    }
+    else
+    {
+        SDL_GetTextureSize(Image->Texture, &W, &H);
+    }
+
+    f32 Tw = Size;
+    f32 Th = H / W * Size;
+
+    PlaceMedia(this, ui_media_type::Image, Resource, Tw, Th);
+}
+
+void ui_builder::MediaText(const_cstr Resource, const_cstr Text, rgba Color)
+{
+    TTF_Font *Font = Res->GetFont(str::FromCStr(Resource));
+    assert(Font != nullptr);
+
+    int W;
+    TTF_MeasureString(Font, Text, 0, 0, &W, nullptr);
+    ui_builder_element *Element = PlaceMedia(this, ui_media_type::Text, Resource, W, TTF_GetFontHeight(Font));
+    Element->Color = Color;
+    Element->Text = str::FromCStr(Text);
 }
 
 ui_builder_result ui_builder::Leak()
@@ -188,4 +289,10 @@ void PrintElement(ui_builder_element *Element, int Indent)
         PrintElement(Current, Indent + 1);
         Current = Current->Next;
     }
+}
+
+void ui_builder::Free()
+{
+    Result.StringBuf.Free();
+    free(Result.Elements);
 }

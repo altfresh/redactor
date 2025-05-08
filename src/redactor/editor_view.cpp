@@ -15,7 +15,7 @@ struct editor_view editor_view_init(const char *initial_text, resources_t resour
     return view;
 }
 
-text_editor_ui_data_t editor_view_get_ui_data(struct editor_view *view, struct gfx_state *gfx) {
+text_editor_ui_data_t editor_view_get_ui_data(struct editor_view *view, graphics_builder *GraphicsBuilder) {
     text_editor_ui_data_t data = {};
     data.dest = view->dest;
     data.buffer = &view->editor.buffer;
@@ -25,7 +25,7 @@ text_editor_ui_data_t editor_view_get_ui_data(struct editor_view *view, struct g
     data.font = view->resources.font_mono;
     data.font_big = view->resources.font_mono_big;
     data.show_lines = view->show_lines;
-    data.gfx = gfx;
+    data.gfx = GraphicsBuilder;
     data.colorscheme = view->config.colorscheme;
     return data;
 }
@@ -253,12 +253,12 @@ bool editor_view_handle_event(struct editor_view *view, SDL_Event *event) {
     return false;
 }
 
-void editor_view_draw(struct editor_view *view, struct gfx_state *gfx)
+void editor_view_draw(struct editor_view *view, graphics_builder *GraphicsBuilder)
 {
-    gfx_fill_rect(gfx, view->dest, view->config.colorscheme.background_secondary);
-    text_editor_ui_data_t data = editor_view_get_ui_data(view, gfx);
+    GraphicsBuilder->AddRect(view->config.colorscheme.background_secondary, view->dest);
+    text_editor_ui_data_t data = editor_view_get_ui_data(view, GraphicsBuilder);
     text_layout_data_t layout = text_layout_data_generate(data);
-    text_layout_data_draw(layout, gfx, &view->editor.buffer);
+    text_layout_data_draw(layout, GraphicsBuilder, &view->editor.buffer);
     text_layout_data_free(&layout);
 }
 
