@@ -1,10 +1,10 @@
 #include "text_editor.hpp"
 #include "SDL3/SDL_rect.h"
-#include "Redactor/Graphics.hpp"
+#include "redactor/Graphics.hpp"
 #include <cstdio>
-#include "Redactor/textcmd.hpp"
+#include "redactor/textcmd.hpp"
 #include "parse/markdown.hpp"
-#include "Redactor/buffer_iter.hpp"
+#include "redactor/buffer_iter.hpp"
 #include "SDL3_ttf/SDL_ttf.h"
 
 struct cursor_location_t

@@ -6,7 +6,7 @@
 #include "editor.hpp"
 #include "config.hpp"
 #include "resources.hpp"
-#include "Redactor/Graphics.hpp"
+#include "redactor/Graphics.hpp"
 
 struct editor_view {
     SDL_FPoint scroll;

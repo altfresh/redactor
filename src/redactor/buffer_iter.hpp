@@ -1,7 +1,7 @@
 #ifndef BUFFER_ITER_H
 #define BUFFER_ITER_H
 
-#include "Redactor/buffer.hpp"
+#include "redactor/buffer.hpp"
 #include "Basics/Defines.hpp"
 typedef struct {
     struct buffer *buffer;

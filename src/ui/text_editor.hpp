@@ -2,9 +2,9 @@
 #define RED_TEXT_EDITOR_UI_H
 #include <SDL3/SDL_rect.h>
 #include <SDL3_ttf/SDL_ttf.h>
-#include "Redactor/buffer.hpp"
-#include "Redactor/config.hpp"
-#include "Redactor/Graphics.hpp"
+#include "redactor/buffer.hpp"
+#include "redactor/config.hpp"
+#include "redactor/Graphics.hpp"
 
 struct text_editor_ui_data_t
 {

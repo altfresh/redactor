@@ -1,7 +1,7 @@
 #include "markdown.hpp"
-#include "Redactor/buffer_iter.hpp"
-#include "Redactor/buffer.hpp"
-#include "Redactor/textcmd.hpp"
+#include "redactor/buffer_iter.hpp"
+#include "redactor/buffer.hpp"
+#include "redactor/textcmd.hpp"
 #include <string.h>
 
 typedef struct {

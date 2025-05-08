@@ -1,9 +1,9 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
-#include "UI/Layout.hpp"
+#include "ui/Layout.hpp"
 #include "Basics/Defines.hpp"
-#include "UI/Builder.hpp"
+#include "ui/Builder.hpp"
 
 void FitProportionsToSize(flex_dimension *Dimensions, usz Count, f32 Size)
 {

@@ -9,8 +9,8 @@
 #include <stdlib.h>
 #include <cstdio>
 #include "Basics/Defines.hpp"
-#include "UI/Layout.hpp"
-#include "UI/Builder.hpp"
+#include "ui/Layout.hpp"
+#include "ui/Builder.hpp"
 
 struct app_state 
 {

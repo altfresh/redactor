@@ -4,7 +4,7 @@
 #include "Basics/Defines.hpp"
 #include "Basics/StringBuf.hpp"
 #include "redactor/ResourcePack.hpp"
-#include "UI/Focus.hpp"
+#include "ui/Focus.hpp"
 struct ui_dimension
 {
     enum class type

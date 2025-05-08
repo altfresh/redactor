@@ -31,9 +31,9 @@ add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
 
 set(SOURCES
     src/Boot/Boot_Redactor.cpp
-    src/Redactor/Redactor_All.cpp
+    src/redactor/Redactor_All.cpp
     src/Basics/Basics_All.cpp
-    src/UI/UI_All.cpp
+    src/ui/UI_All.cpp
 )
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")

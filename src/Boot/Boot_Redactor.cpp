@@ -1,7 +1,7 @@
 #include "SDL3/SDL_render.h"
-#include "UI/Builder.hpp"
-#include "UI/Focus.hpp"
-#include "UI/Layout.hpp"
+#include "ui/Builder.hpp"
+#include "ui/Focus.hpp"
+#include "ui/Layout.hpp"
 #include "redactor/editor_view.hpp"
 #include <cstdlib>
 #include <locale.h>
