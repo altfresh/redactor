@@ -57,10 +57,11 @@ cmake ..
 cmake --build .
 ```
 
+Need to run from build directory to access `assets`
 ```bash
-./redactor
-./redactor filename.txt
-./redactor folder
+./build/redactor
+./build/redactor filename.txt
+./build/redactor folder
 ```
 
 ## Building for Web

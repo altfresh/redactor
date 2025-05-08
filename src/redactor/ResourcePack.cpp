@@ -1,5 +1,6 @@
 #include "ResourcePack.hpp"
 #include <SDL3_image/SDL_image.h>
+#include <cstdlib>
 
 #define MAX_FILES 1024
 

@@ -8,3 +8,4 @@
 #include "../parse/markdown.cpp"
 #include "config.cpp"
 #include "../ui/text_editor.cpp"
+#include <cstdlib>

@@ -2,6 +2,7 @@
 #include "Basics/Defines.hpp"
 #include <stdio.h>
 #include <assert.h>
+#include <cstdlib>
 
 #define INITIAL_BUFFER_SIZE (1<<16)
 

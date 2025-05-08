@@ -1,4 +1,5 @@
 #include "Basics/StringBuf.hpp"
+#include <cstdlib>
 
 stringbuf stringbuf::Make(usz Capacity)
 {

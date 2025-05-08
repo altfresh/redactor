@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include "ui/Layout.hpp"
 #include "Basics/Defines.hpp"
 #include "ui/Builder.hpp"
