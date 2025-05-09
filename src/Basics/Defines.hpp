@@ -23,6 +23,7 @@ typedef float f32;
 typedef double f64;
 
 typedef char c8;
+typedef i32 codepoint;
 
 typedef char *cstr;
 typedef const char *const_cstr;

@@ -316,7 +316,19 @@ void LayoutPosition(layout_result_obj *Obj, vector2d Offset)
     Obj->Rect = {Offset.x, Offset.y, Obj->Size.X.Size, Obj->Size.Y.Size};
 }
 
-layout_result Layout(ui_builder_result *BuilderResult)
+void LayoutScale(layout_result_obj *Obj, f32 Scale)
+{
+    Obj->Rect.x *= Scale;
+    Obj->Rect.y *= Scale;
+    Obj->Rect.w *= Scale;
+    Obj->Rect.h *= Scale;
+    for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
+    {
+        LayoutScale(Child, Scale);
+    }
+}
+
+layout_result Layout(ui_builder_result *BuilderResult, f32 Scale)
 {
     layout_result Result = {};
     Result.Results = (layout_result_obj *)calloc(BuilderResult->ElementCount, sizeof(layout_result_obj));
@@ -325,6 +337,8 @@ layout_result Layout(ui_builder_result *BuilderResult)
     Root->Size.Y.Size = Root->Size.Y.MinSize;
     LayoutFitProportions(Root);
     LayoutPosition(Root, {0, 0});
+    LayoutScale(Root, Scale);
+
 
     return Result;
 }

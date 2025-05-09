@@ -4,7 +4,7 @@
 #include "Redactor/buffer.hpp"
 #include "Redactor/textcmd.hpp"
 
-text_cmd_list_t markdown_parse(struct buffer *buffer);
+text_cmd_list_t Markdown_Parse(buffer *Buffer);
 
 #endif
 

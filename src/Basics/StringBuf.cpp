@@ -1,12 +1,18 @@
 #include "Basics/StringBuf.hpp"
+#include <assert.h>
 
 stringbuf stringbuf::Make(usz Capacity)
 {
     stringbuf Buf = {};
-    Buf.Data = (u8 *)calloc(Capacity, sizeof(u8));
+    Buf.Data = (u8 *)malloc(Capacity);
     Buf.Capacity = Capacity;
     Buf.Size = 0;
     return Buf;
+}
+
+void stringbuf::Reset()
+{
+    Size = 0;
 }
 
 void stringbuf::Free()
@@ -20,8 +26,7 @@ str stringbuf::AddCstr(const_cstr Str)
     usz At = Size;
     if (Size + StrLength >= Capacity)
     {
-        Capacity *= 2;
-        Data = (u8 *)realloc(Data, Capacity);
+        assert(false && "Unhandled: string buffer overflow");
     }
     memcpy(Data + Size, Str, StrLength + 1);
     Size += StrLength + 1;
@@ -30,14 +35,7 @@ str stringbuf::AddCstr(const_cstr Str)
 
 str stringbuf::AddStr(str Str)
 {
-    if (Size + Str.Size >= Capacity)
-    {
-        Capacity *= 2;
-        Data = (u8 *)realloc(Data, Capacity);
-    }
-    memcpy(Data + Size, Str.Data, Str.Size);
-    Size += Str.Size;
-    return {Data + Size - Str.Size, Str.Size};
+    return AddCstr((const_cstr)Str.Data);
 }
 
 

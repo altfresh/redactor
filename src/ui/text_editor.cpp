@@ -1,9 +1,10 @@
 #include "text_editor.hpp"
+#include "Parsers/markdown.hpp"
 #include "SDL3/SDL_rect.h"
 #include "Redactor/Graphics.hpp"
 #include <cstdio>
 #include "Redactor/textcmd.hpp"
-#include "parse/markdown.hpp"
+#include "Parsers/Markdown.hpp"
 #include "Redactor/buffer_iter.hpp"
 #include "SDL3_ttf/SDL_ttf.h"
 
@@ -95,7 +96,7 @@ text_layout_data_t text_layout_data_generate(text_editor_ui_data_t data)
     layout.count = data.buffer->line_count;
     layout.data = data;
 
-    text_cmd_list_t list_unsegmented = markdown_parse(data.buffer);
+    text_cmd_list_t list_unsegmented = Markdown_Parse(data.buffer);
     text_cmd_list_t list_segmented = text_cmd_list_segment_line_by_line(data.buffer, list_unsegmented);
     text_cmd_list_free(&list_unsegmented);
 

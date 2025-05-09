@@ -56,6 +56,6 @@ void FitLayoutDimensions(flex_dimension *Dimensions, usz Count, f32 Size);
 f32 CalculateAutoSize(flex_dimension *Dimensions, usz Count);
 f32 CalculateMaxSize(flex_dimension *Dimensions, usz Count);
 
-layout_result Layout(ui_builder_result *Result);
+layout_result Layout(ui_builder_result *Result, f32 Scale);
 
 #endif // LAYOUT_HPP

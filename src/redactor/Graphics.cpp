@@ -78,11 +78,11 @@ void graphics_builder::AddRectLine(rgba Color, rect Rect)
     AddGraphicsCommand(&Buffer, Command);
 }
 
-void graphics_builder::AddImage(const_cstr ResourcePath, rect DestRect)
+void graphics_builder::AddImage(const_cstr ResourcePath, rect DestRect, rgba Color)
 {
     graphics_command Command = {};
     Command.Type = graphics_command::type::Image;
-    Command.Color = 0;
+    Command.Color = Color;
     Command.Rect = DestRect;
     Command.ResourcePath = Buffer.TextBuffer.AddCstr(ResourcePath);
     AddGraphicsCommand(&Buffer, Command);
@@ -153,6 +153,9 @@ void graphics_renderer::Render(graphics_buffer *Buffer, resource_pack *Res)
             {
                 resource_image *Image = Res->GetImage(Command->ResourcePath);
                 assert(Image != nullptr);
+
+                SDL_SetTextureColorMod(Image->Texture, r, g, b);
+                SDL_SetTextureAlphaMod(Image->Texture, a);
 
                 if (Image->Trim)
                 {

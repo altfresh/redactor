@@ -24,7 +24,7 @@ void focus_manager::Clear()
 
 void focus_manager::AddElement(u64 Hash, rect Rect)
 {
-    PressedElementHash = 0;
+    ClickedElementHash = 0;
 
     for (u32 i = 0; i < ElementCount; i++)
     {
@@ -58,10 +58,32 @@ void focus_manager::EventMouseMove(int X, int Y)
     }
 }
 
-void focus_manager::EventClick()
+void focus_manager::EventMouseDown()
 {
     FocusedElementHash = HoveredElementHash;
     PressedElementHash = HoveredElementHash;
+    ClickedElementHash = HoveredElementHash;
+}
+
+void focus_manager::EventMouseUp()
+{
+    PressedElementHash = 0;
+}
+
+u64 focus_manager::GetImmediateHoverHash(vector2d Pos)
+{
+    u64 Hash = 0;
+
+    for (u32 i = 0; i < ElementCount; i++)
+    {
+        focus_element *Element = &Elements[i];
+        if (RectContains(Element->Rect, Pos.x, Pos.y))
+        {
+            Hash = Element->Hash;
+        }
+    }
+
+    return Hash;
 }
 
 bool focus_manager::IsHovered(u64 Hash)
@@ -72,6 +94,11 @@ bool focus_manager::IsHovered(u64 Hash)
 bool focus_manager::IsFocused(u64 Hash)
 {
     return FocusedElementHash == Hash;
+}
+
+bool focus_manager::IsClicked(u64 Hash)
+{
+    return ClickedElementHash == Hash;
 }
 
 bool focus_manager::IsPressed(u64 Hash)

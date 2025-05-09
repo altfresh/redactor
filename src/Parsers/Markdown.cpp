@@ -84,7 +84,7 @@ void parse_until_str_or_newline(parse_recorder_t *recorder, const_cstr str)
     }
 }
 
-text_cmd_list_t markdown_parse(struct buffer *buffer)
+text_cmd_list_t Markdown_Parse(struct buffer *buffer)
 {
     parse_recorder_t recorder = parse_recorder_new(buffer);
 

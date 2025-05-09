@@ -168,6 +168,11 @@ bool ui_builder::IsFocused()
     return Focus->IsFocused(Current->Hash);
 }
 
+bool ui_builder::IsClicked()
+{
+    return Focus->IsClicked(Current->Hash);
+}
+
 bool ui_builder::IsPressed()
 {
     return Focus->IsPressed(Current->Hash);
@@ -207,7 +212,7 @@ ui_builder_element *PlaceMedia(ui_builder *Builder, ui_media_type MediaType, con
     return Element;
 }
 
-void ui_builder::MediaImage(const_cstr Resource, f32 Size)
+void ui_builder::MediaImage(const_cstr Resource, f32 Size, rgba Color)
 {
     resource_image *Image = Res->GetImage(str::FromCStr(Resource));
     assert(Image != nullptr);
@@ -227,7 +232,8 @@ void ui_builder::MediaImage(const_cstr Resource, f32 Size)
     f32 Tw = Size;
     f32 Th = H / W * Size;
 
-    PlaceMedia(this, ui_media_type::Image, Resource, Tw, Th);
+    ui_builder_element *Element = PlaceMedia(this, ui_media_type::Image, Resource, Tw, Th);
+    Element->Color = Color;
 }
 
 void ui_builder::MediaText(const_cstr Resource, const_cstr Text, rgba Color)

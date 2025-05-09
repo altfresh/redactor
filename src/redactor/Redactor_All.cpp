@@ -5,6 +5,6 @@
 #include "textcmd.cpp"
 #include "editor.cpp"
 #include "editor_view.cpp"
-#include "../parse/markdown.cpp"
+#include "../Parsers/Markdown.cpp"
 #include "config.cpp"
-#include "../ui/text_editor.cpp"
+#include "../UI/text_editor.cpp"

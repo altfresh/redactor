@@ -12,6 +12,7 @@ struct stringbuf
     static stringbuf Make(usz Capacity);
     str AddCstr(const_cstr Str);
     str AddStr(str Str);
+    void Reset();
     void Free();
 };
 

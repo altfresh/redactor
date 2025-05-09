@@ -44,7 +44,7 @@ struct graphics_builder
     void AddText(const_cstr Font, const_cstr Text, rgba Color, vector2d Position);
     void AddRect(rgba Color, rect Rect);
     void AddRectLine(rgba Color, rect Rect);
-    void AddImage(const_cstr ResourcePath, rect DestRect);
+    void AddImage(const_cstr ResourcePath, rect DestRect, rgba Color = 0xFFFFFFFF);
     void BeginClip(rect Rect);
     void EndClip();
 };

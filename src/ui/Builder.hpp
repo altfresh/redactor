@@ -3,7 +3,7 @@
 
 #include "Basics/Defines.hpp"
 #include "Basics/StringBuf.hpp"
-#include "redactor/ResourcePack.hpp"
+#include "Redactor/ResourcePack.hpp"
 #include "UI/Focus.hpp"
 struct ui_dimension
 {
@@ -99,6 +99,7 @@ struct ui_builder
     // Focus
     bool IsHovered();
     bool IsFocused();
+    bool IsClicked();
     bool IsPressed();
 
     // Dimension generators
@@ -106,7 +107,7 @@ struct ui_builder
     ui_dimension DimProp(f32 Value);
     ui_dimension DimAuto();
 
-    void MediaImage(const_cstr Resource, f32 Size);
+    void MediaImage(const_cstr Resource, f32 Size, rgba Color = 0xFFFFFFFF);
     void MediaText(const_cstr Resource, const_cstr Text, rgba Color);
 
     ui_builder_result Leak();

@@ -19,6 +19,7 @@ struct focus_manager
 
     u64 HoveredElementHash;
     u64 FocusedElementHash;
+    u64 ClickedElementHash;
     u64 PressedElementHash;
 
     static focus_manager Create();
@@ -26,10 +27,15 @@ struct focus_manager
 
     void AddElement(u64 Hash, rect Rect);
     void EventMouseMove(int X, int Y);
-    void EventClick();
+    void EventMouseDown();
+    void EventMouseUp();
+
+    // For hit tests
+    u64 GetImmediateHoverHash(vector2d Pos);
 
     bool IsHovered(u64 Hash);
     bool IsFocused(u64 Hash);
+    bool IsClicked(u64 Hash);
     bool IsPressed(u64 Hash);
 };
 

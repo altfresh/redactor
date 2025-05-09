@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include "buffer.hpp"
-#include "utf8.hpp"
+#include "Basics/Utf8.hpp"
 
 #define LINE_REALLOC_PERIOD 1024
 #define LINES_REALLOC_PERIOD 32
@@ -49,7 +49,7 @@ static void line_write_at(struct buffer_line *line, int at, const char *s)
     {
         line_put_at(line, at++, s[i]);
     }
-    line->length = utf8_strlen(line->data);
+    line->length = Utf8::LengthCStr(line->data);
 }
 
 static struct buffer_marker sanitize_marker(struct buffer *buffer, struct buffer_marker marker)
@@ -59,7 +59,7 @@ static struct buffer_marker sanitize_marker(struct buffer *buffer, struct buffer
     else if (marker.line >= buffer->line_count)
         marker.line = (int)(buffer->line_count-1);
 
-    size_t ulen = utf8_strlen(buffer->lines[marker.line].data);
+    usz ulen = Utf8::LengthCStr(buffer->lines[marker.line].data);
 
     if (marker.column < 0)
         marker.column = 0;
@@ -96,7 +96,7 @@ static struct buffer_marker utify_marker(struct buffer *buffer, struct buffer_ma
     const char *line_original = line;
     size_t max = buffer->lines[marker.line].size;
 
-    while (marker.column-- && utf8_get(&line, &max)) 
+    while (marker.column-- && Utf8::NextCStr(&line, &max)) 
         ;
 
     marker.column = (int)(line - line_original);
@@ -141,7 +141,7 @@ static void erase_from_line(struct buffer_line *line, int from, int to)
     memmove(line->data+from, line->data+to, line->size-to);
     line->size -= to-from;
     line->data[line->size] = 0;
-    line->length = utf8_strlen(line->data);
+    line->length = Utf8::LengthCStr(line->data);
 }
 
 struct buffer_marker buffer_remove(struct buffer *buffer, struct buffer_range range)
@@ -160,7 +160,7 @@ struct buffer_marker buffer_remove(struct buffer *buffer, struct buffer_range ra
         buffer->lines[range.from.line].data[range.from.column] = 0;
         buffer->lines[range.from.line].size = range.from.column;
         line_write_at(&buffer->lines[range.from.line], range.from.column, buffer->lines[range.to.line].data+range.to.column);
-	buffer->lines[range.from.line].length = utf8_strlen(buffer->lines[range.from.line].data);
+        buffer->lines[range.from.line].length = Utf8::LengthCStr(buffer->lines[range.from.line].data);
 
         for (int i = range.from.line+1; i <= range.to.line; ++i) {
             remove_line(buffer, range.from.line+1);
@@ -175,7 +175,7 @@ struct buffer_marker buffer_insert_2(struct buffer *buffer, struct buffer_marker
     buffer->dirty = true;
     struct buffer_marker test_marker = sanitize_marker(buffer, marker);
     marker = utify_marker(buffer, test_marker);
-    size_t sl = utf8_strlen(text);
+    usz sl = Utf8::LengthCStr(text);
     char c;
     while ((c = *text++)) {
         if (c == '\r')
@@ -191,9 +191,9 @@ struct buffer_marker buffer_insert_2(struct buffer *buffer, struct buffer_marker
             line_write_at(&buffer->lines[marker.line], 0, tail);
             buffer->lines[pl].data[marker.column] = 0;
             buffer->lines[pl].size = marker.column;
-            buffer->lines[pl].length = utf8_strlen(buffer->lines[pl].data);
+            buffer->lines[pl].length = Utf8::LengthCStr(buffer->lines[pl].data);
             marker.column = 0;
-            sl = utf8_strlen(text);
+            sl = Utf8::LengthCStr(text);
         }
         else if (c == '\t')
         {
@@ -279,9 +279,9 @@ int buffer_get_char(struct buffer *buffer, struct buffer_marker at)
     } else if (at.column > buffer->lines[at.line].size)
         return 0;
     at = utify_marker(buffer, at);
-    size_t max = buffer->lines[at.line].size-at.column;
+    usz max = buffer->lines[at.line].size-at.column;
     const char *l = &buffer->lines[at.line].data[at.column];
-    return utf8_get(&l, &max);
+    return Utf8::NextCStr(&l, &max);
 }
 
 struct buffer buffer_init() 
@@ -325,7 +325,7 @@ void buffer_deinit(struct buffer *buffer)
 int buffer_line_length(struct buffer *buffer, int line)
 {
     if (line >= 0 && line < buffer->line_count) {
-        return (int)utf8_strlen(buffer->lines[line].data);
+        return (int)Utf8::LengthCStr(buffer->lines[line].data);
     } else {
         return 0;
     }
