@@ -1,5 +1,6 @@
 #include "Basics/StringBuf.hpp"
 #include <assert.h>
+#include <cstdlib>
 
 stringbuf stringbuf::Make(usz Capacity)
 {

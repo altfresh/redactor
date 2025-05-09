@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "Graphics.cpp"
 #include "ResourcePack.cpp"
 #include "buffer.cpp"
