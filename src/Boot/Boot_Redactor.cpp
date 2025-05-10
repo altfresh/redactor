@@ -3,6 +3,7 @@
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keycode.h"
+#include "SDL3/SDL_log.h"
 #include "SDL3/SDL_mutex.h"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
@@ -21,6 +22,7 @@
 #include "Redactor/Graphics.hpp"
 #include "Redactor/ResourcePack.hpp"
 #include <assert.h>
+#include "Redactor/FileTree.hpp"
 
 enum message_type
 {
@@ -87,7 +89,6 @@ struct message_queue
     }
 };
 
-
 struct app_state 
 {
     SDL_Window *Window; 
@@ -108,6 +109,9 @@ struct app_state
 
     stringbuf StrBuf;
     str Filename;
+    str RootDir;
+
+    file_tree FileTree;
 
     f32 Scale;
 };
@@ -199,7 +203,7 @@ static void AddCommandFromLayoutResult(graphics_builder *GraphicsBuilder, layout
         GraphicsBuilder->AddImage(Obj->Element->Resource.ToCStr(), Obj->Rect, Obj->Element->Color);
         break;
     case ui_media_type::Text:
-        GraphicsBuilder->AddText(Obj->Element->Resource.ToCStr(), Obj->Element->Text.ToCStr(), Obj->Element->Color, {Obj->Rect.x, Obj->Rect.y});
+        GraphicsBuilder->AddText(Obj->Element->Resource.ToCStr(), Obj->Element->Text.ToCStr(), Obj->Element->Color, Obj->Rect);
         break;
     }
 }
@@ -220,6 +224,61 @@ static bool PutIconButton(ui_builder *Builder, const_cstr Resource, f32 Size, co
     Builder->End();
 
     return Pressed;
+}
+
+static void PutFileTree(message_queue *MQ, ui_builder *Builder, file_tree::node *Node)
+{
+    Builder->BeginColumn();
+    Builder->SetDims(Builder->DimProp(1.0f), Builder->DimAuto());
+    Builder->BeginRow();
+        Builder->SetID(Node->Path.ToCStr());
+        Builder->SetDims(Builder->DimProp(1.0f), Builder->DimAuto());
+        Builder->SetPadding(5, 2);
+        Builder->SetAlign(0.0f, 0.5f);
+        if (Builder->IsHovered())
+        {
+            Builder->SetColor(0x444444FF);
+        }
+        const char *Icon = Node->IsOpen ? "img.icons.collapse" : "img.icons.expand";
+        if (Node->IsDirectory)
+        {
+            Builder->MediaImage(Icon, 16, 0xAAAAAAFF);
+        }
+        Builder->BeginRow();
+            Builder->SetDims(Builder->DimPx(15), Builder->DimAuto());
+        Builder->End();
+        if (Builder->IsClicked())
+        {
+            if (Node->IsDirectory)
+            {
+                Node->IsOpen = !Node->IsOpen;
+            }
+            else
+            {
+                MQ->OpenFile(Node->Path.ToCStr());
+            }
+        }
+        if (Node->IsDirectory)
+        {
+            Builder->MediaText("font.ui", Node->Name.ToCStr(), 0xFFFFFFFF);
+        }
+        else
+        {
+            Builder->MediaText("font.ui", Node->Name.ToCStr(), 0xBBBBBBFF);
+        }
+    Builder->End();
+    Builder->BeginColumn();
+        Builder->SetDims(Builder->DimProp(1.0f), Builder->DimAuto());
+        Builder->SetPadding(15, 0);
+        if (Node->IsOpen)
+        {
+            for (file_tree::node *Child = Node->FirstChild; Child; Child = Child->NextSibling)
+            {
+                PutFileTree(MQ, Builder, Child);
+            }
+        }
+    Builder->End();
+    Builder->End();
 }
 
 void MaximizeOrRestore(SDL_Window *Window)
@@ -245,6 +304,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
     AssertSDL(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");
     AssertSDL(SDL_CreateWindowAndRenderer("redactor", 1280, 720, SDL_WINDOW_MOUSE_FOCUS|SDL_WINDOW_RESIZABLE|SDL_WINDOW_BORDERLESS, &AppState->Window, &AppState->Renderer), "Couldn't create window/renderer");
+    SDL_SetRenderVSync(AppState->Renderer, 1);
     AssertSDL(TTF_Init(), "Couldn't initialize SDL_ttf");
     AppState->TextEngine = TTF_CreateRendererTextEngine(AppState->Renderer);
     AssertSDL(AppState->TextEngine, "Couldn't create text engine");
@@ -264,6 +324,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->Resources.AddSubImage("img.icons.minimize", "img.icons", {0, 0, 78, 76});
     AppState->Resources.AddSubImage("img.icons.sidebar.on", "img.icons", {156+78, 0, 78, 76});
     AppState->Resources.AddSubImage("img.icons.sidebar.off", "img.icons", {156+78*2, 0, 78, 76});
+    AppState->Resources.AddSubImage("img.icons.expand", "img.icons", {156+78*3, 0, 78, 76});
+    AppState->Resources.AddSubImage("img.icons.collapse", "img.icons", {0, 0, 78, 76});
     AppState->Resources.AddImage("img.logo", "assets/logo.png");
     AppState->Resources.Load(AppState->Renderer);
     AppState->Focus = focus_manager::Create();
@@ -278,8 +340,17 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->MQ = message_queue::Create();
     AppState->StrBuf = stringbuf::Make(4096);
     AppState->Scale = 1.0;
-
+    
     SDL_SetWindowHitTest(AppState->Window, HitTest, AppState);
+
+    SDL_Log("argc: %d\n", argc);
+
+    if (argc == 2)
+    {
+        printf("Opening file: %s\n", argv[1]);
+        AppState->RootDir = AppState->StrBuf.AddCstr(argv[1]);
+        AppState->FileTree = file_tree::Open(AppState->RootDir);
+    }
 
     return SDL_APP_CONTINUE;
 }
@@ -291,6 +362,11 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
     if (event->type == SDL_EVENT_QUIT)
     {
         return SDL_APP_SUCCESS;
+    }
+
+    if (event->type == SDL_EVENT_WINDOW_RESIZED)
+    {
+        AppState->Graphics.Resize();
     }
 
     if (event->type == SDL_EVENT_MOUSE_MOTION)
@@ -317,6 +393,8 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
     {
         AppState->Scale -= 0.1;
     }
+
+    AppState->Scale = Math::Clamp(AppState->Scale, 0.25f, 10.0f);
 
     editor_view_handle_event(&AppState->EditorView, event);
     
@@ -364,14 +442,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         }
     });
 
-    SDL_SetRenderDrawColorFloat(AppState->Renderer, 0, 0, 0, 1.0f);
-    SDL_RenderClear(AppState->Renderer);
-
     int WindowWidth, WindowHeight;
     SDL_GetWindowSize(AppState->Window, &WindowWidth, &WindowHeight);
 
     TTF_SetFontSize(AppState->Resources.Pack.GetFont(str::FromCStr("font.ui")), 20); 
     TTF_SetFontSize(AppState->Resources.Pack.GetFont(str::FromCStr("font.code")), 20); 
+
+    AppState->Focus.Clear();
 
     ui_builder Builder = ui_builder::BeginRoot(&AppState->Focus, &AppState->Resources.Pack, WindowWidth/AppState->Scale, WindowHeight/AppState->Scale);
         Builder.SetPadding(1, 1);
@@ -459,6 +536,10 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                         Builder.SetColor(0x333333FF);
                         Builder.SetBorder(0, 0, 0, 0x444444FF);
                         Builder.SetPadding(10, 10);
+                        if (AppState->FileTree.Root)
+                        {
+                            PutFileTree(&AppState->MQ, &Builder, AppState->FileTree.Root);
+                        }
                     Builder.End();
                 }
                 Builder.BeginColumn();

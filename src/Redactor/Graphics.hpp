@@ -4,6 +4,7 @@
 #include "ResourcePack.hpp"
 #include "Basics/Defines.hpp"
 #include "Basics/StringBuf.hpp"
+#include "ScreenCache.hpp"
 
 struct graphics_command
 {
@@ -41,7 +42,7 @@ struct graphics_builder
     graphics_buffer *End();
     void Free();
 
-    void AddText(const_cstr Font, const_cstr Text, rgba Color, vector2d Position);
+    void AddText(const_cstr Font, const_cstr Text, rgba Color, rect Rect);
     void AddRect(rgba Color, rect Rect);
     void AddRectLine(rgba Color, rect Rect);
     void AddImage(const_cstr ResourcePath, rect DestRect, rgba Color = 0xFFFFFFFF);
@@ -54,9 +55,11 @@ struct graphics_renderer
     SDL_Renderer *Renderer;
     SDL_Window *Window;
     TTF_TextEngine *TextEngine;
+    screen_cache Cache;
+    SDL_Texture *Target;
 
     static graphics_renderer Create(SDL_Renderer *Renderer, SDL_Window *Window, TTF_TextEngine *TextEngine);
-
+    void Resize();
     void Render(graphics_buffer *Buffer, resource_pack *Res);
 };
 

@@ -3,17 +3,25 @@
 
 #include "Basics/Defines.hpp"
 
+enum class scroll_direction
+{
+    None,
+    Horizontal,
+    Vertical
+};
+
 struct focus_element
 {
+    u64 LifeCount;
     u64 Hash;
     rect Rect;
     bool IsHovered;
+    scroll_direction ScrollDirection;
 };
 
 struct focus_manager
 {
     focus_element *Elements;
-    usz ElementCount;
     int MouseX;
     int MouseY;
 
@@ -25,10 +33,13 @@ struct focus_manager
     static focus_manager Create();
     void Clear();
 
+    void SetScrollDirection(u64 Hash, scroll_direction Direction);
+
     void AddElement(u64 Hash, rect Rect);
     void EventMouseMove(int X, int Y);
     void EventMouseDown();
     void EventMouseUp();
+    void EventMouseWheel(f32 Delta);
 
     // For hit tests
     u64 GetImmediateHoverHash(vector2d Pos);

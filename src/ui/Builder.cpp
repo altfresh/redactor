@@ -1,5 +1,6 @@
 #include "Builder.hpp"
 #include "Basics/Defines.hpp"
+#include "Basics/Fnv64.hpp"
 #include <assert.h>
 #include <stdio.h>
 
@@ -130,7 +131,14 @@ void ui_builder::SetID(const_cstr ID)
     Current->ID = Result.StringBuf.AddCstr(ID);
     if (Current->Parent != nullptr)
     {
-        Current->Hash = Fnv64_Str(Current->Parent->Hash, Current->ID);
+        if (Current->Parent->Hash == 0)
+        {
+            Current->Hash = Fnv64_Str(Fnv64_Init(), Current->ID);
+        }
+        else
+        {
+            Current->Hash = Fnv64_Str(Current->Parent->Hash, Current->ID);
+        }
     }
     else
     {

@@ -6,13 +6,13 @@
 #ifdef _WIN32
 #include <windows.h>
 
-bool fs_isdir(const char *path)
+bool FS_IsDir(const char *path)
 {
     DWORD attrs = GetFileAttributesA(path);
     return (attrs != INVALID_FILE_ATTRIBUTES) && (attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-struct fs_entry_list fs_listdir(const char *path)
+struct fs_entry_list FS_ListDir(const char *path)
 {
     struct fs_entry_list list = {0};
     WIN32_FIND_DATAA find_data;
@@ -34,12 +34,12 @@ struct fs_entry_list fs_listdir(const char *path)
             continue;
         }
 
-        list.entries = (struct fs_entry *)realloc(list.entries, (list.count + 1) * sizeof(struct fs_entry));
+        list.Entries = (struct fs_entry *)realloc(list.Entries, (list.Count + 1) * sizeof(struct fs_entry));
         size_t max = path_len + strlen(find_data.cFileName) + 2;
-        list.entries[list.count].path = (char *)malloc(max);
-        snprintf(list.entries[list.count].path, max, "%s\\%s", path, find_data.cFileName);
-        list.entries[list.count].is_directory = (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        list.count++;
+        list.Entries[list.Count].Path = (char *)malloc(max);
+        snprintf(list.Entries[list.Count].Path, max, "%s\\%s", path, find_data.cFileName);
+        list.Entries[list.Count].IsDirectory = (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        list.Count++;
     } while (FindNextFileA(find_handle, &find_data));
 
     FindClose(find_handle);
@@ -50,7 +50,7 @@ struct fs_entry_list fs_listdir(const char *path)
 #include <dirent.h>
 #include <sys/stat.h>
 
-bool fs_isdir(const char *path)
+bool FS_IsDir(const char *path)
 {
     struct stat st;
     if (stat(path, &st) != 0)
@@ -60,7 +60,7 @@ bool fs_isdir(const char *path)
     return S_ISDIR(st.st_mode);
 }
 
-struct fs_entry_list fs_listdir(const char *path)
+struct fs_entry_list FS_ListDir(const char *path)
 {
     struct fs_entry_list list = {0};
     DIR *dir = opendir(path);
@@ -77,12 +77,12 @@ struct fs_entry_list fs_listdir(const char *path)
             continue;
         }
 
-        list.entries = (struct fs_entry *)realloc(list.entries, (list.count + 1) * sizeof(struct fs_entry));
+        list.Entries = (struct fs_entry *)realloc(list.Entries, (list.Count + 1) * sizeof(struct fs_entry));
         size_t max = strlen(path) + strlen(entry->d_name) + 2;
-        list.entries[list.count].path = (char *)malloc(max);
-        snprintf(list.entries[list.count].path, max, "%s/%s", path, entry->d_name);
-        list.entries[list.count].is_directory = fs_isdir(list.entries[list.count].path);
-        list.count++;
+        list.Entries[list.Count].Path = (char *)malloc(max);
+        snprintf(list.Entries[list.Count].Path, max, "%s/%s", path, entry->d_name);
+        list.Entries[list.Count].IsDirectory = FS_IsDir(list.Entries[list.Count].Path);
+        list.Count++;
     }
 
     closedir(dir);
@@ -90,13 +90,13 @@ struct fs_entry_list fs_listdir(const char *path)
 }
 #endif
 
-void fs_entry_list_free(fs_entry_list_t *list)
+void FS_EntryListFree(fs_entry_list *list)
 {
-    for (size_t i = 0; i < list->count; i++)
+    for (size_t i = 0; i < list->Count; i++)
     {
-        free(list->entries[i].path);
+        free(list->Entries[i].Path);
     }
-    free(list->entries);
-    list->entries = NULL;
-    list->count = 0;
+    free(list->Entries);
+    list->Entries = NULL;
+    list->Count = 0;
 }
