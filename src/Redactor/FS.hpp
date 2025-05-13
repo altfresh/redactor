@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include "Basics/Defines.hpp"
 
 struct fs_entry
 {
@@ -16,8 +17,17 @@ struct fs_entry_list
     size_t Count;
 };
 
+struct fs_raw_file
+{
+    u8 *Data;
+    size_t Size;
+};
+
 bool FS_IsDir(const char *path);
 fs_entry_list FS_ListDir(const char *path);
 void FS_EntryListFree(fs_entry_list *list);
+
+fs_raw_file FS_ReadRawFile(const char *path);
+void FS_FreeRawFile(fs_raw_file *file);
 
 #endif

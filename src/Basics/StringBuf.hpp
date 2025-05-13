@@ -12,6 +12,8 @@ struct stringbuf
     static stringbuf Make(usz Capacity);
     str AddCstr(const_cstr Str);
     str AddStr(str Str);
+    str AddFormat(const_cstr Format, ...);
+    str AddFormatV(const_cstr Format, va_list Args);
     void Reset();
     void Free();
 };

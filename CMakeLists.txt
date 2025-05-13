@@ -17,6 +17,7 @@ function (x_copy_dir P_SRC P_DST)
     )
 endfunction()
 
+add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
 
 set(SDLTTF_VENDORED ON) 
@@ -34,6 +35,7 @@ set(SOURCES
     src/Redactor/Redactor_All.cpp
     src/Basics/Basics_All.cpp
     src/UI/UI_All.cpp
+    src/Doctor/Doctor_All.cpp
 )
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
@@ -52,7 +54,7 @@ if(WIN32)
     x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image-shared> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
     x_copy_file($<TARGET_FILE:SDL3::SDL3-shared> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
     x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf-shared> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image)
+    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3)
 else()
-    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m)
+    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 m)
 endif()

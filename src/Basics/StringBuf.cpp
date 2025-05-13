@@ -1,6 +1,7 @@
 #include "Basics/StringBuf.hpp"
 #include <assert.h>
 #include <cstdlib>
+#include <cstdio>
 
 stringbuf stringbuf::Make(usz Capacity)
 {
@@ -39,4 +40,26 @@ str stringbuf::AddStr(str Str)
     return AddCstr((const_cstr)Str.Data);
 }
 
+str stringbuf::AddFormatV(const_cstr Format, va_list Args)
+{
+    usz StrLength = vsnprintf(NULL, 0, Format, Args);
+    if (Size + StrLength >= Capacity)
+    {
+        assert(false && "Unhandled: string buffer overflow");
+    }
 
+    va_list ArgsCopy;
+    va_copy(ArgsCopy, Args);
+    vsnprintf((char*)Data + Size, StrLength, Format, ArgsCopy);
+    va_end(ArgsCopy);
+    Size += StrLength;
+    return {Data + Size - StrLength, StrLength};
+}
+
+str stringbuf::AddFormat(const_cstr Format, ...)
+{
+    va_list Args;
+    va_start(Args, Format);
+    return AddFormatV(Format, Args);
+    va_end(Args);
+}

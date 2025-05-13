@@ -12,3 +12,4 @@
 #include "../UI/text_editor.cpp"
 #include "FileTree.cpp"
 #include "FS.cpp"
+#include "Extension.cpp"

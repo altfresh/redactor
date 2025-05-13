@@ -208,7 +208,6 @@ void _draw_selection_line_by_line(text_layout_data_t data, graphics_builder *gfx
 
 void _draw_text_box(text_layout_data_t data, graphics_builder *gfx, struct buffer *buffer, SDL_FRect dest)
 {
-    gfx->BeginClip(dest);
     _draw_selection_line_by_line(data, gfx, data.data.range);
 
     float y = dest.y - data.data.scroll.y;
@@ -248,8 +247,6 @@ void _draw_text_box(text_layout_data_t data, graphics_builder *gfx, struct buffe
     cursor_location_t cursor = _get_cursor_location(data, data.data.range.to);
     SDL_FRect cursor_rect = {cursor.x, cursor.y0, 2, cursor.y1 - cursor.y0};
     gfx->AddRect(data.data.colorscheme.cursor_focused, cursor_rect);
-
-    gfx->EndClip();
 }
 
 void text_layout_data_draw(text_layout_data_t data, graphics_builder *gfx, struct buffer *buffer)

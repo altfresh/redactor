@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <functional>
+#include "Redactor/Extension.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keycode.h"
@@ -23,6 +24,7 @@
 #include "Redactor/ResourcePack.hpp"
 #include <assert.h>
 #include "Redactor/FileTree.hpp"
+#include "Doctor/Doctor.hpp"
 
 enum message_type
 {
@@ -101,6 +103,7 @@ struct app_state
     focus_manager Focus;
 
     bool ShowSidebar;
+    bool ShowDoctorSidebar;
 
     editor_view EditorView;
     message_queue MQ;
@@ -112,6 +115,8 @@ struct app_state
     str RootDir;
 
     file_tree FileTree;
+
+    extension Extension;
 
     f32 Scale;
 };
@@ -297,6 +302,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
     setlocale(LC_ALL, "en_US.UTF-8");
 
+    Doctor::Init();
+
     SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
 
     app_state *AppState = (app_state *)SDL_calloc(sizeof(app_state), 1);
@@ -325,6 +332,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->Resources.AddSubImage("img.icons.sidebar.on", "img.icons", {156+78, 0, 78, 76});
     AppState->Resources.AddSubImage("img.icons.sidebar.off", "img.icons", {156+78*2, 0, 78, 76});
     AppState->Resources.AddSubImage("img.icons.expand", "img.icons", {156+78*3, 0, 78, 76});
+    AppState->Resources.AddSubImage("img.icons.doctor", "img.icons", {156+78*3, 0, 78, 76});
     AppState->Resources.AddSubImage("img.icons.collapse", "img.icons", {0, 0, 78, 76});
     AppState->Resources.AddImage("img.logo", "assets/logo.png");
     AppState->Resources.Load(AppState->Renderer);
@@ -340,6 +348,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->MQ = message_queue::Create();
     AppState->StrBuf = stringbuf::Make(4096);
     AppState->Scale = 1.0;
+
+    AppState->Extension = extension::Open("assets/WasmTest.wasm");
+
+    AppState->Extension.Run();
     
     SDL_SetWindowHitTest(AppState->Window, HitTest, AppState);
 
@@ -512,6 +524,10 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                 {
                     AppState->ShowSidebar = !AppState->ShowSidebar;
                 }
+                if (PutIconButton(&Builder, "img.icons.doctor", 21, "doctor"))
+                {
+                    AppState->ShowDoctorSidebar = !AppState->ShowDoctorSidebar;
+                }
                 Builder.Spring(0.2f);
                 if (PutIconButton(&Builder, "img.icons.minimize", 21, "minimize"))
                 {
@@ -571,6 +587,23 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                         Builder.End();
                     Builder.End();
                 Builder.End();
+                if (AppState->ShowDoctorSidebar)
+                {
+                    Builder.BeginColumn();
+                        Builder.SetDims(Builder.DimPx(400), Builder.DimProp(1));
+                        Builder.SetColor(0x333333FF);
+                        Builder.SetBorder(0, 0, 0x444444FF, 0);
+                        Builder.SetPadding(10, 10);
+                        Builder.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
+                        str *Logs;
+                        usz Count;
+                        Doctor::GetLogs(&Logs, &Count);
+                        for (usz I = 0; I < Count; I++)
+                        {
+                            Builder.MediaText("font.ui", (char*)Logs[I].Data, 0xFFFFFFFF);
+                        }
+                    Builder.End();
+                }
             Builder.End();
         Builder.End();
     Builder.End();
@@ -628,7 +661,10 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
     app_state *AppState = (app_state *)appstate;
 
     AppState->MQ.Destroy();
+    AppState->Extension.Close();
 
     SDL_DestroyRenderer(AppState->Renderer);
     SDL_DestroyWindow(AppState->Window);
+
+    Doctor::Deinit();
 }

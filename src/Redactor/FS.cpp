@@ -100,3 +100,31 @@ void FS_EntryListFree(fs_entry_list *list)
     list->Entries = NULL;
     list->Count = 0;
 }
+
+fs_raw_file FS_ReadRawFile(const char *path)
+{
+    fs_raw_file Result = { };
+    FILE *file = fopen(path, "rb");
+    if (!file)
+    {
+        return Result;
+    }
+
+    fseek(file, 0, SEEK_END);
+    Result.Size = ftell(file);
+    fseek(file, 0, SEEK_SET);
+
+    Result.Data = (u8 *)malloc(Result.Size);
+    fread(Result.Data, 1, Result.Size, file);
+    fclose(file);
+
+    return Result;
+}
+
+void FS_FreeRawFile(fs_raw_file *file)
+{
+    free(file->Data);
+    file->Data = NULL;
+    file->Size = 0;
+}
+

@@ -5,6 +5,7 @@ vendored/SDL_ttf/include
 -I
 vendored/SDL_image/include
 -I
+vendored/wasm3/source
+-I
 src
--std=c++14
 -DCLANGD_IGNORE_PLEASE
