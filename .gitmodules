@@ -10,3 +10,6 @@
 [submodule "vendored/wasm3"]
 	path = vendored/wasm3
 	url = https://github.com/wasm3/wasm3
+[submodule "vendored/toml-c"]
+	path = vendored/toml-c
+	url = https://github.com/arp242/toml-c

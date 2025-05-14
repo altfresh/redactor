@@ -57,9 +57,10 @@ struct str
     }
 };
 
-inline str operator""_str(const_cstr cstr)
+
+inline str operator""_s(const char *str, size_t len)
 {
-    return str::FromCStr(cstr);
+    return {(u8*)str, len};
 }
 
 namespace Mem 

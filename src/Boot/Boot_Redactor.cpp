@@ -91,6 +91,14 @@ struct message_queue
     }
 };
 
+enum class sidebar_view
+{
+    None,
+    FileTree,
+    Doctor,
+    Extensions
+};
+
 struct app_state 
 {
     SDL_Window *Window; 
@@ -102,8 +110,7 @@ struct app_state
 
     focus_manager Focus;
 
-    bool ShowSidebar;
-    bool ShowDoctorSidebar;
+    sidebar_view SidebarView;
 
     editor_view EditorView;
     message_queue MQ;
@@ -116,9 +123,10 @@ struct app_state
 
     file_tree FileTree;
 
-    extension Extension;
+    extension_host ExtensionHost;
 
     f32 Scale;
+    f32 FontScale;
 };
 
 static SDL_HitTestResult WithinHittableArea(const SDL_Point *area, int width, int height, int border_size)
@@ -195,6 +203,11 @@ static void AddCommandFromLayoutResult(graphics_builder *GraphicsBuilder, layout
 {
     rect ExpandedRect = {Obj->Rect.x, Obj->Rect.y, Obj->Rect.w, Obj->Rect.h};
 
+    if (Obj->Element->Clip)
+    {
+        GraphicsBuilder->BeginClip(Obj->Rect);
+    }
+
     switch (Obj->Element->MediaType)
     {
     case ui_media_type::None:
@@ -210,6 +223,11 @@ static void AddCommandFromLayoutResult(graphics_builder *GraphicsBuilder, layout
     case ui_media_type::Text:
         GraphicsBuilder->AddText(Obj->Element->Resource.ToCStr(), Obj->Element->Text.ToCStr(), Obj->Element->Color, Obj->Rect);
         break;
+    }
+
+    if (Obj->Element->Clip)
+    {
+        GraphicsBuilder->EndClip();
     }
 }
 
@@ -298,6 +316,113 @@ void MaximizeOrRestore(SDL_Window *Window)
     }
 }
 
+void PutSidebarView(app_state *AppState, ui_builder &Builder, sidebar_view View)
+{
+    switch (View)
+    {
+    case sidebar_view::FileTree:
+        Builder.SetPadding(10, 10);
+        if (AppState->FileTree.Root)
+        {
+            PutFileTree(&AppState->MQ, &Builder, AppState->FileTree.Root);
+        }
+        else
+        {
+            Builder.MediaText("font.ui", "No project is open", 0xFFFFFFFF);
+        }
+        break;
+    case sidebar_view::Doctor:
+        Doctor::log *Logs;
+        usz Count;
+        Builder.SetPadding(10, 10);
+        Doctor::GetLogs(&Logs, &Count);
+        for (usz I = 0; I < Count; I++)
+        {
+            rgba Color;
+            switch (Logs[I].Type)
+            {
+            case Doctor::log::type::Error:
+                Color = 0xFF9999FF;
+                break;
+            case Doctor::log::type::Warning:
+                Color = 0xFFFFA5FF;
+                break;
+            case Doctor::log::type::Info:
+                Color = 0xFFFFFFFF;
+                break;
+            }
+            Builder.MediaText("font.ui", (char*)Logs[I].Message.Data, Color);
+        }
+        break;
+    case sidebar_view::Extensions:
+        if (AppState->ExtensionHost.ExtensionCount == 0)
+        {
+            Builder.MediaText("font.ui", "No extensions found", 0xFFFFFFFF);
+        }
+        
+        for (usz I = 0; I < AppState->ExtensionHost.ExtensionCount; I++)
+        {
+            extension *Ext = &AppState->ExtensionHost.Extensions[I];
+            Builder.BeginRow();
+                Builder.SetDims(Builder.DimProp(1.0f), Builder.DimAuto());
+                Builder.SetPadding(10, 10);
+                Builder.BeginColumn();
+                    Builder.SetPadding(20, 10);
+                    Builder.MediaImage("img.icons.extensions", 32, 0xFFFFFFFF);
+                Builder.End();
+                Builder.BeginColumn();
+                    Builder.SetDims(Builder.DimProp(1.0f), Builder.DimAuto());
+                    Builder.MediaText("font.ui", Ext->Name.ToCStr(), 0xFFFFFFFF);
+                    Builder.Spring(1.0f);
+                    Builder.MediaText("font.ui", Ext->Path.ToCStr(), 0x999999FF);
+                Builder.End();
+                Builder.SetBorder(0, 0x444444FF, 0, 0);
+            Builder.End();
+        }
+        break;
+    case sidebar_view::None:
+        break;
+    }
+}
+
+void PutSidebar(app_state *AppState, ui_builder &Builder, sidebar_view View)
+{
+    if (View == sidebar_view::None)
+    {
+        return;
+    }
+
+    Builder.BeginColumn();
+        Builder.SetDims(Builder.DimPx(400), Builder.DimProp(1));
+        Builder.SetColor(0x333333FF);
+        Builder.SetBorder(0, 0, 0, 0x444444FF);
+        Builder.BeginRow();
+            Builder.SetPadding(10, 10);
+            Builder.SetAlign(0.5f, 0.5f);
+            Builder.SetDims(Builder.DimProp(1.0f), Builder.DimAuto());
+            switch (View)
+            {
+            case sidebar_view::FileTree:
+                Builder.MediaText("font.ui", "File Tree", 0xFFFFFFFF);
+                break;
+            case sidebar_view::Doctor:
+                Builder.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
+                break;
+            case sidebar_view::Extensions:
+                Builder.MediaText("font.ui", "Extensions", 0xFFFFFFFF);
+                break;
+            case sidebar_view::None:
+                break;
+            }
+            Builder.SetBorder(0, 0x444444FF, 0, 0);
+        Builder.End();
+        Builder.BeginColumn();
+            Builder.SetDims(Builder.DimProp(1.0f), Builder.DimProp(1.0f));
+            PutSidebarView(AppState, Builder, View);
+        Builder.End();
+    Builder.End();
+}
+
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
     setlocale(LC_ALL, "en_US.UTF-8");
@@ -334,6 +459,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->Resources.AddSubImage("img.icons.expand", "img.icons", {156+78*3, 0, 78, 76});
     AppState->Resources.AddSubImage("img.icons.doctor", "img.icons", {156+78*3, 0, 78, 76});
     AppState->Resources.AddSubImage("img.icons.collapse", "img.icons", {0, 0, 78, 76});
+    AppState->Resources.AddSubImage("img.icons.extensions", "img.icons", {156+78*4, 0, 78, 76});
     AppState->Resources.AddImage("img.logo", "assets/logo.png");
     AppState->Resources.Load(AppState->Renderer);
     AppState->Focus = focus_manager::Create();
@@ -348,10 +474,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->MQ = message_queue::Create();
     AppState->StrBuf = stringbuf::Make(4096);
     AppState->Scale = 1.0;
-
-    AppState->Extension = extension::Open("assets/WasmTest.wasm");
-
-    AppState->Extension.Run();
+    AppState->FontScale = 1.0;
+    AppState->ExtensionHost = extension_host::Create();
+    AppState->ExtensionHost.LoadDirectory("extensions"_s);
     
     SDL_SetWindowHitTest(AppState->Window, HitTest, AppState);
 
@@ -413,13 +538,13 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
     return SDL_APP_CONTINUE;
 }
 
-static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
+static void OpenFileCallback(void *Userdata, const char *const *FileList, int Filter)
 {
-    app_state *AppState = (app_state*)userdata;
+    app_state *AppState = (app_state*)Userdata;
 
-    for (usz I = 0; filelist[I]; I++)
+    for (usz I = 0; FileList[I]; I++)
     {
-        AppState->MQ.OpenFile(filelist[I]);
+        AppState->MQ.OpenFile(FileList[I]);
     }
 }
 
@@ -519,14 +644,18 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                     Builder.End();
                 Builder.End();
                 Builder.Spring(1.0f);
-                const char *SidebarIcon = AppState->ShowSidebar ? "img.icons.sidebar.on" : "img.icons.sidebar.off";
+                const char *SidebarIcon = AppState->SidebarView != sidebar_view::None ? "img.icons.sidebar.on" : "img.icons.sidebar.off";
                 if (PutIconButton(&Builder, SidebarIcon, 21, "sidebar"))
                 {
-                    AppState->ShowSidebar = !AppState->ShowSidebar;
+                    AppState->SidebarView = sidebar_view::FileTree;
                 }
                 if (PutIconButton(&Builder, "img.icons.doctor", 21, "doctor"))
                 {
-                    AppState->ShowDoctorSidebar = !AppState->ShowDoctorSidebar;
+                    AppState->SidebarView = sidebar_view::Doctor;
+                }
+                if (PutIconButton(&Builder, "img.icons.extensions", 21, "extensions"))
+                {
+                    AppState->SidebarView = sidebar_view::Extensions;
                 }
                 Builder.Spring(0.2f);
                 if (PutIconButton(&Builder, "img.icons.minimize", 21, "minimize"))
@@ -545,19 +674,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             Builder.BeginRow();
                 Builder.SetColor(0x222222FF);
                 Builder.SetDims(Builder.DimProp(1.0f), Builder.DimProp(1.0f));
-                if (AppState->ShowSidebar)
-                {
-                    Builder.BeginColumn();
-                        Builder.SetDims(Builder.DimPx(400), Builder.DimProp(1));
-                        Builder.SetColor(0x333333FF);
-                        Builder.SetBorder(0, 0, 0, 0x444444FF);
-                        Builder.SetPadding(10, 10);
-                        if (AppState->FileTree.Root)
-                        {
-                            PutFileTree(&AppState->MQ, &Builder, AppState->FileTree.Root);
-                        }
-                    Builder.End();
-                }
+                PutSidebar(AppState, Builder, AppState->SidebarView);
                 Builder.BeginColumn();
                     Builder.SetDims(Builder.DimProp(1.0f), Builder.DimProp(1.0f));
                     Builder.BeginRow();
@@ -565,6 +682,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                         Builder.SetColor(0x333333FF);
                         Builder.SetBorder(0, 0x444444FF, 0, 0);
                         Builder.SetPadding(10, 10);
+                        Builder.SetAlign(0.5f, 0.5f);
                         if (AppState->Filename.Data == NULL)
                         {
                             Builder.MediaText("font.ui", "<scratch>", 0xFFFFFFFF);
@@ -574,8 +692,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                             Builder.MediaText("font.ui", (char*)AppState->Filename.Data, 0xFFFFFFFF);
                         }
                     Builder.End();
-                    Builder.BeginRow();
-                        Builder.SetPadding(10, 0);
+                    Builder.BeginScreen();
                         Builder.SetDims(Builder.DimProp(1.0f), Builder.DimProp(1.0f));
                         Builder.BeginRow();
                             Builder.SetID("editor");
@@ -585,31 +702,32 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                             Builder.SetColor(0x222222FF);
                             Builder.SetBorder(0, 0, 0, 0x444444FF);
                         Builder.End();
+                        Builder.BeginRow();
+                            Builder.SetDims(Builder.DimProp(1.0f), Builder.DimProp(1.0f));
+                            Builder.SetPadding(10, 10);
+                            Builder.SetAlign(1.0f, 1.0f);
+                            Builder.BeginRow();
+                                Builder.SetColor(0x333333FF);
+                                Builder.SetBorder(0x444444FF);
+                                if (PutIconButton(&Builder, "img.icons.expand", 21, "expand"))
+                                {
+                                    AppState->FontScale += 0.1;
+                                }
+                                if (PutIconButton(&Builder, "img.icons.collapse", 21, "collapse"))
+                                {
+                                    AppState->FontScale -= 0.1;
+                                }
+                                AppState->FontScale = Math::Clamp(AppState->FontScale, 0.25f, 4.0f);
+                            Builder.End();
+                        Builder.End();
                     Builder.End();
                 Builder.End();
-                if (AppState->ShowDoctorSidebar)
-                {
-                    Builder.BeginColumn();
-                        Builder.SetDims(Builder.DimPx(400), Builder.DimProp(1));
-                        Builder.SetColor(0x333333FF);
-                        Builder.SetBorder(0, 0, 0x444444FF, 0);
-                        Builder.SetPadding(10, 10);
-                        Builder.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
-                        str *Logs;
-                        usz Count;
-                        Doctor::GetLogs(&Logs, &Count);
-                        for (usz I = 0; I < Count; I++)
-                        {
-                            Builder.MediaText("font.ui", (char*)Logs[I].Data, 0xFFFFFFFF);
-                        }
-                    Builder.End();
-                }
             Builder.End();
         Builder.End();
     Builder.End();
 
     TTF_SetFontSize(AppState->Resources.Pack.GetFont(str::FromCStr("font.ui")), AppState->Scale*20); 
-    TTF_SetFontSize(AppState->Resources.Pack.GetFont(str::FromCStr("font.code")), AppState->Scale*20); 
+    TTF_SetFontSize(AppState->Resources.Pack.GetFont(str::FromCStr("font.code")), AppState->Scale*20*AppState->FontScale); 
     
     ui_builder_result Result = Builder.Leak();
     layout_result LayoutResult = Layout(&Result, AppState->Scale);
@@ -627,7 +745,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         if (Obj->Element->ID.Equals(str::FromCStr("editor")))
         {
             AppState->EditorView.dest = Obj->Rect;
+            GraphicsBuilder.BeginClip(Obj->Rect);
             editor_view_draw(&AppState->EditorView, &GraphicsBuilder);
+            GraphicsBuilder.EndClip();
         }
         else
         {
@@ -661,7 +781,7 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
     app_state *AppState = (app_state *)appstate;
 
     AppState->MQ.Destroy();
-    AppState->Extension.Close();
+    AppState->ExtensionHost.Destroy();
 
     SDL_DestroyRenderer(AppState->Renderer);
     SDL_DestroyWindow(AppState->Window);

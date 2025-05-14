@@ -92,6 +92,12 @@ void ui_builder::BeginTable(usz Columns, usz Rows)
     Element->Rows = Rows;
 }
 
+void ui_builder::BeginScreen()
+{
+    ui_builder_element *Element = EnterElement(this);
+    Element->LayoutType = ui_layout_type::Screen;
+}
+
 void ui_builder::End()
 {
     ExitElement(this);
@@ -164,6 +170,12 @@ void ui_builder::SetColor(rgba Color)
 {
     assert(Current != nullptr);
     Current->Color = Color;
+}
+
+void ui_builder::SetClip(bool Clip)
+{
+    assert(Current != nullptr);
+    Current->Clip = Clip;
 }
 
 bool ui_builder::IsHovered()

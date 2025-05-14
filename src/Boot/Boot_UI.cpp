@@ -44,8 +44,6 @@ void DrawIdRect(app_state *AppState, rect Rect, str ID)
     f32 TextY = Rect.y + (Rect.h - TextHeight) / 2;
     TTF_DrawRendererText(Text, TextX, TextY);
     TTF_DestroyText(Text);
-
-
 }
 
 void DrawDebugRect(app_state *AppState, rect Rect)

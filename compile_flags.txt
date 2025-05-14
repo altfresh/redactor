@@ -7,5 +7,7 @@ vendored/SDL_image/include
 -I
 vendored/wasm3/source
 -I
+vendored/toml-c
+-I
 src
 -DCLANGD_IGNORE_PLEASE

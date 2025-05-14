@@ -68,10 +68,11 @@ text_cmd_list_t text_cmd_list_segment_line_by_line(struct buffer *buffer, text_c
     return out;
 }
 
-// TODO: Move to elsewhere.
-float f_max(float a, float b)
+vector2d gfx_measure_text(graphics_builder *gfx, TTF_Font *font, const char *text)
 {
-    return a > b ? a : b;
+    int W;
+    TTF_MeasureString(font, text, 0, 0, &W, nullptr);
+    return vector2d{(float)W, (float)TTF_GetFontHeight(font)};
 }
 
 void _add_segment(TTF_Font *default_font, text_layout_line_t *line, text_layout_segment_t segment)
@@ -83,7 +84,7 @@ void _add_segment(TTF_Font *default_font, text_layout_line_t *line, text_layout_
         height = TTF_GetFontSize(default_font) * 1.5;
     }
 
-    line->height = f_max(line->height, height);
+    line->height = Math::Max(line->height, height);
     line->segments = (text_layout_segment_t *)realloc(line->segments, (line->count + 1) * sizeof(text_layout_segment_t));
     line->segments[line->count++] = segment;
 }
@@ -95,6 +96,10 @@ text_layout_data_t text_layout_data_generate(text_editor_ui_data_t data)
     layout.lines = (text_layout_line_t *)calloc(data.buffer->line_count, sizeof(text_layout_line_t));
     layout.count = data.buffer->line_count;
     layout.data = data;
+    char biggest_line[32] = { 0 };
+    sprintf(biggest_line, " %3zu ", data.buffer->line_count);
+
+    layout.line_width = gfx_measure_text(data.gfx, data.font, biggest_line).x;
 
     text_cmd_list_t list_unsegmented = Markdown_Parse(data.buffer);
     text_cmd_list_t list_segmented = text_cmd_list_segment_line_by_line(data.buffer, list_unsegmented);
@@ -122,13 +127,6 @@ void text_layout_data_free(text_layout_data_t *data)
     free(data->lines);
 }
 
-vector2d gfx_measure_text(graphics_builder *gfx, TTF_Font *font, const char *text)
-{
-    int W;
-    TTF_MeasureString(font, text, 0, 0, &W, nullptr);
-    return vector2d{(float)W, (float)TTF_GetFontHeight(font)};
-}
-
 cursor_location_t _get_cursor_location(text_layout_data_t data, struct buffer_marker marker)
 {
     cursor_location_t loc = {};
@@ -148,7 +146,7 @@ cursor_location_t _get_cursor_location(text_layout_data_t data, struct buffer_ma
     }
     loc.y1 = loc.y0 + line->height;
 
-    float x = data.data.dest.x + (data.data.show_lines ? 120 : 0);
+    float x = data.data.dest.x + (data.data.show_lines ? data.line_width : 0) + 10;
     int col = 0;
     for (int i = 0; i < line->count; i++)
     {
@@ -218,12 +216,12 @@ void _draw_text_box(text_layout_data_t data, graphics_builder *gfx, struct buffe
         if (data.data.show_lines)
         {
             char line_num[16];
-            snprintf(line_num, sizeof(line_num), "%d", i + 1);
-            SDL_FRect line_num_rect = {dest.x, y, 100, line->height};
+            snprintf(line_num, sizeof(line_num), " %3d", i + 1);
+            SDL_FRect line_num_rect = {dest.x, y, data.line_width, line->height};
             gfx->AddText("font.code", line_num, data.data.colorscheme.foreground_inactive, {line_num_rect.x, line_num_rect.y});
         }
 
-        float x = dest.x + (data.data.show_lines ? 120 : 0);
+        float x = dest.x + (data.data.show_lines ? data.line_width : 0) + 10;
         for (int j = 0; j < line->count; j++)
         {
             text_layout_segment_t *segment = &line->segments[j];
@@ -240,7 +238,7 @@ void _draw_text_box(text_layout_data_t data, graphics_builder *gfx, struct buffe
 
     if (data.data.show_lines)
     {
-        SDL_FRect line_num_rect = {dest.x + 100, dest.y, 1, dest.h};
+        SDL_FRect line_num_rect = {dest.x + data.line_width, dest.y, 1, dest.h};
         gfx->AddRect(data.data.colorscheme.selection, line_num_rect);
     }
 
@@ -265,7 +263,7 @@ struct buffer_marker text_layout_map_point(text_layout_data_t data, SDL_FPoint p
         if (point.y >= y && point.y < y + line->height)
         {
             marker.line = i;
-            float x = data.data.dest.x + (data.data.show_lines ? 120 : 0);
+            float x = data.data.dest.x + (data.data.show_lines ? data.line_width : 0) + 10;
             int col = 0;
 
             for (int j = 0; j < line->count; j++)

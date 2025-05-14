@@ -114,8 +114,9 @@ fs_raw_file FS_ReadRawFile(const char *path)
     Result.Size = ftell(file);
     fseek(file, 0, SEEK_SET);
 
-    Result.Data = (u8 *)malloc(Result.Size);
+    Result.Data = (u8 *)malloc(Result.Size+1);
     fread(Result.Data, 1, Result.Size, file);
+    Result.Data[Result.Size] = '\0';
     fclose(file);
 
     return Result;

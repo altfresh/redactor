@@ -41,6 +41,7 @@ struct text_layout_line_t
 
 struct text_layout_data_t
 {
+    f32 line_width;
     text_editor_ui_data_t data;
     text_layout_line_t *lines;
     int count;

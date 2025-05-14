@@ -113,7 +113,7 @@ graphics_renderer graphics_renderer::Create(SDL_Renderer *SDL_Renderer, SDL_Wind
     int Width, Height;
     SDL_GetWindowSize(Window, &Width, &Height);
     Renderer.Target = SDL_CreateTexture(SDL_Renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, Width, Height);
-    Renderer.Cache = screen_cache::Create(Width, Height);
+    Renderer.Cache = screen_cache::Create((f32)Width, (f32)Height);
     return Renderer;
 }
 
@@ -123,7 +123,7 @@ void graphics_renderer::Resize()
     int Width, Height;
     SDL_GetWindowSize(Window, &Width, &Height);
     Target = SDL_CreateTexture(Renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, Width, Height);
-    Cache.Resize(Width, Height);
+    Cache.Resize((f32)Width, (f32)Height);
 }
 
 static void _DrawRegion(graphics_renderer *Gfx, graphics_buffer *Buffer, resource_pack *Res, rect Region)
@@ -199,7 +199,7 @@ static void _DrawRegion(graphics_renderer *Gfx, graphics_buffer *Buffer, resourc
                 if (SDL_GetRectIntersection(&ClipRect, &RegionClipRect, &Intersection))
                 {
                     SDL_SetRenderClipRect(Renderer, &Intersection);
-                } 
+                }
                 else 
                 {
                     SDL_Rect EmptyRect = {0, 0, 0, 0};

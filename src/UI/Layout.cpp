@@ -223,7 +223,9 @@ layout_result_obj *LayoutCalcAutoSize(layout_result *Result, ui_builder_element 
         case ui_layout_type::Column:
             MyDimensions.Y.Size += ChildResult->Size.Y.Size;
             MyDimensions.X.Size = Math::Max(ChildResult->Size.X.Size, MyDimensions.X.Size);
-            break;       
+            break;
+        case ui_layout_type::Screen:
+            break;
         default:
             assert(false && "TODO!");
         }
@@ -279,6 +281,14 @@ void LayoutFitProportions(layout_result_obj *Obj)
             LayoutFitProportions(Child);
         }
         break;
+    case ui_layout_type::Screen:
+        for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
+        {
+            FitLayoutDimensions(&Child->Size.X, 1, InnerWidth);
+            FitLayoutDimensions(&Child->Size.Y, 1, InnerHeight);
+            LayoutFitProportions(Child);
+        }
+        break;
     default:
         assert(false && "TODO!");
     }
@@ -307,6 +317,9 @@ void LayoutPosition(layout_result_obj *Obj, vector2d Offset)
         case ui_layout_type::Column:
             LayoutPosition(Child, {OffsetX + AlignOffsX, OffsetY + AlignOffsY});
             OffsetY += Child->Size.Y.Size;
+            break;
+        case ui_layout_type::Screen:
+            LayoutPosition(Child, {OffsetX + AlignOffsX, OffsetY + AlignOffsY});
             break;
         default:
             assert(false && "TODO!");

@@ -1,54 +1,107 @@
 #include "Extension.hpp"
 #include "FS.hpp"
-#include <wasm3.h>
-#include <assert.h>
-#include <stdio.h>
+#include <stdlib.h>
 #include "Doctor/Doctor.hpp"
-#define STACK_SIZE 1024 * 1024
+#include "Basics/StringBuf.hpp"
 
-void _PrintResult(M3Result result)
+#include "toml.h"
+
+void _AddExtension(extension_host *Host, extension Ext)
 {
-    fprintf(stderr, "WASM3: %s\n", result);
+    Host->Extensions = (extension *)realloc(Host->Extensions, (Host->ExtensionCount + 1) * sizeof(extension));
+    Host->Extensions[Host->ExtensionCount++] = Ext;
 }
 
-m3ApiRawFunction(Print)
+extension_host extension_host::Create()
 {
-    m3ApiGetArgMem(const char *, Str);
-    Doctor::LogInfo("Print: %s\n", Str);
-    m3ApiSuccess();
+    extension_host Host = {};
+    Host.Extensions = nullptr;
+    Host.ExtensionCount = 0;
+    Host.StrBuf = stringbuf::Make(1<<16);
+    return Host;
 }
 
-extension extension::Open(const char *Path)
+void extension_host::Destroy()
 {
-    printf("Reading: %s\n", Path);
-    fs_raw_file File = FS_ReadRawFile(Path);
-    assert(File.Size > 0);
-
-    extension Result = {};
-    Result.Env = m3_NewEnvironment();
-    assert(Result.Env != nullptr);
-    _PrintResult(m3_ParseModule(Result.Env, &Result.Module, File.Data, File.Size));
-    assert(Result.Module != nullptr);
-    Result.Runtime = m3_NewRuntime(Result.Env, STACK_SIZE, NULL);
-    assert(Result.Runtime != nullptr);
-    _PrintResult(m3_LoadModule(Result.Runtime, Result.Module));
-    _PrintResult(m3_LinkRawFunction(Result.Module, "env", "Print", "(*)", Print));
-
-    return Result;
+    StrBuf.Free();
+    free(Extensions);
 }
 
-void extension::Run()
+void extension_host::LoadDirectory(str Path)
 {
-    printf("Run!\n");
-    IM3Function Function;
-    _PrintResult(m3_FindFunction(&Function, Runtime, "Example"));
-    _PrintResult(m3_CallV(Function));
-}
+    printf("Loading extensions from: %s\n", Path.Data);
 
+    Doctor::LogInfo("Loading extensions from: %s\n", Path.Data);
 
-void extension::Close()
-{
-    m3_FreeModule(Module);
-    m3_FreeRuntime(Runtime);
-    m3_FreeEnvironment(Env);
+    if (!FS_IsDir((const char*)Path.Data))
+    {
+        Doctor::LogError("Not a directory: %s\n", Path.Data);
+        return;
+    }
+ 
+    fs_entry_list Dirs = FS_ListDir((const char*)Path.Data);
+    stringbuf TempBuf = stringbuf::Make(1<<16);
+
+    if (Dirs.Count == 0)
+    {
+        Doctor::LogInfo("The extensions directory (%s) is empty.\n", Path.Data);
+        return;
+    }
+
+    for (usz i = 0; i < Dirs.Count; ++i)
+    {
+        fs_entry *Entry = &Dirs.Entries[i];
+        if (!Entry->IsDirectory)
+        {
+            Doctor::LogWarning("Some random file in extensions directory: %s\n", Entry->Path);
+            continue;
+        }
+
+        str TomlPath = TempBuf.AddFormat("%s/extension.toml\n", Entry->Path);
+        fs_raw_file TomlFile = FS_ReadRawFile((const char*)TomlPath.Data);
+        if (TomlFile.Size == 0)
+        {
+            Doctor::LogError("No extension.toml file found in extension: %s\n", Entry->Path);
+            continue;
+        }
+
+        char ErrorBuf[256];
+        toml_table_t *toml = toml_parse((char*)TomlFile.Data, ErrorBuf, sizeof(ErrorBuf));
+
+        if (toml == nullptr)
+        {
+            FS_FreeRawFile(&TomlFile);
+            Doctor::LogError("Failed to parse extension.toml file: %s\n", ErrorBuf);
+            continue;
+        }
+
+        toml_table_t *Extension = toml_table_table(toml, "extension");
+        if (Extension == nullptr)
+        {
+            FS_FreeRawFile(&TomlFile);
+            toml_free(toml);
+            Doctor::LogError("No extension table found in extension.toml file: %s\n", Entry->Path);
+            continue;
+        }
+
+        toml_value_t Name = toml_table_string(Extension, "name");
+        if (!Name.ok)
+        {
+            FS_FreeRawFile(&TomlFile);
+            toml_free(toml);
+            Doctor::LogError("No extension.name found in extension.toml file: %s\n", Entry->Path);
+            continue;
+        }
+
+        extension Ext = {};
+        Ext.Name = StrBuf.AddCstr(Name.u.s);
+        Ext.Path = StrBuf.AddCstr(Entry->Path);
+        Ext.IsEnabled = true;
+        _AddExtension(this, Ext);
+
+        FS_FreeRawFile(&TomlFile);
+        toml_free(toml);
+    }
+    FS_EntryListFree(&Dirs);
+    TempBuf.Free();
 }

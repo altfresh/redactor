@@ -2,17 +2,24 @@
 #define REDACTOR_EXTENSION_HPP
 
 #include "Basics/Defines.hpp"
-#include "wasm3.h"
+#include "Basics/StringBuf.hpp"
 
-struct extension 
+struct extension
 {
-    M3Environment *Env;
-    M3Runtime *Runtime;
-    M3Module *Module;
+    str Name;
+    str Path;
+    bool IsEnabled;
+};
 
-    static extension Open(const char *Path);
-    void Run();
-    void Close();
+struct extension_host
+{
+    extension *Extensions;
+    usz ExtensionCount;
+    stringbuf StrBuf;
+
+    static extension_host Create();
+    void Destroy();
+    void LoadDirectory(str Path);
 };
 
 #endif 

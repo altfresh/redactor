@@ -20,7 +20,7 @@ struct ui_dimension
 
 enum class ui_layout_type
 {
-    Row, Column, Table
+    Row, Column, Table, Screen
 };
 
 enum class ui_media_type
@@ -44,6 +44,7 @@ struct ui_builder_element
     f32 PaddingY;
     f32 AlignX;
     f32 AlignY;
+    bool Clip;
 
     rgba Color;
 
@@ -82,6 +83,7 @@ struct ui_builder
     void BeginRow();
     void BeginColumn();
     void BeginTable(usz Columns, usz Rows);
+    void BeginScreen();
     void End();
 
     // One offs
@@ -95,6 +97,7 @@ struct ui_builder
     void SetBorder(rgba ColorTop, rgba ColorBottom, rgba ColorLeft, rgba ColorRight);
     void SetBorder(rgba Color);
     void SetColor(rgba Color);
+    void SetClip(bool Clip);
 
     // Focus
     bool IsHovered();
