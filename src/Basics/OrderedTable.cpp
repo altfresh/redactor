@@ -36,7 +36,12 @@ static void _ResizeUp(ordered_table_impl *Impl)
     }
 
     
-    Impl->Ptr = realloc(Impl->Ptr, Impl->Capacity*Impl->Sizeof);
+    void *temp = realloc(Impl->Ptr, Impl->Capacity*Impl->Sizeof);
+    if (temp == nullptr)
+    {
+        assert(false && "ordered_table: realloc failed");
+    }
+    Impl->Ptr = temp;
 }
 
 ordered_table_impl ordered_table_impl::Create(usz Sizeof)
@@ -74,13 +79,13 @@ void ordered_table_impl::Insert(void *Element, usz At)
         _ResizeUp(this);
     }
 
-    u8 *Dest     = ((u8*)this->Ptr) + this->Sizeof + At;
-    u8 *DestNext = ((u8*)this->Ptr) + this->Sizeof + At + 1;
+    u8 *Dest     = ((u8*)this->Ptr) + this->Sizeof * At;
+    u8 *DestNext = ((u8*)this->Ptr) + this->Sizeof * (At + 1);
     usz MoveSize = (this->Count - At) * this->Sizeof;
 
     if (At < this->Count)
     {
-        memmove(Dest, DestNext, MoveSize);
+        memmove(DestNext, Dest, MoveSize);
     }
     
     memcpy(Dest, Element, this->Sizeof);
@@ -96,9 +101,15 @@ void ordered_table_impl::Remove(usz At)
         assert(false && "ordered_table: Invalid index `At`");
     }   
 
-    u8 *Dest     = ((u8*)this->Ptr) + this->Sizeof + At ;
-    u8 *DestNext = ((u8*)this->Ptr) + this->Sizeof + At + 1; 
+    u8 *Dest     = ((u8*)this->Ptr) + this->Sizeof * At;
+    u8 *DestNext = ((u8*)this->Ptr) + this->Sizeof * (At + 1); 
     usz MoveSize = (this->Count - At - 1) * this->Sizeof;
     memmove(Dest, DestNext, MoveSize);
     this->Count--;
+}
+
+void *ordered_table_impl::Get(usz At)
+{
+    assert(At < this->Count && "ordered_table: Invalid index `At`");
+    return ((u8*)this->Ptr) + this->Sizeof * At;
 }

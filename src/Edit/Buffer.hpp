@@ -3,6 +3,7 @@
 
 #include "Basics/Defines.hpp"
 #include "Basics/OrderedTable.hpp"
+#include "Basics/StrBuilder.hpp"
 
 enum class buffer_piece_type
 {
@@ -13,8 +14,8 @@ enum class buffer_piece_type
 struct buffer_piece
 {
     buffer_piece_type Type;
-    usz StartIndex;
-    usz EndIndex;
+    usz Index;
+    usz Length;
 };
 
 struct buffer_piece_table
@@ -22,11 +23,68 @@ struct buffer_piece_table
     ordered_table<buffer_piece> Pieces;
 };
 
-struct buffer 
+struct buffer_cursor
 {
-    str Original;
-    str Add;
-    buffer_piece_table PieceTable;
+    i64 Index;
 };
+
+struct buffer_range
+{
+    buffer_cursor Start;
+    buffer_cursor End;
+};
+
+enum class buffer_edit_type
+{
+    Insert,
+    Remove
+};
+
+struct buffer_edit
+{
+    buffer_edit_type Type;
+    buffer_cursor At;
+    usz Length;
+    str Data;
+
+    static inline buffer_edit Insert(buffer_cursor At, str Data)
+    {
+        buffer_edit Edit = {};
+        Edit.Type = buffer_edit_type::Insert;
+        Edit.At = At;
+        Edit.Data = Data;
+        Edit.Length = Data.Size;
+        return Edit;
+    }
+
+    static inline buffer_edit Remove(buffer_cursor At, usz Length)
+    {
+        buffer_edit Edit = {};
+        Edit.Type = buffer_edit_type::Remove;
+        Edit.At = At;
+        Edit.Length = Length;
+        return Edit;
+    }
+};
+
+struct buffer
+{
+    str_builder Original;
+    str_builder Add;
+    buffer_piece_table PieceTable;
+    usz Size;
+
+    static buffer Create();
+    static buffer CreateFromStr(str Str);
+    void Destroy();
+
+    buffer_cursor DoEdit(buffer_edit Edit);
+    str_builder ToStrBuilder();
+
+    buffer_cursor SanitizeCursor(buffer_cursor Cursor);
+    buffer_range SanitizeRange(buffer_range Range);
+};
+
+void PrintBufferPieceTable(buffer *Buffer);
 
 #endif

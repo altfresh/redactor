@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <functional>
+#include "Basics/StrBuilder.hpp"
 #include "Redactor/Extension.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_events.h"
@@ -11,7 +12,6 @@
 #include "UI/Builder.hpp"
 #include "UI/Focus.hpp"
 #include "UI/Layout.hpp"
-#include "Redactor/editor_view.hpp"
 #include <cstdlib>
 #include <locale.h>
 #define SDL_MAIN_USE_CALLBACKS 1
@@ -25,6 +25,7 @@
 #include <assert.h>
 #include "Redactor/FileTree.hpp"
 #include "Doctor/Doctor.hpp"
+#include "Edit/Buffer.hpp"
 
 enum message_type
 {
@@ -112,7 +113,6 @@ struct app_state
 
     sidebar_view SidebarView;
 
-    editor_view EditorView;
     message_queue MQ;
 
     u64 TitlebarHash;
@@ -124,6 +124,8 @@ struct app_state
     file_tree FileTree;
 
     extension_host ExtensionHost;
+
+    buffer Buffer;
 
     f32 Scale;
     f32 FontScale;
@@ -464,20 +466,25 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->Resources.Load(AppState->Renderer);
     AppState->Focus = focus_manager::Create();
 
-    resources_t Resources = {0};
-    Resources.font_mono = AppState->Resources.Pack.GetFont(str::FromCStr("font.code"));
-    Resources.font_mono_big = AppState->Resources.Pack.GetFont(str::FromCStr("font.code"));
-    Resources.font_ui = AppState->Resources.Pack.GetFont(str::FromCStr("font.ui"));
-    config_t Config = get_default_config();
-
-    AppState->EditorView = editor_view_init("asdf", Resources, Config);
     AppState->MQ = message_queue::Create();
     AppState->StrBuf = stringbuf::Make(4096);
     AppState->Scale = 1.0;
     AppState->FontScale = 1.0;
     AppState->ExtensionHost = extension_host::Create();
     AppState->ExtensionHost.LoadDirectory("extensions"_s);
-    
+    AppState->Buffer = buffer::CreateFromStr("Hello, world!"_s);
+
+    AppState->Buffer.DoEdit(buffer_edit::Insert({ 0 }, "Lorem"_s));
+    AppState->Buffer.DoEdit(buffer_edit::Insert({ 10 }, "Lorem"_s));
+    AppState->Buffer.DoEdit(buffer_edit::Insert({ 2 }, "Lorem"_s));
+    AppState->Buffer.DoEdit(buffer_edit::Insert({ 4 }, "A"_s));
+    AppState->Buffer.DoEdit(buffer_edit::Insert({ 5 }, "B"_s));
+    AppState->Buffer.DoEdit(buffer_edit::Insert({ 6 }, "C"_s));
+
+    PrintBufferPieceTable(&AppState->Buffer);
+    str_builder SB = AppState->Buffer.ToStrBuilder();
+    printf("SB: %s\n", (char*)SB.ToStr().Data);
+
     SDL_SetWindowHitTest(AppState->Window, HitTest, AppState);
 
     SDL_Log("argc: %d\n", argc);
@@ -531,9 +538,8 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
         AppState->Scale -= 0.1;
     }
 
-    AppState->Scale = Math::Clamp(AppState->Scale, 0.25f, 10.0f);
 
-    editor_view_handle_event(&AppState->EditorView, event);
+    AppState->Scale = Math::Clamp(AppState->Scale, 0.25f, 10.0f);
     
     return SDL_APP_CONTINUE;
 }
@@ -575,7 +581,6 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         if (Msg.Type == message_type::OpenFile)
         {
             AppState->Filename = AppState->StrBuf.AddStr(Msg.Data);
-            AppState->EditorView.editor = editor_init((char*)ReadFileSimple(Msg.Data).Data);
         }
     });
 
@@ -696,8 +701,6 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                         Builder.SetDims(Builder.DimProp(1.0f), Builder.DimProp(1.0f));
                         Builder.BeginRow();
                             Builder.SetID("editor");
-                            AppState->EditorView.focused = Builder.IsFocused();
-                            AppState->EditorView.hovered = Builder.IsHovered();
                             Builder.SetDims(Builder.DimProp(1.0f), Builder.DimProp(1.0f));
                             Builder.SetColor(0x222222FF);
                             Builder.SetBorder(0, 0, 0, 0x444444FF);
@@ -742,17 +745,8 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             AppState->Focus.AddElement(Obj->Element->Hash, Obj->Rect);
         }
 
-        if (Obj->Element->ID.Equals(str::FromCStr("editor")))
-        {
-            AppState->EditorView.dest = Obj->Rect;
-            GraphicsBuilder.BeginClip(Obj->Rect);
-            editor_view_draw(&AppState->EditorView, &GraphicsBuilder);
-            GraphicsBuilder.EndClip();
-        }
-        else
-        {
-            AddCommandFromLayoutResult(&GraphicsBuilder, Obj);
-        }
+        
+        AddCommandFromLayoutResult(&GraphicsBuilder, Obj);
     }
 
     graphics_buffer *Buffer = GraphicsBuilder.End();

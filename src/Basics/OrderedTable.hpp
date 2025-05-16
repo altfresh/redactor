@@ -1,7 +1,7 @@
 #ifndef REDACTOR_ORDERED_TABLE_HPP
 #define REDACTOR_ORDERED_TABLE_HPP
 
-#include "Basics/Defines.hpp"
+#include "Defines.hpp"
 
 struct ordered_table_impl
 {
@@ -15,6 +15,7 @@ struct ordered_table_impl
     void Append(void *Element);
     void Insert(void *Element, usz At);
     void Remove(usz Index);
+    void *Get(usz Index);
 };
 
 template <class tt>
@@ -47,6 +48,16 @@ struct ordered_table
     inline void Remove(usz Index)
     {
         Impl.Remove(Index);
+    }
+
+    inline usz Count()
+    {
+        return Impl.Count;
+    }
+
+    inline tt *Get(usz Index)
+    {
+        return (tt *)Impl.Get(Index);
     }
 };
 

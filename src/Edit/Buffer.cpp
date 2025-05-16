@@ -1,0 +1,208 @@
+#include "Buffer.hpp"
+#include "Basics/StrBuilder.hpp"
+#include <stdio.h>
+
+struct piece_table_index
+{
+    usz PieceIndex;
+    usz PieceOffset; // starting offset into the buffer
+};
+
+struct fracture_piece_table_index
+{
+    piece_table_index Pre;
+    piece_table_index Post;
+};
+
+static buffer_piece_table _PieceTable_Create()
+{
+    buffer_piece_table Result = {};
+    return Result;
+}
+
+static void _PieceTable_Destroy(buffer_piece_table *PieceTable)
+{
+    PieceTable->Pieces.Destroy();
+}
+
+// Converts an index in the buffer to an index in the piece table
+static piece_table_index _PieceTable_Index(buffer_piece_table *PieceTable, usz OffsetAt)
+{
+    piece_table_index Result = {};
+    usz Offset = 0;
+    for (usz I = 0; I < PieceTable->Pieces.Count(); I++)
+    {
+        buffer_piece *Piece = PieceTable->Pieces.Get(I);
+        Result.PieceIndex = I;
+        Result.PieceOffset = Offset;
+        Offset += Piece->Length;
+        if (Offset >= OffsetAt)
+        {
+            break;
+        }
+    }
+    return Result;
+}
+
+void _PieceTable_Insert(buffer_piece_table *PieceTable, buffer_piece Piece, usz Offset)
+{
+    piece_table_index TBLIndex = _PieceTable_Index(PieceTable, Offset);
+    buffer_piece *OtherPiece = PieceTable->Pieces.Get(TBLIndex.PieceIndex);
+
+    usz RelativeOffset = Offset - TBLIndex.PieceOffset;
+
+    printf("Offset: %zu\n", Offset);
+    printf("TBLIndex: %zu %zu\n", TBLIndex.PieceIndex, TBLIndex.PieceOffset);
+    printf("RelativeOffset: %zu\n", RelativeOffset);
+
+    // Extend the existing piece if that works
+    if (
+        OtherPiece->Type == Piece.Type
+        && Offset == TBLIndex.PieceOffset+OtherPiece->Length 
+        && Piece.Index == OtherPiece->Index+OtherPiece->Length
+    )
+    {
+        OtherPiece->Length += Piece.Length;
+        return;
+    }
+
+    usz OffsetPre = TBLIndex.PieceOffset;
+    usz LenPre = RelativeOffset;
+    printf("LenPre: %zu\n", LenPre);
+    usz OffsetPost = OffsetPre+LenPre;
+    usz LenPost = OtherPiece->Length - LenPre;
+    printf("LenPost: %zu\n", LenPost);
+
+    buffer_piece Pieces[3];
+    Pieces[0] = *OtherPiece;
+    Pieces[0].Index = OffsetPre;
+    Pieces[0].Length = LenPre;
+    Pieces[1] = Piece;
+    Pieces[2] = *OtherPiece;
+    Pieces[2].Index = OffsetPost;
+    Pieces[2].Length = LenPost;
+
+    PieceTable->Pieces.Remove(TBLIndex.PieceIndex);
+
+    usz Index = 0;
+    for (usz I = 0; I < 3; I++)
+    {
+        if (Pieces[I].Length > 0)
+        {
+            PieceTable->Pieces.Insert(Pieces[I], TBLIndex.PieceIndex+Index);
+            Index++;
+        }
+    }
+}
+
+
+void _PrintEdit(buffer_edit Edit)
+{
+    printf("DoEdit: %d %zu %zu", (int)Edit.Type, Edit.At.Index, Edit.Length);
+    if (Edit.Type == buffer_edit_type::Insert)
+    {
+        printf(" (%s)\n", Edit.Data.Data);
+    }
+    else
+    {
+        printf(" (remove)\n");
+    }
+}
+
+buffer buffer::Create()
+{
+    buffer Result = {};
+    Result.Original = str_builder::Create();
+    Result.Add = str_builder::Create();
+    Result.PieceTable = _PieceTable_Create();
+    return Result;
+}
+
+buffer buffer::CreateFromStr(str Str)
+{
+    buffer Result = Create();
+    Result.Original.Append(Str);
+    Result.PieceTable.Pieces = ordered_table<buffer_piece>::Create();
+    Result.PieceTable.Pieces.Append({buffer_piece_type::Original, 0, Str.Size});
+    Result.Size = Str.Size;
+    return Result;
+}
+
+void buffer::Destroy()
+{
+    Original.Destroy();
+    Add.Destroy();
+    _PieceTable_Destroy(&PieceTable);
+}
+
+buffer_cursor buffer::DoEdit(buffer_edit Edit)
+{
+    _PrintEdit(Edit);
+    if (Edit.Type == buffer_edit_type::Insert)
+    {
+        usz StartOffset = Add.Size;
+
+        Add.Append(Edit.Data);
+
+        buffer_piece Piece = { buffer_piece_type::Add, StartOffset, Edit.Length };
+
+        _PieceTable_Insert(&PieceTable, Piece, Edit.At.Index);
+    }
+    return {};
+}
+
+buffer_range buffer::SanitizeRange(buffer_range Range)
+{
+    Range.Start = SanitizeCursor(Range.Start);
+    Range.End = SanitizeCursor(Range.End);
+    return Range;
+}
+
+buffer_cursor buffer::SanitizeCursor(buffer_cursor Cursor)  
+{
+    if (Cursor.Index < 0)
+    {
+        Cursor.Index = 0;
+    }
+    else if ((usz)Cursor.Index > Size)
+    {
+        Cursor.Index = Size;
+    }
+    return Cursor;
+}
+
+str_builder buffer::ToStrBuilder()
+{
+    str_builder Result = str_builder::Create();
+    for (usz I = 0; I < PieceTable.Pieces.Count(); I++)
+    {
+        buffer_piece *Piece = PieceTable.Pieces.Get(I);
+        if (Piece->Type == buffer_piece_type::Add)
+        {
+            Result.Append({Add.Data+Piece->Index, Piece->Length});
+        }
+        else
+        {
+            Result.Append({Original.Data+Piece->Index, Piece->Length});
+        }
+    }
+    return Result;
+}
+
+void PrintBufferPieceTable(buffer *Buffer)
+{
+    printf("===== BEGIN PIECE TABLE =====\n");
+    for (usz I = 0; I < Buffer->PieceTable.Pieces.Count(); I++)
+    {
+        buffer_piece *Piece = Buffer->PieceTable.Pieces.Get(I);
+        printf("Piece %zu: %s %zu %zu '%.*s'\n", 
+            I, 
+            Piece->Type == buffer_piece_type::Add ? "Add" : "Original", 
+            Piece->Index, 
+            Piece->Length, 
+            (int)Piece->Length, 
+            Piece->Type == buffer_piece_type::Add ? (Buffer->Add.Data+Piece->Index) : (Buffer->Original.Data+Piece->Index)
+        );
+    }
+    printf("===== END PIECE TABLE =====\n");
+}
