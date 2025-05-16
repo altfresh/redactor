@@ -48,7 +48,7 @@ Clone the submodules.
 git submodule update --init --recursive
 ```
 
->![WARNING]
+>[!WARNING]
 > On Windows you'll need to enable ![developer mode](https://learn.microsoft.com/en-us/windows/apps/get-started/enable-your-device-for-development), for some reason making a symlink requires this enabled. 
 
 Use Cmake to build the project.
