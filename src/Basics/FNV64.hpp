@@ -24,7 +24,7 @@ static inline constexpr u64 Fnv64_U64(u64 Hash, u64 Value)
     return Hash;
 }
 
-static inline u64 Fnv64_Str(u64 Hash, str Str)
+static inline constexpr u64 Fnv64_Str(u64 Hash, str Str)
 {
     for (usz i = 0; i < Str.Size; i++)
     {

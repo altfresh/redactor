@@ -298,6 +298,9 @@ void PrintElement(ui_builder_element *Element, int Indent)
         case ui_layout_type::Column:
             printf("Column");
             break;
+        case ui_layout_type::Screen:
+            printf("Screen");
+            break;
         case ui_layout_type::Table:
             printf("Table %zux%zu", Element->Columns, Element->Rows);
             break;
