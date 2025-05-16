@@ -178,17 +178,18 @@ static void _DrawRegion(graphics_renderer *Gfx, graphics_buffer *Buffer, resourc
             {
                 resource_image *Image = Res->GetImage(Command->ResourcePath);
                 assert(Image != nullptr);
+                assert(Image->Texture != nullptr);
 
                 SDL_SetTextureColorMod(Image->Texture, r, g, b);
                 SDL_SetTextureAlphaMod(Image->Texture, a);
 
                 if (Image->Trim)
                 {
-                    assert(SDL_RenderTexture(Renderer, Image->Texture, &Image->ClipRect, &Command->Rect));
+                    SDL_RenderTexture(Renderer, Image->Texture, &Image->ClipRect, &Command->Rect);
                 }
                 else
                 {
-                    assert(SDL_RenderTexture(Renderer, Image->Texture, NULL, &Command->Rect));
+                    SDL_RenderTexture(Renderer, Image->Texture, NULL, &Command->Rect);
                 }
             }
             break;
