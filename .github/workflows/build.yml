@@ -22,7 +22,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake build-essential pkg-config
-          git clone --depth 1 https://github.com/libsdl-org/SDL.git -b main
+          git clone https://github.com/libsdl-org/SDL.git --recurse-submodules -b main
           cd SDL
           mkdir build && cd build
           cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -30,7 +30,7 @@ jobs:
           sudo make install
           cd ../..
 
-          git clone --depth 1 https://github.com/libsdl-org/SDL_ttf.git -b main
+          git clone --depth 1 https://github.com/libsdl-org/SDL_ttf.git --recurse-submodules -b main
           cd SDL_ttf
           mkdir build && cd build
           cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -38,7 +38,7 @@ jobs:
           sudo make install
           cd ../..
 
-          git clone --depth 1 https://github.com/libsdl-org/SDL_image.git -b main
+          git clone --depth 1 https://github.com/libsdl-org/SDL_image.git --recurse-submodules -b main
           cd SDL_image
           mkdir build && cd build
           cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local
