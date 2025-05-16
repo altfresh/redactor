@@ -15,6 +15,7 @@ struct ordered_table_impl
     void Append(void *Element);
     void Insert(void *Element, usz At);
     void Remove(usz Index);
+    void RemoveRange(usz From, usz To);
     void *Get(usz Index);
 };
 
@@ -48,6 +49,11 @@ struct ordered_table
     inline void Remove(usz Index)
     {
         Impl.Remove(Index);
+    }
+
+    inline void RemoveRange(usz From, usz To)
+    {
+        Impl.RemoveRange(From, To);
     }
 
     inline usz Count()

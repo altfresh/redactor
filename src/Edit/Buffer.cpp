@@ -1,6 +1,7 @@
 #include "Buffer.hpp"
 #include "Basics/StrBuilder.hpp"
 #include <stdio.h>
+#include <assert.h>
 
 struct piece_table_index
 {
@@ -27,6 +28,25 @@ static void _PieceTable_Destroy(buffer_piece_table *PieceTable)
 
 // Converts an index in the buffer to an index in the piece table
 static piece_table_index _PieceTable_Index(buffer_piece_table *PieceTable, usz OffsetAt)
+{
+    piece_table_index Result = {};
+    usz Offset = 0;
+    for (usz I = 0; I < PieceTable->Pieces.Count(); I++)
+    {
+        buffer_piece *Piece = PieceTable->Pieces.Get(I);
+        Result.PieceIndex = I;
+        Result.PieceOffset = Offset;
+        Offset += Piece->Length;
+        if (Offset >= OffsetAt)
+        {
+            break;
+        }
+    }
+    return Result;
+}
+
+// Converts an index in the buffer to an index in the piece table
+static piece_table_index _PieceTable_Index2(buffer_piece_table *PieceTable, usz OffsetAt)
 {
     piece_table_index Result = {};
     usz Offset = 0;
@@ -95,6 +115,70 @@ void _PieceTable_Insert(buffer_piece_table *PieceTable, buffer_piece Piece, usz 
     }
 }
 
+void _PieceTable_Remove(buffer_piece_table *PieceTable, usz Offset, usz Length)
+{
+    piece_table_index From = _PieceTable_Index2(PieceTable, Offset);
+    piece_table_index To = _PieceTable_Index2(PieceTable, Offset+Length);
+
+    usz EndOffset = Offset+Length;
+    
+    if (From.PieceIndex == To.PieceIndex)
+    {
+        buffer_piece *Piece = PieceTable->Pieces.Get(From.PieceIndex);
+
+        usz LenPre = Offset - From.PieceOffset;
+        usz LenPost = Piece->Length - LenPre - Length;
+
+        buffer_piece Pieces[2];
+
+
+        Pieces[0] = *Piece;
+        Pieces[0].Length = LenPre;
+        Pieces[1] = *Piece;
+        Pieces[1].Index = Offset+Length;
+        Pieces[1].Length = LenPost;
+        PieceTable->Pieces.Remove(From.PieceIndex);
+
+        usz Index = 0;
+        if (LenPre > 0)
+        {
+            PieceTable->Pieces.Insert(Pieces[0], From.PieceIndex+Index);
+            Index++;
+        }
+        if (LenPost > 0)
+        {
+            PieceTable->Pieces.Insert(Pieces[1], From.PieceIndex+Index);
+            Index++;
+        }
+    }
+    else
+    {
+        buffer_piece PieceFrom = *PieceTable->Pieces.Get(From.PieceIndex);
+        buffer_piece PieceTo = *PieceTable->Pieces.Get(To.PieceIndex);
+
+        PieceTable->Pieces.RemoveRange(From.PieceIndex, To.PieceIndex);
+
+        buffer_piece Pieces[2];
+        Pieces[0] = PieceFrom;
+        Pieces[0].Length = Offset-From.PieceOffset;
+        Pieces[1] = PieceTo;
+        Pieces[1].Index = Offset+Length;
+        Pieces[1].Length = PieceTo.Length-(Offset+Length-To.PieceOffset);
+
+        usz Index = 0;
+        if (Pieces[0].Length > 0)
+        {
+            PieceTable->Pieces.Insert(Pieces[0], From.PieceIndex+Index);
+            Index++;
+        }
+        if (Pieces[1].Length > 0)
+        {
+            PieceTable->Pieces.Insert(Pieces[1], From.PieceIndex+Index);
+            Index++;
+        }
+    }
+}
+
 
 void _PrintEdit(buffer_edit Edit)
 {
@@ -103,7 +187,7 @@ void _PrintEdit(buffer_edit Edit)
     {
         printf(" (%s)\n", Edit.Data.Data);
     }
-    else
+    else if (Edit.Type == buffer_edit_type::Remove)
     {
         printf(" (remove)\n");
     }
@@ -147,6 +231,10 @@ buffer_cursor buffer::DoEdit(buffer_edit Edit)
         buffer_piece Piece = { buffer_piece_type::Add, StartOffset, Edit.Length };
 
         _PieceTable_Insert(&PieceTable, Piece, Edit.At.Index);
+    }
+    else if (Edit.Type == buffer_edit_type::Remove)
+    {
+        _PieceTable_Remove(&PieceTable, Edit.At.Index, Edit.Length);
     }
     return {};
 }

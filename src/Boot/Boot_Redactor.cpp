@@ -475,11 +475,12 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->Buffer = buffer::CreateFromStr("Hello, world!"_s);
 
     AppState->Buffer.DoEdit(buffer_edit::Insert({ 0 }, "Lorem"_s));
-    AppState->Buffer.DoEdit(buffer_edit::Insert({ 10 }, "Lorem"_s));
-    AppState->Buffer.DoEdit(buffer_edit::Insert({ 2 }, "Lorem"_s));
-    AppState->Buffer.DoEdit(buffer_edit::Insert({ 4 }, "A"_s));
-    AppState->Buffer.DoEdit(buffer_edit::Insert({ 5 }, "B"_s));
-    AppState->Buffer.DoEdit(buffer_edit::Insert({ 6 }, "C"_s));
+    AppState->Buffer.DoEdit(buffer_edit::Remove({ 3 }, 5));
+    // AppState->Buffer.DoEdit(buffer_edit::Insert({ 10 }, "Lorem"_s));
+    // AppState->Buffer.DoEdit(buffer_edit::Insert({ 2 }, "Lorem"_s));
+    // AppState->Buffer.DoEdit(buffer_edit::Insert({ 4 }, "A"_s));
+    // AppState->Buffer.DoEdit(buffer_edit::Insert({ 5 }, "B"_s));
+    // AppState->Buffer.DoEdit(buffer_edit::Insert({ 6 }, "C"_s));
 
     PrintBufferPieceTable(&AppState->Buffer);
     str_builder SB = AppState->Buffer.ToStrBuilder();

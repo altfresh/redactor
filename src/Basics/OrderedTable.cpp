@@ -108,6 +108,19 @@ void ordered_table_impl::Remove(usz At)
     this->Count--;
 }
 
+void ordered_table_impl::RemoveRange(usz From, usz To)
+{
+    assert(From <= To && "ordered_table: Invalid range `From` <= `To`");
+    assert(To < this->Count && "ordered_table: Invalid range `To` > `Count`");
+    assert(this->Sizeof != 0 && "ordered_table: Invalid `Sizeof` (element size)");
+
+    // TODO: Optimize
+    for (usz I = From; I <= To; I++)
+    {
+        Remove(From);
+    }
+}
+
 void *ordered_table_impl::Get(usz At)
 {
     assert(At < this->Count && "ordered_table: Invalid index `At`");
