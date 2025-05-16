@@ -12,11 +12,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Install SDL Dependencies
         run: |
           sudo apt update
-          sudo apt install -y --no-install-recommends build-essential git cmake ninja-build gnome-desktop-testing libasound2-dev libpulse-dev libaudio-dev libjack-dev libsndio-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev libudev-dev fcitx-libs-dev libpipewire-0.3-dev libwayland-dev libdecor-0-dev liburing-dev
+          sudo apt install -y --no-install-recommends build-essential git cmake ninja-build gnome-desktop-testing libasound2-dev libpulse-dev libaudio-dev libjack-dev libsndio-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev libudev-dev fcitx-libs-dev libpipewire-0.3-dev libwayland-dev libdecor-0-dev liburing-dev libfreetype-dev libharfbuzz-dev
 
       - name: Install SDL
         run: |
@@ -30,7 +32,7 @@ jobs:
           sudo make install
           cd ../..
 
-          git clone --depth 1 https://github.com/libsdl-org/SDL_ttf.git --recurse-submodules -b main
+          git clone https://github.com/libsdl-org/SDL_ttf.git --recurse-submodules -b main
           cd SDL_ttf
           mkdir build && cd build
           cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -38,7 +40,7 @@ jobs:
           sudo make install
           cd ../..
 
-          git clone --depth 1 https://github.com/libsdl-org/SDL_image.git --recurse-submodules -b main
+          git clone https://github.com/libsdl-org/SDL_image.git --recurse-submodules -b main
           cd SDL_image
           mkdir build && cd build
           cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local
