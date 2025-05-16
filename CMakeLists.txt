@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.29.2)
 project(redactor)
 
 function (x_copy_file P_SRC P_DST)
@@ -18,19 +18,14 @@ function (x_copy_dir P_SRC P_DST)
 endfunction()
 
 add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
-add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
+
+# SDL3, SDL3_ttf, SDL3_image: use system packages
+find_package(SDL3 REQUIRED CONFIG)
+find_package(SDL3_ttf REQUIRED CONFIG)
+find_package(SDL3_image REQUIRED CONFIG)
+
 add_library(toml STATIC
     vendored/toml-c/toml.c)
-
-set(SDLTTF_VENDORED ON) 
-add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
-
-set(SDLIMAGE_VENDORED ON)
-set(SDLIMAGE_AVIF OFF)
-set(SDLIMAGE_BMP OFF)
-set(SDLIMAGE_JPEG OFF)
-set(SDLIMAGE_WEBP OFF)
-add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
 
 set(SOURCES
     src/Boot/Boot_Redactor.cpp
@@ -50,14 +45,17 @@ target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
 if(EMSCRIPTEN)
     set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")
     target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets")
-elseif()
-    x_copy_dir("${CMAKE_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets")
+else()
+    execute_process(
+        COMMAND ${CMAKE_COMMAND} -E create_symlink
+            "${CMAKE_SOURCE_DIR}/assets" "${CMAKE_BINARY_DIR}/assets"
+    )
 endif()
 
 if(WIN32)
-    x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image-shared> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-    x_copy_file($<TARGET_FILE:SDL3::SDL3-shared> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-    x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf-shared> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
+    x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
+    x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
+    x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
     target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml)
 else()
     target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 m toml)

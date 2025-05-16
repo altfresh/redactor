@@ -48,6 +48,9 @@ Clone the submodules.
 git submodule update --init --recursive
 ```
 
+>![WARNING]
+> On Windows you'll need to enable ![developer mode](https://learn.microsoft.com/en-us/windows/apps/get-started/enable-your-device-for-development), for some reason making a symlink requires this enabled. 
+
 Use Cmake to build the project.
 
 ```bash
@@ -55,13 +58,6 @@ mkdir build
 cd build
 cmake ..
 cmake --build .
-```
-
-Need to run from build directory to access `assets`
-```bash
-./build/redactor
-./build/redactor filename.txt
-./build/redactor folder
 ```
 
 ## Building for Web

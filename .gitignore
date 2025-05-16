@@ -1,6 +1,11 @@
-bin
 build
 build-web
-*.obj
+build-linux
 .cache
-build_linux
+compile_flags.txt
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.idb
