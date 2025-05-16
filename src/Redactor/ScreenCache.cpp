@@ -1,7 +1,7 @@
 #include <cstdlib>
 #include <cmath>
 #include "Redactor/ScreenCache.hpp"
-#include "Basics/FNV64.hpp"
+#include "Basics/Fnv64.hpp"
 
 #define CELL_SIZE 64
 
