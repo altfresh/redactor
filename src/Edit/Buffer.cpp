@@ -56,7 +56,7 @@ static piece_table_index _PieceTable_Index2(buffer_piece_table *PieceTable, usz 
         Result.PieceIndex = I;
         Result.PieceOffset = Offset;
         Offset += Piece->Length;
-        if (Offset >= OffsetAt)
+        if (Offset > OffsetAt)
         {
             break;
         }
@@ -71,10 +71,6 @@ void _PieceTable_Insert(buffer_piece_table *PieceTable, buffer_piece Piece, usz 
 
     usz RelativeOffset = Offset - TBLIndex.PieceOffset;
 
-    printf("Offset: %zu\n", Offset);
-    printf("TBLIndex: %zu %zu\n", TBLIndex.PieceIndex, TBLIndex.PieceOffset);
-    printf("RelativeOffset: %zu\n", RelativeOffset);
-
     // Extend the existing piece if that works
     if (
         OtherPiece->Type == Piece.Type
@@ -86,12 +82,10 @@ void _PieceTable_Insert(buffer_piece_table *PieceTable, buffer_piece Piece, usz 
         return;
     }
 
-    usz OffsetPre = TBLIndex.PieceOffset;
+    usz OffsetPre = OtherPiece->Index;
     usz LenPre = RelativeOffset;
-    printf("LenPre: %zu\n", LenPre);
     usz OffsetPost = OffsetPre+LenPre;
     usz LenPost = OtherPiece->Length - LenPre;
-    printf("LenPost: %zu\n", LenPost);
 
     buffer_piece Pieces[3];
     Pieces[0] = *OtherPiece;
@@ -195,16 +189,15 @@ void _PrintEdit(buffer_edit Edit)
 
 buffer buffer::Create()
 {
-    buffer Result = {};
-    Result.Original = str_builder::Create();
-    Result.Add = str_builder::Create();
-    Result.PieceTable = _PieceTable_Create();
-    return Result;
+    return buffer::CreateFromStr(""_s);
 }
 
 buffer buffer::CreateFromStr(str Str)
 {
-    buffer Result = Create();
+    buffer Result = {};
+    Result.Original = str_builder::Create();
+    Result.Add = str_builder::Create();
+    Result.PieceTable = _PieceTable_Create();
     Result.Original.Append(Str);
     Result.PieceTable.Pieces = ordered_table<buffer_piece>::Create();
     Result.PieceTable.Pieces.Append({buffer_piece_type::Original, 0, Str.Size});
@@ -221,9 +214,10 @@ void buffer::Destroy()
 
 buffer_cursor buffer::DoEdit(buffer_edit Edit)
 {
-    _PrintEdit(Edit);
     if (Edit.Type == buffer_edit_type::Insert)
     {
+        Edit.At = SanitizeCursor(Edit.At);
+
         usz StartOffset = Add.Size;
 
         Add.Append(Edit.Data);
@@ -231,11 +225,23 @@ buffer_cursor buffer::DoEdit(buffer_edit Edit)
         buffer_piece Piece = { buffer_piece_type::Add, StartOffset, Edit.Length };
 
         _PieceTable_Insert(&PieceTable, Piece, Edit.At.Index);
+
+        Size += Edit.Length;
+
+        return { (i64)(Edit.At.Index+Edit.Length) };
     }
     else if (Edit.Type == buffer_edit_type::Remove)
     {
-        _PieceTable_Remove(&PieceTable, Edit.At.Index, Edit.Length);
+        buffer_cursor At1 = SanitizeCursor(Edit.At);
+        buffer_cursor At2 = SanitizeCursor({ (i64)(Edit.At.Index+Edit.Length) });
+
+        _PieceTable_Remove(&PieceTable, At1.Index, At2.Index-At1.Index);
+
+        Size -= Edit.Length;
+
+        return At1;
     }
+
     return {};
 }
 
@@ -283,7 +289,7 @@ void PrintBufferPieceTable(buffer *Buffer)
     for (usz I = 0; I < Buffer->PieceTable.Pieces.Count(); I++)
     {
         buffer_piece *Piece = Buffer->PieceTable.Pieces.Get(I);
-        printf("Piece %zu: %s %zu %zu '%.*s'\n", 
+        printf("Piece %zu: %s Idx:%zu Len:%zu '%.*s'\n", 
             I, 
             Piece->Type == buffer_piece_type::Add ? "Add" : "Original", 
             Piece->Index, 

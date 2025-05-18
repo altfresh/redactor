@@ -1,10 +1,11 @@
 #include "Doctor.hpp"
 #include "Basics/StringBuf.hpp"
+#include <chrono>
 
 struct doctor_state
 {
     stringbuf StrBuf;
-    Doctor::log Logs[1024];
+    Doctor::log Logs[32];
     usz Count;
 
 };
@@ -13,6 +14,12 @@ static doctor_state DoctorState;
 
 void AddLog(Doctor::log::type Type, str Message)
 {
+    if (DoctorState.Count >= 32)
+    {
+        DoctorState.StrBuf.Reset();
+        DoctorState.Logs[0] = DoctorState.Logs[DoctorState.Count-1];
+        DoctorState.Count = 1;
+    }
     Doctor::log Log = {};
     Log.Type = Type;
     Log.Message = Message;
@@ -58,4 +65,13 @@ void Doctor::GetLogs(log **Logs, usz *Count)
 void Doctor::Deinit()
 {
     DoctorState.StrBuf.Free();
+}
+
+void Doctor::Profile(const char *Name, std::function<void()> Function)
+{
+    auto Start = std::chrono::high_resolution_clock::now();
+    Function();
+    auto End = std::chrono::high_resolution_clock::now();
+    auto Duration = std::chrono::duration_cast<std::chrono::microseconds>(End - Start);
+    LogInfo("Profile: %s took %lld microseconds", Name, Duration.count());
 }

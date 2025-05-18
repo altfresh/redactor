@@ -2,6 +2,7 @@
 #define DOCTOR_HPP
 
 #include "Basics/Defines.hpp"
+#include <functional>
 
 namespace Doctor
 {
@@ -24,6 +25,7 @@ void LogInfo(const char *Message, ...);
 void LogError(const char *Message, ...);
 void LogWarning(const char *Message, ...);
 void Deinit();
+void Profile(const char *Name, std::function<void()> Function);
 
 };
 

@@ -4,6 +4,7 @@
 #include "SDL3_ttf/SDL_ttf.h"
 #include <stdio.h>
 #include <assert.h>
+#include "Doctor/Doctor.hpp"
 
 #define INITIAL_BUFFER_SIZE (1<<16)
 
@@ -50,14 +51,14 @@ void graphics_builder::Free()
     FreeGraphicsBuffer(&Buffer);
 }
 
-void graphics_builder::AddText(const_cstr Font, const_cstr Text, rgba Color, rect Rect)
+void graphics_builder::AddText(str Font, str Text, rgba Color, rect Rect)
 {
     graphics_command Command = {};
     Command.Type = graphics_command::type::Text;
     Command.Color = Color;
     Command.Rect = Rect;
-    Command.Text = Buffer.TextBuffer.AddCstr(Text);
-    Command.ResourcePath = Buffer.TextBuffer.AddCstr(Font);
+    Command.Text = Buffer.TextBuffer.AddStr(Text);
+    Command.ResourcePath = Buffer.TextBuffer.AddStr(Font);
     AddGraphicsCommand(&Buffer, Command);
 }
 
@@ -79,13 +80,13 @@ void graphics_builder::AddRectLine(rgba Color, rect Rect)
     AddGraphicsCommand(&Buffer, Command);
 }
 
-void graphics_builder::AddImage(const_cstr ResourcePath, rect DestRect, rgba Color)
+void graphics_builder::AddImage(str ResourcePath, rect DestRect, rgba Color)
 {
     graphics_command Command = {};
     Command.Type = graphics_command::type::Image;
     Command.Color = Color;
     Command.Rect = DestRect;
-    Command.ResourcePath = Buffer.TextBuffer.AddCstr(ResourcePath);
+    Command.ResourcePath = Buffer.TextBuffer.AddStr(ResourcePath);
     AddGraphicsCommand(&Buffer, Command);
 }
 
@@ -254,8 +255,10 @@ void graphics_renderer::Render(graphics_buffer *Buffer, resource_pack *Res)
     }
 
     SDL_SetRenderTarget(Renderer, Target);
-    Cache.Swap([&](u64 Hash, rect Rect){
-        _DrawRegion(this, Buffer, Res, Rect);
+    Doctor::Profile("DrawRegion", [&](){
+        Cache.Swap([&](u64 Hash, rect Rect){
+            _DrawRegion(this, Buffer, Res, Rect);
+        });
     });
     SDL_SetRenderTarget(Renderer, NULL);
     SDL_RenderTexture(Renderer, Target, NULL, NULL);

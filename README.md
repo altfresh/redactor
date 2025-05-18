@@ -51,6 +51,11 @@ git submodule update --init --recursive
 >[!WARNING]
 > On Windows you'll need to enable [developer mode](https://learn.microsoft.com/en-us/windows/apps/get-started/enable-your-device-for-development), for some reason making a symlink requires this enabled. 
 
+>[!INFO]
+> On linux, you will need to install SDL3, SDL3_image, and SDL3_ttf.
+>   - On Ubuntu or Debian, run `sudo apt-get install libsdl3-dev libsd3-ttf-dev libsdl3-image-dev
+>   - If that didn't work, run `misc/get_deps.sh`, this will build and install SDL3 on your system. 
+
 Use Cmake to build the project.
 
 ```bash

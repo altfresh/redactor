@@ -3,7 +3,7 @@
 #include "Redactor/ScreenCache.hpp"
 #include "Basics/Fnv64.hpp"
 
-#define CELL_SIZE 64
+#define CELL_SIZE 128
 
 u64 GetCellCount(f32 Width, f32 Height)
 {

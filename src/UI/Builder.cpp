@@ -5,7 +5,7 @@
 #include <stdio.h>
 
 // TODO: Arena/Table allocator.
-#define UI_BUILDER_ELEMENT_COUNT 1024
+#define UI_BUILDER_ELEMENT_COUNT 2048
 #define UI_BUILDER_STRING_BUFFER_SIZE (1<<16)
 
 ui_builder_result AllocResultMalloc()

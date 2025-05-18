@@ -100,6 +100,40 @@ enum class sidebar_view
     Extensions
 };
 
+struct editor
+{
+    buffer Buffer;
+    buffer_cursor Cursor;
+
+    void Create()
+    {
+        Buffer = buffer::CreateFromStr(""_s);
+        Cursor = { 0 };
+    }
+
+    void Destroy()
+    {
+        Buffer.Destroy();
+    }
+
+    void Insert(str Text)
+    {
+        Cursor = Buffer.DoEdit(buffer_edit::Insert(Cursor, Text));
+    }
+
+    void Remove()
+    {
+        Cursor = Buffer.DoEdit(buffer_edit::Remove(Cursor, 1));
+    }
+
+    void Draw(graphics_builder *Gfx, rect Rect)
+    {
+        str_builder Builder = Buffer.ToStrBuilder();
+        Gfx->AddText("font.code"_s, Builder.ToStr(), 0xFFFFFFFF, Rect);
+        Builder.Destroy();
+    }
+};
+
 struct app_state 
 {
     SDL_Window *Window; 
@@ -125,7 +159,7 @@ struct app_state
 
     extension_host ExtensionHost;
 
-    buffer Buffer;
+    editor Editor;
 
     f32 Scale;
     f32 FontScale;
@@ -220,10 +254,10 @@ static void AddCommandFromLayoutResult(graphics_builder *GraphicsBuilder, layout
         GraphicsBuilder->AddRect(Obj->Element->ColorRight, {ExpandedRect.x + ExpandedRect.w - 1, ExpandedRect.y, 1, ExpandedRect.h});
         break;
     case ui_media_type::Image:
-        GraphicsBuilder->AddImage(Obj->Element->Resource.ToCStr(), Obj->Rect, Obj->Element->Color);
+        GraphicsBuilder->AddImage(Obj->Element->Resource, Obj->Rect, Obj->Element->Color);
         break;
     case ui_media_type::Text:
-        GraphicsBuilder->AddText(Obj->Element->Resource.ToCStr(), Obj->Element->Text.ToCStr(), Obj->Element->Color, Obj->Rect);
+        GraphicsBuilder->AddText(Obj->Element->Resource, Obj->Element->Text, Obj->Element->Color, Obj->Rect);
         break;
     }
 
@@ -429,6 +463,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
     setlocale(LC_ALL, "en_US.UTF-8");
 
+    SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "1");
+
     Doctor::Init();
 
     SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
@@ -438,7 +474,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
     AssertSDL(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");
     AssertSDL(SDL_CreateWindowAndRenderer("redactor", 1280, 720, SDL_WINDOW_MOUSE_FOCUS|SDL_WINDOW_RESIZABLE|SDL_WINDOW_BORDERLESS, &AppState->Window, &AppState->Renderer), "Couldn't create window/renderer");
-    SDL_SetRenderVSync(AppState->Renderer, 1);
+    // SDL_SetRenderVSync(AppState->Renderer, 1);
     AssertSDL(TTF_Init(), "Couldn't initialize SDL_ttf");
     AppState->TextEngine = TTF_CreateRendererTextEngine(AppState->Renderer);
     AssertSDL(AppState->TextEngine, "Couldn't create text engine");
@@ -472,18 +508,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->FontScale = 1.0;
     AppState->ExtensionHost = extension_host::Create();
     AppState->ExtensionHost.LoadDirectory("extensions"_s);
-    AppState->Buffer = buffer::CreateFromStr("Hello, world!"_s);
+    AppState->Editor.Create();
 
-    AppState->Buffer.DoEdit(buffer_edit::Insert({ 0 }, "Lorem"_s));
-    AppState->Buffer.DoEdit(buffer_edit::Remove({ 3 }, 5));
-    // AppState->Buffer.DoEdit(buffer_edit::Insert({ 10 }, "Lorem"_s));
-    // AppState->Buffer.DoEdit(buffer_edit::Insert({ 2 }, "Lorem"_s));
-    // AppState->Buffer.DoEdit(buffer_edit::Insert({ 4 }, "A"_s));
-    // AppState->Buffer.DoEdit(buffer_edit::Insert({ 5 }, "B"_s));
-    // AppState->Buffer.DoEdit(buffer_edit::Insert({ 6 }, "C"_s));
-
-    PrintBufferPieceTable(&AppState->Buffer);
-    str_builder SB = AppState->Buffer.ToStrBuilder();
+    str_builder SB = AppState->Editor.Buffer.ToStrBuilder();
     printf("SB: %s\n", (char*)SB.ToStr().Data);
 
     SDL_SetWindowHitTest(AppState->Window, HitTest, AppState);
@@ -539,6 +566,11 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
         AppState->Scale -= 0.1;
     }
 
+    if (event->type == SDL_EVENT_TEXT_INPUT)
+    {
+        printf("TextInput: %s\n", event->text.text);
+        AppState->Editor.Insert(str::FromCStr(event->text.text));
+    }
 
     AppState->Scale = Math::Clamp(AppState->Scale, 0.25f, 10.0f);
     
@@ -558,18 +590,6 @@ static void OpenFileCallback(void *Userdata, const char *const *FileList, int Fi
 static void OpenFileDialog(app_state *AppState)
 {
     SDL_ShowOpenFileDialog(OpenFileCallback, AppState, AppState->Window, NULL, 0, NULL, true);
-}
-
-str ReadFileSimple(str Path)
-{
-    FILE *F = fopen((char*)Path.Data, "rb");
-    fseek(F, 0, SEEK_END);
-    usz Size = ftell(F);
-    fseek(F, 0, SEEK_SET);
-    u8 *Buf = (u8*)malloc(Size+1);
-    fread(Buf, 1, Size, F);
-    Buf[Size] = 0;
-    return {Buf, Size};
 }
 
 SDL_AppResult SDL_AppIterate(void *appstate)
@@ -653,7 +673,14 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                 const char *SidebarIcon = AppState->SidebarView != sidebar_view::None ? "img.icons.sidebar.on" : "img.icons.sidebar.off";
                 if (PutIconButton(&Builder, SidebarIcon, 21, "sidebar"))
                 {
-                    AppState->SidebarView = sidebar_view::FileTree;
+                    if (AppState->SidebarView == sidebar_view::FileTree)
+                    {
+                        AppState->SidebarView = sidebar_view::None;
+                    }
+                    else
+                    {
+                        AppState->SidebarView = sidebar_view::FileTree;
+                    }
                 }
                 if (PutIconButton(&Builder, "img.icons.doctor", 21, "doctor"))
                 {
@@ -746,17 +773,16 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             AppState->Focus.AddElement(Obj->Element->Hash, Obj->Rect);
         }
 
-        
         AddCommandFromLayoutResult(&GraphicsBuilder, Obj);
+        
+        if (Obj->Element->ID.Equals("editor"_s))
+        {
+            AppState->Editor.Draw(&GraphicsBuilder, Obj->Rect);
+        }
     }
 
     graphics_buffer *Buffer = GraphicsBuilder.End();
-    for (usz i = 0; i < Buffer->Size; i++)
-    {
-        graphics_command *Command = &Buffer->Commands[i];
-    }
     AppState->Graphics.Render(Buffer, &AppState->Resources.Pack);
-
     GraphicsBuilder.Free();
     Builder.Free();
     free(LayoutResult.Results);
