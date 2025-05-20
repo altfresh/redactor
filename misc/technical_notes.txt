@@ -1,0 +1,14 @@
+- I thought it would be a good idea to null terminate internal string type to
+  have compatibility with C strings, but that introduces discontinuity with
+  functions like `SubStr`. 
+
+- I need to replace most use cases of `const_cstr` to `str`, it's inconsistent.
+
+- Ordered table and other containers should use custom allocators, so I can free
+  then all at once, maybe even have a pointer bucket instead of doing any thing
+  fancy.
+
+- Doctor should handle asserts and print backtraces, maybe even using exceptions
+  to not crash the entire program, but I don't wanna enter invalid state either.
+
+- Replace logging with Doctor, it need to be in a separate window.

@@ -6,6 +6,7 @@
 #ifndef CLANGD_IGNORE_PLEASE
 #include <new>
 #endif
+#include <assert.h>
 
 typedef int8_t i8;
 typedef int16_t i16;
@@ -49,6 +50,12 @@ struct str
     const_cstr ToCStr()
     {
         return (const_cstr)Data;
+    }
+
+    str SubStr(usz start, usz end)
+    {
+        assert(start <= end && end <= Size);
+        return {(u8*)Data + start, end - start};
     }
 
     static inline str FromCStr(const_cstr cstr)

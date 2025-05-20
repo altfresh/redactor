@@ -24,20 +24,31 @@ void stringbuf::Free()
 
 str stringbuf::AddCstr(const_cstr Str)
 {
-    usz StrLength = strlen(Str);
+    usz StrLength = strlen(Str) + 1;
     usz At = Size;
     if (Size + StrLength >= Capacity)
     {
         assert(false && "Unhandled: string buffer overflow");
     }
-    memcpy(Data + Size, Str, StrLength + 1);
-    Size += StrLength + 1;
-    return {Data + At, StrLength};
+    Size += StrLength;
+
+    memcpy(Data + At, Str, StrLength);
+    return {Data + At, StrLength - 1};
 }
 
 str stringbuf::AddStr(str Str)
 {
-    return AddCstr((const_cstr)Str.Data);
+    usz StrLength = Str.Size;
+    usz At = Size;
+    if (Size + StrLength >= Capacity)
+    {
+        assert(false && "Unhandled: string buffer overflow");
+    }
+    Size += StrLength + 1;
+
+    memcpy(Data + At, Str.Data, StrLength);
+    Data[At + StrLength] = '\0';
+    return {Data + At, StrLength};
 }
 
 str stringbuf::AddFormatV(const_cstr Format, va_list Args)

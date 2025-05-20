@@ -5,3 +5,5 @@
 #include "FileTree.cpp"
 #include "FS.cpp"
 #include "Extension.cpp"
+#include "TextEngine.cpp"
+#include "Editor.cpp"

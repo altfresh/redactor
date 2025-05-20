@@ -26,6 +26,7 @@
 #include "Redactor/FileTree.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Edit/Buffer.hpp"
+#include "Redactor/Editor.hpp"
 
 enum message_type
 {
@@ -98,40 +99,6 @@ enum class sidebar_view
     FileTree,
     Doctor,
     Extensions
-};
-
-struct editor
-{
-    buffer Buffer;
-    buffer_cursor Cursor;
-
-    void Create()
-    {
-        Buffer = buffer::CreateFromStr(""_s);
-        Cursor = { 0 };
-    }
-
-    void Destroy()
-    {
-        Buffer.Destroy();
-    }
-
-    void Insert(str Text)
-    {
-        Cursor = Buffer.DoEdit(buffer_edit::Insert(Cursor, Text));
-    }
-
-    void Remove()
-    {
-        Cursor = Buffer.DoEdit(buffer_edit::Remove(Cursor, 1));
-    }
-
-    void Draw(graphics_builder *Gfx, rect Rect)
-    {
-        str_builder Builder = Buffer.ToStrBuilder();
-        Gfx->AddText("font.code"_s, Builder.ToStr(), 0xFFFFFFFF, Rect);
-        Builder.Destroy();
-    }
 };
 
 struct app_state 
@@ -393,6 +360,7 @@ void PutSidebarView(app_state *AppState, ui_builder &Builder, sidebar_view View)
     case sidebar_view::Extensions:
         if (AppState->ExtensionHost.ExtensionCount == 0)
         {
+            Builder.SetPadding(10, 10);
             Builder.MediaText("font.ui", "No extensions found", 0xFFFFFFFF);
         }
         
@@ -566,9 +534,18 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
         AppState->Scale -= 0.1;
     }
 
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_RETURN)
+    {
+        AppState->Editor.Insert("\n"_s);
+    }
+
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_BACKSPACE)
+    {
+        AppState->Editor.Remove();
+    }
+
     if (event->type == SDL_EVENT_TEXT_INPUT)
     {
-        printf("TextInput: %s\n", event->text.text);
         AppState->Editor.Insert(str::FromCStr(event->text.text));
     }
 
@@ -777,7 +754,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         
         if (Obj->Element->ID.Equals("editor"_s))
         {
-            AppState->Editor.Draw(&GraphicsBuilder, Obj->Rect);
+            AppState->Editor.Draw(GraphicsBuilder, AppState->Resources.Pack, Obj->Rect);
         }
     }
 

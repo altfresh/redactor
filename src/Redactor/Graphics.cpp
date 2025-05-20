@@ -255,10 +255,8 @@ void graphics_renderer::Render(graphics_buffer *Buffer, resource_pack *Res)
     }
 
     SDL_SetRenderTarget(Renderer, Target);
-    Doctor::Profile("DrawRegion", [&](){
-        Cache.Swap([&](u64 Hash, rect Rect){
-            _DrawRegion(this, Buffer, Res, Rect);
-        });
+    Cache.Swap([&](u64 Hash, rect Rect){
+        _DrawRegion(this, Buffer, Res, Rect);
     });
     SDL_SetRenderTarget(Renderer, NULL);
     SDL_RenderTexture(Renderer, Target, NULL, NULL);

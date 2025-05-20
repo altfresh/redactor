@@ -111,6 +111,12 @@ void _PieceTable_Insert(buffer_piece_table *PieceTable, buffer_piece Piece, usz 
 
 void _PieceTable_Remove(buffer_piece_table *PieceTable, usz Offset, usz Length)
 {
+    printf("Removing: %zu %zu\n", Offset, Length);
+    if (Offset + Length == 0)
+    {
+        return;
+    }
+
     piece_table_index From = _PieceTable_Index2(PieceTable, Offset);
     piece_table_index To = _PieceTable_Index2(PieceTable, Offset+Length);
 
