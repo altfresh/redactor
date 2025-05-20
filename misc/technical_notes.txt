@@ -12,3 +12,4 @@
   to not crash the entire program, but I don't wanna enter invalid state either.
 
 - Replace logging with Doctor, it need to be in a separate window.
+

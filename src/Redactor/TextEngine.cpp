@@ -56,7 +56,7 @@ text_engine_graphics CreateGraphics(resource_pack Resources, text_engine_view_in
     Graphics.FontId = ViewInfo.FontId;
     Graphics.StrBuf = stringbuf::Make(LINE_BUFFER_SIZE);
     ordered_table<str> Lines = SplitTextIntoLines(Graphics.StrBuf, ViewInfo.Buffer);
-    Graphics.LineStart = Math::Max(0i32, (i32)floor(ViewInfo.Scroll/FontHeight));
+    Graphics.LineStart = Math::Max((i32)0, (i32)floor(ViewInfo.Scroll/FontHeight));
     Graphics.LineEnd = Math::Min((i32)Lines.Count(), (i32)ceil((ViewInfo.Scroll + ViewInfo.ViewBox.h)/FontHeight));
     Graphics.VisibleLines = SubTable(Lines, Graphics.LineStart, Graphics.LineEnd);
     Graphics.LineHeight = FontHeight;
