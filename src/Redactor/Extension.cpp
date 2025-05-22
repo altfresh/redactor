@@ -2,7 +2,7 @@
 #include "FS.hpp"
 #include <stdlib.h>
 #include "Doctor/Doctor.hpp"
-#include "Basics/StringBuf.hpp"
+#include "Basics/StrBuf.hpp"
 
 #include "toml.h"
 
@@ -17,7 +17,7 @@ extension_host extension_host::Create()
     extension_host Host = {};
     Host.Extensions = nullptr;
     Host.ExtensionCount = 0;
-    Host.StrBuf = stringbuf::Make(1<<16);
+    Host.StrBuf = strbuf::Make(1<<16);
     return Host;
 }
 
@@ -40,7 +40,7 @@ void extension_host::LoadDirectory(str Path)
     }
  
     fs_entry_list Dirs = FS_ListDir((const char*)Path.Data);
-    stringbuf TempBuf = stringbuf::Make(1<<16);
+    strbuf TempBuf = strbuf::Make(1<<16);
 
     if (Dirs.Count == 0)
     {

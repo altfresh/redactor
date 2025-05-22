@@ -2,7 +2,7 @@
 #define BUILDER_HPP
 
 #include "Basics/Defines.hpp"
-#include "Basics/StringBuf.hpp"
+#include "Basics/StrBuf.hpp"
 #include "Redactor/ResourcePack.hpp"
 #include "UI/Focus.hpp"
 struct ui_dimension
@@ -68,7 +68,7 @@ struct ui_builder_result
     ui_builder_element *Root;
     ui_builder_element *Elements;
     usz ElementCount;
-    stringbuf StringBuf;
+    strbuf StrBuf;
 };
 
 struct ui_builder

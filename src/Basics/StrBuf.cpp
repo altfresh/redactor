@@ -1,28 +1,28 @@
-#include "Basics/StringBuf.hpp"
+#include "Basics/StrBuf.hpp"
 #include <assert.h>
 #include <cstdlib>
 #include <cstdio>
 
-stringbuf stringbuf::Make(usz Capacity)
+strbuf strbuf::Make(usz Capacity)
 {
-    stringbuf Buf = {};
+    strbuf Buf = {};
     Buf.Data = (u8 *)malloc(Capacity);
     Buf.Capacity = Capacity;
     Buf.Size = 0;
     return Buf;
 }
 
-void stringbuf::Reset()
+void strbuf::Reset()
 {
     Size = 0;
 }
 
-void stringbuf::Free()
+void strbuf::Free()
 {
     free(Data);
 }
 
-str stringbuf::AddCstr(const_cstr Str)
+str strbuf::AddCstr(const_cstr Str)
 {
     usz StrLength = strlen(Str) + 1;
     usz At = Size;
@@ -36,7 +36,7 @@ str stringbuf::AddCstr(const_cstr Str)
     return {Data + At, StrLength - 1};
 }
 
-str stringbuf::AddStr(str Str)
+str strbuf::AddStr(str Str)
 {
     usz StrLength = Str.Size;
     usz At = Size;
@@ -51,7 +51,7 @@ str stringbuf::AddStr(str Str)
     return {Data + At, StrLength};
 }
 
-str stringbuf::AddFormatV(const_cstr Format, va_list Args)
+str strbuf::AddFormatV(const_cstr Format, va_list Args)
 {
     usz StrLength = vsnprintf(NULL, 0, Format, Args);
     if (Size + StrLength >= Capacity)
@@ -67,7 +67,7 @@ str stringbuf::AddFormatV(const_cstr Format, va_list Args)
     return {Data + Size - StrLength, StrLength};
 }
 
-str stringbuf::AddFormat(const_cstr Format, ...)
+str strbuf::AddFormat(const_cstr Format, ...)
 {
     va_list Args;
     va_start(Args, Format);

@@ -3,13 +3,13 @@
 
 #include "Basics/Defines.hpp"
 
-struct stringbuf
+struct strbuf
 {
     u8 *Data;
     usz Size;
     usz Capacity;
 
-    static stringbuf Make(usz Capacity);
+    static strbuf Make(usz Capacity);
     str AddCstr(const_cstr Str);
     str AddStr(str Str);
     str AddFormat(const_cstr Format, ...);

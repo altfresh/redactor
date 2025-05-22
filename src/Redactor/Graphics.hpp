@@ -3,7 +3,7 @@
 
 #include "ResourcePack.hpp"
 #include "Basics/Defines.hpp"
-#include "Basics/StringBuf.hpp"
+#include "Basics/StrBuf.hpp"
 #include "ScreenCache.hpp"
 
 struct graphics_command
@@ -28,7 +28,7 @@ struct graphics_command
 
 struct graphics_buffer
 {
-    stringbuf TextBuffer;
+    strbuf TextBuffer;
     graphics_command *Commands;
     usz Size;
     usz Capacity;

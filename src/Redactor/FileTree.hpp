@@ -2,7 +2,7 @@
 #define REDACTOR_FILE_TREE_HPP
 
 #include "Basics/Defines.hpp"
-#include "Basics/StringBuf.hpp"
+#include "Basics/StrBuf.hpp"
 
 struct file_tree
 {
@@ -17,7 +17,7 @@ struct file_tree
         node *NextSibling;
     };
 
-    stringbuf StrBuf;
+    strbuf StrBuf;
     node *NodeList;
     usz NodeCount;
     node *Root;

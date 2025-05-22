@@ -33,7 +33,7 @@ set(SOURCES
     src/Basics/Basics_All.cpp
     src/UI/UI_All.cpp
     src/Doctor/Doctor_All.cpp
-    src/Edit/Edit_All.cpp
+    src/TextEngine/TextEngine_All.cpp
 )
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")

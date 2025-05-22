@@ -1,10 +1,10 @@
 #include "Doctor.hpp"
-#include "Basics/StringBuf.hpp"
+#include "Basics/StrBuf.hpp"
 #include <chrono>
 
 struct doctor_state
 {
-    stringbuf StrBuf;
+    strbuf StrBuf;
     Doctor::log Logs[32];
     usz Count;
 
@@ -28,7 +28,7 @@ void AddLog(Doctor::log::type Type, str Message)
 
 void Doctor::Init()
 {
-    DoctorState.StrBuf = stringbuf::Make(1<<16);
+    DoctorState.StrBuf = strbuf::Make(1<<16);
     DoctorState.Count = 0;
 }
 

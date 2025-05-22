@@ -83,6 +83,7 @@ struct buffer
 
     buffer_cursor SanitizeCursor(buffer_cursor Cursor);
     buffer_range SanitizeRange(buffer_range Range);
+    bool IsValid();
 };
 
 void PrintBufferPieceTable(buffer *Buffer);

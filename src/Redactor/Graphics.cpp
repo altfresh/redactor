@@ -14,7 +14,7 @@ static graphics_buffer MakeGraphicsBuffer()
     Buffer.Commands = (graphics_command *)calloc(INITIAL_BUFFER_SIZE, sizeof(graphics_command));
     Buffer.Size = 0;
     Buffer.Capacity = INITIAL_BUFFER_SIZE;
-    Buffer.TextBuffer = stringbuf::Make(INITIAL_BUFFER_SIZE);
+    Buffer.TextBuffer = strbuf::Make(INITIAL_BUFFER_SIZE);
     return Buffer;
 }
 

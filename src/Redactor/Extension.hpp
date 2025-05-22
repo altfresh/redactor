@@ -2,7 +2,7 @@
 #define REDACTOR_EXTENSION_HPP
 
 #include "Basics/Defines.hpp"
-#include "Basics/StringBuf.hpp"
+#include "Basics/StrBuf.hpp"
 
 struct extension
 {
@@ -15,7 +15,7 @@ struct extension_host
 {
     extension *Extensions;
     usz ExtensionCount;
-    stringbuf StrBuf;
+    strbuf StrBuf;
 
     static extension_host Create();
     void Destroy();

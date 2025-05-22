@@ -111,7 +111,6 @@ void _PieceTable_Insert(buffer_piece_table *PieceTable, buffer_piece Piece, usz 
 
 void _PieceTable_Remove(buffer_piece_table *PieceTable, usz Offset, usz Length)
 {
-    printf("Removing: %zu %zu\n", Offset, Length);
     if (Offset + Length == 0)
     {
         return;
@@ -130,7 +129,6 @@ void _PieceTable_Remove(buffer_piece_table *PieceTable, usz Offset, usz Length)
         usz LenPost = Piece->Length - LenPre - Length;
 
         buffer_piece Pieces[2];
-
 
         Pieces[0] = *Piece;
         Pieces[0].Length = LenPre;
@@ -176,6 +174,11 @@ void _PieceTable_Remove(buffer_piece_table *PieceTable, usz Offset, usz Length)
             PieceTable->Pieces.Insert(Pieces[1], From.PieceIndex+Index);
             Index++;
         }
+    }
+
+    if (PieceTable->Pieces.Count() == 0)
+    {
+        PieceTable->Pieces.Append({buffer_piece_type::Original, 0, 0});
     }
 }
 
@@ -241,9 +244,11 @@ buffer_cursor buffer::DoEdit(buffer_edit Edit)
         buffer_cursor At1 = SanitizeCursor(Edit.At);
         buffer_cursor At2 = SanitizeCursor({ (i64)(Edit.At.Index+Edit.Length) });
 
-        _PieceTable_Remove(&PieceTable, At1.Index, At2.Index-At1.Index);
+        i32 Length = At2.Index-At1.Index;
 
-        Size -= Edit.Length;
+        _PieceTable_Remove(&PieceTable, At1.Index, Length);
+
+        Size -= Length;
 
         return At1;
     }
@@ -287,6 +292,12 @@ str_builder buffer::ToStrBuilder()
         }
     }
     return Result;
+}
+
+bool buffer::IsValid()
+{
+    // TODO: Not a good check, but it's good enough for now
+    return this->PieceTable.Pieces.Count() > 0;
 }
 
 void PrintBufferPieceTable(buffer *Buffer)

@@ -12,7 +12,7 @@ ui_builder_result AllocResultMalloc()
 {
     ui_builder_result Result = {};
     Result.Elements = (ui_builder_element *)malloc(sizeof(ui_builder_element) * UI_BUILDER_ELEMENT_COUNT);
-    Result.StringBuf = stringbuf::Make(1<<16);
+    Result.StrBuf = strbuf::Make(1<<16);
     return Result;
 }
 
@@ -134,7 +134,7 @@ void ui_builder::SetAlign(f32 X, f32 Y)
 void ui_builder::SetID(const_cstr ID)
 {
     assert(Current != nullptr);
-    Current->ID = Result.StringBuf.AddCstr(ID);
+    Current->ID = Result.StrBuf.AddCstr(ID);
     if (Current->Parent != nullptr)
     {
         if (Current->Parent->Hash == 0)
@@ -322,6 +322,6 @@ void PrintElement(ui_builder_element *Element, int Indent)
 
 void ui_builder::Free()
 {
-    Result.StringBuf.Free();
+    Result.StrBuf.Free();
     free(Result.Elements);
 }

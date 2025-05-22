@@ -5,7 +5,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 
 #include "Basics/Defines.hpp"
-#include "Basics/StringBuf.hpp"
+#include "Basics/StrBuf.hpp"
 #include "Basics/Fnv64.hpp"
 
 struct resource_pack_file 
@@ -37,7 +37,7 @@ struct resource_image
 
 struct resource_pack
 {
-    stringbuf StrBuf;
+    strbuf StrBuf;
     resource_pack_file *Files;
     usz FileCount;
 

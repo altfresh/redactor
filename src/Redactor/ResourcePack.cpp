@@ -6,7 +6,7 @@
 
 static void InitResourcePack(resource_pack *Pack)
 {
-    Pack->StrBuf = stringbuf::Make(1024);
+    Pack->StrBuf = strbuf::Make(1024);
     Pack->Files = (resource_pack_file *)malloc(MAX_FILES * sizeof(resource_pack_file));
     Pack->FileCount = 0;
 }

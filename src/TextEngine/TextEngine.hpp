@@ -2,13 +2,20 @@
 #define REDACTOR_TEXTENGINE_HPP
 
 #include "Basics/OrderedTable.hpp"
-#include "Basics/StringBuf.hpp"
+#include "Basics/StrBuf.hpp"
 #include "Redactor/ResourcePack.hpp"
 #include "Redactor/Graphics.hpp"
+#include "TextEngine/Buffer.hpp"
+
+struct virtual_cursor
+{
+    i32 Line;
+    i32 Column;
+};
 
 struct text_engine_graphics
 {
-    stringbuf StrBuf;
+    strbuf StrBuf;
     ordered_table<str> VisibleLines;
     i32 LineStart;
     i32 LineEnd;
@@ -16,12 +23,7 @@ struct text_engine_graphics
     f32 LineColumnWidth;
     f32 LineHeight;
     rect ViewBox;
-};
-
-struct virtual_cursor
-{
-    i32 Line;
-    i32 Column;
+    virtual_cursor Cursor;
 };
 
 struct text_engine_view_info
@@ -30,12 +32,12 @@ struct text_engine_view_info
     f32 Scroll;
     rect ViewBox;
     str Buffer;
-    virtual_cursor Cursor;
+    buffer_cursor Cursor;
 };
 
 vector2d GetTextSize(resource_pack Resources, str FontId, str Text);
 text_engine_graphics CreateGraphics(resource_pack Resources, text_engine_view_info ViewInfo);
-void RenderGraphics(graphics_builder &Builder, text_engine_graphics &Graphics);
+void RenderGraphics(graphics_builder &Builder, resource_pack Resources, text_engine_graphics &Graphics);
 void DestroyGraphics(text_engine_graphics &Graphics);
 
 #endif

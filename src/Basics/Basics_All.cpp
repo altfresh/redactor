@@ -1,3 +1,3 @@
-#include "StringBuf.cpp"
+#include "StrBuf.cpp"
 #include "StrBuilder.cpp"
 #include "OrderedTable.cpp"

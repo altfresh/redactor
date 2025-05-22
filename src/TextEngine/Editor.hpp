@@ -1,10 +1,10 @@
 #ifndef EDITOR_HPP
 #define EDITOR_HPP
 
-#include "Edit/Buffer.hpp"
-#include "TextEngine.hpp"
-#include "Graphics.hpp"
-#include "ResourcePack.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "TextEngine/TextEngine.hpp"
+#include "Redactor/Graphics.hpp"
+#include "Redactor/ResourcePack.hpp"
 #include "Basics/StrBuilder.hpp"
 
 struct editor
@@ -13,6 +13,7 @@ struct editor
     buffer_cursor Cursor;
 
     void Create();
+    void CreateFromStr(str Str);
     void Destroy();
     void Insert(str Text);
     void Remove();

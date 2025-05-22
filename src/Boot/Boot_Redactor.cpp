@@ -2,6 +2,7 @@
 #include <functional>
 #include "Basics/StrBuilder.hpp"
 #include "Redactor/Extension.hpp"
+#include "Redactor/FS.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keycode.h"
@@ -25,8 +26,7 @@
 #include <assert.h>
 #include "Redactor/FileTree.hpp"
 #include "Doctor/Doctor.hpp"
-#include "Edit/Buffer.hpp"
-#include "Redactor/Editor.hpp"
+#include "TextEngine/Editor.hpp"
 
 enum message_type
 {
@@ -44,14 +44,14 @@ struct message_queue
 {
     static const usz MAX = 128;
     SDL_Mutex *Mux;
-    stringbuf StrBuf;
+    strbuf StrBuf;
     message Messages[MAX];
     usz MessageCount;
 
     static message_queue Create()
     {
         message_queue MQ = { 0 };
-        MQ.StrBuf = stringbuf::Make(4096);
+        MQ.StrBuf = strbuf::Make(4096);
         return MQ;
     }
 
@@ -118,7 +118,7 @@ struct app_state
 
     u64 TitlebarHash;
 
-    stringbuf StrBuf;
+    strbuf StrBuf;
     str Filename;
     str RootDir;
 
@@ -442,7 +442,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
     AssertSDL(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");
     AssertSDL(SDL_CreateWindowAndRenderer("redactor", 1280, 720, SDL_WINDOW_MOUSE_FOCUS|SDL_WINDOW_RESIZABLE|SDL_WINDOW_BORDERLESS, &AppState->Window, &AppState->Renderer), "Couldn't create window/renderer");
-    // SDL_SetRenderVSync(AppState->Renderer, 1);
+    SDL_SetRenderVSync(AppState->Renderer, 1);
     AssertSDL(TTF_Init(), "Couldn't initialize SDL_ttf");
     AppState->TextEngine = TTF_CreateRendererTextEngine(AppState->Renderer);
     AssertSDL(AppState->TextEngine, "Couldn't create text engine");
@@ -455,7 +455,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->Graphics = graphics_renderer::Create(AppState->Renderer, AppState->Window, AppState->TextEngine);
     AppState->Resources = resource_loader::Create();
     AppState->Resources.AddFont("font.ui", "assets/uifont.ttf", 20);
-    AppState->Resources.AddFont("font.code", "assets/codefont.ttf", 20);
+    AppState->Resources.AddFont("font.code", "assets/d2coding.ttf", 20);
     AppState->Resources.AddImage("img.icons", "assets/icons.png");
     AppState->Resources.AddSubImage("img.icons.close", "img.icons", {156, 0, 78, 76});
     AppState->Resources.AddSubImage("img.icons.maximize", "img.icons", {78, 0, 78, 76});
@@ -471,7 +471,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->Focus = focus_manager::Create();
 
     AppState->MQ = message_queue::Create();
-    AppState->StrBuf = stringbuf::Make(4096);
+    AppState->StrBuf = strbuf::Make(4096);
     AppState->Scale = 1.0;
     AppState->FontScale = 1.0;
     AppState->ExtensionHost = extension_host::Create();
@@ -579,6 +579,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         if (Msg.Type == message_type::OpenFile)
         {
             AppState->Filename = AppState->StrBuf.AddStr(Msg.Data);
+            fs_raw_file File = FS_ReadRawFile(Msg.Data.ToCStr()); 
+            AppState->Editor.CreateFromStr({File.Data, File.Size});
+            FS_FreeRawFile(&File);
         }
     });
 
