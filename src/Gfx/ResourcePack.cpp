@@ -6,7 +6,7 @@
 
 static void InitResourcePack(resource_pack *Pack)
 {
-    Pack->StrBuf = strbuf::Make(1024);
+    Pack->StrBuf = strbuf::Create(1<<16);
     Pack->Files = (resource_pack_file *)malloc(MAX_FILES * sizeof(resource_pack_file));
     Pack->FileCount = 0;
 }
@@ -18,7 +18,7 @@ static void AddFileToPack(resource_pack *Pack, resource_pack_file File)
         return;
     }
 
-    File.Hash = Fnv64_Str(Fnv64_Init(), File.ID);
+    File.Hash = Fnv64::Str(Fnv64::Init(), File.ID);
     Pack->Files[Pack->FileCount++] = File;
 }
 
@@ -30,7 +30,7 @@ static void DisplayLoadErrorAndExit()
 
 static void *GetFileFromPack(resource_pack *Pack, str ID, resource_pack_file::type Type)
 {
-    u64 Hash = Fnv64_Str(Fnv64_Init(), ID);
+    u64 Hash = Fnv64::Str(Fnv64::Init(), ID);
     for (usz i = 0; i < Pack->FileCount; i++)
     {
         resource_pack_file *File = &Pack->Files[i];

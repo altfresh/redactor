@@ -2,7 +2,7 @@
 #define REDACTOR_BUFFER_HPP
 
 #include "Basics/Defines.hpp"
-#include "Basics/OrderedTable.hpp"
+#include "Basics/Vec.hpp"
 #include "Basics/StrBuilder.hpp"
 
 enum class buffer_piece_type
@@ -20,7 +20,7 @@ struct buffer_piece
 
 struct buffer_piece_table
 {
-    ordered_table<buffer_piece> Pieces;
+    vec<buffer_piece> Pieces;
 };
 
 struct buffer_cursor
@@ -67,12 +67,19 @@ struct buffer_edit
     }
 };
 
+struct line_segment
+{
+    usz Offset;
+    usz Size;
+};
+
 struct buffer
 {
     str_builder Original;
     str_builder Add;
     buffer_piece_table PieceTable;
     usz Size;
+    vec<line_segment> Lines;
 
     static buffer Create();
     static buffer CreateFromStr(str Str);

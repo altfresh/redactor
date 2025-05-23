@@ -1,7 +1,6 @@
-#include <cstdio>
 #include <functional>
 #include "Basics/StrBuilder.hpp"
-#include "Redactor/Extension.hpp"
+#include "Ext/Extension.hpp"
 #include "Redactor/FS.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_events.h"
@@ -21,8 +20,8 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <SDL3_image/SDL_image.h>
 #include <stdlib.h>
-#include "Redactor/Graphics.hpp"
-#include "Redactor/ResourcePack.hpp"
+#include "Gfx/Graphics.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include <assert.h>
 #include "Redactor/FileTree.hpp"
 #include "Doctor/Doctor.hpp"
@@ -51,7 +50,7 @@ struct message_queue
     static message_queue Create()
     {
         message_queue MQ = { 0 };
-        MQ.StrBuf = strbuf::Make(4096);
+        MQ.StrBuf = strbuf::Create(4096);
         return MQ;
     }
 
@@ -68,7 +67,7 @@ struct message_queue
     void Destroy()
     {
         SDL_LockMutex(Mux);
-        StrBuf.Free();
+        StrBuf.Destroy();
         SDL_UnlockMutex(Mux);
     }
 
@@ -471,7 +470,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->Focus = focus_manager::Create();
 
     AppState->MQ = message_queue::Create();
-    AppState->StrBuf = strbuf::Make(4096);
+    AppState->StrBuf = strbuf::Create(4096);
     AppState->Scale = 1.0;
     AppState->FontScale = 1.0;
     AppState->ExtensionHost = extension_host::Create();
@@ -547,6 +546,16 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
     if (event->type == SDL_EVENT_TEXT_INPUT)
     {
         AppState->Editor.Insert(str::FromCStr(event->text.text));
+    }
+
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_LEFT)
+    {
+        AppState->Editor.MoveCursor(-1);
+    }
+
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_RIGHT)
+    {
+        AppState->Editor.MoveCursor(1);
     }
 
     AppState->Scale = Math::Clamp(AppState->Scale, 0.25f, 10.0f);

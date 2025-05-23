@@ -12,7 +12,7 @@ ui_builder_result AllocResultMalloc()
 {
     ui_builder_result Result = {};
     Result.Elements = (ui_builder_element *)malloc(sizeof(ui_builder_element) * UI_BUILDER_ELEMENT_COUNT);
-    Result.StrBuf = strbuf::Make(1<<16);
+    Result.StrBuf = strbuf::Create(1<<16);
     return Result;
 }
 
@@ -65,7 +65,7 @@ ui_builder ui_builder::BeginRoot(focus_manager *Focus, resource_pack *Res, f32 W
     Builder.Res = Res;
     Builder.Focus = Focus;
     ui_builder_element *Root = EnterElement(&Builder);
-    Root->Hash = Fnv64_Init();
+    Root->Hash = Fnv64::Init();
     Root->W = Builder.DimPx(W);
     Root->H = Builder.DimPx(H);
     Root->LayoutType = ui_layout_type::Row;
@@ -139,11 +139,11 @@ void ui_builder::SetID(const_cstr ID)
     {
         if (Current->Parent->Hash == 0)
         {
-            Current->Hash = Fnv64_Str(Fnv64_Init(), Current->ID);
+            Current->Hash = Fnv64::Str(Fnv64::Init(), Current->ID);
         }
         else
         {
-            Current->Hash = Fnv64_Str(Current->Parent->Hash, Current->ID);
+            Current->Hash = Fnv64::Str(Current->Parent->Hash, Current->ID);
         }
     }
     else
@@ -322,6 +322,6 @@ void PrintElement(ui_builder_element *Element, int Indent)
 
 void ui_builder::Free()
 {
-    Result.StrBuf.Free();
+    Result.StrBuf.Destroy();
     free(Result.Elements);
 }

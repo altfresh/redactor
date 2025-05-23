@@ -3,14 +3,14 @@
 
 #include "Defines.hpp"
 
-struct ordered_table_impl
+struct vec_impl
 {
     void *Ptr;
     usz Sizeof;
     usz Count;
     usz Capacity;
 
-    static ordered_table_impl Create(usz Sizeof);
+    static vec_impl Create(usz Sizeof);
     void Destroy();
     void Append(void *Element);
     void Insert(void *Element, usz At);
@@ -20,14 +20,14 @@ struct ordered_table_impl
 };
 
 template <class tt>
-struct ordered_table
+struct vec
 {
-    ordered_table_impl Impl;
+    vec_impl Impl;
 
-    static inline ordered_table<tt> Create()
+    static inline vec<tt> Create()
     {
-        ordered_table Result = { };
-        Result.Impl = ordered_table_impl::Create(sizeof(tt));
+        vec Result = { };
+        Result.Impl = vec_impl::Create(sizeof(tt));
         return Result;
     }
 

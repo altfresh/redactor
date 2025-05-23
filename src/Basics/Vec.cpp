@@ -1,4 +1,4 @@
-#include "OrderedTable.hpp"
+#include "Vec.hpp"
 #include <assert.h>
 
 static usz _RoundUpToPowerOf2(usz Number)
@@ -7,7 +7,7 @@ static usz _RoundUpToPowerOf2(usz Number)
 
     if ((LAST_BIT & Number) && ((LAST_BIT-1) & Number))
     {
-        assert(false && "ordered_table: Reached the `usz` limit");
+        assert(false && "vec: Reached the `usz` limit");
     }
 
     usz Power = 1;
@@ -17,14 +17,14 @@ static usz _RoundUpToPowerOf2(usz Number)
 
 static usz _Heur_InitialCapacity(usz Sizeof)
 {
-    assert(Sizeof != 0 && "ordered_table: Invalid `Sizeof` (element size)");
+    assert(Sizeof != 0 && "vec: Invalid `Sizeof` (element size)");
 
     const usz BIG_ELEMENT = 2048; // in bytes
     usz Capacity = _RoundUpToPowerOf2(BIG_ELEMENT / Sizeof);
     return Capacity;
 }
 
-static void _ResizeUp(ordered_table_impl *Impl)
+static void _ResizeUp(vec_impl *Impl)
 {
     if (Impl->Capacity == 0) 
     {
@@ -39,20 +39,20 @@ static void _ResizeUp(ordered_table_impl *Impl)
     void *temp = realloc(Impl->Ptr, Impl->Capacity*Impl->Sizeof);
     if (temp == nullptr)
     {
-        assert(false && "ordered_table: realloc failed");
+        assert(false && "vec: realloc failed");
     }
     Impl->Ptr = temp;
 }
 
-ordered_table_impl ordered_table_impl::Create(usz Sizeof)
+vec_impl vec_impl::Create(usz Sizeof)
 {
-    ordered_table_impl Impl = { 0 };
+    vec_impl Impl = { 0 };
     Impl.Sizeof = Sizeof;
     Impl.Capacity = 0;
     return Impl;
 }
 
-void ordered_table_impl::Destroy()
+void vec_impl::Destroy()
 {
     free(this->Ptr);
     this->Sizeof = 0;
@@ -60,18 +60,18 @@ void ordered_table_impl::Destroy()
     this->Count = 0;
 }
 
-void ordered_table_impl::Append(void *Element)
+void vec_impl::Append(void *Element)
 {
     Insert(Element, this->Count);
 }
 
-void ordered_table_impl::Insert(void *Element, usz At)
+void vec_impl::Insert(void *Element, usz At)
 {
-    assert(this->Sizeof != 0 && "ordered_table: Invalid `Sizeof` (element size)");
+    assert(this->Sizeof != 0 && "vec: Invalid `Sizeof` (element size)");
 
     if (At > this->Count)
     {
-        assert(false && "ordered_table: Invalid index `At`");
+        assert(false && "vec: Invalid index `At`");
     }
 
     if (this->Count + 1 > this->Capacity)
@@ -92,13 +92,13 @@ void ordered_table_impl::Insert(void *Element, usz At)
     this->Count++;
 }
 
-void ordered_table_impl::Remove(usz At)
+void vec_impl::Remove(usz At)
 {
-    assert(this->Sizeof != 0 && "ordered_table: Invalid `Sizeof` (element size)");
+    assert(this->Sizeof != 0 && "vec: Invalid `Sizeof` (element size)");
 
     if (At >= this->Count)
     {
-        assert(false && "ordered_table: Invalid index `At`");
+        assert(false && "vec: Invalid index `At`");
     }   
 
     u8 *Dest     = ((u8*)this->Ptr) + this->Sizeof * At;
@@ -108,11 +108,11 @@ void ordered_table_impl::Remove(usz At)
     this->Count--;
 }
 
-void ordered_table_impl::RemoveRange(usz From, usz To)
+void vec_impl::RemoveRange(usz From, usz To)
 {
-    assert(From <= To && "ordered_table: Invalid range `From` <= `To`");
-    assert(To < this->Count && "ordered_table: Invalid range `To` > `Count`");
-    assert(this->Sizeof != 0 && "ordered_table: Invalid `Sizeof` (element size)");
+    assert(From <= To && "vec: Invalid range `From` <= `To`");
+    assert(To < this->Count && "vec: Invalid range `To` > `Count`");
+    assert(this->Sizeof != 0 && "vec: Invalid `Sizeof` (element size)");
 
     // TODO: Optimize
     for (usz I = From; I <= To; I++)
@@ -121,8 +121,8 @@ void ordered_table_impl::RemoveRange(usz From, usz To)
     }
 }
 
-void *ordered_table_impl::Get(usz At)
+void *vec_impl::Get(usz At)
 {
-    assert(At < this->Count && "ordered_table: Invalid index `At`");
+    assert(At < this->Count && "vec: Invalid index `At`");
     return ((u8*)this->Ptr) + this->Sizeof * At;
 }

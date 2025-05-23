@@ -207,8 +207,10 @@ buffer buffer::CreateFromStr(str Str)
     Result.Original = str_builder::Create();
     Result.Add = str_builder::Create();
     Result.PieceTable = _PieceTable_Create();
+    Result.Lines = vec<line_segment>::Create();
+    Result.Lines.Append({0, Str.Size});
     Result.Original.Append(Str);
-    Result.PieceTable.Pieces = ordered_table<buffer_piece>::Create();
+    Result.PieceTable.Pieces = vec<buffer_piece>::Create();
     Result.PieceTable.Pieces.Append({buffer_piece_type::Original, 0, Str.Size});
     Result.Size = Str.Size;
     return Result;
@@ -219,6 +221,65 @@ void buffer::Destroy()
     Original.Destroy();
     Add.Destroy();
     _PieceTable_Destroy(&PieceTable);
+}
+
+void UpdateLineLength(buffer *Buffer, usz Line, i32 Delta)
+{
+    Buffer->Lines.Get(Line)->Size += Delta;
+
+    for (usz I = Line+1; I < Buffer->Lines.Count(); I++)
+    {
+        Buffer->Lines.Get(I)->Offset += Delta;
+    }
+}
+
+void InsertLineAt(buffer *Buffer, usz Line, usz Size)
+{   
+    usz Offset = 0;
+    if (Line == Buffer->Lines.Count())
+    {
+        Offset = Buffer->Size;
+    }
+    else
+    {
+        Offset = Buffer->Lines.Get(Line)->Offset;
+    }
+
+    Buffer->Lines.Insert({Offset, 0}, Line);
+    UpdateLineLength(Buffer, Line, Size);
+}
+
+i32 GetLineFromOffset(buffer *Buffer, usz Offset)
+{
+    for (usz I = 0; I < Buffer->Lines.Count(); I++)
+    {
+        if (Buffer->Lines.Get(I)->Offset <= Offset && Offset < Buffer->Lines.Get(I)->Offset + Buffer->Lines.Get(I)->Size)
+        {
+            return I;
+        }
+    }
+    return -1;
+}
+
+void UpdateLines(buffer *Buffer, buffer_edit Edit)
+{
+    if (Edit.Type == buffer_edit_type::Insert)
+    {
+        usz Offset = Edit.At.Index;
+        usz Length = Edit.Length;
+
+        i32 Line = GetLineFromOffset(Buffer, Offset);
+
+        for (usz I = 0; I < Edit.Data.Size; I++)
+        {
+            // TODO: Update size of the line
+            if (Edit.Data.Data[I] == '\n')
+            {
+                InsertLineAt(Buffer, Line, I+1);
+                Line++;
+            }
+        }
+    }
 }
 
 buffer_cursor buffer::DoEdit(buffer_edit Edit)

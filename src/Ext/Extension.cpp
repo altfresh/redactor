@@ -1,5 +1,5 @@
 #include "Extension.hpp"
-#include "FS.hpp"
+#include "Redactor/FS.hpp"
 #include <stdlib.h>
 #include "Doctor/Doctor.hpp"
 #include "Basics/StrBuf.hpp"
@@ -17,13 +17,13 @@ extension_host extension_host::Create()
     extension_host Host = {};
     Host.Extensions = nullptr;
     Host.ExtensionCount = 0;
-    Host.StrBuf = strbuf::Make(1<<16);
+    Host.StrBuf = strbuf::Create(1<<16);
     return Host;
 }
 
 void extension_host::Destroy()
 {
-    StrBuf.Free();
+    StrBuf.Destroy();
     free(Extensions);
 }
 
@@ -40,7 +40,7 @@ void extension_host::LoadDirectory(str Path)
     }
  
     fs_entry_list Dirs = FS_ListDir((const char*)Path.Data);
-    strbuf TempBuf = strbuf::Make(1<<16);
+    strbuf TempBuf = strbuf::Create(1<<16);
 
     if (Dirs.Count == 0)
     {
@@ -103,5 +103,5 @@ void extension_host::LoadDirectory(str Path)
         toml_free(toml);
     }
     FS_EntryListFree(&Dirs);
-    TempBuf.Free();
+    TempBuf.Destroy();
 }

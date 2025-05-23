@@ -18,9 +18,9 @@ vector2d GetTextSize(resource_pack Resources, str FontId, str Text)
     return {(float)W, TTF_GetFontSize(Font)};
 }
 
-ordered_table<str> SplitTextIntoLines(strbuf StrBuf, str Text)
+vec<str> SplitTextIntoLines(strbuf StrBuf, str Text)
 {
-    ordered_table<str> Lines = ordered_table<str>::Create();
+    vec<str> Lines = vec<str>::Create();
 
     size_t LastNewline = 0;
 
@@ -42,9 +42,9 @@ ordered_table<str> SplitTextIntoLines(strbuf StrBuf, str Text)
     return Lines;
 }
 
-ordered_table<str> SubTable(ordered_table<str> Table, i32 Start, i32 End)
+vec<str> SubTable(vec<str> Table, i32 Start, i32 End)
 {
-    ordered_table<str> SubTable = ordered_table<str>::Create();
+    vec<str> SubTable = vec<str>::Create();
     for (i32 i = Start; i < End; i++)
     {
         SubTable.Append(*Table.Get(i));
@@ -59,8 +59,8 @@ text_engine_graphics CreateGraphics(resource_pack Resources, text_engine_view_in
 
     text_engine_graphics Graphics = { 0 };
     Graphics.FontId = ViewInfo.FontId;
-    Graphics.StrBuf = strbuf::Make(LINE_BUFFER_SIZE);
-    ordered_table<str> Lines = SplitTextIntoLines(Graphics.StrBuf, ViewInfo.Buffer);
+    Graphics.StrBuf = strbuf::Create(LINE_BUFFER_SIZE);
+    vec<str> Lines = SplitTextIntoLines(Graphics.StrBuf, ViewInfo.Buffer);
     Graphics.LineStart = Math::Max((i32)0, (i32)floor(ViewInfo.Scroll/FontHeight));
     Graphics.LineEnd = Math::Min((i32)Lines.Count(), (i32)ceil((ViewInfo.Scroll + ViewInfo.ViewBox.h)/FontHeight));
     Graphics.VisibleLines = SubTable(Lines, Graphics.LineStart, Graphics.LineEnd);
@@ -140,6 +140,6 @@ void RenderGraphics(graphics_builder &Builder, resource_pack Resources, text_eng
 
 void DestroyGraphics(text_engine_graphics &Graphics)
 {
-    Graphics.StrBuf.Free();
+    Graphics.StrBuf.Destroy();
 }
 

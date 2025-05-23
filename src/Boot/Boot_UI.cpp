@@ -9,8 +9,10 @@
 #include <stdlib.h>
 #include <cstdio>
 #include "Basics/Defines.hpp"
+#include "Basics/StrBuf.hpp"
 #include "UI/Layout.hpp"
 #include "UI/Builder.hpp"
+#include "TextEngine/TextLayout.hpp"
 
 struct app_state 
 {
@@ -153,7 +155,7 @@ void DrawDebugLayout3(app_state *AppState)
     int w, h;
     SDL_GetWindowSize(AppState->Window, &w, &h);
 
-    ui_builder Builder = ui_builder::BeginRoot(nullptr, w, h);
+    ui_builder Builder = ui_builder::BeginRoot(nullptr, nullptr, w, h);
         Builder.BeginColumn();
             Builder.SetID("Main");
             Builder.SetDims(Builder.DimProp(1), Builder.DimProp(1));
@@ -244,7 +246,7 @@ void DrawDebugLayout3(app_state *AppState)
         Builder.End();
     Builder.End();
     ui_builder_result Result = Builder.Leak();
-    layout_result LayoutResult = Layout(&Result);
+    layout_result LayoutResult = Layout(&Result, 1.0f);
     for (usz i = 0; i < LayoutResult.Count; i++)
     {
         layout_result_obj *Obj = &LayoutResult.Results[i];
@@ -252,6 +254,34 @@ void DrawDebugLayout3(app_state *AppState)
     }
 
     Builder.Free();
+}
+
+void DrawDebugLayout4(app_state *AppState)
+{
+    vec<inline_object> Objects = vec<inline_object>::Create();
+    srand(4);
+    for (usz i = 0; i < 10; i++)
+    {
+        Objects.Append({(f32)(rand() % 50)+100, (f32)(rand() % 100)+30});
+    }
+    f32 MaxWidth = 400;
+    inline_layout Layout = LineLayout(Objects, MaxWidth);
+    vector2d Offset = {50, 50};
+    DrawParentRect(AppState, {Offset.x, Offset.y, Layout.Size.x, Layout.Size.y});
+    DrawDebugRect(AppState, {Offset.x, Offset.y, MaxWidth, Layout.Size.y});
+    strbuf TempBuf = strbuf::Create(1024);
+    for (usz i = 0; i < Layout.SubLines.Count(); i++)
+    {
+        sub_line &SubLine = *Layout.SubLines.Get(i);
+        DrawParentRect(AppState, {Offset.x, Offset.y + SubLine.OffsetY, SubLine.Width, SubLine.Height});
+    }
+    for (usz i = 0; i < Layout.Objects.Count(); i++)
+    {
+        TempBuf.Reset();
+        inline_object &Object = *Layout.Objects.Get(i);
+        rect Rect = {Offset.x + Object.Position.x, Offset.y + Object.Position.y, Object.Size.x, Object.Size.y};
+        DrawIdRect(AppState, Rect, TempBuf.AddFormat("Object [%zu] %i", i, Object.SubLine));
+    }
 }
 
 static void AssertSDL(bool test, const char *message)
@@ -309,7 +339,8 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
     // DrawDebugLayout1(AppState);
     // DrawDebugLayout2(AppState);
-    DrawDebugLayout3(AppState);
+    // DrawDebugLayout3(AppState);
+    DrawDebugLayout4(AppState);
     SDL_RenderPresent(AppState->Renderer);
 
     return SDL_APP_CONTINUE;

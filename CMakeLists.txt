@@ -29,6 +29,8 @@ add_library(toml STATIC
 
 set(SOURCES
     src/Boot/Boot_Redactor.cpp
+    src/Gfx/Gfx_All.cpp
+    src/Ext/Extension.cpp
     src/Redactor/Redactor_All.cpp
     src/Basics/Basics_All.cpp
     src/UI/UI_All.cpp

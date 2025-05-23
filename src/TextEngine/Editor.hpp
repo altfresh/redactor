@@ -3,8 +3,8 @@
 
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TextEngine.hpp"
-#include "Redactor/Graphics.hpp"
-#include "Redactor/ResourcePack.hpp"
+#include "Gfx/Graphics.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include "Basics/StrBuilder.hpp"
 
 struct editor
@@ -17,6 +17,7 @@ struct editor
     void Destroy();
     void Insert(str Text);
     void Remove();
+    void MoveCursor(i32 By);
     void Draw(graphics_builder &Gfx, resource_pack &Resources, rect Rect);
 };
 

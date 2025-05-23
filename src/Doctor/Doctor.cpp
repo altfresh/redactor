@@ -1,12 +1,12 @@
 #include "Doctor.hpp"
 #include "Basics/StrBuf.hpp"
 #include <chrono>
+#include "Basics/Vec.hpp"
 
 struct doctor_state
 {
     strbuf StrBuf;
-    Doctor::log Logs[32];
-    usz Count;
+    vec<Doctor::log> Logs;
 
 };
 
@@ -14,22 +14,16 @@ static doctor_state DoctorState;
 
 void AddLog(Doctor::log::type Type, str Message)
 {
-    if (DoctorState.Count >= 32)
-    {
-        DoctorState.StrBuf.Reset();
-        DoctorState.Logs[0] = DoctorState.Logs[DoctorState.Count-1];
-        DoctorState.Count = 1;
-    }
     Doctor::log Log = {};
     Log.Type = Type;
     Log.Message = Message;
-    DoctorState.Logs[DoctorState.Count++] = Log;
+    DoctorState.Logs.Append(Log);
 }
 
 void Doctor::Init()
 {
-    DoctorState.StrBuf = strbuf::Make(1<<16);
-    DoctorState.Count = 0;
+    DoctorState.Logs = vec<Doctor::log>::Create();
+    DoctorState.StrBuf = strbuf::Create(1<<16);
 }
 
 void Doctor::LogInfo(const char *Message, ...)
@@ -58,13 +52,13 @@ void Doctor::LogWarning(const char *Message, ...)
 
 void Doctor::GetLogs(log **Logs, usz *Count)
 {
-    *Logs = DoctorState.Logs;
-    *Count = DoctorState.Count;
+    *Logs = DoctorState.Logs.Get(0);
+    *Count = DoctorState.Logs.Count();
 }
 
 void Doctor::Deinit()
 {
-    DoctorState.StrBuf.Free();
+    DoctorState.StrBuf.Destroy();
 }
 
 void Doctor::Profile(const char *Name, std::function<void()> Function)

@@ -20,6 +20,12 @@ void editor::CreateFromStr(str Str)
     Cursor = { 0 };
 }
 
+void editor::MoveCursor(i32 By)
+{
+    Cursor.Index += By;
+    Cursor = Buffer.SanitizeCursor(Cursor);
+}
+
 void editor::Destroy()
 {
     Buffer.Destroy();

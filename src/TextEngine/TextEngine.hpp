@@ -1,11 +1,23 @@
 #ifndef REDACTOR_TEXTENGINE_HPP
 #define REDACTOR_TEXTENGINE_HPP
 
-#include "Basics/OrderedTable.hpp"
+#include "Basics/Vec.hpp"
 #include "Basics/StrBuf.hpp"
-#include "Redactor/ResourcePack.hpp"
-#include "Redactor/Graphics.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "Gfx/Graphics.hpp"
 #include "TextEngine/Buffer.hpp"
+
+struct text_object
+{
+    enum class type
+    {
+        NewLine,
+        Text,
+    };
+
+    type Type;
+    str Text;
+};
 
 struct virtual_cursor
 {
@@ -16,7 +28,7 @@ struct virtual_cursor
 struct text_engine_graphics
 {
     strbuf StrBuf;
-    ordered_table<str> VisibleLines;
+    vec<str> VisibleLines;
     i32 LineStart;
     i32 LineEnd;
     str FontId;

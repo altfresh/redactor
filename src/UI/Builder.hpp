@@ -3,7 +3,7 @@
 
 #include "Basics/Defines.hpp"
 #include "Basics/StrBuf.hpp"
-#include "Redactor/ResourcePack.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include "UI/Focus.hpp"
 struct ui_dimension
 {

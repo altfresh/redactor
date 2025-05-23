@@ -73,7 +73,7 @@ file_tree::node *_OpenDir(file_tree *Tree, str Path)
 file_tree file_tree::Open(str Path)
 {
     file_tree Tree = {};
-    Tree.StrBuf = strbuf::Make(1<<17);
+    Tree.StrBuf = strbuf::Create(1<<17);
     Tree.NodeCount = 0;
     Tree.NodeList = (node*)malloc(sizeof(node) * 1024);
     Tree.Root = _OpenDir(&Tree, Path);
@@ -83,5 +83,5 @@ file_tree file_tree::Open(str Path)
 void file_tree::Close()
 {
     free(NodeList);
-    StrBuf.Free();
+    StrBuf.Destroy();
 }

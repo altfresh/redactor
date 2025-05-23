@@ -1,6 +1,6 @@
 #include <cstdlib>
 #include <cmath>
-#include "Redactor/ScreenCache.hpp"
+#include "ScreenCache.hpp"
 #include "Basics/Fnv64.hpp"
 
 #define CELL_SIZE 128
@@ -19,7 +19,7 @@ void InitScreenCache(u64 *Hashes, u64 CellsX, u64 CellsY)
         for (u64 CellX = 0; CellX < CellsX; CellX++)
         {
             u64 CellIndex = CellY * CellsX + CellX;
-            Hashes[CellIndex] = Fnv64_Init();
+            Hashes[CellIndex] = Fnv64::Init();
         }
     }
 }
@@ -75,7 +75,7 @@ void screen_cache::AddCommand(u64 Hash, rect Rect)
         for (u64 CellX = CellX0; CellX <= CellX1; CellX++)
         {
             u64 CellIndex = CellY * CellsX + CellX;
-            HashesCurr[CellIndex] = Fnv64_U64(HashesCurr[CellIndex], Hash);
+            HashesCurr[CellIndex] = Fnv64::U64(HashesCurr[CellIndex], Hash);
         }
     }
 }

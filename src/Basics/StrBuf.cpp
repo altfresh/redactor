@@ -2,11 +2,12 @@
 #include <assert.h>
 #include <cstdlib>
 #include <cstdio>
+#include "Basics/Allocator.hpp"
 
-strbuf strbuf::Make(usz Capacity)
+strbuf strbuf::Create(usz Capacity)
 {
     strbuf Buf = {};
-    Buf.Data = (u8 *)malloc(Capacity);
+    Buf.Data = (u8 *)malloc_allocator::Instance.Alloc(Capacity);
     Buf.Capacity = Capacity;
     Buf.Size = 0;
     return Buf;
@@ -17,9 +18,9 @@ void strbuf::Reset()
     Size = 0;
 }
 
-void strbuf::Free()
+void strbuf::Destroy()
 {
-    free(Data);
+    malloc_allocator::Instance.Free(Data);
 }
 
 str strbuf::AddCstr(const_cstr Str)
@@ -61,7 +62,7 @@ str strbuf::AddFormatV(const_cstr Format, va_list Args)
 
     va_list ArgsCopy;
     va_copy(ArgsCopy, Args);
-    vsnprintf((char*)Data + Size, StrLength, Format, ArgsCopy);
+    vsnprintf((char*)Data + Size, StrLength+1, Format, ArgsCopy);
     va_end(ArgsCopy);
     Size += StrLength;
     return {Data + Size - StrLength, StrLength};
@@ -71,6 +72,7 @@ str strbuf::AddFormat(const_cstr Format, ...)
 {
     va_list Args;
     va_start(Args, Format);
-    return AddFormatV(Format, Args);
+    str Result = AddFormatV(Format, Args);
     va_end(Args);
+    return Result;
 }

@@ -1,6 +1,6 @@
 #include "Graphics.hpp"
 #include "Basics/Defines.hpp"
-#include "Redactor/ResourcePack.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include "SDL3_ttf/SDL_ttf.h"
 #include <stdio.h>
 #include <assert.h>
@@ -8,20 +8,20 @@
 
 #define INITIAL_BUFFER_SIZE (1<<16)
 
-static graphics_buffer MakeGraphicsBuffer()
+static graphics_buffer CreateGraphicsBuffer()
 {
     graphics_buffer Buffer = {};
     Buffer.Commands = (graphics_command *)calloc(INITIAL_BUFFER_SIZE, sizeof(graphics_command));
     Buffer.Size = 0;
     Buffer.Capacity = INITIAL_BUFFER_SIZE;
-    Buffer.TextBuffer = strbuf::Make(INITIAL_BUFFER_SIZE);
+    Buffer.TextBuffer = strbuf::Create(INITIAL_BUFFER_SIZE);
     return Buffer;
 }
 
 static void FreeGraphicsBuffer(graphics_buffer *Buffer)
 {
     free(Buffer->Commands);
-    Buffer->TextBuffer.Free();
+    Buffer->TextBuffer.Destroy();
 }
 
 static void AddGraphicsCommand(graphics_buffer *Buffer, graphics_command Command)
@@ -37,7 +37,7 @@ static void AddGraphicsCommand(graphics_buffer *Buffer, graphics_command Command
 graphics_builder graphics_builder::Begin()
 {
     graphics_builder Builder = {};
-    Builder.Buffer = MakeGraphicsBuffer();
+    Builder.Buffer = CreateGraphicsBuffer();
     return Builder;
 }
 
@@ -236,20 +236,20 @@ void graphics_renderer::Render(graphics_buffer *Buffer, resource_pack *Res)
                 Command->Rect.h = TTF_GetFontSize(Font)+5;
             }
         }
-        u64 Hash = Fnv64_Init();
-        Hash = Fnv64_U64(Hash, (u64)Command->Type);
-        Hash = Fnv64_U64(Hash, Command->Color);
-        Hash = Fnv64_U64(Hash, Command->Rect.x);
-        Hash = Fnv64_U64(Hash, Command->Rect.y);
-        Hash = Fnv64_U64(Hash, Command->Rect.w);
-        Hash = Fnv64_U64(Hash, Command->Rect.h);
+        u64 Hash = Fnv64::Init();
+        Hash = Fnv64::U64(Hash, (u64)Command->Type);
+        Hash = Fnv64::U64(Hash, Command->Color);
+        Hash = Fnv64::U64(Hash, Command->Rect.x);
+        Hash = Fnv64::U64(Hash, Command->Rect.y);
+        Hash = Fnv64::U64(Hash, Command->Rect.w);
+        Hash = Fnv64::U64(Hash, Command->Rect.h);
         if (Command->Type == graphics_command::type::Image)
         {
-            Hash = Fnv64_Str(Hash, Command->ResourcePath);
+            Hash = Fnv64::Str(Hash, Command->ResourcePath);
         }
         if (Command->Type == graphics_command::type::Text)
         {
-            Hash = Fnv64_Str(Hash, Command->Text);
+            Hash = Fnv64::Str(Hash, Command->Text);
         }
         Cache.AddCommand(Hash, Command->Rect);
     }
