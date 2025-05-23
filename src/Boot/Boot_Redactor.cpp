@@ -478,7 +478,6 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->Editor.Create();
 
     str_builder SB = AppState->Editor.Buffer.ToStrBuilder();
-    printf("SB: %s\n", (char*)SB.ToStr().Data);
 
     SDL_SetWindowHitTest(AppState->Window, HitTest, AppState);
 
@@ -486,7 +485,6 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
     if (argc == 2)
     {
-        printf("Opening file: %s\n", argv[1]);
         AppState->RootDir = AppState->StrBuf.AddCstr(argv[1]);
         AppState->FileTree = file_tree::Open(AppState->RootDir);
     }
