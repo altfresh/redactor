@@ -73,6 +73,12 @@ struct line_segment
     usz Size;
 };
 
+struct virtual_cursor
+{
+    usz Column;
+    usz Line;
+};
+
 struct buffer
 {
     str_builder Original;
@@ -94,5 +100,6 @@ struct buffer
 };
 
 void PrintBufferPieceTable(buffer *Buffer);
+void PrintLineLengths(buffer *Buffer);
 
 #endif

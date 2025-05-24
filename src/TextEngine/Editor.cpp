@@ -1,4 +1,5 @@
 #include "Editor.hpp"
+#include "Buffer.hpp"
 
 void editor::Create()
 {
@@ -34,11 +35,13 @@ void editor::Destroy()
 void editor::Insert(str Text)
 {
     Cursor = Buffer.DoEdit(buffer_edit::Insert(Cursor, Text));
+    PrintLineLengths(&Buffer);
 }
 
 void editor::Remove()
 {
     Cursor = Buffer.DoEdit(buffer_edit::Remove({Cursor.Index - 1}, 1));
+    PrintLineLengths(&Buffer);
 }
 
 void editor::Draw(graphics_builder &Gfx, resource_pack &Resources, rect Rect)

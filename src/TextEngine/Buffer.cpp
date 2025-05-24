@@ -223,6 +223,22 @@ void buffer::Destroy()
     _PieceTable_Destroy(&PieceTable);
 }
 
+buffer_edit SanitizeEdit(buffer *Buffer, buffer_edit Edit)
+{
+    if (Edit.Type == buffer_edit_type::Insert)
+    {
+        Edit.At = Buffer->SanitizeCursor(Edit.At);
+    }
+    else if (Edit.Type == buffer_edit_type::Remove)
+    {
+        buffer_cursor At1 = Buffer->SanitizeCursor(Edit.At);
+        buffer_cursor At2 = Buffer->SanitizeCursor({ (i64)(Edit.At.Index+Edit.Length) });
+        Edit.At = At1;
+        Edit.Length = At2.Index-At1.Index;
+    }
+    return Edit;
+}
+
 void UpdateLineLength(buffer *Buffer, usz Line, i32 Delta)
 {
     Buffer->Lines.Get(Line)->Size += Delta;
@@ -233,50 +249,99 @@ void UpdateLineLength(buffer *Buffer, usz Line, i32 Delta)
     }
 }
 
-void InsertLineAt(buffer *Buffer, usz Line, usz Size)
-{   
+void InsertLineAt(buffer *Buffer, usz Line)
+{
     usz Offset = 0;
-    if (Line == Buffer->Lines.Count())
+    if (Line == 0)
     {
-        Offset = Buffer->Size;
+        Offset = 0;
     }
     else
     {
-        Offset = Buffer->Lines.Get(Line)->Offset;
+        Offset = Buffer->Lines.Get(Line-1)->Offset+Buffer->Lines.Get(Line-1)->Size;
     }
 
     Buffer->Lines.Insert({Offset, 0}, Line);
-    UpdateLineLength(Buffer, Line, Size);
+}
+
+void RemoveLine(buffer *Buffer, usz Line)
+{
+    Buffer->Lines.Remove(Line);
 }
 
 i32 GetLineFromOffset(buffer *Buffer, usz Offset)
 {
     for (usz I = 0; I < Buffer->Lines.Count(); I++)
     {
-        if (Buffer->Lines.Get(I)->Offset <= Offset && Offset < Buffer->Lines.Get(I)->Offset + Buffer->Lines.Get(I)->Size)
+        line_segment *Line = Buffer->Lines.Get(I);
+        bool IsLastLine = I == Buffer->Lines.Count()-1;
+
+        if (Offset >= Line->Offset && (IsLastLine || Offset < Line->Offset+Line->Size))
         {
             return I;
         }
     }
-    return -1;
+
+    assert(false && "GetLineFromOffset: Offset not found");
+    return 0;
+}
+
+virtual_cursor GetVirtualCursor(buffer *Buffer, usz Offset)
+{
+    virtual_cursor Result = {};
+    Result.Line = GetLineFromOffset(Buffer, Offset);
+    Result.Column = Offset - Buffer->Lines.Get(Result.Line)->Offset;
+    return Result;
 }
 
 void UpdateLines(buffer *Buffer, buffer_edit Edit)
 {
     if (Edit.Type == buffer_edit_type::Insert)
     {
-        usz Offset = Edit.At.Index;
+        usz Offset = Buffer->SanitizeCursor(Edit.At).Index;
         usz Length = Edit.Length;
 
         i32 Line = GetLineFromOffset(Buffer, Offset);
+
+        i32 ChunkStart = 0;
 
         for (usz I = 0; I < Edit.Data.Size; I++)
         {
             // TODO: Update size of the line
             if (Edit.Data.Data[I] == '\n')
             {
-                InsertLineAt(Buffer, Line, I+1);
+                UpdateLineLength(Buffer, Line, I+1-ChunkStart);
+                ChunkStart = I+1;
+                InsertLineAt(Buffer, Line+1);
                 Line++;
+                I++;
+            }
+        }
+
+        UpdateLineLength(Buffer, Line, Edit.Data.Size-ChunkStart);
+    }
+    else if (Edit.Type == buffer_edit_type::Remove)
+    {
+        usz Offset = Buffer->SanitizeCursor(Edit.At).Index;
+        usz Length = Edit.Length;
+
+        virtual_cursor Start = GetVirtualCursor(Buffer, Offset);
+        virtual_cursor End = GetVirtualCursor(Buffer, Offset+Length);
+
+        if (Start.Line == End.Line)
+        {
+            UpdateLineLength(Buffer, Start.Line, -Length);
+        }
+        else
+        {
+            i32 FirstLineSize = Buffer->Lines.Get(Start.Line)->Size;
+            i32 LastLineSize = Buffer->Lines.Get(End.Line)->Size;
+
+            UpdateLineLength(Buffer, Start.Line, -(FirstLineSize-Start.Column) + (LastLineSize-End.Column));
+
+            for (usz I = Start.Line+1; I <= End.Line; I++)
+            {
+                RemoveLine(Buffer, I);
             }
         }
     }
@@ -284,10 +349,11 @@ void UpdateLines(buffer *Buffer, buffer_edit Edit)
 
 buffer_cursor buffer::DoEdit(buffer_edit Edit)
 {
+    Edit = SanitizeEdit(this, Edit);
+    UpdateLines(this, Edit);
+
     if (Edit.Type == buffer_edit_type::Insert)
     {
-        Edit.At = SanitizeCursor(Edit.At);
-
         usz StartOffset = Add.Size;
 
         Add.Append(Edit.Data);
@@ -302,16 +368,11 @@ buffer_cursor buffer::DoEdit(buffer_edit Edit)
     }
     else if (Edit.Type == buffer_edit_type::Remove)
     {
-        buffer_cursor At1 = SanitizeCursor(Edit.At);
-        buffer_cursor At2 = SanitizeCursor({ (i64)(Edit.At.Index+Edit.Length) });
+        _PieceTable_Remove(&PieceTable, Edit.At.Index, Edit.Length);
 
-        i32 Length = At2.Index-At1.Index;
+        Size -= Edit.Length;
 
-        _PieceTable_Remove(&PieceTable, At1.Index, Length);
-
-        Size -= Length;
-
-        return At1;
+        return { (i64)(Edit.At.Index) };
     }
 
     return {};
@@ -377,4 +438,12 @@ void PrintBufferPieceTable(buffer *Buffer)
         );
     }
     printf("===== END PIECE TABLE =====\n");
+}
+
+void PrintLineLengths(buffer *Buffer)
+{
+    for (usz I = 0; I < Buffer->Lines.Count(); I++)
+    {
+        printf("Line %zu: (ofs:%zu, size:%zu)\n", I, Buffer->Lines.Get(I)->Offset, Buffer->Lines.Get(I)->Size);
+    }
 }

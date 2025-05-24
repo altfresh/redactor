@@ -17,13 +17,7 @@ struct text_object
 
     type Type;
     str Text;
-};
-
-struct virtual_cursor
-{
-    i32 Line;
-    i32 Column;
-};
+};  
 
 struct text_engine_graphics
 {
