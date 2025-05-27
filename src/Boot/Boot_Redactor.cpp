@@ -477,8 +477,6 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->ExtensionHost.LoadDirectory("extensions"_s);
     AppState->Editor.Create();
 
-    str_builder SB = AppState->Editor.Buffer.ToStrBuilder();
-
     SDL_SetWindowHitTest(AppState->Window, HitTest, AppState);
 
     SDL_Log("argc: %d\n", argc);
@@ -546,15 +544,14 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
         AppState->Editor.Insert(str::FromCStr(event->text.text));
     }
 
-    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_LEFT)
-    {
-        AppState->Editor.MoveCursor(-1);
-    }
-
-    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_RIGHT)
-    {
-        AppState->Editor.MoveCursor(1);
-    }
+    if (event->type == SDL_EVENT_KEY_DOWN)
+        switch (event->key.key)
+        {
+        case SDLK_LEFT:  AppState->Editor.MoveCursor(-1, 0); break;
+        case SDLK_RIGHT: AppState->Editor.MoveCursor( 1, 0); break;
+        case SDLK_UP:    AppState->Editor.MoveCursor( 0,-1); break;
+        case SDLK_DOWN:  AppState->Editor.MoveCursor( 0, 1); break;
+        }
 
     AppState->Scale = Math::Clamp(AppState->Scale, 0.25f, 10.0f);
     

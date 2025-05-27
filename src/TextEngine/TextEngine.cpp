@@ -67,19 +67,7 @@ text_engine_graphics CreateGraphics(resource_pack Resources, text_engine_view_in
     Graphics.LineHeight = FontHeight;
     Graphics.LineColumnWidth = GetTextSize(Resources, ViewInfo.FontId, "M"_s).x * 5 + 20;
     Graphics.ViewBox = ViewInfo.ViewBox;
-
-    for (usz I = 0; I < ViewInfo.Buffer.Size && I < ViewInfo.Cursor.Index; I++)
-    {
-        if (ViewInfo.Buffer.Data[I] == '\n')
-        {
-            Graphics.Cursor.Line++;
-            Graphics.Cursor.Column = 0;
-        }
-        else
-        {
-            Graphics.Cursor.Column++;
-        }
-    }
+    Graphics.Cursor = ViewInfo.Cursor;
 
     return Graphics;
 }

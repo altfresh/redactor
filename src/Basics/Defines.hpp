@@ -117,6 +117,11 @@ namespace Math
         }
         return value;
     }
+
+    static inline constexpr bool InArrayBounds(usz Value, usz Length)
+    {
+        return Value < Length;
+    }
 };
 
 #endif

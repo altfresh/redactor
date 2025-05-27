@@ -1,449 +1,371 @@
-#include "Buffer.hpp"
-#include "Basics/StrBuilder.hpp"
-#include <stdio.h>
-#include <assert.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include "buffer.hpp"
+#include "Basics/Utf8.hpp"
 
-struct piece_table_index
-{
-    usz PieceIndex;
-    usz PieceOffset; // starting offset into the buffer
-};
+#define LINE_REALLOC_PERIOD 1024
+#define LINES_REALLOC_PERIOD 32
 
-struct fracture_piece_table_index
+static void AddLine(buffer *Buffer)
 {
-    piece_table_index Pre;
-    piece_table_index Post;
-};
-
-static buffer_piece_table _PieceTable_Create()
-{
-    buffer_piece_table Result = {};
-    return Result;
+    if (Buffer->LineCount % LINES_REALLOC_PERIOD == 0)
+    {
+        Buffer->Lines = (buffer_line *)realloc(Buffer->Lines, sizeof(buffer_line)*(Buffer->LineCount+LINES_REALLOC_PERIOD));
+    }
+    Buffer->LineCount += 1;
 }
 
-static void _PieceTable_Destroy(buffer_piece_table *PieceTable)
+static void InsertLine(buffer *Buffer, int At)
 {
-    PieceTable->Pieces.Destroy();
+    AddLine(Buffer);
+    memmove(Buffer->Lines+At+1, Buffer->Lines+At, sizeof(buffer_line)*(Buffer->LineCount-At-1));
+    Buffer->Lines[At].Data = (char *)calloc(1, LINE_REALLOC_PERIOD+1 /* plus sentinel */);
+    Buffer->Lines[At].Length = 0;
+    Buffer->Lines[At].Size = 0;
 }
 
-// Converts an index in the buffer to an index in the piece table
-static piece_table_index _PieceTable_Index(buffer_piece_table *PieceTable, usz OffsetAt)
+static void RemoveLine(buffer *Buffer, int At)
 {
-    piece_table_index Result = {};
-    usz Offset = 0;
-    for (usz I = 0; I < PieceTable->Pieces.Count(); I++)
-    {
-        buffer_piece *Piece = PieceTable->Pieces.Get(I);
-        Result.PieceIndex = I;
-        Result.PieceOffset = Offset;
-        Offset += Piece->Length;
-        if (Offset >= OffsetAt)
-        {
-            break;
-        }
-    }
-    return Result;
+    free(Buffer->Lines[At].Data);
+    memmove(Buffer->Lines+At, Buffer->Lines+At+1, sizeof(buffer_line)*(Buffer->LineCount-At-1));
+    Buffer->LineCount -= 1;
 }
 
-// Converts an index in the buffer to an index in the piece table
-static piece_table_index _PieceTable_Index2(buffer_piece_table *PieceTable, usz OffsetAt)
+static void LinePutAt(buffer_line *Line, int At, int c)
 {
-    piece_table_index Result = {};
-    usz Offset = 0;
-    for (usz I = 0; I < PieceTable->Pieces.Count(); I++)
-    {
-        buffer_piece *Piece = PieceTable->Pieces.Get(I);
-        Result.PieceIndex = I;
-        Result.PieceOffset = Offset;
-        Offset += Piece->Length;
-        if (Offset > OffsetAt)
-        {
-            break;
-        }
-    }
-    return Result;
+    if (Line->Size % LINE_REALLOC_PERIOD == 0)
+        Line->Data = (char *)realloc(Line->Data, Line->Size+LINE_REALLOC_PERIOD+1);
+    memmove(Line->Data+At+1, Line->Data+At, Line->Size-At);
+    Line->Data[At] = c;
+    Line->Data[++Line->Size] = 0;
 }
 
-void _PieceTable_Insert(buffer_piece_table *PieceTable, buffer_piece Piece, usz Offset)
+static void LineWriteAt(buffer_line *Line, int At, const char *s) 
 {
-    piece_table_index TBLIndex = _PieceTable_Index(PieceTable, Offset);
-    buffer_piece *OtherPiece = PieceTable->Pieces.Get(TBLIndex.PieceIndex);
-
-    usz RelativeOffset = Offset - TBLIndex.PieceOffset;
-
-    // Extend the existing piece if that works
-    if (
-        OtherPiece->Type == Piece.Type
-        && Offset == TBLIndex.PieceOffset+OtherPiece->Length 
-        && Piece.Index == OtherPiece->Index+OtherPiece->Length
-    )
+    for (int i = 0; s[i]; i++)
     {
-        OtherPiece->Length += Piece.Length;
-        return;
+        LinePutAt(Line, At++, s[i]);
     }
-
-    usz OffsetPre = OtherPiece->Index;
-    usz LenPre = RelativeOffset;
-    usz OffsetPost = OffsetPre+LenPre;
-    usz LenPost = OtherPiece->Length - LenPre;
-
-    buffer_piece Pieces[3];
-    Pieces[0] = *OtherPiece;
-    Pieces[0].Index = OffsetPre;
-    Pieces[0].Length = LenPre;
-    Pieces[1] = Piece;
-    Pieces[2] = *OtherPiece;
-    Pieces[2].Index = OffsetPost;
-    Pieces[2].Length = LenPost;
-
-    PieceTable->Pieces.Remove(TBLIndex.PieceIndex);
-
-    usz Index = 0;
-    for (usz I = 0; I < 3; I++)
-    {
-        if (Pieces[I].Length > 0)
-        {
-            PieceTable->Pieces.Insert(Pieces[I], TBLIndex.PieceIndex+Index);
-            Index++;
-        }
-    }
+    Line->Length = Utf8::LengthCStr(Line->Data);
 }
 
-void _PieceTable_Remove(buffer_piece_table *PieceTable, usz Offset, usz Length)
+static buffer_cursor SanitizeCursor(buffer *Buffer, buffer_cursor Cursor)
 {
-    if (Offset + Length == 0)
+    if (Cursor.Line < 0)
+        Cursor.Line = 0;
+    else if (Cursor.Line >= Buffer->LineCount)
+        Cursor.Line = (int)(Buffer->LineCount-1);
+
+    usz Ulen = Utf8::LengthCStr(Buffer->Lines[Cursor.Line].Data);
+
+    if (Cursor.Column < 0)
+        Cursor.Column = 0;
+    else if (Cursor.Column > Ulen)
+        Cursor.Column = (int)Ulen;
+    return Cursor;
+}
+
+static buffer_range SwapRanges(buffer_range Range)
+{
+    buffer_cursor Temp;
+
+    if ((Range.From.Line > Range.To.Line) || 
+        ((Range.From.Line == Range.To.Line) && (Range.From.Column > Range.To.Column)))
     {
-        return;
+        Temp = Range.From;
+        Range.From = Range.To;
+        Range.To = Temp;
     }
+    return Range;
+}
 
-    piece_table_index From = _PieceTable_Index2(PieceTable, Offset);
-    piece_table_index To = _PieceTable_Index2(PieceTable, Offset+Length);
-
-    usz EndOffset = Offset+Length;
+static buffer_range SanitizeRange(buffer *Buffer, buffer_range Range)
+{
+    Range.From = SanitizeCursor(Buffer, Range.From);
+    Range.To = SanitizeCursor(Buffer, Range.To);
     
-    if (From.PieceIndex == To.PieceIndex)
-    {
-        buffer_piece *Piece = PieceTable->Pieces.Get(From.PieceIndex);
-
-        usz LenPre = Offset - From.PieceOffset;
-        usz LenPost = Piece->Length - LenPre - Length;
-
-        buffer_piece Pieces[2];
-
-        Pieces[0] = *Piece;
-        Pieces[0].Length = LenPre;
-        Pieces[1] = *Piece;
-        Pieces[1].Index = Offset+Length;
-        Pieces[1].Length = LenPost;
-        PieceTable->Pieces.Remove(From.PieceIndex);
-
-        usz Index = 0;
-        if (LenPre > 0)
-        {
-            PieceTable->Pieces.Insert(Pieces[0], From.PieceIndex+Index);
-            Index++;
-        }
-        if (LenPost > 0)
-        {
-            PieceTable->Pieces.Insert(Pieces[1], From.PieceIndex+Index);
-            Index++;
-        }
-    }
-    else
-    {
-        buffer_piece PieceFrom = *PieceTable->Pieces.Get(From.PieceIndex);
-        buffer_piece PieceTo = *PieceTable->Pieces.Get(To.PieceIndex);
-
-        PieceTable->Pieces.RemoveRange(From.PieceIndex, To.PieceIndex);
-
-        buffer_piece Pieces[2];
-        Pieces[0] = PieceFrom;
-        Pieces[0].Length = Offset-From.PieceOffset;
-        Pieces[1] = PieceTo;
-        Pieces[1].Index = Offset+Length;
-        Pieces[1].Length = PieceTo.Length-(Offset+Length-To.PieceOffset);
-
-        usz Index = 0;
-        if (Pieces[0].Length > 0)
-        {
-            PieceTable->Pieces.Insert(Pieces[0], From.PieceIndex+Index);
-            Index++;
-        }
-        if (Pieces[1].Length > 0)
-        {
-            PieceTable->Pieces.Insert(Pieces[1], From.PieceIndex+Index);
-            Index++;
-        }
-    }
-
-    if (PieceTable->Pieces.Count() == 0)
-    {
-        PieceTable->Pieces.Append({buffer_piece_type::Original, 0, 0});
-    }
+    Range = SwapRanges(Range);
+    return Range;
 }
 
-
-void _PrintEdit(buffer_edit Edit)
+static buffer_cursor UtifyCursor(buffer *Buffer, buffer_cursor Cursor)
 {
-    printf("DoEdit: %d %zu %zu", (int)Edit.Type, Edit.At.Index, Edit.Length);
-    if (Edit.Type == buffer_edit_type::Insert)
-    {
-        printf(" (%s)\n", Edit.Data.Data);
-    }
-    else if (Edit.Type == buffer_edit_type::Remove)
-    {
-        printf(" (remove)\n");
-    }
+    const char *Line = Buffer->Lines[Cursor.Line].Data;
+    const char *LineOriginal = Line;
+    usz max = Buffer->Lines[Cursor.Line].Size;
+
+    while (Cursor.Column-- && Utf8::NextCStr(&Line, &max)) 
+        ;
+
+    Cursor.Column = (int)(Line - LineOriginal);
+    return Cursor;
 }
 
-buffer buffer::Create()
+// Gives correct offsets from UTF-8 text
+static buffer_range UtifyRange(buffer *Buffer, buffer_range Range)
 {
-    return buffer::CreateFromStr(""_s);
-}
-
-buffer buffer::CreateFromStr(str Str)
-{
-    buffer Result = {};
-    Result.Original = str_builder::Create();
-    Result.Add = str_builder::Create();
-    Result.PieceTable = _PieceTable_Create();
-    Result.Lines = vec<line_segment>::Create();
-    Result.Lines.Append({0, Str.Size});
-    Result.Original.Append(Str);
-    Result.PieceTable.Pieces = vec<buffer_piece>::Create();
-    Result.PieceTable.Pieces.Append({buffer_piece_type::Original, 0, Str.Size});
-    Result.Size = Str.Size;
-    return Result;
-}
-
-void buffer::Destroy()
-{
-    Original.Destroy();
-    Add.Destroy();
-    _PieceTable_Destroy(&PieceTable);
-}
-
-buffer_edit SanitizeEdit(buffer *Buffer, buffer_edit Edit)
-{
-    if (Edit.Type == buffer_edit_type::Insert)
-    {
-        Edit.At = Buffer->SanitizeCursor(Edit.At);
-    }
-    else if (Edit.Type == buffer_edit_type::Remove)
-    {
-        buffer_cursor At1 = Buffer->SanitizeCursor(Edit.At);
-        buffer_cursor At2 = Buffer->SanitizeCursor({ (i64)(Edit.At.Index+Edit.Length) });
-        Edit.At = At1;
-        Edit.Length = At2.Index-At1.Index;
-    }
-    return Edit;
-}
-
-void UpdateLineLength(buffer *Buffer, usz Line, i32 Delta)
-{
-    Buffer->Lines.Get(Line)->Size += Delta;
-
-    for (usz I = Line+1; I < Buffer->Lines.Count(); I++)
-    {
-        Buffer->Lines.Get(I)->Offset += Delta;
-    }
-}
-
-void InsertLineAt(buffer *Buffer, usz Line)
-{
-    usz Offset = 0;
-    if (Line == 0)
-    {
-        Offset = 0;
-    }
-    else
-    {
-        Offset = Buffer->Lines.Get(Line-1)->Offset+Buffer->Lines.Get(Line-1)->Size;
-    }
-
-    Buffer->Lines.Insert({Offset, 0}, Line);
-}
-
-void RemoveLine(buffer *Buffer, usz Line)
-{
-    Buffer->Lines.Remove(Line);
-}
-
-i32 GetLineFromOffset(buffer *Buffer, usz Offset)
-{
-    for (usz I = 0; I < Buffer->Lines.Count(); I++)
-    {
-        line_segment *Line = Buffer->Lines.Get(I);
-        bool IsLastLine = I == Buffer->Lines.Count()-1;
-
-        if (Offset >= Line->Offset && (IsLastLine || Offset < Line->Offset+Line->Size))
-        {
-            return I;
-        }
-    }
-
-    assert(false && "GetLineFromOffset: Offset not found");
-    return 0;
-}
-
-virtual_cursor GetVirtualCursor(buffer *Buffer, usz Offset)
-{
-    virtual_cursor Result = {};
-    Result.Line = GetLineFromOffset(Buffer, Offset);
-    Result.Column = Offset - Buffer->Lines.Get(Result.Line)->Offset;
-    return Result;
-}
-
-void UpdateLines(buffer *Buffer, buffer_edit Edit)
-{
-    if (Edit.Type == buffer_edit_type::Insert)
-    {
-        usz Offset = Buffer->SanitizeCursor(Edit.At).Index;
-        usz Length = Edit.Length;
-
-        i32 Line = GetLineFromOffset(Buffer, Offset);
-
-        i32 ChunkStart = 0;
-
-        for (usz I = 0; I < Edit.Data.Size; I++)
-        {
-            // TODO: Update size of the line
-            if (Edit.Data.Data[I] == '\n')
-            {
-                UpdateLineLength(Buffer, Line, I+1-ChunkStart);
-                ChunkStart = I+1;
-                InsertLineAt(Buffer, Line+1);
-                Line++;
-                I++;
-            }
-        }
-
-        UpdateLineLength(Buffer, Line, Edit.Data.Size-ChunkStart);
-    }
-    else if (Edit.Type == buffer_edit_type::Remove)
-    {
-        usz Offset = Buffer->SanitizeCursor(Edit.At).Index;
-        usz Length = Edit.Length;
-
-        virtual_cursor Start = GetVirtualCursor(Buffer, Offset);
-        virtual_cursor End = GetVirtualCursor(Buffer, Offset+Length);
-
-        if (Start.Line == End.Line)
-        {
-            UpdateLineLength(Buffer, Start.Line, -Length);
-        }
-        else
-        {
-            i32 FirstLineSize = Buffer->Lines.Get(Start.Line)->Size;
-            i32 LastLineSize = Buffer->Lines.Get(End.Line)->Size;
-
-            UpdateLineLength(Buffer, Start.Line, -(FirstLineSize-Start.Column) + (LastLineSize-End.Column));
-
-            for (usz I = Start.Line+1; I <= End.Line; I++)
-            {
-                RemoveLine(Buffer, I);
-            }
-        }
-    }
-}
-
-buffer_cursor buffer::DoEdit(buffer_edit Edit)
-{
-    Edit = SanitizeEdit(this, Edit);
-    UpdateLines(this, Edit);
-
-    if (Edit.Type == buffer_edit_type::Insert)
-    {
-        usz StartOffset = Add.Size;
-
-        Add.Append(Edit.Data);
-
-        buffer_piece Piece = { buffer_piece_type::Add, StartOffset, Edit.Length };
-
-        _PieceTable_Insert(&PieceTable, Piece, Edit.At.Index);
-
-        Size += Edit.Length;
-
-        return { (i64)(Edit.At.Index+Edit.Length) };
-    }
-    else if (Edit.Type == buffer_edit_type::Remove)
-    {
-        _PieceTable_Remove(&PieceTable, Edit.At.Index, Edit.Length);
-
-        Size -= Edit.Length;
-
-        return { (i64)(Edit.At.Index) };
-    }
-
-    return {};
+    Range.From = UtifyCursor(Buffer, Range.From);
+    Range.To   = UtifyCursor(Buffer, Range.To);
+    return Range;
 }
 
 buffer_range buffer::SanitizeRange(buffer_range Range)
 {
-    Range.Start = SanitizeCursor(Range.Start);
-    Range.End = SanitizeCursor(Range.End);
-    return Range;
+    return ::SanitizeRange(this, Range);
 }
 
-buffer_cursor buffer::SanitizeCursor(buffer_cursor Cursor)  
+buffer_cursor buffer::SanitizeCursor(buffer_cursor Cursor)
 {
-    if (Cursor.Index < 0)
-    {
-        Cursor.Index = 0;
-    }
-    else if ((usz)Cursor.Index > Size)
-    {
-        Cursor.Index = Size;
-    }
-    return Cursor;
+    return ::SanitizeCursor(this, Cursor);
 }
 
-str_builder buffer::ToStrBuilder()
+buffer_range buffer::NormalizeRange(buffer_range Range) 
 {
-    str_builder Result = str_builder::Create();
-    for (usz I = 0; I < PieceTable.Pieces.Count(); I++)
+    return SwapRanges(Range);
+}
+
+bool buffer::CursorsEqual(buffer_cursor a, buffer_cursor b)
+{
+    return a.Line == b.Line && a.Column == b.Column;
+}
+
+bool buffer::RangeEmpty(buffer_range Range)
+{
+    return buffer::CursorsEqual(Range.From, Range.To);
+}
+
+static void EraseFromLine(buffer_line *Line, int From, int To)
+{
+    memmove(Line->Data+From, Line->Data+To, Line->Size-To);
+    Line->Size -= To-From;
+    Line->Data[Line->Size] = 0;
+    Line->Length = Utf8::LengthCStr(Line->Data);
+}
+
+buffer_cursor buffer::Remove(buffer_range Range)
+{
+    if (buffer::CursorsEqual(Range.From, Range.To))
     {
-        buffer_piece *Piece = PieceTable.Pieces.Get(I);
-        if (Piece->Type == buffer_piece_type::Add)
+        Range.From = buffer::MoveCursor(Range.From, -1, 0);
+    }
+
+    this->Dirty = true;
+    buffer_range ReturnRange = SanitizeRange(Range);
+    Range = UtifyRange(this, ReturnRange);
+    if (Range.From.Line == Range.To.Line)
+    {
+        EraseFromLine(&this->Lines[Range.From.Line], Range.From.Column, Range.To.Column);
+    }
+    else
+    {
+        this->Lines[Range.From.Line].Data[Range.From.Column] = 0;
+        this->Lines[Range.From.Line].Size = Range.From.Column;
+        LineWriteAt(&this->Lines[Range.From.Line], Range.From.Column, this->Lines[Range.To.Line].Data+Range.To.Column);
+        this->Lines[Range.From.Line].Length = Utf8::LengthCStr(this->Lines[Range.From.Line].Data);
+
+        for (int i = Range.From.Line+1; i <= Range.To.Line; ++i)
         {
-            Result.Append({Add.Data+Piece->Index, Piece->Length});
+            RemoveLine(this, Range.From.Line+1);
+        }
+    }
+    return ReturnRange.From;
+}
+
+// FIXME: SLOW!
+static buffer_cursor BufferInsert2(buffer *Buffer, buffer_cursor Cursor, const char *Text, int Alignment)
+{
+    Buffer->Dirty = true;
+    buffer_cursor TestCursor = SanitizeCursor(Buffer, Cursor);
+    Cursor = UtifyCursor(Buffer, TestCursor);
+    usz sl = Utf8::LengthCStr(Text);
+    char c;
+    while ((c = *Text++))
+    {
+        if (c == '\r')
+        {
+            // Temporary?
+            sl -= 1;
+        }
+        else if (c == '\n')
+        {
+            int pl = Cursor.Line;
+            char *Tail = Buffer->Lines[Cursor.Line].Data+Cursor.Column;
+            InsertLine(Buffer, ++Cursor.Line);
+            LineWriteAt(&Buffer->Lines[Cursor.Line], 0, Tail);
+            Buffer->Lines[pl].Data[Cursor.Column] = 0;
+            Buffer->Lines[pl].Size = Cursor.Column;
+            Buffer->Lines[pl].Length = Utf8::LengthCStr(Buffer->Lines[pl].Data);
+            Cursor.Column = 0;
+            sl = Utf8::LengthCStr(Text);
+        }
+        else if (c == '\t')
+        {
+            char s[] = { ' ', 0 };
+            for (int j = 0; j < Alignment; j++)
+            {
+                LineWriteAt(&Buffer->Lines[Cursor.Line], Cursor.Column++, s);
+            }
         }
         else
         {
-            Result.Append({Original.Data+Piece->Index, Piece->Length});
+            char s[] = {c, 0};
+            LineWriteAt(&Buffer->Lines[Cursor.Line], Cursor.Column++, s);
         }
     }
-    return Result;
+    
+    return Cursor;
+}
+
+buffer_cursor buffer::Insert(buffer_cursor Cursor, str Str)
+{
+    char *Copy = (char*)malloc(Str.Size+1);
+    memcpy(Copy, Str.Data, Str.Size);
+    Copy[Str.Size] = 0;
+
+    return BufferInsert2(this, Cursor, Copy, 8);
+}
+
+static usz RangeLength(buffer *Buffer, buffer_range Range)
+{
+    if (Range.From.Line == Range.To.Line)
+    {
+        return Range.To.Column - Range.From.Column;
+    }
+    else
+    {
+        usz Length = Buffer->Lines[Range.From.Line].Size-Range.From.Column+Range.To.Column;
+        for (int i = Range.From.Line+1; i < Range.To.Line; i++)
+        {
+            Length += Buffer->Lines[i].Size;
+        }
+        return Length;
+    }
+}
+
+// FIXME: This function is atrocious
+str buffer::GetRange(buffer_range Range)
+{
+    int Overline = SwapRanges(Range).To.Line > this->LineCount;
+    Range = UtifyRange(this, this->SanitizeRange(Range));
+
+    usz RangeLen = RangeLength(this, Range);
+    usz BufLen = RangeLen+(Range.To.Line-Range.From.Line)+2;
+    char *Buf = (char *)malloc(BufLen);
+    *Buf = 0;
+    char *Cur = Buf;
+    
+    if (Range.From.Line == Range.To.Line)
+    {
+        Cur = strncat(Buf, this->Lines[Range.From.Line].Data+Range.From.Column, RangeLen);
+    }
+    else 
+    {
+        Cur = strcat(Cur, this->Lines[Range.From.Line].Data+Range.From.Column);
+        Cur = strcat(Cur, "\n");
+
+        for (int i = Range.From.Line+1; i < Range.To.Line; ++i) {
+            Cur = strcat(Cur, this->Lines[i].Data);
+            Cur = strcat(Cur, "\n");
+        }
+        Cur = strncat(Cur, this->Lines[Range.To.Line].Data, Range.To.Column);
+    }
+    if (Overline) 
+        Buf[BufLen-2] = '\n'; 
+    Buf[BufLen-1] = 0; 
+    return {(u8*)Buf, strlen(Buf)};
+}
+
+int buffer::GetChar(buffer_cursor At)
+{
+    if (At.Line < 0)
+        return 0;
+    else if (At.Line >= this->LineCount)
+        return 0;
+    else if (At.Column < 0)
+        return 0;
+    else if (At.Column == this->Lines[At.Line].Size)
+    {
+        // NOTE: We shouldn't report a newline on the last line.
+        if (At.Line == this->LineCount-1)
+            return 0;
+        else
+            return '\n';
+    }
+    else if (At.Column > this->Lines[At.Line].Size)
+        return 0;
+    At = UtifyCursor(this, At);
+    usz Max = this->Lines[At.Line].Size-At.Column;
+    const char *l = &this->Lines[At.Line].Data[At.Column];
+    return Utf8::NextCStr(&l, &Max);
+}
+
+buffer buffer::Create() 
+{
+    buffer Buffer = { 0 };
+    InsertLine(&Buffer, 0);
+    return Buffer;
+}
+
+buffer_cursor BufferMoveCursor_(buffer *Buffer, buffer_cursor Cursor, int Hor, int Ver) 
+{
+    Cursor = SanitizeCursor(Buffer, Cursor);
+    if (Cursor.Column == 0 && Hor < 0 && Cursor.Line > 0)
+    {
+        Cursor.Line--;
+        Cursor.Column = (int)Buffer->Lines[Cursor.Line].Length;
+        return BufferMoveCursor_(Buffer, Cursor, Hor+1, 0);
+    }
+    else if (Cursor.Line < Buffer->LineCount-1 && Cursor.Column >= Buffer->Lines[Cursor.Line].Length && Hor > 0)
+    {
+        Cursor.Line++;
+        Cursor.Column = 0;
+        return BufferMoveCursor_(Buffer, Cursor, Hor-1, 0);
+    }
+    else
+    {
+        Cursor.Column += Hor;
+        Cursor.Line += Ver;
+        return SanitizeCursor(Buffer, Cursor);
+    }
+}
+
+buffer_cursor buffer::MoveCursor(buffer_cursor Cursor, int Hor, int Ver) 
+{
+    return BufferMoveCursor_(this, Cursor, Hor, Ver);
 }
 
 bool buffer::IsValid()
 {
-    // TODO: Not a good check, but it's good enough for now
-    return this->PieceTable.Pieces.Count() > 0;
+    return this->LineCount > 0;
 }
 
-void PrintBufferPieceTable(buffer *Buffer)
+void buffer::Destroy()
 {
-    printf("===== BEGIN PIECE TABLE =====\n");
-    for (usz I = 0; I < Buffer->PieceTable.Pieces.Count(); I++)
-    {
-        buffer_piece *Piece = Buffer->PieceTable.Pieces.Get(I);
-        printf("Piece %zu: %s Idx:%zu Len:%zu '%.*s'\n", 
-            I, 
-            Piece->Type == buffer_piece_type::Add ? "Add" : "Original", 
-            Piece->Index, 
-            Piece->Length, 
-            (int)Piece->Length, 
-            Piece->Type == buffer_piece_type::Add ? (Buffer->Add.Data+Piece->Index) : (Buffer->Original.Data+Piece->Index)
-        );
-    }
-    printf("===== END PIECE TABLE =====\n");
+    for (int i = 0; i < this->LineCount; i += 1)
+        free(this->Lines[i].Data);
+    free(this->Lines);
 }
 
-void PrintLineLengths(buffer *Buffer)
+
+int buffer::LineLength(int Line)
 {
-    for (usz I = 0; I < Buffer->Lines.Count(); I++)
+    if (Line >= 0 && Line < this->LineCount)
     {
-        printf("Line %zu: (ofs:%zu, size:%zu)\n", I, Buffer->Lines.Get(I)->Offset, Buffer->Lines.Get(I)->Size);
+        return (int)Utf8::LengthCStr(this->Lines[Line].Data);
     }
+    else
+    {
+        return 0;
+    }
+}
+
+int buffer::CursorCmp(buffer_cursor a, buffer_cursor b)
+{
+    if (a.Line == b.Line && a.Column == b.Column)
+        return 0;
+    else if ((a.Line == b.Line && a.Column < b.Column) || (a.Line < b.Line))
+        return -1;
+    else
+        return 1;
 }

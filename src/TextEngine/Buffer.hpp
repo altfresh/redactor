@@ -1,105 +1,59 @@
-#ifndef REDACTOR_BUFFER_HPP
-#define REDACTOR_BUFFER_HPP
+#ifndef RED_BUFFER_H
+#define RED_BUFFER_H
 
 #include "Basics/Defines.hpp"
-#include "Basics/Vec.hpp"
-#include "Basics/StrBuilder.hpp"
-
-enum class buffer_piece_type
-{
-    Add,
-    Original
-};
-
-struct buffer_piece
-{
-    buffer_piece_type Type;
-    usz Index;
-    usz Length;
-};
-
-struct buffer_piece_table
-{
-    vec<buffer_piece> Pieces;
-};
 
 struct buffer_cursor
 {
-    i64 Index;
+    int Line;
+    int Column;
 };
 
 struct buffer_range
 {
-    buffer_cursor Start;
-    buffer_cursor End;
+    buffer_cursor From;
+    buffer_cursor To;
 };
 
-enum class buffer_edit_type
+struct buffer_line
 {
-    Insert,
-    Remove
-};
-
-struct buffer_edit
-{
-    buffer_edit_type Type;
-    buffer_cursor At;
-    usz Length;
-    str Data;
-
-    static inline buffer_edit Insert(buffer_cursor At, str Data)
-    {
-        buffer_edit Edit = {};
-        Edit.Type = buffer_edit_type::Insert;
-        Edit.At = At;
-        Edit.Data = Data;
-        Edit.Length = Data.Size;
-        return Edit;
-    }
-
-    static inline buffer_edit Remove(buffer_cursor At, usz Length)
-    {
-        buffer_edit Edit = {};
-        Edit.Type = buffer_edit_type::Remove;
-        Edit.At = At;
-        Edit.Length = Length;
-        return Edit;
-    }
-};
-
-struct line_segment
-{
-    usz Offset;
+    char *Data;
     usz Size;
-};
-
-struct virtual_cursor
-{
-    usz Column;
-    usz Line;
+    // UTF8 Length
+    usz Length;
 };
 
 struct buffer
 {
-    str_builder Original;
-    str_builder Add;
-    buffer_piece_table PieceTable;
-    usz Size;
-    vec<line_segment> Lines;
+    bool Dirty;
+    struct buffer_line *Lines;
+    usz LineCount;
 
-    static buffer Create();
-    static buffer CreateFromStr(str Str);
+    static struct buffer Create();
     void Destroy();
 
-    buffer_cursor DoEdit(buffer_edit Edit);
-    str_builder ToStrBuilder();
-
-    buffer_cursor SanitizeCursor(buffer_cursor Cursor);
     buffer_range SanitizeRange(buffer_range Range);
+    buffer_cursor SanitizeCursor(buffer_cursor Cursor);
+    buffer_range NormalizeRange(buffer_range Range);
+    buffer_cursor Remove(buffer_range Range);
+    buffer_cursor Insert(buffer_cursor Cursor, str Str);
+    buffer_cursor MoveCursor(buffer_cursor Cursor, int Hor, int Ver);
+    str GetRange(buffer_range Range);
+    int GetChar(buffer_cursor At);
+    int LineLength(int Line);
+
     bool IsValid();
+
+    static bool CursorsEqual(buffer_cursor a, buffer_cursor b);
+    static bool RangeEmpty(buffer_range Range);
+    // no sanitzing done, might return wrong result if not sanitized
+    static int CursorCmp(buffer_cursor a, buffer_cursor b);
 };
 
-void PrintBufferPieceTable(buffer *Buffer);
-void PrintLineLengths(buffer *Buffer);
+static inline buffer_range BufferRangeFromCursor(buffer_cursor Cursor)
+{
+    buffer_range range = { Cursor, Cursor };
+    return range;
+}
 
 #endif

@@ -7,7 +7,6 @@ struct doctor_state
 {
     strbuf StrBuf;
     vec<Doctor::log> Logs;
-
 };
 
 static doctor_state DoctorState;

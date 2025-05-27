@@ -48,6 +48,13 @@ static inline codepoint NextCStr(const char **const s_, usz *max)
     return c;
 }
 
+static inline codepoint NextCStrSkip(const char ** s_)
+{
+    usz Out = 0;
+    s_ += NextCStr(s_, &Out);
+    return Out;
+}
+
 static inline usz LengthCStr(const char *s)
 {
     usz len = 0;

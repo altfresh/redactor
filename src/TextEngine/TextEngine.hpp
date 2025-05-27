@@ -29,7 +29,7 @@ struct text_engine_graphics
     f32 LineColumnWidth;
     f32 LineHeight;
     rect ViewBox;
-    virtual_cursor Cursor;
+    buffer_cursor Cursor;
 };
 
 struct text_engine_view_info

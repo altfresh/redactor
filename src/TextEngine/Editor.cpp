@@ -1,5 +1,7 @@
 #include "Editor.hpp"
 #include "Buffer.hpp"
+#include "TextEngine/buffer.hpp"
+#include <cstdio>
 
 void editor::Create()
 {
@@ -7,7 +9,7 @@ void editor::Create()
     {
         Buffer.Destroy();
     }
-    Buffer = buffer::CreateFromStr(""_s);
+    Buffer = buffer::Create();
     Cursor = { 0 };
 }
 
@@ -17,14 +19,14 @@ void editor::CreateFromStr(str Str)
     {
         Buffer.Destroy();
     }
-    Buffer = buffer::CreateFromStr(Str);
-    Cursor = { 0 };
+    Buffer = buffer::Create();
+    Buffer.Insert({}, Str);
+    Cursor = {};
 }
 
-void editor::MoveCursor(i32 By)
+void editor::MoveCursor(i32 ByX, i32 ByY)
 {
-    Cursor.Index += By;
-    Cursor = Buffer.SanitizeCursor(Cursor);
+    Cursor = Buffer.MoveCursor(Cursor, ByX, ByY);
 }
 
 void editor::Destroy()
@@ -34,23 +36,21 @@ void editor::Destroy()
 
 void editor::Insert(str Text)
 {
-    Cursor = Buffer.DoEdit(buffer_edit::Insert(Cursor, Text));
-    PrintLineLengths(&Buffer);
+    Cursor = Buffer.Insert(Cursor, Text);
 }
 
 void editor::Remove()
 {
-    Cursor = Buffer.DoEdit(buffer_edit::Remove({Cursor.Index - 1}, 1));
-    PrintLineLengths(&Buffer);
+    Cursor = Buffer.Remove(BufferRangeFromCursor(Cursor));
 }
 
 void editor::Draw(graphics_builder &Gfx, resource_pack &Resources, rect Rect)
 {
-    str_builder Builder = Buffer.ToStrBuilder();
+    str Range = Buffer.GetRange({{}, {100000, 100000}});
 
     text_engine_view_info ViewInfo = { 0 };
     ViewInfo.FontId = "font.code"_s;
-    ViewInfo.Buffer = Builder.ToStr();
+    ViewInfo.Buffer = Range;
     ViewInfo.ViewBox = Rect;
     ViewInfo.Cursor = Cursor;
     ViewInfo.Scroll = 0;
@@ -58,5 +58,6 @@ void editor::Draw(graphics_builder &Gfx, resource_pack &Resources, rect Rect)
     text_engine_graphics Graphics = CreateGraphics(Resources, ViewInfo);
     RenderGraphics(Gfx, Resources, Graphics);
     DestroyGraphics(Graphics);
-    Builder.Destroy();
+
+    free(Range.Data);
 } 

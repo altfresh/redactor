@@ -34,7 +34,6 @@ static inline constexpr u64 Str(u64 Hash, str Str)
     }
     return Hash;
 }
-
 }
 
 #endif
