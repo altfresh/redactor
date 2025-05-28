@@ -33,6 +33,23 @@ typedef SDL_FPoint vector2d;
 typedef SDL_FRect rect;
 typedef uint32_t rgba;
 
+template <class t>
+struct option
+{
+    bool Ok;
+    t Value;
+
+    static inline constexpr option<t> no()
+    {
+        return { false };
+    }
+
+    static inline constexpr option<t> ok(t Value)
+    {
+        return { true, Value };
+    }
+};
+
 struct str
 {
     u8 *Data;

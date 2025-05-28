@@ -38,9 +38,14 @@ struct buffer
     buffer_cursor Remove(buffer_range Range);
     buffer_cursor Insert(buffer_cursor Cursor, str Str);
     buffer_cursor MoveCursor(buffer_cursor Cursor, int Hor, int Ver);
+    bool TryMoveCursor(buffer_cursor &Cursor, int Hor, int Ver);
     str GetRange(buffer_range Range);
     int GetChar(buffer_cursor At);
     int LineLength(int Line);
+    int CursorLineOffset(buffer_cursor Cursor);
+    buffer_range GetPreRange(buffer_cursor Cursor);
+    buffer_range GetPostRange(buffer_cursor Cursor);
+    buffer_range GetLineRange(i32 Line);
 
     bool IsValid();
 

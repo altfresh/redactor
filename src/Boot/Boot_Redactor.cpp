@@ -529,29 +529,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
         AppState->Scale -= 0.1;
     }
 
-    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_RETURN)
-    {
-        AppState->Editor.Insert("\n"_s);
-    }
-
-    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_BACKSPACE)
-    {
-        AppState->Editor.Remove();
-    }
-
-    if (event->type == SDL_EVENT_TEXT_INPUT)
-    {
-        AppState->Editor.Insert(str::FromCStr(event->text.text));
-    }
-
-    if (event->type == SDL_EVENT_KEY_DOWN)
-        switch (event->key.key)
-        {
-        case SDLK_LEFT:  AppState->Editor.MoveCursor(-1, 0); break;
-        case SDLK_RIGHT: AppState->Editor.MoveCursor( 1, 0); break;
-        case SDLK_UP:    AppState->Editor.MoveCursor( 0,-1); break;
-        case SDLK_DOWN:  AppState->Editor.MoveCursor( 0, 1); break;
-        }
+    AppState->Editor.Event(*event, AppState->Resources.Pack);
 
     AppState->Scale = Math::Clamp(AppState->Scale, 0.25f, 10.0f);
     
@@ -761,7 +739,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         
         if (Obj->Element->ID.Equals("editor"_s))
         {
-            AppState->Editor.Draw(GraphicsBuilder, AppState->Resources.Pack, Obj->Rect);
+            AppState->Editor.IsHovered = AppState->Focus.IsHovered(Obj->Element->Hash);
+            AppState->Editor.SetRect(Obj->Rect);
+            AppState->Editor.Draw(GraphicsBuilder, AppState->Resources.Pack);
         }
     }
 

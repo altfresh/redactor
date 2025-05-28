@@ -1,14 +1,90 @@
 #include "Editor.hpp"
 #include "Buffer.hpp"
+#include "SDL3/SDL_clipboard.h"
+#include "SDL3/SDL_events.h"
+#include "TextEngine/TextEngine.hpp"
 #include "TextEngine/buffer.hpp"
+#include <cctype>
 #include <cstdio>
+
+#define TODO_CUSTOM_TAB_SIZE 4
+
+auto GetViewInfo(editor &Editor) -> text_engine_view_info
+{
+    text_engine_view_info ViewInfo = {};
+    ViewInfo.FontId = "font.code"_s;
+    ViewInfo.Buffer = Editor.Buffer;
+    ViewInfo.ViewBox = Editor.Rect;
+    ViewInfo.Cursor = Editor.Cursor;
+    ViewInfo.Scroll = Editor.View.Scroll;
+    return ViewInfo;
+}
+
+void Paste(editor &Editor)
+{
+    char *Clipboard = SDL_GetClipboardText();
+    Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, str::FromCStr(Clipboard));
+    SDL_free(Clipboard);
+}
+
+void Copy(editor &Editor)
+{
+    buffer_range Range = Editor.Buffer.GetLineRange(Editor.Cursor.Line);
+    str Data = Editor.Buffer.GetRange(Range);
+    // TODO: Assuming str is null terminated
+    SDL_SetClipboardText((char*)Data.Data);
+}
+
+void Cut(editor &Editor)
+{
+    buffer_range Range = Editor.Buffer.GetLineRange(Editor.Cursor.Line);
+    str Data = Editor.Buffer.GetRange(Range);
+    // TODO: Assuming str is null terminated
+    SDL_SetClipboardText((char*)Data.Data);
+    Editor.Cursor = Editor.Buffer.Remove(Range);
+}
+
+void Tab(editor &Editor)
+{
+    i32 Count = TODO_CUSTOM_TAB_SIZE-(Editor.Cursor.Column%TODO_CUSTOM_TAB_SIZE);
+
+    while (Count--)
+        Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, " "_s);
+}
+
+void SkipWord(buffer &Buffer, buffer_cursor &Cursor, i32 Dir)
+{
+    int c;
+
+    if (Dir < 0)
+        Buffer.TryMoveCursor(Cursor, Dir, 0);
+
+    while ((c = Buffer.GetChar(Cursor), c != '\n' && std::isspace(c)))
+        if (!Buffer.TryMoveCursor(Cursor, Dir, 0))
+            break;
+
+    while ((c = Buffer.GetChar(Cursor), !std::isspace(c)))
+        if (!Buffer.TryMoveCursor(Cursor, Dir, 0))
+            break;
+    
+    if (Dir < 0 && std::isspace(Buffer.GetChar(Cursor)))
+        Cursor = Buffer.MoveCursor(Cursor, -Dir, 0);
+}
+
+void PrevWord(editor &Editor)
+{
+    SkipWord(Editor.Buffer, Editor.Cursor, -1);
+}
+
+void NextWord(editor &Editor)
+{
+    SkipWord(Editor.Buffer, Editor.Cursor, 1);
+}
 
 void editor::Create()
 {
     if (Buffer.IsValid())
-    {
         Buffer.Destroy();
-    }
     Buffer = buffer::Create();
     Cursor = { 0 };
 }
@@ -16,22 +92,76 @@ void editor::Create()
 void editor::CreateFromStr(str Str)
 {
     if (Buffer.IsValid())
-    {
         Buffer.Destroy();
-    }
     Buffer = buffer::Create();
     Buffer.Insert({}, Str);
     Cursor = {};
 }
 
-void editor::MoveCursor(i32 ByX, i32 ByY)
-{
-    Cursor = Buffer.MoveCursor(Cursor, ByX, ByY);
-}
-
 void editor::Destroy()
 {
     Buffer.Destroy();
+}
+
+bool editor::Event(SDL_Event &Event, resource_pack &Resources)
+{
+    if (!IsHovered)
+        return false;
+
+    switch (Event.type)
+    {
+    case SDL_EVENT_KEY_DOWN: 
+        if (Event.key.mod & SDL_KMOD_CTRL) {
+            if (Event.key.key == SDLK_V) {
+                Paste(*this);
+                return true;
+            } else if (Event.key.key == SDLK_LEFT) {
+                PrevWord(*this);
+                return true;
+            } else if (Event.key.key == SDLK_RIGHT) {
+                NextWord(*this);
+                return true;
+            } else if (Event.key.key == SDLK_C) {
+                Copy(*this);
+                return true;
+            } else if (Event.key.key == SDLK_X) {
+                Cut(*this);
+                return true;
+            }
+        } else {
+            switch (Event.key.key) {
+            case SDLK_LEFT:  MoveCursor(-1, 0); return true;
+            case SDLK_RIGHT: MoveCursor( 1, 0); return true;
+            case SDLK_UP:    MoveCursor( 0,-1); return true;
+            case SDLK_DOWN:  MoveCursor( 0, 1); return true;
+            case SDLK_RETURN: Insert("\n"_s); return true;
+            case SDLK_BACKSPACE: Remove(); return true;
+            case SDLK_TAB: Tab(*this); return true;
+            }
+        }
+        break;
+    case SDL_EVENT_TEXT_INPUT:
+        Insert(str::FromCStr(Event.text.text));
+        return true;
+    case SDL_EVENT_MOUSE_WHEEL:
+        View.Scroll -= Event.wheel.y * 20;
+        return true;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (Event.button.button == SDL_BUTTON_LEFT) {
+            auto ViewInfo = GetViewInfo(*this);
+            auto Result = TxtViewMap(ViewInfo, Resources, {Event.button.x, Event.button.y});
+            if (Result.Ok)
+                Cursor = Result.Value;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void editor::MoveCursor(i32 ByX, i32 ByY)
+{
+    Cursor = Buffer.MoveCursor(Cursor, ByX, ByY);
 }
 
 void editor::Insert(str Text)
@@ -44,20 +174,13 @@ void editor::Remove()
     Cursor = Buffer.Remove(BufferRangeFromCursor(Cursor));
 }
 
-void editor::Draw(graphics_builder &Gfx, resource_pack &Resources, rect Rect)
+void editor::SetRect(rect Rect)
 {
-    str Range = Buffer.GetRange({{}, {100000, 100000}});
+    this->Rect = Rect;
+}
 
-    text_engine_view_info ViewInfo = { 0 };
-    ViewInfo.FontId = "font.code"_s;
-    ViewInfo.Buffer = Range;
-    ViewInfo.ViewBox = Rect;
-    ViewInfo.Cursor = Cursor;
-    ViewInfo.Scroll = 0;
-
-    text_engine_graphics Graphics = CreateGraphics(Resources, ViewInfo);
-    RenderGraphics(Gfx, Resources, Graphics);
-    DestroyGraphics(Graphics);
-
-    free(Range.Data);
+void editor::Draw(graphics_builder &Gfx, resource_pack &Resources)
+{
+    auto ViewInfo = GetViewInfo(*this);
+    TxtViewDraw(ViewInfo, Gfx, Resources);
 } 

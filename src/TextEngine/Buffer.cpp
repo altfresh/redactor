@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "buffer.hpp"
 #include "Basics/Utf8.hpp"
+#include "TextEngine/Buffer.hpp"
 
 #define LINE_REALLOC_PERIOD 1024
 #define LINES_REALLOC_PERIOD 32
@@ -333,6 +334,43 @@ buffer_cursor BufferMoveCursor_(buffer *Buffer, buffer_cursor Cursor, int Hor, i
 buffer_cursor buffer::MoveCursor(buffer_cursor Cursor, int Hor, int Ver) 
 {
     return BufferMoveCursor_(this, Cursor, Hor, Ver);
+}
+
+buffer_range buffer::GetPreRange(buffer_cursor Cursor)
+{
+    buffer_range Result = {};
+    Result.From = Cursor;
+    Result.To = Cursor;
+    Result.From.Column = 0;
+    return Result;
+}
+
+buffer_range buffer::GetPostRange(buffer_cursor Cursor)
+{
+    Cursor = SanitizeCursor(Cursor);
+
+    buffer_range Result = {};
+    Result.From = Cursor;
+    Result.To = Cursor;
+    Result.From.Column = this->Lines[Cursor.Line].Length;
+    return Result;
+}
+
+auto buffer::GetLineRange(i32 Line) -> buffer_range
+{
+    buffer_range Result = {};
+    Result.From.Line = Line-1; 
+    Result.From.Column = 100000; 
+    Result.To.Line = Line; 
+    Result.To.Column = 100000;
+    return SanitizeRange(Result);
+}
+
+bool buffer::TryMoveCursor(buffer_cursor &Cursor, int Hor, int Ver)
+{
+    buffer_cursor PrevCursor = Cursor;
+    Cursor = BufferMoveCursor_(this, Cursor, Hor, Ver);
+    return !buffer::CursorsEqual(PrevCursor, Cursor);
 }
 
 bool buffer::IsValid()

@@ -1,9 +1,80 @@
 #include "TextEngine.hpp"
+#include "Basics/Defines.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "SDL3/SDL_oldnames.h"
 
-#define LINE_BUFFER_SIZE (1<<16)
-#define LINE_HEIGHT_SCALE 1.5
+#define LINE_BUFFER_SIZE    (1<<16)
+#define LINE_HEIGHT_SCALE   1.5
+#define LINE_NUMBER_PADDING 10
 
-vector2d GetTextSize(resource_pack Resources, str FontId, str Text)
+struct cursor_scr
+{
+    f32 X, Y0, Y1;
+};
+
+struct draw_info
+{
+    i32 FromLine;
+    i32 ToLine;
+    f32 OffsetY;
+    f32 LineHeight;
+
+    f32 NumberW;
+    rect TextViewBox;
+};
+
+struct buffer_range_iter
+{
+    buffer *Buffer;
+    buffer_range Range;
+    i32 Line;
+};
+
+auto BriBegin(buffer_range Range, buffer &Buffer) -> buffer_range_iter
+{
+    buffer_range_iter Result = {};
+    Result.Buffer = &Buffer;
+    Result.Range = Range;
+    Result.Line = Range.From.Line;
+    return Result;
+}
+
+auto BriGoing(buffer_range_iter &Bri) -> bool
+{
+    return Bri.Line <= Bri.Range.To.Line;
+}
+
+auto BriNext(buffer_range_iter &Bri) -> buffer_range
+{
+    buffer_range Result;
+
+    if (Bri.Line > Bri.Range.To.Line)
+        return {};
+
+    if (Bri.Line == Bri.Range.From.Line)
+        Result = Bri.Buffer->GetPostRange(Bri.Range.From);
+    else if (Bri.Line == Bri.Range.From.Line)
+        Result = Bri.Buffer->GetPreRange(Bri.Range.To);
+    else
+        Result = Bri.Buffer->GetPostRange({Bri.Line, 0});
+
+    Bri.Line++;
+
+    return Result;
+}
+
+int GetCharWidth(resource_pack &Resources, str FontId, int Char)
+{
+    TTF_Font *Font = Resources.GetFont(FontId);
+    assert(Font != nullptr);
+
+    int Minx, Maxx, Miny, Maxy, Advance;
+    TTF_GetGlyphMetrics(Font, Char, &Minx, &Maxx, &Miny, &Maxy, &Advance);
+
+    return Advance;
+}
+
+vector2d GetTextSize(resource_pack &Resources, str FontId, str Text)
 {
     TTF_Font *Font = Resources.GetFont(FontId);
     assert(Font != nullptr);
@@ -18,116 +89,156 @@ vector2d GetTextSize(resource_pack Resources, str FontId, str Text)
     return {(float)W, TTF_GetFontSize(Font)};
 }
 
-vec<str> SplitTextIntoLines(strbuf StrBuf, str Text)
+static void GetVisibleLines(
+    resource_pack &Resources,
+    text_engine_view_info &Info,
+    i32 &From,
+    i32 &To,
+    f32 &Offset,
+    f32 &LineHeight)
 {
-    vec<str> Lines = vec<str>::Create();
+    TTF_Font *Font = Resources.GetFont(Info.FontId);
 
-    size_t LastNewline = 0;
+    LineHeight = TTF_GetFontSize(Font) * LINE_HEIGHT_SCALE;
+    From       = Math::Max<i32>(floor(Info.Scroll / LineHeight), 0);
+    To         = Math::Min<i32>(ceil((Info.Scroll + Info.ViewBox.h) / LineHeight), (Info.Buffer.LineCount-1));
+    // if scroll < 0 we want to have offset more than LineHeight
+    Offset     = Info.Scroll < 0 ? -Info.Scroll : -fmod(Info.Scroll, LineHeight);
+}
 
-    for(usz i = 0; i < Text.Size; i++)
-    {
-        char c = Text.Data[i];
-        if (c == '\n')
+static draw_info GetDrawInfo(text_engine_view_info &Info, resource_pack &Resources)
+{
+    char LastNumber[32] = { 0 };
+    snprintf(LastNumber, 32, "%03d\n", (int)Info.Buffer.LineCount);
+    f32 NumberW = GetTextSize(Resources, Info.FontId, str::FromCStr(LastNumber)).x;
+    f32 LinesStartX = NumberW + LINE_NUMBER_PADDING*3;
+
+    rect TextViewBox = {};
+    TextViewBox.x = LinesStartX + Info.ViewBox.x;
+    TextViewBox.y = Info.ViewBox.y;
+    TextViewBox.w = Info.ViewBox.w - LinesStartX;
+    TextViewBox.h = Info.ViewBox.h;
+
+    draw_info DrawInfo = {};
+    DrawInfo.TextViewBox = TextViewBox;
+    DrawInfo.NumberW = NumberW;
+    GetVisibleLines(Resources, Info, DrawInfo.FromLine, DrawInfo.ToLine, DrawInfo.OffsetY, DrawInfo.LineHeight);
+
+    return DrawInfo;
+}
+
+static void DrawTextAligned(
+    graphics_builder &Builder,
+    resource_pack &Resources,
+    str FontId,
+    str Text,
+    rgba Color,
+    rect Rect,
+    f32 AlignX,
+    f32 AlignY)
+{
+    vector2d Size = GetTextSize(Resources, FontId, Text);
+
+    Rect.x += (Rect.w - Size.x)*AlignX;
+    Rect.y += (Rect.h - Size.y)*AlignY;
+    Rect.w = Size.x;
+    Rect.h = Size.y;
+
+    Builder.AddText(FontId, Text, Color, Rect);
+}
+
+cursor_scr MapCur2Scr(text_engine_view_info &Info, resource_pack &Resources, draw_info DrawInfo, buffer_cursor Cursor)
+{
+    cursor_scr Result = {};
+    Result.X = DrawInfo.TextViewBox.x;
+    Result.Y0 = (-DrawInfo.FromLine + Cursor.Line) * DrawInfo.LineHeight + DrawInfo.TextViewBox.y + DrawInfo.OffsetY;
+    Result.Y1 = Result.Y0 + DrawInfo.LineHeight;
+
+    str Text = Info.Buffer.GetRange(Info.Buffer.GetPreRange(Cursor));
+    Result.X += GetTextSize(Resources, Info.FontId, Text).x;
+    free(Text.Data);
+
+    return Result;
+}
+
+auto MapPoint2Cur(text_engine_view_info &Info, resource_pack &Resources, draw_info DrawInfo, vector2d Point) -> option<buffer_cursor>
+{
+    if (!SDL_PointInRectFloat(&Point, &Info.ViewBox)) {
+        return option<buffer_cursor>::no();
+    }
+
+    Point.x -= DrawInfo.TextViewBox.x;
+    Point.y -= DrawInfo.TextViewBox.y;
+
+    f32 ViewY = Point.y - DrawInfo.OffsetY + DrawInfo.FromLine * DrawInfo.LineHeight;
+    f32 ViewX = 0;
+    i32 LineY = ViewY / DrawInfo.LineHeight;
+    i32 LineX = 0;
+
+    if (LineY < 0 || LineY >= Info.Buffer.LineCount)
+        return option<buffer_cursor>::no();
+
+    // TODO: Maybe do a binary search.
+    while (ViewX < Point.x && Info.Buffer.GetChar({LineY, LineX})) {
+        ViewX += GetCharWidth(Resources, Info.FontId, Info.Buffer.GetChar({LineY, LineX}));
+        LineX++;
+    }
+
+    return option<buffer_cursor>::ok({LineY, LineX});
+}
+
+f32 GetContentHeight(text_engine_view_info &Info, resource_pack &Resources)
+{
+    i32 From, To;
+    f32 LineHeight, Offset;
+    GetVisibleLines(Resources, Info, From, To, Offset, LineHeight);
+
+    return Info.Buffer.LineCount*LineHeight;
+}
+
+void TxtViewDraw(text_engine_view_info &Info, graphics_builder &Builder, resource_pack &Resources)
+{
+    draw_info DrawInfo = GetDrawInfo(Info, Resources);
+
+    Builder.BeginClip(Info.ViewBox);
+
+    Builder.AddRect(0xFFFFFF22, {Info.ViewBox.x + DrawInfo.NumberW + LINE_NUMBER_PADDING*2, Info.ViewBox.y, 1, Info.ViewBox.h});
+
+    for (i32 l = DrawInfo.FromLine; l <= DrawInfo.ToLine; l++) {
+        // Draw line number
         {
-            Lines.Append(StrBuf.AddStr(Text.SubStr(LastNewline, i)));
-            LastNewline = i + 1;
+            f32 X = Info.ViewBox.x + LINE_NUMBER_PADDING;
+            f32 Y = (l-DrawInfo.FromLine) * DrawInfo.LineHeight + DrawInfo.OffsetY + Info.ViewBox.y;
+            f32 W = DrawInfo.NumberW;
+            f32 H = DrawInfo.LineHeight;
+
+            char LineNumBuf[32];
+            snprintf(LineNumBuf, 32, "%d", l + 1);
+            str LineStr = str::FromCStr(LineNumBuf);
+
+            DrawTextAligned(Builder, Resources, Info.FontId, LineStr, 0xFFFFFFAA, {X, Y, W, H}, 1.0, 0.5);
+        }
+        // Draw text
+        {
+            f32 X = DrawInfo.TextViewBox.x;
+            f32 Y = (l-DrawInfo.FromLine) * DrawInfo.LineHeight + DrawInfo.OffsetY + DrawInfo.TextViewBox.y;
+            f32 W = DrawInfo.TextViewBox.w;
+            f32 H = DrawInfo.LineHeight;
+            str LineStr = {(u8*)Info.Buffer.Lines[l].Data, Info.Buffer.Lines[l].Size};
+
+            DrawTextAligned(Builder, Resources, Info.FontId, LineStr, 0xFFFFFFFF, {X, Y, W, H}, 0.0, 0.5);
         }
     }
 
-    if (LastNewline <= Text.Size)
-    {
-        Lines.Append(StrBuf.AddStr(Text.SubStr(LastNewline, Text.Size)));
-    }
- 
-    return Lines;
+    cursor_scr CursorScr = MapCur2Scr(Info, Resources, DrawInfo, Info.Cursor);
+
+    Builder.AddRect(0x8888FFFF, {CursorScr.X, CursorScr.Y0, 2, CursorScr.Y1-CursorScr.Y0});
+
+    Builder.EndClip();
 }
 
-vec<str> SubTable(vec<str> Table, i32 Start, i32 End)
+option<buffer_cursor> TxtViewMap(text_engine_view_info &Info, resource_pack &Resources, vector2d Point)
 {
-    vec<str> SubTable = vec<str>::Create();
-    for (i32 i = Start; i < End; i++)
-    {
-        SubTable.Append(*Table.Get(i));
-    }
-    return SubTable;
+    draw_info DrawInfo = GetDrawInfo(Info, Resources);
+    return MapPoint2Cur(Info, Resources, DrawInfo, Point);
 }
-
-text_engine_graphics CreateGraphics(resource_pack Resources, text_engine_view_info ViewInfo)
-{
-    TTF_Font *Font = Resources.GetFont(ViewInfo.FontId);
-    f32 FontHeight = TTF_GetFontSize(Font)*LINE_HEIGHT_SCALE;
-
-    text_engine_graphics Graphics = { 0 };
-    Graphics.FontId = ViewInfo.FontId;
-    Graphics.StrBuf = strbuf::Create(LINE_BUFFER_SIZE);
-    vec<str> Lines = SplitTextIntoLines(Graphics.StrBuf, ViewInfo.Buffer);
-    Graphics.LineStart = Math::Max((i32)0, (i32)floor(ViewInfo.Scroll/FontHeight));
-    Graphics.LineEnd = Math::Min((i32)Lines.Count(), (i32)ceil((ViewInfo.Scroll + ViewInfo.ViewBox.h)/FontHeight));
-    Graphics.VisibleLines = SubTable(Lines, Graphics.LineStart, Graphics.LineEnd);
-    Graphics.LineHeight = FontHeight;
-    Graphics.LineColumnWidth = GetTextSize(Resources, ViewInfo.FontId, "M"_s).x * 5 + 20;
-    Graphics.ViewBox = ViewInfo.ViewBox;
-    Graphics.Cursor = ViewInfo.Cursor;
-
-    return Graphics;
-}
-
-void RenderGraphics(graphics_builder &Builder, resource_pack Resources, text_engine_graphics &Graphics)
-{
-    // Draw the line separator 
-    rect LineSeparator = {};
-    LineSeparator.x = Graphics.ViewBox.x + Graphics.LineColumnWidth;
-    LineSeparator.y = Graphics.ViewBox.y;
-    LineSeparator.w = 1;
-    LineSeparator.h = Graphics.ViewBox.h;
-
-    Builder.AddRect(0x444444FF, LineSeparator);
-
-    f32 FontHeight = TTF_GetFontSize(Resources.GetFont(Graphics.FontId));
-
-    for (usz i = 0; i < Graphics.VisibleLines.Count(); i++)
-    {
-        char LineNumber[16];
-        sprintf(LineNumber, "%zu", i + 1);
-
-        rect LineNumberRect = {};
-        vector2d LineNumberSize = GetTextSize(Resources, Graphics.FontId, str::FromCStr(LineNumber));
-
-        LineNumberRect.x = Graphics.ViewBox.x  + Graphics.LineColumnWidth - LineNumberSize.x - 10;
-        LineNumberRect.y = Graphics.ViewBox.y + i * Graphics.LineHeight + (Graphics.LineHeight - FontHeight)/2;
-        LineNumberRect.w = 20;
-        LineNumberRect.h = Graphics.LineHeight;
-
-        Builder.AddText(Graphics.FontId, str::FromCStr(LineNumber), 0xAAAAAAFF, LineNumberRect);
-
-        str Line = *Graphics.VisibleLines.Get(i);
-        rect LineRect = {};
-        LineRect.x = Graphics.ViewBox.x + Graphics.LineColumnWidth + 10;
-        LineRect.y = Graphics.ViewBox.y + i * Graphics.LineHeight + (Graphics.LineHeight - FontHeight)/2;
-        LineRect.w = Graphics.ViewBox.w - Graphics.LineColumnWidth - 10;
-        LineRect.h = Graphics.LineHeight;
-
-        Builder.AddText(Graphics.FontId, Line, 0xFFFFFFFF, LineRect);
-    }
-
-    rect CursorRect = {};
-    CursorRect.x = Graphics.ViewBox.x + Graphics.LineColumnWidth + 10;
-    CursorRect.y = Graphics.ViewBox.y + Graphics.Cursor.Line * Graphics.LineHeight;
-    CursorRect.w = 2;
-    CursorRect.h = Graphics.LineHeight;
-
-    i32 RelativeLine = Graphics.Cursor.Line - Graphics.LineStart;
-    if (RelativeLine >= 0 && RelativeLine < Graphics.VisibleLines.Count())
-    {
-        f32 CursorX = GetTextSize(Resources, Graphics.FontId, Graphics.VisibleLines.Get(RelativeLine)->SubStr(0, Graphics.Cursor.Column)).x;
-        CursorRect.x += CursorX;
-    }
-
-    Builder.AddRect(0x0077FFFF, CursorRect);
-}
-
-void DestroyGraphics(text_engine_graphics &Graphics)
-{
-    Graphics.StrBuf.Destroy();
-}
-
