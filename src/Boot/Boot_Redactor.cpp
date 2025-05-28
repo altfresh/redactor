@@ -471,7 +471,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
     AppState->MQ = message_queue::Create();
     AppState->StrBuf = strbuf::Create(4096);
-    AppState->Scale = 1.0;
+    AppState->Scale = 1.25;
     AppState->FontScale = 1.0;
     AppState->ExtensionHost = extension_host::Create();
     AppState->ExtensionHost.LoadDirectory("extensions"_s);

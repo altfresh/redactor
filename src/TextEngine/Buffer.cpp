@@ -359,10 +359,15 @@ buffer_range buffer::GetPostRange(buffer_cursor Cursor)
 auto buffer::GetLineRange(i32 Line) -> buffer_range
 {
     buffer_range Result = {};
-    Result.From.Line = Line-1; 
-    Result.From.Column = 100000; 
-    Result.To.Line = Line; 
-    Result.To.Column = 100000;
+    if (Line == LineCount-1) {
+        Result.From.Line = Line-1; 
+        Result.From.Column = 100000; 
+        Result.To.Line = Line; 
+        Result.To.Column = 100000;
+    } else {
+        Result.From.Line = Line; 
+        Result.To.Line = Line+1; 
+    }
     return SanitizeRange(Result);
 }
 
@@ -389,13 +394,9 @@ void buffer::Destroy()
 int buffer::LineLength(int Line)
 {
     if (Line >= 0 && Line < this->LineCount)
-    {
         return (int)Utf8::LengthCStr(this->Lines[Line].Data);
-    }
     else
-    {
         return 0;
-    }
 }
 
 int buffer::CursorCmp(buffer_cursor a, buffer_cursor b)

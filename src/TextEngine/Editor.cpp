@@ -144,7 +144,7 @@ bool editor::Event(SDL_Event &Event, resource_pack &Resources)
         Insert(str::FromCStr(Event.text.text));
         return true;
     case SDL_EVENT_MOUSE_WHEEL:
-        View.Scroll -= Event.wheel.y * 20;
+        TargetScroll -= Event.wheel.y * 100;
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (Event.button.button == SDL_BUTTON_LEFT) {
@@ -181,6 +181,7 @@ void editor::SetRect(rect Rect)
 
 void editor::Draw(graphics_builder &Gfx, resource_pack &Resources)
 {
+    View.Scroll += (TargetScroll - View.Scroll) / 2.0f;
     auto ViewInfo = GetViewInfo(*this);
     TxtViewDraw(ViewInfo, Gfx, Resources);
 } 
