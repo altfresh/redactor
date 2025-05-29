@@ -1,16 +1,28 @@
 #ifndef REDACTOR_TEXTENGINE_HPP
 #define REDACTOR_TEXTENGINE_HPP
 
+#include "Basics/Vec.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Gfx/Graphics.hpp"
 #include "TextEngine/Buffer.hpp"
 
-struct text_engine_view_state
+struct text_view
 {
     f32 Scroll;
 };
 
-struct text_engine_view_info
+struct text_seg
+{
+    buffer_range Range;
+    rgba Color;
+};
+
+struct text_segs
+{
+    vec<text_seg> Segs;
+};
+
+struct text_view_info
 {
     str           FontId;
     f32           Scroll;
@@ -21,7 +33,8 @@ struct text_engine_view_info
 
 vector2d GetTextSize(resource_pack &Resources, str FontId, str Text);
 
-void TxtViewDraw(text_engine_view_info &Info, graphics_builder &Builder, resource_pack &Resources);
-option<buffer_cursor> TxtViewMap(text_engine_view_info &Info, resource_pack &Resources, vector2d Point);
+auto BufWordSeg(buffer Buf) -> text_segs;
+void TxtViewDraw(text_view_info &Info, graphics_builder &Builder, resource_pack &Resources);
+auto TxtViewMap(text_view_info &Info, resource_pack &Resources, vector2d Point) -> option<buffer_cursor>;
 
 #endif

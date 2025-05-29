@@ -206,12 +206,9 @@ static void AddCommandFromLayoutResult(graphics_builder *GraphicsBuilder, layout
     rect ExpandedRect = {Obj->Rect.x, Obj->Rect.y, Obj->Rect.w, Obj->Rect.h};
 
     if (Obj->Element->Clip)
-    {
         GraphicsBuilder->BeginClip(Obj->Rect);
-    }
 
-    switch (Obj->Element->MediaType)
-    {
+    switch (Obj->Element->MediaType) {
     case ui_media_type::None:
         GraphicsBuilder->AddRect(Obj->Element->Color, Obj->Rect);
         GraphicsBuilder->AddRect(Obj->Element->ColorTop, {ExpandedRect.x, ExpandedRect.y, ExpandedRect.w, 1});
@@ -228,9 +225,7 @@ static void AddCommandFromLayoutResult(graphics_builder *GraphicsBuilder, layout
     }
 
     if (Obj->Element->Clip)
-    {
         GraphicsBuilder->EndClip();
-    }
 }
 
 static bool PutIconButton(ui_builder *Builder, const_cstr Resource, f32 Size, const_cstr ID)
@@ -475,7 +470,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->FontScale = 1.0;
     AppState->ExtensionHost = extension_host::Create();
     AppState->ExtensionHost.LoadDirectory("extensions"_s);
-    AppState->Editor.Create();
+    AppState->Editor = editor::Create();
 
     SDL_SetWindowHitTest(AppState->Window, HitTest, AppState);
 
@@ -562,7 +557,8 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         {
             AppState->Filename = AppState->StrBuf.AddStr(Msg.Data);
             fs_raw_file File = FS_ReadRawFile(Msg.Data.ToCStr()); 
-            AppState->Editor.CreateFromStr({File.Data, File.Size});
+            AppState->Editor.Destroy();
+            AppState->Editor = editor::CreateFromStr({File.Data, File.Size});
             FS_FreeRawFile(&File);
         }
     });

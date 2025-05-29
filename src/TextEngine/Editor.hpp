@@ -12,12 +12,12 @@ struct editor
     buffer Buffer;
     buffer_cursor Cursor;
     f32 TargetScroll;
-    text_engine_view_state View;
+    text_view View;
     rect Rect;
     bool IsHovered;
 
-    void Create();
-    void CreateFromStr(str Str);
+    static auto Create() -> editor;
+    static auto CreateFromStr(str Str) -> editor;
     void Destroy();
     void Insert(str Text);
     void Remove();

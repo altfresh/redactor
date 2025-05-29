@@ -32,27 +32,29 @@ struct buffer
     static struct buffer Create();
     void Destroy();
 
-    buffer_range SanitizeRange(buffer_range Range);
-    buffer_cursor SanitizeCursor(buffer_cursor Cursor);
-    buffer_range NormalizeRange(buffer_range Range);
-    buffer_cursor Remove(buffer_range Range);
-    buffer_cursor Insert(buffer_cursor Cursor, str Str);
-    buffer_cursor MoveCursor(buffer_cursor Cursor, int Hor, int Ver);
-    bool TryMoveCursor(buffer_cursor &Cursor, int Hor, int Ver);
-    str GetRange(buffer_range Range);
-    int GetChar(buffer_cursor At);
-    int LineLength(int Line);
-    int CursorLineOffset(buffer_cursor Cursor);
-    buffer_range GetPreRange(buffer_cursor Cursor);
-    buffer_range GetPostRange(buffer_cursor Cursor);
-    buffer_range GetLineRange(i32 Line);
+    auto SanitizeRange(buffer_range Range) -> buffer_range;
+    auto SanitizeCursor(buffer_cursor Cursor) -> buffer_cursor;
+    auto NormalizeRange(buffer_range Range) -> buffer_range;
+    auto Remove(buffer_range Range) -> buffer_cursor;
+    auto Insert(buffer_cursor Cursor, str Str) -> buffer_cursor;
+    auto MoveCursor(buffer_cursor Cursor, int Hor, int Ver) -> buffer_cursor;
+    auto TryMoveCursor(buffer_cursor &Cursor, int Hor, int Ver) -> bool;
+    auto GetRange(buffer_range Range) -> str;
+    auto GetChar(buffer_cursor At) -> int;
+    auto LineLength(int Line) -> int;
+    auto CursorLineOffset(buffer_cursor Cursor) -> int;
 
-    bool IsValid();
+    auto GetEndCursor() -> buffer_cursor;
+    auto GetPreRange(buffer_cursor Cursor) -> buffer_range;
+    auto GetPostRange(buffer_cursor Cursor) -> buffer_range;
+    auto GetLineRange(i32 Line) -> buffer_range;
 
-    static bool CursorsEqual(buffer_cursor a, buffer_cursor b);
-    static bool RangeEmpty(buffer_range Range);
+    auto IsValid() -> bool;
+
+    static auto CursorsEqual(buffer_cursor a, buffer_cursor b) -> bool;
+    static auto RangeEmpty(buffer_range Range) -> bool;
     // no sanitzing done, might return wrong result if not sanitized
-    static int CursorCmp(buffer_cursor a, buffer_cursor b);
+    static auto CursorCmp(buffer_cursor a, buffer_cursor b) -> int;
 };
 
 static inline buffer_range BufferRangeFromCursor(buffer_cursor Cursor)

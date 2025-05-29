@@ -2,6 +2,7 @@
 #include "Basics/Defines.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "SDL3/SDL_oldnames.h"
+#include <cctype>
 
 #define LINE_BUFFER_SIZE    (1<<16)
 #define LINE_HEIGHT_SCALE   1.5
@@ -63,6 +64,42 @@ auto BriNext(buffer_range_iter &Bri) -> buffer_range
     return Result;
 }
 
+auto RandomColor() -> rgba
+{
+    constexpr rgba PAL[] = {
+        0xFF7777FF,
+        0x77FF77FF,
+        0x7777FFFF,
+        0x77FFFFFF,
+    };
+
+    return PAL[std::rand()%4];
+}
+
+auto BufWordSeg(buffer Buf) -> text_segs
+{
+    buffer_cursor CurCurs = {};
+    buffer_cursor TokCurs = {};
+    buffer_cursor EndCurs = Buf.GetEndCursor();
+
+    text_segs Result = {};
+    Result.Segs = vec<text_seg>::Create();
+
+    while (!buffer::CursorsEqual(CurCurs, EndCurs)) {
+        if (std::isspace(Buf.GetChar(CurCurs))) {
+            Result.Segs.Append({{TokCurs, CurCurs}, RandomColor()});
+            TokCurs = CurCurs;
+        }
+        CurCurs = Buf.MoveCursor(CurCurs, 1, 0);
+    }
+
+    if (!buffer::CursorsEqual(CurCurs, TokCurs)) {
+        Result.Segs.Append({{TokCurs, CurCurs}, RandomColor()});
+    }
+
+    return Result;
+}
+
 int GetCharWidth(resource_pack &Resources, str FontId, int Char)
 {
     TTF_Font *Font = Resources.GetFont(FontId);
@@ -91,7 +128,7 @@ vector2d GetTextSize(resource_pack &Resources, str FontId, str Text)
 
 static void GetVisibleLines(
     resource_pack &Resources,
-    text_engine_view_info &Info,
+    text_view_info &Info,
     i32 &From,
     i32 &To,
     f32 &Offset,
@@ -106,7 +143,7 @@ static void GetVisibleLines(
     Offset     = Info.Scroll < 0 ? -Info.Scroll : -fmod(Info.Scroll, LineHeight);
 }
 
-static draw_info GetDrawInfo(text_engine_view_info &Info, resource_pack &Resources)
+static draw_info GetDrawInfo(text_view_info &Info, resource_pack &Resources)
 {
     char LastNumber[32] = { 0 };
     snprintf(LastNumber, 32, "%03d\n", (int)Info.Buffer.LineCount);
@@ -147,7 +184,7 @@ static void DrawTextAligned(
     Builder.AddText(FontId, Text, Color, Rect);
 }
 
-cursor_scr MapCur2Scr(text_engine_view_info &Info, resource_pack &Resources, draw_info DrawInfo, buffer_cursor Cursor)
+cursor_scr MapCur2Scr(text_view_info &Info, resource_pack &Resources, draw_info DrawInfo, buffer_cursor Cursor)
 {
     cursor_scr Result = {};
     Result.X = DrawInfo.TextViewBox.x;
@@ -161,7 +198,7 @@ cursor_scr MapCur2Scr(text_engine_view_info &Info, resource_pack &Resources, dra
     return Result;
 }
 
-auto MapPoint2Cur(text_engine_view_info &Info, resource_pack &Resources, draw_info DrawInfo, vector2d Point) -> option<buffer_cursor>
+auto MapPoint2Cur(text_view_info &Info, resource_pack &Resources, draw_info DrawInfo, vector2d Point) -> option<buffer_cursor>
 {
     if (!SDL_PointInRectFloat(&Point, &Info.ViewBox)) {
         return option<buffer_cursor>::no();
@@ -187,7 +224,7 @@ auto MapPoint2Cur(text_engine_view_info &Info, resource_pack &Resources, draw_in
     return option<buffer_cursor>::ok({LineY, LineX});
 }
 
-f32 GetContentHeight(text_engine_view_info &Info, resource_pack &Resources)
+f32 GetContentHeight(text_view_info &Info, resource_pack &Resources)
 {
     i32 From, To;
     f32 LineHeight, Offset;
@@ -196,7 +233,16 @@ f32 GetContentHeight(text_engine_view_info &Info, resource_pack &Resources)
     return Info.Buffer.LineCount*LineHeight;
 }
 
-void TxtViewDraw(text_engine_view_info &Info, graphics_builder &Builder, resource_pack &Resources)
+auto TxtDrawSeg(text_view_info &Info, graphics_builder &Builder, resource_pack &Resources, text_seg Seg, rect LineRec) -> vector2d
+{
+    str SegStr = Info.Buffer.GetRange(Seg.Range);
+
+    DrawTextAligned(Builder, Resources, Info.FontId, SegStr, Seg.Color, LineRec, 0.0, 0.5);
+
+    free(SegStr.Data);
+}
+
+void TxtViewDraw(text_view_info &Info, graphics_builder &Builder, resource_pack &Resources)
 {
     draw_info DrawInfo = GetDrawInfo(Info, Resources);
 
@@ -213,7 +259,7 @@ void TxtViewDraw(text_engine_view_info &Info, graphics_builder &Builder, resourc
             f32 H = DrawInfo.LineHeight;
 
             char LineNumBuf[32];
-            snprintf(LineNumBuf, 32, "%d", l + 1);
+            SDL_itoa(l + 1, LineNumBuf, 10);
             str LineStr = str::FromCStr(LineNumBuf);
 
             DrawTextAligned(Builder, Resources, Info.FontId, LineStr, 0xFFFFFFAA, {X, Y, W, H}, 1.0, 0.5);
@@ -237,7 +283,7 @@ void TxtViewDraw(text_engine_view_info &Info, graphics_builder &Builder, resourc
     Builder.EndClip();
 }
 
-option<buffer_cursor> TxtViewMap(text_engine_view_info &Info, resource_pack &Resources, vector2d Point)
+option<buffer_cursor> TxtViewMap(text_view_info &Info, resource_pack &Resources, vector2d Point)
 {
     draw_info DrawInfo = GetDrawInfo(Info, Resources);
     return MapPoint2Cur(Info, Resources, DrawInfo, Point);
