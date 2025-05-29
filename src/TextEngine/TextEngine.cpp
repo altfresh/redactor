@@ -76,6 +76,11 @@ auto RandomColor() -> rgba
     return PAL[std::rand()%4];
 }
 
+auto IsSpaceNoLF(int c) -> bool
+{
+    return std::isspace(c) && c != '\n';
+}
+
 auto BufWordSeg(buffer Buf) -> text_segs
 {
     buffer_cursor CurCurs = {};
@@ -83,19 +88,35 @@ auto BufWordSeg(buffer Buf) -> text_segs
     buffer_cursor EndCurs = Buf.GetEndCursor();
 
     text_segs Result = {};
-    Result.Segs = vec<text_seg>::Create();
+    Result.List = vec<text_seg>::Create();
 
     while (!buffer::CursorsEqual(CurCurs, EndCurs)) {
-        if (std::isspace(Buf.GetChar(CurCurs))) {
-            Result.Segs.Append({{TokCurs, CurCurs}, RandomColor()});
+        while (!std::isspace(Buf.GetChar(CurCurs)))
+            if (!Buf.TryMoveCursor(CurCurs, 1, 0))
+                break;
+
+        if (!buffer::CursorsEqual(CurCurs, TokCurs))
+            Result.List.Append({{TokCurs, CurCurs}, RandomColor()});
+        TokCurs = CurCurs;
+
+        while (IsSpaceNoLF(Buf.GetChar(CurCurs)))
+            if (!Buf.TryMoveCursor(CurCurs, 1, 0))
+                break;
+
+        if (!buffer::CursorsEqual(CurCurs, TokCurs))
+            Result.List.Append({{TokCurs, CurCurs}, RandomColor()});
+        TokCurs = CurCurs;
+
+        if (Buf.GetChar(CurCurs) == '\n') {
+            Buf.TryMoveCursor(CurCurs, 1, 0);
             TokCurs = CurCurs;
         }
-        CurCurs = Buf.MoveCursor(CurCurs, 1, 0);
+
+
     }
 
-    if (!buffer::CursorsEqual(CurCurs, TokCurs)) {
-        Result.Segs.Append({{TokCurs, CurCurs}, RandomColor()});
-    }
+    if (!buffer::CursorsEqual(CurCurs, TokCurs))
+        Result.List.Append({{TokCurs, CurCurs}, RandomColor()});
 
     return Result;
 }
@@ -233,13 +254,25 @@ f32 GetContentHeight(text_view_info &Info, resource_pack &Resources)
     return Info.Buffer.LineCount*LineHeight;
 }
 
-auto TxtDrawSeg(text_view_info &Info, graphics_builder &Builder, resource_pack &Resources, text_seg Seg, rect LineRec) -> vector2d
+auto TxtDrawSeg(text_view_info &Info, graphics_builder &Builder, resource_pack &Resources, text_seg Seg, rect LineRec, f32 X) -> f32
 {
     str SegStr = Info.Buffer.GetRange(Seg.Range);
-
+    vector2d SegDm = GetTextSize(Resources, Info.FontId, SegStr);
+    LineRec.x += X;
     DrawTextAligned(Builder, Resources, Info.FontId, SegStr, Seg.Color, LineRec, 0.0, 0.5);
-
     free(SegStr.Data);
+
+    return SegDm.x; 
+}
+
+// needs sorted text_segs!
+auto TxtFindLineSegIdx(text_segs &Segs, i32 Line) -> usz
+{
+    usz i = 0;
+    while (i<Segs.List.Count() && Segs.List.Get(i)->Range.From.Line < Line)
+        i++;
+
+    return i;
 }
 
 void TxtViewDraw(text_view_info &Info, graphics_builder &Builder, resource_pack &Resources)
@@ -252,27 +285,40 @@ void TxtViewDraw(text_view_info &Info, graphics_builder &Builder, resource_pack 
 
     for (i32 l = DrawInfo.FromLine; l <= DrawInfo.ToLine; l++) {
         // Draw line number
-        {
-            f32 X = Info.ViewBox.x + LINE_NUMBER_PADDING;
-            f32 Y = (l-DrawInfo.FromLine) * DrawInfo.LineHeight + DrawInfo.OffsetY + Info.ViewBox.y;
-            f32 W = DrawInfo.NumberW;
-            f32 H = DrawInfo.LineHeight;
+        f32 X = Info.ViewBox.x + LINE_NUMBER_PADDING;
+        f32 Y = (l-DrawInfo.FromLine) * DrawInfo.LineHeight + DrawInfo.OffsetY + Info.ViewBox.y;
+        f32 W = DrawInfo.NumberW;
+        f32 H = DrawInfo.LineHeight;
 
-            char LineNumBuf[32];
-            SDL_itoa(l + 1, LineNumBuf, 10);
-            str LineStr = str::FromCStr(LineNumBuf);
+        char LineNumBuf[32];
+        SDL_itoa(l + 1, LineNumBuf, 10);
+        str LineStr = str::FromCStr(LineNumBuf);
 
-            DrawTextAligned(Builder, Resources, Info.FontId, LineStr, 0xFFFFFFAA, {X, Y, W, H}, 1.0, 0.5);
-        }
-        // Draw text
-        {
-            f32 X = DrawInfo.TextViewBox.x;
-            f32 Y = (l-DrawInfo.FromLine) * DrawInfo.LineHeight + DrawInfo.OffsetY + DrawInfo.TextViewBox.y;
+        DrawTextAligned(Builder, Resources, Info.FontId, LineStr, 0xFFFFFFAA, {X, Y, W, H}, 1.0, 0.5);
+    }
+    
+    if (Info.Segs.List.Count() > 0) {
+        usz SegIdx = TxtFindLineSegIdx(Info.Segs, DrawInfo.FromLine);
+        text_seg Seg = *Info.Segs.List.Get(SegIdx);
+        f32 X = 0;
+        while (Seg.Range.From.Line <= DrawInfo.ToLine) {
+            // Draw text
+            f32 Y = (Seg.Range.From.Line-DrawInfo.FromLine) * DrawInfo.LineHeight + DrawInfo.OffsetY + DrawInfo.TextViewBox.y;
             f32 W = DrawInfo.TextViewBox.w;
             f32 H = DrawInfo.LineHeight;
-            str LineStr = {(u8*)Info.Buffer.Lines[l].Data, Info.Buffer.Lines[l].Size};
 
-            DrawTextAligned(Builder, Resources, Info.FontId, LineStr, 0xFFFFFFFF, {X, Y, W, H}, 0.0, 0.5);
+            rect LineRec = {DrawInfo.TextViewBox.x, Y, W, H};
+
+            X += TxtDrawSeg(Info, Builder, Resources, Seg, LineRec, X);
+            SegIdx++;
+            if (SegIdx >= Info.Segs.List.Count()) {
+                break;
+            }
+            i32 LastLine = Seg.Range.From.Line;
+            Seg = *Info.Segs.List.Get(SegIdx);
+            if (Seg.Range.From.Line != LastLine) {
+                X = 0;
+            }
         }
     }
 

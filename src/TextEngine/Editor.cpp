@@ -11,13 +11,19 @@
 
 static auto GetViewInfo(editor &Editor) -> text_view_info
 {
-    text_view_info ViewInfo = {};
-    ViewInfo.FontId = "font.code"_s;
-    ViewInfo.Buffer = Editor.Buffer;
-    ViewInfo.ViewBox = Editor.Rect;
-    ViewInfo.Cursor = Editor.Cursor;
-    ViewInfo.Scroll = Editor.View.Scroll;
-    return ViewInfo;
+    text_view_info VI = {};
+    VI.FontId = "font.code"_s;
+    VI.Buffer = Editor.Buffer;
+    VI.ViewBox = Editor.Rect;
+    VI.Cursor = Editor.Cursor;
+    VI.Scroll = Editor.View.Scroll;
+    VI.Segs = BufWordSeg(Editor.Buffer);
+    return VI;
+}
+
+static auto DelViewInfo(text_view_info VI) 
+{
+    VI.Segs.List.Destroy();
 }
 
 static void Paste(editor &Editor)
@@ -153,8 +159,9 @@ bool editor::Event(SDL_Event &Event, resource_pack &Resources)
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (Event.button.button == SDL_BUTTON_LEFT) {
-            auto ViewInfo = GetViewInfo(*this);
-            auto Result = TxtViewMap(ViewInfo, Resources, {Event.button.x, Event.button.y});
+            auto VI = GetViewInfo(*this);
+            auto Result = TxtViewMap(VI, Resources, {Event.button.x, Event.button.y});
+            DelViewInfo(VI);
             if (Result.Ok)
                 Cursor = Result.Value;
             return true;
@@ -187,6 +194,7 @@ void editor::SetRect(rect Rect)
 void editor::Draw(graphics_builder &Gfx, resource_pack &Resources)
 {
     View.Scroll += (TargetScroll - View.Scroll) / 2.0f;
-    auto ViewInfo = GetViewInfo(*this);
-    TxtViewDraw(ViewInfo, Gfx, Resources);
+    auto VI = GetViewInfo(*this);
+    TxtViewDraw(VI, Gfx, Resources);
+    DelViewInfo(VI);
 } 
