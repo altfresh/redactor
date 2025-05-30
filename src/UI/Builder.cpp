@@ -5,7 +5,7 @@
 #include <stdio.h>
 
 // TODO: Arena/Table allocator.
-#define UI_BUILDER_ELEMENT_COUNT 2048
+#define UI_BUILDER_ELEMENT_COUNT 4096
 #define UI_BUILDER_STRING_BUFFER_SIZE (1<<16)
 
 ui_builder_result AllocResultMalloc()
@@ -265,7 +265,7 @@ void ui_builder::MediaText(const_cstr Resource, const_cstr Text, rgba Color)
     TTF_MeasureString(Font, Text, 0, 0, &W, nullptr);
     ui_builder_element *Element = PlaceMedia(this, ui_media_type::Text, Resource, W, TTF_GetFontHeight(Font));
     Element->Color = Color;
-    Element->Text = str::FromCStr(Text);
+    Element->Text = Result.StrBuf.AddCstr(Text);
 }
 
 ui_builder_result ui_builder::Leak()

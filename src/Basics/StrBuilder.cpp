@@ -25,8 +25,7 @@ void str_builder::Destroy()
 
 void str_builder::Reserve(usz NewCapacity)
 {
-    if (NewCapacity > Capacity)
-    {
+    if (NewCapacity > Capacity) {
         Data = (u8*)realloc(Data, NewCapacity);
         assert(Data != nullptr && "str_builder: realloc failed");
         Capacity = NewCapacity;
@@ -36,8 +35,7 @@ void str_builder::Reserve(usz NewCapacity)
 void str_builder::Append(str Str)
 {
     usz RequiredCapacity = Size + Str.Size + 1;
-    if (RequiredCapacity > Capacity)
-    {
+    if (RequiredCapacity > Capacity) {
         usz NewCapacity = RequiredCapacity * 3 / 2;
         Reserve(NewCapacity);
     }
@@ -50,8 +48,7 @@ void str_builder::Append(str Str)
 void str_builder::Append(u8 Ch)
 {
     usz RequiredCapacity = Size + 1 + 1;
-    if (RequiredCapacity > Capacity)
-    {
+    if (RequiredCapacity > Capacity) {
         usz NewCapacity = RequiredCapacity * 3 / 2;
         Reserve(NewCapacity);
     }
@@ -64,13 +61,10 @@ void str_builder::Append(u8 Ch)
 str str_builder::ToStr()
 {
     str Result = {};
-    if (Data != nullptr)
-    {
+    if (Data != nullptr) {
         Result.Data = Data;
         Result.Size = Size;
-    }
-    else
-    {
+    } else {
         Result.Data = (u8*)"";
         Result.Size = 0;
     }

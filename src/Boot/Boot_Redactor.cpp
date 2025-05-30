@@ -26,6 +26,7 @@
 #include "Redactor/FileTree.hpp"
 #include "Doctor/Doctor.hpp"
 #include "TextEngine/Editor.hpp"
+#include "TextEngine/DocDetect.hpp"
 
 enum message_type
 {
@@ -466,7 +467,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
     AppState->MQ = message_queue::Create();
     AppState->StrBuf = strbuf::Create(4096);
-    AppState->Scale = 1.25;
+    AppState->Scale = 1.0;
     AppState->FontScale = 1.0;
     AppState->ExtensionHost = extension_host::Create();
     AppState->ExtensionHost.LoadDirectory("extensions"_s);
@@ -556,8 +557,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         if (Msg.Type == message_type::OpenFile) {
             AppState->Filename = AppState->StrBuf.AddStr(Msg.Data);
             fs_raw_file File = FS_ReadRawFile(Msg.Data); 
+            str FileStr = {File.Data, File.Size};
             AppState->Editor.Destroy();
-            AppState->Editor = editor::CreateFromStr({File.Data, File.Size});
+            AppState->Editor = editor::CreateFromStr(FileStr);
             FS_FreeRawFile(&File);
         }
     });
@@ -709,6 +711,48 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                             Builder.End();
                         Builder.End();
                     Builder.End();
+                    Builder.BeginRow();
+                        Builder.SetDims(Builder.DimProp(1.0f), Builder.DimAuto());
+                        Builder.SetPadding(3, 3);
+                        Builder.SetColor(0x333333FF);
+                        Builder.SetBorder(0x444444FF, 0, 0, 0);
+                        switch (AppState->Editor.DocInfo.LineEnding) {
+                        case doc_line_endings::CR:
+                            Builder.MediaText("font.ui", "CR", 0xCCCCCCFF);
+                            break;
+                        case doc_line_endings::CRLF:
+                            Builder.MediaText("font.ui", "CRLF", 0xCCCCCCFF);
+                            break;
+                        case doc_line_endings::LF:
+                            Builder.MediaText("font.ui", "LF", 0xCCCCCCFF);
+                            break;
+                        case doc_line_endings::UNKNOWN:
+                            Builder.MediaText("font.ui", "UNK", 0xCCCCCCFF);
+                            break;
+                        }
+                        Builder.MediaText("font.ui", "  |  ", 0xCCCCCCFF);
+                        switch (AppState->Editor.DocInfo.IndentStyle) {
+                        case doc_indent_style::TABS:
+                            Builder.MediaText("font.ui", "TABS", 0xCCCCCCFF);
+                            break;
+                        case doc_indent_style::SPACES:
+                            {
+                                char buf[32];
+                                snprintf(buf, 32, "SPACES %u", AppState->Editor.DocInfo.IndentSize);
+                                Builder.MediaText("font.ui", buf, 0xCCCCCCFF);
+                            }
+                            break;
+                        case doc_indent_style::UNKNOWN:
+                            Builder.MediaText("font.ui", "UNKNOWN", 0xCCCCCCFF);
+                            break;
+                        }
+                        Builder.MediaText("font.ui", "  |  ", 0xCCCCCCFF);
+                        char buf[32];
+                        snprintf(buf, 32, "line: %u | col: %u", AppState->Editor.Cursor.Line+1, AppState->Editor.Cursor.Column+1);
+                        Builder.MediaText("font.ui", buf, 0xCCCCCCFF);
+
+                        
+                    Builder.End();
                 Builder.End();
             Builder.End();
         Builder.End();
@@ -729,15 +773,15 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         {
             AppState->Focus.AddElement(Obj->Element->Hash, Obj->Rect);
         }
-
-        AddCommandFromLayoutResult(&GraphicsBuilder, Obj);
         
+        AddCommandFromLayoutResult(&GraphicsBuilder, Obj);
+
         if (Obj->Element->ID.Equals("editor"_s))
         {
             AppState->Editor.IsHovered = AppState->Focus.IsHovered(Obj->Element->Hash);
             AppState->Editor.SetRect(Obj->Rect);
             AppState->Editor.Draw(GraphicsBuilder, AppState->Resources.Pack);
-        }
+        }   
     }
 
     graphics_buffer *Buffer = GraphicsBuilder.End();

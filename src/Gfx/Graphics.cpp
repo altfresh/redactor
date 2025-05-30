@@ -143,8 +143,9 @@ static void _DrawRegion(graphics_renderer *Gfx, graphics_buffer *Buffer, resourc
         u8 b = Command->Color>>8;
         u8 a = Command->Color;
 
-        if (!SDL_HasRectIntersectionFloat(&Command->Rect, &Region) && Command->Type != graphics_command::type::Clip)
-        {
+        bool IsIntersect = !SDL_HasRectIntersectionFloat(&Command->Rect, &Region);
+
+        if (IsIntersect && !(Command->Type == graphics_command::type::Clip || Command->Type == graphics_command::type::Unclip)) {
             continue;
         }
         

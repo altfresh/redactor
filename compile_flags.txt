@@ -1,0 +1,15 @@
+-I
+C:/CmakePath/SDL3-3.2.14/include
+-I
+C:/CmakePath/SDL3_ttf-3.2.2/include
+-I
+C:/CmakePath/SDL3_image-3.2.4/include
+-I
+vendored/wasm3/source
+-I
+vendored/toml-c
+-I
+vendored/tree-sitter/lib/include
+-I
+src
+-DCLANGD_IGNORE_PLEASE

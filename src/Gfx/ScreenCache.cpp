@@ -3,7 +3,7 @@
 #include "ScreenCache.hpp"
 #include "Basics/Fnv64.hpp"
 
-#define CELL_SIZE 128
+#define CELL_SIZE 256
 
 u64 GetCellCount(f32 Width, f32 Height)
 {
@@ -70,10 +70,8 @@ void screen_cache::AddCommand(u64 Hash, rect Rect)
     CellY0 = Math::Clamp(CellY0, (u64)0, CellsY-1);
     CellY1 = Math::Clamp(CellY1, (u64)0, CellsY-1);
 
-    for (u64 CellY = CellY0; CellY <= CellY1; CellY++)
-    {
-        for (u64 CellX = CellX0; CellX <= CellX1; CellX++)
-        {
+    for (u64 CellY = CellY0; CellY <= CellY1; CellY++) {
+        for (u64 CellX = CellX0; CellX <= CellX1; CellX++) {
             u64 CellIndex = CellY * CellsX + CellX;
             HashesCurr[CellIndex] = Fnv64::U64(HashesCurr[CellIndex], Hash);
         }
@@ -82,13 +80,10 @@ void screen_cache::AddCommand(u64 Hash, rect Rect)
 
 void screen_cache::Swap(std::function<void(u64 Hash, rect Rect)> Callback)
 {
-    for (u64 CellY = 0; CellY < CellsY; CellY++)
-    {
-        for (u64 CellX = 0; CellX < CellsX; CellX++)
-        {
+    for (u64 CellY = 0; CellY < CellsY; CellY++) {
+        for (u64 CellX = 0; CellX < CellsX; CellX++) {
             u64 CellIndex = CellY * CellsX + CellX;
-            if (HashesCurr[CellIndex] != HashesPrev[CellIndex])
-            {
+            if (HashesCurr[CellIndex] != HashesPrev[CellIndex]) {
                 Callback(HashesCurr[CellIndex], {(f32)CellX * CELL_SIZE, (f32)CellY * CELL_SIZE, CELL_SIZE, CELL_SIZE});
             }
         }

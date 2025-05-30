@@ -2,6 +2,7 @@
 #define EDITOR_HPP
 
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/DocDetect.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
@@ -17,6 +18,7 @@ struct editor
     rect Rect;
     bool IsHovered;
     tree_sitter TS;
+    doc_info DocInfo;
 
     static auto Create() -> editor;
     static auto CreateFromStr(str Str) -> editor;

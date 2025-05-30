@@ -3,6 +3,7 @@
 #include "Ext/Treesitter.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
+#include "TextEngine/DocDetect.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "TextEngine/buffer.hpp"
 #include <cctype>
@@ -12,17 +13,22 @@
 
 static auto GetViewInfo(editor &Editor) -> text_view_info
 {
-    str BufAsStr = Editor.Buffer.GetRange(Editor.Buffer.GetWholeRange());
-
     text_view_info VI = {};
     VI.FontId = "font.code"_s;
     VI.Buffer = Editor.Buffer;
     VI.ViewBox = Editor.Rect;
     VI.Cursor = Editor.Cursor;
     VI.Scroll = Editor.View.Scroll;
-    VI.Segs = Editor.TS.Parse(BufAsStr);
+    VI.Segs = &Editor.TS.Cons.Segs;
 
     return VI;
+}
+
+auto InvalidateSrc(editor &Editor)
+{
+    str BufAsStr = Editor.Buffer.GetRange(Editor.Buffer.GetWholeRange());
+    Editor.TS.Parse(BufAsStr);
+    free(BufAsStr.Data);
 }
 
 static auto DelViewInfo(text_view_info VI) 
@@ -34,6 +40,7 @@ static void Paste(editor &Editor)
     char *Clipboard = SDL_GetClipboardText();
     Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, str::FromCStr(Clipboard));
     SDL_free(Clipboard);
+    InvalidateSrc(Editor);
 }
 
 static void Copy(editor &Editor)
@@ -42,6 +49,7 @@ static void Copy(editor &Editor)
     str Data = Editor.Buffer.GetRange(Range);
     // TODO: Assuming str is null terminated
     SDL_SetClipboardText((char*)Data.Data);
+    InvalidateSrc(Editor);
 }
 
 static void Cut(editor &Editor)
@@ -51,6 +59,7 @@ static void Cut(editor &Editor)
     // TODO: Assuming str is null terminated
     SDL_SetClipboardText((char*)Data.Data);
     Editor.Cursor = Editor.Buffer.Remove(Range);
+    InvalidateSrc(Editor);
 }
 
 static void Tab(editor &Editor)
@@ -59,6 +68,7 @@ static void Tab(editor &Editor)
 
     while (Count--)
         Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, " "_s);
+    InvalidateSrc(Editor);
 }
 
 static void SkipWord(buffer &Buffer, buffer_cursor &Cursor, i32 Dir)
@@ -92,20 +102,45 @@ static void SkipParagraph(buffer &Buffer, buffer_cursor &Cursor, i32 Dir)
     }
 }
 
+// opinionated (:
+static auto NormalizeDocInfo(doc_info &Info) -> void
+{
+    if (Info.IndentStyle == doc_indent_style::UNKNOWN) {
+        Info.IndentSize = 4;
+        Info.IndentStyle = doc_indent_style::SPACES;
+    }
+    if (Info.LineEnding == doc_line_endings::UNKNOWN) {
+        Info.LineEnding = doc_line_endings::CRLF;
+    }
+}
+
 auto editor::Create() -> editor
 {
     editor Editor = {};
     Editor.Buffer = buffer::Create();
     Editor.TS = tree_sitter::Create();
+    NormalizeDocInfo(Editor.DocInfo);
+    InvalidateSrc(Editor);
     return Editor;
 }
 
 auto editor::CreateFromStr(str Str) -> editor
 {
+    // TODO: Binary detection
     editor Editor = {};
+
+    str_builder Bld = str_builder::Create();
+    doc_info DocInfo = DocDetect(Str);
+    NormalizeDocInfo(DocInfo);
+
+    str ConvStr = DocConvToStr(Bld, Str, doc_conv_dir::READ, DocInfo);
+
     Editor.Buffer = buffer::Create();
-    Editor.Buffer.Insert({}, Str);
+    Editor.Buffer.Insert({}, ConvStr);
     Editor.TS = tree_sitter::Create();
+    Editor.DocInfo = DocInfo;
+    InvalidateSrc(Editor);
+    Bld.Destroy();
     return Editor;
 }
 
@@ -185,11 +220,13 @@ void editor::MoveCursor(i32 ByX, i32 ByY)
 void editor::Insert(str Text)
 {
     Cursor = Buffer.Insert(Cursor, Text);
+    InvalidateSrc(*this);
 }
 
 void editor::Remove()
 {
     Cursor = Buffer.Remove(BufferRangeFromCursor(Cursor));
+    InvalidateSrc(*this);
 }
 
 void editor::SetRect(rect Rect)

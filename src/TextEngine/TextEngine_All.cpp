@@ -4,3 +4,4 @@
 #include "TextEngine.cpp"
 #include "Buffer.cpp"
 #include "TextLayout.cpp"
+#include "DocDetect.cpp"

@@ -2,10 +2,10 @@ build
 build-web
 build-linux
 .cache
-compile_flags.txt
 *.obj
 *.lib
 *.exp
 *.pdb
 *.ilk
 *.idb
+.vscode

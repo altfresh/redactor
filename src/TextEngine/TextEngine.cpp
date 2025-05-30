@@ -299,25 +299,27 @@ void TxtViewDraw(text_view_info &Info, graphics_builder &Builder, resource_pack 
     
     if (Info.Segs->List.Count() > 0) {
         usz SegIdx = TxtFindLineSegIdx(*Info.Segs, DrawInfo.FromLine);
-        text_seg Seg = *Info.Segs->List.Get(SegIdx);
-        f32 X = 0;
-        while (Seg.Range.From.Line <= DrawInfo.ToLine) {
-            // Draw text
-            f32 Y = (Seg.Range.From.Line-DrawInfo.FromLine) * DrawInfo.LineHeight + DrawInfo.OffsetY + DrawInfo.TextViewBox.y;
-            f32 W = DrawInfo.TextViewBox.w;
-            f32 H = DrawInfo.LineHeight;
+        if (SegIdx < Info.Segs->List.Count()) {
+            text_seg Seg = *Info.Segs->List.Get(SegIdx);
+            f32 X = 0;
+            while (Seg.Range.From.Line <= DrawInfo.ToLine) {
+                // Draw text
+                f32 Y = (Seg.Range.From.Line-DrawInfo.FromLine) * DrawInfo.LineHeight + DrawInfo.OffsetY + DrawInfo.TextViewBox.y;
+                f32 W = DrawInfo.TextViewBox.w;
+                f32 H = DrawInfo.LineHeight;
 
-            rect LineRec = {DrawInfo.TextViewBox.x, Y, W, H};
+                rect LineRec = {DrawInfo.TextViewBox.x, Y, W, H};
 
-            X += TxtDrawSeg(Info, Builder, Resources, Seg, LineRec, X);
-            SegIdx++;
-            if (SegIdx >= Info.Segs->List.Count()) {
-                break;
-            }
-            i32 LastLine = Seg.Range.From.Line;
-            Seg = *Info.Segs->List.Get(SegIdx);
-            if (Seg.Range.From.Line != LastLine) {
-                X = 0;
+                X += TxtDrawSeg(Info, Builder, Resources, Seg, LineRec, X);
+                SegIdx++;
+                if (SegIdx >= Info.Segs->List.Count()) {
+                    break;
+                }
+                i32 LastLine = Seg.Range.From.Line;
+                Seg = *Info.Segs->List.Get(SegIdx);
+                if (Seg.Range.From.Line != LastLine) {
+                    X = 0;
+                }
             }
         }
     }
