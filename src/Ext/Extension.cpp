@@ -58,7 +58,7 @@ void extension_host::LoadDirectory(str Path)
         }
 
         str TomlPath = TempBuf.AddFormat("%s/extension.toml\n", Entry->Path);
-        fs_raw_file TomlFile = FS_ReadRawFile((const char*)TomlPath.Data);
+        fs_raw_file TomlFile = FS_ReadRawFile(TomlPath);
         if (TomlFile.Size == 0)
         {
             Doctor::LogError("No extension.toml file found in extension: %s\n", Entry->Path);

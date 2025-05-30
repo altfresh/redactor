@@ -7,27 +7,7 @@
 #include <new>
 #endif
 #include <assert.h>
-
-typedef int8_t i8;
-typedef int16_t i16;
-typedef int32_t i32;
-typedef int64_t i64;
-
-typedef uint8_t u8;
-typedef uint16_t u16;
-typedef uint32_t u32;
-typedef uint64_t u64;
-
-typedef size_t usz;
-
-typedef float f32;
-typedef double f64;
-
-typedef char c8;
-typedef i32 codepoint;
-
-typedef char *cstr;
-typedef const char *const_cstr;
+#include "PortableTypes.hpp"
 
 typedef SDL_FPoint vector2d;
 typedef SDL_FRect rect;
@@ -55,7 +35,7 @@ struct str
     u8 *Data;
     usz Size;
 
-    bool Equals(str other)
+    inline auto Equals(str other) -> bool
     {
         if (Size != other.Size)
         {
@@ -64,18 +44,28 @@ struct str
         return memcmp(Data, other.Data, Size) == 0;
     }
 
-    const_cstr ToCStr()
+    // will not work soon
+    inline auto ToCStr() -> const_cstr 
     {
         return (const_cstr)Data;
     }
 
-    str SubStr(usz start, usz end)
+    inline auto SubStr(usz start, usz end) -> str
     {
         assert(start <= end && end <= Size);
         return {(u8*)Data + start, end - start};
     }
 
-    static inline str FromCStr(const_cstr cstr)
+    // allocates a cstr with malloc, i don't recommend using this
+    inline auto CopyToCStr() -> cstr
+    {
+        cstr S = (cstr)malloc(Size+1);
+        memcpy(S, Data, Size);
+        S[Size] = 0;
+        return S;
+    }
+
+    static inline auto FromCStr(const_cstr cstr) -> str
     {
         return {(u8*)cstr, strlen(cstr)};
     }

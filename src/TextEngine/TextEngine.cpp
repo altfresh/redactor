@@ -297,9 +297,9 @@ void TxtViewDraw(text_view_info &Info, graphics_builder &Builder, resource_pack 
         DrawTextAligned(Builder, Resources, Info.FontId, LineStr, 0xFFFFFFAA, {X, Y, W, H}, 1.0, 0.5);
     }
     
-    if (Info.Segs.List.Count() > 0) {
-        usz SegIdx = TxtFindLineSegIdx(Info.Segs, DrawInfo.FromLine);
-        text_seg Seg = *Info.Segs.List.Get(SegIdx);
+    if (Info.Segs->List.Count() > 0) {
+        usz SegIdx = TxtFindLineSegIdx(*Info.Segs, DrawInfo.FromLine);
+        text_seg Seg = *Info.Segs->List.Get(SegIdx);
         f32 X = 0;
         while (Seg.Range.From.Line <= DrawInfo.ToLine) {
             // Draw text
@@ -311,11 +311,11 @@ void TxtViewDraw(text_view_info &Info, graphics_builder &Builder, resource_pack 
 
             X += TxtDrawSeg(Info, Builder, Resources, Seg, LineRec, X);
             SegIdx++;
-            if (SegIdx >= Info.Segs.List.Count()) {
+            if (SegIdx >= Info.Segs->List.Count()) {
                 break;
             }
             i32 LastLine = Seg.Range.From.Line;
-            Seg = *Info.Segs.List.Get(SegIdx);
+            Seg = *Info.Segs->List.Get(SegIdx);
             if (Seg.Range.From.Line != LastLine) {
                 X = 0;
             }

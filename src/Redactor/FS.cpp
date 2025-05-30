@@ -101,13 +101,13 @@ void FS_EntryListFree(fs_entry_list *list)
     list->Count = 0;
 }
 
-fs_raw_file FS_ReadRawFile(const char *path)
+fs_raw_file FS_ReadRawFile(str Path)
 {
+    cstr PathC = Path.CopyToCStr();
     fs_raw_file Result = { };
-    FILE *file = fopen(path, "rb");
-    if (!file)
-    {
-        return Result;
+    FILE *file = fopen(PathC, "rb");
+    if (!file) {
+        goto end;
     }
 
     fseek(file, 0, SEEK_END);
@@ -119,6 +119,8 @@ fs_raw_file FS_ReadRawFile(const char *path)
     Result.Data[Result.Size] = '\0';
     fclose(file);
 
+end:
+    free(PathC);
     return Result;
 }
 

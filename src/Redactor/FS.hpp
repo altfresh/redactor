@@ -27,7 +27,7 @@ bool FS_IsDir(const char *path);
 fs_entry_list FS_ListDir(const char *path);
 void FS_EntryListFree(fs_entry_list *list);
 
-fs_raw_file FS_ReadRawFile(const char *path);
+fs_raw_file FS_ReadRawFile(str Path);
 void FS_FreeRawFile(fs_raw_file *file);
 
 #endif

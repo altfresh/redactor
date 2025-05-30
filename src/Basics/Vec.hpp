@@ -17,6 +17,7 @@ struct vec_impl
     void Remove(usz Index);
     void RemoveRange(usz From, usz To);
     void *Get(usz Index);
+    void Reset();
 };
 
 template <class tt>
@@ -64,6 +65,11 @@ struct vec
     inline tt *Get(usz Index)
     {
         return (tt *)Impl.Get(Index);
+    }
+
+    inline auto Reset() -> void 
+    {
+        Impl.Reset();
     }
 };
 

@@ -313,6 +313,11 @@ auto buffer::MoveCursor(buffer_cursor Cursor, int Hor, int Ver)  -> buffer_curso
     return BufferMoveCursor_(this, Cursor, Hor, Ver);
 }
 
+auto buffer::GetWholeRange() -> buffer_range
+{
+    return {{}, GetEndCursor()};
+}
+
 auto buffer::GetEndCursor() -> buffer_cursor
 {
     // like that would ever happen :)

@@ -18,19 +18,26 @@ function (x_copy_dir P_SRC P_DST)
 endfunction()
 
 add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
+add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 
 # SDL3, SDL3_ttf, SDL3_image: use system packages
 find_package(SDL3 REQUIRED CONFIG)
 find_package(SDL3_ttf REQUIRED CONFIG)
 find_package(SDL3_image REQUIRED CONFIG)
 
+add_library(tree-sitter STATIC
+    vendored/tree-sitter/lib/src/lib.c)
+target_include_directories(tree-sitter PRIVATE
+    vendored/tree-sitter/lib/include)
+
 add_library(toml STATIC
     vendored/toml-c/toml.c)
+
 
 set(SOURCES
     src/Boot/Boot_Redactor.cpp
     src/Gfx/Gfx_All.cpp
-    src/Ext/Extension.cpp
+    src/Ext/Ext_All.cpp
     src/Redactor/Redactor_All.cpp
     src/Basics/Basics_All.cpp
     src/UI/UI_All.cpp
@@ -41,7 +48,11 @@ set(SOURCES
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 add_executable(${PROJECT_NAME} ${SOURCES})
-target_include_directories(${PROJECT_NAME} PRIVATE src vendored/toml-c)
+target_include_directories(${PROJECT_NAME} PRIVATE 
+    src
+    vendored/toml-c
+    vendored/tree-sitter/lib/include
+)
 
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
@@ -61,7 +72,8 @@ if(WIN32)
     x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
     x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
     x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml)
+    x_copy_file($<TARGET_FILE:tree-sitter-cpp> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
+    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp)
 else()
-    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 m toml)
+    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 m toml tree-sitter tree-sitter-cpp)
 endif()

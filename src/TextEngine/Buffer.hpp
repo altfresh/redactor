@@ -44,6 +44,7 @@ struct buffer
     auto LineLength(int Line) -> int;
     auto CursorLineOffset(buffer_cursor Cursor) -> int;
 
+    auto GetWholeRange() -> buffer_range;
     auto GetEndCursor() -> buffer_cursor;
     auto GetPreRange(buffer_cursor Cursor) -> buffer_range;
     auto GetPostRange(buffer_cursor Cursor) -> buffer_range;

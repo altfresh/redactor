@@ -29,7 +29,7 @@ struct text_view_info
     rect          ViewBox;
     buffer        Buffer;
     buffer_cursor Cursor;
-    text_segs     Segs;
+    text_segs     *Segs;
 };
 
 vector2d GetTextSize(resource_pack &Resources, str FontId, str Text);

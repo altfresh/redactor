@@ -126,3 +126,8 @@ void *vec_impl::Get(usz At)
     assert(At < this->Count && "vec: Invalid index `At`");
     return ((u8*)this->Ptr) + this->Sizeof * At;
 }
+
+void vec_impl::Reset()
+{
+    this->Count = 0;
+}

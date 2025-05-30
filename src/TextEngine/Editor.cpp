@@ -1,5 +1,6 @@
 #include "Editor.hpp"
 #include "Buffer.hpp"
+#include "Ext/Treesitter.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
 #include "TextEngine/TextEngine.hpp"
@@ -11,19 +12,21 @@
 
 static auto GetViewInfo(editor &Editor) -> text_view_info
 {
+    str BufAsStr = Editor.Buffer.GetRange(Editor.Buffer.GetWholeRange());
+
     text_view_info VI = {};
     VI.FontId = "font.code"_s;
     VI.Buffer = Editor.Buffer;
     VI.ViewBox = Editor.Rect;
     VI.Cursor = Editor.Cursor;
     VI.Scroll = Editor.View.Scroll;
-    VI.Segs = BufWordSeg(Editor.Buffer);
+    VI.Segs = Editor.TS.Parse(BufAsStr);
+
     return VI;
 }
 
 static auto DelViewInfo(text_view_info VI) 
 {
-    VI.Segs.List.Destroy();
 }
 
 static void Paste(editor &Editor)
@@ -93,6 +96,7 @@ auto editor::Create() -> editor
 {
     editor Editor = {};
     Editor.Buffer = buffer::Create();
+    Editor.TS = tree_sitter::Create();
     return Editor;
 }
 
@@ -101,12 +105,14 @@ auto editor::CreateFromStr(str Str) -> editor
     editor Editor = {};
     Editor.Buffer = buffer::Create();
     Editor.Buffer.Insert({}, Str);
+    Editor.TS = tree_sitter::Create();
     return Editor;
 }
 
 void editor::Destroy()
 {
     Buffer.Destroy();
+    TS.Destroy();
 }
 
 bool editor::Event(SDL_Event &Event, resource_pack &Resources)

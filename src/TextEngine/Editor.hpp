@@ -6,6 +6,7 @@
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Basics/StrBuilder.hpp"
+#include "Ext/Treesitter.hpp"
 
 struct editor
 {
@@ -15,6 +16,7 @@ struct editor
     text_view View;
     rect Rect;
     bool IsHovered;
+    tree_sitter TS;
 
     static auto Create() -> editor;
     static auto CreateFromStr(str Str) -> editor;

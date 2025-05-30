@@ -553,10 +553,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
     AppState->MQ.Flush([&](message Msg){
         AppState->StrBuf.Reset();
-        if (Msg.Type == message_type::OpenFile)
-        {
+        if (Msg.Type == message_type::OpenFile) {
             AppState->Filename = AppState->StrBuf.AddStr(Msg.Data);
-            fs_raw_file File = FS_ReadRawFile(Msg.Data.ToCStr()); 
+            fs_raw_file File = FS_ReadRawFile(Msg.Data); 
             AppState->Editor.Destroy();
             AppState->Editor = editor::CreateFromStr({File.Data, File.Size});
             FS_FreeRawFile(&File);
