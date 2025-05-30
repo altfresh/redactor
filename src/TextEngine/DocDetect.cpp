@@ -135,27 +135,30 @@ auto DocDetect(str Doc) -> doc_info
     u8 ch;
 
     bool IsLineStart = true;
-    usz SpaceStreak = 0;
+    // tracking deltas
+    usz SpaceStreak1 = 0;
+    usz SpaceStreak2 = 0;
     usz Tabs = 0;
     constexpr usz SPACE_MAX = 32;
     usz Spaces[SPACE_MAX] = {};
-    printf("Conv: %llu\n", Conv.Idx);
 
     while ((ch = DocConvNext(Conv))) {
         if (ch == '\n') {
+            usz Delta = llabs((i64)SpaceStreak1-(i64)SpaceStreak2);
+            if (Delta < SPACE_MAX) {
+                Spaces[Delta]++;
+            }
+            SpaceStreak2 = SpaceStreak1;
+            SpaceStreak1 = 0;
+
             IsLineStart = true;
         } else if (ch != ' ' && ch != '\t') {
-            if (SpaceStreak < SPACE_MAX) {
-                Spaces[SpaceStreak]++;
-            }
-            SpaceStreak = 0;
-
             IsLineStart = false;
         } else if (IsLineStart) {
             if (ch == '\t') {
                 Tabs++;
             } else if (ch == ' ') {
-                SpaceStreak++;
+                SpaceStreak1++;
             }
         }
     }
