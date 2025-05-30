@@ -1,6 +1,7 @@
 build
 build-web
 build-linux
+compile_flags.txt
 .cache
 *.obj
 *.lib
