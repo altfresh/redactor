@@ -6,7 +6,7 @@
 #include "SDL3/SDL_events.h"
 #include "TextEngine/DocDetect.hpp"
 #include "TextEngine/TextEngine.hpp"
-#include "TextEngine/buffer.hpp"
+#include "TextEngine/Buffer.hpp"
 #include <cctype>
 #include <cstdio>
 

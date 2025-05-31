@@ -1,7 +1,7 @@
 #include "FS.hpp"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -139,6 +139,7 @@ bool FS_WriteRawFile(str Path, u8 *Data, size_t Size)
         goto end;
     }
 
+    // TODO: Handle errors
     fwrite(Data, 1, Size, file);
     fclose(file);
 
