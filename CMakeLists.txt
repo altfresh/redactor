@@ -19,7 +19,6 @@ endfunction()
 
 add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
-add_subdirectory(vendored/LspCpp EXCLUDE_FROM_ALL)
 
 # SDL3, SDL3_ttf, SDL3_image: use system packages
 find_package(SDL3 REQUIRED CONFIG)
@@ -34,7 +33,6 @@ target_include_directories(tree-sitter PRIVATE
 add_library(toml STATIC
     vendored/toml-c/toml.c)
 
-
 set(SOURCES
     src/Boot/Boot_Redactor.cpp
     src/Gfx/Gfx_All.cpp
@@ -44,6 +42,7 @@ set(SOURCES
     src/UI/UI_All.cpp
     src/Doctor/Doctor_All.cpp
     src/TextEngine/TextEngine_All.cpp
+    src/LSP/LSP_All.cpp
 )
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
@@ -74,7 +73,7 @@ if(WIN32)
     x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
     x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
     x_copy_file($<TARGET_FILE:tree-sitter-cpp> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp lspcpp)
+    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp)
 else()
-    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 m toml tree-sitter tree-sitter-cpp lspcpp)
+    target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 m toml tree-sitter tree-sitter-cpp)
 endif()

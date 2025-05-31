@@ -8,6 +8,8 @@
 #endif
 #include <assert.h>
 #include "PortableTypes.hpp"
+#include <string.h>
+#include <stdlib.h>
 
 typedef SDL_FPoint vector2d;
 typedef SDL_FRect rect;

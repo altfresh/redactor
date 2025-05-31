@@ -19,7 +19,6 @@
 #include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
 #include <SDL3_image/SDL_image.h>
-#include <stdlib.h>
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include <assert.h>
@@ -27,6 +26,7 @@
 #include "Doctor/Doctor.hpp"
 #include "TextEngine/Editor.hpp"
 #include "TextEngine/DocDetect.hpp"
+#include <cstdio>
 
 enum message_type
 {
@@ -525,6 +525,11 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
         AppState->Scale -= 0.1;
     }
 
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_S && event->key.mod & SDL_KMOD_CTRL)
+    {
+        AppState->Editor.Save(AppState->Filename);
+    }
+
     AppState->Editor.Event(*event, AppState->Resources.Pack);
 
     AppState->Scale = Math::Clamp(AppState->Scale, 0.25f, 10.0f);
@@ -682,6 +687,10 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                         else
                         {
                             Builder.MediaText("font.ui", (char*)AppState->Filename.Data, 0xFFFFFFFF);
+                        }
+                        if (AppState->Editor.IsDirty)
+                        {
+                            Builder.MediaText("font.ui", "(Modified)", 0xFFFFFFFF);
                         }
                     Builder.End();
                     Builder.BeginScreen();

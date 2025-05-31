@@ -1,6 +1,7 @@
 #include "Editor.hpp"
 #include "Buffer.hpp"
 #include "Ext/Treesitter.hpp"
+#include "Redactor/FS.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
 #include "TextEngine/DocDetect.hpp"
@@ -8,8 +9,6 @@
 #include "TextEngine/buffer.hpp"
 #include <cctype>
 #include <cstdio>
-
-#define TODO_CUSTOM_TAB_SIZE 4
 
 static auto GetViewInfo(editor &Editor) -> text_view_info
 {
@@ -29,6 +28,7 @@ auto InvalidateSrc(editor &Editor)
     str BufAsStr = Editor.Buffer.GetRange(Editor.Buffer.GetWholeRange());
     Editor.TS.Parse(BufAsStr);
     free(BufAsStr.Data);
+    Editor.IsDirty = true;
 }
 
 static auto DelViewInfo(text_view_info VI) 
@@ -64,11 +64,16 @@ static void Cut(editor &Editor)
 
 static void Tab(editor &Editor)
 {
-    i32 Count = TODO_CUSTOM_TAB_SIZE-(Editor.Cursor.Column%TODO_CUSTOM_TAB_SIZE);
+    if (Editor.DocInfo.IndentStyle == doc_indent_style::SPACES) {
+        i32 Count = Editor.DocInfo.IndentSize-(Editor.Cursor.Column%Editor.DocInfo.IndentSize);
 
-    while (Count--)
-        Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, " "_s);
-    InvalidateSrc(Editor);
+        while (Count--)
+            Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, " "_s);
+        InvalidateSrc(Editor);
+    } else {
+        Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, "\t"_s);
+        InvalidateSrc(Editor);
+    }
 }
 
 static void SkipWord(buffer &Buffer, buffer_cursor &Cursor, i32 Dir)
@@ -121,6 +126,7 @@ auto editor::Create() -> editor
     Editor.TS = tree_sitter::Create();
     NormalizeDocInfo(Editor.DocInfo);
     InvalidateSrc(Editor);
+    Editor.IsDirty = false;
     return Editor;
 }
 
@@ -140,8 +146,19 @@ auto editor::CreateFromStr(str Str) -> editor
     Editor.TS = tree_sitter::Create();
     Editor.DocInfo = DocInfo;
     InvalidateSrc(Editor);
+    Editor.IsDirty = false;
     Bld.Destroy();
     return Editor;
+}
+
+void editor::Save(str Filename)
+{
+    str Buf = Buffer.GetRange(Buffer.GetWholeRange());
+    str_builder Bld = str_builder::Create();
+    str BufConv = DocConvToStr(Bld, Buf, doc_conv_dir::WRITE, DocInfo);
+    FS_WriteRawFile(Filename, BufConv.Data, BufConv.Size);
+    Bld.Destroy();
+    IsDirty = false;
 }
 
 void editor::Destroy()

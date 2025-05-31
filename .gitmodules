@@ -10,6 +10,6 @@
 [submodule "vendored/tree-sitter-cpp"]
 	path = vendored/tree-sitter-cpp
 	url = https://github.com/tree-sitter/tree-sitter-cpp
-[submodule "vendored/LspCpp"]
-	path = vendored/LspCpp
-	url = https://github.com/ske2004/LspCpp
+[submodule "vendored/tree-sitter-typescript"]
+	path = vendored/tree-sitter-typescript
+	url = https://github.com/tree-sitter/tree-sitter-typescript

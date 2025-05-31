@@ -29,5 +29,6 @@ void FS_EntryListFree(fs_entry_list *list);
 
 fs_raw_file FS_ReadRawFile(str Path);
 void FS_FreeRawFile(fs_raw_file *file);
+bool FS_WriteRawFile(str Path, u8 *Data, size_t Size);
 
 #endif

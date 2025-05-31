@@ -19,9 +19,11 @@ struct editor
     bool IsHovered;
     tree_sitter TS;
     doc_info DocInfo;
+    bool IsDirty;
 
     static auto Create() -> editor;
     static auto CreateFromStr(str Str) -> editor;
+    void Save(str Filename);
     void Destroy();
     void Insert(str Text);
     void Remove();
