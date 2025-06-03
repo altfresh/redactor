@@ -1,6 +1,7 @@
 #include "MsgQue.hpp"
 #include "Doctor/Doctor.hpp"
 #include "SDL3/SDL_mutex.h"
+#include <cstring>
 
 auto DequePacket(MsgQue *que, MsgQuePacket &packet) -> void
 {
@@ -86,6 +87,7 @@ auto MsgQuePeek(MsgQue *que, MsgQuePacket &packet) -> bool
 
   SDL_LockMutex(que->mux);
   if (que->packets.Count() == 0) {
+    SDL_UnlockMutex(que->mux); 
     return false;
   }
   MsgQuePacket msg = *que->packets.Get(0);
@@ -110,4 +112,9 @@ auto MsgQuePacketToStr(MsgQuePacket &packet) -> str
 auto MsgQuePacketFromStr(str packet) -> MsgQuePacket
 {
   return MsgQuePacket{packet.Data, packet.Size};
+}
+
+auto MsgQuePacketFromCStr(const char *packet) -> MsgQuePacket
+{
+  return MsgQuePacket{(u8*)packet, strlen(packet)};
 }

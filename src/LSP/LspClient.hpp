@@ -12,6 +12,7 @@ struct LspClient
 };
 
 auto LspClientNew() -> LspClient*;
+auto LspClientDrain(LspClient *lsp) -> void;
 auto LspClientDel(LspClient *lsp) -> void;
 
 #endif

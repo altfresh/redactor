@@ -32,5 +32,6 @@ auto MsgQuePeek(MsgQue *que, MsgQuePacket &packet) -> bool;
 auto MsgQuePacketDel(MsgQuePacket &packet) -> void;
 auto MsgQuePacketToStr(MsgQuePacket &packet) -> str;
 auto MsgQuePacketFromStr(str packet) -> MsgQuePacket;
+auto MsgQuePacketFromCStr(const char *packet) -> MsgQuePacket;
 
 #endif

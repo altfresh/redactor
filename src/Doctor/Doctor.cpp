@@ -1,6 +1,9 @@
 #include "Doctor.hpp"
 #include "Basics/StrBuf.hpp"
 #include <chrono>
+#include <sstream>
+#include <string>
+#include <thread>
 #include "Basics/Vec.hpp"
 #include "SDL3/SDL_mutex.h"
 
@@ -22,7 +25,10 @@ static void PrintLogV(Logt logt, const char *fmt, va_list args)
   case Logt::WARNING: pfx = "\x1b[33mWrn"; break;
   }
 
-  fprintf(stderr, "%s \x1b[37m", pfx);
+  std::stringstream ss;
+  ss << std::this_thread::get_id();
+  std::string ss_str = ss.str();
+  fprintf(stderr, "%s [%s] \x1b[37m", pfx, ss_str.c_str());
   vfprintf(stderr, fmt, args);
   fprintf(stderr, "\x1b[0m\n");
 }
