@@ -1,6 +1,7 @@
 #include <functional>
 #include "Basics/StrBuilder.hpp"
 #include "Ext/Extension.hpp"
+#include "LSP/LspClient.hpp"
 #include "Redactor/FS.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_events.h"
@@ -130,6 +131,8 @@ struct app_state
 
     f32 Scale;
     f32 FontScale;
+
+    LspClient *lsp_client;
 };
 
 static SDL_HitTestResult WithinHittableArea(const SDL_Point *area, int width, int height, int border_size)
@@ -330,27 +333,16 @@ void PutSidebarView(app_state *AppState, ui_builder &Builder, sidebar_view View)
         }
         break;
     case sidebar_view::Doctor:
-        Doctor::log *Logs;
-        usz Count;
         Builder.SetPadding(10, 10);
-        Doctor::GetLogs(&Logs, &Count);
-        for (usz I = 0; I < Count; I++)
-        {
-            rgba Color;
-            switch (Logs[I].Type)
-            {
-            case Doctor::log::type::Error:
-                Color = 0xFF9999FF;
-                break;
-            case Doctor::log::type::Warning:
-                Color = 0xFFFFA5FF;
-                break;
-            case Doctor::log::type::Info:
-                Color = 0xFFFFFFFF;
-                break;
+        Doctor::IterLogs([&](const Doctor::Log &log){
+            rgba color;
+            switch (log.typ){
+            case Doctor::Logt::ERROR:   color = 0xFF9999FF; break;
+            case Doctor::Logt::WARNING: color = 0xFFFFA5FF; break;
+            case Doctor::Logt::INFO:    color = 0xFFFFFFFF; break;
             }
-            Builder.MediaText("font.ui", (char*)Logs[I].Message.Data, Color);
-        }
+            Builder.MediaText("font.ui", (const char*)log.msg.Data, color);
+        });
         break;
     case sidebar_view::Extensions:
         if (AppState->ExtensionHost.ExtensionCount == 0)
@@ -473,9 +465,11 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     AppState->ExtensionHost.LoadDirectory("extensions"_s);
     AppState->Editor = editor::Create();
 
+    AppState->lsp_client = LspClientNew();
+
     SDL_SetWindowHitTest(AppState->Window, HitTest, AppState);
 
-    SDL_Log("argc: %d\n", argc);
+    Doctor::LogInfo("argc: %d", argc);
 
     if (argc == 2)
     {
@@ -818,6 +812,8 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 
     SDL_DestroyRenderer(AppState->Renderer);
     SDL_DestroyWindow(AppState->Window);
+
+    LspClientDel(AppState->lsp_client);
 
     Doctor::Deinit();
 }

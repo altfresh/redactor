@@ -2,69 +2,80 @@
 #include "Basics/StrBuf.hpp"
 #include <chrono>
 #include "Basics/Vec.hpp"
+#include "SDL3/SDL_mutex.h"
 
-struct doctor_state
-{
-    strbuf StrBuf;
-    vec<Doctor::log> Logs;
-};
-
-static doctor_state DoctorState;
-
-void AddLog(Doctor::log::type Type, str Message)
-{
-    Doctor::log Log = {};
-    Log.Type = Type;
-    Log.Message = Message;
-    DoctorState.Logs.Append(Log);
-}
+using namespace Doctor;
 
 void Doctor::Init()
 {
-    DoctorState.Logs = vec<Doctor::log>::Create();
-    DoctorState.StrBuf = strbuf::Create(1<<16);
+  /* for now does nothing */
 }
 
-void Doctor::LogInfo(const char *Message, ...)
+/* Don't use __DOCTOR_INTERN past this */
+
+static void PrintLogV(Logt logt, const char *fmt, va_list args)
 {
-    va_list Args;
-    va_start(Args, Message);
-    AddLog(Doctor::log::type::Info, DoctorState.StrBuf.AddFormatV(Message, Args));
-    va_end(Args);
+  const char *pfx = "";
+  switch (logt) {
+  case Logt::INFO: pfx = "\x1b[34mInf"; break;
+  case Logt::ERROR: pfx = "\x1b[31mErr"; break;
+  case Logt::WARNING: pfx = "\x1b[33mWrn"; break;
+  }
+
+  fprintf(stderr, "%s \x1b[37m", pfx);
+  vfprintf(stderr, fmt, args);
+  fprintf(stderr, "\x1b[0m\n");
 }
 
-void Doctor::LogError(const char *Message, ...)
+void Doctor::LogInfo(const char *fmt, ...)
 {
-    va_list Args;
-    va_start(Args, Message);
-    AddLog(Doctor::log::type::Error, DoctorState.StrBuf.AddFormatV(Message, Args));
-    va_end(Args);
+  va_list args;
+  va_start(args, fmt);
+  PrintLogV(Logt::INFO, fmt, args);
+  va_end(args);
 }
 
-void Doctor::LogWarning(const char *Message, ...)
+void Doctor::LogError(const char *fmt, ...)
 {
-    va_list Args;
-    va_start(Args, Message);
-    AddLog(Doctor::log::type::Warning, DoctorState.StrBuf.AddFormatV(Message, Args));
-    va_end(Args);
+  va_list args;
+  va_start(args, fmt);
+  PrintLogV(Logt::ERROR, fmt, args);
+  va_end(args);
 }
 
-void Doctor::GetLogs(log **Logs, usz *Count)
+void Doctor::LogWarning(const char *fmt, ...)
 {
-    *Logs = DoctorState.Logs.Get(0);
-    *Count = DoctorState.Logs.Count();
+  va_list args;
+  va_start(args, fmt);
+  PrintLogV(Logt::WARNING, fmt, args);
+  va_end(args);
+}
+
+void Doctor::Fatal(const char *fmt, ...)
+{
+  va_list args;
+  va_start(args, fmt);
+  PrintLogV(Logt::ERROR, fmt, args);
+  va_end(args);
+  exit(1);
+}
+
+void Doctor::IterLogs(std::function<void(const Log &log)> CallBack)
+{
+  /* this function doesn't do anything right now as I'm not storing logs */
 }
 
 void Doctor::Deinit()
 {
-    DoctorState.StrBuf.Destroy();
+  /* for now does nothing */
 }
 
-void Doctor::Profile(const char *Name, std::function<void()> Function)
+void Doctor::Profile(const char *name, std::function<void()> CallBack)
 {
-    auto Start = std::chrono::high_resolution_clock::now();
-    Function();
-    auto End = std::chrono::high_resolution_clock::now();
-    auto Duration = std::chrono::duration_cast<std::chrono::microseconds>(End - Start);
-    LogInfo("Profile: %s took %lld microseconds", Name, Duration.count());
+  auto start = std::chrono::high_resolution_clock::now();
+  CallBack();
+  auto end = std::chrono::high_resolution_clock::now();
+  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+  LogInfo("Profile: %s took %lld microseconds", name, duration.count());
 }
+

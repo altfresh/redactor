@@ -1,5 +1,5 @@
-#ifndef DOCTOR_HPP
-#define DOCTOR_HPP
+#ifndef REDACTOR_DOCTOR_HPP
+#define REDACTOR_DOCTOR_HPP
 
 #include "Basics/Defines.hpp"
 #include <functional>
@@ -7,25 +7,31 @@
 namespace Doctor
 {
 
-struct log
+enum class Logt
 {
-    enum class type
-    {
-        Info,
-        Error,
-        Warning
-    };
-    type Type;
-    str Message;
+  INFO,
+  ERROR,
+  WARNING
+};
+
+struct Log
+{
+  Logt typ;
+  str msg;
 };
 
 void Init();
-void GetLogs(log **Logs, usz *Count);
-void LogInfo(const char *Message, ...);
-void LogError(const char *Message, ...);
-void LogWarning(const char *Message, ...);
 void Deinit();
-void Profile(const char *Name, std::function<void()> Function);
+
+void LogInfo(const char *fmt, ...);
+void LogError(const char *msg, ...);
+void LogWarning(const char *msg, ...);
+[[noreturn]]
+void Fatal(const char *msg, ...);
+
+void Profile(const char *name, std::function<void()> CallBack);
+
+void IterLogs(std::function<void(const Log &log)> CallBack);
 
 };
 

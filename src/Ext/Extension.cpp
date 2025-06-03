@@ -29,13 +29,11 @@ void extension_host::Destroy()
 
 void extension_host::LoadDirectory(str Path)
 {
-    printf("Loading extensions from: %s\n", Path.Data);
-
-    Doctor::LogInfo("Loading extensions from: %s\n", Path.Data);
+    Doctor::LogInfo("Loading extensions from: %s", Path.Data);
 
     if (!FS_IsDir((const char*)Path.Data))
     {
-        Doctor::LogError("Not a directory: %s\n", Path.Data);
+        Doctor::LogError("Not a directory: %s", Path.Data);
         return;
     }
  
@@ -44,7 +42,7 @@ void extension_host::LoadDirectory(str Path)
 
     if (Dirs.Count == 0)
     {
-        Doctor::LogInfo("The extensions directory (%s) is empty.\n", Path.Data);
+        Doctor::LogInfo("The extensions directory (%s) is empty.", Path.Data);
         return;
     }
 
@@ -53,7 +51,7 @@ void extension_host::LoadDirectory(str Path)
         fs_entry *Entry = &Dirs.Entries[i];
         if (!Entry->IsDirectory)
         {
-            Doctor::LogWarning("Some random file in extensions directory: %s\n", Entry->Path);
+            Doctor::LogWarning("Some random file in extensions directory: %s", Entry->Path);
             continue;
         }
 
@@ -61,7 +59,7 @@ void extension_host::LoadDirectory(str Path)
         fs_raw_file TomlFile = FS_ReadRawFile(TomlPath);
         if (TomlFile.Size == 0)
         {
-            Doctor::LogError("No extension.toml file found in extension: %s\n", Entry->Path);
+            Doctor::LogError("No extension.toml file found in extension: %s", Entry->Path);
             continue;
         }
 
@@ -71,7 +69,7 @@ void extension_host::LoadDirectory(str Path)
         if (toml == nullptr)
         {
             FS_FreeRawFile(&TomlFile);
-            Doctor::LogError("Failed to parse extension.toml file: %s\n", ErrorBuf);
+            Doctor::LogError("Failed to parse extension.toml file: %s", ErrorBuf);
             continue;
         }
 
@@ -80,7 +78,7 @@ void extension_host::LoadDirectory(str Path)
         {
             FS_FreeRawFile(&TomlFile);
             toml_free(toml);
-            Doctor::LogError("No extension table found in extension.toml file: %s\n", Entry->Path);
+            Doctor::LogError("No extension table found in extension.toml file: %s", Entry->Path);
             continue;
         }
 
@@ -89,7 +87,7 @@ void extension_host::LoadDirectory(str Path)
         {
             FS_FreeRawFile(&TomlFile);
             toml_free(toml);
-            Doctor::LogError("No extension.name found in extension.toml file: %s\n", Entry->Path);
+            Doctor::LogError("No extension.name found in extension.toml file: %s", Entry->Path);
             continue;
         }
 
