@@ -8,7 +8,7 @@
 
 struct text_view
 {
-    f32 Scroll;
+    F32 Scroll;
 };
 
 struct text_seg
@@ -19,20 +19,20 @@ struct text_seg
 
 struct text_segs
 {
-    vec<text_seg> List;
+    Vec<text_seg> List;
 };
 
 struct text_view_info
 {
-    str           FontId;
-    f32           Scroll;
+    Str           FontId;
+    F32           Scroll;
     rect          ViewBox;
     buffer        Buffer;
     buffer_cursor Cursor;
     text_segs     *Segs;
 };
 
-vector2d GetTextSize(resource_pack &Resources, str FontId, str Text);
+vector2d GetTextSize(resource_pack &Resources, Str FontId, Str Text);
 
 auto BufWordSeg(buffer Buf) -> text_segs;
 void TxtViewDraw(text_view_info &Info, graphics_builder &Builder, resource_pack &Resources);

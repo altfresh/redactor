@@ -6,9 +6,9 @@
 
 struct sub_line
 {
-    f32 Height;
-    f32 Width;
-    f32 OffsetY;
+    F32 Height;
+    F32 Width;
+    F32 OffsetY;
 };
 
 struct inline_object
@@ -18,20 +18,20 @@ struct inline_object
     
     // Calculated
     vector2d Position; // position of the object
-    i32 SubLine; // sub-line index like wrapped words
-    i32 SubLineIndex; // index of the object in the sub-line
+    I32 SubLine; // sub-line index like wrapped words
+    I32 SubLineIndex; // index of the object in the sub-line
 };
 
 struct inline_layout
 {
     vector2d Size;
 
-    vec<inline_object> Objects;
-    vec<sub_line> SubLines;
+    Vec<inline_object> Objects;
+    Vec<sub_line> SubLines;
 
     void Destroy();
 };
 
-inline_layout LineLayout(vec<inline_object> &Objects, f32 MaxWidth);
+inline_layout LineLayout(Vec<inline_object> &Objects, F32 MaxWidth);
 
 #endif

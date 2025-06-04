@@ -3,19 +3,19 @@
 
 #include "Defines.hpp"
 
-class allocator
+class AllocGeneric
 {
     public:
-    virtual void *Alloc(usz Size) = 0;
+    virtual void *Alloc(UZ Size) = 0;
     virtual void Free(void *Ptr) = 0;
 };
 
-class malloc_allocator : public allocator
+class AllocMalloc : public AllocGeneric
 {
     public:
-    void *Alloc(usz Size) override;
+    void *Alloc(UZ Size) override;
     void Free(void *Ptr) override;
-    static malloc_allocator Instance;
+    static AllocMalloc INSTANCE;
 };
 
 #endif

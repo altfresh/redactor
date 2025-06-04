@@ -3,19 +3,19 @@
 
 #include "Defines.hpp"
 
-struct str_builder
+struct StrBuilder
 {
-    u8* Data;
-    usz Size;
-    usz Capacity;
+  U8* data;
+  UZ size;
+  UZ capacity;
 
-    static str_builder Create();
-    void Destroy();
+  static StrBuilder Create();
+  void Destroy();
 
-    void Reserve(usz NewCapacity);
-    void Append(str Str);
-    void Append(u8 Ch);
-    str ToStr();
+  void Reserve(UZ new_capacity);
+  void Append(Str str);
+  void Append(U8 ch);
+  Str ToStr();
 };
 
 #endif

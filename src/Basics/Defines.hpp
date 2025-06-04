@@ -32,56 +32,56 @@ struct option
     }
 };
 
-struct str
+struct Str
 {
-    u8 *Data;
-    usz Size;
+    U8 *data;
+    UZ size;
 
-    inline auto Equals(str other) -> bool
+    inline auto Equals(Str other) -> bool
     {
-        if (Size != other.Size)
+        if (size != other.size)
         {
             return false;
         }
-        return memcmp(Data, other.Data, Size) == 0;
+        return memcmp(data, other.data, size) == 0;
     }
 
     // will not work soon
-    inline auto ToCStr() -> const_cstr 
+    inline auto ToCStr() -> ConstCStr 
     {
-        return (const_cstr)Data;
+        return (ConstCStr)data;
     }
 
-    inline auto SubStr(usz start, usz end) -> str
+    inline auto SubStr(UZ start, UZ end) -> Str
     {
-        assert(start <= end && end <= Size);
-        return {(u8*)Data + start, end - start};
+        assert(start <= end && end <= size);
+        return {(U8*)data + start, end - start};
     }
 
-    // allocates a cstr with malloc, i don't recommend using this
-    inline auto CopyToCStr() -> cstr
+    // allocates a CStr with malloc, i don't recommend using this
+    inline auto CopyToCStr() -> CStr
     {
-        cstr S = (cstr)malloc(Size+1);
-        memcpy(S, Data, Size);
-        S[Size] = 0;
+        CStr S = (CStr)malloc(size+1);
+        memcpy(S, data, size);
+        S[size] = 0;
         return S;
     }
 
-    static inline auto FromCStr(const_cstr cstr) -> str
+    static inline auto FromCStr(ConstCStr CStr) -> Str
     {
-        return {(u8*)cstr, strlen(cstr)};
+        return {(U8*)CStr, strlen(CStr)};
     }
 };
 
 
-inline str operator""_s(const char *str, size_t len)
+inline Str operator""_s(const char *Str, size_t len)
 {
-    return {(u8*)str, len};
+    return {(U8*)Str, len};
 }
 
 namespace Mem 
 {
-    static usz AlignUp(usz size, usz alignment)
+    static UZ AlignUp(UZ size, UZ alignment)
     {
         return (size + alignment - 1) & ~(alignment - 1);
     }
@@ -127,7 +127,7 @@ namespace Math
         return value;
     }
 
-    static inline constexpr bool InArrayBounds(usz Value, usz Length)
+    static inline constexpr bool InArrayBounds(UZ Value, UZ Length)
     {
         return Value < Length;
     }

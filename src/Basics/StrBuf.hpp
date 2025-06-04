@@ -3,19 +3,19 @@
 
 #include "Basics/Defines.hpp"
 
-struct strbuf
+struct StrBuf
 {
-    u8 *Data;
-    usz Size;
-    usz Capacity;
+  U8 *data;
+  UZ size;
+  UZ capacity;
 
-    static strbuf Create(usz Capacity);
-    str AddCstr(const_cstr Str);
-    str AddStr(str Str);
-    str AddFormat(const_cstr Format, ...);
-    str AddFormatV(const_cstr Format, va_list Args);
-    void Reset();
-    void Destroy();
+  static StrBuf Create(UZ Capacity);
+  Str AddCstr(ConstCStr Str);
+  Str AddStr(Str Str);
+  Str AddFormat(ConstCStr Format, ...);
+  Str AddFormatV(ConstCStr Format, va_list Args);
+  void Reset();
+  void Destroy();
 };
 
 #endif

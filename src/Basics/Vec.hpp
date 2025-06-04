@@ -3,73 +3,73 @@
 
 #include "Defines.hpp"
 
-struct vec_impl
+struct Vec_Impl
 {
-    void *Ptr;
-    usz Sizeof;
-    usz Count;
-    usz Capacity;
+    void *ptr;
+    UZ size_of;
+    UZ count;
+    UZ capacity;
 
-    static vec_impl Create(usz Sizeof);
+    static Vec_Impl Create(UZ Sizeof);
     void Destroy();
     void Append(void *Element);
-    void Insert(void *Element, usz At);
-    void Remove(usz Index);
-    void RemoveRange(usz From, usz To);
-    void *Get(usz Index);
+    void Insert(void *Element, UZ At);
+    void Remove(UZ Index);
+    void RemoveRange(UZ From, UZ To);
+    void *Get(UZ Index);
     void Reset();
 };
 
-template <class tt>
-struct vec
+template <class T>
+struct Vec
 {
-    vec_impl Impl;
+    Vec_Impl impl;
 
-    static inline vec<tt> Create()
+    static inline Vec<T> Create()
     {
-        vec Result = { };
-        Result.Impl = vec_impl::Create(sizeof(tt));
-        return Result;
+        Vec result = { };
+        result.impl = Vec_Impl::Create(sizeof(T));
+        return result;
     }
 
     inline void Destroy()
     {
-        Impl.Destroy();
+        impl.Destroy();
     }
 
-    inline void Append(tt Element)
+    inline void Append(T Element)
     {
-        Impl.Append(&Element);
+        impl.Append(&Element);
     }
 
-    inline void Insert(tt Element, usz At)
+    inline void Insert(T Element, UZ At)
     {
-        Impl.Insert(&Element, At);
+        impl.Insert(&Element, At);
     }
 
-    inline void Remove(usz Index)
+    inline void Remove(UZ Index)
     {
-        Impl.Remove(Index);
+        impl.Remove(Index);
     }
 
-    inline void RemoveRange(usz From, usz To)
+    inline void RemoveRange(UZ From, UZ To)
     {
-        Impl.RemoveRange(From, To);
+        impl.RemoveRange(From, To);
     }
 
-    inline usz Count()
+    inline UZ Count()
     {
-        return Impl.Count;
+        return impl.count;
     }
 
-    inline tt *Get(usz Index)
+    inline T *Get(UZ Index)
     {
-        return (tt *)Impl.Get(Index);
+        return (T*)impl.Get(Index);
     }
 
     inline auto Reset() -> void 
     {
-        Impl.Reset();
+        impl.Reset();
     }
 };
 

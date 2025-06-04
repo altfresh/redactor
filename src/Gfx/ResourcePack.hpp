@@ -20,11 +20,11 @@ struct resource_pack_file
     bool IsSubImage;
     rect ClipRect;
     type Type;
-    str ID;
-    str Ref_ID;
-    str Path;
-    f32 Size;
-    u64 Hash;
+    Str ID;
+    Str Ref_ID;
+    Str Path;
+    F32 Size;
+    U64 Hash;
     void *Data;
 };
 
@@ -37,12 +37,12 @@ struct resource_image
 
 struct resource_pack
 {
-    strbuf StrBuf;
+    StrBuf StrBuf;
     resource_pack_file *Files;
-    usz FileCount;
+    UZ FileCount;
 
-    TTF_Font *GetFont(str ID);
-    resource_image *GetImage(str ID);
+    TTF_Font *GetFont(Str ID);
+    resource_image *GetImage(Str ID);
 };
 
 struct resource_loader
@@ -52,9 +52,9 @@ struct resource_loader
     static resource_loader Create();
     void Destroy();
 
-    void AddImage(const_cstr ID, const_cstr Path);
-    void AddSubImage(const_cstr ID, const_cstr Ref_ID, rect ClipRect);
-    void AddFont(const_cstr ID, const_cstr Path, f32 Size);
+    void AddImage(ConstCStr ID, ConstCStr Path);
+    void AddSubImage(ConstCStr ID, ConstCStr Ref_ID, rect ClipRect);
+    void AddFont(ConstCStr ID, ConstCStr Path, F32 Size);
 
     void Load(SDL_Renderer *Renderer);
 };

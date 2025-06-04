@@ -14,7 +14,7 @@ static graphics_buffer CreateGraphicsBuffer()
     Buffer.Commands = (graphics_command *)calloc(INITIAL_BUFFER_SIZE, sizeof(graphics_command));
     Buffer.Size = 0;
     Buffer.Capacity = INITIAL_BUFFER_SIZE;
-    Buffer.TextBuffer = strbuf::Create(INITIAL_BUFFER_SIZE);
+    Buffer.TextBuffer = StrBuf::Create(INITIAL_BUFFER_SIZE);
     return Buffer;
 }
 
@@ -51,7 +51,7 @@ void graphics_builder::Free()
     FreeGraphicsBuffer(&Buffer);
 }
 
-void graphics_builder::AddText(str Font, str Text, rgba Color, rect Rect)
+void graphics_builder::AddText(Str Font, Str Text, rgba Color, rect Rect)
 {
     graphics_command Command = {};
     Command.Type = graphics_command::type::Text;
@@ -80,7 +80,7 @@ void graphics_builder::AddRectLine(rgba Color, rect Rect)
     AddGraphicsCommand(&Buffer, Command);
 }
 
-void graphics_builder::AddImage(str ResourcePath, rect DestRect, rgba Color)
+void graphics_builder::AddImage(Str ResourcePath, rect DestRect, rgba Color)
 {
     graphics_command Command = {};
     Command.Type = graphics_command::type::Image;
@@ -114,7 +114,7 @@ graphics_renderer graphics_renderer::Create(SDL_Renderer *SDL_Renderer, SDL_Wind
     int Width, Height;
     SDL_GetWindowSize(Window, &Width, &Height);
     Renderer.Target = SDL_CreateTexture(SDL_Renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, Width, Height);
-    Renderer.Cache = screen_cache::Create((f32)Width, (f32)Height);
+    Renderer.Cache = screen_cache::Create((F32)Width, (F32)Height);
     return Renderer;
 }
 
@@ -124,7 +124,7 @@ void graphics_renderer::Resize()
     int Width, Height;
     SDL_GetWindowSize(Window, &Width, &Height);
     Target = SDL_CreateTexture(Renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, Width, Height);
-    Cache.Resize((f32)Width, (f32)Height);
+    Cache.Resize((F32)Width, (F32)Height);
 }
 
 static void _DrawRegion(graphics_renderer *Gfx, graphics_buffer *Buffer, resource_pack *Res, rect Region)
@@ -135,13 +135,13 @@ static void _DrawRegion(graphics_renderer *Gfx, graphics_buffer *Buffer, resourc
     SDL_Rect RegionClipRect = {(int)Region.x, (int)Region.y, (int)Region.w, (int)Region.h};
     SDL_SetRenderClipRect(Renderer, &RegionClipRect);
 
-    for (usz i = 0; i < Buffer->Size; i++)
+    for (UZ i = 0; i < Buffer->Size; i++)
     {
         graphics_command *Command = &Buffer->Commands[i];
-        u8 r = Command->Color>>24;
-        u8 g = Command->Color>>16;
-        u8 b = Command->Color>>8;
-        u8 a = Command->Color;
+        U8 r = Command->Color>>24;
+        U8 g = Command->Color>>16;
+        U8 b = Command->Color>>8;
+        U8 a = Command->Color;
 
         bool IsIntersect = !SDL_HasRectIntersectionFloat(&Command->Rect, &Region);
 
@@ -158,7 +158,7 @@ static void _DrawRegion(graphics_renderer *Gfx, graphics_buffer *Buffer, resourc
                 TTF_Font *Font = Res->GetFont(Command->ResourcePath);
                 assert(Font != nullptr);
 
-                TTF_Text *Text = TTF_CreateText(TextEngine, Font, (char*)Command->Text.Data, Command->Text.Size);
+                TTF_Text *Text = TTF_CreateText(TextEngine, Font, (char*)Command->Text.data, Command->Text.size);
                 TTF_SetTextColor(Text, r, g, b, a);
                 TTF_DrawRendererText(Text, Command->Rect.x, Command->Rect.y);
                 TTF_DestroyText(Text);
@@ -223,7 +223,7 @@ static void _DrawRegion(graphics_renderer *Gfx, graphics_buffer *Buffer, resourc
 
 void graphics_renderer::Render(graphics_buffer *Buffer, resource_pack *Res)
 {
-    for (usz i = 0; i < Buffer->Size; i++)
+    for (UZ i = 0; i < Buffer->Size; i++)
     {
         graphics_command *Command = &Buffer->Commands[i];
         if (Command->Type == graphics_command::type::Text)
@@ -232,31 +232,31 @@ void graphics_renderer::Render(graphics_buffer *Buffer, resource_pack *Res)
             if (Font != nullptr)
             {
                 int W;
-                TTF_MeasureString(Font, (char*)Command->Text.Data, Command->Text.Size, 0, &W, NULL);
+                TTF_MeasureString(Font, (char*)Command->Text.data, Command->Text.size, 0, &W, NULL);
                 Command->Rect.w = W+5;
                 Command->Rect.h = TTF_GetFontSize(Font)+5;
             }
         }
-        u64 Hash = Fnv64::Init();
-        Hash = Fnv64::U64(Hash, (u64)Command->Type);
-        Hash = Fnv64::U64(Hash, Command->Color);
-        Hash = Fnv64::U64(Hash, Command->Rect.x);
-        Hash = Fnv64::U64(Hash, Command->Rect.y);
-        Hash = Fnv64::U64(Hash, Command->Rect.w);
-        Hash = Fnv64::U64(Hash, Command->Rect.h);
+        U64 Hash = Fnv64::HashInit();
+        Hash = Fnv64::HashU64(Hash, (U64)Command->Type);
+        Hash = Fnv64::HashU64(Hash, Command->Color);
+        Hash = Fnv64::HashU64(Hash, Command->Rect.x);
+        Hash = Fnv64::HashU64(Hash, Command->Rect.y);
+        Hash = Fnv64::HashU64(Hash, Command->Rect.w);
+        Hash = Fnv64::HashU64(Hash, Command->Rect.h);
         if (Command->Type == graphics_command::type::Image)
         {
-            Hash = Fnv64::Str(Hash, Command->ResourcePath);
+            Hash = Fnv64::HashStr(Hash, Command->ResourcePath);
         }
         if (Command->Type == graphics_command::type::Text)
         {
-            Hash = Fnv64::Str(Hash, Command->Text);
+            Hash = Fnv64::HashStr(Hash, Command->Text);
         }
         Cache.AddCommand(Hash, Command->Rect);
     }
 
     SDL_SetRenderTarget(Renderer, Target);
-    Cache.Swap([&](u64 Hash, rect Rect){
+    Cache.Swap([&](U64 Hash, rect Rect){
         _DrawRegion(this, Buffer, Res, Rect);
     });
     SDL_SetRenderTarget(Renderer, NULL);

@@ -17,7 +17,7 @@ enum class Logt
 struct Log
 {
   Logt typ;
-  str msg;
+  Str msg;
 };
 
 void Init();
@@ -29,9 +29,9 @@ void LogWarning(const char *msg, ...);
 [[noreturn]]
 void Fatal(const char *msg, ...);
 
-void Profile(const char *name, std::function<void()> CallBack);
+void Profile(const char *name, Closure<void()> callback);
 
-void IterLogs(std::function<void(const Log &log)> CallBack);
+void IterLogs(Closure<void(const Log &log)> callback);
 
 };
 

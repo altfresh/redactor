@@ -12,8 +12,8 @@ enum class scroll_direction
 
 struct focus_element
 {
-    u64 LifeCount;
-    u64 Hash;
+    U64 LifeCount;
+    U64 Hash;
     rect Rect;
     bool IsHovered;
     scroll_direction ScrollDirection;
@@ -25,29 +25,29 @@ struct focus_manager
     int MouseX;
     int MouseY;
 
-    u64 HoveredElementHash;
-    u64 FocusedElementHash;
-    u64 ClickedElementHash;
-    u64 PressedElementHash;
+    U64 HoveredElementHash;
+    U64 FocusedElementHash;
+    U64 ClickedElementHash;
+    U64 PressedElementHash;
 
     static focus_manager Create();
     void Clear();
 
-    void SetScrollDirection(u64 Hash, scroll_direction Direction);
+    void SetScrollDirection(U64 Hash, scroll_direction Direction);
 
-    void AddElement(u64 Hash, rect Rect);
+    void AddElement(U64 Hash, rect Rect);
     void EventMouseMove(int X, int Y);
     void EventMouseDown();
     void EventMouseUp();
-    void EventMouseWheel(f32 Delta);
+    void EventMouseWheel(F32 Delta);
 
     // For hit tests
-    u64 GetImmediateHoverHash(vector2d Pos);
+    U64 GetImmediateHoverHash(vector2d Pos);
 
-    bool IsHovered(u64 Hash);
-    bool IsFocused(u64 Hash);
-    bool IsClicked(u64 Hash);
-    bool IsPressed(u64 Hash);
+    bool IsHovered(U64 Hash);
+    bool IsFocused(U64 Hash);
+    bool IsClicked(U64 Hash);
+    bool IsPressed(U64 Hash);
 };
 
 #endif

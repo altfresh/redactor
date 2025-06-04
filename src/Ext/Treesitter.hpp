@@ -16,7 +16,7 @@ struct tree_sitter
     token_list_cons Cons;
 
     static auto Create() -> tree_sitter;
-    auto Parse(str Buf) -> text_segs*;
+    auto Parse(Str Buf) -> text_segs*;
     auto Destroy() -> void;
 };
 

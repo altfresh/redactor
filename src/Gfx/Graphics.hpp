@@ -21,17 +21,17 @@ struct graphics_command
     type Type;
     rgba Color;
     rect Rect;
-    str Text;
-    str ResourcePath;
-    i32 FontSize;
+    Str Text;
+    Str ResourcePath;
+    I32 FontSize;
 };
 
 struct graphics_buffer
 {
-    strbuf TextBuffer;
+    StrBuf TextBuffer;
     graphics_command *Commands;
-    usz Size;
-    usz Capacity;
+    UZ Size;
+    UZ Capacity;
 };
 
 struct graphics_builder
@@ -42,10 +42,10 @@ struct graphics_builder
     graphics_buffer *End();
     void Free();
 
-    void AddText(str Font, str Text, rgba Color, rect Rect);
+    void AddText(Str Font, Str Text, rgba Color, rect Rect);
     void AddRect(rgba Color, rect Rect);
     void AddRectLine(rgba Color, rect Rect);
-    void AddImage(str ResourcePath, rect DestRect, rgba Color = 0xFFFFFFFF);
+    void AddImage(Str ResourcePath, rect DestRect, rgba Color = 0xFFFFFFFF);
     void BeginClip(rect Rect);
     void EndClip();
 };

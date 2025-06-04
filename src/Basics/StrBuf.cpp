@@ -2,77 +2,75 @@
 #include <assert.h>
 #include <cstdlib>
 #include <cstdio>
-#include "Basics/Allocator.hpp"
 
-strbuf strbuf::Create(usz Capacity)
+StrBuf StrBuf::Create(UZ capacity)
 {
-    strbuf Buf = {};
-    Buf.Data = (u8 *)malloc_allocator::Instance.Alloc(Capacity);
-    Buf.Capacity = Capacity;
-    Buf.Size = 0;
-    return Buf;
+  StrBuf buf = {};
+  buf.data = (U8 *)malloc(capacity);
+  buf.capacity = capacity;
+  buf.size = 0;
+  return buf;
 }
 
-void strbuf::Reset()
+void StrBuf::Reset()
 {
-    Size = 0;
+  size = 0;
 }
 
-void strbuf::Destroy()
+void StrBuf::Destroy()
 {
-    malloc_allocator::Instance.Free(Data);
+  free(data);
 }
 
-str strbuf::AddCstr(const_cstr Str)
+Str StrBuf::AddCstr(ConstCStr str)
 {
-    usz StrLength = strlen(Str) + 1;
-    usz At = Size;
-    if (Size + StrLength >= Capacity)
-    {
-        assert(false && "Unhandled: string buffer overflow");
-    }
-    Size += StrLength;
+  UZ str_size = strlen(str) + 1;
+  UZ at = size;
+  if (size + str_size >= capacity) {
+    assert(false && "Unhandled: string buffer overflow");
+  }
+  size += str_size;
 
-    memcpy(Data + At, Str, StrLength);
-    return {Data + At, StrLength - 1};
+  memcpy(data + at, str, str_size);
+  return {data + at, str_size - 1};
 }
 
-str strbuf::AddStr(str Str)
+Str StrBuf::AddStr(Str str)
 {
-    usz StrLength = Str.Size;
-    usz At = Size;
-    if (Size + StrLength >= Capacity)
-    {
-        assert(false && "Unhandled: string buffer overflow");
-    }
-    Size += StrLength + 1;
+  UZ str_size = str.size;
+  UZ at = size;
+  if (size + str_size >= capacity)
+  {
+    assert(false && "Unhandled: string buffer overflow");
+  }
+  size += str_size + 1;
 
-    memcpy(Data + At, Str.Data, StrLength);
-    Data[At + StrLength] = '\0';
-    return {Data + At, StrLength};
+  memcpy(data + at, str.data, str_size);
+  data[at + str_size] = '\0';
+  return {data + at, str_size};
 }
 
-str strbuf::AddFormatV(const_cstr Format, va_list Args)
+Str StrBuf::AddFormatV(ConstCStr fmt, va_list args)
 {
-    usz StrLength = vsnprintf(NULL, 0, Format, Args);
-    if (Size + StrLength >= Capacity)
-    {
-        assert(false && "Unhandled: string buffer overflow");
-    }
+  UZ str_length = vsnprintf(NULL, 0, fmt, args);
+  if (size + str_length >= capacity)
+  {
+    assert(false && "Unhandled: string buffer overflow");
+  }
 
-    va_list ArgsCopy;
-    va_copy(ArgsCopy, Args);
-    vsnprintf((char*)Data + Size, StrLength+1, Format, ArgsCopy);
-    va_end(ArgsCopy);
-    Size += StrLength;
-    return {Data + Size - StrLength, StrLength};
+  va_list args_copy;
+  va_copy(args_copy, args);
+  vsnprintf((char*)data + size, str_length+1, fmt, args_copy);
+  va_end(args_copy);
+  size += str_length;
+  return {data + size - str_length, str_length};
 }
 
-str strbuf::AddFormat(const_cstr Format, ...)
+Str StrBuf::AddFormat(ConstCStr fmt, ...)
 {
-    va_list Args;
-    va_start(Args, Format);
-    str Result = AddFormatV(Format, Args);
-    va_end(Args);
-    return Result;
+  va_list args;
+  va_start(args, fmt);
+  Str Result = AddFormatV(fmt, args);
+  va_end(args);
+  return Result;
 }

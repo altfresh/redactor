@@ -54,7 +54,7 @@ static auto SanitizeCursor(buffer *Buffer, buffer_cursor Cursor) -> buffer_curso
     else if (Cursor.Line >= Buffer->LineCount)
         Cursor.Line = (int)(Buffer->LineCount-1);
 
-    usz Ulen = Utf8::LengthCStr(Buffer->Lines[Cursor.Line].Data);
+    UZ Ulen = Utf8::LengthCStr(Buffer->Lines[Cursor.Line].Data);
 
     if (Cursor.Column < 0)
         Cursor.Column = 0;
@@ -89,7 +89,7 @@ static auto UtifyCursor(buffer *Buffer, buffer_cursor Cursor) -> buffer_cursor
 {
     const char *Line = Buffer->Lines[Cursor.Line].Data;
     const char *LineOriginal = Line;
-    usz max = Buffer->Lines[Cursor.Line].Size;
+    UZ max = Buffer->Lines[Cursor.Line].Size;
 
     while (Cursor.Column-- && Utf8::NextCStr(&Line, &max)) 
         ;
@@ -119,7 +119,7 @@ static auto BufferInsert2(buffer *Buffer, buffer_cursor Cursor, const char *Text
     Buffer->Dirty = true;
     buffer_cursor TestCursor = SanitizeCursor(Buffer, Cursor);
     Cursor = UtifyCursor(Buffer, TestCursor);
-    usz sl = Utf8::LengthCStr(Text);
+    UZ sl = Utf8::LengthCStr(Text);
     char c;
     while ((c = *Text++)) {
         if (c == '\r') {
@@ -149,12 +149,12 @@ static auto BufferInsert2(buffer *Buffer, buffer_cursor Cursor, const char *Text
     return Cursor;
 }
 
-static auto RangeLength(buffer *Buffer, buffer_range Range) -> usz 
+static auto RangeLength(buffer *Buffer, buffer_range Range) -> UZ 
 {
     if (Range.From.Line == Range.To.Line) {
         return Range.To.Column - Range.From.Column;
     } else {
-        usz Length = Buffer->Lines[Range.From.Line].Size-Range.From.Column+Range.To.Column;
+        UZ Length = Buffer->Lines[Range.From.Line].Size-Range.From.Column+Range.To.Column;
         for (int i = Range.From.Line+1; i < Range.To.Line; i++) {
             Length += Buffer->Lines[i].Size;
         }
@@ -235,23 +235,23 @@ auto buffer::Remove(buffer_range Range) -> buffer_cursor
 }
 
 // FIXME: SLOW!
-auto buffer::Insert(buffer_cursor Cursor, str Str) -> buffer_cursor 
+auto buffer::Insert(buffer_cursor Cursor, Str Str) -> buffer_cursor 
 {
-    char *Copy = (char*)malloc(Str.Size+1);
-    memcpy(Copy, Str.Data, Str.Size);
-    Copy[Str.Size] = 0;
+    char *Copy = (char*)malloc(Str.size+1);
+    memcpy(Copy, Str.data, Str.size);
+    Copy[Str.size] = 0;
 
     return BufferInsert2(this, Cursor, Copy, 8);
 }
 
 // FIXME: This function is atrocious
-auto buffer::GetRange(buffer_range Range) -> str 
+auto buffer::GetRange(buffer_range Range) -> Str 
 {
     int Overline = SwapRanges(Range).To.Line > this->LineCount;
     Range = UtifyRange(this, this->SanitizeRange(Range));
 
-    usz RangeLen = RangeLength(this, Range);
-    usz BufLen = RangeLen+(Range.To.Line-Range.From.Line)+2;
+    UZ RangeLen = RangeLength(this, Range);
+    UZ BufLen = RangeLen+(Range.To.Line-Range.From.Line)+2;
     char *Buf = (char *)malloc(BufLen);
     *Buf = 0;
     char *Cur = Buf;
@@ -274,7 +274,7 @@ auto buffer::GetRange(buffer_range Range) -> str
     if (Overline) 
         Buf[BufLen-2] = '\n'; 
     Buf[BufLen-1] = 0; 
-    return {(u8*)Buf, strlen(Buf)};
+    return {(U8*)Buf, strlen(Buf)};
 }
 
 auto buffer::GetChar(buffer_cursor At) -> int 
@@ -296,7 +296,7 @@ auto buffer::GetChar(buffer_cursor At) -> int
     else if (At.Column > this->Lines[At.Line].Size)
         return 0;
     At = UtifyCursor(this, At);
-    usz Max = this->Lines[At.Line].Size-At.Column;
+    UZ Max = this->Lines[At.Line].Size-At.Column;
     const char *l = &this->Lines[At.Line].Data[At.Column];
     return Utf8::NextCStr(&l, &Max);
 }
@@ -323,7 +323,7 @@ auto buffer::GetEndCursor() -> buffer_cursor
     // like that would ever happen :)
     assert(this->LineCount > 0);
 
-    return {(i32)this->LineCount-1, (i32)this->Lines[this->LineCount-1].Size};
+    return {(I32)this->LineCount-1, (I32)this->Lines[this->LineCount-1].Size};
 }
 
 auto buffer::GetPreRange(buffer_cursor Cursor) -> buffer_range 
@@ -346,7 +346,7 @@ auto buffer::GetPostRange(buffer_cursor Cursor) -> buffer_range
     return Result;
 }
 
-auto buffer::GetLineRange(i32 Line) -> buffer_range
+auto buffer::GetLineRange(I32 Line) -> buffer_range
 {
     buffer_range Result = {};
     if (Line == LineCount-1) {

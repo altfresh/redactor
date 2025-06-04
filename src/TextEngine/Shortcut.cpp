@@ -33,9 +33,9 @@ bool IsAnyKeyMod(bool Mod[(int)keymod::_COUNT])
 shortcut_handler shortcut_handler::Create()
 {
     shortcut_handler Handler    = {};
-    Handler.CommandQueue        = vec<str>::Create();
-    Handler.Map.List            = vec<shortcut_def>::Create();
-    Handler.Map.StrBuf          = strbuf::Create(DEFAULT_STRBUF_CAPACITY);
+    Handler.CommandQueue        = Vec<Str>::Create();
+    Handler.Map.List            = Vec<shortcut_def>::Create();
+    Handler.Map.StrBuf          = StrBuf::Create(DEFAULT_STRBUF_CAPACITY);
     return Handler;
 }
 
@@ -46,7 +46,7 @@ void shortcut_handler::Destroy()
     this->Map.StrBuf.Destroy();
 }
 
-void shortcut_handler::Register(SDL_Keymod Modifier, SDL_Keycode KeyCode, str Command)
+void shortcut_handler::Register(SDL_Keymod Modifier, SDL_Keycode KeyCode, Str Command)
 {
 
 }
@@ -67,7 +67,7 @@ bool shortcut_handler::Event(SDL_Event Event)
     return false;
 }
 
-void shortcut_handler::Drain(std::function<void(str)> Callback)
+void shortcut_handler::Drain(Closure<void(Str)> Callback)
 {
 
 }

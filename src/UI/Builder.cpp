@@ -12,7 +12,7 @@ ui_builder_result AllocResultMalloc()
 {
     ui_builder_result Result = {};
     Result.Elements = (ui_builder_element *)malloc(sizeof(ui_builder_element) * UI_BUILDER_ELEMENT_COUNT);
-    Result.StrBuf = strbuf::Create(1<<16);
+    Result.StrBuf = StrBuf::Create(1<<16);
     return Result;
 }
 
@@ -58,14 +58,14 @@ void ExitElement(ui_builder *Builder)
     Builder->Current = Builder->Current->Parent;
 }
 
-ui_builder ui_builder::BeginRoot(focus_manager *Focus, resource_pack *Res, f32 W, f32 H)
+ui_builder ui_builder::BeginRoot(focus_manager *Focus, resource_pack *Res, F32 W, F32 H)
 {
     ui_builder Builder = {};
     Builder.Result = AllocResultMalloc();
     Builder.Res = Res;
     Builder.Focus = Focus;
     ui_builder_element *Root = EnterElement(&Builder);
-    Root->Hash = Fnv64::Init();
+    Root->Hash = Fnv64::HashInit();
     Root->W = Builder.DimPx(W);
     Root->H = Builder.DimPx(H);
     Root->LayoutType = ui_layout_type::Row;
@@ -84,7 +84,7 @@ void ui_builder::BeginColumn()
     Element->LayoutType = ui_layout_type::Column;
 }
 
-void ui_builder::BeginTable(usz Columns, usz Rows)
+void ui_builder::BeginTable(UZ Columns, UZ Rows)
 {
     ui_builder_element *Element = EnterElement(this);
     Element->LayoutType = ui_layout_type::Table;
@@ -103,7 +103,7 @@ void ui_builder::End()
     ExitElement(this);
 }
 
-void ui_builder::Spring(f32 Power)
+void ui_builder::Spring(F32 Power)
 {
     BeginRow();
     SetDims(DimProp(Power), DimProp(Power));
@@ -117,21 +117,21 @@ void ui_builder::SetDims(ui_dimension W, ui_dimension H)
     Current->H = H;
 }
 
-void ui_builder::SetPadding(f32 X, f32 Y)
+void ui_builder::SetPadding(F32 X, F32 Y)
 {
     assert(Current != nullptr);
     Current->PaddingX = X;
     Current->PaddingY = Y;
 }
 
-void ui_builder::SetAlign(f32 X, f32 Y)
+void ui_builder::SetAlign(F32 X, F32 Y)
 {
     assert(Current != nullptr);
     Current->AlignX = X;
     Current->AlignY = Y;
 }
 
-void ui_builder::SetID(const_cstr ID)
+void ui_builder::SetID(ConstCStr ID)
 {
     assert(Current != nullptr);
     Current->ID = Result.StrBuf.AddCstr(ID);
@@ -139,11 +139,11 @@ void ui_builder::SetID(const_cstr ID)
     {
         if (Current->Parent->Hash == 0)
         {
-            Current->Hash = Fnv64::Str(Fnv64::Init(), Current->ID);
+            Current->Hash = Fnv64::HashStr(Fnv64::HashInit(), Current->ID);
         }
         else
         {
-            Current->Hash = Fnv64::Str(Current->Parent->Hash, Current->ID);
+            Current->Hash = Fnv64::HashStr(Current->Parent->Hash, Current->ID);
         }
     }
     else
@@ -198,7 +198,7 @@ bool ui_builder::IsPressed()
     return Focus->IsPressed(Current->Hash);
 }
 
-ui_dimension ui_builder::DimPx(f32 Value)
+ui_dimension ui_builder::DimPx(F32 Value)
 {
     ui_dimension Dimension = {};
     Dimension.Type = ui_dimension::type::Px;
@@ -206,7 +206,7 @@ ui_dimension ui_builder::DimPx(f32 Value)
     return Dimension;
 }
 
-ui_dimension ui_builder::DimProp(f32 Value)
+ui_dimension ui_builder::DimProp(F32 Value)
 {
     ui_dimension Dimension = {};
     Dimension.Type = ui_dimension::type::Proportion;
@@ -221,24 +221,24 @@ ui_dimension ui_builder::DimAuto()
     return Dimension;
 }
 
-ui_builder_element *PlaceMedia(ui_builder *Builder, ui_media_type MediaType, const_cstr Resource, f32 W, f32 H)
+ui_builder_element *PlaceMedia(ui_builder *Builder, ui_media_type MediaType, ConstCStr Resource, F32 W, F32 H)
 {
     Builder->BeginRow();
     ui_builder_element *Element = Builder->Current;
     Builder->SetDims(Builder->DimPx(W), Builder->DimPx(H));
-    Element->Resource = str::FromCStr(Resource);
+    Element->Resource = Str::FromCStr(Resource);
     Element->MediaType = MediaType;
     Builder->End();
     return Element;
 }
 
-void ui_builder::MediaImage(const_cstr Resource, f32 Size, rgba Color)
+void ui_builder::MediaImage(ConstCStr Resource, F32 Size, rgba Color)
 {
-    resource_image *Image = Res->GetImage(str::FromCStr(Resource));
+    resource_image *Image = Res->GetImage(Str::FromCStr(Resource));
     assert(Image != nullptr);
 
-    f32 W = 0;
-    f32 H = 0;
+    F32 W = 0;
+    F32 H = 0;
     if (Image->Trim)
     {
         W = Image->ClipRect.w;
@@ -249,16 +249,16 @@ void ui_builder::MediaImage(const_cstr Resource, f32 Size, rgba Color)
         SDL_GetTextureSize(Image->Texture, &W, &H);
     }
 
-    f32 Tw = Size;
-    f32 Th = H / W * Size;
+    F32 Tw = Size;
+    F32 Th = H / W * Size;
 
     ui_builder_element *Element = PlaceMedia(this, ui_media_type::Image, Resource, Tw, Th);
     Element->Color = Color;
 }
 
-void ui_builder::MediaText(const_cstr Resource, const_cstr Text, rgba Color)
+void ui_builder::MediaText(ConstCStr Resource, ConstCStr Text, rgba Color)
 {
-    TTF_Font *Font = Res->GetFont(str::FromCStr(Resource));
+    TTF_Font *Font = Res->GetFont(Str::FromCStr(Resource));
     assert(Font != nullptr);
 
     int W;
@@ -306,9 +306,9 @@ void PrintElement(ui_builder_element *Element, int Indent)
             break;
     }
 
-    if (Element->ID.Data != nullptr)
+    if (Element->ID.data != nullptr)
     {
-        printf(" (%.*s)", (int)Element->ID.Size, Element->ID.Data);
+        printf(" (%.*s)", (int)Element->ID.size, Element->ID.data);
     }
     printf("\n");
 

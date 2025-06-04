@@ -6,17 +6,17 @@
 
 struct screen_cache
 {
-    u64 *HashesPrev;
-    u64 *HashesCurr;
-    u64 CellsX;
-    u64 CellsY;
+    U64 *HashesPrev;
+    U64 *HashesCurr;
+    U64 CellsX;
+    U64 CellsY;
 
-    static screen_cache Create(f32 Width, f32 Height);
-    void Resize(f32 Width, f32 Height);
+    static screen_cache Create(F32 Width, F32 Height);
+    void Resize(F32 Width, F32 Height);
     void Destroy();
 
-    void AddCommand(u64 Hash, rect Rect);
-    void Swap(std::function<void(u64 Hash, rect Rect)> Callback);
+    void AddCommand(U64 Hash, rect Rect);
+    void Swap(Closure<void(U64 Hash, rect Rect)> Callback);
 };
 
 #endif

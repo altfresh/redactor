@@ -18,16 +18,16 @@ struct buffer_range
 struct buffer_line
 {
     char *Data;
-    usz Size;
+    UZ Size;
     // UTF8 Length
-    usz Length;
+    UZ Length;
 };
 
 struct buffer
 {
     bool Dirty;
     struct buffer_line *Lines;
-    usz LineCount;
+    UZ LineCount;
 
     static struct buffer Create();
     void Destroy();
@@ -36,10 +36,10 @@ struct buffer
     auto SanitizeCursor(buffer_cursor Cursor) -> buffer_cursor;
     auto NormalizeRange(buffer_range Range) -> buffer_range;
     auto Remove(buffer_range Range) -> buffer_cursor;
-    auto Insert(buffer_cursor Cursor, str Str) -> buffer_cursor;
+    auto Insert(buffer_cursor Cursor, Str Str) -> buffer_cursor;
     auto MoveCursor(buffer_cursor Cursor, int Hor, int Ver) -> buffer_cursor;
     auto TryMoveCursor(buffer_cursor &Cursor, int Hor, int Ver) -> bool;
-    auto GetRange(buffer_range Range) -> str;
+    auto GetRange(buffer_range Range) -> Str;
     auto GetChar(buffer_cursor At) -> int;
     auto LineLength(int Line) -> int;
     auto CursorLineOffset(buffer_cursor Cursor) -> int;
@@ -48,7 +48,7 @@ struct buffer
     auto GetEndCursor() -> buffer_cursor;
     auto GetPreRange(buffer_cursor Cursor) -> buffer_range;
     auto GetPostRange(buffer_cursor Cursor) -> buffer_range;
-    auto GetLineRange(i32 Line) -> buffer_range;
+    auto GetLineRange(I32 Line) -> buffer_range;
 
     auto IsValid() -> bool;
 

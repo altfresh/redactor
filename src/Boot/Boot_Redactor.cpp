@@ -51,11 +51,11 @@ struct App
 
     MsgQue *open_file_que;
 
-    u64 titlebar_hash;
+    U64 titlebar_hash;
 
-    strbuf strbuf;
-    str filename;
-    str root_dir;
+    StrBuf strbuf;
+    Str filename;
+    Str root_dir;
 
     file_tree file_tree;
 
@@ -63,8 +63,8 @@ struct App
 
     editor editor;
 
-    f32 scale;
-    f32 font_scale;
+    F32 scale;
+    F32 font_scale;
 
     LspClient *lsp_client;
 };
@@ -104,7 +104,7 @@ static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *d
 
     SDL_HitTestResult Result = SDL_HITTEST_NORMAL;
 
-    if (app->focus.GetImmediateHoverHash({(f32)area->x, (f32)area->y}) == app->titlebar_hash)
+    if (app->focus.GetImmediateHoverHash({(F32)area->x, (F32)area->y}) == app->titlebar_hash)
     {
         Result = SDL_HITTEST_DRAGGABLE;
     }
@@ -160,7 +160,7 @@ static void AddCommandFromLayoutResult(graphics_builder *gfx, layout_result_obj 
         gfx->EndClip();
 }
 
-static bool PutIconButton(ui_builder *ui, const_cstr res_id, f32 size, const_cstr id)
+static bool PutIconButton(ui_builder *ui, ConstCStr res_id, F32 size, ConstCStr id)
 {
     bool Pressed = false;
 
@@ -258,7 +258,7 @@ void PutSidebarView(App *app, ui_builder &ui, SidebarViewt view)
             case Doctor::Logt::WARNING: color = 0xFFFFA5FF; break;
             case Doctor::Logt::INFO:    color = 0xFFFFFFFF; break;
             }
-            ui.MediaText("font.ui", (const char*)log.msg.Data, color);
+            ui.MediaText("font.ui", (const char*)log.msg.data, color);
         });
         break;
     case SidebarViewt::Extensions:
@@ -268,7 +268,7 @@ void PutSidebarView(App *app, ui_builder &ui, SidebarViewt view)
             ui.MediaText("font.ui", "No extensions found", 0xFFFFFFFF);
         }
         
-        for (usz I = 0; I < app->extension_host.ExtensionCount; I++)
+        for (UZ I = 0; I < app->extension_host.ExtensionCount; I++)
         {
             extension *Ext = &app->extension_host.Extensions[I];
             ui.BeginRow();
@@ -375,7 +375,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     app->focus = focus_manager::Create();
 
     app->open_file_que = MsgQueNew();
-    app->strbuf = strbuf::Create(4096);
+    app->strbuf = StrBuf::Create(4096);
     app->scale = 1.0;
     app->font_scale = 1.0;
     app->extension_host = extension_host::Create();
@@ -452,7 +452,7 @@ static void OpenFileCallback(void *userdata, const char *const *filelist, int fi
 {
     App *app = (App*)userdata;
 
-    for (usz i = 0; filelist[i]; i++) {
+    for (UZ i = 0; filelist[i]; i++) {
         MsgQueSend(app->open_file_que, MsgQuePacketFromCStr(filelist[i]));
     }
 }
@@ -466,11 +466,11 @@ static void FlushOpenFileQueue(App *app)
 {
     MsgQuePacket packet;
     while (MsgQuePeek(app->open_file_que, packet)) {
-        str path = MsgQuePacketToStr(packet);
+        Str path = MsgQuePacketToStr(packet);
         app->strbuf.Reset();
         app->filename = app->strbuf.AddStr(path);
         fs_raw_file File = FS_ReadRawFile(path); 
-        str FileStr = {File.Data, File.Size};
+        Str FileStr = {File.Data, File.Size};
         app->editor.Destroy();
         app->editor = editor::CreateFromStr(FileStr);
         FS_FreeRawFile(&File);
@@ -484,13 +484,15 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     App *app = (App *)appstate;
 
     FlushOpenFileQueue(app);
-    LspClientDrain(app->lsp_client);
+    LspClientDrain(app->lsp_client, [&](LspClientResp &resp){
+        
+    });
 
     int window_w, window_h;
     SDL_GetWindowSize(app->sdl_window, &window_w, &window_h);
 
-    TTF_SetFontSize(app->res.Pack.GetFont(str::FromCStr("font.ui")), 20); 
-    TTF_SetFontSize(app->res.Pack.GetFont(str::FromCStr("font.code")), 20); 
+    TTF_SetFontSize(app->res.Pack.GetFont(Str::FromCStr("font.ui")), 20); 
+    TTF_SetFontSize(app->res.Pack.GetFont(Str::FromCStr("font.code")), 20); 
 
     app->focus.Clear();
 
@@ -597,13 +599,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                         ui.SetBorder(0, 0x444444FF, 0, 0);
                         ui.SetPadding(10, 10);
                         ui.SetAlign(0.5f, 0.5f);
-                        if (app->filename.Data == NULL)
+                        if (app->filename.data == NULL)
                         {
                             ui.MediaText("font.ui", "<scratch>", 0xFFFFFFFF);
                         }
                         else
                         {
-                            ui.MediaText("font.ui", (char*)app->filename.Data, 0xFFFFFFFF);
+                            ui.MediaText("font.ui", (char*)app->filename.data, 0xFFFFFFFF);
                         }
                         if (app->editor.IsDirty)
                         {
@@ -682,14 +684,14 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         ui.End();
     ui.End();
 
-    TTF_SetFontSize(app->res.Pack.GetFont(str::FromCStr("font.ui")), app->scale*20); 
-    TTF_SetFontSize(app->res.Pack.GetFont(str::FromCStr("font.code")), app->scale*20*app->font_scale); 
+    TTF_SetFontSize(app->res.Pack.GetFont(Str::FromCStr("font.ui")), app->scale*20); 
+    TTF_SetFontSize(app->res.Pack.GetFont(Str::FromCStr("font.code")), app->scale*20*app->font_scale); 
     
     ui_builder_result ui_result = ui.Leak();
     layout_result layout_result = Layout(&ui_result, app->scale);
     
     graphics_builder GraphicsBuilder = graphics_builder::Begin();
-    for (usz i = 0; i < layout_result.Count; i++) {
+    for (UZ i = 0; i < layout_result.Count; i++) {
         layout_result_obj *obj = &layout_result.Results[i];
 
         if (obj->Element->Hash != 0) {

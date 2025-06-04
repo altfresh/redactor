@@ -6,7 +6,7 @@
 
 static void InitResourcePack(resource_pack *Pack)
 {
-    Pack->StrBuf = strbuf::Create(1<<16);
+    Pack->StrBuf = StrBuf::Create(1<<16);
     Pack->Files = (resource_pack_file *)malloc(MAX_FILES * sizeof(resource_pack_file));
     Pack->FileCount = 0;
 }
@@ -18,7 +18,7 @@ static void AddFileToPack(resource_pack *Pack, resource_pack_file File)
         return;
     }
 
-    File.Hash = Fnv64::Str(Fnv64::Init(), File.ID);
+    File.Hash = Fnv64::HashStr(Fnv64::HashInit(), File.ID);
     Pack->Files[Pack->FileCount++] = File;
 }
 
@@ -28,10 +28,10 @@ static void DisplayLoadErrorAndExit()
     exit(1);
 }
 
-static void *GetFileFromPack(resource_pack *Pack, str ID, resource_pack_file::type Type)
+static void *GetFileFromPack(resource_pack *Pack, Str ID, resource_pack_file::type Type)
 {
-    u64 Hash = Fnv64::Str(Fnv64::Init(), ID);
-    for (usz i = 0; i < Pack->FileCount; i++)
+    U64 Hash = Fnv64::HashStr(Fnv64::HashInit(), ID);
+    for (UZ i = 0; i < Pack->FileCount; i++)
     {
         resource_pack_file *File = &Pack->Files[i];
         if (File->Hash == Hash && File->Type == Type)
@@ -51,7 +51,7 @@ resource_loader resource_loader::Create()
 
 void resource_loader::Destroy()
 {
-    for (usz i = 0; i < Pack.FileCount; i++)
+    for (UZ i = 0; i < Pack.FileCount; i++)
     {
         resource_pack_file *File = &Pack.Files[i];
         switch (File->Type)
@@ -77,7 +77,7 @@ void resource_loader::Destroy()
     }
 }
 
-void resource_loader::AddImage(const_cstr ID, const_cstr Path)
+void resource_loader::AddImage(ConstCStr ID, ConstCStr Path)
 {
     resource_pack_file File = {};
     File.Type = resource_pack_file::type::Image;
@@ -86,7 +86,7 @@ void resource_loader::AddImage(const_cstr ID, const_cstr Path)
     AddFileToPack(&Pack, File);
 }
     
-void resource_loader::AddSubImage(const_cstr ID, const_cstr Ref_ID, rect ClipRect)
+void resource_loader::AddSubImage(ConstCStr ID, ConstCStr Ref_ID, rect ClipRect)
 {
     resource_pack_file File = {};
     File.Type = resource_pack_file::type::Image;
@@ -97,7 +97,7 @@ void resource_loader::AddSubImage(const_cstr ID, const_cstr Ref_ID, rect ClipRec
     AddFileToPack(&Pack, File);
 }
 
-void resource_loader::AddFont(const_cstr ID, const_cstr Path, f32 Size)
+void resource_loader::AddFont(ConstCStr ID, ConstCStr Path, F32 Size)
 {
     resource_pack_file File = {};
     File.Type = resource_pack_file::type::Font;
@@ -109,7 +109,7 @@ void resource_loader::AddFont(const_cstr ID, const_cstr Path, f32 Size)
 
 void resource_loader::Load(SDL_Renderer *Renderer)
 {
-    for (usz i = 0; i < Pack.FileCount; i++)
+    for (UZ i = 0; i < Pack.FileCount; i++)
     {
         resource_pack_file *File = &Pack.Files[i];
         switch (File->Type)
@@ -129,7 +129,7 @@ void resource_loader::Load(SDL_Renderer *Renderer)
                 }
                 else
                 {
-                    Image->Texture = IMG_LoadTexture(Renderer, (char*)File->Path.Data);
+                    Image->Texture = IMG_LoadTexture(Renderer, (char*)File->Path.data);
                     if (Image->Texture)
                     {
                         File->Data = Image;
@@ -138,7 +138,7 @@ void resource_loader::Load(SDL_Renderer *Renderer)
             }
             break;
         case resource_pack_file::type::Font:
-            File->Data = TTF_OpenFont((char*)File->Path.Data, (int)File->Size);
+            File->Data = TTF_OpenFont((char*)File->Path.data, (int)File->Size);
             break;
         }
 
@@ -149,12 +149,12 @@ void resource_loader::Load(SDL_Renderer *Renderer)
     }
 }
 
-resource_image *resource_pack::GetImage(str ID)
+resource_image *resource_pack::GetImage(Str ID)
 {
     return (resource_image *)GetFileFromPack(this, ID, resource_pack_file::type::Image);
 }
 
-TTF_Font *resource_pack::GetFont(str ID)
+TTF_Font *resource_pack::GetFont(Str ID)
 {
     return (TTF_Font *)GetFileFromPack(this, ID, resource_pack_file::type::Font);
 }

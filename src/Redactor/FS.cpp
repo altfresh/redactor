@@ -101,9 +101,9 @@ void FS_EntryListFree(fs_entry_list *list)
     list->Count = 0;
 }
 
-fs_raw_file FS_ReadRawFile(str Path)
+fs_raw_file FS_ReadRawFile(Str Path)
 {
-    cstr PathC = Path.CopyToCStr();
+    CStr PathC = Path.CopyToCStr();
     fs_raw_file Result = { };
     FILE *file = fopen(PathC, "rb");
     if (!file) {
@@ -114,7 +114,7 @@ fs_raw_file FS_ReadRawFile(str Path)
     Result.Size = ftell(file);
     fseek(file, 0, SEEK_SET);
 
-    Result.Data = (u8 *)malloc(Result.Size+1);
+    Result.Data = (U8 *)malloc(Result.Size+1);
     fread(Result.Data, 1, Result.Size, file);
     Result.Data[Result.Size] = '\0';
     fclose(file);
@@ -131,9 +131,9 @@ void FS_FreeRawFile(fs_raw_file *file)
     file->Size = 0;
 }
 
-bool FS_WriteRawFile(str Path, u8 *Data, size_t Size)
+bool FS_WriteRawFile(Str Path, U8 *Data, size_t Size)
 {
-    cstr PathC = Path.CopyToCStr();
+    CStr PathC = Path.CopyToCStr();
     FILE *file = fopen(PathC, "wb");
     if (!file) {
         goto end;

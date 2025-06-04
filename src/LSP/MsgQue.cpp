@@ -20,7 +20,7 @@ auto MsgQueNew() -> MsgQue*
   auto que=new MsgQue;
   que->mux=SDL_CreateMutex();
   que->sema=SDL_CreateSemaphore(0);
-  que->packets=vec<MsgQuePacket>::Create();
+  que->packets=Vec<MsgQuePacket>::Create();
   que->is_alive=true;
   return que;
 }
@@ -104,17 +104,17 @@ auto MsgQuePacketDel(MsgQuePacket &packet) -> void
   packet.data=nullptr;
 }
 
-auto MsgQuePacketToStr(MsgQuePacket &packet) -> str
+auto MsgQuePacketToStr(MsgQuePacket &packet) -> Str
 {
-  return str{(u8*)packet.data, packet.size};
+  return Str{(U8*)packet.data, packet.size};
 }
 
-auto MsgQuePacketFromStr(str packet) -> MsgQuePacket
+auto MsgQuePacketFromStr(Str packet) -> MsgQuePacket
 {
-  return MsgQuePacket{packet.Data, packet.Size};
+  return MsgQuePacket{packet.data, packet.size};
 }
 
 auto MsgQuePacketFromCStr(const char *packet) -> MsgQuePacket
 {
-  return MsgQuePacket{(u8*)packet, strlen(packet)};
+  return MsgQuePacket{(U8*)packet, strlen(packet)};
 }

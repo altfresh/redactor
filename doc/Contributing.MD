@@ -1,0 +1,67 @@
+# Redactor: Contribution Guidelines
+
+## Style guide
+
+1. Use the following naming convention:
+
+```
+FunctionName
+TypeName
+var_name
+ENUM_MEMBER_NAME
+CONST_NAME
+STATIC_VAR_NAME
+ModuleName
+```
+
+2. Use common shorthands for names:
+
+```
+Buf <> Buf
+Cfg <> Config
+Chk <> Check
+Msg <> Message
+Que <> Queue
+Str <> String
+Vec <> Vector
+```
+
+3. Put braces for structs, enums, unions and functions on a new line, except for lambdas. Otherwise put braces on the same line.
+
+```
+auto Function() -> void
+{
+  if (a) {
+
+  } else {
+
+  }
+}
+
+struct Type
+{
+
+}
+```
+
+4. Use 2 spaces for indentation.
+
+5. Use `auto ...() -> T` type, it aligns the names nicely and allows to use `decltype` on parameters (well, this is rare, but it's better to be consistent).
+
+**TODO: Guidelines for using methods vs procedures.**
+
+## Structure guide
+
+In general there's 2 choices when making a C++ projects: compiling each module individually or using Unity/Jumbo builds. I first tried to go full unity-build, but this proven to be pretty slow once the main TU got too large. For this reason each sub-module of the project has it's own TU `<Submodule>_All.cpp` that includes all the C++ files. This approach also means that you don't need to re-run CMake to add a file in a submodule, saves a lot of compile time.
+
+Right now the assumption is the final project should also be compilable with a single TU to give compiler more info, but this isn't that necessary.
+
+Put changelogs into `doc/Changelog.MD`, but this might be temporary.
+
+## Memory safety & Memory guidelines
+
+**TODO: Currently I need to re-design how I manage memory and resources, this isn't a big priority, but something to consider when the project starts to get within ~10k line area.**
+
+## Handling tasks
+
+Assign GitHub issues before solving them, if it doesn't exist, create it, and assign to yourself. You can use `todo.txt` as a local scratchpad to track local progress, this file is in gitignore by default. 

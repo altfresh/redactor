@@ -2,19 +2,19 @@
 #include <cassert>
 #include <cstdio>
 
-static auto TryGetCh(str Doc, usz Idx) -> u8
+static auto TryGetCh(Str Doc, UZ Idx) -> U8
 {
-    if (Idx >= Doc.Size)
+    if (Idx >= Doc.size)
         return 0;
-    return Doc.Data[Idx];
+    return Doc.data[Idx];
 }
 
-auto IsBinaryChar(u8 ch) -> bool
+auto IsBinaryChar(U8 ch) -> bool
 {
     return(ch == 0 || ch == 0x7F);
 }
 
-auto DocConvBegin(str Doc, doc_conv_dir Dir, doc_line_endings LineEnding) -> doc_conv
+auto DocConvBegin(Str Doc, doc_conv_dir Dir, doc_line_endings LineEnding) -> doc_conv
 {
     doc_conv It = {};
     It.Dir = Dir;
@@ -23,13 +23,13 @@ auto DocConvBegin(str Doc, doc_conv_dir Dir, doc_line_endings LineEnding) -> doc
     return It;
 }
 
-auto DocConvNext(doc_conv &Conv) -> u8
+auto DocConvNext(doc_conv &Conv) -> U8
 {
-    if (Conv.Idx >= Conv.Doc.Size) {
+    if (Conv.Idx >= Conv.Doc.size) {
         return 0;
     }
 
-    u8 ch = Conv.Doc.Data[Conv.Idx];
+    U8 ch = Conv.Doc.data[Conv.Idx];
 
     if (Conv.Dir == doc_conv_dir::WRITE) {
         if (Conv.LfLatch) {
@@ -68,7 +68,7 @@ auto DocConvNext(doc_conv &Conv) -> u8
             Conv.Line++;
             Conv.Col = 0;
             // greedy failsafe: if LF isn't present after CR, assume there's a new line anyway
-            if (Conv.Idx < Conv.Doc.Size && Conv.Doc.Data[Conv.Idx] == '\n') {
+            if (Conv.Idx < Conv.Doc.size && Conv.Doc.data[Conv.Idx] == '\n') {
                 Conv.Idx++;
             }
             return '\n';
@@ -94,30 +94,30 @@ auto DocConvNext(doc_conv &Conv) -> u8
     return 0;
 }
 
-auto DocConvToStr(str_builder &Bld, str Doc, doc_conv_dir Dir, doc_info Info) -> str
+auto DocConvToStr(StrBuilder &Bld, Str Doc, doc_conv_dir Dir, doc_info Info) -> Str
 {
     doc_conv Conv = DocConvBegin(Doc, Dir, Info.LineEnding);
-    u8 ch;
+    U8 ch;
     while ((ch = DocConvNext(Conv))) {
         Bld.Append(ch);
     }
     return Bld.ToStr();
 }
 
-auto DocDetect(str Doc) -> doc_info
+auto DocDetect(Str Doc) -> doc_info
 {
     doc_info Info = {};
 
     // Detect if binary
-    for (usz i = 0; i < Doc.Size; i++) {
-        if (IsBinaryChar(Doc.Data[i])) {
+    for (UZ i = 0; i < Doc.size; i++) {
+        if (IsBinaryChar(Doc.data[i])) {
             Info.Type = doc_type::BINARY;
             return(Info);
         }
     }
 
     // Detect line endings
-    for (usz i = 0; i < Doc.Size; i++) {
+    for (UZ i = 0; i < Doc.size; i++) {
         if (TryGetCh(Doc, i) == '\r' && TryGetCh(Doc, i+1) == '\n')  {
             Info.LineEnding = doc_line_endings::CRLF;
             break;
@@ -132,19 +132,19 @@ auto DocDetect(str Doc) -> doc_info
 
     // Detect indentation style
     doc_conv Conv = DocConvBegin(Doc, doc_conv_dir::READ, Info.LineEnding);
-    u8 ch;
+    U8 ch;
 
     bool IsLineStart = true;
     // tracking deltas
-    usz SpaceStreak1 = 0;
-    usz SpaceStreak2 = 0;
-    usz Tabs = 0;
-    constexpr usz SPACE_MAX = 32;
-    usz Spaces[SPACE_MAX] = {};
+    UZ SpaceStreak1 = 0;
+    UZ SpaceStreak2 = 0;
+    UZ Tabs = 0;
+    constexpr UZ SPACE_MAX = 32;
+    UZ Spaces[SPACE_MAX] = {};
 
     while ((ch = DocConvNext(Conv))) {
         if (ch == '\n') {
-            usz Delta = llabs((i64)SpaceStreak1-(i64)SpaceStreak2);
+            UZ Delta = llabs((I64)SpaceStreak1-(I64)SpaceStreak2);
             if (Delta < SPACE_MAX) {
                 Spaces[Delta]++;
             }
@@ -163,8 +163,8 @@ auto DocDetect(str Doc) -> doc_info
         }
     }
 
-    usz SpaceMax = 0, SpaceMaxIdx = 0;
-    for (usz i = 1; i < SPACE_MAX; i++) {
+    UZ SpaceMax = 0, SpaceMaxIdx = 0;
+    for (UZ i = 1; i < SPACE_MAX; i++) {
         if (Spaces[i] > SpaceMax) {
             SpaceMaxIdx = i;
             SpaceMax = Spaces[i];

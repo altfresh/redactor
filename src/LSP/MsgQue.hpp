@@ -5,12 +5,11 @@
 #include "Basics/Defines.hpp"
 #include "Basics/Vec.hpp"
 #include "SDL3/SDL_mutex.h"
-#include <functional>
 
 struct MsgQuePacket
 {
   void *data;
-  usz size;
+  UZ size;
 };
 
 struct MsgQue
@@ -18,20 +17,22 @@ struct MsgQue
   bool is_alive;
   SDL_Mutex *mux;
   SDL_Semaphore *sema;
-  vec<MsgQuePacket> packets;
+  Vec<MsgQuePacket> packets;
 };
 
+/* TODO: Maybe it makes sense to convert this to methods */
 auto MsgQueNew() -> MsgQue*;
 auto MsgQueDel(MsgQue *que) -> void;
 
-/* returns true if should continue listening, otherwise, stop the queue */
 auto MsgQueSend(MsgQue *que, MsgQuePacket packet) -> void;
+/* returns true if should continue listening, otherwise, stop the queue */
 auto MsgQueWait(MsgQue *que, MsgQuePacket &packet) -> bool;
+/* returns true if there was a message in the queue */
 auto MsgQuePeek(MsgQue *que, MsgQuePacket &packet) -> bool;
 
 auto MsgQuePacketDel(MsgQuePacket &packet) -> void;
-auto MsgQuePacketToStr(MsgQuePacket &packet) -> str;
-auto MsgQuePacketFromStr(str packet) -> MsgQuePacket;
+auto MsgQuePacketToStr(MsgQuePacket &packet) -> Str;
+auto MsgQuePacketFromStr(Str packet) -> MsgQuePacket;
 auto MsgQuePacketFromCStr(const char *packet) -> MsgQuePacket;
 
 #endif

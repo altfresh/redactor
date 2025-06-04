@@ -17,36 +17,36 @@ extension_host extension_host::Create()
     extension_host Host = {};
     Host.Extensions = nullptr;
     Host.ExtensionCount = 0;
-    Host.StrBuf = strbuf::Create(1<<16);
+    Host.str_buf = StrBuf::Create(1<<16);
     return Host;
 }
 
 void extension_host::Destroy()
 {
-    StrBuf.Destroy();
+    str_buf.Destroy();
     free(Extensions);
 }
 
-void extension_host::LoadDirectory(str Path)
+void extension_host::LoadDirectory(Str Path)
 {
-    Doctor::LogInfo("Loading extensions from: %s", Path.Data);
+    Doctor::LogInfo("Loading extensions from: %s", Path.data);
 
-    if (!FS_IsDir((const char*)Path.Data))
+    if (!FS_IsDir((const char*)Path.data))
     {
-        Doctor::LogError("Not a directory: %s", Path.Data);
+        Doctor::LogError("Not a directory: %s", Path.data);
         return;
     }
  
-    fs_entry_list Dirs = FS_ListDir((const char*)Path.Data);
-    strbuf TempBuf = strbuf::Create(1<<16);
+    fs_entry_list Dirs = FS_ListDir((const char*)Path.data);
+    StrBuf TempBuf = StrBuf::Create(1<<16);
 
     if (Dirs.Count == 0)
     {
-        Doctor::LogInfo("The extensions directory (%s) is empty.", Path.Data);
+        Doctor::LogInfo("The extensions directory (%s) is empty.", Path.data);
         return;
     }
 
-    for (usz i = 0; i < Dirs.Count; ++i)
+    for (UZ i = 0; i < Dirs.Count; ++i)
     {
         fs_entry *Entry = &Dirs.Entries[i];
         if (!Entry->IsDirectory)
@@ -55,7 +55,7 @@ void extension_host::LoadDirectory(str Path)
             continue;
         }
 
-        str TomlPath = TempBuf.AddFormat("%s/extension.toml\n", Entry->Path);
+        Str TomlPath = TempBuf.AddFormat("%s/extension.toml\n", Entry->Path);
         fs_raw_file TomlFile = FS_ReadRawFile(TomlPath);
         if (TomlFile.Size == 0)
         {
@@ -92,8 +92,8 @@ void extension_host::LoadDirectory(str Path)
         }
 
         extension Ext = {};
-        Ext.Name = StrBuf.AddCstr(Name.u.s);
-        Ext.Path = StrBuf.AddCstr(Entry->Path);
+        Ext.Name = str_buf.AddCstr(Name.u.s);
+        Ext.Path = str_buf.AddCstr(Entry->Path);
         Ext.IsEnabled = true;
         _AddExtension(this, Ext);
 

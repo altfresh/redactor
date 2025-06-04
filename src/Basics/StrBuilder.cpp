@@ -5,68 +5,68 @@
 
 #define STR_BUILDER_DEFAULT_CAPACITY 1024
 
-str_builder str_builder::Create()
+StrBuilder StrBuilder::Create()
 {
-    str_builder Result = {};
-    Result.Data = (u8*)malloc(STR_BUILDER_DEFAULT_CAPACITY);
-    assert(Result.Data != nullptr && "str_builder: malloc failed");
-    Result.Size = 0;
-    Result.Capacity = STR_BUILDER_DEFAULT_CAPACITY;
-    return Result;
+  StrBuilder result = {};
+  result.data = (U8*)malloc(STR_BUILDER_DEFAULT_CAPACITY);
+  assert(result.data != nullptr && "str_builder: malloc failed");
+  result.size = 0;
+  result.capacity = STR_BUILDER_DEFAULT_CAPACITY;
+  return result;
 }
 
-void str_builder::Destroy()
+void StrBuilder::Destroy()
 {
-    free(Data);
-    Data = nullptr;
-    Size = 0;
-    Capacity = 0;
+  free(data);
+  data = nullptr;
+  size = 0;
+  capacity = 0;
 }
 
-void str_builder::Reserve(usz NewCapacity)
+void StrBuilder::Reserve(UZ new_capacity)
 {
-    if (NewCapacity > Capacity) {
-        Data = (u8*)realloc(Data, NewCapacity);
-        assert(Data != nullptr && "str_builder: realloc failed");
-        Capacity = NewCapacity;
-    }
+  if (new_capacity > capacity) {
+    data = (U8*)realloc(data, new_capacity);
+    assert(data != nullptr && "str_builder: realloc failed");
+    capacity = new_capacity;
+  }
 }
 
-void str_builder::Append(str Str)
+void StrBuilder::Append(Str str)
 {
-    usz RequiredCapacity = Size + Str.Size + 1;
-    if (RequiredCapacity > Capacity) {
-        usz NewCapacity = RequiredCapacity * 3 / 2;
-        Reserve(NewCapacity);
-    }
-    
-    memcpy(Data + Size, Str.Data, Str.Size);
-    Size += Str.Size;
-    Data[Size] = '\0';
+  UZ req_capacity = size + str.size + 1;
+  if (req_capacity > capacity) {
+    UZ new_capacity = req_capacity * 3 / 2;
+    Reserve(new_capacity);
+  }
+
+  memcpy(data + size, str.data, str.size);
+  size += str.size;
+  data[size] = '\0';
 }
 
-void str_builder::Append(u8 Ch)
+void StrBuilder::Append(U8 Ch)
 {
-    usz RequiredCapacity = Size + 1 + 1;
-    if (RequiredCapacity > Capacity) {
-        usz NewCapacity = RequiredCapacity * 3 / 2;
-        Reserve(NewCapacity);
-    }
-    
-    Data[Size] = Ch;
-    Size++;
-    Data[Size] = '\0';
+  UZ req_capacity = size + 1 + 1;
+  if (req_capacity > capacity) {
+    UZ new_capacity = req_capacity * 3 / 2;
+    Reserve(new_capacity);
+  }
+
+  data[size] = Ch;
+  size++;
+  data[size] = '\0';
 }
 
-str str_builder::ToStr()
+Str StrBuilder::ToStr()
 {
-    str Result = {};
-    if (Data != nullptr) {
-        Result.Data = Data;
-        Result.Size = Size;
-    } else {
-        Result.Data = (u8*)"";
-        Result.Size = 0;
-    }
-    return Result;
+  Str result = {};
+  if (data != nullptr) {
+    result.data = data;
+    result.size = size;
+  } else {
+    result.data = (U8*)"";
+    result.size = 0;
+  }
+  return result;
 }

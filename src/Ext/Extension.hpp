@@ -6,20 +6,20 @@
 
 struct extension
 {
-    str Name;
-    str Path;
+    Str Name;
+    Str Path;
     bool IsEnabled;
 };
 
 struct extension_host
 {
     extension *Extensions;
-    usz ExtensionCount;
-    strbuf StrBuf;
+    UZ ExtensionCount;
+    StrBuf str_buf;
 
     static extension_host Create();
     void Destroy();
-    void LoadDirectory(str Path);
+    void LoadDirectory(Str Path);
 };
 
 #endif 

@@ -25,9 +25,9 @@ static auto GetViewInfo(editor &Editor) -> text_view_info
 
 auto InvalidateSrc(editor &Editor)
 {
-    str BufAsStr = Editor.Buffer.GetRange(Editor.Buffer.GetWholeRange());
+    Str BufAsStr = Editor.Buffer.GetRange(Editor.Buffer.GetWholeRange());
     Editor.TS.Parse(BufAsStr);
-    free(BufAsStr.Data);
+    free(BufAsStr.data);
     Editor.IsDirty = true;
 }
 
@@ -38,7 +38,7 @@ static auto DelViewInfo(text_view_info VI)
 static void Paste(editor &Editor)
 {
     char *Clipboard = SDL_GetClipboardText();
-    Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, str::FromCStr(Clipboard));
+    Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, Str::FromCStr(Clipboard));
     SDL_free(Clipboard);
     InvalidateSrc(Editor);
 }
@@ -46,18 +46,18 @@ static void Paste(editor &Editor)
 static void Copy(editor &Editor)
 {
     buffer_range Range = Editor.Buffer.GetLineRange(Editor.Cursor.Line);
-    str Data = Editor.Buffer.GetRange(Range);
-    // TODO: Assuming str is null terminated
-    SDL_SetClipboardText((char*)Data.Data);
+    Str Data = Editor.Buffer.GetRange(Range);
+    // TODO: Assuming Str is null terminated
+    SDL_SetClipboardText((char*)Data.data);
     InvalidateSrc(Editor);
 }
 
 static void Cut(editor &Editor)
 {
     buffer_range Range = Editor.Buffer.GetLineRange(Editor.Cursor.Line);
-    str Data = Editor.Buffer.GetRange(Range);
-    // TODO: Assuming str is null terminated
-    SDL_SetClipboardText((char*)Data.Data);
+    Str Data = Editor.Buffer.GetRange(Range);
+    // TODO: Assuming Str is null terminated
+    SDL_SetClipboardText((char*)Data.data);
     Editor.Cursor = Editor.Buffer.Remove(Range);
     InvalidateSrc(Editor);
 }
@@ -65,7 +65,7 @@ static void Cut(editor &Editor)
 static void Tab(editor &Editor)
 {
     if (Editor.DocInfo.IndentStyle == doc_indent_style::SPACES) {
-        i32 Count = Editor.DocInfo.IndentSize-(Editor.Cursor.Column%Editor.DocInfo.IndentSize);
+        I32 Count = Editor.DocInfo.IndentSize-(Editor.Cursor.Column%Editor.DocInfo.IndentSize);
 
         while (Count--)
             Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, " "_s);
@@ -76,7 +76,7 @@ static void Tab(editor &Editor)
     }
 }
 
-static void SkipWord(buffer &Buffer, buffer_cursor &Cursor, i32 Dir)
+static void SkipWord(buffer &Buffer, buffer_cursor &Cursor, I32 Dir)
 {
     int c;
 
@@ -95,7 +95,7 @@ static void SkipWord(buffer &Buffer, buffer_cursor &Cursor, i32 Dir)
         Cursor = Buffer.MoveCursor(Cursor, -Dir, 0);
 }
 
-static void SkipParagraph(buffer &Buffer, buffer_cursor &Cursor, i32 Dir)
+static void SkipParagraph(buffer &Buffer, buffer_cursor &Cursor, I32 Dir)
 {
     int c;
 
@@ -130,16 +130,16 @@ auto editor::Create() -> editor
     return Editor;
 }
 
-auto editor::CreateFromStr(str Str) -> editor
+auto editor::CreateFromStr(Str str) -> editor
 {
     // TODO: Binary detection
     editor Editor = {};
 
-    str_builder Bld = str_builder::Create();
-    doc_info DocInfo = DocDetect(Str);
+    StrBuilder Bld = StrBuilder::Create();
+    doc_info DocInfo = DocDetect(str);
     NormalizeDocInfo(DocInfo);
 
-    str ConvStr = DocConvToStr(Bld, Str, doc_conv_dir::READ, DocInfo);
+    Str ConvStr = DocConvToStr(Bld, str, doc_conv_dir::READ, DocInfo);
 
     Editor.Buffer = buffer::Create();
     Editor.Buffer.Insert({}, ConvStr);
@@ -151,12 +151,12 @@ auto editor::CreateFromStr(str Str) -> editor
     return Editor;
 }
 
-void editor::Save(str Filename)
+void editor::Save(Str Filename)
 {
-    str Buf = Buffer.GetRange(Buffer.GetWholeRange());
-    str_builder Bld = str_builder::Create();
-    str BufConv = DocConvToStr(Bld, Buf, doc_conv_dir::WRITE, DocInfo);
-    FS_WriteRawFile(Filename, BufConv.Data, BufConv.Size);
+    Str Buf = Buffer.GetRange(Buffer.GetWholeRange());
+    StrBuilder Bld = StrBuilder::Create();
+    Str BufConv = DocConvToStr(Bld, Buf, doc_conv_dir::WRITE, DocInfo);
+    FS_WriteRawFile(Filename, BufConv.data, BufConv.size);
     Bld.Destroy();
     IsDirty = false;
 }
@@ -210,7 +210,7 @@ bool editor::Event(SDL_Event &Event, resource_pack &Resources)
         }
         break;
     case SDL_EVENT_TEXT_INPUT:
-        Insert(str::FromCStr(Event.text.text));
+        Insert(Str::FromCStr(Event.text.text));
         return true;
     case SDL_EVENT_MOUSE_WHEEL:
         TargetScroll -= Event.wheel.y * 100;
@@ -229,12 +229,12 @@ bool editor::Event(SDL_Event &Event, resource_pack &Resources)
     return false;
 }
 
-void editor::MoveCursor(i32 ByX, i32 ByY)
+void editor::MoveCursor(I32 ByX, I32 ByY)
 {
     Cursor = Buffer.MoveCursor(Cursor, ByX, ByY);
 }
 
-void editor::Insert(str Text)
+void editor::Insert(Str Text)
 {
     Cursor = Buffer.Insert(Cursor, Text);
     InvalidateSrc(*this);

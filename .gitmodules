@@ -13,6 +13,6 @@
 [submodule "vendored/tree-sitter-typescript"]
 	path = vendored/tree-sitter-typescript
 	url = https://github.com/tree-sitter/tree-sitter-typescript
-[submodule "vendored/json-c"]
-	path = vendored/json-c
-	url = https://github.com/json-c/json-c
+[submodule "vendored/cJSON"]
+	path = vendored/cJSON
+	url = https://github.com/DaveGamble/cJSON

@@ -30,7 +30,7 @@ void DrawLabel(app_state *AppState, rect Rect, const char *Label)
     TTF_DestroyText(Text);
 }
 
-void DrawIdRect(app_state *AppState, rect Rect, str ID)
+void DrawIdRect(app_state *AppState, rect Rect, Str ID)
 {
     SDL_SetRenderDrawColor(AppState->Renderer, 128, 128, 128, 255);
     SDL_RenderFillRect(AppState->Renderer, &Rect);
@@ -38,12 +38,12 @@ void DrawIdRect(app_state *AppState, rect Rect, str ID)
     SDL_RenderRect(AppState->Renderer, &Rect);
 
     TTF_SetFontSize(AppState->Font, 16);
-    TTF_Text *Text = TTF_CreateText(AppState->TextEngine, AppState->Font, (char*)ID.Data, ID.Size);
+    TTF_Text *Text = TTF_CreateText(AppState->TextEngine, AppState->Font, (char*)ID.data, ID.size);
     
     int TextWidth, TextHeight;
     TTF_GetTextSize(Text, &TextWidth, &TextHeight);
-    f32 TextX = Rect.x + (Rect.w - TextWidth) / 2;
-    f32 TextY = Rect.y + (Rect.h - TextHeight) / 2;
+    F32 TextX = Rect.x + (Rect.w - TextWidth) / 2;
+    F32 TextY = Rect.y + (Rect.h - TextHeight) / 2;
     TTF_DrawRendererText(Text, TextX, TextY);
     TTF_DestroyText(Text);
 }
@@ -79,15 +79,15 @@ void DrawDebugLayout1(app_state *AppState)
         {1.0f, 100.0f, LAYOUT_DIMENSION_MIN, LAYOUT_DIMENSION_MAX},
     };
 
-    const usz Count = sizeof(Dimensions) / sizeof(Dimensions[0]);
+    const UZ Count = sizeof(Dimensions) / sizeof(Dimensions[0]);
 
     FitLayoutDimensions(Dimensions, Count, ParentRect.w);
 
     DrawLabel(AppState, {ParentRect.x, ParentRect.y-50, 100, 100}, "Flexbox Layout");
     DrawParentRect(AppState, ParentRect);
     
-    f32 X = 0;
-    for (usz i = 0; i < Count; i++)
+    F32 X = 0;
+    for (UZ i = 0; i < Count; i++)
     {
         rect Rect = {ParentRect.x + X, ParentRect.y, Dimensions[i].Size, ParentRect.h};
         DrawDebugRect(AppState, Rect);
@@ -104,7 +104,7 @@ vector2d SizeTextObject(app_state *AppState, const char *Text)
 
     MeasuredWidth += 20;
     MeasuredHeight += 20;
-    return {(f32)MeasuredWidth, (f32)MeasuredHeight};
+    return {(F32)MeasuredWidth, (F32)MeasuredHeight};
 }
 
 void PutTextObject(app_state *AppState, const char *Object, rect Rect)
@@ -139,7 +139,7 @@ void DrawDebugLayout2(app_state *AppState)
 
     rect *Rects = Table.GetRects();
     DrawLabel(AppState, {50, 250, 100, 100}, "Table Layout");
-    for (usz i = 0; i < TblW*TblH; i++)
+    for (UZ i = 0; i < TblW*TblH; i++)
     {
         Rects[i].x += 50;
         Rects[i].y += 300;
@@ -247,7 +247,7 @@ void DrawDebugLayout3(app_state *AppState)
     Builder.End();
     ui_builder_result Result = Builder.Leak();
     layout_result LayoutResult = Layout(&Result, 1.0f);
-    for (usz i = 0; i < LayoutResult.Count; i++)
+    for (UZ i = 0; i < LayoutResult.Count; i++)
     {
         layout_result_obj *Obj = &LayoutResult.Results[i];
         DrawIdRect(AppState, Obj->Rect, Obj->Element->ID);
@@ -258,24 +258,24 @@ void DrawDebugLayout3(app_state *AppState)
 
 void DrawDebugLayout4(app_state *AppState)
 {
-    vec<inline_object> Objects = vec<inline_object>::Create();
+    Vec<inline_object> Objects = Vec<inline_object>::Create();
     srand(4);
-    for (usz i = 0; i < 10; i++)
+    for (UZ i = 0; i < 10; i++)
     {
-        Objects.Append({(f32)(rand() % 50)+100, (f32)(rand() % 100)+30});
+        Objects.Append({(F32)(rand() % 50)+100, (F32)(rand() % 100)+30});
     }
-    f32 MaxWidth = 400;
+    F32 MaxWidth = 400;
     inline_layout Layout = LineLayout(Objects, MaxWidth);
     vector2d Offset = {50, 50};
     DrawParentRect(AppState, {Offset.x, Offset.y, Layout.Size.x, Layout.Size.y});
     DrawDebugRect(AppState, {Offset.x, Offset.y, MaxWidth, Layout.Size.y});
-    strbuf TempBuf = strbuf::Create(1024);
-    for (usz i = 0; i < Layout.SubLines.Count(); i++)
+    StrBuf TempBuf = StrBuf::Create(1024);
+    for (UZ i = 0; i < Layout.SubLines.Count(); i++)
     {
         sub_line &SubLine = *Layout.SubLines.Get(i);
         DrawParentRect(AppState, {Offset.x, Offset.y + SubLine.OffsetY, SubLine.Width, SubLine.Height});
     }
-    for (usz i = 0; i < Layout.Objects.Count(); i++)
+    for (UZ i = 0; i < Layout.Objects.Count(); i++)
     {
         TempBuf.Reset();
         inline_object &Object = *Layout.Objects.Get(i);

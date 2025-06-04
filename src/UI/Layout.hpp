@@ -9,22 +9,22 @@
 
 struct flex_dimension
 {
-    f32 Proportion;
-    f32 Size;
-    f32 MinSize;
-    f32 MaxSize;
+    F32 Proportion;
+    F32 Size;
+    F32 MinSize;
+    F32 MaxSize;
 };
 
 struct layout_table_test
 {
     vector2d *Table;
-    usz Width;
-    usz Height;
-    usz Index;
+    UZ Width;
+    UZ Height;
+    UZ Index;
 
-    void Create(usz Width, usz Height);
+    void Create(UZ Width, UZ Height);
     // returns the index of the new element
-    usz Put(vector2d Size);
+    UZ Put(vector2d Size);
     rect *GetRects();
     void Destroy();
 };
@@ -47,15 +47,15 @@ struct layout_result_obj
 struct layout_result
 {
     layout_result_obj *Results;
-    usz Count;
+    UZ Count;
 };
 
-void FitProportionsToSize(flex_dimension *Dimensions, usz Count, f32 Size);
-void FitSizesToMinMax(flex_dimension *Dimensions, usz Count);
-void FitLayoutDimensions(flex_dimension *Dimensions, usz Count, f32 Size);
-f32 CalculateAutoSize(flex_dimension *Dimensions, usz Count);
-f32 CalculateMaxSize(flex_dimension *Dimensions, usz Count);
+void FitProportionsToSize(flex_dimension *Dimensions, UZ Count, F32 Size);
+void FitSizesToMinMax(flex_dimension *Dimensions, UZ Count);
+void FitLayoutDimensions(flex_dimension *Dimensions, UZ Count, F32 Size);
+F32 CalculateAutoSize(flex_dimension *Dimensions, UZ Count);
+F32 CalculateMaxSize(flex_dimension *Dimensions, UZ Count);
 
-layout_result Layout(ui_builder_result *Result, f32 Scale);
+layout_result Layout(ui_builder_result *Result, F32 Scale);
 
 #endif // LAYOUT_HPP

@@ -37,7 +37,7 @@ auto TypeToColor(const char *Type) -> rgba
 auto ConsTokenListRec(token_list_cons &Cons, TSNode Node) -> void
 {
     if (ts_node_child_count(Node) > 0) {
-        for (i32 i = 0; i < ts_node_child_count(Node); i++) {
+        for (I32 i = 0; i < ts_node_child_count(Node); i++) {
             ConsTokenListRec(Cons, ts_node_child(Node, i));
         }
     } else {
@@ -74,7 +74,7 @@ auto ConsTokenListRec(token_list_cons &Cons, TSNode Node) -> void
 
 auto ConsCreate(token_list_cons &Cons) -> void
 {
-    Cons.Segs.List = vec<text_seg>::Create();
+    Cons.Segs.List = Vec<text_seg>::Create();
 }
 
 auto ConsReset(token_list_cons &Cons) -> void
@@ -98,9 +98,9 @@ auto tree_sitter::Create() -> tree_sitter
     return Result;
 }
 
-auto tree_sitter::Parse(str Buf) -> text_segs*
+auto tree_sitter::Parse(Str Buf) -> text_segs*
 {
-    TSTree *Tree = ts_parser_parse_string(Parser, NULL, (char*)Buf.Data, Buf.Size);
+    TSTree *Tree = ts_parser_parse_string(Parser, NULL, (char*)Buf.data, Buf.size);
     ConsTokenize(Cons, Tree);
     ts_tree_delete(Tree);
     return &Cons.Segs;

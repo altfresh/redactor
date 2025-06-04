@@ -13,7 +13,7 @@ struct editor
 {
     buffer Buffer;
     buffer_cursor Cursor;
-    f32 TargetScroll;
+    F32 TargetScroll;
     text_view View;
     rect Rect;
     bool IsHovered;
@@ -22,13 +22,13 @@ struct editor
     bool IsDirty;
 
     static auto Create() -> editor;
-    static auto CreateFromStr(str Str) -> editor;
-    void Save(str Filename);
+    static auto CreateFromStr(Str Str) -> editor;
+    void Save(Str Filename);
     void Destroy();
-    void Insert(str Text);
+    void Insert(Str Text);
     void Remove();
     bool Event(SDL_Event &Event, resource_pack &Resources);
-    void MoveCursor(i32 ByX, i32 ByY);
+    void MoveCursor(I32 ByX, I32 ByY);
     void SetRect(rect Rect);
     void Draw(graphics_builder &Gfx, resource_pack &Resources);
 };

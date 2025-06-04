@@ -1,14 +1,14 @@
 #include "TextEngine/TextLayout.hpp"
 
-void FindSubLines(vec<sub_line> &SubLines, vec<inline_object> &Objects, f32 MaxWidth)
+void FindSubLines(Vec<sub_line> &SubLines, Vec<inline_object> &Objects, F32 MaxWidth)
 {
-    i32 Line = 0;
-    i32 SubLineIndexStart = 0;
-    f32 CurrentX = 0;
-    f32 LineHeight = 0;
-    f32 OffsetY = 0;
+    I32 Line = 0;
+    I32 SubLineIndexStart = 0;
+    F32 CurrentX = 0;
+    F32 LineHeight = 0;
+    F32 OffsetY = 0;
 
-    for (i32 I = 0; I < Objects.Count(); I++)
+    for (I32 I = 0; I < Objects.Count(); I++)
     {
         inline_object &Object = *Objects.Get(I);
         bool Overflow = CurrentX + Object.Size.x > MaxWidth;
@@ -42,12 +42,12 @@ void FindSubLines(vec<sub_line> &SubLines, vec<inline_object> &Objects, f32 MaxW
     SubLines.Append(sub_line{LineHeight, CurrentX, OffsetY});
 }
 
-void PositionObjects(vec<inline_object> &Objects, vec<sub_line> &SubLines)
+void PositionObjects(Vec<inline_object> &Objects, Vec<sub_line> &SubLines)
 {
-    i32 LastSubLineIndex = 0;
-    f32 CurrentX = 0;
+    I32 LastSubLineIndex = 0;
+    F32 CurrentX = 0;
 
-    for (i32 I = 0; I < Objects.Count(); I++)
+    for (I32 I = 0; I < Objects.Count(); I++)
     {
         inline_object &Object = *Objects.Get(I);
         sub_line &SubLine = *SubLines.Get(Object.SubLine);
@@ -62,12 +62,12 @@ void PositionObjects(vec<inline_object> &Objects, vec<sub_line> &SubLines)
     }
 }
 
-vector2d GetBaseContainerSize(vec<sub_line> &SubLines)
+vector2d GetBaseContainerSize(Vec<sub_line> &SubLines)
 {
-    f32 Width = 0;
-    f32 Height = 0;
+    F32 Width = 0;
+    F32 Height = 0;
 
-    for (i32 I = 0; I < SubLines.Count(); I++)
+    for (I32 I = 0; I < SubLines.Count(); I++)
     {
         sub_line &SubLine = *SubLines.Get(I);
         Width = Math::Max(Width, SubLine.Width);
@@ -77,11 +77,11 @@ vector2d GetBaseContainerSize(vec<sub_line> &SubLines)
     return {Width, Height};
 }
 
-inline_layout LineLayout(vec<inline_object> &Objects, f32 MaxWidth)
+inline_layout LineLayout(Vec<inline_object> &Objects, F32 MaxWidth)
 {
     inline_layout Result = { };
 
-    vec<sub_line> SubLines = vec<sub_line>::Create();
+    Vec<sub_line> SubLines = Vec<sub_line>::Create();
     FindSubLines(SubLines, Objects, MaxWidth);
     Result.Size = GetBaseContainerSize(SubLines);
     PositionObjects(Objects, SubLines);

@@ -1,13 +1,13 @@
 #include "Allocator.hpp"
 
-malloc_allocator malloc_allocator::Instance;
+AllocMalloc AllocMalloc::INSTANCE;
 
-void *malloc_allocator::Alloc(usz Size)
+void *AllocMalloc::Alloc(UZ Size)
 {
     return malloc(Size);
 }
 
-void malloc_allocator::Free(void *Ptr)
+void AllocMalloc::Free(void *Ptr)
 {
     free(Ptr);
 }

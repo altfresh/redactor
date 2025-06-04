@@ -1,28 +1,31 @@
-#ifndef     REDACTOR_BASICS_PORTABLE_TYPES_HPP
-#define     REDACTOR_BASICS_PORTABLE_TYPES_HPP
+#ifndef REDACTOR_BASICS_PORTABLE_TYPES_HPP
+#define REDACTOR_BASICS_PORTABLE_TYPES_HPP
 
 #include <cstdint>
+#include <functional>
 
-typedef int8_t i8;
-typedef int16_t i16;
-typedef int32_t i32;
-typedef int64_t i64;
+typedef int8_t I8;
+typedef int16_t I16;
+typedef int32_t I32;
+typedef int64_t I64;
 
-typedef uint8_t u8;
-typedef uint16_t u16;
-typedef uint32_t u32;
-typedef uint64_t u64;
+typedef uint8_t U8;
+typedef uint16_t U16;
+typedef uint32_t U32;
+typedef uint64_t U64;
 
-typedef size_t usz;
+typedef size_t UZ;
 
-typedef float f32;
-typedef double f64;
+typedef float F32;
+typedef double F64;
 
-typedef char c8;
-typedef i32 codepoint;
+typedef I32 Rune;
 
-typedef char *cstr;
-typedef const char *const_cstr;
+typedef char *CStr;
+typedef const char *ConstCStr;
 
-#endif //   REDACTOR_BASICS_PORTABLE_TYPES_HPP
+template <typename T>
+using Closure = std::function<T>;
+
+#endif // REDACTOR_BASICS_PORTABLE_TYPES_HPP
 

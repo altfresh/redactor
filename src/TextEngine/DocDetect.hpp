@@ -37,27 +37,27 @@ struct doc_info
     doc_type Type;
     doc_line_endings LineEnding;
     doc_indent_style IndentStyle;
-    u32 IndentSize; // only for spaces, 0 if unknown
+    U32 IndentSize; // only for spaces, 0 if unknown
 };
 
 // to iterate with normalized line endings
 struct doc_conv
 {
-    str Doc;
-    u64 Idx;
-    u64 Line;
-    u64 Col;
+    Str Doc;
+    U64 Idx;
+    U64 Line;
+    U64 Col;
     doc_conv_dir Dir;
     doc_line_endings LineEnding;
     bool LfLatch;
 };
 
-auto DocConvBegin(str Doc, doc_conv_dir Dir, doc_line_endings LineEnding) -> doc_conv;
-auto DocConvNext(doc_conv &Conv) -> u8;
+auto DocConvBegin(Str Doc, doc_conv_dir Dir, doc_line_endings LineEnding) -> doc_conv;
+auto DocConvNext(doc_conv &Conv) -> U8;
 
-auto DocConvToStr(str_builder &Bld, str Doc, doc_conv_dir Dir, doc_info Info) -> str;
+auto DocConvToStr(StrBuilder &Bld, Str Doc, doc_conv_dir Dir, doc_info Info) -> Str;
 
-auto DocDetect(str Doc) -> doc_info;
+auto DocDetect(Str Doc) -> doc_info;
 auto DocInfoPrint(doc_info Info) -> void;
 
 #endif // REDACTOR_TEXTENGINE_DOCDETECT_HPP

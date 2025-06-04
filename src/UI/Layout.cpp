@@ -5,11 +5,11 @@
 #include "Basics/Defines.hpp"
 #include "UI/Builder.hpp"
 
-void FitProportionsToSize(flex_dimension *Dimensions, usz Count, f32 Size)
+void FitProportionsToSize(flex_dimension *Dimensions, UZ Count, F32 Size)
 {
-    f32 TotalSizeTaken = 0;
-    f32 TotalProportion = 0;
-    for (usz i = 0; i < Count; i++)
+    F32 TotalSizeTaken = 0;
+    F32 TotalProportion = 0;
+    for (UZ i = 0; i < Count; i++)
     {
         TotalSizeTaken += Dimensions[i].Size;
         TotalProportion += Dimensions[i].Proportion;
@@ -20,17 +20,17 @@ void FitProportionsToSize(flex_dimension *Dimensions, usz Count, f32 Size)
         TotalProportion = 1.0f;
     }
 
-    f32 FittingSize = Size - TotalSizeTaken;
-    for (usz i = 0; i < Count; i++)
+    F32 FittingSize = Size - TotalSizeTaken;
+    for (UZ i = 0; i < Count; i++)
     {
         Dimensions[i].Size += (Dimensions[i].Proportion / TotalProportion) * FittingSize;
         TotalSizeTaken += Dimensions[i].Size;
     }
 }
 
-void FitSizesToMinMax(flex_dimension *Dimensions, usz Count)
+void FitSizesToMinMax(flex_dimension *Dimensions, UZ Count)
 {
-    for (usz i = 0; i < Count; i++)
+    for (UZ i = 0; i < Count; i++)
     {
         if (Dimensions[i].Size < Dimensions[i].MinSize) 
         {
@@ -45,18 +45,18 @@ void FitSizesToMinMax(flex_dimension *Dimensions, usz Count)
     }
 }
 
-void FitLayoutDimensions(flex_dimension *Dimensions, usz Count, f32 Size)
+void FitLayoutDimensions(flex_dimension *Dimensions, UZ Count, F32 Size)
 {
     FitProportionsToSize(Dimensions, Count, Size);
     FitSizesToMinMax(Dimensions, Count);
     FitProportionsToSize(Dimensions, Count, Size);
 }
 
-f32 CalculateAutoSize(flex_dimension *Dimensions, usz Count)
+F32 CalculateAutoSize(flex_dimension *Dimensions, UZ Count)
 {
-    f32 TotalSizeTaken = 0;
+    F32 TotalSizeTaken = 0;
     
-    for (usz i = 0; i < Count; i++)
+    for (UZ i = 0; i < Count; i++)
     {
         TotalSizeTaken += Dimensions[i].Size;
     }
@@ -64,10 +64,10 @@ f32 CalculateAutoSize(flex_dimension *Dimensions, usz Count)
     return TotalSizeTaken;
 }
 
-f32 CalculateMaxSize(flex_dimension *Dimensions, usz Count)
+F32 CalculateMaxSize(flex_dimension *Dimensions, UZ Count)
 {
-    f32 MaxSize = LAYOUT_DIMENSION_MIN;
-    for (usz i = 0; i < Count; i++)
+    F32 MaxSize = LAYOUT_DIMENSION_MIN;
+    for (UZ i = 0; i < Count; i++)
     {
         if (Dimensions[i].Size > MaxSize)
         {
@@ -78,16 +78,16 @@ f32 CalculateMaxSize(flex_dimension *Dimensions, usz Count)
     return MaxSize;
 }
 
-void layout_table_test::Create(usz Width, usz Height)
+void layout_table_test::Create(UZ Width, UZ Height)
 {
     this->Width = Width;
     this->Height = Height;
     this->Table = (vector2d *)calloc(Width * Height, sizeof(vector2d));
 }
 
-usz layout_table_test::Put(vector2d Size)
+UZ layout_table_test::Put(vector2d Size)
 {
-    usz Index = this->Index++; 
+    UZ Index = this->Index++; 
     this->Table[Index] = Size;
     return Index;
 }
@@ -103,17 +103,17 @@ rect *layout_table_test::GetRects()
     flex_dimension *DimensionsX = (flex_dimension *)calloc(this->Width, sizeof(flex_dimension));
     flex_dimension *DimensionsY = (flex_dimension *)calloc(this->Height, sizeof(flex_dimension));
 
-    for (usz i = 0; i < this->Height; i++)
+    for (UZ i = 0; i < this->Height; i++)
     {
-        for (usz j = 0; j < this->Width; j++)
+        for (UZ j = 0; j < this->Width; j++)
         {
             DimensionsX[j].MinSize = Math::Max(DimensionsX[j].MinSize, this->Table[i * this->Width + j].x);
         }
     }
 
-    for (usz i = 0; i < this->Width; i++)
+    for (UZ i = 0; i < this->Width; i++)
     {
-        for (usz j = 0; j < this->Height; j++)
+        for (UZ j = 0; j < this->Height; j++)
         {
             DimensionsY[j].MinSize = Math::Max(DimensionsY[j].MinSize, this->Table[j * this->Width + i].y);
         }
@@ -122,11 +122,11 @@ rect *layout_table_test::GetRects()
     FitLayoutDimensions(DimensionsX, this->Width, CalculateAutoSize(DimensionsX, this->Width));
     FitLayoutDimensions(DimensionsY, this->Height, CalculateAutoSize(DimensionsY, this->Height));
 
-    f32 X = 0;
-    for (usz i = 0; i < this->Width; i++)
+    F32 X = 0;
+    for (UZ i = 0; i < this->Width; i++)
     {
-        f32 Y = 0;
-        for (usz j = 0; j < this->Height; j++)
+        F32 Y = 0;
+        for (UZ j = 0; j < this->Height; j++)
         {
             Rects[j * this->Width + i] = {X, Y, DimensionsX[i].Size, DimensionsY[j].Size};
             Y += DimensionsY[j].Size;
@@ -150,10 +150,10 @@ static layout_result_obj *_AddResultObj(layout_result *Result)
     return &Result->Results[Result->Count++];
 }
 
-usz ChildCount(ui_builder_element *Element)
+UZ ChildCount(ui_builder_element *Element)
 {
     // TODO: Get rid of iteration here.
-    usz Count = 0;
+    UZ Count = 0;
 
     for (ui_builder_element *Child = Element->Child; Child; Child = Child->Next)
     {
@@ -176,14 +176,14 @@ layout_result_obj *LayoutCalcAutoSize(layout_result *Result, ui_builder_element 
 
     if (Element->W.Type == ui_dimension::type::Px)
     {
-        f32 Width = Element->W.Value;
+        F32 Width = Element->W.Value;
         MyDimensions.X.MinSize = Width;
         MyDimensions.X.MaxSize = Width;
         MyDimensions.X.Size = Width;
     }
     if (Element->H.Type == ui_dimension::type::Px)
     {
-        f32 Height = Element->H.Value;
+        F32 Height = Element->H.Value;
         MyDimensions.Y.MinSize = Height;
         MyDimensions.Y.MaxSize = Height;
         MyDimensions.Y.Size = Height;
@@ -242,10 +242,10 @@ layout_result_obj *LayoutCalcAutoSize(layout_result *Result, ui_builder_element 
 void LayoutFitProportions(layout_result_obj *Obj)
 {
     flex_dimension *Dimensions = (flex_dimension *)calloc(ChildCount(Obj->Element), sizeof(flex_dimension));
-    usz Index = 0;
+    UZ Index = 0;
 
-    f32 InnerWidth = Obj->Size.X.Size - Obj->Element->PaddingX * 2;
-    f32 InnerHeight = Obj->Size.Y.Size - Obj->Element->PaddingY * 2;
+    F32 InnerWidth = Obj->Size.X.Size - Obj->Element->PaddingX * 2;
+    F32 InnerHeight = Obj->Size.Y.Size - Obj->Element->PaddingY * 2;
 
     switch (Obj->Element->LayoutType)
     {
@@ -297,16 +297,16 @@ void LayoutFitProportions(layout_result_obj *Obj)
 
 void LayoutPosition(layout_result_obj *Obj, vector2d Offset)
 {
-    f32 InnerWidth = Obj->Size.X.Size - Obj->Element->PaddingX * 2;
-    f32 InnerHeight = Obj->Size.Y.Size - Obj->Element->PaddingY * 2;
+    F32 InnerWidth = Obj->Size.X.Size - Obj->Element->PaddingX * 2;
+    F32 InnerHeight = Obj->Size.Y.Size - Obj->Element->PaddingY * 2;
 
-    f32 OffsetX = Offset.x + Obj->Element->PaddingX;
-    f32 OffsetY = Offset.y + Obj->Element->PaddingY;
+    F32 OffsetX = Offset.x + Obj->Element->PaddingX;
+    F32 OffsetY = Offset.y + Obj->Element->PaddingY;
 
     for (layout_result_obj *Child = Obj->Child; Child; Child = Child->Next)
     {
-        f32 AlignOffsX = (InnerWidth - Child->Size.X.Size) * Obj->Element->AlignX;
-        f32 AlignOffsY = (InnerHeight - Child->Size.Y.Size) * Obj->Element->AlignY;
+        F32 AlignOffsX = (InnerWidth - Child->Size.X.Size) * Obj->Element->AlignX;
+        F32 AlignOffsY = (InnerHeight - Child->Size.Y.Size) * Obj->Element->AlignY;
 
         switch (Obj->Element->LayoutType)
         {
@@ -329,7 +329,7 @@ void LayoutPosition(layout_result_obj *Obj, vector2d Offset)
     Obj->Rect = {Offset.x, Offset.y, Obj->Size.X.Size, Obj->Size.Y.Size};
 }
 
-void LayoutScale(layout_result_obj *Obj, f32 Scale)
+void LayoutScale(layout_result_obj *Obj, F32 Scale)
 {
     Obj->Rect.x *= Scale;
     Obj->Rect.y *= Scale;
@@ -341,7 +341,7 @@ void LayoutScale(layout_result_obj *Obj, f32 Scale)
     }
 }
 
-layout_result Layout(ui_builder_result *BuilderResult, f32 Scale)
+layout_result Layout(ui_builder_result *BuilderResult, F32 Scale)
 {
     layout_result Result = {};
     Result.Results = (layout_result_obj *)calloc(BuilderResult->ElementCount, sizeof(layout_result_obj));

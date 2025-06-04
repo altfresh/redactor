@@ -1,4 +1,0 @@
-Split up UI building.
-
-Convert the rest to str.
-

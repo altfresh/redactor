@@ -8,8 +8,8 @@ struct file_tree
 {
     struct node 
     {
-        str Name;
-        str Path;
+        Str Name;
+        Str Path;
         bool IsDirectory;
         bool IsOpen;
         node *Parent;
@@ -17,12 +17,12 @@ struct file_tree
         node *NextSibling;
     };
 
-    strbuf StrBuf;
+    StrBuf str_buf;
     node *NodeList;
-    usz NodeCount;
+    UZ NodeCount;
     node *Root;
     
-    static file_tree Open(str Path);
+    static file_tree Open(Str Path);
     void Close();
 };
 

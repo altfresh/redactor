@@ -18,26 +18,26 @@ struct shortcut_def
 {
     SDL_Keymod  Modifier;
     SDL_Keycode KeyCode;
-    str         Command;
+    Str         Command;
 };
 
 struct shortcut_map
 {
-    strbuf StrBuf;
-    vec<shortcut_def> List;
+    StrBuf StrBuf;
+    Vec<shortcut_def> List;
 };
 
 struct shortcut_handler
 {
     shortcut_map Map;
     bool Mod[(int)keymod::_COUNT];
-    vec<str> CommandQueue;
+    Vec<Str> CommandQueue;
 
     static shortcut_handler Create();
     void Destroy();
-    void Register(SDL_Keymod Modifier, SDL_Keycode KeyCode, str Command);
+    void Register(SDL_Keymod Modifier, SDL_Keycode KeyCode, Str Command);
     bool Event(SDL_Event Event);
-    void Drain(std::function<void(str)> Callback);
+    void Drain(Closure<void(Str)> Callback);
 };
 
 #endif //   REDACTOR_SHORTCUT_HPP
