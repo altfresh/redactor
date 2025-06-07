@@ -3,65 +3,64 @@
 
 #include "Basics/Defines.hpp"
 
-struct buffer_cursor
+struct BufferCurs
 {
-    int Line;
-    int Column;
+  int line;
+  int column;
 };
 
-struct buffer_range
+struct BufferRange
 {
-    buffer_cursor From;
-    buffer_cursor To;
+  BufferCurs from;
+  BufferCurs to;
 };
 
-struct buffer_line
+struct BufferLine
 {
-    char *Data;
-    UZ Size;
-    // UTF8 Length
-    UZ Length;
+  char *data;
+  UZ size;
+  // UTF8 Length
+  UZ length;
 };
 
-struct buffer
+struct Buffer
 {
-    bool Dirty;
-    struct buffer_line *Lines;
-    UZ LineCount;
+  bool dirty;
+  struct BufferLine *lines;
+  UZ line_count;
 
-    static struct buffer Create();
-    void Destroy();
+  static auto Create() -> Buffer;
+  void Destroy();
 
-    auto SanitizeRange(buffer_range Range) -> buffer_range;
-    auto SanitizeCursor(buffer_cursor Cursor) -> buffer_cursor;
-    auto NormalizeRange(buffer_range Range) -> buffer_range;
-    auto Remove(buffer_range Range) -> buffer_cursor;
-    auto Insert(buffer_cursor Cursor, Str Str) -> buffer_cursor;
-    auto MoveCursor(buffer_cursor Cursor, int Hor, int Ver) -> buffer_cursor;
-    auto TryMoveCursor(buffer_cursor &Cursor, int Hor, int Ver) -> bool;
-    auto GetRange(buffer_range Range) -> Str;
-    auto GetChar(buffer_cursor At) -> int;
-    auto LineLength(int Line) -> int;
-    auto CursorLineOffset(buffer_cursor Cursor) -> int;
+  auto SanitizeRange(BufferRange range) -> BufferRange;
+  auto SanitizeCursor(BufferCurs cursor) -> BufferCurs;
+  auto NormalizeRange(BufferRange range) -> BufferRange;
+  auto Remove(BufferRange range) -> BufferCurs;
+  auto Insert(BufferCurs cursor, Str str) -> BufferCurs;
+  auto MoveCursor(BufferCurs cursor, I32 hor, I32 ver) -> BufferCurs;
+  auto TryMoveCursor(BufferCurs &cursor, I32 hor, I32 ver) -> bool;
+  auto GetRange(BufferRange range) -> Str;
+  auto GetChar(BufferCurs at) -> I32;
+  auto LineLength(I32 line) -> I32;
+  auto CursorLineOffset(BufferCurs cursor) -> I32;
 
-    auto GetWholeRange() -> buffer_range;
-    auto GetEndCursor() -> buffer_cursor;
-    auto GetPreRange(buffer_cursor Cursor) -> buffer_range;
-    auto GetPostRange(buffer_cursor Cursor) -> buffer_range;
-    auto GetLineRange(I32 Line) -> buffer_range;
+  auto GetWholeRange() -> BufferRange;
+  auto GetEndCursor() -> BufferCurs;
+  auto GetPreRange(BufferCurs Cursor) -> BufferRange;
+  auto GetPostRange(BufferCurs Cursor) -> BufferRange;
+  auto GetLineRange(I32 Line) -> BufferRange;
 
-    auto IsValid() -> bool;
+  auto IsValid() -> bool;
 
-    static auto CursorsEqual(buffer_cursor a, buffer_cursor b) -> bool;
-    static auto RangeEmpty(buffer_range Range) -> bool;
-    // no sanitzing done, might return wrong result if not sanitized
-    static auto CursorCmp(buffer_cursor a, buffer_cursor b) -> int;
+  static auto CursorsEqual(BufferCurs a, BufferCurs b) -> bool;
+  static auto RangeEmpty(BufferRange range) -> bool;
+  // no sanitzing done, might return wrong result if not sanitized
+  static auto CursorCmp(BufferCurs a, BufferCurs b) -> I32;
 };
 
-static inline buffer_range BufferRangeFromCursor(buffer_cursor Cursor)
+static inline constexpr BufferRange BufferRangeFromCursor(BufferCurs cursor)
 {
-    buffer_range range = { Cursor, Cursor };
-    return range;
+  return { cursor, cursor };
 }
 
 #endif

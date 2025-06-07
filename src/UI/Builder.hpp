@@ -5,7 +5,7 @@
 #include "Basics/StrBuf.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "UI/Focus.hpp"
-struct ui_dimension
+struct UiDimension
 {
     enum class type
     {
@@ -35,8 +35,8 @@ struct ui_builder_element
     ui_layout_type LayoutType;
     UZ Columns;
     UZ Rows;
-    ui_dimension W;
-    ui_dimension H;
+    UiDimension W;
+    UiDimension H;
     ui_builder_element *Parent;
     ui_builder_element *Child;
     ui_builder_element *Next;
@@ -63,7 +63,7 @@ struct ui_builder_element
     U64 Hash;
 };
 
-struct ui_builder_result
+struct UiBuilderResult
 {
     ui_builder_element *Root;
     ui_builder_element *Elements;
@@ -73,13 +73,13 @@ struct ui_builder_result
 
 struct ui_builder
 {
-    resource_pack *Res;
-    focus_manager *Focus;
-    ui_builder_result Result;
+    ResourcePack *Res;
+    FocusManager *Focus;
+    UiBuilderResult Result;
     ui_builder_element *Current;
 
     // Element creation
-    static ui_builder BeginRoot(focus_manager *Focus, resource_pack *Res, F32 Width, F32 Height);
+    static ui_builder BeginRoot(FocusManager *Focus, ResourcePack *Res, F32 Width, F32 Height);
     void BeginRow();
     void BeginColumn();
     void BeginTable(UZ Columns, UZ Rows);
@@ -91,7 +91,7 @@ struct ui_builder
 
     // Element properties
     void SetPadding(F32 X, F32 Y);
-    void SetDims(ui_dimension W, ui_dimension H);
+    void SetDims(UiDimension W, UiDimension H);
     void SetAlign(F32 X, F32 Y);
     void SetID(ConstCStr ID);
     void SetBorder(rgba ColorTop, rgba ColorBottom, rgba ColorLeft, rgba ColorRight);
@@ -106,14 +106,14 @@ struct ui_builder
     bool IsPressed();
 
     // Dimension generators
-    ui_dimension DimPx(F32 Value);
-    ui_dimension DimProp(F32 Value);
-    ui_dimension DimAuto();
+    UiDimension DimPx(F32 Value);
+    UiDimension DimProp(F32 Value);
+    UiDimension DimAuto();
 
     void MediaImage(ConstCStr Resource, F32 Size, rgba Color = 0xFFFFFFFF);
     void MediaText(ConstCStr Resource, ConstCStr Text, rgba Color);
 
-    ui_builder_result Leak();
+    UiBuilderResult Leak();
 
     void Free();
 };

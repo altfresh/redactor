@@ -8,257 +8,242 @@
 
 #define INITIAL_BUFFER_SIZE (1<<16)
 
-static graphics_buffer CreateGraphicsBuffer()
+static GfxBuffer CreateGraphicsBuffer()
 {
-    graphics_buffer Buffer = {};
-    Buffer.Commands = (graphics_command *)calloc(INITIAL_BUFFER_SIZE, sizeof(graphics_command));
-    Buffer.Size = 0;
-    Buffer.Capacity = INITIAL_BUFFER_SIZE;
-    Buffer.TextBuffer = StrBuf::Create(INITIAL_BUFFER_SIZE);
-    return Buffer;
+  GfxBuffer buffer = {};
+  buffer.commands = (GfxCmd *)calloc(INITIAL_BUFFER_SIZE, sizeof(GfxCmd));
+  buffer.size = 0;
+  buffer.capacity = INITIAL_BUFFER_SIZE;
+  buffer.text_buffer = StrBuf::Create(INITIAL_BUFFER_SIZE);
+  return buffer;
 }
 
-static void FreeGraphicsBuffer(graphics_buffer *Buffer)
+static void FreeGraphicsBuffer(GfxBuffer *buffer)
 {
-    free(Buffer->Commands);
-    Buffer->TextBuffer.Destroy();
+  free(buffer->commands);
+  buffer->text_buffer.Destroy();
 }
 
-static void AddGraphicsCommand(graphics_buffer *Buffer, graphics_command Command)
+static void AddGraphicsCommand(GfxBuffer *buffer, GfxCmd command)
 {
-    if (Buffer->Size >= Buffer->Capacity)
-    {
-        Buffer->Capacity *= 2;
-        Buffer->Commands = (graphics_command *)realloc(Buffer->Commands, Buffer->Capacity * sizeof(graphics_command));
+  if (buffer->size >= buffer->capacity) {
+    buffer->capacity *= 2;
+    buffer->commands = (GfxCmd *)realloc(buffer->commands, buffer->capacity * sizeof(GfxCmd));
+  }
+  buffer->commands[buffer->size++] = command;
+}
+
+GfxBuilder GfxBuilder::Begin()
+{
+  GfxBuilder builder = {};
+  builder.buffer = CreateGraphicsBuffer();
+  return builder;
+}
+
+GfxBuffer *GfxBuilder::End()
+{
+  return &buffer;
+}
+
+void GfxBuilder::Free()
+{
+  FreeGraphicsBuffer(&buffer);
+}
+
+void GfxBuilder::AddText(Str font, Str text, rgba color, rect rect)
+{
+  GfxCmd cmd = {};
+  cmd.type = GfxCmd::Type::TEXT;
+  cmd.color = color;
+  cmd.rect = rect;
+  cmd.text = buffer.text_buffer.AddStr(text);
+  cmd.resource_path = buffer.text_buffer.AddStr(font);
+  AddGraphicsCommand(&buffer, cmd);
+}
+
+void GfxBuilder::AddRect(rgba color, rect rect)
+{
+  GfxCmd command = {};
+  command.type = GfxCmd::Type::RECT;
+  command.color = color;
+  command.rect = rect;
+  AddGraphicsCommand(&buffer, command);
+}
+
+void GfxBuilder::AddRectLine(rgba color, rect rect)
+{
+  GfxCmd command = {};
+  command.type = GfxCmd::Type::RECT_LINE;
+  command.color = color;
+  command.rect = rect;
+  AddGraphicsCommand(&buffer, command);
+}
+
+void GfxBuilder::AddImage(Str resource_path, rect dest_rect, rgba color)
+{
+  GfxCmd command = {};
+  command.type = GfxCmd::Type::IMAGE;
+  command.color = color;
+  command.rect = dest_rect;
+  command.resource_path = buffer.text_buffer.AddStr(resource_path);
+  AddGraphicsCommand(&buffer, command);
+}
+
+void GfxBuilder::BeginClip(rect rect)
+{
+  GfxCmd command = {};
+  command.type = GfxCmd::Type::CLIP;
+  command.rect = rect;
+  AddGraphicsCommand(&buffer, command);
+}
+
+void GfxBuilder::EndClip()
+{
+  GfxCmd command = {};
+  command.type = GfxCmd::Type::UNCLIP;
+  AddGraphicsCommand(&buffer, command);
+}
+
+GfxRenderer GfxRenderer::Create(SDL_Renderer *sdl_renderer, SDL_Window *window, TTF_TextEngine *text_engine)
+{
+  GfxRenderer renderer = {};
+  renderer.renderer = sdl_renderer;
+  renderer.window = window;
+  renderer.text_engine = text_engine;
+  int width, height;
+  SDL_GetWindowSize(window, &width, &height);
+  renderer.target = SDL_CreateTexture(sdl_renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height);
+  renderer.cache = ScreenCache::Create((F32)width, (F32)height);
+  return renderer;
+}
+
+void GfxRenderer::Resize()
+{
+  SDL_DestroyTexture(target);
+  int width, height;
+  SDL_GetWindowSize(window, &width, &height);
+  target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height);
+  cache.Resize((F32)width, (F32)height);
+}
+
+static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, rect region)
+{
+  SDL_Renderer *renderer = gfx->renderer;
+  TTF_TextEngine *TextEngine = gfx->text_engine;
+
+  SDL_Rect region_clip_rect = {(int)region.x, (int)region.y, (int)region.w, (int)region.h};
+  SDL_SetRenderClipRect(renderer, &region_clip_rect);
+
+  for (UZ i = 0; i < buffer->size; i++) {
+    GfxCmd *command = &buffer->commands[i];
+    U8 r = command->color>>24;
+    U8 g = command->color>>16;
+    U8 b = command->color>>8;
+    U8 a = command->color;
+
+    bool is_intersect = !SDL_HasRectIntersectionFloat(&command->rect, &region);
+
+    if (is_intersect && !(command->type == GfxCmd::Type::CLIP || command->type == GfxCmd::Type::UNCLIP)) {
+      continue;
     }
-    Buffer->Commands[Buffer->Size++] = Command;
-}
+    
+    switch (command->type) {
+    case GfxCmd::Type::NONE:
+      break;
+    case GfxCmd::Type::TEXT:
+      {
+        TTF_Font *font = res->GetFont(command->resource_path);
+        assert(font != nullptr);
 
-graphics_builder graphics_builder::Begin()
-{
-    graphics_builder Builder = {};
-    Builder.Buffer = CreateGraphicsBuffer();
-    return Builder;
-}
+        TTF_Text *text = TTF_CreateText(TextEngine, font, (char*)command->text.data, command->text.size);
+        TTF_SetTextColor(text, r, g, b, a);
+        TTF_DrawRendererText(text, command->rect.x, command->rect.y);
+        TTF_DestroyText(text);
+      }
+      break;
+    case GfxCmd::Type::RECT:
+      {
+        SDL_SetRenderDrawColor(renderer, r, g, b, a);
+        SDL_RenderFillRect(renderer, &command->rect);
+      }
+      break;
+    case GfxCmd::Type::RECT_LINE:
+      {
+        SDL_SetRenderDrawColor(renderer, r, g, b, a);
+        SDL_RenderRect(renderer, &command->rect);
+      }
+      break;
+    case GfxCmd::Type::IMAGE:
+      {
+        ResourceImage *image = res->GetImage(command->resource_path);
+        assert(image != nullptr);
+        assert(image->texture != nullptr);
 
-graphics_buffer *graphics_builder::End()
-{
-    return &Buffer;
-}
+        SDL_SetTextureColorMod(image->texture, r, g, b);
+        SDL_SetTextureAlphaMod(image->texture, a);
 
-void graphics_builder::Free()
-{
-    FreeGraphicsBuffer(&Buffer);
-}
-
-void graphics_builder::AddText(Str Font, Str Text, rgba Color, rect Rect)
-{
-    graphics_command Command = {};
-    Command.Type = graphics_command::type::Text;
-    Command.Color = Color;
-    Command.Rect = Rect;
-    Command.Text = Buffer.TextBuffer.AddStr(Text);
-    Command.ResourcePath = Buffer.TextBuffer.AddStr(Font);
-    AddGraphicsCommand(&Buffer, Command);
-}
-
-void graphics_builder::AddRect(rgba Color, rect Rect)
-{
-    graphics_command Command = {};
-    Command.Type = graphics_command::type::Rect;
-    Command.Color = Color;
-    Command.Rect = Rect;
-    AddGraphicsCommand(&Buffer, Command);
-}
-
-void graphics_builder::AddRectLine(rgba Color, rect Rect)
-{
-    graphics_command Command = {};
-    Command.Type = graphics_command::type::RectLine;
-    Command.Color = Color;
-    Command.Rect = Rect;
-    AddGraphicsCommand(&Buffer, Command);
-}
-
-void graphics_builder::AddImage(Str ResourcePath, rect DestRect, rgba Color)
-{
-    graphics_command Command = {};
-    Command.Type = graphics_command::type::Image;
-    Command.Color = Color;
-    Command.Rect = DestRect;
-    Command.ResourcePath = Buffer.TextBuffer.AddStr(ResourcePath);
-    AddGraphicsCommand(&Buffer, Command);
-}
-
-void graphics_builder::BeginClip(rect Rect)
-{
-    graphics_command Command = {};
-    Command.Type = graphics_command::type::Clip;
-    Command.Rect = Rect;
-    AddGraphicsCommand(&Buffer, Command);
-}
-
-void graphics_builder::EndClip()
-{
-    graphics_command Command = {};
-    Command.Type = graphics_command::type::Unclip;
-    AddGraphicsCommand(&Buffer, Command);
-}
-
-graphics_renderer graphics_renderer::Create(SDL_Renderer *SDL_Renderer, SDL_Window *Window, TTF_TextEngine *TextEngine)
-{
-    graphics_renderer Renderer = {};
-    Renderer.Renderer = SDL_Renderer;
-    Renderer.Window = Window;
-    Renderer.TextEngine = TextEngine;
-    int Width, Height;
-    SDL_GetWindowSize(Window, &Width, &Height);
-    Renderer.Target = SDL_CreateTexture(SDL_Renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, Width, Height);
-    Renderer.Cache = screen_cache::Create((F32)Width, (F32)Height);
-    return Renderer;
-}
-
-void graphics_renderer::Resize()
-{
-    SDL_DestroyTexture(Target);
-    int Width, Height;
-    SDL_GetWindowSize(Window, &Width, &Height);
-    Target = SDL_CreateTexture(Renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, Width, Height);
-    Cache.Resize((F32)Width, (F32)Height);
-}
-
-static void _DrawRegion(graphics_renderer *Gfx, graphics_buffer *Buffer, resource_pack *Res, rect Region)
-{
-    SDL_Renderer *Renderer = Gfx->Renderer;
-    TTF_TextEngine *TextEngine = Gfx->TextEngine;
-
-    SDL_Rect RegionClipRect = {(int)Region.x, (int)Region.y, (int)Region.w, (int)Region.h};
-    SDL_SetRenderClipRect(Renderer, &RegionClipRect);
-
-    for (UZ i = 0; i < Buffer->Size; i++)
-    {
-        graphics_command *Command = &Buffer->Commands[i];
-        U8 r = Command->Color>>24;
-        U8 g = Command->Color>>16;
-        U8 b = Command->Color>>8;
-        U8 a = Command->Color;
-
-        bool IsIntersect = !SDL_HasRectIntersectionFloat(&Command->Rect, &Region);
-
-        if (IsIntersect && !(Command->Type == graphics_command::type::Clip || Command->Type == graphics_command::type::Unclip)) {
-            continue;
+        if (image->trim) {
+          SDL_RenderTexture(renderer, image->texture, &image->clip_rect, &command->rect);
+        } else {
+          SDL_RenderTexture(renderer, image->texture, NULL, &command->rect);
         }
-        
-        switch (Command->Type)
-        {
-        case graphics_command::type::None:
-            break;
-        case graphics_command::type::Text:
-            {
-                TTF_Font *Font = Res->GetFont(Command->ResourcePath);
-                assert(Font != nullptr);
-
-                TTF_Text *Text = TTF_CreateText(TextEngine, Font, (char*)Command->Text.data, Command->Text.size);
-                TTF_SetTextColor(Text, r, g, b, a);
-                TTF_DrawRendererText(Text, Command->Rect.x, Command->Rect.y);
-                TTF_DestroyText(Text);
-            }
-            break;
-        case graphics_command::type::Rect:
-            {
-                SDL_SetRenderDrawColor(Renderer, r, g, b, a);
-                SDL_RenderFillRect(Renderer, &Command->Rect);
-            }
-            break;
-        case graphics_command::type::RectLine:
-            {
-                SDL_SetRenderDrawColor(Renderer, r, g, b, a);
-                SDL_RenderRect(Renderer, &Command->Rect);
-            }
-            break;
-        case graphics_command::type::Image:
-            {
-                resource_image *Image = Res->GetImage(Command->ResourcePath);
-                assert(Image != nullptr);
-                assert(Image->Texture != nullptr);
-
-                SDL_SetTextureColorMod(Image->Texture, r, g, b);
-                SDL_SetTextureAlphaMod(Image->Texture, a);
-
-                if (Image->Trim)
-                {
-                    SDL_RenderTexture(Renderer, Image->Texture, &Image->ClipRect, &Command->Rect);
-                }
-                else
-                {
-                    SDL_RenderTexture(Renderer, Image->Texture, NULL, &Command->Rect);
-                }
-            }
-            break;
-        case graphics_command::type::Clip:
-            {
-                SDL_Rect ClipRect = {(int)Command->Rect.x, (int)Command->Rect.y, (int)Command->Rect.w, (int)Command->Rect.h};
-                SDL_Rect Intersection;
-                if (SDL_GetRectIntersection(&ClipRect, &RegionClipRect, &Intersection))
-                {
-                    SDL_SetRenderClipRect(Renderer, &Intersection);
-                }
-                else 
-                {
-                    SDL_Rect EmptyRect = {0, 0, 0, 0};
-                    SDL_SetRenderClipRect(Renderer, &EmptyRect);
-                }
-            }
-            break;
-        case graphics_command::type::Unclip:
-            {
-                SDL_SetRenderClipRect(Renderer, &RegionClipRect);
-            }
-            break;
+      }
+      break;
+    case GfxCmd::Type::CLIP:
+      {
+        SDL_Rect clip_rect = {(int)command->rect.x, (int)command->rect.y, (int)command->rect.w, (int)command->rect.h};
+        SDL_Rect intersection;
+        if (SDL_GetRectIntersection(&clip_rect, &region_clip_rect, &intersection)) {
+          SDL_SetRenderClipRect(renderer, &intersection);
+        } else {
+          SDL_Rect empty_rect = {0, 0, 0, 0};
+          SDL_SetRenderClipRect(renderer, &empty_rect);
         }
+      }
+      break;
+    case GfxCmd::Type::UNCLIP:
+      {
+        SDL_SetRenderClipRect(renderer, &region_clip_rect);
+      }
+      break;
     }
+  }
 
-    SDL_SetRenderClipRect(Renderer, NULL);
+  SDL_SetRenderClipRect(renderer, NULL);
 }
 
-void graphics_renderer::Render(graphics_buffer *Buffer, resource_pack *Res)
+void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
 {
-    for (UZ i = 0; i < Buffer->Size; i++)
-    {
-        graphics_command *Command = &Buffer->Commands[i];
-        if (Command->Type == graphics_command::type::Text)
-        {
-            TTF_Font *Font = Res->GetFont(Command->ResourcePath);
-            if (Font != nullptr)
-            {
-                int W;
-                TTF_MeasureString(Font, (char*)Command->Text.data, Command->Text.size, 0, &W, NULL);
-                Command->Rect.w = W+5;
-                Command->Rect.h = TTF_GetFontSize(Font)+5;
-            }
-        }
-        U64 Hash = Fnv64::HashInit();
-        Hash = Fnv64::HashU64(Hash, (U64)Command->Type);
-        Hash = Fnv64::HashU64(Hash, Command->Color);
-        Hash = Fnv64::HashU64(Hash, Command->Rect.x);
-        Hash = Fnv64::HashU64(Hash, Command->Rect.y);
-        Hash = Fnv64::HashU64(Hash, Command->Rect.w);
-        Hash = Fnv64::HashU64(Hash, Command->Rect.h);
-        if (Command->Type == graphics_command::type::Image)
-        {
-            Hash = Fnv64::HashStr(Hash, Command->ResourcePath);
-        }
-        if (Command->Type == graphics_command::type::Text)
-        {
-            Hash = Fnv64::HashStr(Hash, Command->Text);
-        }
-        Cache.AddCommand(Hash, Command->Rect);
+  for (UZ i = 0; i < buffer->size; i++) {
+    GfxCmd *command = &buffer->commands[i];
+    if (command->type == GfxCmd::Type::TEXT) {
+      TTF_Font *font = Res->GetFont(command->resource_path);
+      if (font != nullptr) {
+        int w;
+        TTF_MeasureString(font, (char*)command->text.data, command->text.size, 0, &w, NULL);
+        command->rect.w = w+5;
+        command->rect.h = TTF_GetFontSize(font)+5;
+      }
     }
+    U64 hash = Fnv64::HashInit();
+    hash = Fnv64::HashU64(hash, (U64)command->type);
+    hash = Fnv64::HashU64(hash, command->color);
+    hash = Fnv64::HashU64(hash, command->rect.x);
+    hash = Fnv64::HashU64(hash, command->rect.y);
+    hash = Fnv64::HashU64(hash, command->rect.w);
+    hash = Fnv64::HashU64(hash, command->rect.h);
+    if (command->type == GfxCmd::Type::IMAGE) {
+      hash = Fnv64::HashStr(hash, command->resource_path);
+    } else if (command->type == GfxCmd::Type::TEXT) {
+      hash = Fnv64::HashStr(hash, command->text);
+    }
+    cache.AddCommand(hash, command->rect);
+  }
 
-    SDL_SetRenderTarget(Renderer, Target);
-    Cache.Swap([&](U64 Hash, rect Rect){
-        _DrawRegion(this, Buffer, Res, Rect);
-    });
-    SDL_SetRenderTarget(Renderer, NULL);
-    SDL_RenderTexture(Renderer, Target, NULL, NULL);
+  SDL_SetRenderTarget(renderer, target);
+  cache.Swap([&](U64 hash, rect rect){
+    _DrawRegion(this, buffer, Res, rect);
+  });
+  SDL_SetRenderTarget(renderer, NULL);
+  SDL_RenderTexture(renderer, target, NULL, NULL);
 }

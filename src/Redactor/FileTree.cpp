@@ -2,86 +2,70 @@
 #include "FS.hpp"
 #include <assert.h>
 
-file_tree::node *_AllocNode(file_tree *Tree)
+FileTree::node *_AllocNode(FileTree *tree)
 {
-    if (Tree->NodeCount >= 1024)
-    {
-        assert(false && "Node list is full");
+  if (tree->node_count >= 1024) {
+    assert(false && "Node list is full");
+  }
+
+  return &tree->node_list[tree->node_count++];
+}
+
+FileTree::node *_AddNode(FileTree *tree, Str path, bool IsDirectory)
+{
+  FileTree::node *node = _AllocNode(tree);
+  *node = {};
+  node->path = tree->str_buf.AddStr(path);
+  int last_slash = 0;
+  #ifdef _WIN32
+  for (UZ i = 0; i < node->path.size; i++)
+    if (node->path.data[i] == '\\')
+      node->path.data[i] = '/';
+  #endif
+  for (UZ i = 0; i < node->path.size; i++)
+    if (node->path.data[i] == '/')
+      last_slash = i;
+  node->Name = {node->path.data+last_slash+1, node->path.size-last_slash-1};
+  node->IsDirectory = IsDirectory;
+  return node;
+}
+
+FileTree::node *_OpenDir(FileTree *tree, Str path)
+{
+  FsEntryList list = FS_ListDir(path);
+  FileTree::node *parent = _AddNode(tree, path, true);
+  FileTree::node *current = parent->first_child;
+  for (UZ i = 0; i < list.count; i++) {
+    FileTree::node *Node;
+    
+    if (list.entries[i].is_dir) {
+      Node = _OpenDir(tree, Str::FromCStr(list.entries[i].path));
+    } else {
+      Node = _AddNode(tree, Str::FromCStr(list.entries[i].path), list.entries[i].is_dir);
     }
 
-    return &Tree->NodeList[Tree->NodeCount++];
-}
-
-file_tree::node *_AddNode(file_tree *Tree, Str Path, bool IsDirectory)
-{
-    file_tree::node *Node = _AllocNode(Tree);
-    *Node = {};
-    Node->Path = Tree->str_buf.AddStr(Path);
-    int LastSlash = 0;
-    #ifdef _WIN32
-        for (UZ i = 0; i < Node->Path.size; i++)
-        {
-            if (Node->Path.data[i] == '\\')
-            {
-                Node->Path.data[i] = '/';
-            }
-        }
-    #endif
-    for (UZ i = 0; i < Node->Path.size; i++)
-    {
-        if (Node->Path.data[i] == '/')
-        {
-            LastSlash = i;
-        }
+    if (parent->first_child == nullptr) {
+      parent->first_child = Node;
+    } else {
+      current->NextSibling = Node;
     }
-    Node->Name = {Node->Path.data+LastSlash+1, Node->Path.size-LastSlash-1};
-    Node->IsDirectory = IsDirectory;
-    return Node;
+    current = Node;
+  }
+  return parent;
 }
 
-file_tree::node *_OpenDir(file_tree *Tree, Str Path)
+FileTree FileTree::Open(Str Path)
 {
-    fs_entry_list List = FS_ListDir((char*)Path.data);
-    file_tree::node *Parent = _AddNode(Tree, Path, true);
-    file_tree::node *Current = Parent->FirstChild;
-    for (UZ i = 0; i < List.Count; i++)
-    {
-        file_tree::node *Node;
-        
-        if (List.Entries[i].IsDirectory)
-        {
-            Node = _OpenDir(Tree, Str::FromCStr(List.Entries[i].Path));
-        }
-        else
-        {
-            Node = _AddNode(Tree, Str::FromCStr(List.Entries[i].Path), List.Entries[i].IsDirectory);
-        }
-
-        if (Parent->FirstChild == nullptr)
-        {
-            Parent->FirstChild = Node;
-        }
-        else
-        {
-            Current->NextSibling = Node;
-        }
-        Current = Node;
-    }
-    return Parent;
+  FileTree tree = {};
+  tree.str_buf = StrBuf::Create(1<<17);
+  tree.node_count = 0;
+  tree.node_list = (node*)malloc(sizeof(node) * 1024);
+  tree.root = _OpenDir(&tree, Path);
+  return tree;
 }
 
-file_tree file_tree::Open(Str Path)
+void FileTree::Close()
 {
-    file_tree Tree = {};
-    Tree.str_buf = StrBuf::Create(1<<17);
-    Tree.NodeCount = 0;
-    Tree.NodeList = (node*)malloc(sizeof(node) * 1024);
-    Tree.Root = _OpenDir(&Tree, Path);
-    return Tree;
-}
-
-void file_tree::Close()
-{
-    free(NodeList);
-    str_buf.Destroy();
+  free(node_list);
+  str_buf.Destroy();
 }

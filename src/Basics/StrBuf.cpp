@@ -39,8 +39,7 @@ Str StrBuf::AddStr(Str str)
 {
   UZ str_size = str.size;
   UZ at = size;
-  if (size + str_size >= capacity)
-  {
+  if (size + str_size >= capacity) {
     assert(false && "Unhandled: string buffer overflow");
   }
   size += str_size + 1;
@@ -53,8 +52,7 @@ Str StrBuf::AddStr(Str str)
 Str StrBuf::AddFormatV(ConstCStr fmt, va_list args)
 {
   UZ str_length = vsnprintf(NULL, 0, fmt, args);
-  if (size + str_length >= capacity)
-  {
+  if (size + str_length >= capacity) {
     assert(false && "Unhandled: string buffer overflow");
   }
 

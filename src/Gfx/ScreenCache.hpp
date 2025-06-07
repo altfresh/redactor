@@ -4,19 +4,19 @@
 #include <functional>
 #include "Basics/Defines.hpp"
 
-struct screen_cache
+struct ScreenCache
 {
-    U64 *HashesPrev;
-    U64 *HashesCurr;
-    U64 CellsX;
-    U64 CellsY;
+  U64 *hashes_prev;
+  U64 *hashes_curr;
+  U64 cells_x;
+  U64 cells_y;
 
-    static screen_cache Create(F32 Width, F32 Height);
-    void Resize(F32 Width, F32 Height);
-    void Destroy();
+  static ScreenCache Create(F32 width, F32 height);
+  void Resize(F32 width, F32 height);
+  void Destroy();
 
-    void AddCommand(U64 Hash, rect Rect);
-    void Swap(Closure<void(U64 Hash, rect Rect)> Callback);
+  void AddCommand(U64 hash, rect rect);
+  void Swap(Closure<void(U64 hash, rect rect)> CallBack);
 };
 
 #endif

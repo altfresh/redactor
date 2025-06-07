@@ -5,30 +5,30 @@
 #include <stddef.h>
 #include "Basics/Defines.hpp"
 
-struct fs_entry
+struct FsEntry
 {
-    char *Path;
-    bool IsDirectory;
+  char *path;
+  bool is_dir;
 };
 
-struct fs_entry_list
+struct FsEntryList
 {
-    struct fs_entry *Entries;
-    size_t Count;
+  struct FsEntry *entries;
+  size_t count;
 };
 
-struct fs_raw_file
+struct FsRawFile
 {
-    U8 *Data;
-    size_t Size;
+  U8 *data;
+  size_t size;
 };
 
-bool FS_IsDir(const char *path);
-fs_entry_list FS_ListDir(const char *path);
-void FS_EntryListFree(fs_entry_list *list);
+bool FS_IsDir(Str path);
+FsEntryList FS_ListDir(Str path);
+void FS_EntryListFree(FsEntryList *list);
 
-fs_raw_file FS_ReadRawFile(Str Path);
-void FS_FreeRawFile(fs_raw_file *file);
-bool FS_WriteRawFile(Str Path, U8 *Data, size_t Size);
+FsRawFile FS_ReadRawFile(Str path);
+void FS_FreeRawFile(FsRawFile *file);
+bool FS_WriteRawFile(Str path, U8 *data, size_t size);
 
 #endif

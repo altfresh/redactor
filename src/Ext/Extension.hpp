@@ -4,22 +4,22 @@
 #include "Basics/Defines.hpp"
 #include "Basics/StrBuf.hpp"
 
-struct extension
+struct Ext
 {
-    Str Name;
-    Str Path;
-    bool IsEnabled;
+  Str name;
+  Str path;
+  bool is_enabled;
 };
 
-struct extension_host
+struct ExtHost
 {
-    extension *Extensions;
-    UZ ExtensionCount;
-    StrBuf str_buf;
+  Ext *extensions;
+  UZ extensions_count;
+  StrBuf str_buf;
 
-    static extension_host Create();
-    void Destroy();
-    void LoadDirectory(Str Path);
+  static ExtHost Create();
+  void Destroy();
+  void LoadDirectory(Str path);
 };
 
 #endif 

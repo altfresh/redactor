@@ -118,11 +118,11 @@ auto LspThreadHandler(void *data) -> int
   // SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
   SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
-  
+
   SDL_Process *proc =SDL_CreateProcessWithProperties(propid);
   if (proc==nullptr)
     Doctor::Fatal("Can't create IO process: %s", SDL_GetError());
-  
+
   SDL_IOStream *in_stream=SDL_GetProcessInput(proc);
   if (in_stream==nullptr)
     Doctor::Fatal("Can't open IO in-stream: %s", SDL_GetError());
@@ -139,7 +139,7 @@ auto LspThreadHandler(void *data) -> int
     if (SDL_WriteIO(in_stream, packet.data, packet.size)<packet.size) {
       Doctor::LogError("IO Error: %s", SDL_GetError());
     }
-    
+
     U8 hdr_buf[256];
     UZ hdr_size = IoReadUntil(out_stream, "\r\n\r\n", hdr_buf, sizeof hdr_buf);
 
@@ -150,7 +150,7 @@ auto LspThreadHandler(void *data) -> int
 
     MsgQuePacketDel(packet);
   }
-  
+
   Doctor::LogInfo("LSP client: ending");
 
   // is this really enough?
@@ -199,7 +199,7 @@ auto LspClientSend(LspClient *lsp, LspMsgt msgt, cJSON *json)
 {
   lsp->id_last++;
   CStr cstr = cJSON_PrintUnformatted(json);
-  LspClientSendFmt(lsp, 
+  LspClientSendFmt(lsp,
     R"({"jsonrpc":"2.0","id":%zu,"method":"%s","params":%s})",
     lsp->id_last, LspMsgtToCStr(msgt), cstr);
   cJSON_free(cstr);
@@ -212,7 +212,7 @@ auto LspClientRecv(LspClient *lsp, JsonRpcObj &rpc) -> bool
   if (!MsgQuePeek(lsp->msg_out, packet)) {
     return false;
   }
-  
+
   Doctor::LogInfo("Recieved message from clangd: %.*s\n", (int)packet.size, packet.data);
 
   rpc = JsonRpcParse(packet);
@@ -265,7 +265,7 @@ auto LspClientDrain(LspClient *lsp, Closure<void(LspClientResp&)> callback) -> v
       cJSON_Delete(init_ack);
     }
     JsonRpcObjDel(rpc_obj);
-  } 
+  }
 }
 
 auto LspClientDel(LspClient *lsp) -> void

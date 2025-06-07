@@ -4,26 +4,26 @@
 #include "Basics/Defines.hpp"
 #include "Basics/StrBuf.hpp"
 
-struct file_tree
+struct FileTree
 {
-    struct node 
-    {
-        Str Name;
-        Str Path;
-        bool IsDirectory;
-        bool IsOpen;
-        node *Parent;
-        node *FirstChild;
-        node *NextSibling;
-    };
+  struct node 
+  {
+    Str Name;
+    Str path;
+    bool IsDirectory;
+    bool IsOpen;
+    node *Parent;
+    node *first_child;
+    node *NextSibling;
+  };
 
-    StrBuf str_buf;
-    node *NodeList;
-    UZ NodeCount;
-    node *Root;
-    
-    static file_tree Open(Str Path);
-    void Close();
+  StrBuf str_buf;
+  node *node_list;
+  UZ node_count;
+  node *root;
+  
+  static FileTree Open(Str Path);
+  void Close();
 };
 
 #endif

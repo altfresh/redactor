@@ -7,393 +7,385 @@
 #define LINE_REALLOC_PERIOD 1024
 #define LINES_REALLOC_PERIOD 32
 
-static void AddLine(buffer *Buffer)
+static void AddLine(Buffer *buffer)
 {
-    if (Buffer->LineCount % LINES_REALLOC_PERIOD == 0)
-        Buffer->Lines = (buffer_line *)realloc(Buffer->Lines, sizeof(buffer_line)*(Buffer->LineCount+LINES_REALLOC_PERIOD));
-    Buffer->LineCount += 1;
+  if (buffer->line_count % LINES_REALLOC_PERIOD == 0)
+    buffer->lines = (BufferLine *)realloc(buffer->lines, sizeof(BufferLine)*(buffer->line_count+LINES_REALLOC_PERIOD));
+  buffer->line_count += 1;
 }
 
-static void InsertLine(buffer *Buffer, int At)
+static void InsertLine(Buffer *buffer, int at)
 {
-    AddLine(Buffer);
-    memmove(Buffer->Lines+At+1, Buffer->Lines+At, sizeof(buffer_line)*(Buffer->LineCount-At-1));
-    Buffer->Lines[At].Data = (char *)calloc(1, LINE_REALLOC_PERIOD+1 /* plus sentinel */);
-    Buffer->Lines[At].Length = 0;
-    Buffer->Lines[At].Size = 0;
+  AddLine(buffer);
+  memmove(buffer->lines+at+1, buffer->lines+at, sizeof(BufferLine)*(buffer->line_count-at-1));
+  buffer->lines[at].data = (char *)calloc(1, LINE_REALLOC_PERIOD+1 /* plus sentinel */);
+  buffer->lines[at].length = 0;
+  buffer->lines[at].size = 0;
 }
 
-static void RemoveLine(buffer *Buffer, int At)
+static void RemoveLine(Buffer *buffer, int at)
 {
-    free(Buffer->Lines[At].Data);
-    memmove(Buffer->Lines+At, Buffer->Lines+At+1, sizeof(buffer_line)*(Buffer->LineCount-At-1));
-    Buffer->LineCount -= 1;
+  free(buffer->lines[at].data);
+  memmove(buffer->lines+at, buffer->lines+at+1, sizeof(BufferLine)*(buffer->line_count-at-1));
+  buffer->line_count -= 1;
 }
 
-static void LinePutAt(buffer_line *Line, int At, int c)
+static void LinePutAt(BufferLine *line, int at, int c)
 {
-    if (Line->Size % LINE_REALLOC_PERIOD == 0)
-        Line->Data = (char *)realloc(Line->Data, Line->Size+LINE_REALLOC_PERIOD+1);
-    memmove(Line->Data+At+1, Line->Data+At, Line->Size-At);
-    Line->Data[At] = c;
-    Line->Data[++Line->Size] = 0;
+  if (line->size % LINE_REALLOC_PERIOD == 0)
+    line->data = (char *)realloc(line->data, line->size+LINE_REALLOC_PERIOD+1);
+  memmove(line->data+at+1, line->data+at, line->size-at);
+  line->data[at] = c;
+  line->data[++line->size] = 0;
 }
 
-static void LineWriteAt(buffer_line *Line, int At, const char *s) 
+static void LineWriteAt(BufferLine *line, int at, const char *s) 
 {
-    for (int i = 0; s[i]; i++) {
-        LinePutAt(Line, At++, s[i]);
-    }
-    Line->Length = Utf8::LengthCStr(Line->Data);
+  for (int i = 0; s[i]; i++) {
+    LinePutAt(line, at++, s[i]);
+  }
+  line->length = Utf8::LengthCStr(line->data);
 }
 
-static auto SanitizeCursor(buffer *Buffer, buffer_cursor Cursor) -> buffer_cursor
+static auto SanitizeCursor(Buffer *buffer, BufferCurs cursor) -> BufferCurs
 {
-    if (Cursor.Line < 0)
-        Cursor.Line = 0;
-    else if (Cursor.Line >= Buffer->LineCount)
-        Cursor.Line = (int)(Buffer->LineCount-1);
+  if (cursor.line < 0)
+    cursor.line = 0;
+  else if (cursor.line >= buffer->line_count)
+    cursor.line = (int)(buffer->line_count-1);
 
-    UZ Ulen = Utf8::LengthCStr(Buffer->Lines[Cursor.Line].Data);
+  UZ ulen = Utf8::LengthCStr(buffer->lines[cursor.line].data);
 
-    if (Cursor.Column < 0)
-        Cursor.Column = 0;
-    else if (Cursor.Column > Ulen)
-        Cursor.Column = (int)Ulen;
-    return Cursor;
+  if (cursor.column < 0)
+    cursor.column = 0;
+  else if (cursor.column > ulen)
+    cursor.column = (int)ulen;
+  return cursor;
 }
 
-static auto SwapRanges(buffer_range Range) -> buffer_range
+static auto SwapRanges(BufferRange range) -> BufferRange
 {
-    buffer_cursor Temp;
+  BufferCurs temp;
 
-    if ((Range.From.Line > Range.To.Line) || 
-        ((Range.From.Line == Range.To.Line) && (Range.From.Column > Range.To.Column))) {
-        Temp = Range.From;
-        Range.From = Range.To;
-        Range.To = Temp;
-    }
-    return Range;
+  if ((range.from.line > range.to.line) || 
+    ((range.from.line == range.to.line) && (range.from.column > range.to.column))) {
+    temp = range.from;
+    range.from = range.to;
+    range.to = temp;
+  }
+  return range;
 }
 
-static auto SanitizeRange(buffer *Buffer, buffer_range Range) -> buffer_range 
+static auto SanitizeRange(Buffer *buffer, BufferRange range) -> BufferRange 
 {
-    Range.From = SanitizeCursor(Buffer, Range.From);
-    Range.To = SanitizeCursor(Buffer, Range.To);
-    
-    Range = SwapRanges(Range);
-    return Range;
+  range.from = SanitizeCursor(buffer, range.from);
+  range.to = SanitizeCursor(buffer, range.to);
+  
+  range = SwapRanges(range);
+  return range;
 }
 
-static auto UtifyCursor(buffer *Buffer, buffer_cursor Cursor) -> buffer_cursor 
+static auto UtifyCursor(Buffer *buffer, BufferCurs cursor) -> BufferCurs 
 {
-    const char *Line = Buffer->Lines[Cursor.Line].Data;
-    const char *LineOriginal = Line;
-    UZ max = Buffer->Lines[Cursor.Line].Size;
+  const char *line = buffer->lines[cursor.line].data;
+  const char *line_original = line;
+  UZ max = buffer->lines[cursor.line].size;
 
-    while (Cursor.Column-- && Utf8::NextCStr(&Line, &max)) 
-        ;
+  while (cursor.column-- && Utf8::NextCStr(&line, &max)) 
+    ;
 
-    Cursor.Column = (int)(Line - LineOriginal);
-    return Cursor;
+  cursor.column = (int)(line - line_original);
+  return cursor;
 }
 
 // Gives correct offsets from UTF-8 text
-static auto UtifyRange(buffer *Buffer, buffer_range Range) -> buffer_range 
+static auto UtifyRange(Buffer *buffer, BufferRange range) -> BufferRange 
 {
-    Range.From = UtifyCursor(Buffer, Range.From);
-    Range.To   = UtifyCursor(Buffer, Range.To);
-    return Range;
+  range.from = UtifyCursor(buffer, range.from);
+  range.to   = UtifyCursor(buffer, range.to);
+  return range;
 }
 
-static void EraseFromLine(buffer_line *Line, int From, int To)
+static void EraseFromLine(BufferLine *line, int from, int to)
 {
-    memmove(Line->Data+From, Line->Data+To, Line->Size-To);
-    Line->Size -= To-From;
-    Line->Data[Line->Size] = 0;
-    Line->Length = Utf8::LengthCStr(Line->Data);
+  memmove(line->data+from, line->data+to, line->size-to);
+  line->size -= to-from;
+  line->data[line->size] = 0;
+  line->length = Utf8::LengthCStr(line->data);
 }
 
-static auto BufferInsert2(buffer *Buffer, buffer_cursor Cursor, const char *Text, int Alignment) -> buffer_cursor 
+static auto BufferInsert2(Buffer *buffer, BufferCurs cursor, const char *text, int alignment) -> BufferCurs 
 {
-    Buffer->Dirty = true;
-    buffer_cursor TestCursor = SanitizeCursor(Buffer, Cursor);
-    Cursor = UtifyCursor(Buffer, TestCursor);
-    UZ sl = Utf8::LengthCStr(Text);
-    char c;
-    while ((c = *Text++)) {
-        if (c == '\r') {
-            // Temporary?
-            sl -= 1;
-        } else if (c == '\n') {
-            int pl = Cursor.Line;
-            char *Tail = Buffer->Lines[Cursor.Line].Data+Cursor.Column;
-            InsertLine(Buffer, ++Cursor.Line);
-            LineWriteAt(&Buffer->Lines[Cursor.Line], 0, Tail);
-            Buffer->Lines[pl].Data[Cursor.Column] = 0;
-            Buffer->Lines[pl].Size = Cursor.Column;
-            Buffer->Lines[pl].Length = Utf8::LengthCStr(Buffer->Lines[pl].Data);
-            Cursor.Column = 0;
-            sl = Utf8::LengthCStr(Text);
-        } else if (c == '\t') {
-            char s[] = { ' ', 0 };
-            for (int j = 0; j < Alignment; j++) {
-                LineWriteAt(&Buffer->Lines[Cursor.Line], Cursor.Column++, s);
-            }
-        } else {
-            char s[] = {c, 0};
-            LineWriteAt(&Buffer->Lines[Cursor.Line], Cursor.Column++, s);
-        }
-    }
-    
-    return Cursor;
-}
-
-static auto RangeLength(buffer *Buffer, buffer_range Range) -> UZ 
-{
-    if (Range.From.Line == Range.To.Line) {
-        return Range.To.Column - Range.From.Column;
+  buffer->dirty = true;
+  BufferCurs test_cursor = SanitizeCursor(buffer, cursor);
+  cursor = UtifyCursor(buffer, test_cursor);
+  UZ sl = Utf8::LengthCStr(text);
+  char c;
+  while ((c = *text++)) {
+    if (c == '\r') {
+      // Temporary?
+      sl -= 1;
+    } else if (c == '\n') {
+      int pl = cursor.line;
+      char *tail = buffer->lines[cursor.line].data+cursor.column;
+      InsertLine(buffer, ++cursor.line);
+      LineWriteAt(&buffer->lines[cursor.line], 0, tail);
+      buffer->lines[pl].data[cursor.column] = 0;
+      buffer->lines[pl].size = cursor.column;
+      buffer->lines[pl].length = Utf8::LengthCStr(buffer->lines[pl].data);
+      cursor.column = 0;
+      sl = Utf8::LengthCStr(text);
+    } else if (c == '\t') {
+      char s[] = { ' ', 0 };
+      for (int j = 0; j < alignment; j++) {
+        LineWriteAt(&buffer->lines[cursor.line], cursor.column++, s);
+      }
     } else {
-        UZ Length = Buffer->Lines[Range.From.Line].Size-Range.From.Column+Range.To.Column;
-        for (int i = Range.From.Line+1; i < Range.To.Line; i++) {
-            Length += Buffer->Lines[i].Size;
-        }
-        return Length;
+      char s[] = {c, 0};
+      LineWriteAt(&buffer->lines[cursor.line], cursor.column++, s);
     }
+  }
+  
+  return cursor;
 }
 
-static auto BufferMoveCursor_(buffer *Buffer, buffer_cursor Cursor, int Hor, int Ver) -> buffer_cursor 
+static auto RangeLength(Buffer *buffer, BufferRange range) -> UZ 
 {
-    Cursor = SanitizeCursor(Buffer, Cursor);
-    if (Cursor.Column == 0 && Hor < 0 && Cursor.Line > 0) {
-        Cursor.Line--;
-        Cursor.Column = (int)Buffer->Lines[Cursor.Line].Length;
-        return BufferMoveCursor_(Buffer, Cursor, Hor+1, 0);
-    } else if (Cursor.Line < Buffer->LineCount-1 && Cursor.Column >= Buffer->Lines[Cursor.Line].Length && Hor > 0) {
-        Cursor.Line++;
-        Cursor.Column = 0;
-        return BufferMoveCursor_(Buffer, Cursor, Hor-1, 0);
-    } else {
-        Cursor.Column += Hor;
-        Cursor.Line += Ver;
-        return SanitizeCursor(Buffer, Cursor);
+  if (range.from.line == range.to.line) {
+    return range.to.column - range.from.column;
+  } else {
+    UZ length = buffer->lines[range.from.line].size-range.from.column+range.to.column;
+    for (int i = range.from.line+1; i < range.to.line; i++) {
+      length += buffer->lines[i].size;
     }
+    return length;
+  }
 }
 
-auto buffer::SanitizeRange(buffer_range Range) -> buffer_range 
+static auto BufferMoveCursor_(Buffer *buffer, BufferCurs cursor, I32 hor, I32 ver) -> BufferCurs 
 {
-    return ::SanitizeRange(this, Range);
+  cursor = SanitizeCursor(buffer, cursor);
+  if (cursor.column == 0 && hor < 0 && cursor.line > 0) {
+    cursor.line--;
+    cursor.column = (int)buffer->lines[cursor.line].length;
+    return BufferMoveCursor_(buffer, cursor, hor+1, 0);
+  } else if (cursor.line < buffer->line_count-1 && cursor.column >= buffer->lines[cursor.line].length && hor > 0) {
+    cursor.line++;
+    cursor.column = 0;
+    return BufferMoveCursor_(buffer, cursor, hor-1, 0);
+  } else {
+    cursor.column += hor;
+    cursor.line += ver;
+    return SanitizeCursor(buffer, cursor);
+  }
 }
 
-auto buffer::SanitizeCursor(buffer_cursor Cursor) -> buffer_cursor 
+auto Buffer::SanitizeRange(BufferRange range) -> BufferRange 
 {
-    return ::SanitizeCursor(this, Cursor);
+  return ::SanitizeRange(this, range);
 }
 
-auto buffer::NormalizeRange(buffer_range Range)  -> buffer_range 
+auto Buffer::SanitizeCursor(BufferCurs cursor) -> BufferCurs 
 {
-    return SwapRanges(Range);
+  return ::SanitizeCursor(this, cursor);
 }
 
-bool buffer::CursorsEqual(buffer_cursor a, buffer_cursor b)
+auto Buffer::NormalizeRange(BufferRange range)  -> BufferRange 
 {
-    return a.Line == b.Line && a.Column == b.Column;
+  return SwapRanges(range);
 }
 
-bool buffer::RangeEmpty(buffer_range Range)
+bool Buffer::CursorsEqual(BufferCurs a, BufferCurs b)
 {
-    return buffer::CursorsEqual(Range.From, Range.To);
+  return a.line == b.line && a.column == b.column;
 }
 
-auto buffer::Remove(buffer_range Range) -> buffer_cursor 
+bool Buffer::RangeEmpty(BufferRange range)
 {
-    if (buffer::CursorsEqual(Range.From, Range.To))
-    {
-        Range.From = buffer::MoveCursor(Range.From, -1, 0);
+  return Buffer::CursorsEqual(range.from, range.to);
+}
+
+auto Buffer::Remove(BufferRange range) -> BufferCurs 
+{
+  if (Buffer::CursorsEqual(range.from, range.to)) {
+    range.from = Buffer::MoveCursor(range.from, -1, 0);
+  }
+
+  this->dirty = true;
+  BufferRange return_range = SanitizeRange(range);
+  range = UtifyRange(this, return_range);
+  if (range.from.line == range.to.line) {
+    EraseFromLine(&this->lines[range.from.line], range.from.column, range.to.column);
+  } else {
+    this->lines[range.from.line].data[range.from.column] = 0;
+    this->lines[range.from.line].size = range.from.column;
+    LineWriteAt(&this->lines[range.from.line], range.from.column, this->lines[range.to.line].data+range.to.column);
+    this->lines[range.from.line].length = Utf8::LengthCStr(this->lines[range.from.line].data);
+
+    for (int i = range.from.line+1; i <= range.to.line; ++i) {
+      RemoveLine(this, range.from.line+1);
     }
-
-    this->Dirty = true;
-    buffer_range ReturnRange = SanitizeRange(Range);
-    Range = UtifyRange(this, ReturnRange);
-    if (Range.From.Line == Range.To.Line)
-    {
-        EraseFromLine(&this->Lines[Range.From.Line], Range.From.Column, Range.To.Column);
-    }
-    else
-    {
-        this->Lines[Range.From.Line].Data[Range.From.Column] = 0;
-        this->Lines[Range.From.Line].Size = Range.From.Column;
-        LineWriteAt(&this->Lines[Range.From.Line], Range.From.Column, this->Lines[Range.To.Line].Data+Range.To.Column);
-        this->Lines[Range.From.Line].Length = Utf8::LengthCStr(this->Lines[Range.From.Line].Data);
-
-        for (int i = Range.From.Line+1; i <= Range.To.Line; ++i)
-        {
-            RemoveLine(this, Range.From.Line+1);
-        }
-    }
-    return ReturnRange.From;
+  }
+  return return_range.from;
 }
 
 // FIXME: SLOW!
-auto buffer::Insert(buffer_cursor Cursor, Str Str) -> buffer_cursor 
+auto Buffer::Insert(BufferCurs cursor, Str str) -> BufferCurs 
 {
-    char *Copy = (char*)malloc(Str.size+1);
-    memcpy(Copy, Str.data, Str.size);
-    Copy[Str.size] = 0;
+  char *copy = (char*)malloc(str.size+1);
+  memcpy(copy, str.data, str.size);
+  copy[str.size] = 0;
 
-    return BufferInsert2(this, Cursor, Copy, 8);
+  return BufferInsert2(this, cursor, copy, 8);
 }
 
 // FIXME: This function is atrocious
-auto buffer::GetRange(buffer_range Range) -> Str 
+auto Buffer::GetRange(BufferRange range) -> Str 
 {
-    int Overline = SwapRanges(Range).To.Line > this->LineCount;
-    Range = UtifyRange(this, this->SanitizeRange(Range));
+  int overline = SwapRanges(range).to.line > this->line_count;
+  range = UtifyRange(this, this->SanitizeRange(range));
 
-    UZ RangeLen = RangeLength(this, Range);
-    UZ BufLen = RangeLen+(Range.To.Line-Range.From.Line)+2;
-    char *Buf = (char *)malloc(BufLen);
-    *Buf = 0;
-    char *Cur = Buf;
-    
-    if (Range.From.Line == Range.To.Line)
-    {
-        Cur = strncat(Buf, this->Lines[Range.From.Line].Data+Range.From.Column, RangeLen);
+  UZ range_len = RangeLength(this, range);
+  UZ buf_len = range_len+(range.to.line-range.from.line)+2;
+  char *buf = (char *)malloc(buf_len);
+  *buf = 0;
+  char *cur = buf;
+  
+  if (range.from.line == range.to.line) {
+    cur = strncat(buf, this->lines[range.from.line].data+range.from.column, range_len);
+  } else {
+    cur = strcat(cur, this->lines[range.from.line].data+range.from.column);
+    cur = strcat(cur, "\n");
+
+    for (int i = range.from.line+1; i < range.to.line; ++i) {
+      cur = strcat(cur, this->lines[i].data);
+      cur = strcat(cur, "\n");
     }
-    else 
-    {
-        Cur = strcat(Cur, this->Lines[Range.From.Line].Data+Range.From.Column);
-        Cur = strcat(Cur, "\n");
-
-        for (int i = Range.From.Line+1; i < Range.To.Line; ++i) {
-            Cur = strcat(Cur, this->Lines[i].Data);
-            Cur = strcat(Cur, "\n");
-        }
-        Cur = strncat(Cur, this->Lines[Range.To.Line].Data, Range.To.Column);
-    }
-    if (Overline) 
-        Buf[BufLen-2] = '\n'; 
-    Buf[BufLen-1] = 0; 
-    return {(U8*)Buf, strlen(Buf)};
+    cur = strncat(cur, this->lines[range.to.line].data, range.to.column);
+  }
+  if (overline) 
+    buf[buf_len-2] = '\n'; 
+  buf[buf_len-1] = 0; 
+  return {(U8*)buf, strlen(buf)};
 }
 
-auto buffer::GetChar(buffer_cursor At) -> int 
+auto Buffer::GetChar(BufferCurs at) -> int 
 {
-    if (At.Line < 0)
-        return 0;
-    else if (At.Line >= this->LineCount)
-        return 0;
-    else if (At.Column < 0)
-        return 0;
-    else if (At.Column == this->Lines[At.Line].Size)
-    {
-        // NOTE: We shouldn't report a newline on the last line.
-        if (At.Line == this->LineCount-1)
-            return 0;
-        else
-            return '\n';
-    }
-    else if (At.Column > this->Lines[At.Line].Size)
-        return 0;
-    At = UtifyCursor(this, At);
-    UZ Max = this->Lines[At.Line].Size-At.Column;
-    const char *l = &this->Lines[At.Line].Data[At.Column];
-    return Utf8::NextCStr(&l, &Max);
-}
-
-auto buffer::Create() -> buffer 
-{
-    buffer Buffer = { 0 };
-    InsertLine(&Buffer, 0);
-    return Buffer;
-}
-
-auto buffer::MoveCursor(buffer_cursor Cursor, int Hor, int Ver)  -> buffer_cursor 
-{
-    return BufferMoveCursor_(this, Cursor, Hor, Ver);
-}
-
-auto buffer::GetWholeRange() -> buffer_range
-{
-    return {{}, GetEndCursor()};
-}
-
-auto buffer::GetEndCursor() -> buffer_cursor
-{
-    // like that would ever happen :)
-    assert(this->LineCount > 0);
-
-    return {(I32)this->LineCount-1, (I32)this->Lines[this->LineCount-1].Size};
-}
-
-auto buffer::GetPreRange(buffer_cursor Cursor) -> buffer_range 
-{
-    buffer_range Result = {};
-    Result.From = Cursor;
-    Result.To = Cursor;
-    Result.From.Column = 0;
-    return Result;
-}
-
-auto buffer::GetPostRange(buffer_cursor Cursor) -> buffer_range 
-{
-    Cursor = SanitizeCursor(Cursor);
-
-    buffer_range Result = {};
-    Result.From = Cursor;
-    Result.To = Cursor;
-    Result.From.Column = this->Lines[Cursor.Line].Length;
-    return Result;
-}
-
-auto buffer::GetLineRange(I32 Line) -> buffer_range
-{
-    buffer_range Result = {};
-    if (Line == LineCount-1) {
-        Result.From.Line = Line-1; 
-        Result.From.Column = 100000; 
-        Result.To.Line = Line; 
-        Result.To.Column = 100000;
-    } else {
-        Result.From.Line = Line; 
-        Result.To.Line = Line+1; 
-    }
-    return SanitizeRange(Result);
-}
-
-bool buffer::TryMoveCursor(buffer_cursor &Cursor, int Hor, int Ver)
-{
-    buffer_cursor PrevCursor = Cursor;
-    Cursor = BufferMoveCursor_(this, Cursor, Hor, Ver);
-    return !buffer::CursorsEqual(PrevCursor, Cursor);
-}
-
-bool buffer::IsValid()
-{
-    return this->LineCount > 0;
-}
-
-void buffer::Destroy()
-{
-    for (int i = 0; i < this->LineCount; i += 1)
-        free(this->Lines[i].Data);
-    free(this->Lines);
-}
-
-auto buffer::LineLength(int Line) -> int 
-{
-    if (Line >= 0 && Line < this->LineCount)
-        return (int)Utf8::LengthCStr(this->Lines[Line].Data);
+  if (at.line < 0)
+    return 0;
+  else if (at.line >= this->line_count)
+    return 0;
+  else if (at.column < 0)
+    return 0;
+  else if (at.column == this->lines[at.line].size)
+  {
+    // NOTE: We shouldn't report a newline on the last line.
+    if (at.line == this->line_count-1)
+      return 0;
     else
-        return 0;
+      return '\n';
+  }
+  else if (at.column > this->lines[at.line].size)
+    return 0;
+  at = UtifyCursor(this, at);
+  UZ max = this->lines[at.line].size-at.column;
+  const char *l = &this->lines[at.line].data[at.column];
+  return Utf8::NextCStr(&l, &max);
 }
 
-auto buffer::CursorCmp(buffer_cursor a, buffer_cursor b) -> int 
+auto Buffer::Create() -> Buffer 
 {
-    if (a.Line == b.Line && a.Column == b.Column)
-        return 0;
-    else if ((a.Line == b.Line && a.Column < b.Column) || (a.Line < b.Line))
-        return -1;
-    else
-        return 1;
+  Buffer buffer = { 0 };
+  InsertLine(&buffer, 0);
+  return buffer;
+}
+
+auto Buffer::MoveCursor(BufferCurs cursor, I32 hor, I32 ver)  -> BufferCurs 
+{
+  return BufferMoveCursor_(this, cursor, hor, ver);
+}
+
+auto Buffer::GetWholeRange() -> BufferRange
+{
+  return {{}, GetEndCursor()};
+}
+
+auto Buffer::GetEndCursor() -> BufferCurs
+{
+  // like that would ever happen :)
+  assert(this->line_count > 0);
+
+  return {(I32)this->line_count-1, (I32)this->lines[this->line_count-1].size};
+}
+
+auto Buffer::GetPreRange(BufferCurs cursor) -> BufferRange 
+{
+  BufferRange result = {};
+  result.from = cursor;
+  result.to = cursor;
+  result.from.column = 0;
+  return result;
+}
+
+auto Buffer::GetPostRange(BufferCurs cursor) -> BufferRange 
+{
+  cursor = SanitizeCursor(cursor);
+
+  BufferRange result = {};
+  result.from = cursor;
+  result.to = cursor;
+  result.from.column = this->lines[cursor.line].length;
+  return result;
+}
+
+auto Buffer::GetLineRange(I32 line) -> BufferRange
+{
+  BufferRange result = {};
+  if (line == line_count-1) {
+    result.from.line = line-1; 
+    result.from.column = 100000; 
+    result.to.line = line; 
+    result.to.column = 100000;
+  } else {
+    result.from.line = line; 
+    result.to.line = line+1; 
+  }
+  return SanitizeRange(result);
+}
+
+bool Buffer::TryMoveCursor(BufferCurs &cursor, int hor, int ver)
+{
+  BufferCurs prev_cursor = cursor;
+  cursor = BufferMoveCursor_(this, cursor, hor, ver);
+  return !Buffer::CursorsEqual(prev_cursor, cursor);
+}
+
+bool Buffer::IsValid()
+{
+  return this->line_count > 0;
+}
+
+void Buffer::Destroy()
+{
+  for (int i = 0; i < this->line_count; i += 1)
+    free(this->lines[i].data);
+  free(this->lines);
+}
+
+auto Buffer::LineLength(int line) -> int 
+{
+  if (line >= 0 && line < this->line_count)
+    return (int)Utf8::LengthCStr(this->lines[line].data);
+  else
+    return 0;
+}
+
+auto Buffer::CursorCmp(BufferCurs a, BufferCurs b) -> int 
+{
+  if (a.line == b.line && a.column == b.column)
+    return 0;
+  else if ((a.line == b.line && a.column < b.column) || (a.line < b.line))
+    return -1;
+  else
+    return 1;
 }

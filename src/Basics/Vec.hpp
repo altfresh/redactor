@@ -5,72 +5,72 @@
 
 struct Vec_Impl
 {
-    void *ptr;
-    UZ size_of;
-    UZ count;
-    UZ capacity;
+  void *ptr;
+  UZ size_of;
+  UZ count;
+  UZ capacity;
 
-    static Vec_Impl Create(UZ Sizeof);
-    void Destroy();
-    void Append(void *Element);
-    void Insert(void *Element, UZ At);
-    void Remove(UZ Index);
-    void RemoveRange(UZ From, UZ To);
-    void *Get(UZ Index);
-    void Reset();
+  static Vec_Impl Create(UZ size_of);
+  void Destroy();
+  void Append(void *element);
+  void Insert(void *element, UZ at);
+  void Remove(UZ index);
+  void RemoveRange(UZ from, UZ to);
+  void *Get(UZ index);
+  void Reset();
 };
 
 template <class T>
 struct Vec
 {
-    Vec_Impl impl;
+  Vec_Impl impl;
 
-    static inline Vec<T> Create()
-    {
-        Vec result = { };
-        result.impl = Vec_Impl::Create(sizeof(T));
-        return result;
-    }
+  static inline Vec<T> Create()
+  {
+    Vec result = { };
+    result.impl = Vec_Impl::Create(sizeof(T));
+    return result;
+  }
 
-    inline void Destroy()
-    {
-        impl.Destroy();
-    }
+  inline void Destroy()
+  {
+    impl.Destroy();
+  }
 
-    inline void Append(T Element)
-    {
-        impl.Append(&Element);
-    }
+  inline void Append(T element)
+  {
+    impl.Append(&element);
+  }
 
-    inline void Insert(T Element, UZ At)
-    {
-        impl.Insert(&Element, At);
-    }
+  inline void Insert(T element, UZ at)
+  {
+    impl.Insert(&element, at);
+  }
 
-    inline void Remove(UZ Index)
-    {
-        impl.Remove(Index);
-    }
+  inline void Remove(UZ index)
+  {
+    impl.Remove(index);
+  }
 
-    inline void RemoveRange(UZ From, UZ To)
-    {
-        impl.RemoveRange(From, To);
-    }
+  inline void RemoveRange(UZ from, UZ to)
+  {
+    impl.RemoveRange(from, to);
+  }
 
-    inline UZ Count()
-    {
-        return impl.count;
-    }
+  inline UZ Count()
+  {
+    return impl.count;
+  }
 
-    inline T *Get(UZ Index)
-    {
-        return (T*)impl.Get(Index);
-    }
+  inline T *Get(UZ index)
+  {
+    return (T*)impl.Get(index);
+  }
 
-    inline auto Reset() -> void 
-    {
-        impl.Reset();
-    }
+  inline auto Reset() -> void 
+  {
+    impl.Reset();
+  }
 };
 
 #endif

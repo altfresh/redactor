@@ -7,55 +7,55 @@
 #define LAYOUT_DIMENSION_MAX 1e10f
 #define LAYOUT_DIMENSION_MIN -1e10f
 
-struct flex_dimension
+struct FlexDimension
 {
-    F32 Proportion;
-    F32 Size;
-    F32 MinSize;
-    F32 MaxSize;
+  F32 proportion;
+  F32 size;
+  F32 min_size;
+  F32 max_size;
 };
 
-struct layout_table_test
+struct LayoutTableTest
 {
-    vector2d *Table;
-    UZ Width;
-    UZ Height;
-    UZ Index;
+  Vector2d *table;
+  UZ width;
+  UZ height;
+  UZ index;
 
-    void Create(UZ Width, UZ Height);
-    // returns the index of the new element
-    UZ Put(vector2d Size);
-    rect *GetRects();
-    void Destroy();
+  void Create(UZ width, UZ height);
+  /* returns the index of the new element */
+  UZ Put(Vector2d size);
+  rect *GetRects();
+  void Destroy();
 };
 
-struct flex_dimension_2d
+struct FlexDimension2d
 {
-    flex_dimension X;
-    flex_dimension Y;
+  FlexDimension x;
+  FlexDimension y;
 };
 
-struct layout_result_obj
+struct LayoutResultObj
 {
-    rect Rect;
-    ui_builder_element *Element;
-    flex_dimension_2d Size;
-    layout_result_obj *Child;
-    layout_result_obj *Next;
+  rect rect;
+  ui_builder_element *element;
+  FlexDimension2d size;
+  LayoutResultObj *child;
+  LayoutResultObj *next;
 };
 
-struct layout_result
+struct LayoutResult
 {
-    layout_result_obj *Results;
-    UZ Count;
+  LayoutResultObj *results;
+  UZ count;
 };
 
-void FitProportionsToSize(flex_dimension *Dimensions, UZ Count, F32 Size);
-void FitSizesToMinMax(flex_dimension *Dimensions, UZ Count);
-void FitLayoutDimensions(flex_dimension *Dimensions, UZ Count, F32 Size);
-F32 CalculateAutoSize(flex_dimension *Dimensions, UZ Count);
-F32 CalculateMaxSize(flex_dimension *Dimensions, UZ Count);
+auto FitProportionsToSize(FlexDimension *dimensions, UZ count, F32 size) -> void;
+auto FitSizesToMinMax(FlexDimension *dimensions, UZ count) -> void;
+auto FitLayoutDimensions(FlexDimension *dimensions, UZ count, F32 size) -> void;
+auto CalculateAutoSize(FlexDimension *dimensions, UZ count) -> F32;
+auto CalculateMaxSize(FlexDimension *dimensions, UZ count) -> F32;
 
-layout_result Layout(ui_builder_result *Result, F32 Scale);
+LayoutResult Layout(UiBuilderResult *result, F32 scale);
 
 #endif // LAYOUT_HPP

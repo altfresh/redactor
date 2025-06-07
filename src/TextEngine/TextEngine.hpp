@@ -6,36 +6,36 @@
 #include "Gfx/Graphics.hpp"
 #include "TextEngine/Buffer.hpp"
 
-struct text_view
+struct TextView
 {
-    F32 Scroll;
+  F32 scroll;
 };
 
-struct text_seg
+struct TextSeg
 {
-    buffer_range Range;
-    rgba Color;
+  BufferRange range;
+  rgba color;
 };
 
-struct text_segs
+struct TextSegs
 {
-    Vec<text_seg> List;
+  Vec<TextSeg> list;
 };
 
-struct text_view_info
+struct TextViewInfo
 {
-    Str           FontId;
-    F32           Scroll;
-    rect          ViewBox;
-    buffer        Buffer;
-    buffer_cursor Cursor;
-    text_segs     *Segs;
+  Str           font_id;
+  F32           scroll;
+  rect          view_box;
+  Buffer        buffer;
+  BufferCurs    cursor;
+  TextSegs     *segs;
 };
 
-vector2d GetTextSize(resource_pack &Resources, Str FontId, Str Text);
+Vector2d GetTextSize(ResourcePack &resources, Str font_id, Str text);
 
-auto BufWordSeg(buffer Buf) -> text_segs;
-void TxtViewDraw(text_view_info &Info, graphics_builder &Builder, resource_pack &Resources);
-auto TxtViewMap(text_view_info &Info, resource_pack &Resources, vector2d Point) -> option<buffer_cursor>;
+auto BufWordSeg(Buffer buf) -> TextSegs;
+void TxtViewDraw(TextViewInfo &info, GfxBuilder &builder, ResourcePack &resources);
+auto TxtViewMap(TextViewInfo &info, ResourcePack &resources, Vector2d point) -> Option<BufferCurs>;
 
 #endif

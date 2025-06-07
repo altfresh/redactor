@@ -1,338 +1,336 @@
 #include "TextEngine.hpp"
 #include "Basics/Defines.hpp"
 #include "Gfx/ResourcePack.hpp"
-#include "SDL3/SDL_oldnames.h"
 #include <cctype>
 
-#define LINE_BUFFER_SIZE    (1<<16)
+#define LINE_BUFFER_SIZE  (1<<16)
 #define LINE_HEIGHT_SCALE   1.5
 #define LINE_NUMBER_PADDING 10
 
-struct cursor_scr
+struct CursorScr
 {
-    F32 X, Y0, Y1;
+  F32 x, y0, y1;
 };
 
-struct draw_info
+struct DrawInfo
 {
-    I32 FromLine;
-    I32 ToLine;
-    F32 OffsetY;
-    F32 LineHeight;
+  I32 line_from;
+  I32 line_to;
+  F32 offset_y;
+  F32 line_height;
 
-    F32 NumberW;
-    rect TextViewBox;
+  F32 number_w;
+  rect text_view_box;
 };
 
-struct buffer_range_iter
+struct BufferRangeIter
 {
-    buffer *Buffer;
-    buffer_range Range;
-    I32 Line;
+  Buffer *buffer;
+  BufferRange range;
+  I32 line;
 };
 
-auto BriBegin(buffer_range Range, buffer &Buffer) -> buffer_range_iter
+auto BriBegin(BufferRange range, Buffer &buffer) -> BufferRangeIter
 {
-    buffer_range_iter Result = {};
-    Result.Buffer = &Buffer;
-    Result.Range = Range;
-    Result.Line = Range.From.Line;
-    return Result;
+  BufferRangeIter result = {};
+  result.buffer = &buffer;
+  result.range = range;
+  result.line = range.from.line;
+  return result;
 }
 
-auto BriGoing(buffer_range_iter &Bri) -> bool
+auto BriGoing(BufferRangeIter &bri) -> bool
 {
-    return Bri.Line <= Bri.Range.To.Line;
+  return bri.line <= bri.range.to.line;
 }
 
-auto BriNext(buffer_range_iter &Bri) -> buffer_range
+auto BriNext(BufferRangeIter &bri) -> BufferRange
 {
-    buffer_range Result;
+  BufferRange result;
 
-    if (Bri.Line > Bri.Range.To.Line)
-        return {};
+  if (bri.line > bri.range.to.line)
+    return {};
 
-    if (Bri.Line == Bri.Range.From.Line)
-        Result = Bri.Buffer->GetPostRange(Bri.Range.From);
-    else if (Bri.Line == Bri.Range.From.Line)
-        Result = Bri.Buffer->GetPreRange(Bri.Range.To);
-    else
-        Result = Bri.Buffer->GetPostRange({Bri.Line, 0});
+  if (bri.line == bri.range.from.line)
+    result = bri.buffer->GetPostRange(bri.range.from);
+  else if (bri.line == bri.range.from.line)
+    result = bri.buffer->GetPreRange(bri.range.to);
+  else
+    result = bri.buffer->GetPostRange({bri.line, 0});
 
-    Bri.Line++;
+  bri.line++;
 
-    return Result;
+  return result;
 }
 
 auto RandomColor() -> rgba
 {
-    constexpr rgba PAL[] = {
-        0xFF7777FF,
-        0x77FF77FF,
-        0x7777FFFF,
-        0x77FFFFFF,
-    };
+  constexpr rgba PAL[] = {
+    0xFF7777FF,
+    0x77FF77FF,
+    0x7777FFFF,
+    0x77FFFFFF,
+  };
 
-    return PAL[std::rand()%4];
+  return PAL[std::rand()%4];
 }
 
 auto IsSpaceNoLF(int c) -> bool
 {
-    return std::isspace(c) && c != '\n';
+  return std::isspace(c) && c != '\n';
 }
 
-auto BufWordSeg(buffer Buf) -> text_segs
+auto BufWordSeg(Buffer Buf) -> TextSegs
 {
-    buffer_cursor CurCurs = {};
-    buffer_cursor TokCurs = {};
-    buffer_cursor EndCurs = Buf.GetEndCursor();
+  BufferCurs cur_curs = {};
+  BufferCurs tok_curs = {};
+  BufferCurs end_curs = Buf.GetEndCursor();
 
-    text_segs Result = {};
-    Result.List = Vec<text_seg>::Create();
+  TextSegs result = {};
+  result.list = Vec<TextSeg>::Create();
 
-    while (!buffer::CursorsEqual(CurCurs, EndCurs)) {
-        while (!std::isspace(Buf.GetChar(CurCurs)))
-            if (!Buf.TryMoveCursor(CurCurs, 1, 0))
-                break;
+  while (!Buffer::CursorsEqual(cur_curs, end_curs)) {
+    while (!std::isspace(Buf.GetChar(cur_curs)))
+      if (!Buf.TryMoveCursor(cur_curs, 1, 0))
+        break;
 
-        if (!buffer::CursorsEqual(CurCurs, TokCurs))
-            Result.List.Append({{TokCurs, CurCurs}, RandomColor()});
-        TokCurs = CurCurs;
+    if (!Buffer::CursorsEqual(cur_curs, tok_curs))
+      result.list.Append({{tok_curs, cur_curs}, RandomColor()});
+    tok_curs = cur_curs;
 
-        while (IsSpaceNoLF(Buf.GetChar(CurCurs)))
-            if (!Buf.TryMoveCursor(CurCurs, 1, 0))
-                break;
+    while (IsSpaceNoLF(Buf.GetChar(cur_curs)))
+      if (!Buf.TryMoveCursor(cur_curs, 1, 0))
+        break;
 
-        if (!buffer::CursorsEqual(CurCurs, TokCurs))
-            Result.List.Append({{TokCurs, CurCurs}, RandomColor()});
-        TokCurs = CurCurs;
+    if (!Buffer::CursorsEqual(cur_curs, tok_curs))
+      result.list.Append({{tok_curs, cur_curs}, RandomColor()});
+    tok_curs = cur_curs;
 
-        if (Buf.GetChar(CurCurs) == '\n') {
-            Buf.TryMoveCursor(CurCurs, 1, 0);
-            TokCurs = CurCurs;
-        }
-
-
+    if (Buf.GetChar(cur_curs) == '\n') {
+      Buf.TryMoveCursor(cur_curs, 1, 0);
+      tok_curs = cur_curs;
     }
 
-    if (!buffer::CursorsEqual(CurCurs, TokCurs))
-        Result.List.Append({{TokCurs, CurCurs}, RandomColor()});
 
-    return Result;
+  }
+
+  if (!Buffer::CursorsEqual(cur_curs, tok_curs))
+    result.list.Append({{tok_curs, cur_curs}, RandomColor()});
+
+  return result;
 }
 
-int GetCharWidth(resource_pack &Resources, Str FontId, int Char)
+int GetCharWidth(ResourcePack &res, Str font_id, U32 chr)
 {
-    TTF_Font *Font = Resources.GetFont(FontId);
-    assert(Font != nullptr);
+  TTF_Font *font = res.GetFont(font_id);
+  assert(font != nullptr);
 
-    int Minx, Maxx, Miny, Maxy, Advance;
-    TTF_GetGlyphMetrics(Font, Char, &Minx, &Maxx, &Miny, &Maxy, &Advance);
+  int min_x, max_x, min_y, max_y, advance;
+  TTF_GetGlyphMetrics(font, chr, &min_x, &max_x, &min_y, &max_y, &advance);
 
-    return Advance;
+  return advance;
 }
 
-vector2d GetTextSize(resource_pack &Resources, Str FontId, Str Text)
+Vector2d GetTextSize(ResourcePack &res, Str font_id, Str text)
 {
-    TTF_Font *Font = Resources.GetFont(FontId);
-    assert(Font != nullptr);
+  TTF_Font *font = res.GetFont(font_id);
+  assert(font != nullptr);
 
-    if (Text.size == 0)
-    {
-        return {0, TTF_GetFontSize(Font)};
-    }
+  if (text.size == 0) {
+    return {0, TTF_GetFontSize(font)};
+  }
 
-    int W;
-    TTF_MeasureString(Font, Text.ToCStr(), Text.size, 0, &W, nullptr);
-    return {(float)W, TTF_GetFontSize(Font)};
+  int w;
+  TTF_MeasureString(font, text.ToCStr(), text.size, 0, &w, nullptr);
+  return {(float)w, TTF_GetFontSize(font)};
 }
 
 static void GetVisibleLines(
-    resource_pack &Resources,
-    text_view_info &Info,
-    I32 &From,
-    I32 &To,
-    F32 &Offset,
-    F32 &LineHeight)
+  ResourcePack &res,
+  TextViewInfo &info,
+  I32 &from,
+  I32 &to,
+  F32 &offset,
+  F32 &line_height)
 {
-    TTF_Font *Font = Resources.GetFont(Info.FontId);
+  TTF_Font *font = res.GetFont(info.font_id);
 
-    LineHeight = TTF_GetFontSize(Font) * LINE_HEIGHT_SCALE;
-    From       = Math::Max<I32>(floor(Info.Scroll / LineHeight), 0);
-    To         = Math::Min<I32>(ceil((Info.Scroll + Info.ViewBox.h) / LineHeight), (Info.Buffer.LineCount-1));
-    // if scroll < 0 we want to have offset more than LineHeight
-    Offset     = Info.Scroll < 0 ? -Info.Scroll : -fmod(Info.Scroll, LineHeight);
+  line_height = TTF_GetFontSize(font) * LINE_HEIGHT_SCALE;
+  from     = Math::Max<I32>(floor(info.scroll / line_height), 0);
+  to     = Math::Min<I32>(ceil((info.scroll + info.view_box.h) / line_height), (info.buffer.line_count-1));
+  // if scroll < 0 we want to have offset more than LineHeight
+  offset   = info.scroll < 0 ? -info.scroll : -fmod(info.scroll, line_height);
 }
 
-static draw_info GetDrawInfo(text_view_info &Info, resource_pack &Resources)
+static DrawInfo GetDrawInfo(TextViewInfo &info, ResourcePack &res)
 {
-    char LastNumber[32] = { 0 };
-    snprintf(LastNumber, 32, "%03d\n", (int)Info.Buffer.LineCount);
-    F32 NumberW = GetTextSize(Resources, Info.FontId, Str::FromCStr(LastNumber)).x;
-    F32 LinesStartX = NumberW + LINE_NUMBER_PADDING*3;
+  char last_number[32] = { 0 };
+  snprintf(last_number, 32, "%03d\n", (int)info.buffer.line_count);
+  F32 number_w = GetTextSize(res, info.font_id, Str::FromCStr(last_number)).x;
+  F32 lines_start_x = number_w + LINE_NUMBER_PADDING*3;
 
-    rect TextViewBox = {};
-    TextViewBox.x = LinesStartX + Info.ViewBox.x;
-    TextViewBox.y = Info.ViewBox.y;
-    TextViewBox.w = Info.ViewBox.w - LinesStartX;
-    TextViewBox.h = Info.ViewBox.h;
+  rect text_view_box = {};
+  text_view_box.x = lines_start_x + info.view_box.x;
+  text_view_box.y = info.view_box.y;
+  text_view_box.w = info.view_box.w - lines_start_x;
+  text_view_box.h = info.view_box.h;
 
-    draw_info DrawInfo = {};
-    DrawInfo.TextViewBox = TextViewBox;
-    DrawInfo.NumberW = NumberW;
-    GetVisibleLines(Resources, Info, DrawInfo.FromLine, DrawInfo.ToLine, DrawInfo.OffsetY, DrawInfo.LineHeight);
+  DrawInfo draw_info = {};
+  draw_info.text_view_box = text_view_box;
+  draw_info.number_w = number_w;
+  GetVisibleLines(res, info, draw_info.line_from, draw_info.line_to, draw_info.offset_y, draw_info.line_height);
 
-    return DrawInfo;
+  return draw_info;
 }
 
 static void DrawTextAligned(
-    graphics_builder &Builder,
-    resource_pack &Resources,
-    Str FontId,
-    Str Text,
-    rgba Color,
-    rect Rect,
-    F32 AlignX,
-    F32 AlignY)
+  GfxBuilder &gfx,
+  ResourcePack &res,
+  Str font_id,
+  Str text,
+  rgba color,
+  rect rect,
+  F32 align_x,
+  F32 align_y)
 {
-    vector2d Size = GetTextSize(Resources, FontId, Text);
+  Vector2d size = GetTextSize(res, font_id, text);
 
-    Rect.x += (Rect.w - Size.x)*AlignX;
-    Rect.y += (Rect.h - Size.y)*AlignY;
-    Rect.w = Size.x;
-    Rect.h = Size.y;
+  rect.x += (rect.w - size.x)*align_x;
+  rect.y += (rect.h - size.y)*align_y;
+  rect.w = size.x;
+  rect.h = size.y;
 
-    Builder.AddText(FontId, Text, Color, Rect);
+  gfx.AddText(font_id, text, color, rect);
 }
 
-cursor_scr MapCur2Scr(text_view_info &Info, resource_pack &Resources, draw_info DrawInfo, buffer_cursor Cursor)
+CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, BufferCurs cursor)
 {
-    cursor_scr Result = {};
-    Result.X = DrawInfo.TextViewBox.x;
-    Result.Y0 = (-DrawInfo.FromLine + Cursor.Line) * DrawInfo.LineHeight + DrawInfo.TextViewBox.y + DrawInfo.OffsetY;
-    Result.Y1 = Result.Y0 + DrawInfo.LineHeight;
+  CursorScr result = {};
+  result.x = draw_info.text_view_box.x;
+  result.y0 = (-draw_info.line_from + cursor.line) * draw_info.line_height + draw_info.text_view_box.y + draw_info.offset_y;
+  result.y1 = result.y0 + draw_info.line_height;
 
-    Str Text = Info.Buffer.GetRange(Info.Buffer.GetPreRange(Cursor));
-    Result.X += GetTextSize(Resources, Info.FontId, Text).x;
-    free(Text.data);
+  Str text = info.buffer.GetRange(info.buffer.GetPreRange(cursor));
+  result.x += GetTextSize(res, info.font_id, text).x;
+  free(text.data);
 
-    return Result;
+  return result;
 }
 
-auto MapPoint2Cur(text_view_info &Info, resource_pack &Resources, draw_info DrawInfo, vector2d Point) -> option<buffer_cursor>
+auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vector2d point) -> Option<BufferCurs>
 {
-    if (!SDL_PointInRectFloat(&Point, &Info.ViewBox)) {
-        return option<buffer_cursor>::no();
-    }
+  if (!SDL_PointInRectFloat(&point, &info.view_box)) {
+    return Option<BufferCurs>::No();
+  }
 
-    Point.x -= DrawInfo.TextViewBox.x;
-    Point.y -= DrawInfo.TextViewBox.y;
+  point.x -= draw_info.text_view_box.x;
+  point.y -= draw_info.text_view_box.y;
 
-    F32 ViewY = Point.y - DrawInfo.OffsetY + DrawInfo.FromLine * DrawInfo.LineHeight;
-    F32 ViewX = 0;
-    I32 LineY = ViewY / DrawInfo.LineHeight;
-    I32 LineX = 0;
+  F32 view_y = point.y - draw_info.offset_y + draw_info.line_from * draw_info.line_height;
+  F32 view_x = 0;
+  I32 line_y = view_y / draw_info.line_height;
+  I32 line_x = 0;
 
-    if (LineY < 0 || LineY >= Info.Buffer.LineCount)
-        return option<buffer_cursor>::no();
+  if (line_y < 0 || line_y >= info.buffer.line_count)
+    return Option<BufferCurs>::No();
 
-    // TODO: Maybe do a binary search.
-    while (ViewX < Point.x && Info.Buffer.GetChar({LineY, LineX})) {
-        ViewX += GetCharWidth(Resources, Info.FontId, Info.Buffer.GetChar({LineY, LineX}));
-        LineX++;
-    }
+  // TODO: Maybe do a binary search.
+  while (view_x < point.x && info.buffer.GetChar({line_y, line_x})) {
+    view_x += GetCharWidth(res, info.font_id, info.buffer.GetChar({line_y, line_x}));
+    line_x++;
+  }
 
-    return option<buffer_cursor>::ok({LineY, LineX});
+  return Option<BufferCurs>::Ok({line_y, line_x});
 }
 
-F32 GetContentHeight(text_view_info &Info, resource_pack &Resources)
+F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
 {
-    I32 From, To;
-    F32 LineHeight, Offset;
-    GetVisibleLines(Resources, Info, From, To, Offset, LineHeight);
+  I32 from, to;
+  F32 line_height, offset;
+  GetVisibleLines(res, info, from, to, offset, line_height);
 
-    return Info.Buffer.LineCount*LineHeight;
+  return info.buffer.line_count*line_height;
 }
 
-auto TxtDrawSeg(text_view_info &Info, graphics_builder &Builder, resource_pack &Resources, text_seg Seg, rect LineRec, F32 X) -> F32
+auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg seg, rect line_rect, F32 x) -> F32
 {
-    Str SegStr = Info.Buffer.GetRange(Seg.Range);
-    vector2d SegDm = GetTextSize(Resources, Info.FontId, SegStr);
-    LineRec.x += X;
-    DrawTextAligned(Builder, Resources, Info.FontId, SegStr, Seg.Color, LineRec, 0.0, 0.5);
-    free(SegStr.data);
+  Str seg_str = info.buffer.GetRange(seg.range);
+  Vector2d seg_dm = GetTextSize(res, info.font_id, seg_str);
+  line_rect.x += x;
+  DrawTextAligned(gfx, res, info.font_id, seg_str, seg.color, line_rect, 0.0, 0.5);
+  free(seg_str.data);
 
-    return SegDm.x; 
+  return seg_dm.x; 
 }
 
-// needs sorted text_segs!
-auto TxtFindLineSegIdx(text_segs &Segs, I32 Line) -> UZ
+// needs sorted TextSegs!
+auto TxtFindLineSegIdx(TextSegs &segs, I32 line) -> UZ
 {
-    UZ i = 0;
-    while (i<Segs.List.Count() && Segs.List.Get(i)->Range.From.Line < Line)
-        i++;
+  UZ i = 0;
+  while (i<segs.list.Count() && segs.list.Get(i)->range.from.line < line)
+    i++;
 
-    return i;
+  return i;
 }
 
-void TxtViewDraw(text_view_info &Info, graphics_builder &Builder, resource_pack &Resources)
+void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
 {
-    draw_info DrawInfo = GetDrawInfo(Info, Resources);
+  DrawInfo draw_info = GetDrawInfo(info, res);
 
-    Builder.BeginClip(Info.ViewBox);
+  gfx.BeginClip(info.view_box);
 
-    Builder.AddRect(0xFFFFFF22, {Info.ViewBox.x + DrawInfo.NumberW + LINE_NUMBER_PADDING*2, Info.ViewBox.y, 1, Info.ViewBox.h});
+  gfx.AddRect(0xFFFFFF22, {info.view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2, info.view_box.y, 1, info.view_box.h});
 
-    for (I32 l = DrawInfo.FromLine; l <= DrawInfo.ToLine; l++) {
-        // Draw line number
-        F32 X = Info.ViewBox.x + LINE_NUMBER_PADDING;
-        F32 Y = (l-DrawInfo.FromLine) * DrawInfo.LineHeight + DrawInfo.OffsetY + Info.ViewBox.y;
-        F32 W = DrawInfo.NumberW;
-        F32 H = DrawInfo.LineHeight;
+  for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
+    // Draw line number
+    F32 x = info.view_box.x + LINE_NUMBER_PADDING;
+    F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + info.view_box.y;
+    F32 w = draw_info.number_w;
+    F32 h = draw_info.line_height;
 
-        char LineNumBuf[32];
-        SDL_itoa(l + 1, LineNumBuf, 10);
-        Str LineStr = Str::FromCStr(LineNumBuf);
+    char line_num_buf[32];
+    SDL_itoa(l + 1, line_num_buf, 10);
+    Str line_str = Str::FromCStr(line_num_buf);
 
-        DrawTextAligned(Builder, Resources, Info.FontId, LineStr, 0xFFFFFFAA, {X, Y, W, H}, 1.0, 0.5);
-    }
-    
-    if (Info.Segs->List.Count() > 0) {
-        UZ SegIdx = TxtFindLineSegIdx(*Info.Segs, DrawInfo.FromLine);
-        if (SegIdx < Info.Segs->List.Count()) {
-            text_seg Seg = *Info.Segs->List.Get(SegIdx);
-            F32 X = 0;
-            while (Seg.Range.From.Line <= DrawInfo.ToLine) {
-                // Draw text
-                F32 Y = (Seg.Range.From.Line-DrawInfo.FromLine) * DrawInfo.LineHeight + DrawInfo.OffsetY + DrawInfo.TextViewBox.y;
-                F32 W = DrawInfo.TextViewBox.w;
-                F32 H = DrawInfo.LineHeight;
+    DrawTextAligned(gfx, res, info.font_id, line_str, 0xFFFFFFAA, {x, y, w, h}, 1.0, 0.5);
+  }
+  
+  if (info.segs->list.Count() > 0) {
+    UZ seg_idx = TxtFindLineSegIdx(*info.segs, draw_info.line_from);
+    if (seg_idx < info.segs->list.Count()) {
+      TextSeg seg = *info.segs->list.Get(seg_idx);
+      F32 x = 0;
+      while (seg.range.from.line <= draw_info.line_to) {
+        // Draw text
+        F32 y = (seg.range.from.line-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
+        F32 w = draw_info.text_view_box.w;
+        F32 h = draw_info.line_height;
 
-                rect LineRec = {DrawInfo.TextViewBox.x, Y, W, H};
+        rect line_rect = {draw_info.text_view_box.x, y, w, h};
 
-                X += TxtDrawSeg(Info, Builder, Resources, Seg, LineRec, X);
-                SegIdx++;
-                if (SegIdx >= Info.Segs->List.Count()) {
-                    break;
-                }
-                I32 LastLine = Seg.Range.From.Line;
-                Seg = *Info.Segs->List.Get(SegIdx);
-                if (Seg.Range.From.Line != LastLine) {
-                    X = 0;
-                }
-            }
+        x += TxtDrawSeg(info, gfx, res, seg, line_rect, x);
+        seg_idx++;
+        if (seg_idx >= info.segs->list.Count()) {
+          break;
         }
+        I32 last_line = seg.range.from.line;
+        seg = *info.segs->list.Get(seg_idx);
+        if (seg.range.from.line != last_line) {
+          x = 0;
+        }
+      }
     }
+  }
 
-    cursor_scr CursorScr = MapCur2Scr(Info, Resources, DrawInfo, Info.Cursor);
+  CursorScr cursor_scr = MapCur2Scr(info, res, draw_info, info.cursor);
 
-    Builder.AddRect(0x8888FFFF, {CursorScr.X, CursorScr.Y0, 2, CursorScr.Y1-CursorScr.Y0});
+  gfx.AddRect(0x8888FFFF, {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0});
 
-    Builder.EndClip();
+  gfx.EndClip();
 }
 
-option<buffer_cursor> TxtViewMap(text_view_info &Info, resource_pack &Resources, vector2d Point)
+Option<BufferCurs> TxtViewMap(TextViewInfo &info, ResourcePack &res, Vector2d point)
 {
-    draw_info DrawInfo = GetDrawInfo(Info, Resources);
-    return MapPoint2Cur(Info, Resources, DrawInfo, Point);
+  DrawInfo draw_info = GetDrawInfo(info, res);
+  return MapPoint2Cur(info, res, draw_info, point);
 }

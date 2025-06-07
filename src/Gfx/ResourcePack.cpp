@@ -1,160 +1,150 @@
 #include "ResourcePack.hpp"
+#include "Doctor/Doctor.hpp"
 #include <SDL3_image/SDL_image.h>
 #include <stdio.h>
 
 #define MAX_FILES 1024
 
-static void InitResourcePack(resource_pack *Pack)
+static void InitResourcePack(ResourcePack *pack)
 {
-    Pack->StrBuf = StrBuf::Create(1<<16);
-    Pack->Files = (resource_pack_file *)malloc(MAX_FILES * sizeof(resource_pack_file));
-    Pack->FileCount = 0;
+  pack->str_buf = StrBuf::Create(1<<16);
+  pack->files = (ResPackFile *)malloc(MAX_FILES * sizeof(ResPackFile));
+  pack->file_count = 0;
 }
 
-static void AddFileToPack(resource_pack *Pack, resource_pack_file File)
+static void AddFileToPack(ResourcePack *pack, ResPackFile file)
 {
-    if (Pack->FileCount >= MAX_FILES)
-    {
-        return;
-    }
+  if (pack->file_count >= MAX_FILES) {
+    return;
+  }
 
-    File.Hash = Fnv64::HashStr(Fnv64::HashInit(), File.ID);
-    Pack->Files[Pack->FileCount++] = File;
+  file.hash = Fnv64::HashStr(Fnv64::HashInit(), file.id);
+  pack->files[pack->file_count++] = file;
 }
 
 static void DisplayLoadErrorAndExit()
 {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to load resource: %s", SDL_GetError());
-    exit(1);
+  SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to load resource: %s", SDL_GetError());
+  exit(1);
 }
 
-static void *GetFileFromPack(resource_pack *Pack, Str ID, resource_pack_file::type Type)
+static void *GetFileFromPack(ResourcePack *pack, Str id, ResPackFile::Type type)
 {
-    U64 Hash = Fnv64::HashStr(Fnv64::HashInit(), ID);
-    for (UZ i = 0; i < Pack->FileCount; i++)
-    {
-        resource_pack_file *File = &Pack->Files[i];
-        if (File->Hash == Hash && File->Type == Type)
-        {
-            return File->Data;
-        }
+  U64 hash = Fnv64::HashStr(Fnv64::HashInit(), id);
+  for (UZ i = 0; i < pack->file_count; i++) {
+    ResPackFile *file = &pack->files[i];
+    if (file->hash == hash && file->type == type) {
+      return file->data;
     }
-    return nullptr;
+  }
+  return nullptr;
 }
 
-resource_loader resource_loader::Create()
+ResLoader ResLoader::Create()
 {
-    resource_loader Loader = {};
-    InitResourcePack(&Loader.Pack);
-    return Loader;
+  ResLoader loader = {};
+  InitResourcePack(&loader.pack);
+  return loader;
 }
 
-void resource_loader::Destroy()
+void ResLoader::Destroy()
 {
-    for (UZ i = 0; i < Pack.FileCount; i++)
-    {
-        resource_pack_file *File = &Pack.Files[i];
-        switch (File->Type)
-        {
-        case resource_pack_file::type::None:
-            break;
-        case resource_pack_file::type::Image:
-            {
-                resource_image *Image = (resource_image*)File->Data;
-                // Original image
-                if (!Image->Trim)
-                {
-                    SDL_DestroyTexture(Image->Texture);
-                }
-                
-                free(Image);
-            }
-            break;
-        case resource_pack_file::type::Font:
-            TTF_CloseFont((TTF_Font *)File->Data);
-            break;
+  for (UZ i = 0; i < pack.file_count; i++) {
+    ResPackFile *file = &pack.files[i];
+    switch (file->type) {
+    case ResPackFile::Type::NONE:
+      break;
+    case ResPackFile::Type::IMAGE:
+      {
+        ResourceImage *image = (ResourceImage*)file->data;
+        // Original image
+        if (!image->trim) {
+          SDL_DestroyTexture(image->texture);
         }
+
+        free(image);
+      }
+      break;
+    case ResPackFile::Type::FONT:
+      TTF_CloseFont((TTF_Font *)file->data);
+      break;
     }
+  }
 }
 
-void resource_loader::AddImage(ConstCStr ID, ConstCStr Path)
+void ResLoader::AddImage(ConstCStr id, ConstCStr path)
 {
-    resource_pack_file File = {};
-    File.Type = resource_pack_file::type::Image;
-    File.ID = Pack.StrBuf.AddCstr(ID);
-    File.Path = Pack.StrBuf.AddCstr(Path);
-    AddFileToPack(&Pack, File);
-}
-    
-void resource_loader::AddSubImage(ConstCStr ID, ConstCStr Ref_ID, rect ClipRect)
-{
-    resource_pack_file File = {};
-    File.Type = resource_pack_file::type::Image;
-    File.ID = Pack.StrBuf.AddCstr(ID);
-    File.IsSubImage = true;
-    File.Ref_ID = Pack.StrBuf.AddCstr(Ref_ID);
-    File.ClipRect = ClipRect;
-    AddFileToPack(&Pack, File);
+  ResPackFile file = {};
+  file.type = ResPackFile::Type::IMAGE;
+  file.id = pack.str_buf.AddCstr(id);
+  file.path = pack.str_buf.AddCstr(path);
+  AddFileToPack(&pack, file);
 }
 
-void resource_loader::AddFont(ConstCStr ID, ConstCStr Path, F32 Size)
+void ResLoader::AddSubImage(ConstCStr id, ConstCStr ref_id, rect clip_rect)
 {
-    resource_pack_file File = {};
-    File.Type = resource_pack_file::type::Font;
-    File.ID = Pack.StrBuf.AddCstr(ID);
-    File.Path = Pack.StrBuf.AddCstr(Path);
-    File.Size = Size;
-    AddFileToPack(&Pack, File);
+  ResPackFile file = {};
+  file.type = ResPackFile::Type::IMAGE;
+  file.id = pack.str_buf.AddCstr(id);
+  file.is_sub_image = true;
+  file.ref_id = pack.str_buf.AddCstr(ref_id);
+  file.clip_rect = clip_rect;
+  AddFileToPack(&pack, file);
 }
 
-void resource_loader::Load(SDL_Renderer *Renderer)
+void ResLoader::AddFont(ConstCStr id, ConstCStr path, F32 size)
 {
-    for (UZ i = 0; i < Pack.FileCount; i++)
-    {
-        resource_pack_file *File = &Pack.Files[i];
-        switch (File->Type)
-        {
-        case resource_pack_file::type::None:
-            break;
-        case resource_pack_file::type::Image:
-            {
-                resource_image *Image = (resource_image*)malloc(sizeof(resource_image));
-                *Image = {};
-                if (File->IsSubImage)
-                {
-                    Image->Texture = Pack.GetImage(File->Ref_ID)->Texture;
-                    Image->Trim = true;
-                    Image->ClipRect = File->ClipRect;
-                    File->Data = Image;
-                }
-                else
-                {
-                    Image->Texture = IMG_LoadTexture(Renderer, (char*)File->Path.data);
-                    if (Image->Texture)
-                    {
-                        File->Data = Image;
-                    }
-                }
-            }
-            break;
-        case resource_pack_file::type::Font:
-            File->Data = TTF_OpenFont((char*)File->Path.data, (int)File->Size);
-            break;
+  ResPackFile file = {};
+  Doctor::LogInfo("loading: %s from %s\n", id, path);
+  file.type = ResPackFile::Type::FONT;
+  file.id = pack.str_buf.AddCstr(id);
+  file.path = pack.str_buf.AddCstr(path);
+  file.size = size;
+  AddFileToPack(&pack, file);
+}
+
+void ResLoader::Load(SDL_Renderer *renderer)
+{
+  for (UZ i = 0; i < pack.file_count; i++) {
+    ResPackFile *file = &pack.files[i];
+    switch (file->type) {
+    case ResPackFile::Type::NONE:
+      break;
+    case ResPackFile::Type::IMAGE:
+      {
+        ResourceImage *image = (ResourceImage*)malloc(sizeof(ResourceImage));
+        *image = {};
+        if (file->is_sub_image) {
+          image->texture = pack.GetImage(file->ref_id)->texture;
+          image->trim = true;
+          image->clip_rect = file->clip_rect;
+          file->data = image;
+        } else {
+          image->texture = IMG_LoadTexture(renderer, (char*)file->path.data);
+          if (image->texture)
+          {
+            file->data = image;
+          }
         }
-
-        if (!File->Data)
-        {
-            DisplayLoadErrorAndExit();
-        }
+      }
+      break;
+    case ResPackFile::Type::FONT:
+      file->data = TTF_OpenFont((char*)file->path.data, (int)file->size);
+      break;
     }
+
+    if (!file->data) {
+      DisplayLoadErrorAndExit();
+    }
+  }
 }
 
-resource_image *resource_pack::GetImage(Str ID)
+ResourceImage *ResourcePack::GetImage(Str id)
 {
-    return (resource_image *)GetFileFromPack(this, ID, resource_pack_file::type::Image);
+  return (ResourceImage *)GetFileFromPack(this, id, ResPackFile::Type::IMAGE);
 }
 
-TTF_Font *resource_pack::GetFont(Str ID)
+TTF_Font *ResourcePack::GetFont(Str id)
 {
-    return (TTF_Font *)GetFileFromPack(this, ID, resource_pack_file::type::Font);
+  return (TTF_Font *)GetFileFromPack(this, id, ResPackFile::Type::IMAGE);
 }

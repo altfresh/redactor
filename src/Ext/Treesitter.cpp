@@ -5,109 +5,109 @@
 extern "C" 
 const TSLanguage *tree_sitter_cpp(void);
 
-auto TypeToColor(const char *Type) -> rgba
+auto TypeToColor(const char *type) -> rgba
 {
-    rgba Color = 0xFFFFFFFF;
+  rgba colors = 0xFFFFFFFF;
 
-    auto Choose = [&](const char *S, rgba C){
-        if (strcmp(Type, S) == 0) {
-            Color = C;
-            return true;
-        }
-        return false;
-    };
-
-    Choose("primitive_type", 0x7777FFFF) ||
-    Choose("type_identifier", 0x7777FFFF) || 
-    Choose("identifier", 0xBBBBBBFF) ||
-    Choose("\"", 0xFFFFBBFF) ||
-    Choose("string_content", 0xEEEEBBFF) ||
-    Choose("number_literal", 0x77FFFFFF) ||
-    Choose("const", 0xFF77FFFF) || 
-    Choose("for", 0xFF77FFFF) || 
-    Choose("typedef", 0xFF77FFFF) || 
-    Choose("struct", 0xFF77FFFF) || 
-    Choose("comment", 0x888888FF) ||
-    Choose("#define", 0xFFAAFFFF) ||
-    Choose("#include", 0xFFAAFFFF);
-
-    return Color;
-}
-
-auto ConsTokenListRec(token_list_cons &Cons, TSNode Node) -> void
-{
-    if (ts_node_child_count(Node) > 0) {
-        for (I32 i = 0; i < ts_node_child_count(Node); i++) {
-            ConsTokenListRec(Cons, ts_node_child(Node, i));
-        }
-    } else {
-        TSPoint From = ts_node_start_point(Node);
-        TSPoint To = ts_node_end_point(Node);
-
-        text_seg Token = {};
-        Token.Range.From.Column = From.column;
-        Token.Range.From.Line = From.row;
-        Token.Range.To.Column = To.column;
-        Token.Range.To.Line = To.row;
-        Token.Color = TypeToColor(ts_node_type(Node));
-
-        // Insert a blank before last one
-        {
-            text_seg *Last = Cons.Segs.List.Get(Cons.Segs.List.Count()-1);
-            buffer_range Range = {Last->Range.To, Token.Range.From};
-
-            if (!buffer::RangeEmpty(Range)) {
-                // HACK!
-                if (Range.From.Line != Range.To.Line) {
-                    Range.From.Line = Range.To.Line;
-                    Range.From.Column = 0;
-                    Cons.Segs.List.Append({Range, 0xFFFFFFFF});
-                } else {
-                    Cons.Segs.List.Append({Range, 0xFFFFFFFF});
-                }
-            }
-        }
-
-        Cons.Segs.List.Append(Token);
+  auto Choose = [&](const char *s, rgba c){
+    if (strcmp(type, s) == 0) {
+      colors = c;
+      return true;
     }
+    return false;
+  };
+
+  Choose("primitive_type", 0x7777FFFF) ||
+  Choose("type_identifier", 0x7777FFFF) || 
+  Choose("identifier", 0xBBBBBBFF) ||
+  Choose("\"", 0xFFFFBBFF) ||
+  Choose("string_content", 0xEEEEBBFF) ||
+  Choose("number_literal", 0x77FFFFFF) ||
+  Choose("const", 0xFF77FFFF) || 
+  Choose("for", 0xFF77FFFF) || 
+  Choose("typedef", 0xFF77FFFF) || 
+  Choose("struct", 0xFF77FFFF) || 
+  Choose("comment", 0x888888FF) ||
+  Choose("#define", 0xFFAAFFFF) ||
+  Choose("#include", 0xFFAAFFFF);
+
+  return colors;
 }
 
-auto ConsCreate(token_list_cons &Cons) -> void
+auto ConsTokenListRec(TokenListCons &cons, TSNode node) -> void
 {
-    Cons.Segs.List = Vec<text_seg>::Create();
+  if (ts_node_child_count(node) > 0) {
+    for (I32 i = 0; i < ts_node_child_count(node); i++) {
+      ConsTokenListRec(cons, ts_node_child(node, i));
+    }
+  } else {
+    TSPoint from = ts_node_start_point(node);
+    TSPoint to = ts_node_end_point(node);
+
+    TextSeg token = {};
+    token.range.from.column = from.column;
+    token.range.from.line = from.row;
+    token.range.to.column = to.column;
+    token.range.to.line = to.row;
+    token.color = TypeToColor(ts_node_type(node));
+
+    // Insert a blank before last one
+    {
+      TextSeg *last = cons.segs.list.Get(cons.segs.list.Count()-1);
+      BufferRange range = {last->range.to, token.range.from};
+
+      if (!Buffer::RangeEmpty(range)) {
+        // HACK!
+        if (range.from.line != range.to.line) {
+          range.from.line = range.to.line;
+          range.from.column = 0;
+          cons.segs.list.Append({range, 0xFFFFFFFF});
+        } else {
+          cons.segs.list.Append({range, 0xFFFFFFFF});
+        }
+      }
+    }
+
+    cons.segs.list.Append(token);
+  }
 }
 
-auto ConsReset(token_list_cons &Cons) -> void
+auto ConsCreate(TokenListCons &cons) -> void
 {
-    Cons.Segs.List.Reset();
+  cons.segs.list = Vec<TextSeg>::Create();
 }
 
-auto ConsTokenize(token_list_cons &Cons, TSTree *Tree) -> void
+auto ConsReset(TokenListCons &cons) -> void
 {
-    ConsReset(Cons);
-    Cons.Segs.List.Append({});
-    ConsTokenListRec(Cons, ts_tree_root_node(Tree));
+  cons.segs.list.Reset();
 }
 
-auto tree_sitter::Create() -> tree_sitter
+auto ConsTokenize(TokenListCons &cons, TSTree *tree) -> void
 {
-    tree_sitter Result = {};
-    ConsCreate(Result.Cons);
-    Result.Parser = ts_parser_new();
-    ts_parser_set_language(Result.Parser, tree_sitter_cpp());
-    return Result;
+  ConsReset(cons);
+  cons.segs.list.Append({});
+  ConsTokenListRec(cons, ts_tree_root_node(tree));
 }
 
-auto tree_sitter::Parse(Str Buf) -> text_segs*
+auto TreeSitter::Create() -> TreeSitter
 {
-    TSTree *Tree = ts_parser_parse_string(Parser, NULL, (char*)Buf.data, Buf.size);
-    ConsTokenize(Cons, Tree);
-    ts_tree_delete(Tree);
-    return &Cons.Segs;
+  TreeSitter result = {};
+  ConsCreate(result.cons);
+  result.parser = ts_parser_new();
+  ts_parser_set_language(result.parser, tree_sitter_cpp());
+  return result;
 }
 
-auto tree_sitter::Destroy() -> void
+auto TreeSitter::Parse(Str buf) -> TextSegs*
 {
-    ts_parser_delete(Parser);
+  TSTree *tree = ts_parser_parse_string(parser, NULL, (char*)buf.data, buf.size);
+  ConsTokenize(cons, tree);
+  ts_tree_delete(tree);
+  return &cons.segs;
+}
+
+auto TreeSitter::Destroy() -> void
+{
+  ts_parser_delete(parser);
 }
 

@@ -10,20 +10,20 @@
 #include <cctype>
 #include <cstdio>
 
-static auto GetViewInfo(editor &Editor) -> text_view_info
+static auto GetViewInfo(Editor &Editor) -> TextViewInfo
 {
-    text_view_info VI = {};
-    VI.FontId = "font.code"_s;
-    VI.Buffer = Editor.Buffer;
-    VI.ViewBox = Editor.Rect;
-    VI.Cursor = Editor.Cursor;
-    VI.Scroll = Editor.View.Scroll;
-    VI.Segs = &Editor.TS.Cons.Segs;
+    TextViewInfo VI = {};
+    VI.font_id = "font.code"_s;
+    VI.buffer = Editor.Buffer;
+    VI.view_box = Editor.Rect;
+    VI.cursor = Editor.Cursor;
+    VI.scroll = Editor.View.scroll;
+    VI.segs = &Editor.TS.cons.segs;
 
     return VI;
 }
 
-auto InvalidateSrc(editor &Editor)
+auto InvalidateSrc(Editor &Editor)
 {
     Str BufAsStr = Editor.Buffer.GetRange(Editor.Buffer.GetWholeRange());
     Editor.TS.Parse(BufAsStr);
@@ -31,11 +31,11 @@ auto InvalidateSrc(editor &Editor)
     Editor.IsDirty = true;
 }
 
-static auto DelViewInfo(text_view_info VI) 
+static auto DelViewInfo(TextViewInfo VI) 
 {
 }
 
-static void Paste(editor &Editor)
+static void Paste(Editor &Editor)
 {
     char *Clipboard = SDL_GetClipboardText();
     Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, Str::FromCStr(Clipboard));
@@ -43,18 +43,18 @@ static void Paste(editor &Editor)
     InvalidateSrc(Editor);
 }
 
-static void Copy(editor &Editor)
+static void Copy(Editor &Editor)
 {
-    buffer_range Range = Editor.Buffer.GetLineRange(Editor.Cursor.Line);
+    BufferRange Range = Editor.Buffer.GetLineRange(Editor.Cursor.line);
     Str Data = Editor.Buffer.GetRange(Range);
     // TODO: Assuming Str is null terminated
     SDL_SetClipboardText((char*)Data.data);
     InvalidateSrc(Editor);
 }
 
-static void Cut(editor &Editor)
+static void Cut(Editor &Editor)
 {
-    buffer_range Range = Editor.Buffer.GetLineRange(Editor.Cursor.Line);
+    BufferRange Range = Editor.Buffer.GetLineRange(Editor.Cursor.line);
     Str Data = Editor.Buffer.GetRange(Range);
     // TODO: Assuming Str is null terminated
     SDL_SetClipboardText((char*)Data.data);
@@ -62,10 +62,10 @@ static void Cut(editor &Editor)
     InvalidateSrc(Editor);
 }
 
-static void Tab(editor &Editor)
+static void Tab(Editor &Editor)
 {
     if (Editor.DocInfo.IndentStyle == doc_indent_style::SPACES) {
-        I32 Count = Editor.DocInfo.IndentSize-(Editor.Cursor.Column%Editor.DocInfo.IndentSize);
+        I32 Count = Editor.DocInfo.IndentSize-(Editor.Cursor.column%Editor.DocInfo.IndentSize);
 
         while (Count--)
             Editor.Cursor = Editor.Buffer.Insert(Editor.Cursor, " "_s);
@@ -76,7 +76,7 @@ static void Tab(editor &Editor)
     }
 }
 
-static void SkipWord(buffer &Buffer, buffer_cursor &Cursor, I32 Dir)
+static void SkipWord(Buffer &Buffer, BufferCurs &Cursor, I32 Dir)
 {
     int c;
 
@@ -95,14 +95,14 @@ static void SkipWord(buffer &Buffer, buffer_cursor &Cursor, I32 Dir)
         Cursor = Buffer.MoveCursor(Cursor, -Dir, 0);
 }
 
-static void SkipParagraph(buffer &Buffer, buffer_cursor &Cursor, I32 Dir)
+static void SkipParagraph(Buffer &Buffer, BufferCurs &Cursor, I32 Dir)
 {
     int c;
 
     // Locate empty line
-    while (Cursor.Line >= 0 && Cursor.Line < Buffer.LineCount) {
-        Cursor.Line += Dir;
-        if (Buffer.Lines[Cursor.Line].Length == 0)
+    while (Cursor.line >= 0 && Cursor.line < Buffer.line_count) {
+        Cursor.line += Dir;
+        if (Buffer.lines[Cursor.line].length == 0)
             break;
     }
 }
@@ -119,21 +119,21 @@ static auto NormalizeDocInfo(doc_info &Info) -> void
     }
 }
 
-auto editor::Create() -> editor
+auto Editor::Create() -> Editor
 {
-    editor Editor = {};
-    Editor.Buffer = buffer::Create();
-    Editor.TS = tree_sitter::Create();
+    Editor Editor = {};
+    Editor.Buffer = Buffer::Create();
+    Editor.TS = TreeSitter::Create();
     NormalizeDocInfo(Editor.DocInfo);
     InvalidateSrc(Editor);
     Editor.IsDirty = false;
     return Editor;
 }
 
-auto editor::CreateFromStr(Str str) -> editor
+auto Editor::CreateFromStr(Str str) -> Editor
 {
     // TODO: Binary detection
-    editor Editor = {};
+    Editor Editor = {};
 
     StrBuilder Bld = StrBuilder::Create();
     doc_info DocInfo = DocDetect(str);
@@ -141,9 +141,9 @@ auto editor::CreateFromStr(Str str) -> editor
 
     Str ConvStr = DocConvToStr(Bld, str, doc_conv_dir::READ, DocInfo);
 
-    Editor.Buffer = buffer::Create();
+    Editor.Buffer = Buffer::Create();
     Editor.Buffer.Insert({}, ConvStr);
-    Editor.TS = tree_sitter::Create();
+    Editor.TS = TreeSitter::Create();
     Editor.DocInfo = DocInfo;
     InvalidateSrc(Editor);
     Editor.IsDirty = false;
@@ -151,7 +151,7 @@ auto editor::CreateFromStr(Str str) -> editor
     return Editor;
 }
 
-void editor::Save(Str Filename)
+void Editor::Save(Str Filename)
 {
     Str Buf = Buffer.GetRange(Buffer.GetWholeRange());
     StrBuilder Bld = StrBuilder::Create();
@@ -161,13 +161,13 @@ void editor::Save(Str Filename)
     IsDirty = false;
 }
 
-void editor::Destroy()
+void Editor::Destroy()
 {
     Buffer.Destroy();
     TS.Destroy();
 }
 
-bool editor::Event(SDL_Event &Event, resource_pack &Resources)
+bool Editor::Event(SDL_Event &Event, ResourcePack &Resources)
 {
     if (!IsHovered)
         return false;
@@ -220,8 +220,8 @@ bool editor::Event(SDL_Event &Event, resource_pack &Resources)
             auto VI = GetViewInfo(*this);
             auto Result = TxtViewMap(VI, Resources, {Event.button.x, Event.button.y});
             DelViewInfo(VI);
-            if (Result.Ok)
-                Cursor = Result.Value;
+            if (Result.ok)
+                Cursor = Result.value;
             return true;
         }
     }
@@ -229,31 +229,31 @@ bool editor::Event(SDL_Event &Event, resource_pack &Resources)
     return false;
 }
 
-void editor::MoveCursor(I32 ByX, I32 ByY)
+void Editor::MoveCursor(I32 ByX, I32 ByY)
 {
     Cursor = Buffer.MoveCursor(Cursor, ByX, ByY);
 }
 
-void editor::Insert(Str Text)
+void Editor::Insert(Str Text)
 {
     Cursor = Buffer.Insert(Cursor, Text);
     InvalidateSrc(*this);
 }
 
-void editor::Remove()
+void Editor::Remove()
 {
     Cursor = Buffer.Remove(BufferRangeFromCursor(Cursor));
     InvalidateSrc(*this);
 }
 
-void editor::SetRect(rect Rect)
+void Editor::SetRect(rect Rect)
 {
     this->Rect = Rect;
 }
 
-void editor::Draw(graphics_builder &Gfx, resource_pack &Resources)
+void Editor::Draw(GfxBuilder &Gfx, ResourcePack &Resources)
 {
-    View.Scroll += (TargetScroll - View.Scroll) / 2.0f;
+    View.scroll += (TargetScroll - View.scroll) / 2.0f;
     auto VI = GetViewInfo(*this);
     TxtViewDraw(VI, Gfx, Resources);
     DelViewInfo(VI);

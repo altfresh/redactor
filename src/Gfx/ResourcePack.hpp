@@ -8,55 +8,55 @@
 #include "Basics/StrBuf.hpp"
 #include "Basics/Fnv64.hpp"
 
-struct resource_pack_file 
+struct ResPackFile 
 {
-    enum class type
-    {
-        None,
-        Image,
-        Font,
-    };
+  enum class Type
+  {
+    NONE,
+    IMAGE,
+    FONT,
+  };
 
-    bool IsSubImage;
-    rect ClipRect;
-    type Type;
-    Str ID;
-    Str Ref_ID;
-    Str Path;
-    F32 Size;
-    U64 Hash;
-    void *Data;
+  bool is_sub_image;
+  rect clip_rect;
+  Type type;
+  Str id;
+  Str ref_id;
+  Str path;
+  F32 size;
+  U64 hash;
+  void *data;
 };
 
-struct resource_image
+struct ResourceImage
 {
-    SDL_Texture *Texture;
-    bool Trim;
-    rect ClipRect;
+  SDL_Texture *texture;
+  bool trim;
+  rect clip_rect;
 };
 
-struct resource_pack
+struct ResourcePack
 {
-    StrBuf StrBuf;
-    resource_pack_file *Files;
-    UZ FileCount;
+  StrBuf str_buf;
+  ResPackFile *files;
+  UZ file_count;
 
-    TTF_Font *GetFont(Str ID);
-    resource_image *GetImage(Str ID);
+  TTF_Font *GetFont(Str id);
+  ResourceImage *GetImage(Str id);
 };
 
-struct resource_loader
+struct ResLoader
 {
-    resource_pack Pack;
+  ResourcePack pack;
 
-    static resource_loader Create();
-    void Destroy();
+  static ResLoader Create();
+  void Destroy();
 
-    void AddImage(ConstCStr ID, ConstCStr Path);
-    void AddSubImage(ConstCStr ID, ConstCStr Ref_ID, rect ClipRect);
-    void AddFont(ConstCStr ID, ConstCStr Path, F32 Size);
+  void AddImage(ConstCStr id, ConstCStr path);
+  void AddSubImage(ConstCStr id, ConstCStr ref_id, rect clip_rect);
+  void AddFont(ConstCStr id, ConstCStr path, F32 size);
 
-    void Load(SDL_Renderer *Renderer);
+  void Load(SDL_Renderer *renderer);
 };
 
 #endif

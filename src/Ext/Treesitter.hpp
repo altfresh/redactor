@@ -5,21 +5,19 @@
 #include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
 
-struct token_list_cons
+struct TokenListCons
 {
-    text_segs Segs;
+  TextSegs segs;
 };
 
-struct tree_sitter
+struct TreeSitter
 {
-    TSParser *Parser;
-    token_list_cons Cons;
+  TSParser *parser;
+  TokenListCons cons;
 
-    static auto Create() -> tree_sitter;
-    auto Parse(Str Buf) -> text_segs*;
-    auto Destroy() -> void;
+  static auto Create() -> TreeSitter;
+  auto Parse(Str buf) -> TextSegs*;
+  auto Destroy() -> void;
 };
-
-
 
 #endif

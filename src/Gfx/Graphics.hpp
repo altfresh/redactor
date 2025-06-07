@@ -6,61 +6,61 @@
 #include "Basics/StrBuf.hpp"
 #include "ScreenCache.hpp"
 
-struct graphics_command
+struct GfxCmd
 {
-    enum class type
-    {
-        None,
-        Text,
-        Rect,
-        RectLine,
-        Image,
-        Clip,
-        Unclip
-    };
-    type Type;
-    rgba Color;
-    rect Rect;
-    Str Text;
-    Str ResourcePath;
-    I32 FontSize;
+  enum class Type
+  {
+    NONE,
+    TEXT,
+    RECT,
+    RECT_LINE,
+    IMAGE,
+    CLIP,
+    UNCLIP
+  };
+  Type type;
+  rgba color;
+  rect rect;
+  Str text;
+  Str resource_path;
+  I32 font_size;
 };
 
-struct graphics_buffer
+struct GfxBuffer
 {
-    StrBuf TextBuffer;
-    graphics_command *Commands;
-    UZ Size;
-    UZ Capacity;
+  StrBuf text_buffer;
+  GfxCmd *commands;
+  UZ size;
+  UZ capacity;
 };
 
-struct graphics_builder
+struct GfxBuilder
 {
-    graphics_buffer Buffer;
+  GfxBuffer buffer;
 
-    static graphics_builder Begin();
-    graphics_buffer *End();
-    void Free();
+  static GfxBuilder Begin();
+  GfxBuffer *End();
+  void Free();
 
-    void AddText(Str Font, Str Text, rgba Color, rect Rect);
-    void AddRect(rgba Color, rect Rect);
-    void AddRectLine(rgba Color, rect Rect);
-    void AddImage(Str ResourcePath, rect DestRect, rgba Color = 0xFFFFFFFF);
-    void BeginClip(rect Rect);
-    void EndClip();
+  void AddText(Str font, Str text, rgba color, rect rect);
+  void AddRect(rgba color, rect rect);
+  void AddRectLine(rgba color, rect Rect);
+  void AddImage(Str resource_path, rect dest_rect, rgba color = 0xFFFFFFFF);
+  void BeginClip(rect rect);
+  void EndClip();
 };
 
-struct graphics_renderer
+struct GfxRenderer
 {
-    SDL_Renderer *Renderer;
-    SDL_Window *Window;
-    TTF_TextEngine *TextEngine;
-    screen_cache Cache;
-    SDL_Texture *Target;
+  SDL_Renderer *renderer;
+  SDL_Window *window;
+  TTF_TextEngine *text_engine;
+  ScreenCache cache;
+  SDL_Texture *target;
 
-    static graphics_renderer Create(SDL_Renderer *Renderer, SDL_Window *Window, TTF_TextEngine *TextEngine);
-    void Resize();
-    void Render(graphics_buffer *Buffer, resource_pack *Res);
+  static GfxRenderer Create(SDL_Renderer *renderer, SDL_Window *window, TTF_TextEngine *text_engine);
+  void Resize();
+  void Render(GfxBuffer *buffer, ResourcePack *res);
 };
 
 #endif

@@ -1,6 +1,7 @@
 #include "Builder.hpp"
 #include "Basics/Defines.hpp"
 #include "Basics/Fnv64.hpp"
+#include "Doctor/Doctor.hpp"
 #include <assert.h>
 #include <stdio.h>
 
@@ -8,15 +9,15 @@
 #define UI_BUILDER_ELEMENT_COUNT 4096
 #define UI_BUILDER_STRING_BUFFER_SIZE (1<<16)
 
-ui_builder_result AllocResultMalloc()
+UiBuilderResult AllocResultMalloc()
 {
-    ui_builder_result Result = {};
+    UiBuilderResult Result = {};
     Result.Elements = (ui_builder_element *)malloc(sizeof(ui_builder_element) * UI_BUILDER_ELEMENT_COUNT);
     Result.StrBuf = StrBuf::Create(1<<16);
     return Result;
 }
 
-ui_builder_element *AllocElement(ui_builder_result *Result)
+ui_builder_element *AllocElement(UiBuilderResult *Result)
 {
     assert(Result->ElementCount < UI_BUILDER_ELEMENT_COUNT);
     ui_builder_element *Element = &Result->Elements[Result->ElementCount++];
@@ -58,7 +59,7 @@ void ExitElement(ui_builder *Builder)
     Builder->Current = Builder->Current->Parent;
 }
 
-ui_builder ui_builder::BeginRoot(focus_manager *Focus, resource_pack *Res, F32 W, F32 H)
+ui_builder ui_builder::BeginRoot(FocusManager *Focus, ResourcePack *Res, F32 W, F32 H)
 {
     ui_builder Builder = {};
     Builder.Result = AllocResultMalloc();
@@ -110,7 +111,7 @@ void ui_builder::Spring(F32 Power)
     End();
 }
 
-void ui_builder::SetDims(ui_dimension W, ui_dimension H)
+void ui_builder::SetDims(UiDimension W, UiDimension H)
 {
     assert(Current != nullptr);
     Current->W = W;
@@ -198,26 +199,26 @@ bool ui_builder::IsPressed()
     return Focus->IsPressed(Current->Hash);
 }
 
-ui_dimension ui_builder::DimPx(F32 Value)
+UiDimension ui_builder::DimPx(F32 Value)
 {
-    ui_dimension Dimension = {};
-    Dimension.Type = ui_dimension::type::Px;
+    UiDimension Dimension = {};
+    Dimension.Type = UiDimension::type::Px;
     Dimension.Value = Value;
     return Dimension;
 }
 
-ui_dimension ui_builder::DimProp(F32 Value)
+UiDimension ui_builder::DimProp(F32 Value)
 {
-    ui_dimension Dimension = {};
-    Dimension.Type = ui_dimension::type::Proportion;
+    UiDimension Dimension = {};
+    Dimension.Type = UiDimension::type::Proportion;
     Dimension.Value = Value;
     return Dimension;
 }
 
-ui_dimension ui_builder::DimAuto()
+UiDimension ui_builder::DimAuto()
 {
-    ui_dimension Dimension = {};
-    Dimension.Type = ui_dimension::type::Auto;
+    UiDimension Dimension = {};
+    Dimension.Type = UiDimension::type::Auto;
     return Dimension;
 }
 
@@ -234,19 +235,19 @@ ui_builder_element *PlaceMedia(ui_builder *Builder, ui_media_type MediaType, Con
 
 void ui_builder::MediaImage(ConstCStr Resource, F32 Size, rgba Color)
 {
-    resource_image *Image = Res->GetImage(Str::FromCStr(Resource));
+    ResourceImage *Image = Res->GetImage(Str::FromCStr(Resource));
     assert(Image != nullptr);
 
     F32 W = 0;
     F32 H = 0;
-    if (Image->Trim)
+    if (Image->trim)
     {
-        W = Image->ClipRect.w;
-        H = Image->ClipRect.h;
+        W = Image->clip_rect.w;
+        H = Image->clip_rect.h;
     }
     else
     {
-        SDL_GetTextureSize(Image->Texture, &W, &H);
+        SDL_GetTextureSize(Image->texture, &W, &H);
     }
 
     F32 Tw = Size;
@@ -268,7 +269,7 @@ void ui_builder::MediaText(ConstCStr Resource, ConstCStr Text, rgba Color)
     Element->Text = Result.StrBuf.AddCstr(Text);
 }
 
-ui_builder_result ui_builder::Leak()
+UiBuilderResult ui_builder::Leak()
 {
     if (Current != nullptr)
     {
