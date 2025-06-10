@@ -15,8 +15,8 @@ struct ScreenCache
   void Resize(F32 width, F32 height);
   void Destroy();
 
-  void AddCommand(U64 hash, rect rect);
-  void Swap(Closure<void(U64 hash, rect rect)> CallBack);
+  void AddCommand(U64 hash, Rect rect);
+  void Swap(Closure<void(U64 hash, Rect rect)> CallBack);
 };
 
 #endif

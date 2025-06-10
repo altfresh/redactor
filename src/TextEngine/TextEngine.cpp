@@ -20,7 +20,7 @@ struct DrawInfo
   F32 line_height;
 
   F32 number_w;
-  rect text_view_box;
+  Rect text_view_box;
 };
 
 struct BufferRangeIter
@@ -63,9 +63,9 @@ auto BriNext(BufferRangeIter &bri) -> BufferRange
   return result;
 }
 
-auto RandomColor() -> rgba
+auto RandomColor() -> Rgba
 {
-  constexpr rgba PAL[] = {
+  constexpr Rgba PAL[] = {
     0xFF7777FF,
     0x77FF77FF,
     0x7777FFFF,
@@ -169,7 +169,7 @@ static DrawInfo GetDrawInfo(TextViewInfo &info, ResourcePack &res)
   F32 number_w = GetTextSize(res, info.font_id, Str::FromCStr(last_number)).x;
   F32 lines_start_x = number_w + LINE_NUMBER_PADDING*3;
 
-  rect text_view_box = {};
+  Rect text_view_box = {};
   text_view_box.x = lines_start_x + info.view_box.x;
   text_view_box.y = info.view_box.y;
   text_view_box.w = info.view_box.w - lines_start_x;
@@ -188,8 +188,8 @@ static void DrawTextAligned(
   ResourcePack &res,
   Str font_id,
   Str text,
-  rgba color,
-  rect rect,
+  Rgba color,
+  Rect rect,
   F32 align_x,
   F32 align_y)
 {
@@ -252,7 +252,7 @@ F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
   return info.buffer.line_count*line_height;
 }
 
-auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg seg, rect line_rect, F32 x) -> F32
+auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg seg, Rect line_rect, F32 x) -> F32
 {
   Str seg_str = info.buffer.GetRange(seg.range);
   Vector2d seg_dm = GetTextSize(res, info.font_id, seg_str);
@@ -306,7 +306,7 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
         F32 w = draw_info.text_view_box.w;
         F32 h = draw_info.line_height;
 
-        rect line_rect = {draw_info.text_view_box.x, y, w, h};
+        Rect line_rect = {draw_info.text_view_box.x, y, w, h};
 
         x += TxtDrawSeg(info, gfx, res, seg, line_rect, x);
         seg_idx++;

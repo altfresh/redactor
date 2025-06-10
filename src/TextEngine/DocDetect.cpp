@@ -2,216 +2,216 @@
 #include <cassert>
 #include <cstdio>
 
-static auto TryGetCh(Str Doc, UZ Idx) -> U8
+static auto TryGetCh(Str doc, UZ idx) -> U8
 {
-    if (Idx >= Doc.size)
-        return 0;
-    return Doc.data[Idx];
+  if (idx >= doc.size)
+    return 0;
+  return doc.data[idx];
 }
 
 auto IsBinaryChar(U8 ch) -> bool
 {
-    return(ch == 0 || ch == 0x7F);
+  return(ch == 0 || ch == 0x7F);
 }
 
-auto DocConvBegin(Str Doc, doc_conv_dir Dir, doc_line_endings LineEnding) -> doc_conv
+auto DocConvBegin(Str doc, DocConvDir dir, DocLineEndings line_ending) -> DocConv
 {
-    doc_conv It = {};
-    It.Dir = Dir;
-    It.LineEnding = LineEnding;
-    It.Doc = Doc;
-    return It;
+  DocConv It = {};
+  It.dir = dir;
+  It.line_ending = line_ending;
+  It.doc = doc;
+  return It;
 }
 
-auto DocConvNext(doc_conv &Conv) -> U8
+auto DocConvNext(DocConv &conv) -> U8
 {
-    if (Conv.Idx >= Conv.Doc.size) {
-        return 0;
-    }
-
-    U8 ch = Conv.Doc.data[Conv.Idx];
-
-    if (Conv.Dir == doc_conv_dir::WRITE) {
-        if (Conv.LfLatch) {
-            Conv.LfLatch = false;
-            Conv.Idx++;
-            Conv.Line++;
-            Conv.Col = 0;
-            return '\n';
-        }
-
-        if (ch == '\n' && Conv.LineEnding != doc_line_endings::UNKNOWN) {
-            switch (Conv.LineEnding) {
-            case doc_line_endings::CRLF:
-                Conv.LfLatch = true;
-                return '\r';
-            case doc_line_endings::UNKNOWN:
-            case doc_line_endings::LF:
-                Conv.Idx++;
-                Conv.Line++;
-                Conv.Col = 0;
-                return '\n';
-            case doc_line_endings::CR:
-                Conv.Idx++;
-                Conv.Line++;
-                Conv.Col = 0;
-                return '\r';
-            }
-        } else {
-            Conv.Idx++;
-            Conv.Col++;
-            return ch;
-        }
-    } else {
-        if (ch == '\r' && Conv.LineEnding == doc_line_endings::CRLF) {
-            Conv.Idx++;
-            Conv.Line++;
-            Conv.Col = 0;
-            // greedy failsafe: if LF isn't present after CR, assume there's a new line anyway
-            if (Conv.Idx < Conv.Doc.size && Conv.Doc.data[Conv.Idx] == '\n') {
-                Conv.Idx++;
-            }
-            return '\n';
-        } else if (ch == '\r' && Conv.LineEnding == doc_line_endings::CR) {
-            Conv.Idx++;
-            Conv.Line++;
-            Conv.Col = 0;
-            return '\n';
-        } else if (ch == '\n' && Conv.LineEnding == doc_line_endings::LF) {
-            Conv.Idx++;
-            Conv.Line++;
-            Conv.Col = 0;
-            return '\n';
-        }
-        
-        Conv.Idx++;
-        Conv.Col++;
-        return ch;
-    }
-
-    assert(false);
-
+  if (conv.idx >= conv.doc.size) {
     return 0;
-}
+  }
 
-auto DocConvToStr(StrBuilder &Bld, Str Doc, doc_conv_dir Dir, doc_info Info) -> Str
-{
-    doc_conv Conv = DocConvBegin(Doc, Dir, Info.LineEnding);
-    U8 ch;
-    while ((ch = DocConvNext(Conv))) {
-        Bld.Append(ch);
-    }
-    return Bld.ToStr();
-}
+  U8 ch = conv.doc.data[conv.idx];
 
-auto DocDetect(Str Doc) -> doc_info
-{
-    doc_info Info = {};
-
-    // Detect if binary
-    for (UZ i = 0; i < Doc.size; i++) {
-        if (IsBinaryChar(Doc.data[i])) {
-            Info.Type = doc_type::BINARY;
-            return(Info);
-        }
+  if (conv.dir == DocConvDir::WRITE) {
+    if (conv.lf_latch) {
+      conv.lf_latch = false;
+      conv.idx++;
+      conv.line++;
+      conv.col = 0;
+      return '\n';
     }
 
-    // Detect line endings
-    for (UZ i = 0; i < Doc.size; i++) {
-        if (TryGetCh(Doc, i) == '\r' && TryGetCh(Doc, i+1) == '\n')  {
-            Info.LineEnding = doc_line_endings::CRLF;
-            break;
-        } else if (TryGetCh(Doc, i) == '\r') {
-            Info.LineEnding = doc_line_endings::CR;
-            break;
-        } else if (TryGetCh(Doc, i) == '\n') {
-            Info.LineEnding = doc_line_endings::LF;
-            break;
-        }
-    }
-
-    // Detect indentation style
-    doc_conv Conv = DocConvBegin(Doc, doc_conv_dir::READ, Info.LineEnding);
-    U8 ch;
-
-    bool IsLineStart = true;
-    // tracking deltas
-    UZ SpaceStreak1 = 0;
-    UZ SpaceStreak2 = 0;
-    UZ Tabs = 0;
-    constexpr UZ SPACE_MAX = 32;
-    UZ Spaces[SPACE_MAX] = {};
-
-    while ((ch = DocConvNext(Conv))) {
-        if (ch == '\n') {
-            UZ Delta = llabs((I64)SpaceStreak1-(I64)SpaceStreak2);
-            if (Delta < SPACE_MAX) {
-                Spaces[Delta]++;
-            }
-            SpaceStreak2 = SpaceStreak1;
-            SpaceStreak1 = 0;
-
-            IsLineStart = true;
-        } else if (ch != ' ' && ch != '\t') {
-            IsLineStart = false;
-        } else if (IsLineStart) {
-            if (ch == '\t') {
-                Tabs++;
-            } else if (ch == ' ') {
-                SpaceStreak1++;
-            }
-        }
-    }
-
-    UZ SpaceMax = 0, SpaceMaxIdx = 0;
-    for (UZ i = 1; i < SPACE_MAX; i++) {
-        if (Spaces[i] > SpaceMax) {
-            SpaceMaxIdx = i;
-            SpaceMax = Spaces[i];
-        }
-    }
-
-    if (Tabs > SpaceMax) {
-        Info.IndentStyle = doc_indent_style::TABS;
-    } else if (SpaceMaxIdx > 0) {
-        Info.IndentStyle = doc_indent_style::SPACES;
-        Info.IndentSize = SpaceMaxIdx;
+    if (ch == '\n' && conv.line_ending != DocLineEndings::UNKNOWN) {
+      switch (conv.line_ending) {
+      case DocLineEndings::CRLF:
+        conv.lf_latch = true;
+        return '\r';
+      case DocLineEndings::UNKNOWN:
+      case DocLineEndings::LF:
+        conv.idx++;
+        conv.line++;
+        conv.col = 0;
+        return '\n';
+      case DocLineEndings::CR:
+        conv.idx++;
+        conv.line++;
+        conv.col = 0;
+        return '\r';
+      }
     } else {
-        Info.IndentStyle = doc_indent_style::UNKNOWN;
+      conv.idx++;
+      conv.col++;
+      return ch;
+    }
+  } else {
+    if (ch == '\r' && conv.line_ending == DocLineEndings::CRLF) {
+      conv.idx++;
+      conv.line++;
+      conv.col = 0;
+      // greedy failsafe: if LF isn't present after CR, assume there's a new line anyway
+      if (conv.idx < conv.doc.size && conv.doc.data[conv.idx] == '\n') {
+        conv.idx++;
+      }
+      return '\n';
+    } else if (ch == '\r' && conv.line_ending == DocLineEndings::CR) {
+      conv.idx++;
+      conv.line++;
+      conv.col = 0;
+      return '\n';
+    } else if (ch == '\n' && conv.line_ending == DocLineEndings::LF) {
+      conv.idx++;
+      conv.line++;
+      conv.col = 0;
+      return '\n';
     }
 
-    return(Info);
+    conv.idx++;
+    conv.col++;
+    return ch;
+  }
+  
+  assert(false);
+  
+  return 0;
 }
 
-auto DocInfoPrint(doc_info Info) -> void
+auto DocConvToStr(StrBuilder &bld, Str doc, DocConvDir dir, DocInfo info) -> Str
 {
-    printf("DocInfo:");
-    switch (Info.LineEnding) {
-    case doc_line_endings::CR:
-        printf("    LineEnding: CR");
-        break;
-    case doc_line_endings::LF:
-        printf("    LineEnding: LF");
-        break;
-    case doc_line_endings::CRLF:
-        printf("    LineEnding: CRLF");
-        break;
-    case doc_line_endings::UNKNOWN:
-        printf("    LineEnding: UNKNOWN");
-        break;
-    }
+  DocConv conv = DocConvBegin(doc, dir, info.line_ending);
+  U8 ch;
+  while ((ch = DocConvNext(conv))) {
+    bld.Append(ch);
+  }
+  return bld.ToStr();
+}
 
-    switch (Info.IndentStyle) {
-    case doc_indent_style::SPACES:
-        printf("    IndentStyle: SPACES %u", Info.IndentSize);
-        break;
-    case doc_indent_style::TABS:
-        printf("    IndentStyle: TABS");
-        break;
-    case doc_indent_style::UNKNOWN:
-        printf("    IndentStyle: UNKNOWN");
-        break;
-    }
+auto DocDetect(Str doc) -> DocInfo
+{
+  DocInfo info = {};
 
-    printf("\n");
+  // Detect if binary
+  for (UZ i = 0; i < doc.size; i++) {
+    if (IsBinaryChar(doc.data[i])) {
+      info.type = DocType::BINARY;
+      return(info);
+    }
+  }
+  
+  // Detect line endings
+  for (UZ i = 0; i < doc.size; i++) {
+    if (TryGetCh(doc, i) == '\r' && TryGetCh(doc, i+1) == '\n')  {
+      info.line_ending = DocLineEndings::CRLF;
+      break;
+    } else if (TryGetCh(doc, i) == '\r') {
+      info.line_ending = DocLineEndings::CR;
+      break;
+    } else if (TryGetCh(doc, i) == '\n') {
+      info.line_ending = DocLineEndings::LF;
+      break;
+    }
+  }
+  
+  // Detect indentation style
+  DocConv conv = DocConvBegin(doc, DocConvDir::READ, info.line_ending);
+  U8 ch;
+
+  bool is_line_start = true;
+  // tracking deltas
+  UZ space_streak1 = 0;
+  UZ space_streak2 = 0;
+  UZ tabs = 0;
+  constexpr UZ SPACE_MAX = 32;
+  UZ spaces[SPACE_MAX] = {};
+  
+  while ((ch = DocConvNext(conv))) {
+    if (ch == '\n') {
+      UZ delta = llabs((I64)space_streak1-(I64)space_streak2);
+      if (delta < SPACE_MAX) {
+        spaces[delta]++;
+      }
+      space_streak2 = space_streak1;
+      space_streak1 = 0;
+
+      is_line_start = true;
+    } else if (ch != ' ' && ch != '\t') {
+      is_line_start = false;
+    } else if (is_line_start) {
+      if (ch == '\t') {
+        tabs++;
+      } else if (ch == ' ') {
+        space_streak1++;
+      }
+    }
+  }
+
+  UZ space_max = 0, space_max_idx = 0;
+  for (UZ i = 1; i < SPACE_MAX; i++) {
+    if (spaces[i] > space_max) {
+      space_max_idx = i;
+      space_max = spaces[i];
+    }
+  }
+
+  if (tabs > space_max) {
+    info.indent_style = DocIndentStyle::TABS;
+  } else if (space_max_idx > 0) {
+    info.indent_style = DocIndentStyle::SPACES;
+    info.indent_size = space_max_idx;
+  } else {
+    info.indent_style = DocIndentStyle::UNKNOWN;
+  }
+
+  return(info);
+}
+
+auto DocInfoPrint(DocInfo info) -> void
+{
+  printf("DocInfo:");
+  switch (info.line_ending) {
+  case DocLineEndings::CR:
+    printf("    LineEnding: CR");
+    break;
+  case DocLineEndings::LF:
+    printf("    LineEnding: LF");
+    break;
+  case DocLineEndings::CRLF:
+    printf("    LineEnding: CRLF");
+    break;
+  case DocLineEndings::UNKNOWN:
+    printf("    LineEnding: UNKNOWN");
+    break;
+  }
+  
+  switch (info.indent_style) {
+  case DocIndentStyle::SPACES:
+    printf("    IndentStyle: SPACES %u", info.indent_size);
+    break;
+  case DocIndentStyle::TABS:
+    printf("    IndentStyle: TABS");
+    break;
+  case DocIndentStyle::UNKNOWN:
+    printf("    IndentStyle: UNKNOWN");
+    break;
+  }
+  
+  printf("\n");
 }

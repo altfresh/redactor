@@ -25,15 +25,35 @@ auto MsgQueNew() -> MsgQue*
   return que;
 }
 
-auto MsgQueDel(MsgQue *que) -> void
+auto MsgQuePreDel(MsgQue *que) -> void
 {
-  if (!que->is_alive) {
-    Doctor::Fatal("MsgQue was already destroyed");
-  }
   SDL_LockMutex(que->mux);
   que->is_alive=false;
-  SDL_SignalSemaphore(que->sema);
   SDL_UnlockMutex(que->mux);
+}
+
+auto MsgQueDel(MsgQue *que) -> void
+{
+  if (que->is_alive) {
+    Doctor::Fatal("MsgQue is still alive");
+  }
+
+  SDL_LockMutex(que->mux);
+  que->is_alive=false;
+  SDL_UnlockMutex(que->mux);
+
+  SDL_DestroyMutex(que->mux);
+  que->mux = nullptr;
+  SDL_DestroySemaphore(que->sema);
+  que->sema = nullptr;
+
+  for (UZ i = 0; i < que->packets.Count(); i++) {
+    MsgQuePacketDel(*que->packets.Get(i));
+  }
+
+  que->packets.Destroy();
+
+  delete que;
 }
 
 auto MsgQueSend(MsgQue *que, MsgQuePacket packet) -> void
@@ -57,17 +77,6 @@ auto MsgQueWait(MsgQue *que, MsgQuePacket &packet) -> bool
   }
 
   SDL_WaitSemaphore(que->sema);
-  if (!que->is_alive) {
-    // wait for pending operation to finish
-    SDL_LockMutex(que->mux);
-    SDL_UnlockMutex(que->mux);
-
-    SDL_DestroyMutex(que->mux);
-    SDL_DestroySemaphore(que->sema);
-    que->packets.Destroy();
-    return false;
-  }
-
   SDL_LockMutex(que->mux);
   if (que->packets.Count() == 0) {
     Doctor::Fatal("MsgQue: Semaphore says there's a message, but no");
@@ -77,6 +86,11 @@ auto MsgQueWait(MsgQue *que, MsgQuePacket &packet) -> bool
   packet = msg;
   SDL_UnlockMutex(que->mux);
   return true;
+}
+
+auto MsgQueIsAlive(MsgQue *que) -> bool
+{
+  return que->is_alive;
 }
 
 auto MsgQuePeek(MsgQue *que, MsgQuePacket &packet) -> bool

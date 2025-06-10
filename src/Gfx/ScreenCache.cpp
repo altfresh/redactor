@@ -56,7 +56,7 @@ void ScreenCache::Destroy()
   free(hashes_curr);
 }
 
-void ScreenCache::AddCommand(U64 hash, rect rect)
+void ScreenCache::AddCommand(U64 hash, Rect rect)
 {
   U64 cell_x0 = floor(rect.x / CELL_SIZE);
   U64 cell_y0 = floor(rect.y / CELL_SIZE);
@@ -76,7 +76,7 @@ void ScreenCache::AddCommand(U64 hash, rect rect)
   }
 }
 
-void ScreenCache::Swap(Closure<void(U64 hash, rect rect)> CallBack)
+void ScreenCache::Swap(Closure<void(U64 hash, Rect rect)> CallBack)
 {
   for (U64 cell_y = 0; cell_y < cells_y; cell_y++) {
     for (U64 cell_x = 0; cell_x < cells_x; cell_x++) {

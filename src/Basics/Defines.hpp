@@ -12,8 +12,8 @@
 #include <stdlib.h>
 
 typedef SDL_FPoint Vector2d;
-typedef SDL_FRect rect;
-typedef uint32_t rgba;
+typedef SDL_FRect Rect;
+typedef uint32_t Rgba;
 
 template <class T>
 struct Option
@@ -60,10 +60,10 @@ struct Str
   // allocates a CStr with malloc, i don't recommend using this
   inline auto CopyToCStr() -> CStr
   {
-    CStr S = (CStr)malloc(size+1);
-    memcpy(S, data, size);
-    S[size] = 0;
-    return S;
+    CStr s = (CStr)malloc(size+1);
+    memcpy(s, data, size);
+    s[size] = 0;
+    return s;
   }
 
   static inline auto FromCStr(ConstCStr CStr) -> Str

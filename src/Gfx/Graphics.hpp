@@ -19,8 +19,8 @@ struct GfxCmd
     UNCLIP
   };
   Type type;
-  rgba color;
-  rect rect;
+  Rgba color;
+  Rect rect;
   Str text;
   Str resource_path;
   I32 font_size;
@@ -42,11 +42,11 @@ struct GfxBuilder
   GfxBuffer *End();
   void Free();
 
-  void AddText(Str font, Str text, rgba color, rect rect);
-  void AddRect(rgba color, rect rect);
-  void AddRectLine(rgba color, rect Rect);
-  void AddImage(Str resource_path, rect dest_rect, rgba color = 0xFFFFFFFF);
-  void BeginClip(rect rect);
+  void AddText(Str font, Str text, Rgba color, Rect rect);
+  void AddRect(Rgba color, Rect rect);
+  void AddRectLine(Rgba color, Rect rect);
+  void AddImage(Str resource_path, Rect dest_rect, Rgba color = 0xFFFFFFFF);
+  void BeginClip(Rect rect);
   void EndClip();
 };
 

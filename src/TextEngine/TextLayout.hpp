@@ -4,34 +4,34 @@
 #include "Basics/Defines.hpp"
 #include "Basics/Vec.hpp"
 
-struct sub_line
+struct SubLine
 {
-    F32 Height;
-    F32 Width;
-    F32 OffsetY;
+    F32 height;
+    F32 width;
+    F32 offset_y;
 };
 
-struct inline_object
+struct InlineObject
 {
     // Input
-    Vector2d Size;
+    Vector2d size;
     
     // Calculated
-    Vector2d Position; // position of the object
-    I32 SubLine; // sub-line index like wrapped words
-    I32 SubLineIndex; // index of the object in the sub-line
+    Vector2d position; // position of the object
+    I32 sub_line; // sub-line index like wrapped words
+    I32 sub_line_index; // index of the object in the sub-line
 };
 
-struct inline_layout
+struct InlineLayout
 {
-    Vector2d Size;
+    Vector2d size;
 
-    Vec<inline_object> Objects;
-    Vec<sub_line> SubLines;
+    Vec<InlineObject> objects;
+    Vec<SubLine> sub_lines;
 
     void Destroy();
 };
 
-inline_layout LineLayout(Vec<inline_object> &Objects, F32 MaxWidth);
+InlineLayout LineLayout(Vec<InlineObject> &objects, F32 max_width);
 
 #endif

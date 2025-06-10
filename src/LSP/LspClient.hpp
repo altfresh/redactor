@@ -1,6 +1,7 @@
 #ifndef REDACTOR_LSP_CLIENT_HPP
 #define REDACTOR_LSP_CLIENT_HPP
 
+#include "Basics/StrBuf.hpp"
 #include "LSP/MsgQue.hpp"
 #include <SDL3/SDL_process.h>
 
@@ -19,6 +20,7 @@ enum class LspMsgt
   DID_OPEN,
   DID_CHANGE,
   DID_CLOSE,
+  DIAGNOSTICS,
   COMPLETION,
 };
 
@@ -26,16 +28,6 @@ struct LspMsgId
 {
   LspMsgt typ;
   UZ id;
-};
-
-struct LspClient
-{
-  SDL_Thread *thread;
-  MsgQue *msg_in;
-  MsgQue *msg_out;
-  Vec<LspMsgId> ids;
-  UZ id_last;
-  LspState state;
 };
 
 struct LspClientMsgFile
@@ -63,15 +55,36 @@ struct LspClientRespComplete
 struct LspClientResp
 {
   LspClientRespt typ;
-  union {
+  union
+  {
     LspClientRespComplete complete;
   };
 };
 
-// auto LspClientSendOpenFile(LspClientMsgFile &msg);
-// auto LspClientSendChangeFile(LspClientMsgFile &msg);
-// auto LspClientSendCloseFile(LspClientMsgFile &msg);
-// auto LspClientSendReqComplete(LspClientMsgReqComplete &msg);
+struct LspDiagnostic
+{
+  Str msg;
+  UZ line_start;
+  UZ line_end;
+};
+
+struct LspClient
+{
+  SDL_Thread *thread;
+  MsgQue *msg_in;
+  MsgQue *msg_out;
+  Vec<LspMsgId> ids;
+  Vec<LspDiagnostic> diagnostics;
+  StrBuf strbuf;
+  UZ id_last;
+  UZ file_version;
+  LspState state;
+};
+
+auto LspClientSendOpenFile(LspClient &client, LspClientMsgFile &msg) -> void;
+auto LspClientSendChangeFile(LspClient &client, LspClientMsgFile &msg) -> void;
+auto LspClientSendCloseFile(LspClient &client, LspClientMsgFile &msg) -> void;
+auto LspClientSendReqComplete(LspClient &client, LspClientMsgReqComplete &msg) -> void;
 
 auto LspClientNew() -> LspClient*;
 auto LspClientDrain(LspClient *lsp, Closure<void(LspClientResp &resp)> callback) -> void;

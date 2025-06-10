@@ -14,7 +14,7 @@ struct TextView
 struct TextSeg
 {
   BufferRange range;
-  rgba color;
+  Rgba color;
 };
 
 struct TextSegs
@@ -26,7 +26,7 @@ struct TextViewInfo
 {
   Str           font_id;
   F32           scroll;
-  rect          view_box;
+  Rect          view_box;
   Buffer        buffer;
   BufferCurs    cursor;
   TextSegs     *segs;

@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0]
+
+### Added
+- LSP: Added support for `textDocument` lifecycle events:
+  - `didOpen`
+  - `didChange`
+  - `didClose`
+- LSP: Added support for `textDocument/publishDiagnostics` notification.
+- The doctor (+) button now shows clangd diagnostics for the current file.
+
+### Fixes
+- Fixed crashes in MsgQue.
+
 ## [0.1.0]
 
 ### Internal

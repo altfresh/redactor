@@ -81,7 +81,7 @@ void ResLoader::AddImage(ConstCStr id, ConstCStr path)
   AddFileToPack(&pack, file);
 }
 
-void ResLoader::AddSubImage(ConstCStr id, ConstCStr ref_id, rect clip_rect)
+void ResLoader::AddSubImage(ConstCStr id, ConstCStr ref_id, Rect clip_rect)
 {
   ResPackFile file = {};
   file.type = ResPackFile::Type::IMAGE;
@@ -146,5 +146,5 @@ ResourceImage *ResourcePack::GetImage(Str id)
 
 TTF_Font *ResourcePack::GetFont(Str id)
 {
-  return (TTF_Font *)GetFileFromPack(this, id, ResPackFile::Type::IMAGE);
+  return (TTF_Font *)GetFileFromPack(this, id, ResPackFile::Type::FONT);
 }

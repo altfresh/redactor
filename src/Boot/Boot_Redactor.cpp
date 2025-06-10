@@ -54,7 +54,6 @@ struct App
   U64 titlebar_hash;
 
   StrBuf strbuf;
-  Str filename;
   Str root_dir;
 
   FileTree file_tree;
@@ -131,23 +130,23 @@ static void AssertSDL(bool test, const char *message)
 
 static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
 {
-  rect ExpandedRect = {obj->rect.x, obj->rect.y, obj->rect.w, obj->rect.h};
+  Rect ExpandedRect = {obj->rect.x, obj->rect.y, obj->rect.w, obj->rect.h};
 
   if (obj->element->Clip)
     gfx->BeginClip(obj->rect);
 
   switch (obj->element->MediaType) {
-  case ui_media_type::None:
+  case UiMediaType::None:
     gfx->AddRect(obj->element->Color, obj->rect);
     gfx->AddRect(obj->element->ColorTop, {ExpandedRect.x, ExpandedRect.y, ExpandedRect.w, 1});
     gfx->AddRect(obj->element->ColorBottom, {ExpandedRect.x, ExpandedRect.y + ExpandedRect.h - 1, ExpandedRect.w, 1});
     gfx->AddRect(obj->element->ColorLeft, {ExpandedRect.x, ExpandedRect.y, 1, ExpandedRect.h});
     gfx->AddRect(obj->element->ColorRight, {ExpandedRect.x + ExpandedRect.w - 1, ExpandedRect.y, 1, ExpandedRect.h});
     break;
-  case ui_media_type::Image:
+  case UiMediaType::Image:
     gfx->AddImage(obj->element->Resource, obj->rect, obj->element->Color);
     break;
-  case ui_media_type::Text:
+  case UiMediaType::Text:
     gfx->AddText(obj->element->Resource, obj->element->Text, obj->element->Color, obj->rect);
     break;
   }
@@ -156,7 +155,7 @@ static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
     gfx->EndClip();
 }
 
-static bool PutIconButton(ui_builder *ui, ConstCStr res_id, F32 size, ConstCStr id)
+static bool PutIconButton(UiBuilder *ui, ConstCStr res_id, F32 size, ConstCStr id)
 {
   bool pressed = false;
 
@@ -173,7 +172,7 @@ static bool PutIconButton(ui_builder *ui, ConstCStr res_id, F32 size, ConstCStr 
   return pressed;
 }
 
-static void PutFileTree(MsgQue *mq, ui_builder *ui, FileTree::node *node)
+static void PutFileTree(MsgQue *mq, UiBuilder *ui, FileTree::node *node)
 {
   ui->BeginColumn();
   ui->SetDims(ui->DimProp(1.0f), ui->DimAuto());
@@ -226,7 +225,7 @@ void MaximizeOrRestore(SDL_Window *window)
   }
 }
 
-void PutSidebarView(App *app, ui_builder &ui, SidebarViewt view)
+void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
 {
   switch (view) {
   case SidebarViewt::FILE_TREE:
@@ -239,15 +238,14 @@ void PutSidebarView(App *app, ui_builder &ui, SidebarViewt view)
     break;
   case SidebarViewt::DOCTOR:
     ui.SetPadding(10, 10);
-    Doctor::IterLogs([&](const Doctor::Log &log){
-      rgba color;
-      switch (log.typ){
-      case Doctor::Logt::ERROR:   color = 0xFF9999FF; break;
-      case Doctor::Logt::WARNING: color = 0xFFFFA5FF; break;
-      case Doctor::Logt::INFO:    color = 0xFFFFFFFF; break;
-      }
-      ui.MediaText("font.ui", (const char*)log.msg.data, color);
-    });
+    // print lsp diagnostics
+    for (UZ i = 0; i < app->lsp_client->diagnostics.Count(); i++) {
+      const LspDiagnostic &diag = *app->lsp_client->diagnostics.Get(i);
+      char diagnostic[1024];
+      snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %.*s",
+       diag.line_start + 1, diag.line_end + 1, (int)diag.msg.size, diag.msg.data);
+      ui.MediaText("font.ui", diagnostic, 0xFFFFFFFF);
+    }
     break;
   case SidebarViewt::EXTENSIONS:
     if (app->ext_host.extensions_count == 0) {
@@ -279,7 +277,7 @@ void PutSidebarView(App *app, ui_builder &ui, SidebarViewt view)
   }
 }
 
-void PutSidebar(App *app, ui_builder &Builder, SidebarViewt View)
+void PutSidebar(App *app, UiBuilder &Builder, SidebarViewt View)
 {
   if (View == SidebarViewt::NONE) {
     return;
@@ -364,9 +362,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   app->font_scale = 1.0;
   app->ext_host = ExtHost::Create();
   app->ext_host.LoadDirectory("extensions"_s);
-  app->editor = Editor::Create();
-
   app->lsp_client = LspClientNew();
+  app->editor = Editor::Create(*app->lsp_client);
 
   SDL_SetWindowHitTest(app->sdl_window, HitTest, app);
 
@@ -413,7 +410,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
   }
 
   if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_S && event->key.mod & SDL_KMOD_CTRL) {
-    app->editor.Save(app->filename);
+    app->editor.Save();
   }
 
   app->editor.Event(*event, app->res.pack);
@@ -441,14 +438,8 @@ static void FlushOpenFileQueue(App *app)
 {
   MsgQuePacket packet;
   while (MsgQuePeek(app->open_file_que, packet)) {
-    Str path = MsgQuePacketToStr(packet);
-    app->strbuf.Reset();
-    app->filename = app->strbuf.AddStr(path);
-    FsRawFile file = FS_ReadRawFile(path); 
-    Str file_str = {file.data, file.size};
     app->editor.Destroy();
-    app->editor = Editor::CreateFromStr(file_str);
-    FS_FreeRawFile(&file);
+    app->editor = Editor::CreateFromFile(*app->lsp_client, MsgQuePacketToStr(packet));
     MsgQuePacketDel(packet);
   }
 }
@@ -471,7 +462,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
   app->focus.Clear();
 
-  ui_builder ui = ui_builder::BeginRoot(&app->focus, &app->res.pack, window_w/app->scale, window_h/app->scale);
+  UiBuilder ui = UiBuilder::BeginRoot(&app->focus, &app->res.pack, window_w/app->scale, window_h/app->scale);
     ui.SetPadding(1, 1);
     ui.SetBorder(0x444444FF);
     ui.BeginColumn();
@@ -480,7 +471,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
       ui.BeginRow();
         ui.SetID("titlebar");
         // HACK!!
-        app->titlebar_hash = ui.Current->Hash;
+        app->titlebar_hash = ui.current->Hash;
         ui.SetBorder(0, 0x444444FF, 0, 0);
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetAlign(0.0f, 0.5f);
@@ -562,12 +553,12 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             ui.SetBorder(0, 0x444444FF, 0, 0);
             ui.SetPadding(10, 10);
             ui.SetAlign(0.5f, 0.5f);
-            if (app->filename.data == NULL) {
+            if (app->editor.filename.data == NULL) {
               ui.MediaText("font.ui", "<scratch>", 0xFFFFFFFF);
             } else {
-              ui.MediaText("font.ui", (char*)app->filename.data, 0xFFFFFFFF);
+              ui.MediaText("font.ui", (char*)app->editor.filename.data, 0xFFFFFFFF);
             }
-            if (app->editor.IsDirty) {
+            if (app->editor.is_dirty) {
               ui.MediaText("font.ui", "(Modified)", 0xFFFFFFFF);
             }
           ui.End();
@@ -601,39 +592,39 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             ui.SetPadding(3, 3);
             ui.SetColor(0x333333FF);
             ui.SetBorder(0x444444FF, 0, 0, 0);
-            switch (app->editor.DocInfo.LineEnding) {
-            case doc_line_endings::CR:
+            switch (app->editor.doc_info.line_ending) {
+            case DocLineEndings::CR:
               ui.MediaText("font.ui", "CR", 0xCCCCCCFF);
               break;
-            case doc_line_endings::CRLF:
+            case DocLineEndings::CRLF:
               ui.MediaText("font.ui", "CRLF", 0xCCCCCCFF);
               break;
-            case doc_line_endings::LF:
+            case DocLineEndings::LF:
               ui.MediaText("font.ui", "LF", 0xCCCCCCFF);
               break;
-            case doc_line_endings::UNKNOWN:
+            case DocLineEndings::UNKNOWN:
               ui.MediaText("font.ui", "UNK", 0xCCCCCCFF);
               break;
             }
             ui.MediaText("font.ui", "  |  ", 0xCCCCCCFF);
-            switch (app->editor.DocInfo.IndentStyle) {
-            case doc_indent_style::TABS:
+            switch (app->editor.doc_info.indent_style) {
+            case DocIndentStyle::TABS:
               ui.MediaText("font.ui", "TABS", 0xCCCCCCFF);
               break;
-            case doc_indent_style::SPACES:
+            case DocIndentStyle::SPACES:
               {
                 char buf[32];
-                snprintf(buf, 32, "SPACES %u", app->editor.DocInfo.IndentSize);
+                snprintf(buf, 32, "SPACES %u", app->editor.doc_info.indent_size);
                 ui.MediaText("font.ui", buf, 0xCCCCCCFF);
               }
               break;
-            case doc_indent_style::UNKNOWN:
+            case DocIndentStyle::UNKNOWN:
               ui.MediaText("font.ui", "UNKNOWN", 0xCCCCCCFF);
               break;
             }
             ui.MediaText("font.ui", "  |  ", 0xCCCCCCFF);
             char buf[32];
-            snprintf(buf, 32, "line: %u | col: %u", app->editor.Cursor.line+1, app->editor.Cursor.column+1);
+            snprintf(buf, 32, "line: %u | col: %u", app->editor.cursor.line+1, app->editor.cursor.column+1);
             ui.MediaText("font.ui", buf, 0xCCCCCCFF);
           ui.End();
         ui.End();
@@ -658,7 +649,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     AddCommandFromLayoutResult(&GraphicsBuilder, obj);
 
     if (obj->element->ID.Equals("editor"_s)) {
-      app->editor.IsHovered = app->focus.IsHovered(obj->element->Hash);
+      app->editor.is_hovered = app->focus.IsHovered(obj->element->Hash);
       app->editor.SetRect(obj->rect);
       app->editor.Draw(GraphicsBuilder, app->res.pack);
     }   
@@ -683,6 +674,7 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 {
   App *app = (App *)appstate;
 
+  MsgQuePreDel(app->open_file_que);
   MsgQueDel(app->open_file_que);
   app->ext_host.Destroy();
 

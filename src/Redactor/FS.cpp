@@ -79,10 +79,10 @@ FsEntryList FS_ListDir(Str path)
     }
 
     list.entries = (FsEntry*)realloc(list.entries, (list.count + 1) * sizeof(FsEntry));
-    size_t max = strlen(path) + strlen(entry->d_name) + 2;
+    size_t max = path.size + strlen(entry->d_name) + 2;
     list.entries[list.count].path = (char *)malloc(max);
-    snprintf(list.Entries[list.count].path, max, "%s/%s", path_, entry->d_name);
-    list.entries[list.count].is_dir = FS_IsDir(list.entries[list.count].path);
+    snprintf(list.entries[list.count].path, max, "%.*s/%s", (int)path.size, path.data, entry->d_name);
+    list.entries[list.count].is_dir = FS_IsDir(Str::FromCStr(list.entries[list.count].path));
     list.count++;
   }
 

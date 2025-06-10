@@ -18,7 +18,7 @@ struct ResPackFile
   };
 
   bool is_sub_image;
-  rect clip_rect;
+  Rect clip_rect;
   Type type;
   Str id;
   Str ref_id;
@@ -32,7 +32,7 @@ struct ResourceImage
 {
   SDL_Texture *texture;
   bool trim;
-  rect clip_rect;
+  Rect clip_rect;
 };
 
 struct ResourcePack
@@ -53,7 +53,7 @@ struct ResLoader
   void Destroy();
 
   void AddImage(ConstCStr id, ConstCStr path);
-  void AddSubImage(ConstCStr id, ConstCStr ref_id, rect clip_rect);
+  void AddSubImage(ConstCStr id, ConstCStr ref_id, Rect clip_rect);
   void AddFont(ConstCStr id, ConstCStr path, F32 size);
 
   void Load(SDL_Renderer *renderer);

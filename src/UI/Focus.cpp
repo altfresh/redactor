@@ -6,10 +6,8 @@
 
 static FocusElement *GetElement(FocusManager *manager, U64 hash)
 {
-  for (U32 i = 0; i < MAX_ELEMENTS; i++)
-  {
-    if (manager->elements[i].life_count > 0 && manager->elements[i].hash == hash)
-    {
+  for (U32 i = 0; i < MAX_ELEMENTS; i++) {
+    if (manager->elements[i].life_count > 0 && manager->elements[i].hash == hash) {
       return &manager->elements[i];
     }
   }
@@ -17,7 +15,7 @@ static FocusElement *GetElement(FocusManager *manager, U64 hash)
   return NULL;
 }
 
-static bool RectContains(rect rect, I64 x, I64 y)
+static bool RectContains(Rect rect, I64 x, I64 y)
 {
   return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
 }
@@ -31,32 +29,28 @@ FocusManager FocusManager::Create()
 
 void FocusManager::Clear()
 {
-  for (U32 i = 0; i < MAX_ELEMENTS; i++)
-  {
-    if (elements[i].life_count > 0)
-    {
+  for (U32 i = 0; i < MAX_ELEMENTS; i++) {
+    if (elements[i].life_count > 0) {
       elements[i].life_count--;
     }
   }
 }
 
-void FocusManager::SetScrollDirection(U64 Hash, ScrollDirection Direction)
+void FocusManager::SetScrollDirection(U64 hash, ScrollDirection direction)
 {
-  FocusElement *element = GetElement(this, Hash);
-  if (element)
-  {
-    element->scroll_direction = Direction;
+  FocusElement *element = GetElement(this, hash);
+  if (element) {
+    element->scroll_direction = direction;
   }
 }
 
-void FocusManager::AddElement(U64 Hash, rect Rect)
+void FocusManager::AddElement(U64 hash, Rect rect)
 {
   clicked_element_hash = 0;
 
-  FocusElement *Element = GetElement(this, Hash);
-  if (Element)
-  {
-    Element->rect = Rect;
+  FocusElement *element = GetElement(this, hash);
+  if (element) {
+    element->rect = rect;
     return;
   }
 
@@ -65,26 +59,26 @@ void FocusManager::AddElement(U64 Hash, rect Rect)
     if (elements[i].life_count == 0)
     {
       elements[i] = {};
-      elements[i].hash = Hash;
-      elements[i].rect = Rect;
+      elements[i].hash = hash;
+      elements[i].rect = rect;
       elements[i].life_count = 2;
       return;
     }
   }
 }
 
-void FocusManager::EventMouseMove(int X, int Y)
+void FocusManager::EventMouseMove(I32 x, I32 y)
 {
-  mouse_x = X;
-  mouse_y = Y;
+  mouse_x = x;
+  mouse_y = y;
 
   for (U32 i = 0; i < MAX_ELEMENTS; i++)
   {
-    FocusElement *Element = &elements[i];
-    if (Element->life_count > 0 && RectContains(Element->rect, mouse_x, mouse_y))
+    FocusElement *element = &elements[i];
+    if (element->life_count > 0 && RectContains(element->rect, mouse_x, mouse_y))
     {
-      Element->is_hovered = true;
-      hovered_element_hash = Element->hash;
+      element->is_hovered = true;
+      hovered_element_hash = element->hash;
     }
   }
 }
@@ -101,54 +95,48 @@ void FocusManager::EventMouseUp()
   pressed_element_hash = 0;
 }
 
-void FocusManager::EventMouseWheel(F32 Delta)
+void FocusManager::EventMouseWheel(F32 delta)
 {
-  FocusElement *Element = GetElement(this, hovered_element_hash);
-  if (Element)
-  {
-    if (Element->scroll_direction == ScrollDirection::Vertical)
-    {
-      Element->rect.y += Delta;
-    }
-    else if (Element->scroll_direction == ScrollDirection::Horizontal)
-    {
-      Element->rect.x += Delta;
+  FocusElement *element = GetElement(this, hovered_element_hash);
+  if (element) {
+    if (element->scroll_direction == ScrollDirection::VERTICAL) {
+      element->rect.y += delta;
+    } else if (element->scroll_direction == ScrollDirection::HORIZONTAL) {
+      element->rect.x += delta;
     }
   }
 }
 
-U64 FocusManager::GetImmediateHoverHash(Vector2d Pos)
+U64 FocusManager::GetImmediateHoverHash(Vector2d pos)
 {
-  U64 Hash = 0;
+  U64 hash = 0;
 
-  for (U32 i = 0; i < MAX_ELEMENTS; i++)
-  {
-    FocusElement *Element = &elements[i];
-    if (Element->life_count > 0 && RectContains(Element->rect, Pos.x, Pos.y))
-    {
-      Hash = Element->hash;
+  for (U32 i = 0; i < MAX_ELEMENTS; i++) {
+    FocusElement *element = &elements[i];
+    if (element->life_count > 0 && RectContains(element->rect, pos.x, pos.y)) {
+      hash = element->hash;
     }
   }
 
-  return Hash;
+  return hash;
 }
 
-bool FocusManager::IsHovered(U64 Hash)
+bool FocusManager::IsHovered(U64 hash)
 {
-  return hovered_element_hash == Hash;
+  return hovered_element_hash == hash;
 }
 
-bool FocusManager::IsFocused(U64 Hash)
+bool FocusManager::IsFocused(U64 hash)
 {
-  return focused_element_hash == Hash;
+  return focused_element_hash == hash;
 }
 
-bool FocusManager::IsClicked(U64 Hash)
+bool FocusManager::IsClicked(U64 hash)
 {
-  return clicked_element_hash == Hash;
+  return clicked_element_hash == hash;
 }
 
-bool FocusManager::IsPressed(U64 Hash)
+bool FocusManager::IsPressed(U64 hash)
 {
-  return pressed_element_hash == Hash;
+  return pressed_element_hash == hash;
 }

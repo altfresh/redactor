@@ -50,7 +50,7 @@ void GfxBuilder::Free()
   FreeGraphicsBuffer(&buffer);
 }
 
-void GfxBuilder::AddText(Str font, Str text, rgba color, rect rect)
+void GfxBuilder::AddText(Str font, Str text, Rgba color, Rect rect)
 {
   GfxCmd cmd = {};
   cmd.type = GfxCmd::Type::TEXT;
@@ -61,7 +61,7 @@ void GfxBuilder::AddText(Str font, Str text, rgba color, rect rect)
   AddGraphicsCommand(&buffer, cmd);
 }
 
-void GfxBuilder::AddRect(rgba color, rect rect)
+void GfxBuilder::AddRect(Rgba color, Rect rect)
 {
   GfxCmd command = {};
   command.type = GfxCmd::Type::RECT;
@@ -70,7 +70,7 @@ void GfxBuilder::AddRect(rgba color, rect rect)
   AddGraphicsCommand(&buffer, command);
 }
 
-void GfxBuilder::AddRectLine(rgba color, rect rect)
+void GfxBuilder::AddRectLine(Rgba color, Rect rect)
 {
   GfxCmd command = {};
   command.type = GfxCmd::Type::RECT_LINE;
@@ -79,7 +79,7 @@ void GfxBuilder::AddRectLine(rgba color, rect rect)
   AddGraphicsCommand(&buffer, command);
 }
 
-void GfxBuilder::AddImage(Str resource_path, rect dest_rect, rgba color)
+void GfxBuilder::AddImage(Str resource_path, Rect dest_rect, Rgba color)
 {
   GfxCmd command = {};
   command.type = GfxCmd::Type::IMAGE;
@@ -89,7 +89,7 @@ void GfxBuilder::AddImage(Str resource_path, rect dest_rect, rgba color)
   AddGraphicsCommand(&buffer, command);
 }
 
-void GfxBuilder::BeginClip(rect rect)
+void GfxBuilder::BeginClip(Rect rect)
 {
   GfxCmd command = {};
   command.type = GfxCmd::Type::CLIP;
@@ -126,7 +126,7 @@ void GfxRenderer::Resize()
   cache.Resize((F32)width, (F32)height);
 }
 
-static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, rect region)
+static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, Rect region)
 {
   SDL_Renderer *renderer = gfx->renderer;
   TTF_TextEngine *TextEngine = gfx->text_engine;
@@ -241,7 +241,7 @@ void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
   }
 
   SDL_SetRenderTarget(renderer, target);
-  cache.Swap([&](U64 hash, rect rect){
+  cache.Swap([&](U64 hash, Rect rect){
     _DrawRegion(this, buffer, Res, rect);
   });
   SDL_SetRenderTarget(renderer, NULL);

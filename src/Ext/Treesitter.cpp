@@ -5,11 +5,11 @@
 extern "C" 
 const TSLanguage *tree_sitter_cpp(void);
 
-auto TypeToColor(const char *type) -> rgba
+auto TypeToColor(const char *type) -> Rgba
 {
-  rgba colors = 0xFFFFFFFF;
+  Rgba colors = 0xFFFFFFFF;
 
-  auto Choose = [&](const char *s, rgba c){
+  auto Choose = [&](const char *s, Rgba c){
     if (strcmp(type, s) == 0) {
       colors = c;
       return true;

@@ -25,7 +25,7 @@ struct LayoutTableTest
   void Create(UZ width, UZ height);
   /* returns the index of the new element */
   UZ Put(Vector2d size);
-  rect *GetRects();
+  Rect *GetRects();
   void Destroy();
 };
 
@@ -37,8 +37,8 @@ struct FlexDimension2d
 
 struct LayoutResultObj
 {
-  rect rect;
-  ui_builder_element *element;
+  Rect rect;
+  UiBuilderElement *element;
   FlexDimension2d size;
   LayoutResultObj *child;
   LayoutResultObj *next;

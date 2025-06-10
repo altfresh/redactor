@@ -22,11 +22,13 @@ struct MsgQue
 
 /* TODO: Maybe it makes sense to convert this to methods */
 auto MsgQueNew() -> MsgQue*;
+auto MsgQuePreDel(MsgQue *que) -> void;
 auto MsgQueDel(MsgQue *que) -> void;
 
 auto MsgQueSend(MsgQue *que, MsgQuePacket packet) -> void;
 /* returns true if should continue listening, otherwise, stop the queue */
 auto MsgQueWait(MsgQue *que, MsgQuePacket &packet) -> bool;
+auto MsgQueIsAlive(MsgQue *que) -> bool;
 /* returns true if there was a message in the queue */
 auto MsgQuePeek(MsgQue *que, MsgQuePacket &packet) -> bool;
 

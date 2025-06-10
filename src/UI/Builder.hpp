@@ -18,43 +18,43 @@ struct UiDimension
     F32 Value;
 };
 
-enum class ui_layout_type
+enum class UiLayoutType
 {
     Row, Column, Table, Screen
 };
 
-enum class ui_media_type
+enum class UiMediaType
 {
     None,
     Text,
     Image
 };
 
-struct ui_builder_element
+struct UiBuilderElement
 {
-    ui_layout_type LayoutType;
+    UiLayoutType LayoutType;
     UZ Columns;
     UZ Rows;
     UiDimension W;
     UiDimension H;
-    ui_builder_element *Parent;
-    ui_builder_element *Child;
-    ui_builder_element *Next;
+    UiBuilderElement *Parent;
+    UiBuilderElement *Child;
+    UiBuilderElement *Next;
     F32 PaddingX;
     F32 PaddingY;
     F32 AlignX;
     F32 AlignY;
     bool Clip;
 
-    rgba Color;
+    Rgba Color;
 
     // TODO: For borders, doesn't look very nice though
-    rgba ColorTop;
-    rgba ColorBottom;
-    rgba ColorLeft;
-    rgba ColorRight;
+    Rgba ColorTop;
+    Rgba ColorBottom;
+    Rgba ColorLeft;
+    Rgba ColorRight;
 
-    ui_media_type MediaType;
+    UiMediaType MediaType;
     F32 MediaSize;
     Str ID;
     Str Resource;
@@ -65,21 +65,21 @@ struct ui_builder_element
 
 struct UiBuilderResult
 {
-    ui_builder_element *Root;
-    ui_builder_element *Elements;
-    UZ ElementCount;
-    StrBuf StrBuf;
+    UiBuilderElement *root;
+    UiBuilderElement *elements;
+    UZ element_count;
+    StrBuf strbuf;
 };
 
-struct ui_builder
+struct UiBuilder
 {
-    ResourcePack *Res;
-    FocusManager *Focus;
-    UiBuilderResult Result;
-    ui_builder_element *Current;
+    ResourcePack *res;
+    FocusManager *focus;
+    UiBuilderResult result;
+    UiBuilderElement *current;
 
     // Element creation
-    static ui_builder BeginRoot(FocusManager *Focus, ResourcePack *Res, F32 Width, F32 Height);
+    static UiBuilder BeginRoot(FocusManager *Focus, ResourcePack *Res, F32 Width, F32 Height);
     void BeginRow();
     void BeginColumn();
     void BeginTable(UZ Columns, UZ Rows);
@@ -94,9 +94,9 @@ struct ui_builder
     void SetDims(UiDimension W, UiDimension H);
     void SetAlign(F32 X, F32 Y);
     void SetID(ConstCStr ID);
-    void SetBorder(rgba ColorTop, rgba ColorBottom, rgba ColorLeft, rgba ColorRight);
-    void SetBorder(rgba Color);
-    void SetColor(rgba Color);
+    void SetBorder(Rgba ColorTop, Rgba ColorBottom, Rgba ColorLeft, Rgba ColorRight);
+    void SetBorder(Rgba Color);
+    void SetColor(Rgba Color);
     void SetClip(bool Clip);
 
     // Focus
@@ -110,14 +110,14 @@ struct ui_builder
     UiDimension DimProp(F32 Value);
     UiDimension DimAuto();
 
-    void MediaImage(ConstCStr Resource, F32 Size, rgba Color = 0xFFFFFFFF);
-    void MediaText(ConstCStr Resource, ConstCStr Text, rgba Color);
+    void MediaImage(ConstCStr Resource, F32 Size, Rgba Color = 0xFFFFFFFF);
+    void MediaText(ConstCStr Resource, ConstCStr Text, Rgba Color);
 
     UiBuilderResult Leak();
 
     void Free();
 };
 
-void PrintElement(ui_builder_element *Element, int Indent = 0);
+void PrintElement(UiBuilderElement *Element, int Indent = 0);
 
 #endif // BUILDER_HPP

@@ -1,99 +1,99 @@
 #include "TextEngine/TextLayout.hpp"
 
-void FindSubLines(Vec<sub_line> &SubLines, Vec<inline_object> &Objects, F32 MaxWidth)
+void FindSubLines(Vec<SubLine> &sub_lines, Vec<InlineObject> &objects, F32 max_width)
 {
-    I32 Line = 0;
-    I32 SubLineIndexStart = 0;
-    F32 CurrentX = 0;
-    F32 LineHeight = 0;
-    F32 OffsetY = 0;
+    I32 line = 0;
+    I32 sub_line_index_start = 0;
+    F32 current_x = 0;
+    F32 line_height = 0;
+    F32 offset_y = 0;
 
-    for (I32 I = 0; I < Objects.Count(); I++)
+    for (I32 i = 0; i < objects.Count(); i++)
     {
-        inline_object &Object = *Objects.Get(I);
-        bool Overflow = CurrentX + Object.Size.x > MaxWidth;
+        InlineObject &object = *objects.Get(i);
+        bool overflow = current_x + object.size.x > max_width;
 
-        if (Overflow)
+        if (overflow)
         {
-            if (LineHeight > 0)
+            if (line_height > 0)
             {
-                SubLines.Append(sub_line{LineHeight, CurrentX, OffsetY});
-                Line++;
-                SubLineIndexStart = I;
-                CurrentX = 0;
-                OffsetY += LineHeight;
-                LineHeight = 0;
+                sub_lines.Append(SubLine{line_height, current_x, offset_y});
+                line++;
+                sub_line_index_start = i;
+                current_x = 0;
+                offset_y += line_height;
+                line_height = 0;
             }
 
-            LineHeight = Math::Max(LineHeight, Object.Size.y);
-            CurrentX += Object.Size.x;
-            Object.SubLine = Line;
-            Object.SubLineIndex = I - SubLineIndexStart;
+            line_height = Math::Max(line_height, object.size.y);
+            current_x += object.size.x;
+            object.sub_line = line;
+            object.sub_line_index = i - sub_line_index_start;
         }
         else
         {
-            LineHeight = Math::Max(LineHeight, Object.Size.y);
-            CurrentX += Object.Size.x;
-            Object.SubLine = Line;
-            Object.SubLineIndex = I - SubLineIndexStart;
+            line_height = Math::Max(line_height, object.size.y);
+            current_x += object.size.x;
+            object.sub_line = line;
+            object.sub_line_index = i - sub_line_index_start;
         }
     }
-    
-    SubLines.Append(sub_line{LineHeight, CurrentX, OffsetY});
+
+    sub_lines.Append(SubLine{line_height, current_x, offset_y});
 }
 
-void PositionObjects(Vec<inline_object> &Objects, Vec<sub_line> &SubLines)
+void PositionObjects(Vec<InlineObject> &objects, Vec<SubLine> &sub_lines)
 {
-    I32 LastSubLineIndex = 0;
-    F32 CurrentX = 0;
+    I32 last_sub_line_index = 0;
+    F32 current_x = 0;
 
-    for (I32 I = 0; I < Objects.Count(); I++)
+    for (I32 i = 0; i < objects.Count(); i++)
     {
-        inline_object &Object = *Objects.Get(I);
-        sub_line &SubLine = *SubLines.Get(Object.SubLine);
-        if (Object.SubLine != LastSubLineIndex)
+        InlineObject &object = *objects.Get(i);
+        SubLine &sub_line = *sub_lines.Get(object.sub_line);
+        if (object.sub_line != last_sub_line_index)
         {
-            CurrentX = 0;
-            LastSubLineIndex = Object.SubLine;
+            current_x = 0;
+            last_sub_line_index = object.sub_line;
         }
-        Object.Position.x = CurrentX;
-        Object.Position.y = SubLine.OffsetY + (SubLine.Height - Object.Size.y);
-        CurrentX += Object.Size.x;
+        object.position.x = current_x;
+        object.position.y = sub_line.offset_y + (sub_line.height - object.size.y);
+        current_x += object.size.x;
     }
 }
 
-Vector2d GetBaseContainerSize(Vec<sub_line> &SubLines)
+Vector2d GetBaseContainerSize(Vec<SubLine> &sub_lines)
 {
-    F32 Width = 0;
-    F32 Height = 0;
+    F32 width = 0;
+    F32 height = 0;
 
-    for (I32 I = 0; I < SubLines.Count(); I++)
+    for (I32 i = 0; i < sub_lines.Count(); i++)
     {
-        sub_line &SubLine = *SubLines.Get(I);
-        Width = Math::Max(Width, SubLine.Width);
-        Height += SubLine.Height;
+        SubLine &sub_line = *sub_lines.Get(i);
+        width = Math::Max(width, sub_line.width);
+        height += sub_line.height;
     }
 
-    return {Width, Height};
+    return {width, height};
 }
 
-inline_layout LineLayout(Vec<inline_object> &Objects, F32 MaxWidth)
+InlineLayout LineLayout(Vec<InlineObject> &objects, F32 max_width)
 {
-    inline_layout Result = { };
+    InlineLayout result = { };
 
-    Vec<sub_line> SubLines = Vec<sub_line>::Create();
-    FindSubLines(SubLines, Objects, MaxWidth);
-    Result.Size = GetBaseContainerSize(SubLines);
-    PositionObjects(Objects, SubLines);
+    Vec<SubLine> sub_lines = Vec<SubLine>::Create();
+    FindSubLines(sub_lines, objects, max_width);
+    result.size = GetBaseContainerSize(sub_lines);
+    PositionObjects(objects, sub_lines);
 
-    Result.Objects = Objects;
-    Result.SubLines = SubLines;
-    return Result;
+    result.objects = objects;
+    result.sub_lines = sub_lines;
+    return result;
 }
 
-void inline_layout::Destroy()
+void InlineLayout::Destroy()
 {
-    Objects.Destroy();
-    SubLines.Destroy();
+    objects.Destroy();
+    sub_lines.Destroy();
 }
 
