@@ -2,6 +2,7 @@
 #define REDACTOR_LSP_CLIENT_HPP
 
 #include "Basics/StrBuf.hpp"
+#include "LSP/JsonRpc.hpp"
 #include "LSP/MsgQue.hpp"
 #include <SDL3/SDL_process.h>
 
@@ -10,24 +11,6 @@ enum class LspState
   INIT_WAIT,
   INIT_SENT,
   INIT_DONE
-};
-
-enum class LspMsgt
-{
-  UNKNOWN,
-  INIT_REQ,
-  INIT_ACK,
-  DID_OPEN,
-  DID_CHANGE,
-  DID_CLOSE,
-  DIAGNOSTICS,
-  COMPLETION,
-};
-
-struct LspMsgId
-{
-  LspMsgt typ;
-  UZ id;
 };
 
 struct LspClientMsgFile
@@ -70,13 +53,10 @@ struct LspDiagnostic
 
 struct LspClient
 {
-  SDL_Thread *thread;
-  MsgQue *msg_in;
-  MsgQue *msg_out;
-  Vec<LspMsgId> ids;
+  JsonRpc *json_rpc;
+
   Vec<LspDiagnostic> diagnostics;
   StrBuf strbuf;
-  UZ id_last;
   UZ file_version;
   LspState state;
 };

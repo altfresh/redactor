@@ -62,6 +62,10 @@ Put changelogs into `doc/Changelog.MD`, but this might be temporary.
 
 **TODO: Currently I need to re-design how I manage memory and resources, this isn't a big priority, but something to consider when the project starts to get within ~10k line area.**
 
+## Guidelines
+
+- Prefer to not have management procedures: Unless re-creating the object will take a big performance hit, it's almost always better to create a new instance instead, avoids a lot of errors with mutability.
+
 ## Handling tasks
 
 Assign GitHub issues before solving them, if it doesn't exist, create it, and assign to yourself. You can use `todo.txt` as a local scratchpad to track local progress, this file is in gitignore by default. 

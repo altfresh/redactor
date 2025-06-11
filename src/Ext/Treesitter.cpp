@@ -53,8 +53,8 @@ auto ConsTokenListRec(TokenListCons &cons, TSNode node) -> void
 
     // Insert a blank before last one
     {
-      TextSeg *last = cons.segs.list.Get(cons.segs.list.Count()-1);
-      BufferRange range = {last->range.to, token.range.from};
+      TextSeg &last = cons.segs.list.Get(cons.segs.list.Count()-1);
+      BufferRange range = {last.range.to, token.range.from};
 
       if (!Buffer::RangeEmpty(range)) {
         // HACK!

@@ -11,318 +11,296 @@
 
 UiBuilderResult AllocResultMalloc()
 {
-    UiBuilderResult Result = {};
-    Result.elements = (UiBuilderElement *)malloc(sizeof(UiBuilderElement) * UI_BUILDER_ELEMENT_COUNT);
-    Result.strbuf = StrBuf::Create(1<<16);
-    return Result;
+  UiBuilderResult result = {};
+  result.elements = (UiBuilderElement *)malloc(sizeof(UiBuilderElement) * UI_BUILDER_ELEMENT_COUNT);
+  result.strbuf = StrBuf::Create(1<<16);
+  return result;
 }
 
-UiBuilderElement *AllocElement(UiBuilderResult *Result)
+UiBuilderElement *AllocElement(UiBuilderResult *result)
 {
-    assert(Result->element_count < UI_BUILDER_ELEMENT_COUNT);
-    UiBuilderElement *Element = &Result->elements[Result->element_count++];
-    return Mem::Zero(Element);
+  assert(result->element_count < UI_BUILDER_ELEMENT_COUNT);
+  UiBuilderElement *Element = &result->elements[result->element_count++];
+  return Mem::Zero(Element);
 }
 
-UiBuilderElement *EnterElement(UiBuilder *Builder)
+UiBuilderElement *EnterElement(UiBuilder *builder)
 {
-    UiBuilderElement *Element = AllocElement(&Builder->result);
-    if (Builder->current != nullptr)
-    {
-        Element->Parent = Builder->current;
-        // Child
-        if (Builder->current->Child == nullptr)
-        {
-            Builder->current->Child = Element;
-        }
-        else 
-        {
-            UiBuilderElement *Current = Builder->current->Child;
-            while (Current->Next != nullptr)
-            {
-                Current = Current->Next;
-            }
-            Current->Next = Element;
-        }
+  UiBuilderElement *Element = AllocElement(&builder->result);
+  if (builder->current != nullptr) {
+    Element->parent = builder->current;
+    // Child
+    if (builder->current->child == nullptr) {
+      builder->current->child = Element;
+    } else {
+      UiBuilderElement *Current = builder->current->child;
+      while (Current->next != nullptr) {
+        Current = Current->next;
+      }
+      Current->next = Element;
     }
-    else 
-    {
-        Builder->result.root = Element;
-    }
-    Builder->current = Element;
-    return Element;
+  } else {
+    builder->result.root = Element;
+  }
+  builder->current = Element;
+  return Element;
 }
 
-void ExitElement(UiBuilder *Builder)
+void ExitElement(UiBuilder *builder)
 {
-    assert(Builder->current != nullptr);
-    Builder->current = Builder->current->Parent;
+  assert(builder->current != nullptr);
+  builder->current = builder->current->parent;
 }
 
-UiBuilder UiBuilder::BeginRoot(FocusManager *Focus, ResourcePack *Res, F32 W, F32 H)
+UiBuilder UiBuilder::BeginRoot(FocusManager *focus, ResourcePack *res, F32 w, F32 h)
 {
-    UiBuilder Builder = {};
-    Builder.result = AllocResultMalloc();
-    Builder.res = Res;
-    Builder.focus = Focus;
-    UiBuilderElement *Root = EnterElement(&Builder);
-    Root->Hash = Fnv64::HashInit();
-    Root->W = Builder.DimPx(W);
-    Root->H = Builder.DimPx(H);
-    Root->LayoutType = UiLayoutType::Row;
-    return Builder;
+  UiBuilder builder = {};
+  builder.result = AllocResultMalloc();
+  builder.res = res;
+  builder.focus = focus;
+  UiBuilderElement *root = EnterElement(&builder);
+  root->hash = Fnv64::HashInit();
+  root->w = builder.DimPx(w);
+  root->h = builder.DimPx(h);
+  root->layout_type = UiLayoutType::ROW;
+  return builder;
 }
 
 void UiBuilder::BeginRow()
 {
-    UiBuilderElement *Element = EnterElement(this);
-    Element->LayoutType = UiLayoutType::Row;
+  UiBuilderElement *element = EnterElement(this);
+  element->layout_type = UiLayoutType::ROW;
 }
 
 void UiBuilder::BeginColumn()
 {
-    UiBuilderElement *Element = EnterElement(this);
-    Element->LayoutType = UiLayoutType::Column;
+  UiBuilderElement *element = EnterElement(this);
+  element->layout_type = UiLayoutType::COLUMN;
 }
 
-void UiBuilder::BeginTable(UZ Columns, UZ Rows)
+void UiBuilder::BeginTable(UZ columns, UZ rows)
 {
-    UiBuilderElement *Element = EnterElement(this);
-    Element->LayoutType = UiLayoutType::Table;
-    Element->Columns = Columns;
-    Element->Rows = Rows;
+  UiBuilderElement *element = EnterElement(this);
+  element->layout_type = UiLayoutType::TABLE;
+  element->columns = columns;
+  element->rows = rows;
 }
 
 void UiBuilder::BeginScreen()
 {
-    UiBuilderElement *Element = EnterElement(this);
-    Element->LayoutType = UiLayoutType::Screen;
+  UiBuilderElement *element = EnterElement(this);
+  element->layout_type = UiLayoutType::SCREEN;
 }
 
 void UiBuilder::End()
 {
-    ExitElement(this);
+  ExitElement(this);
 }
 
 void UiBuilder::Spring(F32 Power)
 {
-    BeginRow();
-    SetDims(DimProp(Power), DimProp(Power));
-    End();
+  BeginRow();
+  SetDims(DimProp(Power), DimProp(Power));
+  End();
 }
 
-void UiBuilder::SetDims(UiDimension W, UiDimension H)
+void UiBuilder::SetDims(UiDimension w, UiDimension h)
 {
-    assert(current != nullptr);
-    current->W = W;
-    current->H = H;
+  assert(current != nullptr);
+  current->w = w;
+  current->h = h;
 }
 
-void UiBuilder::SetPadding(F32 X, F32 Y)
+void UiBuilder::SetPadding(F32 x, F32 y)
 {
-    assert(current != nullptr);
-    current->PaddingX = X;
-    current->PaddingY = Y;
+  assert(current != nullptr);
+  current->padding_x = x;
+  current->padding_y = y;
 }
 
-void UiBuilder::SetAlign(F32 X, F32 Y)
+void UiBuilder::SetAlign(F32 x, F32 y)
 {
-    assert(current != nullptr);
-    current->AlignX = X;
-    current->AlignY = Y;
+  assert(current != nullptr);
+  current->align_x = x;
+  current->align_y = y;
 }
 
-void UiBuilder::SetID(ConstCStr ID)
+void UiBuilder::SetID(ConstCStr id)
 {
-    assert(current != nullptr);
-    current->ID = result.strbuf.AddCstr(ID);
-    if (current->Parent != nullptr)
-    {
-        if (current->Parent->Hash == 0)
-        {
-            current->Hash = Fnv64::HashStr(Fnv64::HashInit(), current->ID);
-        }
-        else
-        {
-            current->Hash = Fnv64::HashStr(current->Parent->Hash, current->ID);
-        }
+  assert(current != nullptr);
+  current->id = result.strbuf.AddCstr(id);
+  if (current->parent != nullptr) {
+    if (current->parent->hash == 0) {
+      current->hash = Fnv64::HashStr(Fnv64::HashInit(), current->id);
+    } else {
+      current->hash = Fnv64::HashStr(current->parent->hash, current->id);
     }
-    else
-    {
-        assert(false && "Don't set ID on root element");
-    }
+  } else {
+    assert(false && "Don't set ID on root element");
+  }
 }
 
-void UiBuilder::SetBorder(Rgba ColorTop, Rgba ColorBottom, Rgba ColorLeft, Rgba ColorRight)
+void UiBuilder::SetBorder(Rgba color_top, Rgba color_bottom, Rgba color_left, Rgba color_right)
 {
-    assert(current != nullptr);
-    current->ColorTop = ColorTop;
-    current->ColorBottom = ColorBottom;
-    current->ColorLeft = ColorLeft;
-    current->ColorRight = ColorRight;
+  assert(current != nullptr);
+  current->color_top = color_top;
+  current->color_bottom = color_bottom;
+  current->color_left = color_left;
+  current->color_right = color_right;
 }
 
-void UiBuilder::SetBorder(Rgba Color)
+void UiBuilder::SetBorder(Rgba color)
 {
-    SetBorder(Color, Color, Color, Color);
+  SetBorder(color, color, color, color);
 }
 
-void UiBuilder::SetColor(Rgba Color)
+void UiBuilder::SetColor(Rgba color)
 {
-    assert(current != nullptr);
-    current->Color = Color;
+  assert(current != nullptr);
+  current->color = color;
 }
 
-void UiBuilder::SetClip(bool Clip)
+void UiBuilder::SetClip(bool clip)
 {
-    assert(current != nullptr);
-    current->Clip = Clip;
+  assert(current != nullptr);
+  current->clip = clip;
 }
 
 bool UiBuilder::IsHovered()
 {
-    return focus->IsHovered(current->Hash);
+  return focus->IsHovered(current->hash);
 }
 
 bool UiBuilder::IsFocused()
 {
-    return focus->IsFocused(current->Hash);
+  return focus->IsFocused(current->hash);
 }
 
 bool UiBuilder::IsClicked()
 {
-    return focus->IsClicked(current->Hash);
+  return focus->IsClicked(current->hash);
 }
 
 bool UiBuilder::IsPressed()
 {
-    return focus->IsPressed(current->Hash);
+  return focus->IsPressed(current->hash);
 }
 
-UiDimension UiBuilder::DimPx(F32 Value)
+UiDimension UiBuilder::DimPx(F32 value)
 {
-    UiDimension Dimension = {};
-    Dimension.Type = UiDimension::type::Px;
-    Dimension.Value = Value;
-    return Dimension;
+  UiDimension dimension = {};
+  dimension.Type = UiDimension::type::PX;
+  dimension.Value = value;
+  return dimension;
 }
 
-UiDimension UiBuilder::DimProp(F32 Value)
+UiDimension UiBuilder::DimProp(F32 value)
 {
-    UiDimension Dimension = {};
-    Dimension.Type = UiDimension::type::Proportion;
-    Dimension.Value = Value;
-    return Dimension;
+  UiDimension dimension = {};
+  dimension.Type = UiDimension::type::PROPORTION;
+  dimension.Value = value;
+  return dimension;
 }
 
 UiDimension UiBuilder::DimAuto()
 {
-    UiDimension Dimension = {};
-    Dimension.Type = UiDimension::type::Auto;
-    return Dimension;
+  UiDimension dimension = {};
+  dimension.Type = UiDimension::type::AUTO;
+  return dimension;
 }
 
-UiBuilderElement *PlaceMedia(UiBuilder *Builder, UiMediaType MediaType, ConstCStr Resource, F32 W, F32 H)
+UiBuilderElement *PlaceMedia(UiBuilder *builder, UiMediaType media_type, ConstCStr resource, F32 w, F32 h)
 {
-    Builder->BeginRow();
-    UiBuilderElement *Element = Builder->current;
-    Builder->SetDims(Builder->DimPx(W), Builder->DimPx(H));
-    Element->Resource = Str::FromCStr(Resource);
-    Element->MediaType = MediaType;
-    Builder->End();
-    return Element;
+  builder->BeginRow();
+  UiBuilderElement *element = builder->current;
+  builder->SetDims(builder->DimPx(w), builder->DimPx(h));
+  element->resource = Str::FromCStr(resource);
+  element->media_type = media_type;
+  builder->End();
+  return element;
 }
 
-void UiBuilder::MediaImage(ConstCStr Resource, F32 Size, Rgba Color)
+void UiBuilder::MediaImage(ConstCStr resource, F32 size, Rgba color)
 {
-    ResourceImage *Image = res->GetImage(Str::FromCStr(Resource));
-    assert(Image != nullptr);
+  ResourceImage *image = res->GetImage(Str::FromCStr(resource));
+  assert(image != nullptr);
 
-    F32 W = 0;
-    F32 H = 0;
-    if (Image->trim)
-    {
-        W = Image->clip_rect.w;
-        H = Image->clip_rect.h;
-    }
-    else
-    {
-        SDL_GetTextureSize(Image->texture, &W, &H);
-    }
+  F32 w = 0;
+  F32 h = 0;
+  if (image->trim) {
+    w = image->clip_rect.w;
+    h = image->clip_rect.h;
+  } else {
+    SDL_GetTextureSize(image->texture, &w, &h);
+  }
 
-    F32 Tw = Size;
-    F32 Th = H / W * Size;
+  F32 tw = size;
+  F32 th = h / w * size;
 
-    UiBuilderElement *Element = PlaceMedia(this, UiMediaType::Image, Resource, Tw, Th);
-    Element->Color = Color;
+  UiBuilderElement *element = PlaceMedia(this, UiMediaType::IMAGE, resource, tw, th);
+  element->color = color;
 }
 
-void UiBuilder::MediaText(ConstCStr Resource, ConstCStr Text, Rgba Color)
+void UiBuilder::MediaText(ConstCStr resource, ConstCStr text, Rgba color)
 {
-    TTF_Font *Font = res->GetFont(Str::FromCStr(Resource));
-    assert(Font != nullptr);
+  TTF_Font *font = res->GetFont(Str::FromCStr(resource));
+  assert(font != nullptr);
 
-    int W;
-    TTF_MeasureString(Font, Text, 0, 0, &W, nullptr);
-    UiBuilderElement *Element = PlaceMedia(this, UiMediaType::Text, Resource, W, TTF_GetFontHeight(Font));
-    Element->Color = Color;
-    Element->Text = result.strbuf.AddCstr(Text);
+  int w;
+  TTF_MeasureString(font, text, 0, 0, &w, nullptr);
+  UiBuilderElement *element = PlaceMedia(this, UiMediaType::TEXT, resource, w, TTF_GetFontHeight(font));
+  element->color = color;
+  element->text = result.strbuf.AddCstr(text);
 }
 
 UiBuilderResult UiBuilder::Leak()
 {
-    if (current != nullptr)
-    {
-        assert(false && "Unclosed element somewhere");
-    }
+  if (current != nullptr) {
+    assert(false && "Unclosed element somewhere");
+  }
 
-    return result;
+  return result;
 }
 
-void PrintElement(UiBuilderElement *Element, int Indent)
+void PrintElement(UiBuilderElement *element, int indent)
 {
-    if (Element == nullptr)
-    {
-        return;
-    }
+  if (element == nullptr) {
+    return;
+  }
 
-    for (int i = 0; i < Indent; i++)
-    {
-        printf("  ");
-    }
+  for (int i = 0; i < indent; i++) {
+    printf("  ");
+  }
 
-    switch (Element->LayoutType)
-    {
-        case UiLayoutType::Row:
-            printf("Row");
-            break;
-        case UiLayoutType::Column:
-            printf("Column");
-            break;
-        case UiLayoutType::Screen:
-            printf("Screen");
-            break;
-        case UiLayoutType::Table:
-            printf("Table %zux%zu", Element->Columns, Element->Rows);
-            break;
-    }
+  switch (element->layout_type) {
+  case UiLayoutType::ROW:
+    printf("Row");
+    break;
+  case UiLayoutType::COLUMN:
+    printf("Column");
+    break;
+  case UiLayoutType::SCREEN:
+    printf("Screen");
+    break;
+  case UiLayoutType::TABLE:
+    printf("Table %zux%zu", element->columns, element->rows);
+    break;
+  }
 
-    if (Element->ID.data != nullptr)
-    {
-        printf(" (%.*s)", (int)Element->ID.size, Element->ID.data);
-    }
-    printf("\n");
+  if (element->id.data != nullptr) {
+    printf(" (%.*s)", (int)element->id.size, element->id.data);
+  }
+  printf("\n");
 
-    UiBuilderElement *Current = Element->Child;
-    while (Current != nullptr)
-    {
-        PrintElement(Current, Indent + 1);
-        Current = Current->Next;
-    }
+  UiBuilderElement *current = element->child;
+  while (current != nullptr) {
+    PrintElement(current, indent + 1);
+    current = current->next;
+  }
 }
 
 void UiBuilder::Free()
 {
-    result.strbuf.Destroy();
-    free(result.elements);
+  result.strbuf.Destroy();
+  free(result.elements);
 }

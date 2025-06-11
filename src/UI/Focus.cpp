@@ -54,10 +54,8 @@ void FocusManager::AddElement(U64 hash, Rect rect)
     return;
   }
 
-  for (U32 i = 0; i < MAX_ELEMENTS; i++)
-  {
-    if (elements[i].life_count == 0)
-    {
+  for (U32 i = 0; i < MAX_ELEMENTS; i++) {
+    if (elements[i].life_count == 0) {
       elements[i] = {};
       elements[i].hash = hash;
       elements[i].rect = rect;
@@ -72,11 +70,9 @@ void FocusManager::EventMouseMove(I32 x, I32 y)
   mouse_x = x;
   mouse_y = y;
 
-  for (U32 i = 0; i < MAX_ELEMENTS; i++)
-  {
+  for (U32 i = 0; i < MAX_ELEMENTS; i++) {
     FocusElement *element = &elements[i];
-    if (element->life_count > 0 && RectContains(element->rect, mouse_x, mouse_y))
-    {
+    if (element->life_count > 0 && RectContains(element->rect, mouse_x, mouse_y)) {
       element->is_hovered = true;
       hovered_element_hash = element->hash;
     }

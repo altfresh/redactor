@@ -1,0 +1,4 @@
+# Findings
+
+- It's almost always easier to re-create something from scratch rather than have "management" functions, removes a lot of troubles with memory management and mutability. For example it's easier to create a new `Editor` instance every time you open a new file, rather than allowing it to switch the file. Almost everything changes - the scrolling, the filename, everything. Having `OpenFile` function on the instance will make it a thousand times more difficult to keep track of every single field.
+- Methods are good for objects that manage themselves but not so much for transient objects, for example layout specificaitons. 

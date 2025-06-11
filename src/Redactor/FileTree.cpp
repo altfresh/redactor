@@ -2,7 +2,7 @@
 #include "FS.hpp"
 #include <assert.h>
 
-FileTree::node *_AllocNode(FileTree *tree)
+FileTree::Node *_AllocNode(FileTree *tree)
 {
   if (tree->node_count >= 1024) {
     assert(false && "Node list is full");
@@ -11,9 +11,9 @@ FileTree::node *_AllocNode(FileTree *tree)
   return &tree->node_list[tree->node_count++];
 }
 
-FileTree::node *_AddNode(FileTree *tree, Str path, bool IsDirectory)
+FileTree::Node *_AddNode(FileTree *tree, Str path, bool IsDirectory)
 {
-  FileTree::node *node = _AllocNode(tree);
+  FileTree::Node *node = _AllocNode(tree);
   *node = {};
   node->path = tree->str_buf.AddStr(path);
   int last_slash = 0;
@@ -25,31 +25,31 @@ FileTree::node *_AddNode(FileTree *tree, Str path, bool IsDirectory)
   for (UZ i = 0; i < node->path.size; i++)
     if (node->path.data[i] == '/')
       last_slash = i;
-  node->Name = {node->path.data+last_slash+1, node->path.size-last_slash-1};
-  node->IsDirectory = IsDirectory;
+  node->name = {node->path.data+last_slash+1, node->path.size-last_slash-1};
+  node->is_directory = IsDirectory;
   return node;
 }
 
-FileTree::node *_OpenDir(FileTree *tree, Str path)
+FileTree::Node *_OpenDir(FileTree *tree, Str path)
 {
   FsEntryList list = FS_ListDir(path);
-  FileTree::node *parent = _AddNode(tree, path, true);
-  FileTree::node *current = parent->first_child;
+  FileTree::Node *parent = _AddNode(tree, path, true);
+  FileTree::Node *current = parent->first_child;
   for (UZ i = 0; i < list.count; i++) {
-    FileTree::node *Node;
+    FileTree::Node *node;
     
     if (list.entries[i].is_dir) {
-      Node = _OpenDir(tree, Str::FromCStr(list.entries[i].path));
+      node = _OpenDir(tree, Str::FromCStr(list.entries[i].path));
     } else {
-      Node = _AddNode(tree, Str::FromCStr(list.entries[i].path), list.entries[i].is_dir);
+      node = _AddNode(tree, Str::FromCStr(list.entries[i].path), list.entries[i].is_dir);
     }
 
     if (parent->first_child == nullptr) {
-      parent->first_child = Node;
+      parent->first_child = node;
     } else {
-      current->NextSibling = Node;
+      current->next_sibling = node;
     }
-    current = Node;
+    current = node;
   }
   return parent;
 }
@@ -59,7 +59,7 @@ FileTree FileTree::Open(Str Path)
   FileTree tree = {};
   tree.str_buf = StrBuf::Create(1<<17);
   tree.node_count = 0;
-  tree.node_list = (node*)malloc(sizeof(node) * 1024);
+  tree.node_list = (Node*)malloc(sizeof(Node) * 1024);
   tree.root = _OpenDir(&tree, Path);
   return tree;
 }

@@ -7,117 +7,117 @@
 #include "UI/Focus.hpp"
 struct UiDimension
 {
-    enum class type
-    {
-        Auto,
-        Px,
-        Proportion
-    };
-
-    type Type;
-    F32 Value;
+  enum class type
+  {
+    AUTO,
+    PX,
+    PROPORTION
+  };
+  
+  type Type;
+  F32 Value;
 };
 
 enum class UiLayoutType
 {
-    Row, Column, Table, Screen
+  ROW, COLUMN, TABLE, SCREEN
 };
 
 enum class UiMediaType
 {
-    None,
-    Text,
-    Image
+  NONE,
+  TEXT,
+  IMAGE
 };
 
 struct UiBuilderElement
 {
-    UiLayoutType LayoutType;
-    UZ Columns;
-    UZ Rows;
-    UiDimension W;
-    UiDimension H;
-    UiBuilderElement *Parent;
-    UiBuilderElement *Child;
-    UiBuilderElement *Next;
-    F32 PaddingX;
-    F32 PaddingY;
-    F32 AlignX;
-    F32 AlignY;
-    bool Clip;
-
-    Rgba Color;
-
-    // TODO: For borders, doesn't look very nice though
-    Rgba ColorTop;
-    Rgba ColorBottom;
-    Rgba ColorLeft;
-    Rgba ColorRight;
-
-    UiMediaType MediaType;
-    F32 MediaSize;
-    Str ID;
-    Str Resource;
-    Str Text;
-
-    U64 Hash;
+  UiLayoutType layout_type;
+  UZ columns;
+  UZ rows;
+  UiDimension w;
+  UiDimension h;
+  UiBuilderElement *parent;
+  UiBuilderElement *child;
+  UiBuilderElement *next;
+  F32 padding_x;
+  F32 padding_y;
+  F32 align_x;
+  F32 align_y;
+  bool clip;
+  
+  Rgba color;
+  
+  // TODO: For borders, doesn't look very nice though
+  Rgba color_top;
+  Rgba color_bottom;
+  Rgba color_left;
+  Rgba color_right;
+  
+  UiMediaType media_type;
+  F32 media_size;
+  Str id;
+  Str resource;
+  Str text;
+  
+  U64 hash;
 };
 
 struct UiBuilderResult
 {
-    UiBuilderElement *root;
-    UiBuilderElement *elements;
-    UZ element_count;
-    StrBuf strbuf;
+  UiBuilderElement *root;
+  UiBuilderElement *elements;
+  UZ element_count;
+  StrBuf strbuf;
 };
 
 struct UiBuilder
 {
-    ResourcePack *res;
-    FocusManager *focus;
-    UiBuilderResult result;
-    UiBuilderElement *current;
-
-    // Element creation
-    static UiBuilder BeginRoot(FocusManager *Focus, ResourcePack *Res, F32 Width, F32 Height);
-    void BeginRow();
-    void BeginColumn();
-    void BeginTable(UZ Columns, UZ Rows);
-    void BeginScreen();
-    void End();
-
-    // One offs
-    void Spring(F32 Power);
-
-    // Element properties
-    void SetPadding(F32 X, F32 Y);
-    void SetDims(UiDimension W, UiDimension H);
-    void SetAlign(F32 X, F32 Y);
-    void SetID(ConstCStr ID);
-    void SetBorder(Rgba ColorTop, Rgba ColorBottom, Rgba ColorLeft, Rgba ColorRight);
-    void SetBorder(Rgba Color);
-    void SetColor(Rgba Color);
-    void SetClip(bool Clip);
-
-    // Focus
-    bool IsHovered();
-    bool IsFocused();
-    bool IsClicked();
-    bool IsPressed();
-
-    // Dimension generators
-    UiDimension DimPx(F32 Value);
-    UiDimension DimProp(F32 Value);
-    UiDimension DimAuto();
-
-    void MediaImage(ConstCStr Resource, F32 Size, Rgba Color = 0xFFFFFFFF);
-    void MediaText(ConstCStr Resource, ConstCStr Text, Rgba Color);
-
-    UiBuilderResult Leak();
-
-    void Free();
+  ResourcePack *res;
+  FocusManager *focus;
+  UiBuilderResult result;
+  UiBuilderElement *current;
+  
+  // Element creation
+  static auto BeginRoot(FocusManager *focus, ResourcePack *res, F32 width, F32 height) -> UiBuilder;
+  auto BeginRow() -> void;
+  auto BeginColumn() -> void;
+  auto BeginTable(UZ columns, UZ rows) -> void;
+  auto BeginScreen() -> void;
+  auto End() -> void;
+  
+  // One offs
+  auto Spring(F32 power) -> void;
+  
+  // Element properties
+  auto SetPadding(F32 x, F32 y) -> void;
+  auto SetDims(UiDimension w, UiDimension h) -> void;
+  auto SetAlign(F32 x, F32 y) -> void;
+  auto SetID(ConstCStr id) -> void;
+  auto SetBorder(Rgba color_top, Rgba color_bottom, Rgba color_left, Rgba color_right) -> void;
+  auto SetBorder(Rgba color) -> void;
+  auto SetColor(Rgba color) -> void;
+  auto SetClip(bool clip) -> void;
+  
+  // Focus
+  auto IsHovered() -> bool;
+  auto IsFocused() -> bool;
+  auto IsClicked() -> bool;
+  auto IsPressed() -> bool;
+  
+  // Dimension generators
+  auto DimPx(F32 value) -> UiDimension;
+  auto DimProp(F32 value) -> UiDimension;
+  auto DimAuto() -> UiDimension;
+  
+  auto MediaImage(ConstCStr resource, F32 size, Rgba color = 0xFFFFFFFF) -> void;
+  auto MediaText(ConstCStr resource, ConstCStr text, Rgba color) -> void;
+  
+  auto Leak() -> UiBuilderResult;
+  
+  auto Free() -> void;
 };
 
-void PrintElement(UiBuilderElement *Element, int Indent = 0);
+auto PrintElement(UiBuilderElement *element, UZ indent = 0) -> void;
 
 #endif // BUILDER_HPP

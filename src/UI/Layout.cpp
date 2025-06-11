@@ -133,17 +133,16 @@ static LayoutResultObj *_AddResultObj(LayoutResult *Result)
   return &Result->results[Result->count++];
 }
 
-UZ ChildCount(UiBuilderElement *Element)
+UZ ChildCount(UiBuilderElement *element)
 {
   // TODO: Get rid of iteration here.
-  UZ Count = 0;
+  UZ count = 0;
 
-  for (UiBuilderElement *Child = Element->Child; Child; Child = Child->Next)
-  {
-    Count++;
+  for (UiBuilderElement *child = element->child; child; child = child->next) {
+    count++;
   }
 
-  return Count;
+  return count;
 }
 
 void PrintFlexDimension(FlexDimension *dimension)
@@ -151,68 +150,67 @@ void PrintFlexDimension(FlexDimension *dimension)
   printf("Size: %f, MinSize: %f, max_size: %f, Proportion: %f\n", dimension->size, dimension->min_size, dimension->max_size, dimension->proportion);
 }
 
-LayoutResultObj *LayoutCalcAutoSize(LayoutResult *Result, UiBuilderElement *Element)
+LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *element)
 {
-  FlexDimension2d Mydimensions = { 0 };
-  Mydimensions.x.max_size = LAYOUT_DIMENSION_MAX;
-  Mydimensions.y.max_size = LAYOUT_DIMENSION_MAX;
+  FlexDimension2d my_dimensions = { 0 };
+  my_dimensions.x.max_size = LAYOUT_DIMENSION_MAX;
+  my_dimensions.y.max_size = LAYOUT_DIMENSION_MAX;
 
-  if (Element->W.Type == UiDimension::type::Px) {
-    F32 Width = Element->W.Value;
-    Mydimensions.x.min_size = Width;
-    Mydimensions.x.max_size = Width;
-    Mydimensions.x.size = Width;
+  if (element->w.Type == UiDimension::type::PX) {
+    F32 Width = element->w.Value;
+    my_dimensions.x.min_size = Width;
+    my_dimensions.x.max_size = Width;
+    my_dimensions.x.size = Width;
   }
-  if (Element->H.Type == UiDimension::type::Px) {
-    F32 Height = Element->H.Value;
-    Mydimensions.y.min_size = Height;
-    Mydimensions.y.max_size = Height;
-    Mydimensions.y.size = Height;
-  }
-
-  if (Element->W.Type == UiDimension::type::Proportion) {
-    Mydimensions.x.proportion = Element->W.Value;
-  }
-  if (Element->H.Type == UiDimension::type::Proportion) {
-    Mydimensions.y.proportion = Element->H.Value;
+  if (element->h.Type == UiDimension::type::PX) {
+    F32 Height = element->h.Value;
+    my_dimensions.y.min_size = Height;
+    my_dimensions.y.max_size = Height;
+    my_dimensions.y.size = Height;
   }
 
-  LayoutResultObj *Obj = _AddResultObj(Result);
-  LayoutResultObj *Current = nullptr;
-  for (UiBuilderElement *Child = Element->Child; Child; Child = Child->Next)
+  if (element->w.Type == UiDimension::type::PROPORTION) {
+    my_dimensions.x.proportion = element->w.Value;
+  }
+  if (element->h.Type == UiDimension::type::PROPORTION) {
+    my_dimensions.y.proportion = element->h.Value;
+  }
+
+  LayoutResultObj *obj = _AddResultObj(result);
+  LayoutResultObj *current = nullptr;
+  for (UiBuilderElement *child = element->child; child; child = child->next)
   {
-    LayoutResultObj *ChildResult = LayoutCalcAutoSize(Result, Child);
-    if (Current == nullptr) {
-      Obj->child = ChildResult;
-      Current = ChildResult;
+    LayoutResultObj *ChildResult = LayoutCalcAutoSize(result, child);
+    if (current == nullptr) {
+      obj->child = ChildResult;
+      current = ChildResult;
     } else {
-      Current->next = ChildResult;
-      Current = ChildResult;
+      current->next = ChildResult;
+      current = ChildResult;
     }
 
-    switch (Element->LayoutType)
-    {
-    case UiLayoutType::Row:
-      Mydimensions.x.size += ChildResult->size.x.size;
-      Mydimensions.y.size = Math::Max(ChildResult->size.y.size, Mydimensions.y.size);
+    switch (element->layout_type) {
+    case UiLayoutType::ROW:
+      my_dimensions.x.size += ChildResult->size.x.size;
+      my_dimensions.y.size = Math::Max(ChildResult->size.y.size, my_dimensions.y.size);
       break;
-    case UiLayoutType::Column:
-      Mydimensions.y.size += ChildResult->size.y.size;
-      Mydimensions.x.size = Math::Max(ChildResult->size.x.size, Mydimensions.x.size);
+    case UiLayoutType::COLUMN:
+      my_dimensions.y.size += ChildResult->size.y.size;
+      my_dimensions.x.size = Math::Max(ChildResult->size.x.size, my_dimensions.x.size);
       break;
-    case UiLayoutType::Screen:
+    case UiLayoutType::SCREEN:
       break;
     default:
       assert(false && "TODO!");
     }
   }
 
-  Mydimensions.x.size += Element->PaddingX * 2;
-  Mydimensions.y.size += Element->PaddingY * 2;
+  my_dimensions.x.size += element->padding_x * 2;
+  my_dimensions.y.size += element->padding_y * 2;
 
-  Obj->element = Element;
-  Obj->size = Mydimensions;
-  return Obj;
+  obj->element = element;
+  obj->size = my_dimensions;
+  return obj;
 }
 
 void LayoutFitProportions(LayoutResultObj *obj)
@@ -221,11 +219,11 @@ void LayoutFitProportions(LayoutResultObj *obj)
   FlexDimension *dimensions = (FlexDimension *)calloc(ChildCount(obj->element), sizeof(FlexDimension));
   UZ index = 0;
 
-  F32 inner_width = obj->size.x.size - obj->element->PaddingX * 2;
-  F32 inner_height = obj->size.y.size - obj->element->PaddingY * 2;
+  F32 inner_width = obj->size.x.size - obj->element->padding_x * 2;
+  F32 inner_height = obj->size.y.size - obj->element->padding_y * 2;
 
-  switch (obj->element->LayoutType) {
-  case UiLayoutType::Row:
+  switch (obj->element->layout_type) {
+  case UiLayoutType::ROW:
     for (LayoutResultObj *child = obj->child; child; child = child->next) {
       FitLayoutDimensions(&child->size.y, 1, inner_height);
       dimensions[index++] = child->size.x;
@@ -239,7 +237,7 @@ void LayoutFitProportions(LayoutResultObj *obj)
       LayoutFitProportions(child);
     }
     break;
-  case UiLayoutType::Column:
+  case UiLayoutType::COLUMN:
     for (LayoutResultObj *child = obj->child; child; child = child->next) {
       FitLayoutDimensions(&child->size.x, 1, inner_width);
       dimensions[index++] = child->size.y;
@@ -253,7 +251,7 @@ void LayoutFitProportions(LayoutResultObj *obj)
       LayoutFitProportions(child);
     }
     break;
-  case UiLayoutType::Screen:
+  case UiLayoutType::SCREEN:
     for (LayoutResultObj *child = obj->child; child; child = child->next) {
       FitLayoutDimensions(&child->size.x, 1, inner_width);
       FitLayoutDimensions(&child->size.y, 1, inner_height);
@@ -268,26 +266,26 @@ void LayoutFitProportions(LayoutResultObj *obj)
 
 void LayoutPosition(LayoutResultObj *obj, Vector2d offset)
 {
-  F32 inner_width = obj->size.x.size - obj->element->PaddingX * 2;
-  F32 inner_height = obj->size.y.size - obj->element->PaddingY * 2;
+  F32 inner_width = obj->size.x.size - obj->element->padding_x * 2;
+  F32 inner_height = obj->size.y.size - obj->element->padding_y * 2;
 
-  F32 offset_x = offset.x + obj->element->PaddingX;
-  F32 offset_y = offset.y + obj->element->PaddingY;
+  F32 offset_x = offset.x + obj->element->padding_x;
+  F32 offset_y = offset.y + obj->element->padding_y;
 
   for (LayoutResultObj *child = obj->child; child; child = child->next) {
-    F32 align_offs_x = (inner_width - child->size.x.size) * obj->element->AlignX;
-    F32 align_offs_y = (inner_height - child->size.y.size) * obj->element->AlignY;
+    F32 align_offs_x = (inner_width - child->size.x.size) * obj->element->align_x;
+    F32 align_offs_y = (inner_height - child->size.y.size) * obj->element->align_y;
 
-    switch (obj->element->LayoutType) {
-    case UiLayoutType::Row:
+    switch (obj->element->layout_type) {
+    case UiLayoutType::ROW:
       LayoutPosition(child, {offset_x + align_offs_x, offset_y + align_offs_y});
       offset_x += child->size.x.size;
       break;
-    case UiLayoutType::Column:
+    case UiLayoutType::COLUMN:
       LayoutPosition(child, {offset_x + align_offs_x, offset_y + align_offs_y});
       offset_y += child->size.y.size;
       break;
-    case UiLayoutType::Screen:
+    case UiLayoutType::SCREEN:
       LayoutPosition(child, {offset_x + align_offs_x, offset_y + align_offs_y});
       break;
     default:
@@ -304,8 +302,8 @@ void LayoutScale(LayoutResultObj *obj, F32 scale)
   obj->rect.y *= scale;
   obj->rect.w *= scale;
   obj->rect.h *= scale;
-  for (LayoutResultObj *Child = obj->child; Child; Child = Child->next) {
-    LayoutScale(Child, scale);
+  for (LayoutResultObj *child = obj->child; child; child = child->next) {
+    LayoutScale(child, scale);
   }
 }
 

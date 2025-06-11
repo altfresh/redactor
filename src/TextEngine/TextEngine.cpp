@@ -267,7 +267,7 @@ auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg 
 auto TxtFindLineSegIdx(TextSegs &segs, I32 line) -> UZ
 {
   UZ i = 0;
-  while (i<segs.list.Count() && segs.list.Get(i)->range.from.line < line)
+  while (i<segs.list.Count() && segs.list.Get(i).range.from.line < line)
     i++;
 
   return i;
@@ -298,7 +298,7 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
   if (info.segs->list.Count() > 0) {
     UZ seg_idx = TxtFindLineSegIdx(*info.segs, draw_info.line_from);
     if (seg_idx < info.segs->list.Count()) {
-      TextSeg seg = *info.segs->list.Get(seg_idx);
+      TextSeg seg = info.segs->list.Get(seg_idx);
       F32 x = 0;
       while (seg.range.from.line <= draw_info.line_to) {
         // Draw text
@@ -314,7 +314,7 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
           break;
         }
         I32 last_line = seg.range.from.line;
-        seg = *info.segs->list.Get(seg_idx);
+        seg = info.segs->list.Get(seg_idx);
         if (seg.range.from.line != last_line) {
           x = 0;
         }

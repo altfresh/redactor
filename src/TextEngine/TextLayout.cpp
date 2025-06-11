@@ -10,7 +10,7 @@ void FindSubLines(Vec<SubLine> &sub_lines, Vec<InlineObject> &objects, F32 max_w
 
     for (I32 i = 0; i < objects.Count(); i++)
     {
-        InlineObject &object = *objects.Get(i);
+        InlineObject &object = objects.Get(i);
         bool overflow = current_x + object.size.x > max_width;
 
         if (overflow)
@@ -49,8 +49,8 @@ void PositionObjects(Vec<InlineObject> &objects, Vec<SubLine> &sub_lines)
 
     for (I32 i = 0; i < objects.Count(); i++)
     {
-        InlineObject &object = *objects.Get(i);
-        SubLine &sub_line = *sub_lines.Get(object.sub_line);
+        InlineObject &object = objects.Get(i);
+        SubLine &sub_line = sub_lines.Get(object.sub_line);
         if (object.sub_line != last_sub_line_index)
         {
             current_x = 0;
@@ -69,7 +69,7 @@ Vector2d GetBaseContainerSize(Vec<SubLine> &sub_lines)
 
     for (I32 i = 0; i < sub_lines.Count(); i++)
     {
-        SubLine &sub_line = *sub_lines.Get(i);
+        SubLine &sub_line = sub_lines.Get(i);
         width = Math::Max(width, sub_line.width);
         height += sub_line.height;
     }

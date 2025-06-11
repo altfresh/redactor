@@ -9,6 +9,7 @@
   - `didClose`
 - LSP: Added support for `textDocument/publishDiagnostics` notification.
 - The doctor (+) button now shows clangd diagnostics for the current file.
+- LSP: Refactored JSON RPC away from LSP handling
 
 ### Fixes
 - Fixed crashes in MsgQue.

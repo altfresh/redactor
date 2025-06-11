@@ -6,21 +6,21 @@
 
 struct FileTree
 {
-  struct node 
+  struct Node 
   {
-    Str Name;
+    Str name;
     Str path;
-    bool IsDirectory;
-    bool IsOpen;
-    node *Parent;
-    node *first_child;
-    node *NextSibling;
+    bool is_directory;
+    bool is_open;
+    Node *parent;
+    Node *first_child;
+    Node *next_sibling;
   };
 
   StrBuf str_buf;
-  node *node_list;
+  Node *node_list;
   UZ node_count;
-  node *root;
+  Node *root;
   
   static FileTree Open(Str Path);
   void Close();

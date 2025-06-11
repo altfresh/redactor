@@ -9,7 +9,7 @@ auto DequePacket(MsgQue *que, MsgQuePacket &packet) -> void
   if (que->packets.Count() == 0) {
     Doctor::Fatal("MsgQue: Semaphore says there's a message, but no");
   }
-  MsgQuePacket msg = *que->packets.Get(0);
+  MsgQuePacket msg = que->packets.Get(0);
   que->packets.Remove(0);
   packet = msg;
   SDL_UnlockMutex(que->mux);
@@ -48,7 +48,7 @@ auto MsgQueDel(MsgQue *que) -> void
   que->sema = nullptr;
 
   for (UZ i = 0; i < que->packets.Count(); i++) {
-    MsgQuePacketDel(*que->packets.Get(i));
+    MsgQuePacketDel(que->packets.Get(i));
   }
 
   que->packets.Destroy();
@@ -81,7 +81,7 @@ auto MsgQueWait(MsgQue *que, MsgQuePacket &packet) -> bool
   if (que->packets.Count() == 0) {
     Doctor::Fatal("MsgQue: Semaphore says there's a message, but no");
   }
-  MsgQuePacket msg = *que->packets.Get(0);
+  MsgQuePacket msg = que->packets.Get(0);
   que->packets.Remove(0);
   packet = msg;
   SDL_UnlockMutex(que->mux);
@@ -104,7 +104,7 @@ auto MsgQuePeek(MsgQue *que, MsgQuePacket &packet) -> bool
     SDL_UnlockMutex(que->mux); 
     return false;
   }
-  MsgQuePacket msg = *que->packets.Get(0);
+  MsgQuePacket msg = que->packets.Get(0);
   que->packets.Remove(0);
   packet = msg;
   SDL_UnlockMutex(que->mux); 

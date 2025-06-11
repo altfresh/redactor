@@ -62,9 +62,9 @@ struct Vec
     return impl.count;
   }
 
-  inline T *Get(UZ index)
+  inline T &Get(UZ index)
   {
-    return (T*)impl.Get(index);
+    return *(T*)impl.Get(index);
   }
 
   inline auto Reset() -> void 

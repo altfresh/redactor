@@ -132,26 +132,26 @@ static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
 {
   Rect ExpandedRect = {obj->rect.x, obj->rect.y, obj->rect.w, obj->rect.h};
 
-  if (obj->element->Clip)
+  if (obj->element->clip)
     gfx->BeginClip(obj->rect);
 
-  switch (obj->element->MediaType) {
-  case UiMediaType::None:
-    gfx->AddRect(obj->element->Color, obj->rect);
-    gfx->AddRect(obj->element->ColorTop, {ExpandedRect.x, ExpandedRect.y, ExpandedRect.w, 1});
-    gfx->AddRect(obj->element->ColorBottom, {ExpandedRect.x, ExpandedRect.y + ExpandedRect.h - 1, ExpandedRect.w, 1});
-    gfx->AddRect(obj->element->ColorLeft, {ExpandedRect.x, ExpandedRect.y, 1, ExpandedRect.h});
-    gfx->AddRect(obj->element->ColorRight, {ExpandedRect.x + ExpandedRect.w - 1, ExpandedRect.y, 1, ExpandedRect.h});
+  switch (obj->element->media_type) {
+  case UiMediaType::NONE:
+    gfx->AddRect(obj->element->color, obj->rect);
+    gfx->AddRect(obj->element->color_top, {ExpandedRect.x, ExpandedRect.y, ExpandedRect.w, 1});
+    gfx->AddRect(obj->element->color_bottom, {ExpandedRect.x, ExpandedRect.y + ExpandedRect.h - 1, ExpandedRect.w, 1});
+    gfx->AddRect(obj->element->color_left, {ExpandedRect.x, ExpandedRect.y, 1, ExpandedRect.h});
+    gfx->AddRect(obj->element->color_right, {ExpandedRect.x + ExpandedRect.w - 1, ExpandedRect.y, 1, ExpandedRect.h});
     break;
-  case UiMediaType::Image:
-    gfx->AddImage(obj->element->Resource, obj->rect, obj->element->Color);
+  case UiMediaType::IMAGE:
+    gfx->AddImage(obj->element->resource, obj->rect, obj->element->color);
     break;
-  case UiMediaType::Text:
-    gfx->AddText(obj->element->Resource, obj->element->Text, obj->element->Color, obj->rect);
+  case UiMediaType::TEXT:
+    gfx->AddText(obj->element->resource, obj->element->text, obj->element->color, obj->rect);
     break;
   }
 
-  if (obj->element->Clip)
+  if (obj->element->clip)
     gfx->EndClip();
 }
 
@@ -172,7 +172,7 @@ static bool PutIconButton(UiBuilder *ui, ConstCStr res_id, F32 size, ConstCStr i
   return pressed;
 }
 
-static void PutFileTree(MsgQue *mq, UiBuilder *ui, FileTree::node *node)
+static void PutFileTree(MsgQue *mq, UiBuilder *ui, FileTree::Node *node)
 {
   ui->BeginColumn();
   ui->SetDims(ui->DimProp(1.0f), ui->DimAuto());
@@ -184,32 +184,32 @@ static void PutFileTree(MsgQue *mq, UiBuilder *ui, FileTree::node *node)
     if (ui->IsHovered()) {
       ui->SetColor(0x444444FF);
     }
-    const char *Icon = node->IsOpen ? "img.icons.collapse" : "img.icons.expand";
-    if (node->IsDirectory) {
-      ui->MediaImage(Icon, 16, 0xAAAAAAFF);
+    const char *icon = node->is_open ? "img.icons.collapse" : "img.icons.expand";
+    if (node->is_directory) {
+      ui->MediaImage(icon, 16, 0xAAAAAAFF);
     }
     ui->BeginRow();
       ui->SetDims(ui->DimPx(15), ui->DimAuto());
     ui->End();
     if (ui->IsClicked()) {
-      if (node->IsDirectory) {
-        node->IsOpen = !node->IsOpen;
+      if (node->is_directory) {
+        node->is_open = !node->is_open;
       } else {
         MsgQueSend(mq, MsgQuePacketFromStr(node->path));
       }
     }
-    if (node->IsDirectory) {
-      ui->MediaText("font.ui", node->Name.ToCStr(), 0xFFFFFFFF);
+    if (node->is_directory) {
+      ui->MediaText("font.ui", node->name.ToCStr(), 0xFFFFFFFF);
     } else {
-      ui->MediaText("font.ui", node->Name.ToCStr(), 0xBBBBBBFF);
+      ui->MediaText("font.ui", node->name.ToCStr(), 0xBBBBBBFF);
     }
   ui->End();
   ui->BeginColumn();
     ui->SetDims(ui->DimProp(1.0f), ui->DimAuto());
     ui->SetPadding(15, 0);
-    if (node->IsOpen) {
-      for (FileTree::node *Child = node->first_child; Child; Child = Child->NextSibling) {
-        PutFileTree(mq, ui, Child);
+    if (node->is_open) {
+      for (FileTree::Node *child = node->first_child; child; child = child->next_sibling) {
+        PutFileTree(mq, ui, child);
       }
     }
   ui->End();
@@ -240,7 +240,7 @@ void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
     ui.SetPadding(10, 10);
     // print lsp diagnostics
     for (UZ i = 0; i < app->lsp_client->diagnostics.Count(); i++) {
-      const LspDiagnostic &diag = *app->lsp_client->diagnostics.Get(i);
+      const LspDiagnostic &diag = app->lsp_client->diagnostics.Get(i);
       char diagnostic[1024];
       snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %.*s",
        diag.line_start + 1, diag.line_end + 1, (int)diag.msg.size, diag.msg.data);
@@ -471,7 +471,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
       ui.BeginRow();
         ui.SetID("titlebar");
         // HACK!!
-        app->titlebar_hash = ui.current->Hash;
+        app->titlebar_hash = ui.current->hash;
         ui.SetBorder(0, 0x444444FF, 0, 0);
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetAlign(0.0f, 0.5f);
@@ -642,14 +642,14 @@ SDL_AppResult SDL_AppIterate(void *appstate)
   for (UZ i = 0; i < LayoutResult.count; i++) {
     LayoutResultObj *obj = &LayoutResult.results[i];
 
-    if (obj->element->Hash != 0) {
-      app->focus.AddElement(obj->element->Hash, obj->rect);
+    if (obj->element->hash != 0) {
+      app->focus.AddElement(obj->element->hash, obj->rect);
     }
     
     AddCommandFromLayoutResult(&GraphicsBuilder, obj);
 
-    if (obj->element->ID.Equals("editor"_s)) {
-      app->editor.is_hovered = app->focus.IsHovered(obj->element->Hash);
+    if (obj->element->id.Equals("editor"_s)) {
+      app->editor.is_hovered = app->focus.IsHovered(obj->element->hash);
       app->editor.SetRect(obj->rect);
       app->editor.Draw(GraphicsBuilder, app->res.pack);
     }   
