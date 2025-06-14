@@ -3,9 +3,8 @@
 
 #include "Basics/Defines.hpp"
 #include "Basics/ScratchArena.hpp"
-#include "Basics/StrBuf.hpp"
 #include "Basics/Vec.hpp"
-#include "LSP/MsgQue.hpp"
+#include "Basics/MsgQue.hpp"
 #include "cJSON.h"
 
 struct JsonRpcMsg

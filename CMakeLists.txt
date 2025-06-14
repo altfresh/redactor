@@ -38,20 +38,20 @@ add_library(toml STATIC
 
 set(SOURCES
     src/Boot/Boot_Redactor.cpp
-    src/Gfx/Gfx_All.cpp
-    src/Ext/Ext_All.cpp
-    src/Redactor/Redactor_All.cpp
-    src/Basics/Basics_All.cpp
-    src/UI/UI_All.cpp
-    src/Doctor/Doctor_All.cpp
-    src/TextEngine/TextEngine_All.cpp
-    src/LSP/LSP_All.cpp
+    src/Gfx/_amalgam.cpp
+    src/Ext/_amalgam.cpp
+    src/Redactor/_amalgam.cpp
+    src/Basics/_amalgam.cpp
+    src/UI/_amalgam.cpp
+    src/Doctor/_amalgam.cpp
+    src/TextEngine/_amalgam.cpp
+    src/LSP/_amalgam.cpp
 )
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 add_executable(${PROJECT_NAME} ${SOURCES})
-target_include_directories(${PROJECT_NAME} PRIVATE 
+target_include_directories(${PROJECT_NAME} PRIVATE
     src
     vendored/toml-c
     vendored/cJSON

@@ -22,7 +22,7 @@ struct FileTree
   UZ node_count;
   Node *root;
   
-  static FileTree Open(Str Path);
+  static FileTree Open(Str path);
   void Close();
 };
 

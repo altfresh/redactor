@@ -1,7 +1,6 @@
 #include "Builder.hpp"
 #include "Basics/Defines.hpp"
 #include "Basics/Fnv64.hpp"
-#include "Doctor/Doctor.hpp"
 #include <assert.h>
 #include <stdio.h>
 
@@ -20,30 +19,30 @@ UiBuilderResult AllocResultMalloc()
 UiBuilderElement *AllocElement(UiBuilderResult *result)
 {
   assert(result->element_count < UI_BUILDER_ELEMENT_COUNT);
-  UiBuilderElement *Element = &result->elements[result->element_count++];
-  return Mem::Zero(Element);
+  UiBuilderElement *element = &result->elements[result->element_count++];
+  return Mem::Zero(element);
 }
 
 UiBuilderElement *EnterElement(UiBuilder *builder)
 {
-  UiBuilderElement *Element = AllocElement(&builder->result);
+  UiBuilderElement *element = AllocElement(&builder->result);
   if (builder->current != nullptr) {
-    Element->parent = builder->current;
+    element->parent = builder->current;
     // Child
     if (builder->current->child == nullptr) {
-      builder->current->child = Element;
+      builder->current->child = element;
     } else {
       UiBuilderElement *Current = builder->current->child;
       while (Current->next != nullptr) {
         Current = Current->next;
       }
-      Current->next = Element;
+      Current->next = element;
     }
   } else {
-    builder->result.root = Element;
+    builder->result.root = element;
   }
-  builder->current = Element;
-  return Element;
+  builder->current = element;
+  return element;
 }
 
 void ExitElement(UiBuilder *builder)
@@ -97,10 +96,10 @@ void UiBuilder::End()
   ExitElement(this);
 }
 
-void UiBuilder::Spring(F32 Power)
+void UiBuilder::Spring(F32 power)
 {
   BeginRow();
-  SetDims(DimProp(Power), DimProp(Power));
+  SetDims(DimProp(power), DimProp(power));
   End();
 }
 
@@ -189,23 +188,23 @@ bool UiBuilder::IsPressed()
 UiDimension UiBuilder::DimPx(F32 value)
 {
   UiDimension dimension = {};
-  dimension.Type = UiDimension::type::PX;
-  dimension.Value = value;
+  dimension.type = UiDimension::Type::PX;
+  dimension.value = value;
   return dimension;
 }
 
 UiDimension UiBuilder::DimProp(F32 value)
 {
   UiDimension dimension = {};
-  dimension.Type = UiDimension::type::PROPORTION;
-  dimension.Value = value;
+  dimension.type = UiDimension::Type::PROPORTION;
+  dimension.value = value;
   return dimension;
 }
 
 UiDimension UiBuilder::DimAuto()
 {
   UiDimension dimension = {};
-  dimension.Type = UiDimension::type::AUTO;
+  dimension.type = UiDimension::Type::AUTO;
   return dimension;
 }
 

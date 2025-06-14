@@ -48,7 +48,7 @@ void FitLayoutDimensions(FlexDimension *dimensions, UZ count, F32 size)
 F32 CalculateAutoSize(FlexDimension *dimensions, UZ count)
 {
   F32 total_size_taken = 0;
-  
+
   for (UZ i = 0; i < count; i++) {
     total_size_taken += dimensions[i].size;
   }
@@ -77,7 +77,7 @@ void LayoutTableTest::Create(UZ width, UZ height)
 
 UZ LayoutTableTest::Put(Vector2d size)
 {
-  UZ index = this->index++; 
+  UZ index = this->index++;
   this->table[index] = size;
   return index;
 }
@@ -156,47 +156,47 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
   my_dimensions.x.max_size = LAYOUT_DIMENSION_MAX;
   my_dimensions.y.max_size = LAYOUT_DIMENSION_MAX;
 
-  if (element->w.Type == UiDimension::type::PX) {
-    F32 Width = element->w.Value;
+  if (element->w.type == UiDimension::Type::PX) {
+    F32 Width = element->w.value;
     my_dimensions.x.min_size = Width;
     my_dimensions.x.max_size = Width;
     my_dimensions.x.size = Width;
   }
-  if (element->h.Type == UiDimension::type::PX) {
-    F32 Height = element->h.Value;
+  if (element->h.type == UiDimension::Type::PX) {
+    F32 Height = element->h.value;
     my_dimensions.y.min_size = Height;
     my_dimensions.y.max_size = Height;
     my_dimensions.y.size = Height;
   }
 
-  if (element->w.Type == UiDimension::type::PROPORTION) {
-    my_dimensions.x.proportion = element->w.Value;
+  if (element->w.type == UiDimension::Type::PROPORTION) {
+    my_dimensions.x.proportion = element->w.value;
   }
-  if (element->h.Type == UiDimension::type::PROPORTION) {
-    my_dimensions.y.proportion = element->h.Value;
+  if (element->h.type == UiDimension::Type::PROPORTION) {
+    my_dimensions.y.proportion = element->h.value;
   }
 
   LayoutResultObj *obj = _AddResultObj(result);
   LayoutResultObj *current = nullptr;
   for (UiBuilderElement *child = element->child; child; child = child->next)
   {
-    LayoutResultObj *ChildResult = LayoutCalcAutoSize(result, child);
+    LayoutResultObj *child_result = LayoutCalcAutoSize(result, child);
     if (current == nullptr) {
-      obj->child = ChildResult;
-      current = ChildResult;
+      obj->child = child_result;
+      current = child_result;
     } else {
-      current->next = ChildResult;
-      current = ChildResult;
+      current->next = child_result;
+      current = child_result;
     }
 
     switch (element->layout_type) {
     case UiLayoutType::ROW:
-      my_dimensions.x.size += ChildResult->size.x.size;
-      my_dimensions.y.size = Math::Max(ChildResult->size.y.size, my_dimensions.y.size);
+      my_dimensions.x.size += child_result->size.x.size;
+      my_dimensions.y.size = Math::Max(child_result->size.y.size, my_dimensions.y.size);
       break;
     case UiLayoutType::COLUMN:
-      my_dimensions.y.size += ChildResult->size.y.size;
-      my_dimensions.x.size = Math::Max(ChildResult->size.x.size, my_dimensions.x.size);
+      my_dimensions.y.size += child_result->size.y.size;
+      my_dimensions.x.size = Math::Max(child_result->size.x.size, my_dimensions.x.size);
       break;
     case UiLayoutType::SCREEN:
       break;
@@ -214,7 +214,6 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
 }
 
 void LayoutFitProportions(LayoutResultObj *obj)
-
 {
   FlexDimension *dimensions = (FlexDimension *)calloc(ChildCount(obj->element), sizeof(FlexDimension));
   UZ index = 0;
@@ -292,7 +291,7 @@ void LayoutPosition(LayoutResultObj *obj, Vector2d offset)
       assert(false && "TODO!");
     }
   }
-  
+
   obj->rect = {offset.x, offset.y, obj->size.x.size, obj->size.y.size};
 }
 

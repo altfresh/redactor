@@ -54,13 +54,13 @@ FileTree::Node *_OpenDir(FileTree *tree, Str path)
   return parent;
 }
 
-FileTree FileTree::Open(Str Path)
+FileTree FileTree::Open(Str path)
 {
   FileTree tree = {};
   tree.str_buf = StrBuf::Create(1<<17);
   tree.node_count = 0;
   tree.node_list = (Node*)malloc(sizeof(Node) * 1024);
-  tree.root = _OpenDir(&tree, Path);
+  tree.root = _OpenDir(&tree, path);
   return tree;
 }
 

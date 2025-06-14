@@ -1,3 +1,5 @@
+/* inspired by rxi's cached renderer */
+
 #include <cstdlib>
 #include <cmath>
 #include "ScreenCache.hpp"

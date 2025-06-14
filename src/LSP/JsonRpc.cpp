@@ -1,11 +1,10 @@
 #include "JsonRpc.hpp"
 #include "Basics/ScratchArena.hpp"
-#include "Basics/StrBuf.hpp"
 #include "Basics/StrBuilder.hpp"
+#include "Basics/MsgQue.hpp"
 #include "Doctor/Doctor.hpp"
-#include "LSP/MsgQue.hpp"
 
-struct JsonRpcHdr 
+struct JsonRpcHdr
 {
   UZ content_length;
 };
@@ -128,15 +127,15 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
   Doctor::LogInfo("JsonRpc: starting");
 
-  while(MsgQueIsAlive(rpc->msg_in)) {
+  while(rpc->msg_in->IsAlive()) {
     MsgQuePacket packet;
-    while (MsgQuePeek(rpc->msg_in, packet)) {
+    while (rpc->msg_in->Peek(packet)) {
       Doctor::LogInfo("Got: %.*s\n", packet.size, packet.data);
       if (SDL_WriteIO(in_stream, packet.data, packet.size)<packet.size) {
         Doctor::LogError("IO Error: %s", SDL_GetError());
       }
-    
-      MsgQuePacketDel(packet);
+
+      MsgQue::PacketDel(packet);
     }
 
     U8 hdr_buf[256];
@@ -144,17 +143,17 @@ static auto JsonRpcThreadHandler(void *data) -> int
     if (hdr_size > 0) {
       JsonRpcHdr hdr = JsonRpcHdrParse({hdr_buf, hdr_size});
       U8 *buf = IoReadN(out_stream, hdr.content_length);
-      MsgQueSend(rpc->msg_out, {buf, hdr.content_length});
+      rpc->msg_out->Send({buf, hdr.content_length});
       free(buf);
     }
-      
+
     SDL_Delay(1);
   }
 
   Doctor::LogInfo("JsonRpc: ending");
 
-  MsgQueDel(rpc->msg_in);
-  MsgQueDel(rpc->msg_out);
+  rpc->msg_in->Del();
+  rpc->msg_out->Del();
 
   // is this really enough?
   SDL_KillProcess(proc, true);
@@ -168,8 +167,8 @@ auto JsonRpc::New(Vec<Str> args) -> JsonRpc*
   self->args_arena = ScratchArena::New(1 << 16);
   self->id_last = 0;
   self->args = ConvVecStrToParams(self->args_arena, args);
-  self->msg_in = MsgQueNew();
-  self->msg_out = MsgQueNew();
+  self->msg_in = MsgQue::New();
+  self->msg_out = MsgQue::New();
   self->ids = Vec<JsonRpcId>::Create();
 
   // Connect to the JSON-RPC server
@@ -180,8 +179,8 @@ auto JsonRpc::New(Vec<Str> args) -> JsonRpc*
 
 auto JsonRpc::Del() -> void
 {
-  MsgQuePreDel(this->msg_in);
-  MsgQuePreDel(this->msg_out);
+  this->msg_in->PreDel();
+  this->msg_out->PreDel();
   SDL_WaitThread(this->thread, nullptr);
   this->args_arena->Del();
   delete this;
@@ -226,8 +225,9 @@ auto JsonRpc::Send(JsonRpcMsg::Kind kind, Str method, cJSON *params) -> void
 
   StrBuilder bld = StrBuilder::Create();
   Str rpc_str = NewRpcString(bld, json_str);
+  Doctor::LogInfo("JsonRpc: Sending %.*s", rpc_str.size, rpc_str.data);
   free(json_str);
-  MsgQueSend(this->msg_in, MsgQuePacketFromStr(rpc_str));
+  this->msg_in->Send(MsgQue::PacketFromStr(rpc_str));
   this->ids.Append({this->id_last, StrCopyMalloc(method)});
   bld.Destroy();
 
@@ -237,7 +237,7 @@ auto JsonRpc::Send(JsonRpcMsg::Kind kind, Str method, cJSON *params) -> void
 auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
 {
   MsgQuePacket packet;
-  if (!MsgQuePeek(this->msg_out, packet)) {
+  if (!this->msg_out->Peek(packet)) {
     return false;
   }
 
@@ -276,6 +276,6 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
     }
   }
 
-  MsgQuePacketDel(packet);
+  MsgQue::PacketDel(packet);
   return true;
 }

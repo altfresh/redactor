@@ -132,16 +132,16 @@ void FS_FreeRawFile(FsRawFile *file)
   file->size = 0;
 }
 
-bool FS_WriteRawFile(Str Path, U8 *Data, size_t Size)
+bool FS_WriteRawFile(Str path, U8 *data, size_t size)
 {
-  CStr PathC = Path.CopyToCStr();
+  CStr PathC = path.CopyToCStr();
   FILE *file = fopen(PathC, "wb");
   if (!file) {
     goto end;
   }
 
   // TODO: Handle errors
-  fwrite(Data, 1, Size, file);
+  fwrite(data, 1, size, file);
   fclose(file);
 
 end:

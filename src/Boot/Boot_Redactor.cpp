@@ -1,7 +1,7 @@
 #include <functional>
 #include "Ext/Extension.hpp"
 #include "LSP/LspClient.hpp"
-#include "LSP/MsgQue.hpp"
+#include "Basics/MsgQue.hpp"
 #include "Redactor/FS.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_events.h"
@@ -33,12 +33,13 @@ enum class SidebarViewt
   NONE,
   FILE_TREE,
   DOCTOR,
+  AUTOCOMPLETE,
   EXTENSIONS
 };
 
-struct App 
+struct App
 {
-  SDL_Window *sdl_window; 
+  SDL_Window *sdl_window;
   SDL_Renderer *sdl_renderer;
   TTF_TextEngine *sdl_textengine;
 
@@ -107,7 +108,7 @@ static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *d
     result = SDL_HITTEST_DRAGGABLE;
   }
 
-  int window_w, window_h;  
+  int window_w, window_h;
   SDL_GetWindowSize(win, &window_w, &window_h);
 
   if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED)) {
@@ -195,7 +196,7 @@ static void PutFileTree(MsgQue *mq, UiBuilder *ui, FileTree::Node *node)
       if (node->is_directory) {
         node->is_open = !node->is_open;
       } else {
-        MsgQueSend(mq, MsgQuePacketFromStr(node->path));
+        mq->Send(MsgQue::PacketFromStr(node->path));
       }
     }
     if (node->is_directory) {
@@ -247,12 +248,26 @@ void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
       ui.MediaText("font.ui", diagnostic, 0xFFFFFFFF);
     }
     break;
+  case SidebarViewt::AUTOCOMPLETE:
+    ui.SetPadding(10, 10);
+    // print lsp completions
+    if (app->lsp_client->completions.Count() == 0) {
+      ui.MediaText("font.ui", "No completions available", 0xFFFFFFFF);
+    } else {
+      for (UZ i = 0; i < app->lsp_client->completions.Count(); i++) {
+        const LspCompletion &comp = app->lsp_client->completions.Get(i);
+        char completion[1024];
+        snprintf(completion, sizeof(completion), "%.*s", (int)comp.label.size, comp.label.data);
+        ui.MediaText("font.ui", completion, 0xFFFFFFFF);
+      }
+    }
+    break;
   case SidebarViewt::EXTENSIONS:
     if (app->ext_host.extensions_count == 0) {
       ui.SetPadding(10, 10);
       ui.MediaText("font.ui", "No extensions found", 0xFFFFFFFF);
     }
-    
+
     for (UZ I = 0; I < app->ext_host.extensions_count; I++) {
       Ext *ext = &app->ext_host.extensions[I];
       ui.BeginRow();
@@ -298,6 +313,9 @@ void PutSidebar(App *app, UiBuilder &Builder, SidebarViewt View)
       case SidebarViewt::DOCTOR:
         Builder.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
         break;
+      case SidebarViewt::AUTOCOMPLETE:
+        Builder.MediaText("font.ui", "Autocomplete", 0xFFFFFFFF);
+        break;
       case SidebarViewt::EXTENSIONS:
         Builder.MediaText("font.ui", "Extensions", 0xFFFFFFFF);
         break;
@@ -337,7 +355,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   SDL_SetWindowMinimumSize(app->sdl_window, 400, 200);
 
   *appstate = app;
- 
+
   app->gfx = GfxRenderer::Create(app->sdl_renderer, app->sdl_window, app->sdl_textengine);
   app->res = ResLoader::Create();
   app->res.AddFont("font.ui", "assets/uifont.ttf", 20);
@@ -350,19 +368,20 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   app->res.AddSubImage("img.icons.sidebar.off", "img.icons", {156+78*2, 0, 78, 76});
   app->res.AddSubImage("img.icons.expand", "img.icons", {156+78*3, 0, 78, 76});
   app->res.AddSubImage("img.icons.doctor", "img.icons", {156+78*3, 0, 78, 76});
+  app->res.AddSubImage("img.icons.autocomplete", "img.icons", {156+78*3, 0, 78, 76});
   app->res.AddSubImage("img.icons.collapse", "img.icons", {0, 0, 78, 76});
   app->res.AddSubImage("img.icons.extensions", "img.icons", {156+78*4, 0, 78, 76});
   app->res.AddImage("img.logo", "assets/logo.png");
   app->res.Load(app->sdl_renderer);
   app->focus = FocusManager::Create();
 
-  app->open_file_que = MsgQueNew();
+  app->open_file_que = MsgQue::New();
   app->strbuf = StrBuf::Create(4096);
   app->scale = 1.0;
   app->font_scale = 1.0;
   app->ext_host = ExtHost::Create();
   app->ext_host.LoadDirectory("extensions"_s);
-  app->lsp_client = LspClientNew();
+  app->lsp_client = LspClient::New();
   app->editor = Editor::Create(*app->lsp_client);
 
   SDL_SetWindowHitTest(app->sdl_window, HitTest, app);
@@ -416,7 +435,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
   app->editor.Event(*event, app->res.pack);
 
   app->scale = Math::Clamp(app->scale, 0.25f, 10.0f);
-  
+
   return SDL_APP_CONTINUE;
 }
 
@@ -425,7 +444,7 @@ static void OpenFileCallback(void *userdata, const char *const *filelist, int fi
   App *app = (App*)userdata;
 
   for (UZ i = 0; filelist[i]; i++) {
-    MsgQueSend(app->open_file_que, MsgQuePacketFromCStr(filelist[i]));
+    app->open_file_que->Send(MsgQue::PacketFromCStr(filelist[i]));
   }
 }
 
@@ -437,10 +456,10 @@ static void OpenFileDialog(App *app)
 static void FlushOpenFileQueue(App *app)
 {
   MsgQuePacket packet;
-  while (MsgQuePeek(app->open_file_que, packet)) {
+  while (app->open_file_que->Peek(packet)) {
     app->editor.Destroy();
-    app->editor = Editor::CreateFromFile(*app->lsp_client, MsgQuePacketToStr(packet));
-    MsgQuePacketDel(packet);
+    app->editor = Editor::CreateFromFile(*app->lsp_client, MsgQue::PacketToStr(packet));
+    MsgQue::PacketDel(packet);
   }
 }
 
@@ -450,15 +469,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
   App *app = (App *)appstate;
 
   FlushOpenFileQueue(app);
-  LspClientDrain(app->lsp_client, [&](LspClientResp &resp){
-    
-  });
+  app->lsp_client->Update();
 
   int window_w, window_h;
   SDL_GetWindowSize(app->sdl_window, &window_w, &window_h);
 
-  TTF_SetFontSize(app->res.pack.GetFont("font.ui"_s), 20); 
-  TTF_SetFontSize(app->res.pack.GetFont("font.code"_s), 20); 
+  TTF_SetFontSize(app->res.pack.GetFont("font.ui"_s), 20);
+  TTF_SetFontSize(app->res.pack.GetFont("font.code"_s), 20);
 
   app->focus.Clear();
 
@@ -526,6 +543,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         }
         if (PutIconButton(&ui, "img.icons.doctor", 21, "doctor")) {
           app->sidebar_view = SidebarViewt::DOCTOR;
+        }
+        if (PutIconButton(&ui, "img.icons.autocomplete", 21, "autocomplete")) {
+          app->sidebar_view = SidebarViewt::AUTOCOMPLETE;
         }
         if (PutIconButton(&ui, "img.icons.extensions", 21, "extensions")) {
           app->sidebar_view = SidebarViewt::EXTENSIONS;
@@ -632,12 +652,12 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     ui.End();
   ui.End();
 
-  TTF_SetFontSize(app->res.pack.GetFont(Str::FromCStr("font.ui")), app->scale*20); 
-  TTF_SetFontSize(app->res.pack.GetFont(Str::FromCStr("font.code")), app->scale*20*app->font_scale); 
-  
+  TTF_SetFontSize(app->res.pack.GetFont(Str::FromCStr("font.ui")), app->scale*20);
+  TTF_SetFontSize(app->res.pack.GetFont(Str::FromCStr("font.code")), app->scale*20*app->font_scale);
+
   UiBuilderResult ui_result = ui.Leak();
   LayoutResult LayoutResult = Layout(&ui_result, app->scale);
-  
+
   GfxBuilder GraphicsBuilder = GfxBuilder::Begin();
   for (UZ i = 0; i < LayoutResult.count; i++) {
     LayoutResultObj *obj = &LayoutResult.results[i];
@@ -645,14 +665,14 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     if (obj->element->hash != 0) {
       app->focus.AddElement(obj->element->hash, obj->rect);
     }
-    
+
     AddCommandFromLayoutResult(&GraphicsBuilder, obj);
 
     if (obj->element->id.Equals("editor"_s)) {
       app->editor.is_hovered = app->focus.IsHovered(obj->element->hash);
       app->editor.SetRect(obj->rect);
       app->editor.Draw(GraphicsBuilder, app->res.pack);
-    }   
+    }
   }
 
   GfxBuffer *gfx_buffer = GraphicsBuilder.End();
@@ -674,14 +694,13 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 {
   App *app = (App *)appstate;
 
-  MsgQuePreDel(app->open_file_que);
-  MsgQueDel(app->open_file_que);
+  app->open_file_que->PreDel();
+  app->open_file_que->Del();
   app->ext_host.Destroy();
+  app->lsp_client->Del();
 
   SDL_DestroyRenderer(app->sdl_renderer);
   SDL_DestroyWindow(app->sdl_window);
-
-  LspClientDel(app->lsp_client);
 
   Doctor::Deinit();
 }

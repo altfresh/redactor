@@ -3,7 +3,9 @@
 
 struct JsonBuilder
 {
-  
+  JsonBuilder();
+
+
 };
 
 #endif // HPP_REDACTOR_LSP_JSON_WRAP_HPP

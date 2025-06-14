@@ -2,15 +2,15 @@
 #define REDACTOR_TEXTENGINE_DOCDETECT_HPP
 
 #include "Basics/Defines.hpp"
-#include "Basics/PortableTypes.hpp"
+#include "Basics/Types.hpp"
 #include "Basics/StrBuilder.hpp"
 
 enum class DocLineEndings
 {
   UNKNOWN = 0,
-  CR      = 1, 
+  CR      = 1,
   LF      = 2,
-  CRLF    = 3  
+  CRLF    = 3
 };
 
 enum class DocType
@@ -26,7 +26,7 @@ enum class DocIndentStyle
   TABS    = 2
 };
 
-enum class DocConvDir 
+enum class DocConvDir
 {
   READ,
   WRITE
@@ -52,12 +52,12 @@ struct DocConv
   bool lf_latch;
 };
 
-auto DocConvBegin(Str Doc, DocConvDir Dir, DocLineEndings LineEnding) -> DocConv;
-auto DocConvNext(DocConv &Conv) -> U8;
+auto DocConvBegin(Str doc, DocConvDir dir, DocLineEndings line_ending) -> DocConv;
+auto DocConvNext(DocConv &conv) -> U8;
 
-auto DocConvToStr(StrBuilder &Bld, Str Doc, DocConvDir Dir, DocInfo Info) -> Str;
+auto DocConvToStr(StrBuilder &bld, Str doc, DocConvDir dir, DocInfo info) -> Str;
 
-auto DocDetect(Str Doc) -> DocInfo;
-auto DocInfoPrint(DocInfo Info) -> void;
+auto DocDetect(Str doc) -> DocInfo;
+auto DocInfoPrint(DocInfo info) -> void;
 
 #endif // REDACTOR_TEXTENGINE_DOCDETECT_HPP

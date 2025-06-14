@@ -32,7 +32,13 @@ auto InvalidateSrc(Editor &editor) -> void
     LspClientMsgFile msg = {};
     msg.path = editor.filename;
     msg.file = editor.buffer.GetRange(editor.buffer.GetWholeRange());
-    LspClientSendChangeFile(*editor.lsp_client, msg);
+    editor.lsp_client->SendChangeFile(msg);
+
+    LspClientMsgReqComplete req = {};
+    req.text_document_uri = editor.filename;
+    req.cursor_line = editor.cursor.line;
+    req.cursor_column = editor.cursor.column;
+    editor.lsp_client->SendReqComplete(req);
   }
 
   Str buf_as_str = editor.buffer.GetRange(editor.buffer.GetWholeRange());
@@ -170,7 +176,7 @@ auto Editor::CreateFromFile(LspClient &lsp, Str filename) -> Editor
   LspClientMsgFile msg = {};
   msg.path = editor.filename;
   msg.file = file_str;
-  LspClientSendOpenFile(*editor.lsp_client, msg);
+  editor.lsp_client->SendOpenFile(msg);
 
   InvalidateSrc(editor);
   free(conv_str.data);
@@ -195,7 +201,7 @@ void Editor::Destroy()
     LspClientMsgFile msg = {};
     msg.path = this->filename;
 
-    LspClientSendCloseFile(*this->lsp_client, msg);
+    this->lsp_client->SendCloseFile(msg);
   }
   buffer.Destroy();
   ts.Destroy();
@@ -208,7 +214,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     return false;
 
   switch (event.type) {
-  case SDL_EVENT_KEY_DOWN: 
+  case SDL_EVENT_KEY_DOWN:
     if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_V) {
         Paste(*this);

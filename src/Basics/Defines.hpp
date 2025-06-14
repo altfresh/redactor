@@ -7,7 +7,7 @@
 #include <new>
 #endif
 #include <assert.h>
-#include "PortableTypes.hpp"
+#include "Types.hpp"
 #include <string.h>
 #include <stdlib.h>
 
@@ -46,7 +46,7 @@ struct Str
   }
 
   // will not work soon
-  inline auto ToCStr() -> ConstCStr 
+  inline auto ToCStr() -> ConstCStr
   {
     return (ConstCStr)data;
   }
@@ -78,56 +78,59 @@ inline Str operator""_s(const char *Str, size_t len)
   return {(U8*)Str, len};
 }
 
-namespace Mem 
+namespace Mem
 {
-  static UZ AlignUp(UZ size, UZ alignment)
-  {
-    return (size + alignment - 1) & ~(alignment - 1);
-  }
 
-  template <typename T>
-  T *PlacementNew(void *ptr)
-  {
-    return new (ptr) T();
-  }
-
-  template <typename T>
-  T *Zero(T *ptr)
-  {
-    return (T*)memset(ptr, 0, sizeof(T));
-  }
+static UZ AlignUp(UZ size, UZ alignment)
+{
+  return (size + alignment - 1) & ~(alignment - 1);
 }
 
-namespace Math 
+template <typename T>
+T *PlacementNew(void *ptr)
 {
-  template <typename T>
-  T Min(T value, T min)
-  {
-    return value < min ? value : min;
-  }
+  return new (ptr) T();
+}
 
-  template <typename T>
-  T Max(T value, T max)
-  {
-    return value > max ? value : max;
-  }
+template <typename T>
+T *Zero(T *ptr)
+{
+  return (T*)memset(ptr, 0, sizeof(T));
+}
 
-  template <typename T>
-  T Clamp(T value, T min, T max)
-  {
-    if (value < min) {
-      return min;
-    } else if (value > max) {
-      return max;
-    }
-    return value;
-  }
+}
 
-  static inline constexpr bool InArrayBounds(UZ value, UZ length)
-  {
-    return value < length;
+namespace Math
+{
+
+template <typename T>
+T Min(T value, T min)
+{
+  return value < min ? value : min;
+}
+
+template <typename T>
+T Max(T value, T max)
+{
+  return value > max ? value : max;
+}
+
+template <typename T>
+T Clamp(T value, T min, T max)
+{
+  if (value < min) {
+    return min;
+  } else if (value > max) {
+    return max;
   }
+  return value;
+}
+
+static inline constexpr bool InArrayBounds(UZ value, UZ length)
+{
+  return value < length;
+}
+
 };
 
 #endif
-
