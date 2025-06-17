@@ -1,8 +1,6 @@
-#include <functional>
 #include "Ext/Extension.hpp"
 #include "LSP/LspClient.hpp"
 #include "Basics/MsgQue.hpp"
-#include "Redactor/FS.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keycode.h"
@@ -240,24 +238,22 @@ void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
   case SidebarViewt::DOCTOR:
     ui.SetPadding(10, 10);
     // print lsp diagnostics
-    for (UZ i = 0; i < app->lsp_client->diagnostics.Count(); i++) {
-      const LspDiagnostic &diag = app->lsp_client->diagnostics.Get(i);
+    for (const auto & diag : app->lsp_client->diagnostics) {
       char diagnostic[1024];
-      snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %.*s",
-       diag.line_start + 1, diag.line_end + 1, (int)diag.msg.size, diag.msg.data);
+      snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %s",
+       diag.line_start + 1, diag.line_end + 1, diag.msg.c_str());
       ui.MediaText("font.ui", diagnostic, 0xFFFFFFFF);
     }
     break;
   case SidebarViewt::AUTOCOMPLETE:
     ui.SetPadding(10, 10);
     // print lsp completions
-    if (app->lsp_client->completions.Count() == 0) {
+    if (app->lsp_client->completions.empty()) {
       ui.MediaText("font.ui", "No completions available", 0xFFFFFFFF);
     } else {
-      for (UZ i = 0; i < app->lsp_client->completions.Count(); i++) {
-        const LspCompletion &comp = app->lsp_client->completions.Get(i);
+      for (const auto & comp : app->lsp_client->completions) {
         char completion[1024];
-        snprintf(completion, sizeof(completion), "%.*s", (int)comp.label.size, comp.label.data);
+        snprintf(completion, sizeof(completion), "%s", comp.label.c_str());
         ui.MediaText("font.ui", completion, 0xFFFFFFFF);
       }
     }
@@ -381,7 +377,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   app->font_scale = 1.0;
   app->ext_host = ExtHost::Create();
   app->ext_host.LoadDirectory("extensions"_s);
-  app->lsp_client = LspClient::New();
+  app->lsp_client = new LspClient();
   app->editor = Editor::Create(*app->lsp_client);
 
   SDL_SetWindowHitTest(app->sdl_window, HitTest, app);
@@ -697,7 +693,7 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
   app->open_file_que->PreDel();
   app->open_file_que->Del();
   app->ext_host.Destroy();
-  app->lsp_client->Del();
+  delete app->lsp_client;
 
   SDL_DestroyRenderer(app->sdl_renderer);
   SDL_DestroyWindow(app->sdl_window);

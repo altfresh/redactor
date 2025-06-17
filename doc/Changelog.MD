@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0]
+
+### Internal
+
+LSP: Improved JSON serialization/deserialization.
+
 ## [0.2.0]
 
 ### Added

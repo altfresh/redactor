@@ -123,6 +123,14 @@ auto MsgQue::PacketToStr(MsgQuePacket &packet) -> Str
   return Str{(U8*)packet.data, packet.size};
 }
 
+auto MsgQue::PacketFromString(const std::string &packet) -> MsgQuePacket
+{
+  UZ size = packet.size();
+  U8 *data = (U8*)malloc(size);
+  memcpy(data, packet.data(), size);
+  return MsgQuePacket{data, size};
+}
+
 auto MsgQue::PacketFromStr(Str packet) -> MsgQuePacket
 {
   return MsgQuePacket{packet.data, packet.size};

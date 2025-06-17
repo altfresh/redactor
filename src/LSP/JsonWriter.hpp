@@ -1,0 +1,58 @@
+#pragma once
+
+#include "Basics/Defines.hpp"
+#include "cJSON.h"
+#include <string>
+#include <vector>
+
+struct JsonWriter
+{
+  bool has_key = false;
+  std::string current_key;
+  cJSON *root = nullptr;
+  std::vector<cJSON*> stack;
+
+  JsonWriter();
+  ~JsonWriter();
+
+  /* Don't copy it, ever, pass by reference only. */
+  JsonWriter(const JsonWriter &) = delete;
+  JsonWriter &operator=(const JsonWriter &) = delete;
+  
+  /* In array contexts */
+  auto BeginArray() -> void;
+  auto BeginObject() -> void;
+
+  auto EndObject() -> void;
+  auto EndArray() -> void;
+
+  auto Key(const std::string &string) -> JsonWriter&;
+
+  auto String(const std::string &string) -> void;
+  auto Number(double value) -> void;
+  auto Bool(bool value) -> void;
+  auto Null() -> void;
+  auto AnotherWriter(const JsonWriter &other) -> void;
+
+  inline
+  auto ToString() const -> std::string
+  {
+    char *json = cJSON_PrintUnformatted(root);
+    std::string result(json);
+    cJSON_free(json);
+    return result;
+  }
+
+  /* returns an owned cJSON object */
+  inline
+  auto ToCJson() const -> cJSON*
+  {
+    return cJSON_Duplicate(root, cJSON_True);
+  }
+
+  inline
+  auto IsEmpty() const -> bool
+  {
+    return root == nullptr || cJSON_GetArraySize(root) == 0;
+  }
+};

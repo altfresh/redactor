@@ -1,34 +1,44 @@
 #include "JsonRpc.hpp"
 #include "Basics/ScratchArena.hpp"
-#include "Basics/StrBuilder.hpp"
 #include "Basics/MsgQue.hpp"
 #include "Doctor/Doctor.hpp"
+#include "LSP/JsonReader.hpp"
+#include "LSP/JsonWriter.hpp"
 
 struct JsonRpcHdr
 {
   UZ content_length;
 };
 
-static auto NewRpcString(StrBuilder &bld, char *data) -> Str
+static auto DupString(ScratchArena &arena, const std::string &str) -> char *
 {
-  UZ len = strlen(data);
+  char *copy = (char*)arena.Alloc(str.size() + 1);
+  if (copy) {
+    memcpy(copy, str.data(), str.size());
+    copy[str.size()] = '\0';
+  }
+
+  return copy;
+}
+
+static auto FormatRpcPayload(const std::string &data) -> std::string
+{
+  UZ len = data.size();
+
   char hdr_buf[256];
   snprintf(hdr_buf, sizeof(hdr_buf), "Content-Length: %zu\r\n\r\n", len);
 
-  bld.Append(Str::FromCStr(hdr_buf));
-  bld.Append(Str{(U8*)data, len});
-
-  return bld.ToStr();
+  return std::string(hdr_buf) + data;
 }
 
 /* converts to array of chars, no length, it should end with a nullptr sentinel */
-static auto ConvVecStrToParams(ScratchArena *scratch, Vec<Str> vec) -> char**
+static auto VectorToCStrParams(ScratchArena &arena, std::vector<std::string> vec) -> char**
 {
-  char **params = (char**)scratch->Alloc(sizeof(char*) * (vec.Count() + 1));
-  for (UZ i = 0; i < vec.Count(); i++) {
-    params[i] = scratch->AllocCstr(vec.Get(i));
+  char **params = (char**)arena.Alloc(sizeof(char*) * (vec.size() + 1));
+  for (UZ i = 0; i < vec.size(); i++) {
+    params[i] = DupString(arena, vec[i]);
   }
-  params[vec.Count()] = nullptr;
+  params[vec.size()] = nullptr;
   return params;
 }
 
@@ -106,9 +116,11 @@ static auto JsonRpcHdrParse(Str hdr) -> JsonRpcHdr
 static auto JsonRpcThreadHandler(void *data) -> int
 {
   JsonRpc *rpc = (JsonRpc*)data;
+  ScratchArena *arena = ScratchArena::New(1<<16);
+  char **args = VectorToCStrParams(*arena, rpc->args);
 
   SDL_PropertiesID propid=SDL_CreateProperties();
-  SDL_SetPointerProperty(propid, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, rpc->args);
+  SDL_SetPointerProperty(propid, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
   // SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
   SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
@@ -154,6 +166,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
   rpc->msg_in->Del();
   rpc->msg_out->Del();
+  arena->Del();
 
   // is this really enough?
   SDL_KillProcess(proc, true);
@@ -161,35 +174,25 @@ static auto JsonRpcThreadHandler(void *data) -> int
   return 0;
 }
 
-auto JsonRpc::New(Vec<Str> args) -> JsonRpc*
+JsonRpc::JsonRpc(std::vector<std::string> args)
 {
-  auto *self = new JsonRpc();
-  self->args_arena = ScratchArena::New(1 << 16);
-  self->id_last = 0;
-  self->args = ConvVecStrToParams(self->args_arena, args);
-  self->msg_in = MsgQue::New();
-  self->msg_out = MsgQue::New();
-  self->ids = Vec<JsonRpcId>::Create();
-
-  // Connect to the JSON-RPC server
-  self->thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", self);
-
-  return self;
+  this->id_last = 0;
+  this->args = std::move(args);
+  this->msg_in = MsgQue::New();
+  this->msg_out = MsgQue::New();
+  this->thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", this);
 }
 
-auto JsonRpc::Del() -> void
+JsonRpc::~JsonRpc()
 {
   this->msg_in->PreDel();
   this->msg_out->PreDel();
   SDL_WaitThread(this->thread, nullptr);
-  this->args_arena->Del();
-  delete this;
 }
 
 auto JsonRpc::MsgDel(JsonRpcMsg &msg) -> void
 {
   cJSON_Delete(msg.json);
-  free(msg.method.data);
 }
 
 auto StrCopyMalloc(Str str) -> Str
@@ -202,80 +205,86 @@ auto StrCopyMalloc(Str str) -> Str
   return {(U8*)copy, size};
 }
 
-auto JsonRpc::Send(JsonRpcMsg::Kind kind, Str method, cJSON *params) -> void
+auto JsonRpc::Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void
 {
-  char *method_cstr = method.CopyToCStr();
-
-  cJSON *json = cJSON_CreateObject();
-  cJSON_AddStringToObject(json, "jsonrpc", "2.0");
-  cJSON_AddStringToObject(json, "method", method_cstr);
+  JsonWriter rpc_info_writer;
+  rpc_info_writer.BeginObject();
+  rpc_info_writer.Key("jsonrpc").String("2.0");
+  rpc_info_writer.Key("method").String(method.c_str());
   if (kind == JsonRpcMsg::Kind::REQUEST) {
     this->id_last++;
-    cJSON_AddNumberToObject(json, "id", this->id_last);
+    rpc_info_writer.Key("id").Number((double)this->id_last);
   }
-  if (params != nullptr) {
-    cJSON_AddItemToObject(json, "params", params);
+  if (!writer.IsEmpty()) {
+    rpc_info_writer.Key("params").AnotherWriter(writer);
   }
-  free(method_cstr);
+  rpc_info_writer.EndObject();
 
-  char *json_str = cJSON_PrintUnformatted(json);
-  if (json_str == nullptr) {
-    Doctor::Fatal("JsonRpc: Failed to serialize JSON object");
-  }
+  std::string packet = FormatRpcPayload(rpc_info_writer.ToString());
 
-  StrBuilder bld = StrBuilder::Create();
-  Str rpc_str = NewRpcString(bld, json_str);
-  Doctor::LogInfo("JsonRpc: Sending %.*s", rpc_str.size, rpc_str.data);
-  free(json_str);
-  this->msg_in->Send(MsgQue::PacketFromStr(rpc_str));
-  this->ids.Append({this->id_last, StrCopyMalloc(method)});
-  bld.Destroy();
-
-  cJSON_Delete(json);
+  Doctor::LogInfo("JsonRpc: Sending %s", packet.c_str());
+  this->msg_in->Send(MsgQue::PacketFromString(packet.c_str()));
 }
 
 auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
 {
-  MsgQuePacket packet;
-  if (!this->msg_out->Peek(packet)) {
-    return false;
-  }
-
-  cJSON *json = cJSON_ParseWithLength((const char*)packet.data, packet.size);
-  req.json = json;
-  if (json == nullptr || !cJSON_IsObject(json)) {
-    Doctor::Fatal("JsonRpc: Invalid JSON response");
-  }
-
-  cJSON *rpc_ver = cJSON_GetObjectItem(json, "jsonrpc");
-  if (rpc_ver == nullptr || !cJSON_IsString(rpc_ver) ||
-      strcmp(cJSON_GetStringValue(rpc_ver), "2.0") != 0) {
-    Doctor::Fatal("JsonRpc: Invalid JSON RPC version");
-  }
-
-  cJSON *method = cJSON_GetObjectItem(json, "method");
-  if (method != nullptr && cJSON_IsString(method)) {
-    req.kind = JsonRpcMsg::Kind::NOTIFICATION;
-    req.method = StrCopyMalloc(Str::FromCStr(cJSON_GetStringValue(method)));
-    req.params = cJSON_GetObjectItem(json, "params");
-  } else {
-    cJSON *id_item = cJSON_GetObjectItem(json, "id");
-    if (id_item != nullptr && cJSON_IsNumber(id_item)) {
-      UZ id = (UZ)cJSON_GetNumberValue(id_item);
-      req.kind = JsonRpcMsg::Kind::RESPONSE;
-      for (UZ i = 0; i < this->ids.Count(); i++) {
-        if (this->ids.Get(i).id == id) {
-          req.method = this->ids.Get(i).method;
-          this->ids.Remove(i);
-          break;
-        }
-      }
-      req.params = cJSON_GetObjectItem(json, "result");
-    } else {
-      Doctor::Fatal("JsonRpc: Invalid JSON response (missing method or id)");
+  cJSON *json;
+  req = {};
+ 
+  {
+    MsgQuePacket packet;
+    if (!this->msg_out->Peek(packet)) {
+      return false;
+    }
+    
+    json = cJSON_ParseWithLength((const char*)packet.data, packet.size);
+    MsgQue::PacketDel(packet);
+    if (!json) {
+      return false;
     }
   }
 
-  MsgQue::PacketDel(packet);
+  req.json = json;
+
+  JsonReader::Errors errors;
+  JsonReader reader(json, errors);
+  reader.GetObject([&](JsonReader obj){
+    std::string rpc_ver;
+
+    obj.Key("jsonrpc").GetString(rpc_ver);
+    if (rpc_ver != "2.0") {
+      Doctor::Fatal("Invalid RPC version");
+    }
+
+    if (obj.HasKey("error")) {
+      obj.Key("error").GetObject([&](JsonReader obj){
+        req.error = obj.root;
+      });
+    } else if (obj.HasKey("method")) {
+      req.kind = JsonRpcMsg::Kind::NOTIFICATION;
+      obj.Key("method").GetString(req.method);
+      obj.Key("params").GetObject([&](JsonReader obj){
+        req.params = obj.root;
+      });
+    } else {
+      req.kind = JsonRpcMsg::Kind::RESPONSE;
+      UZ id;
+      obj.Key("id").GetUZ(id);
+      if (obj.HasKey("result")) {
+        obj.Key("result").GetObject([&](JsonReader obj){
+          req.params = obj.root;
+        });
+      }
+      
+      auto removed = std::find_if(this->ids.begin(), this->ids.end(),
+        [id](const JsonRpcId &rpc_id) { return rpc_id.id == id; });
+      this->ids.erase(removed, this->ids.end());
+    }
+  });
+
+  if (reader.DumpErrors()) {
+    Doctor::Fatal("Exiting due to above parsing errors");
+  }
+
   return true;
 }

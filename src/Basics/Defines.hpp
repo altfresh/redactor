@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <SDL3/SDL.h>
+#include <string>
 #ifndef CLANGD_IGNORE_PLEASE
 #include <new>
 #endif
@@ -10,6 +11,8 @@
 #include "Types.hpp"
 #include <string.h>
 #include <stdlib.h>
+
+#define internal_function static inline
 
 typedef SDL_FPoint Vector2d;
 typedef SDL_FRect Rect;
@@ -64,6 +67,11 @@ struct Str
     memcpy(s, data, size);
     s[size] = 0;
     return s;
+  }
+
+  inline auto CopyToString() -> std::string
+  {
+    return std::string((char*)data, size);
   }
 
   static inline auto FromCStr(ConstCStr CStr) -> Str

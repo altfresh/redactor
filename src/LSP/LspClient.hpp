@@ -1,7 +1,6 @@
 #ifndef REDACTOR_LSP_CLIENT_HPP
 #define REDACTOR_LSP_CLIENT_HPP
 
-#include "Basics/StrBuf.hpp"
 #include "LSP/JsonRpc.hpp"
 #include <SDL3/SDL_process.h>
 
@@ -46,29 +45,27 @@ struct LspClientResp
 
 struct LspDiagnostic
 {
-  Str msg;
+  std::string msg;
   UZ line_start;
   UZ line_end;
 };
 
 struct LspCompletion
 {
-  Str label;
+  std::string label;
 };
 
 struct LspClient
 {
-  JsonRpc *json_rpc;
+  JsonRpc json_rpc;
+  std::vector<LspDiagnostic> diagnostics;
+  std::vector<LspCompletion> completions;
 
-  Vec<LspDiagnostic> diagnostics;
-  Vec<LspCompletion> completions;
-  StrBuf diagnostics_strbuf;
-  StrBuf completions_strbuf;
-  UZ file_version;
-  LspState state;
+  UZ file_version = 0;
+  LspState state = LspState::INIT_WAIT;
 
-  static auto New() -> LspClient*;
-  auto Del() -> void;
+  LspClient();
+  ~LspClient();
 
   auto Update() -> void;
 

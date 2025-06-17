@@ -1,11 +1,9 @@
-#ifndef HPP_REDACTOR_LSP_LSP_IPC_HPP
-#define HPP_REDACTOR_LSP_LSP_IPC_HPP
+#pragma once
 
-#include "Basics/Defines.hpp"
-#include "Basics/ScratchArena.hpp"
-#include "Basics/Vec.hpp"
 #include "Basics/MsgQue.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
+#include <string>
 
 struct JsonRpcMsg
 {
@@ -16,36 +14,36 @@ struct JsonRpcMsg
   };
 
   Kind kind;
-  Str method;
-  cJSON *json; // The full JSON object
-  cJSON *params;
+  std::string method;
+  cJSON *json = nullptr; // The full JSON object
+  cJSON *params = nullptr;
+  cJSON *error = nullptr;
 };
 
 struct JsonRpcId
 {
   UZ id;
-  Str method;
+  std::string method;
 };
 
 struct JsonRpc
 {
-  UZ id_last;
-  ScratchArena *args_arena;
-  char **args;
-
+  UZ id_last = 0;
   SDL_Thread *thread;
   MsgQue *msg_in;
   MsgQue *msg_out;
 
-  Vec<JsonRpcId> ids; // For tracking requests
+  std::vector<std::string> args; // Arguments for the process
+  std::vector<JsonRpcId> ids; // For tracking requests
 
-  static auto New(Vec<Str> args) -> JsonRpc*;
-  auto Del() -> void;
+  JsonRpc(std::vector<std::string> args);
+  ~JsonRpc();
+
+  JsonRpc(const JsonRpc &) = delete;
+  JsonRpc &operator=(const JsonRpc &) = delete;
 
   auto MsgDel(JsonRpcMsg &msg) -> void;
 
-  auto Send(JsonRpcMsg::Kind kind, Str method, cJSON *params) -> void;
+  auto Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void;
   auto Recv(JsonRpcMsg &req) -> bool;
 };
-
-#endif // HPP_REDACTOR_LSP_LSP_IPC_HPP

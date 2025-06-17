@@ -1,11 +1,8 @@
 #include "Doctor.hpp"
-#include "Basics/StrBuf.hpp"
 #include <chrono>
 #include <sstream>
 #include <string>
 #include <thread>
-#include "Basics/Vec.hpp"
-#include "SDL3/SDL_mutex.h"
 
 using namespace Doctor;
 
@@ -13,8 +10,6 @@ void Doctor::Init()
 {
   /* for now does nothing */
 }
-
-/* Don't use __DOCTOR_INTERN past this */
 
 static void PrintLogV(Logt logt, const char *fmt, va_list args)
 {
