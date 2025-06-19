@@ -20,8 +20,7 @@ struct MsgQue
   SDL_Semaphore *sema;
   Vec<MsgQuePacket> packets;
 
-  static auto New() -> MsgQue*;
-  auto PreDel() -> void;
+  static auto New() -> MsgQue;
   auto Del() -> void;
 
   auto Send(MsgQuePacket packet) -> void;

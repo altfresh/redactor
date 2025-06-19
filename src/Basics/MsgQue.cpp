@@ -3,41 +3,21 @@
 #include "SDL3/SDL_mutex.h"
 #include <cstring>
 
-auto DequePacket(MsgQue *que, MsgQuePacket &packet) -> void
+auto MsgQue::New() -> MsgQue
 {
-  SDL_LockMutex(que->mux);
-  if (que->packets.Count() == 0) {
-    Doctor::Fatal("MsgQue: Semaphore says there's a message, but no");
-  }
-  MsgQuePacket msg = que->packets.Get(0);
-  que->packets.Remove(0);
-  packet = msg;
-  SDL_UnlockMutex(que->mux);
-}
-
-auto MsgQue::New() -> MsgQue*
-{
-  auto que=new MsgQue;
-  que->mux=SDL_CreateMutex();
-  que->sema=SDL_CreateSemaphore(0);
-  que->packets=Vec<MsgQuePacket>::Create();
-  que->is_alive=true;
+  auto que=MsgQue{};
+  que.mux=SDL_CreateMutex();
+  que.sema=SDL_CreateSemaphore(0);
+  que.packets=Vec<MsgQuePacket>::Create();
+  que.is_alive=true;
   return que;
-}
-
-auto MsgQue::PreDel() -> void
-{
-  SDL_LockMutex(this->mux);
-  this->is_alive=false;
-  SDL_UnlockMutex(this->mux);
 }
 
 auto MsgQue::Del() -> void
 {
-  if (this->is_alive) {
-    Doctor::Fatal("MsgQue is still alive");
+  if (!this->is_alive) {
+    return;
   }
-
   SDL_LockMutex(this->mux);
   this->is_alive=false;
   SDL_UnlockMutex(this->mux);
@@ -52,8 +32,6 @@ auto MsgQue::Del() -> void
   }
 
   this->packets.Destroy();
-
-  delete this;
 }
 
 auto MsgQue::Send(MsgQuePacket packet) -> void

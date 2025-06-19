@@ -1,16 +1,20 @@
 #include "JsonRpc.hpp"
+#include "Basics/Defines.hpp"
 #include "Basics/ScratchArena.hpp"
 #include "Basics/MsgQue.hpp"
 #include "Doctor/Doctor.hpp"
+#include "LSP/ErrCtx.hpp"
 #include "LSP/JsonReader.hpp"
 #include "LSP/JsonWriter.hpp"
+#include "SDL3/SDL_thread.h"
+#include <string>
 
 struct JsonRpcHdr
 {
   UZ content_length;
 };
 
-static auto DupString(ScratchArena &arena, const std::string &str) -> char *
+static auto _DupString(ScratchArena &arena, const std::string &str) -> char *
 {
   char *copy = (char*)arena.Alloc(str.size() + 1);
   if (copy) {
@@ -21,7 +25,18 @@ static auto DupString(ScratchArena &arena, const std::string &str) -> char *
   return copy;
 }
 
-static auto FormatRpcPayload(const std::string &data) -> std::string
+/* converts to array of chars, no length, it should end with a nullptr sentinel */
+static auto _VectorToCStrParams(ScratchArena &arena, const std::vector<std::string> &vec) -> char**
+{
+  char **params = (char**)arena.Alloc(sizeof(char*) * (vec.size() + 1));
+  for (UZ i = 0; i < vec.size(); i++) {
+    params[i] = _DupString(arena, vec[i]);
+  }
+  params[vec.size()] = nullptr;
+  return params;
+}
+
+static auto JsonRpcFmtPayload(const std::string &data) -> std::string
 {
   UZ len = data.size();
 
@@ -31,118 +46,153 @@ static auto FormatRpcPayload(const std::string &data) -> std::string
   return std::string(hdr_buf) + data;
 }
 
-/* converts to array of chars, no length, it should end with a nullptr sentinel */
-static auto VectorToCStrParams(ScratchArena &arena, std::vector<std::string> vec) -> char**
+[[nodiscard]]
+static auto IoReadUntil(SDL_IOStream *stream, ConstCStr chk, std::vector<U8> &buf) -> bool
 {
-  char **params = (char**)arena.Alloc(sizeof(char*) * (vec.size() + 1));
-  for (UZ i = 0; i < vec.size(); i++) {
-    params[i] = DupString(arena, vec[i]);
-  }
-  params[vec.size()] = nullptr;
-  return params;
-}
+  buf.clear();
 
-static auto IoReadUntil(SDL_IOStream *stream, ConstCStr chk, U8 *buf, UZ buf_size) -> UZ
-{
   UZ chk_i = 0;
   UZ buf_i = 0;
 
-  if (buf_size == 0) {
-    return 0;
-  }
+  if (chk[chk_i]) {
+    U8 byte;
+    if (SDL_ReadU8(stream, &byte)==0) {
+      return false;
+    }
 
-  if (chk[chk_i] && SDL_ReadU8(stream, &buf[buf_i])!=0) {
+    buf.push_back(byte);
     if (chk[chk_i] == buf[buf_i])
       chk_i++;
     else
       chk_i=0;
     buf_i++;
-  } else {
-    return 0;
   }
 
-  while (chk[chk_i] && buf_i<buf_size) {
+
+  while (chk[chk_i]) {
     SDL_Delay(1);
-    while (chk[chk_i] && buf_i<buf_size && SDL_ReadU8(stream, &buf[buf_i])!=0) {
+    U8 byte;
+    while (chk[chk_i] && SDL_ReadU8(stream, &byte)!=0) {
+      buf.push_back(byte);
       if (chk[chk_i] == buf[buf_i])
         chk_i++;
       else
         chk_i=0;
       buf_i++;
     }
-  }
-
-  if (chk[chk_i] || buf_i>=buf_size) {
-    Doctor::Fatal("Exhausted stream buffer (probably for header)");
-  }
-
-  return buf_i;
-}
-
-static auto IoReadN(SDL_IOStream *stream, UZ n) -> U8*
-{
-  U8 *buf=(U8*)malloc(n);
-  UZ buf_i=0;
-
-  while (buf_i!=n) {
-    SDL_Delay(1);
-    /* TODO: inefficient to read byte-by-byte, but it's ok for now */
-    while (buf_i!=n && SDL_ReadU8(stream, &buf[buf_i])) {
-      buf_i++;
-    }
 
     if (SDL_GetIOStatus(stream) == SDL_IO_STATUS_EOF) {
-      Doctor::Fatal("IO: Unexpected EOF");
+      return false;
     }
   }
 
-  return buf;
+  return true;
 }
 
-static auto JsonRpcHdrParse(Str hdr) -> JsonRpcHdr
+[[nodiscard]]
+static auto IoReadN(SDL_IOStream *stream, std::vector<U8> &buf, UZ n) -> bool
 {
-  // TODO: not a good idea to use sscanf, but it'll do the job for now.
-  char *buf=hdr.CopyToCStr();
-  JsonRpcHdr header = {};
+  buf.clear();
+  
+  while (buf.size()!=n) {
+    /* TODO: inefficient to read byte-by-byte, but it's ok for now */
+    U8 byte;
+    while (buf.size()!=n && SDL_ReadU8(stream, &byte))
+      buf.push_back(byte);
+      
+    if (SDL_GetIOStatus(stream) == SDL_IO_STATUS_EOF)
+      return false;
 
-  if (sscanf(buf, "Content-Length: %zu", &header.content_length)!=1) {
-    Doctor::Fatal("JsonRpc: Recieved invalid header");
+    SDL_Delay(1);
   }
-  free(buf);
 
-  return header;
+  return true;
+}
+
+[[nodiscard]]
+static auto JsonRpcHdrParse(const std::vector<U8> &hdr, JsonRpcHdr &header) -> bool
+{
+  header={};
+  std::string hdr_str((char*)hdr.data(), hdr.size());
+
+  // TODO: not a good idea to use sscanf, but it'll do the job for now.
+  if (sscanf(hdr_str.c_str(), "Content-Length: %zu", &header.content_length)!=1) {
+    return false;
+  }
+
+  return true;
+}
+
+internal_function
+auto JsonRpcReadPacket(SDL_IOStream *stream, JsonRpcHdr &header, std::vector<U8> &data) -> bool
+{
+  data.clear();
+
+  std::vector<U8> header_data;
+  if (!IoReadUntil(stream, "\r\n\r\n", header_data)) {
+    if (header_data.size() > 0) {
+      Doctor::LogError("JsonRpc: IO Error: %s", SDL_GetError());
+    }
+    return false;
+  }
+
+  if (!JsonRpcHdrParse(header_data, header)) {
+    Doctor::LogError("JsonRpc: Header parsing error");
+    return false;
+  }
+
+  if (!IoReadN(stream, data, header.content_length)) {
+    Doctor::LogError("JsonRpc: IO error: %s", SDL_GetError());
+    return false;
+  }
+
+  return true;
 }
 
 static auto JsonRpcThreadHandler(void *data) -> int
 {
-  JsonRpc *rpc = (JsonRpc*)data;
-  ScratchArena *arena = ScratchArena::New(1<<16);
-  char **args = VectorToCStrParams(*arena, rpc->args);
-
+  JsonRpcShared *rpc = (JsonRpcShared*)data;
+  ScratchArena arena(1<<16);
   SDL_PropertiesID propid=SDL_CreateProperties();
-  SDL_SetPointerProperty(propid, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
-  // SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
-  SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
-  SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
 
-  SDL_Process *proc =SDL_CreateProcessWithProperties(propid);
-  if (proc==nullptr)
-    Doctor::Fatal("Can't create IO process: %s", SDL_GetError());
+  {
+    char **args = _VectorToCStrParams(arena, rpc->args);
+    SDL_SetPointerProperty(propid, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
+    // SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
+  }
+
+  SDL_Process *proc = SDL_CreateProcessWithProperties(propid);
+  if (proc==nullptr) {
+    rpc->is_thread_alive = false;
+    Doctor::LogError("Can't create IO process: %s", SDL_GetError());
+    return 1;
+  }
 
   SDL_IOStream *in_stream=SDL_GetProcessInput(proc);
-  if (in_stream==nullptr)
-    Doctor::Fatal("Can't open IO in-stream: %s", SDL_GetError());
+  if (in_stream==nullptr) {
+    SDL_KillProcess(proc, true);
+    SDL_DestroyProcess(proc);
+    rpc->is_thread_alive = false;
+    Doctor::LogError("Can't open IO in-stream: %s", SDL_GetError());
+    return 1;
+  }
 
   SDL_IOStream *out_stream=SDL_GetProcessOutput(proc);
-  if (out_stream==nullptr)
-    Doctor::Fatal("Can't open IO out-stream: %s", SDL_GetError());
+  if (out_stream==nullptr) {
+    SDL_KillProcess(proc, true);
+    SDL_DestroyProcess(proc);
+    rpc->is_thread_alive = false;
+    Doctor::LogError("Can't open IO out-stream: %s", SDL_GetError());
+    return 1;
+  }
 
   Doctor::LogInfo("JsonRpc: starting");
 
-  while(rpc->msg_in->IsAlive()) {
+  while(rpc->msg_in.IsAlive()) {
     MsgQuePacket packet;
-    while (rpc->msg_in->Peek(packet)) {
-      Doctor::LogInfo("Got: %.*s\n", packet.size, packet.data);
+    while (rpc->msg_in.Peek(packet)) {
       if (SDL_WriteIO(in_stream, packet.data, packet.size)<packet.size) {
         Doctor::LogError("IO Error: %s", SDL_GetError());
       }
@@ -150,13 +200,10 @@ static auto JsonRpcThreadHandler(void *data) -> int
       MsgQue::PacketDel(packet);
     }
 
-    U8 hdr_buf[256];
-    UZ hdr_size = IoReadUntil(out_stream, "\r\n\r\n", hdr_buf, sizeof hdr_buf);
-    if (hdr_size > 0) {
-      JsonRpcHdr hdr = JsonRpcHdrParse({hdr_buf, hdr_size});
-      U8 *buf = IoReadN(out_stream, hdr.content_length);
-      rpc->msg_out->Send({buf, hdr.content_length});
-      free(buf);
+    std::vector<U8> data;
+    JsonRpcHdr hdr;
+    while (JsonRpcReadPacket(out_stream, hdr, data)) {
+      rpc->msg_out.Send({data.data(), hdr.content_length});
     }
 
     SDL_Delay(1);
@@ -164,30 +211,81 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
   Doctor::LogInfo("JsonRpc: ending");
 
-  rpc->msg_in->Del();
-  rpc->msg_out->Del();
-  arena->Del();
-
   // is this really enough?
   SDL_KillProcess(proc, true);
+  SDL_DestroyProcess(proc);
+  delete rpc;
 
   return 0;
+}
+
+static void JsonRpcRestartThread(JsonRpc &json_rpc)
+{
+  if (json_rpc.shared->is_thread_alive) {
+    return;
+  }
+  SDL_DetachThread(json_rpc.thread);
+  Doctor::LogInfo("JsonRpc: restarting thread");
+  json_rpc.shared->is_thread_alive = true;
+  json_rpc.thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", json_rpc.shared);
+}
+
+internal_function
+void JsonRpcFlush(JsonRpc &json_rpc)
+{
+  if (json_rpc.is_locked) {
+    return; // don't flush if locked
+  }
+
+  JsonRpcRestartThread(json_rpc);
+  for (auto &payload : json_rpc.pending) {
+    MsgQuePacket packet = MsgQue::PacketFromString(payload);
+    json_rpc.shared->msg_in.Send(packet);
+  }
+  json_rpc.pending.clear();
+}
+
+internal_function
+auto JsonRpcMakePacket(JsonRpc &json_rpc, JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> std::string
+{
+  JsonWriter rpc_info_writer;
+  rpc_info_writer.BeginObject();
+  rpc_info_writer.Key("jsonrpc").String("2.0");
+  rpc_info_writer.Key("method").String(method.c_str());
+  if (kind == JsonRpcMsg::Kind::REQUEST) {
+    json_rpc.id_last++;
+    json_rpc.ids.push_back({json_rpc.id_last, method});
+    rpc_info_writer.Key("id").Number((double)json_rpc.id_last);
+  }
+  if (!writer.IsEmpty()) {
+    rpc_info_writer.Key("params").AnotherWriter(writer);
+  }
+  rpc_info_writer.EndObject();
+
+  std::string payload = JsonRpcFmtPayload(rpc_info_writer.ToString());
+  return payload;
 }
 
 JsonRpc::JsonRpc(std::vector<std::string> args)
 {
   this->id_last = 0;
-  this->args = std::move(args);
-  this->msg_in = MsgQue::New();
-  this->msg_out = MsgQue::New();
-  this->thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", this);
+  this->shared = new JsonRpcShared;
+  this->shared->is_thread_alive = false;
+  this->shared->args = std::move(args);
+  this->shared->msg_in = MsgQue::New();
+  this->shared->msg_out = MsgQue::New();
+  JsonRpcRestartThread(*this);
 }
 
 JsonRpc::~JsonRpc()
 {
-  this->msg_in->PreDel();
-  this->msg_out->PreDel();
-  SDL_WaitThread(this->thread, nullptr);
+  if (this->shared) {
+    this->shared->msg_in.Del();
+    this->shared->msg_out.Del();
+  }
+  if (this->thread) {
+    SDL_DetachThread(this->thread);
+  }
 }
 
 auto JsonRpc::MsgDel(JsonRpcMsg &msg) -> void
@@ -195,45 +293,41 @@ auto JsonRpc::MsgDel(JsonRpcMsg &msg) -> void
   cJSON_Delete(msg.json);
 }
 
-auto StrCopyMalloc(Str str) -> Str
-{
-  size_t size = str.size;
-  char *copy = (char*)malloc(size);
-  if (copy) {
-    memcpy(copy, str.data, size);
-  }
-  return {(U8*)copy, size};
-}
-
 auto JsonRpc::Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void
 {
-  JsonWriter rpc_info_writer;
-  rpc_info_writer.BeginObject();
-  rpc_info_writer.Key("jsonrpc").String("2.0");
-  rpc_info_writer.Key("method").String(method.c_str());
-  if (kind == JsonRpcMsg::Kind::REQUEST) {
-    this->id_last++;
-    rpc_info_writer.Key("id").Number((double)this->id_last);
-  }
-  if (!writer.IsEmpty()) {
-    rpc_info_writer.Key("params").AnotherWriter(writer);
-  }
-  rpc_info_writer.EndObject();
+  this->pending.push_back(JsonRpcMakePacket(*this, kind, method, writer));
+  JsonRpcFlush(*this);
+}
 
-  std::string packet = FormatRpcPayload(rpc_info_writer.ToString());
+auto JsonRpc::SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void
+{
+  JsonRpcRestartThread(*this);
+  std::string payload = JsonRpcMakePacket(*this, kind, method, writer);
+  MsgQuePacket packet = MsgQue::PacketFromString(payload);
+  this->shared->msg_in.Send(packet);
+}
 
-  Doctor::LogInfo("JsonRpc: Sending %s", packet.c_str());
-  this->msg_in->Send(MsgQue::PacketFromString(packet.c_str()));
+auto JsonRpc::Lock() -> void
+{
+  this->is_locked = true;
+}
+
+auto JsonRpc::Unlock() -> void
+{
+  this->is_locked = false;
+  JsonRpcFlush(*this);
 }
 
 auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
 {
+  JsonRpcRestartThread(*this);
+
   cJSON *json;
   req = {};
  
   {
     MsgQuePacket packet;
-    if (!this->msg_out->Peek(packet)) {
+    if (!this->shared->msg_out.Peek(packet)) {
       return false;
     }
     
@@ -244,17 +338,19 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
     }
   }
 
+
   req.json = json;
 
   JsonReader::Errors errors;
   JsonReader reader(json, errors);
+
   reader.GetObject([&](JsonReader obj){
     std::string rpc_ver;
 
     obj.Key("jsonrpc").GetString(rpc_ver);
     if (rpc_ver != "2.0") {
-      Doctor::Fatal("Invalid RPC version");
-    }
+      errors.push_back("Invalid RPC version");
+    } 
 
     if (obj.HasKey("error")) {
       obj.Key("error").GetObject([&](JsonReader obj){
@@ -275,15 +371,20 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
           req.params = obj.root;
         });
       }
-      
+
       auto removed = std::find_if(this->ids.begin(), this->ids.end(),
         [id](const JsonRpcId &rpc_id) { return rpc_id.id == id; });
+      if (removed == this->ids.end()) {
+        errors.push_back("Unknown RPC ID: " + std::to_string(id));
+        return;
+      }
+      req.method = removed->method;
       this->ids.erase(removed, this->ids.end());
     }
   });
 
   if (reader.DumpErrors()) {
-    Doctor::Fatal("Exiting due to above parsing errors");
+    return false;
   }
 
   return true;

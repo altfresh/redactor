@@ -1,13 +1,11 @@
 #include "ScratchArena.hpp"
 #include "Doctor/Doctor.hpp"
 
-auto ScratchArena::New(UZ size) -> ScratchArena*
+ScratchArena::ScratchArena(UZ size)
 {
-  ScratchArena *arena = (ScratchArena*)malloc(sizeof(ScratchArena));
-  arena->data = (U8*)malloc(size);
-  arena->size = size;
-  arena->used = 0;
-  return arena;
+  this->data = (U8*)malloc(size);
+  this->size = size;
+  this->used = 0;
 }
 
 auto ScratchArena::Alloc(UZ size) -> U8*
@@ -23,8 +21,7 @@ auto ScratchArena::Alloc(UZ size) -> U8*
   return ptr;
 }
 
-auto ScratchArena::Del() -> void
+ScratchArena::~ScratchArena()
 {
   free(this->data);
-  free(this);
 }

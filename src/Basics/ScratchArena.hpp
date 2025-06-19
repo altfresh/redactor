@@ -9,8 +9,11 @@ struct ScratchArena
   UZ size;
   UZ used;
 
-  static auto New(UZ size) -> ScratchArena*;
-  auto Del() -> void;
+  ScratchArena(UZ size);
+  ~ScratchArena();
+
+  ScratchArena(const ScratchArena&) = delete;
+  ScratchArena &operator=(const ScratchArena&) = delete;
 
   auto Alloc(UZ size) -> U8*;
 

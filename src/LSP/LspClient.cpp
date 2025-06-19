@@ -12,8 +12,6 @@
 #include <unistd.h>
 #endif
 
-static std::vector<std::string> _LSP_CALL = {"clangd"};
-
 static const char *_COMPLETION_KINDS[] = {
   "Text", "Method", "Function", "Constructor", "Field", "Variable", "Class",
   "Interface", "Module", "Property", "Unit", "Value", "Enum", "Keyword",
@@ -42,7 +40,8 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 
   if (rpc_msg.method == "initialize") {
     JsonWriter writer;
-    client.json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "initialized", writer);
+    client.json_rpc.SendNow(JsonRpcMsg::Kind::NOTIFICATION, "initialized", writer);
+    client.json_rpc.Unlock();
   } else if (rpc_msg.method == "textDocument/publishDiagnostics") {
     JsonReader reader(rpc_msg.params, errors);
     client.diagnostics.clear();
@@ -59,7 +58,8 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           diag.Key("range").Key("end").Key("line").GetUZ(line_end);
 
           if (line_start > line_end) {
-            Doctor::Fatal("LSP: Invalid diagnostic range (%zu > %zu)", line_start, line_end);
+            Doctor::LogError("LSP: Invalid diagnostic range (%zu > %zu)", line_start, line_end);
+            return;
           }
 
           LspDiagnostic diagnostic = {};
@@ -76,14 +76,18 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     });
 
     if (reader.DumpErrors()) {
-      Doctor::Fatal("LSP: Error parsing message");
+      return;
     }
   } else if (rpc_msg.method == "textDocument/completion") {
+    Doctor::LogInfo("Got completion");
     cJSON *item = nullptr;
     if (cJSON_IsArray(rpc_msg.params)) {
       item = rpc_msg.params->child;
     } else if (cJSON_IsObject(rpc_msg.params)) {
       item = cJSON_GetObjectItem(rpc_msg.params, "items")->child;
+    } else {
+      Doctor::LogError("LSP: Invalid completion item");
+      return;
     }
 
     cJSON *start = item;
@@ -116,7 +120,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           }
         }
       } else {
-        Doctor::Fatal("LSP: Invalid completion item");
+        Doctor::LogError("LSP: Invalid completion item");
       }
       if (item == start)
         break;
@@ -131,10 +135,10 @@ auto LspClient::SendReqComplete(LspClientMsgReqComplete &msg) -> void
   writer.BeginObject();
     writer.Key("textDocument").BeginObject();
       writer.Key("uri").String(NormalizePath(msg.text_document_uri));
-      writer.Key("position").BeginObject();
-        writer.Key("line").Number(msg.cursor_line);
-        writer.Key("character").Number(msg.cursor_column);
-      writer.EndObject();
+    writer.EndObject();
+    writer.Key("position").BeginObject();
+      writer.Key("line").Number(msg.cursor_line);
+      writer.Key("character").Number(msg.cursor_column);
     writer.EndObject();
   writer.EndObject();
 
@@ -196,7 +200,7 @@ auto LspClient::SendCloseFile(LspClientMsgFile &msg) -> void
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didClose", writer);
 }
 
-LspClient::LspClient() : json_rpc(_LSP_CALL)
+LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
 {
   Doctor::LogInfo("LSP: Initializing LSP client");
 
@@ -225,6 +229,7 @@ LspClient::LspClient() : json_rpc(_LSP_CALL)
   writer.EndObject();
   
   this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "initialize", writer);
+  this->json_rpc.Lock();
 
   this->state = LspState::INIT_SENT;
 }
@@ -235,8 +240,14 @@ auto LspClient::Update() -> void
   while (this->json_rpc.Recv(rpc_msg)) {
     Doctor::LogInfo("LSP: Recieved RPC message: %s", rpc_msg.method.c_str());
     if (rpc_msg.error != nullptr) {
-      Doctor::LogError("LSP: Recieved error: %s", cJSON_GetStringValue(rpc_msg.error));
+      cJSON *msg = cJSON_GetObjectItem(rpc_msg.error, "message");
+      Doctor::LogError("LSP: Recieved error: %s", cJSON_GetStringValue(msg));
     } else {
+      if (0) {
+        char *msg = cJSON_PrintUnformatted(rpc_msg.json);
+        Doctor::LogInfo("LSP: Recieved message: %s", msg);
+        cJSON_free(msg);
+      }
       HandleMethod(*this, rpc_msg);
     }
     this->json_rpc.MsgDel(rpc_msg);

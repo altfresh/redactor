@@ -13,7 +13,7 @@ struct FsEntry
 
 struct FsEntryList
 {
-  struct FsEntry *entries;
+  FsEntry *entries;
   size_t count;
 };
 

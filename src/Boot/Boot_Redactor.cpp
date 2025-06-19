@@ -1,5 +1,5 @@
 #include "Ext/Extension.hpp"
-#include "LSP/LspClient.hpp"
+#include "LSP/LspService.hpp"
 #include "Basics/MsgQue.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_events.h"
@@ -48,7 +48,7 @@ struct App
 
   SidebarViewt sidebar_view;
 
-  MsgQue *open_file_que;
+  MsgQue open_file_que;
 
   U64 titlebar_hash;
 
@@ -64,7 +64,7 @@ struct App
   F32 scale;
   F32 font_scale;
 
-  LspClient *lsp_client;
+  LspService *lsp_service;
 };
 
 static SDL_HitTestResult WithinHittableArea(const SDL_Point *area, int width, int height, int border_size)
@@ -226,32 +226,39 @@ void MaximizeOrRestore(SDL_Window *window)
 
 void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
 {
+  LspClient *lsp_client;
   switch (view) {
   case SidebarViewt::FILE_TREE:
     ui.SetPadding(10, 10);
     if (app->file_tree.root) {
-      PutFileTree(app->open_file_que, &ui, app->file_tree.root);
+      PutFileTree(&app->open_file_que, &ui, app->file_tree.root);
     } else {
       ui.MediaText("font.ui", "No project is open", 0xFFFFFFFF);
     }
     break;
   case SidebarViewt::DOCTOR:
     ui.SetPadding(10, 10);
+    lsp_client = app->lsp_service->GetClient(app->editor.filename.ToStdString());
     // print lsp diagnostics
-    for (const auto & diag : app->lsp_client->diagnostics) {
-      char diagnostic[1024];
-      snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %s",
-       diag.line_start + 1, diag.line_end + 1, diag.msg.c_str());
-      ui.MediaText("font.ui", diagnostic, 0xFFFFFFFF);
+    if (!lsp_client || lsp_client->diagnostics.empty()) {
+      ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
+    } else {
+      for (const auto & diag : lsp_client->diagnostics) {
+        char diagnostic[1024];
+        snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %s",
+        diag.line_start + 1, diag.line_end + 1, diag.msg.c_str());
+        ui.MediaText("font.ui", diagnostic, 0xFFFFFFFF);
+      }
     }
     break;
   case SidebarViewt::AUTOCOMPLETE:
     ui.SetPadding(10, 10);
+    lsp_client = app->lsp_service->GetClient(app->editor.filename.ToStdString());
     // print lsp completions
-    if (app->lsp_client->completions.empty()) {
+    if (!lsp_client || lsp_client->completions.empty()) {
       ui.MediaText("font.ui", "No completions available", 0xFFFFFFFF);
     } else {
-      for (const auto & comp : app->lsp_client->completions) {
+      for (const auto & comp : lsp_client->completions) {
         char completion[1024];
         snprintf(completion, sizeof(completion), "%s", comp.label.c_str());
         ui.MediaText("font.ui", completion, 0xFFFFFFFF);
@@ -377,8 +384,19 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   app->font_scale = 1.0;
   app->ext_host = ExtHost::Create();
   app->ext_host.LoadDirectory("extensions"_s);
-  app->lsp_client = new LspClient();
-  app->editor = Editor::Create(*app->lsp_client);
+  #ifdef _WIN32
+  app->lsp_service = new LspService({
+    {"clangd", {"c", "cpp", "h", "hpp", "cxx", "cc"}, {"clangd"}},
+    {"vtsls", {"ts", "js", "tsx", "jsx"}, {"cmd", "/C", "vtsls", "--stdio"}},
+  });
+  #else 
+  app->lsp_service = new LspService({
+    {"clangd", {"c", "cpp", "h", "hpp", "cxx", "cc"}, {"clangd"}},
+    {"vtsls", {"ts", "js", "tsx", "jsx"}, {"vtsls", "--stdio"}},
+  });
+  #endif
+
+  app->editor = Editor::Create(*app->lsp_service);
 
   SDL_SetWindowHitTest(app->sdl_window, HitTest, app);
 
@@ -440,7 +458,7 @@ static void OpenFileCallback(void *userdata, const char *const *filelist, int fi
   App *app = (App*)userdata;
 
   for (UZ i = 0; filelist[i]; i++) {
-    app->open_file_que->Send(MsgQue::PacketFromCStr(filelist[i]));
+    app->open_file_que.Send(MsgQue::PacketFromCStr(filelist[i]));
   }
 }
 
@@ -452,9 +470,9 @@ static void OpenFileDialog(App *app)
 static void FlushOpenFileQueue(App *app)
 {
   MsgQuePacket packet;
-  while (app->open_file_que->Peek(packet)) {
+  while (app->open_file_que.Peek(packet)) {
     app->editor.Destroy();
-    app->editor = Editor::CreateFromFile(*app->lsp_client, MsgQue::PacketToStr(packet));
+    app->editor = Editor::CreateFromFile(*app->lsp_service, MsgQue::PacketToStr(packet));
     MsgQue::PacketDel(packet);
   }
 }
@@ -465,7 +483,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
   App *app = (App *)appstate;
 
   FlushOpenFileQueue(app);
-  app->lsp_client->Update();
+  app->lsp_service->Update();
 
   int window_w, window_h;
   SDL_GetWindowSize(app->sdl_window, &window_w, &window_h);
@@ -690,10 +708,9 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 {
   App *app = (App *)appstate;
 
-  app->open_file_que->PreDel();
-  app->open_file_que->Del();
+  app->open_file_que.Del();
   app->ext_host.Destroy();
-  delete app->lsp_client;
+  delete app->lsp_service;
 
   SDL_DestroyRenderer(app->sdl_renderer);
   SDL_DestroyWindow(app->sdl_window);

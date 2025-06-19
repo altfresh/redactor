@@ -1,6 +1,7 @@
 #ifndef REDACTOR_LSP_CLIENT_HPP
 #define REDACTOR_LSP_CLIENT_HPP
 
+#include "LSP/ErrCtx.hpp"
 #include "LSP/JsonRpc.hpp"
 #include <SDL3/SDL_process.h>
 
@@ -57,14 +58,17 @@ struct LspCompletion
 
 struct LspClient
 {
+  ErrCtx errors;
   JsonRpc json_rpc;
   std::vector<LspDiagnostic> diagnostics;
   std::vector<LspCompletion> completions;
-
   UZ file_version = 0;
   LspState state = LspState::INIT_WAIT;
 
-  LspClient();
+  LspClient(LspClient &&other) = default;
+  LspClient &operator=(LspClient &&other) = default;
+
+  LspClient(const std::vector<std::string> &args);
   ~LspClient();
 
   auto Update() -> void;

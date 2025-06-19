@@ -28,17 +28,19 @@ static auto GetViewInfo(Editor &editor) -> TextViewInfo
 
 auto InvalidateSrc(Editor &editor) -> void
 {
-  if (editor.filename.data != nullptr) {
+  LspClient *lsp_client = editor.lsp_service->GetClient(editor.filename.ToStdString());
+
+  if (editor.filename.data != nullptr && lsp_client) {
     LspClientMsgFile msg = {};
     msg.path = editor.filename;
     msg.file = editor.buffer.GetRange(editor.buffer.GetWholeRange());
-    editor.lsp_client->SendChangeFile(msg);
+    lsp_client->SendChangeFile(msg);
 
     LspClientMsgReqComplete req = {};
     req.text_document_uri = editor.filename;
     req.cursor_line = editor.cursor.line;
     req.cursor_column = editor.cursor.column;
-    editor.lsp_client->SendReqComplete(req);
+    lsp_client->SendReqComplete(req);
   }
 
   Str buf_as_str = editor.buffer.GetRange(editor.buffer.GetWholeRange());
@@ -137,10 +139,10 @@ static auto NormalizeDocInfo(DocInfo &info) -> void
   }
 }
 
-auto Editor::Create(LspClient &lsp) -> Editor
+auto Editor::Create(LspService &lsp) -> Editor
 {
   Editor editor = {};
-  editor.lsp_client = &lsp;
+  editor.lsp_service = &lsp;
   editor.buffer = Buffer::Create();
   editor.ts = TreeSitter::Create();
   editor.is_dirty = false;
@@ -150,11 +152,11 @@ auto Editor::Create(LspClient &lsp) -> Editor
   return editor;
 }
 
-auto Editor::CreateFromFile(LspClient &lsp, Str filename) -> Editor
+auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
 {
   Editor editor = {};
 
-  editor.lsp_client = &lsp;
+  editor.lsp_service = &lsp;
   editor.strbuf = StrBuf::Create(1024);
   editor.filename = editor.strbuf.AddStr(filename);
   editor.ts = TreeSitter::Create();
@@ -176,7 +178,10 @@ auto Editor::CreateFromFile(LspClient &lsp, Str filename) -> Editor
   LspClientMsgFile msg = {};
   msg.path = editor.filename;
   msg.file = file_str;
-  editor.lsp_client->SendOpenFile(msg);
+  LspClient *lsp_client = editor.lsp_service->GetClient(editor.filename.ToStdString());
+  if (lsp_client) {
+    lsp_client->SendOpenFile(msg);
+  }
 
   InvalidateSrc(editor);
   free(conv_str.data);
@@ -201,7 +206,10 @@ void Editor::Destroy()
     LspClientMsgFile msg = {};
     msg.path = this->filename;
 
-    this->lsp_client->SendCloseFile(msg);
+    LspClient *lsp_client = this->lsp_service->GetClient(this->filename.ToStdString());
+    if (lsp_client) {
+      lsp_client->SendCloseFile(msg);
+    }
   }
   buffer.Destroy();
   ts.Destroy();

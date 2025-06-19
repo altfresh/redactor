@@ -1,7 +1,7 @@
 #ifndef EDITOR_HPP
 #define EDITOR_HPP
 
-#include "LSP/LspClient.hpp"
+#include "LSP/LspService.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/DocDetect.hpp"
 #include "TextEngine/TextEngine.hpp"
@@ -23,10 +23,10 @@ struct Editor
   bool is_scratch;
   Str filename;
   StrBuf strbuf;
-  LspClient *lsp_client;
+  LspService *lsp_service;
 
-  static auto Create(LspClient &lsp) -> Editor;
-  static auto CreateFromFile(LspClient &lsp, Str filename) -> Editor;
+  static auto Create(LspService &lsp) -> Editor;
+  static auto CreateFromFile(LspService &lsp, Str filename) -> Editor;
   void Destroy();
 
   void Save();

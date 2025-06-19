@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Basics/Defines.hpp"
 #include "cJSON.h"
 #include <string>
 #include <vector>

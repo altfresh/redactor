@@ -60,6 +60,11 @@ struct Str
     return {(U8*)data + start, end - start};
   }
 
+  inline auto ToStdString() -> std::string
+  {
+    return std::string((char*)data, size);
+  }
+
   // allocates a CStr with malloc, i don't recommend using this
   inline auto CopyToCStr() -> CStr
   {
