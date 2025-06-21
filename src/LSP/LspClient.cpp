@@ -48,7 +48,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     reader.GetObject([&](JsonReader obj) {
       std::string uri;
       obj.Key("uri").GetString(uri);
-      Doctor::LogInfo("LSP: Recieved diagnostics for %s", uri.c_str());
+      Doctor::LogInfo("LSP: Received diagnostics for %s", uri.c_str());
       obj.Key("diagnostics").GetArray([&](JsonReader diagnostics_obj) {
         diagnostics_obj.GetObject([&](JsonReader diag) {
           std::string msg;
@@ -67,7 +67,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           diagnostic.line_start = line_start;
           diagnostic.line_end = line_end;
           client.diagnostics.push_back(diagnostic);
-          printf("LSP: Recieved diagnostic: %s (%zu-%zu)\n",
+          printf("LSP: Received diagnostic: %s (%zu-%zu)\n",
             diagnostic.msg.c_str(), diagnostic.line_start + 1, diagnostic.line_end + 1);
         });       
 
@@ -88,11 +88,6 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     } else {
       Doctor::LogError("LSP: Invalid completion item");
       return;
-    }
-
-    cJSON *start = item;
-    while (item && item->next) {
-      item = item->next;
     }
 
     client.completions.clear();
@@ -122,9 +117,8 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
       } else {
         Doctor::LogError("LSP: Invalid completion item");
       }
-      if (item == start)
-        break;
-      item = item->prev;
+
+      item = item->next;
     } 
   }
 }
@@ -133,6 +127,9 @@ auto LspClient::SendReqComplete(LspClientMsgReqComplete &msg) -> void
 {
   JsonWriter writer;
   writer.BeginObject();
+    writer.Key("context").BeginObject();
+      writer.Key("triggerKind").Number((double)LspTriggerKind::INVOKE);
+    writer.EndObject();
     writer.Key("textDocument").BeginObject();
       writer.Key("uri").String(NormalizePath(msg.text_document_uri));
     writer.EndObject();
@@ -151,15 +148,41 @@ auto LspClient::SendOpenFile(LspClientMsgFile &msg) -> void
   writer.BeginObject();
     writer.Key("textDocument").BeginObject();
       writer.Key("uri").String(NormalizePath(msg.path));
-      writer.Key("languageId").String("cpp");
+      writer.Key("languageId").String(this->language_id);
       writer.Key("version").Number(++this->file_version);
       writer.Key("text").String(msg.file.CopyToString());
     writer.EndObject();
   writer.EndObject();
 
-  Doctor::LogInfo("LSP: Sending open file request for %s", msg.path.CopyToString().c_str());
-
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didOpen", writer);
+}
+
+auto LspClient::SendEditFile(LspClientMsgEdit &msg) -> void
+{
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(NormalizePath(msg.path));
+      writer.Key("languageId").String(this->language_id);
+      writer.Key("version").Number(++this->file_version);
+    writer.EndObject();
+    writer.Key("contentChanges").BeginArray();
+    writer.BeginObject();
+      writer.Key("range").BeginObject();
+        writer.Key("start").BeginObject();
+          writer.Key("line").Number(msg.from_line);
+          writer.Key("character").Number(msg.from_column);
+        writer.EndObject();
+        writer.Key("end").BeginObject();
+          writer.Key("line").Number(msg.to_line);
+          writer.Key("character").Number(msg.to_column);
+        writer.EndObject();
+      writer.EndObject();
+      writer.Key("text").String(msg.edit.CopyToString());
+    writer.EndObject();
+  writer.EndArray();
+
+  this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didChange", writer);
 }
 
 auto LspClient::SendChangeFile(LspClientMsgFile &msg) -> void
@@ -168,7 +191,7 @@ auto LspClient::SendChangeFile(LspClientMsgFile &msg) -> void
   writer.BeginObject();
     writer.Key("textDocument").BeginObject();
       writer.Key("uri").String(NormalizePath(msg.path));
-      writer.Key("languageId").String("cpp");
+      writer.Key("languageId").String(this->language_id);
       writer.Key("version").Number(++this->file_version);
     writer.EndObject();
     writer.Key("contentChanges").BeginArray();
@@ -176,8 +199,6 @@ auto LspClient::SendChangeFile(LspClientMsgFile &msg) -> void
       writer.Key("text").String(msg.file.CopyToString());
     writer.EndObject();
   writer.EndArray();
-
-  Doctor::LogInfo("LSP: Sending change file request for %s", msg.path.CopyToString().c_str());
 
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didChange", writer);
 }
@@ -190,12 +211,10 @@ auto LspClient::SendCloseFile(LspClientMsgFile &msg) -> void
   writer.BeginObject();
     writer.Key("textDocument").BeginObject();
       writer.Key("uri").String(NormalizePath(msg.path));
-      writer.Key("languageId").String("cpp");
+      writer.Key("languageId").String(this->language_id);
       writer.Key("version").Number(++this->file_version);
     writer.EndObject();
   writer.EndObject();
-
-  Doctor::LogInfo("LSP: Sending close file request for %s", msg.path.CopyToString().c_str());
 
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didClose", writer);
 }
@@ -213,6 +232,11 @@ LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
     writer.Key("processId").Number(pid);
     writer.Key("rootUri").Null();
     writer.Key("capabilities").BeginObject();
+      writer.Key("general").BeginObject();
+        writer.Key("positionEncodings").BeginArray();
+          writer.String("utf-8");
+        writer.EndArray();
+      writer.EndObject();
       writer.Key("textDocument").BeginObject();
         writer.Key("synchronization").BeginObject();
         writer.EndObject();
@@ -238,16 +262,18 @@ auto LspClient::Update() -> void
 {
   JsonRpcMsg rpc_msg;
   while (this->json_rpc.Recv(rpc_msg)) {
-    Doctor::LogInfo("LSP: Recieved RPC message: %s", rpc_msg.method.c_str());
+    Doctor::LogInfo("LSP: Received RPC message: %s", rpc_msg.method.c_str());
+    
+    if (0) {
+      char *msg = cJSON_PrintUnformatted(rpc_msg.json);
+      Doctor::LogInfo("LSP: Received message: %s", msg);
+      cJSON_free(msg);
+    }
+
     if (rpc_msg.error != nullptr) {
       cJSON *msg = cJSON_GetObjectItem(rpc_msg.error, "message");
-      Doctor::LogError("LSP: Recieved error: %s", cJSON_GetStringValue(msg));
+      Doctor::LogError("LSP: Received error: %s", cJSON_GetStringValue(msg));
     } else {
-      if (0) {
-        char *msg = cJSON_PrintUnformatted(rpc_msg.json);
-        Doctor::LogInfo("LSP: Recieved message: %s", msg);
-        cJSON_free(msg);
-      }
       HandleMethod(*this, rpc_msg);
     }
     this->json_rpc.MsgDel(rpc_msg);

@@ -1,6 +1,7 @@
 #include "LspService.hpp"
+#include <unordered_map>
 
-auto _LspServiceLaunchOrGet(LspService &service, const LspLaunch &launch) -> LspClient&
+auto _LspServiceLaunchOrGet(LspService &service, const std::string &ext, const LspLaunch &launch) -> LspClient&
 {
   auto it = service._clients.find(launch.name);
   if (it != service._clients.end()) {
@@ -9,7 +10,9 @@ auto _LspServiceLaunchOrGet(LspService &service, const LspLaunch &launch) -> Lsp
 
   // Create a new client if it doesn't exist
   service._clients.emplace(launch.name, std::move(LspClient(launch.args)));
-  return service._clients.at(launch.name);
+  auto &client = service._clients.at(launch.name);
+  client.language_id = launch.lang_ids.at(ext);
+  return client;
 }
 
 std::string _LspServiceGetExtension(const std::string &path)
@@ -29,9 +32,10 @@ auto LspService::GetClient(const std::string &path) -> LspClient*
   }
 
   for (const auto &launch : this->_launch) {
-    if (std::find(launch.exts.begin(), launch.exts.end(), ext) != launch.exts.end()) {
+    auto ext_iter = std::find(launch.exts.begin(), launch.exts.end(), ext);
+    if (ext_iter != launch.exts.end()) {
       // If the extension matches, we can return the client
-      return &_LspServiceLaunchOrGet(*this, launch);
+      return &_LspServiceLaunchOrGet(*this, *ext_iter, launch);
     }
   }
 

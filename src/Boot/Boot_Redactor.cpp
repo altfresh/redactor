@@ -386,8 +386,14 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   app->ext_host.LoadDirectory("extensions"_s);
   #ifdef _WIN32
   app->lsp_service = new LspService({
-    {"clangd", {"c", "cpp", "h", "hpp", "cxx", "cc"}, {"clangd"}},
-    {"vtsls", {"ts", "js", "tsx", "jsx"}, {"cmd", "/C", "vtsls", "--stdio"}},
+    {"clangd",
+      {{"c", "c"}, {"h", "cpp"}, {"hpp", "cpp"}, {"cxx", "cpp"}, {"cc", "cpp"}},
+      {"c", "cpp", "h", "hpp", "cxx", "cc"},
+      {"clangd"}},
+    {"vtsls", 
+      {{"ts", "typescript"}, {"tsx", "typescriptreact"}, {"js", "javascript"}, {"jsx", "javascriptreact"}},
+      {"ts", "js", "tsx", "jsx"},
+      {"cmd", "/C", "vtsls", "--stdio"}},
   });
   #else 
   app->lsp_service = new LspService({

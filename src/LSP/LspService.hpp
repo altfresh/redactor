@@ -7,6 +7,7 @@
 struct LspLaunch
 {
   std::string name; 
+  std::unordered_map<std::string, std::string> lang_ids;
   std::vector<std::string> exts;
   std::vector<std::string> args;
 };

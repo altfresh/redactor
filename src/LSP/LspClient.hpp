@@ -12,10 +12,27 @@ enum class LspState
   INIT_DONE
 };
 
+enum class LspEditType
+{
+  REMOVE,
+  INSERT,
+};
+
 struct LspClientMsgFile
 {
   Str path;
   Str file;
+};
+
+struct LspClientMsgEdit
+{
+  Str path;
+  Str edit;
+  LspEditType edit_type;
+  I64 from_line;
+  I64 from_column;
+  I64 to_line;
+  I64 to_column;
 };
 
 struct LspClientMsgReqComplete
@@ -28,6 +45,11 @@ struct LspClientMsgReqComplete
 enum class LspClientRespt
 {
   COMPLETE,
+};
+
+enum class LspTriggerKind
+{
+  INVOKE = 1
 };
 
 struct LspClientRespComplete
@@ -62,6 +84,7 @@ struct LspClient
   JsonRpc json_rpc;
   std::vector<LspDiagnostic> diagnostics;
   std::vector<LspCompletion> completions;
+  std::string language_id;
   UZ file_version = 0;
   LspState state = LspState::INIT_WAIT;
 
@@ -74,6 +97,7 @@ struct LspClient
   auto Update() -> void;
 
   auto SendOpenFile(LspClientMsgFile &msg) -> void;
+  auto SendEditFile(LspClientMsgEdit &msg) -> void;
   auto SendChangeFile(LspClientMsgFile &msg) -> void;
   auto SendCloseFile(LspClientMsgFile &msg) -> void;
   auto SendReqComplete(LspClientMsgReqComplete &msg) -> void;

@@ -27,9 +27,16 @@ struct JsonRpcId
   std::string method;
 };
 
+struct JsonRpcPendingMsg
+{
+  std::string method; /* mostly for debug purposes */
+  std::string message;
+};
+
 struct JsonRpcShared
 {
   std::atomic<bool> is_thread_alive;
+  std::atomic<bool> is_command_valid;
   MsgQue msg_in;
   MsgQue msg_out;
   std::vector<std::string> args; // Arguments for the process
@@ -41,7 +48,7 @@ struct JsonRpc
   UZ id_last = 0;
   SDL_Thread *thread;
   std::vector<JsonRpcId> ids; // For tracking requests
-  std::vector<std::string> pending;
+  std::vector<JsonRpcPendingMsg> pending;
   bool is_locked = false;
 
   JsonRpc(std::vector<std::string> args);

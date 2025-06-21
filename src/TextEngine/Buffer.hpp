@@ -51,16 +51,12 @@ struct Buffer
   auto GetLineRange(I32 Line) -> BufferRange;
 
   auto IsValid() -> bool;
+  auto CursorRemoveRange(BufferCurs cursor) -> BufferRange;
 
   static auto CursorsEqual(BufferCurs a, BufferCurs b) -> bool;
   static auto RangeEmpty(BufferRange range) -> bool;
   // no sanitzing done, might return wrong result if not sanitized
   static auto CursorCmp(BufferCurs a, BufferCurs b) -> I32;
 };
-
-static inline constexpr BufferRange BufferRangeFromCursor(BufferCurs cursor)
-{
-  return { cursor, cursor };
-}
 
 #endif

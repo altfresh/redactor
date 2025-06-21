@@ -1,6 +1,7 @@
 #ifndef EDITOR_HPP
 #define EDITOR_HPP
 
+#include "LSP/LspClient.hpp"
 #include "LSP/LspService.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/DocDetect.hpp"
@@ -8,6 +9,13 @@
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Ext/Treesitter.hpp"
+
+struct EditorEdit
+{
+  LspEditType edit_type;
+  BufferRange range;
+  Str value;
+};
 
 struct Editor
 {

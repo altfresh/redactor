@@ -28,13 +28,35 @@ static auto GetViewInfo(Editor &editor) -> TextViewInfo
 
 auto InvalidateSrc(Editor &editor) -> void
 {
-  LspClient *lsp_client = editor.lsp_service->GetClient(editor.filename.ToStdString());
+  Str buf_as_str = editor.buffer.GetRange(editor.buffer.GetWholeRange());
+  editor.ts.Parse(buf_as_str);
+  free(buf_as_str.data);
+  editor.is_dirty = true;
+}
 
+auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
+{
+  Doctor::LogInfo("Edit at: %d:%d", edit.range.from.line, edit.range.from.column);
+  
+  switch (edit.edit_type) {
+  case LspEditType::INSERT:
+    editor.cursor = editor.buffer.Insert(edit.range.from, edit.value);
+    break;
+  case LspEditType::REMOVE:
+    editor.cursor = editor.buffer.Remove(edit.range);
+    break;
+  }
+
+  LspClient *lsp_client = editor.lsp_service->GetClient(editor.filename.ToStdString());
   if (editor.filename.data != nullptr && lsp_client) {
-    LspClientMsgFile msg = {};
+    LspClientMsgEdit msg = {};
     msg.path = editor.filename;
-    msg.file = editor.buffer.GetRange(editor.buffer.GetWholeRange());
-    lsp_client->SendChangeFile(msg);
+    msg.edit = edit.value;
+    msg.from_line = edit.range.from.line;
+    msg.from_column = edit.range.from.column;
+    msg.to_line = edit.range.to.line;
+    msg.to_column = edit.range.to.column;
+    lsp_client->SendEditFile(msg);
 
     LspClientMsgReqComplete req = {};
     req.text_document_uri = editor.filename;
@@ -43,10 +65,7 @@ auto InvalidateSrc(Editor &editor) -> void
     lsp_client->SendReqComplete(req);
   }
 
-  Str buf_as_str = editor.buffer.GetRange(editor.buffer.GetWholeRange());
-  editor.ts.Parse(buf_as_str);
-  free(buf_as_str.data);
-  editor.is_dirty = true;
+  InvalidateSrc(editor);
 }
 
 static auto DelViewInfo(TextViewInfo vi) -> void
@@ -57,9 +76,8 @@ static auto DelViewInfo(TextViewInfo vi) -> void
 static auto Paste(Editor &editor) -> void
 {
   char *clipboard = SDL_GetClipboardText();
-  editor.cursor = editor.buffer.Insert(editor.cursor, Str::FromCStr(clipboard));
+  editor.Insert(Str::FromCStr(clipboard));
   SDL_free(clipboard);
-  InvalidateSrc(editor);
 }
 
 static auto Copy(Editor &editor) -> void
@@ -68,7 +86,6 @@ static auto Copy(Editor &editor) -> void
   Str data = editor.buffer.GetRange(range);
   // TODO: Assuming Str is null terminated
   SDL_SetClipboardText((char*)data.data);
-  InvalidateSrc(editor);
 }
 
 static auto Cut(Editor &editor) -> void
@@ -77,8 +94,10 @@ static auto Cut(Editor &editor) -> void
   Str data = editor.buffer.GetRange(range);
   // TODO: Assuming Str is null terminated
   SDL_SetClipboardText((char*)data.data);
-  editor.cursor = editor.buffer.Remove(range);
-  InvalidateSrc(editor);
+  EditorEdit edit = {};
+  edit.range = range;
+  edit.edit_type = LspEditType::REMOVE;
+  _EdPerformEdit(editor, edit);
 }
 
 static auto Tab(Editor &editor) -> void
@@ -87,11 +106,9 @@ static auto Tab(Editor &editor) -> void
     I32 count = editor.doc_info.indent_size - (editor.cursor.column % editor.doc_info.indent_size);
 
     while (count--)
-      editor.cursor = editor.buffer.Insert(editor.cursor, " "_s);
-    InvalidateSrc(editor);
+      editor.Insert(" "_s);
   } else {
-    editor.cursor = editor.buffer.Insert(editor.cursor, "\t"_s);
-    InvalidateSrc(editor);
+    editor.Insert("\t"_s);
   }
 }
 
@@ -172,9 +189,6 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
   StrBuilder bld = StrBuilder::Create();
   Str conv_str = DocConvToStr(bld, file_str, DocConvDir::READ, editor.doc_info);
 
-  editor.buffer = Buffer::Create();
-  editor.buffer.Insert({}, conv_str);
-
   LspClientMsgFile msg = {};
   msg.path = editor.filename;
   msg.file = file_str;
@@ -183,7 +197,9 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
     lsp_client->SendOpenFile(msg);
   }
 
-  InvalidateSrc(editor);
+  editor.buffer = Buffer::Create();
+  editor.Insert(conv_str);
+
   free(conv_str.data);
   FS_FreeRawFile(&file);
 
@@ -285,14 +301,20 @@ void Editor::MoveCursor(I32 by_x, I32 by_y)
 
 void Editor::Insert(Str text)
 {
-  cursor = buffer.Insert(cursor, text);
-  InvalidateSrc(*this);
+  EditorEdit edit = {};
+  edit.edit_type = LspEditType::INSERT;
+  edit.range.from = cursor;
+  edit.range.to = cursor;
+  edit.value = text;
+  _EdPerformEdit(*this, edit);
 }
 
 void Editor::Remove()
 {
-  cursor = buffer.Remove(BufferRangeFromCursor(cursor));
-  InvalidateSrc(*this);
+  EditorEdit edit = {};
+  edit.edit_type = LspEditType::REMOVE;
+  edit.range = buffer.CursorRemoveRange(cursor);
+  _EdPerformEdit(*this, edit);
 }
 
 void Editor::SetRect(Rect rect)
