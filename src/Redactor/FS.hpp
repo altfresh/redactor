@@ -30,5 +30,6 @@ void FS_EntryListFree(FsEntryList *list);
 FsRawFile FS_ReadRawFile(Str path);
 void FS_FreeRawFile(FsRawFile *file);
 bool FS_WriteRawFile(Str path, U8 *data, size_t size);
+std::string FS_GetExtension(Str path);
 
 #endif

@@ -2,9 +2,16 @@
 
 ## [0.3.0]
 
-### Internal
+### Added
 
-LSP: Improved JSON serialization/deserialization.
+- Editor: simple table view
+- LSP: Added support for vtsls
+- LSP: Added support for completions
+
+### Improvements
+
+- LSP: Failsafes for errors
+- LSP: Improved JSON serialization/deserialization.
 
 ## [0.2.0]
 

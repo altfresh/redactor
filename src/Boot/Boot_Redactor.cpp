@@ -171,6 +171,25 @@ static bool PutIconButton(UiBuilder *ui, ConstCStr res_id, F32 size, ConstCStr i
   return pressed;
 }
 
+static bool PutButton(UiBuilder *ui, ConstCStr id)
+{
+  bool pressed = false;
+
+  ui->BeginRow();
+    ui->SetID(id);
+    ui->SetColor(0x3A3A3AFF);
+    ui->SetBorder(0x444444FF);
+    if (ui->IsHovered()) {
+      ui->SetColor(0x444444FF);
+    }
+    pressed = ui->IsClicked();
+    ui->SetPadding(10, 2);
+    ui->MediaText("font.ui", id, 0xCCCCCCFF);
+  ui->End();
+
+  return pressed;
+}
+
 static void PutFileTree(MsgQue *mq, UiBuilder *ui, FileTree::Node *node)
 {
   ui->BeginColumn();
@@ -593,6 +612,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             ui.SetBorder(0, 0x444444FF, 0, 0);
             ui.SetPadding(10, 10);
             ui.SetAlign(0.5f, 0.5f);
+
+            if (app->editor.table_view) {
+              if (PutButton(&ui, "Table View")) {
+                app->editor.display_table = !app->editor.display_table;
+              }
+            }
+
             if (app->editor.filename.data == NULL) {
               ui.MediaText("font.ui", "<scratch>", 0xFFFFFFFF);
             } else {

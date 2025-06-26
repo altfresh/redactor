@@ -7,6 +7,7 @@
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
 #include "TextEngine/DocDetect.hpp"
+#include "TextEngine/TableView.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "Doctor/Doctor.hpp"
@@ -29,7 +30,16 @@ static auto GetViewInfo(Editor &editor) -> TextViewInfo
 auto InvalidateSrc(Editor &editor) -> void
 {
   Str buf_as_str = editor.buffer.GetRange(editor.buffer.GetWholeRange());
-  editor.ts.Parse(buf_as_str);
+  
+  std::string extension = FS_GetExtension(editor.filename);
+  Doctor::LogInfo("Extension: %s\n", extension.c_str());
+  if (extension == "csv") {
+    std::string buf_str = buf_as_str.ToStdString();
+    delete editor.table_view;
+    editor.table_view = new TableView(buf_str);
+  }
+
+  editor.ts.SubmitEdit(buf_as_str);
   free(buf_as_str.data);
   editor.is_dirty = true;
 }
@@ -161,7 +171,7 @@ auto Editor::Create(LspService &lsp) -> Editor
   Editor editor = {};
   editor.lsp_service = &lsp;
   editor.buffer = Buffer::Create();
-  editor.ts = TreeSitter::Create();
+  editor.ts = TreeSitter::Create(""_s);
   editor.is_dirty = false;
   editor.strbuf = StrBuf::Create(1024);
   NormalizeDocInfo(editor.doc_info);
@@ -176,7 +186,6 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
   editor.lsp_service = &lsp;
   editor.strbuf = StrBuf::Create(1024);
   editor.filename = editor.strbuf.AddStr(filename);
-  editor.ts = TreeSitter::Create();
   FsRawFile file = FS_ReadRawFile(filename);
 
   if (file.data == nullptr) {
@@ -189,6 +198,7 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
   StrBuilder bld = StrBuilder::Create();
   Str conv_str = DocConvToStr(bld, file_str, DocConvDir::READ, editor.doc_info);
 
+  editor.ts = TreeSitter::Create(conv_str);
   LspClientMsgFile msg = {};
   msg.path = editor.filename;
   msg.file = file_str;
@@ -324,8 +334,12 @@ void Editor::SetRect(Rect rect)
 
 void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 {
-  view.scroll += (target_scroll - view.scroll) / 2.0f;
-  auto vi = GetViewInfo(*this);
-  TxtViewDraw(vi, gfx, resources);
-  DelViewInfo(vi);
+  if (this->table_view && this->display_table) {
+    this->table_view->Draw(this->rect, gfx, resources);
+  } else {
+    view.scroll += (target_scroll - view.scroll) / 2.0f;
+    auto vi = GetViewInfo(*this);
+    TxtViewDraw(vi, gfx, resources);
+    DelViewInfo(vi);
+  }
 }

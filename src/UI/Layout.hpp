@@ -3,6 +3,7 @@
 
 #include "Basics/Defines.hpp"
 #include "UI/Builder.hpp"
+#include <vector>
 
 #define LAYOUT_DIMENSION_MAX 1e10f
 #define LAYOUT_DIMENSION_MIN -1e10f
@@ -15,18 +16,37 @@ struct FlexDimension
   F32 max_size;
 };
 
-struct LayoutTableTest
+template <class T>
+struct Tracked
 {
-  Vector2d *table;
+  U64 id;
+  T value;
+  
+  inline
+  Tracked() {}
+
+  inline
+  Tracked(U64 _id, T _value) : id(_id), value(_value) {}
+
+  template <class T2>
+  auto Derive(T2 val) -> Tracked<T2> 
+  {
+    return Tracked<T2>(id, val);
+  }
+};
+
+struct LayoutTable
+{
+  std::vector<Tracked<Vector2d>> table;
   UZ width;
   UZ height;
-  UZ index;
+  UZ index=0;
 
-  void Create(UZ width, UZ height);
+  LayoutTable(UZ width, UZ height);
+
   /* returns the index of the new element */
-  UZ Put(Vector2d size);
-  Rect *GetRects();
-  void Destroy();
+  UZ Put(Tracked<Vector2d> size);
+  std::vector<Tracked<Rect>> GetRects();
 };
 
 struct FlexDimension2d

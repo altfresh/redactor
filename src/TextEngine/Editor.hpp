@@ -9,6 +9,7 @@
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Ext/Treesitter.hpp"
+#include "TableView.hpp"
 
 struct EditorEdit
 {
@@ -32,6 +33,8 @@ struct Editor
   Str filename;
   StrBuf strbuf;
   LspService *lsp_service;
+  TableView *table_view;
+  bool display_table;
 
   static auto Create(LspService &lsp) -> Editor;
   static auto CreateFromFile(LspService &lsp, Str filename) -> Editor;

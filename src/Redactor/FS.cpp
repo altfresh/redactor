@@ -148,3 +148,21 @@ end:
   free(PathC);
   return file != NULL;
 }
+
+/* TODO: this function wouldn't work most of the time, but it's good enough for now */
+auto FS_GetExtension(Str path) -> std::string
+{
+  int last_dot = -1;
+
+  for (int i=0; i<path.size; i++) {
+    if (path.data[i] == '.') {
+      last_dot = i;
+    }
+  }
+
+  if (last_dot >= 0) {
+    return path.ToStdString().substr(last_dot+1);
+  }
+
+  return "";
+}

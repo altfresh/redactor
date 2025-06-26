@@ -5,3 +5,4 @@
 #include "Buffer.cpp"
 #include "TextLayout.cpp"
 #include "DocDetect.cpp"
+#include "TableView.cpp"

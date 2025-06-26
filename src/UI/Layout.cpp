@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
+#include <vector>
 #include "UI/Layout.hpp"
 #include "Basics/Defines.hpp"
 #include "UI/Builder.hpp"
@@ -68,64 +69,61 @@ F32 Calculatemax_size(FlexDimension *dimensions, UZ count)
   return max_size;
 }
 
-void LayoutTableTest::Create(UZ width, UZ height)
+LayoutTable::LayoutTable(UZ width, UZ height)
 {
   this->width = width;
   this->height = height;
-  this->table = (Vector2d *)calloc(width * height, sizeof(Vector2d));
+  this->table.resize(width*height);
 }
 
-UZ LayoutTableTest::Put(Vector2d size)
+UZ LayoutTable::Put(Tracked<Vector2d> size)
 {
   UZ index = this->index++;
   this->table[index] = size;
   return index;
 }
 
-Rect *LayoutTableTest::GetRects()
+auto LayoutTable::GetRects() -> std::vector<Tracked<Rect>>
 {
   if (this->index < this->width * this->height) {
     assert(false && "Not enough elements in the table");
   }
 
-  Rect *rects = (Rect *)calloc(this->index, sizeof(Rect));
-  FlexDimension *dimensions_x = (FlexDimension *)calloc(this->width, sizeof(FlexDimension));
-  FlexDimension *dimensions_y = (FlexDimension *)calloc(this->height, sizeof(FlexDimension));
+  std::vector<Tracked<Rect>> rects;
+  rects.resize(this->width*this->height);
+  std::vector<FlexDimension> dimensions_x;
+  dimensions_x.resize(this->width);
+  std::vector<FlexDimension> dimensions_y;
+  dimensions_y.resize(this->height);
 
   for (UZ i = 0; i < this->height; i++) {
     for (UZ j = 0; j < this->width; j++) {
-      dimensions_x[j].min_size = Math::Max(dimensions_x[j].min_size, this->table[i * this->width + j].x);
+      dimensions_x[j].min_size = Math::Max(dimensions_x[j].min_size, this->table[i * this->width + j].value.x);
     }
   }
 
   for (UZ i = 0; i < this->width; i++) {
     for (UZ j = 0; j < this->height; j++) {
-      dimensions_y[j].min_size = Math::Max(dimensions_y[j].min_size, this->table[j * this->width + i].y);
+      dimensions_y[j].min_size = Math::Max(dimensions_y[j].min_size, this->table[j * this->width + i].value.y);
     }
   }
 
-  FitLayoutDimensions(dimensions_x, this->width, CalculateAutoSize(dimensions_x, this->width));
-  FitLayoutDimensions(dimensions_y, this->height, CalculateAutoSize(dimensions_y, this->height));
+  FitLayoutDimensions(dimensions_x.data(), this->width, CalculateAutoSize(dimensions_x.data(), this->width));
+  FitLayoutDimensions(dimensions_y.data(), this->height, CalculateAutoSize(dimensions_y.data(), this->height));
 
   F32 x = 0;
   for (UZ i = 0; i < this->width; i++) {
     F32 y = 0;
     for (UZ j = 0; j < this->height; j++) {
-      rects[j * this->width + i] = {x, y, dimensions_x[i].size, dimensions_y[j].size};
+      UZ index = j * this->width + i;
+
+      rects[index] = table.at(index).Derive<Rect>({x, y, dimensions_x[i].size, dimensions_y[j].size});
       y += dimensions_y[j].size;
     }
     x += dimensions_x[i].size;
   }
 
-  free(dimensions_x);
-  free(dimensions_y);
-
   return rects;
-}
-
-void LayoutTableTest::Destroy()
-{
-  free(this->table);
 }
 
 static LayoutResultObj *_AddResultObj(LayoutResult *Result)

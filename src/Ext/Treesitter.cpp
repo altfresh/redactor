@@ -1,5 +1,7 @@
 #include "Treesitter.hpp"
+#include "LSP/LspClient.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
 
 extern "C" 
@@ -89,25 +91,32 @@ auto ConsTokenize(TokenListCons &cons, TSTree *tree) -> void
   ConsTokenListRec(cons, ts_tree_root_node(tree));
 }
 
-auto TreeSitter::Create() -> TreeSitter
+auto TreeSitter::Create(Str buf) -> TreeSitter
 {
   TreeSitter result = {};
   ConsCreate(result.cons);
   result.parser = ts_parser_new();
   ts_parser_set_language(result.parser, tree_sitter_cpp());
+  
+  result.tree = ts_parser_parse_string(result.parser, NULL, (char*)buf.data, buf.size);
+  ConsTokenize(result.cons, result.tree);
+
   return result;
 }
 
-auto TreeSitter::Parse(Str buf) -> TextSegs*
+
+auto TreeSitter::SubmitEdit(Str buf) -> TextSegs*
 {
-  TSTree *tree = ts_parser_parse_string(parser, NULL, (char*)buf.data, buf.size);
-  ConsTokenize(cons, tree);
   ts_tree_delete(tree);
+  tree = ts_parser_parse_string(parser, NULL, (char*)buf.data, buf.size);
+  ConsTokenize(cons, tree);
+  
   return &cons.segs;
 }
 
 auto TreeSitter::Destroy() -> void
 {
+  ts_tree_delete(tree);
   ts_parser_delete(parser);
 }
 

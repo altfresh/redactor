@@ -79,9 +79,14 @@ struct Str
     return std::string((char*)data, size);
   }
 
-  static inline auto FromCStr(ConstCStr CStr) -> Str
+  static inline auto FromStdString(const std::string &value) -> Str 
   {
-    return {(U8*)CStr, strlen(CStr)};
+    return {(U8*)value.c_str(), value.size()};
+  }
+
+  static inline auto FromCStr(ConstCStr cstr) -> Str
+  {
+    return {(U8*)cstr, strlen(cstr)};
   }
 };
 
@@ -145,5 +150,11 @@ static inline constexpr bool InArrayBounds(UZ value, UZ length)
 }
 
 };
+
+constexpr
+Rect Inflate(Rect r, F32 by) 
+{
+  return {r.x-by, r.y-by, r.w+by*2, r.h+by*2};
+}
 
 #endif
