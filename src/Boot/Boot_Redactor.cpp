@@ -416,8 +416,14 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   });
   #else 
   app->lsp_service = new LspService({
-    {"clangd", {"c", "cpp", "h", "hpp", "cxx", "cc"}, {"clangd"}},
-    {"vtsls", {"ts", "js", "tsx", "jsx"}, {"vtsls", "--stdio"}},
+    {"clangd",
+      {{"c", "c"}, {"h", "cpp"}, {"hpp", "cpp"}, {"cxx", "cpp"}, {"cc", "cpp"}},
+      {"c", "cpp", "h", "hpp", "cxx", "cc"},
+      {"clangd"}},
+    {"vtsls", 
+      {{"ts", "typescript"}, {"tsx", "typescriptreact"}, {"js", "javascript"}, {"jsx", "javascriptreact"}},
+      {"ts", "js", "tsx", "jsx"},
+      {"vtsls", "--stdio"}},
   });
   #endif
 
@@ -613,20 +619,28 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             ui.SetPadding(10, 10);
             ui.SetAlign(0.5f, 0.5f);
 
-            if (app->editor.table_view) {
-              if (PutButton(&ui, "Table View")) {
-                app->editor.display_table = !app->editor.display_table;
+            ui.BeginRow();
+              ui.SetDims(ui.DimProp(0.5f), ui.DimAuto());
+              if (app->editor.is_table) {
+                if (PutButton(&ui, "Table View")) {
+                  app->editor.ToggleTableView(app->res.pack);
+                }
               }
-            }
 
-            if (app->editor.filename.data == NULL) {
-              ui.MediaText("font.ui", "<scratch>", 0xFFFFFFFF);
-            } else {
-              ui.MediaText("font.ui", (char*)app->editor.filename.data, 0xFFFFFFFF);
-            }
-            if (app->editor.is_dirty) {
-              ui.MediaText("font.ui", "(Modified)", 0xFFFFFFFF);
-            }
+              ui.Spring(1);
+
+              if (app->editor.filename.data == NULL) {
+                ui.MediaText("font.ui", "<scratch>", 0xFFFFFFFF);
+              } else {
+                ui.MediaText("font.ui", (char*)app->editor.filename.data, 0xFFFFFFFF);
+              }
+              
+              ui.Spring(1);
+              
+              if (app->editor.is_dirty) {
+                ui.MediaText("font.ui", "(Modified)", 0xFFFFFFFF);
+              }
+            ui.End();
           ui.End();
           ui.BeginScreen();
             ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));

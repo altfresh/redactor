@@ -1,6 +1,5 @@
 #include "LSP/LspClient.hpp"
 #include "Basics/Defines.hpp"
-#include "Basics/StrBuf.hpp"
 #include "Doctor/Doctor.hpp"
 #include "LSP/JsonReader.hpp"
 #include "LSP/JsonRpc.hpp"

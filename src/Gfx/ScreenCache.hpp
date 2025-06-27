@@ -8,8 +8,8 @@ struct ScreenCache
 {
   U64 *hashes_prev;
   U64 *hashes_curr;
-  U64 cells_x;
-  U64 cells_y;
+  I64 cells_x;
+  I64 cells_y;
 
   static ScreenCache Create(F32 width, F32 height);
   void Resize(F32 width, F32 height);

@@ -34,7 +34,7 @@ struct Editor
   StrBuf strbuf;
   LspService *lsp_service;
   TableView *table_view;
-  bool display_table;
+  bool is_table;
 
   static auto Create(LspService &lsp) -> Editor;
   static auto CreateFromFile(LspService &lsp, Str filename) -> Editor;
@@ -48,6 +48,8 @@ struct Editor
   void MoveCursor(I32 by_x, I32 by_y);
   void SetRect(Rect rect);
   void Draw(GfxBuilder &gfx, ResourcePack &resources);
+  
+  void ToggleTableView(ResourcePack &res);
 };
 
 #endif

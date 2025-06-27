@@ -20,8 +20,18 @@ constexpr U64 HashU8(U64 hash, U8 value)
 
 constexpr U64 HashU64(U64 hash, U64 value)
 {
-  for (U8 i = 0; i < 8; i++)
+  for (UZ i = 0; i < 8; i++)
     hash = HashU8(hash, (value >> (i * 8)) & 0xFF);
+  return hash;
+}
+
+template <class T>
+U64 Hash(U64 hash, T data)
+{
+  U8 *t = reinterpret_cast<U8*>(&data);
+  for (UZ i=0; i<sizeof(T); i++) {
+    hash = HashU8(hash, t[i]);
+  }
   return hash;
 }
 

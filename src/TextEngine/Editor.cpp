@@ -2,10 +2,12 @@
 #include "Basics/StrBuilder.hpp"
 #include "Buffer.hpp"
 #include "Ext/Treesitter.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include "LSP/LspClient.hpp"
 #include "Redactor/FS.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
+#include "SDL3/SDL_mouse.h"
 #include "TextEngine/DocDetect.hpp"
 #include "TextEngine/TableView.hpp"
 #include "TextEngine/TextEngine.hpp"
@@ -16,15 +18,15 @@
 
 static auto GetViewInfo(Editor &editor) -> TextViewInfo
 {
-  TextViewInfo VI = {};
-  VI.font_id = "font.code"_s;
-  VI.buffer = editor.buffer;
-  VI.view_box = editor.rect;
-  VI.cursor = editor.cursor;
-  VI.scroll = editor.target_scroll;
-  VI.segs = &editor.ts.cons.segs;
+  TextViewInfo view_info = {};
+  view_info.font_id = "font.code"_s;
+  view_info.buffer = editor.buffer;
+  view_info.view_box = editor.rect;
+  view_info.cursor = editor.cursor;
+  view_info.scroll = editor.target_scroll;
+  view_info.segs = &editor.ts.cons.segs;
 
-  return VI;
+  return view_info;
 }
 
 auto InvalidateSrc(Editor &editor) -> void
@@ -33,12 +35,6 @@ auto InvalidateSrc(Editor &editor) -> void
   
   std::string extension = FS_GetExtension(editor.filename);
   Doctor::LogInfo("Extension: %s\n", extension.c_str());
-  if (extension == "csv") {
-    std::string buf_str = buf_as_str.ToStdString();
-    delete editor.table_view;
-    editor.table_view = new TableView(buf_str);
-  }
-
   editor.ts.SubmitEdit(buf_as_str);
   free(buf_as_str.data);
   editor.is_dirty = true;
@@ -213,6 +209,10 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
   free(conv_str.data);
   FS_FreeRawFile(&file);
 
+  if (FS_GetExtension(editor.filename) == "csv") {
+    editor.is_table = true;
+  }
+
   return editor;
 }
 
@@ -287,6 +287,11 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
   case SDL_EVENT_TEXT_INPUT:
     Insert(Str::FromCStr(event.text.text));
     return true;
+  case SDL_EVENT_MOUSE_MOTION:
+    if (this->is_hovered && event.motion.state & SDL_BUTTON_LMASK && this->table_view) {
+      this->table_view->Drag({event.motion.xrel, event.motion.yrel});
+    }
+    return true;
   case SDL_EVENT_MOUSE_WHEEL:
     target_scroll -= event.wheel.y * 100;
     return true;
@@ -334,7 +339,7 @@ void Editor::SetRect(Rect rect)
 
 void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 {
-  if (this->table_view && this->display_table) {
+  if (this->table_view) {
     this->table_view->Draw(this->rect, gfx, resources);
   } else {
     view.scroll += (target_scroll - view.scroll) / 2.0f;
@@ -343,3 +348,22 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
     DelViewInfo(vi);
   }
 }
+
+void Editor::ToggleTableView(ResourcePack &res)
+{
+  if (!this->is_table) {
+    return;
+  }
+
+  if (this->table_view) {
+    delete this->table_view;
+    this->table_view = nullptr;
+  } else {
+    Str buf_as_str = buffer.GetRange(buffer.GetWholeRange());
+    std::string buf = buf_as_str.ToStdString();
+    this->table_view = new TableView();
+    this->table_view->Update(ParseCsv(buf), res);
+    free(buf_as_str.data);
+  }
+}
+

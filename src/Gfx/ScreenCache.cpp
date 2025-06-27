@@ -60,15 +60,15 @@ void ScreenCache::Destroy()
 
 void ScreenCache::AddCommand(U64 hash, Rect rect)
 {
-  U64 cell_x0 = floor(rect.x / CELL_SIZE);
-  U64 cell_y0 = floor(rect.y / CELL_SIZE);
-  U64 cell_x1 = ceil((rect.x + rect.w) / CELL_SIZE);
-  U64 cell_y1 = ceil((rect.y + rect.h) / CELL_SIZE);
+  I64 cell_x0 = floor(rect.x / CELL_SIZE);
+  I64 cell_y0 = floor(rect.y / CELL_SIZE);
+  I64 cell_x1 = ceil((rect.x + rect.w) / CELL_SIZE);
+  I64 cell_y1 = ceil((rect.y + rect.h) / CELL_SIZE);
 
-  cell_x0 = Math::Clamp(cell_x0, (U64)0, cells_x-1);
-  cell_x1 = Math::Clamp(cell_x1, (U64)0, cells_x-1);
-  cell_y0 = Math::Clamp(cell_y0, (U64)0, cells_y-1);
-  cell_y1 = Math::Clamp(cell_y1, (U64)0, cells_y-1);
+  cell_x0 = Math::Clamp(cell_x0, (I64)0, cells_x-1);
+  cell_x1 = Math::Clamp(cell_x1, (I64)0, cells_x-1);
+  cell_y0 = Math::Clamp(cell_y0, (I64)0, cells_y-1);
+  cell_y1 = Math::Clamp(cell_y1, (I64)0, cells_y-1);
 
   for (U64 cell_y = cell_y0; cell_y <= cell_y1; cell_y++) {
     for (U64 cell_x = cell_x0; cell_x <= cell_x1; cell_x++) {

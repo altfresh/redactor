@@ -45,6 +45,7 @@ set(SOURCES
     src/UI/_amalgam.cpp
     src/Doctor/_amalgam.cpp
     src/TextEngine/_amalgam.cpp
+    src/Structures/_amalgam.cpp
     src/LSP/_amalgam.cpp
 )
 

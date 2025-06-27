@@ -2,17 +2,29 @@
 
 #include "Basics/Defines.hpp"
 #include "Gfx/Graphics.hpp"
+#include "UI/Layout.hpp"
 #include <vector>
 #include <string>
+#include "Structures/StringTable.hpp"
 
 struct TableView 
 {
-  int rows;
-  int cols;
-  std::vector<std::vector<std::string>> table;
+  struct Cell 
+  {
+    std::string value;
+    Rect outer_rect;
+    Vector2d padding;
+  };
 
-  TableView(const std::string &source);
+  I64 rows=0;
+  I64 cols=0;
+  Vector2d panning;
+  std::vector<Cell> layout;
+
   auto Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void;
-
-  auto GetCellValue(int col, int row) -> std::string;
+  auto Update(const StringTable &table, ResourcePack &res) -> void;
+  
+  auto Drag(Vector2d delta) -> void;
 };
+
+auto ParseCsv(const std::string &source) -> StringTable;

@@ -226,12 +226,12 @@ void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
       }
     }
     U64 hash = Fnv64::HashInit();
-    hash = Fnv64::HashU64(hash, (U64)command->type);
-    hash = Fnv64::HashU64(hash, command->color);
-    hash = Fnv64::HashU64(hash, command->rect.x);
-    hash = Fnv64::HashU64(hash, command->rect.y);
-    hash = Fnv64::HashU64(hash, command->rect.w);
-    hash = Fnv64::HashU64(hash, command->rect.h);
+    hash = Fnv64::Hash(hash, command->type);
+    hash = Fnv64::Hash(hash, command->color);
+    hash = Fnv64::Hash(hash, command->rect.x);
+    hash = Fnv64::Hash(hash, command->rect.y);
+    hash = Fnv64::Hash(hash, command->rect.w);
+    hash = Fnv64::Hash(hash, command->rect.h);
     if (command->type == GfxCmd::Type::IMAGE) {
       hash = Fnv64::HashStr(hash, command->resource_path);
     } else if (command->type == GfxCmd::Type::TEXT) {
