@@ -8,6 +8,11 @@
 - LSP: Added support for vtsls
 - LSP: Added support for completions
 
+### Fixes
+
+- Fixed rendering bug where it wouldn't properly invalidate out of bounds objects.
+- Fixed messy layout in file title bar.
+
 ### Improvements
 
 - LSP: Failsafes for errors
