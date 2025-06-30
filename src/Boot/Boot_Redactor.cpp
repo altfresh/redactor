@@ -7,6 +7,7 @@
 #include "SDL3/SDL_log.h"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
+#include "Terminal/TerminalUI.hpp"
 #include "UI/Builder.hpp"
 #include "UI/Focus.hpp"
 #include "UI/Layout.hpp"
@@ -65,6 +66,7 @@ struct App
   F32 font_scale;
 
   LspService *lsp_service;
+  TerminalUI *terminal_ui;
 };
 
 static SDL_HitTestResult WithinHittableArea(const SDL_Point *area, int width, int height, int border_size)
@@ -428,6 +430,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   #endif
 
   app->editor = Editor::Create(*app->lsp_service);
+  app->terminal_ui = new TerminalUI();
 
   SDL_SetWindowHitTest(app->sdl_window, HitTest, app);
 
@@ -716,30 +719,32 @@ SDL_AppResult SDL_AppIterate(void *appstate)
   TTF_SetFontSize(app->res.pack.GetFont(Str::FromCStr("font.code")), app->scale*20*app->font_scale);
 
   UiBuilderResult ui_result = ui.Leak();
-  LayoutResult LayoutResult = Layout(&ui_result, app->scale);
+  LayoutResult layout_result = Layout(&ui_result, app->scale);
 
-  GfxBuilder GraphicsBuilder = GfxBuilder::Begin();
-  for (UZ i = 0; i < LayoutResult.count; i++) {
-    LayoutResultObj *obj = &LayoutResult.results[i];
+  GfxBuilder gfx = GfxBuilder::Begin();
+  for (UZ i = 0; i < layout_result.count; i++) {
+    LayoutResultObj *obj = &layout_result.results[i];
 
     if (obj->element->hash != 0) {
       app->focus.AddElement(obj->element->hash, obj->rect);
     }
 
-    AddCommandFromLayoutResult(&GraphicsBuilder, obj);
+    AddCommandFromLayoutResult(&gfx, obj);
 
     if (obj->element->id.Equals("editor"_s)) {
       app->editor.is_hovered = app->focus.IsHovered(obj->element->hash);
       app->editor.SetRect(obj->rect);
-      app->editor.Draw(GraphicsBuilder, app->res.pack);
+      app->editor.Draw(gfx, app->res.pack);
     }
   }
 
-  GfxBuffer *gfx_buffer = GraphicsBuilder.End();
+  app->terminal_ui->Draw(app->res.pack, gfx);
+
+  GfxBuffer *gfx_buffer = gfx.End();
   app->gfx.Render(gfx_buffer, &app->res.pack);
-  GraphicsBuilder.Free();
+  gfx.Free();
   ui.Free();
-  free(LayoutResult.results);
+  free(layout_result.results);
 
   SDL_RenderPresent(app->sdl_renderer);
 

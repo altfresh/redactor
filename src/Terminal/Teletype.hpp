@@ -1,0 +1,37 @@
+#pragma once
+#include "Basics/Math.hpp"
+#include "Basics/Types.hpp"
+#include <span>
+
+struct TeletypeImpl;
+
+class Teletype
+{
+  TeletypeImpl *impl;
+  Vector2i size;
+public:
+  inline
+  Teletype(Teletype &&other)
+  {
+    if (&other==this) {
+      return;
+    }
+    other.impl = impl;
+    impl = nullptr;
+  }
+
+  Teletype(const Teletype &other) = delete;
+  Teletype(I16 w, I16 h);
+  inline
+  Teletype() : Teletype(80, 25) {}
+  ~Teletype();
+  
+  constexpr inline
+  auto Size() -> Vector2i {
+    return this->size;
+  }
+  
+  auto Resize(I16 w, I16 h) -> void;
+  auto Write(std::span<U8> bytes);
+  auto Read() -> std::vector<U8>;
+};

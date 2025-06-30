@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0]
+
+### Internal
+
+- Switched to C++20 standard officially.
+
 ## [0.3.0]
 
 ### Added

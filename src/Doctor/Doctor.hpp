@@ -2,7 +2,6 @@
 #define REDACTOR_DOCTOR_HPP
 
 #include "Basics/Defines.hpp"
-#include <functional>
 
 namespace Doctor
 {

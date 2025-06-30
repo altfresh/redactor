@@ -2,20 +2,22 @@ cmake_minimum_required(VERSION 3.29.2)
 project(redactor)
 
 function (x_copy_file P_SRC P_DST)
-    add_custom_command(
-        TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy "${P_SRC}" "${P_DST}"
-        VERBATIM
-    )
+  add_custom_command(
+    TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy "${P_SRC}" "${P_DST}"
+    VERBATIM
+  )
 endfunction()
 
 function (x_copy_dir P_SRC P_DST)
-    add_custom_command(
-        TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${P_SRC}" "${P_DST}"
-        VERBATIM
-    )
+  add_custom_command(
+    TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${P_SRC}" "${P_DST}"
+    VERBATIM
+  )
 endfunction()
+
+set(CMAKE_CXX_STANDARD 20)
 
 add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
@@ -26,62 +28,63 @@ find_package(SDL3_ttf REQUIRED CONFIG)
 find_package(SDL3_image REQUIRED CONFIG)
 
 add_library(cJSON STATIC
-    vendored/cJSON/cJSON.c)
+  vendored/cJSON/cJSON.c)
 
 add_library(tree-sitter STATIC
-    vendored/tree-sitter/lib/src/lib.c)
+  vendored/tree-sitter/lib/src/lib.c)
 target_include_directories(tree-sitter PRIVATE
-    vendored/tree-sitter/lib/include)
+  vendored/tree-sitter/lib/include)
 
 add_library(toml STATIC
-    vendored/toml-c/toml.c)
+  vendored/toml-c/toml.c)
 
 set(SOURCES
-    src/Boot/Boot_Redactor.cpp
-    src/Gfx/_amalgam.cpp
-    src/Ext/_amalgam.cpp
-    src/Redactor/_amalgam.cpp
-    src/Basics/_amalgam.cpp
-    src/UI/_amalgam.cpp
-    src/Doctor/_amalgam.cpp
-    src/TextEngine/_amalgam.cpp
-    src/Structures/_amalgam.cpp
-    src/LSP/_amalgam.cpp
+  src/Boot/Boot_Redactor.cpp
+  src/Gfx/_amalgam.cpp
+  src/Ext/_amalgam.cpp
+  src/Redactor/_amalgam.cpp
+  src/Basics/_amalgam.cpp
+  src/UI/_amalgam.cpp
+  src/Doctor/_amalgam.cpp
+  src/TextEngine/_amalgam.cpp
+  src/Structures/_amalgam.cpp
+  src/LSP/_amalgam.cpp
+  src/Terminal/_amalgam.cpp
 )
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 add_executable(${PROJECT_NAME} ${SOURCES})
 target_include_directories(${PROJECT_NAME} PRIVATE
-    src
-    vendored/toml-c
-    vendored/cJSON
-    vendored/tree-sitter/lib/include
+  src
+  vendored/toml-c
+  vendored/cJSON
+  vendored/tree-sitter/lib/include
 )
 
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
-    target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
+  target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
 endif()
 
 if(EMSCRIPTEN)
-    set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")
-    target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets")
+  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets")
 else()
-    execute_process(
-        COMMAND ${CMAKE_COMMAND} -E create_symlink
-            "${CMAKE_SOURCE_DIR}/assets" "${CMAKE_BINARY_DIR}/assets"
-    )
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E create_symlink
+      "${CMAKE_SOURCE_DIR}/assets" "${CMAKE_BINARY_DIR}/assets"
+  )
 endif()
 
 set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp cJSON)
+  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp cJSON)
 
 if(WIN32)
-    x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-    x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-    x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-    x_copy_file($<TARGET_FILE:tree-sitter-cpp> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
+  x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
+  x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
+  x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
+  x_copy_file($<TARGET_FILE:tree-sitter-cpp> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
+  target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
-    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
+  target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()

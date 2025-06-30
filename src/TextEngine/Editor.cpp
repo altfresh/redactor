@@ -18,15 +18,15 @@
 
 static auto GetViewInfo(Editor &editor) -> TextViewInfo
 {
-  TextViewInfo view_info = {};
-  view_info.font_id = "font.code"_s;
-  view_info.buffer = editor.buffer;
-  view_info.view_box = editor.rect;
-  view_info.cursor = editor.cursor;
-  view_info.scroll = editor.target_scroll;
-  view_info.segs = &editor.ts.cons.segs;
+  TextViewInfo view = {};
+  view.font_id = "font.code"_s;
+  view.buffer = editor.buffer;
+  view.view_box = editor.rect;
+  view.cursor = editor.cursor;
+  view.scroll = editor.target_scroll;
+  view.segs = &editor.ts.cons.segs;
 
-  return view_info;
+  return view;
 }
 
 auto InvalidateSrc(Editor &editor) -> void
@@ -366,4 +366,3 @@ void Editor::ToggleTableView(ResourcePack &res)
     free(buf_as_str.data);
   }
 }
-
