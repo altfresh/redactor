@@ -2,6 +2,11 @@
 
 ## [0.4.0]
 
+### Added
+
+- Terminal for Windows using ConPTY
+- WIP VT sequence parser
+
 ### Internal
 
 - Switched to C++20 standard officially.

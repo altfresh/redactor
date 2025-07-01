@@ -1,5 +1,7 @@
 #include "Doctor/Doctor.hpp"
+#include <cstddef>
 #include <memory>
+#include <utility>
 #include <windows.h>
 
 /* https://devblogs.microsoft.com/commandline/windows-command-line-introducing-the-windows-pseudo-console-conpty/ */
@@ -84,6 +86,31 @@ struct TeletypeImpl
     }
   }
 
+  auto Read(UZ n, U8 *buf) -> std::pair<bool, UZ>
+  {
+    DWORD number_of_bytes_read;
+    DWORD number_of_bytes_avail;
+    DWORD number_of_bytes_remaining;
+    bool read_ok = PeekNamedPipe(
+      out_my, buf, n,
+      &number_of_bytes_read,
+      &number_of_bytes_avail,
+      &number_of_bytes_remaining
+    );
+    if (read_ok && number_of_bytes_read>0) {
+      read_ok = ReadFile(out_my, buf, n, &number_of_bytes_read, NULL);
+    }
+    return {read_ok, number_of_bytes_read};
+  }
+
+  auto Write(UZ n, U8 *buf) -> std::pair<bool, UZ>
+  {
+    DWORD number_of_bytes_written;
+    bool read_ok = WriteFile(in_my, buf, n, &number_of_bytes_written, NULL);
+ 
+    return {read_ok, number_of_bytes_written};
+  }
+  
   void Resize(I16 x, I16 y)
   {
     ResizePseudoConsole(conpty, {x, y});

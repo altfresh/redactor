@@ -17,6 +17,16 @@ auto Teletype::Resize(I16 w, I16 h) -> void
   this->impl->Resize(w, h);
 }
 
+auto Teletype::Read(UZ n, U8 *buf) -> std::pair<bool, UZ>
+{
+  return this->impl->Read(n, buf);
+}
+
+auto Teletype::Write(UZ n, U8 *buf) -> std::pair<bool, UZ>
+{
+  return this->impl->Write(n, buf);
+}
+
 Teletype::~Teletype()
 {
   delete this->impl;

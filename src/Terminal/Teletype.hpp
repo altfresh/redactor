@@ -32,6 +32,6 @@ public:
   }
   
   auto Resize(I16 w, I16 h) -> void;
-  auto Write(std::span<U8> bytes);
-  auto Read() -> std::vector<U8>;
+  auto Read(UZ n, U8 *buf) -> std::pair<bool, UZ>;
+  auto Write(UZ n, U8 *buf) -> std::pair<bool, UZ>;
 };
