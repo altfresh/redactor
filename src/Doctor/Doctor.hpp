@@ -1,6 +1,4 @@
-#ifndef REDACTOR_DOCTOR_HPP
-#define REDACTOR_DOCTOR_HPP
-
+#pragma once
 #include "Basics/Defines.hpp"
 
 namespace Doctor
@@ -33,5 +31,3 @@ void Profile(const char *name, Closure<void()> callback);
 void IterLogs(Closure<void(const Log &log)> callback);
 
 };
-
-#endif

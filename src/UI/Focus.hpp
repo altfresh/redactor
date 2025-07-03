@@ -1,5 +1,4 @@
-#ifndef FOCUS_HPP
-#define FOCUS_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
 
@@ -49,6 +48,3 @@ struct FocusManager
   bool IsClicked(U64 hash);
   bool IsPressed(U64 hash);
 };
-
-#endif
-

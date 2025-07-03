@@ -1,5 +1,4 @@
-#ifndef BUILDER_HPP
-#define BUILDER_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
 #include "Basics/StrBuf.hpp"
@@ -119,5 +118,3 @@ struct UiBuilder
 };
 
 auto PrintElement(UiBuilderElement *element, UZ indent = 0) -> void;
-
-#endif // BUILDER_HPP

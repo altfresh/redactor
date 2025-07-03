@@ -1,6 +1,4 @@
-#ifndef REDACTOR_EXTENSION_HPP
-#define REDACTOR_EXTENSION_HPP
-
+#pragma once
 #include "Basics/Defines.hpp"
 #include "Basics/StrBuf.hpp"
 
@@ -21,5 +19,3 @@ struct ExtHost
   void Destroy();
   void LoadDirectory(Str path);
 };
-
-#endif 

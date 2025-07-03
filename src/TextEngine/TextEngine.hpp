@@ -1,5 +1,4 @@
-#ifndef REDACTOR_TEXTENGINE_HPP
-#define REDACTOR_TEXTENGINE_HPP
+#pragma once
 
 #include "Basics/Vec.hpp"
 #include "Gfx/ResourcePack.hpp"
@@ -37,5 +36,3 @@ Vector2d GetTextSize(ResourcePack &resources, Str font_id, Str text);
 auto BufWordSeg(Buffer buf) -> TextSegs;
 void TxtViewDraw(TextViewInfo &info, GfxBuilder &builder, ResourcePack &resources);
 auto TxtViewMap(TextViewInfo &info, ResourcePack &resources, Vector2d point) -> Option<BufferCurs>;
-
-#endif

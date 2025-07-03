@@ -1,5 +1,4 @@
-#ifndef REDACTOR_TEXTLAYOUT_HPP
-#define REDACTOR_TEXTLAYOUT_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
 #include "Basics/Vec.hpp"
@@ -33,5 +32,3 @@ struct InlineLayout
 };
 
 InlineLayout LineLayout(Vec<InlineObject> &objects, F32 max_width);
-
-#endif

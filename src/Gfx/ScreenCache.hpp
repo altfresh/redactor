@@ -1,5 +1,4 @@
-#ifndef REDACTOR_SCREEN_CACHE_HPP
-#define REDACTOR_SCREEN_CACHE_HPP
+#pragma once
 
 #include <functional>
 #include "Basics/Defines.hpp"
@@ -16,8 +15,5 @@ struct ScreenCache
   void Destroy();
 
   void AddCommand(U64 hash, Rect rect);
-  void Swap(Closure<void(U64 hash, Rect rect)> CallBack);
+  void Swap(std::function<void(U64 hash, Rect rect)> callback);
 };
-
-#endif
-

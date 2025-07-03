@@ -1,12 +1,10 @@
-#ifndef REDACTOR_RESOURCE_PACK_HPP
-#define REDACTOR_RESOURCE_PACK_HPP
+#pragma once
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 
 #include "Basics/Defines.hpp"
 #include "Basics/StrBuf.hpp"
-#include "Basics/Fnv64.hpp"
 
 struct ResPackFile 
 {
@@ -58,5 +56,3 @@ struct ResLoader
 
   void Load(SDL_Renderer *renderer);
 };
-
-#endif

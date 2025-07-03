@@ -1,5 +1,4 @@
-#ifndef LAYOUT_HPP
-#define LAYOUT_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
 #include "UI/Builder.hpp"
@@ -77,5 +76,3 @@ auto CalculateAutoSize(FlexDimension *dimensions, UZ count) -> F32;
 auto CalculateMaxSize(FlexDimension *dimensions, UZ count) -> F32;
 
 LayoutResult Layout(UiBuilderResult *result, F32 scale);
-
-#endif // LAYOUT_HPP

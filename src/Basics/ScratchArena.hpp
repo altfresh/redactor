@@ -1,5 +1,4 @@
-#ifndef REDACTOR_ARENA_HPP
-#define REDACTOR_ARENA_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
 
@@ -32,4 +31,3 @@ struct ScratchArena
   }
 };
 
-#endif

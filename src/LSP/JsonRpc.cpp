@@ -9,6 +9,7 @@
 #include "SDL3/SDL_iostream.h"
 #include "SDL3/SDL_thread.h"
 #include "SDL3/SDL_timer.h"
+#include <sstream>
 #include <string>
 
 struct JsonRpcHdr
@@ -38,14 +39,11 @@ static auto _VectorToCStrParams(ScratchArena &arena, const std::vector<std::stri
   return params;
 }
 
-static auto JsonRpcFmtPayload(const std::string &data) -> std::string
+static auto JsonRpcFmtPayload(std::string_view data) -> std::string
 {
-  UZ len = data.size();
-
-  char hdr_buf[256];
-  snprintf(hdr_buf, sizeof(hdr_buf), "Content-Length: %zu\r\n\r\n", len);
-
-  return std::string(hdr_buf) + data;
+  std::stringstream str;
+  str << "Content-Length: " << data.size() << "\r\n\r\n" << data;
+  return str.str();
 }
 
 [[nodiscard]]

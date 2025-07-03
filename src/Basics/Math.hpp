@@ -1,4 +1,5 @@
 #pragma once
+
 #include "Types.hpp"
 
 struct Vector2i

@@ -1,5 +1,4 @@
-#ifndef REDACTOR_FNV64_HPP
-#define REDACTOR_FNV64_HPP
+#pragma once
 
 #include "Defines.hpp"
 
@@ -43,5 +42,3 @@ constexpr U64 HashStr(U64 hash, Str str)
 }
 
 }
-
-#endif

@@ -1,5 +1,4 @@
-#ifndef RED_BUFFER_H
-#define RED_BUFFER_H
+#pragma once
 
 #include "Basics/Defines.hpp"
 
@@ -58,5 +57,3 @@ struct Buffer
   // no sanitzing done, might return wrong result if not sanitized
   static auto CursorCmp(BufferCurs a, BufferCurs b) -> I32;
 };
-
-#endif

@@ -2,6 +2,7 @@
 #pragma once
 #include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
+#include "Terminal/TermColor.hpp"
 #include <span>
 #include <string>
 #include <vector>
@@ -13,16 +14,23 @@ struct VtState
     IDLE,
     ESCAPE,
     CSI, 
-    CSI_Q, /* CSI ? sequence */
     OSC,
     OSC_SET_TITLE_0, /* all this mess to skip the ';', but whatevs */
     OSC_SET_TITLE_1,
   };
 
-  bool second_num;
+
+  I64 nums_i;
   Kind kind;
-  I64 n;
-  I64 m;
+
+  union {
+    struct {
+      I64 n;
+      I64 m;
+      I64 o;
+    };
+    I64 nums[3];
+  };
 };
 
 struct VtWindow
@@ -30,17 +38,19 @@ struct VtWindow
   struct Cell
   {
     Rune rune;
-    U16 bgcolor;
-    U16 fgcolor;
+    TermColor bg;
+    TermColor fg;
   };  
 
-  bool show_cursor=false;
+  bool show_cursor=true;
   std::vector<Cell> screen;
   Vector2i screen_size;
   Vector2i cursor={0, 0};
   VtState state={};
   std::vector<U8> feed;
   std::string title;
+  TermColor bg={};
+  TermColor fg={};
 
   VtWindow(I16 width, I16 height);
   void Write(std::span<U8> bytes);

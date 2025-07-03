@@ -485,16 +485,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
   app->editor.Event(*event, app->res.pack);
 #endif
 
-  if (event->type == SDL_EVENT_TEXT_INPUT) {
-    std::span<U8> bytes((U8*)event->text.text, strlen(event->text.text));
-    app->terminal_ui->Write(bytes);
-  }
-
-  if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_RETURN) {
-    auto byte = std::array<U8, 2>{(U8)'\r', (U8)'\n'};
-
-    app->terminal_ui->Write(byte);
-  }
+  app->terminal_ui->Event(*event);
 
   app->scale = Math::Clamp(app->scale, 0.25f, 10.0f);
 

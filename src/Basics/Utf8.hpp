@@ -1,8 +1,6 @@
-#ifndef UTF8_HPP
-#define UTF8_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
-
 
 namespace Utf8
 {
@@ -87,5 +85,3 @@ static inline UZ Length(Str s)
 }
 
 }
-
-#endif

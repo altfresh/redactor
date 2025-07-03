@@ -1,5 +1,4 @@
-#ifndef TYPES_HPP
-#define TYPES_HPP
+#pragma once
 
 #include <stdint.h>
 #include <SDL3/SDL.h>
@@ -156,5 +155,3 @@ Rect Inflate(Rect r, F32 by)
 {
   return {r.x-by, r.y-by, r.w+by*2, r.h+by*2};
 }
-
-#endif

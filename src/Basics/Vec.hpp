@@ -1,5 +1,4 @@
-#ifndef REDACTOR_ORDERED_TABLE_HPP
-#define REDACTOR_ORDERED_TABLE_HPP
+#pragma once
 
 #include "Defines.hpp"
 
@@ -72,5 +71,3 @@ struct Vec
     impl.Reset();
   }
 };
-
-#endif

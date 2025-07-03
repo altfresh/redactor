@@ -1,5 +1,4 @@
-#ifndef REDACTOR_FILE_TREE_HPP
-#define REDACTOR_FILE_TREE_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
 #include "Basics/StrBuf.hpp"
@@ -25,6 +24,3 @@ struct FileTree
   static FileTree Open(Str path);
   void Close();
 };
-
-#endif
-

@@ -1,5 +1,4 @@
-#ifndef REDACTOR_TEXTENGINE_DOCDETECT_HPP
-#define REDACTOR_TEXTENGINE_DOCDETECT_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
 #include "Basics/Types.hpp"
@@ -59,5 +58,3 @@ auto DocConvToStr(StrBuilder &bld, Str doc, DocConvDir dir, DocInfo info) -> Str
 
 auto DocDetect(Str doc) -> DocInfo;
 auto DocInfoPrint(DocInfo info) -> void;
-
-#endif // REDACTOR_TEXTENGINE_DOCDETECT_HPP

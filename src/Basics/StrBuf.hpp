@@ -1,5 +1,4 @@
-#ifndef STRINGBUF_HPP
-#define STRINGBUF_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
 
@@ -17,6 +16,3 @@ struct StrBuf
   void Reset();
   void Destroy();
 };
-
-#endif
-

@@ -1,5 +1,4 @@
-#ifndef REDACTOR_BASICS_PORTABLE_TYPES_HPP
-#define REDACTOR_BASICS_PORTABLE_TYPES_HPP
+#pragma once
 
 #include <cstdint>
 #include <functional>
@@ -27,5 +26,4 @@ typedef const char *ConstCStr;
 template <typename T>
 using Closure = std::function<T>;
 
-#endif // REDACTOR_BASICS_PORTABLE_TYPES_HPP
-
+#pragma once

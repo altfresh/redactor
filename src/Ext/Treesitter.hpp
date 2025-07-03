@@ -1,8 +1,6 @@
-#ifndef REDACTOR_EXT_TREESITTER_HPP
-#define REDACTOR_EXT_TREESITTER_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
-#include "LSP/LspClient.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
 
@@ -23,5 +21,3 @@ struct TreeSitter
   auto SubmitEdit(Str buf) -> TextSegs*;
   auto Destroy() -> void;
 };
-
-#endif

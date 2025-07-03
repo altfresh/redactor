@@ -1,5 +1,4 @@
-#ifndef EDITOR_HPP
-#define EDITOR_HPP
+#pragma once
 
 #include "LSP/LspClient.hpp"
 #include "LSP/LspService.hpp"
@@ -51,6 +50,3 @@ struct Editor
   
   void ToggleTableView(ResourcePack &res);
 };
-
-#endif
-

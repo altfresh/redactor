@@ -7,7 +7,6 @@
 #include <string>
 #include <vector>
 
-
 struct JsonReader 
 {
   using Errors = std::vector<std::string>;

@@ -1,6 +1,7 @@
 #include "VtWindow.hpp"
 #include "Basics/Defines.hpp"
 #include "Doctor/Doctor.hpp"
+#include "Terminal/TermColor.hpp"
 #include <cassert>
 
 static
@@ -11,12 +12,12 @@ void _VtTrimLine(VtWindow &self)
 }
 
 static
-void _VtSetCell(VtWindow &self, Vector2i cursor, VtWindow::Cell cell)
+void _VtSetCell(VtWindow &self, Vector2i cursor, Rune rune)
 {
   assert(cursor.y < self.screen_size.y);
 
   if (cursor.x < self.screen_size.x) {
-    self.screen[cursor.x+cursor.y*self.screen_size.x] = cell;
+    self.screen[cursor.x+cursor.y*self.screen_size.x] = {rune, self.bg, self.fg};
   }
 }
 
@@ -28,11 +29,33 @@ void _VtReset(VtWindow &self)
 }
 
 static
+std::string _EscapeChar(U8 c)
+{
+  char buf[32];
+
+  if (c <= 32 || c == 127) {
+    snprintf(buf, 32, "\\x%02x", c);
+  } else {
+    snprintf(buf, 32, "%c", c);
+  }
+
+  return buf;
+}
+
+static
 void _VtFlush(VtWindow &self)
 {
+  if (self.feed.size() > 1) {
+    std::string seq;
+    for (auto c : self.feed) {
+      seq += _EscapeChar(c);
+    }
+
+    Doctor::LogWarning("Unhandled sequence: %s", seq.c_str());
+  }
+
   for (auto byte : self.feed) {
     if (byte == '\n') {
-      self.cursor.x = 0;
       self.cursor.y++;
       if (self.cursor.y == self.screen_size.y) {
         _VtTrimLine(self);
@@ -42,10 +65,21 @@ void _VtFlush(VtWindow &self)
       self.cursor.x = 0;
     } else if (byte == '\t') {
       self.cursor.x = Mem::AlignUp(self.cursor.x, 8);
-    } else {
-      _VtSetCell(self, self.cursor, {byte});
+    } else if (byte >= ' ') {
+      _VtSetCell(self, self.cursor, byte);
       self.cursor.x += 1;
-    } 
+    } else if (byte == '\b') {
+      if (self.cursor.x > 0) {
+        self.cursor.x -= 1;
+      } else {
+        self.cursor.x = self.screen_size.x-1;
+      }
+      _VtSetCell(self, self.cursor, ' ');
+    } else if (byte == '\x07') { /* bell */
+      fputc(7, stderr);
+    } else {
+      Doctor::LogWarning("Unknown char code: %d\n", byte);
+    }
   }
   
   _VtReset(self);
@@ -58,6 +92,24 @@ void _VtClearScreen(VtWindow &self)
     c = {};
   }
   self.cursor = {0, 0};
+}
+
+static
+void _VtSetColorArg(VtWindow &self, int arg)
+{
+  switch (arg) {
+  case 0: self.bg = {}; self.fg = {}; break;
+  case 38: self.fg = {}; break; /* TODO: 8 bit colors */
+  case 39: self.fg = {}; break;
+  case 48: self.bg = {}; break; /* TODO: 8 bit colors */
+  case 49: self.fg = {}; break;
+  default:
+    TermColor color = TermColor::FromColorCode(self.state.n);
+    if (color.is_background)
+      self.bg = color;
+    else
+      self.fg = color;
+  }
 }
 
 static
@@ -106,64 +158,85 @@ void _VtFeed(VtWindow &self, U8 byte)
     break;
   case VtState::Kind::CSI:
     if (byte>='0' && byte<='9') {
-      if (self.state.second_num) {
-        self.state.m *= 10;
-        self.state.m += byte-'0';
-      } else {
-        self.state.n *= 10;
-        self.state.n += byte-'0';
-      }
-    } else if (byte == ';' && !self.state.second_num) {
-      self.state.second_num = true;
+      self.state.nums[self.state.nums_i] *= 10;
+      self.state.nums[self.state.nums_i] += byte-'0';
+    } else if (byte == ';' && self.state.nums_i < 2) {
+      self.state.nums_i++;
     } else if (byte == '?') {
       /* TODO: there's gotta be a better way of doing this */
-      self.state.n = 0;
-      self.state.m = 0;
-      self.state.second_num = false;
-      self.state.kind = VtState::Kind::CSI_Q;
+    } else if (byte >= 'A' && byte <= 'D') {
+      const Vector2i DIRS[4] = {
+        {0, -1},
+        {0,  1},
+        {1,  0},
+        {-1, 0},
+      };
+
+      auto dir = DIRS[byte-'A'];
+      if (self.state.n == 0) self.state.n = 1;
+      dir.x *= self.state.n;
+      dir.y *= self.state.n;
+      self.cursor.x += dir.x;
+      self.cursor.y += dir.y;
+      Doctor::LogInfo("VtWindow: MoveBy %d %d", dir.x, dir.y);
+      if (self.cursor.x < 0) self.cursor.x = 0;
+      if (self.cursor.y < 0) self.cursor.y = 0;
+      if (self.cursor.x > self.screen_size.x-1) self.cursor.x = self.screen_size.x-1;
+      if (self.cursor.y > self.screen_size.y-1) self.cursor.y = self.screen_size.y-1;
+      _VtReset(self);
     } else if (byte == 'J') { /* erase display */ 
       if (self.state.n == 2) {
         _VtClearScreen(self);
+        self.cursor = {};
       } else {
         Doctor::LogWarning("VtWindow: Unhandled CSI %d J", (int)self.state.n);  
       }
       _VtReset(self);
-    } else if (byte == 'X') { /* erase rightward */
+    } else if (byte == 'X') { /* erase rightward n */
+      Doctor::LogInfo("VT: X %d", self.state.n);
       if (self.state.n == 0) self.state.n = 1;
       for (I64 i=0; i<self.state.n; i++) {
-        _VtSetCell(self, {self.cursor.x+i, self.cursor.y}, {});
+        if (self.cursor.x+i >= self.screen_size.x) {
+          break;
+        }
+        _VtSetCell(self, {self.cursor.x+i, self.cursor.y}, ' ');
       }
+      _VtReset(self);
+    } else if (byte == 'K') { /* erase */
+      switch (self.state.n) {
+      case 0: /* erase to end */
+        for (I64 i=self.cursor.x; i<self.screen_size.x; i++) {
+          _VtSetCell(self, {i, self.cursor.y}, ' ');
+        } 
+        break;
+      case 1: /* erase to beginning */
+        for (I64 i=self.cursor.x; i>=0; i--){
+          _VtSetCell(self, {i, self.cursor.y}, ' ');
+        } 
+        break;
+      case 2: /* erase entire line */
+        for (I64 i=0; i<self.screen_size.x; i++){
+          _VtSetCell(self, {i, self.cursor.y}, ' ');
+        } 
+        break;
+      }
+
       _VtReset(self);
     } else if (byte == 'H') { /* set cursor position */
       if (self.state.n == 0) self.state.n = 1;
       if (self.state.m == 0) self.state.m = 1;
-      self.state.n -= 1;
-      self.state.m -= 1;
-      if (self.state.n > self.screen_size.y-1) self.state.n = self.screen_size.y-1;
-      if (self.state.m > self.screen_size.x-1) self.state.m = self.screen_size.x-1;
+      if (self.state.n > self.screen_size.y) self.state.n = self.screen_size.y;
+      if (self.state.m > self.screen_size.x) self.state.m = self.screen_size.x;
 
-      Doctor::LogInfo("VtWindow: set cursor position: %d %d", self.state.n, self.state.m);
+      Doctor::LogInfo("VtWindow: set cursor position: %d %d", self.state.m, self.state.n);
 
-      self.cursor = {self.state.n, self.state.m};
+      self.cursor = {self.state.m-1, self.state.n-1};
       _VtReset(self);
     } else if (byte == 'm') { /* style */
-      /* TODO: ckolor isn't handled yet */
+      for (I64 i = 0; i <= self.state.nums_i; i++)
+        _VtSetColorArg(self, self.state.nums[i]);
+
       _VtReset(self);
-    } else {
-      _VtFlush(self);
-    }
-    break;
-  case VtState::Kind::CSI_Q:
-    if (byte>='0' && byte<='9') {
-      if (self.state.second_num) {
-        self.state.m *= 10;
-        self.state.m += byte-'0';
-      } else {
-        self.state.n *= 10;
-        self.state.n += byte-'0';
-      }
-    } else if (byte == ';' && !self.state.second_num) {
-      self.state.second_num = true;
     } else if (byte == 'h') {
       if (self.state.n == 25) { /* CSI ? 25 h = show cursor */
         self.show_cursor = true;
@@ -175,6 +248,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       }
       _VtReset(self);
     } else {
+      Doctor::LogWarning("Unhandled CSI sequence");
       _VtFlush(self);
     }
     break;

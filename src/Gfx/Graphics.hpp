@@ -1,5 +1,4 @@
-#ifndef REDACTOR_GRAPHICS_HPP
-#define REDACTOR_GRAPHICS_HPP
+#pragma once
 
 #include "ResourcePack.hpp"
 #include "Basics/Defines.hpp"
@@ -62,5 +61,3 @@ struct GfxRenderer
   void Resize();
   void Render(GfxBuffer *buffer, ResourcePack *res);
 };
-
-#endif

@@ -1,5 +1,4 @@
-#ifndef REDACTOR_DYNAMIC_STR_HPP
-#define REDACTOR_DYNAMIC_STR_HPP
+#pragma once
 
 #include "Defines.hpp"
 
@@ -17,5 +16,3 @@ struct StrBuilder
   void Append(U8 ch);
   Str ToStr();
 };
-
-#endif

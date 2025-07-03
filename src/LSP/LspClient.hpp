@@ -1,5 +1,4 @@
-#ifndef REDACTOR_LSP_CLIENT_HPP
-#define REDACTOR_LSP_CLIENT_HPP
+#pragma once
 
 #include "LSP/ErrCtx.hpp"
 #include "LSP/JsonRpc.hpp"
@@ -102,5 +101,3 @@ struct LspClient
   auto SendCloseFile(LspClientMsgFile &msg) -> void;
   auto SendReqComplete(LspClientMsgReqComplete &msg) -> void;
 };
-
-#endif

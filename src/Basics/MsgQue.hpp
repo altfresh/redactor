@@ -1,6 +1,5 @@
 /* multi-thread message queue */
-#ifndef REDACTOR_MSGQUE_HPP
-#define REDACTOR_MSGQUE_HPP
+#pragma once
 
 #include "Basics/Defines.hpp"
 #include "Basics/Vec.hpp"
@@ -37,5 +36,3 @@ struct MsgQue
   static auto PacketFromStr(Str packet) -> MsgQuePacket;
   static auto PacketFromCStr(const char *packet) -> MsgQuePacket;
 };
-
-#endif

@@ -1,5 +1,4 @@
-#ifndef RED_FS_H
-#define RED_FS_H
+#pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -31,5 +30,3 @@ FsRawFile FS_ReadRawFile(Str path);
 void FS_FreeRawFile(FsRawFile *file);
 bool FS_WriteRawFile(Str path, U8 *data, size_t size);
 std::string FS_GetExtension(Str path);
-
-#endif
