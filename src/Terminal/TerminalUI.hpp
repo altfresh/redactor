@@ -5,12 +5,17 @@
 #include "Gfx/ResourcePack.hpp"
 #include "Gfx/Graphics.hpp"
 
-struct TerminalUI {
+struct TerminalUI
+{
+  Rect m_viewport;
   Teletype m_tty;
   VtWindow m_vt;
 
+  bool is_focused;
+
   TerminalUI();
 
+  auto SetViewport(Rect rect, ResourcePack &res) -> void;
   auto Event(SDL_Event &event) -> bool;
   auto Write(std::span<U8> bytes) -> void;
   auto Draw(ResourcePack &res, GfxBuilder &gfx) -> void;

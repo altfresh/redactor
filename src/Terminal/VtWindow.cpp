@@ -269,3 +269,16 @@ auto VtWindow::Write(std::span<U8> bytes) -> void
   }
 }
 
+void VtWindow::Resize(I16 width, I16 height)
+{
+  std::vector<Cell> new_screen;
+  new_screen.resize(width*height);
+
+  for (I16 x=0; x<Math::Min<I64>(width, this->screen_size.x); x++)
+    for (I16 y=0; y<Math::Min<I64>(height, this->screen_size.y); y++) {
+      new_screen[x+y*width] = this->screen[x+y*this->screen_size.y];
+    }
+
+  this->screen_size = {width, height};
+  this->screen = new_screen;
+}

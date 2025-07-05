@@ -1,6 +1,7 @@
 #include "TerminalUI.hpp"
 #include "Basics/Defines.hpp"
 #include "Doctor/Doctor.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keycode.h"
 #include "Terminal/Teletype.hpp"
@@ -10,6 +11,7 @@
 #include <array>
 #include <string_view>
 #include <unordered_map>
+#include <cmath>
 
 static const Rgba COLORS_A[] = {
   0xFFFFFFFF,
@@ -64,8 +66,26 @@ auto _SendKeys(TerminalUI &tui, std::array<U8, N> data) -> void
   tui.Write(data);
 }
 
+auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
+{
+  Vector2d chr_dims = GetTextSize(res, "font.code"_s, "m"_s);
+  Vector2i prev_chars = {(I64)floor(m_viewport.w/chr_dims.x), (I64)floor(m_viewport.h/chr_dims.y)};
+  Vector2i curr_chars = {(I64)floor(rect.w/chr_dims.x), (I64)floor(rect.h/chr_dims.y)};
+  this->m_viewport = rect;
+  if (prev_chars == curr_chars) {
+    return;
+  }
+
+  this->m_tty.Resize(curr_chars.x, curr_chars.y);
+  this->m_vt.Resize(curr_chars.x, curr_chars.y);
+}
+
 auto TerminalUI::Event(SDL_Event &event) -> bool
 {
+  if (!is_focused) {
+    return false;
+  }
+
   switch (event.type) {
   case SDL_EVENT_TEXT_INPUT:
     {
@@ -88,11 +108,11 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
   Vector2d chr_dims = GetTextSize(res, "font.code"_s, "m"_s);
   Vector2i tty_size = m_tty.Size();
-  
-  gfx.AddRect(0x000000FF, {0, 0, chr_dims.x*tty_size.x, chr_dims.y*tty_size.y+30});
+
+  gfx.AddRect(0x000000FF, m_viewport);
 
   for (;;) {
-    auto buf = std::array<U8, 32>();
+    auto buf = std::array<U8, 1024>();
     auto [ok, bytes_read] = m_tty.Read(buf.size(), buf.data());
 
     if (ok && bytes_read>0) {
@@ -103,12 +123,12 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     }
   }
 
-  gfx.AddText("font.code"_s, Str::FromStdString(m_vt.title), 0xFFFFFFFF, {3, 3});
+  // gfx.AddText("font.code"_s, Str::FromStdString(m_vt.title), 0xFFFFFFFF, {3, 3});
 
   for (I64 y=0; y<tty_size.y; y++) {
     for (I64 x=0; x<tty_size.x; x++) {
       VtWindow::Cell cell = m_vt.screen[x+y*tty_size.x];
-      Rect r = {x*chr_dims.x, y*chr_dims.y+30, chr_dims.x, chr_dims.y};
+      Rect r = {x*chr_dims.x+m_viewport.x, y*chr_dims.y+m_viewport.y, chr_dims.x, chr_dims.y};
       char buf[2] = {(char)cell.rune, 0};
 
       if (cell.bg.kind != TermColor::Kind::TEXT) {

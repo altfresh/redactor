@@ -53,5 +53,6 @@ struct VtWindow
   TermColor fg={};
 
   VtWindow(I16 width, I16 height);
+  void Resize(I16 width, I16 height);
   void Write(std::span<U8> bytes);
 };

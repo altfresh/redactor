@@ -68,6 +68,8 @@ struct App
 
   LspService *lsp_service;
   TerminalUI *terminal_ui;
+
+  bool show_term;
 };
 
 static SDL_HitTestResult WithinHittableArea(const SDL_Point *area, int width, int height, int border_size)
@@ -396,6 +398,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   app->res.AddSubImage("img.icons.autocomplete", "img.icons", {156+78*3, 0, 78, 76});
   app->res.AddSubImage("img.icons.collapse", "img.icons", {0, 0, 78, 76});
   app->res.AddSubImage("img.icons.extensions", "img.icons", {156+78*4, 0, 78, 76});
+  app->res.AddSubImage("img.icons.term", "img.icons", {156+78*5, 0, 78, 76});
   app->res.AddImage("img.logo", "assets/logo.png");
   app->res.Load(app->sdl_renderer);
   app->focus = FocusManager::Create();
@@ -477,15 +480,17 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
     app->scale -= 0.1;
   }
 
-#if 0
   if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_S && event->key.mod & SDL_KMOD_CTRL) {
     app->editor.Save();
   }
 
-  app->editor.Event(*event, app->res.pack);
-#endif
+  if (app->show_term) {
+    if (!app->terminal_ui->Event(*event))
+      app->editor.Event(*event, app->res.pack);
+  } else {
+    app->editor.Event(*event, app->res.pack);
+  }
 
-  app->terminal_ui->Event(*event);
 
   app->scale = Math::Clamp(app->scale, 0.25f, 10.0f);
 
@@ -603,6 +608,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         if (PutIconButton(&ui, "img.icons.extensions", 21, "extensions")) {
           app->sidebar_view = SidebarViewt::EXTENSIONS;
         }
+        if (PutIconButton(&ui, "img.icons.term", 21, "termbtn")) {
+          app->show_term = !app->show_term;
+        }
         ui.Spring(0.2f);
         if (PutIconButton(&ui, "img.icons.minimize", 21, "minimize")) {
           SDL_MinimizeWindow(app->sdl_window);
@@ -675,6 +683,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
               ui.End();
             ui.End();
           ui.End();
+          if (app->show_term) {
+            ui.BeginRow();
+              ui.SetID("term");
+              ui.SetBorder(0x444444FF, 0, 0, 0);
+              ui.SetDims(ui.DimProp(1.0f), ui.DimPx(300));
+            ui.End();
+          }
           ui.BeginRow();
             ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
             ui.SetPadding(3, 3);
@@ -741,9 +756,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
       app->editor.SetRect(obj->rect);
       app->editor.Draw(gfx, app->res.pack);
     }
-  }
 
-  app->terminal_ui->Draw(app->res.pack, gfx);
+    if (app->show_term && obj->element->id.Equals("term"_s)) {
+      app->terminal_ui->is_focused = app->focus.IsFocused(obj->element->hash);
+      app->terminal_ui->SetViewport(obj->rect, app->res.pack);
+      app->terminal_ui->Draw(app->res.pack, gfx);
+    }
+  }
 
   GfxBuffer *gfx_buffer = gfx.End();
   app->gfx.Render(gfx_buffer, &app->res.pack);

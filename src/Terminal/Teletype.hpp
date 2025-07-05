@@ -1,7 +1,6 @@
 #pragma once
 #include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
-#include <span>
 
 struct TeletypeImpl;
 
