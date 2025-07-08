@@ -55,7 +55,7 @@ void PositionObjects(Vec<InlineObject> &objects, Vec<SubLine> &sub_lines)
   }
 }
 
-Vector2d GetBaseContainerSize(Vec<SubLine> &sub_lines)
+Vector2f GetBaseContainerSize(Vec<SubLine> &sub_lines)
 {
   F32 width = 0;
   F32 height = 0;

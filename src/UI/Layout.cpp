@@ -76,7 +76,7 @@ LayoutTable::LayoutTable(UZ width, UZ height)
   this->table.resize(width*height);
 }
 
-UZ LayoutTable::Put(Tracked<Vector2d> size)
+UZ LayoutTable::Put(Tracked<Vector2f> size)
 {
   UZ index = this->index++;
   this->table[index] = size;
@@ -261,7 +261,7 @@ void LayoutFitProportions(LayoutResultObj *obj)
   free(dimensions);
 }
 
-void LayoutPosition(LayoutResultObj *obj, Vector2d offset)
+void LayoutPosition(LayoutResultObj *obj, Vector2f offset)
 {
   F32 inner_width = obj->size.x.size - obj->element->padding_x * 2;
   F32 inner_height = obj->size.y.size - obj->element->padding_y * 2;

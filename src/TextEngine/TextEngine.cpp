@@ -1,9 +1,7 @@
 #include "TextEngine.hpp"
 #include "Basics/Defines.hpp"
 #include "Gfx/ResourcePack.hpp"
-#include <cctype>
 
-#define LINE_BUFFER_SIZE  (1<<16)
 #define LINE_HEIGHT_SCALE   1.5
 #define LINE_NUMBER_PADDING 10
 
@@ -63,63 +61,6 @@ auto BriNext(BufferRangeIter &bri) -> BufferRange
   return result;
 }
 
-auto RandomColor() -> Rgba
-{
-  constexpr Rgba PAL[] = {
-    0xFF7777FF,
-    0x77FF77FF,
-    0x7777FFFF,
-    0x77FFFFFF,
-  };
-
-  return PAL[std::rand()%4];
-}
-
-auto IsSpaceNoLF(int c) -> bool
-{
-  return std::isspace(c) && c != '\n';
-}
-
-auto BufWordSeg(Buffer Buf) -> TextSegs
-{
-  BufferCurs cur_curs = {};
-  BufferCurs tok_curs = {};
-  BufferCurs end_curs = Buf.GetEndCursor();
-
-  TextSegs result = {};
-  result.list = Vec<TextSeg>::Create();
-
-  while (!Buffer::CursorsEqual(cur_curs, end_curs)) {
-    while (!std::isspace(Buf.GetChar(cur_curs)))
-      if (!Buf.TryMoveCursor(cur_curs, 1, 0))
-        break;
-
-    if (!Buffer::CursorsEqual(cur_curs, tok_curs))
-      result.list.Append({{tok_curs, cur_curs}, RandomColor()});
-    tok_curs = cur_curs;
-
-    while (IsSpaceNoLF(Buf.GetChar(cur_curs)))
-      if (!Buf.TryMoveCursor(cur_curs, 1, 0))
-        break;
-
-    if (!Buffer::CursorsEqual(cur_curs, tok_curs))
-      result.list.Append({{tok_curs, cur_curs}, RandomColor()});
-    tok_curs = cur_curs;
-
-    if (Buf.GetChar(cur_curs) == '\n') {
-      Buf.TryMoveCursor(cur_curs, 1, 0);
-      tok_curs = cur_curs;
-    }
-
-
-  }
-
-  if (!Buffer::CursorsEqual(cur_curs, tok_curs))
-    result.list.Append({{tok_curs, cur_curs}, RandomColor()});
-
-  return result;
-}
-
 int GetCharWidth(ResourcePack &res, Str font_id, U32 chr)
 {
   TTF_Font *font = res.GetFont(font_id);
@@ -131,7 +72,7 @@ int GetCharWidth(ResourcePack &res, Str font_id, U32 chr)
   return advance;
 }
 
-Vector2d GetTextSize(ResourcePack &res, Str font_id, Str text)
+Vector2f GetTextSize(ResourcePack &res, Str font_id, Str text)
 {
   TTF_Font *font = res.GetFont(font_id);
   assert(font != nullptr);
@@ -193,7 +134,7 @@ static void DrawTextAligned(
   F32 align_x,
   F32 align_y)
 {
-  Vector2d size = GetTextSize(res, font_id, text);
+  Vector2f size = GetTextSize(res, font_id, text);
 
   rect.x += (rect.w - size.x)*align_x;
   rect.y += (rect.h - size.y)*align_y;
@@ -210,16 +151,16 @@ CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, 
   result.y0 = (-draw_info.line_from + cursor.line) * draw_info.line_height + draw_info.text_view_box.y + draw_info.offset_y;
   result.y1 = result.y0 + draw_info.line_height;
 
-  Str text = info.buffer.GetRange(info.buffer.GetPreRange(cursor));
-  result.x += GetTextSize(res, info.font_id, text).x;
-  free(text.data);
+  std::string text = info.buffer.GetRange(info.buffer.GetPreRange(cursor));
+  result.x += GetTextSize(res, info.font_id, Str::FromStdString(text)).x;
 
   return result;
 }
 
-auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vector2d point) -> Option<BufferCurs>
+auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vector2f point) -> Option<BufferCurs>
 {
-  if (!SDL_PointInRectFloat(&point, &info.view_box)) {
+  SDL_FPoint sdl_point = point;
+  if (!SDL_PointInRectFloat(&sdl_point, &info.view_box)) {
     return Option<BufferCurs>::No();
   }
 
@@ -254,20 +195,19 @@ F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
 
 auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg seg, Rect line_rect, F32 x) -> F32
 {
-  Str seg_str = info.buffer.GetRange(seg.range);
-  Vector2d seg_dm = GetTextSize(res, info.font_id, seg_str);
+  std::string seg_str = info.buffer.GetRange(seg.range);
+  Vector2f seg_dm = GetTextSize(res, info.font_id, Str::FromStdString(seg_str));
   line_rect.x += x;
-  DrawTextAligned(gfx, res, info.font_id, seg_str, seg.color, line_rect, 0.0, 0.5);
-  free(seg_str.data);
+  DrawTextAligned(gfx, res, info.font_id, Str::FromStdString(seg_str), seg.color, line_rect, 0.0, 0.5);
 
   return seg_dm.x; 
 }
 
 // needs sorted TextSegs!
-auto TxtFindLineSegIdx(TextSegs &segs, I32 line) -> UZ
+auto TxtFindLineSegIdx(const std::vector<TextSeg> &segs, I32 line) -> UZ
 {
   UZ i = 0;
-  while (i<segs.list.Count() && segs.list.Get(i).range.from.line < line)
+  while (i<segs.size() && segs[i].range.from.line < line)
     i++;
 
   return i;
@@ -295,10 +235,10 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
     DrawTextAligned(gfx, res, info.font_id, line_str, 0xFFFFFFAA, {x, y, w, h}, 1.0, 0.5);
   }
   
-  if (info.segs->list.Count() > 0) {
-    UZ seg_idx = TxtFindLineSegIdx(*info.segs, draw_info.line_from);
-    if (seg_idx < info.segs->list.Count()) {
-      TextSeg seg = info.segs->list.Get(seg_idx);
+  if (info.segs.size() > 0) {
+    UZ seg_idx = TxtFindLineSegIdx(info.segs, draw_info.line_from);
+    if (seg_idx < info.segs.size()) {
+      TextSeg seg = info.segs[seg_idx];
       F32 x = 0;
       while (seg.range.from.line <= draw_info.line_to) {
         // Draw text
@@ -310,11 +250,11 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
 
         x += TxtDrawSeg(info, gfx, res, seg, line_rect, x);
         seg_idx++;
-        if (seg_idx >= info.segs->list.Count()) {
+        if (seg_idx >= info.segs.size()) {
           break;
         }
         I32 last_line = seg.range.from.line;
-        seg = info.segs->list.Get(seg_idx);
+        seg = info.segs[seg_idx];
         if (seg.range.from.line != last_line) {
           x = 0;
         }
@@ -329,7 +269,7 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
   gfx.EndClip();
 }
 
-Option<BufferCurs> TxtViewMap(TextViewInfo &info, ResourcePack &res, Vector2d point)
+Option<BufferCurs> TxtViewMap(TextViewInfo &info, ResourcePack &res, Vector2f point)
 {
   DrawInfo draw_info = GetDrawInfo(info, res);
   return MapPoint2Cur(info, res, draw_info, point);

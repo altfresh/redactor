@@ -1,23 +1,20 @@
 #pragma once
 
-#include "Basics/Defines.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "TextEngine/TextEdit.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
-
-struct TokenListCons
-{
-  TextSegs segs;
-};
 
 struct TreeSitter
 {
   TSParser *parser;
-  TSTree *tree;
-  TokenListCons cons;
+  std::vector<TextSeg> segs;
 
-  static
-  auto Create(Str buf) -> TreeSitter;
+  TreeSitter(const TreeSitter &other) = delete;
+
+  TreeSitter();
+  ~TreeSitter();
   /* TODO: for now */
-  auto SubmitEdit(Str buf) -> TextSegs*;
-  auto Destroy() -> void;
+  auto Edit(const Buffer &buf, const TextEdit &edit) -> void;
+  auto GetSegments() const -> const std::vector<TextSeg> &;
 };

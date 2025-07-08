@@ -31,29 +31,32 @@ struct Buffer
   static auto Create() -> Buffer;
   void Destroy();
 
-  auto SanitizeRange(BufferRange range) -> BufferRange;
-  auto SanitizeCursor(BufferCurs cursor) -> BufferCurs;
-  auto NormalizeRange(BufferRange range) -> BufferRange;
+  auto SanitizeRange(BufferRange range) const -> BufferRange;
+  auto SanitizeCursor(BufferCurs cursor) const -> BufferCurs;
+  auto NormalizeRange(BufferRange range) const -> BufferRange;
   auto Remove(BufferRange range) -> BufferCurs;
   auto Insert(BufferCurs cursor, Str str) -> BufferCurs;
-  auto MoveCursor(BufferCurs cursor, I32 hor, I32 ver) -> BufferCurs;
-  auto TryMoveCursor(BufferCurs &cursor, I32 hor, I32 ver) -> bool;
-  auto GetRange(BufferRange range) -> Str;
-  auto GetChar(BufferCurs at) -> I32;
-  auto LineLength(I32 line) -> I32;
-  auto CursorLineOffset(BufferCurs cursor) -> I32;
+  auto MoveCursor(BufferCurs cursor, I32 hor, I32 ver) const -> BufferCurs;
+  auto TryMoveCursor(BufferCurs &cursor, I32 hor, I32 ver) const -> bool;
+  auto GetRange(BufferRange range) const -> std::string;
+  auto GetChar(BufferCurs at) const -> I32;
+  auto LineLength(I32 line) const -> I32;
+  auto CursorLineOffset(BufferCurs cursor) const -> I32;
 
-  auto GetWholeRange() -> BufferRange;
-  auto GetEndCursor() -> BufferCurs;
-  auto GetPreRange(BufferCurs Cursor) -> BufferRange;
-  auto GetPostRange(BufferCurs Cursor) -> BufferRange;
-  auto GetLineRange(I32 Line) -> BufferRange;
+  auto GetWholeRange() const -> BufferRange;
+  auto GetEndCursor() const -> BufferCurs;
+  auto GetPreRange(BufferCurs cursor) const -> BufferRange;
+  auto GetPostRange(BufferCurs cursor) const -> BufferRange;
+  auto GetLineRange(I32 Line) const -> BufferRange;
 
-  auto IsValid() -> bool;
-  auto CursorRemoveRange(BufferCurs cursor) -> BufferRange;
+  auto IsValid() const -> bool;
+  auto CursorRemoveRange(BufferCurs cursor) const -> BufferRange;
 
-  static auto CursorsEqual(BufferCurs a, BufferCurs b) -> bool;
-  static auto RangeEmpty(BufferRange range) -> bool;
-  // no sanitzing done, might return wrong result if not sanitized
-  static auto CursorCmp(BufferCurs a, BufferCurs b) -> I32;
+  static
+  auto CursorsEqual(BufferCurs a, BufferCurs b) -> bool;
+  static
+  auto RangeEmpty(BufferRange range) -> bool;
+  /* no sanitzing done, might return wrong result if not sanitized */
+  static
+  auto CursorCmp(BufferCurs a, BufferCurs b) -> I32;
 };

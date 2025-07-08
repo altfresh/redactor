@@ -68,7 +68,7 @@ auto _SendKeys(TerminalUI &tui, std::array<U8, N> data) -> void
 
 auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
 {
-  Vector2d chr_dims = GetTextSize(res, "font.code"_s, "m"_s);
+  Vector2f chr_dims = GetTextSize(res, "font.code"_s, "m"_s);
   Vector2i prev_chars = {(I64)floor(m_viewport.w/chr_dims.x), (I64)floor(m_viewport.h/chr_dims.y)};
   Vector2i curr_chars = {(I64)floor(rect.w/chr_dims.x), (I64)floor(rect.h/chr_dims.y)};
   this->m_viewport = rect;
@@ -106,7 +106,7 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
 
 auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
-  Vector2d chr_dims = GetTextSize(res, "font.code"_s, "m"_s);
+  Vector2f chr_dims = GetTextSize(res, "font.code"_s, "m"_s);
   Vector2i tty_size = m_tty.Size();
 
   gfx.AddRect(0x000000FF, m_viewport);
@@ -122,8 +122,6 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       break;
     }
   }
-
-  // gfx.AddText("font.code"_s, Str::FromStdString(m_vt.title), 0xFFFFFFFF, {3, 3});
 
   for (I64 y=0; y<tty_size.y; y++) {
     for (I64 x=0; x<tty_size.x; x++) {

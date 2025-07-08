@@ -24,7 +24,7 @@ struct Editor
   F32 target_scroll;
   TextView view;
   Rect rect;
-  TreeSitter ts;
+  TreeSitter *ts;
   DocInfo doc_info;
   bool is_dirty;
   bool is_hovered;

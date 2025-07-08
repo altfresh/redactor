@@ -122,7 +122,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
   }
 }
 
-auto LspClient::SendReqComplete(LspClientMsgReqComplete &msg) -> void
+auto LspClient::SendReqComplete(const LspClientMsgReqComplete &msg) -> void
 {
   JsonWriter writer;
   writer.BeginObject();
@@ -141,7 +141,7 @@ auto LspClient::SendReqComplete(LspClientMsgReqComplete &msg) -> void
   this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/completion", writer);
 }
 
-auto LspClient::SendOpenFile(LspClientMsgFile &msg) -> void
+auto LspClient::SendOpenFile(const LspClientMsgFile &msg) -> void
 {
   JsonWriter writer;
   writer.BeginObject();
@@ -149,14 +149,14 @@ auto LspClient::SendOpenFile(LspClientMsgFile &msg) -> void
       writer.Key("uri").String(NormalizePath(msg.path));
       writer.Key("languageId").String(this->language_id);
       writer.Key("version").Number(++this->file_version);
-      writer.Key("text").String(msg.file.CopyToString());
+      writer.Key("text").String(msg.file.ToStdString());
     writer.EndObject();
   writer.EndObject();
 
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didOpen", writer);
 }
 
-auto LspClient::SendEditFile(LspClientMsgEdit &msg) -> void
+auto LspClient::SendEditFile(const LspClientMsgEdit &msg) -> void
 {
   JsonWriter writer;
   writer.BeginObject();
@@ -177,14 +177,14 @@ auto LspClient::SendEditFile(LspClientMsgEdit &msg) -> void
           writer.Key("character").Number(msg.to_column);
         writer.EndObject();
       writer.EndObject();
-      writer.Key("text").String(msg.edit.CopyToString());
+      writer.Key("text").String(msg.edit.ToStdString());
     writer.EndObject();
   writer.EndArray();
 
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didChange", writer);
 }
 
-auto LspClient::SendChangeFile(LspClientMsgFile &msg) -> void
+auto LspClient::SendChangeFile(const LspClientMsgFile &msg) -> void
 {
   JsonWriter writer;
   writer.BeginObject();
@@ -195,14 +195,14 @@ auto LspClient::SendChangeFile(LspClientMsgFile &msg) -> void
     writer.EndObject();
     writer.Key("contentChanges").BeginArray();
     writer.BeginObject();
-      writer.Key("text").String(msg.file.CopyToString());
+      writer.Key("text").String(msg.file.ToStdString());
     writer.EndObject();
   writer.EndArray();
 
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didChange", writer);
 }
 
-auto LspClient::SendCloseFile(LspClientMsgFile &msg) -> void
+auto LspClient::SendCloseFile(const LspClientMsgFile &msg) -> void
 {
   this->file_version = 0;
 
@@ -253,7 +253,6 @@ LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
   
   this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "initialize", writer);
   this->json_rpc.Lock();
-
   this->state = LspState::INIT_SENT;
 }
 

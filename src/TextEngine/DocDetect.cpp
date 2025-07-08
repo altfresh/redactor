@@ -94,14 +94,17 @@ auto DocConvNext(DocConv &conv) -> U8
   return 0;
 }
 
-auto DocConvToStr(StrBuilder &bld, Str doc, DocConvDir dir, DocInfo info) -> Str
+auto DocConvToStr(Str doc, DocConvDir dir, DocInfo info) -> std::string
 {
+  std::string buf;
+
   DocConv conv = DocConvBegin(doc, dir, info.line_ending);
   U8 ch;
   while ((ch = DocConvNext(conv))) {
-    bld.Append(ch);
+    buf += ch;
   }
-  return bld.ToStr();
+
+  return buf;
 }
 
 auto DocDetect(Str doc) -> DocInfo

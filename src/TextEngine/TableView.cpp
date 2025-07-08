@@ -20,10 +20,10 @@ auto TableView::Update(const StringTable &table, ResourcePack &res) -> void
       std::string value = table.Get(col, row);
       values[id] = value;
 
-      Vector2d size = GetTextSize(res, "font.ui"_s, Str::FromStdString(value));
+      Vector2f size = GetTextSize(res, "font.ui"_s, Str::FromStdString(value));
       size.x += padding*2;
       size.y += padding*2;
-      table_layout.Put(Tracked<Vector2d>(id, size));
+      table_layout.Put(Tracked<Vector2f>(id, size));
     }
   }
   
@@ -58,7 +58,7 @@ auto TableView::Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void
   gfx.EndClip();
 }
 
-auto TableView::Drag(Vector2d delta) -> void
+auto TableView::Drag(Vector2f delta) -> void
 {
   this->panning.x += delta.x;
   this->panning.y += delta.y;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Basics/Vec.hpp"
+#include "Basics/Math.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Gfx/Graphics.hpp"
 #include "TextEngine/Buffer.hpp"
@@ -16,11 +16,6 @@ struct TextSeg
   Rgba color;
 };
 
-struct TextSegs
-{
-  Vec<TextSeg> list;
-};
-
 struct TextViewInfo
 {
   Str           font_id;
@@ -28,11 +23,10 @@ struct TextViewInfo
   Rect          view_box;
   Buffer        buffer;
   BufferCurs    cursor;
-  TextSegs     *segs;
+  const std::vector<TextSeg> &segs;
 };
 
-Vector2d GetTextSize(ResourcePack &resources, Str font_id, Str text);
+Vector2f GetTextSize(ResourcePack &resources, Str font_id, Str text);
 
-auto BufWordSeg(Buffer buf) -> TextSegs;
 void TxtViewDraw(TextViewInfo &info, GfxBuilder &builder, ResourcePack &resources);
-auto TxtViewMap(TextViewInfo &info, ResourcePack &resources, Vector2d point) -> Option<BufferCurs>;
+auto TxtViewMap(TextViewInfo &info, ResourcePack &resources, Vector2f point) -> Option<BufferCurs>;

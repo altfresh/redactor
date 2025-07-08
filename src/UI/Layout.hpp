@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/Defines.hpp"
+#include "Basics/Math.hpp"
 #include "UI/Builder.hpp"
 #include <vector>
 
@@ -36,7 +37,7 @@ struct Tracked
 
 struct LayoutTable
 {
-  std::vector<Tracked<Vector2d>> table;
+  std::vector<Tracked<Vector2f>> table;
   UZ width;
   UZ height;
   UZ index=0;
@@ -44,7 +45,7 @@ struct LayoutTable
   LayoutTable(UZ width, UZ height);
 
   /* returns the index of the new element */
-  UZ Put(Tracked<Vector2d> size);
+  UZ Put(Tracked<Vector2f> size);
   std::vector<Tracked<Rect>> GetRects();
 };
 

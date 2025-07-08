@@ -13,17 +13,17 @@ struct SubLine
 struct InlineObject
 {
   // Input
-  Vector2d size;
+  Vector2f size;
 
   // Calculated
-  Vector2d position; // position of the object
+  Vector2f position; // position of the object
   I32 sub_line; // sub-line index like wrapped words
   I32 sub_line_index; // index of the object in the sub-line
 };
 
 struct InlineLayout
 {
-  Vector2d size;
+  Vector2f size;
 
   Vec<InlineObject> objects;
   Vec<SubLine> sub_lines;

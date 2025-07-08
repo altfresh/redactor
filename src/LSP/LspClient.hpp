@@ -95,9 +95,9 @@ struct LspClient
 
   auto Update() -> void;
 
-  auto SendOpenFile(LspClientMsgFile &msg) -> void;
-  auto SendEditFile(LspClientMsgEdit &msg) -> void;
-  auto SendChangeFile(LspClientMsgFile &msg) -> void;
-  auto SendCloseFile(LspClientMsgFile &msg) -> void;
-  auto SendReqComplete(LspClientMsgReqComplete &msg) -> void;
+  auto SendOpenFile(const LspClientMsgFile &msg) -> void;
+  auto SendEditFile(const LspClientMsgEdit &msg) -> void;
+  auto SendChangeFile(const LspClientMsgFile &msg) -> void;
+  auto SendCloseFile(const LspClientMsgFile &msg) -> void;
+  auto SendReqComplete(const LspClientMsgReqComplete &msg) -> void;
 };

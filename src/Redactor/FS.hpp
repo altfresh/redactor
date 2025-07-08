@@ -1,5 +1,6 @@
 #pragma once
 
+#include <span>
 #include <stdbool.h>
 #include <stddef.h>
 #include "Basics/Defines.hpp"
@@ -28,5 +29,5 @@ void FS_EntryListFree(FsEntryList *list);
 
 FsRawFile FS_ReadRawFile(Str path);
 void FS_FreeRawFile(FsRawFile *file);
-bool FS_WriteRawFile(Str path, U8 *data, size_t size);
+bool FS_WriteRawFile(Str path, std::span<U8> data);
 std::string FS_GetExtension(Str path);

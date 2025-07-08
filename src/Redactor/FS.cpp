@@ -2,15 +2,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <span>
 
 #ifdef _WIN32
 #include <windows.h>
 
 bool FS_IsDir(Str path)
 {
-  char* path_ = path.CopyToCStr();
-  DWORD attrs = GetFileAttributesA(path_);
-  free(path_);
+  std::string path_ = path.ToStdString();
+  DWORD attrs = GetFileAttributesA(path_.c_str());
   return (attrs != INVALID_FILE_ATTRIBUTES) && (attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
 
@@ -102,27 +103,25 @@ void FS_EntryListFree(FsEntryList *list)
   list->count = 0;
 }
 
-FsRawFile FS_ReadRawFile(Str Path)
+FsRawFile FS_ReadRawFile(Str path)
 {
-  CStr PathC = Path.CopyToCStr();
-  FsRawFile Result = { };
-  FILE *file = fopen(PathC, "rb");
+  std::string _path = path.ToStdString();
+  FsRawFile result = { };
+  FILE *file = fopen(_path.c_str(), "rb");
   if (!file) {
-    goto end;
+    return result;
   }
 
   fseek(file, 0, SEEK_END);
-  Result.size = ftell(file);
+  result.size = ftell(file);
   fseek(file, 0, SEEK_SET);
 
-  Result.data = (U8 *)malloc(Result.size+1);
-  fread(Result.data, 1, Result.size, file);
-  Result.data[Result.size] = '\0';
+  result.data = (U8 *)malloc(result.size+1);
+  fread(result.data, 1, result.size, file);
+  result.data[result.size] = '\0';
   fclose(file);
 
-end:
-  free(PathC);
-  return Result;
+  return result;
 }
 
 void FS_FreeRawFile(FsRawFile *file)
@@ -132,37 +131,24 @@ void FS_FreeRawFile(FsRawFile *file)
   file->size = 0;
 }
 
-bool FS_WriteRawFile(Str path, U8 *data, size_t size)
+bool FS_WriteRawFile(Str path, std::span<U8> span)
 {
-  CStr PathC = path.CopyToCStr();
-  FILE *file = fopen(PathC, "wb");
+  std::string _path = path.ToStdString();
+  FILE *file = fopen(_path.c_str(), "wb");
   if (!file) {
-    goto end;
+    return false;
   }
 
-  // TODO: Handle errors
-  fwrite(data, 1, size, file);
+  /* TODO: Handle errors */
+  fwrite(span.data(), 1, span.size(), file);
   fclose(file);
 
-end:
-  free(PathC);
   return file != NULL;
 }
 
-/* TODO: this function wouldn't work most of the time, but it's good enough for now */
+/* TODO: Remove this wrapper */
 auto FS_GetExtension(Str path) -> std::string
 {
-  int last_dot = -1;
-
-  for (int i=0; i<path.size; i++) {
-    if (path.data[i] == '.') {
-      last_dot = i;
-    }
-  }
-
-  if (last_dot >= 0) {
-    return path.ToStdString().substr(last_dot+1);
-  }
-
-  return "";
+  std::filesystem::path p(path.ToStdString());
+  return p.extension().string();
 }

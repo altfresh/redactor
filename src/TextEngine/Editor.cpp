@@ -1,5 +1,4 @@
 #include "Editor.hpp"
-#include "Basics/StrBuilder.hpp"
 #include "Buffer.hpp"
 #include "Ext/Treesitter.hpp"
 #include "Gfx/ResourcePack.hpp"
@@ -14,32 +13,30 @@
 #include "TextEngine/Buffer.hpp"
 #include "Doctor/Doctor.hpp"
 #include <cctype>
-#include <cstdio>
 
-static auto GetViewInfo(Editor &editor) -> TextViewInfo
+static
+auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
-  TextViewInfo view = {};
-  view.font_id = "font.code"_s;
-  view.buffer = editor.buffer;
-  view.view_box = editor.rect;
-  view.cursor = editor.cursor;
-  view.scroll = editor.target_scroll;
-  view.segs = &editor.ts.cons.segs;
+  TextViewInfo view {
+    .font_id = "font.code"_s,
+    .scroll = editor.target_scroll,
+    .view_box = editor.rect,
+    .buffer = editor.buffer,
+    .cursor = editor.cursor,
+    .segs = editor.ts->GetSegments(),
+  };
 
   return view;
 }
 
-auto InvalidateSrc(Editor &editor) -> void
+static
+auto _EdInvalidateSrc(Editor &editor) -> void
 {
-  Str buf_as_str = editor.buffer.GetRange(editor.buffer.GetWholeRange());
-  
-  std::string extension = FS_GetExtension(editor.filename);
-  Doctor::LogInfo("Extension: %s\n", extension.c_str());
-  editor.ts.SubmitEdit(buf_as_str);
-  free(buf_as_str.data);
+  editor.ts->Edit(editor.buffer, {/*TODO*/});
   editor.is_dirty = true;
 }
 
+static
 auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
 {
   Doctor::LogInfo("Edit at: %d:%d", edit.range.from.line, edit.range.from.column);
@@ -71,42 +68,40 @@ auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
     lsp_client->SendReqComplete(req);
   }
 
-  InvalidateSrc(editor);
+  _EdInvalidateSrc(editor);
 }
 
-static auto DelViewInfo(TextViewInfo vi) -> void
-{
-  // No-op, we don't own the segments
-}
-
-static auto Paste(Editor &editor) -> void
+static
+auto _EdPaste(Editor &editor) -> void
 {
   char *clipboard = SDL_GetClipboardText();
   editor.Insert(Str::FromCStr(clipboard));
   SDL_free(clipboard);
 }
 
-static auto Copy(Editor &editor) -> void
+static
+auto _EdCopy(Editor &editor) -> void
 {
   BufferRange range = editor.buffer.GetLineRange(editor.cursor.line);
-  Str data = editor.buffer.GetRange(range);
-  // TODO: Assuming Str is null terminated
-  SDL_SetClipboardText((char*)data.data);
+  std::string data = editor.buffer.GetRange(range);
+  SDL_SetClipboardText(data.c_str());
 }
 
-static auto Cut(Editor &editor) -> void
+static
+auto _EdCut(Editor &editor) -> void
 {
   BufferRange range = editor.buffer.GetLineRange(editor.cursor.line);
-  Str data = editor.buffer.GetRange(range);
-  // TODO: Assuming Str is null terminated
-  SDL_SetClipboardText((char*)data.data);
+  std::string data = editor.buffer.GetRange(range);
+  SDL_SetClipboardText(data.c_str());
+
   EditorEdit edit = {};
   edit.range = range;
   edit.edit_type = LspEditType::REMOVE;
   _EdPerformEdit(editor, edit);
 }
 
-static auto Tab(Editor &editor) -> void
+static
+auto _EdTab(Editor &editor) -> void
 {
   if (editor.doc_info.indent_style == DocIndentStyle::SPACES) {
     I32 count = editor.doc_info.indent_size - (editor.cursor.column % editor.doc_info.indent_size);
@@ -118,7 +113,8 @@ static auto Tab(Editor &editor) -> void
   }
 }
 
-static void SkipWord(Buffer &buffer, BufferCurs &cursor, I32 dir)
+static
+void _EdSkipWord(Buffer &buffer, BufferCurs &cursor, I32 dir)
 {
   int c;
 
@@ -137,7 +133,8 @@ static void SkipWord(Buffer &buffer, BufferCurs &cursor, I32 dir)
     cursor = buffer.MoveCursor(cursor, -dir, 0);
 }
 
-static void SkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
+static
+void _EdSkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
 {
   int c;
 
@@ -150,7 +147,8 @@ static void SkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
 }
 
 // opinionated (:
-static auto NormalizeDocInfo(DocInfo &info) -> void
+static
+auto _EdNormalizeDocInfo(DocInfo &info) -> void
 {
   if (info.indent_style == DocIndentStyle::UNKNOWN) {
     info.indent_size = 4;
@@ -167,11 +165,10 @@ auto Editor::Create(LspService &lsp) -> Editor
   Editor editor = {};
   editor.lsp_service = &lsp;
   editor.buffer = Buffer::Create();
-  editor.ts = TreeSitter::Create(""_s);
+  editor.ts = new TreeSitter();
   editor.is_dirty = false;
   editor.strbuf = StrBuf::Create(1024);
-  NormalizeDocInfo(editor.doc_info);
-  InvalidateSrc(editor);
+  _EdNormalizeDocInfo(editor.doc_info);
   return editor;
 }
 
@@ -182,6 +179,7 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
   editor.lsp_service = &lsp;
   editor.strbuf = StrBuf::Create(1024);
   editor.filename = editor.strbuf.AddStr(filename);
+
   FsRawFile file = FS_ReadRawFile(filename);
 
   if (file.data == nullptr) {
@@ -190,23 +188,21 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
 
   Str file_str = {file.data, file.size};
   editor.doc_info = DocDetect(file_str);
-  NormalizeDocInfo(editor.doc_info);
-  StrBuilder bld = StrBuilder::Create();
-  Str conv_str = DocConvToStr(bld, file_str, DocConvDir::READ, editor.doc_info);
+  _EdNormalizeDocInfo(editor.doc_info);
+  std::string conv_str = DocConvToStr(file_str, DocConvDir::READ, editor.doc_info);
 
-  editor.ts = TreeSitter::Create(conv_str);
-  LspClientMsgFile msg = {};
-  msg.path = editor.filename;
-  msg.file = file_str;
+  editor.ts = new TreeSitter();
+  editor.buffer = Buffer::Create();
+  editor.Insert(Str::FromStdString(conv_str));
+
   LspClient *lsp_client = editor.lsp_service->GetClient(editor.filename.ToStdString());
   if (lsp_client) {
-    lsp_client->SendOpenFile(msg);
+    lsp_client->SendOpenFile({
+      .path = editor.filename,
+      .file = Str::FromStdString(conv_str)
+    });
   }
 
-  editor.buffer = Buffer::Create();
-  editor.Insert(conv_str);
-
-  free(conv_str.data);
   FS_FreeRawFile(&file);
 
   if (FS_GetExtension(editor.filename) == "csv") {
@@ -218,11 +214,9 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
 
 void Editor::Save()
 {
-  Str buf = buffer.GetRange(buffer.GetWholeRange());
-  StrBuilder bld = StrBuilder::Create();
-  Str buf_Conv = DocConvToStr(bld, buf, DocConvDir::WRITE, this->doc_info);
-  FS_WriteRawFile(this->filename, buf_Conv.data, buf_Conv.size);
-  bld.Destroy();
+  std::string buf = buffer.GetRange(buffer.GetWholeRange());
+  std::string buf_conv = DocConvToStr(Str::FromStdString(buf), DocConvDir::WRITE, this->doc_info);
+  FS_WriteRawFile(this->filename, {(U8*)buf_conv.data(), buf_conv.size()});
   this->is_dirty = false;
 }
 
@@ -238,7 +232,7 @@ void Editor::Destroy()
     }
   }
   buffer.Destroy();
-  ts.Destroy();
+  delete ts;
   this->strbuf.Destroy();
 }
 
@@ -251,25 +245,25 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
   case SDL_EVENT_KEY_DOWN:
     if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_V) {
-        Paste(*this);
+        _EdPaste(*this);
         return true;
       } else if (event.key.key == SDLK_LEFT) {
-        SkipWord(buffer, cursor, -1);
+        _EdSkipWord(buffer, cursor, -1);
         return true;
       } else if (event.key.key == SDLK_RIGHT) {
-        SkipWord(buffer, cursor, 1);
+        _EdSkipWord(buffer, cursor, 1);
         return true;
       } else if (event.key.key == SDLK_UP) {
-        SkipParagraph(buffer, cursor, -1);
+        _EdSkipParagraph(buffer, cursor, -1);
         return true;
       } else if (event.key.key == SDLK_DOWN) {
-        SkipParagraph(buffer, cursor, 1);
+        _EdSkipParagraph(buffer, cursor, 1);
         return true;
       } else if (event.key.key == SDLK_C) {
-        Copy(*this);
+        _EdCopy(*this);
         return true;
       } else if (event.key.key == SDLK_X) {
-        Cut(*this);
+        _EdCut(*this);
         return true;
       }
     } else {
@@ -280,7 +274,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       case SDLK_DOWN:  MoveCursor( 0, 1); return true;
       case SDLK_RETURN: Insert("\n"_s); return true;
       case SDLK_BACKSPACE: Remove(); return true;
-      case SDLK_TAB: Tab(*this); return true;
+      case SDLK_TAB: _EdTab(*this); return true;
       }
     }
     break;
@@ -297,9 +291,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     return true;
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
     if (event.button.button == SDL_BUTTON_LEFT) {
-      auto vi = GetViewInfo(*this);
+      auto vi = _EdGetViewInfo(*this);
       auto result = TxtViewMap(vi, res, {event.button.x, event.button.y});
-      DelViewInfo(vi);
       if (result.ok)
         cursor = result.value;
       return true;
@@ -343,9 +336,8 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
     this->table_view->Draw(this->rect, gfx, resources);
   } else {
     view.scroll += (target_scroll - view.scroll) / 2.0f;
-    auto vi = GetViewInfo(*this);
+    auto vi = _EdGetViewInfo(*this);
     TxtViewDraw(vi, gfx, resources);
-    DelViewInfo(vi);
   }
 }
 
@@ -359,10 +351,8 @@ void Editor::ToggleTableView(ResourcePack &res)
     delete this->table_view;
     this->table_view = nullptr;
   } else {
-    Str buf_as_str = buffer.GetRange(buffer.GetWholeRange());
-    std::string buf = buf_as_str.ToStdString();
+    std::string buf = buffer.GetRange(buffer.GetWholeRange());
     this->table_view = new TableView();
     this->table_view->Update(ParseCsv(buf), res);
-    free(buf_as_str.data);
   }
 }

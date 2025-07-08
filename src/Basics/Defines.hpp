@@ -13,7 +13,6 @@
 
 #define internal_function static inline
 
-typedef SDL_FPoint Vector2d;
 typedef SDL_FRect Rect;
 typedef uint32_t Rgba;
 
@@ -39,7 +38,7 @@ struct Str
   U8 *data;
   UZ size;
 
-  inline auto Equals(Str other) -> bool
+  inline auto Equals(Str other) const -> bool
   {
     if (size != other.size) {
       return false;
@@ -53,27 +52,13 @@ struct Str
     return (ConstCStr)data;
   }
 
-  inline auto SubStr(UZ start, UZ end) -> Str
+  inline auto SubStr(UZ start, UZ end) const  -> Str
   {
     assert(start <= end && end <= size);
     return {(U8*)data + start, end - start};
   }
 
-  inline auto ToStdString() -> std::string
-  {
-    return std::string((char*)data, size);
-  }
-
-  // allocates a CStr with malloc, i don't recommend using this
-  inline auto CopyToCStr() -> CStr
-  {
-    CStr s = (CStr)malloc(size+1);
-    memcpy(s, data, size);
-    s[size] = 0;
-    return s;
-  }
-
-  inline auto CopyToString() -> std::string
+  inline auto ToStdString() const -> std::string
   {
     return std::string((char*)data, size);
   }

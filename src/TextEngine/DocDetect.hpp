@@ -54,7 +54,7 @@ struct DocConv
 auto DocConvBegin(Str doc, DocConvDir dir, DocLineEndings line_ending) -> DocConv;
 auto DocConvNext(DocConv &conv) -> U8;
 
-auto DocConvToStr(StrBuilder &bld, Str doc, DocConvDir dir, DocInfo info) -> Str;
+auto DocConvToStr(Str doc, DocConvDir dir, DocInfo info) -> std::string;
 
 auto DocDetect(Str doc) -> DocInfo;
 auto DocInfoPrint(DocInfo info) -> void;

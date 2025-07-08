@@ -41,7 +41,7 @@ struct FocusManager
   void EventMouseWheel(F32 delta);
   
   // For hit tests
-  U64 GetImmediateHoverHash(Vector2d pos);
+  U64 GetImmediateHoverHash(Vector2f pos);
   
   bool IsHovered(U64 hash);
   bool IsFocused(U64 hash);

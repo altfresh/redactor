@@ -103,7 +103,7 @@ void FocusManager::EventMouseWheel(F32 delta)
   }
 }
 
-U64 FocusManager::GetImmediateHoverHash(Vector2d pos)
+U64 FocusManager::GetImmediateHoverHash(Vector2f pos)
 {
   U64 hash = 0;
 
