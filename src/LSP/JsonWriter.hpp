@@ -3,13 +3,14 @@
 #include "cJSON.h"
 #include <string>
 #include <vector>
+#include "Basics/TempStringBuf.hpp"
 
 struct JsonWriter
 {
   bool has_key = false;
-  std::string current_key;
   cJSON *root = nullptr;
   std::vector<cJSON*> stack;
+  TempStringBuf current_key;
 
   JsonWriter();
   ~JsonWriter();
@@ -25,9 +26,9 @@ struct JsonWriter
   auto EndObject() -> void;
   auto EndArray() -> void;
 
-  auto Key(const std::string &string) -> JsonWriter&;
+  auto Key(std::string_view string) -> JsonWriter&;
 
-  auto String(const std::string &string) -> void;
+  auto String(std::string_view string) -> void;
   auto Number(double value) -> void;
   auto Bool(bool value) -> void;
   auto Null() -> void;

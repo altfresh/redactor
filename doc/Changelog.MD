@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0]
+
+### Improvements
+
+- LSP: Optimize JSON generation
+- LSP: Improve path handling (especially on Windows)
+- File tree: Fix Linux compilation error and use std::filesystem for better cross platform support
+
+### Fixes
+
+- LSP: Fix invalid cursor positions causing errors
+- LSP: Fix bug with LSP server crashing
+- Terminal: Fix hangup when using ZSH
+
 ## [0.4.0]
 
 ### Added

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <filesystem>
+#include <optional>
 #include <span>
 #include <stdbool.h>
 #include <stddef.h>
@@ -7,7 +9,7 @@
 
 struct FsEntry
 {
-  char *path;
+  std::string path;
   bool is_dir;
 };
 
@@ -17,17 +19,11 @@ struct FsEntryList
   size_t count;
 };
 
-struct FsRawFile
-{
-  U8 *data;
-  size_t size;
-};
-
-bool FS_IsDir(Str path);
-FsEntryList FS_ListDir(Str path);
+auto FS_ResolveVirtualPath(std::filesystem::path path) -> std::string;
+bool FS_IsDir(std::string_view path);
+auto FS_ListDir(std::string_view path) -> std::vector<FsEntry>;
 void FS_EntryListFree(FsEntryList *list);
 
-FsRawFile FS_ReadRawFile(Str path);
-void FS_FreeRawFile(FsRawFile *file);
-bool FS_WriteRawFile(Str path, std::span<U8> data);
-std::string FS_GetExtension(Str path);
+auto FS_ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>;
+bool FS_WriteRawFile(std::string_view path, std::span<U8> data);
+auto FS_GetExtension(std::string_view path) -> std::string;

@@ -176,7 +176,7 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
     return Option<BufferCurs>::No();
 
   // TODO: Maybe do a binary search.
-  while (view_x < point.x && info.buffer.GetChar({line_y, line_x})) {
+  while (view_x < point.x && line_x < info.buffer.lines[line_y].length && info.buffer.GetChar({line_y, line_x})) {
     view_x += GetCharWidth(res, info.font_id, info.buffer.GetChar({line_y, line_x}));
     line_x++;
   }

@@ -50,22 +50,24 @@ auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
     break;
   }
 
-  LspClient *lsp_client = editor.lsp_service->GetClient(editor.filename.ToStdString());
-  if (editor.filename.data != nullptr && lsp_client) {
-    LspClientMsgEdit msg = {};
-    msg.path = editor.filename;
-    msg.edit = edit.value;
-    msg.from_line = edit.range.from.line;
-    msg.from_column = edit.range.from.column;
-    msg.to_line = edit.range.to.line;
-    msg.to_column = edit.range.to.column;
-    lsp_client->SendEditFile(msg);
+  if (editor.filename.data != nullptr) {
+    LspClient *lsp_client = editor.lsp_service->GetClient(editor.filename.ToStdString());
+    if (lsp_client) {
+      lsp_client->SendEditFile({
+        .path = editor.filename,
+        .edit = edit.value,
+        .from_line = edit.range.from.line,
+        .from_column = edit.range.from.column,
+        .to_line = edit.range.to.line,
+        .to_column = edit.range.to.column,
+      });
 
-    LspClientMsgReqComplete req = {};
-    req.text_document_uri = editor.filename;
-    req.cursor_line = editor.cursor.line;
-    req.cursor_column = editor.cursor.column;
-    lsp_client->SendReqComplete(req);
+      lsp_client->SendReqComplete({
+        .text_document_uri = editor.filename,
+        .cursor_line = editor.cursor.line,
+        .cursor_column = editor.cursor.column
+      });
+    }
   }
 
   _EdInvalidateSrc(editor);
@@ -180,20 +182,23 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
   editor.strbuf = StrBuf::Create(1024);
   editor.filename = editor.strbuf.AddStr(filename);
 
-  FsRawFile file = FS_ReadRawFile(filename);
+  auto file_ = FS_ReadRawFile(filename.ToStdString());
 
-  if (file.data == nullptr) {
+  if (!file_.has_value()) {
     Doctor::Fatal("Failed to read file: %s", filename.ToCStr());
   }
 
-  Str file_str = {file.data, file.size};
+  auto file = file_.value();
+
+  Str file_str = {file.data(), file.size()};
   editor.doc_info = DocDetect(file_str);
   _EdNormalizeDocInfo(editor.doc_info);
   std::string conv_str = DocConvToStr(file_str, DocConvDir::READ, editor.doc_info);
 
   editor.ts = new TreeSitter();
   editor.buffer = Buffer::Create();
-  editor.Insert(Str::FromStdString(conv_str));
+  editor.buffer.Insert({}, Str::FromStdString(conv_str));
+  _EdInvalidateSrc(editor);
 
   LspClient *lsp_client = editor.lsp_service->GetClient(editor.filename.ToStdString());
   if (lsp_client) {
@@ -203,9 +208,7 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
     });
   }
 
-  FS_FreeRawFile(&file);
-
-  if (FS_GetExtension(editor.filename) == "csv") {
+  if (FS_GetExtension(editor.filename.ToStdString()) == ".csv") {
     editor.is_table = true;
   }
 
@@ -216,7 +219,7 @@ void Editor::Save()
 {
   std::string buf = buffer.GetRange(buffer.GetWholeRange());
   std::string buf_conv = DocConvToStr(Str::FromStdString(buf), DocConvDir::WRITE, this->doc_info);
-  FS_WriteRawFile(this->filename, {(U8*)buf_conv.data(), buf_conv.size()});
+  FS_WriteRawFile(this->filename.ToStdString(), {(U8*)buf_conv.data(), buf_conv.size()});
   this->is_dirty = false;
 }
 

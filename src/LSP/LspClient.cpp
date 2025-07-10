@@ -7,6 +7,7 @@
 #include "cJSON.h"
 #include <cstdio>
 #include <string>
+#include "Redactor/FS.hpp"
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -23,13 +24,19 @@ std::string NormalizePath(Str path)
 {
   std::string path_str((char*)path.data, path.size);
 
+  path_str = FS_ResolveVirtualPath(path_str);
+
   for (auto &c : path_str) {
     if (c == '\\') {
       c = '/';
     }
   }
-
-  return "file://" + path_str;
+#ifdef _WIN32
+  /* ugh, this stupid shit */
+  return "file:///"+path_str;
+#else
+  return "file://"+path_str;
+#endif
 }
 
 internal_function
@@ -131,6 +138,8 @@ auto LspClient::SendReqComplete(const LspClientMsgReqComplete &msg) -> void
     writer.EndObject();
     writer.Key("textDocument").BeginObject();
       writer.Key("uri").String(NormalizePath(msg.text_document_uri));
+      writer.Key("languageId").String(this->language_id);
+      writer.Key("version").Number(this->file_version);
     writer.EndObject();
     writer.Key("position").BeginObject();
       writer.Key("line").Number(msg.cursor_line);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Basics/TempStringBuf.hpp"
 #include "Basics/Types.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
@@ -13,8 +14,9 @@ struct JsonReader
 
   cJSON *root;
   Errors &errors;
+  TempStringBuf temp_;
 
-  JsonReader(cJSON *root, Errors &errors) : root(root), errors(errors) {}
+  JsonReader(cJSON *root, Errors &errors) : temp_(""), root(root), errors(errors) {}
 
   inline auto DumpErrors() -> bool
   {
@@ -24,7 +26,7 @@ struct JsonReader
     return errors.size() > 0;
   }
 
-  inline auto Key(const std::string &key) -> JsonReader
+  inline auto Key(std::string_view key) -> JsonReader
   {
     /* dummy out */
     if (root == nullptr) {
@@ -34,17 +36,18 @@ struct JsonReader
     if (!cJSON_IsObject(root)) {
       errors.push_back("Expected object");
     }
-
-    cJSON *obj = cJSON_GetObjectItemCaseSensitive(root, key.c_str());
+    
+    temp_ = key;
+    cJSON *obj = cJSON_GetObjectItemCaseSensitive(root, temp_.c_str());
 
     if (obj == nullptr) {
-      errors.push_back("Can't find key: "+key);
+      errors.push_back(std::string("Can't find key: ")+temp_.c_str());
     }
 
     return JsonReader(obj, errors);
   }
 
-  inline auto HasKey(const std::string &key) -> bool 
+  inline auto HasKey(std::string_view key) -> bool 
   {
     if (root == nullptr) {
       return false;
@@ -52,7 +55,10 @@ struct JsonReader
     if (!cJSON_IsObject(root)) {
       return false;
     }
-    cJSON *obj = cJSON_GetObjectItemCaseSensitive(root, key.c_str());
+
+    temp_ = key;
+
+    cJSON *obj = cJSON_GetObjectItemCaseSensitive(root, temp_.c_str());
     return obj != nullptr;
   }
 

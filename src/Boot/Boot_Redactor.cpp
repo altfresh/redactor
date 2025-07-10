@@ -11,7 +11,6 @@
 #include "UI/Builder.hpp"
 #include "UI/Focus.hpp"
 #include "UI/Layout.hpp"
-#include <array>
 #include <cstdlib>
 #include <locale.h>
 #define SDL_MAIN_USE_CALLBACKS 1
@@ -54,12 +53,10 @@ struct App
 
   U64 titlebar_hash;
 
-  StrBuf strbuf;
-  Str root_dir;
+  std::string *root_dir;
 
-  FileTree file_tree;
-
-  ExtHost ext_host;
+  FileTree *file_tree;
+  ExtHost *ext_host;
 
   Editor editor;
 
@@ -195,48 +192,51 @@ static bool PutButton(UiBuilder *ui, ConstCStr id)
   return pressed;
 }
 
-static void PutFileTree(MsgQue *mq, UiBuilder *ui, FileTree::Node *node)
+static void PutFileTree(MsgQue *mq, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
 {
-  ui->BeginColumn();
-  ui->SetDims(ui->DimProp(1.0f), ui->DimAuto());
-  ui->BeginRow();
-    ui->SetID(node->path.ToCStr());
-    ui->SetDims(ui->DimProp(1.0f), ui->DimAuto());
-    ui->SetPadding(5, 2);
-    ui->SetAlign(0.0f, 0.5f);
-    if (ui->IsHovered()) {
-      ui->SetColor(0x444444FF);
+  std::string name = node.path.filename().string();
+  std::string path = node.path.string();
+
+  ui.BeginColumn();
+  ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+  ui.BeginRow();
+    ui.SetID(path.c_str());
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetPadding(5, 2);
+    ui.SetAlign(0.0f, 0.5f);
+    if (ui.IsHovered()) {
+      ui.SetColor(0x444444FF);
     }
-    const char *icon = node->is_open ? "img.icons.collapse" : "img.icons.expand";
-    if (node->is_directory) {
-      ui->MediaImage(icon, 16, 0xAAAAAAFF);
+    const char *icon = node.is_open ? "img.icons.collapse" : "img.icons.expand";
+    if (node.is_directory) {
+      ui.MediaImage(icon, 16, 0xAAAAAAFF);
     }
-    ui->BeginRow();
-      ui->SetDims(ui->DimPx(15), ui->DimAuto());
-    ui->End();
-    if (ui->IsClicked()) {
-      if (node->is_directory) {
-        node->is_open = !node->is_open;
+    ui.BeginRow();
+      ui.SetDims(ui.DimPx(15), ui.DimAuto());
+    ui.End();
+    if (ui.IsClicked()) {
+      if (node.is_directory) {
+        node.is_open = !node.is_open;
       } else {
-        mq->Send(MsgQue::PacketFromStr(node->path));
+        mq->Send(MsgQue::PacketFromStr({(U8*)path.data(), path.size()}));
       }
     }
-    if (node->is_directory) {
-      ui->MediaText("font.ui", node->name.ToCStr(), 0xFFFFFFFF);
+    if (node.is_directory) {
+      ui.MediaText("font.ui", name.c_str(), 0xFFFFFFFF);
     } else {
-      ui->MediaText("font.ui", node->name.ToCStr(), 0xBBBBBBFF);
+      ui.MediaText("font.ui", name.c_str(), 0xBBBBBBFF);
     }
-  ui->End();
-  ui->BeginColumn();
-    ui->SetDims(ui->DimProp(1.0f), ui->DimAuto());
-    ui->SetPadding(15, 0);
-    if (node->is_open) {
-      for (FileTree::Node *child = node->first_child; child; child = child->next_sibling) {
-        PutFileTree(mq, ui, child);
+  ui.End();
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetPadding(15, 0);
+    if (node.is_open) {
+      for (auto *child = tree.GetChild(node); child; child = tree.GetSibling(*child)) {
+        PutFileTree(mq, ui, tree, *child);
       }
     }
-  ui->End();
-  ui->End();
+  ui.End();
+  ui.End();
 }
 
 void MaximizeOrRestore(SDL_Window *window)
@@ -254,8 +254,8 @@ void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
   switch (view) {
   case SidebarViewt::FILE_TREE:
     ui.SetPadding(10, 10);
-    if (app->file_tree.root) {
-      PutFileTree(&app->open_file_que, &ui, app->file_tree.root);
+    if (app->file_tree->root) {
+      PutFileTree(&app->open_file_que, ui, *app->file_tree, *app->file_tree->GetRoot());
     } else {
       ui.MediaText("font.ui", "No project is open", 0xFFFFFFFF);
     }
@@ -290,13 +290,12 @@ void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
     }
     break;
   case SidebarViewt::EXTENSIONS:
-    if (app->ext_host.extensions_count == 0) {
+    if (app->ext_host->extensions.size() == 0) {
       ui.SetPadding(10, 10);
       ui.MediaText("font.ui", "No extensions found", 0xFFFFFFFF);
     }
 
-    for (UZ I = 0; I < app->ext_host.extensions_count; I++) {
-      Ext *ext = &app->ext_host.extensions[I];
+    for (Ext &ext : app->ext_host->extensions) {
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetPadding(10, 10);
@@ -306,9 +305,9 @@ void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
         ui.End();
         ui.BeginColumn();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-          ui.MediaText("font.ui", ext->name.ToCStr(), 0xFFFFFFFF);
+          ui.MediaText("font.ui", ext.name.c_str(), 0xFFFFFFFF);
           ui.Spring(1.0f);
-          ui.MediaText("font.ui", ext->path.ToCStr(), 0x999999FF);
+          ui.MediaText("font.ui", ext.path.c_str(), 0x999999FF);
         ui.End();
         ui.SetBorder(0, 0x444444FF, 0, 0);
       ui.End();
@@ -404,31 +403,26 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   app->focus = FocusManager::Create();
 
   app->open_file_que = MsgQue::New();
-  app->strbuf = StrBuf::Create(4096);
   app->scale = 1.0;
   app->font_scale = 1.0;
-  app->ext_host = ExtHost::Create();
-  app->ext_host.LoadDirectory("extensions"_s);
+  app->ext_host = new ExtHost();
+  app->ext_host->LoadDirectory("extensions");
   #ifdef _WIN32
   app->lsp_service = new LspService({
     {"clangd",
-      {{"c", "c"}, {"h", "cpp"}, {"hpp", "cpp"}, {"cxx", "cpp"}, {"cc", "cpp"}},
-      {"c", "cpp", "h", "hpp", "cxx", "cc"},
+      {{".c", "c"}, {".cpp", "cpp"}, {".h", "cpp"}, {".hpp", "cpp"}, {".cxx", "cpp"}, {".cc", "cpp"}},
       {"clangd"}},
     {"vtsls", 
-      {{"ts", "typescript"}, {"tsx", "typescriptreact"}, {"js", "javascript"}, {"jsx", "javascriptreact"}},
-      {"ts", "js", "tsx", "jsx"},
+      {{".ts", "typescript"}, {".tsx", "typescriptreact"}, {".js", "javascript"}, {".jsx", "javascriptreact"}},
       {"cmd", "/C", "vtsls", "--stdio"}},
   });
   #else 
   app->lsp_service = new LspService({
     {"clangd",
-      {{"c", "c"}, {"h", "cpp"}, {"hpp", "cpp"}, {"cxx", "cpp"}, {"cc", "cpp"}},
-      {"c", "cpp", "h", "hpp", "cxx", "cc"},
+      {{".c", "c"}, {".cpp", "cpp"}, {".h", "cpp"}, {".hpp", "cpp"}, {".cxx", "cpp"}, {".cc", "cpp"}},
       {"clangd"}},
     {"vtsls", 
-      {{"ts", "typescript"}, {"tsx", "typescriptreact"}, {"js", "javascript"}, {"jsx", "javascriptreact"}},
-      {"ts", "js", "tsx", "jsx"},
+      {{".ts", "typescript"}, {"tsx", "typescriptreact"}, {"js", "javascript"}, {"jsx", "javascriptreact"}},
       {"vtsls", "--stdio"}},
   });
   #endif
@@ -441,8 +435,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   Doctor::LogInfo("argc: %d", argc);
 
   if (argc == 2) {
-    app->root_dir = app->strbuf.AddCstr(argv[1]);
-    app->file_tree = FileTree::Open(app->root_dir);
+    app->root_dir = new std::string(argv[1]);
+    Doctor::LogInfo("Root dir: %s\n", app->root_dir->c_str());
+    app->file_tree = new FileTree(*app->root_dir);
   }
 
   return SDL_APP_CONTINUE;
@@ -784,8 +779,10 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
   App *app = (App *)appstate;
 
   app->open_file_que.Del();
-  app->ext_host.Destroy();
+  delete app->ext_host;
   delete app->lsp_service;
+  delete app->file_tree;
+  delete app->root_dir;
 
   SDL_DestroyRenderer(app->sdl_renderer);
   SDL_DestroyWindow(app->sdl_window);

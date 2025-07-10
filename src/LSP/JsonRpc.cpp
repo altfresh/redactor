@@ -357,7 +357,6 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
     }
   }
 
-
   req.json = json;
 
   JsonReader::Errors errors;
@@ -391,17 +390,15 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
         });
       }
 
-
-
       auto removed = std::find_if(this->ids.begin(), this->ids.end(),
         [id](const JsonRpcId &rpc_id) { return rpc_id.id == id; });
       
-      req.method = removed->method;
- 
       if (removed == this->ids.end()) {
         errors.push_back("Unknown RPC ID: " + std::to_string(id));
         return;
       }
+      
+      req.method = removed->method;
       
       this->ids.erase(removed);
     }

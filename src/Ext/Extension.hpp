@@ -1,21 +1,17 @@
 #pragma once
 #include "Basics/Defines.hpp"
-#include "Basics/StrBuf.hpp"
 
 struct Ext
 {
-  Str name;
-  Str path;
+  std::string name;
+  std::string path;
   bool is_enabled;
 };
 
 struct ExtHost
 {
-  Ext *extensions;
-  UZ extensions_count;
-  StrBuf str_buf;
+  std::vector<Ext> extensions;
 
-  static ExtHost Create();
   void Destroy();
-  void LoadDirectory(Str path);
+  void LoadDirectory(std::string_view path);
 };

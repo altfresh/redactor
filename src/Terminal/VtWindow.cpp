@@ -139,6 +139,8 @@ void _VtFeed(VtWindow &self, U8 byte)
       _VtReset(self);
     } else if (byte=='0') {
       self.state.kind = VtState::Kind::OSC_SET_TITLE_0;
+    } else {
+      _VtReset(self);
     }
     break;
   case VtState::Kind::OSC_SET_TITLE_0:
@@ -147,6 +149,8 @@ void _VtFeed(VtWindow &self, U8 byte)
     } else if (byte==';') {
       self.title = "";
       self.state.kind = VtState::Kind::OSC_SET_TITLE_1;
+    } else {
+      _VtReset(self);
     }
     break;
   case VtState::Kind::OSC_SET_TITLE_1:

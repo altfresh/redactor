@@ -1,97 +1,67 @@
 #include "Extension.hpp"
 #include "Redactor/FS.hpp"
-#include <stdlib.h>
 #include "Doctor/Doctor.hpp"
-#include "Basics/StrBuf.hpp"
-
 #include "toml.h"
 
-void _AddExtension(ExtHost *host, Ext ext)
+void ExtHost::LoadDirectory(std::string_view path)
 {
-  host->extensions = (Ext *)realloc(host->extensions, (host->extensions_count + 1) * sizeof(Ext));
-  host->extensions[host->extensions_count++] = ext;
-}
+  Doctor::LogInfo("Loading extensions from: %.*s", (int)path.size(), path.data());
 
-ExtHost ExtHost::Create()
-{
-  ExtHost host = {};
-  host.extensions = nullptr;
-  host.extensions_count = 0;
-  host.str_buf = StrBuf::Create(1<<16);
-  return host;
-}
-
-void ExtHost::Destroy()
-{
-  str_buf.Destroy();
-  free(extensions);
-}
-
-void ExtHost::LoadDirectory(Str Path)
-{
-  Doctor::LogInfo("Loading extensions from: %s", Path.data);
-
-  if (!FS_IsDir(Path)) {
-    Doctor::LogError("Not a directory: %s", Path.data);
+  if (!FS_IsDir(path)) {
+    Doctor::LogError("Not a directory: %.*s", (int)path.size(), path.data());
     return;
   }
 
-  FsEntryList dirs = FS_ListDir(Path);
-  StrBuf tmp_buf = StrBuf::Create(1<<16);
+  std::vector<FsEntry> entries = FS_ListDir(path);
 
-  if (dirs.count == 0) {
-    Doctor::LogInfo("The extensions directory (%s) is empty.", Path.data);
+  if (entries.size() == 0) {
+    Doctor::LogInfo("The extensions directory (%.*s) is empty.", (int)path.size(), path.data());
     return;
   }
 
-  for (UZ i = 0; i < dirs.count; ++i) {
-    FsEntry *entry = &dirs.entries[i];
-    if (!entry->is_dir) {
-      Doctor::LogWarning("Some random file in extensions directory: %s", entry->path);
+  for (auto &entry : entries) {
+    if (!entry.is_dir) {
+      Doctor::LogWarning("Some random file in extensions directory: %s", entry.path.c_str());
       continue;
     }
 
-    Str toml_path = tmp_buf.AddFormat("%s/extension.toml\n", entry->path);
-    FsRawFile toml_file = FS_ReadRawFile(toml_path);
-    if (toml_file.size == 0) {
-      Doctor::LogError("No extension.toml file found in extension: %s", entry->path);
+    auto toml_path = entry.path + "/extension.toml";
+    auto toml_file_ = FS_ReadRawFile(toml_path);
+    if (!toml_file_.has_value()) {
+      Doctor::LogError("No extension.toml file found in extension: %s", entry.path.c_str());
       continue;
     }
+
+    auto toml_file = toml_file_.value();
 
     char error_buf[256];
-    toml_table_t *toml = toml_parse((char*)toml_file.data, error_buf, sizeof(error_buf));
+    toml_table_t *toml = toml_parse((char*)toml_file.data(), error_buf, sizeof(error_buf));
 
     if (toml == nullptr) {
-      FS_FreeRawFile(&toml_file);
       Doctor::LogError("Failed to parse extension.toml file: %s", error_buf);
       continue;
     }
 
     toml_table_t *extension = toml_table_table(toml, "extension");
     if (extension == nullptr) {
-      FS_FreeRawFile(&toml_file);
       toml_free(toml);
-      Doctor::LogError("No extension table found in extension.toml file: %s", entry->path);
+      Doctor::LogError("No extension table found in extension.toml file: %s", entry.path.c_str());
       continue;
     }
 
     toml_value_t name = toml_table_string(extension, "name");
     if (!name.ok) {
-      FS_FreeRawFile(&toml_file);
       toml_free(toml);
-      Doctor::LogError("No extension.name found in extension.toml file: %s", entry->path);
+      Doctor::LogError("No extension.name found in extension.toml file: %s", entry.path.c_str());
       continue;
     }
 
-    Ext ext = {};
-    ext.name = str_buf.AddCstr(name.u.s);
-    ext.path = str_buf.AddCstr(entry->path);
-    ext.is_enabled = true;
-    _AddExtension(this, ext);
+    extensions.push_back(Ext{
+      .name = name.u.s,
+      .path = std::move(entry.path),
+      .is_enabled = true
+    });
 
-    FS_FreeRawFile(&toml_file);
     toml_free(toml);
   }
-  FS_EntryListFree(&dirs);
-  tmp_buf.Destroy();
 }

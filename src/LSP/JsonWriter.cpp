@@ -70,7 +70,7 @@ auto AddObject(JsonWriter &writer, cJSON *object)
     cJSON_AddItemToObject(current_object, writer.current_key.c_str(), object);
     PushCurrentObject(writer, object);
     writer.has_key = false;
-    writer.current_key.clear();
+    writer.current_key = {};
   } else if (cJSON_IsArray(current_object)) {
     cJSON_AddItemToArray(current_object, object);
     PushCurrentObject(writer, object);
@@ -120,16 +120,17 @@ auto JsonWriter::EndArray() -> void
   PopCurrentObject(*this);
 }
 
-auto JsonWriter::Key(const std::string &key) -> JsonWriter&
+auto JsonWriter::Key(std::string_view key) -> JsonWriter&
 {
   current_key = key;
   has_key = true;
   return *this;
 }
 
-auto JsonWriter::String(const std::string &value) -> void
+auto JsonWriter::String(std::string_view value) -> void
 {
-  AddObject(*this, cJSON_CreateString(value.c_str()));
+  std::string str{value};
+  AddObject(*this, cJSON_CreateString(str.c_str()));
 }
 
 auto JsonWriter::Number(double value) -> void

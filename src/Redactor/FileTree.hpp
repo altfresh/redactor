@@ -1,26 +1,29 @@
 #pragma once
 
 #include "Basics/Defines.hpp"
-#include "Basics/StrBuf.hpp"
+#include <filesystem>
 
 struct FileTree
 {
+  using ID = I32;
+
   struct Node 
   {
-    Str name;
-    Str path;
+    std::filesystem::path path;
     bool is_directory;
     bool is_open;
-    Node *parent;
-    Node *first_child;
-    Node *next_sibling;
+    ID parent;
+    ID first_child;
+    ID last_child;
+    ID next_sibling;
   };
 
-  StrBuf str_buf;
-  Node *node_list;
-  UZ node_count;
-  Node *root;
+  std::vector<Node> nodes;
+  ID root;
   
-  static FileTree Open(Str path);
-  void Close();
+  FileTree(std::string_view path);
+
+  auto GetRoot() -> Node*;
+  auto GetChild(Node &node) -> Node*;
+  auto GetSibling(Node &node) -> Node*;
 };
