@@ -5,10 +5,10 @@
 #include "Teletype_Unix.cpp"
 #endif
 
-Teletype::Teletype(I16 w, I16 h)
+Teletype::Teletype(const std::vector<std::string> &args, I16 w, I16 h)
 {
   this->size = {w, h};
-  this->impl = new TeletypeImpl(w, h);
+  this->impl = new TeletypeImpl(args, w, h);
 }
 
 auto Teletype::Resize(I16 w, I16 h) -> void

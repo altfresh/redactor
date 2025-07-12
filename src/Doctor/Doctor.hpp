@@ -14,7 +14,7 @@ enum class Logt
 struct Log
 {
   Logt typ;
-  Str msg;
+  std::string_view msg;
 };
 
 void Init();

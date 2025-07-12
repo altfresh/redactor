@@ -19,14 +19,14 @@ enum class LspEditType
 
 struct LspClientMsgFile
 {
-  Str path;
-  Str file;
+  std::string_view path;
+  std::string_view file;
 };
 
 struct LspClientMsgEdit
 {
-  Str path;
-  Str edit;
+  std::string_view path;
+  std::string_view edit;
   LspEditType edit_type;
   I64 from_line;
   I64 from_column;
@@ -36,7 +36,7 @@ struct LspClientMsgEdit
 
 struct LspClientMsgReqComplete
 {
-  Str text_document_uri;
+  std::string_view text_document_uri;
   I64 cursor_line;
   I64 cursor_column;
 };
@@ -49,20 +49,6 @@ enum class LspClientRespt
 enum class LspTriggerKind
 {
   INVOKE = 1
-};
-
-struct LspClientRespComplete
-{
-  Vec<Str> completions;
-};
-
-struct LspClientResp
-{
-  LspClientRespt typ;
-  union
-  {
-    LspClientRespComplete complete;
-  };
 };
 
 struct LspDiagnostic

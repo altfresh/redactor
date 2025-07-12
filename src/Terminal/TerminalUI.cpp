@@ -13,38 +13,6 @@
 #include <unordered_map>
 #include <cmath>
 
-static const Rgba COLORS_A[] = {
-  0xFFFFFFFF,
-  0x222222FF,
-  0xFF0000FF,
-  0x00FF00FF,
-  0xFFFF00FF,
-  0x0000FFFF,
-  0xFF00FFFF,
-  0x00FFFFFF,
-  0xFFFFFFFF,
-};
-
-static const Rgba COLORS_B[] = {
-  0xFFFFFFFF,
-  0x777777FF,
-  0xFF7777FF,
-  0x77FF77FF,
-  0xFFFF00FF,
-  0x7777FFFF,
-  0xFF77FFFF,
-  0x77FFFFFF,
-  0xFFFFFFFF,
-};
-
-auto _GetColor(TermColor tc) -> Rgba
-{
-  if (tc.is_bright) {
-    return COLORS_B[int(tc.kind)];
-  }
-  return COLORS_A[int(tc.kind)];
-}
-
 static const std::unordered_map<SDL_Keycode, std::string_view> KEY_MAP {
   {SDLK_RETURN,       "\r"},
   {SDLK_TAB,          "\t"},
@@ -56,7 +24,7 @@ static const std::unordered_map<SDL_Keycode, std::string_view> KEY_MAP {
   {SDLK_LEFT,         "\x1b[D"},
 };
 
-TerminalUI::TerminalUI() : m_vt(m_tty.Size().x, m_tty.Size().y)
+TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c) : colorscheme(c), m_tty(cmd, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y)
 {
 }
 
@@ -68,7 +36,7 @@ auto _SendKeys(TerminalUI &tui, std::array<U8, N> data) -> void
 
 auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
 {
-  Vector2f chr_dims = GetTextSize(res, "font.code"_s, "m"_s);
+  Vector2f chr_dims = GetTextSize(res, "font.code", "m");
   Vector2i prev_chars = {(I64)floor(m_viewport.w/chr_dims.x), (I64)floor(m_viewport.h/chr_dims.y)};
   Vector2i curr_chars = {(I64)floor(rect.w/chr_dims.x), (I64)floor(rect.h/chr_dims.y)};
   this->m_viewport = rect;
@@ -106,10 +74,10 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
 
 auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
-  Vector2f chr_dims = GetTextSize(res, "font.code"_s, "m"_s);
+  Vector2f chr_dims = GetTextSize(res, "font.code", "m");
   Vector2i tty_size = m_tty.Size();
 
-  gfx.AddRect(0x000000FF, m_viewport);
+  gfx.AddRect(colorscheme.background, m_viewport);
 
   for (;;) {
     auto buf = std::array<U8, 1024>();
@@ -130,14 +98,14 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       Rect r = {x*chr_dims.x+m_viewport.x, y*chr_dims.y+m_viewport.y, chr_dims.x, chr_dims.y};
       char buf[2] = {(char)cell.rune, 0};
 
-      if (cell.bg.kind != TermColor::Kind::TEXT) {
-        gfx.AddRect(_GetColor(cell.bg), r);
-      }
       if (m_vt.show_cursor && x==m_vt.cursor.x && y==m_vt.cursor.y) {
-        gfx.AddRect(0xAAAAFFFF, r);
-        gfx.AddText("font.code"_s, Str::FromCStr(buf), 0x000000FF, r);
+        gfx.AddRect(colorscheme.default_text, r);
+        gfx.AddText("font.code", buf, colorscheme.background, r);
       } else {
-        gfx.AddText("font.code"_s, Str::FromCStr(buf), _GetColor(cell.fg), r);
+        if (cell.bg.kind != TermColor::Kind::TEXT) {
+          gfx.AddRect(colorscheme.Get(cell.bg), r);
+        }
+        gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
       }
     }
   }

@@ -3,7 +3,6 @@
 #include "Basics/ScratchArena.hpp"
 #include "Basics/MsgQue.hpp"
 #include "Doctor/Doctor.hpp"
-#include "LSP/ErrCtx.hpp"
 #include "LSP/JsonReader.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "SDL3/SDL_iostream.h"
@@ -17,7 +16,7 @@ struct JsonRpcHdr
   UZ content_length;
 };
 
-static auto _DupString(ScratchArena &arena, const std::string &str) -> char *
+static auto _DupString(ScratchArena &arena, std::string_view str) -> char *
 {
   char *copy = (char*)arena.Alloc(str.size() + 1);
   if (copy) {
@@ -255,7 +254,7 @@ void JsonRpcFlush(JsonRpc &json_rpc)
 
   JsonRpcRestartThread(json_rpc);
   for (auto &payload : json_rpc.pending) {
-    MsgQuePacket packet = MsgQue::PacketFromString(payload.message);
+    MsgQuePacket packet = MsgQue::PacketFromStrNonCopy(payload.message);
     Doctor::LogInfo("Sending: %s", payload.method.c_str());
     json_rpc.shared->msg_in.Send(packet);
   }
@@ -322,7 +321,7 @@ auto JsonRpc::SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &wri
 {
   JsonRpcRestartThread(*this);
   std::string payload = JsonRpcMakePacket(*this, kind, method, writer);
-  MsgQuePacket packet = MsgQue::PacketFromString(payload);
+  MsgQuePacket packet = MsgQue::PacketFromStrNonCopy(payload);
   this->shared->msg_in.Send(packet);
 }
 

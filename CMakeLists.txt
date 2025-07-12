@@ -69,10 +69,15 @@ endif()
 if(EMSCRIPTEN)
   set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file redactor.toml")
 else()
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink
       "${CMAKE_SOURCE_DIR}/assets" "${CMAKE_BINARY_DIR}/assets"
+  )
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E copy
+      "${CMAKE_SOURCE_DIR}/redactor.toml" "${CMAKE_BINARY_DIR}/redactor.toml"
   )
 endif()
 

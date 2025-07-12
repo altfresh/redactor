@@ -4,6 +4,7 @@
 #include "Basics/StrBuf.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "UI/Focus.hpp"
+
 struct UiDimension
 {
   enum class Type
@@ -55,9 +56,9 @@ struct UiBuilderElement
 
   UiMediaType media_type;
   F32 media_size;
-  Str id;
-  Str resource;
-  Str text;
+  std::string_view id;
+  std::string_view resource;
+  std::string_view text;
 
   U64 hash;
 };
@@ -92,7 +93,7 @@ struct UiBuilder
   auto SetPadding(F32 x, F32 y) -> void;
   auto SetDims(UiDimension w, UiDimension h) -> void;
   auto SetAlign(F32 x, F32 y) -> void;
-  auto SetID(ConstCStr id) -> void;
+  auto SetID(std::string_view id) -> void;
   auto SetBorder(Rgba color_top, Rgba color_bottom, Rgba color_left, Rgba color_right) -> void;
   auto SetBorder(Rgba color) -> void;
   auto SetColor(Rgba color) -> void;
@@ -109,8 +110,8 @@ struct UiBuilder
   auto DimProp(F32 value) -> UiDimension;
   auto DimAuto() -> UiDimension;
 
-  auto MediaImage(ConstCStr resource, F32 size, Rgba color = 0xFFFFFFFF) -> void;
-  auto MediaText(ConstCStr resource, ConstCStr text, Rgba color) -> void;
+  auto MediaImage(std::string_view resource, F32 size, Rgba color = 0xFFFFFFFF) -> void;
+  auto MediaText(std::string_view resource, std::string_view text, Rgba color) -> void;
 
   auto Leak() -> UiBuilderResult;
 

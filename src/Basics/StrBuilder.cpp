@@ -32,16 +32,16 @@ void StrBuilder::Reserve(UZ new_capacity)
   }
 }
 
-void StrBuilder::Append(Str str)
+void StrBuilder::Append(std::string_view str)
 {
-  UZ req_capacity = size + str.size + 1;
+  UZ req_capacity = size + str.size() + 1;
   if (req_capacity > capacity) {
     UZ new_capacity = req_capacity * 3 / 2;
     Reserve(new_capacity);
   }
 
-  memcpy(data + size, str.data, str.size);
-  size += str.size;
+  memcpy(data + size, str.data(), str.size());
+  size += str.size();
   data[size] = '\0';
 }
 
@@ -58,15 +58,11 @@ void StrBuilder::Append(U8 Ch)
   data[size] = '\0';
 }
 
-Str StrBuilder::ToStr()
+std::string_view StrBuilder::ToStr()
 {
-  Str result = {};
   if (data != nullptr) {
-    result.data = data;
-    result.size = size;
+    return {(char*)data, size};
   } else {
-    result.data = (U8*)"";
-    result.size = 0;
+    return {"", size};
   }
-  return result;
 }

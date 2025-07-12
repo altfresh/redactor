@@ -124,10 +124,10 @@ void UiBuilder::SetAlign(F32 x, F32 y)
   current->align_y = y;
 }
 
-void UiBuilder::SetID(ConstCStr id)
+void UiBuilder::SetID(std::string_view id)
 {
   assert(current != nullptr);
-  current->id = result.strbuf.AddCstr(id);
+  current->id = result.strbuf.AddStr(id);
   if (current->parent != nullptr) {
     if (current->parent->hash == 0) {
       current->hash = Fnv64::HashStr(Fnv64::HashInit(), current->id);
@@ -208,20 +208,20 @@ UiDimension UiBuilder::DimAuto()
   return dimension;
 }
 
-UiBuilderElement *PlaceMedia(UiBuilder *builder, UiMediaType media_type, ConstCStr resource, F32 w, F32 h)
+UiBuilderElement *PlaceMedia(UiBuilder *builder, UiMediaType media_type, std::string_view resource, F32 w, F32 h)
 {
   builder->BeginRow();
   UiBuilderElement *element = builder->current;
   builder->SetDims(builder->DimPx(w), builder->DimPx(h));
-  element->resource = Str::FromCStr(resource);
+  element->resource = builder->result.strbuf.AddStr(resource);
   element->media_type = media_type;
   builder->End();
   return element;
 }
 
-void UiBuilder::MediaImage(ConstCStr resource, F32 size, Rgba color)
+void UiBuilder::MediaImage(std::string_view resource, F32 size, Rgba color)
 {
-  ResourceImage *image = res->GetImage(Str::FromCStr(resource));
+  ResourceImage *image = res->GetImage(resource);
   assert(image != nullptr);
 
   F32 w = 0;
@@ -240,16 +240,16 @@ void UiBuilder::MediaImage(ConstCStr resource, F32 size, Rgba color)
   element->color = color;
 }
 
-void UiBuilder::MediaText(ConstCStr resource, ConstCStr text, Rgba color)
+void UiBuilder::MediaText(std::string_view resource, std::string_view text, Rgba color)
 {
-  TTF_Font *font = res->GetFont(Str::FromCStr(resource));
+  TTF_Font *font = res->GetFont(resource);
   assert(font != nullptr);
 
   int w;
-  TTF_MeasureString(font, text, 0, 0, &w, nullptr);
+  TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
   UiBuilderElement *element = PlaceMedia(this, UiMediaType::TEXT, resource, w, TTF_GetFontHeight(font));
   element->color = color;
-  element->text = result.strbuf.AddCstr(text);
+  element->text = result.strbuf.AddStr(text);
 }
 
 UiBuilderResult UiBuilder::Leak()
@@ -286,8 +286,8 @@ void PrintElement(UiBuilderElement *element, int indent)
     break;
   }
 
-  if (element->id.data != nullptr) {
-    printf(" (%.*s)", (int)element->id.size, element->id.data);
+  if (element->id.size() != 0) {
+    printf(" (%.*s)", (int)element->id.size(), element->id.data());
   }
   printf("\n");
 

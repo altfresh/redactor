@@ -2,11 +2,11 @@
 #include <cassert>
 #include <cstdio>
 
-static auto TryGetCh(Str doc, UZ idx) -> U8
+static auto TryGetCh(std::string_view doc, UZ idx) -> U8
 {
-  if (idx >= doc.size)
+  if (idx >= doc.size())
     return 0;
-  return doc.data[idx];
+  return doc[idx];
 }
 
 auto IsBinaryChar(U8 ch) -> bool
@@ -14,7 +14,7 @@ auto IsBinaryChar(U8 ch) -> bool
   return(ch == 0 || ch == 0x7F);
 }
 
-auto DocConvBegin(Str doc, DocConvDir dir, DocLineEndings line_ending) -> DocConv
+auto DocConvBegin(std::string_view doc, DocConvDir dir, DocLineEndings line_ending) -> DocConv
 {
   DocConv It = {};
   It.dir = dir;
@@ -25,11 +25,11 @@ auto DocConvBegin(Str doc, DocConvDir dir, DocLineEndings line_ending) -> DocCon
 
 auto DocConvNext(DocConv &conv) -> U8
 {
-  if (conv.idx >= conv.doc.size) {
+  if (conv.idx >= conv.doc.size()) {
     return 0;
   }
 
-  U8 ch = conv.doc.data[conv.idx];
+  U8 ch = conv.doc[conv.idx];
 
   if (conv.dir == DocConvDir::WRITE) {
     if (conv.lf_latch) {
@@ -68,7 +68,7 @@ auto DocConvNext(DocConv &conv) -> U8
       conv.line++;
       conv.col = 0;
       // greedy failsafe: if LF isn't present after CR, assume there's a new line anyway
-      if (conv.idx < conv.doc.size && conv.doc.data[conv.idx] == '\n') {
+      if (conv.idx < conv.doc.size() && conv.doc[conv.idx] == '\n') {
         conv.idx++;
       }
       return '\n';
@@ -94,7 +94,7 @@ auto DocConvNext(DocConv &conv) -> U8
   return 0;
 }
 
-auto DocConvToStr(Str doc, DocConvDir dir, DocInfo info) -> std::string
+auto DocConvToStr(std::string_view doc, DocConvDir dir, DocInfo info) -> std::string
 {
   std::string buf;
 
@@ -107,20 +107,20 @@ auto DocConvToStr(Str doc, DocConvDir dir, DocInfo info) -> std::string
   return buf;
 }
 
-auto DocDetect(Str doc) -> DocInfo
+auto DocDetect(std::string_view doc) -> DocInfo
 {
   DocInfo info = {};
 
   // Detect if binary
-  for (UZ i = 0; i < doc.size; i++) {
-    if (IsBinaryChar(doc.data[i])) {
+  for (UZ i = 0; i < doc.size(); i++) {
+    if (IsBinaryChar(doc[i])) {
       info.type = DocType::BINARY;
       return(info);
     }
   }
   
   // Detect line endings
-  for (UZ i = 0; i < doc.size; i++) {
+  for (UZ i = 0; i < doc.size(); i++) {
     if (TryGetCh(doc, i) == '\r' && TryGetCh(doc, i+1) == '\n')  {
       info.line_ending = DocLineEndings::CRLF;
       break;

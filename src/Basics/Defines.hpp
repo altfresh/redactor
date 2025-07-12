@@ -33,53 +33,6 @@ struct Option
   }
 };
 
-struct Str
-{
-  U8 *data;
-  UZ size;
-
-  inline auto Equals(Str other) const -> bool
-  {
-    if (size != other.size) {
-      return false;
-    }
-    return memcmp(data, other.data, size) == 0;
-  }
-
-  // will not work soon
-  inline auto ToCStr() -> ConstCStr
-  {
-    return (ConstCStr)data;
-  }
-
-  inline auto SubStr(UZ start, UZ end) const  -> Str
-  {
-    assert(start <= end && end <= size);
-    return {(U8*)data + start, end - start};
-  }
-
-  inline auto ToStdString() const -> std::string
-  {
-    return std::string((char*)data, size);
-  }
-
-  static inline auto FromStdString(const std::string &value) -> Str 
-  {
-    return {(U8*)value.c_str(), value.size()};
-  }
-
-  static inline auto FromCStr(ConstCStr cstr) -> Str
-  {
-    return {(U8*)cstr, strlen(cstr)};
-  }
-};
-
-
-inline Str operator""_s(const char *Str, size_t len)
-{
-  return {(U8*)Str, len};
-}
-
 namespace Mem
 {
 

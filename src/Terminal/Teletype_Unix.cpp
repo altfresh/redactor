@@ -9,7 +9,7 @@ struct TeletypeImpl
   int master_fd;
   int slave_fd;
 
-  TeletypeImpl(I16 w, I16 h)
+  TeletypeImpl(const std::vector<std::string> &args__, I16 w, I16 h)
   {
     if (w<0) w=0;
     if (h<0) h=0;
@@ -18,8 +18,23 @@ struct TeletypeImpl
     if (openpty(&master_fd, &slave_fd, nullptr, nullptr, &ws) < 0) {
       Doctor::Fatal("TeletypeImpl[Unix]: Failed to open PTY");
     }
-
     Doctor::LogInfo("TeletypeImpl[Unix]: OpenPTY ok");
+
+    std::vector<std::string> args = args__;
+
+    if (args.size() == 0) {
+      args.push_back(getenv("SHELL") ? getenv("SHELL") : "/bin/sh");
+    }
+
+    /* TODO: just... bad... */
+    char **args_ = (char**)malloc(sizeof(char*)*(args.size()+1));  
+    size_t i = 0;
+    for (auto &arg : args) {
+      char *s = (char*)malloc(arg.size()+1);
+      memcpy(s, arg.data(), arg.size()+1);
+      args_[i++] = s;
+    }
+    args_[i++]=0;
 
     int p = fork();
     if (p == 0) {
@@ -35,9 +50,18 @@ struct TeletypeImpl
       dup2(slave_fd, 2);
       close(slave_fd);
 
-      const char *shell = getenv("SHELL") ? getenv("SHELL") : "/bin/sh";
-      execle(shell, shell, NULL, environ);
+      execve(args_[0], args_, environ);
+
+      for (size_t i=0; args_[i]; i++) {
+        free(args_[i]);
+      }
+      free(args_);
     }
+
+    for (size_t i=0; args_[i]; i++) {
+      free(args_[i]);
+    }
+    free(args_);
   }
 
   auto Resize(I16 w, I16 h) -> void

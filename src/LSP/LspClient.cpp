@@ -20,11 +20,9 @@ static const char *_COMPLETION_KINDS[] = {
 };
 
 internal_function
-std::string NormalizePath(Str path)
+std::string NormalizePath(std::string_view path)
 {
-  std::string path_str((char*)path.data, path.size);
-
-  path_str = FS_ResolveVirtualPath(path_str);
+  std::string path_str = FS_ResolveVirtualPath(path);
 
   for (auto &c : path_str) {
     if (c == '\\') {
@@ -158,7 +156,7 @@ auto LspClient::SendOpenFile(const LspClientMsgFile &msg) -> void
       writer.Key("uri").String(NormalizePath(msg.path));
       writer.Key("languageId").String(this->language_id);
       writer.Key("version").Number(++this->file_version);
-      writer.Key("text").String(msg.file.ToStdString());
+      writer.Key("text").String(msg.file);
     writer.EndObject();
   writer.EndObject();
 
@@ -186,7 +184,7 @@ auto LspClient::SendEditFile(const LspClientMsgEdit &msg) -> void
           writer.Key("character").Number(msg.to_column);
         writer.EndObject();
       writer.EndObject();
-      writer.Key("text").String(msg.edit.ToStdString());
+      writer.Key("text").String(msg.edit);
     writer.EndObject();
   writer.EndArray();
 
@@ -204,7 +202,7 @@ auto LspClient::SendChangeFile(const LspClientMsgFile &msg) -> void
     writer.EndObject();
     writer.Key("contentChanges").BeginArray();
     writer.BeginObject();
-      writer.Key("text").String(msg.file.ToStdString());
+      writer.Key("text").String(msg.file);
     writer.EndObject();
   writer.EndArray();
 

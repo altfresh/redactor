@@ -18,15 +18,15 @@ struct TextSeg
 
 struct TextViewInfo
 {
-  Str           font_id;
-  F32           scroll;
-  Rect          view_box;
-  Buffer        buffer;
-  BufferCurs    cursor;
+  std::string_view font_id;
+  F32              scroll;
+  Rect             view_box;
+  Buffer           buffer;
+  BufferCurs       cursor;
   const std::vector<TextSeg> &segs;
 };
 
-Vector2f GetTextSize(ResourcePack &resources, Str font_id, Str text);
+Vector2f GetTextSize(ResourcePack &resources, std::string_view font_id, std::string_view text);
 
 void TxtViewDraw(TextViewInfo &info, GfxBuilder &builder, ResourcePack &resources);
 auto TxtViewMap(TextViewInfo &info, ResourcePack &resources, Vector2f point) -> Option<BufferCurs>;

@@ -1,7 +1,7 @@
 #include "ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
+#include "Basics/Fnv64.hpp"
 #include <SDL3_image/SDL_image.h>
-#include <stdio.h>
 
 #define MAX_FILES 1024
 
@@ -28,7 +28,7 @@ static void DisplayLoadErrorAndExit()
   exit(1);
 }
 
-static void *GetFileFromPack(ResourcePack *pack, Str id, ResPackFile::Type type)
+static void *GetFileFromPack(ResourcePack *pack, std::string_view id, ResPackFile::Type type)
 {
   U64 hash = Fnv64::HashStr(Fnv64::HashInit(), id);
   for (UZ i = 0; i < pack->file_count; i++) {
@@ -72,33 +72,33 @@ void ResLoader::Destroy()
   }
 }
 
-void ResLoader::AddImage(ConstCStr id, ConstCStr path)
+void ResLoader::AddImage(std::string_view id, std::string_view path)
 {
   ResPackFile file = {};
   file.type = ResPackFile::Type::IMAGE;
-  file.id = pack.str_buf.AddCstr(id);
-  file.path = pack.str_buf.AddCstr(path);
+  file.id = pack.str_buf.AddStr(id);
+  file.path = pack.str_buf.AddStr(path);
   AddFileToPack(&pack, file);
 }
 
-void ResLoader::AddSubImage(ConstCStr id, ConstCStr ref_id, Rect clip_rect)
+void ResLoader::AddSubImage(std::string_view id, std::string_view ref_id, Rect clip_rect)
 {
   ResPackFile file = {};
   file.type = ResPackFile::Type::IMAGE;
-  file.id = pack.str_buf.AddCstr(id);
+  file.id = pack.str_buf.AddStr(id);
   file.is_sub_image = true;
-  file.ref_id = pack.str_buf.AddCstr(ref_id);
+  file.ref_id = pack.str_buf.AddStr(ref_id);
   file.clip_rect = clip_rect;
   AddFileToPack(&pack, file);
 }
 
-void ResLoader::AddFont(ConstCStr id, ConstCStr path, F32 size)
+void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size)
 {
   ResPackFile file = {};
-  Doctor::LogInfo("loading: %s from %s\n", id, path);
+  Doctor::LogInfo("loading: %.*s from %.*s\n", (int)id.size(), id.data(), (int)path.size(), path.data());
   file.type = ResPackFile::Type::FONT;
-  file.id = pack.str_buf.AddCstr(id);
-  file.path = pack.str_buf.AddCstr(path);
+  file.id = pack.str_buf.AddStr(id);
+  file.path = pack.str_buf.AddStr(path);
   file.size = size;
   AddFileToPack(&pack, file);
 }
@@ -120,7 +120,8 @@ void ResLoader::Load(SDL_Renderer *renderer)
           image->clip_rect = file->clip_rect;
           file->data = image;
         } else {
-          image->texture = IMG_LoadTexture(renderer, (char*)file->path.data);
+          std::string path{file->path};
+          image->texture = IMG_LoadTexture(renderer, path.c_str());
           if (image->texture)
           {
             file->data = image;
@@ -129,7 +130,10 @@ void ResLoader::Load(SDL_Renderer *renderer)
       }
       break;
     case ResPackFile::Type::FONT:
-      file->data = TTF_OpenFont((char*)file->path.data, (int)file->size);
+      {
+        std::string path{file->path};
+        file->data = TTF_OpenFont(path.c_str(), (int)file->size);
+      }
       break;
     }
 
@@ -139,12 +143,12 @@ void ResLoader::Load(SDL_Renderer *renderer)
   }
 }
 
-ResourceImage *ResourcePack::GetImage(Str id)
+ResourceImage *ResourcePack::GetImage(std::string_view id)
 {
   return (ResourceImage *)GetFileFromPack(this, id, ResPackFile::Type::IMAGE);
 }
 
-TTF_Font *ResourcePack::GetFont(Str id)
+TTF_Font *ResourcePack::GetFont(std::string_view id)
 {
   return (TTF_Font *)GetFileFromPack(this, id, ResPackFile::Type::FONT);
 }

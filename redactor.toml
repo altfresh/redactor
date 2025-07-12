@@ -1,0 +1,27 @@
+ui_scale = 1.25
+# you can put a custom terminal command
+# terminal_cmd = ["powershell"]
+font_ui = "assets/uifont.ttf"
+font_code = "assets/d2coding.ttf"
+
+[colors]
+"terminal.background" = "#222222"
+"terminal.default"    = "#CCCCCC"
+
+"terminal.black"      = "#000000"
+"terminal.red"        = "#EE3333"
+"terminal.green"      = "#33EE33"
+"terminal.yellow"     = "#EEEE33"
+"terminal.blue"       = "#3333EE"
+"terminal.cyan"       = "#33EEEE"
+"terminal.magenta"    = "#EEEE33"
+"terminal.white"      = "#EEEEEE"
+
+"terminal.light_black"      = "#777777"
+"terminal.light_red"        = "#FF7777"
+"terminal.light_green"      = "#77FF77"
+"terminal.light_yellow"     = "#FFFF77"
+"terminal.light_blue"       = "#7777FF"
+"terminal.light_cyan"       = "#77FFFF"
+"terminal.light_magenta"    = "#FFFF77"
+"terminal.light_white"      = "#FFFFFF"

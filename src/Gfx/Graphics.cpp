@@ -51,7 +51,7 @@ void GfxBuilder::Free()
   FreeGraphicsBuffer(&buffer);
 }
 
-void GfxBuilder::AddText(Str font, Str text, Rgba color, Rect rect)
+void GfxBuilder::AddText(std::string_view font, std::string_view text, Rgba color, Rect rect)
 {
   GfxCmd cmd = {};
   cmd.type = GfxCmd::Type::TEXT;
@@ -80,7 +80,7 @@ void GfxBuilder::AddRectLine(Rgba color, Rect rect)
   AddGraphicsCommand(&buffer, command);
 }
 
-void GfxBuilder::AddImage(Str resource_path, Rect dest_rect, Rgba color)
+void GfxBuilder::AddImage(std::string_view resource_path, Rect dest_rect, Rgba color)
 {
   GfxCmd command = {};
   command.type = GfxCmd::Type::IMAGE;
@@ -156,7 +156,7 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
         TTF_Font *font = res->GetFont(command->resource_path);
         assert(font != nullptr);
 
-        TTF_Text *text = TTF_CreateText(TextEngine, font, (char*)command->text.data, command->text.size);
+        TTF_Text *text = TTF_CreateText(TextEngine, font, command->text.data(), command->text.size());
         TTF_SetTextColor(text, r, g, b, a);
         TTF_DrawRendererText(text, command->rect.x, command->rect.y);
         TTF_DestroyText(text);
@@ -221,7 +221,7 @@ void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
       TTF_Font *font = Res->GetFont(command->resource_path);
       if (font != nullptr) {
         int w;
-        TTF_MeasureString(font, (char*)command->text.data, command->text.size, 0, &w, NULL);
+        TTF_MeasureString(font, command->text.data(), command->text.size(), 0, &w, NULL);
         command->rect.w = w+5;
         command->rect.h = TTF_GetFontSize(font)+5;
       }

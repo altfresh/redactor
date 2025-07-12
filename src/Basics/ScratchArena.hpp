@@ -22,11 +22,11 @@ struct ScratchArena
     return (T*)Alloc(sizeof(T));
   }
 
-  auto AllocCstr(Str str) -> char*
+  auto AllocCstr(std::string_view str) -> char*
   {
-    U8 *buf = Alloc(str.size + 1);
-    memcpy(buf, str.data, str.size);
-    buf[str.size] = '\0';
+    U8 *buf = Alloc(str.size() + 1);
+    memcpy(buf, str.data(), str.size());
+    buf[str.size()] = '\0';
     return (char*)buf;
   }
 };

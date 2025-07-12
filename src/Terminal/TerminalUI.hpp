@@ -1,6 +1,7 @@
 #pragma once
 #include "SDL3/SDL_events.h"
 #include "Teletype.hpp"
+#include "Terminal/TermColor.hpp"
 #include "VtWindow.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Gfx/Graphics.hpp"
@@ -10,10 +11,11 @@ struct TerminalUI
   Rect m_viewport;
   Teletype m_tty;
   VtWindow m_vt;
+  TermColorscheme colorscheme;
 
   bool is_focused;
 
-  TerminalUI();
+  TerminalUI(const std::vector<std::string> &cmd, TermColorscheme colorscheme);
 
   auto SetViewport(Rect rect, ResourcePack &res) -> void;
   auto Event(SDL_Event &event) -> bool;

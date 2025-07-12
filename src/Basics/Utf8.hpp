@@ -63,23 +63,32 @@ static inline UZ LengthCStr(const char *s)
   return len;
 }
 
-static inline Rune Next(Str *s)
+static inline Rune Next(std::string_view &s)
 {
-  return NextCStr((const char**)&s->data, &s->size);
+  const char *data = s.data();
+  size_t size = s.size();
+
+  Rune rune = NextCStr((const char**)data, &size);
+
+  s = {data, size};
+  return rune;
 }
 
-static inline Rune Get(Str s)
+static inline Rune Get(std::string_view s)
 {
-  return NextCStr((const char**)&s.data, &s.size);
+  const char *data = s.data();
+  size_t size = s.size();
+
+  return NextCStr((const char**)data, &size);
 }
 
-static inline UZ Length(Str s)
+static inline UZ Length(std::string_view s)
 {
   UZ len = 0;
   UZ i = 0;
-  while (i < s.size) {
+  while (i < s.size()) {
     len += 1;
-    i += GlyphLength((const char*)(s.data + i));
+    i += GlyphLength((const char*)(s.data() + i));
   }
   return len;
 }

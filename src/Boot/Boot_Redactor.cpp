@@ -1,3 +1,8 @@
+#include "Redactor/Config.hpp"
+#include "SDL3/SDL_messagebox.h"
+#include "Terminal/TermColor.hpp"
+#include <variant>
+#define SDL_MAIN_USE_CALLBACKS 1
 #include "Ext/Extension.hpp"
 #include "LSP/LspService.hpp"
 #include "Basics/MsgQue.hpp"
@@ -13,7 +18,6 @@
 #include "UI/Layout.hpp"
 #include <cstdlib>
 #include <locale.h>
-#define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
@@ -27,7 +31,7 @@
 #include "TextEngine/DocDetect.hpp"
 #include <cstdio>
 
-enum class SidebarViewt
+enum class SidebarViewKind
 {
   NONE,
   FILE_TREE,
@@ -47,7 +51,7 @@ struct App
 
   FocusManager focus;
 
-  SidebarViewt sidebar_view;
+  SidebarViewKind sidebar_view;
 
   MsgQue open_file_que;
 
@@ -65,6 +69,7 @@ struct App
 
   LspService *lsp_service;
   TerminalUI *terminal_ui;
+  Config *config;
 
   bool show_term;
 };
@@ -200,7 +205,7 @@ static void PutFileTree(MsgQue *mq, UiBuilder &ui, FileTree &tree, FileTree::Nod
   ui.BeginColumn();
   ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
   ui.BeginRow();
-    ui.SetID(path.c_str());
+    ui.SetID(path);
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
     ui.SetPadding(5, 2);
     ui.SetAlign(0.0f, 0.5f);
@@ -218,13 +223,13 @@ static void PutFileTree(MsgQue *mq, UiBuilder &ui, FileTree &tree, FileTree::Nod
       if (node.is_directory) {
         node.is_open = !node.is_open;
       } else {
-        mq->Send(MsgQue::PacketFromStr({(U8*)path.data(), path.size()}));
+        mq->Send(MsgQue::PacketFromStrNonCopy(path));
       }
     }
     if (node.is_directory) {
-      ui.MediaText("font.ui", name.c_str(), 0xFFFFFFFF);
+      ui.MediaText("font.ui", name, 0xFFFFFFFF);
     } else {
-      ui.MediaText("font.ui", name.c_str(), 0xBBBBBBFF);
+      ui.MediaText("font.ui", name, 0xBBBBBBFF);
     }
   ui.End();
   ui.BeginColumn();
@@ -248,21 +253,21 @@ void MaximizeOrRestore(SDL_Window *window)
   }
 }
 
-void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
+void PutSidebarView(App *app, UiBuilder &ui, SidebarViewKind view)
 {
   LspClient *lsp_client;
   switch (view) {
-  case SidebarViewt::FILE_TREE:
+  case SidebarViewKind::FILE_TREE:
     ui.SetPadding(10, 10);
-    if (app->file_tree->root) {
+    if (app->file_tree) {
       PutFileTree(&app->open_file_que, ui, *app->file_tree, *app->file_tree->GetRoot());
     } else {
       ui.MediaText("font.ui", "No project is open", 0xFFFFFFFF);
     }
     break;
-  case SidebarViewt::DOCTOR:
+  case SidebarViewKind::DOCTOR:
     ui.SetPadding(10, 10);
-    lsp_client = app->lsp_service->GetClient(app->editor.filename.ToStdString());
+    lsp_client = app->editor.GetLSP();
     // print lsp diagnostics
     if (!lsp_client || lsp_client->diagnostics.empty()) {
       ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
@@ -275,21 +280,19 @@ void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
       }
     }
     break;
-  case SidebarViewt::AUTOCOMPLETE:
+  case SidebarViewKind::AUTOCOMPLETE:
     ui.SetPadding(10, 10);
-    lsp_client = app->lsp_service->GetClient(app->editor.filename.ToStdString());
+    lsp_client = app->editor.GetLSP();
     // print lsp completions
     if (!lsp_client || lsp_client->completions.empty()) {
       ui.MediaText("font.ui", "No completions available", 0xFFFFFFFF);
     } else {
       for (const auto & comp : lsp_client->completions) {
-        char completion[1024];
-        snprintf(completion, sizeof(completion), "%s", comp.label.c_str());
-        ui.MediaText("font.ui", completion, 0xFFFFFFFF);
+        ui.MediaText("font.ui", comp.label, 0xFFFFFFFF);
       }
     }
     break;
-  case SidebarViewt::EXTENSIONS:
+  case SidebarViewKind::EXTENSIONS:
     if (app->ext_host->extensions.size() == 0) {
       ui.SetPadding(10, 10);
       ui.MediaText("font.ui", "No extensions found", 0xFFFFFFFF);
@@ -305,22 +308,22 @@ void PutSidebarView(App *app, UiBuilder &ui, SidebarViewt view)
         ui.End();
         ui.BeginColumn();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-          ui.MediaText("font.ui", ext.name.c_str(), 0xFFFFFFFF);
+          ui.MediaText("font.ui", ext.name, 0xFFFFFFFF);
           ui.Spring(1.0f);
-          ui.MediaText("font.ui", ext.path.c_str(), 0x999999FF);
+          ui.MediaText("font.ui", ext.path, 0x999999FF);
         ui.End();
         ui.SetBorder(0, 0x444444FF, 0, 0);
       ui.End();
     }
     break;
-  case SidebarViewt::NONE:
+  case SidebarViewKind::NONE:
     break;
   }
 }
 
-void PutSidebar(App *app, UiBuilder &Builder, SidebarViewt View)
+void PutSidebar(App *app, UiBuilder &Builder, SidebarViewKind View)
 {
-  if (View == SidebarViewt::NONE) {
+  if (View == SidebarViewKind::NONE) {
     return;
   }
 
@@ -333,19 +336,19 @@ void PutSidebar(App *app, UiBuilder &Builder, SidebarViewt View)
       Builder.SetAlign(0.5f, 0.5f);
       Builder.SetDims(Builder.DimProp(1.0f), Builder.DimAuto());
       switch (View) {
-      case SidebarViewt::FILE_TREE:
+      case SidebarViewKind::FILE_TREE:
         Builder.MediaText("font.ui", "File Tree", 0xFFFFFFFF);
         break;
-      case SidebarViewt::DOCTOR:
+      case SidebarViewKind::DOCTOR:
         Builder.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
         break;
-      case SidebarViewt::AUTOCOMPLETE:
+      case SidebarViewKind::AUTOCOMPLETE:
         Builder.MediaText("font.ui", "Autocomplete", 0xFFFFFFFF);
         break;
-      case SidebarViewt::EXTENSIONS:
+      case SidebarViewKind::EXTENSIONS:
         Builder.MediaText("font.ui", "Extensions", 0xFFFFFFFF);
         break;
-      case SidebarViewt::NONE:
+      case SidebarViewKind::NONE:
         break;
       }
       Builder.SetBorder(0, 0x444444FF, 0, 0);
@@ -382,10 +385,18 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
   *appstate = app;
 
+  auto config_result = Config::Load("redactor.toml");
+  if (std::holds_alternative<Config::Error>(config_result)) {
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error loading config", std::get<Config::Error>(config_result).c_str(), NULL);
+    exit(1);
+  }
+
+  app->config = new Config(std::get<Config>(config_result));
+
   app->gfx = GfxRenderer::Create(app->sdl_renderer, app->sdl_window, app->sdl_textengine);
   app->res = ResLoader::Create();
-  app->res.AddFont("font.ui", "assets/uifont.ttf", 20);
-  app->res.AddFont("font.code", "assets/d2coding.ttf", 20);
+  app->res.AddFont("font.ui", app->config->font_ui, 20);
+  app->res.AddFont("font.code", app->config->font_code, 20);
   app->res.AddImage("img.icons", "assets/icons.png");
   app->res.AddSubImage("img.icons.close", "img.icons", {156, 0, 78, 76});
   app->res.AddSubImage("img.icons.maximize", "img.icons", {78, 0, 78, 76});
@@ -403,7 +414,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   app->focus = FocusManager::Create();
 
   app->open_file_que = MsgQue::New();
-  app->scale = 1.0;
+  app->scale = app->config->ui_scale;
   app->font_scale = 1.0;
   app->ext_host = new ExtHost();
   app->ext_host->LoadDirectory("extensions");
@@ -427,8 +438,14 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
   });
   #endif
 
+  auto term_colorscheme_result = app->config->GetTermColorscheme();
+  if (std::holds_alternative<Config::Error>(term_colorscheme_result)) {
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error loading colorscheme for terminal", std::get<Config::Error>(term_colorscheme_result).c_str(), NULL);
+    exit(1);
+  }
+
   app->editor = Editor::Create(*app->lsp_service);
-  app->terminal_ui = new TerminalUI();
+  app->terminal_ui = new TerminalUI(app->config->terminal_cmd, std::get<TermColorscheme>(term_colorscheme_result));
 
   SDL_SetWindowHitTest(app->sdl_window, HitTest, app);
 
@@ -497,7 +514,7 @@ static void OpenFileCallback(void *userdata, const char *const *filelist, int fi
   App *app = (App*)userdata;
 
   for (UZ i = 0; filelist[i]; i++) {
-    app->open_file_que.Send(MsgQue::PacketFromCStr(filelist[i]));
+    app->open_file_que.Send(MsgQue::PacketFromStrNonCopy(filelist[i]));
   }
 }
 
@@ -527,8 +544,8 @@ SDL_AppResult SDL_AppIterate(void *appstate)
   int window_w, window_h;
   SDL_GetWindowSize(app->sdl_window, &window_w, &window_h);
 
-  TTF_SetFontSize(app->res.pack.GetFont("font.ui"_s), 20);
-  TTF_SetFontSize(app->res.pack.GetFont("font.code"_s), 20);
+  TTF_SetFontSize(app->res.pack.GetFont("font.ui"), 20);
+  TTF_SetFontSize(app->res.pack.GetFont("font.code"), 20);
 
   app->focus.Clear();
 
@@ -585,23 +602,25 @@ SDL_AppResult SDL_AppIterate(void *appstate)
           ui.End();
         ui.End();
         ui.Spring(1.0f);
-        const char *SidebarIcon = app->sidebar_view != SidebarViewt::NONE ? "img.icons.sidebar.on" : "img.icons.sidebar.off";
+        const char *SidebarIcon = app->sidebar_view != SidebarViewKind::NONE ? "img.icons.sidebar.on" : "img.icons.sidebar.off";
+        auto sidebar_toggle = [&](SidebarViewKind which){
+          if (app->sidebar_view == which) {
+            app->sidebar_view = SidebarViewKind::NONE;
+          } else {
+            app->sidebar_view = which;
+          }
+        };
         if (PutIconButton(&ui, SidebarIcon, 21, "sidebar")) {
-          if (app->sidebar_view == SidebarViewt::FILE_TREE) {
-            app->sidebar_view = SidebarViewt::NONE;
-          }
-          else {
-            app->sidebar_view = SidebarViewt::FILE_TREE;
-          }
+          sidebar_toggle(SidebarViewKind::FILE_TREE);
         }
         if (PutIconButton(&ui, "img.icons.doctor", 21, "doctor")) {
-          app->sidebar_view = SidebarViewt::DOCTOR;
+          sidebar_toggle(SidebarViewKind::DOCTOR);
         }
         if (PutIconButton(&ui, "img.icons.autocomplete", 21, "autocomplete")) {
-          app->sidebar_view = SidebarViewt::AUTOCOMPLETE;
+          sidebar_toggle(SidebarViewKind::AUTOCOMPLETE);
         }
         if (PutIconButton(&ui, "img.icons.extensions", 21, "extensions")) {
-          app->sidebar_view = SidebarViewt::EXTENSIONS;
+          sidebar_toggle(SidebarViewKind::EXTENSIONS);
         }
         if (PutIconButton(&ui, "img.icons.term", 21, "termbtn")) {
           app->show_term = !app->show_term;
@@ -640,10 +659,10 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
               ui.Spring(1);
 
-              if (app->editor.filename.data == NULL) {
+              if (app->editor.filename == NULL) {
                 ui.MediaText("font.ui", "<scratch>", 0xFFFFFFFF);
               } else {
-                ui.MediaText("font.ui", (char*)app->editor.filename.data, 0xFFFFFFFF);
+                ui.MediaText("font.ui", *app->editor.filename, 0xFFFFFFFF);
               }
               
               ui.Spring(1);
@@ -730,8 +749,8 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     ui.End();
   ui.End();
 
-  TTF_SetFontSize(app->res.pack.GetFont(Str::FromCStr("font.ui")), app->scale*20);
-  TTF_SetFontSize(app->res.pack.GetFont(Str::FromCStr("font.code")), app->scale*20*app->font_scale);
+  TTF_SetFontSize(app->res.pack.GetFont("font.ui"), app->scale*20);
+  TTF_SetFontSize(app->res.pack.GetFont("font.code"), app->scale*20*app->font_scale);
 
   UiBuilderResult ui_result = ui.Leak();
   LayoutResult layout_result = Layout(&ui_result, app->scale);
@@ -746,13 +765,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
     AddCommandFromLayoutResult(&gfx, obj);
 
-    if (obj->element->id.Equals("editor"_s)) {
+    if (obj->element->id == "editor") {
       app->editor.is_hovered = app->focus.IsHovered(obj->element->hash);
       app->editor.SetRect(obj->rect);
       app->editor.Draw(gfx, app->res.pack);
     }
 
-    if (app->show_term && obj->element->id.Equals("term"_s)) {
+    if (app->show_term && obj->element->id == "term") {
       app->terminal_ui->is_focused = app->focus.IsFocused(obj->element->hash);
       app->terminal_ui->SetViewport(obj->rect, app->res.pack);
       app->terminal_ui->Draw(app->res.pack, gfx);

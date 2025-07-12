@@ -35,7 +35,7 @@ struct Buffer
   auto SanitizeCursor(BufferCurs cursor) const -> BufferCurs;
   auto NormalizeRange(BufferRange range) const -> BufferRange;
   auto Remove(BufferRange range) -> BufferCurs;
-  auto Insert(BufferCurs cursor, Str str) -> BufferCurs;
+  auto Insert(BufferCurs cursor, std::string_view str) -> BufferCurs;
   auto MoveCursor(BufferCurs cursor, I32 hor, I32 ver) const -> BufferCurs;
   auto TryMoveCursor(BufferCurs &cursor, I32 hor, I32 ver) const -> bool;
   auto GetRange(BufferRange range) const -> std::string;

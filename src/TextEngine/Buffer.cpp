@@ -234,13 +234,11 @@ auto Buffer::Remove(BufferRange range) -> BufferCurs
 }
 
 // FIXME: SLOW!
-auto Buffer::Insert(BufferCurs cursor, Str str) -> BufferCurs 
+auto Buffer::Insert(BufferCurs cursor, std::string_view str) -> BufferCurs 
 {
-  char *copy = (char*)malloc(str.size+1);
-  memcpy(copy, str.data, str.size);
-  copy[str.size] = 0;
+  std::string copy{str};
 
-  return _BufInsert2(*this, cursor, copy, 8);
+  return _BufInsert2(*this, cursor, copy.c_str(), 8);
 }
 
 // FIXME: This function is atrocious

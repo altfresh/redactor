@@ -1,0 +1,27 @@
+#pragma once
+
+#include "Basics/Defines.hpp"
+#include "Terminal/TermColor.hpp"
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <variant>
+
+struct Config
+{
+  using Error = std::string;
+
+  F32 ui_scale=1;
+
+  std::vector<std::string> terminal_cmd;
+  std::string font_ui;
+  std::string font_code;
+
+  std::unordered_map<std::string, Rgba> colorscheme;
+
+  static
+  auto Load(std::string_view path) -> std::variant<Config, Error>;
+
+  auto GetTermColorscheme() -> std::variant<TermColorscheme, Error>;
+};
+

@@ -61,7 +61,7 @@ auto BriNext(BufferRangeIter &bri) -> BufferRange
   return result;
 }
 
-int GetCharWidth(ResourcePack &res, Str font_id, U32 chr)
+int GetCharWidth(ResourcePack &res, std::string_view font_id, U32 chr)
 {
   TTF_Font *font = res.GetFont(font_id);
   assert(font != nullptr);
@@ -72,17 +72,17 @@ int GetCharWidth(ResourcePack &res, Str font_id, U32 chr)
   return advance;
 }
 
-Vector2f GetTextSize(ResourcePack &res, Str font_id, Str text)
+Vector2f GetTextSize(ResourcePack &res, std::string_view font_id, std::string_view text)
 {
   TTF_Font *font = res.GetFont(font_id);
   assert(font != nullptr);
 
-  if (text.size == 0) {
+  if (text.size() == 0) {
     return {0, TTF_GetFontSize(font)};
   }
 
   int w;
-  TTF_MeasureString(font, text.ToCStr(), text.size, 0, &w, nullptr);
+  TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
   return {(float)w, TTF_GetFontSize(font)};
 }
 
@@ -107,7 +107,7 @@ static DrawInfo GetDrawInfo(TextViewInfo &info, ResourcePack &res)
 {
   char last_number[32] = { 0 };
   snprintf(last_number, 32, "%03d\n", (int)info.buffer.line_count);
-  F32 number_w = GetTextSize(res, info.font_id, Str::FromCStr(last_number)).x;
+  F32 number_w = GetTextSize(res, info.font_id, last_number).x;
   F32 lines_start_x = number_w + LINE_NUMBER_PADDING*3;
 
   Rect text_view_box = {};
@@ -127,8 +127,8 @@ static DrawInfo GetDrawInfo(TextViewInfo &info, ResourcePack &res)
 static void DrawTextAligned(
   GfxBuilder &gfx,
   ResourcePack &res,
-  Str font_id,
-  Str text,
+  std::string_view font_id,
+  std::string_view text,
   Rgba color,
   Rect rect,
   F32 align_x,
@@ -152,7 +152,7 @@ CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, 
   result.y1 = result.y0 + draw_info.line_height;
 
   std::string text = info.buffer.GetRange(info.buffer.GetPreRange(cursor));
-  result.x += GetTextSize(res, info.font_id, Str::FromStdString(text)).x;
+  result.x += GetTextSize(res, info.font_id, text).x;
 
   return result;
 }
@@ -196,9 +196,9 @@ F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
 auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg seg, Rect line_rect, F32 x) -> F32
 {
   std::string seg_str = info.buffer.GetRange(seg.range);
-  Vector2f seg_dm = GetTextSize(res, info.font_id, Str::FromStdString(seg_str));
+  Vector2f seg_dm = GetTextSize(res, info.font_id, seg_str);
   line_rect.x += x;
-  DrawTextAligned(gfx, res, info.font_id, Str::FromStdString(seg_str), seg.color, line_rect, 0.0, 0.5);
+  DrawTextAligned(gfx, res, info.font_id, seg_str, seg.color, line_rect, 0.0, 0.5);
 
   return seg_dm.x; 
 }
@@ -230,9 +230,8 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
 
     char line_num_buf[32];
     SDL_itoa(l + 1, line_num_buf, 10);
-    Str line_str = Str::FromCStr(line_num_buf);
 
-    DrawTextAligned(gfx, res, info.font_id, line_str, 0xFFFFFFAA, {x, y, w, h}, 1.0, 0.5);
+    DrawTextAligned(gfx, res, info.font_id, line_num_buf, 0xFFFFFFAA, {x, y, w, h}, 1.0, 0.5);
   }
   
   if (info.segs.size() > 0) {

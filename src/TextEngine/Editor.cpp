@@ -18,7 +18,7 @@ static
 auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
   TextViewInfo view {
-    .font_id = "font.code"_s,
+    .font_id = "font.code",
     .scroll = editor.target_scroll,
     .view_box = editor.rect,
     .buffer = editor.buffer,
@@ -50,11 +50,11 @@ auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
     break;
   }
 
-  if (editor.filename.data != nullptr) {
-    LspClient *lsp_client = editor.lsp_service->GetClient(editor.filename.ToStdString());
+  if (editor.filename != nullptr) {
+    LspClient *lsp_client = editor.lsp_service->GetClient(*editor.filename);
     if (lsp_client) {
       lsp_client->SendEditFile({
-        .path = editor.filename,
+        .path = *editor.filename,
         .edit = edit.value,
         .from_line = edit.range.from.line,
         .from_column = edit.range.from.column,
@@ -63,7 +63,7 @@ auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
       });
 
       lsp_client->SendReqComplete({
-        .text_document_uri = editor.filename,
+        .text_document_uri = *editor.filename,
         .cursor_line = editor.cursor.line,
         .cursor_column = editor.cursor.column
       });
@@ -77,7 +77,7 @@ static
 auto _EdPaste(Editor &editor) -> void
 {
   char *clipboard = SDL_GetClipboardText();
-  editor.Insert(Str::FromCStr(clipboard));
+  editor.Insert(clipboard);
   SDL_free(clipboard);
 }
 
@@ -109,9 +109,9 @@ auto _EdTab(Editor &editor) -> void
     I32 count = editor.doc_info.indent_size - (editor.cursor.column % editor.doc_info.indent_size);
 
     while (count--)
-      editor.Insert(" "_s);
+      editor.Insert(" ");
   } else {
-    editor.Insert("\t"_s);
+    editor.Insert("\t");
   }
 }
 
@@ -169,46 +169,44 @@ auto Editor::Create(LspService &lsp) -> Editor
   editor.buffer = Buffer::Create();
   editor.ts = new TreeSitter();
   editor.is_dirty = false;
-  editor.strbuf = StrBuf::Create(1024);
   _EdNormalizeDocInfo(editor.doc_info);
   return editor;
 }
 
-auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
+auto Editor::CreateFromFile(LspService &lsp, std::string_view filename) -> Editor
 {
   Editor editor = {};
 
   editor.lsp_service = &lsp;
-  editor.strbuf = StrBuf::Create(1024);
-  editor.filename = editor.strbuf.AddStr(filename);
+  editor.filename = new std::string(filename);
 
-  auto file_ = FS_ReadRawFile(filename.ToStdString());
+  auto file_ = FS_ReadRawFile(filename);
 
   if (!file_.has_value()) {
-    Doctor::Fatal("Failed to read file: %s", filename.ToCStr());
+    Doctor::Fatal("Failed to read file: %.*s", (int)filename.size(), filename.data());
   }
 
   auto file = file_.value();
+  std::string_view file_view{(char*)file.data(), file.size()};
 
-  Str file_str = {file.data(), file.size()};
-  editor.doc_info = DocDetect(file_str);
+  editor.doc_info = DocDetect(file_view);
   _EdNormalizeDocInfo(editor.doc_info);
-  std::string conv_str = DocConvToStr(file_str, DocConvDir::READ, editor.doc_info);
+  std::string conv_str = DocConvToStr(file_view, DocConvDir::READ, editor.doc_info);
 
   editor.ts = new TreeSitter();
   editor.buffer = Buffer::Create();
-  editor.buffer.Insert({}, Str::FromStdString(conv_str));
+  editor.buffer.Insert({}, conv_str);
   _EdInvalidateSrc(editor);
 
-  LspClient *lsp_client = editor.lsp_service->GetClient(editor.filename.ToStdString());
+  LspClient *lsp_client = editor.lsp_service->GetClient(*editor.filename);
   if (lsp_client) {
     lsp_client->SendOpenFile({
-      .path = editor.filename,
-      .file = Str::FromStdString(conv_str)
+      .path = *editor.filename,
+      .file = conv_str
     });
   }
 
-  if (FS_GetExtension(editor.filename.ToStdString()) == ".csv") {
+  if (FS_GetExtension(*editor.filename) == ".csv") {
     editor.is_table = true;
   }
 
@@ -217,26 +215,28 @@ auto Editor::CreateFromFile(LspService &lsp, Str filename) -> Editor
 
 void Editor::Save()
 {
-  std::string buf = buffer.GetRange(buffer.GetWholeRange());
-  std::string buf_conv = DocConvToStr(Str::FromStdString(buf), DocConvDir::WRITE, this->doc_info);
-  FS_WriteRawFile(this->filename.ToStdString(), {(U8*)buf_conv.data(), buf_conv.size()});
-  this->is_dirty = false;
+  if (this->filename) {
+    std::string buf = buffer.GetRange(buffer.GetWholeRange());
+    std::string buf_conv = DocConvToStr(buf, DocConvDir::WRITE, this->doc_info);
+    FS_WriteRawFile(*this->filename, {(U8*)buf_conv.data(), buf_conv.size()});
+    this->is_dirty = false;
+  }
 }
 
 void Editor::Destroy()
 {
-  if (this->filename.data != nullptr) {
+  if (this->filename != nullptr) {
     LspClientMsgFile msg = {};
-    msg.path = this->filename;
+    msg.path = *this->filename;
 
-    LspClient *lsp_client = this->lsp_service->GetClient(this->filename.ToStdString());
+    LspClient *lsp_client = this->lsp_service->GetClient(*this->filename);
     if (lsp_client) {
       lsp_client->SendCloseFile(msg);
     }
   }
   buffer.Destroy();
   delete ts;
-  this->strbuf.Destroy();
+  delete this->filename;
 }
 
 bool Editor::Event(SDL_Event &event, ResourcePack &res)
@@ -275,14 +275,14 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       case SDLK_RIGHT: MoveCursor( 1, 0); return true;
       case SDLK_UP:  MoveCursor( 0,-1); return true;
       case SDLK_DOWN:  MoveCursor( 0, 1); return true;
-      case SDLK_RETURN: Insert("\n"_s); return true;
+      case SDLK_RETURN: Insert("\n"); return true;
       case SDLK_BACKSPACE: Remove(); return true;
       case SDLK_TAB: _EdTab(*this); return true;
       }
     }
     break;
   case SDL_EVENT_TEXT_INPUT:
-    Insert(Str::FromCStr(event.text.text));
+    Insert(event.text.text);
     return true;
   case SDL_EVENT_MOUSE_MOTION:
     if (this->is_hovered && event.motion.state & SDL_BUTTON_LMASK && this->table_view) {
@@ -305,12 +305,21 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
   return false;
 }
 
+LspClient *Editor::GetLSP()
+{
+  if (this->filename) {
+    return this->lsp_service->GetClient(*this->filename);
+  }
+
+  return nullptr;
+}
+
 void Editor::MoveCursor(I32 by_x, I32 by_y)
 {
   cursor = buffer.MoveCursor(cursor, by_x, by_y);
 }
 
-void Editor::Insert(Str text)
+void Editor::Insert(std::string_view text)
 {
   EditorEdit edit = {};
   edit.edit_type = LspEditType::INSERT;

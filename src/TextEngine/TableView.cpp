@@ -20,7 +20,7 @@ auto TableView::Update(const StringTable &table, ResourcePack &res) -> void
       std::string value = table.Get(col, row);
       values[id] = value;
 
-      Vector2f size = GetTextSize(res, "font.ui"_s, Str::FromStdString(value));
+      Vector2f size = GetTextSize(res, "font.ui", value);
       size.x += padding*2;
       size.y += padding*2;
       table_layout.Put(Tracked<Vector2f>(id, size));
@@ -53,7 +53,7 @@ auto TableView::Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void
     Rect text_rect = {cell_rect.x+padding, cell_rect.y+padding};
 
     gfx.AddRectLine(0x888888FF, cell_rect);
-    gfx.AddText("font.ui"_s, Str::FromStdString(value), 0xEEEEEEFF, text_rect);
+    gfx.AddText("font.ui", value, 0xEEEEEEFF, text_rect);
   }
   gfx.EndClip();
 }

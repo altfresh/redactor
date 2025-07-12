@@ -96,25 +96,20 @@ auto MsgQue::PacketDel(MsgQuePacket &packet) -> void
   packet.data=nullptr;
 }
 
-auto MsgQue::PacketToStr(MsgQuePacket &packet) -> Str
+auto MsgQue::PacketToStr(MsgQuePacket &packet) -> std::string_view
 {
-  return Str{(U8*)packet.data, packet.size};
+  return {(char*)packet.data, packet.size};
 }
 
-auto MsgQue::PacketFromString(const std::string &packet) -> MsgQuePacket
+auto MsgQue::PacketFromStrNonCopy(std::string_view packet) -> MsgQuePacket
+{
+  return {(U8*)packet.data(), packet.size()};
+}
+
+auto MsgQue::PacketFromStrCopy(std::string_view packet) -> MsgQuePacket
 {
   UZ size = packet.size();
   U8 *data = (U8*)malloc(size);
   memcpy(data, packet.data(), size);
   return MsgQuePacket{data, size};
-}
-
-auto MsgQue::PacketFromStr(Str packet) -> MsgQuePacket
-{
-  return MsgQuePacket{packet.data, packet.size};
-}
-
-auto MsgQue::PacketFromCStr(const char *packet) -> MsgQuePacket
-{
-  return MsgQuePacket{(U8*)packet, strlen(packet)};
 }

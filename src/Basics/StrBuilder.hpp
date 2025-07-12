@@ -12,7 +12,7 @@ struct StrBuilder
   void Destroy();
 
   void Reserve(UZ new_capacity);
-  void Append(Str str);
+  void Append(std::string_view str);
   void Append(U8 ch);
-  Str ToStr();
+  std::string_view ToStr();
 };

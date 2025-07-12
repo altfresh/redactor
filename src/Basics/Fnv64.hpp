@@ -34,10 +34,10 @@ U64 Hash(U64 hash, T data)
   return hash;
 }
 
-constexpr U64 HashStr(U64 hash, Str str)
+constexpr U64 HashStr(U64 hash, std::string_view str)
 {
-  for (UZ i = 0; i < str.size; i++)
-    hash = HashU8(hash, str.data[i]);
+  for (UZ i = 0; i < str.size(); i++)
+    hash = HashU8(hash, str[i]);
   return hash;
 }
 

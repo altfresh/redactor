@@ -4,7 +4,6 @@
 #include "Basics/Defines.hpp"
 #include "Basics/Vec.hpp"
 #include "SDL3/SDL_mutex.h"
-#include <string>
 
 struct MsgQuePacket
 {
@@ -30,9 +29,8 @@ struct MsgQue
   auto Peek(MsgQuePacket &packet) -> bool;
 
   static auto PacketDel(MsgQuePacket &packet) -> void;
-  static auto PacketToStr(MsgQuePacket &packet) -> Str;
+  static auto PacketToStr(MsgQuePacket &packet) -> std::string_view;
 
-  static auto PacketFromString(const std::string &packet) -> MsgQuePacket;
-  static auto PacketFromStr(Str packet) -> MsgQuePacket;
-  static auto PacketFromCStr(const char *packet) -> MsgQuePacket;
+  static auto PacketFromStrNonCopy(std::string_view packet) -> MsgQuePacket;
+  static auto PacketFromStrCopy(std::string_view packet) -> MsgQuePacket;
 };

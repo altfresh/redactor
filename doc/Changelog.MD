@@ -2,6 +2,14 @@
 
 ## [0.5.0]
 
+### Added
+
+- A config file (redactor.toml)
+  * Terminal: Custom command 
+  * Terminal: Custom colorscheme 
+  * UI: Custom fonts 
+  * UI: Custom UI 
+
 ### Improvements
 
 - LSP: Optimize JSON generation
@@ -10,9 +18,14 @@
 
 ### Fixes
 
+- Fix various crashes
 - LSP: Fix invalid cursor positions causing errors
 - LSP: Fix bug with LSP server crashing
 - Terminal: Fix hangup when using ZSH
+
+### Internal
+
+- Removed the `Str` type in favor of `std::string_view`
 
 ## [0.4.0]
 

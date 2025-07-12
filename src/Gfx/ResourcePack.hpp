@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
+#include <string_view>
 
 #include "Basics/Defines.hpp"
 #include "Basics/StrBuf.hpp"
@@ -18,9 +19,9 @@ struct ResPackFile
   bool is_sub_image;
   Rect clip_rect;
   Type type;
-  Str id;
-  Str ref_id;
-  Str path;
+  std::string_view id;
+  std::string_view ref_id;
+  std::string_view path;
   F32 size;
   U64 hash;
   void *data;
@@ -39,8 +40,8 @@ struct ResourcePack
   ResPackFile *files;
   UZ file_count;
 
-  TTF_Font *GetFont(Str id);
-  ResourceImage *GetImage(Str id);
+  TTF_Font *GetFont(std::string_view id);
+  ResourceImage *GetImage(std::string_view id);
 };
 
 struct ResLoader
@@ -50,9 +51,9 @@ struct ResLoader
   static ResLoader Create();
   void Destroy();
 
-  void AddImage(ConstCStr id, ConstCStr path);
-  void AddSubImage(ConstCStr id, ConstCStr ref_id, Rect clip_rect);
-  void AddFont(ConstCStr id, ConstCStr path, F32 size);
+  void AddImage(std::string_view id, std::string_view path);
+  void AddSubImage(std::string_view id, std::string_view ref_id, Rect clip_rect);
+  void AddFont(std::string_view id, std::string_view path, F32 size);
 
   void Load(SDL_Renderer *renderer);
 };

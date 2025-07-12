@@ -42,7 +42,7 @@ struct DocInfo
 // to iterate with normalized line endings
 struct DocConv
 {
-  Str doc;
+  std::string_view doc;
   U64 idx;
   U64 line;
   U64 col;
@@ -51,10 +51,10 @@ struct DocConv
   bool lf_latch;
 };
 
-auto DocConvBegin(Str doc, DocConvDir dir, DocLineEndings line_ending) -> DocConv;
+auto DocConvBegin(std::string_view doc, DocConvDir dir, DocLineEndings line_ending) -> DocConv;
 auto DocConvNext(DocConv &conv) -> U8;
 
-auto DocConvToStr(Str doc, DocConvDir dir, DocInfo info) -> std::string;
+auto DocConvToStr(std::string_view doc, DocConvDir dir, DocInfo info) -> std::string;
 
-auto DocDetect(Str doc) -> DocInfo;
+auto DocDetect(std::string_view doc) -> DocInfo;
 auto DocInfoPrint(DocInfo info) -> void;

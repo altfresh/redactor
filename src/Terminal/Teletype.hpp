@@ -1,6 +1,7 @@
 #pragma once
 #include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
+#include <string>
 
 struct TeletypeImpl;
 
@@ -20,9 +21,9 @@ public:
   }
 
   Teletype(const Teletype &other) = delete;
-  Teletype(I16 w, I16 h);
+  Teletype(const std::vector<std::string> &cmd, I16 w, I16 h);
   inline
-  Teletype() : Teletype(80, 25) {}
+  Teletype() : Teletype({}, 80, 25) {}
   ~Teletype();
   
   constexpr inline

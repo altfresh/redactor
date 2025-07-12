@@ -8,11 +8,10 @@ struct StrBuf
   UZ size;
   UZ capacity;
 
-  static StrBuf Create(UZ Capacity);
-  Str AddCstr(ConstCStr Str);
-  Str AddStr(Str Str);
-  Str AddFormat(ConstCStr Format, ...);
-  Str AddFormatV(ConstCStr Format, va_list Args);
+  static StrBuf Create(UZ capacity);
+  std::string_view AddStr(std::string_view str);
+  std::string_view AddFormatV(ConstCStr format, va_list args);
+  std::string_view AddFormat(ConstCStr format, ...);
   void Reset();
   void Destroy();
 };

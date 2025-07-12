@@ -22,34 +22,21 @@ void StrBuf::Destroy()
   free(data);
 }
 
-Str StrBuf::AddCstr(ConstCStr str)
+std::string_view StrBuf::AddStr(std::string_view str)
 {
-  UZ str_size = strlen(str) + 1;
+  UZ str_size = str.size() + 1;
   UZ at = size;
   if (size + str_size >= capacity) {
     assert(false && "Unhandled: string buffer overflow");
   }
   size += str_size;
 
-  memcpy(data + at, str, str_size);
-  return {data + at, str_size - 1};
+  memcpy(data + at, str.data(), str_size-1);
+  data[at+str_size] = 0;
+  return {(char*)(data + at), str_size-1};
 }
 
-Str StrBuf::AddStr(Str str)
-{
-  UZ str_size = str.size;
-  UZ at = size;
-  if (size + str_size >= capacity) {
-    assert(false && "Unhandled: string buffer overflow");
-  }
-  size += str_size + 1;
-
-  memcpy(data + at, str.data, str_size);
-  data[at + str_size] = '\0';
-  return {data + at, str_size};
-}
-
-Str StrBuf::AddFormatV(ConstCStr fmt, va_list args)
+std::string_view StrBuf::AddFormatV(ConstCStr fmt, va_list args)
 {
   UZ str_length = vsnprintf(NULL, 0, fmt, args);
   if (size + str_length >= capacity) {
@@ -61,14 +48,14 @@ Str StrBuf::AddFormatV(ConstCStr fmt, va_list args)
   vsnprintf((char*)data + size, str_length+1, fmt, args_copy);
   va_end(args_copy);
   size += str_length;
-  return {data + size - str_length, str_length};
+  return {(char*)data + size - str_length, str_length};
 }
 
-Str StrBuf::AddFormat(ConstCStr fmt, ...)
+std::string_view StrBuf::AddFormat(ConstCStr fmt, ...)
 {
   va_list args;
   va_start(args, fmt);
-  Str Result = AddFormatV(fmt, args);
+  std::string_view result = AddFormatV(fmt, args);
   va_end(args);
-  return Result;
+  return result;
 }

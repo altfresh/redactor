@@ -1,5 +1,7 @@
 #include "Doctor/Doctor.hpp"
+#include <codecvt>
 #include <cstddef>
+#include <locale>
 #include <memory>
 #include <utility>
 #include <windows.h>
@@ -51,7 +53,7 @@ struct TeletypeImpl
   
   std::unique_ptr<BYTE[]> attr_list;
 
-  TeletypeImpl(I16 w, I16 h)
+  TeletypeImpl(const std::vector<std::string> &args, I16 w, I16 h)
   {
     if (!CreatePipe(&in_pty, &in_my, NULL, 0)) {
       Doctor::Fatal("TeletypeImpl[Win32]: Failed to open IN pipe");
@@ -66,11 +68,23 @@ struct TeletypeImpl
 
     _InitStartupInfoEx(&siex, attr_list, conpty);
 
-    wchar_t cmdline[] = L"C:\\windows\\system32\\cmd.exe";
+    std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
+
+    std::string cmdline_s;
+    for (auto arg : args) {
+      cmdline_s += arg+" ";
+    }
+
+    std::wstring cmdline = converter.from_bytes(cmdline_s);
+
+    if (args.size() == 0) {
+      cmdline = L"C:\\Windows\\System32\\cmd.exe";
+    }
+
     PROCESS_INFORMATION pif;
     bool is_success = CreateProcessW(
       nullptr,
-      cmdline,
+      cmdline.data(),
       nullptr,
       nullptr,
       FALSE,

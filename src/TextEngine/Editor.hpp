@@ -14,7 +14,7 @@ struct EditorEdit
 {
   LspEditType edit_type;
   BufferRange range;
-  Str value;
+  std::string_view value;
 };
 
 struct Editor
@@ -29,19 +29,20 @@ struct Editor
   bool is_dirty;
   bool is_hovered;
   bool is_scratch;
-  Str filename;
-  StrBuf strbuf;
+  std::string *filename;
   LspService *lsp_service;
   TableView *table_view;
   bool is_table;
 
   static auto Create(LspService &lsp) -> Editor;
-  static auto CreateFromFile(LspService &lsp, Str filename) -> Editor;
+  static auto CreateFromFile(LspService &lsp, std::string_view filename) -> Editor;
   void Destroy();
 
   void Save();
 
-  void Insert(Str text);
+  LspClient *GetLSP();
+
+  void Insert(std::string_view text);
   void Remove();
   bool Event(SDL_Event &event, ResourcePack &resources);
   void MoveCursor(I32 by_x, I32 by_y);
