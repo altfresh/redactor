@@ -6,31 +6,34 @@
 #include <optional>
 #include <span>
 
-auto FS_ResolveVirtualPath(std::filesystem::path path) -> std::string
+namespace FS
+{
+
+auto ResolveVirtualPath(std::filesystem::path path) -> std::string
 {
   return std::filesystem::canonical(path).string();
 }
 
-bool FS_IsDir(std::string_view path)
+bool IsDir(std::string_view path)
 {
   return std::filesystem::is_directory(path);
 }
 
-auto FS_ListDir(std::string_view path) -> std::vector<FsEntry>
+auto ListDir(std::string_view path) -> std::vector<Entry>
 {
-  std::vector<FsEntry> entries;
+  std::vector<Entry> entries;
 
   for (const auto &entry : std::filesystem::directory_iterator(path)) {
-    entries.push_back(FsEntry{
+    entries.push_back(Entry{
       .path = entry.path().string(),
       .is_dir = entry.is_directory()
     });
   }
 
-  return entries;
+  return std::move(entries);
 }
 
-auto FS_ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>
+auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>
 {
   std::string _path{path};
   std::vector<U8> result;
@@ -47,10 +50,29 @@ auto FS_ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>
   result[result.size()-1] = '\0';
   fclose(file);
 
-  return result;
+  return std::move(result);
 }
 
-bool FS_WriteRawFile(std::string_view path, std::span<U8> span)
+auto ReadRawFileString(std::string_view path) -> std::optional<std::string>
+{
+  std::string _path{path};
+  std::string result;
+  FILE *file = fopen(_path.c_str(), "rb");
+  if (!file) {
+    return std::nullopt;
+  }
+
+  fseek(file, 0, SEEK_END);
+  result.resize(ftell(file));
+  fseek(file, 0, SEEK_SET);
+
+  fread(result.data(), 1, result.size(), file);
+  fclose(file);
+
+  return std::move(result);
+}
+
+bool WriteRawFile(std::string_view path, std::span<U8> span)
 {
   std::string _path{path};
   FILE *file = fopen(_path.c_str(), "wb");
@@ -66,8 +88,10 @@ bool FS_WriteRawFile(std::string_view path, std::span<U8> span)
 }
 
 /* TODO: Remove this wrapper */
-auto FS_GetExtension(std::string_view path) -> std::string
+auto GetExtension(std::string_view path) -> std::string
 {
   std::filesystem::path p(path);
   return p.extension().string();
+}
+
 }

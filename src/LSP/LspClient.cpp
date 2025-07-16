@@ -22,7 +22,7 @@ static const char *_COMPLETION_KINDS[] = {
 internal_function
 std::string NormalizePath(std::string_view path)
 {
-  std::string path_str = FS_ResolveVirtualPath(path);
+  std::string path_str = FS::ResolveVirtualPath(path);
 
   for (auto &c : path_str) {
     if (c == '\\') {

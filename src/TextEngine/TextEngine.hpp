@@ -13,6 +13,7 @@ struct TextView
 
 struct TextSeg
 {
+  
   BufferRange range;
   Rgba color;
 };

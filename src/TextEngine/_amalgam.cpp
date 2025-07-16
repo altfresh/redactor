@@ -6,3 +6,4 @@
 #include "TextLayout.cpp"
 #include "DocDetect.cpp"
 #include "TableView.cpp"
+#include "Segmenter.cpp"

@@ -9,6 +9,7 @@
 struct TreeSitter
 {
   TSParser *parser;
+  TSQuery *query;
   std::vector<TextSeg> segs;
 
   TreeSitter(const TreeSitter &other) = delete;

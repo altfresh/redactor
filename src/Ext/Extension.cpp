@@ -7,12 +7,12 @@ void ExtHost::LoadDirectory(std::string_view path)
 {
   Doctor::LogInfo("Loading extensions from: %.*s", (int)path.size(), path.data());
 
-  if (!FS_IsDir(path)) {
+  if (!FS::IsDir(path)) {
     Doctor::LogError("Not a directory: %.*s", (int)path.size(), path.data());
     return;
   }
 
-  std::vector<FsEntry> entries = FS_ListDir(path);
+  std::vector<FS::Entry> entries = FS::ListDir(path);
 
   if (entries.size() == 0) {
     Doctor::LogInfo("The extensions directory (%.*s) is empty.", (int)path.size(), path.data());
@@ -26,16 +26,14 @@ void ExtHost::LoadDirectory(std::string_view path)
     }
 
     auto toml_path = entry.path + "/extension.toml";
-    auto toml_file_ = FS_ReadRawFile(toml_path);
-    if (!toml_file_.has_value()) {
+    auto toml_file = FS::ReadRawFileString(toml_path);
+    if (!toml_file.has_value()) {
       Doctor::LogError("No extension.toml file found in extension: %s", entry.path.c_str());
       continue;
     }
-
-    auto toml_file = toml_file_.value();
-
+ 
     char error_buf[256];
-    toml_table_t *toml = toml_parse((char*)toml_file.data(), error_buf, sizeof(error_buf));
+    toml_table_t *toml = toml_parse((char*)toml_file->c_str(), error_buf, sizeof(error_buf));
 
     if (toml == nullptr) {
       Doctor::LogError("Failed to parse extension.toml file: %s", error_buf);

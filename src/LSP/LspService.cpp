@@ -17,7 +17,7 @@ auto _LspServiceLaunchOrGet(LspService &service, const LspLaunch &launch) -> Lsp
 
 auto LspService::GetClient(const std::string &path) -> LspClient*
 {
-  auto ext = FS_GetExtension(path);
+  auto ext = FS::GetExtension(path);
   if (ext.empty()) {
     return nullptr; // No extension found
   }

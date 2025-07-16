@@ -22,46 +22,6 @@ struct DrawInfo
   Rect text_view_box;
 };
 
-struct BufferRangeIter
-{
-  Buffer *buffer;
-  BufferRange range;
-  I32 line;
-};
-
-auto BriBegin(BufferRange range, Buffer &buffer) -> BufferRangeIter
-{
-  BufferRangeIter result = {};
-  result.buffer = &buffer;
-  result.range = range;
-  result.line = range.from.line;
-  return result;
-}
-
-auto BriGoing(BufferRangeIter &bri) -> bool
-{
-  return bri.line <= bri.range.to.line;
-}
-
-auto BriNext(BufferRangeIter &bri) -> BufferRange
-{
-  BufferRange result;
-
-  if (bri.line > bri.range.to.line)
-    return {};
-
-  if (bri.line == bri.range.from.line)
-    result = bri.buffer->GetPostRange(bri.range.from);
-  else if (bri.line == bri.range.from.line)
-    result = bri.buffer->GetPreRange(bri.range.to);
-  else
-    result = bri.buffer->GetPostRange({bri.line, 0});
-
-  bri.line++;
-
-  return result;
-}
-
 int GetCharWidth(ResourcePack &res, std::string_view font_id, U32 chr)
 {
   TTF_Font *font = res.GetFont(font_id);

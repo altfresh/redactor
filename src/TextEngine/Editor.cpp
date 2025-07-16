@@ -182,7 +182,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) 
   this->file_target.is_file = true;
   this->file_target.filename = filename;
 
-  auto file = FS_ReadRawFile(filename);
+  auto file = FS::ReadRawFile(filename);
 
   if (!file.has_value()) {
     Doctor::Fatal("Failed to read file: %.*s", (int)filename.size(), filename.data());
@@ -205,7 +205,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) 
     });
   }
 
-  if (FS_GetExtension(filename) == ".csv") {
+  if (FS::GetExtension(filename) == ".csv") {
     this->is_table = true;
   }
 }
@@ -215,7 +215,7 @@ bool Editor::Save()
   if (this->file_target.is_file) {
     std::string buf = buffer.GetRange(buffer.GetWholeRange());
     std::string buf_conv = DocConvToStr(buf, DocConvDir::WRITE, this->doc_info);
-    FS_WriteRawFile(this->file_target.filename, {(U8*)buf_conv.data(), buf_conv.size()});
+    FS::WriteRawFile(this->file_target.filename, {(U8*)buf_conv.data(), buf_conv.size()});
     this->is_dirty = false;
     return true;
   }

@@ -1,7 +1,10 @@
 #include "Treesitter.hpp"
-#include "Doctor/Doctor.hpp"
 #include "Ext/HighlightScopes.hpp"
+#include "Doctor/Doctor.hpp"
+#include "Redactor/FS.hpp"
+#include "TextEngine/BufferRangeIter.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/Segmenter.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
 
@@ -11,61 +14,75 @@ const TSLanguage *tree_sitter_cpp(void);
 static
 auto _TS_TypeToColor(const TreeSitter &ts, const HighlightScopes &hl, std::string_view node_type) -> Rgba
 {
-  std::string scope = "editor.cpp."+std::string(node_type);
+  std::string scope = "editor.scope."+std::string(node_type);
 
   return hl.GetOr(hl.Map(scope), { 0xFFFFFFFF }).color;
 }
 
-static
-auto _TS_TokenizeRec(const TreeSitter &ts, const HighlightScopes &hl, std::vector<TextSeg> &segs, TSNode node) -> void
+auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf, U64 size, std::vector<TextSeg> &segs, TSTree *tree) -> void
 {
-  if (ts_node_child_count(node) > 0) {
-    for (I32 i = 0; i < ts_node_child_count(node); i++) {
-      _TS_TokenizeRec(ts, hl, segs, ts_node_child(node, i));
+  Segmenter seg(size);
+
+  TSQueryCursor *query_cursor = ts_query_cursor_new();
+  ts_query_cursor_exec(query_cursor, ts.query, ts_tree_root_node(tree));
+  TSQueryMatch match;
+  while (ts_query_cursor_next_match(query_cursor, &match)) {
+    for (uint32_t i=0; i<match.capture_count; i++) {
+      U32 length;
+      auto name = ts_query_capture_name_for_id(ts.query, match.captures[i].index, &length);
+
+      seg.Paint(
+        ts_node_start_byte(match.captures[i].node),
+        ts_node_end_byte(match.captures[i].node),
+        _TS_TypeToColor(ts, hl, {name, length})
+      );
     }
-  } else {
-    TSPoint from = ts_node_start_point(node);
-    TSPoint to = ts_node_end_point(node);
-
-    TextSeg token = {};
-    token.range.from.column = from.column;
-    token.range.from.line = from.row;
-    token.range.to.column = to.column;
-    token.range.to.line = to.row;
-    token.color = _TS_TypeToColor(ts, hl, ts_node_type(node));
-
-    // Insert a blank before last one
-    {
-      TextSeg &last = segs.back();
-      BufferRange range = {last.range.to, token.range.from};
-
-      if (!Buffer::RangeEmpty(range)) {
-        // HACK!
-        if (range.from.line != range.to.line) {
-          range.from.line = range.to.line;
-          range.from.column = 0;
-          segs.push_back({range, 0xFFFFFFFF});
-        } else {
-          segs.push_back({range, 0xFFFFFFFF});
-        }
-      }
-    }
-
-    segs.push_back(token);
   }
-}
+  ts_query_cursor_delete(query_cursor);
 
-auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, std::vector<TextSeg> &segs, TSTree *tree) -> void
-{
   segs.clear();
-  segs.push_back({});
-  _TS_TokenizeRec(ts, hl, segs, ts_tree_root_node(tree));
+  std::vector<Segmenter::Segment> segmenter_segments = seg.GetSegments();
+
+  BufferByteIter bit{};
+
+  for (auto &segment : segmenter_segments) {
+    if (segment.id == 0) {
+      segment.id = 0xFFFFFFFF;
+    }
+
+    BufferCurs from = bit.cursor;
+    for (UZ i=0; i<segment.size; i++)
+      buf.NextByteIter(bit);
+    BufferCurs to = bit.cursor;
+
+    BufferRangeIter bri({from, to}, buf);
+    while (bri.Going()) {
+      segs.push_back(TextSeg{
+        .range = bri.Next(),
+        .color = Rgba(segment.id),
+      });
+    }
+  }
 }
 
 TreeSitter::TreeSitter()
 {
   parser = ts_parser_new();
   ts_parser_set_language(parser, tree_sitter_cpp());
+
+  auto file = FS::ReadRawFileString("../extensions/treesitter/cpp/highlights.scm");
+  if (!file.has_value()) {
+    Doctor::Fatal("Failed to open highlighter scheme");
+  }
+
+  U32 query_error_offset;
+  TSQueryError query_error;
+  printf("%s\n", file->c_str());
+  TSQuery *query = ts_query_new(ts_parser_language(parser), file->c_str(), file->size(), &query_error_offset, &query_error);
+  if (query == nullptr) {
+    Doctor::Fatal("Query parsing error: %s %d:%d\n", file->c_str()+query_error_offset, query_error_offset, query_error);
+  }
+  this->query = query;
 }
 
 TreeSitter::~TreeSitter()
@@ -78,7 +95,7 @@ auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEd
   std::string buf_data = buf.GetRange(buf.GetWholeRange());
 
   TSTree *tree = ts_parser_parse_string(parser, NULL, buf_data.data(), buf_data.size());
-  _TS_Tokenize(*this, hl, segs, tree);
+  _TS_Tokenize(*this, hl, buf, buf_data.size(), segs, tree);
   ts_tree_delete(tree);
 }
 

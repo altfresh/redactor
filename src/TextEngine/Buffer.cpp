@@ -1,6 +1,7 @@
-#include <string.h>
-#include <stdlib.h>
-#include <stdint.h>
+#include <cstring>
+#include <cstdlib>
+#include <string>
+#include <cassert>
 #include "Basics/Utf8.hpp"
 #include "Buffer.hpp"
 
@@ -270,7 +271,7 @@ auto Buffer::GetRange(BufferRange range) const -> std::string
   if (overline) 
     buf += '\n';
 
-  return buf;
+  return std::move(buf);
 }
 
 auto Buffer::GetChar(BufferCurs at) const -> int 
@@ -302,6 +303,20 @@ auto Buffer::Create() -> Buffer
   Buffer buffer = { 0 };
   _BufInsertLine(buffer, 0);
   return buffer;
+}
+
+auto Buffer::NextByteIter(BufferByteIter &iter) const -> void
+{
+  if (iter.index_for_line < lines[iter.cursor.line].size) {
+    iter.index_for_line += 1;
+    iter.cursor.column += 1;
+  } else {
+    if (iter.cursor.line+1 < line_count) {
+      iter.index_for_line = 0;
+      iter.cursor.line++;
+      iter.cursor.column = 0;
+    }
+  }
 }
 
 auto Buffer::MoveCursor(BufferCurs cursor, I32 hor, I32 ver) const -> BufferCurs 

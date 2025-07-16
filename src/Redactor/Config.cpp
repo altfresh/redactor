@@ -28,13 +28,13 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
 {
   Config result;
 
-  auto file = FS_ReadRawFile(path);
+  auto file = FS::ReadRawFileString(path);
   if (!file.has_value()) {
     return "couldn't open "+std::string(path);
   }
 
   char errbuf[1024];
-  toml_table_t *toml = toml_parse((char*)file->data(), errbuf, sizeof errbuf);
+  toml_table_t *toml = toml_parse((char*)file->c_str(), errbuf, sizeof errbuf);
 
   if (toml == nullptr) {
     return "toml error "+std::string(errbuf);

@@ -51,13 +51,13 @@ auto _AddNode(FileTree &tree, FileTree::ID parent, std::filesystem::path path, b
 static
 auto _OpenDir(FileTree &tree, FileTree::ID parent_id, std::string_view path) -> FileTree::ID
 {
-  if (!FS_IsDir(path)) {
+  if (!FS::IsDir(path)) {
     return 0;
   }
 
   FileTree::ID my_id = _AddNode(tree, parent_id, path, true);
 
-  std::vector<FsEntry> list = FS_ListDir(path);
+  std::vector<FS::Entry> list = FS::ListDir(path);
   for (auto &entry : list) {
     FileTree::ID node;
     

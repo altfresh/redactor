@@ -1,6 +1,8 @@
 #pragma once
 
-#include "Basics/Defines.hpp"
+#include "Basics/Types.hpp"
+#include <string_view>
+#include <string>
 
 struct BufferCurs
 {
@@ -20,6 +22,12 @@ struct BufferLine
   UZ size;
   // UTF8 Length
   UZ length;
+};
+
+struct BufferByteIter
+{
+  IZ index_for_line;
+  BufferCurs cursor;
 };
 
 struct Buffer
@@ -42,6 +50,8 @@ struct Buffer
   auto GetChar(BufferCurs at) const -> I32;
   auto LineLength(I32 line) const -> I32;
   auto CursorLineOffset(BufferCurs cursor) const -> I32;
+ 
+  auto NextByteIter(BufferByteIter &iter) const -> void;
 
   auto GetWholeRange() const -> BufferRange;
   auto GetEndCursor() const -> BufferCurs;
