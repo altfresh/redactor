@@ -1,7 +1,8 @@
 #pragma once
 
 #include <functional>
-#include "Basics/Defines.hpp"
+#include "Basics/Types.hpp"
+#include "Basics/Math.hpp"
 
 struct ScreenCache
 {

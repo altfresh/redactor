@@ -1,6 +1,7 @@
 #include "TextEngine.hpp"
-#include "Basics/Defines.hpp"
 #include "Gfx/ResourcePack.hpp"
+#include <optional>
+#include <cassert>
 
 #define LINE_HEIGHT_SCALE   1.5
 #define LINE_NUMBER_PADDING 10
@@ -157,11 +158,11 @@ CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, 
   return result;
 }
 
-auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vector2f point) -> Option<BufferCurs>
+auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vector2f point) -> std::optional<BufferCurs>
 {
   SDL_FPoint sdl_point = point;
   if (!SDL_PointInRectFloat(&sdl_point, &info.view_box)) {
-    return Option<BufferCurs>::No();
+    return std::nullopt;
   }
 
   point.x -= draw_info.text_view_box.x;
@@ -173,7 +174,7 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
   I32 line_x = 0;
 
   if (line_y < 0 || line_y >= info.buffer.line_count)
-    return Option<BufferCurs>::No();
+    return std::nullopt;
 
   // TODO: Maybe do a binary search.
   while (view_x < point.x && line_x < info.buffer.lines[line_y].length && info.buffer.GetChar({line_y, line_x})) {
@@ -181,7 +182,7 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
     line_x++;
   }
 
-  return Option<BufferCurs>::Ok({line_y, line_x});
+  return BufferCurs{line_y, line_x};
 }
 
 F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
@@ -219,7 +220,11 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
 
   gfx.BeginClip(info.view_box);
 
-  gfx.AddRect(0xFFFFFF22, {info.view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2, info.view_box.y, 1, info.view_box.h});
+  auto style_border = info.hl.GetOr(info.hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
+  auto style_line = info.hl.GetOr(info.hl.Map("editor.gutter.text"), { 0xFFFFFFAA });
+  auto style_cursor  = info.hl.GetOr(info.hl.Map("editor.cursor"), { 0x8888FFFF });
+
+  gfx.AddRect(style_border.color, {info.view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2, info.view_box.y, 1, info.view_box.h});
 
   for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
     // Draw line number
@@ -231,7 +236,7 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
     char line_num_buf[32];
     SDL_itoa(l + 1, line_num_buf, 10);
 
-    DrawTextAligned(gfx, res, info.font_id, line_num_buf, 0xFFFFFFAA, {x, y, w, h}, 1.0, 0.5);
+    DrawTextAligned(gfx, res, info.font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
   }
   
   if (info.segs.size() > 0) {
@@ -263,12 +268,12 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
 
   CursorScr cursor_scr = MapCur2Scr(info, res, draw_info, info.cursor);
 
-  gfx.AddRect(0x8888FFFF, {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0});
+  gfx.AddRect(style_cursor.color, {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0});
 
   gfx.EndClip();
 }
 
-Option<BufferCurs> TxtViewMap(TextViewInfo &info, ResourcePack &res, Vector2f point)
+std::optional<BufferCurs> TxtViewMap(TextViewInfo &info, ResourcePack &res, Vector2f point)
 {
   DrawInfo draw_info = GetDrawInfo(info, res);
   return MapPoint2Cur(info, res, draw_info, point);

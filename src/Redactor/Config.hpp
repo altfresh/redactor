@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/Defines.hpp"
+#include "Ext/HighlightScopes.hpp"
 #include "Terminal/TermColor.hpp"
 #include <string>
 #include <string_view>
@@ -23,5 +24,6 @@ struct Config
   auto Load(std::string_view path) -> std::variant<Config, Error>;
 
   auto GetTermColorscheme() -> std::variant<TermColorscheme, Error>;
+  auto GetHighlightScopes() -> HighlightScopes;
 };
 

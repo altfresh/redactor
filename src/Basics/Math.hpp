@@ -50,8 +50,54 @@ struct Vector2x
   }
 };
 
-struct Vector2f : Vector2x<F32> {
+struct Vector2f : public Vector2x<F32>
+{
   operator SDL_FPoint() const { return {x, y}; };
 };
 
-struct Vector2i : Vector2x<I64> {};
+struct Vector2i : public Vector2x<I64>
+{
+
+};
+
+struct Rect : public SDL_FRect 
+{
+  constexpr
+  Rect Inflate(F32 by)
+  {
+    return Rect{x-by, y-by, w+by*2, h+by*2};
+  }
+};
+
+namespace Math
+{
+
+template <typename T>
+T Min(T value, T min)
+{
+  return value < min ? value : min;
+}
+
+template <typename T>
+T Max(T value, T max)
+{
+  return value > max ? value : max;
+}
+
+template <typename T>
+T Clamp(T value, T min, T max)
+{
+  if (value < min) {
+    return min;
+  } else if (value > max) {
+    return max;
+  }
+  return value;
+}
+
+static inline constexpr bool InArrayBounds(UZ value, UZ length)
+{
+  return value < length;
+}
+
+};

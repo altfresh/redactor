@@ -1,6 +1,6 @@
 ui_scale = 1.25
 # you can put a custom terminal command
-# terminal_cmd = ["powershell"]
+terminal_cmd = ["powershell"]
 font_ui = "assets/uifont.ttf"
 font_code = "assets/d2coding.ttf"
 
@@ -25,3 +25,22 @@ font_code = "assets/d2coding.ttf"
 "terminal.light_cyan"       = "#77FFFF"
 "terminal.light_magenta"    = "#FFFF77"
 "terminal.light_white"      = "#FFFFFF"
+
+"editor.cpp.primitive_type"  = "#7777FF"
+"editor.cpp.type_identifier" = "#7777FF"
+"editor.cpp.identifier"      = "#BBBBBB"
+"editor.cpp.string_content"  = "#EEEEBB"
+"editor.cpp.number_literal"  = "#77FFFF"
+"editor.cpp.const"           = "#FF77FF" 
+"editor.cpp.for"             = "#FF77FF" 
+"editor.cpp.typedef"         = "#FF77FF" 
+"editor.cpp.struct"          = "#FF77FF" 
+"editor.cpp.comment"         = "#888888"
+"editor.cpp.#define"         = "#FFAAFF"
+"editor.cpp.#include"        = "#FFAAFF"
+
+"editor.gutter.border"       = "#2a6b4f"
+"editor.gutter.text"         = "#BBBBBB"
+"editor.cursor"              = "#8888FF"
+
+"editor.background"          = "#0c3624"

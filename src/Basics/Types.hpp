@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
+#include <cstddef>
 
 typedef int8_t I8;
 typedef int16_t I16;
@@ -14,6 +14,7 @@ typedef uint32_t U32;
 typedef uint64_t U64;
 
 typedef size_t UZ;
+typedef intptr_t IZ;
 
 typedef float F32;
 typedef double F64;
@@ -23,7 +24,4 @@ typedef I32 Rune;
 typedef char *CStr;
 typedef const char *ConstCStr;
 
-template <typename T>
-using Closure = std::function<T>;
-
-#pragma once
+typedef uint32_t Rgba;

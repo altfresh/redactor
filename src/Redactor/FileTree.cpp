@@ -1,7 +1,7 @@
 #include "FileTree.hpp"
 #include "FS.hpp"
 #include "Doctor/Doctor.hpp"
-#include <assert.h>
+#include <cassert>
 
 static
 auto _GetNode(FileTree &tree, FileTree::ID id) -> FileTree::Node*

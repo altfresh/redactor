@@ -78,13 +78,13 @@ void ScreenCache::AddCommand(U64 hash, Rect rect)
   }
 }
 
-void ScreenCache::Swap(Closure<void(U64 hash, Rect rect)> CallBack)
+void ScreenCache::Swap(std::function<void(U64 hash, Rect rect)> callback)
 {
   for (U64 cell_y = 0; cell_y < cells_y; cell_y++) {
     for (U64 cell_x = 0; cell_x < cells_x; cell_x++) {
       U64 cell_index = cell_y * cells_x + cell_x;
       if (hashes_curr[cell_index] != hashes_prev[cell_index]) {
-        CallBack(hashes_curr[cell_index], {(F32)cell_x * CELL_SIZE, (F32)cell_y * CELL_SIZE, CELL_SIZE, CELL_SIZE});
+        callback(hashes_curr[cell_index], {(F32)cell_x * CELL_SIZE, (F32)cell_y * CELL_SIZE, CELL_SIZE, CELL_SIZE});
       }
     }
   }

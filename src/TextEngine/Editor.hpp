@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Ext/HighlightScopes.hpp"
 #include "LSP/LspClient.hpp"
 #include "LSP/LspService.hpp"
 #include "TextEngine/Buffer.hpp"
@@ -17,6 +18,12 @@ struct EditorEdit
   std::string_view value;
 };
 
+struct EditorFileTarget
+{
+  bool is_file;
+  std::string filename;
+};
+
 struct Editor
 {
   Buffer buffer;
@@ -24,21 +31,25 @@ struct Editor
   F32 target_scroll;
   TextView view;
   Rect rect;
-  TreeSitter *ts;
   DocInfo doc_info;
   bool is_dirty;
   bool is_hovered;
-  bool is_scratch;
-  std::string *filename;
-  LspService *lsp_service;
-  TableView *table_view;
+  EditorFileTarget file_target;
+  TableView *table_view=nullptr;
   bool is_table;
 
-  static auto Create(LspService &lsp) -> Editor;
-  static auto CreateFromFile(LspService &lsp, std::string_view filename) -> Editor;
-  void Destroy();
+  TreeSitter ts;
+  LspService &lsp_service;
+  HighlightScopes &hl;
 
-  void Save();
+  Editor(const Editor &other) = delete;
+
+  Editor(LspService &lsp, HighlightScopes &hl);
+  Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename);
+
+  ~Editor();
+
+  bool Save();
 
   LspClient *GetLSP();
 

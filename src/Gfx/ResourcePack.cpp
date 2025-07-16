@@ -2,6 +2,7 @@
 #include "Doctor/Doctor.hpp"
 #include "Basics/Fnv64.hpp"
 #include <SDL3_image/SDL_image.h>
+#include <string>
 
 #define MAX_FILES 1024
 

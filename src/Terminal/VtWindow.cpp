@@ -1,5 +1,5 @@
 #include "VtWindow.hpp"
-#include "Basics/Defines.hpp"
+#include "Basics/Mem.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Terminal/TermColor.hpp"
 #include <cassert>

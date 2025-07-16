@@ -1,5 +1,7 @@
 #include "Vec.hpp"
-#include <assert.h>
+#include <cassert>
+#include <cstdlib>
+#include <cstring>
 
 static UZ _RoundUpToPowerOf2(UZ number)
 {
@@ -31,7 +33,6 @@ static void _ResizeUp(Vec_Impl *impl)
     impl->capacity *= 2;
   }
 
-  
   void *temp = realloc(impl->ptr, impl->capacity*impl->size_of);
   if (temp == nullptr) {
     assert(false && "Vec: realloc failed");

@@ -4,7 +4,8 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <string_view>
 
-#include "Basics/Defines.hpp"
+#include "Basics/Types.hpp"
+#include "Basics/Math.hpp"
 #include "Basics/StrBuf.hpp"
 
 struct ResPackFile 

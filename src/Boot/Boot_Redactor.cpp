@@ -1,35 +1,38 @@
-#include "Redactor/Config.hpp"
-#include "SDL3/SDL_messagebox.h"
-#include "Terminal/TermColor.hpp"
-#include <variant>
-#define SDL_MAIN_USE_CALLBACKS 1
-#include "Ext/Extension.hpp"
-#include "LSP/LspService.hpp"
-#include "Basics/MsgQue.hpp"
-#include "SDL3/SDL_dialog.h"
-#include "SDL3/SDL_events.h"
-#include "SDL3/SDL_keycode.h"
-#include "SDL3/SDL_log.h"
-#include "SDL3/SDL_render.h"
-#include "SDL3/SDL_video.h"
-#include "Terminal/TerminalUI.hpp"
-#include "UI/Builder.hpp"
-#include "UI/Focus.hpp"
-#include "UI/Layout.hpp"
+#include <cstdio>
+#include <cassert>
 #include <cstdlib>
-#include <locale.h>
+#include <clocale>
+#include <variant>
+
+#define SDL_MAIN_USE_CALLBACKS 1
+#include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
 #include <SDL3_image/SDL_image.h>
+#include <SDL3/SDL_dialog.h>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_keycode.h>
+#include <SDL3/SDL_log.h>
+#include <SDL3/SDL_render.h>
+#include <SDL3/SDL_video.h>
+
+#include "Ext/HighlightScopes.hpp"
+#include "Redactor/Config.hpp"
+#include "Terminal/TermColor.hpp"
+#include "Ext/Extension.hpp"
+#include "LSP/LspService.hpp"
+#include "Basics/MsgQue.hpp"
+#include "Terminal/TerminalUI.hpp"
+#include "UI/Builder.hpp"
+#include "UI/Focus.hpp"
+#include "UI/Layout.hpp"
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
-#include <assert.h>
 #include "Redactor/FileTree.hpp"
 #include "Doctor/Doctor.hpp"
 #include "TextEngine/Editor.hpp"
 #include "TextEngine/DocDetect.hpp"
-#include <cstdio>
 
 enum class SidebarViewKind
 {
@@ -62,7 +65,7 @@ struct App
   FileTree *file_tree;
   ExtHost *ext_host;
 
-  Editor editor;
+  Editor *editor;
 
   F32 scale;
   F32 font_scale;
@@ -70,6 +73,7 @@ struct App
   LspService *lsp_service;
   TerminalUI *terminal_ui;
   Config *config;
+  HighlightScopes *hl;
 
   bool show_term;
 };
@@ -267,7 +271,7 @@ void PutSidebarView(App *app, UiBuilder &ui, SidebarViewKind view)
     break;
   case SidebarViewKind::DOCTOR:
     ui.SetPadding(10, 10);
-    lsp_client = app->editor.GetLSP();
+    lsp_client = app->editor->GetLSP();
     // print lsp diagnostics
     if (!lsp_client || lsp_client->diagnostics.empty()) {
       ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
@@ -282,7 +286,7 @@ void PutSidebarView(App *app, UiBuilder &ui, SidebarViewKind view)
     break;
   case SidebarViewKind::AUTOCOMPLETE:
     ui.SetPadding(10, 10);
-    lsp_client = app->editor.GetLSP();
+    lsp_client = app->editor->GetLSP();
     // print lsp completions
     if (!lsp_client || lsp_client->completions.empty()) {
       ui.MediaText("font.ui", "No completions available", 0xFFFFFFFF);
@@ -444,7 +448,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     exit(1);
   }
 
-  app->editor = Editor::Create(*app->lsp_service);
+  app->hl = new HighlightScopes(app->config->GetHighlightScopes());
+  app->editor = new Editor(*app->lsp_service, *app->hl);
   app->terminal_ui = new TerminalUI(app->config->terminal_cmd, std::get<TermColorscheme>(term_colorscheme_result));
 
   SDL_SetWindowHitTest(app->sdl_window, HitTest, app);
@@ -493,14 +498,16 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
   }
 
   if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_S && event->key.mod & SDL_KMOD_CTRL) {
-    app->editor.Save();
+    if (!app->editor->Save()) {
+      /* TODO: Handle if file saving didn't work */ 
+    }
   }
 
   if (app->show_term) {
     if (!app->terminal_ui->Event(*event))
-      app->editor.Event(*event, app->res.pack);
+      app->editor->Event(*event, app->res.pack);
   } else {
-    app->editor.Event(*event, app->res.pack);
+    app->editor->Event(*event, app->res.pack);
   }
 
 
@@ -527,8 +534,8 @@ static void FlushOpenFileQueue(App *app)
 {
   MsgQuePacket packet;
   while (app->open_file_que.Peek(packet)) {
-    app->editor.Destroy();
-    app->editor = Editor::CreateFromFile(*app->lsp_service, MsgQue::PacketToStr(packet));
+    delete app->editor;
+    app->editor = new Editor(*app->lsp_service, *app->hl, MsgQue::PacketToStr(packet));
     MsgQue::PacketDel(packet);
   }
 }
@@ -651,23 +658,23 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
             ui.BeginRow();
               ui.SetDims(ui.DimProp(0.5f), ui.DimAuto());
-              if (app->editor.is_table) {
+              if (app->editor->is_table) {
                 if (PutButton(&ui, "Table View")) {
-                  app->editor.ToggleTableView(app->res.pack);
+                  app->editor->ToggleTableView(app->res.pack);
                 }
               }
 
               ui.Spring(1);
 
-              if (app->editor.filename == NULL) {
+              if (!app->editor->file_target.is_file) {
                 ui.MediaText("font.ui", "<scratch>", 0xFFFFFFFF);
               } else {
-                ui.MediaText("font.ui", *app->editor.filename, 0xFFFFFFFF);
+                ui.MediaText("font.ui", app->editor->file_target.filename, 0xFFFFFFFF);
               }
               
               ui.Spring(1);
               
-              if (app->editor.is_dirty) {
+              if (app->editor->is_dirty) {
                 ui.MediaText("font.ui", "(Modified)", 0xFFFFFFFF);
               }
             ui.End();
@@ -677,7 +684,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             ui.BeginRow();
               ui.SetID("editor");
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-              ui.SetColor(0x222222FF);
+              ui.SetColor(app->hl->GetOr(app->hl->Map("editor.background"), {0x222222FF}).color);
               ui.SetBorder(0, 0, 0, 0x444444FF);
             ui.End();
             ui.BeginRow();
@@ -709,7 +716,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             ui.SetPadding(3, 3);
             ui.SetColor(0x333333FF);
             ui.SetBorder(0x444444FF, 0, 0, 0);
-            switch (app->editor.doc_info.line_ending) {
+            switch (app->editor->doc_info.line_ending) {
             case DocLineEndings::CR:
               ui.MediaText("font.ui", "CR", 0xCCCCCCFF);
               break;
@@ -724,14 +731,14 @@ SDL_AppResult SDL_AppIterate(void *appstate)
               break;
             }
             ui.MediaText("font.ui", "  |  ", 0xCCCCCCFF);
-            switch (app->editor.doc_info.indent_style) {
+            switch (app->editor->doc_info.indent_style) {
             case DocIndentStyle::TABS:
               ui.MediaText("font.ui", "TABS", 0xCCCCCCFF);
               break;
             case DocIndentStyle::SPACES:
               {
                 char buf[32];
-                snprintf(buf, 32, "SPACES %u", app->editor.doc_info.indent_size);
+                snprintf(buf, 32, "SPACES %u", app->editor->doc_info.indent_size);
                 ui.MediaText("font.ui", buf, 0xCCCCCCFF);
               }
               break;
@@ -741,7 +748,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             }
             ui.MediaText("font.ui", "  |  ", 0xCCCCCCFF);
             char buf[32];
-            snprintf(buf, 32, "line: %u | col: %u", app->editor.cursor.line+1, app->editor.cursor.column+1);
+            snprintf(buf, 32, "line: %u | col: %u", app->editor->cursor.line+1, app->editor->cursor.column+1);
             ui.MediaText("font.ui", buf, 0xCCCCCCFF);
           ui.End();
         ui.End();
@@ -766,9 +773,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     AddCommandFromLayoutResult(&gfx, obj);
 
     if (obj->element->id == "editor") {
-      app->editor.is_hovered = app->focus.IsHovered(obj->element->hash);
-      app->editor.SetRect(obj->rect);
-      app->editor.Draw(gfx, app->res.pack);
+      app->editor->is_hovered = app->focus.IsHovered(obj->element->hash);
+      app->editor->SetRect(obj->rect);
+      app->editor->Draw(gfx, app->res.pack);
     }
 
     if (app->show_term && obj->element->id == "term") {

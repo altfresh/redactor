@@ -3,9 +3,10 @@
 #include <filesystem>
 #include <optional>
 #include <span>
-#include <stdbool.h>
-#include <stddef.h>
-#include "Basics/Defines.hpp"
+#include <cstdbool>
+#include <cstddef>
+
+#include "Basics/Types.hpp"
 
 struct FsEntry
 {

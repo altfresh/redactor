@@ -1,6 +1,8 @@
 #pragma once
 
-#include "Basics/Defines.hpp"
+#include "Basics/Types.hpp"
+#include <string_view>
+#include <vector>
 #include <filesystem>
 
 struct FileTree

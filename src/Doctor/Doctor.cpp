@@ -3,6 +3,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <cstdarg>
 
 using namespace Doctor;
 
@@ -61,7 +62,7 @@ void Doctor::Fatal(const char *fmt, ...)
   exit(1);
 }
 
-void Doctor::IterLogs(Closure<void(const Log &log)> CallBack)
+void Doctor::IterLogs(std::function<void(const Log &log)> CallBack)
 {
   /* this function doesn't do anything right now as I'm not storing logs */
 }
@@ -71,7 +72,7 @@ void Doctor::Deinit()
   /* for now does nothing */
 }
 
-void Doctor::Profile(const char *name, Closure<void()> CallBack)
+void Doctor::Profile(const char *name, std::function<void()> CallBack)
 {
   auto start = std::chrono::high_resolution_clock::now();
   CallBack();

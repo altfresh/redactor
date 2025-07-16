@@ -1,9 +1,10 @@
 /* multi-thread message queue */
 #pragma once
 
-#include "Basics/Defines.hpp"
+#include "Basics/Types.hpp"
 #include "Basics/Vec.hpp"
 #include "SDL3/SDL_mutex.h"
+#include <string_view>
 
 struct MsgQuePacket
 {

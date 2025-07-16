@@ -1,5 +1,6 @@
 #pragma once
-#include "Basics/Defines.hpp"
+#include <string>
+#include <vector>
 
 struct Ext
 {

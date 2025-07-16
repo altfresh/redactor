@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.0]
+
+### Added
+- Config for editor backgrounds
+- Config for tree-sitter scope colors
+
 ## [0.5.0]
 
 ### Added

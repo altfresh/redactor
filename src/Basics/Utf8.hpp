@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Basics/Defines.hpp"
+#include <string_view>
+#include "Basics/Types.hpp"
 
 namespace Utf8
 {

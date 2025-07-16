@@ -1,5 +1,6 @@
 #include "Editor.hpp"
 #include "Buffer.hpp"
+#include "Ext/HighlightScopes.hpp"
 #include "Ext/Treesitter.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "LSP/LspClient.hpp"
@@ -23,7 +24,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .view_box = editor.rect,
     .buffer = editor.buffer,
     .cursor = editor.cursor,
-    .segs = editor.ts->GetSegments(),
+    .hl = editor.hl,
+    .segs = editor.ts.GetSegments()
   };
 
   return view;
@@ -32,7 +34,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 static
 auto _EdInvalidateSrc(Editor &editor) -> void
 {
-  editor.ts->Edit(editor.buffer, {/*TODO*/});
+  editor.ts.Edit(editor.hl, editor.buffer, {/*TODO*/});
   editor.is_dirty = true;
 }
 
@@ -50,24 +52,21 @@ auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
     break;
   }
 
-  if (editor.filename != nullptr) {
-    LspClient *lsp_client = editor.lsp_service->GetClient(*editor.filename);
-    if (lsp_client) {
-      lsp_client->SendEditFile({
-        .path = *editor.filename,
-        .edit = edit.value,
-        .from_line = edit.range.from.line,
-        .from_column = edit.range.from.column,
-        .to_line = edit.range.to.line,
-        .to_column = edit.range.to.column,
-      });
+  if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
+    lsp_client->SendEditFile({
+      .path = editor.file_target.filename,
+      .edit = edit.value,
+      .from_line = edit.range.from.line,
+      .from_column = edit.range.from.column,
+      .to_line = edit.range.to.line,
+      .to_column = edit.range.to.column,
+    });
 
-      lsp_client->SendReqComplete({
-        .text_document_uri = *editor.filename,
-        .cursor_line = editor.cursor.line,
-        .cursor_column = editor.cursor.column
-      });
-    }
+    lsp_client->SendReqComplete({
+      .text_document_uri = editor.file_target.filename,
+      .cursor_line = editor.cursor.line,
+      .cursor_column = editor.cursor.column
+    });
   }
 
   _EdInvalidateSrc(editor);
@@ -162,81 +161,78 @@ auto _EdNormalizeDocInfo(DocInfo &info) -> void
   }
 }
 
-auto Editor::Create(LspService &lsp) -> Editor
+Editor::Editor(LspService &lsp, HighlightScopes &hl)
+  : lsp_service(lsp), hl(hl)
 {
-  Editor editor = {};
-  editor.lsp_service = &lsp;
-  editor.buffer = Buffer::Create();
-  editor.ts = new TreeSitter();
-  editor.is_dirty = false;
-  _EdNormalizeDocInfo(editor.doc_info);
-  return editor;
+  this->buffer = Buffer::Create();
+  this->cursor = {};
+  this->target_scroll = 0;
+  this->view = {};
+  this->rect = {};
+  this->doc_info = {};
+  _EdNormalizeDocInfo(doc_info);
+  this->is_dirty = false;
+  this->is_hovered = false;
+  this->file_target.is_file = false;
+  this->is_table = false;
 }
 
-auto Editor::CreateFromFile(LspService &lsp, std::string_view filename) -> Editor
+Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) : Editor(lsp, hl)
 {
-  Editor editor = {};
+  this->file_target.is_file = true;
+  this->file_target.filename = filename;
 
-  editor.lsp_service = &lsp;
-  editor.filename = new std::string(filename);
+  auto file = FS_ReadRawFile(filename);
 
-  auto file_ = FS_ReadRawFile(filename);
-
-  if (!file_.has_value()) {
+  if (!file.has_value()) {
     Doctor::Fatal("Failed to read file: %.*s", (int)filename.size(), filename.data());
   }
 
-  auto file = file_.value();
-  std::string_view file_view{(char*)file.data(), file.size()};
+  std::string_view file_view{(char*)file->data(), file->size()};
 
-  editor.doc_info = DocDetect(file_view);
-  _EdNormalizeDocInfo(editor.doc_info);
-  std::string conv_str = DocConvToStr(file_view, DocConvDir::READ, editor.doc_info);
+  this->doc_info = DocDetect(file_view);
+  _EdNormalizeDocInfo(this->doc_info);
+  std::string conv_str = DocConvToStr(file_view, DocConvDir::READ, this->doc_info);
 
-  editor.ts = new TreeSitter();
-  editor.buffer = Buffer::Create();
-  editor.buffer.Insert({}, conv_str);
-  _EdInvalidateSrc(editor);
+  this->buffer.Insert({}, conv_str);
+  _EdInvalidateSrc(*this);
 
-  LspClient *lsp_client = editor.lsp_service->GetClient(*editor.filename);
+  LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
   if (lsp_client) {
     lsp_client->SendOpenFile({
-      .path = *editor.filename,
+      .path = filename,
       .file = conv_str
     });
   }
 
-  if (FS_GetExtension(*editor.filename) == ".csv") {
-    editor.is_table = true;
+  if (FS_GetExtension(filename) == ".csv") {
+    this->is_table = true;
   }
-
-  return editor;
 }
 
-void Editor::Save()
+bool Editor::Save()
 {
-  if (this->filename) {
+  if (this->file_target.is_file) {
     std::string buf = buffer.GetRange(buffer.GetWholeRange());
     std::string buf_conv = DocConvToStr(buf, DocConvDir::WRITE, this->doc_info);
-    FS_WriteRawFile(*this->filename, {(U8*)buf_conv.data(), buf_conv.size()});
+    FS_WriteRawFile(this->file_target.filename, {(U8*)buf_conv.data(), buf_conv.size()});
     this->is_dirty = false;
+    return true;
   }
+  return false;
 }
 
-void Editor::Destroy()
+Editor::~Editor()
 {
-  if (this->filename != nullptr) {
-    LspClientMsgFile msg = {};
-    msg.path = *this->filename;
-
-    LspClient *lsp_client = this->lsp_service->GetClient(*this->filename);
+  if (this->file_target.is_file) {
+    LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
     if (lsp_client) {
-      lsp_client->SendCloseFile(msg);
+      lsp_client->SendCloseFile({
+        .path = this->file_target.filename,
+      });
     }
   }
   buffer.Destroy();
-  delete ts;
-  delete this->filename;
 }
 
 bool Editor::Event(SDL_Event &event, ResourcePack &res)
@@ -296,8 +292,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     if (event.button.button == SDL_BUTTON_LEFT) {
       auto vi = _EdGetViewInfo(*this);
       auto result = TxtViewMap(vi, res, {event.button.x, event.button.y});
-      if (result.ok)
-        cursor = result.value;
+      if (result.has_value())
+        cursor = *result;
       return true;
     }
   }
@@ -307,8 +303,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
 
 LspClient *Editor::GetLSP()
 {
-  if (this->filename) {
-    return this->lsp_service->GetClient(*this->filename);
+  if (this->file_target.is_file) {
+    return this->lsp_service.GetClient(this->file_target.filename);
   }
 
   return nullptr;

@@ -1,5 +1,6 @@
 #include "Config.hpp"
 #include "Basics/Defines.hpp"
+#include "Ext/HighlightScopes.hpp"
 #include "Redactor/FS.hpp"
 #include "Terminal/TermColor.hpp"
 #include "toml.h"
@@ -137,6 +138,18 @@ auto Config::GetTermColorscheme() -> std::variant<TermColorscheme, Error>
       error += k+", ";
     }
     return error;
+  }
+
+  return result;
+}
+
+
+auto Config::GetHighlightScopes() -> HighlightScopes
+{
+  HighlightScopes result;
+  
+  for (auto [k, v] : this->colorscheme) {
+    result.Register(k, {.color = v});
   }
 
   return result;

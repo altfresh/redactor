@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Defines.hpp"
+#include <string_view>
+#include "Types.hpp"
 
 struct StrBuilder
 {

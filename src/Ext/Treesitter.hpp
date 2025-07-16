@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Ext/HighlightScopes.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TextEdit.hpp"
 #include "TextEngine/TextEngine.hpp"
@@ -15,6 +16,6 @@ struct TreeSitter
   TreeSitter();
   ~TreeSitter();
   /* TODO: for now */
-  auto Edit(const Buffer &buf, const TextEdit &edit) -> void;
+  auto Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void;
   auto GetSegments() const -> const std::vector<TextSeg> &;
 };

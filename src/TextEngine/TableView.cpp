@@ -2,7 +2,6 @@
 #include "Gfx/ResourcePack.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "UI/Layout.hpp"
-#include "Doctor/Doctor.hpp"
 #include <unordered_map>
 
 auto TableView::Update(const StringTable &table, ResourcePack &res) -> void

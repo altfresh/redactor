@@ -1,5 +1,6 @@
 #include "StringTable.hpp"
-#include "Basics/Defines.hpp"
+#include "Basics/Types.hpp"
+#include "Basics/Math.hpp"
 
 auto StringTable::Get(int col, int row) const -> std::string
 {

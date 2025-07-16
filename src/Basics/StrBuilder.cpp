@@ -1,7 +1,7 @@
 #include "StrBuilder.hpp"
-#include <assert.h>
-#include <stdlib.h>
-#include <string.h>
+#include <cassert>
+#include <cstdlib>
+#include <cstring>
 
 #define STR_BUILDER_DEFAULT_CAPACITY 1024
 

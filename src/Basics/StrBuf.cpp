@@ -2,6 +2,8 @@
 #include <assert.h>
 #include <cstdlib>
 #include <cstdio>
+#include <cstdarg>
+#include <cstring>
 
 StrBuf StrBuf::Create(UZ capacity)
 {

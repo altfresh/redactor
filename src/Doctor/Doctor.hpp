@@ -1,5 +1,6 @@
 #pragma once
-#include "Basics/Defines.hpp"
+#include <functional>
+#include <string_view>
 
 namespace Doctor
 {
@@ -26,8 +27,8 @@ void LogWarning(const char *msg, ...);
 [[noreturn]]
 void Fatal(const char *msg, ...);
 
-void Profile(const char *name, Closure<void()> callback);
+void Profile(const char *name, std::function<void()> callback);
 
-void IterLogs(Closure<void(const Log &log)> callback);
+void IterLogs(std::function<void(const Log &log)> callback);
 
 };
