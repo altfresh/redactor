@@ -1,0 +1,60 @@
+#include "Basics/MsgQue.hpp"
+#include "Ext/Extension.hpp"
+#include "Gfx/Graphics.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "LSP/LspService.hpp"
+#include "Redactor/Config.hpp"
+#include "Redactor/FileTree.hpp"
+#include "SDL3/SDL_render.h"
+#include "SDL3/SDL_video.h"
+#include "SDL3_ttf/SDL_ttf.h"
+#include "Terminal/TerminalUI.hpp"
+#include "TextEngine/Editor.hpp"
+#include "UI/Focus.hpp"
+
+enum class SidebarViewKind
+{
+  NONE,
+  FILE_TREE,
+  DOCTOR,
+  AUTOCOMPLETE,
+  EXTENSIONS
+};
+
+struct Redactor
+{
+  SDL_Window *sdl_window=nullptr;
+  SDL_Renderer *sdl_renderer=nullptr;
+  TTF_TextEngine *sdl_textengine=nullptr;
+
+  GfxRenderer gfx;
+  ResLoader res;
+
+  FocusManager focus;
+
+  SidebarViewKind sidebar_view=SidebarViewKind::NONE;
+
+  MsgQue open_file_que;
+
+  U64 titlebar_hash=0;
+
+  std::optional<FileTree> file_tree;
+  ExtHost ext_host;
+
+  Editor *editor=nullptr;
+
+  F32 scale=1.0;
+  F32 font_scale=1.0;
+
+  LspService *lsp_service=nullptr;
+  TerminalUI *terminal_ui=nullptr;
+  Config config;
+  HighlightScopes hl;
+
+  bool show_term=false;
+
+  Redactor(std::span<char*> args);
+  auto Frame() -> SDL_AppResult;
+  auto Event(SDL_Event &event) -> SDL_AppResult;
+  ~Redactor();
+};

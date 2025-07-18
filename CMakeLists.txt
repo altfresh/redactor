@@ -62,9 +62,9 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/tree-sitter/lib/include
 )
 
-if (CMAKE_BUILD_TYPE STREQUAL "Debug")
-  target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
-endif()
+# if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+#   target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
+# endif()
 
 if(EMSCRIPTEN)
   set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")

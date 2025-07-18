@@ -3,17 +3,14 @@
 #include "SDL3/SDL_mutex.h"
 #include <cstring>
 
-auto MsgQue::New() -> MsgQue
+MsgQue::MsgQue()
 {
-  auto que=MsgQue{};
-  que.mux=SDL_CreateMutex();
-  que.sema=SDL_CreateSemaphore(0);
-  que.packets=Vec<MsgQuePacket>::Create();
-  que.is_alive=true;
-  return que;
+  mux = SDL_CreateMutex();
+  sema = SDL_CreateSemaphore(0);
+  is_alive = true;
 }
 
-auto MsgQue::Del() -> void
+void MsgQue::Del()
 {
   if (!this->is_alive) {
     return;
@@ -26,29 +23,25 @@ auto MsgQue::Del() -> void
   this->mux = nullptr;
   SDL_DestroySemaphore(this->sema);
   this->sema = nullptr;
-
-  for (UZ i = 0; i < this->packets.Count(); i++) {
-    MsgQue::PacketDel(this->packets.Get(i));
-  }
-
-  this->packets.Destroy();
 }
 
-auto MsgQue::Send(MsgQuePacket packet) -> void
+auto MsgQue::Send(PacketView packet) -> void
 {
   if (!this->is_alive) {
     return;
   }
   SDL_LockMutex(this->mux);
-  void *data=malloc(packet.size);
-  memcpy(data, packet.data, packet.size);
-  packet.data=data;
-  this->packets.Append(packet);
+  
+  Packet p;
+  p.resize(packet.size_bytes());
+  memcpy(p.data(), packet.data(), packet.size_bytes());
+  this->packets.push(p);
+
   SDL_SignalSemaphore(this->sema);
   SDL_UnlockMutex(this->mux);
 }
 
-auto MsgQue::Wait(MsgQuePacket &packet) -> bool
+auto MsgQue::Wait(Packet &packet) -> bool
 {
   if (!this->is_alive) {
     return false;
@@ -56,12 +49,11 @@ auto MsgQue::Wait(MsgQuePacket &packet) -> bool
 
   SDL_WaitSemaphore(this->sema);
   SDL_LockMutex(this->mux);
-  if (this->packets.Count() == 0) {
+  if (this->packets.empty()) {
     Doctor::Fatal("MsgQue: Semaphore says there's a message, but no");
   }
-  MsgQuePacket msg = this->packets.Get(0);
-  this->packets.Remove(0);
-  packet = msg;
+  packet = std::move(this->packets.front());
+  this->packets.pop();
   SDL_UnlockMutex(this->mux);
   return true;
 }
@@ -71,45 +63,20 @@ auto MsgQue::IsAlive() -> bool
   return this->is_alive;
 }
 
-auto MsgQue::Peek(MsgQuePacket &packet) -> bool
+auto MsgQue::Peek(Packet &packet) -> bool
 {
   if (!this->is_alive) {
     return false;
   }
 
   SDL_LockMutex(this->mux);
-  if (this->packets.Count() == 0) {
+  if (this->packets.empty()) {
     SDL_UnlockMutex(this->mux);
     return false;
   }
-  MsgQuePacket msg = this->packets.Get(0);
-  this->packets.Remove(0);
+  Packet msg = this->packets.front();
+  this->packets.pop();
   packet = msg;
   SDL_UnlockMutex(this->mux);
   return true;
-}
-
-auto MsgQue::PacketDel(MsgQuePacket &packet) -> void
-{
-  free(packet.data);
-  packet.size=0;
-  packet.data=nullptr;
-}
-
-auto MsgQue::PacketToStr(MsgQuePacket &packet) -> std::string_view
-{
-  return {(char*)packet.data, packet.size};
-}
-
-auto MsgQue::PacketFromStrNonCopy(std::string_view packet) -> MsgQuePacket
-{
-  return {(U8*)packet.data(), packet.size()};
-}
-
-auto MsgQue::PacketFromStrCopy(std::string_view packet) -> MsgQuePacket
-{
-  UZ size = packet.size();
-  U8 *data = (U8*)malloc(size);
-  memcpy(data, packet.data(), size);
-  return MsgQuePacket{data, size};
 }

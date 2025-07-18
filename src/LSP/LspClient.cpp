@@ -281,7 +281,6 @@ auto LspClient::Update() -> void
     } else {
       HandleMethod(*this, rpc_msg);
     }
-    this->json_rpc.MsgDel(rpc_msg);
   }
 }
 

@@ -1,9 +1,9 @@
 #include "Doctor/Doctor.hpp"
+#include "Basics/Types.hpp"
 #include <codecvt>
 #include <cstddef>
 #include <locale>
 #include <memory>
-#include <utility>
 #include <windows.h>
 
 /* https://devblogs.microsoft.com/commandline/windows-command-line-introducing-the-windows-pseudo-console-conpty/ */
@@ -48,6 +48,7 @@ struct TeletypeImpl
   HANDLE in_my;
   HANDLE out_my;
 
+  PROCESS_INFORMATION pif;
   HPCON conpty;
   STARTUPINFOEXW siex={};
   
@@ -81,7 +82,6 @@ struct TeletypeImpl
       cmdline = L"C:\\Windows\\System32\\cmd.exe";
     }
 
-    PROCESS_INFORMATION pif;
     bool is_success = CreateProcessW(
       nullptr,
       cmdline.data(),
@@ -135,6 +135,9 @@ struct TeletypeImpl
 
   ~TeletypeImpl()
   {
+    if (TerminateProcess(pif.hProcess, 0) == FALSE) {
+      Doctor::LogWarning("TeletypeImpl[Win32]: Failed to terminate the process.");
+    }
     CloseHandle(in_pty);
     CloseHandle(out_pty);
     CloseHandle(in_my);

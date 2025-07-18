@@ -14,11 +14,16 @@ struct JsonRpcMsg
     RESPONSE
   };
 
-  Kind kind;
+  Kind kind=JsonRpcMsg::Kind::REQUEST;
   std::string method;
   cJSON *json = nullptr; // The full JSON object
   cJSON *params = nullptr;
   cJSON *error = nullptr;
+
+  inline
+  JsonRpcMsg() {};
+  JsonRpcMsg(const JsonRpcMsg &&other) = delete;
+  ~JsonRpcMsg();
 };
 
 struct JsonRpcId
@@ -90,8 +95,6 @@ struct JsonRpc
     other.shared = nullptr;
     other.thread = nullptr;
   }
-
-  auto MsgDel(JsonRpcMsg &msg) -> void;
 
   auto Lock() -> void;
   auto Unlock() -> void;

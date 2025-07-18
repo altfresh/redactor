@@ -8,8 +8,17 @@
 #include "SDL3/SDL_iostream.h"
 #include "SDL3/SDL_thread.h"
 #include "SDL3/SDL_timer.h"
+#include "SDL3/SDL_process.h"
+#include "cJSON.h"
 #include <sstream>
 #include <string>
+
+JsonRpcMsg::~JsonRpcMsg()
+{
+  if (json) {
+    cJSON_Delete(json);
+  }
+}
 
 struct JsonRpcHdr
 {
@@ -194,12 +203,12 @@ static auto JsonRpcThreadHandler(void *data) -> int
   Doctor::LogInfo("JsonRpc: starting");
 
   while(rpc->msg_in.IsAlive()) {
-    MsgQuePacket packet;
+    MsgQue::Packet packet;
     while (rpc->msg_in.Peek(packet)) {
       UZ bytes_written = 0;
 
-      while (bytes_written<packet.size) {
-        bytes_written += SDL_WriteIO(in_stream, (U8*)packet.data+bytes_written, packet.size-bytes_written);
+      while (bytes_written<  packet.size()) {
+        bytes_written += SDL_WriteIO(in_stream, packet.data()+bytes_written, packet.size()-bytes_written);
         auto io_status = SDL_GetIOStatus(in_stream);
         if (io_status != SDL_IO_STATUS_READY && io_status != SDL_IO_STATUS_NOT_READY) {
           Doctor::LogError("IO Error: (%d) %s", io_status, SDL_GetError());
@@ -207,8 +216,6 @@ static auto JsonRpcThreadHandler(void *data) -> int
         }
         SDL_Delay(1);
       }
-
-      MsgQue::PacketDel(packet);
     }
 
     std::vector<U8> data;
@@ -254,7 +261,7 @@ void JsonRpcFlush(JsonRpc &json_rpc)
 
   JsonRpcRestartThread(json_rpc);
   for (auto &payload : json_rpc.pending) {
-    MsgQuePacket packet = MsgQue::PacketFromStrNonCopy(payload.message);
+    MsgQue::PacketView packet = {(U8*)payload.message.data(), payload.message.size()};
     Doctor::LogInfo("Sending: %s", payload.method.c_str());
     json_rpc.shared->msg_in.Send(packet);
   }
@@ -290,8 +297,6 @@ JsonRpc::JsonRpc(std::vector<std::string> args)
   this->shared->is_command_valid = true;
   this->shared->is_thread_alive = false;
   this->shared->args = std::move(args);
-  this->shared->msg_in = MsgQue::New();
-  this->shared->msg_out = MsgQue::New();
   JsonRpcRestartThread(*this);
 }
 
@@ -306,11 +311,6 @@ JsonRpc::~JsonRpc()
   }
 }
 
-auto JsonRpc::MsgDel(JsonRpcMsg &msg) -> void
-{
-  cJSON_Delete(msg.json);
-}
-
 auto JsonRpc::Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void
 {
   this->pending.push_back({method, JsonRpcMakePacket(*this, kind, method, writer)});
@@ -321,7 +321,7 @@ auto JsonRpc::SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &wri
 {
   JsonRpcRestartThread(*this);
   std::string payload = JsonRpcMakePacket(*this, kind, method, writer);
-  MsgQuePacket packet = MsgQue::PacketFromStrNonCopy(payload);
+  MsgQue::PacketView packet = {(U8*)payload.data(), payload.size()};
   this->shared->msg_in.Send(packet);
 }
 
@@ -341,16 +341,14 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
   JsonRpcRestartThread(*this);
 
   cJSON *json;
-  req = {};
  
   {
-    MsgQuePacket packet;
+    MsgQue::Packet packet;
     if (!this->shared->msg_out.Peek(packet)) {
       return false;
     }
     
-    json = cJSON_ParseWithLength((const char*)packet.data, packet.size);
-    MsgQue::PacketDel(packet);
+    json = cJSON_ParseWithLength((const char*)packet.data(), packet.size());
     if (!json) {
       return false;
     }

@@ -1,5 +1,6 @@
 #include "Config.hpp"
 #include "Basics/Defines.hpp"
+#include "Doctor/Doctor.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Redactor/FS.hpp"
 #include "Terminal/TermColor.hpp"
@@ -26,6 +27,8 @@ std::optional<Rgba> ParseHex(std::string_view hex)
 
 auto Config::Load(std::string_view path) -> std::variant<Config, Error>
 {
+  Doctor::LogInfo("Loading config from: %.*s\n", (int)path.size(), path.data());
+
   Config result;
 
   auto file = FS::ReadRawFileString(path);
