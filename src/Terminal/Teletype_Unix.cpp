@@ -1,8 +1,19 @@
 #include "Terminal/Teletype.hpp"
 #include "Doctor/Doctor.hpp"
-#include <pty.h>
+
+#if defined(__APPLE__)
+  #include <util.h>  // macOS/BSD
+#elif defined(__linux__)
+  #include <pty.h>   // Linux
+#else
+  #error "Unsupported platform"
+#endif
+
 #include <poll.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
+
+extern char **environ;
 
 struct TeletypeImpl
 {
@@ -11,8 +22,8 @@ struct TeletypeImpl
 
   TeletypeImpl(const std::vector<std::string> &args__, I16 w, I16 h)
   {
-    if (w<0) w=0;
-    if (h<0) h=0;
+    if (w < 0) w = 0;
+    if (h < 0) h = 0;
 
     struct winsize ws = {(U16)h, (U16)w, 0, 0};
     if (openpty(&master_fd, &slave_fd, nullptr, nullptr, &ws) < 0) {
@@ -22,27 +33,25 @@ struct TeletypeImpl
 
     std::vector<std::string> args = args__;
 
-    if (args.size() == 0) {
-      args.push_back(getenv("SHELL") ? getenv("SHELL") : "/bin/sh");
+    if (args.empty()) {
+      const char *shell = getenv("SHELL");
+      args.push_back(shell ? shell : "/bin/sh");
     }
 
-    /* TODO: just... bad... */
-    char **args_ = (char**)malloc(sizeof(char*)*(args.size()+1));  
+    char **args_ = (char**)malloc(sizeof(char*) * (args.size() + 1));
     size_t i = 0;
-    for (auto &arg : args) {
-      char *s = (char*)malloc(arg.size()+1);
-      memcpy(s, arg.data(), arg.size()+1);
+    for (const auto &arg : args) {
+      char *s = strdup(arg.c_str());
       args_[i++] = s;
     }
-    args_[i++]=0;
+    args_[i] = nullptr;
 
     int p = fork();
-    if (p == 0) {
+    if (p == 0) {  // child
       close(master_fd);
-
       setsid();
       if (ioctl(slave_fd, TIOCSCTTY, NULL) == -1) {
-        Doctor::Fatal("TeletypeImpl[Unix] !ioctl(TIOCSCTTY)");
+        Doctor::Fatal("TeletypeImpl[Unix] ioctl(TIOCSCTTY) failed");
       }
 
       dup2(slave_fd, 0);
@@ -51,25 +60,17 @@ struct TeletypeImpl
       close(slave_fd);
 
       execve(args_[0], args_, environ);
-
-      for (size_t i=0; args_[i]; i++) {
-        free(args_[i]);
-      }
-      free(args_);
+      Doctor::Fatal("TeletypeImpl[Unix] execve failed");
     }
 
-    for (size_t i=0; args_[i]; i++) {
-      free(args_[i]);
-    }
+    // Cleanup child arg memory in parent
+    for (size_t j = 0; j < i; j++) free(args_[j]);
     free(args_);
   }
 
   auto Resize(I16 w, I16 h) -> void
   {
-    if (w<0) w=0;
-    if (h<0) h=0;
-
-    struct winsize ws = {(U16)h, (U16)w, 0, 0};
+    struct winsize ws = {(U16)std::max(w, I16(0)), (U16)std::max(h, I16(0)), 0, 0};
     if (ioctl(master_fd, TIOCSWINSZ, &ws) < 0) {
       Doctor::Fatal("TeletypeImpl[Unix]: Failed to resize PTY");
     }
@@ -77,27 +78,19 @@ struct TeletypeImpl
 
   auto Read(UZ n, U8 *b) -> std::pair<bool, UZ>
   {
-    struct pollfd fds[1] {};
-    fds[0].fd = master_fd;
-    fds[0].events = POLLIN;
-
-    if (poll(fds, 1, 0) != 1) {
-      return {true, 0};
-    }
+    struct pollfd fds[1] = {{ master_fd, POLLIN, 0 }};
+    if (poll(fds, 1, 0) != 1) return {true, 0};
 
     ssize_t size = read(master_fd, b, n);
-    if (size == -1) {
-      return {false, 0};
-    }
-    return {true, size};
+    if (size == -1) return {false, 0};
+    return {true, static_cast<UZ>(size)};
   }
 
   auto Write(UZ n, U8 *b) -> std::pair<bool, UZ>
   {
     ssize_t size = write(master_fd, b, n);
-    if (size == -1) {
-      return {false, 0};
-    }
-    return {true, size};
+    if (size == -1) return {false, 0};
+    return {true, static_cast<UZ>(size)};
   }
 };
+
