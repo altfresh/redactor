@@ -1,7 +1,6 @@
 #include "LspService.hpp"
 #include <unordered_map>
-#include "Doctor/Doctor.hpp"
-#include "Redactor/FS.hpp"
+#include "Basics/FS.hpp"
 
 auto _LspServiceLaunchOrGet(LspService &service, const LspLaunch &launch) -> LspClient*
 {

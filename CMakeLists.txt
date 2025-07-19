@@ -21,6 +21,7 @@ set(CMAKE_CXX_STANDARD 20)
 
 add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
+add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
 
 # SDL3, SDL3_ttf, SDL3_image: use system packages
 find_package(SDL3 REQUIRED CONFIG)
@@ -82,13 +83,14 @@ else()
 endif()
 
 set(COMMON_LIBRARIES
-  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp cJSON)
+  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown cJSON)
 
 if(WIN32)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:tree-sitter-cpp> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
+  x_copy_file($<TARGET_FILE:tree-sitter-markdown> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)

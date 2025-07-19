@@ -24,6 +24,11 @@ auto ListDir(std::string_view path) -> std::vector<Entry>
   std::vector<Entry> entries;
 
   for (const auto &entry : std::filesystem::directory_iterator(path)) {
+    /* TODO: hack */
+    if (std::filesystem::is_symlink(entry)) {
+      continue;
+    }
+
     entries.push_back(Entry{
       .path = entry.path().string(),
       .is_dir = entry.is_directory()

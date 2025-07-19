@@ -26,6 +26,8 @@ struct BufferLine
 
 struct BufferByteIter
 {
+  bool started;
+  IZ remaining_for_column;
   IZ index_for_line;
   BufferCurs cursor;
 };

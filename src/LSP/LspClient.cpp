@@ -7,10 +7,16 @@
 #include "cJSON.h"
 #include <cstdio>
 #include <string>
-#include "Redactor/FS.hpp"
+#include "Basics/FS.hpp"
 #ifndef _WIN32
 #include <unistd.h>
 #endif
+
+internal_function
+Doctor::LogContext _LSPAt()
+{
+  return Doctor::At("LSP");
+}
 
 static const char *_COMPLETION_KINDS[] = {
   "Text", "Method", "Function", "Constructor", "Field", "Variable", "Class",
@@ -52,7 +58,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     reader.GetObject([&](JsonReader obj) {
       std::string uri;
       obj.Key("uri").GetString(uri);
-      Doctor::LogInfo("LSP: Received diagnostics for %s", uri.c_str());
+      _LSPAt().Info("Received diagnostics for %s", uri.c_str());
       obj.Key("diagnostics").GetArray([&](JsonReader diagnostics_obj) {
         diagnostics_obj.GetObject([&](JsonReader diag) {
           std::string msg;
@@ -62,7 +68,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           diag.Key("range").Key("end").Key("line").GetUZ(line_end);
 
           if (line_start > line_end) {
-            Doctor::LogError("LSP: Invalid diagnostic range (%zu > %zu)", line_start, line_end);
+            _LSPAt().Error("LSP: Invalid diagnostic range (%zu > %zu)", line_start, line_end);
             return;
           }
 
@@ -83,14 +89,14 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
       return;
     }
   } else if (rpc_msg.method == "textDocument/completion") {
-    Doctor::LogInfo("Got completion");
+    _LSPAt().Info("Got completion");
     cJSON *item = nullptr;
     if (cJSON_IsArray(rpc_msg.params)) {
       item = rpc_msg.params->child;
     } else if (cJSON_IsObject(rpc_msg.params)) {
       item = cJSON_GetObjectItem(rpc_msg.params, "items")->child;
     } else {
-      Doctor::LogError("LSP: Invalid completion item");
+      _LSPAt().Error("LSP: Invalid completion item");
       return;
     }
 
@@ -119,7 +125,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           }
         }
       } else {
-        Doctor::LogError("LSP: Invalid completion item");
+        _LSPAt().Error("LSP: Invalid completion item");
       }
 
       item = item->next;
@@ -227,7 +233,7 @@ auto LspClient::SendCloseFile(const LspClientMsgFile &msg) -> void
 
 LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
 {
-  Doctor::LogInfo("LSP: Initializing LSP client");
+  _LSPAt().Info("LSP: Initializing LSP client");
 
   /* initiate handshake */
   int pid = getpid();
@@ -267,17 +273,17 @@ auto LspClient::Update() -> void
 {
   JsonRpcMsg rpc_msg;
   while (this->json_rpc.Recv(rpc_msg)) {
-    Doctor::LogInfo("LSP: Received RPC message: %s", rpc_msg.method.c_str());
+    _LSPAt().Info("LSP: Received RPC message: %s", rpc_msg.method.c_str());
     
-    if (0) {
+#if 0
       char *msg = cJSON_PrintUnformatted(rpc_msg.json);
-      Doctor::LogInfo("LSP: Received message: %s", msg);
+      _LSPAt().Info("LSP: Received message: %s", msg);
       cJSON_free(msg);
-    }
+#endif
 
     if (rpc_msg.error != nullptr) {
       cJSON *msg = cJSON_GetObjectItem(rpc_msg.error, "message");
-      Doctor::LogError("LSP: Received error: %s", cJSON_GetStringValue(msg));
+      _LSPAt().Error("LSP: Received error: %s", cJSON_GetStringValue(msg));
     } else {
       HandleMethod(*this, rpc_msg);
     }

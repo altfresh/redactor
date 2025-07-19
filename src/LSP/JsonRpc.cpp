@@ -13,6 +13,11 @@
 #include <sstream>
 #include <string>
 
+Doctor::LogContext _RPCAt()
+{
+  return Doctor::At("_RPC");
+}
+
 JsonRpcMsg::~JsonRpcMsg()
 {
   if (json) {
@@ -138,7 +143,7 @@ auto JsonRpcReadPacket(SDL_IOStream *stream, JsonRpcHdr &header, std::vector<U8>
   std::vector<U8> header_data;
   if (!IoReadUntil(stream, "\r\n\r\n", header_data)) {
     if (header_data.size() > 0) {
-      Doctor::LogError("JsonRpc: IO Error: %d '%.*s' %s",
+      _RPCAt().Error("JsonRpc: IO Error: %d '%.*s' %s",
         (int)header_data.size(),
         (int)header_data.size(),
         header_data.data(),
@@ -148,12 +153,12 @@ auto JsonRpcReadPacket(SDL_IOStream *stream, JsonRpcHdr &header, std::vector<U8>
   }
 
   if (!JsonRpcHdrParse(header_data, header)) {
-    Doctor::LogError("JsonRpc: Header parsing error");
+    _RPCAt().Error("JsonRpc: Header parsing error");
     return false;
   }
 
   if (!IoReadN(stream, data, header.content_length)) {
-    Doctor::LogError("JsonRpc: IO error: %s", SDL_GetError());
+    _RPCAt().Error("JsonRpc: IO error: %s", SDL_GetError());
     return false;
   }
 
@@ -178,7 +183,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
   if (proc==nullptr) {
     rpc->is_thread_alive = false;
     rpc->is_command_valid = false;
-    Doctor::LogError("Can't create IO process: %s", SDL_GetError());
+    _RPCAt().Error("Can't create IO process: %s", SDL_GetError());
     return 1;
   }
 
@@ -187,7 +192,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
     SDL_KillProcess(proc, true);
     SDL_DestroyProcess(proc);
     rpc->is_thread_alive = false;
-    Doctor::LogError("Can't open IO in-stream: %s", SDL_GetError());
+    _RPCAt().Error("Can't open IO in-stream: %s", SDL_GetError());
     return 1;
   }
 
@@ -196,11 +201,11 @@ static auto JsonRpcThreadHandler(void *data) -> int
     SDL_KillProcess(proc, true);
     SDL_DestroyProcess(proc);
     rpc->is_thread_alive = false;
-    Doctor::LogError("Can't open IO out-stream: %s", SDL_GetError());
+    _RPCAt().Error("Can't open IO out-stream: %s", SDL_GetError());
     return 1;
   }
 
-  Doctor::LogInfo("JsonRpc: starting");
+  _RPCAt().Info("JsonRpc: starting");
 
   while(rpc->msg_in.IsAlive()) {
     MsgQue::Packet packet;
@@ -211,7 +216,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
         bytes_written += SDL_WriteIO(in_stream, packet.data()+bytes_written, packet.size()-bytes_written);
         auto io_status = SDL_GetIOStatus(in_stream);
         if (io_status != SDL_IO_STATUS_READY && io_status != SDL_IO_STATUS_NOT_READY) {
-          Doctor::LogError("IO Error: (%d) %s", io_status, SDL_GetError());
+          _RPCAt().Error("IO Error: (%d) %s", io_status, SDL_GetError());
           break;
         }
         SDL_Delay(1);
@@ -227,7 +232,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
     SDL_Delay(1);
   }
 
-  Doctor::LogInfo("JsonRpc: ending");
+  _RPCAt().Info("JsonRpc: ending");
 
   // is this really enough?
   SDL_KillProcess(proc, true);
@@ -247,7 +252,7 @@ static void JsonRpcRestartThread(JsonRpc &json_rpc)
   }
 
   SDL_DetachThread(json_rpc.thread);
-  Doctor::LogInfo("JsonRpc: restarting thread");
+  _RPCAt().Info("JsonRpc: restarting thread");
   json_rpc.shared->is_thread_alive = true;
   json_rpc.thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", json_rpc.shared);
 }
@@ -262,7 +267,7 @@ void JsonRpcFlush(JsonRpc &json_rpc)
   JsonRpcRestartThread(json_rpc);
   for (auto &payload : json_rpc.pending) {
     MsgQue::PacketView packet = {(U8*)payload.message.data(), payload.message.size()};
-    Doctor::LogInfo("Sending: %s", payload.method.c_str());
+    _RPCAt().Info("Sending: %s", payload.method.c_str());
     json_rpc.shared->msg_in.Send(packet);
   }
   json_rpc.pending.clear();
@@ -286,7 +291,7 @@ auto JsonRpcMakePacket(JsonRpc &json_rpc, JsonRpcMsg::Kind kind, std::string met
   rpc_info_writer.EndObject();
 
   std::string payload = JsonRpcFmtPayload(rpc_info_writer.ToString());
-  Doctor::LogInfo("Packet payload: %s\n", payload.c_str());
+  _RPCAt().Info("Packet payload: %s\n", payload.c_str());
   return payload;
 }
 

@@ -174,35 +174,43 @@ auto TxtFindLineSegIdx(const std::vector<TextSeg> &segs, I32 line) -> UZ
   return i;
 }
 
-void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
+void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 {
-  DrawInfo draw_info = GetDrawInfo(info, res);
+  DrawInfo draw_info = GetDrawInfo(*this, res);
 
-  gfx.BeginClip(info.view_box);
+  gfx.BeginClip(this->view_box);
 
-  auto style_border = info.hl.GetOr(info.hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
-  auto style_line = info.hl.GetOr(info.hl.Map("editor.gutter.text"), { 0xFFFFFFAA });
-  auto style_cursor  = info.hl.GetOr(info.hl.Map("editor.cursor"), { 0x8888FFFF });
-
-  gfx.AddRect(style_border.color, {info.view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2, info.view_box.y, 1, info.view_box.h});
+  auto style_border = this->hl.GetOr(this->hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
+  auto style_line = this->hl.GetOr(this->hl.Map("editor.gutter.text"), { 0xFFFFFFAA });
+  auto style_cursor  = this->hl.GetOr(this->hl.Map("editor.cursor"), { 0x8888FFFF });
+  auto style_line_highlight = this->hl.GetOr(this->hl.Map("editor.line_highlight"), { 0x555555FF });
 
   for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
     // Draw line number
-    F32 x = info.view_box.x + LINE_NUMBER_PADDING;
-    F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + info.view_box.y;
+    F32 x = this->view_box.x + LINE_NUMBER_PADDING;
+    F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
     F32 w = draw_info.number_w;
     F32 h = draw_info.line_height;
 
     char line_num_buf[32];
     SDL_itoa(l + 1, line_num_buf, 10);
 
-    DrawTextAligned(gfx, res, info.font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
+    if (l == cursor.line) {
+      F32 x = this->view_box.x;
+      F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
+      F32 w = this->view_box.w;
+      F32 h = draw_info.line_height;
+      gfx.AddRect(style_line_highlight.color, {x, y, w, h});
+    }
+    DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
   }
   
-  if (info.segs.size() > 0) {
-    UZ seg_idx = TxtFindLineSegIdx(info.segs, draw_info.line_from);
-    if (seg_idx < info.segs.size()) {
-      TextSeg seg = info.segs[seg_idx];
+  gfx.AddRect(style_border.color, {this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2, this->view_box.y, 1, this->view_box.h});
+  
+  if (this->segs.size() > 0) {
+    UZ seg_idx = TxtFindLineSegIdx(this->segs, draw_info.line_from);
+    if (seg_idx < this->segs.size()) {
+      TextSeg seg = this->segs[seg_idx];
       F32 x = 0;
       while (seg.range.from.line <= draw_info.line_to) {
         // Draw text
@@ -212,13 +220,13 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
 
         Rect line_rect = {draw_info.text_view_box.x, y, w, h};
 
-        x += TxtDrawSeg(info, gfx, res, seg, line_rect, x);
+        x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
         seg_idx++;
-        if (seg_idx >= info.segs.size()) {
+        if (seg_idx >= this->segs.size()) {
           break;
         }
         I32 last_line = seg.range.from.line;
-        seg = info.segs[seg_idx];
+        seg = this->segs[seg_idx];
         if (seg.range.from.line != last_line) {
           x = 0;
         }
@@ -226,15 +234,28 @@ void TxtViewDraw(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res)
     }
   }
 
-  CursorScr cursor_scr = MapCur2Scr(info, res, draw_info, info.cursor);
-
-  gfx.AddRect(style_cursor.color, {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0});
+  gfx.AddRect(style_cursor.color, CursorRect(res));
 
   gfx.EndClip();
 }
 
-std::optional<BufferCurs> TxtViewMap(TextViewInfo &info, ResourcePack &res, Vector2f point)
+std::optional<BufferCurs> TextViewInfo::Map(ResourcePack &res, Vector2f point)
 {
-  DrawInfo draw_info = GetDrawInfo(info, res);
-  return MapPoint2Cur(info, res, draw_info, point);
+  DrawInfo draw_info = GetDrawInfo(*this, res);
+  return MapPoint2Cur(*this, res, draw_info, point);
+}
+
+auto TextViewInfo::Height(ResourcePack &res) -> F32
+{
+  DrawInfo draw_info = GetDrawInfo(*this, res);
+
+  return draw_info.line_height * buffer.line_count;
+}
+
+auto TextViewInfo::CursorRect(ResourcePack &res) -> Rect
+{
+  DrawInfo draw_info = GetDrawInfo(*this, res);
+  CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, this->cursor);
+
+  return {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0};
 }

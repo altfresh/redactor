@@ -1,5 +1,5 @@
 #include "TerminalUI.hpp"
-#include "Basics/Defines.hpp"
+#include "Basics/Types.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "SDL3/SDL_events.h"

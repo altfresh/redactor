@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ResourcePack.hpp"
-#include "Basics/Defines.hpp"
 #include "Basics/StrBuf.hpp"
 #include "ScreenCache.hpp"
 #include <string_view>

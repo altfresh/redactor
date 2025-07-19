@@ -1,6 +1,7 @@
 #include "TextEngine/TextLayout.hpp"
+#include <vector>
 
-void FindSubLines(Vec<SubLine> &sub_lines, Vec<InlineObject> &objects, F32 max_width)
+void FindSubLines(std::vector<SubLine> &sub_lines, std::vector<InlineObject> &objects, F32 max_width)
 {
   I32 line = 0;
   I32 sub_line_index_start = 0;
@@ -8,13 +9,13 @@ void FindSubLines(Vec<SubLine> &sub_lines, Vec<InlineObject> &objects, F32 max_w
   F32 line_height = 0;
   F32 offset_y = 0;
 
-  for (I32 i = 0; i < objects.Count(); i++) {
-    InlineObject &object = objects.Get(i);
+  UZ i = 0;
+  for (auto &object : objects) {
     bool overflow = current_x + object.size.x > max_width;
 
     if (overflow) {
       if (line_height > 0) {
-        sub_lines.Append(SubLine{line_height, current_x, offset_y});
+        sub_lines.push_back(SubLine{line_height, current_x, offset_y});
         line++;
         sub_line_index_start = i;
         current_x = 0;
@@ -32,19 +33,19 @@ void FindSubLines(Vec<SubLine> &sub_lines, Vec<InlineObject> &objects, F32 max_w
       object.sub_line = line;
       object.sub_line_index = i - sub_line_index_start;
     }
+    i++;
   }
 
-  sub_lines.Append(SubLine{line_height, current_x, offset_y});
+  sub_lines.push_back(SubLine{line_height, current_x, offset_y});
 }
 
-void PositionObjects(Vec<InlineObject> &objects, Vec<SubLine> &sub_lines)
+void PositionObjects(std::vector<InlineObject> &objects, std::vector<SubLine> &sub_lines)
 {
   I32 last_sub_line_index = 0;
   F32 current_x = 0;
 
-  for (I32 i = 0; i < objects.Count(); i++) {
-    InlineObject &object = objects.Get(i);
-    SubLine &sub_line = sub_lines.Get(object.sub_line);
+  for (auto &object : objects) {
+    SubLine &sub_line = sub_lines[object.sub_line];
     if (object.sub_line != last_sub_line_index) {
       current_x = 0;
       last_sub_line_index = object.sub_line;
@@ -55,13 +56,12 @@ void PositionObjects(Vec<InlineObject> &objects, Vec<SubLine> &sub_lines)
   }
 }
 
-Vector2f GetBaseContainerSize(Vec<SubLine> &sub_lines)
+Vector2f GetBaseContainerSize(std::vector<SubLine> &sub_lines)
 {
   F32 width = 0;
   F32 height = 0;
 
-  for (I32 i = 0; i < sub_lines.Count(); i++) {
-    SubLine &sub_line = sub_lines.Get(i);
+  for (SubLine &sub_line : sub_lines) {
     width = Math::Max(width, sub_line.width);
     height += sub_line.height;
   }
@@ -69,11 +69,11 @@ Vector2f GetBaseContainerSize(Vec<SubLine> &sub_lines)
   return {width, height};
 }
 
-InlineLayout LineLayout(Vec<InlineObject> &objects, F32 max_width)
+InlineLayout LineLayout(std::vector<InlineObject> &objects, F32 max_width)
 {
   InlineLayout result = { };
 
-  Vec<SubLine> sub_lines = Vec<SubLine>::Create();
+  std::vector<SubLine> sub_lines;
   FindSubLines(sub_lines, objects, max_width);
   result.size = GetBaseContainerSize(sub_lines);
   PositionObjects(objects, sub_lines);
@@ -81,10 +81,4 @@ InlineLayout LineLayout(Vec<InlineObject> &objects, F32 max_width)
   result.objects = objects;
   result.sub_lines = sub_lines;
   return result;
-}
-
-void InlineLayout::Destroy()
-{
-  objects.Destroy();
-  sub_lines.Destroy();
 }

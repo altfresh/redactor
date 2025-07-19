@@ -4,7 +4,7 @@
 #include "Ext/Treesitter.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "LSP/LspClient.hpp"
-#include "Redactor/FS.hpp"
+#include "Basics/FS.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_mouse.h"
@@ -14,13 +14,16 @@
 #include "TextEngine/Buffer.hpp"
 #include "Doctor/Doctor.hpp"
 #include <cctype>
+#include <chrono>
+
+using namespace std::chrono_literals;
 
 static
 auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
   TextViewInfo view {
     .font_id = "font.code",
-    .scroll = editor.target_scroll,
+    .scroll = editor.view.scroll,
     .view_box = editor.rect,
     .buffer = editor.buffer,
     .cursor = editor.cursor,
@@ -36,6 +39,11 @@ auto _EdInvalidateSrc(Editor &editor) -> void
 {
   editor.ts.Edit(editor.hl, editor.buffer, {/*TODO*/});
   editor.is_dirty = true;
+  editor.completions_debounce = std::chrono::system_clock::now();
+  if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
+    lsp_client->completions = {};
+  }
+  editor.enable_completions = true;
 }
 
 static
@@ -161,9 +169,10 @@ auto _EdNormalizeDocInfo(DocInfo &info) -> void
   }
 }
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl)
-  : lsp_service(lsp), hl(hl)
+Editor::Editor(LspService &lsp, HighlightScopes &hl, TreeSitter::Language lang)
+  : lsp_service(lsp), hl(hl), ts(lang)
 {
+  this->completions_debounce = std::chrono::system_clock::now();
   this->buffer = Buffer::Create();
   this->cursor = {};
   this->target_scroll = 0;
@@ -177,10 +186,29 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl)
   this->is_table = false;
 }
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) : Editor(lsp, hl)
+TreeSitter::Language _GetTSLang(std::string_view filename)
+{
+  std::string ext = FS::GetExtension(filename);
+  if (ext == ".md" || ext == ".markdown") {
+    trace_log("TreeSitter markdown");
+    return TreeSitter::Language::MARKDOWN;
+  } else if (ext == ".cpp" || ext == ".c" || ext == ".h" || ext == ".hpp") {
+    return TreeSitter::Language::CPP;
+  } else if (ext == ".ts" || ext == ".js" || ext == ".tsx" || ext == ".jsx" || ext == ".mts" || ext == ".mjs") {
+    return TreeSitter::Language::JSTS;
+  }
+  return TreeSitter::Language::NONE;
+}
+
+Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) : Editor(lsp, hl, _GetTSLang(filename))
 {
   this->file_target.is_file = true;
   this->file_target.filename = filename;
+
+  std::string ext = FS::GetExtension(filename);
+  if (ext == ".csv") {
+    this->is_table = true;
+  }
 
   auto file = FS::ReadRawFile(filename);
 
@@ -204,10 +232,8 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) 
       .file = conv_str
     });
   }
-
-  if (FS::GetExtension(filename) == ".csv") {
-    this->is_table = true;
-  }
+  is_dirty = false;
+  enable_completions = false;
 }
 
 bool Editor::Save()
@@ -286,14 +312,24 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     }
     return true;
   case SDL_EVENT_MOUSE_WHEEL:
-    target_scroll -= event.wheel.y * 100;
+    {
+      target_scroll -= event.wheel.y * 100;
+      if (target_scroll < 0) {
+        target_scroll = 0;
+      }
+      auto vi = _EdGetViewInfo(*this);
+      if (target_scroll > vi.Height(res)-vi.view_box.y) {
+        target_scroll = vi.Height(res)-vi.view_box.y;
+      }
+    }
     return true;
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
     if (event.button.button == SDL_BUTTON_LEFT) {
       auto vi = _EdGetViewInfo(*this);
-      auto result = TxtViewMap(vi, res, {event.button.x, event.button.y});
+      auto result = vi.Map(res, {event.button.x, event.button.y});
       if (result.has_value())
         cursor = *result;
+      enable_completions = false;
       return true;
     }
   }
@@ -345,7 +381,8 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
   } else {
     view.scroll += (target_scroll - view.scroll) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
-    TxtViewDraw(vi, gfx, resources);
+    vi.Draw(gfx, resources);
+    this->cursor_rect = vi.CursorRect(resources);
   }
 }
 
@@ -363,4 +400,48 @@ void Editor::ToggleTableView(ResourcePack &res)
     this->table_view = new TableView();
     this->table_view->Update(ParseCsv(buf), res);
   }
+}
+
+auto Editor::GetCursorRect(ResourcePack &res) -> Rect
+{
+  return this->cursor_rect;
+}
+
+auto Editor::GetCompletions() -> std::vector<std::string>
+{
+  if (this->table_view) {
+    return {};
+  }
+
+  if (!this->enable_completions) {
+    return {};
+  }
+
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    auto now = std::chrono::system_clock::now();
+
+    if ((now-this->completions_debounce) >= 0.5s) {
+      this->completions_debounce = now;
+
+      lsp_client->SendReqComplete({
+        .text_document_uri = file_target.filename,
+        .cursor_line = cursor.line,
+        .cursor_column = cursor.column
+      });
+    }
+
+    std::vector<std::string> result;
+    int i = 0;
+    for (auto completion : lsp_client->completions) {
+      if (i > 10) {
+        break;
+      }
+      result.push_back(completion.label);
+      i++;
+    }
+
+    return result;
+  }
+
+  return {};
 }

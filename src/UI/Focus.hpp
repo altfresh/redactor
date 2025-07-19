@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Basics/Defines.hpp"
 #include "Basics/Math.hpp"
 
 enum class ScrollDirection

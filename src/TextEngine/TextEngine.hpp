@@ -27,9 +27,11 @@ struct TextViewInfo
   BufferCurs       cursor;
   const HighlightScopes &hl;
   const std::vector<TextSeg> &segs;
+
+  void Draw(GfxBuilder &builder, ResourcePack &res);
+  auto Map(ResourcePack &res, Vector2f point) -> std::optional<BufferCurs>;
+  auto Height(ResourcePack &res) -> F32;
+  auto CursorRect(ResourcePack &res) -> Rect;
 };
 
 Vector2f GetTextSize(ResourcePack &resources, std::string_view font_id, std::string_view text);
-
-void TxtViewDraw(TextViewInfo &info, GfxBuilder &builder, ResourcePack &resources);
-auto TxtViewMap(TextViewInfo &info, ResourcePack &resources, Vector2f point) -> std::optional<BufferCurs>;

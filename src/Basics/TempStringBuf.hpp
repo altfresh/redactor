@@ -17,7 +17,7 @@ struct TempStringBuf
   TempStringBuf(std::string_view data)
   {
     if (data.size() > sizeof(this->data)-1) {
-      assert(false && "key size too big");
+      assert(false && "Too much data");
     }
     memcpy(this->data, data.data(), data.size());
     this->data[data.size()] = 0;

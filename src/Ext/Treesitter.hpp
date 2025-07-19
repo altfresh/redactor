@@ -8,13 +8,21 @@
 
 struct TreeSitter
 {
+  enum class Language
+  {
+    NONE,
+    CPP,
+    JSTS,
+    MARKDOWN
+  };
+
   TSParser *parser;
   TSQuery *query;
   std::vector<TextSeg> segs;
 
   TreeSitter(const TreeSitter &other) = delete;
 
-  TreeSitter();
+  TreeSitter(Language lang);
   ~TreeSitter();
   /* TODO: for now */
   auto Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void;

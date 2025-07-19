@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Basics/Defines.hpp"
 #include "Basics/StrBuf.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "UI/Focus.hpp"

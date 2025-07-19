@@ -307,9 +307,18 @@ auto Buffer::Create() -> Buffer
 
 auto Buffer::NextByteIter(BufferByteIter &iter) const -> void
 {
+  if (!iter.started) {
+    iter.remaining_for_column = Utf8::GlyphLength(lines[iter.cursor.line].data);
+  }
+
+  iter.remaining_for_column--;
+  if (iter.remaining_for_column == 0) {
+    iter.cursor.column += 1;
+    iter.remaining_for_column = Utf8::GlyphLength(lines[iter.cursor.line].data+iter.index_for_line);
+  }
+
   if (iter.index_for_line < lines[iter.cursor.line].size) {
     iter.index_for_line += 1;
-    iter.cursor.column += 1;
   } else {
     if (iter.cursor.line+1 < line_count) {
       iter.index_for_line = 0;

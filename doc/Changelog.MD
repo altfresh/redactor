@@ -5,6 +5,21 @@
 ### Added
 - Config for editor backgrounds
 - Config for tree-sitter scope colors
+- LSP autocomplete popup
+- Proper highlighting for markdown
+
+### Improvements
+- Overhaul and unclutter the UI
+
+### Fixes
+- Fix process termination on windows terminal
+- Fix macOS build (@Matoo125)
+- Fixed crashes
+- Fix text view scrolling below/above text.
+- LSP was slowing down the program, now less so due to completion debounce.
+
+### Internal
+- Scoping for 
 
 ## [0.5.0]
 

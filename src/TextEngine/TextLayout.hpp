@@ -1,7 +1,8 @@
 #pragma once
 
+#include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
-#include "Basics/Vec.hpp"
+#include <vector>
 
 struct SubLine
 {
@@ -25,10 +26,8 @@ struct InlineLayout
 {
   Vector2f size;
 
-  Vec<InlineObject> objects;
-  Vec<SubLine> sub_lines;
-
-  void Destroy();
+  std::vector<InlineObject> objects;
+  std::vector<SubLine> sub_lines;
 };
 
-InlineLayout LineLayout(Vec<InlineObject> &objects, F32 max_width);
+InlineLayout LineLayout(std::vector<InlineObject> &objects, F32 max_width);

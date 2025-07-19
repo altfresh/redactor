@@ -1,8 +1,7 @@
 #include "Config.hpp"
-#include "Basics/Defines.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Ext/HighlightScopes.hpp"
-#include "Redactor/FS.hpp"
+#include "Basics/FS.hpp"
 #include "Terminal/TermColor.hpp"
 #include "toml.h"
 #include "Basics/Defer.hpp"
@@ -55,6 +54,22 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
       }
 
       result.terminal_cmd.push_back(arg.u.s);
+    }
+  }
+
+  toml_table_t *debug_table = toml_table_table(toml, "debug");
+  if (debug_table != nullptr) {
+    toml_array_t *enabled_contexts = toml_table_array(debug_table, "enabled_contexts");
+    if (enabled_contexts) {
+      size_t enabled_contexts_len = toml_array_len(enabled_contexts);
+      for (I64 i=0; i<enabled_contexts_len; i++) {
+        toml_value_t context = toml_array_string(enabled_contexts, i);
+        if (!context.ok) {
+          return "expected string in debug.enabled_contexts";
+        }
+
+        result.enabled_contexts.push_back(context.u.s);
+      }
     }
   }
 

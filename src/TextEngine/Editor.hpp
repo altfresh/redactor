@@ -10,6 +10,7 @@
 #include "Gfx/ResourcePack.hpp"
 #include "Ext/Treesitter.hpp"
 #include "TableView.hpp"
+#include <chrono>
 
 struct EditorEdit
 {
@@ -37,14 +38,18 @@ struct Editor
   EditorFileTarget file_target;
   TableView *table_view=nullptr;
   bool is_table;
+  bool enable_completions=false;
 
   TreeSitter ts;
   LspService &lsp_service;
   HighlightScopes &hl;
+  Rect cursor_rect;
+
+  std::chrono::time_point<std::chrono::system_clock> completions_debounce;
 
   Editor(const Editor &other) = delete;
 
-  Editor(LspService &lsp, HighlightScopes &hl);
+  Editor(LspService &lsp, HighlightScopes &hl, TreeSitter::Language lang = TreeSitter::Language::NONE);
   Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename);
 
   ~Editor();
@@ -61,4 +66,6 @@ struct Editor
   void Draw(GfxBuilder &gfx, ResourcePack &resources);
   
   void ToggleTableView(ResourcePack &res);
+  auto GetCursorRect(ResourcePack &res) -> Rect;
+  auto GetCompletions() -> std::vector<std::string>;
 };

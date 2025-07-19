@@ -14,7 +14,6 @@
 
 enum class SidebarViewKind
 {
-  NONE,
   FILE_TREE,
   DOCTOR,
   AUTOCOMPLETE,
@@ -32,7 +31,7 @@ struct Redactor
 
   FocusManager focus;
 
-  SidebarViewKind sidebar_view=SidebarViewKind::NONE;
+  SidebarViewKind sidebar_view=SidebarViewKind::FILE_TREE;
 
   MsgQue open_file_que;
 
@@ -52,6 +51,8 @@ struct Redactor
   HighlightScopes hl;
 
   bool show_term=false;
+  bool show_sidebar=false;
+  bool quit=false;
 
   Redactor(std::span<char*> args);
   auto Frame() -> SDL_AppResult;

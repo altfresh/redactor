@@ -1,7 +1,7 @@
 #include "Treesitter.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Doctor/Doctor.hpp"
-#include "Redactor/FS.hpp"
+#include "Basics/FS.hpp"
 #include "TextEngine/BufferRangeIter.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/Segmenter.hpp"
@@ -10,6 +10,8 @@
 
 extern "C" 
 const TSLanguage *tree_sitter_cpp(void);
+extern "C" 
+const TSLanguage *tree_sitter_markdown(void);
 
 static
 auto _TS_TypeToColor(const TreeSitter &ts, const HighlightScopes &hl, std::string_view node_type) -> Rgba
@@ -65,28 +67,43 @@ auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer 
   }
 }
 
-TreeSitter::TreeSitter()
-{
-  parser = ts_parser_new();
-  ts_parser_set_language(parser, tree_sitter_cpp());
+TreeSitter::TreeSitter(Language lang) {
+  trace_log("Init treesitter");
+  std::string_view path;
 
-  auto file = FS::ReadRawFileString("../extensions/treesitter/cpp/highlights.scm");
+  parser = ts_parser_new();
+  switch (lang) {
+    case Language::CPP:
+    case Language::JSTS:
+      path = "../extensions/treesitter/cpp/highlights.scm";
+      ts_parser_set_language(parser, tree_sitter_cpp());
+      break;
+    case Language::MARKDOWN:
+      path = "../extensions/treesitter/markdown/highlights.scm";  
+      ts_parser_set_language(parser, tree_sitter_markdown());
+      break;
+    default:
+      path = "../extensions/treesitter/markdown/highlights.scm";  
+      ts_parser_set_language(parser, tree_sitter_markdown());
+      break;
+  }
+
+  auto file = FS::ReadRawFileString(path);
   if (!file.has_value()) {
     Doctor::Fatal("Failed to open highlighter scheme");
   }
 
   U32 query_error_offset;
   TSQueryError query_error;
-  printf("%s\n", file->c_str());
-  TSQuery *query = ts_query_new(ts_parser_language(parser), file->c_str(), file->size(), &query_error_offset, &query_error);
-  if (query == nullptr) {
+  this->query = ts_query_new(ts_parser_language(parser), file->c_str(), file->size(), &query_error_offset, &query_error);
+  if (this->query == nullptr) {
     Doctor::Fatal("Query parsing error: %s %d:%d\n", file->c_str()+query_error_offset, query_error_offset, query_error);
   }
-  this->query = query;
 }
 
 TreeSitter::~TreeSitter()
 {
+  ts_query_delete(query);
   ts_parser_delete(parser);
 }
 

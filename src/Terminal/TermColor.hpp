@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Basics/Defines.hpp"
+#include "Basics/Types.hpp"
 
 struct TermColor
 {

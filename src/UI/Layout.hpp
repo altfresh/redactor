@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Basics/Defines.hpp"
 #include "Basics/Math.hpp"
 #include "UI/Builder.hpp"
 #include <vector>

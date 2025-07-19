@@ -2,7 +2,8 @@
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_init.h"
 #include "Doctor/Doctor.hpp"
-#include "Redactor/FS.hpp"
+#include "Basics/FS.hpp"
+#include "UI/Layout.hpp"
 
 static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
 {
@@ -39,14 +40,14 @@ static void FlushOpenFileQueue(Redactor &redactor)
     std::string_view path = {(char*)packet.data(), packet.size()};
     if (FS::IsDir(path)) {
       redactor.file_tree = FileTree(path);
+      redactor.show_sidebar = true;
+      redactor.sidebar_view = SidebarViewKind::FILE_TREE;
     } else {
       delete redactor.editor;
       redactor.editor = new Editor(*redactor.lsp_service, redactor.hl, path);
     }
   }
 }
-
-
 
 static SDL_HitTestResult WithinHittableArea(const SDL_Point *area, int width, int height, int border_size)
 {
@@ -135,17 +136,17 @@ static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
     gfx->EndClip();
 }
 
-static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id)
+static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id, bool selected=false)
 {
   bool pressed = false;
 
   ui.BeginRow();
     ui.SetID(id);
-    if (ui.IsHovered()) {
+    if (ui.IsHovered() || selected) {
       ui.SetColor(0x444444FF);
     }
     pressed = ui.IsClicked();
-    ui.SetPadding(13, 13);
+    ui.SetPadding(10, 10);
     ui.MediaImage(res_id, size, 0xCCCCCCFF);
   ui.End();
 
@@ -297,48 +298,62 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       ui.End();
     }
     break;
-  case SidebarViewKind::NONE:
-    break;
   }
 }
 
-void PutSidebar(Redactor &redactor, UiBuilder &Builder, SidebarViewKind View)
+void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 {
-  if (View == SidebarViewKind::NONE) {
+  if (!redactor.show_sidebar) {
     return;
   }
 
-  Builder.BeginColumn();
-    Builder.SetDims(Builder.DimPx(400), Builder.DimProp(1));
-    Builder.SetColor(0x333333FF);
-    Builder.SetBorder(0, 0, 0, 0x444444FF);
-    Builder.BeginRow();
-      Builder.SetPadding(10, 10);
-      Builder.SetAlign(0.5f, 0.5f);
-      Builder.SetDims(Builder.DimProp(1.0f), Builder.DimAuto());
-      switch (View) {
-      case SidebarViewKind::FILE_TREE:
-        Builder.MediaText("font.ui", "File Tree", 0xFFFFFFFF);
-        break;
-      case SidebarViewKind::DOCTOR:
-        Builder.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
-        break;
-      case SidebarViewKind::AUTOCOMPLETE:
-        Builder.MediaText("font.ui", "Autocomplete", 0xFFFFFFFF);
-        break;
-      case SidebarViewKind::EXTENSIONS:
-        Builder.MediaText("font.ui", "Extensions", 0xFFFFFFFF);
-        break;
-      case SidebarViewKind::NONE:
-        break;
+  ui.BeginColumn();
+    ui.SetDims(ui.DimPx(400), ui.DimProp(1));
+    ui.SetColor(0x333333FF);
+    ui.SetBorder(0, 0, 0, 0x444444FF);
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+
+      ui.BeginRow();
+        ui.SetPadding(6, 6);
+        switch (view) {
+        case SidebarViewKind::FILE_TREE:
+          ui.MediaText("font.ui", "File Tree", 0xFFFFFFFF);
+          break;
+        case SidebarViewKind::DOCTOR:
+          ui.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
+          break;
+        case SidebarViewKind::AUTOCOMPLETE:
+          ui.MediaText("font.ui", "Autocomplete", 0xFFFFFFFF);
+          break;
+        case SidebarViewKind::EXTENSIONS:
+          ui.MediaText("font.ui", "Extensions", 0xFFFFFFFF);
+          break;
+        }
+      ui.End();
+
+      ui.Spring(1);
+
+      if (PutIconButton(ui, "img.icons.file_tree", 21, "file_tree", redactor.sidebar_view==SidebarViewKind::FILE_TREE)) {
+        redactor.sidebar_view = SidebarViewKind::FILE_TREE;
       }
-      Builder.SetBorder(0, 0x444444FF, 0, 0);
-    Builder.End();
-    Builder.BeginColumn();
-      Builder.SetDims(Builder.DimProp(1.0f), Builder.DimProp(1.0f));
-      PutSidebarView(redactor, Builder, View);
-    Builder.End();
-  Builder.End();
+      if (PutIconButton(ui, "img.icons.doctor", 21, "doctor", redactor.sidebar_view==SidebarViewKind::DOCTOR)) {
+        redactor.sidebar_view = SidebarViewKind::DOCTOR;
+      }
+      if (PutIconButton(ui, "img.icons.autocomplete", 21, "autocomplete", redactor.sidebar_view==SidebarViewKind::AUTOCOMPLETE)) {
+        redactor.sidebar_view = SidebarViewKind::AUTOCOMPLETE;
+      }
+      if (PutIconButton(ui, "img.icons.extensions", 21, "extensions", redactor.sidebar_view==SidebarViewKind::EXTENSIONS)) {
+        redactor.sidebar_view = SidebarViewKind::EXTENSIONS;
+      }
+
+      ui.SetBorder(0, 0x444444FF, 0, 0);
+    ui.End();
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+      PutSidebarView(redactor, ui, view);
+    ui.End();
+  ui.End();
 }
 
 Redactor::Redactor(std::span<char*> args)
@@ -363,6 +378,9 @@ Redactor::Redactor(std::span<char*> args)
   }
 
   this->config = std::move(std::get<Config>(config_result));
+  for (const auto &context : this->config.enabled_contexts) {
+    Doctor::EnableContext(context);
+  }
 
   this->gfx = GfxRenderer::Create(this->sdl_renderer, this->sdl_window, this->sdl_textengine);
   this->res = ResLoader::Create();
@@ -370,17 +388,20 @@ Redactor::Redactor(std::span<char*> args)
   this->res.AddFont("font.code", this->config.font_code, 20);
   this->res.AddImage("img.icons", "assets/icons2.png");
 
-  this->res.AddSubImage("img.icons.close",        "img.icons", {64*2, 0, 64, 64});
-  this->res.AddSubImage("img.icons.maximize",     "img.icons", {64*1, 0, 64, 64});
-  this->res.AddSubImage("img.icons.minimize",     "img.icons", {64*0, 0, 64, 64});
-  this->res.AddSubImage("img.icons.sidebar.on",   "img.icons", {64*3, 0, 64, 64});
-  this->res.AddSubImage("img.icons.sidebar.off",  "img.icons", {64*4, 0, 64, 64});
-  this->res.AddSubImage("img.icons.expand",       "img.icons", {64*5, 0, 64, 64});
-  this->res.AddSubImage("img.icons.doctor",       "img.icons", {64*8, 0, 64, 64});
-  this->res.AddSubImage("img.icons.autocomplete", "img.icons", {64*5, 0, 64, 64});
-  this->res.AddSubImage("img.icons.collapse",     "img.icons", {64*0, 0, 64, 64});
-  this->res.AddSubImage("img.icons.extensions",   "img.icons", {64*6, 0, 64, 64});
-  this->res.AddSubImage("img.icons.term",         "img.icons", {64*7, 0, 64, 64});
+  this->res.AddSubImage("img.icons.close",        "img.icons", {64*2,  0, 64, 64});
+  this->res.AddSubImage("img.icons.maximize",     "img.icons", {64*1,  0, 64, 64});
+  this->res.AddSubImage("img.icons.minimize",     "img.icons", {64*0,  0, 64, 64});
+  this->res.AddSubImage("img.icons.sidebar.on",   "img.icons", {64*3,  0, 64, 64});
+  this->res.AddSubImage("img.icons.sidebar.off",  "img.icons", {64*4,  0, 64, 64});
+  this->res.AddSubImage("img.icons.expand",       "img.icons", {64*5,  0, 64, 64});
+  this->res.AddSubImage("img.icons.doctor",       "img.icons", {64*8,  0, 64, 64});
+  this->res.AddSubImage("img.icons.file_tree",    "img.icons", {64*11, 0, 64, 64});
+  this->res.AddSubImage("img.icons.autocomplete", "img.icons", {64*5,  0, 64, 64});
+  this->res.AddSubImage("img.icons.collapse",     "img.icons", {64*0,  0, 64, 64});
+  this->res.AddSubImage("img.icons.extensions",   "img.icons", {64*6,  0, 64, 64});
+  this->res.AddSubImage("img.icons.term",         "img.icons", {64*7,  0, 64, 64});
+  this->res.AddSubImage("img.icons.open_file",    "img.icons", {64*9,  0, 64, 64});
+  this->res.AddSubImage("img.icons.open_dir",     "img.icons", {64*10, 0, 64, 64});
   
   this->res.AddImage("img.logo", "assets/logo.png");
   this->res.Load(this->sdl_renderer);
@@ -389,25 +410,18 @@ Redactor::Redactor(std::span<char*> args)
   this->scale = this->config.ui_scale;
   this->font_scale = 1.0;
   this->ext_host.LoadDirectory("extensions");
-  #ifdef _WIN32
   this->lsp_service = new LspService({
     {"clangd",
       {{".c", "c"}, {".cpp", "cpp"}, {".h", "cpp"}, {".hpp", "cpp"}, {".cxx", "cpp"}, {".cc", "cpp"}},
       {"clangd"}},
     {"vtsls", 
       {{".ts", "typescript"}, {".tsx", "typescriptreact"}, {".js", "javascript"}, {".jsx", "javascriptreact"}},
+  #ifdef _WIN32
       {"cmd", "/C", "vtsls", "--stdio"}},
-  });
   #else 
-  this->lsp_service = new LspService({
-    {"clangd",
-      {{".c", "c"}, {".cpp", "cpp"}, {".h", "cpp"}, {".hpp", "cpp"}, {".cxx", "cpp"}, {".cc", "cpp"}},
-      {"clangd"}},
-    {"vtsls", 
-      {{".ts", "typescript"}, {"tsx", "typescriptreact"}, {"js", "javascript"}, {"jsx", "javascriptreact"}},
       {"vtsls", "--stdio"}},
-  });
   #endif
+  });
 
   auto term_colorscheme_result = this->config.GetTermColorscheme();
   if (std::holds_alternative<Config::Error>(term_colorscheme_result)) {
@@ -497,8 +511,6 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
 auto Redactor::Frame() -> SDL_AppResult
 {
-  bool quit = false;
-
   FlushOpenFileQueue(*this);
   this->lsp_service->Update();
 
@@ -511,6 +523,8 @@ auto Redactor::Frame() -> SDL_AppResult
   this->focus.Clear();
 
   UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, window_w/this->scale, window_h/this->scale);
+    ui.BeginScreen();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
     ui.SetPadding(1, 1);
     ui.SetBorder(0x444444FF);
     ui.BeginColumn();
@@ -524,68 +538,59 @@ auto Redactor::Frame() -> SDL_AppResult
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetAlign(0.0f, 0.5f);
         ui.BeginRow();
-          ui.SetPadding(5, 5);
+          ui.SetPadding(0, 0);
           ui.BeginRow();
             ui.SetPadding(10, 0);
             ui.SetID("logo");
-            if (ui.IsHovered()) {
-              ui.SetColor(0x444444FF);
-            }
             ui.SetAlign(0.0f, 0.5f);
             ui.BeginRow();
               ui.SetPadding(5, 5);
               ui.MediaImage("img.logo", 24);
             ui.End();
-            ui.MediaText("font.ui", "Redactor", 0xEEEEEEFF);
           ui.End();
         ui.End();
         ui.Spring(1.0f);
         ui.BeginRow();
           ui.SetPadding(5, 5);
-          ui.SetDims(ui.DimProp(2.0f), ui.DimAuto());
-          ui.BeginRow();
-            ui.SetID("open");
-            if (ui.IsHovered()) {
-              ui.SetBorder(0x666666FF);
-              ui.SetColor(0x555555FF);
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          if (this->editor->is_table) {
+            if (PutButton(ui, "Table View")) {
+              this->editor->ToggleTableView(this->res.pack);
             }
-            else {
-              ui.SetBorder(0x555555FF);
-              ui.SetColor(0x444444FF);
-            }
-            if (ui.IsClicked()) {
-              OpenFileDialog(*this);
-            }
-            ui.SetAlign(0.5f, 0.5f);
-            ui.SetPadding(5, 5);
-            ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-            ui.MediaText("font.ui", "Open...", 0xBBBBBBFF);
-          ui.End();
+          }
+
+          ui.Spring(1);
+          std::string addendum = "";
+          if (this->editor->is_dirty) {
+            addendum += " (Modified)";
+          }
+
+          if (!this->editor->file_target.is_file) {
+            ui.MediaText("font.ui", "<scratch>"+addendum, 0xFFFFFFFF);
+          } else {
+            ui.MediaText("font.ui", this->editor->file_target.filename+addendum, 0xFFFFFFFF);
+          }
         ui.End();
         ui.Spring(1.0f);
-        const char *SidebarIcon = this->sidebar_view != SidebarViewKind::NONE ? "img.icons.sidebar.on" : "img.icons.sidebar.off";
-        auto sidebar_toggle = [&](SidebarViewKind which){
-          if (this->sidebar_view == which) {
-            this->sidebar_view = SidebarViewKind::NONE;
-          } else {
-            this->sidebar_view = which;
-          }
-        };
-        if (PutIconButton(ui, SidebarIcon, 21, "sidebar")) {
-          sidebar_toggle(SidebarViewKind::FILE_TREE);
+
+        if (PutIconButton(ui, "img.icons.open_file", 21, "open_file")) {
+          OpenFileDialog(*this);
         }
-        if (PutIconButton(ui, "img.icons.doctor", 21, "doctor")) {
-          sidebar_toggle(SidebarViewKind::DOCTOR);
+        if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir")) {
+          OpenFolderDialog(*this);
         }
-        if (PutIconButton(ui, "img.icons.autocomplete", 21, "autocomplete")) {
-          sidebar_toggle(SidebarViewKind::AUTOCOMPLETE);
-        }
-        if (PutIconButton(ui, "img.icons.extensions", 21, "extensions")) {
-          sidebar_toggle(SidebarViewKind::EXTENSIONS);
+
+        ui.Spring(0.2f);
+        const char *SIDEBAR_ICON = this->show_sidebar
+          ? "img.icons.sidebar.on"
+          : "img.icons.sidebar.off";
+        if (PutIconButton(ui, SIDEBAR_ICON, 21, "sidebar")) {
+          this->show_sidebar = !this->show_sidebar;
         }
         if (PutIconButton(ui, "img.icons.term", 21, "termbtn")) {
-          this->show_term = !this->show_term;
+          show_term = !show_term;
         }
+
         ui.Spring(0.2f);
         if (PutIconButton(ui, "img.icons.minimize", 21, "minimize")) {
           SDL_MinimizeWindow(this->sdl_window);
@@ -594,7 +599,7 @@ auto Redactor::Frame() -> SDL_AppResult
           MaximizeOrRestore(this->sdl_window);
         }
         if (PutIconButton(ui, "img.icons.close", 21, "close")) {
-          quit = true;
+          this->quit = true;
         }
       ui.End();
       ui.BeginRow();
@@ -603,36 +608,7 @@ auto Redactor::Frame() -> SDL_AppResult
         PutSidebar(*this, ui, this->sidebar_view);
         ui.BeginColumn();
           ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-          ui.BeginRow();
-            ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-            ui.SetColor(0x333333FF);
-            ui.SetBorder(0, 0x444444FF, 0, 0);
-            ui.SetPadding(10, 10);
-            ui.SetAlign(0.5f, 0.5f);
 
-            ui.BeginRow();
-              ui.SetDims(ui.DimProp(0.5f), ui.DimAuto());
-              if (this->editor->is_table) {
-                if (PutButton(ui, "Table View")) {
-                  this->editor->ToggleTableView(this->res.pack);
-                }
-              }
-
-              ui.Spring(1);
-
-              if (!this->editor->file_target.is_file) {
-                ui.MediaText("font.ui", "<scratch>", 0xFFFFFFFF);
-              } else {
-                ui.MediaText("font.ui", this->editor->file_target.filename, 0xFFFFFFFF);
-              }
-              
-              ui.Spring(1);
-              
-              if (this->editor->is_dirty) {
-                ui.MediaText("font.ui", "(Modified)", 0xFFFFFFFF);
-              }
-            ui.End();
-          ui.End();
           ui.BeginScreen();
             ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
             ui.BeginRow();
@@ -660,9 +636,13 @@ auto Redactor::Frame() -> SDL_AppResult
           ui.End();
           if (this->show_term) {
             ui.BeginRow();
-              ui.SetID("term");
+              ui.SetPadding(10, 10);
               ui.SetBorder(0x444444FF, 0, 0, 0);
               ui.SetDims(ui.DimProp(1.0f), ui.DimPx(300));
+              ui.BeginRow();
+                ui.SetID("term");
+                ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+              ui.End();
             ui.End();
           }
           ui.BeginRow();
@@ -707,6 +687,29 @@ auto Redactor::Frame() -> SDL_AppResult
           ui.End();
         ui.End();
       ui.End();
+    ui.End();
+
+    auto completions = this->editor->GetCompletions();
+    if (completions.size() > 0) {
+      Rect cursor_rect = this->editor->GetCursorRect(this->res.pack);
+      ui.BeginScreen();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetPadding((cursor_rect.x/scale), (cursor_rect.y+cursor_rect.h)/scale);
+        ui.BeginColumn();
+          for (auto &completion : completions) {
+            ui.BeginRow();
+              ui.SetPadding(4, 4);
+              ui.BeginRow();
+                ui.MediaText("font.code", completion, 0xFFFFFFFF);
+              ui.End();
+            ui.End();
+          }
+          ui.SetBorder(0x444444FF);
+          ui.SetColor(0x333333FF);
+        ui.End();
+      ui.End();
+    }
+
     ui.End();
   ui.End();
 

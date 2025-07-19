@@ -14,6 +14,7 @@ struct Config
   F32 ui_scale=1;
 
   std::vector<std::string> terminal_cmd;
+  std::vector<std::string> enabled_contexts;
   std::string font_ui;
   std::string font_code;
 
