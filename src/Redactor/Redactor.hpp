@@ -54,6 +54,10 @@ struct Redactor
   bool show_sidebar=false;
   bool quit=false;
 
+  std::string unsaved_file_path;
+  bool unsaved_changes=false;
+  bool unsaved_changes_exit=false;
+
   Redactor(std::span<char*> args);
   auto Frame() -> SDL_AppResult;
   auto Event(SDL_Event &event) -> SDL_AppResult;

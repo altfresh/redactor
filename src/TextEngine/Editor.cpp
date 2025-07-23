@@ -182,6 +182,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, TreeSitter::Language lang)
   _EdNormalizeDocInfo(doc_info);
   this->is_dirty = false;
   this->is_hovered = false;
+  this->is_focused = false;
   this->file_target.is_file = false;
   this->is_table = false;
 }
@@ -263,11 +264,11 @@ Editor::~Editor()
 
 bool Editor::Event(SDL_Event &event, ResourcePack &res)
 {
-  if (!is_hovered)
-    return false;
-
   switch (event.type) {
   case SDL_EVENT_KEY_DOWN:
+    if (!is_focused)
+      return false;
+
     if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_V) {
         _EdPaste(*this);
@@ -304,14 +305,23 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     }
     break;
   case SDL_EVENT_TEXT_INPUT:
+    if (!is_focused)
+      return false;
+    
     Insert(event.text.text);
     return true;
   case SDL_EVENT_MOUSE_MOTION:
-    if (this->is_hovered && event.motion.state & SDL_BUTTON_LMASK && this->table_view) {
+    if (!is_hovered)
+      return false;
+
+    if (event.motion.state & SDL_BUTTON_LMASK && this->table_view) {
       this->table_view->Drag({event.motion.xrel, event.motion.yrel});
     }
     return true;
   case SDL_EVENT_MOUSE_WHEEL:
+    if (!is_hovered)
+      return false;
+
     {
       target_scroll -= event.wheel.y * 100;
       if (target_scroll < 0) {
@@ -324,6 +334,10 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     }
     return true;
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    if (!is_hovered)
+      return false;
+
+    this->is_focused = true;
     if (event.button.button == SDL_BUTTON_LEFT) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(res, {event.button.x, event.button.y});

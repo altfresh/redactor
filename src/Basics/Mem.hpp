@@ -16,4 +16,10 @@ T *Zero(T *ptr)
   return (T*)memset(ptr, 0, sizeof(T));
 }
 
+template <typename T>
+void Copy(T *dst, T *src)
+{
+  memcpy(dst, src, sizeof(T));
+}
+
 }

@@ -3,6 +3,7 @@
 #include <vector>
 #include "UI/Layout.hpp"
 #include "UI/Builder.hpp"
+#include "UI/Focus.hpp"
 
 void FitProportionsToSize(FlexDimension *dimensions, UZ count, F32 size)
 {
@@ -153,16 +154,16 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
   my_dimensions.y.max_size = LAYOUT_DIMENSION_MAX;
 
   if (element->w.type == UiDimension::Type::PX) {
-    F32 Width = element->w.value;
-    my_dimensions.x.min_size = Width;
-    my_dimensions.x.max_size = Width;
-    my_dimensions.x.size = Width;
+    F32 width = element->w.value;
+    my_dimensions.x.min_size = width;
+    my_dimensions.x.max_size = width;
+    my_dimensions.x.size = width;
   }
   if (element->h.type == UiDimension::Type::PX) {
-    F32 Height = element->h.value;
-    my_dimensions.y.min_size = Height;
-    my_dimensions.y.max_size = Height;
-    my_dimensions.y.size = Height;
+    F32 height = element->h.value;
+    my_dimensions.y.min_size = height;
+    my_dimensions.y.max_size = height;
+    my_dimensions.y.size = height;
   }
 
   if (element->w.type == UiDimension::Type::PROPORTION) {
@@ -200,6 +201,9 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
       assert(false && "TODO!");
     }
   }
+
+  my_dimensions.x.content = my_dimensions.x.size;
+  my_dimensions.y.content = my_dimensions.y.size;
 
   my_dimensions.x.size += element->padding_x * 2;
   my_dimensions.y.size += element->padding_y * 2;
@@ -259,13 +263,33 @@ void LayoutFitProportions(LayoutResultObj *obj)
   free(dimensions);
 }
 
-void LayoutPosition(LayoutResultObj *obj, Vector2f offset)
+void LayoutPosition(LayoutResultObj *obj, FocusManager *focus, Vector2f offset)
 {
   F32 inner_width = obj->size.x.size - obj->element->padding_x * 2;
   F32 inner_height = obj->size.y.size - obj->element->padding_y * 2;
 
-  F32 offset_x = offset.x + obj->element->padding_x;
-  F32 offset_y = offset.y + obj->element->padding_y;
+  F32 content_height = obj->size.y.content;
+ 
+  F32 scroll_x = 0;
+  F32 scroll_y = 0;
+  auto *focus_element = focus->Get(obj->element->hash);
+  if (focus_element) {
+    scroll_x = -focus_element->scroll.x;
+    scroll_y = -focus_element->scroll.y;
+
+    if (scroll_y > content_height-inner_height) {
+      scroll_y = content_height-inner_height;
+    }
+
+    if (scroll_y < 0) {
+      scroll_y = 0;
+    }
+
+    focus_element->scroll.y = -scroll_y;
+  }
+
+  F32 offset_x = offset.x + obj->element->padding_x - scroll_x;
+  F32 offset_y = offset.y + obj->element->padding_y - scroll_y;
 
   for (LayoutResultObj *child = obj->child; child; child = child->next) {
     F32 align_offs_x = (inner_width - child->size.x.size) * obj->element->align_x;
@@ -273,15 +297,15 @@ void LayoutPosition(LayoutResultObj *obj, Vector2f offset)
 
     switch (obj->element->layout_type) {
     case UiLayoutType::ROW:
-      LayoutPosition(child, {offset_x + align_offs_x, offset_y + align_offs_y});
+      LayoutPosition(child, focus, {offset_x + align_offs_x, offset_y + align_offs_y});
       offset_x += child->size.x.size;
       break;
     case UiLayoutType::COLUMN:
-      LayoutPosition(child, {offset_x + align_offs_x, offset_y + align_offs_y});
+      LayoutPosition(child, focus, {offset_x + align_offs_x, offset_y + align_offs_y});
       offset_y += child->size.y.size;
       break;
     case UiLayoutType::SCREEN:
-      LayoutPosition(child, {offset_x + align_offs_x, offset_y + align_offs_y});
+      LayoutPosition(child, focus, {offset_x + align_offs_x, offset_y + align_offs_y});
       break;
     default:
       assert(false && "TODO!");
@@ -302,7 +326,23 @@ void LayoutScale(LayoutResultObj *obj, F32 scale)
   }
 }
 
-LayoutResult Layout(UiBuilderResult *builder_result, F32 scale)
+void LayoutClip(LayoutResultObj *obj, Rect clip_rect, bool clipped)
+{
+  obj->clipped = clipped;
+  obj->clip_rect = clip_rect;
+
+  bool clip = obj->element->overflow_x == UiOverflow::CLIP || obj->element->overflow_y == UiOverflow::CLIP;
+  if (clip) {
+    clipped = true;
+    clip_rect = obj->rect;
+  }
+
+  for (LayoutResultObj *child = obj->child; child; child = child->next) {
+    LayoutClip(child, clip_rect, clipped);
+  }
+}
+
+LayoutResult Layout(UiBuilderResult *builder_result, FocusManager *focus, F32 scale)
 {
   LayoutResult result = {};
   result.results = (LayoutResultObj *)calloc(builder_result->element_count, sizeof(LayoutResultObj));
@@ -310,8 +350,9 @@ LayoutResult Layout(UiBuilderResult *builder_result, F32 scale)
   root->size.x.size = root->size.x.min_size;
   root->size.y.size = root->size.y.min_size;
   LayoutFitProportions(root);
-  LayoutPosition(root, {0, 0});
+  LayoutPosition(root, focus, {0, 0});
   LayoutScale(root, scale);
+  LayoutClip(root, {0, 0, 100000000, 100000000}, false);
 
   return result;
 }

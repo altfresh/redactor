@@ -7,3 +7,4 @@
 #include "DocDetect.cpp"
 #include "TableView.cpp"
 #include "Segmenter.cpp"
+#include "Diff.cpp"

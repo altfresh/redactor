@@ -1,4 +1,5 @@
 #include "Focus.hpp"
+#include "SDL3/SDL_rect.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -44,22 +45,29 @@ void FocusManager::SetScrollDirection(U64 hash, ScrollDirection direction)
   }
 }
 
-void FocusManager::AddElement(U64 hash, Rect rect)
+void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect)
 {
   clicked_element_hash = 0;
 
   FocusElement *element = GetElement(this, hash);
   if (element) {
-    element->rect = rect;
+    Rect actual;
+    SDL_GetRectIntersectionFloat(&rect, &clip_rect, &actual);
+    element->rect = actual;
+    element->clip_rect = clip_rect;
+    element->life_count = 2;
     return;
   }
 
   for (U32 i = 0; i < MAX_ELEMENTS; i++) {
     if (elements[i].life_count == 0) {
+      Rect actual;
+      SDL_GetRectIntersectionFloat(&rect, &clip_rect, &actual);
       elements[i] = {};
       elements[i].hash = hash;
-      elements[i].rect = rect;
-      elements[i].life_count = 2;
+      elements[i].rect = actual;
+      elements[i].clip_rect = clip_rect;
+      elements[i].life_count = 3;
       return;
     }
   }
@@ -93,12 +101,22 @@ void FocusManager::EventMouseUp()
 
 void FocusManager::EventMouseWheel(F32 delta)
 {
-  FocusElement *element = GetElement(this, hovered_element_hash);
+  U64 hash = 0;
+
+  for (U32 i = 0; i < MAX_ELEMENTS; i++) {
+    FocusElement *element = &elements[i];
+    if (element->life_count > 0 && element->scroll_direction != ScrollDirection::NONE && RectContains(element->rect, mouse_x, mouse_y)) {
+      hash = element->hash;
+    }
+  }
+
+
+  FocusElement *element = GetElement(this, hash);
   if (element) {
     if (element->scroll_direction == ScrollDirection::VERTICAL) {
-      element->rect.y += delta;
+      element->scroll.y += delta*20;
     } else if (element->scroll_direction == ScrollDirection::HORIZONTAL) {
-      element->rect.x += delta;
+      element->scroll.x += delta*20;
     }
   }
 }
@@ -115,6 +133,11 @@ U64 FocusManager::GetImmediateHoverHash(Vector2f pos)
   }
 
   return hash;
+}
+
+FocusElement *FocusManager::Get(U64 hash)
+{
+  return GetElement(this, hash);
 }
 
 bool FocusManager::IsHovered(U64 hash)

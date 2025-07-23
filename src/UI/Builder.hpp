@@ -3,6 +3,7 @@
 #include "Basics/StrBuf.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "UI/Focus.hpp"
+#include <vector>
 
 struct UiDimension
 {
@@ -20,6 +21,13 @@ struct UiDimension
 enum class UiLayoutType
 {
   ROW, COLUMN, TABLE, SCREEN
+};
+
+enum class UiOverflow
+{
+  NONE,
+  CLIP,
+  SCROLL,
 };
 
 enum class UiMediaType
@@ -43,7 +51,8 @@ struct UiBuilderElement
   F32 padding_y;
   F32 align_x;
   F32 align_y;
-  bool clip;
+  UiOverflow overflow_x;
+  UiOverflow overflow_y;
 
   Rgba color;
 
@@ -96,7 +105,8 @@ struct UiBuilder
   auto SetBorder(Rgba color_top, Rgba color_bottom, Rgba color_left, Rgba color_right) -> void;
   auto SetBorder(Rgba color) -> void;
   auto SetColor(Rgba color) -> void;
-  auto SetClip(bool clip) -> void;
+  auto SetOverflow(UiOverflow x, UiOverflow y) -> void;
+  auto InsertGap(F32 w, F32 h) -> void;
 
   // Focus
   auto IsHovered() -> bool;

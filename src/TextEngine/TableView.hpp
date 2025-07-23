@@ -6,7 +6,7 @@
 #include <string>
 #include "Structures/StringTable.hpp"
 
-struct TableView 
+struct TableView
 {
   struct Cell 
   {

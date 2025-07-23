@@ -2,6 +2,7 @@
 
 #include "Basics/Math.hpp"
 #include "UI/Builder.hpp"
+#include "UI/Focus.hpp"
 #include <vector>
 
 #define LAYOUT_DIMENSION_MAX 1e10f
@@ -10,6 +11,7 @@
 struct FlexDimension
 {
   F32 proportion;
+  F32 content;
   F32 size;
   F32 min_size;
   F32 max_size;
@@ -57,6 +59,8 @@ struct FlexDimension2d
 struct LayoutResultObj
 {
   Rect rect;
+  bool clipped;
+  Rect clip_rect;
   UiBuilderElement *element;
   FlexDimension2d size;
   LayoutResultObj *child;
@@ -75,4 +79,4 @@ auto FitLayoutDimensions(FlexDimension *dimensions, UZ count, F32 size) -> void;
 auto CalculateAutoSize(FlexDimension *dimensions, UZ count) -> F32;
 auto CalculateMaxSize(FlexDimension *dimensions, UZ count) -> F32;
 
-LayoutResult Layout(UiBuilderResult *result, F32 scale);
+LayoutResult Layout(UiBuilderResult *result, FocusManager *focus, F32 scale);

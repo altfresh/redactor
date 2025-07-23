@@ -224,19 +224,34 @@ void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
         command->rect.h = TTF_GetFontSize(font)+5;
       }
     }
-    U64 hash = Fnv64::HashInit();
-    hash = Fnv64::Hash(hash, command->type);
-    hash = Fnv64::Hash(hash, command->color);
-    hash = Fnv64::Hash(hash, command->rect.x);
-    hash = Fnv64::Hash(hash, command->rect.y);
-    hash = Fnv64::Hash(hash, command->rect.w);
-    hash = Fnv64::Hash(hash, command->rect.h);
-    if (command->type == GfxCmd::Type::IMAGE) {
-      hash = Fnv64::HashStr(hash, command->resource_path);
-    } else if (command->type == GfxCmd::Type::TEXT) {
-      hash = Fnv64::HashStr(hash, command->text);
+
+    if (command->type == GfxCmd::Type::CLIP) {
+      U64 hash = Fnv64::HashInit();
+      hash = Fnv64::Hash(hash, command->type);
+      hash = Fnv64::Hash(hash, command->rect.x);
+      hash = Fnv64::Hash(hash, command->rect.y);
+      hash = Fnv64::Hash(hash, command->rect.w);
+      hash = Fnv64::Hash(hash, command->rect.h);
+      cache.AddCommand(hash, {0, 0, 10000, 10000});
+    } else if (command->type == GfxCmd::Type::UNCLIP) {
+      U64 hash = Fnv64::HashInit();
+      hash = Fnv64::Hash(hash, command->type);
+      cache.AddCommand(hash, {0, 0, 10000, 10000});
+    } else {
+      U64 hash = Fnv64::HashInit();
+      hash = Fnv64::Hash(hash, command->type);
+      hash = Fnv64::Hash(hash, command->color);
+      hash = Fnv64::Hash(hash, command->rect.x);
+      hash = Fnv64::Hash(hash, command->rect.y);
+      hash = Fnv64::Hash(hash, command->rect.w);
+      hash = Fnv64::Hash(hash, command->rect.h);
+      if (command->type == GfxCmd::Type::IMAGE) {
+        hash = Fnv64::HashStr(hash, command->resource_path);
+      } else if (command->type == GfxCmd::Type::TEXT) {
+        hash = Fnv64::HashStr(hash, command->text);
+      }
+      cache.AddCommand(hash, command->rect);
     }
-    cache.AddCommand(hash, command->rect);
   }
 
   SDL_SetRenderTarget(renderer, target);

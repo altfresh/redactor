@@ -35,6 +35,7 @@ struct Editor
   DocInfo doc_info;
   bool is_dirty;
   bool is_hovered;
+  bool is_focused;
   EditorFileTarget file_target;
   TableView *table_view=nullptr;
   bool is_table;

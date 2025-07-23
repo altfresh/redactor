@@ -1,9 +1,13 @@
 #include "Redactor.hpp"
+#include "Redactor/Popup.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_init.h"
 #include "Doctor/Doctor.hpp"
 #include "Basics/FS.hpp"
+#include "UI/Builder.hpp"
 #include "UI/Layout.hpp"
+#include "Button.hpp"
+#include <string_view>
 
 static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
 {
@@ -23,6 +27,11 @@ static void OpenFolderCallback(void *userdata, const char *const *filelist, int 
   }
 }
 
+static void OpenEmptyFile(Redactor &redactor)
+{
+  redactor.open_file_que.Send({});
+}
+
 static void OpenFileDialog(Redactor &redactor)
 {
   SDL_ShowOpenFileDialog(OpenFileCallback, &redactor, redactor.sdl_window, NULL, 0, NULL, true);
@@ -33,18 +42,34 @@ static void OpenFolderDialog(Redactor &redactor)
   SDL_ShowOpenFolderDialog(OpenFolderCallback, &redactor, redactor.sdl_window, NULL, false);
 }
 
+static void TryOpenFile(Redactor &redactor, std::string_view path)
+{
+  if (redactor.editor->is_dirty) {
+    redactor.unsaved_file_path = path;
+    redactor.unsaved_changes = true;
+  } else {
+    delete redactor.editor;
+    if (path == "") {
+      redactor.editor = new Editor(*redactor.lsp_service, redactor.hl);
+    } else {
+      redactor.editor = new Editor(*redactor.lsp_service, redactor.hl, path);
+    }
+  }
+}
+
 static void FlushOpenFileQueue(Redactor &redactor)
 {
   MsgQue::Packet packet;
   while (redactor.open_file_que.Peek(packet)) {
     std::string_view path = {(char*)packet.data(), packet.size()};
-    if (FS::IsDir(path)) {
+    if (path == "") {
+      TryOpenFile(redactor, path);
+    } else if (FS::IsDir(path)) {
       redactor.file_tree = FileTree(path);
       redactor.show_sidebar = true;
       redactor.sidebar_view = SidebarViewKind::FILE_TREE;
     } else {
-      delete redactor.editor;
-      redactor.editor = new Editor(*redactor.lsp_service, redactor.hl, path);
+      TryOpenFile(redactor, path);
     }
   }
 }
@@ -111,18 +136,19 @@ static void AssertSDL(bool test, const char *message)
 
 static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
 {
-  Rect ExpandedRect = {obj->rect.x, obj->rect.y, obj->rect.w, obj->rect.h};
+  Rect rect = obj->rect;
 
-  if (obj->element->clip)
-    gfx->BeginClip(obj->rect);
+  if (obj->clipped) {
+    gfx->BeginClip(obj->clip_rect);
+  }
 
   switch (obj->element->media_type) {
   case UiMediaType::NONE:
-    gfx->AddRect(obj->element->color, obj->rect);
-    gfx->AddRect(obj->element->color_top, {ExpandedRect.x, ExpandedRect.y, ExpandedRect.w, 1});
-    gfx->AddRect(obj->element->color_bottom, {ExpandedRect.x, ExpandedRect.y + ExpandedRect.h - 1, ExpandedRect.w, 1});
-    gfx->AddRect(obj->element->color_left, {ExpandedRect.x, ExpandedRect.y, 1, ExpandedRect.h});
-    gfx->AddRect(obj->element->color_right, {ExpandedRect.x + ExpandedRect.w - 1, ExpandedRect.y, 1, ExpandedRect.h});
+    gfx->AddRect(obj->element->color,        obj->rect);
+    gfx->AddRect(obj->element->color_top,    {rect.x, rect.y, rect.w, 1});
+    gfx->AddRect(obj->element->color_bottom, {rect.x, rect.y + rect.h - 1, rect.w, 1});
+    gfx->AddRect(obj->element->color_left,   {rect.x, rect.y, 1, rect.h});
+    gfx->AddRect(obj->element->color_right,  {rect.x + rect.w - 1, rect.y, 1, rect.h});
     break;
   case UiMediaType::IMAGE:
     gfx->AddImage(obj->element->resource, obj->rect, obj->element->color);
@@ -132,8 +158,9 @@ static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
     break;
   }
 
-  if (obj->element->clip)
+  if (obj->clipped) {
     gfx->EndClip();
+  }
 }
 
 static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id, bool selected=false)
@@ -148,25 +175,6 @@ static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr i
     pressed = ui.IsClicked();
     ui.SetPadding(10, 10);
     ui.MediaImage(res_id, size, 0xCCCCCCFF);
-  ui.End();
-
-  return pressed;
-}
-
-static bool PutButton(UiBuilder &ui, ConstCStr id)
-{
-  bool pressed = false;
-
-  ui.BeginRow();
-    ui.SetID(id);
-    ui.SetColor(0x3A3A3AFF);
-    ui.SetBorder(0x444444FF);
-    if (ui.IsHovered()) {
-      ui.SetColor(0x444444FF);
-    }
-    pressed = ui.IsClicked();
-    ui.SetPadding(10, 2);
-    ui.MediaText("font.ui", id, 0xCCCCCCFF);
   ui.End();
 
   return pressed;
@@ -235,13 +243,18 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
   case SidebarViewKind::FILE_TREE:
     ui.SetPadding(10, 10);
     if (redactor.file_tree.has_value()) {
-      PutFileTree(redactor.open_file_que, ui, *redactor.file_tree, *redactor.file_tree->GetRoot());
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetID("FileTree");
+        ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+        PutFileTree(redactor.open_file_que, ui, *redactor.file_tree, *redactor.file_tree->GetRoot());
+      ui.End();
     } else {
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
         ui.MediaText("font.ui", "No project is open", 0xFFFFFFFF);
         ui.Spring(1);
-        if (PutButton(ui, "Open something")) {
+        if (Button(ui, "Open something")) {
           OpenFolderDialog(redactor);
         }
       ui.End();
@@ -401,7 +414,11 @@ Redactor::Redactor(std::span<char*> args)
   this->res.AddSubImage("img.icons.extensions",   "img.icons", {64*6,  0, 64, 64});
   this->res.AddSubImage("img.icons.term",         "img.icons", {64*7,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_file",    "img.icons", {64*9,  0, 64, 64});
+  this->res.AddSubImage("img.icons.open_empty",   "img.icons", {64*5,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_dir",     "img.icons", {64*10, 0, 64, 64});
+  this->res.AddSubImage("img.icons.info",         "img.icons", {64*12, 0, 64, 64});
+  this->res.AddSubImage("img.icons.error",        "img.icons", {64*2, 0, 64, 64});
+  this->res.AddSubImage("img.icons.warning",      "img.icons", {64*8, 0, 64, 64});
   
   this->res.AddImage("img.logo", "assets/logo.png");
   this->res.Load(this->sdl_renderer);
@@ -475,8 +492,13 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->focus.EventMouseMove(event.motion.x, event.motion.y);
   }
 
+  if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+    this->focus.EventMouseWheel(event.wheel.y);
+  }
+
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
     this->focus.EventMouseDown();
+    this->editor->is_focused = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
@@ -554,7 +576,7 @@ auto Redactor::Frame() -> SDL_AppResult
           ui.SetPadding(5, 5);
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
           if (this->editor->is_table) {
-            if (PutButton(ui, "Table View")) {
+            if (Button(ui, "Table View")) {
               this->editor->ToggleTableView(this->res.pack);
             }
           }
@@ -573,6 +595,9 @@ auto Redactor::Frame() -> SDL_AppResult
         ui.End();
         ui.Spring(1.0f);
 
+        if (PutIconButton(ui, "img.icons.open_empty", 21, "new_empty")) {
+          OpenEmptyFile(*this);
+        }
         if (PutIconButton(ui, "img.icons.open_file", 21, "open_file")) {
           OpenFileDialog(*this);
         }
@@ -696,6 +721,7 @@ auto Redactor::Frame() -> SDL_AppResult
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
         ui.SetPadding((cursor_rect.x/scale), (cursor_rect.y+cursor_rect.h)/scale);
         ui.BeginColumn();
+          ui.SetOverflow(UiOverflow::CLIP, UiOverflow::CLIP);
           for (auto &completion : completions) {
             ui.BeginRow();
               ui.SetPadding(4, 4);
@@ -710,6 +736,44 @@ auto Redactor::Frame() -> SDL_AppResult
       ui.End();
     }
 
+    if (this->unsaved_changes) {
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = "Unsaved changes",
+        .msg = "Are you sure you want to close without saving?",
+        .options = {"Yes", "No"},
+      }.Display(ui, res.pack)) {
+      case 0:
+        this->editor = new Editor(*lsp_service, hl, this->unsaved_file_path);
+        this->unsaved_file_path = "";
+        this->unsaved_changes = false;
+        break;
+      case 1:
+        this->unsaved_file_path = "";
+        this->unsaved_changes = false;
+        break;
+      }
+    }
+
+    if (this->unsaved_changes_exit) {
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = "Unsaved changes",
+        .msg = "Are you sure you want to exit without saving?",
+        .options = {"Yes", "No"},
+      }.Display(ui, res.pack)) {
+      case 0:
+        this->editor->is_dirty = false;
+        quit = true;
+        this->unsaved_changes_exit = false;
+        break;
+      case 1:
+        quit = false;
+        this->unsaved_changes_exit = false;
+        break;
+      }
+    }
+
     ui.End();
   ui.End();
 
@@ -717,14 +781,15 @@ auto Redactor::Frame() -> SDL_AppResult
   TTF_SetFontSize(this->res.pack.GetFont("font.code"), this->scale*20*this->font_scale);
 
   UiBuilderResult ui_result = ui.Leak();
-  LayoutResult layout_result = Layout(&ui_result, this->scale);
+  LayoutResult layout_result = Layout(&ui_result, &focus, this->scale);
 
   GfxBuilder gfx = GfxBuilder::Begin();
+
   for (UZ i = 0; i < layout_result.count; i++) {
     LayoutResultObj *obj = &layout_result.results[i];
 
     if (obj->element->hash != 0) {
-      this->focus.AddElement(obj->element->hash, obj->rect);
+      this->focus.AddElement(obj->element->hash, obj->rect, obj->clip_rect);
     }
 
     AddCommandFromLayoutResult(&gfx, obj);
@@ -751,7 +816,11 @@ auto Redactor::Frame() -> SDL_AppResult
   SDL_RenderPresent(this->sdl_renderer);
 
   if (quit) {
-    return SDL_APP_SUCCESS;
+    if (this->editor->is_dirty) {
+      this->unsaved_changes_exit = true;
+    } else {
+      return SDL_APP_SUCCESS;
+    }
   }
 
   return SDL_APP_CONTINUE;

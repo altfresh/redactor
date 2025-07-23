@@ -1,6 +1,7 @@
 #include "Builder.hpp"
 #include "Basics/Mem.hpp"
 #include "Basics/Fnv64.hpp"
+#include "UI/Focus.hpp"
 #include <assert.h>
 #include <stdio.h>
 
@@ -159,10 +160,14 @@ void UiBuilder::SetColor(Rgba color)
   current->color = color;
 }
 
-void UiBuilder::SetClip(bool clip)
+auto UiBuilder::SetOverflow(UiOverflow x, UiOverflow y) -> void
 {
   assert(current != nullptr);
-  current->clip = clip;
+  if (y==UiOverflow::SCROLL) {
+    this->focus->SetScrollDirection(this->current->hash, ScrollDirection::VERTICAL);
+  }
+  current->overflow_x = x;
+  current->overflow_y = y;
 }
 
 bool UiBuilder::IsHovered()
@@ -296,6 +301,13 @@ void PrintElement(UiBuilderElement *element, int indent)
     PrintElement(current, indent + 1);
     current = current->next;
   }
+}
+
+auto UiBuilder::InsertGap(F32 w, F32 h) -> void
+{
+  BeginRow();
+  SetDims({UiDimension::Type::PX, w}, {UiDimension::Type::PX, h});
+  End();
 }
 
 void UiBuilder::Free()
