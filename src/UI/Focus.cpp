@@ -5,7 +5,8 @@
 
 #define MAX_ELEMENTS 4096
 
-static FocusElement *GetElement(FocusManager *manager, U64 hash)
+static
+auto GetElement(FocusManager *manager, U64 hash) -> FocusElement*
 {
   for (U32 i = 0; i < MAX_ELEMENTS; i++) {
     if (manager->elements[i].life_count > 0 && manager->elements[i].hash == hash) {
@@ -16,12 +17,13 @@ static FocusElement *GetElement(FocusManager *manager, U64 hash)
   return NULL;
 }
 
-static bool RectContains(Rect rect, I64 x, I64 y)
+static
+bool RectContains(Rect rect, I64 x, I64 y)
 {
   return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
 }
 
-FocusManager FocusManager::Create()
+auto FocusManager::Create() -> FocusManager 
 {
   FocusManager Manager;
   Manager.elements = (FocusElement *)calloc(MAX_ELEMENTS, sizeof(FocusElement));
@@ -121,7 +123,7 @@ void FocusManager::EventMouseWheel(F32 delta)
   }
 }
 
-U64 FocusManager::GetImmediateHoverHash(Vector2f pos)
+auto FocusManager::GetImmediateHoverHash(Vector2f pos) -> U64
 {
   U64 hash = 0;
 
@@ -135,7 +137,7 @@ U64 FocusManager::GetImmediateHoverHash(Vector2f pos)
   return hash;
 }
 
-FocusElement *FocusManager::Get(U64 hash)
+auto FocusManager::Get(U64 hash) -> FocusElement*
 {
   return GetElement(this, hash);
 }

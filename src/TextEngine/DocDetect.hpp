@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Basics/Types.hpp"
+#include <string_view>
+#include <string>
 
 enum class DocLineEndings
 {

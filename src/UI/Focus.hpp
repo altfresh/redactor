@@ -31,7 +31,8 @@ struct FocusManager
   U64 clicked_element_hash;
   U64 pressed_element_hash;
   
-  static FocusManager Create();
+  static
+  auto Create() -> FocusManager;
   void Clear();
   
   void SetScrollDirection(U64 hash, ScrollDirection direction);
@@ -43,9 +44,9 @@ struct FocusManager
   void EventMouseWheel(F32 delta);
   
   // For hit tests
-  U64 GetImmediateHoverHash(Vector2f pos);
+  auto GetImmediateHoverHash(Vector2f pos) -> U64;
   
-  FocusElement *Get(U64 hash);
+  auto Get(U64 hash) -> FocusElement*;
 
   bool IsHovered(U64 hash);
   bool IsFocused(U64 hash);

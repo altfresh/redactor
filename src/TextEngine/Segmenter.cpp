@@ -37,7 +37,5 @@ auto Segmenter::GetSegments() const -> std::vector<Segment>
     segments.push_back({i-rle_start, 0});
   }
 
-  printf("SegmentCount: %d\n", int(segments.size()));
-
   return std::move(segments);
 }

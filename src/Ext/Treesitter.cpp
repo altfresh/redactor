@@ -13,6 +13,7 @@ const TSLanguage *tree_sitter_cpp(void);
 extern "C" 
 const TSLanguage *tree_sitter_markdown(void);
 
+
 static
 auto _TS_TypeToColor(const TreeSitter &ts, const HighlightScopes &hl, std::string_view node_type) -> Rgba
 {
@@ -80,6 +81,10 @@ TreeSitter::TreeSitter(Language lang) {
       break;
     case Language::MARKDOWN:
       path = "../extensions/treesitter/markdown/highlights.scm";  
+      ts_parser_set_language(parser, tree_sitter_markdown());
+      break;
+    case Language::HTML:
+      path = "../extensions/treesitter/html/highlights.scm";  
       ts_parser_set_language(parser, tree_sitter_markdown());
       break;
     default:

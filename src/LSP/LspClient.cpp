@@ -77,8 +77,6 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           diagnostic.line_start = line_start;
           diagnostic.line_end = line_end;
           client.diagnostics.push_back(diagnostic);
-          printf("LSP: Received diagnostic: %s (%zu-%zu)\n",
-            diagnostic.msg.c_str(), diagnostic.line_start + 1, diagnostic.line_end + 1);
         });       
 
         return false;

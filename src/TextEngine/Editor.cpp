@@ -197,6 +197,8 @@ TreeSitter::Language _GetTSLang(std::string_view filename)
     return TreeSitter::Language::CPP;
   } else if (ext == ".ts" || ext == ".js" || ext == ".tsx" || ext == ".jsx" || ext == ".mts" || ext == ".mjs") {
     return TreeSitter::Language::JSTS;
+  } else if (ext == ".html" || ext == ".htm") {
+    return TreeSitter::Language::HTML;
   }
   return TreeSitter::Language::NONE;
 }

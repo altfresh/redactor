@@ -13,6 +13,7 @@ struct TreeSitter
     NONE,
     CPP,
     JSTS,
+    HTML,
     MARKDOWN
   };
 

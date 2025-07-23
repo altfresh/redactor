@@ -6,11 +6,13 @@
 
 struct DiffLine
 {
-  enum Kind {
+  enum class Kind {
     ORIGINAL,
     REMOVE,
     ADD,
   };
+
+  Kind kind;
   std::string value;
 };
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.7.0]
+- Sidebar scrolling
+- Create new empty file
+- Bug fixes
+
 ## [0.6.0]
 
 ### Added
