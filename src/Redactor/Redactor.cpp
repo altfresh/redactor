@@ -7,6 +7,7 @@
 #include "UI/Builder.hpp"
 #include "UI/Layout.hpp"
 #include "Button.hpp"
+#include "TextEngine/Diff.hpp"
 #include <string_view>
 
 static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
@@ -48,11 +49,17 @@ static void TryOpenFile(Redactor &redactor, std::string_view path)
     redactor.unsaved_file_path = path;
     redactor.unsaved_changes = true;
   } else {
-    delete redactor.editor;
-    if (path == "") {
-      redactor.editor = new Editor(*redactor.lsp_service, redactor.hl);
-    } else {
-      redactor.editor = new Editor(*redactor.lsp_service, redactor.hl, path);
+    Editor *editor;
+    try {
+      if (path == "") {
+        editor = new Editor(*redactor.lsp_service, redactor.hl);
+      } else {
+        editor = new Editor(*redactor.lsp_service, redactor.hl, path);
+      }
+      delete redactor.editor;
+      redactor.editor = editor;
+    } catch (std::exception e) {
+      redactor.error_view.Error("Error opening a file", e.what());
     }
   }
 }
@@ -452,6 +459,8 @@ Redactor::Redactor(std::span<char*> args)
 
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
 
+  auto diff = FS::ReadRawFileString("test_diff.diff");
+
   Doctor::LogInfo("argc: %d", args.size());
 
   if (args.size() == 2) {
@@ -585,6 +594,10 @@ auto Redactor::Frame() -> SDL_AppResult
           std::string addendum = "";
           if (this->editor->is_dirty) {
             addendum += " (Modified)";
+          }
+          
+          if (this->editor->is_diff) {
+            addendum += " (Readonly)";
           }
 
           if (!this->editor->file_target.is_file) {
@@ -770,6 +783,20 @@ auto Redactor::Frame() -> SDL_AppResult
       case 1:
         quit = false;
         this->unsaved_changes_exit = false;
+        break;
+      }
+    }
+
+    if (this->error_view.errors.size()) {
+      Error &first = error_view.errors[0];
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = first.title,
+        .msg = first.msg,
+        .options = {"OK"},
+      }.Display(ui, res.pack)) {
+      case 0:
+        error_view.errors.erase(error_view.errors.begin());
         break;
       }
     }

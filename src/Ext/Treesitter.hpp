@@ -19,7 +19,7 @@ struct TreeSitter
 
   TSParser *parser;
   TSQuery *query;
-  std::vector<TextSeg> segs;
+  std::vector<TextLine> lines;
 
   TreeSitter(const TreeSitter &other) = delete;
 
@@ -27,5 +27,5 @@ struct TreeSitter
   ~TreeSitter();
   /* TODO: for now */
   auto Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void;
-  auto GetSegments() const -> const std::vector<TextSeg> &;
+  auto GetSegments() const -> const std::vector<TextLine> &;
 };

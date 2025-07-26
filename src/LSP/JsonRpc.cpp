@@ -1,5 +1,4 @@
 #include "JsonRpc.hpp"
-#include "Basics/Defines.hpp"
 #include "Basics/ScratchArena.hpp"
 #include "Basics/MsgQue.hpp"
 #include "Doctor/Doctor.hpp"
@@ -135,7 +134,7 @@ static auto JsonRpcHdrParse(const std::vector<U8> &hdr, JsonRpcHdr &header) -> b
   return true;
 }
 
-internal_function
+static inline
 auto JsonRpcReadPacket(SDL_IOStream *stream, JsonRpcHdr &header, std::vector<U8> &data) -> bool
 {
   data.clear();
@@ -257,7 +256,7 @@ static void JsonRpcRestartThread(JsonRpc &json_rpc)
   json_rpc.thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", json_rpc.shared);
 }
 
-internal_function
+static inline
 void JsonRpcFlush(JsonRpc &json_rpc)
 {
   if (json_rpc.is_locked) {
@@ -273,7 +272,7 @@ void JsonRpcFlush(JsonRpc &json_rpc)
   json_rpc.pending.clear();
 }
 
-internal_function
+static inline
 auto JsonRpcMakePacket(JsonRpc &json_rpc, JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> std::string
 {
   JsonWriter rpc_info_writer;

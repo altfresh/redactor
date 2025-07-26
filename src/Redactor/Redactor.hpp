@@ -11,6 +11,7 @@
 #include "Terminal/TerminalUI.hpp"
 #include "TextEngine/Editor.hpp"
 #include "UI/Focus.hpp"
+#include <string>
 
 enum class SidebarViewKind
 {
@@ -18,6 +19,22 @@ enum class SidebarViewKind
   DOCTOR,
   AUTOCOMPLETE,
   EXTENSIONS
+};
+
+struct Error
+{
+  std::string title;
+  std::string msg;
+};
+
+struct ErrorView
+{
+  std::vector<Error> errors;
+
+  constexpr inline
+  void Error(std::string title, std::string msg) {
+    errors.push_back({title, msg});
+  }
 };
 
 struct Redactor
@@ -49,6 +66,7 @@ struct Redactor
   TerminalUI *terminal_ui=nullptr;
   Config config;
   HighlightScopes hl;
+  ErrorView error_view;
 
   bool show_term=false;
   bool show_sidebar=false;

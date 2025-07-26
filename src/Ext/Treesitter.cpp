@@ -22,7 +22,7 @@ auto _TS_TypeToColor(const TreeSitter &ts, const HighlightScopes &hl, std::strin
   return hl.GetOr(hl.Map(scope), { 0xFFFFFFFF }).color;
 }
 
-auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf, U64 size, std::vector<TextSeg> &segs, TSTree *tree) -> void
+auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf, U64 size, std::vector<TextLine> &lines, TSTree *tree) -> void
 {
   Segmenter seg(size);
 
@@ -43,10 +43,12 @@ auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer 
   }
   ts_query_cursor_delete(query_cursor);
 
-  segs.clear();
+  lines.clear();
   std::vector<Segmenter::Segment> segmenter_segments = seg.GetSegments();
 
   BufferByteIter bit{};
+
+  lines.push_back({});
 
   for (auto &segment : segmenter_segments) {
     if (segment.id == 0) {
@@ -60,10 +62,13 @@ auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer 
 
     BufferRangeIter bri({from, to}, buf);
     while (bri.Going()) {
-      segs.push_back(TextSeg{
+      lines[lines.size()-1].segments.push_back(TextSeg{
         .range = bri.Next(),
         .color = Rgba(segment.id),
       });
+      if (bri.Going()) {
+        lines.push_back({});
+      }
     }
   }
 }
@@ -117,12 +122,12 @@ auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEd
   std::string buf_data = buf.GetRange(buf.GetWholeRange());
 
   TSTree *tree = ts_parser_parse_string(parser, NULL, buf_data.data(), buf_data.size());
-  _TS_Tokenize(*this, hl, buf, buf_data.size(), segs, tree);
+  _TS_Tokenize(*this, hl, buf, buf_data.size(), lines, tree);
   ts_tree_delete(tree);
 }
 
-auto TreeSitter::GetSegments() const -> const std::vector<TextSeg> &
+auto TreeSitter::GetSegments() const -> const std::vector<TextLine> &
 {
-  return this->segs;
+  return this->lines;
 }
 

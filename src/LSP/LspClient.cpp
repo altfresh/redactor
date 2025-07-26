@@ -1,5 +1,4 @@
 #include "LSP/LspClient.hpp"
-#include "Basics/Defines.hpp"
 #include "Doctor/Doctor.hpp"
 #include "LSP/JsonReader.hpp"
 #include "LSP/JsonRpc.hpp"
@@ -12,7 +11,7 @@
 #include <unistd.h>
 #endif
 
-internal_function
+static inline
 Doctor::LogContext _LSPAt()
 {
   return Doctor::At("LSP");
@@ -25,7 +24,7 @@ static const char *_COMPLETION_KINDS[] = {
   "Constant", "Struct", "Event", "Operator", "TypeParameter", NULL
 };
 
-internal_function
+static inline
 std::string NormalizePath(std::string_view path)
 {
   std::string path_str = FS::ResolveVirtualPath(path);
@@ -43,7 +42,7 @@ std::string NormalizePath(std::string_view path)
 #endif
 }
 
-internal_function
+static inline
 void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 {
   JsonReader::Errors errors;

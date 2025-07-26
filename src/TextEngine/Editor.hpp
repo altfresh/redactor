@@ -45,6 +45,8 @@ struct Editor
   LspService &lsp_service;
   HighlightScopes &hl;
   Rect cursor_rect;
+  std::vector<TextLine> diff_segments;
+  bool is_diff=false;
 
   std::chrono::time_point<std::chrono::system_clock> completions_debounce;
 

@@ -207,30 +207,35 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   
   gfx.AddRect(style_border.color, {this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2, this->view_box.y, 1, this->view_box.h});
   
-  if (this->segs.size() > 0) {
-    UZ seg_idx = TxtFindLineSegIdx(this->segs, draw_info.line_from);
-    if (seg_idx < this->segs.size()) {
-      TextSeg seg = this->segs[seg_idx];
-      F32 x = 0;
-      while (seg.range.from.line <= draw_info.line_to) {
-        // Draw text
-        F32 y = (seg.range.from.line-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
-        F32 w = draw_info.text_view_box.w;
-        F32 h = draw_info.line_height;
+  for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
+    if (l >= this->lines.size()) {
+      break;
+    }
 
-        Rect line_rect = {draw_info.text_view_box.x, y, w, h};
+    F32 x = 0;
+    F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
+    F32 w = draw_info.text_view_box.w;
+    F32 h = draw_info.line_height;
+    Rect line_rect = {draw_info.text_view_box.x, y, w, h};
 
-        x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
-        seg_idx++;
-        if (seg_idx >= this->segs.size()) {
-          break;
-        }
-        I32 last_line = seg.range.from.line;
-        seg = this->segs[seg_idx];
-        if (seg.range.from.line != last_line) {
-          x = 0;
-        }
-      }
+    const TextLine &line = this->lines[l];
+    switch (line.style) {
+    case TextLine::Style::ADDED:
+      gfx.AddRect(0x00FF0033, line_rect);
+      break;
+    case TextLine::Style::REMOVED:
+      gfx.AddRect(0xFF000033, line_rect);
+      break;
+    case TextLine::Style::FILE:
+      gfx.AddRect(0x0055FF33, line_rect);
+      break;
+    default:
+      break;
+    }
+
+    for (auto &seg : line.segments) {
+      // Draw text
+      x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
     }
   }
 

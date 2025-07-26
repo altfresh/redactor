@@ -27,7 +27,7 @@ struct DiffParsed
 {
   std::string file_a;
   std::string file_b;
-  DiffHunk diff;
+  std::vector<DiffHunk> diff;
 };
 
 auto DiffParse(std::string_view diff) -> DiffParsed;

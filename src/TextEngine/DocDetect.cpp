@@ -1,4 +1,5 @@
 #include "DocDetect.hpp"
+#include "Doctor/Doctor.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -112,7 +113,7 @@ auto DocDetect(std::string_view doc) -> DocInfo
   DocInfo info = {};
 
   // Detect if binary
-  for (UZ i = 0; i < doc.size(); i++) {
+  for (UZ i = 0; i < doc.length(); i++) {
     if (IsBinaryChar(doc[i])) {
       info.type = DocType::BINARY;
       return(info);
@@ -180,6 +181,7 @@ auto DocDetect(std::string_view doc) -> DocInfo
     info.indent_style = DocIndentStyle::SPACES;
     info.indent_size = space_max_idx;
   } else {
+    Doctor::LogWarning("Ident style undetected");
     info.indent_style = DocIndentStyle::UNKNOWN;
   }
 

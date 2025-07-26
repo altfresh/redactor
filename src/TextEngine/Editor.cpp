@@ -8,6 +8,8 @@
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_mouse.h"
+#include "TextEngine/Diff.hpp"
+#include "TextEngine/DiffVis.hpp"
 #include "TextEngine/DocDetect.hpp"
 #include "TextEngine/TableView.hpp"
 #include "TextEngine/TextEngine.hpp"
@@ -15,6 +17,7 @@
 #include "Doctor/Doctor.hpp"
 #include <cctype>
 #include <chrono>
+#include <stdexcept>
 
 using namespace std::chrono_literals;
 
@@ -28,7 +31,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .buffer = editor.buffer,
     .cursor = editor.cursor,
     .hl = editor.hl,
-    .segs = editor.ts.GetSegments()
+    .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments
   };
 
   return view;
@@ -49,6 +52,10 @@ auto _EdInvalidateSrc(Editor &editor) -> void
 static
 auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
 {
+  if (editor.is_diff) {
+    return;
+  }
+
   Doctor::LogInfo("Edit at: %d:%d", edit.range.from.line, edit.range.from.column);
   
   switch (edit.edit_type) {
@@ -213,30 +220,44 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) 
     this->is_table = true;
   }
 
-  auto file = FS::ReadRawFile(filename);
+  auto file = FS::ReadRawFileString(filename);
 
   if (!file.has_value()) {
     Doctor::Fatal("Failed to read file: %.*s", (int)filename.size(), filename.data());
   }
 
-  std::string_view file_view{(char*)file->data(), file->size()};
-
-  this->doc_info = DocDetect(file_view);
-  _EdNormalizeDocInfo(this->doc_info);
-  std::string conv_str = DocConvToStr(file_view, DocConvDir::READ, this->doc_info);
-
-  this->buffer.Insert({}, conv_str);
-  _EdInvalidateSrc(*this);
-
-  LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
-  if (lsp_client) {
-    lsp_client->SendOpenFile({
-      .path = filename,
-      .file = conv_str
-    });
+  this->doc_info = DocDetect(*file);
+  if (this->doc_info.type == DocType::BINARY) {
+    throw std::exception("Can't open a binary file");
   }
-  is_dirty = false;
-  enable_completions = false;
+
+  _EdNormalizeDocInfo(this->doc_info);
+  std::string conv_str = DocConvToStr(*file, DocConvDir::READ, this->doc_info);
+  if (ext == ".diff") {
+    try {
+      auto diff = DiffParse(conv_str);
+      this->is_diff = true;
+      this->buffer.Destroy();
+      auto [buf, ds] = DiffVisualize(diff);
+      this->buffer = buf;
+      this->diff_segments = ds;
+    } catch(std::exception e) {
+      std::throw_with_nested(std::runtime_error(std::string("Couldn't open diff: ") + e.what()));
+    }
+  } else {
+    this->buffer.Insert({}, conv_str);
+    _EdInvalidateSrc(*this);
+
+    LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
+    if (lsp_client) {
+      lsp_client->SendOpenFile({
+        .path = filename,
+        .file = conv_str
+      });
+    }
+    is_dirty = false;
+    enable_completions = false;
+  }
 }
 
 bool Editor::Save()

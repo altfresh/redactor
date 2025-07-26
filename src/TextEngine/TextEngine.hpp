@@ -17,6 +17,19 @@ struct TextSeg
   Rgba color;
 };
 
+struct TextLine
+{
+  enum class Style {
+    DEFAULT,
+    REMOVED,
+    ADDED,
+    FILE,
+  };
+
+  Style style;
+  std::vector<TextSeg> segments;
+};
+
 struct TextViewInfo
 {
   std::string_view font_id;
@@ -25,7 +38,7 @@ struct TextViewInfo
   Buffer           buffer;
   BufferCurs       cursor;
   const HighlightScopes &hl;
-  const std::vector<TextSeg> &segs;
+  const std::vector<TextLine> &lines;
 
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> std::optional<BufferCurs>;

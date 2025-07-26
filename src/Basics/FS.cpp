@@ -48,11 +48,10 @@ auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>
   }
 
   fseek(file, 0, SEEK_END);
-  result.resize(ftell(file)+1);
+  result.resize(ftell(file));
   fseek(file, 0, SEEK_SET);
 
-  fread(result.data(), 1, result.size()-1, file);
-  result[result.size()-1] = '\0';
+  fread(result.data(), 1, result.size(), file);
   fclose(file);
 
   return std::move(result);

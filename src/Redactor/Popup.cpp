@@ -43,6 +43,7 @@ auto Popup::Display(UiBuilder &ui, ResourcePack &res) -> I64
         ui.MediaText("font.ui", title, 0xFFFFFFFF);
       ui.End();
       ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
         ui.SetPadding(10, 5);
         ui.SetColor(0x222222FF);
         ui.MediaText("font.ui", msg, 0xFFFFFFFF);

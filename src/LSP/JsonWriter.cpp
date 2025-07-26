@@ -1,9 +1,8 @@
 #include "JsonWriter.hpp"
-#include "Basics/Defines.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
 
-internal_function
+static inline
 auto CJsonObjectToStringForDiagnostics(cJSON *object) -> std::string
 {
   if (object == nullptr) {
@@ -15,13 +14,13 @@ auto CJsonObjectToStringForDiagnostics(cJSON *object) -> std::string
   return result;
 }
 
-internal_function
+static inline
 auto JsonWriterError(JsonWriter &writer, const std::string &msg) -> void
 {
   Doctor::Fatal("JsonWriter: %s (context: %s)", msg.c_str(), writer.ToString().c_str());
 }
 
-internal_function
+static inline
 auto PushCurrentObject(JsonWriter &writer, cJSON *object) -> void
 {
   if (cJSON_IsObject(object) || cJSON_IsArray(object)) {
@@ -29,7 +28,7 @@ auto PushCurrentObject(JsonWriter &writer, cJSON *object) -> void
   }
 }
 
-internal_function 
+static inline 
 auto PopCurrentObject(JsonWriter &writer) -> void
 {
   if (writer.stack.empty()) {
@@ -38,7 +37,7 @@ auto PopCurrentObject(JsonWriter &writer) -> void
   writer.stack.pop_back();
 }
 
-internal_function
+static inline
 auto GetCurrentObject(JsonWriter &writer) -> cJSON*
 {
   if (writer.stack.empty()) {
@@ -47,7 +46,7 @@ auto GetCurrentObject(JsonWriter &writer) -> cJSON*
   return writer.stack.back();
 }
 
-internal_function
+static inline
 auto AddObject(JsonWriter &writer, cJSON *object)
 {
   if (writer.root == nullptr) {

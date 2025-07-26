@@ -4,6 +4,9 @@
 - Sidebar scrolling
 - Create new empty file
 - Bug fixes
+- Fix document detection
+- Show an error if opening a binary file
+- Diff viewer
 
 ## [0.6.0]
 

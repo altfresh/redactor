@@ -8,3 +8,4 @@
 #include "TableView.cpp"
 #include "Segmenter.cpp"
 #include "Diff.cpp"
+#include "DiffVis.cpp"
