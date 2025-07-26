@@ -21,7 +21,7 @@ enum class SidebarViewKind
   EXTENSIONS
 };
 
-struct Error
+struct ErrorPopup
 {
   std::string title;
   std::string msg;
@@ -29,7 +29,7 @@ struct Error
 
 struct ErrorView
 {
-  std::vector<Error> errors;
+  std::vector<ErrorPopup> errors;
 
   constexpr inline
   void Error(std::string title, std::string msg) {
