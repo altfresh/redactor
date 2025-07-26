@@ -7,7 +7,6 @@
 #include "UI/Builder.hpp"
 #include "UI/Layout.hpp"
 #include "Button.hpp"
-#include "TextEngine/Diff.hpp"
 #include <string_view>
 
 static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
@@ -788,7 +787,7 @@ auto Redactor::Frame() -> SDL_AppResult
     }
 
     if (this->error_view.errors.size()) {
-      Error &first = error_view.errors[0];
+      ErrorPopup &first = error_view.errors[0];
       switch (Popup{
         .icon = PopupIcon::WARNING,
         .title = first.title,
