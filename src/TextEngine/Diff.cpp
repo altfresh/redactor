@@ -1,5 +1,5 @@
 #include "Diff.hpp"
-#include <exception>
+#include <stdexcept>
 
 struct Line
 {
@@ -38,7 +38,7 @@ struct Lexer
   {
     IZ result = 0;
     if (!isdigit(Get(0))) {
-      throw std::exception("Expected a digit");
+      throw std::runtime_error("Expected a digit");
     }
 
     while (isdigit(Get(0))) {
@@ -55,7 +55,7 @@ struct Lexer
     }
 
     if (Get(0) == '\0') {
-      throw std::exception("Unexpected EOF");
+      throw std::runtime_error("Unexpected EOF");
     }
    
     std::string value;
@@ -112,29 +112,29 @@ auto DiffParse(std::string_view diff) -> DiffParsed
           lexer.Next(1);
           line.kind = DiffLine::Kind::ADD;
           if (hunk_size_b == 0) {
-            throw std::exception("Hunk B size is invalid");
+            throw std::runtime_error("Hunk B size is invalid");
           }
           hunk_size_b--;
         } else if (lexer.Get(0) == '-') {
           lexer.Next(1);
           line.kind = DiffLine::Kind::REMOVE;
           if (hunk_size_a == 0) {
-            throw std::exception("Hunk A size is invalid");
+            throw std::runtime_error("Hunk A size is invalid");
           }
           hunk_size_a--;
         } else if (lexer.Get(0) == ' ') {
           lexer.Next(1);
           line.kind = DiffLine::Kind::ORIGINAL;
           if (hunk_size_a == 0) {
-            throw std::exception("Hunk A size is invalid");
+            throw std::runtime_error("Hunk A size is invalid");
           }
           hunk_size_a--;
           if (hunk_size_b == 0) {
-            throw std::exception("Hunk B size is invalid");
+            throw std::runtime_error("Hunk B size is invalid");
           }
           hunk_size_b--;
         } else {
-          throw std::exception("Invalid hunk prefix");
+          throw std::runtime_error("Invalid hunk prefix");
         }
         line.value = lexer.GetLine();
         hunk.lines.push_back(line);
@@ -170,7 +170,7 @@ auto DiffParse(std::string_view diff) -> DiffParsed
 
         lexer.NextLine();
       } else {
-        throw std::exception("Unexpected command");
+        throw std::runtime_error("Unexpected command");
       }
     }
   }

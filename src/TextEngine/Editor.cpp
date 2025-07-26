@@ -228,7 +228,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) 
 
   this->doc_info = DocDetect(*file);
   if (this->doc_info.type == DocType::BINARY) {
-    throw std::exception("Can't open a binary file");
+    throw std::runtime_error("Can't open a binary file");
   }
 
   _EdNormalizeDocInfo(this->doc_info);
