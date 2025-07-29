@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.8.0]
+- Saving empty files
+- Basic selection
+- Cursor dragging
+
 ## [0.7.0]
 - Sidebar scrolling
 - Create new empty file

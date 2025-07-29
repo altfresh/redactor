@@ -29,7 +29,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .scroll = editor.view.scroll,
     .view_box = editor.rect,
     .buffer = editor.buffer,
-    .cursor = editor.cursor,
+    .cursor_a = editor.cursor_a,
+    .cursor_b = editor.cursor_b,
     .hl = editor.hl,
     .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments
   };
@@ -60,10 +61,12 @@ auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
   
   switch (edit.edit_type) {
   case LspEditType::INSERT:
-    editor.cursor = editor.buffer.Insert(edit.range.from, edit.value);
+    editor.cursor_a = editor.buffer.Insert(edit.range.from, edit.value);
+    editor.cursor_b = editor.cursor_a;
     break;
   case LspEditType::REMOVE:
-    editor.cursor = editor.buffer.Remove(edit.range);
+    editor.cursor_a = editor.buffer.Remove(edit.range);
+    editor.cursor_b = editor.cursor_a;
     break;
   }
 
@@ -79,8 +82,8 @@ auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
 
     lsp_client->SendReqComplete({
       .text_document_uri = editor.file_target.filename,
-      .cursor_line = editor.cursor.line,
-      .cursor_column = editor.cursor.column
+      .cursor_line = editor.cursor_a.line,
+      .cursor_column = editor.cursor_a.column
     });
   }
 
@@ -98,7 +101,11 @@ auto _EdPaste(Editor &editor) -> void
 static
 auto _EdCopy(Editor &editor) -> void
 {
-  BufferRange range = editor.buffer.GetLineRange(editor.cursor.line);
+  BufferRange range = {editor.cursor_a, editor.cursor_b};
+  if (Buffer::CursorsEqual(editor.cursor_a, editor.cursor_b)) {
+    range = editor.buffer.GetLineRange(editor.cursor_a.line);
+  }
+
   std::string data = editor.buffer.GetRange(range);
   SDL_SetClipboardText(data.c_str());
 }
@@ -106,7 +113,11 @@ auto _EdCopy(Editor &editor) -> void
 static
 auto _EdCut(Editor &editor) -> void
 {
-  BufferRange range = editor.buffer.GetLineRange(editor.cursor.line);
+  BufferRange range = {editor.cursor_a, editor.cursor_b};
+  if (Buffer::CursorsEqual(editor.cursor_a, editor.cursor_b)) {
+    range = editor.buffer.GetLineRange(editor.cursor_a.line);
+  }
+
   std::string data = editor.buffer.GetRange(range);
   SDL_SetClipboardText(data.c_str());
 
@@ -120,7 +131,7 @@ static
 auto _EdTab(Editor &editor) -> void
 {
   if (editor.doc_info.indent_style == DocIndentStyle::SPACES) {
-    I32 count = editor.doc_info.indent_size - (editor.cursor.column % editor.doc_info.indent_size);
+    I32 count = editor.doc_info.indent_size - (editor.cursor_a.column % editor.doc_info.indent_size);
 
     while (count--)
       editor.Insert(" ");
@@ -181,7 +192,8 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, TreeSitter::Language lang)
 {
   this->completions_debounce = std::chrono::system_clock::now();
   this->buffer = Buffer::Create();
-  this->cursor = {};
+  this->cursor_a = {};
+  this->cursor_b = {};
   this->target_scroll = 0;
   this->view = {};
   this->rect = {};
@@ -288,25 +300,42 @@ Editor::~Editor()
 bool Editor::Event(SDL_Event &event, ResourcePack &res)
 {
   switch (event.type) {
+  case SDL_EVENT_KEY_UP:
+    this->is_selecting = event.key.mod & SDL_KMOD_SHIFT;
+    break;
   case SDL_EVENT_KEY_DOWN:
     if (!is_focused)
       return false;
+
+    this->is_selecting = event.key.mod & SDL_KMOD_SHIFT;
 
     if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_V) {
         _EdPaste(*this);
         return true;
       } else if (event.key.key == SDLK_LEFT) {
-        _EdSkipWord(buffer, cursor, -1);
+        _EdSkipWord(buffer, cursor_a, -1);
+        if (!this->is_selecting) {
+          cursor_b = cursor_a;
+        }
         return true;
       } else if (event.key.key == SDLK_RIGHT) {
-        _EdSkipWord(buffer, cursor, 1);
+        _EdSkipWord(buffer, cursor_a, 1);
+        if (!this->is_selecting) {
+          cursor_b = cursor_a;
+        }
         return true;
       } else if (event.key.key == SDLK_UP) {
-        _EdSkipParagraph(buffer, cursor, -1);
+        _EdSkipParagraph(buffer, cursor_a, -1);
+        if (!this->is_selecting) {
+          cursor_b = cursor_a;
+        }
         return true;
       } else if (event.key.key == SDLK_DOWN) {
-        _EdSkipParagraph(buffer, cursor, 1);
+        _EdSkipParagraph(buffer, cursor_a, 1);
+        if (!this->is_selecting) {
+          cursor_b = cursor_a;
+        }
         return true;
       } else if (event.key.key == SDLK_C) {
         _EdCopy(*this);
@@ -317,13 +346,13 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       }
     } else {
       switch (event.key.key) {
-      case SDLK_LEFT:  MoveCursor(-1, 0); return true;
-      case SDLK_RIGHT: MoveCursor( 1, 0); return true;
-      case SDLK_UP:  MoveCursor( 0,-1); return true;
-      case SDLK_DOWN:  MoveCursor( 0, 1); return true;
-      case SDLK_RETURN: Insert("\n"); return true;
+      case SDLK_LEFT:      MoveCursor(-1, 0); return true;
+      case SDLK_RIGHT:     MoveCursor( 1, 0); return true;
+      case SDLK_UP:        MoveCursor( 0,-1); return true;
+      case SDLK_DOWN:      MoveCursor( 0, 1); return true;
+      case SDLK_RETURN:    Insert("\n"); return true;
       case SDLK_BACKSPACE: Remove(); return true;
-      case SDLK_TAB: _EdTab(*this); return true;
+      case SDLK_TAB:       _EdTab(*this); return true;
       }
     }
     break;
@@ -334,6 +363,13 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     Insert(event.text.text);
     return true;
   case SDL_EVENT_MOUSE_MOTION:
+    if (event.motion.state & SDL_BUTTON_LMASK && this->is_focused && !this->table_view) {
+      auto vi = _EdGetViewInfo(*this);
+      auto result = vi.Map(res, {event.motion.x, event.motion.y});
+      if (result.has_value())
+        this->cursor_b = *result;
+    }
+
     if (!is_hovered)
       return false;
 
@@ -356,16 +392,23 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       }
     }
     return true;
+  case SDL_EVENT_MOUSE_BUTTON_UP:
+    if (!this->is_dragging)
+      return false;
+
+    this->is_dragging = false;
+    return true;
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
     if (!is_hovered)
       return false;
 
+    this->is_dragging = true;
     this->is_focused = true;
     if (event.button.button == SDL_BUTTON_LEFT) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(res, {event.button.x, event.button.y});
       if (result.has_value())
-        cursor = *result;
+        cursor_a = *result;
       enable_completions = false;
       return true;
     }
@@ -385,15 +428,18 @@ LspClient *Editor::GetLSP()
 
 void Editor::MoveCursor(I32 by_x, I32 by_y)
 {
-  cursor = buffer.MoveCursor(cursor, by_x, by_y);
+  cursor_a = buffer.MoveCursor(cursor_a, by_x, by_y);
+  if (!this->is_selecting) {
+    cursor_b = cursor_a;
+  }
 }
 
 void Editor::Insert(std::string_view text)
 {
   EditorEdit edit = {};
   edit.edit_type = LspEditType::INSERT;
-  edit.range.from = cursor;
-  edit.range.to = cursor;
+  edit.range.from = cursor_a;
+  edit.range.to = cursor_b;
   edit.value = text;
   _EdPerformEdit(*this, edit);
 }
@@ -402,7 +448,10 @@ void Editor::Remove()
 {
   EditorEdit edit = {};
   edit.edit_type = LspEditType::REMOVE;
-  edit.range = buffer.CursorRemoveRange(cursor);
+  if (buffer.CursorsEqual(cursor_a, cursor_b))
+    edit.range = buffer.CursorRemoveRange(cursor_a);
+  else
+    edit.range = {cursor_a, cursor_b};
   _EdPerformEdit(*this, edit);
 }
 
@@ -462,8 +511,8 @@ auto Editor::GetCompletions() -> std::vector<std::string>
 
       lsp_client->SendReqComplete({
         .text_document_uri = file_target.filename,
-        .cursor_line = cursor.line,
-        .cursor_column = cursor.column
+        .cursor_line = cursor_a.line,
+        .cursor_column = cursor_a.column
       });
     }
 

@@ -28,7 +28,8 @@ struct EditorFileTarget
 struct Editor
 {
   Buffer buffer;
-  BufferCurs cursor;
+  BufferCurs cursor_a;
+  BufferCurs cursor_b;
   F32 target_scroll;
   TextView view;
   Rect rect;
@@ -40,6 +41,8 @@ struct Editor
   TableView *table_view=nullptr;
   bool is_table;
   bool enable_completions=false;
+  bool is_dragging=false;
+  bool is_selecting=false;
 
   TreeSitter ts;
   LspService &lsp_service;

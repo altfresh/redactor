@@ -36,7 +36,8 @@ struct TextViewInfo
   F32              scroll;
   Rect             view_box;
   Buffer           buffer;
-  BufferCurs       cursor;
+  BufferCurs       cursor_a;
+  BufferCurs       cursor_b;
   const HighlightScopes &hl;
   const std::vector<TextLine> &lines;
 
@@ -44,6 +45,7 @@ struct TextViewInfo
   auto Map(ResourcePack &res, Vector2f point) -> std::optional<BufferCurs>;
   auto Height(ResourcePack &res) -> F32;
   auto CursorRect(ResourcePack &res) -> Rect;
+  auto CursorRectB(ResourcePack &res) -> Rect;
 };
 
 Vector2f GetTextSize(ResourcePack &resources, std::string_view font_id, std::string_view text);

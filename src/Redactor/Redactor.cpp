@@ -27,6 +27,17 @@ static void OpenFolderCallback(void *userdata, const char *const *filelist, int 
   }
 }
 
+static void SaveFileCallback(void *userdata, const char *const *filelist, int filter)
+{
+  Editor *editor = (Editor*)userdata;
+
+  const char *fname = filelist[0];
+  editor->file_target.is_file = true;
+  editor->file_target.filename = fname;
+  editor->Save();
+  Doctor::LogInfo("Saving unstaged file to %s", fname);
+}
+
 static void OpenEmptyFile(Redactor &redactor)
 {
   redactor.open_file_que.Send({});
@@ -35,6 +46,11 @@ static void OpenEmptyFile(Redactor &redactor)
 static void OpenFileDialog(Redactor &redactor)
 {
   SDL_ShowOpenFileDialog(OpenFileCallback, &redactor, redactor.sdl_window, NULL, 0, NULL, true);
+}
+
+static void SaveFileDialog(Redactor &redactor)
+{
+  SDL_ShowSaveFileDialog(SaveFileCallback, redactor.editor, redactor.sdl_window, NULL, 0, NULL);
 }
 
 static void OpenFolderDialog(Redactor &redactor)
@@ -523,6 +539,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_S && event.key.mod & SDL_KMOD_CTRL) {
     if (!this->editor->Save()) {
+      SaveFileDialog(*this);
       /* TODO: Handle if file saving didn't work */ 
     }
   }
@@ -719,7 +736,7 @@ auto Redactor::Frame() -> SDL_AppResult
             }
             ui.MediaText("font.ui", "  |  ", 0xCCCCCCFF);
             char buf[32];
-            snprintf(buf, 32, "line: %u | col: %u", this->editor->cursor.line+1, this->editor->cursor.column+1);
+            snprintf(buf, 32, "line: %u | col: %u", this->editor->cursor_a.line+1, this->editor->cursor_a.column+1);
             ui.MediaText("font.ui", buf, 0xCCCCCCFF);
           ui.End();
         ui.End();

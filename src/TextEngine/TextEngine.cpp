@@ -176,6 +176,10 @@ auto TxtFindLineSegIdx(const std::vector<TextSeg> &segs, I32 line) -> UZ
 
 void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 {
+  BufferRange range = buffer.SanitizeRange({cursor_a, cursor_b});
+  cursor_a = range.from;
+  cursor_b = range.to;
+
   DrawInfo draw_info = GetDrawInfo(*this, res);
 
   gfx.BeginClip(this->view_box);
@@ -195,7 +199,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     char line_num_buf[32];
     SDL_itoa(l + 1, line_num_buf, 10);
 
-    if (l == cursor.line) {
+    if (l >= cursor_a.line && l <= cursor_b.line) {
       F32 x = this->view_box.x;
       F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
       F32 w = this->view_box.w;
@@ -240,6 +244,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   }
 
   gfx.AddRect(style_cursor.color, CursorRect(res));
+  gfx.AddRect(style_cursor.color, CursorRectB(res));
 
   gfx.EndClip();
 }
@@ -260,7 +265,15 @@ auto TextViewInfo::Height(ResourcePack &res) -> F32
 auto TextViewInfo::CursorRect(ResourcePack &res) -> Rect
 {
   DrawInfo draw_info = GetDrawInfo(*this, res);
-  CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, this->cursor);
+  CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, this->cursor_a);
+
+  return {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0};
+}
+
+auto TextViewInfo::CursorRectB(ResourcePack &res) -> Rect
+{
+  DrawInfo draw_info = GetDrawInfo(*this, res);
+  CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, this->cursor_b);
 
   return {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0};
 }
