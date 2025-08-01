@@ -1,5 +1,7 @@
 #include "Redactor.hpp"
+#include "Basics/TempStringBuf.hpp"
 #include "Redactor/Popup.hpp"
+#include "Redactor/StatusBar.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_init.h"
 #include "Doctor/Doctor.hpp"
@@ -9,21 +11,17 @@
 #include "Button.hpp"
 #include <string_view>
 
+static void OpenFile(Redactor &redactor, std::string_view file)
+{
+  redactor.open_file_que.Send({(U8*)file.data(), file.size()});
+}
+
 static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
 {
   Redactor *redactor = (Redactor*)userdata;
 
   for (UZ i = 0; filelist[i]; i++) {
-    redactor->open_file_que.Send({(U8*)filelist[i], strlen(filelist[i])});
-  }
-}
-
-static void OpenFolderCallback(void *userdata, const char *const *filelist, int filter)
-{
-  Redactor *redactor = (Redactor*)userdata;
-
-  for (UZ i = 0; filelist[i]; i++) {
-    redactor->open_file_que.Send({(U8*)filelist[i], strlen(filelist[i])});
+    OpenFile(*redactor, filelist[i]);
   }
 }
 
@@ -55,7 +53,7 @@ static void SaveFileDialog(Redactor &redactor)
 
 static void OpenFolderDialog(Redactor &redactor)
 {
-  SDL_ShowOpenFolderDialog(OpenFolderCallback, &redactor, redactor.sdl_window, NULL, false);
+  SDL_ShowOpenFolderDialog(OpenFileCallback, &redactor, redactor.sdl_window, NULL, false);
 }
 
 static void TryOpenFile(Redactor &redactor, std::string_view path)
@@ -84,6 +82,7 @@ static void FlushOpenFileQueue(Redactor &redactor)
   MsgQue::Packet packet;
   while (redactor.open_file_que.Peek(packet)) {
     std::string_view path = {(char*)packet.data(), packet.size()};
+
     if (path == "") {
       TryOpenFile(redactor, path);
     } else if (FS::IsDir(path)) {
@@ -91,6 +90,8 @@ static void FlushOpenFileQueue(Redactor &redactor)
       redactor.show_sidebar = true;
       redactor.sidebar_view = SidebarViewKind::FILE_TREE;
     } else {
+      std::filesystem::path stdpath(path);
+      redactor.tab_view.Open(stdpath.filename().string(), path);
       TryOpenFile(redactor, path);
     }
   }
@@ -297,18 +298,6 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       }
     }
     break;
-  case SidebarViewKind::AUTOCOMPLETE:
-    ui.SetPadding(10, 10);
-    lsp_client = redactor.editor->GetLSP();
-    // print lsp completions
-    if (!lsp_client || lsp_client->completions.empty()) {
-      ui.MediaText("font.ui", "No completions available", 0xFFFFFFFF);
-    } else {
-      for (const auto & comp : lsp_client->completions) {
-        ui.MediaText("font.ui", comp.label, 0xFFFFFFFF);
-      }
-    }
-    break;
   case SidebarViewKind::EXTENSIONS:
     if (redactor.ext_host.extensions.size() == 0) {
       ui.SetPadding(10, 10);
@@ -358,9 +347,6 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         case SidebarViewKind::DOCTOR:
           ui.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
           break;
-        case SidebarViewKind::AUTOCOMPLETE:
-          ui.MediaText("font.ui", "Autocomplete", 0xFFFFFFFF);
-          break;
         case SidebarViewKind::EXTENSIONS:
           ui.MediaText("font.ui", "Extensions", 0xFFFFFFFF);
           break;
@@ -374,9 +360,6 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       }
       if (PutIconButton(ui, "img.icons.doctor", 21, "doctor", redactor.sidebar_view==SidebarViewKind::DOCTOR)) {
         redactor.sidebar_view = SidebarViewKind::DOCTOR;
-      }
-      if (PutIconButton(ui, "img.icons.autocomplete", 21, "autocomplete", redactor.sidebar_view==SidebarViewKind::AUTOCOMPLETE)) {
-        redactor.sidebar_view = SidebarViewKind::AUTOCOMPLETE;
       }
       if (PutIconButton(ui, "img.icons.extensions", 21, "extensions", redactor.sidebar_view==SidebarViewKind::EXTENSIONS)) {
         redactor.sidebar_view = SidebarViewKind::EXTENSIONS;
@@ -469,8 +452,9 @@ Redactor::Redactor(std::span<char*> args)
   }
 
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
-  this->editor = new Editor(*this->lsp_service, this->hl);
+  this->editor = new Editor(*lsp_service, hl);
   this->terminal_ui = new TerminalUI(this->config.terminal_cmd, std::get<TermColorscheme>(term_colorscheme_result));
+  tab_view.Open("<scratch>", "");
 
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
 
@@ -522,7 +506,8 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
     this->focus.EventMouseDown();
-    this->editor->is_focused = false;
+    if (this->editor)
+      this->editor->is_focused = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
@@ -538,17 +523,20 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_S && event.key.mod & SDL_KMOD_CTRL) {
-    if (!this->editor->Save()) {
+    if (this->editor && !this->editor->Save()) {
       SaveFileDialog(*this);
       /* TODO: Handle if file saving didn't work */ 
     }
   }
 
   if (this->show_term) {
-    if (!this->terminal_ui->Event(event))
-      this->editor->Event(event, this->res.pack);
+    if (!this->terminal_ui->Event(event)) {
+      if (this->editor)
+        this->editor->Event(event, this->res.pack);
+    }
   } else {
-    this->editor->Event(event, this->res.pack);
+    if (this->editor)
+      this->editor->Event(event, this->res.pack);
   }
 
   this->scale = Math::Clamp(this->scale, 0.25f, 10.0f);
@@ -588,7 +576,6 @@ auto Redactor::Frame() -> SDL_AppResult
           ui.SetPadding(0, 0);
           ui.BeginRow();
             ui.SetPadding(10, 0);
-            ui.SetID("logo");
             ui.SetAlign(0.0f, 0.5f);
             ui.BeginRow();
               ui.SetPadding(5, 5);
@@ -596,33 +583,6 @@ auto Redactor::Frame() -> SDL_AppResult
             ui.End();
           ui.End();
         ui.End();
-        ui.Spring(1.0f);
-        ui.BeginRow();
-          ui.SetPadding(5, 5);
-          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-          if (this->editor->is_table) {
-            if (Button(ui, "Table View")) {
-              this->editor->ToggleTableView(this->res.pack);
-            }
-          }
-
-          ui.Spring(1);
-          std::string addendum = "";
-          if (this->editor->is_dirty) {
-            addendum += " (Modified)";
-          }
-          
-          if (this->editor->is_diff) {
-            addendum += " (Readonly)";
-          }
-
-          if (!this->editor->file_target.is_file) {
-            ui.MediaText("font.ui", "<scratch>"+addendum, 0xFFFFFFFF);
-          } else {
-            ui.MediaText("font.ui", this->editor->file_target.filename+addendum, 0xFFFFFFFF);
-          }
-        ui.End();
-        ui.Spring(1.0f);
 
         if (PutIconButton(ui, "img.icons.open_empty", 21, "new_empty")) {
           OpenEmptyFile(*this);
@@ -633,8 +593,9 @@ auto Redactor::Frame() -> SDL_AppResult
         if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir")) {
           OpenFolderDialog(*this);
         }
+        
+        tab_view.Display(ui);
 
-        ui.Spring(0.2f);
         const char *SIDEBAR_ICON = this->show_sidebar
           ? "img.icons.sidebar.on"
           : "img.icons.sidebar.off";
@@ -645,7 +606,9 @@ auto Redactor::Frame() -> SDL_AppResult
           show_term = !show_term;
         }
 
-        ui.Spring(0.2f);
+        ui.BeginRow();
+          ui.SetPadding(10, 10);
+        ui.End();
         if (PutIconButton(ui, "img.icons.minimize", 21, "minimize")) {
           SDL_MinimizeWindow(this->sdl_window);
         }
@@ -662,7 +625,6 @@ auto Redactor::Frame() -> SDL_AppResult
         PutSidebar(*this, ui, this->sidebar_view);
         ui.BeginColumn();
           ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-
           ui.BeginScreen();
             ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
             ui.BeginRow();
@@ -670,24 +632,36 @@ auto Redactor::Frame() -> SDL_AppResult
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
               ui.SetColor(this->hl.GetOr(this->hl.Map("editor.background"), {0x222222FF}).color);
               ui.SetBorder(0, 0, 0, 0x444444FF);
+              if (!this->editor) {
+                ui.SetAlign(0.5, 0.5);
+                ui.MediaText("font.ui", "Nothing open yet", 0xAAAAAAFF);
+              }
             ui.End();
-            ui.BeginRow();
-              ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-              ui.SetPadding(10, 10);
-              ui.SetAlign(1.0f, 1.0f);
+            if (this->editor) {
               ui.BeginRow();
-                ui.SetColor(0x333333FF);
-                ui.SetBorder(0x444444FF);
-                if (PutIconButton(ui, "img.icons.expand", 21, "expand")) {
-                  this->font_scale += 0.1;
-                }
-                if (PutIconButton(ui, "img.icons.collapse", 21, "collapse")) {
-                  this->font_scale -= 0.1;
-                }
-                this->font_scale = Math::Clamp(this->font_scale, 0.25f, 4.0f);
+                ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+                ui.SetPadding(10, 10);
+                ui.SetAlign(1.0f, 1.0f);
+                ui.BeginRow();
+                  ui.SetColor(0x333333FF);
+                  ui.SetBorder(0x444444FF);
+                  if (this->editor->is_table) {
+                    if (Button(ui, "Table View")) {
+                      this->editor->ToggleTableView(this->res.pack);
+                    }
+                  }
+                  if (PutIconButton(ui, "img.icons.expand", 21, "expand")) {
+                    this->font_scale += 0.1;
+                  }
+                  if (PutIconButton(ui, "img.icons.collapse", 21, "collapse")) {
+                    this->font_scale -= 0.1;
+                  }
+                  this->font_scale = Math::Clamp(this->font_scale, 0.25f, 4.0f);
+                ui.End();
               ui.End();
-            ui.End();
+            }
           ui.End();
+
           if (this->show_term) {
             ui.BeginRow();
               ui.SetPadding(10, 10);
@@ -699,70 +673,54 @@ auto Redactor::Frame() -> SDL_AppResult
               ui.End();
             ui.End();
           }
-          ui.BeginRow();
-            ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-            ui.SetPadding(3, 3);
-            ui.SetColor(0x333333FF);
-            ui.SetBorder(0x444444FF, 0, 0, 0);
+          if (this->editor) {
+            StatusBar status_bar(ui);
             switch (this->editor->doc_info.line_ending) {
-            case DocLineEndings::CR:
-              ui.MediaText("font.ui", "CR", 0xCCCCCCFF);
-              break;
-            case DocLineEndings::CRLF:
-              ui.MediaText("font.ui", "CRLF", 0xCCCCCCFF);
-              break;
-            case DocLineEndings::LF:
-              ui.MediaText("font.ui", "LF", 0xCCCCCCFF);
-              break;
-            case DocLineEndings::UNKNOWN:
-              ui.MediaText("font.ui", "UNK", 0xCCCCCCFF);
-              break;
+            case DocLineEndings::CR: status_bar.Add("CR"); break;
+            case DocLineEndings::CRLF: status_bar.Add("CRLF"); break;
+            case DocLineEndings::LF: status_bar.Add("LF"); break;
+            case DocLineEndings::UNKNOWN: status_bar.Add("UNK"); break;
             }
-            ui.MediaText("font.ui", "  |  ", 0xCCCCCCFF);
+
             switch (this->editor->doc_info.indent_style) {
             case DocIndentStyle::TABS:
-              ui.MediaText("font.ui", "TABS", 0xCCCCCCFF);
+              status_bar.Add("Tabs");
               break;
             case DocIndentStyle::SPACES:
-              {
-                char buf[32];
-                snprintf(buf, 32, "SPACES %u", this->editor->doc_info.indent_size);
-                ui.MediaText("font.ui", buf, 0xCCCCCCFF);
-              }
+              status_bar.Add(TempStringBuf::Fmt("Spaces: %u", this->editor->doc_info.indent_size));
               break;
             case DocIndentStyle::UNKNOWN:
-              ui.MediaText("font.ui", "UNKNOWN", 0xCCCCCCFF);
+              status_bar.Add("Unknown Indent");
               break;
             }
-            ui.MediaText("font.ui", "  |  ", 0xCCCCCCFF);
-            char buf[32];
-            snprintf(buf, 32, "line: %u | col: %u", this->editor->cursor_a.line+1, this->editor->cursor_a.column+1);
-            ui.MediaText("font.ui", buf, 0xCCCCCCFF);
-          ui.End();
+            status_bar.Add(TempStringBuf::Fmt("%u:%u", this->editor->cursor_a.line+1, this->editor->cursor_a.column+1));
+          }
         ui.End();
       ui.End();
     ui.End();
 
-    auto completions = this->editor->GetCompletions();
-    if (completions.size() > 0) {
-      Rect cursor_rect = this->editor->GetCursorRect(this->res.pack);
-      ui.BeginScreen();
-        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
-        ui.SetPadding((cursor_rect.x/scale), (cursor_rect.y+cursor_rect.h)/scale);
-        ui.BeginColumn();
-          ui.SetOverflow(UiOverflow::CLIP, UiOverflow::CLIP);
-          for (auto &completion : completions) {
-            ui.BeginRow();
-              ui.SetPadding(4, 4);
+    if (this->editor) {
+      auto completions = this->editor->GetCompletions();
+      if (completions.size() > 0) {
+        Rect cursor_rect = this->editor->GetCursorRect(this->res.pack);
+        ui.BeginScreen();
+          ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+          ui.SetPadding((cursor_rect.x/scale), (cursor_rect.y+cursor_rect.h)/scale);
+          ui.BeginColumn();
+            ui.SetOverflow(UiOverflow::CLIP, UiOverflow::CLIP);
+            for (auto &completion : completions) {
               ui.BeginRow();
-                ui.MediaText("font.code", completion, 0xFFFFFFFF);
+                ui.SetPadding(4, 4);
+                ui.BeginRow();
+                  ui.MediaText("font.code", completion, 0xFFFFFFFF);
+                ui.End();
               ui.End();
-            ui.End();
-          }
-          ui.SetBorder(0x444444FF);
-          ui.SetColor(0x333333FF);
+            }
+            ui.SetBorder(0x444444FF);
+            ui.SetColor(0x333333FF);
+          ui.End();
         ui.End();
-      ui.End();
+      }
     }
 
     if (this->unsaved_changes) {
@@ -773,6 +731,9 @@ auto Redactor::Frame() -> SDL_AppResult
         .options = {"Yes", "No"},
       }.Display(ui, res.pack)) {
       case 0:
+        if (this->editor) {
+          this->editor->is_dirty = false;
+        }
         this->editor = new Editor(*lsp_service, hl, this->unsaved_file_path);
         this->unsaved_file_path = "";
         this->unsaved_changes = false;
@@ -792,7 +753,9 @@ auto Redactor::Frame() -> SDL_AppResult
         .options = {"Yes", "No"},
       }.Display(ui, res.pack)) {
       case 0:
-        this->editor->is_dirty = false;
+        if (this->editor) {
+          this->editor->is_dirty = false;
+        }
         quit = true;
         this->unsaved_changes_exit = false;
         break;
@@ -837,7 +800,7 @@ auto Redactor::Frame() -> SDL_AppResult
 
     AddCommandFromLayoutResult(&gfx, obj);
 
-    if (obj->element->id == "editor") {
+    if (this->editor && obj->element->id == "editor") {
       this->editor->is_hovered = this->focus.IsHovered(obj->element->hash);
       this->editor->SetRect(obj->rect);
       this->editor->Draw(gfx, this->res.pack);
@@ -859,7 +822,7 @@ auto Redactor::Frame() -> SDL_AppResult
   SDL_RenderPresent(this->sdl_renderer);
 
   if (quit) {
-    if (this->editor->is_dirty) {
+    if (this->editor && this->editor->is_dirty) {
       this->unsaved_changes_exit = true;
     } else {
       return SDL_APP_SUCCESS;

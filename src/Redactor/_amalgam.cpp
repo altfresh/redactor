@@ -4,3 +4,5 @@
 #include "Redactor.cpp"
 #include "Popup.cpp"
 #include "Button.cpp"
+#include "StatusBar.cpp"
+#include "TabView.cpp"

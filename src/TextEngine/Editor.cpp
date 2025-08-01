@@ -163,14 +163,22 @@ void _EdSkipWord(Buffer &buffer, BufferCurs &cursor, I32 dir)
 static
 void _EdSkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
 {
-  int c;
-
   // Locate empty line
   while (cursor.line >= 0 && cursor.line < buffer.line_count) {
     cursor.line += dir;
     if (buffer.lines[cursor.line].length == 0)
       break;
   }
+
+  if (cursor.line <= 0) {
+    cursor.column = 0;
+    cursor.line = 0;
+  }
+
+  if (cursor.line >= (IZ)buffer.line_count) {
+    cursor = buffer.GetEndCursor();
+  }
+
 }
 
 // opinionated (:
@@ -191,7 +199,6 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, TreeSitter::Language lang)
   : lsp_service(lsp), hl(hl), ts(lang)
 {
   this->completions_debounce = std::chrono::system_clock::now();
-  this->buffer = Buffer::Create();
   this->cursor_a = {};
   this->cursor_b = {};
   this->target_scroll = 0;
@@ -249,9 +256,8 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) 
     try {
       auto diff = DiffParse(conv_str);
       this->is_diff = true;
-      this->buffer.Destroy();
       auto [buf, ds] = DiffVisualize(diff);
-      this->buffer = buf;
+      this->buffer = std::move(buf);
       this->diff_segments = ds;
     } catch(std::exception e) {
       std::throw_with_nested(std::runtime_error(std::string("Couldn't open diff: ") + e.what()));
@@ -294,7 +300,6 @@ Editor::~Editor()
       });
     }
   }
-  buffer.Destroy();
 }
 
 bool Editor::Event(SDL_Event &event, ResourcePack &res)
@@ -366,8 +371,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     if (event.motion.state & SDL_BUTTON_LMASK && this->is_focused && !this->table_view) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(res, {event.motion.x, event.motion.y});
-      if (result.has_value())
-        this->cursor_b = *result;
+      this->cursor_a = result.cursor;
     }
 
     if (!is_hovered)
@@ -407,8 +411,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     if (event.button.button == SDL_BUTTON_LEFT) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(res, {event.button.x, event.button.y});
-      if (result.has_value())
-        cursor_a = *result;
+      cursor_a = result.cursor;
+      cursor_b = cursor_a;
       enable_completions = false;
       return true;
     }
@@ -468,7 +472,7 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
     view.scroll += (target_scroll - view.scroll) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
     vi.Draw(gfx, resources);
-    this->cursor_rect = vi.CursorRect(resources);
+    this->cursor_rect = vi.CursorRect(resources, this->cursor_a);
   }
 }
 

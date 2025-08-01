@@ -4,6 +4,12 @@
 - Saving empty files
 - Basic selection
 - Cursor dragging
+- Improve statusbar
+- Allow selection out of bounds
+- Improve paragraph selection
+- Remove redundant autocomplete sidebar
+- Add tabs
+- Bug fixes
 
 ## [0.7.0]
 - Sidebar scrolling

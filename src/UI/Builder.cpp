@@ -166,6 +166,9 @@ auto UiBuilder::SetOverflow(UiOverflow x, UiOverflow y) -> void
   if (y==UiOverflow::SCROLL) {
     this->focus->SetScrollDirection(this->current->hash, ScrollDirection::VERTICAL);
   }
+  if (x==UiOverflow::SCROLL) {
+    this->focus->SetScrollDirection(this->current->hash, ScrollDirection::HORIZONTAL);
+  }
   current->overflow_x = x;
   current->overflow_y = y;
 }

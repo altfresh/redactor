@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdarg>
 #include <string_view>
 #include <cassert>
 
@@ -23,9 +24,26 @@ struct TempStringBuf
     this->data[data.size()] = 0;
   }
 
+  [[gnu::format(printf, 1, 2)]]
+  static inline
+  auto Fmt(const char *fmt, ...) -> TempStringBuf
+  {
+    TempStringBuf buf;
+    va_list va;
+    va_start(va, fmt);
+    vsnprintf(buf.data, 512, fmt, va);
+    va_end(va);
+    return buf;
+  }
+
   inline
   char *c_str()
   {
     return data;
+  }
+
+  operator std::string_view()
+  {
+    return c_str();
   }
 };

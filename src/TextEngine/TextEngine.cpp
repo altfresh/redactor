@@ -105,6 +105,7 @@ static void DrawTextAligned(
   gfx.AddText(font_id, text, color, rect);
 }
 
+static
 CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, BufferCurs cursor)
 {
   CursorScr result = {};
@@ -118,11 +119,13 @@ CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, 
   return result;
 }
 
-auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vector2f point) -> std::optional<BufferCurs>
+static
+auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vector2f point) -> CursorMappingResult
 {
   SDL_FPoint sdl_point = point;
+  bool is_out_of_bounds = false;
   if (!SDL_PointInRectFloat(&sdl_point, &info.view_box)) {
-    return std::nullopt;
+    is_out_of_bounds = true;
   }
 
   point.x -= draw_info.text_view_box.x;
@@ -133,8 +136,13 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
   I32 line_y = view_y / draw_info.line_height;
   I32 line_x = 0;
 
-  if (line_y < 0 || line_y >= info.buffer.line_count)
-    return std::nullopt;
+  if (line_y < 0) {
+    line_y = 0;
+    is_out_of_bounds = true;
+  } else if (line_y >= info.buffer.line_count) {
+    line_y = info.buffer.line_count-1;
+    is_out_of_bounds = true;
+  }
 
   // TODO: Maybe do a binary search.
   while (view_x < point.x && line_x < info.buffer.lines[line_y].length && info.buffer.GetChar({line_y, line_x})) {
@@ -142,7 +150,7 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
     line_x++;
   }
 
-  return BufferCurs{line_y, line_x};
+  return {is_out_of_bounds, BufferCurs{line_y, line_x}};
 }
 
 F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
@@ -174,8 +182,16 @@ auto TxtFindLineSegIdx(const std::vector<TextSeg> &segs, I32 line) -> UZ
   return i;
 }
 
+auto GetPretextSize(std::string_view font_id, ResourcePack &res, Buffer &buf, BufferCurs at) -> Vector2f
+{
+  auto text_before = buf.GetRange(buf.GetPreRange(at));
+  return GetTextSize(res, font_id, text_before);
+}
+
 void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 {
+  auto orig_cursor_a = cursor_a;
+
   BufferRange range = buffer.SanitizeRange({cursor_a, cursor_b});
   cursor_a = range.from;
   cursor_b = range.to;
@@ -184,9 +200,9 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
   gfx.BeginClip(this->view_box);
 
-  auto style_border = this->hl.GetOr(this->hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
-  auto style_line = this->hl.GetOr(this->hl.Map("editor.gutter.text"), { 0xFFFFFFAA });
-  auto style_cursor  = this->hl.GetOr(this->hl.Map("editor.cursor"), { 0x8888FFFF });
+  auto style_border         = this->hl.GetOr(this->hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
+  auto style_line           = this->hl.GetOr(this->hl.Map("editor.gutter.text"), { 0xFFFFFFAA });
+  auto style_cursor         = this->hl.GetOr(this->hl.Map("editor.cursor"), { 0x8888FFFF });
   auto style_line_highlight = this->hl.GetOr(this->hl.Map("editor.line_highlight"), { 0x555555FF });
 
   for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
@@ -199,7 +215,20 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     char line_num_buf[32];
     SDL_itoa(l + 1, line_num_buf, 10);
 
-    if (l >= cursor_a.line && l <= cursor_b.line) {
+    if (l == cursor_a.line && l == cursor_b.line) {
+      Vector2f pretext_size_a = GetPretextSize(font_id, res, buffer, cursor_a);
+      Vector2f pretext_size_b = GetPretextSize(font_id, res, buffer, cursor_b);
+      Rect pretext_rect = {draw_info.text_view_box.x+pretext_size_a.x, y, pretext_size_b.x-pretext_size_a.x, h};
+      gfx.AddRect(style_line_highlight.color, pretext_rect);
+    } else if (l == cursor_a.line) {
+      Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_a);
+      Rect pretext_rect = {draw_info.text_view_box.x+pretext_size.x, y, this->view_box.w-(pretext_size.x+draw_info.number_w), h};
+      gfx.AddRect(style_line_highlight.color, pretext_rect);
+    } else if (l == cursor_b.line) {
+      Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_b);
+      Rect pretext_rect = {0, y, draw_info.text_view_box.x+pretext_size.x, h};
+      gfx.AddRect(style_line_highlight.color, pretext_rect);
+    } else if (l > cursor_a.line && l < cursor_b.line) {
       F32 x = this->view_box.x;
       F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
       F32 w = this->view_box.w;
@@ -243,13 +272,12 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     }
   }
 
-  gfx.AddRect(style_cursor.color, CursorRect(res));
-  gfx.AddRect(style_cursor.color, CursorRectB(res));
+  gfx.AddRect(style_cursor.color, CursorRect(res, orig_cursor_a));
 
   gfx.EndClip();
 }
 
-std::optional<BufferCurs> TextViewInfo::Map(ResourcePack &res, Vector2f point)
+auto TextViewInfo::Map(ResourcePack &res, Vector2f point) -> CursorMappingResult
 {
   DrawInfo draw_info = GetDrawInfo(*this, res);
   return MapPoint2Cur(*this, res, draw_info, point);
@@ -262,18 +290,11 @@ auto TextViewInfo::Height(ResourcePack &res) -> F32
   return draw_info.line_height * buffer.line_count;
 }
 
-auto TextViewInfo::CursorRect(ResourcePack &res) -> Rect
+auto TextViewInfo::CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect
 {
   DrawInfo draw_info = GetDrawInfo(*this, res);
-  CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, this->cursor_a);
+  CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, cursor);
 
   return {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0};
 }
 
-auto TextViewInfo::CursorRectB(ResourcePack &res) -> Rect
-{
-  DrawInfo draw_info = GetDrawInfo(*this, res);
-  CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, this->cursor_b);
-
-  return {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0};
-}

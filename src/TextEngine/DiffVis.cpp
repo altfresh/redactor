@@ -5,7 +5,7 @@
 
 auto DiffVisualize(DiffParsed &diff) -> std::pair<Buffer, std::vector<TextLine>>
 {
-  Buffer buf = Buffer::Create();
+  Buffer buf;
   BufferCurs cursor = {};
 
   std::vector<TextLine> lines;
@@ -36,5 +36,5 @@ auto DiffVisualize(DiffParsed &diff) -> std::pair<Buffer, std::vector<TextLine>>
     }
   }
 
-  return {buf, lines};
+  return {std::move(buf), lines};
 }

@@ -34,12 +34,27 @@ struct BufferByteIter
 
 struct Buffer
 {
-  bool dirty;
-  struct BufferLine *lines;
-  UZ line_count;
+  bool dirty=false;
+  struct BufferLine *lines=nullptr;
+  UZ line_count=0;
 
-  static auto Create() -> Buffer;
-  void Destroy();
+  Buffer();
+  ~Buffer();
+
+  Buffer(const Buffer &other) = delete;
+  Buffer(Buffer &&other)
+  {
+    if (&other != this) {
+      this->dirty = other.dirty;
+      other.dirty = false;
+      this->lines = other.lines;
+      other.lines = nullptr;
+      this->line_count = other.line_count;
+      other.line_count = 0;
+    }
+  }
+
+  Buffer& operator=(Buffer&& other) = default;
 
   auto SanitizeRange(BufferRange range) const -> BufferRange;
   auto SanitizeCursor(BufferCurs cursor) const -> BufferCurs;

@@ -5,6 +5,7 @@
 #include "LSP/LspService.hpp"
 #include "Redactor/Config.hpp"
 #include "Redactor/FileTree.hpp"
+#include "Redactor/TabView.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
 #include "SDL3_ttf/SDL_ttf.h"
@@ -12,12 +13,12 @@
 #include "TextEngine/Editor.hpp"
 #include "UI/Focus.hpp"
 #include <string>
+#include <unordered_map>
 
 enum class SidebarViewKind
 {
   FILE_TREE,
   DOCTOR,
-  AUTOCOMPLETE,
   EXTENSIONS
 };
 
@@ -45,6 +46,7 @@ struct Redactor
 
   GfxRenderer gfx;
   ResLoader res;
+  std::unordered_map<std::string, Editor> editors;
 
   FocusManager focus;
 
@@ -67,6 +69,7 @@ struct Redactor
   Config config;
   HighlightScopes hl;
   ErrorView error_view;
+  TabView tab_view;
 
   bool show_term=false;
   bool show_sidebar=false;

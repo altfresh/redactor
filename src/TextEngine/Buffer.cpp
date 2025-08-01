@@ -298,13 +298,6 @@ auto Buffer::GetChar(BufferCurs at) const -> int
   return Utf8::NextCStr(&l, &max);
 }
 
-auto Buffer::Create() -> Buffer 
-{
-  Buffer buffer = { 0 };
-  _BufInsertLine(buffer, 0);
-  return buffer;
-}
-
 auto Buffer::NextByteIter(BufferByteIter &iter) const -> void
 {
   if (!iter.started) {
@@ -393,13 +386,6 @@ bool Buffer::IsValid() const
   return this->line_count > 0;
 }
 
-void Buffer::Destroy()
-{
-  for (int i = 0; i < this->line_count; i += 1)
-    free(this->lines[i].data);
-  free(this->lines);
-}
-
 auto Buffer::LineLength(int line) const -> int 
 {
   if (line >= 0 && line < this->line_count)
@@ -432,3 +418,20 @@ bool Buffer::RangeEmpty(BufferRange range)
 {
   return Buffer::CursorsEqual(range.from, range.to);
 }
+
+Buffer::Buffer() 
+{
+  _BufInsertLine(*this, 0);
+}
+
+Buffer::~Buffer()
+{
+  for (int i = 0; i < this->line_count; i += 1)
+    free(this->lines[i].data);
+  free(this->lines);
+  this->lines = nullptr;
+  this->line_count = 0;
+  this->dirty = false; 
+}
+
+

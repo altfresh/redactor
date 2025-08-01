@@ -30,22 +30,27 @@ struct TextLine
   std::vector<TextSeg> segments;
 };
 
+struct CursorMappingResult
+{
+  bool is_out_of_bounds;
+  BufferCurs cursor;
+};
+
 struct TextViewInfo
 {
   std::string_view font_id;
   F32              scroll;
   Rect             view_box;
-  Buffer           buffer;
+  Buffer           &buffer;
   BufferCurs       cursor_a;
   BufferCurs       cursor_b;
   const HighlightScopes &hl;
   const std::vector<TextLine> &lines;
 
   void Draw(GfxBuilder &builder, ResourcePack &res);
-  auto Map(ResourcePack &res, Vector2f point) -> std::optional<BufferCurs>;
+  auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
   auto Height(ResourcePack &res) -> F32;
-  auto CursorRect(ResourcePack &res) -> Rect;
-  auto CursorRectB(ResourcePack &res) -> Rect;
+  auto CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect;
 };
 
 Vector2f GetTextSize(ResourcePack &resources, std::string_view font_id, std::string_view text);

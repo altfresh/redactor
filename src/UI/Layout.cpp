@@ -269,23 +269,19 @@ void LayoutPosition(LayoutResultObj *obj, FocusManager *focus, Vector2f offset)
   F32 inner_height = obj->size.y.size - obj->element->padding_y * 2;
 
   F32 content_height = obj->size.y.content;
+  F32 content_width = obj->size.x.content;
  
   F32 scroll_x = 0;
   F32 scroll_y = 0;
   auto *focus_element = focus->Get(obj->element->hash);
   if (focus_element) {
-    scroll_x = -focus_element->scroll.x;
-    scroll_y = -focus_element->scroll.y;
-
-    if (scroll_y > content_height-inner_height) {
-      scroll_y = content_height-inner_height;
+    if (focus_element->scroll_direction == ScrollDirection::VERTICAL) {
+      scroll_y = Math::ClampPeg<F32>(-focus_element->scroll.y, 0, content_height-inner_height);
+      focus_element->scroll.y = -scroll_y;
+    } else if (focus_element->scroll_direction == ScrollDirection::HORIZONTAL)  {
+      scroll_x = Math::ClampPeg<F32>(-focus_element->scroll.x, 0, content_width-inner_width);
+      focus_element->scroll.x = -scroll_x;
     }
-
-    if (scroll_y < 0) {
-      scroll_y = 0;
-    }
-
-    focus_element->scroll.y = -scroll_y;
   }
 
   F32 offset_x = offset.x + obj->element->padding_x - scroll_x;

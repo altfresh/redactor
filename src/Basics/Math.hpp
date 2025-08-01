@@ -95,6 +95,21 @@ T Clamp(T value, T min, T max)
   return value;
 }
 
+template <typename T>
+T ClampPeg(T value, T min, T max)
+{
+  if (max < min) {
+    return min;
+  }
+
+  if (value < min) {
+    return min;
+  } else if (value > max) {
+    return max;
+  }
+  return value;
+}
+
 static inline constexpr bool InArrayBounds(UZ value, UZ length)
 {
   return value < length;
