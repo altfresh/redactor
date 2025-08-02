@@ -16,9 +16,9 @@ struct JsonRpcMsg
 
   Kind kind=JsonRpcMsg::Kind::REQUEST;
   std::string method;
-  cJSON *json = nullptr; // The full JSON object
+  cJSON *json   = nullptr; // The full JSON object
   cJSON *params = nullptr;
-  cJSON *error = nullptr;
+  cJSON *error  = nullptr;
 
   inline
   JsonRpcMsg() {};

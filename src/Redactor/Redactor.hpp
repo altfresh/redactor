@@ -46,7 +46,7 @@ struct Redactor
 
   GfxRenderer gfx;
   ResLoader res;
-  std::unordered_map<std::string, Editor> editors;
+  std::unordered_map<std::string, std::unique_ptr<Editor>> editors;
 
   FocusManager focus;
 
@@ -58,8 +58,6 @@ struct Redactor
 
   std::optional<FileTree> file_tree;
   ExtHost ext_host;
-
-  Editor *editor=nullptr;
 
   F32 scale=1.0;
   F32 font_scale=1.0;
@@ -80,6 +78,7 @@ struct Redactor
   bool unsaved_changes_exit=false;
 
   Redactor(std::span<char*> args);
+  auto GetEditor() -> Editor*;
   auto Frame() -> SDL_AppResult;
   auto Event(SDL_Event &event) -> SDL_AppResult;
   ~Redactor();

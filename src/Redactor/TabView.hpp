@@ -17,6 +17,6 @@ struct TabView
   std::vector<Tab> tabs;
 
   void Open(std::string_view title, std::string_view resource);
-  void Display(UiBuilder &ui);
+  auto Display(UiBuilder &ui) -> std::optional<std::string>;
   auto GetSelection() -> std::optional<std::string>;
 };

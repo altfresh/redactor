@@ -48,7 +48,7 @@ static void OpenFileDialog(Redactor &redactor)
 
 static void SaveFileDialog(Redactor &redactor)
 {
-  SDL_ShowSaveFileDialog(SaveFileCallback, redactor.editor, redactor.sdl_window, NULL, 0, NULL);
+  SDL_ShowSaveFileDialog(SaveFileCallback, redactor.GetEditor(), redactor.sdl_window, NULL, 0, NULL);
 }
 
 static void OpenFolderDialog(Redactor &redactor)
@@ -56,24 +56,31 @@ static void OpenFolderDialog(Redactor &redactor)
   SDL_ShowOpenFolderDialog(OpenFileCallback, &redactor, redactor.sdl_window, NULL, false);
 }
 
+static void CloseTab(Redactor &redactor, std::string_view path)
+{
+  auto p = std::string(path);
+  if (redactor.editors.at(p)->is_dirty) {
+    redactor.unsaved_changes = true;
+    redactor.unsaved_file_path = redactor.editors.at(p)->file_target.filename;
+  } else {
+    redactor.editors.erase(p);
+  }
+}
+
 static void TryOpenFile(Redactor &redactor, std::string_view path)
 {
-  if (redactor.editor->is_dirty) {
-    redactor.unsaved_file_path = path;
-    redactor.unsaved_changes = true;
-  } else {
-    Editor *editor;
-    try {
-      if (path == "") {
-        editor = new Editor(*redactor.lsp_service, redactor.hl);
-      } else {
-        editor = new Editor(*redactor.lsp_service, redactor.hl, path);
-      }
-      delete redactor.editor;
-      redactor.editor = editor;
-    } catch (std::exception e) {
-      redactor.error_view.Error("Error opening a file", e.what());
+  try {
+    std::unique_ptr<Editor> editor;
+
+    if (path == "") {
+      editor.reset(new Editor(*redactor.lsp_service, redactor.hl));
+    } else {
+      editor.reset(new Editor(*redactor.lsp_service, redactor.hl, path));
     }
+
+    redactor.editors.emplace(std::make_pair<std::string, std::unique_ptr<Editor>>(std::string(path), std::move(editor)));
+  } catch (std::exception e) {
+    redactor.error_view.Error("Error opening a file", e.what());
   }
 }
 
@@ -285,7 +292,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
     break;
   case SidebarViewKind::DOCTOR:
     ui.SetPadding(10, 10);
-    lsp_client = redactor.editor->GetLSP();
+    lsp_client = redactor.GetEditor()->GetLSP();
     // print lsp diagnostics
     if (!lsp_client || lsp_client->diagnostics.empty()) {
       ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
@@ -452,9 +459,9 @@ Redactor::Redactor(std::span<char*> args)
   }
 
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
-  this->editor = new Editor(*lsp_service, hl);
   this->terminal_ui = new TerminalUI(this->config.terminal_cmd, std::get<TermColorscheme>(term_colorscheme_result));
-  tab_view.Open("<scratch>", "");
+
+  TryOpenFile(*this, "");
 
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
 
@@ -477,9 +484,6 @@ Redactor::Redactor(std::span<char*> args)
 Redactor::~Redactor()
 {
   open_file_que.Del();
-  if (editor) {
-    delete editor;
-  }
   delete lsp_service;
 
   SDL_DestroyRenderer(sdl_renderer);
@@ -506,8 +510,8 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
     this->focus.EventMouseDown();
-    if (this->editor)
-      this->editor->is_focused = false;
+    if (this->GetEditor())
+      this->GetEditor()->is_focused = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
@@ -523,7 +527,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_S && event.key.mod & SDL_KMOD_CTRL) {
-    if (this->editor && !this->editor->Save()) {
+    if (this->GetEditor() && !this->GetEditor()->Save()) {
       SaveFileDialog(*this);
       /* TODO: Handle if file saving didn't work */ 
     }
@@ -531,12 +535,12 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (this->show_term) {
     if (!this->terminal_ui->Event(event)) {
-      if (this->editor)
-        this->editor->Event(event, this->res.pack);
+      if (this->GetEditor())
+        this->GetEditor()->Event(event, this->res.pack);
     }
   } else {
-    if (this->editor)
-      this->editor->Event(event, this->res.pack);
+    if (this->GetEditor())
+      this->GetEditor()->Event(event, this->res.pack);
   }
 
   this->scale = Math::Clamp(this->scale, 0.25f, 10.0f);
@@ -594,7 +598,7 @@ auto Redactor::Frame() -> SDL_AppResult
           OpenFolderDialog(*this);
         }
         
-        tab_view.Display(ui);
+        auto closed_tab = tab_view.Display(ui);
 
         const char *SIDEBAR_ICON = this->show_sidebar
           ? "img.icons.sidebar.on"
@@ -632,12 +636,12 @@ auto Redactor::Frame() -> SDL_AppResult
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
               ui.SetColor(this->hl.GetOr(this->hl.Map("editor.background"), {0x222222FF}).color);
               ui.SetBorder(0, 0, 0, 0x444444FF);
-              if (!this->editor) {
+              if (!this->GetEditor()) {
                 ui.SetAlign(0.5, 0.5);
                 ui.MediaText("font.ui", "Nothing open yet", 0xAAAAAAFF);
               }
             ui.End();
-            if (this->editor) {
+            if (this->GetEditor()) {
               ui.BeginRow();
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
                 ui.SetPadding(10, 10);
@@ -645,9 +649,9 @@ auto Redactor::Frame() -> SDL_AppResult
                 ui.BeginRow();
                   ui.SetColor(0x333333FF);
                   ui.SetBorder(0x444444FF);
-                  if (this->editor->is_table) {
+                  if (this->GetEditor()->is_table) {
                     if (Button(ui, "Table View")) {
-                      this->editor->ToggleTableView(this->res.pack);
+                      this->GetEditor()->ToggleTableView(this->res.pack);
                     }
                   }
                   if (PutIconButton(ui, "img.icons.expand", 21, "expand")) {
@@ -673,36 +677,36 @@ auto Redactor::Frame() -> SDL_AppResult
               ui.End();
             ui.End();
           }
-          if (this->editor) {
+          if (this->GetEditor()) {
             StatusBar status_bar(ui);
-            switch (this->editor->doc_info.line_ending) {
+            switch (this->GetEditor()->doc_info.line_ending) {
             case DocLineEndings::CR: status_bar.Add("CR"); break;
             case DocLineEndings::CRLF: status_bar.Add("CRLF"); break;
             case DocLineEndings::LF: status_bar.Add("LF"); break;
             case DocLineEndings::UNKNOWN: status_bar.Add("UNK"); break;
             }
 
-            switch (this->editor->doc_info.indent_style) {
+            switch (this->GetEditor()->doc_info.indent_style) {
             case DocIndentStyle::TABS:
               status_bar.Add("Tabs");
               break;
             case DocIndentStyle::SPACES:
-              status_bar.Add(TempStringBuf::Fmt("Spaces: %u", this->editor->doc_info.indent_size));
+              status_bar.Add(TempStringBuf::Fmt("Spaces: %u", this->GetEditor()->doc_info.indent_size));
               break;
             case DocIndentStyle::UNKNOWN:
               status_bar.Add("Unknown Indent");
               break;
             }
-            status_bar.Add(TempStringBuf::Fmt("%u:%u", this->editor->cursor_a.line+1, this->editor->cursor_a.column+1));
+            status_bar.Add(TempStringBuf::Fmt("%u:%u", this->GetEditor()->cursor_a.line+1, this->GetEditor()->cursor_a.column+1));
           }
         ui.End();
       ui.End();
     ui.End();
 
-    if (this->editor) {
-      auto completions = this->editor->GetCompletions();
+    if (this->GetEditor()) {
+      auto completions = this->GetEditor()->GetCompletions();
       if (completions.size() > 0) {
-        Rect cursor_rect = this->editor->GetCursorRect(this->res.pack);
+        Rect cursor_rect = this->GetEditor()->GetCursorRect(this->res.pack);
         ui.BeginScreen();
           ui.SetDims(ui.DimProp(1), ui.DimProp(1));
           ui.SetPadding((cursor_rect.x/scale), (cursor_rect.y+cursor_rect.h)/scale);
@@ -724,24 +728,26 @@ auto Redactor::Frame() -> SDL_AppResult
     }
 
     if (this->unsaved_changes) {
-      switch (Popup{
-        .icon = PopupIcon::WARNING,
-        .title = "Unsaved changes",
-        .msg = "Are you sure you want to close without saving?",
-        .options = {"Yes", "No"},
-      }.Display(ui, res.pack)) {
-      case 0:
-        if (this->editor) {
-          this->editor->is_dirty = false;
+      if (this->editors.contains(this->unsaved_file_path)) {
+        auto editor = this->editors.at(this->unsaved_file_path).get();
+
+        switch (Popup{
+          .icon = PopupIcon::WARNING,
+          .title = "Unsaved changes",
+          .msg = "Are you sure you want to close without saving?",
+          .options = {"Yes", "No"},
+        }.Display(ui, res.pack)) {
+        case 0:
+          editor->is_dirty = false;
+          this->editors.erase(this->unsaved_file_path);
+          this->unsaved_file_path = "";
+          this->unsaved_changes = false;
+          break;
+        case 1:
+          this->unsaved_file_path = "";
+          this->unsaved_changes = false;
+          break;
         }
-        this->editor = new Editor(*lsp_service, hl, this->unsaved_file_path);
-        this->unsaved_file_path = "";
-        this->unsaved_changes = false;
-        break;
-      case 1:
-        this->unsaved_file_path = "";
-        this->unsaved_changes = false;
-        break;
       }
     }
 
@@ -753,8 +759,8 @@ auto Redactor::Frame() -> SDL_AppResult
         .options = {"Yes", "No"},
       }.Display(ui, res.pack)) {
       case 0:
-        if (this->editor) {
-          this->editor->is_dirty = false;
+        if (this->GetEditor()) {
+          this->GetEditor()->is_dirty = false;
         }
         quit = true;
         this->unsaved_changes_exit = false;
@@ -800,12 +806,12 @@ auto Redactor::Frame() -> SDL_AppResult
 
     AddCommandFromLayoutResult(&gfx, obj);
 
-    if (this->editor && obj->element->id == "editor") {
-      this->editor->is_hovered = this->focus.IsHovered(obj->element->hash);
-      this->editor->SetRect(obj->rect);
-      this->editor->Draw(gfx, this->res.pack);
+    if (this->GetEditor() && obj->element->id == "editor") {
+      auto editor = this->GetEditor();
+      editor->is_hovered = this->focus.IsHovered(obj->element->hash);
+      editor->SetRect(obj->rect);
+      editor->Draw(gfx, this->res.pack);
     }
-
     if (this->show_term && obj->element->id == "term") {
       this->terminal_ui->is_focused = this->focus.IsFocused(obj->element->hash);
       this->terminal_ui->SetViewport(obj->rect, this->res.pack);
@@ -822,7 +828,7 @@ auto Redactor::Frame() -> SDL_AppResult
   SDL_RenderPresent(this->sdl_renderer);
 
   if (quit) {
-    if (this->editor && this->editor->is_dirty) {
+    if (this->GetEditor() && this->GetEditor()->is_dirty) {
       this->unsaved_changes_exit = true;
     } else {
       return SDL_APP_SUCCESS;
@@ -830,4 +836,13 @@ auto Redactor::Frame() -> SDL_AppResult
   }
 
   return SDL_APP_CONTINUE;
+}
+
+auto Redactor::GetEditor() -> Editor*
+{
+  auto selection = this->tab_view.GetSelection();
+  if (selection.has_value()) {
+    return this->editors[*selection].get();
+  }
+  return nullptr;
 }

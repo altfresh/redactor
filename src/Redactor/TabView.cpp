@@ -18,7 +18,7 @@ void TabView::Open(std::string_view title, std::string_view resource)
   selection = this->tabs.size()-1;
 }
 
-void TabView::Display(UiBuilder &ui)
+auto TabView::Display(UiBuilder &ui) -> std::optional<std::string>
 {
   ui.BeginRow();
     ui.SetID("tab_view");
@@ -75,8 +75,13 @@ void TabView::Display(UiBuilder &ui)
         selection = 0;
       }
     }
+    
+    std::string tab_resource = (this->tabs.begin()+close_tab)->resource;
     this->tabs.erase(this->tabs.begin()+close_tab);
+    return tab_resource;
   }
+
+  return std::nullopt;
 }
 
 auto TabView::GetSelection() -> std::optional<std::string>
