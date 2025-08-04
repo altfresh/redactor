@@ -9,6 +9,7 @@
 - Improve paragraph selection
 - Remove redundant autocomplete sidebar
 - Add tabs
+- Fix cancelling saving empty files
 - Bug fixes
 
 ## [0.7.0]
@@ -38,17 +39,17 @@
 - LSP was slowing down the program, now less so due to completion debounce.
 
 ### Internal
-- Scoping for 
+- Scoping for
 
 ## [0.5.0]
 
 ### Added
 
 - A config file (redactor.toml)
-  * Terminal: Custom command 
-  * Terminal: Custom colorscheme 
-  * UI: Custom fonts 
-  * UI: Custom UI 
+  * Terminal: Custom command
+  * Terminal: Custom colorscheme
+  * UI: Custom fonts
+  * UI: Custom UI
 
 ### Improvements
 

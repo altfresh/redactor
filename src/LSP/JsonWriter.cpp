@@ -28,7 +28,7 @@ auto PushCurrentObject(JsonWriter &writer, cJSON *object) -> void
   }
 }
 
-static inline 
+static inline
 auto PopCurrentObject(JsonWriter &writer) -> void
 {
   if (writer.stack.empty()) {
@@ -53,7 +53,7 @@ auto AddObject(JsonWriter &writer, cJSON *object)
     writer.root = object;
     PushCurrentObject(writer, object);
     return;
-  } 
+  }
 
   cJSON *current_object = GetCurrentObject(writer);
 
@@ -151,4 +151,3 @@ auto JsonWriter::AnotherWriter(const JsonWriter &other) -> void
 {
   AddObject(*this, other.ToCJson());
 }
-

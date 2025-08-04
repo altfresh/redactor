@@ -6,3 +6,4 @@
 #include "Button.cpp"
 #include "StatusBar.cpp"
 #include "TabView.cpp"
+#include "EditorController.cpp"

@@ -98,4 +98,10 @@ auto GetExtension(std::string_view path) -> std::string
   return p.extension().string();
 }
 
+auto GetFileName(std::string_view path) -> std::string
+{
+  std::filesystem::path p(path);
+  return p.filename().string();
+}
+
 }

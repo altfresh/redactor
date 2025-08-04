@@ -2,6 +2,7 @@
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/Popup.hpp"
 #include "Redactor/StatusBar.hpp"
+#include "Redactor/TabView.hpp"
 #include "SDL3/SDL_dialog.h"
 #include "SDL3/SDL_init.h"
 #include "Doctor/Doctor.hpp"
@@ -28,6 +29,10 @@ static void OpenFileCallback(void *userdata, const char *const *filelist, int fi
 static void SaveFileCallback(void *userdata, const char *const *filelist, int filter)
 {
   Editor *editor = (Editor*)userdata;
+
+  if (!filelist[0]) {
+    return;
+  }
 
   const char *fname = filelist[0];
   editor->file_target.is_file = true;
@@ -56,29 +61,25 @@ static void OpenFolderDialog(Redactor &redactor)
   SDL_ShowOpenFolderDialog(OpenFileCallback, &redactor, redactor.sdl_window, NULL, false);
 }
 
-static void CloseTab(Redactor &redactor, std::string_view path)
+static void CloseTab(Redactor &redactor, IZ i)
 {
-  auto p = std::string(path);
-  if (redactor.editors.at(p)->is_dirty) {
+  if (redactor.editor_controller.IsDirty(i)) {
     redactor.unsaved_changes = true;
-    redactor.unsaved_file_path = redactor.editors.at(p)->file_target.filename;
+    redactor.unsaved_file_index = i;
   } else {
-    redactor.editors.erase(p);
+    redactor.editor_controller.CloseTab(i);
   }
 }
 
 static void TryOpenFile(Redactor &redactor, std::string_view path)
 {
   try {
-    std::unique_ptr<Editor> editor;
-
     if (path == "") {
-      editor.reset(new Editor(*redactor.lsp_service, redactor.hl));
+      redactor.editor_controller.OpenPath(*redactor.lsp_service, redactor.hl);
     } else {
-      editor.reset(new Editor(*redactor.lsp_service, redactor.hl, path));
+      redactor.editor_controller.OpenPath(*redactor.lsp_service, redactor.hl, path);
     }
 
-    redactor.editors.emplace(std::make_pair<std::string, std::unique_ptr<Editor>>(std::string(path), std::move(editor)));
   } catch (std::exception e) {
     redactor.error_view.Error("Error opening a file", e.what());
   }
@@ -97,8 +98,6 @@ static void FlushOpenFileQueue(Redactor &redactor)
       redactor.show_sidebar = true;
       redactor.sidebar_view = SidebarViewKind::FILE_TREE;
     } else {
-      std::filesystem::path stdpath(path);
-      redactor.tab_view.Open(stdpath.filename().string(), path);
       TryOpenFile(redactor, path);
     }
   }
@@ -431,7 +430,7 @@ Redactor::Redactor(std::span<char*> args)
   this->res.AddSubImage("img.icons.info",         "img.icons", {64*12, 0, 64, 64});
   this->res.AddSubImage("img.icons.error",        "img.icons", {64*2, 0, 64, 64});
   this->res.AddSubImage("img.icons.warning",      "img.icons", {64*8, 0, 64, 64});
-  
+
   this->res.AddImage("img.logo", "assets/logo.png");
   this->res.Load(this->sdl_renderer);
   this->focus = FocusManager::Create();
@@ -443,11 +442,11 @@ Redactor::Redactor(std::span<char*> args)
     {"clangd",
       {{".c", "c"}, {".cpp", "cpp"}, {".h", "cpp"}, {".hpp", "cpp"}, {".cxx", "cpp"}, {".cc", "cpp"}},
       {"clangd"}},
-    {"vtsls", 
+    {"vtsls",
       {{".ts", "typescript"}, {".tsx", "typescriptreact"}, {".js", "javascript"}, {".jsx", "javascriptreact"}},
   #ifdef _WIN32
       {"cmd", "/C", "vtsls", "--stdio"}},
-  #else 
+  #else
       {"vtsls", "--stdio"}},
   #endif
   });
@@ -529,7 +528,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_S && event.key.mod & SDL_KMOD_CTRL) {
     if (this->GetEditor() && !this->GetEditor()->Save()) {
       SaveFileDialog(*this);
-      /* TODO: Handle if file saving didn't work */ 
+      /* TODO: Handle if file saving didn't work */
     }
   }
 
@@ -597,8 +596,38 @@ auto Redactor::Frame() -> SDL_AppResult
         if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir")) {
           OpenFolderDialog(*this);
         }
-        
-        auto closed_tab = tab_view.Display(ui);
+
+        IZ tab_closed=-1;
+        {
+          TabView tab_view{ui};
+
+          IZ i=0;
+          for (auto &editor : editor_controller.editors) {
+            std::string title = "<scratch>";
+            if (editor->file_target.is_file) {
+              title = FS::GetFileName(editor->file_target.filename);
+            }
+            if (editor->is_dirty) {
+              title += "*";
+            }
+
+            switch (tab_view.Put(title, i==editor_controller.selected_editor)) {
+              case TabView::Action::SELECT:
+                editor_controller.selected_editor = i;
+                break;
+              case TabView::Action::CLOSE:
+                tab_closed=i;
+                break;
+              default:
+                break;
+            }
+            i++;
+          }
+        }
+
+        if (tab_closed != -1) {
+          CloseTab(*this, tab_closed);
+        }
 
         const char *SIDEBAR_ICON = this->show_sidebar
           ? "img.icons.sidebar.on"
@@ -728,26 +757,21 @@ auto Redactor::Frame() -> SDL_AppResult
     }
 
     if (this->unsaved_changes) {
-      if (this->editors.contains(this->unsaved_file_path)) {
-        auto editor = this->editors.at(this->unsaved_file_path).get();
-
-        switch (Popup{
-          .icon = PopupIcon::WARNING,
-          .title = "Unsaved changes",
-          .msg = "Are you sure you want to close without saving?",
-          .options = {"Yes", "No"},
-        }.Display(ui, res.pack)) {
-        case 0:
-          editor->is_dirty = false;
-          this->editors.erase(this->unsaved_file_path);
-          this->unsaved_file_path = "";
-          this->unsaved_changes = false;
-          break;
-        case 1:
-          this->unsaved_file_path = "";
-          this->unsaved_changes = false;
-          break;
-        }
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = "Unsaved changes",
+        .msg = "Are you sure you want to close without saving?",
+        .options = {"Yes", "No"},
+      }.Display(ui, res.pack)) {
+      case 0:
+        this->editor_controller.CloseTab(this->unsaved_file_index);
+        this->unsaved_file_index=0;
+        this->unsaved_changes = false;
+        break;
+      case 1:
+        this->unsaved_file_index=0;
+        this->unsaved_changes = false;
+        break;
       }
     }
 
@@ -840,9 +864,5 @@ auto Redactor::Frame() -> SDL_AppResult
 
 auto Redactor::GetEditor() -> Editor*
 {
-  auto selection = this->tab_view.GetSelection();
-  if (selection.has_value()) {
-    return this->editors[*selection].get();
-  }
-  return nullptr;
+  return this->editor_controller.GetEditor();
 }

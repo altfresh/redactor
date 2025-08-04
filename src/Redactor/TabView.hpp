@@ -1,22 +1,19 @@
 #pragma once
 
-#include "Basics/Types.hpp"
 #include "UI/Builder.hpp"
-#include <optional>
-#include <string>
-#include <vector>
 
 struct TabView
 {
-  struct Tab {
-    std::string title;
-    std::string resource;
+  enum class Action {
+    NONE,
+    SELECT,
+    CLOSE
   };
 
-  IZ selection=0;
-  std::vector<Tab> tabs;
+  UiBuilder &ui;
+  IZ i=0;
 
-  void Open(std::string_view title, std::string_view resource);
-  auto Display(UiBuilder &ui) -> std::optional<std::string>;
-  auto GetSelection() -> std::optional<std::string>;
+  TabView(UiBuilder &ui);
+  Action Put(std::string_view title, bool selected);
+  ~TabView();
 };

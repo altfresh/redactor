@@ -102,6 +102,7 @@ struct UiBuilder
   auto SetDims(UiDimension w, UiDimension h) -> void;
   auto SetAlign(F32 x, F32 y) -> void;
   auto SetID(std::string_view id) -> void;
+  auto SetID(IZ id) -> void;
   auto SetBorder(Rgba color_top, Rgba color_bottom, Rgba color_left, Rgba color_right) -> void;
   auto SetBorder(Rgba color) -> void;
   auto SetColor(Rgba color) -> void;

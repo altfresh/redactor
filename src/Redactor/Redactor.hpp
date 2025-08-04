@@ -4,6 +4,7 @@
 #include "Gfx/ResourcePack.hpp"
 #include "LSP/LspService.hpp"
 #include "Redactor/Config.hpp"
+#include "Redactor/EditorController.hpp"
 #include "Redactor/FileTree.hpp"
 #include "Redactor/TabView.hpp"
 #include "SDL3/SDL_render.h"
@@ -46,13 +47,13 @@ struct Redactor
 
   GfxRenderer gfx;
   ResLoader res;
-  std::unordered_map<std::string, std::unique_ptr<Editor>> editors;
 
   FocusManager focus;
 
   SidebarViewKind sidebar_view=SidebarViewKind::FILE_TREE;
 
   MsgQue open_file_que;
+  EditorController editor_controller;
 
   U64 titlebar_hash=0;
 
@@ -67,13 +68,12 @@ struct Redactor
   Config config;
   HighlightScopes hl;
   ErrorView error_view;
-  TabView tab_view;
 
   bool show_term=false;
   bool show_sidebar=false;
   bool quit=false;
 
-  std::string unsaved_file_path;
+  IZ unsaved_file_index=0;
   bool unsaved_changes=false;
   bool unsaved_changes_exit=false;
 

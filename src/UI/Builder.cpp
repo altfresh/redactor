@@ -125,6 +125,21 @@ void UiBuilder::SetAlign(F32 x, F32 y)
   current->align_y = y;
 }
 
+void UiBuilder::SetID(IZ id)
+{
+  assert(current != nullptr);
+
+  if (current->parent != nullptr) {
+    if (current->parent->hash == 0) {
+      current->hash = Fnv64::Hash(Fnv64::HashInit(), id);
+    } else {
+      current->hash = Fnv64::Hash(current->parent->hash, id);
+    }
+  } else {
+    assert(false && "Don't set ID on root element");
+  }
+}
+
 void UiBuilder::SetID(std::string_view id)
 {
   assert(current != nullptr);
@@ -139,6 +154,7 @@ void UiBuilder::SetID(std::string_view id)
     assert(false && "Don't set ID on root element");
   }
 }
+
 
 void UiBuilder::SetBorder(Rgba color_top, Rgba color_bottom, Rgba color_left, Rgba color_right)
 {
