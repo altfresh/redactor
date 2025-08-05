@@ -49,5 +49,6 @@ enabled_contexts = [
 "editor.gutter.border"       = "#444444"
 "editor.gutter.text"         = "#BBBBBB"
 "editor.cursor"              = "#8888FF"
+"editor.cursor_unfocused"    = "#444444"
 "editor.background"          = "#222222"
 "editor.line_highlight"      = "#333333"

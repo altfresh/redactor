@@ -200,10 +200,11 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
   gfx.BeginClip(this->view_box);
 
-  auto style_border         = this->hl.GetOr(this->hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
-  auto style_line           = this->hl.GetOr(this->hl.Map("editor.gutter.text"), { 0xFFFFFFAA });
-  auto style_cursor         = this->hl.GetOr(this->hl.Map("editor.cursor"), { 0x8888FFFF });
-  auto style_line_highlight = this->hl.GetOr(this->hl.Map("editor.line_highlight"), { 0x555555FF });
+  auto style_border           = this->hl.GetOr(this->hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
+  auto style_line             = this->hl.GetOr(this->hl.Map("editor.gutter.text"), { 0xFFFFFFAA });
+  auto style_cursor           = this->hl.GetOr(this->hl.Map("editor.cursor"), { 0x8888FFFF });
+  auto style_cursor_unfocused = this->hl.GetOr(this->hl.Map("editor.cursor_unfocused"), { 0x444444FF });
+  auto style_line_highlight   = this->hl.GetOr(this->hl.Map("editor.line_highlight"), { 0x555555FF });
 
   for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
     // Draw line number
@@ -271,8 +272,10 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
     }
   }
-
-  gfx.AddRect(style_cursor.color, CursorRect(res, orig_cursor_a));
+ 
+  gfx.AddRect(
+    this->is_focused ? style_cursor.color : style_cursor_unfocused.color,
+    CursorRect(res, orig_cursor_a));
 
   gfx.EndClip();
 }

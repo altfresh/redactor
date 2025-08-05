@@ -50,6 +50,7 @@ struct Editor
   Rect cursor_rect;
   std::vector<TextLine> diff_segments;
   bool is_diff=false;
+  bool is_focus_request;
 
   std::chrono::time_point<std::chrono::system_clock> completions_debounce;
 
@@ -63,6 +64,9 @@ struct Editor
   bool Save();
 
   LspClient *GetLSP();
+
+  void Focus();
+  void AckFocus();
 
   void Insert(std::string_view text);
   void Remove();

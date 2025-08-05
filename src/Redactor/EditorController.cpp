@@ -11,12 +11,15 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
     for (auto& editor : editors) {
       if (editor.get()->file_target.is_file && editor.get()->file_target.filename == path) {
         this->selected_editor = i;
+        editor->Focus();
         return;
       }
       i++;
     }
 
-    editors.push_back(std::make_unique<Editor>(lsp, hl, path));
+    auto editor = std::make_unique<Editor>(lsp, hl, path);
+    editor->Focus();
+    editors.push_back(std::move(editor));
   }
 
   this->selected_editor = editors.size() - 1;
@@ -36,6 +39,9 @@ void EditorController::CloseTab(IZ tab_index)
     editors.erase(editors.begin() + tab_index);
     if (selected_editor >= editors.size()) {
       selected_editor = editors.size() - 1;
+    }
+    if (selected_editor < 0) {
+      selected_editor = 0;
     }
   }
 }

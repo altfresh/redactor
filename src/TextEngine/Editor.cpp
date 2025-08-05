@@ -31,6 +31,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .buffer = editor.buffer,
     .cursor_a = editor.cursor_a,
     .cursor_b = editor.cursor_b,
+    .is_focused = editor.is_focused,
     .hl = editor.hl,
     .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments
   };
@@ -534,4 +535,17 @@ auto Editor::GetCompletions() -> std::vector<std::string>
   }
 
   return {};
+}
+
+void Editor::Focus()
+{
+  this->is_focus_request = true;
+}
+
+void Editor::AckFocus()
+{
+  if (this->is_focus_request) {
+    this->is_focused = true;
+    this->is_focus_request = false;
+  } 
 }

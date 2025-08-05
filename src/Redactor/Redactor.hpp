@@ -6,6 +6,7 @@
 #include "Redactor/Config.hpp"
 #include "Redactor/EditorController.hpp"
 #include "Redactor/FileTree.hpp"
+#include "Redactor/ShortcutView.hpp"
 #include "Redactor/TabView.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
@@ -20,7 +21,8 @@ enum class SidebarViewKind
 {
   FILE_TREE,
   DOCTOR,
-  EXTENSIONS
+  EXTENSIONS,
+  SHORTCUTS
 };
 
 struct ErrorPopup
@@ -33,7 +35,7 @@ struct ErrorView
 {
   std::vector<ErrorPopup> errors;
 
-  constexpr inline
+  inline
   void Error(std::string title, std::string msg) {
     errors.push_back({title, msg});
   }
@@ -44,6 +46,7 @@ struct Redactor
   SDL_Window *sdl_window=nullptr;
   SDL_Renderer *sdl_renderer=nullptr;
   TTF_TextEngine *sdl_textengine=nullptr;
+  ShortcutView shortcut_view;
 
   GfxRenderer gfx;
   ResLoader res;

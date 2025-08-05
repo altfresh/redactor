@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.9.0]
+- Added shortcut list
+- Clicking on a tab automatically focuses the editor
+
 ## [0.8.0]
 - Saving empty files
 - Basic selection

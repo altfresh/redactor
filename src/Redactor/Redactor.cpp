@@ -328,6 +328,9 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       ui.End();
     }
     break;
+  case SidebarViewKind::SHORTCUTS:
+    redactor.shortcut_view.Display(ui);
+    break;
   }
 }
 
@@ -356,6 +359,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         case SidebarViewKind::EXTENSIONS:
           ui.MediaText("font.ui", "Extensions", 0xFFFFFFFF);
           break;
+        case SidebarViewKind::SHORTCUTS:
+          ui.MediaText("font.ui", "Shortcuts", 0xFFFFFFFF);
+          break;
         }
       ui.End();
 
@@ -370,6 +376,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       if (PutIconButton(ui, "img.icons.extensions", 21, "extensions", redactor.sidebar_view==SidebarViewKind::EXTENSIONS)) {
         redactor.sidebar_view = SidebarViewKind::EXTENSIONS;
       }
+      if (PutIconButton(ui, "img.icons.expand", 21, "shortcuts", redactor.sidebar_view==SidebarViewKind::SHORTCUTS)) {
+        redactor.sidebar_view = SidebarViewKind::SHORTCUTS;
+      }
 
       ui.SetBorder(0, 0x444444FF, 0, 0);
     ui.End();
@@ -382,6 +391,11 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 
 Redactor::Redactor(std::span<char*> args)
 {
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+S"), "Save");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+O"), "Open");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+N"), "New");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+W"), "Close");
+
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
 
   AssertSDL(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");
@@ -509,8 +523,6 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
     this->focus.EventMouseDown();
-    if (this->GetEditor())
-      this->GetEditor()->is_focused = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
@@ -530,6 +542,18 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       SaveFileDialog(*this);
       /* TODO: Handle if file saving didn't work */
     }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_N && event.key.mod & SDL_KMOD_CTRL) {
+    OpenFile(*this, "");
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_O && event.key.mod & SDL_KMOD_CTRL) {
+    OpenFileDialog(*this);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_W && event.key.mod & SDL_KMOD_CTRL) {
+    CloseTab(*this, this->editor_controller.selected_editor);
   }
 
   if (this->show_term) {
@@ -859,6 +883,9 @@ auto Redactor::Frame() -> SDL_AppResult
     }
   }
 
+  if (this->GetEditor())
+    this->GetEditor()->AckFocus();
+    
   return SDL_APP_CONTINUE;
 }
 

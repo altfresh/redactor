@@ -7,3 +7,5 @@
 #include "StatusBar.cpp"
 #include "TabView.cpp"
 #include "EditorController.cpp"
+#include "Shortcut.cpp"
+#include "ShortcutView.cpp"
