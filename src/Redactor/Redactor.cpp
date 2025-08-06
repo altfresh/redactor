@@ -80,7 +80,7 @@ static void TryOpenFile(Redactor &redactor, std::string_view path)
       redactor.editor_controller.OpenPath(*redactor.lsp_service, redactor.hl, path);
     }
 
-  } catch (std::exception e) {
+  } catch (const std::exception &e) {
     redactor.error_view.Error("Error opening a file", e.what());
   }
 }

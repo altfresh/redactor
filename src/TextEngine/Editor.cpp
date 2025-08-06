@@ -256,11 +256,11 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) 
   if (ext == ".diff") {
     try {
       auto diff = DiffParse(conv_str);
-      this->is_diff = true;
       auto [buf, ds] = DiffVisualize(diff);
+      this->is_diff = true;
       this->buffer = std::move(buf);
       this->diff_segments = ds;
-    } catch(std::exception e) {
+    } catch(const std::exception &e) {
       std::throw_with_nested(std::runtime_error(std::string("Couldn't open diff: ") + e.what()));
     }
   } else {

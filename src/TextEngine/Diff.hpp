@@ -4,6 +4,25 @@
 #include <string>
 #include <vector>
 
+class ParsingError : public std::exception
+{
+  char msg[128];
+  U32 line;
+  U32 column;
+public:
+  explicit ParsingError(U32 line, U32 column, std::string_view msg) :
+    line(line), column(column)
+  {
+    snprintf(this->msg, 128, "%.*s (at %d:%d)", (int)msg.size(), msg.data(), line+1, column+1);
+  }
+
+  virtual ~ParsingError() noexcept {}
+  virtual const char *what() const noexcept
+  {
+    return msg;
+  }
+};
+
 struct DiffLine
 {
   enum class Kind {

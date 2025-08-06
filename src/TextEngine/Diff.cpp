@@ -14,7 +14,17 @@ struct Line
 struct Lexer
 {
   std::string_view src;
-  IZ i;
+  IZ i=0;
+  IZ line=0;
+  IZ column=0;
+
+  Lexer(std::string_view src) : src(src)
+  {}
+
+  auto Error(std::string_view msg) -> void
+  {
+    throw ParsingError(line, column, msg);
+  }
 
   auto Get(IZ p) -> char
   {
@@ -28,6 +38,11 @@ struct Lexer
   {
     while (p--)
     {
+      column++;
+      if (Get(0) == '\n') {
+        line++;
+        column = 0;
+      }
       if (i<src.size()) {
         i++;
       }
@@ -38,7 +53,7 @@ struct Lexer
   {
     IZ result = 0;
     if (!isdigit(Get(0))) {
-      throw std::runtime_error("Expected a digit");
+      Error("Expected a digit");
     }
 
     while (isdigit(Get(0))) {
@@ -55,7 +70,7 @@ struct Lexer
     }
 
     if (Get(0) == '\0') {
-      throw std::runtime_error("Unexpected EOF");
+      Error("Unexpected EOF");
     }
    
     std::string value;
@@ -99,7 +114,7 @@ struct Lexer
 auto DiffParse(std::string_view diff) -> DiffParsed
 {
   DiffParsed result;
-  Lexer lexer{diff, 0};
+  Lexer lexer{diff};
   UZ hunk_size_a = 0;
   UZ hunk_size_b = 0;
   DiffHunk hunk;
@@ -112,29 +127,29 @@ auto DiffParse(std::string_view diff) -> DiffParsed
           lexer.Next(1);
           line.kind = DiffLine::Kind::ADD;
           if (hunk_size_b == 0) {
-            throw std::runtime_error("Hunk B size is invalid");
+            lexer.Error("Hunk B size is invalid");
           }
           hunk_size_b--;
         } else if (lexer.Get(0) == '-') {
           lexer.Next(1);
           line.kind = DiffLine::Kind::REMOVE;
           if (hunk_size_a == 0) {
-            throw std::runtime_error("Hunk A size is invalid");
+            lexer.Error("Hunk A size is invalid");
           }
           hunk_size_a--;
         } else if (lexer.Get(0) == ' ') {
           lexer.Next(1);
           line.kind = DiffLine::Kind::ORIGINAL;
           if (hunk_size_a == 0) {
-            throw std::runtime_error("Hunk A size is invalid");
+            lexer.Error("Hunk A size is invalid");
           }
           hunk_size_a--;
           if (hunk_size_b == 0) {
-            throw std::runtime_error("Hunk B size is invalid");
+            lexer.Error("Hunk B size is invalid");
           }
           hunk_size_b--;
         } else {
-          throw std::runtime_error("Invalid hunk prefix");
+          lexer.Error("Invalid hunk prefix");
         }
         line.value = lexer.GetLine();
         hunk.lines.push_back(line);
@@ -170,7 +185,7 @@ auto DiffParse(std::string_view diff) -> DiffParsed
 
         lexer.NextLine();
       } else {
-        throw std::runtime_error("Unexpected command");
+        lexer.Error("Unexpected command");
       }
     }
   }

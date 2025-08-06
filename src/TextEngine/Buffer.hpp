@@ -53,8 +53,19 @@ struct Buffer
       other.line_count = 0;
     }
   }
+  Buffer& operator=(Buffer&& other) 
+  {
+    if (&other != this) {
+      this->dirty = other.dirty;
+      other.dirty = false;
+      this->lines = other.lines;
+      other.lines = nullptr;
+      this->line_count = other.line_count;
+      other.line_count = 0;
+    }
 
-  Buffer& operator=(Buffer&& other) = default;
+    return *this;
+  }
 
   auto SanitizeRange(BufferRange range) const -> BufferRange;
   auto SanitizeCursor(BufferCurs cursor) const -> BufferCurs;
