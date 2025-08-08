@@ -27,8 +27,6 @@ auto GetComponent(StringViewIter &iter, char delim) -> std::string_view
 auto Shortcut::Parse(std::string_view str) -> Shortcut
 {
   Shortcut shortcut = {};
-  shortcut.chord.modifiers = 0;
-  shortcut.chord.key = 0;
 
   if (str.empty()) {
     return shortcut;

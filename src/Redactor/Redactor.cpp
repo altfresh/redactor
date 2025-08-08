@@ -1,5 +1,6 @@
 #include "Redactor.hpp"
 #include "Basics/TempStringBuf.hpp"
+#include "Redactor/ContextMenu.hpp"
 #include "Redactor/Popup.hpp"
 #include "Redactor/StatusBar.hpp"
 #include "Redactor/TabView.hpp"
@@ -54,6 +55,15 @@ static void OpenFileDialog(Redactor &redactor)
 static void SaveFileDialog(Redactor &redactor)
 {
   SDL_ShowSaveFileDialog(SaveFileCallback, redactor.GetEditor(), redactor.sdl_window, NULL, 0, NULL);
+}
+
+static void SaveFile(Redactor &redactor)
+{
+  if (redactor.GetEditor()) {
+    if (!redactor.GetEditor()->Save()) {
+      SaveFileDialog(redactor);
+    }
+  }
 }
 
 static void OpenFolderDialog(Redactor &redactor)
@@ -529,6 +539,15 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->focus.EventMouseUp();
   }
 
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
+    this->context_menu_open = false;
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT) {
+    this->context_menu_open = true;
+    this->context_menu_pos = Vector2f{event.button.x, event.button.y};
+  }
+
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_EQUALS && event.key.mod & SDL_KMOD_CTRL) {
     this->scale += 0.1;
   }
@@ -538,10 +557,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_S && event.key.mod & SDL_KMOD_CTRL) {
-    if (this->GetEditor() && !this->GetEditor()->Save()) {
-      SaveFileDialog(*this);
-      /* TODO: Handle if file saving didn't work */
-    }
+    SaveFile(*this);
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_N && event.key.mod & SDL_KMOD_CTRL) {
@@ -778,6 +794,27 @@ auto Redactor::Frame() -> SDL_AppResult
           ui.End();
         ui.End();
       }
+    }
+
+    if (this->context_menu_open) {
+      ui.BeginScreen();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetPadding(this->context_menu_pos.x/this->scale, this->context_menu_pos.y/this->scale);
+        {
+          ContextMenu context_menu(ui);
+          if (this->GetEditor()) {
+            if (context_menu.AddButton("Save")) { 
+              SaveFile(*this);
+            }
+            if (context_menu.AddButton("Save As")) {
+              SaveFileDialog(*this);
+            }
+            if (context_menu.AddButton("Close")) {
+              CloseTab(*this, this->editor_controller.selected_editor);
+            }
+          }
+        }
+      ui.End();
     }
 
     if (this->unsaved_changes) {
