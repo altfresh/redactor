@@ -2,6 +2,7 @@
 
 #include "Basics/Types.hpp"
 #include "SDL3/SDL_keycode.h"
+#include <vector>
 #include <string>
 #include <string_view>
 
@@ -17,5 +18,5 @@ struct Shortcut
   IZ command_id;
 
   static auto Parse(std::string_view str) -> Shortcut;
-  auto ToString() const -> std::string;
+  auto ToTokens() const -> std::vector<std::string>;
 };

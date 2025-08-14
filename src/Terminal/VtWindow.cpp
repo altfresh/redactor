@@ -130,6 +130,12 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.state.kind = VtState::Kind::CSI;
     } else if (byte == ']') { 
       self.state.kind = VtState::Kind::OSC;
+    } else if (byte == '>') {
+      self.alt_keypad_mode = false;
+      _VtReset(self);
+    } else if (byte == '=') {
+      self.alt_keypad_mode = true;
+      _VtReset(self);
     } else {
       _VtFlush(self);
     }
@@ -192,6 +198,12 @@ void _VtFeed(VtWindow &self, U8 byte)
       if (self.state.n == 2) {
         _VtClearScreen(self);
         self.cursor = {};
+      } else if (self.state.n == 0) {
+        for (I64 i=self.cursor.y+1; i<self.screen_size.y; i++) {
+          for (I64 j=0; j<self.screen_size.x; j++) {
+            _VtSetCell(self, {j, i}, ' ');
+          }
+        }
       } else {
         Doctor::LogWarning("VtWindow: Unhandled CSI %d J", (int)self.state.n);  
       }

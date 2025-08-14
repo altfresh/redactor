@@ -57,25 +57,23 @@ auto Shortcut::Parse(std::string_view str) -> Shortcut
   return shortcut;
 }
 
-auto Shortcut::ToString() const -> std::string
+auto Shortcut::ToTokens() const -> std::vector<std::string>
 {
-  std::string str;
+  std::vector<std::string> tokens;
   if (chord.modifiers & SDL_KMOD_CTRL) {
-    str += "ctrl+";
+    tokens.push_back("ctrl");
   }
   if (chord.modifiers & SDL_KMOD_SHIFT) {
-    str += "shift+";
+    tokens.push_back("shift");
   }
   if (chord.modifiers & SDL_KMOD_ALT) {
-    str += "alt+";
+    tokens.push_back("alt");
   }
   if (chord.modifiers & SDL_KMOD_GUI) {
-    str += "cmd+";
+    tokens.push_back("cmd");
   }
   if (chord.key != SDLK_UNKNOWN) {
-    str += SDL_GetKeyName(chord.key);
-  } else {
-    str += "unknown";
+    tokens.push_back(SDL_GetKeyName(chord.key));
   }
-  return str;
+  return tokens;
 }

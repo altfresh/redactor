@@ -1,5 +1,6 @@
 #include "Redactor.hpp"
 #include "Basics/TempStringBuf.hpp"
+#include "Redactor/ActionMenu.hpp"
 #include "Redactor/ContextMenu.hpp"
 #include "Redactor/Popup.hpp"
 #include "Redactor/StatusBar.hpp"
@@ -405,6 +406,10 @@ Redactor::Redactor(std::span<char*> args)
   this->shortcut_view.Register(Shortcut::Parse("ctrl+O"), "Open");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+N"), "New");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+W"), "Close");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+A"), "Select All");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+C"), "Copy");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+X"), "Cut");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+V"), "Paste");
 
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
 
@@ -570,6 +575,10 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_W && event.key.mod & SDL_KMOD_CTRL) {
     CloseTab(*this, this->editor_controller.selected_editor);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_P && event.key.mod & SDL_KMOD_CTRL) {
+    this->action_menu_open = !this->action_menu_open;
   }
 
   if (this->show_term) {
@@ -871,6 +880,19 @@ auto Redactor::Frame() -> SDL_AppResult
       }
     }
 
+    if (this->action_menu_open) {
+      ActionMenu action_menu(ui);
+      action_menu.PutAction("Save", [this]() {
+        SaveFile(*this);
+      });
+      action_menu.PutAction("Save As", [this]() {
+        SaveFileDialog(*this);
+      });
+      action_menu.PutAction("Close", [this]() {
+        CloseTab(*this, this->editor_controller.selected_editor);
+      });
+      this->action_menu_open = action_menu.open;
+    }
     ui.End();
   ui.End();
 
@@ -913,7 +935,7 @@ auto Redactor::Frame() -> SDL_AppResult
   SDL_RenderPresent(this->sdl_renderer);
 
   if (quit) {
-    if (this->GetEditor() && this->GetEditor()->is_dirty) {
+    if (this->editor_controller.IsDirty()) {
       this->unsaved_changes_exit = true;
     } else {
       return SDL_APP_SUCCESS;

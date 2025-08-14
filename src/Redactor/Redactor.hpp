@@ -80,6 +80,7 @@ struct Redactor
   bool unsaved_changes=false;
   bool unsaved_changes_exit=false;
   bool context_menu_open=false;
+  bool action_menu_open=false;
   Vector2f context_menu_pos=Vector2f{0, 0};
 
   Redactor(std::span<char*> args);

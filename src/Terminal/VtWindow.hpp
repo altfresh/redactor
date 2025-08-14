@@ -43,6 +43,7 @@ struct VtWindow
   };  
 
   bool show_cursor=true;
+  bool alt_keypad_mode=false;
   std::vector<Cell> screen;
   Vector2i screen_size;
   Vector2i cursor={0, 0};

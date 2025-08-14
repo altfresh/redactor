@@ -182,6 +182,13 @@ void _EdSkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
 
 }
 
+static
+void _EdSelectAll(Editor &editor)
+{
+  editor.cursor_a = editor.buffer.GetWholeRange().from;
+  editor.cursor_b = editor.buffer.GetWholeRange().to;
+}
+
 // opinionated (:
 static
 auto _EdNormalizeDocInfo(DocInfo &info) -> void
@@ -348,6 +355,9 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         return true;
       } else if (event.key.key == SDLK_X) {
         _EdCut(*this);
+        return true;
+      } else if (event.key.key == SDLK_A) {
+        _EdSelectAll(*this);
         return true;
       }
     } else {

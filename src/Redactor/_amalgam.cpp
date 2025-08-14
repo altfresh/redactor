@@ -10,3 +10,4 @@
 #include "Shortcut.cpp"
 #include "ShortcutView.cpp"
 #include "ContextMenu.cpp"
+#include "ActionMenu.cpp"

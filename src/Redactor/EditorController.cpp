@@ -25,6 +25,16 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
   this->selected_editor = editors.size() - 1;
 }
 
+auto EditorController::IsDirty() const -> bool
+{
+  for (auto &editor : editors) {
+    if (editor->is_dirty) {
+      return true;
+    }
+  }
+  return false;
+}
+
 auto EditorController::IsDirty(IZ tab_index) -> bool
 {
   if (tab_index >= 0 && tab_index < editors.size())
