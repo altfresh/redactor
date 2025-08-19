@@ -3,6 +3,7 @@
 #include "SDL3_ttf/SDL_ttf.h"
 #include <stdio.h>
 #include <assert.h>
+#include <cstdlib>
 #include "Basics/Fnv64.hpp"
 
 #define INITIAL_BUFFER_SIZE (1<<16)

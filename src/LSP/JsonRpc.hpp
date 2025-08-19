@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include <atomic>
 #include <string>
+#include <algorithm>
 
 struct JsonRpcMsg
 {
