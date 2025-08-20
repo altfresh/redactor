@@ -15,7 +15,7 @@ struct FocusElement
   U64 hash;
   Rect rect;
   Rect clip_rect;
-  bool is_hovered;
+  bool interactive;
   Vector2f scroll;
   ScrollDirection scroll_direction;
 };
@@ -36,7 +36,7 @@ struct FocusManager
   void Clear();
   
   void SetScrollDirection(U64 hash, ScrollDirection direction);
-  
+  void SetInteractive(U64 hash, bool interactive);
   void AddElement(U64 hash, Rect rect, Rect clip_rect);
   void EventMouseMove(int x, int y);
   void EventMouseDown();

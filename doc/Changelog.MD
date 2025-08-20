@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0]
+- More VT escape sequences
+- Fixed a bug with closing all files
+- Fixed a buggy Ctrl+X behavior
+- Fixed dragging on tab bar hover
+- Added work in progress context menus
+- Added work in progress Ctrl+P like in vscode 
+
 ## [0.9.0]
 - Added shortcut list
 - Clicking on a tab automatically focuses the editor

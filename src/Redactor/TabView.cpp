@@ -5,6 +5,7 @@ TabView::TabView(UiBuilder &ui) : ui(ui)
 {
   ui.BeginRow();
   ui.SetID("tab_view");
+  ui.SetInteractive(false);
   ui.SetOverflow(UiOverflow::SCROLL, UiOverflow::CLIP);
   ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
   ui.SetColor(0x333333FF);

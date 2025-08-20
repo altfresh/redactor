@@ -22,13 +22,6 @@ void _VtSetCell(VtWindow &self, Vector2i cursor, Rune rune)
 }
 
 static
-void _VtReset(VtWindow &self)
-{
-  self.state = {};
-  self.feed.clear();
-}
-
-static
 std::string _EscapeChar(U8 c)
 {
   char buf[32];
@@ -43,16 +36,28 @@ std::string _EscapeChar(U8 c)
 }
 
 static
+std::string _GetSequence(VtWindow &self)
+{
+  std::string seq;
+  for (auto c : self.feed) {
+    seq += _EscapeChar(c);
+  }
+
+  return seq;
+}
+
+static
+void _VtReset(VtWindow &self)
+{
+  self.state = {};
+  self.feed.clear();
+}
+
+static
 void _VtFlush(VtWindow &self)
 {
-  if (self.feed.size() > 1) {
-    std::string seq;
-    for (auto c : self.feed) {
-      seq += _EscapeChar(c);
-    }
-
-    Doctor::LogWarning("Unhandled sequence: %s", seq.c_str());
-  }
+  if (self.feed.size() > 1)
+    Doctor::LogWarning("Unhandled sequence: %s", _GetSequence(self).c_str());
 
   for (auto byte : self.feed) {
     if (byte == '\n') {
@@ -113,6 +118,17 @@ void _VtSetColorArg(VtWindow &self, int arg)
 }
 
 static
+void _VtRespondF(VtWindow &self, const char *response, ...)
+{
+  char buf[1024];
+  va_list args;
+  va_start(args, response);
+  vsnprintf(buf, sizeof(buf), response, args);
+  va_end(args);
+  self.response.insert(self.response.end(), buf, buf+strlen(buf));
+}
+
+static
 void _VtFeed(VtWindow &self, U8 byte)
 {
   self.feed.push_back(byte);
@@ -136,6 +152,9 @@ void _VtFeed(VtWindow &self, U8 byte)
     } else if (byte == '=') {
       self.alt_keypad_mode = true;
       _VtReset(self);
+    } else if (byte == '\\') {
+      /* ESC \ - String Terminator */
+      _VtReset(self);
     } else {
       _VtFlush(self);
     }
@@ -144,22 +163,35 @@ void _VtFeed(VtWindow &self, U8 byte)
     if (byte=='\x07') {
       _VtReset(self);
     } else if (byte=='0') {
-      self.state.kind = VtState::Kind::OSC_SET_TITLE_0;
+      self.title = "";
+      self.state.kind = VtState::Kind::OSC_SET_TITLE_AND_ICON;
+    } else if (byte=='1') {
+      self.state.kind = VtState::Kind::OSC_SET_ICON;
+    } else if (byte=='2') {
+      self.title = "";
+      self.state.kind = VtState::Kind::OSC_SET_TITLE;
     } else {
       _VtReset(self);
     }
     break;
-  case VtState::Kind::OSC_SET_TITLE_0:
+  case VtState::Kind::OSC_SET_TITLE_AND_ICON:
     if (byte=='\x07') {
       _VtReset(self);
     } else if (byte==';') {
-      self.title = "";
-      self.state.kind = VtState::Kind::OSC_SET_TITLE_1;
+      /* TODO: Icon */
+      self.state.kind = VtState::Kind::OSC_SET_TITLE;
     } else {
       _VtReset(self);
     }
     break;
-  case VtState::Kind::OSC_SET_TITLE_1:
+  case VtState::Kind::OSC_SET_ICON:
+    if (byte=='\x07') {
+      _VtReset(self);
+    } else {
+      /* TODO: Icon */
+    }
+    break;
+  case VtState::Kind::OSC_SET_TITLE:
     if (byte=='\x07') {
       _VtReset(self);
     } else {
@@ -195,17 +227,21 @@ void _VtFeed(VtWindow &self, U8 byte)
       if (self.cursor.y > self.screen_size.y-1) self.cursor.y = self.screen_size.y-1;
       _VtReset(self);
     } else if (byte == 'J') { /* erase display */ 
-      if (self.state.n == 2) {
-        _VtClearScreen(self);
-        self.cursor = {};
-      } else if (self.state.n == 0) {
-        for (I64 i=self.cursor.y+1; i<self.screen_size.y; i++) {
+      switch (self.state.n) {
+      case 0: /* erase to end */
+        for (I64 i=self.cursor.y; i<self.screen_size.y; i++) {
           for (I64 j=0; j<self.screen_size.x; j++) {
             _VtSetCell(self, {j, i}, ' ');
           }
         }
-      } else {
-        Doctor::LogWarning("VtWindow: Unhandled CSI %d J", (int)self.state.n);  
+        break;
+      case 2:
+        _VtClearScreen(self);
+        self.cursor = {};
+        break;
+      default:
+        Doctor::LogWarning("VtWindow: Unhandled CSI %d J", (int)self.state.n);
+        break;
       }
       _VtReset(self);
     } else if (byte == 'X') { /* erase rightward n */
@@ -263,6 +299,31 @@ void _VtFeed(VtWindow &self, U8 byte)
         self.show_cursor = false;
       }
       _VtReset(self);
+    } else if (byte == 't') {
+      /* TODO: Window management */
+      _VtReset(self);
+    }  else if (byte == 'r') {
+      /* TODO: Scrolling region */
+      _VtReset(self);
+    } else if (byte == 'L') {
+      if (self.state.n == 0) self.state.n = 1;
+      for (I64 i=0; i<self.state.n; i++) {
+        _VtFeed(self, '\n');
+      }
+      _VtReset(self);
+    } else if (byte == 'n') { /* Device Status Report (DSR) */
+      switch (self.state.n) {
+      case 5: /* Status Report - respond with CSI 0 n */
+        _VtRespondF(self, "\x1b[0n");
+        break;
+      case 6: /* Report Cursor Position - respond with CSI r ; c R */
+        _VtRespondF(self, "\x1b[%d;%dR", self.cursor.y+1, self.cursor.x+1);
+        break;
+      default:
+        Doctor::LogWarning("VtWindow: Unhandled CSI %d n", (int)self.state.n);
+        break;
+      }
+      _VtReset(self);
     } else {
       Doctor::LogWarning("Unhandled CSI sequence");
       _VtFlush(self);
@@ -297,4 +358,11 @@ void VtWindow::Resize(I16 width, I16 height)
 
   this->screen_size = {width, height};
   this->screen = new_screen;
+}
+
+std::vector<U8> VtWindow::Flush()
+{
+  auto response = this->response;
+  this->response.clear();
+  return response;
 }

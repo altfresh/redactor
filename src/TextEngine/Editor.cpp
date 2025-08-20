@@ -58,8 +58,6 @@ auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
     return;
   }
 
-  Doctor::LogInfo("Edit at: %d:%d", edit.range.from.line, edit.range.from.column);
-  
   switch (edit.edit_type) {
   case LspEditType::INSERT:
     editor.cursor_a = editor.buffer.Insert(edit.range.from, edit.value);

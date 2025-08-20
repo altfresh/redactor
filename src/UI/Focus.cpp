@@ -2,6 +2,7 @@
 #include "SDL3/SDL_rect.h"
 #include <assert.h>
 #include <stdio.h>
+#include "Doctor/Doctor.hpp"
 
 #define MAX_ELEMENTS 4096
 
@@ -69,9 +70,18 @@ void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect)
       elements[i].hash = hash;
       elements[i].rect = actual;
       elements[i].clip_rect = clip_rect;
+      elements[i].interactive = true;
       elements[i].life_count = 3;
       return;
     }
+  }
+}
+
+void FocusManager::SetInteractive(U64 hash, bool interactive)
+{
+  FocusElement *element = GetElement(this, hash);
+  if (element) {
+    element->interactive = interactive;
   }
 }
 
@@ -79,11 +89,11 @@ void FocusManager::EventMouseMove(I32 x, I32 y)
 {
   mouse_x = x;
   mouse_y = y;
-
+  
+  hovered_element_hash = 0;
   for (U32 i = 0; i < MAX_ELEMENTS; i++) {
     FocusElement *element = &elements[i];
-    if (element->life_count > 0 && RectContains(element->rect, mouse_x, mouse_y)) {
-      element->is_hovered = true;
+    if (element->life_count > 0 && element->interactive && RectContains(element->rect, mouse_x, mouse_y)) {
       hovered_element_hash = element->hash;
     }
   }
@@ -129,7 +139,7 @@ auto FocusManager::GetImmediateHoverHash(Vector2f pos) -> U64
 
   for (U32 i = 0; i < MAX_ELEMENTS; i++) {
     FocusElement *element = &elements[i];
-    if (element->life_count > 0 && RectContains(element->rect, pos.x, pos.y)) {
+    if (element->life_count > 0 && element->interactive && RectContains(element->rect, pos.x, pos.y)) {
       hash = element->hash;
     }
   }

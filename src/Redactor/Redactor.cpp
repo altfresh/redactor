@@ -686,6 +686,10 @@ auto Redactor::Frame() -> SDL_AppResult
         }
         if (PutIconButton(ui, "img.icons.term", 21, "termbtn")) {
           show_term = !show_term;
+          this->terminal_ui->is_focused = show_term;
+          if (this->GetEditor()) {
+            this->GetEditor()->is_focused = !show_term;
+          }
         }
 
         ui.BeginRow();
@@ -853,9 +857,7 @@ auto Redactor::Frame() -> SDL_AppResult
         .options = {"Yes", "No"},
       }.Display(ui, res.pack)) {
       case 0:
-        if (this->GetEditor()) {
-          this->GetEditor()->is_dirty = false;
-        }
+        this->editor_controller = {};
         quit = true;
         this->unsaved_changes_exit = false;
         break;

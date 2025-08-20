@@ -15,10 +15,10 @@ struct VtState
     ESCAPE,
     CSI, 
     OSC,
-    OSC_SET_TITLE_0, /* all this mess to skip the ';', but whatevs */
-    OSC_SET_TITLE_1,
+    OSC_SET_TITLE_AND_ICON,
+    OSC_SET_ICON,
+    OSC_SET_TITLE,
   };
-
 
   I64 nums_i;
   Kind kind;
@@ -49,6 +49,7 @@ struct VtWindow
   Vector2i cursor={0, 0};
   VtState state={};
   std::vector<U8> feed;
+  std::vector<U8> response;
   std::string title;
   TermColor bg={};
   TermColor fg={};
@@ -56,4 +57,5 @@ struct VtWindow
   VtWindow(I16 width, I16 height);
   void Resize(I16 width, I16 height);
   void Write(std::span<U8> bytes);
+  std::vector<U8> Flush();
 };

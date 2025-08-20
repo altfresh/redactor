@@ -56,10 +56,12 @@ void _BufLineWriteAt(BufferLine &line, int at, const char *s)
 static
 auto _BufSanitizeCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
 {
-  if (cursor.line < 0)
+  if (cursor.line < 0) {
     cursor.line = 0;
-  else if (cursor.line >= buffer.line_count)
+  } else if (cursor.line >= buffer.line_count) {
     cursor.line = (int)(buffer.line_count-1);
+    cursor.column = buffer.lines[cursor.line].size;
+  }
 
   UZ ulen = Utf8::LengthCStr(buffer.lines[cursor.line].data);
 
@@ -361,17 +363,10 @@ auto Buffer::GetPostRange(BufferCurs cursor) const -> BufferRange
 
 auto Buffer::GetLineRange(I32 line) const -> BufferRange
 {
-  BufferRange result = {};
-  if (line == line_count-1) {
-    result.from.line = line-1; 
-    result.from.column = 100000; 
-    result.to.line = line; 
-    result.to.column = 100000;
-  } else {
-    result.from.line = line; 
-    result.to.line = line+1; 
-  }
-  return SanitizeRange(result);
+  return SanitizeRange({
+    {line, 0},
+    {line+1, 0}
+  });
 }
 
 bool Buffer::TryMoveCursor(BufferCurs &cursor, int hor, int ver) const

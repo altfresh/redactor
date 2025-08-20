@@ -85,7 +85,7 @@ struct Buffer
   auto GetEndCursor() const -> BufferCurs;
   auto GetPreRange(BufferCurs cursor) const -> BufferRange;
   auto GetPostRange(BufferCurs cursor) const -> BufferRange;
-  auto GetLineRange(I32 Line) const -> BufferRange;
+  auto GetLineRange(I32 line) const -> BufferRange;
 
   auto IsValid() const -> bool;
   auto CursorRemoveRange(BufferCurs cursor) const -> BufferRange;

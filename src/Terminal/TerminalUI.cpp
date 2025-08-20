@@ -84,9 +84,10 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     auto [ok, bytes_read] = m_tty.Read(buf.size(), buf.data());
 
     if (ok && bytes_read>0) {
-      Doctor::LogInfo("Received: %d bytes\n", (int)bytes_read);
       std::span span = buf;
       m_vt.Write(span.subspan(0, bytes_read));
+      auto response = m_vt.Flush();
+      m_tty.Write(response.size(), response.data());
     } else {
       break;
     }

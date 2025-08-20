@@ -120,6 +120,9 @@ struct UiBuilder
   auto DimProp(F32 value) -> UiDimension;
   auto DimAuto() -> UiDimension;
 
+  // Interaction
+  auto SetInteractive(bool interactive) -> void;
+
   auto MediaImage(std::string_view resource, F32 size, Rgba color = 0xFFFFFFFF) -> void;
   auto MediaText(std::string_view resource, std::string_view text, Rgba color) -> void;
 

@@ -125,6 +125,12 @@ void UiBuilder::SetAlign(F32 x, F32 y)
   current->align_y = y;
 }
 
+void UiBuilder::SetInteractive(bool interactive)
+{
+  assert(current != nullptr);
+  this->focus->SetInteractive(current->hash, interactive);
+}
+
 void UiBuilder::SetID(IZ id)
 {
   assert(current != nullptr);
