@@ -15,6 +15,7 @@
 #include "TextEngine/TextEngine.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "Doctor/Doctor.hpp"
+#include "TextEngine/TxtActionLog.hpp"
 #include <cctype>
 #include <chrono>
 #include <stdexcept>
@@ -52,18 +53,18 @@ auto _EdInvalidateSrc(Editor &editor) -> void
 }
 
 static
-auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
+auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
 {
   if (editor.is_diff) {
     return;
   }
 
-  switch (edit.edit_type) {
-  case LspEditType::INSERT:
-    editor.cursor_a = editor.buffer.Insert(edit.range.from, edit.value);
+  switch (edit.type) {
+  case TxtAction::Type::INSERT:
+    editor.cursor_a = editor.buffer.Insert(edit.range.from, edit.txt);
     editor.cursor_b = editor.cursor_a;
     break;
-  case LspEditType::REMOVE:
+  case TxtAction::Type::REMOVE:
     editor.cursor_a = editor.buffer.Remove(edit.range);
     editor.cursor_b = editor.cursor_a;
     break;
@@ -72,7 +73,7 @@ auto _EdPerformEdit(Editor &editor, const EditorEdit &edit) -> void
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
     lsp_client->SendEditFile({
       .path = editor.file_target.filename,
-      .edit = edit.value,
+      .edit = edit.txt,
       .from_line = edit.range.from.line,
       .from_column = edit.range.from.column,
       .to_line = edit.range.to.line,
@@ -120,9 +121,9 @@ auto _EdCut(Editor &editor) -> void
   std::string data = editor.buffer.GetRange(range);
   SDL_SetClipboardText(data.c_str());
 
-  EditorEdit edit = {};
+  TxtAction edit = {};
   edit.range = range;
-  edit.edit_type = LspEditType::REMOVE;
+  edit.type = TxtAction::Type::REMOVE;
   _EdPerformEdit(editor, edit);
 }
 
@@ -447,25 +448,37 @@ void Editor::MoveCursor(I32 by_x, I32 by_y)
   }
 }
 
+void Editor::Undo()
+{
+  Doctor::LogInfo("Undo");
+  this->action_log.Undo([this](TxtAction action) {
+    _EdPerformEdit(*this, action);
+  });
+}
+
 void Editor::Insert(std::string_view text)
 {
-  EditorEdit edit = {};
-  edit.edit_type = LspEditType::INSERT;
+  TxtAction edit = {};
+  edit.type = TxtAction::Type::INSERT;
   edit.range.from = cursor_a;
   edit.range.to = cursor_b;
-  edit.value = text;
-  _EdPerformEdit(*this, edit);
+  edit.txt = text;
+  this->action_log.Do([this](TxtAction action) {
+    _EdPerformEdit(*this, action);
+  }, edit);
 }
 
 void Editor::Remove()
 {
-  EditorEdit edit = {};
-  edit.edit_type = LspEditType::REMOVE;
+  TxtAction edit = {};
+  edit.type = TxtAction::Type::REMOVE;
   if (buffer.CursorsEqual(cursor_a, cursor_b))
     edit.range = buffer.CursorRemoveRange(cursor_a);
   else
     edit.range = {cursor_a, cursor_b};
-  _EdPerformEdit(*this, edit);
+  this->action_log.Do([this](TxtAction action) {
+    _EdPerformEdit(*this, action);
+  }, edit);
 }
 
 void Editor::SetRect(Rect rect)

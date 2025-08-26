@@ -5,19 +5,13 @@
 #include "LSP/LspService.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/DocDetect.hpp"
+#include "TextEngine/TxtActionLog.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Ext/Treesitter.hpp"
 #include "TableView.hpp"
 #include <chrono>
-
-struct EditorEdit
-{
-  LspEditType edit_type;
-  BufferRange range;
-  std::string_view value;
-};
 
 struct EditorFileTarget
 {
@@ -51,6 +45,7 @@ struct Editor
   std::vector<TextLine> diff_segments;
   bool is_diff=false;
   bool is_focus_request;
+  TxtActionLog action_log;
 
   std::chrono::time_point<std::chrono::system_clock> completions_debounce;
 
@@ -70,6 +65,7 @@ struct Editor
 
   void Insert(std::string_view text);
   void Remove();
+  void Undo();
   bool Event(SDL_Event &event, ResourcePack &resources);
   void MoveCursor(I32 by_x, I32 by_y);
   void SetRect(Rect rect);

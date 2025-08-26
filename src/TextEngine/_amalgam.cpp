@@ -9,3 +9,4 @@
 #include "Segmenter.cpp"
 #include "Diff.cpp"
 #include "DiffVis.cpp"
+#include "TxtActionLog.cpp"

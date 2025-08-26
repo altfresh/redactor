@@ -410,6 +410,7 @@ Redactor::Redactor(std::span<char*> args)
   this->shortcut_view.Register(Shortcut::Parse("ctrl+C"), "Copy");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+X"), "Cut");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+V"), "Paste");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+Z"), "Undo");
 
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
 
@@ -580,6 +581,10 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_P && event.key.mod & SDL_KMOD_CTRL) {
     this->action_menu_open = !this->action_menu_open;
   }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_CTRL) {
+    this->GetEditor()->Undo();
+  } 
 
   if (this->show_term) {
     if (!this->terminal_ui->Event(event)) {
