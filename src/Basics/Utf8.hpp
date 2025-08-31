@@ -69,7 +69,7 @@ static inline Rune Next(std::string_view &s)
   const char *data = s.data();
   size_t size = s.size();
 
-  Rune rune = NextCStr((const char**)data, &size);
+  Rune rune = NextCStr(&data, &size);
 
   s = {data, size};
   return rune;

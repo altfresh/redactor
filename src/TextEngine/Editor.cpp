@@ -23,6 +23,12 @@
 using namespace std::chrono_literals;
 
 static
+auto _EdStage(Editor &editor) -> void
+{
+  editor.action_log.NewBatch(); 
+}
+
+static
 auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
   TextViewInfo view {
@@ -323,50 +329,60 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
 
     if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_V) {
+        _EdStage(*this);
         _EdPaste(*this);
         return true;
       } else if (event.key.key == SDLK_LEFT) {
+        _EdStage(*this);
         _EdSkipWord(buffer, cursor_a, -1);
         if (!this->is_selecting) {
           cursor_b = cursor_a;
         }
         return true;
       } else if (event.key.key == SDLK_RIGHT) {
+        _EdStage(*this);
         _EdSkipWord(buffer, cursor_a, 1);
         if (!this->is_selecting) {
           cursor_b = cursor_a;
         }
         return true;
       } else if (event.key.key == SDLK_UP) {
+        _EdStage(*this);
         _EdSkipParagraph(buffer, cursor_a, -1);
         if (!this->is_selecting) {
           cursor_b = cursor_a;
         }
         return true;
       } else if (event.key.key == SDLK_DOWN) {
+        _EdStage(*this);
         _EdSkipParagraph(buffer, cursor_a, 1);
         if (!this->is_selecting) {
           cursor_b = cursor_a;
         }
         return true;
       } else if (event.key.key == SDLK_C) {
+        _EdStage(*this);
         _EdCopy(*this);
         return true;
       } else if (event.key.key == SDLK_X) {
+        _EdStage(*this);
         _EdCut(*this);
         return true;
       } else if (event.key.key == SDLK_A) {
+        _EdStage(*this);
         _EdSelectAll(*this);
         return true;
       }
     } else {
       switch (event.key.key) {
-      case SDLK_LEFT:      MoveCursor(-1, 0); return true;
-      case SDLK_RIGHT:     MoveCursor( 1, 0); return true;
-      case SDLK_UP:        MoveCursor( 0,-1); return true;
-      case SDLK_DOWN:      MoveCursor( 0, 1); return true;
+
+        
+      case SDLK_LEFT:      _EdStage(*this); MoveCursor(-1, 0); return true;
+      case SDLK_RIGHT:     _EdStage(*this); MoveCursor( 1, 0); return true;
+      case SDLK_UP:        _EdStage(*this); MoveCursor( 0,-1); return true;
+      case SDLK_DOWN:      _EdStage(*this); MoveCursor( 0, 1); return true;
       case SDLK_RETURN:    Insert("\n"); return true;
-      case SDLK_BACKSPACE: Remove(); return true;
+      case SDLK_BACKSPACE: _EdStage(*this); Remove(); return true;
       case SDLK_TAB:       _EdTab(*this); return true;
       }
     }

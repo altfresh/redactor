@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.11.0]
+- Text undo
+- Bugfixes
+
 ## [0.10.0]
 - More VT escape sequences
 - Fixed a bug with closing all files
