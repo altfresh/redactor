@@ -75,6 +75,7 @@ struct Editor
   auto GetCursorRect(ResourcePack &res) -> Rect;
   auto GetCompletions() -> std::vector<std::string>;
 
+  void _SwapLines(I32 lineA, I32 lineB);
   void MoveLineUp();
   void MoveLineDown();
 };
