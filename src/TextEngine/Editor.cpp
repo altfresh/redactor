@@ -373,6 +373,16 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         _EdSelectAll(*this);
         return true;
       }
+    } else if (event.key.mod & SDL_KMOD_ALT) {
+      if (event.key.key == SDLK_UP) {
+        _EdStage(*this);
+        MoveLineUp();
+        return true;
+      } else if (event.key.key == SDLK_DOWN) {
+        _EdStage(*this);
+        MoveLineDown();
+        return true;
+      }
     } else {
       switch (event.key.key) {
 
@@ -585,4 +595,110 @@ void Editor::AckFocus()
     this->is_focused = true;
     this->is_focus_request = false;
   } 
+}
+
+void Editor::MoveLineUp()
+{
+  if (this->is_diff) return;
+  if (cursor_a.line <= 0) return;
+
+  // Capture initial state
+  I32 curLine = cursor_a.line;
+  I32 curCol  = cursor_a.column;
+
+  // Gather ranges and text
+  BufferRange prevRange = buffer.GetLineRange(curLine - 1);
+  BufferRange curRange  = buffer.GetLineRange(curLine);
+  std::string prevText  = buffer.GetRange(prevRange);
+  std::string curText   = buffer.GetRange(curRange);
+
+  // Batch the swap: replace current first (doesn't affect previous indices), then previous
+  _EdStage(*this);
+
+  // Replace current line with previous text
+  {
+    TxtAction rem{}, ins{};
+    rem.type = TxtAction::Type::REMOVE;
+    rem.range = curRange;
+    this->action_log.Do([this](TxtAction a){ _EdPerformEdit(*this, a); }, rem);
+
+    ins.type = TxtAction::Type::INSERT;
+    ins.range.from = rem.range.from;
+    ins.range.to   = rem.range.from;
+    ins.txt = prevText;
+    this->action_log.Do([this](TxtAction a){ _EdPerformEdit(*this, a); }, ins);
+  }
+
+  // Replace previous line with current text
+  {
+    TxtAction rem{}, ins{};
+    rem.type = TxtAction::Type::REMOVE;
+    rem.range = prevRange;
+    this->action_log.Do([this](TxtAction a){ _EdPerformEdit(*this, a); }, rem);
+
+    ins.type = TxtAction::Type::INSERT;
+    ins.range.from = rem.range.from;
+    ins.range.to   = rem.range.from;
+    ins.txt = curText;
+    this->action_log.Do([this](TxtAction a){ _EdPerformEdit(*this, a); }, ins);
+  }
+
+  // Place cursor on the moved line (now at curLine-1), clamp column
+  I32 newLineLen = buffer.LineLength(curLine - 1);
+  cursor_a.line = curLine - 1;
+  cursor_a.column = curCol > newLineLen ? newLineLen : curCol;
+  cursor_b = cursor_a;
+}
+
+void Editor::MoveLineDown()
+{
+  if (this->is_diff) return;
+  if (cursor_a.line + 1 >= (I32)buffer.line_count) return;
+
+  // Capture initial state
+  I32 curLine = cursor_a.line;
+  I32 curCol  = cursor_a.column;
+
+  // Gather ranges and text
+  BufferRange curRange  = buffer.GetLineRange(curLine);
+  BufferRange nextRange = buffer.GetLineRange(curLine + 1);
+  std::string curText   = buffer.GetRange(curRange);
+  std::string nextText  = buffer.GetRange(nextRange);
+
+  // Batch the swap: replace next first (doesn't affect current indices), then current
+  _EdStage(*this);
+
+  // Replace next line with current text
+  {
+    TxtAction rem{}, ins{};
+    rem.type = TxtAction::Type::REMOVE;
+    rem.range = nextRange;
+    this->action_log.Do([this](TxtAction a){ _EdPerformEdit(*this, a); }, rem);
+
+    ins.type = TxtAction::Type::INSERT;
+    ins.range.from = rem.range.from;
+    ins.range.to   = rem.range.from;
+    ins.txt = curText;
+    this->action_log.Do([this](TxtAction a){ _EdPerformEdit(*this, a); }, ins);
+  }
+
+  // Replace current line with next text
+  {
+    TxtAction rem{}, ins{};
+    rem.type = TxtAction::Type::REMOVE;
+    rem.range = curRange;
+    this->action_log.Do([this](TxtAction a){ _EdPerformEdit(*this, a); }, rem);
+
+    ins.type = TxtAction::Type::INSERT;
+    ins.range.from = rem.range.from;
+    ins.range.to   = rem.range.from;
+    ins.txt = nextText;
+    this->action_log.Do([this](TxtAction a){ _EdPerformEdit(*this, a); }, ins);
+  }
+
+  // Place cursor on the moved line (now at curLine+1), clamp column
+  I32 newLineLen = buffer.LineLength(curLine + 1);
+  cursor_a.line = curLine + 1;
+  cursor_a.column = curCol > newLineLen ? newLineLen : curCol;
+  cursor_b = cursor_a;
 }

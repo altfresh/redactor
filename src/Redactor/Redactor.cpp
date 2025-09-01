@@ -411,6 +411,8 @@ Redactor::Redactor(std::span<char*> args)
   this->shortcut_view.Register(Shortcut::Parse("ctrl+X"), "Cut");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+V"), "Paste");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+Z"), "Undo");
+  this->shortcut_view.Register(Shortcut::Parse("alt+UP"), "Move Line Up");
+  this->shortcut_view.Register(Shortcut::Parse("alt+DOWN"), "Move Line Down");
 
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
 
@@ -424,8 +426,8 @@ Redactor::Redactor(std::span<char*> args)
   SDL_SetRenderDrawBlendMode(this->sdl_renderer, SDL_BLENDMODE_BLEND);
   SDL_StartTextInput(this->sdl_window);
   SDL_SetWindowMinimumSize(this->sdl_window, 400, 200);
-
   auto config_result = Config::Load("redactor.toml");
+
   if (std::holds_alternative<Config::Error>(config_result)) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error loading config", std::get<Config::Error>(config_result).c_str(), NULL);
     exit(1);
