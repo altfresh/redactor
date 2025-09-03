@@ -4,6 +4,7 @@
 #include <cassert>
 #include "Basics/Utf8.hpp"
 #include "Buffer.hpp"
+#include "Doctor/Doctor.hpp"
 
 #define LINE_REALLOC_PERIOD 1024
 #define LINES_REALLOC_PERIOD 32
@@ -359,6 +360,18 @@ auto Buffer::GetPostRange(BufferCurs cursor) const -> BufferRange
   result.to = cursor;
   result.from.column = this->lines[cursor.line].length;
   return result;
+}
+
+auto Buffer::GetLineRangeInside(I32 line) const -> BufferRange
+{
+  if (line < 0 || line >= this->line_count) {
+    Doctor::Fatal("Buffer: Out of bounds line %d\n", line);
+  }
+
+  return {
+    {line, 0},
+    {line, (I32)this->lines[line].length}
+  };
 }
 
 auto Buffer::GetLineRange(I32 line) const -> BufferRange

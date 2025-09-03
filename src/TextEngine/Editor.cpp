@@ -97,6 +97,18 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
 }
 
 static
+auto _EdDo(Editor &editor, TxtAction action)
+{
+  editor.action_log.Do([&editor](TxtAction a) { _EdPerformEdit(editor, a); }, action);
+}
+
+static
+auto _EdUndo(Editor &editor)
+{
+  editor.action_log.Undo([&editor](TxtAction a) { _EdPerformEdit(editor, a); });
+}
+
+static
 auto _EdPaste(Editor &editor) -> void
 {
   char *clipboard = SDL_GetClipboardText();
@@ -207,6 +219,43 @@ auto _EdNormalizeDocInfo(DocInfo &info) -> void
     info.line_ending = DocLineEndings::CRLF;
   }
 }
+
+static
+void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
+  // Gather ranges and text
+  BufferRange rangeA = editor.buffer.GetLineRangeInside(lineA);
+  BufferRange rangeB = editor.buffer.GetLineRangeInside(lineB);
+  std::string textA = editor.buffer.GetRange(rangeA);
+  std::string textB = editor.buffer.GetRange(rangeB);
+
+  // Batch the swap
+  _EdStage(editor);
+
+  // Replace lineB with textA
+  _EdDo(editor, {
+    .type = TxtAction::Type::REMOVE,
+    .range = rangeB,
+    .txt = textB
+  });
+  _EdDo(editor, {
+    .type = TxtAction::Type::INSERT,
+    .range = rangeB,
+    .txt = textA
+  });
+
+  // Replace lineA with textB
+  _EdDo(editor, {
+    .type = TxtAction::Type::REMOVE,
+    .range = rangeA,
+    .txt = textA
+  });
+  _EdDo(editor, {
+    .type = TxtAction::Type::INSERT,
+    .range = rangeA,
+    .txt = textB,
+  });
+}
+
 
 Editor::Editor(LspService &lsp, HighlightScopes &hl, TreeSitter::Language lang)
   : lsp_service(lsp), hl(hl), ts(lang)
@@ -477,21 +526,16 @@ void Editor::MoveCursor(I32 by_x, I32 by_y)
 void Editor::Undo()
 {
   Doctor::LogInfo("Undo");
-  this->action_log.Undo([this](TxtAction action) {
-    _EdPerformEdit(*this, action);
-  });
+  _EdUndo(*this);
 }
 
 void Editor::Insert(std::string_view text)
 {
-  TxtAction edit = {};
-  edit.type = TxtAction::Type::INSERT;
-  edit.range.from = cursor_a;
-  edit.range.to = cursor_b;
-  edit.txt = text;
-  this->action_log.Do([this](TxtAction action) {
-    _EdPerformEdit(*this, action);
-  }, edit);
+  _EdDo(*this, TxtAction{
+    .type = TxtAction::Type::INSERT,
+    .range = { cursor_a, cursor_b },
+    .txt = std::string(text)
+  });
 }
 
 void Editor::Remove()
@@ -502,9 +546,7 @@ void Editor::Remove()
     edit.range = buffer.CursorRemoveRange(cursor_a);
   else
     edit.range = {cursor_a, cursor_b};
-  this->action_log.Do([this](TxtAction action) {
-    _EdPerformEdit(*this, action);
-  }, edit);
+  _EdDo(*this, edit);
 }
 
 void Editor::SetRect(Rect rect)
@@ -597,71 +639,34 @@ void Editor::AckFocus()
   } 
 }
 
-void Editor::_SwapLines(I32 lineA, I32 lineB) {
-    // Gather ranges and text
-    BufferRange rangeA = buffer.GetLineRange(lineA);
-    BufferRange rangeB = buffer.GetLineRange(lineB);
-    std::string textA = buffer.GetRange(rangeA);
-    std::string textB = buffer.GetRange(rangeB);
-
-    // Batch the swap
-    _EdStage(*this);
-
-    // Replace lineB with textA
-    {
-        TxtAction rem{}, ins{};
-        rem.type = TxtAction::Type::REMOVE;
-        rem.range = rangeB;
-        this->action_log.Do([this](TxtAction a) { _EdPerformEdit(*this, a); }, rem);
-        ins.type = TxtAction::Type::INSERT;
-        ins.range.from = rem.range.from;
-        ins.range.to = rem.range.from;
-        ins.txt = textA;
-        this->action_log.Do([this](TxtAction a) { _EdPerformEdit(*this, a); }, ins);
-    }
-
-    // Replace lineA with textB
-    {
-        TxtAction rem{}, ins{};
-        rem.type = TxtAction::Type::REMOVE;
-        rem.range = rangeA;
-        this->action_log.Do([this](TxtAction a) { _EdPerformEdit(*this, a); }, rem);
-        ins.type = TxtAction::Type::INSERT;
-        ins.range.from = rem.range.from;
-        ins.range.to = rem.range.from;
-        ins.txt = textB;
-        this->action_log.Do([this](TxtAction a) { _EdPerformEdit(*this, a); }, ins);
-    }
-}
-
 void Editor::MoveLineUp() {
-    if (this->is_diff) return;
-    if (cursor_a.line <= 0) return;
+  if (this->is_diff) return;
+  if (cursor_a.line <= 0) return;
 
-    I32 curLine = cursor_a.line;
-    I32 curCol = cursor_a.column;
+  I32 cur_line = cursor_a.line;
+  I32 cur_col = cursor_a.column;
 
-    _SwapLines(curLine - 1, curLine);
+  _EdSwapLines(*this, cur_line - 1, cur_line);
 
-    // Update cursor
-    I32 newLineLen = buffer.LineLength(curLine - 1);
-    cursor_a.line = curLine - 1;
-    cursor_a.column = curCol > newLineLen ? newLineLen : curCol;
-    cursor_b = cursor_a;
+  // Update cursor
+  I32 newLineLen = buffer.LineLength(cur_line - 1);
+  cursor_a.line = cur_line - 1;
+  cursor_a.column = cur_col > newLineLen ? newLineLen : cur_col;
+  cursor_b = cursor_a;
 }
 
 void Editor::MoveLineDown() {
-    if (this->is_diff) return;
-    if (cursor_a.line + 1 >= (I32)buffer.line_count) return;
+  if (this->is_diff) return;
+  if (cursor_a.line + 1 >= (I32)buffer.line_count) return;
 
-    I32 curLine = cursor_a.line;
-    I32 curCol = cursor_a.column;
+  I32 cur_line = cursor_a.line;
+  I32 cur_col = cursor_a.column;
 
-    _SwapLines(curLine, curLine + 1);
+  _EdSwapLines(*this, cur_line, cur_line + 1);
 
-    // Update cursor
-    I32 newLineLen = buffer.LineLength(curLine + 1);
-    cursor_a.line = curLine + 1;
-    cursor_a.column = curCol > newLineLen ? newLineLen : curCol;
-    cursor_b = cursor_a;
+  // Update cursor
+  I32 new_line_len = buffer.LineLength(cur_line + 1);
+  cursor_a.line = cur_line + 1;
+  cursor_a.column = cur_col > new_line_len ? new_line_len : cur_col;
+  cursor_b = cursor_a;
 }
