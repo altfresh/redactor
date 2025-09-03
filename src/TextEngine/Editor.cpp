@@ -561,8 +561,15 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
   } else {
     view.scroll += (target_scroll - view.scroll) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
+
+    Rect cur = vi.CursorRect(resources, this->cursor_a);
+    Rgba line_color = this->hl.GetOr(this->hl.Map("editor.current_line"), {0x323232FF}).color;
+    gfx.AddRect(line_color, {vi.view_box.x, cur.y, vi.view_box.w, cur.h});
+    this->cursor_rect = cur;
+
     vi.Draw(gfx, resources);
-    this->cursor_rect = vi.CursorRect(resources, this->cursor_a);
+
+
   }
 }
 
