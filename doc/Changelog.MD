@@ -2,6 +2,7 @@
 
 ## [0.11.0]
 - Text undo
+- Line swapping
 - Bugfixes
 
 ## [0.10.0]
