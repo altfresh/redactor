@@ -74,4 +74,7 @@ struct Editor
   void ToggleTableView(ResourcePack &res);
   auto GetCursorRect(ResourcePack &res) -> Rect;
   auto GetCompletions() -> std::vector<std::string>;
+
+  void MoveLineUp();
+  void MoveLineDown();
 };
