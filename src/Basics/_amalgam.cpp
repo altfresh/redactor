@@ -3,3 +3,4 @@
 #include "ScratchArena.cpp"
 #include "MsgQue.cpp"
 #include "FS.cpp"
+#include "CmdBuf.cpp"

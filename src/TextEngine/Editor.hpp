@@ -52,7 +52,7 @@ struct Editor
   Editor(const Editor &other) = delete;
 
   Editor(LspService &lsp, HighlightScopes &hl, TreeSitter::Language lang = TreeSitter::Language::NONE);
-  Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename);
+  Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename, std::optional<std::string_view> contents = std::nullopt);
 
   ~Editor();
 
@@ -70,7 +70,7 @@ struct Editor
   void MoveCursor(I32 by_x, I32 by_y);
   void SetRect(Rect rect);
   void Draw(GfxBuilder &gfx, ResourcePack &resources);
-  
+
   void ToggleTableView(ResourcePack &res);
   auto GetCursorRect(ResourcePack &res) -> Rect;
   auto GetCompletions() -> std::vector<std::string>;

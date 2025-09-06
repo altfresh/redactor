@@ -9,8 +9,10 @@ struct EditorController
   IZ selected_editor;
 
   void OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path="");
-  bool IsDirty() const; 
+  bool IsDirty() const;
   bool IsDirty(IZ tab_index);
   void CloseTab(IZ tab_index);
+  void SaveAs(IZ tab_index, std::string_view filename);
   auto GetEditor() -> Editor*;
+  I64 GetTabId() const;
 };

@@ -14,6 +14,12 @@
 #include "Button.hpp"
 #include <string_view>
 
+struct SaveFileContext
+{
+  I64 tab_id;
+  CmdBuf &cmd_buf;
+};
+
 static void OpenFile(Redactor &redactor, std::string_view file)
 {
   redactor.open_file_que.Send({(U8*)file.data(), file.size()});
@@ -30,17 +36,18 @@ static void OpenFileCallback(void *userdata, const char *const *filelist, int fi
 
 static void SaveFileCallback(void *userdata, const char *const *filelist, int filter)
 {
-  Editor *editor = (Editor*)userdata;
+  SaveFileContext *ctx = (SaveFileContext*)userdata;
 
   if (!filelist[0]) {
+    delete ctx;
     return;
   }
 
   const char *fname = filelist[0];
-  editor->file_target.is_file = true;
-  editor->file_target.filename = fname;
-  editor->Save();
-  Doctor::LogInfo("Saving unstaged file to %s", fname);
+  ctx->cmd_buf.PutCmd("editor:save");
+  ctx->cmd_buf.PutInt(ctx->tab_id);
+  ctx->cmd_buf.PutStr(fname);
+  delete ctx;
 }
 
 static void OpenEmptyFile(Redactor &redactor)
@@ -55,7 +62,9 @@ static void OpenFileDialog(Redactor &redactor)
 
 static void SaveFileDialog(Redactor &redactor)
 {
-  SDL_ShowSaveFileDialog(SaveFileCallback, redactor.GetEditor(), redactor.sdl_window, NULL, 0, NULL);
+  auto ctx = new SaveFileContext{redactor.editor_controller.GetTabId(), redactor.cmd_buf};
+
+  SDL_ShowSaveFileDialog(SaveFileCallback, ctx, redactor.sdl_window, NULL, 0, NULL);
 }
 
 static void SaveFile(Redactor &redactor)
@@ -586,7 +595,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_CTRL) {
     this->GetEditor()->Undo();
-  } 
+  }
 
   if (this->show_term) {
     if (!this->terminal_ui->Event(event)) {
@@ -823,7 +832,7 @@ auto Redactor::Frame() -> SDL_AppResult
         {
           ContextMenu context_menu(ui);
           if (this->GetEditor()) {
-            if (context_menu.AddButton("Save")) { 
+            if (context_menu.AddButton("Save")) {
               SaveFile(*this);
             }
             if (context_menu.AddButton("Save As")) {
@@ -953,7 +962,19 @@ auto Redactor::Frame() -> SDL_AppResult
 
   if (this->GetEditor())
     this->GetEditor()->AckFocus();
-    
+
+  CmdBufRead read(this->cmd_buf);
+  while (read.HasCmd()) {
+    auto cmd = read.GetCmd();
+    if (cmd == "editor:save") {
+      auto tab_id = read.GetInt();
+      auto filename = read.GetStr();
+      this->editor_controller.SaveAs(tab_id, filename);
+    } else {
+      Doctor::LogError("Unknown command: %.*s", cmd.size(), cmd.data());
+    }
+  }
+
   return SDL_APP_CONTINUE;
 }
 

@@ -1,4 +1,5 @@
 #include "Basics/MsgQue.hpp"
+#include "Basics/CmdBuf.hpp"
 #include "Ext/Extension.hpp"
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
@@ -7,7 +8,6 @@
 #include "Redactor/EditorController.hpp"
 #include "Redactor/FileTree.hpp"
 #include "Redactor/ShortcutView.hpp"
-#include "Redactor/TabView.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
 #include "SDL3_ttf/SDL_ttf.h"
@@ -82,6 +82,8 @@ struct Redactor
   bool context_menu_open=false;
   bool action_menu_open=false;
   Vector2f context_menu_pos=Vector2f{0, 0};
+
+  CmdBuf cmd_buf;
 
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;

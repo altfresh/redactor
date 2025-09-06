@@ -25,7 +25,7 @@ using namespace std::chrono_literals;
 static
 auto _EdStage(Editor &editor) -> void
 {
-  editor.action_log.NewBatch(); 
+  editor.action_log.NewBatch();
 }
 
 static
@@ -291,7 +291,7 @@ TreeSitter::Language _GetTSLang(std::string_view filename)
   return TreeSitter::Language::NONE;
 }
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) : Editor(lsp, hl, _GetTSLang(filename))
+Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename, std::optional<std::string_view> contents) : Editor(lsp, hl, _GetTSLang(filename))
 {
   this->file_target.is_file = true;
   this->file_target.filename = filename;
@@ -301,7 +301,12 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename) 
     this->is_table = true;
   }
 
-  auto file = FS::ReadRawFileString(filename);
+  std::optional<std::string> file;
+  if (contents.has_value()) {
+    file = contents;
+  } else {
+    file = FS::ReadRawFileString(filename);
+  }
 
   if (!file.has_value()) {
     Doctor::Fatal("Failed to read file: %.*s", (int)filename.size(), filename.data());
@@ -435,7 +440,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     } else {
       switch (event.key.key) {
 
-        
+
       case SDLK_LEFT:      _EdStage(*this); MoveCursor(-1, 0); return true;
       case SDLK_RIGHT:     _EdStage(*this); MoveCursor( 1, 0); return true;
       case SDLK_UP:        _EdStage(*this); MoveCursor( 0,-1); return true;
@@ -449,7 +454,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
   case SDL_EVENT_TEXT_INPUT:
     if (!is_focused)
       return false;
-    
+
     Insert(event.text.text);
     return true;
   case SDL_EVENT_MOUSE_MOTION:
@@ -643,7 +648,7 @@ void Editor::AckFocus()
   if (this->is_focus_request) {
     this->is_focused = true;
     this->is_focus_request = false;
-  } 
+  }
 }
 
 void Editor::MoveLineUp() {

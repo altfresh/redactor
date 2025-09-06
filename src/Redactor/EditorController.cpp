@@ -56,9 +56,30 @@ void EditorController::CloseTab(IZ tab_index)
   }
 }
 
+void EditorController::SaveAs(IZ tab_index, std::string_view filename)
+{
+  if (tab_index >= 0 && tab_index < editors.size())
+  {
+    LspService &lsp = editors[tab_index]->lsp_service;
+    HighlightScopes &hl = editors[tab_index]->hl;
+    Buffer &buf = editors[tab_index]->buffer;
+
+    std::string contents = buf.GetRange(buf.GetWholeRange());
+
+    editors[tab_index].reset(new Editor(lsp, hl, filename, contents));
+    editors[tab_index]->Save();
+    editors[tab_index]->Focus();
+  }
+}
+
 auto EditorController::GetEditor() -> Editor*
 {
   if (selected_editor >= 0 && selected_editor < editors.size())
     return editors[selected_editor].get();
   return nullptr;
+}
+
+I64 EditorController::GetTabId() const
+{
+  return selected_editor;
 }
