@@ -1,5 +1,6 @@
 #include "TextEngine.hpp"
 #include "Gfx/ResourcePack.hpp"
+#include "Doctor/Doctor.hpp"
 #include <optional>
 #include <cassert>
 
@@ -169,7 +170,7 @@ auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg 
   line_rect.x += x;
   DrawTextAligned(gfx, res, info.font_id, seg_str, seg.color, line_rect, 0.0, 0.5);
 
-  return seg_dm.x; 
+  return seg_dm.x;
 }
 
 // needs sorted TextSegs!
@@ -200,11 +201,15 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
   gfx.BeginClip(this->view_box);
 
+  auto style_current_line     = this->hl.GetOr(this->hl.Map("editor.current_line"), { 0x333333FF });
   auto style_border           = this->hl.GetOr(this->hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
   auto style_line             = this->hl.GetOr(this->hl.Map("editor.gutter.text"), { 0xFFFFFFAA });
   auto style_cursor           = this->hl.GetOr(this->hl.Map("editor.cursor"), { 0x8888FFFF });
   auto style_cursor_unfocused = this->hl.GetOr(this->hl.Map("editor.cursor_unfocused"), { 0x444444FF });
   auto style_line_highlight   = this->hl.GetOr(this->hl.Map("editor.line_highlight"), { 0x555555FF });
+
+  Rect cur = CursorRect(res, this->cursor_a);
+  gfx.AddRect(style_current_line.color, {view_box.x, cur.y, view_box.w, cur.h});
 
   for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
     // Draw line number
@@ -238,9 +243,9 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     }
     DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
   }
-  
+
   gfx.AddRect(style_border.color, {this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2, this->view_box.y, 1, this->view_box.h});
-  
+
   for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
     if (l >= this->lines.size()) {
       break;
@@ -272,7 +277,8 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
     }
   }
- 
+
+
   gfx.AddRect(
     this->is_focused ? style_cursor.color : style_cursor_unfocused.color,
     CursorRect(res, orig_cursor_a));
@@ -301,3 +307,14 @@ auto TextViewInfo::CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect
   return {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0};
 }
 
+auto TextViewInfo::KeepCursorInViewport(ResourcePack &res) -> void
+{
+  auto rect = this->CursorRect(res, this->cursor_a);
+  if (rect.y <= this->view_box.y) {
+    scroll -= this->view_box.y - rect.y;
+  }
+
+  if (rect.y+rect.h >= this->view_box.y+this->view_box.h) {
+    scroll -= (this->view_box.y+this->view_box.h) - (rect.y+rect.h);
+  }
+}

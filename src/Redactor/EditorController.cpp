@@ -1,11 +1,17 @@
 #include "EditorController.hpp"
 #include "Ext/HighlightScopes.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include "TextEngine/Editor.hpp"
+
+void EditorController::SetResources(ResourcePack &res)
+{
+  this->res = &res;
+}
 
 void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path)
 {
   if (path.empty()) {
-    editors.push_back(std::make_unique<Editor>(lsp, hl));
+    editors.push_back(std::make_unique<Editor>(lsp, hl, *res));
   } else {
     IZ i=0;
     for (auto& editor : editors) {
@@ -17,7 +23,7 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
       i++;
     }
 
-    auto editor = std::make_unique<Editor>(lsp, hl, path);
+    auto editor = std::make_unique<Editor>(lsp, hl, *res, path);
     editor->Focus();
     editors.push_back(std::move(editor));
   }
@@ -66,7 +72,7 @@ void EditorController::SaveAs(IZ tab_index, std::string_view filename)
 
     std::string contents = buf.GetRange(buf.GetWholeRange());
 
-    editors[tab_index].reset(new Editor(lsp, hl, filename, contents));
+    editors[tab_index].reset(new Editor(lsp, hl, *res, filename, contents));
     editors[tab_index]->Save();
     editors[tab_index]->Focus();
   }

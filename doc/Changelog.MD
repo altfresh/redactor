@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.12.0]
+- Fix line highlight going out of bounds
+- Scroll to the cursor when performing certain actions (arrow keys, selecting, etc)
+
 ## [0.11.0]
 - Text undo
 - Line swapping
@@ -11,7 +15,7 @@
 - Fixed a buggy Ctrl+X behavior
 - Fixed dragging on tab bar hover
 - Added work in progress context menus
-- Added work in progress Ctrl+P like in vscode 
+- Added work in progress Ctrl+P like in vscode
 
 ## [0.9.0]
 - Added shortcut list

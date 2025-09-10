@@ -52,6 +52,7 @@ struct TextViewInfo
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
   auto Height(ResourcePack &res) -> F32;
   auto CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect;
+  auto KeepCursorInViewport(ResourcePack &res) -> void;
 };
 
 Vector2f GetTextSize(ResourcePack &resources, std::string_view font_id, std::string_view text);

@@ -46,13 +46,14 @@ struct Editor
   bool is_diff=false;
   bool is_focus_request;
   TxtActionLog action_log;
+  ResourcePack &res;
 
   std::chrono::time_point<std::chrono::system_clock> completions_debounce;
 
   Editor(const Editor &other) = delete;
 
-  Editor(LspService &lsp, HighlightScopes &hl, TreeSitter::Language lang = TreeSitter::Language::NONE);
-  Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename, std::optional<std::string_view> contents = std::nullopt);
+  Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, TreeSitter::Language lang = TreeSitter::Language::NONE);
+  Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::string_view filename, std::optional<std::string_view> contents = std::nullopt);
 
   ~Editor();
 

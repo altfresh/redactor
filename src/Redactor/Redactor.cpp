@@ -475,6 +475,7 @@ Redactor::Redactor(std::span<char*> args)
   this->res.AddImage("img.logo", "assets/logo.png");
   this->res.Load(this->sdl_renderer);
   this->focus = FocusManager::Create();
+  this->editor_controller.SetResources(this->res.pack);
 
   this->scale = this->config.ui_scale;
   this->font_scale = 1.0;

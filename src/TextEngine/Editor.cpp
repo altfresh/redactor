@@ -23,12 +23,6 @@
 using namespace std::chrono_literals;
 
 static
-auto _EdStage(Editor &editor) -> void
-{
-  editor.action_log.NewBatch();
-}
-
-static
 auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
   TextViewInfo view {
@@ -44,6 +38,20 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
   };
 
   return view;
+}
+
+static
+auto _EdStage(Editor &editor) -> void
+{
+  editor.action_log.NewBatch();
+}
+
+static
+auto _EdFocusCursor(Editor &editor)
+{
+  auto text_view = _EdGetViewInfo(editor);
+  text_view.KeepCursorInViewport(editor.res);
+  editor.target_scroll = text_view.scroll;
 }
 
 static
@@ -94,6 +102,7 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
   }
 
   _EdInvalidateSrc(editor);
+  _EdFocusCursor(editor);
 }
 
 static
@@ -257,8 +266,8 @@ void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
 }
 
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl, TreeSitter::Language lang)
-  : lsp_service(lsp), hl(hl), ts(lang)
+Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, TreeSitter::Language lang)
+  : lsp_service(lsp), hl(hl), res(res), ts(lang)
 {
   this->completions_debounce = std::chrono::system_clock::now();
   this->cursor_a = {};
@@ -291,7 +300,7 @@ TreeSitter::Language _GetTSLang(std::string_view filename)
   return TreeSitter::Language::NONE;
 }
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl, std::string_view filename, std::optional<std::string_view> contents) : Editor(lsp, hl, _GetTSLang(filename))
+Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::string_view filename, std::optional<std::string_view> contents) : Editor(lsp, hl, res, _GetTSLang(filename))
 {
   this->file_target.is_file = true;
   this->file_target.filename = filename;
@@ -392,6 +401,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         if (!this->is_selecting) {
           cursor_b = cursor_a;
         }
+        _EdFocusCursor(*this);
         return true;
       } else if (event.key.key == SDLK_RIGHT) {
         _EdStage(*this);
@@ -399,6 +409,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         if (!this->is_selecting) {
           cursor_b = cursor_a;
         }
+        _EdFocusCursor(*this);
         return true;
       } else if (event.key.key == SDLK_UP) {
         _EdStage(*this);
@@ -406,6 +417,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         if (!this->is_selecting) {
           cursor_b = cursor_a;
         }
+        _EdFocusCursor(*this);
         return true;
       } else if (event.key.key == SDLK_DOWN) {
         _EdStage(*this);
@@ -413,6 +425,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         if (!this->is_selecting) {
           cursor_b = cursor_a;
         }
+        _EdFocusCursor(*this);
         return true;
       } else if (event.key.key == SDLK_C) {
         _EdStage(*this);
@@ -425,6 +438,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       } else if (event.key.key == SDLK_A) {
         _EdStage(*this);
         _EdSelectAll(*this);
+        _EdFocusCursor(*this);
         return true;
       }
     } else if (event.key.mod & SDL_KMOD_ALT) {
@@ -462,6 +476,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(res, {event.motion.x, event.motion.y});
       this->cursor_a = result.cursor;
+      _EdFocusCursor(*this);
     }
 
     if (!is_hovered)
@@ -504,6 +519,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       cursor_a = result.cursor;
       cursor_b = cursor_a;
       enable_completions = false;
+      _EdFocusCursor(*this);
       return true;
     }
   }
@@ -526,6 +542,7 @@ void Editor::MoveCursor(I32 by_x, I32 by_y)
   if (!this->is_selecting) {
     cursor_b = cursor_a;
   }
+  _EdFocusCursor(*this);
 }
 
 void Editor::Undo()
@@ -566,15 +583,7 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
   } else {
     view.scroll += (target_scroll - view.scroll) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
-
-    Rect cur = vi.CursorRect(resources, this->cursor_a);
-    Rgba line_color = this->hl.GetOr(this->hl.Map("editor.current_line"), {0x323232FF}).color;
-    gfx.AddRect(line_color, {vi.view_box.x, cur.y, vi.view_box.w, cur.h});
-    this->cursor_rect = cur;
-
     vi.Draw(gfx, resources);
-
-
   }
 }
 
