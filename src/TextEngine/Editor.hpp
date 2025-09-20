@@ -77,4 +77,5 @@ struct Editor
 
   void MoveLineUp();
   void MoveLineDown();
+  void QueryCompletion();
 };

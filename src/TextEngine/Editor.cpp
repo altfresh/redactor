@@ -421,6 +421,17 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         _EdStage(*this);
         _EdSelectAll(*this);
         return true;
+      } else if (event.key.key == SDLK_I) {
+        _EdStage(*this);
+  		BufferRange range = {this->cursor_a, this->cursor_b};
+		// if nothing is selected, consider current line as selection
+  		if (Buffer::CursorsEqual(this->cursor_a, this->cursor_b)) {
+    		range = buffer.GetLineRange(this->cursor_a.line);
+  		}
+  		std::string selection = buffer.GetRange(range);
+          Doctor::LogInfo("%s", selection.c_str());
+       // TODO: paste selection into AI
+
       }
     } else if (event.key.mod & SDL_KMOD_ALT) {
       if (event.key.key == SDLK_UP) {
@@ -435,7 +446,6 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     } else {
       switch (event.key.key) {
 
-        
       case SDLK_LEFT:      _EdStage(*this); MoveCursor(-1, 0); return true;
       case SDLK_RIGHT:     _EdStage(*this); MoveCursor( 1, 0); return true;
       case SDLK_UP:        _EdStage(*this); MoveCursor( 0,-1); return true;

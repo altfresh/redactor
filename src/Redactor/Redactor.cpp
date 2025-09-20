@@ -413,8 +413,9 @@ Redactor::Redactor(std::span<char*> args)
   this->shortcut_view.Register(Shortcut::Parse("ctrl+Z"), "Undo");
   this->shortcut_view.Register(Shortcut::Parse("alt+UP"), "Move Line Up");
   this->shortcut_view.Register(Shortcut::Parse("alt+DOWN"), "Move Line Down");
-
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+I"), "Pass selection to AI");
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
+
 
   AssertSDL(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");
 
