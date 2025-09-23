@@ -2,30 +2,29 @@
 
 ![Redactor](misc/screenshot.png)
 
+Redactor is text-editor written in C using SDL3. It's fast, lightweight, extensible, cross platform.
+
 ## Table of Contents
-- [Vision](#vision)
 - [Timeline](#timeline)
+- [Vision](#vision)
 - [Features](#features)
 - [Building](#building)
-
-## [Features]
-
-Redactor is a multimedia text editor written in C using SDL3. It's intended to be fast, lightweight, extensible, cross platform.
-
-## Vision
-- Redactor AI: implement AI features @Matoo125
-- Redactor Text: basic text editing @Matoo125
-- Redactor IDE: C++ support @ske2004
-
-**Maybe later**:
-- Redactor DB: admin for csv, sqlite, and more...
-- Redactor Web: WebAssembly SDK for JS
-- Redactor Cloud: on demand IDE
 
 ## Timeline
 1) release demo for IDE | Q4 2025
 2) grow the dev team | Q1-Q2 2026
 3) gather investment | Q3-Q4 2026
+
+## Vision
+**Current**:
+- Redactor AI: implement AI features @Matoo125
+- Redactor Text: advanced text editing @Matoo125
+- Redactor IDE: C++ support @ske2004
+
+**Afterwards**:
+- Redactor DB: visual editor for csv and sqlite
+- Redactor Web: WebAssembly SDK for JS
+- Redactor Cloud: on demand IDE
 
 ## Features
 
@@ -59,6 +58,9 @@ Redactor is a multimedia text editor written in C using SDL3. It's intended to b
 
 - **Web Support**
   - Currently it simply works pretty much the same as the native version. I'm planning to make the web version to be a minimal version of the editor that you can use for code block embeds, basic editing, e.t.c. The core idea is that it will have a button to open the editor in the desktop version.
+
+  >[!NOTE]
+   > This is initial list of features, for more info check [Changelog](doc/Changelog.MD)
 
 ## Building & Running
 
