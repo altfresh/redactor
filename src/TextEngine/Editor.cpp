@@ -28,6 +28,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
   TextViewInfo view {
     .font_id = "font.code",
     .scroll = editor.view.scroll,
+    .scroll_x = editor.view.scroll_x,
     .view_box = editor.rect,
     .buffer = editor.buffer,
     .cursor_a = editor.cursor_a,
@@ -52,6 +53,7 @@ auto _EdFocusCursor(Editor &editor)
   auto text_view = _EdGetViewInfo(editor);
   text_view.KeepCursorInViewport(editor.res);
   editor.target_scroll = text_view.scroll;
+  editor.target_scroll_x = text_view.scroll_x;
 }
 
 static
@@ -273,6 +275,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, TreeSitt
   this->cursor_a = {};
   this->cursor_b = {};
   this->target_scroll = 0;
+  this->target_scroll_x = 0;
   this->view = {};
   this->rect = {};
   this->doc_info = {};
@@ -491,13 +494,27 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       return false;
 
     {
-      target_scroll -= event.wheel.y * 100;
-      if (target_scroll < 0) {
-        target_scroll = 0;
+      F32 hscroll = event.wheel.x;
+      if (event.wheel.y != 0 && (SDL_GetModState() & SDL_KMOD_SHIFT)) {
+        hscroll = event.wheel.y;
       }
-      auto vi = _EdGetViewInfo(*this);
-      if (target_scroll > vi.Height(res)-vi.view_box.y) {
-        target_scroll = vi.Height(res)-vi.view_box.y;
+      if (hscroll != 0) {
+        target_scroll_x -= hscroll * 100;
+        if (target_scroll_x < 0) target_scroll_x = 0;
+        auto vi = _EdGetViewInfo(*this);
+        F32 max_sx = vi.MaxScrollX(res);
+        if (target_scroll_x > max_sx) target_scroll_x = max_sx;
+      }
+
+      if (!(SDL_GetModState() & SDL_KMOD_SHIFT)) {
+        target_scroll -= event.wheel.y * 100;
+        if (target_scroll < 0) {
+          target_scroll = 0;
+        }
+        auto vi = _EdGetViewInfo(*this);
+        if (target_scroll > vi.Height(res)-vi.view_box.y) {
+          target_scroll = vi.Height(res)-vi.view_box.y;
+        }
       }
     }
     return true;
@@ -582,6 +599,7 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
     this->table_view->Draw(this->rect, gfx, resources);
   } else {
     view.scroll += (target_scroll - view.scroll) / 2.0f;
+    view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
     vi.Draw(gfx, resources);
   }
