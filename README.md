@@ -16,12 +16,14 @@ Redactor is text-editor written in C using SDL3. It's fast, lightweight, extensi
 3) gather investment | Q3-Q4 2026
 
 ## Vision
+
 **Current**:
 - Redactor AI: implement AI features @Matoo125
 - Redactor Text: advanced text editing @Matoo125
 - Redactor IDE: C++ support @ske2004
 
 **Afterwards**:
+
 - Redactor DB: visual editor for csv and sqlite
 - Redactor Web: WebAssembly SDK for JS
 - Redactor Cloud: on demand IDE
