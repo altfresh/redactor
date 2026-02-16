@@ -87,6 +87,7 @@ struct Redactor
 
   Rect minimap_rect={};
   bool minimap_dragging=false;
+  bool show_minimap=true;
 
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;

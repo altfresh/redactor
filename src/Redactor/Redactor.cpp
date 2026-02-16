@@ -423,6 +423,7 @@ Redactor::Redactor(std::span<char*> args)
   this->shortcut_view.Register(Shortcut::Parse("ctrl+Z"), "Undo");
   this->shortcut_view.Register(Shortcut::Parse("alt+UP"), "Move Line Up");
   this->shortcut_view.Register(Shortcut::Parse("alt+DOWN"), "Move Line Down");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+M"), "Toggle Minimap");
 
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
 
@@ -595,13 +596,17 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->action_menu_open = !this->action_menu_open;
   }
 
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_M && event.key.mod & SDL_KMOD_CTRL) {
+    this->show_minimap = !this->show_minimap;
+  }
+
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_CTRL) {
     this->GetEditor()->Undo();
   }
 
   // Minimap click/drag handling
   bool minimap_handled = false;
-  if (this->GetEditor() && this->minimap_rect.w > 0) {
+  if (this->GetEditor() && this->show_minimap && this->minimap_rect.w > 0) {
     auto editor = this->GetEditor();
 
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
@@ -776,7 +781,7 @@ auto Redactor::Frame() -> SDL_AppResult
                   ui.MediaText("font.ui", "Nothing open yet", 0xAAAAAAFF);
                 }
               ui.End();
-              if (this->GetEditor()) {
+              if (this->GetEditor() && this->show_minimap) {
                 ui.BeginColumn();
                   ui.SetID("minimap");
                   ui.SetDims(ui.DimPx(80), ui.DimProp(1.0f));
@@ -982,7 +987,7 @@ auto Redactor::Frame() -> SDL_AppResult
       editor->SetRect(obj->rect);
       editor->Draw(gfx, this->res.pack);
     }
-    if (this->GetEditor() && obj->element->id == "minimap") {
+    if (this->GetEditor() && this->show_minimap && obj->element->id == "minimap") {
       this->minimap_rect = obj->rect;
       auto editor = this->GetEditor();
       F32 line_height = TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
