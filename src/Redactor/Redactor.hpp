@@ -9,6 +9,7 @@
 #include "Redactor/FileTree.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "SDL3/SDL_render.h"
+#include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_video.h"
 #include "SDL3_ttf/SDL_ttf.h"
 #include "Terminal/TerminalUI.hpp"
@@ -75,6 +76,19 @@ struct Redactor
   bool show_term=false;
   bool show_sidebar=false;
   bool quit=false;
+
+  F32 sidebar_width=400;
+  F32 terminal_height=300;
+  bool dragging_sidebar=false;
+  bool dragging_terminal=false;
+  F32 sidebar_edge_x=0;   // pixel x of sidebar right edge (from layout)
+  F32 terminal_edge_y=0;  // pixel y of terminal top edge (from layout)
+  F32 terminal_left_x=0;  // pixel x of terminal left edge (from layout)
+  F32 terminal_right_x=0; // pixel x of terminal right edge (from layout)
+
+  SDL_Cursor *cursor_default=nullptr;
+  SDL_Cursor *cursor_ew_resize=nullptr;
+  SDL_Cursor *cursor_ns_resize=nullptr;
 
   IZ unsaved_file_index=0;
   bool unsaved_changes=false;
