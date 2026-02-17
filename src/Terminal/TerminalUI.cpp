@@ -95,7 +95,9 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
   for (I64 y=0; y<tty_size.y; y++) {
     for (I64 x=0; x<tty_size.x; x++) {
-      VtWindow::Cell cell = m_vt.screen[x+y*tty_size.x];
+      I64 idx = x+y*tty_size.x;
+      if (idx < 0 || idx >= (I64)m_vt.screen.size()) continue;
+      VtWindow::Cell cell = m_vt.screen[idx];
       Rect r = {x*chr_dims.x+m_viewport.x, y*chr_dims.y+m_viewport.y, chr_dims.x, chr_dims.y};
       char buf[2] = {(char)cell.rune, 0};
 

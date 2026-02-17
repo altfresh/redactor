@@ -8,5 +8,6 @@
 #include "EditorController.cpp"
 #include "Shortcut.cpp"
 #include "ShortcutView.cpp"
+#include "SearchView.cpp"
 #include "ContextMenu.cpp"
 #include "ActionMenu.cpp"

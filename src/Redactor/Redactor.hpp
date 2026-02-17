@@ -7,6 +7,7 @@
 #include "Redactor/Config.hpp"
 #include "Redactor/EditorController.hpp"
 #include "Redactor/FileTree.hpp"
+#include "Redactor/SearchView.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
@@ -22,7 +23,8 @@ enum class SidebarViewKind
   FILE_TREE,
   DOCTOR,
   EXTENSIONS,
-  SHORTCUTS
+  SHORTCUTS,
+  SEARCH
 };
 
 struct ErrorPopup
@@ -47,6 +49,7 @@ struct Redactor
   SDL_Renderer *sdl_renderer=nullptr;
   TTF_TextEngine *sdl_textengine=nullptr;
   ShortcutView shortcut_view;
+  SearchView search_view;
 
   GfxRenderer gfx;
   ResLoader res;

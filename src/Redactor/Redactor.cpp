@@ -351,6 +351,157 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
   case SidebarViewKind::SHORTCUTS:
     redactor.shortcut_view.Display(ui);
     break;
+  case SidebarViewKind::SEARCH: {
+    ui.SetPadding(10, 10);
+    SearchView &sv = redactor.search_view;
+
+    // Search query input row
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetID("search_input");
+      ui.SetColor(sv.input_focused ? 0x555555FF : 0x3A3A3AFF);
+      ui.SetBorder(sv.input_focused ? 0x6688CCFF : 0x444444FF);
+      if (ui.IsHovered()) {
+        ui.SetColor(0x4A4A4AFF);
+      }
+      if (ui.IsClicked()) {
+        sv.input_focused = true;
+        sv.path_focused = false;
+      }
+      ui.SetPadding(8, 4);
+      if (sv.query.empty() && !sv.input_focused) {
+        ui.MediaText("font.ui", "Type to search...", 0x888888FF);
+      } else {
+        TempStringBuf display_text;
+        if (sv.input_focused) {
+          snprintf(display_text.data, sizeof(display_text.data), "%s|", sv.query.c_str());
+        } else {
+          snprintf(display_text.data, sizeof(display_text.data), "%s", sv.query.c_str());
+        }
+        ui.MediaText("font.ui", display_text.data, 0xFFFFFFFF);
+      }
+    ui.End();
+
+    ui.InsertGap(0, 4);
+
+    // Path input row
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetID("search_path");
+      ui.SetColor(sv.path_focused ? 0x555555FF : 0x3A3A3AFF);
+      ui.SetBorder(sv.path_focused ? 0x6688CCFF : 0x444444FF);
+      if (ui.IsHovered()) {
+        ui.SetColor(0x4A4A4AFF);
+      }
+      if (ui.IsClicked()) {
+        sv.path_focused = true;
+        sv.input_focused = false;
+        // If path is empty and we have a project, fill it with the project root
+        if (sv.path.empty() && redactor.file_tree.has_value()) {
+          sv.path = redactor.file_tree->GetRoot()->path.string();
+        }
+      }
+      ui.SetPadding(8, 4);
+      if (sv.path.empty() && !sv.path_focused) {
+        ui.MediaText("font.ui", "Current file (click for project)", 0x888888FF);
+      } else {
+        // Show path relative to project root
+        std::string_view display_path = sv.path;
+        std::string project_root;
+        if (redactor.file_tree.has_value()) {
+          project_root = redactor.file_tree->GetRoot()->path.string();
+          if (!project_root.empty() && display_path.substr(0, project_root.size()) == project_root) {
+            display_path.remove_prefix(project_root.size());
+            if (!display_path.empty() && display_path[0] == '/') {
+              display_path.remove_prefix(1);
+            }
+          }
+        }
+        TempStringBuf path_display;
+        if (display_path.empty()) {
+          snprintf(path_display.data, sizeof(path_display.data), "%s", sv.path_focused ? ".|" : ".");
+        } else if (sv.path_focused) {
+          snprintf(path_display.data, sizeof(path_display.data), "%.*s|", (int)display_path.size(), display_path.data());
+        } else {
+          snprintf(path_display.data, sizeof(path_display.data), "%.*s", (int)display_path.size(), display_path.data());
+        }
+        ui.MediaText("font.ui", path_display.data, 0xCCCCCCFF);
+      }
+    ui.End();
+
+    ui.InsertGap(0, 8);
+
+    // Results count
+    {
+      TempStringBuf count_text;
+      if (sv.results.size() > 100) {
+        snprintf(count_text.data, sizeof(count_text.data), "%zu results (showing 100)", sv.results.size());
+      } else {
+        snprintf(count_text.data, sizeof(count_text.data), "%zu results", sv.results.size());
+      }
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPadding(4, 2);
+        ui.MediaText("font.ui", count_text.data, 0x999999FF);
+      ui.End();
+    }
+
+    ui.InsertGap(0, 4);
+
+    // Results list
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetID("search_results");
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+
+      int max_display = Math::Min((int)sv.results.size(), 100);
+      for (int i = 0; i < max_display; i++) {
+        SearchResult &result = sv.results[i];
+        TempStringBuf result_text;
+        if (result.file.empty()) {
+          snprintf(result_text.data, sizeof(result_text.data), "%d: %s", result.line, result.text.c_str());
+        } else {
+          // Show path relative to search root
+          std::string_view display_file = result.file;
+          if (!sv.path.empty() && display_file.substr(0, sv.path.size()) == sv.path) {
+            display_file.remove_prefix(sv.path.size());
+            if (!display_file.empty() && display_file[0] == '/') {
+              display_file.remove_prefix(1);
+            }
+          }
+          snprintf(result_text.data, sizeof(result_text.data), "%.*s:%d: %s",
+                   (int)display_file.size(), display_file.data(), result.line, result.text.c_str());
+        }
+
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetID(i + 10000);
+          ui.SetPadding(4, 2);
+          if (ui.IsHovered() || i == sv.selected_result) {
+            ui.SetColor(0x444444FF);
+          }
+          if (ui.IsClicked()) {
+            sv.selected_result = i;
+            if (!result.file.empty()) {
+              redactor.open_file_que.Send({(U8*)result.file.data(), result.file.size()});
+              sv.pending_nav = true;
+              sv.pending_line = result.line - 1;
+              sv.pending_column = result.column;
+            } else {
+              Editor *editor = redactor.GetEditor();
+              if (editor) {
+                editor->cursor_a = {result.line - 1, result.column};
+                editor->cursor_b = editor->cursor_a;
+                editor->Focus();
+              }
+            }
+          }
+          ui.MediaText("font.ui", result_text.data, 0xCCCCCCFF);
+        ui.End();
+      }
+    ui.End();
+    break;
+  }
   }
 }
 
@@ -382,6 +533,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         case SidebarViewKind::SHORTCUTS:
           ui.MediaText("font.ui", "Shortcuts", 0xFFFFFFFF);
           break;
+        case SidebarViewKind::SEARCH:
+          ui.MediaText("font.ui", "Search", 0xFFFFFFFF);
+          break;
         }
       ui.End();
 
@@ -398,6 +552,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       }
       if (PutIconButton(ui, "img.icons.expand", 21, "shortcuts", redactor.sidebar_view==SidebarViewKind::SHORTCUTS)) {
         redactor.sidebar_view = SidebarViewKind::SHORTCUTS;
+      }
+      if (PutIconButton(ui, "img.icons.search", 21, "search", redactor.sidebar_view==SidebarViewKind::SEARCH)) {
+        redactor.sidebar_view = SidebarViewKind::SEARCH;
       }
 
       ui.SetBorder(0, 0x444444FF, 0, 0);
@@ -422,6 +579,7 @@ Redactor::Redactor(std::span<char*> args)
   this->shortcut_view.Register(Shortcut::Parse("ctrl+Z"), "Undo");
   this->shortcut_view.Register(Shortcut::Parse("alt+UP"), "Move Line Up");
   this->shortcut_view.Register(Shortcut::Parse("alt+DOWN"), "Move Line Down");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+F"), "Search");
 
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
 
@@ -466,6 +624,7 @@ Redactor::Redactor(std::span<char*> args)
   this->res.AddSubImage("img.icons.extensions",   "img.icons", {64*6,  0, 64, 64});
   this->res.AddSubImage("img.icons.term",         "img.icons", {64*7,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_file",    "img.icons", {64*9,  0, 64, 64});
+  this->res.AddSubImage("img.icons.search",       "img.icons", {64*9,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_empty",   "img.icons", {64*5,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_dir",     "img.icons", {64*10, 0, 64, 64});
   this->res.AddSubImage("img.icons.info",         "img.icons", {64*12, 0, 64, 64});
@@ -598,6 +757,79 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->GetEditor()->Undo();
   }
 
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && event.key.mod & SDL_KMOD_CTRL) {
+    this->show_sidebar = true;
+    this->sidebar_view = SidebarViewKind::SEARCH;
+    this->search_view.input_focused = true;
+    return SDL_APP_CONTINUE;
+  }
+
+  // Route events to search input when focused
+  if (this->search_view.input_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->search_view.query += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->search_view.query.empty()) {
+          this->search_view.query.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        Buffer *buf = nullptr;
+        if (this->GetEditor()) {
+          buf = &this->GetEditor()->buffer;
+        }
+        this->search_view.Execute(buf);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->search_view.input_focused = false;
+        this->search_view.path_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->search_view.input_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to search path input when focused
+  if (this->search_view.path_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->search_view.path += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->search_view.path.empty()) {
+          this->search_view.path.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        Buffer *buf = nullptr;
+        if (this->GetEditor()) {
+          buf = &this->GetEditor()->buffer;
+        }
+        this->search_view.Execute(buf);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->search_view.path_focused = false;
+        this->search_view.input_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->search_view.path_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
   if (this->show_term) {
     if (!this->terminal_ui->Event(event)) {
       if (this->GetEditor())
@@ -616,6 +848,18 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 auto Redactor::Frame() -> SDL_AppResult
 {
   FlushOpenFileQueue(*this);
+
+  // Apply pending search navigation after file is opened
+  if (this->search_view.pending_nav) {
+    this->search_view.pending_nav = false;
+    Editor *editor = this->GetEditor();
+    if (editor) {
+      editor->cursor_a = {this->search_view.pending_line, this->search_view.pending_column};
+      editor->cursor_b = editor->cursor_a;
+      editor->Focus();
+    }
+  }
+
   this->lsp_service->Update();
 
   int window_w, window_h;

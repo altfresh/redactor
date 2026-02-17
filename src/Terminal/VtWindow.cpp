@@ -353,7 +353,7 @@ void VtWindow::Resize(I16 width, I16 height)
 
   for (I16 x=0; x<Math::Min<I64>(width, this->screen_size.x); x++)
     for (I16 y=0; y<Math::Min<I64>(height, this->screen_size.y); y++) {
-      new_screen[x+y*width] = this->screen[x+y*this->screen_size.y];
+      new_screen[x+y*width] = this->screen[x+y*this->screen_size.x];
     }
 
   this->screen_size = {width, height};
