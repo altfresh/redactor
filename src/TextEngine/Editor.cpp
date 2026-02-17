@@ -462,7 +462,49 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       case SDLK_RIGHT:     _EdStage(*this); MoveCursor( 1, 0); return true;
       case SDLK_UP:        _EdStage(*this); MoveCursor( 0,-1); return true;
       case SDLK_DOWN:      _EdStage(*this); MoveCursor( 0, 1); return true;
-      case SDLK_RETURN:    Insert("\n"); return true;
+      case SDLK_RETURN:
+        if (GetLSP()) {
+          const char *line_data = buffer.lines[cursor_a.line].data;
+          int col = cursor_a.column;
+
+          // Copy baseline indentation from current line
+          std::string base_indent;
+          for (int i = 0; line_data[i] == ' ' || line_data[i] == '\t'; i++)
+            base_indent += line_data[i];
+
+          // Check if char before cursor is an opener
+          char prev = col > 0 ? line_data[col - 1] : 0;
+          bool opens = (prev == '{' || prev == '(' || prev == '[');
+
+          // Check if char after cursor is the matching closer
+          char next = line_data[col];
+          bool closes = opens && (
+            (prev == '{' && next == '}') ||
+            (prev == '(' && next == ')') ||
+            (prev == '[' && next == ']'));
+
+          std::string one_indent;
+          if (doc_info.indent_style == DocIndentStyle::SPACES)
+            one_indent = std::string(doc_info.indent_size, ' ');
+          else
+            one_indent = "\t";
+
+          if (closes) {
+            // Between matching pair: insert deeper line + baseline line
+            Insert("\n" + base_indent + one_indent + "\n" + base_indent);
+            // Move cursor back to the deeper line
+            MoveCursor(0, -1);
+            cursor_a.column = (int)(base_indent.size() + one_indent.size());
+            cursor_b = cursor_a;
+          } else if (opens) {
+            Insert("\n" + base_indent + one_indent);
+          } else {
+            Insert("\n" + base_indent);
+          }
+        } else {
+          Insert("\n");
+        }
+        return true;
       case SDLK_BACKSPACE: _EdStage(*this); Remove(); return true;
       case SDLK_TAB:       _EdTab(*this); return true;
       }
