@@ -315,7 +315,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
     break;
   case SidebarViewKind::DOCTOR:
     ui.SetPadding(10, 10);
-    lsp_client = redactor.GetEditor()->GetLSP();
+    lsp_client = redactor.GetEditor() ? redactor.GetEditor()->GetLSP() : nullptr;
     // print lsp diagnostics
     if (!lsp_client || lsp_client->diagnostics.empty()) {
       ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
@@ -388,7 +388,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 
     ui.InsertGap(0, 4);
 
-    // Path input row
+    // Path input row — shows project root when set, placeholder when file-only search
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
       ui.SetID("search_path");
@@ -433,6 +433,25 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       }
     ui.End();
 
+    // Clear path button — lets user go back to current-file search
+    if (!sv.path.empty()) {
+      ui.InsertGap(0, 2);
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetID("search_clear_path");
+        ui.SetPadding(8, 2);
+        if (ui.IsHovered()) {
+          ui.SetColor(0x444444FF);
+        }
+        if (ui.IsClicked()) {
+          sv.path.clear();
+          sv.results.clear();
+          sv.selected_result = -1;
+        }
+        ui.MediaText("font.ui", "Clear path (search current file)", 0x888888FF);
+      ui.End();
+    }
+
     ui.InsertGap(0, 8);
 
     // Results count
@@ -457,6 +476,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       ui.SetDims(ui.DimProp(1), ui.DimProp(1));
       ui.SetID("search_results");
       ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+      ui.SetInteractive(false); // scroll container must not steal hover from child items
 
       int max_display = Math::Min((int)sv.results.size(), 100);
       for (int i = 0; i < max_display; i++) {
@@ -477,25 +497,36 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
                    (int)display_file.size(), display_file.data(), result.line, result.text.c_str());
         }
 
+        TempStringBuf item_id;
+        snprintf(item_id.data, sizeof(item_id.data), "sr_%d", i);
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.SetID(i + 10000);
+          ui.SetID(item_id.data);
           ui.SetPadding(4, 2);
           if (ui.IsHovered() || i == sv.selected_result) {
             ui.SetColor(0x444444FF);
           }
           if (ui.IsClicked()) {
             sv.selected_result = i;
+            // Unfocus search inputs so editor gets keyboard events
+            sv.input_focused = false;
+            sv.path_focused = false;
             if (!result.file.empty()) {
               redactor.open_file_que.Send({(U8*)result.file.data(), result.file.size()});
               sv.pending_nav = true;
-              sv.pending_line = result.line - 1;
+              sv.pending_line = result.line - 1;   // convert to 0-based
               sv.pending_column = result.column;
+              sv.pending_query = sv.query;
             } else {
               Editor *editor = redactor.GetEditor();
               if (editor) {
-                editor->cursor_a = {result.line - 1, result.column};
-                editor->cursor_b = editor->cursor_a;
+                int line0 = result.line - 1;  // convert to 0-based
+                editor->cursor_a = {line0, result.column};
+                editor->cursor_b = {line0, result.column + (int)sv.query.size()};
+                // Scroll so the match is visible
+                F32 line_height = TTF_GetFontSize(redactor.res.pack.GetFont("font.code")) * 1.5f;
+                editor->target_scroll = line0 * line_height - editor->rect.h / 2.0f;
+                if (editor->target_scroll < 0) editor->target_scroll = 0;
                 editor->Focus();
               }
             }
@@ -629,7 +660,7 @@ Redactor::Redactor(std::span<char*> args)
   this->res.AddSubImage("img.icons.extensions",   "img.icons", {64*6,  0, 64, 64});
   this->res.AddSubImage("img.icons.term",         "img.icons", {64*7,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_file",    "img.icons", {64*9,  0, 64, 64});
-  this->res.AddSubImage("img.icons.search",       "img.icons", {64*9,  0, 64, 64});
+  this->res.AddSubImage("img.icons.search",       "img.icons", {64*12, 0, 64, 64}); // TODO: add dedicated search icon to spritesheet
   this->res.AddSubImage("img.icons.open_empty",   "img.icons", {64*5,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_dir",     "img.icons", {64*10, 0, 64, 64});
   this->res.AddSubImage("img.icons.info",         "img.icons", {64*12, 0, 64, 64});
@@ -881,7 +912,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_CTRL) {
-    this->GetEditor()->Undo();
+    if (this->GetEditor()) this->GetEditor()->Undo();
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && event.key.mod & SDL_KMOD_CTRL) {
@@ -1040,17 +1071,6 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 auto Redactor::Frame() -> SDL_AppResult
 {
   FlushOpenFileQueue(*this);
-
-  // Apply pending search navigation after file is opened
-  if (this->search_view.pending_nav) {
-    this->search_view.pending_nav = false;
-    Editor *editor = this->GetEditor();
-    if (editor) {
-      editor->cursor_a = {this->search_view.pending_line, this->search_view.pending_column};
-      editor->cursor_b = editor->cursor_a;
-      editor->Focus();
-    }
-  }
 
   this->lsp_service->Update();
 
@@ -1382,6 +1402,20 @@ auto Redactor::Frame() -> SDL_AppResult
       auto editor = this->GetEditor();
       editor->is_hovered = this->focus.IsHovered(obj->element->hash);
       editor->SetRect(obj->rect);
+
+      if (this->search_view.pending_nav) {
+        this->search_view.pending_nav = false;
+        int line0 = this->search_view.pending_line;
+        int col   = this->search_view.pending_column;
+        int qlen  = (int)this->search_view.pending_query.size();
+        editor->cursor_a = {line0, col};
+        editor->cursor_b = {line0, col + qlen};
+        F32 line_height = TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
+        editor->target_scroll = line0 * line_height - editor->rect.h / 2.0f;
+        if (editor->target_scroll < 0) editor->target_scroll = 0;
+        editor->Focus();
+      }
+
       editor->Draw(gfx, this->res.pack);
       if (this->show_sidebar) {
         this->sidebar_edge_x = obj->rect.x;

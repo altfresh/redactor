@@ -18,13 +18,13 @@ struct SearchView {
   std::vector<SearchResult> results;
   bool input_focused = false;
   bool path_focused = false;
-  int cursor_pos = 0;
   int selected_result = -1;
 
-  // Pending navigation after file opens
+  // Pending navigation after file opens (cross-file search)
   bool pending_nav = false;
   int pending_line = 0;
   int pending_column = 0;
+  std::string pending_query;
 
   void SearchInBuffer(Buffer &buffer);
   void SearchInPath();
