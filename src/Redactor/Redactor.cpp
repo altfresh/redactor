@@ -514,6 +514,7 @@ Redactor::Redactor(std::span<char*> args)
   this->cursor_default = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
   this->cursor_ew_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
   this->cursor_ns_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
+  this->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
 
   auto diff = FS::ReadRawFileString("test_diff.diff");
 
@@ -539,6 +540,7 @@ Redactor::~Redactor()
   SDL_DestroyCursor(cursor_default);
   SDL_DestroyCursor(cursor_ew_resize);
   SDL_DestroyCursor(cursor_ns_resize);
+  SDL_DestroyCursor(cursor_text);
 
   SDL_DestroyRenderer(sdl_renderer);
   SDL_DestroyWindow(sdl_window);
@@ -600,10 +602,20 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         && mx >= this->terminal_left_x
         && mx <= this->terminal_right_x;
 
+      auto *editor = this->GetEditor();
+      bool on_editor = editor
+        && mx >= editor->rect.x && mx <= editor->rect.x + editor->rect.w
+        && my >= editor->rect.y && my <= editor->rect.y + editor->rect.h;
+      bool on_terminal = this->show_term
+        && mx >= this->terminal_left_x && mx <= this->terminal_right_x
+        && my >= this->terminal_edge_y && my <= this->terminal_bottom_y;
+
       if (on_sidebar_edge) {
         SDL_SetCursor(this->cursor_ew_resize);
       } else if (on_terminal_edge) {
         SDL_SetCursor(this->cursor_ns_resize);
+      } else if (on_editor || on_terminal) {
+        SDL_SetCursor(this->cursor_text);
       } else {
         SDL_SetCursor(this->cursor_default);
       }
@@ -1145,6 +1157,7 @@ auto Redactor::Frame() -> SDL_AppResult
       this->terminal_ui->SetViewport(obj->rect, this->res.pack);
       this->terminal_ui->Draw(this->res.pack, gfx);
       this->terminal_edge_y = obj->rect.y;
+      this->terminal_bottom_y = obj->rect.y + obj->rect.h;
       this->terminal_left_x = obj->rect.x;
       this->terminal_right_x = obj->rect.x + obj->rect.w;
     }

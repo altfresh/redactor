@@ -82,13 +82,15 @@ struct Redactor
   bool dragging_sidebar=false;
   bool dragging_terminal=false;
   F32 sidebar_edge_x=0;   // pixel x of sidebar right edge (from layout)
-  F32 terminal_edge_y=0;  // pixel y of terminal top edge (from layout)
-  F32 terminal_left_x=0;  // pixel x of terminal left edge (from layout)
-  F32 terminal_right_x=0; // pixel x of terminal right edge (from layout)
+  F32 terminal_edge_y=0;    // pixel y of terminal top edge (from layout)
+  F32 terminal_bottom_y=0;  // pixel y of terminal bottom edge (from layout)
+  F32 terminal_left_x=0;    // pixel x of terminal left edge (from layout)
+  F32 terminal_right_x=0;   // pixel x of terminal right edge (from layout)
 
   SDL_Cursor *cursor_default=nullptr;
   SDL_Cursor *cursor_ew_resize=nullptr;
   SDL_Cursor *cursor_ns_resize=nullptr;
+  SDL_Cursor *cursor_text=nullptr;
 
   IZ unsaved_file_index=0;
   bool unsaved_changes=false;
