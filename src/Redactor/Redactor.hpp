@@ -85,6 +85,10 @@ struct Redactor
 
   CmdBuf cmd_buf;
 
+  Rect minimap_rect={};
+  bool minimap_dragging=false;
+  bool show_minimap=true;
+
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;
   auto Frame() -> SDL_AppResult;

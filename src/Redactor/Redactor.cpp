@@ -12,6 +12,7 @@
 #include "UI/Builder.hpp"
 #include "UI/Layout.hpp"
 #include "Button.hpp"
+#include "TextEngine/Minimap.hpp"
 #include <string_view>
 
 struct SaveFileContext
@@ -422,6 +423,7 @@ Redactor::Redactor(std::span<char*> args)
   this->shortcut_view.Register(Shortcut::Parse("ctrl+Z"), "Undo");
   this->shortcut_view.Register(Shortcut::Parse("alt+UP"), "Move Line Up");
   this->shortcut_view.Register(Shortcut::Parse("alt+DOWN"), "Move Line Down");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+M"), "Toggle Minimap");
 
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
 
@@ -594,18 +596,55 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->action_menu_open = !this->action_menu_open;
   }
 
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_M && event.key.mod & SDL_KMOD_CTRL) {
+    this->show_minimap = !this->show_minimap;
+  }
+
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_CTRL) {
     this->GetEditor()->Undo();
   }
 
-  if (this->show_term) {
-    if (!this->terminal_ui->Event(event)) {
+  // Minimap click/drag handling
+  bool minimap_handled = false;
+  if (this->GetEditor() && this->show_minimap && this->minimap_rect.w > 0) {
+    auto editor = this->GetEditor();
+
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
+      SDL_FPoint mp = {event.button.x, event.button.y};
+      if (SDL_PointInRectFloat(&mp, &this->minimap_rect)) {
+        this->minimap_dragging = true;
+        F32 line_height = TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
+        F32 content_height = line_height * editor->buffer.line_count;
+        editor->target_scroll = MinimapMapClick(this->minimap_rect, event.button.y,
+          editor->buffer, content_height, editor->rect.h);
+        minimap_handled = true;
+      }
+    }
+    if (event.type == SDL_EVENT_MOUSE_MOTION && this->minimap_dragging) {
+      F32 line_height = TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
+      F32 content_height = line_height * editor->buffer.line_count;
+      editor->target_scroll = MinimapMapClick(this->minimap_rect, event.motion.y,
+        editor->buffer, content_height, editor->rect.h);
+      minimap_handled = true;
+    }
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
+      if (this->minimap_dragging) {
+        this->minimap_dragging = false;
+        minimap_handled = true;
+      }
+    }
+  }
+
+  if (!minimap_handled) {
+    if (this->show_term) {
+      if (!this->terminal_ui->Event(event)) {
+        if (this->GetEditor())
+          this->GetEditor()->Event(event, this->res.pack);
+      }
+    } else {
       if (this->GetEditor())
         this->GetEditor()->Event(event, this->res.pack);
     }
-  } else {
-    if (this->GetEditor())
-      this->GetEditor()->Event(event, this->res.pack);
   }
 
   this->scale = Math::Clamp(this->scale, 0.25f, 10.0f);
@@ -731,13 +770,23 @@ auto Redactor::Frame() -> SDL_AppResult
           ui.BeginScreen();
             ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
             ui.BeginRow();
-              ui.SetID("editor");
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-              ui.SetColor(this->hl.GetOr(this->hl.Map("editor.background"), {0x222222FF}).color);
-              ui.SetBorder(0, 0, 0, 0x444444FF);
-              if (!this->GetEditor()) {
-                ui.SetAlign(0.5, 0.5);
-                ui.MediaText("font.ui", "Nothing open yet", 0xAAAAAAFF);
+              ui.BeginRow();
+                ui.SetID("editor");
+                ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+                ui.SetColor(this->hl.GetOr(this->hl.Map("editor.background"), {0x222222FF}).color);
+                ui.SetBorder(0, 0, 0, 0x444444FF);
+                if (!this->GetEditor()) {
+                  ui.SetAlign(0.5, 0.5);
+                  ui.MediaText("font.ui", "Nothing open yet", 0xAAAAAAFF);
+                }
+              ui.End();
+              if (this->GetEditor() && this->show_minimap) {
+                ui.BeginColumn();
+                  ui.SetID("minimap");
+                  ui.SetDims(ui.DimPx(80), ui.DimProp(1.0f));
+                  ui.SetColor(this->hl.GetOr(this->hl.Map("editor.background"), {0x222222FF}).color);
+                ui.End();
               }
             ui.End();
             if (this->GetEditor()) {
@@ -937,6 +986,15 @@ auto Redactor::Frame() -> SDL_AppResult
       editor->is_hovered = this->focus.IsHovered(obj->element->hash);
       editor->SetRect(obj->rect);
       editor->Draw(gfx, this->res.pack);
+    }
+    if (this->GetEditor() && this->show_minimap && obj->element->id == "minimap") {
+      this->minimap_rect = obj->rect;
+      auto editor = this->GetEditor();
+      F32 line_height = TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
+      F32 content_height = line_height * editor->buffer.line_count;
+      const auto &segments = !editor->is_diff ? editor->ts.GetSegments() : editor->diff_segments;
+      DrawMinimap(gfx, obj->rect, editor->buffer, segments,
+                  editor->view.scroll, content_height, editor->rect.h, editor->hl);
     }
     if (this->show_term && obj->element->id == "term") {
       this->terminal_ui->is_focused = this->focus.IsFocused(obj->element->hash);

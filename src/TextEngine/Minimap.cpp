@@ -1,0 +1,123 @@
+#include "Minimap.hpp"
+#include "Basics/Math.hpp"
+#include <cmath>
+
+#define MINIMAP_LINE_HEIGHT 2.0f
+#define MINIMAP_CHAR_WIDTH  1.2f
+#define MINIMAP_PADDING     2.0f
+
+static Rgba WithAlpha(Rgba color, U8 alpha)
+{
+  return (color & 0xFFFFFF00) | alpha;
+}
+
+void DrawMinimap(
+  GfxBuilder &gfx,
+  Rect minimap_rect,
+  Buffer &buffer,
+  const std::vector<TextLine> &lines,
+  F32 scroll,
+  F32 content_height,
+  F32 viewport_height,
+  const HighlightScopes &hl)
+{
+  Rgba bg_color = hl.GetOr(hl.Map("editor.background"), {0x222222FF}).color;
+  gfx.AddRect(bg_color, minimap_rect);
+  gfx.BeginClip(minimap_rect);
+
+  I32 total_lines = (I32)buffer.line_count;
+  if (total_lines == 0 || content_height <= 0) {
+    gfx.EndClip();
+    return;
+  }
+
+  F32 minimap_total_height = total_lines * MINIMAP_LINE_HEIGHT;
+  F32 usable_width = minimap_rect.w - MINIMAP_PADDING * 2;
+
+  F32 viewport_ratio = viewport_height / content_height;
+  if (viewport_ratio > 1.0f) viewport_ratio = 1.0f;
+
+  F32 minimap_scroll = 0;
+  if (minimap_total_height > minimap_rect.h) {
+    F32 scroll_ratio = scroll / (content_height - viewport_height + 0.001f);
+    scroll_ratio = Math::Clamp(scroll_ratio, 0.0f, 1.0f);
+    minimap_scroll = scroll_ratio * (minimap_total_height - minimap_rect.h);
+  }
+
+  I32 first_line = (I32)floor(minimap_scroll / MINIMAP_LINE_HEIGHT);
+  I32 last_line = Math::Min<I32>(first_line + (I32)ceil(minimap_rect.h / MINIMAP_LINE_HEIGHT), total_lines - 1);
+  F32 offset_y = -fmod(minimap_scroll, MINIMAP_LINE_HEIGHT);
+
+  // Draw code segments — one rect per segment, skip offscreen
+  for (I32 i = first_line; i <= last_line; i++) {
+    F32 line_y = minimap_rect.y + (i - first_line) * MINIMAP_LINE_HEIGHT + offset_y;
+
+    if (i >= (I32)lines.size()) continue;
+
+    for (auto &seg : lines[i].segments) {
+      I32 col_from = seg.range.from.column;
+      I32 col_to = seg.range.to.column;
+      if (col_to <= col_from) continue;
+
+      F32 seg_x = MINIMAP_PADDING + col_from * MINIMAP_CHAR_WIDTH;
+      if (seg_x >= usable_width) continue;
+
+      F32 seg_w = (col_to - col_from) * MINIMAP_CHAR_WIDTH;
+      if (seg_x + seg_w > usable_width) {
+        seg_w = usable_width - seg_x;
+      }
+
+      Rect seg_rect = {minimap_rect.x + seg_x, line_y, seg_w, MINIMAP_LINE_HEIGHT};
+      gfx.AddRect(WithAlpha(seg.color, 180), seg_rect);
+    }
+  }
+
+  // Draw viewport indicator
+  F32 indicator_y;
+  F32 indicator_h;
+  if (minimap_total_height <= minimap_rect.h) {
+    indicator_y = minimap_rect.y + (scroll / content_height) * minimap_total_height;
+    indicator_h = viewport_ratio * minimap_total_height;
+  } else {
+    F32 scroll_ratio = scroll / (content_height - viewport_height + 0.001f);
+    scroll_ratio = Math::Clamp(scroll_ratio, 0.0f, 1.0f);
+    indicator_y = minimap_rect.y + scroll_ratio * (minimap_rect.h - viewport_ratio * minimap_rect.h);
+    indicator_h = viewport_ratio * minimap_rect.h;
+  }
+
+  indicator_h = Math::Max(indicator_h, 10.0f);
+  Rect indicator_rect = {minimap_rect.x, indicator_y, minimap_rect.w, indicator_h};
+  gfx.AddRect(0xFFFFFF22, indicator_rect);
+
+  gfx.EndClip();
+}
+
+F32 MinimapMapClick(
+  Rect minimap_rect,
+  F32 click_y,
+  Buffer &buffer,
+  F32 content_height,
+  F32 viewport_height)
+{
+  I32 total_lines = (I32)buffer.line_count;
+  F32 minimap_total_height = total_lines * MINIMAP_LINE_HEIGHT;
+
+  F32 viewport_ratio = viewport_height / content_height;
+  if (viewport_ratio > 1.0f) viewport_ratio = 1.0f;
+
+  F32 relative_y = click_y - minimap_rect.y;
+  F32 target_scroll;
+
+  if (minimap_total_height <= minimap_rect.h) {
+    F32 ratio = relative_y / minimap_total_height;
+    target_scroll = ratio * content_height - viewport_height * 0.5f;
+  } else {
+    F32 ratio = relative_y / minimap_rect.h;
+    target_scroll = ratio * (content_height - viewport_height);
+  }
+
+  F32 max_scroll = content_height - viewport_height;
+  if (max_scroll < 0) max_scroll = 0;
+  target_scroll = Math::Clamp(target_scroll, 0.0f, max_scroll);
+  return target_scroll;
+}
