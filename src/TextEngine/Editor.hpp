@@ -25,6 +25,7 @@ struct Editor
   BufferCurs cursor_a;
   BufferCurs cursor_b;
   F32 target_scroll;
+  F32 target_scroll_x;
   TextView view;
   Rect rect;
   DocInfo doc_info;

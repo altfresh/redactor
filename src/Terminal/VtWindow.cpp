@@ -357,6 +357,12 @@ void VtWindow::Resize(I16 width, I16 height)
     }
 
   this->screen_size = {width, height};
+  if (width > 0 && height > 0) {
+    this->cursor.x = Math::Clamp<I64>(this->cursor.x, 0, width - 1);
+    this->cursor.y = Math::Clamp<I64>(this->cursor.y, 0, height - 1);
+  } else {
+    this->cursor = {0, 0};
+  }
   this->screen = new_screen;
 }
 

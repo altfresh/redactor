@@ -28,6 +28,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
   TextViewInfo view {
     .font_id = "font.code",
     .scroll = editor.view.scroll,
+    .scroll_x = editor.view.scroll_x,
     .view_box = editor.rect,
     .buffer = editor.buffer,
     .cursor_a = editor.cursor_a,
@@ -52,6 +53,7 @@ auto _EdFocusCursor(Editor &editor)
   auto text_view = _EdGetViewInfo(editor);
   text_view.KeepCursorInViewport(editor.res);
   editor.target_scroll = text_view.scroll;
+  editor.target_scroll_x = text_view.scroll_x;
 }
 
 static
@@ -273,6 +275,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, TreeSitt
   this->cursor_a = {};
   this->cursor_b = {};
   this->target_scroll = 0;
+  this->target_scroll_x = 0;
   this->view = {};
   this->rect = {};
   this->doc_info = {};
@@ -459,7 +462,49 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       case SDLK_RIGHT:     _EdStage(*this); MoveCursor( 1, 0); return true;
       case SDLK_UP:        _EdStage(*this); MoveCursor( 0,-1); return true;
       case SDLK_DOWN:      _EdStage(*this); MoveCursor( 0, 1); return true;
-      case SDLK_RETURN:    Insert("\n"); return true;
+      case SDLK_RETURN:
+        if (GetLSP()) {
+          const char *line_data = buffer.lines[cursor_a.line].data;
+          int col = cursor_a.column;
+
+          // Copy baseline indentation from current line
+          std::string base_indent;
+          for (int i = 0; line_data[i] == ' ' || line_data[i] == '\t'; i++)
+            base_indent += line_data[i];
+
+          // Check if char before cursor is an opener
+          char prev = col > 0 ? line_data[col - 1] : 0;
+          bool opens = (prev == '{' || prev == '(' || prev == '[');
+
+          // Check if char after cursor is the matching closer
+          char next = line_data[col];
+          bool closes = opens && (
+            (prev == '{' && next == '}') ||
+            (prev == '(' && next == ')') ||
+            (prev == '[' && next == ']'));
+
+          std::string one_indent;
+          if (doc_info.indent_style == DocIndentStyle::SPACES)
+            one_indent = std::string(doc_info.indent_size, ' ');
+          else
+            one_indent = "\t";
+
+          if (closes) {
+            // Between matching pair: insert deeper line + baseline line
+            Insert("\n" + base_indent + one_indent + "\n" + base_indent);
+            // Move cursor back to the deeper line
+            MoveCursor(0, -1);
+            cursor_a.column = (int)(base_indent.size() + one_indent.size());
+            cursor_b = cursor_a;
+          } else if (opens) {
+            Insert("\n" + base_indent + one_indent);
+          } else {
+            Insert("\n" + base_indent);
+          }
+        } else {
+          Insert("\n");
+        }
+        return true;
       case SDLK_BACKSPACE: _EdStage(*this); Remove(); return true;
       case SDLK_TAB:       _EdTab(*this); return true;
       }
@@ -491,13 +536,27 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       return false;
 
     {
-      target_scroll -= event.wheel.y * 100;
-      if (target_scroll < 0) {
-        target_scroll = 0;
+      F32 hscroll = event.wheel.x;
+      if (event.wheel.y != 0 && (SDL_GetModState() & SDL_KMOD_SHIFT)) {
+        hscroll = event.wheel.y;
       }
-      auto vi = _EdGetViewInfo(*this);
-      if (target_scroll > vi.Height(res)-vi.view_box.y) {
-        target_scroll = vi.Height(res)-vi.view_box.y;
+      if (hscroll != 0) {
+        target_scroll_x -= hscroll * 100;
+        if (target_scroll_x < 0) target_scroll_x = 0;
+        auto vi = _EdGetViewInfo(*this);
+        F32 max_sx = vi.MaxScrollX(res);
+        if (target_scroll_x > max_sx) target_scroll_x = max_sx;
+      }
+
+      if (!(SDL_GetModState() & SDL_KMOD_SHIFT)) {
+        target_scroll -= event.wheel.y * 100;
+        if (target_scroll < 0) {
+          target_scroll = 0;
+        }
+        auto vi = _EdGetViewInfo(*this);
+        if (target_scroll > vi.Height(res)-vi.view_box.y) {
+          target_scroll = vi.Height(res)-vi.view_box.y;
+        }
       }
     }
     return true;
@@ -582,6 +641,7 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
     this->table_view->Draw(this->rect, gfx, resources);
   } else {
     view.scroll += (target_scroll - view.scroll) / 2.0f;
+    view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
     vi.Draw(gfx, resources);
   }

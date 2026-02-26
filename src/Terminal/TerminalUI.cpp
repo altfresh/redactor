@@ -40,7 +40,7 @@ auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
   Vector2i prev_chars = {(I64)floor(m_viewport.w/chr_dims.x), (I64)floor(m_viewport.h/chr_dims.y)};
   Vector2i curr_chars = {(I64)floor(rect.w/chr_dims.x), (I64)floor(rect.h/chr_dims.y)};
   this->m_viewport = rect;
-  if (prev_chars == curr_chars) {
+  if (prev_chars == curr_chars || curr_chars.x <= 0 || curr_chars.y <= 0) {
     return;
   }
 

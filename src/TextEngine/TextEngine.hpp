@@ -9,6 +9,7 @@
 struct TextView
 {
   F32 scroll;
+  F32 scroll_x;
 };
 
 struct TextSeg
@@ -40,6 +41,7 @@ struct TextViewInfo
 {
   std::string_view font_id;
   F32              scroll;
+  F32              scroll_x;
   Rect             view_box;
   Buffer           &buffer;
   BufferCurs       cursor_a;
@@ -51,6 +53,8 @@ struct TextViewInfo
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
   auto Height(ResourcePack &res) -> F32;
+  auto MaxLineWidth(ResourcePack &res) -> F32;
+  auto MaxScrollX(ResourcePack &res) -> F32;
   auto CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect;
   auto KeepCursorInViewport(ResourcePack &res) -> void;
 };

@@ -10,3 +10,4 @@
 #include "Diff.cpp"
 #include "DiffVis.cpp"
 #include "TxtActionLog.cpp"
+#include "Minimap.cpp"
