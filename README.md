@@ -28,13 +28,20 @@ cmake ..
 cmake --build .
 ```
 
+## Testing
+
+```bash
+cmake --build build --target test_buffer
+./build/Debug/test_buffer
+```
+
 ## Building for Web
 
 ```bash
 mkdir build-web
 cd build-web
 emcmake cmake ..
-emmake make
+emmake makegit d
 ```
 
 ```bash

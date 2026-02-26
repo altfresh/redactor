@@ -97,3 +97,11 @@ if(WIN32)
 else()
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
+
+add_executable(test_buffer
+  tests/test_buffer.cpp
+  src/TextEngine/Buffer.cpp
+  src/Doctor/Doctor.cpp
+)
+target_include_directories(test_buffer PRIVATE src vendored/doctest/doctest)
+target_compile_features(test_buffer PRIVATE cxx_std_20)
