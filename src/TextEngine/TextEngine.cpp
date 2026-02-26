@@ -110,7 +110,7 @@ static
 CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, BufferCurs cursor)
 {
   CursorScr result = {};
-  result.x = draw_info.text_view_box.x;
+  result.x = draw_info.text_view_box.x - info.scroll_x;
   result.y0 = (-draw_info.line_from + cursor.line) * draw_info.line_height + draw_info.text_view_box.y + draw_info.offset_y;
   result.y1 = result.y0 + draw_info.line_height;
 
@@ -130,6 +130,7 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
   }
 
   point.x -= draw_info.text_view_box.x;
+  point.x += info.scroll_x;
   point.y -= draw_info.text_view_box.y;
 
   F32 view_y = point.y - draw_info.offset_y + draw_info.line_from * draw_info.line_height;
@@ -199,8 +200,6 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
   DrawInfo draw_info = GetDrawInfo(*this, res);
 
-  gfx.BeginClip(this->view_box);
-
   auto style_current_line     = this->hl.GetOr(this->hl.Map("editor.current_line"), { 0x333333FF });
   auto style_border           = this->hl.GetOr(this->hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
   auto style_line             = this->hl.GetOr(this->hl.Map("editor.gutter.text"), { 0xFFFFFFAA });
@@ -208,11 +207,13 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   auto style_cursor_unfocused = this->hl.GetOr(this->hl.Map("editor.cursor_unfocused"), { 0x444444FF });
   auto style_line_highlight   = this->hl.GetOr(this->hl.Map("editor.line_highlight"), { 0x555555FF });
 
+  // -- Full view clip for current-line highlight and gutter --
+  gfx.BeginClip(this->view_box);
+
   Rect cur = CursorRect(res, this->cursor_a);
   gfx.AddRect(style_current_line.color, {view_box.x, cur.y, view_box.w, cur.h});
 
   for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
-    // Draw line number
     F32 x = this->view_box.x + LINE_NUMBER_PADDING;
     F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
     F32 w = draw_info.number_w;
@@ -221,30 +222,38 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     char line_num_buf[32];
     SDL_itoa(l + 1, line_num_buf, 10);
 
-    if (l == cursor_a.line && l == cursor_b.line) {
-      Vector2f pretext_size_a = GetPretextSize(font_id, res, buffer, cursor_a);
-      Vector2f pretext_size_b = GetPretextSize(font_id, res, buffer, cursor_b);
-      Rect pretext_rect = {draw_info.text_view_box.x+pretext_size_a.x, y, pretext_size_b.x-pretext_size_a.x, h};
-      gfx.AddRect(style_line_highlight.color, pretext_rect);
-    } else if (l == cursor_a.line) {
-      Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_a);
-      Rect pretext_rect = {draw_info.text_view_box.x+pretext_size.x, y, this->view_box.w-(pretext_size.x+draw_info.number_w), h};
-      gfx.AddRect(style_line_highlight.color, pretext_rect);
-    } else if (l == cursor_b.line) {
-      Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_b);
-      Rect pretext_rect = {0, y, draw_info.text_view_box.x+pretext_size.x, h};
-      gfx.AddRect(style_line_highlight.color, pretext_rect);
-    } else if (l > cursor_a.line && l < cursor_b.line) {
-      F32 x = this->view_box.x;
-      F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
-      F32 w = this->view_box.w;
-      F32 h = draw_info.line_height;
-      gfx.AddRect(style_line_highlight.color, {x, y, w, h});
-    }
     DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
   }
 
   gfx.AddRect(style_border.color, {this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2, this->view_box.y, 1, this->view_box.h});
+
+  gfx.EndClip();
+
+  // -- Text area clip (excludes gutter so text doesn't overlap line numbers) --
+  gfx.BeginClip(draw_info.text_view_box);
+
+  for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
+    F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
+    F32 h = draw_info.line_height;
+
+    // Selection highlights
+    if (l == cursor_a.line && l == cursor_b.line) {
+      Vector2f pretext_size_a = GetPretextSize(font_id, res, buffer, cursor_a);
+      Vector2f pretext_size_b = GetPretextSize(font_id, res, buffer, cursor_b);
+      Rect pretext_rect = {draw_info.text_view_box.x - scroll_x + pretext_size_a.x, y, pretext_size_b.x-pretext_size_a.x, h};
+      gfx.AddRect(style_line_highlight.color, pretext_rect);
+    } else if (l == cursor_a.line) {
+      Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_a);
+      Rect pretext_rect = {draw_info.text_view_box.x - scroll_x + pretext_size.x, y, this->view_box.w-(pretext_size.x+draw_info.number_w), h};
+      gfx.AddRect(style_line_highlight.color, pretext_rect);
+    } else if (l == cursor_b.line) {
+      Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_b);
+      Rect pretext_rect = {0, y, draw_info.text_view_box.x - scroll_x + pretext_size.x, h};
+      gfx.AddRect(style_line_highlight.color, pretext_rect);
+    } else if (l > cursor_a.line && l < cursor_b.line) {
+      gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
+    }
+  }
 
   for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
     if (l >= this->lines.size()) {
@@ -255,7 +264,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
     F32 w = draw_info.text_view_box.w;
     F32 h = draw_info.line_height;
-    Rect line_rect = {draw_info.text_view_box.x, y, w, h};
+    Rect line_rect = {draw_info.text_view_box.x - this->scroll_x, y, w, h};
 
     const TextLine &line = this->lines[l];
     switch (line.style) {
@@ -273,15 +282,30 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     }
 
     for (auto &seg : line.segments) {
-      // Draw text
       x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
     }
   }
 
-
   gfx.AddRect(
     this->is_focused ? style_cursor.color : style_cursor_unfocused.color,
     CursorRect(res, orig_cursor_a));
+
+  // -- Horizontal scrollbar --
+  F32 max_line_w = this->MaxLineWidth(res);
+  F32 text_area_w = draw_info.text_view_box.w;
+  if (max_line_w > text_area_w) {
+    F32 scrollbar_h = 4;
+    F32 scrollbar_y = draw_info.text_view_box.y + draw_info.text_view_box.h - scrollbar_h;
+    F32 content_w = max_line_w + text_area_w * 0.1f;
+    F32 thumb_w = Math::Max(text_area_w * (text_area_w / content_w), 20.0f);
+    F32 max_scroll = content_w - text_area_w;
+    F32 thumb_x = draw_info.text_view_box.x + (text_area_w - thumb_w) * (scroll_x / max_scroll);
+
+    // Track
+    gfx.AddRect(0xFFFFFF11, {draw_info.text_view_box.x, scrollbar_y, text_area_w, scrollbar_h});
+    // Thumb
+    gfx.AddRect(0xFFFFFF44, {thumb_x, scrollbar_y, thumb_w, scrollbar_h});
+  }
 
   gfx.EndClip();
 }
@@ -297,6 +321,25 @@ auto TextViewInfo::Height(ResourcePack &res) -> F32
   DrawInfo draw_info = GetDrawInfo(*this, res);
 
   return draw_info.line_height * buffer.line_count;
+}
+
+auto TextViewInfo::MaxLineWidth(ResourcePack &res) -> F32
+{
+  F32 max_w = 0;
+  for (IZ l = 0; l < (IZ)buffer.line_count; l++) {
+    std::string line_text = buffer.GetRange({BufferCurs{(int)l, 0}, BufferCurs{(int)l, (int)buffer.lines[l].length}});
+    F32 w = GetTextSize(res, font_id, line_text).x;
+    if (w > max_w) max_w = w;
+  }
+  return max_w;
+}
+
+auto TextViewInfo::MaxScrollX(ResourcePack &res) -> F32
+{
+  DrawInfo draw_info = GetDrawInfo(*this, res);
+  F32 max_line_w = this->MaxLineWidth(res);
+  F32 max_sx = max_line_w - draw_info.text_view_box.w + draw_info.text_view_box.w * 0.1f;
+  return max_sx < 0 ? 0 : max_sx;
 }
 
 auto TextViewInfo::CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect
@@ -317,4 +360,18 @@ auto TextViewInfo::KeepCursorInViewport(ResourcePack &res) -> void
   if (rect.y+rect.h >= this->view_box.y+this->view_box.h) {
     scroll -= (this->view_box.y+this->view_box.h) - (rect.y+rect.h);
   }
+
+  DrawInfo draw_info = GetDrawInfo(*this, res);
+  if (rect.x < draw_info.text_view_box.x) {
+    scroll_x -= draw_info.text_view_box.x - rect.x;
+  }
+  if (rect.x + rect.w > draw_info.text_view_box.x + draw_info.text_view_box.w) {
+    scroll_x += (rect.x + rect.w) - (draw_info.text_view_box.x + draw_info.text_view_box.w);
+  }
+  if (scroll_x < 0) scroll_x = 0;
+
+  F32 max_line_w = this->MaxLineWidth(res);
+  F32 max_scroll_x = max_line_w - draw_info.text_view_box.w + draw_info.text_view_box.w * 0.1f;
+  if (max_scroll_x < 0) max_scroll_x = 0;
+  if (scroll_x > max_scroll_x) scroll_x = max_scroll_x;
 }
