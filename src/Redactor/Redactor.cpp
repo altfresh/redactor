@@ -168,7 +168,10 @@ static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *d
 
   if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED)) {
     SDL_HitTestResult _result = WithinHittableArea(area, window_w, window_h, 10);
-    if (_result != SDL_HITTEST_NORMAL) {
+    // Only apply resize zones when not over an interactive element (e.g. toolbar buttons)
+    U64 hover_hash = redactor->focus.GetImmediateHoverHash({(F32)area->x, (F32)area->y});
+    bool over_button = hover_hash != 0 && hover_hash != redactor->titlebar_hash;
+    if (_result != SDL_HITTEST_NORMAL && !over_button) {
       result = _result;
     }
   }
@@ -362,7 +365,7 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
   }
 
   ui.BeginColumn();
-    ui.SetDims(ui.DimPx(400), ui.DimProp(1));
+    ui.SetDims(ui.DimPx(redactor.sidebar_width), ui.DimProp(1));
     ui.SetColor(0x333333FF);
     ui.SetBorder(0, 0, 0, 0x444444FF);
     ui.BeginRow();
@@ -508,6 +511,10 @@ Redactor::Redactor(std::span<char*> args)
 
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
 
+  this->cursor_default = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+  this->cursor_ew_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
+  this->cursor_ns_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
+
   auto diff = FS::ReadRawFileString("test_diff.diff");
 
   Doctor::LogInfo("argc: %d", args.size());
@@ -529,6 +536,10 @@ Redactor::~Redactor()
   open_file_que.Del();
   delete lsp_service;
 
+  SDL_DestroyCursor(cursor_default);
+  SDL_DestroyCursor(cursor_ew_resize);
+  SDL_DestroyCursor(cursor_ns_resize);
+
   SDL_DestroyRenderer(sdl_renderer);
   SDL_DestroyWindow(sdl_window);
 }
@@ -543,7 +554,61 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->gfx.Resize();
   }
 
+  // Drag resize for sidebar and terminal
+  constexpr F32 DRAG_ZONE = 5.0f;
+  constexpr F32 MIN_FRACTION = 0.10f;
+  constexpr F32 MAX_FRACTION = 0.80f;
+
   if (event.type == SDL_EVENT_MOUSE_MOTION) {
+    F32 mx = event.motion.x;
+    F32 my = event.motion.y;
+
+    // Handle active drag
+    if (this->dragging_sidebar) {
+      int window_w, window_h;
+      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+      F32 new_width = mx / this->scale;
+      F32 max_width = (window_w / this->scale) * MAX_FRACTION;
+      F32 min_width = (window_w / this->scale) * MIN_FRACTION;
+      if (new_width < min_width * 0.5f) {
+        // Dragged below half of minimum -> will hide on release
+        this->sidebar_width = min_width * 0.5f;
+      } else {
+        this->sidebar_width = Math::Clamp(new_width, min_width, max_width);
+      }
+      SDL_SetCursor(this->cursor_ew_resize);
+    } else if (this->dragging_terminal) {
+      int window_w, window_h;
+      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+      F32 new_height = (window_h - my) / this->scale;
+      F32 max_height = (window_h / this->scale) * MAX_FRACTION;
+      F32 min_height = (window_h / this->scale) * MIN_FRACTION;
+      if (new_height < min_height * 0.5f) {
+        this->terminal_height = min_height * 0.5f;
+      } else {
+        this->terminal_height = Math::Clamp(new_height, min_height, max_height);
+      }
+      SDL_SetCursor(this->cursor_ns_resize);
+    } else {
+      // Check hover over drag zones for cursor
+      bool on_sidebar_edge = this->show_sidebar
+        && mx >= this->sidebar_edge_x - DRAG_ZONE
+        && mx <= this->sidebar_edge_x + DRAG_ZONE;
+      bool on_terminal_edge = this->show_term
+        && my >= this->terminal_edge_y - DRAG_ZONE
+        && my <= this->terminal_edge_y + DRAG_ZONE
+        && mx >= this->terminal_left_x
+        && mx <= this->terminal_right_x;
+
+      if (on_sidebar_edge) {
+        SDL_SetCursor(this->cursor_ew_resize);
+      } else if (on_terminal_edge) {
+        SDL_SetCursor(this->cursor_ns_resize);
+      } else {
+        SDL_SetCursor(this->cursor_default);
+      }
+    }
+
     this->focus.EventMouseMove(event.motion.x, event.motion.y);
   }
 
@@ -552,11 +617,55 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
-    this->focus.EventMouseDown();
+    F32 mx = event.button.x;
+    F32 my = event.button.y;
+
+    bool on_sidebar_edge = this->show_sidebar
+      && mx >= this->sidebar_edge_x - DRAG_ZONE
+      && mx <= this->sidebar_edge_x + DRAG_ZONE;
+    bool on_terminal_edge = this->show_term
+      && my >= this->terminal_edge_y - DRAG_ZONE
+      && my <= this->terminal_edge_y + DRAG_ZONE
+      && mx >= this->terminal_left_x
+      && mx <= this->terminal_right_x;
+
+    if (on_sidebar_edge) {
+      this->dragging_sidebar = true;
+    } else if (on_terminal_edge) {
+      this->dragging_terminal = true;
+    } else {
+      this->focus.EventMouseDown();
+    }
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
-    this->focus.EventMouseUp();
+    if (this->dragging_sidebar) {
+      int window_w, window_h;
+      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+      F32 min_width = (window_w / this->scale) * MIN_FRACTION;
+      if (this->sidebar_width < min_width) {
+        this->show_sidebar = false;
+        this->sidebar_width = 400;
+      }
+      this->dragging_sidebar = false;
+      SDL_SetCursor(this->cursor_default);
+    } else if (this->dragging_terminal) {
+      int window_w, window_h;
+      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+      F32 min_height = (window_h / this->scale) * MIN_FRACTION;
+      if (this->terminal_height < min_height) {
+        this->show_term = false;
+        this->terminal_height = 300;
+        this->terminal_ui->is_focused = false;
+        if (this->GetEditor()) {
+          this->GetEditor()->is_focused = true;
+        }
+      }
+      this->dragging_terminal = false;
+      SDL_SetCursor(this->cursor_default);
+    } else {
+      this->focus.EventMouseUp();
+    }
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
@@ -606,36 +715,68 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   // Minimap click/drag handling
   bool minimap_handled = false;
+
   if (this->GetEditor() && this->show_minimap && this->minimap_rect.w > 0) {
     auto editor = this->GetEditor();
 
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+        event.button.button == SDL_BUTTON_LEFT) {
       SDL_FPoint mp = {event.button.x, event.button.y};
+
       if (SDL_PointInRectFloat(&mp, &this->minimap_rect)) {
         this->minimap_dragging = true;
-        F32 line_height = TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
-        F32 content_height = line_height * editor->buffer.line_count;
-        editor->target_scroll = MinimapMapClick(this->minimap_rect, event.button.y,
-          editor->buffer, content_height, editor->rect.h);
+
+        F32 line_height =
+          TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
+        F32 content_height =
+          line_height * editor->buffer.line_count;
+
+        editor->target_scroll = MinimapMapClick(
+          this->minimap_rect,
+          event.button.y,
+          editor->buffer,
+          content_height,
+          editor->rect.h
+        );
+
         minimap_handled = true;
       }
-    }
+        }
+
     if (event.type == SDL_EVENT_MOUSE_MOTION && this->minimap_dragging) {
-      F32 line_height = TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
-      F32 content_height = line_height * editor->buffer.line_count;
-      editor->target_scroll = MinimapMapClick(this->minimap_rect, event.motion.y,
-        editor->buffer, content_height, editor->rect.h);
+      F32 line_height =
+        TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
+      F32 content_height =
+        line_height * editor->buffer.line_count;
+
+      editor->target_scroll = MinimapMapClick(
+        this->minimap_rect,
+        event.motion.y,
+        editor->buffer,
+        content_height,
+        editor->rect.h
+      );
+
       minimap_handled = true;
     }
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
+
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
+        event.button.button == SDL_BUTTON_LEFT) {
       if (this->minimap_dragging) {
         this->minimap_dragging = false;
         minimap_handled = true;
       }
-    }
+        }
   }
 
-  if (!minimap_handled) {
+  // Forward event only if:
+  // - minimap didn’t consume it
+  // - not dragging sidebar
+  // - not dragging terminal
+  if (!minimap_handled &&
+      !this->dragging_sidebar &&
+      !this->dragging_terminal) {
+
     if (this->show_term) {
       if (!this->terminal_ui->Event(event)) {
         if (this->GetEditor())
@@ -645,7 +786,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       if (this->GetEditor())
         this->GetEditor()->Event(event, this->res.pack);
     }
-  }
+      }
 
   this->scale = Math::Clamp(this->scale, 0.25f, 10.0f);
 
@@ -818,7 +959,7 @@ auto Redactor::Frame() -> SDL_AppResult
             ui.BeginRow();
               ui.SetPadding(10, 10);
               ui.SetBorder(0x444444FF, 0, 0, 0);
-              ui.SetDims(ui.DimProp(1.0f), ui.DimPx(300));
+              ui.SetDims(ui.DimProp(1.0f), ui.DimPx(this->terminal_height));
               ui.BeginRow();
                 ui.SetID("term");
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
@@ -986,6 +1127,9 @@ auto Redactor::Frame() -> SDL_AppResult
       editor->is_hovered = this->focus.IsHovered(obj->element->hash);
       editor->SetRect(obj->rect);
       editor->Draw(gfx, this->res.pack);
+      if (this->show_sidebar) {
+        this->sidebar_edge_x = obj->rect.x;
+      }
     }
     if (this->GetEditor() && this->show_minimap && obj->element->id == "minimap") {
       this->minimap_rect = obj->rect;
@@ -1000,6 +1144,9 @@ auto Redactor::Frame() -> SDL_AppResult
       this->terminal_ui->is_focused = this->focus.IsFocused(obj->element->hash);
       this->terminal_ui->SetViewport(obj->rect, this->res.pack);
       this->terminal_ui->Draw(this->res.pack, gfx);
+      this->terminal_edge_y = obj->rect.y;
+      this->terminal_left_x = obj->rect.x;
+      this->terminal_right_x = obj->rect.x + obj->rect.w;
     }
   }
 
