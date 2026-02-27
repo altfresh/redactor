@@ -62,8 +62,13 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   editor.ts.Edit(editor.hl, editor.buffer, {/*TODO*/});
   editor.is_dirty = true;
   editor.completions_debounce = std::chrono::system_clock::now();
+  editor.completion_selected = 0;
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
     lsp_client->completions = {};
+    lsp_client->SendChangeFile({
+      .path = editor.file_target.filename,
+      .file = editor.buffer.GetRange(editor.buffer.GetWholeRange())
+    });
   }
   editor.enable_completions = true;
 }
@@ -154,6 +159,16 @@ auto _EdCut(Editor &editor) -> void
   edit.range = range;
   edit.type = TxtAction::Type::REMOVE;
   _EdPerformEdit(editor, edit);
+}
+
+static
+auto _EdWordStart(Editor &editor) -> int
+{
+  const char *line = editor.buffer.lines[editor.cursor_a.line].data;
+  int col = editor.cursor_a.column;
+  while (col > 0 && (isalnum((unsigned char)line[col-1]) || line[col-1] == '_'))
+    col--;
+  return col;
 }
 
 static
@@ -392,6 +407,40 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       return false;
 
     this->is_selecting = event.key.mod & SDL_KMOD_SHIFT;
+
+    if (enable_completions && GetLSP() && !GetLSP()->completions.empty() && !(event.key.mod & SDL_KMOD_CTRL)) {
+      auto &completions = GetLSP()->completions;
+      int count = (int)std::min(completions.size(), (size_t)11);
+      if (event.key.key == SDLK_DOWN) {
+        completion_selected = (completion_selected + 1) % count;
+        return true;
+      } else if (event.key.key == SDLK_UP) {
+        completion_selected = (completion_selected - 1 + count) % count;
+        return true;
+      } else if (event.key.key == SDLK_TAB) {
+        std::string label = completions[completion_selected].label;
+        int word_start = _EdWordStart(*this);
+        BufferCurs from = {cursor_a.line, word_start};
+        _EdStage(*this);
+        _EdDo(*this, TxtAction{
+          .type = TxtAction::Type::REMOVE,
+          .range = {from, cursor_a},
+          .txt = {}
+        });
+        _EdDo(*this, TxtAction{
+          .type = TxtAction::Type::INSERT,
+          .range = {cursor_a, cursor_a},
+          .txt = label
+        });
+        enable_completions = false;
+        completion_selected = 0;
+        return true;
+      } else if (event.key.key == SDLK_ESCAPE) {
+        enable_completions = false;
+        completion_selected = 0;
+        return true;
+      }
+    }
 
     if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_V) {
@@ -644,6 +693,7 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
     view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
     vi.Draw(gfx, resources);
+    this->cursor_rect = vi.CursorRect(resources, this->cursor_a);
   }
 }
 

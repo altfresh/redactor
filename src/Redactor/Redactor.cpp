@@ -29,6 +29,7 @@ static void OpenFile(Redactor &redactor, std::string_view file)
 static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
 {
   Redactor *redactor = (Redactor*)userdata;
+  Redactor &redactor_ref = *redactor;
 
   for (UZ i = 0; filelist[i]; i++) {
     OpenFile(*redactor, filelist[i]);
@@ -1008,21 +1009,27 @@ auto Redactor::Frame() -> SDL_AppResult
       auto completions = this->GetEditor()->GetCompletions();
       if (completions.size() > 0) {
         Rect cursor_rect = this->GetEditor()->GetCursorRect(this->res.pack);
+        int selected = this->GetEditor()->completion_selected;
         ui.BeginScreen();
           ui.SetDims(ui.DimProp(1), ui.DimProp(1));
-          ui.SetPadding((cursor_rect.x/scale), (cursor_rect.y+cursor_rect.h)/scale);
+          ui.SetPadding(cursor_rect.x / scale, (cursor_rect.y + cursor_rect.h) / scale);
           ui.BeginColumn();
             ui.SetOverflow(UiOverflow::CLIP, UiOverflow::CLIP);
+            ui.SetBorder(0x444444FF);
+            ui.SetColor(0x222222FF);
+            int i = 0;
             for (auto &completion : completions) {
               ui.BeginRow();
-                ui.SetPadding(4, 4);
+                ui.SetPadding(4, 2);
+                if (i == selected) {
+                  ui.SetColor(0x444488FF);
+                }
                 ui.BeginRow();
                   ui.MediaText("font.code", completion, 0xFFFFFFFF);
                 ui.End();
               ui.End();
+              i++;
             }
-            ui.SetBorder(0x444444FF);
-            ui.SetColor(0x333333FF);
           ui.End();
         ui.End();
       }
