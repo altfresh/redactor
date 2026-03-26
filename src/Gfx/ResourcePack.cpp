@@ -1,7 +1,9 @@
 #include "ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/Fnv64.hpp"
+#ifndef REDACTOR_WEB
 #include <SDL3_image/SDL_image.h>
+#endif
 #include <string>
 
 #define MAX_FILES 1024
@@ -122,7 +124,16 @@ void ResLoader::Load(SDL_Renderer *renderer)
           file->data = image;
         } else {
           std::string path{file->path};
+#ifdef REDACTOR_WEB
+          // SDL3_image not available on web; use SDL3 built-in BMP loading
+          SDL_Surface *surface = SDL_LoadBMP(path.c_str());
+          if (surface) {
+            image->texture = SDL_CreateTextureFromSurface(renderer, surface);
+            SDL_DestroySurface(surface);
+          }
+#else
           image->texture = IMG_LoadTexture(renderer, path.c_str());
+#endif
           if (image->texture)
           {
             file->data = image;

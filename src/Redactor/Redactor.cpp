@@ -64,14 +64,18 @@ static void OpenEmptyFile(Redactor &redactor)
 
 static void OpenFileDialog(Redactor &redactor)
 {
+#ifndef REDACTOR_WEB
   SDL_ShowOpenFileDialog(OpenFileCallback, &redactor, NULL, NULL, 0, NULL, true);
+#endif
 }
 
 static void SaveFileDialog(Redactor &redactor)
 {
+#ifndef REDACTOR_WEB
   auto ctx = new SaveFileContext{redactor.editor_controller.GetTabId(), redactor.cmd_buf};
 
   SDL_ShowSaveFileDialog(SaveFileCallback, ctx, NULL, NULL, 0, NULL);
+#endif
 }
 
 static void SaveFile(Redactor &redactor)
@@ -85,7 +89,9 @@ static void SaveFile(Redactor &redactor)
 
 static void OpenFolderDialog(Redactor &redactor)
 {
+#ifndef REDACTOR_WEB
   SDL_ShowOpenFolderDialog(OpenFileCallback, &redactor, NULL, NULL, false);
+#endif
 }
 
 static void CloseTab(Redactor &redactor, IZ i)
