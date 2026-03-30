@@ -1,10 +1,12 @@
 #include "Editor.hpp"
+#include "Basics/EventBus.hpp"
 #include "Buffer.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Ext/Treesitter.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "LSP/LspClient.hpp"
 #include "Basics/FS.hpp"
+#include "Redactor/Events.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_mouse.h"
@@ -84,22 +86,17 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
     break;
   }
 
-  if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
-    lsp_client->SendEditFile({
-      .path = editor.file_target.filename,
-      .edit = edit.txt,
-      .from_line = edit.range.from.line,
-      .from_column = edit.range.from.column,
-      .to_line = edit.range.to.line,
-      .to_column = edit.range.to.column,
-    });
+  EventBus::Instance().Publish(TextChanged{
+    .path = editor.file_target.filename,
+    .from = edit.range.from.line,
+    .to = edit.range.to.line
+  });
 
-    lsp_client->SendReqComplete({
-      .text_document_uri = editor.file_target.filename,
-      .cursor_line = editor.cursor_a.line,
-      .cursor_column = editor.cursor_a.column
-    });
-  }
+  EventBus::Instance().Publish(CompletionRequested{
+    .path = editor.file_target.filename,
+    .line = editor.cursor_a.line,
+    .col = editor.cursor_a.column
+  });
 
   _EdInvalidateSrc(editor);
   _EdFocusCursor(editor);
@@ -543,6 +540,11 @@ void Editor::MoveCursor(I32 by_x, I32 by_y)
     cursor_b = cursor_a;
   }
   _EdFocusCursor(*this);
+  EventBus::Instance().Publish(CursorMoved{
+    .path = file_target.filename,
+    .line = cursor_a.line,
+    .col = cursor_a.column
+  });
 }
 
 void Editor::Undo()

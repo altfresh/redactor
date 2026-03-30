@@ -17,7 +17,8 @@ struct LspService
   std::vector<LspLaunch> _launch;
   std::unordered_map<std::string, std::unique_ptr<LspClient>> _clients;
 
-  LspService(std::vector<LspLaunch> launch) : _launch(launch) {}
+  LspService(std::vector<LspLaunch> launch);
+  ~LspService();
 
   auto GetClient(const std::string &path) -> LspClient*;
   auto Update() -> void

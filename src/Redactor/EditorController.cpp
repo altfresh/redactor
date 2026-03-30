@@ -1,4 +1,6 @@
 #include "EditorController.hpp"
+#include "Basics/EventBus.hpp"
+#include "Redactor/Events.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "TextEngine/Editor.hpp"
@@ -26,6 +28,8 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
     auto editor = std::make_unique<Editor>(lsp, hl, *res, path);
     editor->Focus();
     editors.push_back(std::move(editor));
+
+    EventBus::Instance().Publish(FileOpened{std::string(path), ""});
   }
 
   this->selected_editor = editors.size() - 1;
@@ -52,6 +56,7 @@ void EditorController::CloseTab(IZ tab_index)
 {
   if (tab_index >= 0 && tab_index < editors.size())
   {
+    std::string path = editors[tab_index]->file_target.filename;
     editors.erase(editors.begin() + tab_index);
     if (selected_editor >= editors.size()) {
       selected_editor = editors.size() - 1;
@@ -59,6 +64,7 @@ void EditorController::CloseTab(IZ tab_index)
     if (selected_editor < 0) {
       selected_editor = 0;
     }
+    EventBus::Instance().Publish(FileClosed{path});
   }
 }
 
@@ -75,6 +81,8 @@ void EditorController::SaveAs(IZ tab_index, std::string_view filename)
     editors[tab_index].reset(new Editor(lsp, hl, *res, filename, contents));
     editors[tab_index]->Save();
     editors[tab_index]->Focus();
+
+    EventBus::Instance().Publish(FileSaved{std::string(filename)});
   }
 }
 
