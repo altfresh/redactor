@@ -387,7 +387,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
 
     this->is_selecting = event.key.mod & SDL_KMOD_SHIFT;
 
-    if (event.key.mod & SDL_KMOD_CTRL) {
+      if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_V) {
         _EdStage(*this);
         _EdPaste(*this);
@@ -399,6 +399,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           cursor_b = cursor_a;
         }
         _EdFocusCursor(*this);
+        EventBus::Instance().Publish(SelectionChanged{file_target.filename, cursor_a.line, cursor_a.column, cursor_b.line, cursor_b.column});
         return true;
       } else if (event.key.key == SDLK_RIGHT) {
         _EdStage(*this);
@@ -407,6 +408,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           cursor_b = cursor_a;
         }
         _EdFocusCursor(*this);
+        EventBus::Instance().Publish(SelectionChanged{file_target.filename, cursor_a.line, cursor_a.column, cursor_b.line, cursor_b.column});
         return true;
       } else if (event.key.key == SDLK_UP) {
         _EdStage(*this);
@@ -415,6 +417,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           cursor_b = cursor_a;
         }
         _EdFocusCursor(*this);
+        EventBus::Instance().Publish(SelectionChanged{file_target.filename, cursor_a.line, cursor_a.column, cursor_b.line, cursor_b.column});
         return true;
       } else if (event.key.key == SDLK_DOWN) {
         _EdStage(*this);
@@ -423,6 +426,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           cursor_b = cursor_a;
         }
         _EdFocusCursor(*this);
+        EventBus::Instance().Publish(SelectionChanged{file_target.filename, cursor_a.line, cursor_a.column, cursor_b.line, cursor_b.column});
         return true;
       } else if (event.key.key == SDLK_C) {
         _EdStage(*this);
@@ -436,6 +440,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         _EdStage(*this);
         _EdSelectAll(*this);
         _EdFocusCursor(*this);
+        EventBus::Instance().Publish(SelectionChanged{file_target.filename, cursor_a.line, cursor_a.column, cursor_b.line, cursor_b.column});
         return true;
       }
     } else if (event.key.mod & SDL_KMOD_ALT) {
@@ -659,6 +664,7 @@ void Editor::AckFocus()
   if (this->is_focus_request) {
     this->is_focused = true;
     this->is_focus_request = false;
+    EventBus::Instance().Publish(EditorFocused{file_target.filename});
   }
 }
 

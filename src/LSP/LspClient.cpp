@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <string>
 #include "Basics/FS.hpp"
+#include "Basics/EventBus.hpp"
+#include "Redactor/Events.hpp"
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -54,9 +56,13 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
   } else if (rpc_msg.method == "textDocument/publishDiagnostics") {
     JsonReader reader(rpc_msg.params, errors);
     client.diagnostics.clear();
+    std::string file_path;
     reader.GetObject([&](JsonReader obj) {
       std::string uri;
       obj.Key("uri").GetString(uri);
+      if (uri.rfind("file://", 0) == 0) {
+        file_path = uri.substr(7);
+      }
       _LSPAt().Info("Received diagnostics for %s", uri.c_str());
       obj.Key("diagnostics").GetArray([&](JsonReader diagnostics_obj) {
         diagnostics_obj.GetObject([&](JsonReader diag) {
@@ -84,6 +90,19 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 
     if (reader.DumpErrors()) {
       return;
+    }
+
+    if (!file_path.empty()) {
+      Diagnostics::Diagnostic evt_diag;
+      evt_diag.line = client.diagnostics[0].line_start;
+      evt_diag.col = 0;
+      evt_diag.end_col = 0;
+      evt_diag.severity = "error";
+      evt_diag.message = client.diagnostics[0].msg;
+      EventBus::Instance().Publish(Diagnostics{
+        .path = file_path,
+        .diagnostics = {evt_diag}
+      });
     }
   } else if (rpc_msg.method == "textDocument/completion") {
     _LSPAt().Info("Got completion");

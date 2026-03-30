@@ -64,3 +64,32 @@ struct EditorClosed
 {
   I32 tab_index;
 };
+
+struct EditorFocused
+{
+  std::string path;
+};
+
+struct SelectionChanged
+{
+  std::string path;
+  I32 from_line;
+  I32 from_col;
+  I32 to_line;
+  I32 to_col;
+};
+
+struct DocumentTypeDetected
+{
+  std::string path;
+  std::string doc_type;
+};
+
+struct ThemeChanged
+{
+  std::string theme_name;
+};
+
+struct ConfigReloaded
+{
+};
