@@ -1,0 +1,127 @@
+#pragma once
+
+#include "Basics/StrBuf.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "UI/Focus.hpp"
+#include <vector>
+
+struct UiDimension
+{
+  enum class Type
+  {
+    AUTO,
+    PX,
+    PROPORTION
+  };
+
+  Type type;
+  F32 value;
+};
+
+enum class UiLayoutType
+{
+  ROW, COLUMN, TABLE, SCREEN
+};
+
+enum class UiOverflow
+{
+  NONE,
+  CLIP,
+  SCROLL,
+};
+
+enum class UiMediaType
+{
+  NONE,
+  TEXT,
+  IMAGE
+};
+
+struct UiBuilderElement
+{
+  UiLayoutType layout_type;
+  UZ columns;
+  UZ rows;
+  UiDimension w;
+  UiDimension h;
+  UiBuilderElement *parent;
+  UiBuilderElement *child;
+  UiBuilderElement *next;
+  F32 padding_x;
+  F32 padding_y;
+  F32 align_x;
+  F32 align_y;
+  UiOverflow overflow_x;
+  UiOverflow overflow_y;
+
+  Rgba color;
+
+  Rgba color_top;
+  Rgba color_bottom;
+  Rgba color_left;
+  Rgba color_right;
+
+  UiMediaType media_type;
+  F32 media_size;
+  std::string_view id;
+  std::string_view resource;
+  std::string_view text;
+
+  U64 hash;
+};
+
+struct UiBuilderResult
+{
+  UiBuilderElement *root;
+  UiBuilderElement *elements;
+  UZ element_count;
+  StrBuf strbuf;
+};
+
+struct UiBuilder
+{
+  ResourcePack *res;
+  FocusManager *focus;
+  UiBuilderResult result;
+  UiBuilderElement *current;
+
+  static auto BeginRoot(FocusManager *focus, ResourcePack *res, F32 width, F32 height) -> UiBuilder;
+  auto BeginRow() -> void;
+  auto BeginColumn() -> void;
+  auto BeginTable(UZ columns, UZ rows) -> void;
+  auto BeginScreen() -> void;
+  auto End() -> void;
+
+  auto Spring(F32 power) -> void;
+
+  auto SetPadding(F32 x, F32 y) -> void;
+  auto SetDims(UiDimension w, UiDimension h) -> void;
+  auto SetAlign(F32 x, F32 y) -> void;
+  auto SetID(std::string_view id) -> void;
+  auto SetID(IZ id) -> void;
+  auto SetBorder(Rgba color_top, Rgba color_bottom, Rgba color_left, Rgba color_right) -> void;
+  auto SetBorder(Rgba color) -> void;
+  auto SetColor(Rgba color) -> void;
+  auto SetOverflow(UiOverflow x, UiOverflow y) -> void;
+  auto InsertGap(F32 w, F32 h) -> void;
+
+  auto IsHovered() -> bool;
+  auto IsFocused() -> bool;
+  auto IsClicked() -> bool;
+  auto IsPressed() -> bool;
+
+  auto DimPx(F32 value) -> UiDimension;
+  auto DimProp(F32 value) -> UiDimension;
+  auto DimAuto() -> UiDimension;
+
+  auto SetInteractive(bool interactive) -> void;
+
+  auto MediaImage(std::string_view resource, F32 size, Rgba color = 0xFFFFFFFF) -> void;
+  auto MediaText(std::string_view resource, std::string_view text, Rgba color) -> void;
+
+  auto Leak() -> UiBuilderResult;
+
+  auto Free() -> void;
+};
+
+auto PrintElement(UiBuilderElement *element, UZ indent = 0) -> void;

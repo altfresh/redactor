@@ -20,6 +20,7 @@ endfunction()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_EXPORT_COMPILE_COMMANDS 1)
 
+add_subdirectory(lib/RedUI)
 add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
@@ -43,7 +44,6 @@ add_library(toml STATIC
 
 set(SOURCES
   src/Boot/Boot_Redactor.cpp
-  src/Gfx/_amalgam.cpp
   src/Ext/_amalgam.cpp
   src/Redactor/_amalgam.cpp
   src/Basics/_amalgam.cpp
@@ -60,6 +60,7 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 add_executable(${PROJECT_NAME} ${SOURCES})
 target_include_directories(${PROJECT_NAME} PRIVATE
   src
+  lib
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
@@ -85,7 +86,7 @@ else()
 endif()
 
 set(COMMON_LIBRARIES
-  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown cJSON xdiff)
+  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown cJSON xdiff RedUI)
 
 if(WIN32)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)

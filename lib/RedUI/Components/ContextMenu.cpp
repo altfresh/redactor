@@ -1,0 +1,35 @@
+#include "ContextMenu.hpp"
+
+ContextMenu::ContextMenu(UiBuilder& ui) : ui(ui)
+{
+  ui.BeginColumn();
+  ui.SetID("context_menu");
+  ui.SetDims(ui.DimAuto(), ui.DimAuto());
+  ui.SetColor(0x333333FF);
+  ui.SetBorder(0, 0x444444FF, 0x444444FF, 0x444444FF);
+}
+
+ContextMenu::~ContextMenu()
+{
+  ui.End();
+}
+
+auto ContextMenu::AddButton(std::string_view label) -> bool
+{
+  bool result = false;
+
+  ui.BeginRow();
+    ui.SetID(label);
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetBorder(0x444444FF, 0, 0, 0);
+    ui.SetPadding(10, 2);
+    ui.SetAlign(0, 0.5);
+    ui.MediaText("font.ui", label, 0xCCCCCCFF);
+    if (ui.IsHovered())
+      ui.SetColor(0x444444FF);
+
+    result = ui.IsClicked();
+  ui.End();
+
+  return result;
+}

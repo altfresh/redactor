@@ -1,0 +1,264 @@
+#include "Graphics.hpp"
+#include "ResourcePack.hpp"
+#include "SDL3_ttf/SDL_ttf.h"
+#include <stdio.h>
+#include <assert.h>
+#include <cstdlib>
+#include "Basics/Fnv64.hpp"
+
+#define INITIAL_BUFFER_SIZE (1<<16)
+
+static GfxBuffer CreateGraphicsBuffer()
+{
+  GfxBuffer buffer = {};
+  buffer.commands = (GfxCmd *)calloc(INITIAL_BUFFER_SIZE, sizeof(GfxCmd));
+  buffer.size = 0;
+  buffer.capacity = INITIAL_BUFFER_SIZE;
+  buffer.text_buffer = StrBuf::Create(INITIAL_BUFFER_SIZE);
+  return buffer;
+}
+
+static void FreeGraphicsBuffer(GfxBuffer *buffer)
+{
+  free(buffer->commands);
+  buffer->text_buffer.Destroy();
+}
+
+static void AddGraphicsCommand(GfxBuffer *buffer, GfxCmd command)
+{
+  if (buffer->size >= buffer->capacity) {
+    buffer->capacity *= 2;
+    buffer->commands = (GfxCmd *)realloc(buffer->commands, buffer->capacity * sizeof(GfxCmd));
+  }
+  buffer->commands[buffer->size++] = command;
+}
+
+GfxBuilder GfxBuilder::Begin()
+{
+  GfxBuilder builder = {};
+  builder.buffer = CreateGraphicsBuffer();
+  return builder;
+}
+
+GfxBuffer *GfxBuilder::End()
+{
+  return &buffer;
+}
+
+void GfxBuilder::Free()
+{
+  FreeGraphicsBuffer(&buffer);
+}
+
+void GfxBuilder::AddText(std::string_view font, std::string_view text, Rgba color, Rect rect)
+{
+  GfxCmd cmd = {};
+  cmd.type = GfxCmd::Type::TEXT;
+  cmd.color = color;
+  cmd.rect = rect;
+  cmd.text = buffer.text_buffer.AddStr(text);
+  cmd.resource_path = buffer.text_buffer.AddStr(font);
+  AddGraphicsCommand(&buffer, cmd);
+}
+
+void GfxBuilder::AddRect(Rgba color, Rect rect)
+{
+  GfxCmd command = {};
+  command.type = GfxCmd::Type::RECT;
+  command.color = color;
+  command.rect = rect;
+  AddGraphicsCommand(&buffer, command);
+}
+
+void GfxBuilder::AddRectLine(Rgba color, Rect rect)
+{
+  GfxCmd command = {};
+  command.type = GfxCmd::Type::RECT_LINE;
+  command.color = color;
+  command.rect = rect;
+  AddGraphicsCommand(&buffer, command);
+}
+
+void GfxBuilder::AddImage(std::string_view resource_path, Rect dest_rect, Rgba color)
+{
+  GfxCmd command = {};
+  command.type = GfxCmd::Type::IMAGE;
+  command.color = color;
+  command.rect = dest_rect;
+  command.resource_path = buffer.text_buffer.AddStr(resource_path);
+  AddGraphicsCommand(&buffer, command);
+}
+
+void GfxBuilder::BeginClip(Rect rect)
+{
+  GfxCmd command = {};
+  command.type = GfxCmd::Type::CLIP;
+  command.rect = rect;
+  AddGraphicsCommand(&buffer, command);
+}
+
+void GfxBuilder::EndClip()
+{
+  GfxCmd command = {};
+  command.type = GfxCmd::Type::UNCLIP;
+  AddGraphicsCommand(&buffer, command);
+}
+
+GfxRenderer GfxRenderer::Create(SDL_Renderer *sdl_renderer, SDL_Window *window, TTF_TextEngine *text_engine)
+{
+  GfxRenderer renderer = {};
+  renderer.renderer = sdl_renderer;
+  renderer.window = window;
+  renderer.text_engine = text_engine;
+  int width, height;
+  SDL_GetWindowSize(window, &width, &height);
+  renderer.target = SDL_CreateTexture(sdl_renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height);
+  renderer.cache = ScreenCache::Create((F32)width, (F32)height);
+  return renderer;
+}
+
+void GfxRenderer::Resize()
+{
+  SDL_DestroyTexture(target);
+  int width, height;
+  SDL_GetWindowSize(window, &width, &height);
+  target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height);
+  cache.Resize((F32)width, (F32)height);
+}
+
+static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, Rect region)
+{
+  SDL_Renderer *renderer = gfx->renderer;
+  TTF_TextEngine *TextEngine = gfx->text_engine;
+
+  SDL_Rect region_clip_rect = {(int)region.x, (int)region.y, (int)region.w, (int)region.h};
+  SDL_SetRenderClipRect(renderer, &region_clip_rect);
+
+  for (UZ i = 0; i < buffer->size; i++) {
+    GfxCmd *command = &buffer->commands[i];
+    U8 r = command->color>>24;
+    U8 g = command->color>>16;
+    U8 b = command->color>>8;
+    U8 a = command->color;
+
+    bool is_intersect = !SDL_HasRectIntersectionFloat(&command->rect, &region);
+
+    if (is_intersect && !(command->type == GfxCmd::Type::CLIP || command->type == GfxCmd::Type::UNCLIP)) {
+      continue;
+    }
+    
+    switch (command->type) {
+    case GfxCmd::Type::NONE:
+      break;
+    case GfxCmd::Type::TEXT:
+      {
+        TTF_Font *font = res->GetFont(command->resource_path);
+        assert(font != nullptr);
+
+        TTF_Text *text = TTF_CreateText(TextEngine, font, command->text.data(), command->text.size());
+        TTF_SetTextColor(text, r, g, b, a);
+        TTF_DrawRendererText(text, command->rect.x, command->rect.y);
+        TTF_DestroyText(text);
+      }
+      break;
+    case GfxCmd::Type::RECT:
+      {
+        SDL_SetRenderDrawColor(renderer, r, g, b, a);
+        SDL_RenderFillRect(renderer, &command->rect);
+      }
+      break;
+    case GfxCmd::Type::RECT_LINE:
+      {
+        SDL_SetRenderDrawColor(renderer, r, g, b, a);
+        SDL_RenderRect(renderer, &command->rect);
+      }
+      break;
+    case GfxCmd::Type::IMAGE:
+      {
+        ResourceImage *image = res->GetImage(command->resource_path);
+        assert(image != nullptr);
+        assert(image->texture != nullptr);
+
+        SDL_SetTextureColorMod(image->texture, r, g, b);
+        SDL_SetTextureAlphaMod(image->texture, a);
+
+        if (image->trim) {
+          SDL_RenderTexture(renderer, image->texture, &image->clip_rect, &command->rect);
+        } else {
+          SDL_RenderTexture(renderer, image->texture, NULL, &command->rect);
+        }
+      }
+      break;
+    case GfxCmd::Type::CLIP:
+      {
+        SDL_Rect clip_rect = {(int)command->rect.x, (int)command->rect.y, (int)command->rect.w, (int)command->rect.h};
+        SDL_Rect intersection;
+        if (SDL_GetRectIntersection(&clip_rect, &region_clip_rect, &intersection)) {
+          SDL_SetRenderClipRect(renderer, &intersection);
+        } else {
+          SDL_Rect empty_rect = {0, 0, 0, 0};
+          SDL_SetRenderClipRect(renderer, &empty_rect);
+        }
+      }
+      break;
+    case GfxCmd::Type::UNCLIP:
+      {
+        SDL_SetRenderClipRect(renderer, &region_clip_rect);
+      }
+      break;
+    }
+  }
+
+  SDL_SetRenderClipRect(renderer, NULL);
+}
+
+void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
+{
+  for (UZ i = 0; i < buffer->size; i++) {
+    GfxCmd *command = &buffer->commands[i];
+    if (command->type == GfxCmd::Type::TEXT) {
+      TTF_Font *font = Res->GetFont(command->resource_path);
+      if (font != nullptr) {
+        int w;
+        TTF_MeasureString(font, command->text.data(), command->text.size(), 0, &w, NULL);
+        command->rect.w = w+5;
+        command->rect.h = TTF_GetFontSize(font)+5;
+      }
+    }
+
+    if (command->type == GfxCmd::Type::CLIP) {
+      U64 hash = Fnv64::HashInit();
+      hash = Fnv64::Hash(hash, command->type);
+      hash = Fnv64::Hash(hash, command->rect.x);
+      hash = Fnv64::Hash(hash, command->rect.y);
+      hash = Fnv64::Hash(hash, command->rect.w);
+      hash = Fnv64::Hash(hash, command->rect.h);
+      cache.AddCommand(hash, {0, 0, 10000, 10000});
+    } else if (command->type == GfxCmd::Type::UNCLIP) {
+      U64 hash = Fnv64::HashInit();
+      hash = Fnv64::Hash(hash, command->type);
+      cache.AddCommand(hash, {0, 0, 10000, 10000});
+    } else {
+      U64 hash = Fnv64::HashInit();
+      hash = Fnv64::Hash(hash, command->type);
+      hash = Fnv64::Hash(hash, command->color);
+      hash = Fnv64::Hash(hash, command->rect.x);
+      hash = Fnv64::Hash(hash, command->rect.y);
+      hash = Fnv64::Hash(hash, command->rect.w);
+      hash = Fnv64::Hash(hash, command->rect.h);
+      if (command->type == GfxCmd::Type::IMAGE) {
+        hash = Fnv64::HashStr(hash, command->resource_path);
+      } else if (command->type == GfxCmd::Type::TEXT) {
+        hash = Fnv64::HashStr(hash, command->text);
+      }
+      cache.AddCommand(hash, command->rect);
+    }
+  }
+
+  SDL_SetRenderTarget(renderer, target);
+  cache.Swap([&](U64 hash, Rect rect){
+    _DrawRegion(this, buffer, Res, rect);
+  });
+  SDL_SetRenderTarget(renderer, NULL);
+  SDL_RenderTexture(renderer, target, NULL, NULL);
+}

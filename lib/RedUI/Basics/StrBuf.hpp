@@ -1,0 +1,19 @@
+#pragma once
+
+#include "Types.hpp"
+#include <string_view>
+#include <cstdarg>
+
+struct StrBuf
+{
+  U8 *data;
+  UZ size;
+  UZ capacity;
+
+  static StrBuf Create(UZ capacity);
+  std::string_view AddStr(std::string_view str);
+  std::string_view AddFormatV(ConstCStr format, va_list args);
+  std::string_view AddFormat(ConstCStr format, ...);
+  void Reset();
+  void Destroy();
+};

@@ -1,4 +1,6 @@
-#include "StrBuf.cpp"
+#include "RedUI/Basics/StrBuf.cpp"
+#include "RedUI/Basics/Mem.hpp"
+#include "RedUI/Basics/Fnv64.hpp"
 #include "StrBuilder.cpp"
 #include "ScratchArena.cpp"
 #include "MsgQue.cpp"

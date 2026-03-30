@@ -1,0 +1,353 @@
+#include <cassert>
+#include <cstdio>
+#include <vector>
+#include "Layout.hpp"
+#include "Builder.hpp"
+#include "Focus.hpp"
+
+void FitProportionsToSize(FlexDimension *dimensions, UZ count, F32 size)
+{
+  F32 total_size_taken = 0;
+  F32 total_proportion = 0;
+  for (UZ i = 0; i < count; i++) {
+    total_size_taken += dimensions[i].size;
+    total_proportion += dimensions[i].proportion;
+  }
+
+  if (total_proportion == 0.0f) {
+    total_proportion = 1.0f;
+  }
+
+  F32 fitting_size = size - total_size_taken;
+  for (UZ i = 0; i < count; i++) {
+    dimensions[i].size += (dimensions[i].proportion / total_proportion) * fitting_size;
+    total_size_taken += dimensions[i].size;
+  }
+}
+
+void FitSizesToMinMax(FlexDimension *dimensions, UZ count)
+{
+  for (UZ i = 0; i < count; i++) {
+    if (dimensions[i].size < dimensions[i].min_size)  {
+      dimensions[i].size = dimensions[i].min_size;
+      dimensions[i].proportion = 0.0f;
+    } else if (dimensions[i].size > dimensions[i].max_size) {
+      dimensions[i].size = dimensions[i].max_size;
+      dimensions[i].proportion = 0.0f;
+    }
+  }
+}
+
+void FitLayoutDimensions(FlexDimension *dimensions, UZ count, F32 size)
+{
+  FitProportionsToSize(dimensions, count, size);
+  FitSizesToMinMax(dimensions, count);
+  FitProportionsToSize(dimensions, count, size);
+}
+
+F32 CalculateAutoSize(FlexDimension *dimensions, UZ count)
+{
+  F32 total_size_taken = 0;
+
+  for (UZ i = 0; i < count; i++) {
+    total_size_taken += dimensions[i].size;
+  }
+
+  return total_size_taken;
+}
+
+F32 Calculatemax_size(FlexDimension *dimensions, UZ count)
+{
+  F32 max_size = LAYOUT_DIMENSION_MIN;
+  for (UZ i = 0; i < count; i++) {
+    if (dimensions[i].size > max_size) {
+      max_size = dimensions[i].size;
+    }
+  }
+
+  return max_size;
+}
+
+LayoutTable::LayoutTable(UZ width, UZ height)
+{
+  this->width = width;
+  this->height = height;
+  this->table.resize(width*height);
+}
+
+UZ LayoutTable::Put(Tracked<Vector2f> size)
+{
+  UZ index = this->index++;
+  this->table[index] = size;
+  return index;
+}
+
+auto LayoutTable::GetRects() -> std::vector<Tracked<Rect>>
+{
+  if (this->index < this->width * this->height) {
+    assert(false && "Not enough elements in the table");
+  }
+
+  std::vector<Tracked<Rect>> rects;
+  rects.resize(this->width*this->height);
+  std::vector<FlexDimension> dimensions_x;
+  dimensions_x.resize(this->width);
+  std::vector<FlexDimension> dimensions_y;
+  dimensions_y.resize(this->height);
+
+  for (UZ i = 0; i < this->height; i++) {
+    for (UZ j = 0; j < this->width; j++) {
+      dimensions_x[j].min_size = Math::Max(dimensions_x[j].min_size, this->table[i * this->width + j].value.x);
+    }
+  }
+
+  for (UZ i = 0; i < this->width; i++) {
+    for (UZ j = 0; j < this->height; j++) {
+      dimensions_y[j].min_size = Math::Max(dimensions_y[j].min_size, this->table[j * this->width + i].value.y);
+    }
+  }
+
+  FitLayoutDimensions(dimensions_x.data(), this->width, CalculateAutoSize(dimensions_x.data(), this->width));
+  FitLayoutDimensions(dimensions_y.data(), this->height, CalculateAutoSize(dimensions_y.data(), this->height));
+
+  F32 x = 0;
+  for (UZ i = 0; i < this->width; i++) {
+    F32 y = 0;
+    for (UZ j = 0; j < this->height; j++) {
+      UZ index = j * this->width + i;
+
+      rects[index] = table.at(index).Derive<Rect>({x, y, dimensions_x[i].size, dimensions_y[j].size});
+      y += dimensions_y[j].size;
+    }
+    x += dimensions_x[i].size;
+  }
+
+  return rects;
+}
+
+static LayoutResultObj *_AddResultObj(LayoutResult *Result)
+{
+  return &Result->results[Result->count++];
+}
+
+UZ ChildCount(UiBuilderElement *element)
+{
+  UZ count = 0;
+
+  for (UiBuilderElement *child = element->child; child; child = child->next) {
+    count++;
+  }
+
+  return count;
+}
+
+void PrintFlexDimension(FlexDimension *dimension)
+{
+  printf("Size: %f, MinSize: %f, max_size: %f, Proportion: %f\n", dimension->size, dimension->min_size, dimension->max_size, dimension->proportion);
+}
+
+LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *element)
+{
+  FlexDimension2d my_dimensions = { 0 };
+  my_dimensions.x.max_size = LAYOUT_DIMENSION_MAX;
+  my_dimensions.y.max_size = LAYOUT_DIMENSION_MAX;
+
+  if (element->w.type == UiDimension::Type::PX) {
+    F32 width = element->w.value;
+    my_dimensions.x.min_size = width;
+    my_dimensions.x.max_size = width;
+    my_dimensions.x.size = width;
+  }
+  if (element->h.type == UiDimension::Type::PX) {
+    F32 height = element->h.value;
+    my_dimensions.y.min_size = height;
+    my_dimensions.y.max_size = height;
+    my_dimensions.y.size = height;
+  }
+
+  if (element->w.type == UiDimension::Type::PROPORTION) {
+    my_dimensions.x.proportion = element->w.value;
+  }
+  if (element->h.type == UiDimension::Type::PROPORTION) {
+    my_dimensions.y.proportion = element->h.value;
+  }
+
+  LayoutResultObj *obj = _AddResultObj(result);
+  LayoutResultObj *current = nullptr;
+  for (UiBuilderElement *child = element->child; child; child = child->next)
+  {
+    LayoutResultObj *child_result = LayoutCalcAutoSize(result, child);
+    if (current == nullptr) {
+      obj->child = child_result;
+      current = child_result;
+    } else {
+      current->next = child_result;
+      current = child_result;
+    }
+
+    switch (element->layout_type) {
+    case UiLayoutType::ROW:
+      my_dimensions.x.size += child_result->size.x.size;
+      my_dimensions.y.size = Math::Max(child_result->size.y.size, my_dimensions.y.size);
+      break;
+    case UiLayoutType::COLUMN:
+      my_dimensions.y.size += child_result->size.y.size;
+      my_dimensions.x.size = Math::Max(child_result->size.x.size, my_dimensions.x.size);
+      break;
+    case UiLayoutType::SCREEN:
+      break;
+    default:
+      assert(false && "TODO!");
+    }
+  }
+
+  my_dimensions.x.content = my_dimensions.x.size;
+  my_dimensions.y.content = my_dimensions.y.size;
+
+  my_dimensions.x.size += element->padding_x * 2;
+  my_dimensions.y.size += element->padding_y * 2;
+
+  obj->element = element;
+  obj->size = my_dimensions;
+  return obj;
+}
+
+void LayoutFitProportions(LayoutResultObj *obj)
+{
+  FlexDimension *dimensions = (FlexDimension *)calloc(ChildCount(obj->element), sizeof(FlexDimension));
+  UZ index = 0;
+
+  F32 inner_width = obj->size.x.size - obj->element->padding_x * 2;
+  F32 inner_height = obj->size.y.size - obj->element->padding_y * 2;
+
+  switch (obj->element->layout_type) {
+  case UiLayoutType::ROW:
+    for (LayoutResultObj *child = obj->child; child; child = child->next) {
+      FitLayoutDimensions(&child->size.y, 1, inner_height);
+      dimensions[index++] = child->size.x;
+    }
+
+    FitLayoutDimensions(dimensions, index, inner_width);
+
+    index = 0;
+    for (LayoutResultObj *child = obj->child; child; child = child->next) {
+      child->size.x = dimensions[index++];
+      LayoutFitProportions(child);
+    }
+    break;
+  case UiLayoutType::COLUMN:
+    for (LayoutResultObj *child = obj->child; child; child = child->next) {
+      FitLayoutDimensions(&child->size.x, 1, inner_width);
+      dimensions[index++] = child->size.y;
+    }
+
+    FitLayoutDimensions(dimensions, index, inner_height);
+
+    index = 0;
+    for (LayoutResultObj *child = obj->child; child; child = child->next) {
+      child->size.y = dimensions[index++];
+      LayoutFitProportions(child);
+    }
+    break;
+  case UiLayoutType::SCREEN:
+    for (LayoutResultObj *child = obj->child; child; child = child->next) {
+      FitLayoutDimensions(&child->size.x, 1, inner_width);
+      FitLayoutDimensions(&child->size.y, 1, inner_height);
+      LayoutFitProportions(child);
+    }
+    break;
+  default:
+    assert(false && "TODO!");
+  }
+  free(dimensions);
+}
+
+void LayoutPosition(LayoutResultObj *obj, FocusManager *focus, Vector2f offset)
+{
+  F32 inner_width = obj->size.x.size - obj->element->padding_x * 2;
+  F32 inner_height = obj->size.y.size - obj->element->padding_y * 2;
+
+  F32 content_height = obj->size.y.content;
+  F32 content_width = obj->size.x.content;
+ 
+  F32 scroll_x = 0;
+  F32 scroll_y = 0;
+  auto *focus_element = focus->Get(obj->element->hash);
+  if (focus_element) {
+    if (focus_element->scroll_direction == ScrollDirection::VERTICAL) {
+      scroll_y = Math::ClampPeg<F32>(-focus_element->scroll.y, 0, content_height-inner_height);
+      focus_element->scroll.y = -scroll_y;
+    } else if (focus_element->scroll_direction == ScrollDirection::HORIZONTAL)  {
+      scroll_x = Math::ClampPeg<F32>(-focus_element->scroll.x, 0, content_width-inner_width);
+      focus_element->scroll.x = -scroll_x;
+    }
+  }
+
+  F32 offset_x = offset.x + obj->element->padding_x - scroll_x;
+  F32 offset_y = offset.y + obj->element->padding_y - scroll_y;
+
+  for (LayoutResultObj *child = obj->child; child; child = child->next) {
+    F32 align_offs_x = (inner_width - child->size.x.size) * obj->element->align_x;
+    F32 align_offs_y = (inner_height - child->size.y.size) * obj->element->align_y;
+
+    switch (obj->element->layout_type) {
+    case UiLayoutType::ROW:
+      LayoutPosition(child, focus, {offset_x + align_offs_x, offset_y + align_offs_y});
+      offset_x += child->size.x.size;
+      break;
+    case UiLayoutType::COLUMN:
+      LayoutPosition(child, focus, {offset_x + align_offs_x, offset_y + align_offs_y});
+      offset_y += child->size.y.size;
+      break;
+    case UiLayoutType::SCREEN:
+      LayoutPosition(child, focus, {offset_x + align_offs_x, offset_y + align_offs_y});
+      break;
+    default:
+      assert(false && "TODO!");
+    }
+  }
+
+  obj->rect = {offset.x, offset.y, obj->size.x.size, obj->size.y.size};
+}
+
+void LayoutScale(LayoutResultObj *obj, F32 scale)
+{
+  obj->rect.x *= scale;
+  obj->rect.y *= scale;
+  obj->rect.w *= scale;
+  obj->rect.h *= scale;
+  for (LayoutResultObj *child = obj->child; child; child = child->next) {
+    LayoutScale(child, scale);
+  }
+}
+
+void LayoutClip(LayoutResultObj *obj, Rect clip_rect, bool clipped)
+{
+  obj->clipped = clipped;
+  obj->clip_rect = clip_rect;
+
+  bool clip = obj->element->overflow_x == UiOverflow::CLIP || obj->element->overflow_y == UiOverflow::CLIP;
+  if (clip) {
+    clipped = true;
+    clip_rect = obj->rect;
+  }
+
+  for (LayoutResultObj *child = obj->child; child; child = child->next) {
+    LayoutClip(child, clip_rect, clipped);
+  }
+}
+
+LayoutResult Layout(UiBuilderResult *builder_result, FocusManager *focus, F32 scale)
+{
+  LayoutResult result = {};
+  result.results = (LayoutResultObj *)calloc(builder_result->element_count, sizeof(LayoutResultObj));
+  LayoutResultObj *root = LayoutCalcAutoSize(&result, builder_result->root);
+  root->size.x.size = root->size.x.min_size;
+  root->size.y.size = root->size.y.min_size;
+  LayoutFitProportions(root);
+  LayoutPosition(root, focus, {0, 0});
+  LayoutScale(root, scale);
+  LayoutClip(root, {0, 0, 100000000, 100000000}, false);
+
+  return result;
+}
