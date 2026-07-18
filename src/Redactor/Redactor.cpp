@@ -30,6 +30,10 @@ static void OpenFileCallback(void *userdata, const char *const *filelist, int fi
 {
   Redactor *redactor = (Redactor*)userdata;
 
+  if (!filelist) {
+    return;
+  }
+
   for (UZ i = 0; filelist[i]; i++) {
     OpenFile(*redactor, filelist[i]);
   }
@@ -39,7 +43,7 @@ static void SaveFileCallback(void *userdata, const char *const *filelist, int fi
 {
   SaveFileContext *ctx = (SaveFileContext*)userdata;
 
-  if (!filelist[0]) {
+  if (!filelist || !filelist[0]) {
     delete ctx;
     return;
   }

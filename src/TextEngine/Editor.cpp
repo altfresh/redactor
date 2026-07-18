@@ -513,6 +513,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
   case SDL_EVENT_TEXT_INPUT:
     if (!is_focused)
       return false;
+    if (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))
+      return false;
 
     Insert(event.text.text);
     return true;
