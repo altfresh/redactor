@@ -52,7 +52,8 @@ add_library(cJSON STATIC
 add_library(tree-sitter STATIC
   vendored/tree-sitter/lib/src/lib.c)
 target_include_directories(tree-sitter PRIVATE
-  vendored/tree-sitter/lib/include)
+  vendored/tree-sitter/lib/include
+  vendored/tree-sitter/lib/src)
 
 add_library(toml STATIC
   vendored/toml-c/toml.c)
@@ -71,6 +72,11 @@ set(SOURCES
   src/Terminal/_amalgam.cpp
 )
 
+if(EMSCRIPTEN)
+  set(CMAKE_EXECUTABLE_SUFFIX ".html")
+  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE STRING "" FORCE)
+endif()
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 add_executable(${PROJECT_NAME} ${SOURCES})
@@ -86,9 +92,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 # endif()
 
 if(EMSCRIPTEN)
-  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets")
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file redactor.toml")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets@assets")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../redactor.toml@redactor.toml")
 else()
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink

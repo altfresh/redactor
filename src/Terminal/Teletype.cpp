@@ -1,6 +1,8 @@
 #include "Teletype.hpp"
 #ifdef _WIN32
 #include "Teletype_Win32.cpp"
+#elif defined(__EMSCRIPTEN__)
+#include "Teletype_Wasm.cpp"
 #else
 #include "Teletype_Unix.cpp"
 #endif
