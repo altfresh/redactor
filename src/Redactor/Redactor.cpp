@@ -1001,26 +1001,53 @@ auto Redactor::Frame() -> SDL_AppResult
             ui.End();
           }
           if (this->GetEditor()) {
+            auto *editor = this->GetEditor();
             StatusBar status_bar(ui);
-            switch (this->GetEditor()->doc_info.line_ending) {
+
+            // Dirty status
+            if (editor->is_dirty) {
+              status_bar.Add("● Unsaved");
+            } else {
+              status_bar.Add("Saved");
+            }
+
+            // Line Endings
+            switch (editor->doc_info.line_ending) {
             case DocLineEndings::CR: status_bar.Add("CR"); break;
             case DocLineEndings::CRLF: status_bar.Add("CRLF"); break;
             case DocLineEndings::LF: status_bar.Add("LF"); break;
             case DocLineEndings::UNKNOWN: status_bar.Add("UNK"); break;
             }
 
-            switch (this->GetEditor()->doc_info.indent_style) {
+            // Indentation
+            switch (editor->doc_info.indent_style) {
             case DocIndentStyle::TABS:
               status_bar.Add("Tabs");
               break;
             case DocIndentStyle::SPACES:
-              status_bar.Add(TempStringBuf::Fmt("Spaces: %u", this->GetEditor()->doc_info.indent_size));
+              status_bar.Add(TempStringBuf::Fmt("Spaces: %u", editor->doc_info.indent_size));
               break;
             case DocIndentStyle::UNKNOWN:
               status_bar.Add("Unknown Indent");
               break;
             }
-            status_bar.Add(TempStringBuf::Fmt("%u:%u", this->GetEditor()->cursor_a.line+1, this->GetEditor()->cursor_a.column+1));
+
+            // Cursor & Selection Info
+            char sel_buf[64] = "";
+            if (editor->cursor_a.line != editor->cursor_b.line || editor->cursor_a.column != editor->cursor_b.column) {
+              BufferRange range = editor->buffer.NormalizeRange({editor->cursor_b, editor->cursor_a});
+              if (range.from.line == range.to.line) {
+                snprintf(sel_buf, sizeof(sel_buf), " (%d sel)", range.to.column - range.from.column);
+              } else {
+                snprintf(sel_buf, sizeof(sel_buf), " (%d lines sel)", range.to.line - range.from.line + 1);
+              }
+            }
+
+            status_bar.Add(TempStringBuf::Fmt("Ln %u/%u, Col %u%s",
+              (unsigned)(editor->cursor_a.line + 1),
+              (unsigned)editor->buffer.line_count,
+              (unsigned)(editor->cursor_a.column + 1),
+              sel_buf));
           }
         ui.End();
       ui.End();
