@@ -211,6 +211,41 @@ void _EdSkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
 }
 
 static
+bool _IsWordChar(int c) {
+  return std::isalnum((unsigned char)c) || c == '_';
+}
+
+static
+void _EdSelectWordAt(const Buffer &buffer, BufferCurs cursor, BufferCurs &out_start, BufferCurs &out_end)
+{
+  cursor = buffer.SanitizeCursor(cursor);
+  int current_c = buffer.GetChar(cursor);
+  bool is_word = _IsWordChar(current_c);
+
+  out_start = cursor;
+  while (out_start.column > 0) {
+    BufferCurs prev = buffer.MoveCursor(out_start, -1, 0);
+    if (prev.line != out_start.line) break;
+    int c = buffer.GetChar(prev);
+    if (_IsWordChar(c) != is_word) break;
+    out_start = prev;
+  }
+
+  out_end = cursor;
+  int line_len = buffer.LineLength(out_end.line);
+  while (out_end.column < line_len) {
+    int c = buffer.GetChar(out_end);
+    if (_IsWordChar(c) != is_word) break;
+    BufferCurs next = buffer.MoveCursor(out_end, 1, 0);
+    if (next.line != out_end.line) {
+      out_end = BufferCurs{ out_end.line, line_len };
+      break;
+    }
+    out_end = next;
+  }
+}
+
+static
 void _EdSelectAll(Editor &editor)
 {
   editor.cursor_a = editor.buffer.GetWholeRange().from;
@@ -575,8 +610,27 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     if (event.button.button == SDL_BUTTON_LEFT) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(res, {event.button.x, event.button.y});
-      cursor_a = result.cursor;
-      cursor_b = cursor_a;
+
+      if (event.button.clicks >= 3) {
+        // Triple-click: Select line
+        cursor_b = BufferCurs{ result.cursor.line, 0 };
+        if (result.cursor.line + 1 < (IZ)buffer.line_count) {
+          cursor_a = BufferCurs{ result.cursor.line + 1, 0 };
+        } else {
+          cursor_a = BufferCurs{ result.cursor.line, (int)buffer.LineLength(result.cursor.line) };
+        }
+      } else if (event.button.clicks == 2) {
+        // Double-click: Select word
+        _EdSelectWordAt(buffer, result.cursor, cursor_b, cursor_a);
+      } else if (SDL_GetModState() & SDL_KMOD_SHIFT) {
+        // Shift+Click: Extend selection from current anchor (cursor_b)
+        cursor_a = result.cursor;
+      } else {
+        // Single-click: Reset selection anchor to click position
+        cursor_a = result.cursor;
+        cursor_b = cursor_a;
+      }
+
       enable_completions = false;
       _EdFocusCursor(*this);
       return true;
