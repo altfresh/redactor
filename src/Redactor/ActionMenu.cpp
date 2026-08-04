@@ -14,7 +14,7 @@ ActionMenu::ActionMenu(UiBuilder &ui) : ui(ui)
 
   ui.BeginColumn();
   ui.SetID("action_menu_container");
-  ui.SetDims(ui.DimPx(400), ui.DimPx(300));
+  ui.SetDims(ui.DimPx(450), ui.DimAuto());
   ui.SetBorder(0x444444FF);
   ui.SetColor(0x333333FF);
 

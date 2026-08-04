@@ -1259,14 +1259,45 @@ auto Redactor::Frame() -> SDL_AppResult
 
     if (this->action_menu_open) {
       ActionMenu action_menu(ui);
-      action_menu.PutAction("Save", [this]() {
+      action_menu.PutAction("New File (Ctrl+N)", [this]() {
+        OpenFile(*this, "");
+      });
+      action_menu.PutAction("Open File... (Ctrl+O)", [this]() {
+        OpenFileDialog(*this);
+      });
+      action_menu.PutAction("Open Folder...", [this]() {
+        OpenFolderDialog(*this);
+      });
+      action_menu.PutAction("Save File (Ctrl+S)", [this]() {
         SaveFile(*this);
       });
-      action_menu.PutAction("Save As", [this]() {
+      action_menu.PutAction("Save As...", [this]() {
         SaveFileDialog(*this);
       });
-      action_menu.PutAction("Close", [this]() {
+      action_menu.PutAction("Find in File (Ctrl+F)", [this]() {
+        this->show_search = true;
+        this->search_buf[0] = '\0';
+        this->search_matches.clear();
+        this->search_match_index = 0;
+      });
+      action_menu.PutAction("Toggle Minimap (Ctrl+M)", [this]() {
+        this->show_minimap = !this->show_minimap;
+      });
+      action_menu.PutAction("Toggle Terminal", [this]() {
+        this->show_term = !this->show_term;
+      });
+      action_menu.PutAction("Toggle Sidebar", [this]() {
+        this->show_sidebar = !this->show_sidebar;
+      });
+      action_menu.PutAction("Close Tab (Ctrl+W)", [this]() {
         CloseTab(*this, this->editor_controller.selected_editor);
+      });
+      action_menu.PutAction("Exit Redactor (Ctrl+Q)", [this]() {
+        if (this->editor_controller.IsDirty()) {
+          this->unsaved_changes_exit = true;
+        } else {
+          this->quit = true;
+        }
       });
       this->action_menu_open = action_menu.open;
     }
