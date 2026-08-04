@@ -549,6 +549,10 @@ Redactor::~Redactor()
 auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 {
   if (event.type == SDL_EVENT_QUIT) {
+    if (this->editor_controller.IsDirty()) {
+      this->unsaved_changes_exit = true;
+      return SDL_APP_CONTINUE;
+    }
     return SDL_APP_SUCCESS;
   }
 
@@ -561,7 +565,13 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   constexpr F32 MIN_FRACTION = 0.10f;
   constexpr F32 MAX_FRACTION = 0.80f;
 
+  if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_TEXT_INPUT) {
+    SDL_HideCursor();
+  }
+
   if (event.type == SDL_EVENT_MOUSE_MOTION) {
+    SDL_ShowCursor();
+
     F32 mx = event.motion.x;
     F32 my = event.motion.y;
 
@@ -603,9 +613,13 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         && mx <= this->terminal_right_x;
 
       auto *editor = this->GetEditor();
+      bool on_minimap = editor && this->show_minimap && this->minimap_rect.w > 0
+        && mx >= this->minimap_rect.x && mx <= this->minimap_rect.x + this->minimap_rect.w
+        && my >= this->minimap_rect.y && my <= this->minimap_rect.y + this->minimap_rect.h;
       bool on_editor = editor
         && mx >= editor->rect.x && mx <= editor->rect.x + editor->rect.w
-        && my >= editor->rect.y && my <= editor->rect.y + editor->rect.h;
+        && my >= editor->rect.y && my <= editor->rect.y + editor->rect.h
+        && !on_minimap;
       bool on_terminal = this->show_term
         && mx >= this->terminal_left_x && mx <= this->terminal_right_x
         && my >= this->terminal_edge_y && my <= this->terminal_bottom_y;
@@ -711,6 +725,14 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_W && event.key.mod & SDL_KMOD_CTRL) {
     CloseTab(*this, this->editor_controller.selected_editor);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Q && event.key.mod & SDL_KMOD_CTRL) {
+    if (this->editor_controller.IsDirty()) {
+      this->unsaved_changes_exit = true;
+    } else {
+      return SDL_APP_SUCCESS;
+    }
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_P && event.key.mod & SDL_KMOD_CTRL) {
