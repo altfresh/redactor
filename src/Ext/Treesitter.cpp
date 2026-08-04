@@ -99,6 +99,12 @@ TreeSitter::TreeSitter(Language lang) {
   }
 
   auto file = FS::ReadRawFileString(path);
+  if (!file.has_value() && path.starts_with("../")) {
+    file = FS::ReadRawFileString(path.substr(3));
+  }
+  if (!file.has_value() && !path.starts_with("../")) {
+    file = FS::ReadRawFileString("../" + std::string(path));
+  }
   if (!file.has_value()) {
     Doctor::Fatal("Failed to open highlighter scheme");
   }
