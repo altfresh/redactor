@@ -356,7 +356,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::str
   }
 
   if (!file.has_value()) {
-    Doctor::Fatal("Failed to read file: %.*s", (int)filename.size(), filename.data());
+    throw std::runtime_error(std::string("Failed to read file: ") + std::string(filename));
   }
 
   this->doc_info = DocDetect(*file);

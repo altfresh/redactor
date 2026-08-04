@@ -29,6 +29,7 @@ static void OpenFile(Redactor &redactor, std::string_view file)
 static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
 {
   Redactor *redactor = (Redactor*)userdata;
+  if (!filelist) return;
 
   for (UZ i = 0; filelist[i]; i++) {
     OpenFile(*redactor, filelist[i]);
@@ -38,8 +39,9 @@ static void OpenFileCallback(void *userdata, const char *const *filelist, int fi
 static void SaveFileCallback(void *userdata, const char *const *filelist, int filter)
 {
   SaveFileContext *ctx = (SaveFileContext*)userdata;
+  if (!ctx) return;
 
-  if (!filelist[0]) {
+  if (!filelist || !filelist[0]) {
     delete ctx;
     return;
   }
