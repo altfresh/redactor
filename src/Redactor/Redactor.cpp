@@ -92,6 +92,34 @@ static void CloseTab(Redactor &redactor, IZ i)
   }
 }
 
+static void UpdateSearchMatches(Redactor &redactor)
+{
+  redactor.search_matches.clear();
+  redactor.search_match_index = 0;
+
+  auto *editor = redactor.GetEditor();
+  if (!editor || redactor.search_buf[0] == '\0') return;
+
+  std::string_view query = redactor.search_buf;
+  if (query.empty()) return;
+
+  for (IZ l = 0; l < (IZ)editor->buffer.line_count; l++) {
+    std::string_view line_text(editor->buffer.lines[l].data, editor->buffer.lines[l].size);
+    size_t pos = 0;
+    while ((pos = line_text.find(query, pos)) != std::string_view::npos) {
+      BufferCurs from = { (int)l, (int)pos };
+      BufferCurs to = { (int)l, (int)(pos + query.length()) };
+      redactor.search_matches.push_back({ from, to });
+      pos += query.length();
+    }
+  }
+
+  if (!redactor.search_matches.empty()) {
+    editor->cursor_b = redactor.search_matches[0].from;
+    editor->cursor_a = redactor.search_matches[0].to;
+  }
+}
+
 static void TryOpenFile(Redactor &redactor, std::string_view path)
 {
   try {
@@ -743,6 +771,58 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->show_minimap = !this->show_minimap;
   }
 
+  if (this->show_search) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->show_search = false;
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (!this->search_matches.empty()) {
+          if (event.key.mod & SDL_KMOD_SHIFT) {
+            if (this->search_match_index == 0) {
+              this->search_match_index = this->search_matches.size() - 1;
+            } else {
+              this->search_match_index--;
+            }
+          } else {
+            this->search_match_index = (this->search_match_index + 1) % this->search_matches.size();
+          }
+          auto *editor = this->GetEditor();
+          if (editor) {
+            auto m = this->search_matches[this->search_match_index];
+            editor->cursor_b = m.from;
+            editor->cursor_a = m.to;
+          }
+        }
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_BACKSPACE) {
+        size_t len = strlen(this->search_buf);
+        if (len > 0) {
+          this->search_buf[len - 1] = '\0';
+          UpdateSearchMatches(*this);
+        }
+        return SDL_APP_CONTINUE;
+      }
+    } else if (event.type == SDL_EVENT_TEXT_INPUT) {
+      size_t len = strlen(this->search_buf);
+      size_t add_len = strlen(event.text.text);
+      if (len + add_len < sizeof(this->search_buf) - 1) {
+        strcat(this->search_buf, event.text.text);
+        UpdateSearchMatches(*this);
+      }
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && event.key.mod & SDL_KMOD_CTRL) {
+    this->show_search = !this->show_search;
+    if (this->show_search) {
+      this->search_buf[0] = '\0';
+      this->search_matches.clear();
+      this->search_match_index = 0;
+    }
+  }
+
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_CTRL) {
     this->GetEditor()->Undo();
   }
@@ -1148,6 +1228,33 @@ auto Redactor::Frame() -> SDL_AppResult
         error_view.errors.erase(error_view.errors.begin());
         break;
       }
+    }
+
+    if (this->show_search) {
+      int window_w, window_h;
+      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+
+      ui.BeginScreen();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetPadding((window_w / scale) - 340, 10);
+        ui.BeginColumn();
+          ui.SetBorder(0x555555FF);
+          ui.SetColor(0x222222EE);
+          ui.SetPadding(8, 6);
+          ui.BeginRow();
+            ui.MediaText("font.ui", "Find:", 0xAAAAAAFF);
+            ui.InsertGap(8, 8);
+            std::string q_display = this->search_buf[0] ? this->search_buf : "Type to search...";
+            ui.MediaText("font.ui", q_display, this->search_buf[0] ? 0xFFFFFFFF : 0x888888FF);
+            ui.InsertGap(15, 15);
+            if (!this->search_matches.empty()) {
+              ui.MediaText("font.ui", TempStringBuf::Fmt("[%d/%d]", (int)this->search_match_index + 1, (int)this->search_matches.size()), 0x88FF88FF);
+            } else if (this->search_buf[0] != '\0') {
+              ui.MediaText("font.ui", "[No matches]", 0xFF8888FF);
+            }
+          ui.End();
+        ui.End();
+      ui.End();
     }
 
     if (this->action_menu_open) {

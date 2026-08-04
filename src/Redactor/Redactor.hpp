@@ -105,6 +105,11 @@ struct Redactor
   bool minimap_dragging=false;
   bool show_minimap=true;
 
+  bool show_search=false;
+  char search_buf[128]={0};
+  std::vector<BufferRange> search_matches;
+  IZ search_match_index=0;
+
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;
   auto Frame() -> SDL_AppResult;
