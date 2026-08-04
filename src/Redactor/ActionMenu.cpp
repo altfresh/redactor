@@ -20,7 +20,7 @@ ActionMenu::ActionMenu(UiBuilder &ui) : ui(ui)
 
 }
 
-auto ActionMenu::PutAction(std::string_view label, std::function<void()> callback) -> void
+auto ActionMenu::PutAction(std::string_view label, std::function<void()> callback, bool is_selected, bool execute) -> void
 {
   ui.BeginRow();
   ui.SetID(label);
@@ -28,11 +28,13 @@ auto ActionMenu::PutAction(std::string_view label, std::function<void()> callbac
   ui.SetBorder(0, 0x444444FF, 0, 0);
   ui.SetAlign(0.5, 0.5);
   ui.SetDims(ui.DimProp(1), ui.DimAuto());
-  ui.MediaText("font.ui", label, 0xFFFFFFFF);
-  if (ui.IsHovered()) {
-    ui.SetColor(0x444444FF);
+  if (is_selected || ui.IsHovered()) {
+    ui.SetColor(0x555555FF);
+  } else {
+    ui.SetColor(0x333333FF);
   }
-  if (ui.IsClicked()) {
+  ui.MediaText("font.ui", label, 0xFFFFFFFF);
+  if (ui.IsClicked() || (is_selected && execute)) {
     callback();
     open = false;
   }

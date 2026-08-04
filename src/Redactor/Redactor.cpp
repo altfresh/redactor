@@ -763,8 +763,44 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
+  if (this->action_menu_open) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->action_menu_open = false;
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_DOWN) {
+        this->action_menu_selected++;
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_UP) {
+        if (this->action_menu_selected > 0) {
+          this->action_menu_selected--;
+        }
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        this->action_menu_execute = true;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_P && event.key.mod & SDL_KMOD_CTRL) {
     this->action_menu_open = !this->action_menu_open;
+    if (this->action_menu_open) {
+      this->action_menu_selected = 0;
+      this->action_menu_execute = false;
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_PAGEDOWN || event.key.key == SDLK_TAB) && (event.key.mod & SDL_KMOD_CTRL)) {
+    if (!this->editor_controller.editors.empty()) {
+      if (event.key.mod & SDL_KMOD_SHIFT) {
+        this->editor_controller.selected_editor = (this->editor_controller.selected_editor > 0)
+          ? this->editor_controller.selected_editor - 1
+          : this->editor_controller.editors.size() - 1;
+      } else {
+        this->editor_controller.selected_editor = (this->editor_controller.selected_editor + 1) % this->editor_controller.editors.size();
+      }
+    }
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_M && event.key.mod & SDL_KMOD_CTRL) {
@@ -1259,46 +1295,43 @@ auto Redactor::Frame() -> SDL_AppResult
 
     if (this->action_menu_open) {
       ActionMenu action_menu(ui);
-      action_menu.PutAction("New File (Ctrl+N)", [this]() {
-        OpenFile(*this, "");
-      });
-      action_menu.PutAction("Open File... (Ctrl+O)", [this]() {
-        OpenFileDialog(*this);
-      });
-      action_menu.PutAction("Open Folder...", [this]() {
-        OpenFolderDialog(*this);
-      });
-      action_menu.PutAction("Save File (Ctrl+S)", [this]() {
-        SaveFile(*this);
-      });
-      action_menu.PutAction("Save As...", [this]() {
-        SaveFileDialog(*this);
-      });
-      action_menu.PutAction("Find in File (Ctrl+F)", [this]() {
+      IZ item_idx = 0;
+      bool exec_trigger = this->action_menu_execute;
+      this->action_menu_execute = false;
+
+      auto add_act = [&](std::string_view label, std::function<void()> cb) {
+        bool is_sel = (item_idx == this->action_menu_selected);
+        action_menu.PutAction(label, cb, is_sel, exec_trigger);
+        item_idx++;
+      };
+
+      add_act("New File (Ctrl+N)", [this]() { OpenFile(*this, ""); });
+      add_act("Open File... (Ctrl+O)", [this]() { OpenFileDialog(*this); });
+      add_act("Open Folder...", [this]() { OpenFolderDialog(*this); });
+      add_act("Save File (Ctrl+S)", [this]() { SaveFile(*this); });
+      add_act("Save As...", [this]() { SaveFileDialog(*this); });
+      add_act("Find in File (Ctrl+F)", [this]() {
         this->show_search = true;
         this->search_buf[0] = '\0';
         this->search_matches.clear();
         this->search_match_index = 0;
       });
-      action_menu.PutAction("Toggle Minimap (Ctrl+M)", [this]() {
-        this->show_minimap = !this->show_minimap;
-      });
-      action_menu.PutAction("Toggle Terminal", [this]() {
-        this->show_term = !this->show_term;
-      });
-      action_menu.PutAction("Toggle Sidebar", [this]() {
-        this->show_sidebar = !this->show_sidebar;
-      });
-      action_menu.PutAction("Close Tab (Ctrl+W)", [this]() {
-        CloseTab(*this, this->editor_controller.selected_editor);
-      });
-      action_menu.PutAction("Exit Redactor (Ctrl+Q)", [this]() {
+      add_act("Toggle Minimap (Ctrl+M)", [this]() { this->show_minimap = !this->show_minimap; });
+      add_act("Toggle Terminal", [this]() { this->show_term = !this->show_term; });
+      add_act("Toggle Sidebar", [this]() { this->show_sidebar = !this->show_sidebar; });
+      add_act("Close Tab (Ctrl+W)", [this]() { CloseTab(*this, this->editor_controller.selected_editor); });
+      add_act("Exit Redactor (Ctrl+Q)", [this]() {
         if (this->editor_controller.IsDirty()) {
           this->unsaved_changes_exit = true;
         } else {
           this->quit = true;
         }
       });
+
+      if (this->action_menu_selected >= item_idx) {
+        this->action_menu_selected = item_idx > 0 ? item_idx - 1 : 0;
+      }
+
       this->action_menu_open = action_menu.open;
     }
     ui.End();

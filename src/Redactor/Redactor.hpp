@@ -97,6 +97,8 @@ struct Redactor
   bool unsaved_changes_exit=false;
   bool context_menu_open=false;
   bool action_menu_open=false;
+  IZ action_menu_selected=0;
+  bool action_menu_execute=false;
   Vector2f context_menu_pos=Vector2f{0, 0};
 
   CmdBuf cmd_buf;
