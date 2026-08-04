@@ -83,6 +83,10 @@ else()
       "${CMAKE_SOURCE_DIR}/extensions" "${CMAKE_BINARY_DIR}/extensions"
   )
   execute_process(
+    COMMAND ${CMAKE_COMMAND} -E create_symlink
+      "${CMAKE_BINARY_DIR}/compile_commands.json" "${CMAKE_SOURCE_DIR}/compile_commands.json"
+  )
+  execute_process(
     COMMAND ${CMAKE_COMMAND} -E copy
       "${CMAKE_SOURCE_DIR}/redactor.toml" "${CMAKE_BINARY_DIR}/redactor.toml"
   )
