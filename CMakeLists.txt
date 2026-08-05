@@ -25,10 +25,26 @@ add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/xdiff EXCLUDE_FROM_ALL)
 
-# SDL3, SDL3_ttf, SDL3_image: use system packages
-find_package(SDL3 REQUIRED CONFIG)
-find_package(SDL3_ttf REQUIRED CONFIG)
-find_package(SDL3_image REQUIRED CONFIG)
+# SDL3, SDL3_ttf, SDL3_image: use system packages or fallback to vendored
+find_package(SDL3 CONFIG)
+find_package(SDL3_ttf CONFIG)
+find_package(SDL3_image CONFIG)
+
+if(NOT SDL3_FOUND)
+  add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
+endif()
+if(NOT SDL3_ttf_FOUND)
+  set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
+  add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
+endif()
+if(NOT SDL3_image_FOUND)
+  set(SDLIMAGE_VENDORED ON CACHE BOOL "" FORCE)
+  set(SDLIMAGE_AVIF OFF CACHE BOOL "" FORCE)
+  set(SDLIMAGE_BMP OFF CACHE BOOL "" FORCE)
+  set(SDLIMAGE_JPEG OFF CACHE BOOL "" FORCE)
+  set(SDLIMAGE_WEBP OFF CACHE BOOL "" FORCE)
+  add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
+endif()
 
 add_library(cJSON STATIC
   vendored/cJSON/cJSON.c)
@@ -36,7 +52,8 @@ add_library(cJSON STATIC
 add_library(tree-sitter STATIC
   vendored/tree-sitter/lib/src/lib.c)
 target_include_directories(tree-sitter PRIVATE
-  vendored/tree-sitter/lib/include)
+  vendored/tree-sitter/lib/include
+  vendored/tree-sitter/lib/src)
 
 add_library(toml STATIC
   vendored/toml-c/toml.c)
@@ -55,6 +72,11 @@ set(SOURCES
   src/Terminal/_amalgam.cpp
 )
 
+if(EMSCRIPTEN)
+  set(CMAKE_EXECUTABLE_SUFFIX ".html")
+  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE STRING "" FORCE)
+endif()
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 add_executable(${PROJECT_NAME} ${SOURCES})
@@ -70,9 +92,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 # endif()
 
 if(EMSCRIPTEN)
-  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets")
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file redactor.toml")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets@assets")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../redactor.toml@redactor.toml")
 else()
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink

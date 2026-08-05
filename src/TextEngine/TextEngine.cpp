@@ -206,6 +206,8 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   auto style_cursor           = this->hl.GetOr(this->hl.Map("editor.cursor"), { 0x8888FFFF });
   auto style_cursor_unfocused = this->hl.GetOr(this->hl.Map("editor.cursor_unfocused"), { 0x444444FF });
   auto style_line_highlight   = this->hl.GetOr(this->hl.Map("editor.line_highlight"), { 0x555555FF });
+  auto style_scrollbar_track  = this->hl.GetOr(this->hl.Map("editor.scrollbar.track"), { 0xFFFFFF22 });
+  auto style_scrollbar_thumb  = this->hl.GetOr(this->hl.Map("editor.scrollbar.thumb"), { 0xFFFFFF66 });
 
   // -- Full view clip for current-line highlight and gutter --
   gfx.BeginClip(this->view_box);
@@ -294,7 +296,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   F32 max_line_w = this->MaxLineWidth(res);
   F32 text_area_w = draw_info.text_view_box.w;
   if (max_line_w > text_area_w) {
-    F32 scrollbar_h = 4;
+    F32 scrollbar_h = 8.0f;
     F32 scrollbar_y = draw_info.text_view_box.y + draw_info.text_view_box.h - scrollbar_h;
     F32 content_w = max_line_w + text_area_w * 0.1f;
     F32 thumb_w = Math::Max(text_area_w * (text_area_w / content_w), 20.0f);
@@ -302,9 +304,9 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     F32 thumb_x = draw_info.text_view_box.x + (text_area_w - thumb_w) * (scroll_x / max_scroll);
 
     // Track
-    gfx.AddRect(0xFFFFFF11, {draw_info.text_view_box.x, scrollbar_y, text_area_w, scrollbar_h});
+    gfx.AddRect(style_scrollbar_track.color, {draw_info.text_view_box.x, scrollbar_y, text_area_w, scrollbar_h});
     // Thumb
-    gfx.AddRect(0xFFFFFF44, {thumb_x, scrollbar_y, thumb_w, scrollbar_h});
+    gfx.AddRect(style_scrollbar_thumb.color, {thumb_x, scrollbar_y, thumb_w, scrollbar_h});
   }
 
   gfx.EndClip();
