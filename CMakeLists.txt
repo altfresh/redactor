@@ -143,6 +143,8 @@ add_executable(unit_tests
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
   src/Terminal/TermColor.cpp
+  src/Terminal/TerminalKey.cpp
+  src/Terminal/VtWindow.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src
