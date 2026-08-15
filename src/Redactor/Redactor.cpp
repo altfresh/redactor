@@ -13,6 +13,8 @@
 #include "UI/Layout.hpp"
 #include "Button.hpp"
 #include "TextEngine/Minimap.hpp"
+#include "TextEngine/Diff.hpp"
+#include "TextEngine/DiffVis.hpp"
 #include <string_view>
 
 struct SaveFileContext
@@ -1320,6 +1322,38 @@ auto Redactor::Frame() -> SDL_AppResult
       add_act("Open Folder...", [this]() { OpenFolderDialog(*this); });
       add_act("Save File (Ctrl+S)", [this]() { SaveFile(*this); });
       add_act("Save As...", [this]() { SaveFileDialog(*this); });
+      add_act("View File Diff (Changes vs Disk)", [this]() {
+        auto *editor = this->GetEditor();
+        if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
+          auto disk_content = FS::ReadRawFileString(editor->file_target.filename);
+          if (disk_content.has_value()) {
+            std::string current_content = editor->buffer.GetRange(editor->buffer.GetWholeRange());
+            std::string diff_str = DiffComputeUnified(*disk_content, current_content,
+              editor->file_target.filename + " (disk)",
+              editor->file_target.filename + " (working)");
+            if (diff_str.empty()) {
+              this->error_view.Error("Diff", "No differences found between buffer and disk file.");
+            } else {
+              try {
+                auto diff = DiffParse(diff_str);
+                auto [buf, ds] = DiffVisualize(diff);
+                auto diff_editor = std::make_unique<Editor>(*this->lsp_service, this->hl, this->res.pack);
+                diff_editor->is_diff = true;
+                diff_editor->buffer = std::move(buf);
+                diff_editor->diff_segments = ds;
+                diff_editor->file_target.is_file = true;
+                diff_editor->file_target.filename = editor->file_target.filename + ".diff";
+                diff_editor->is_dirty = false;
+                diff_editor->Focus();
+                this->editor_controller.editors.push_back(std::move(diff_editor));
+                this->editor_controller.selected_editor = this->editor_controller.editors.size() - 1;
+              } catch (const std::exception &e) {
+                this->error_view.Error("Diff Error", e.what());
+              }
+            }
+          }
+        }
+      });
       add_act("Find in File (Ctrl+F)", [this]() {
         this->show_search = true;
         this->search_buf[0] = '\0';
