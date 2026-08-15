@@ -121,12 +121,84 @@ void test_parse_hex()
   std::cout << "  ParseHex safety checks passed successfully." << std::endl;
 }
 
+#include "Terminal/TerminalKey.hpp"
+
+void test_terminal_keys()
+{
+  std::cout << "Running test_terminal_keys..." << std::endl;
+
+  SDL_KeyboardEvent ev{};
+  ev.type = SDL_EVENT_KEY_DOWN;
+
+  // Test Ctrl+C -> \x03
+  ev.key = SDLK_C;
+  ev.mod = SDL_KMOD_CTRL;
+  assert(TerminalKey::Translate(ev) == "\x03");
+
+  // Test Ctrl+A -> \x01
+  ev.key = SDLK_A;
+  ev.mod = SDL_KMOD_CTRL;
+  assert(TerminalKey::Translate(ev) == "\x01");
+
+  // Test Ctrl+Z -> \x1a
+  ev.key = SDLK_Z;
+  ev.mod = SDL_KMOD_CTRL;
+  assert(TerminalKey::Translate(ev) == "\x1a");
+
+  // Test Unmodified Navigation
+  ev.mod = 0;
+  ev.key = SDLK_UP;
+  assert(TerminalKey::Translate(ev) == "\x1b[A");
+  ev.key = SDLK_DOWN;
+  assert(TerminalKey::Translate(ev) == "\x1b[B");
+  ev.key = SDLK_HOME;
+  assert(TerminalKey::Translate(ev) == "\x1b[H");
+  ev.key = SDLK_END;
+  assert(TerminalKey::Translate(ev) == "\x1b[F");
+  ev.key = SDLK_DELETE;
+  assert(TerminalKey::Translate(ev) == "\x1b[3~");
+
+  // Test Modified Navigation (Ctrl+Up -> \x1b[1;5A, Shift+Down -> \x1b[1;2B, Alt+Left -> \x1b[1;3D)
+  ev.key = SDLK_UP;
+  ev.mod = SDL_KMOD_CTRL;
+  assert(TerminalKey::Translate(ev) == "\x1b[1;5A");
+
+  ev.key = SDLK_DOWN;
+  ev.mod = SDL_KMOD_SHIFT;
+  assert(TerminalKey::Translate(ev) == "\x1b[1;2B");
+
+  ev.key = SDLK_LEFT;
+  ev.mod = SDL_KMOD_ALT;
+  assert(TerminalKey::Translate(ev) == "\x1b[1;3D");
+
+  // Test Function Keys
+  ev.mod = 0;
+  ev.key = SDLK_F1;
+  assert(TerminalKey::Translate(ev) == "\x1bOP");
+  ev.key = SDLK_F5;
+  assert(TerminalKey::Translate(ev) == "\x1b[15~");
+  ev.key = SDLK_F12;
+  assert(TerminalKey::Translate(ev) == "\x1b[24~");
+
+  // Test Alt+Key combinations
+  ev.key = SDLK_F;
+  ev.mod = SDL_KMOD_ALT;
+  assert(TerminalKey::Translate(ev) == "\x1b" "f");
+
+  ev.key = SDLK_BACKSPACE;
+  ev.mod = SDL_KMOD_ALT;
+  assert(TerminalKey::Translate(ev) == "\x1b\b");
+
+  std::cout << "  Terminal extended key mapping checks passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
     test_strbuf();
     test_temp_string_buf();
     test_parse_hex();
+    test_terminal_keys();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {
