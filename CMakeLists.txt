@@ -149,6 +149,7 @@ add_executable(unit_tests
   src/TextEngine/Buffer.cpp
   src/TextEngine/Diff.cpp
   src/TextEngine/DiffVis.cpp
+  src/Redactor/GitService.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src

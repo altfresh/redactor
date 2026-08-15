@@ -400,6 +400,34 @@ void test_diff()
   std::cout << "  Diff tests passed successfully." << std::endl;
 }
 
+#include "Redactor/GitService.hpp"
+
+void test_git_service()
+{
+  std::cout << "Running test_git_service..." << std::endl;
+
+  // 1. Detect current repository
+  auto repo = GitService::DetectRepo(".");
+  assert(repo.has_value());
+  assert(!repo->empty());
+
+  // 2. Query repo info
+  GitRepoInfo info = GitService::GetRepoInfo(*repo);
+  assert(info.is_repo);
+  assert(!info.current_branch.empty());
+  assert(!info.branches.empty());
+  assert(!info.recent_commits.empty());
+
+  // 3. Verify commit info formatting
+  const auto &c = info.recent_commits[0];
+  assert(!c.hash.empty());
+  assert(!c.short_hash.empty());
+  assert(!c.author.empty());
+  assert(!c.summary.empty());
+
+  std::cout << "  Git service tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -409,6 +437,7 @@ int main()
     test_terminal_keys();
     test_vt_sequences();
     test_diff();
+    test_git_service();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {
