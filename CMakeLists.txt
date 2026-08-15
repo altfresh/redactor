@@ -143,6 +143,9 @@ add_executable(unit_tests
   src/Basics/FS.cpp
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
+  src/Ext/Treesitter.cpp
+  src/TextEngine/Buffer.cpp
+  src/TextEngine/Segmenter.cpp
   src/Terminal/TermColor.cpp
   src/Terminal/TerminalKey.cpp
   src/Terminal/VtWindow.cpp
