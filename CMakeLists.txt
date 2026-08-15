@@ -92,6 +92,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
+  vendored/xdiff
 )
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
@@ -153,12 +154,19 @@ add_executable(unit_tests
   src/TextEngine/Buffer.cpp
   src/TextEngine/Segmenter.cpp
   src/Terminal/TermColor.cpp
+  src/Terminal/TerminalKey.cpp
+  src/Terminal/VtWindow.cpp
+  src/TextEngine/Buffer.cpp
+  src/TextEngine/Diff.cpp
+  src/TextEngine/DiffVis.cpp
+  src/Redactor/GitService.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
+  vendored/xdiff
 )
 if (USE_ASAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)

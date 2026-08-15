@@ -1,3 +1,4 @@
+#include "TerminalKey.cpp"
 #include "Teletype.cpp"
 #include "TerminalUI.cpp"
 #include "VtWindow.cpp"

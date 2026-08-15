@@ -50,3 +50,5 @@ struct DiffParsed
 };
 
 auto DiffParse(std::string_view diff) -> DiffParsed;
+auto DiffComputeUnified(std::string_view text_a, std::string_view text_b, std::string_view file_a = "a", std::string_view file_b = "b", long ctxlen = 3) -> std::string;
+auto DiffCompute(std::string_view text_a, std::string_view text_b, std::string_view file_a = "a", std::string_view file_b = "b", long ctxlen = 3) -> DiffParsed;
