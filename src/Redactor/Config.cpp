@@ -7,17 +7,21 @@
 #include "Basics/Defer.hpp"
 #include <cstdlib>
 #include <optional>
+#include <cstring>
 
-static
-std::optional<Rgba> ParseHex(std::string_view hex)
+auto Config::ParseHex(std::string_view hex) -> std::optional<Rgba>
 {
-  if (hex.length() != 7) {
+  if (hex.length() != 7 || hex[0] != '#') {
     return std::nullopt;
   }
 
+  char buf[7];
+  memcpy(buf, hex.data() + 1, 6);
+  buf[6] = '\0';
+
   char *end;
-  long n = strtoul(hex.substr(1).data(), &end, 16);
-  if (*end) {
+  long n = strtoul(buf, &end, 16);
+  if (end != buf + 6) {
     return std::nullopt;
   }
 

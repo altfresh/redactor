@@ -3,6 +3,8 @@
 #include <cstdarg>
 #include <string_view>
 #include <cassert>
+#include <stdexcept>
+#include <cstring>
 
 struct TempStringBuf
 {
@@ -18,7 +20,7 @@ struct TempStringBuf
   TempStringBuf(std::string_view data)
   {
     if (data.size() > sizeof(this->data)-1) {
-      assert(false && "Too much data");
+      throw std::runtime_error("Too much data in TempStringBuf");
     }
     memcpy(this->data, data.data(), data.size());
     this->data[data.size()] = 0;

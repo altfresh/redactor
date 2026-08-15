@@ -87,9 +87,16 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/tree-sitter/lib/include
 )
 
-# if (CMAKE_BUILD_TYPE STREQUAL "Debug")
-#   target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
-# endif()
+option(USE_ASAN "Enable AddressSanitizer" OFF)
+option(USE_TSAN "Enable ThreadSanitizer" OFF)
+
+if (USE_ASAN)
+  target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+  target_link_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
+elseif (USE_TSAN)
+  target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=thread)
+  target_link_options(${PROJECT_NAME} PRIVATE -fsanitize=thread)
+endif()
 
 if(EMSCRIPTEN)
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets@assets")
@@ -125,4 +132,34 @@ if(WIN32)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
+endif()
+
+add_executable(unit_tests
+  tests/unit_tests.cpp
+  src/Basics/StrBuf.cpp
+  src/Basics/StrBuilder.cpp
+  src/Basics/ScratchArena.cpp
+  src/Basics/FS.cpp
+  src/Doctor/Doctor.cpp
+  src/Ext/HighlightScopes.cpp
+  src/Terminal/TermColor.cpp
+)
+target_include_directories(unit_tests PRIVATE
+  src
+  vendored/toml-c
+  vendored/cJSON
+  vendored/tree-sitter/lib/include
+)
+if (USE_ASAN)
+  target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+  target_link_options(unit_tests PRIVATE -fsanitize=address)
+elseif (USE_TSAN)
+  target_compile_options(unit_tests PRIVATE -fsanitize=thread)
+  target_link_options(unit_tests PRIVATE -fsanitize=thread)
+endif()
+
+if(WIN32)
+  target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES})
+else()
+  target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES} m)
 endif()
