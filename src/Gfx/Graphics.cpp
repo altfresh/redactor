@@ -219,10 +219,14 @@ void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
     if (command->type == GfxCmd::Type::TEXT) {
       TTF_Font *font = Res->GetFont(command->resource_path);
       if (font != nullptr) {
-        int w;
+        int w = 0;
         TTF_MeasureString(font, command->text.data(), command->text.size(), 0, &w, NULL);
-        command->rect.w = w+5;
-        command->rect.h = TTF_GetFontSize(font)+5;
+        if (command->rect.w <= 0.0f || (F32)w > command->rect.w) {
+          command->rect.w = (F32)w;
+        }
+        if (command->rect.h <= 0.0f) {
+          command->rect.h = (F32)TTF_GetFontHeight(font);
+        }
       }
     }
 
@@ -233,11 +237,11 @@ void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
       hash = Fnv64::Hash(hash, command->rect.y);
       hash = Fnv64::Hash(hash, command->rect.w);
       hash = Fnv64::Hash(hash, command->rect.h);
-      cache.AddCommand(hash, {0, 0, 10000, 10000});
+      cache.AddCommand(hash, {0, 0, (F32)cache.cells_x * 256.0f, (F32)cache.cells_y * 256.0f});
     } else if (command->type == GfxCmd::Type::UNCLIP) {
       U64 hash = Fnv64::HashInit();
       hash = Fnv64::Hash(hash, command->type);
-      cache.AddCommand(hash, {0, 0, 10000, 10000});
+      cache.AddCommand(hash, {0, 0, (F32)cache.cells_x * 256.0f, (F32)cache.cells_y * 256.0f});
     } else {
       U64 hash = Fnv64::HashInit();
       hash = Fnv64::Hash(hash, command->type);
