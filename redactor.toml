@@ -37,6 +37,12 @@ enabled_contexts = [
 "editor.scope.constant"      = "#FF7777"
 "editor.scope.string"        = "#FFFF77"
 "editor.scope.variable"      = "#FFFF77"
+"editor.scope.comment"       = "#888888"
+
+"editor.scope.tag"                   = "#FF7777"
+"editor.scope.tag.error"             = "#FF3333"
+"editor.scope.attribute"             = "#77FFFF"
+"editor.scope.punctuation.bracket"   = "#AAAAAA"
 
 "editor.scope.text.title"            = "#FF7777"
 "editor.scope.text.literal"          = "#75e15c"

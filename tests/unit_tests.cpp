@@ -175,6 +175,42 @@ void test_treesitter_sync_edits()
   std::cout << "  TreeSitter incremental edit synchronization tests passed successfully." << std::endl;
 }
 
+void test_html_highlighting()
+{
+  std::cout << "Running test_html_highlighting..." << std::endl;
+
+  HighlightScopes hl;
+  hl.Register("editor.scope.tag", {0xFF7777FF});
+  hl.Register("editor.scope.attribute", {0x77FFFFFF});
+  hl.Register("editor.scope.string", {0xFFFF77FF});
+  hl.Register("editor.scope.comment", {0x888888FF});
+
+  TreeSitter ts(TreeSitter::Language::HTML);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "<!DOCTYPE html>\n<html>\n<head>\n  <title>Test</title>\n</head>\n<body>\n  <div id=\"app\" class=\"main\">\n    <!-- greeting -->\n    <h1>Hello World</h1>\n  </div>\n</body>\n</html>\n");
+
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+
+  auto segments = ts.GetSegments();
+  assert(!segments.empty());
+
+  bool found_tag_color = false;
+  bool found_attribute_color = false;
+  for (const auto &line : segments) {
+    for (const auto &seg : line.segments) {
+      if (seg.color == 0xFF7777FF) found_tag_color = true;
+      if (seg.color == 0x77FFFFFF) found_attribute_color = true;
+    }
+  }
+
+  assert(found_tag_color);
+  assert(found_attribute_color);
+
+  std::cout << "  HTML highlighting tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -182,6 +218,7 @@ int main()
     test_temp_string_buf();
     test_parse_hex();
     test_treesitter_sync_edits();
+    test_html_highlighting();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

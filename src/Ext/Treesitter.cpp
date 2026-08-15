@@ -12,6 +12,8 @@ extern "C"
 const TSLanguage *tree_sitter_cpp(void);
 extern "C" 
 const TSLanguage *tree_sitter_markdown(void);
+extern "C"
+const TSLanguage *tree_sitter_html(void);
 
 
 static
@@ -90,7 +92,7 @@ TreeSitter::TreeSitter(Language lang) {
       break;
     case Language::HTML:
       path = "../extensions/treesitter/html/highlights.scm";  
-      ts_parser_set_language(parser, tree_sitter_markdown());
+      ts_parser_set_language(parser, tree_sitter_html());
       break;
     default:
       path = "../extensions/treesitter/markdown/highlights.scm";  
