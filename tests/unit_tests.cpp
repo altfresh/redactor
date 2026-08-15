@@ -322,6 +322,84 @@ void test_vt_sequences()
   std::cout << "  VT sequence handler tests passed successfully." << std::endl;
 }
 
+#include "TextEngine/Diff.hpp"
+#include "TextEngine/DiffVis.hpp"
+
+void test_diff()
+{
+  std::cout << "Running test_diff..." << std::endl;
+
+  // 1. Compute diff between two simple strings
+  std::string a = "apple\nbanana\ncherry\n";
+  std::string b = "apple\nblueberry\ncherry\ndate\n";
+
+  std::string unified = DiffComputeUnified(a, b, "fruits_old.txt", "fruits_new.txt");
+  assert(!unified.empty());
+  assert(unified.find("--- fruits_old.txt") != std::string::npos);
+  assert(unified.find("+++ fruits_new.txt") != std::string::npos);
+  assert(unified.find("-banana") != std::string::npos);
+  assert(unified.find("+blueberry") != std::string::npos);
+  assert(unified.find("+date") != std::string::npos);
+
+  // 2. Parse computed diff
+  DiffParsed parsed = DiffParse(unified);
+  assert(parsed.file_a == "fruits_old.txt");
+  assert(parsed.file_b == "fruits_new.txt");
+  assert(parsed.diff.size() == 1); // 1 hunk
+
+  // Verify hunk lines
+  bool found_rem_banana = false;
+  bool found_add_blueberry = false;
+  bool found_add_date = false;
+
+  for (const auto &line : parsed.diff[0].lines) {
+    if (line.kind == DiffLine::Kind::REMOVE && line.value == "banana") found_rem_banana = true;
+    if (line.kind == DiffLine::Kind::ADD && line.value == "blueberry") found_add_blueberry = true;
+    if (line.kind == DiffLine::Kind::ADD && line.value == "date") found_add_date = true;
+  }
+  assert(found_rem_banana);
+  assert(found_add_blueberry);
+  assert(found_add_date);
+
+  // 3. DiffCompute direct function
+  DiffParsed direct_parsed = DiffCompute(a, b, "a.txt", "b.txt");
+  assert(direct_parsed.file_a == "a.txt");
+  assert(direct_parsed.file_b == "b.txt");
+  assert(!direct_parsed.diff.empty());
+
+  // 4. Test git-style multi-line header diff parsing
+  std::string git_patch =
+    "diff --git a/src/main.cpp b/src/main.cpp\n"
+    "index e69de29..4b825dc 100644\n"
+    "--- a/src/main.cpp\n"
+    "+++ b/src/main.cpp\n"
+    "@@ -1,3 +1,4 @@\n"
+    " #include <iostream>\n"
+    "-int old_func();\n"
+    "+int new_func();\n"
+    "+int extra_func();\n"
+    " return 0;\n";
+
+  DiffParsed git_parsed = DiffParse(git_patch);
+  assert(git_parsed.file_a == "a/src/main.cpp");
+  assert(git_parsed.file_b == "b/src/main.cpp");
+  assert(git_parsed.diff.size() == 1);
+  assert(git_parsed.diff[0].lines.size() == 5);
+
+  // 5. Test DiffVisualize
+  auto [diff_buf, text_lines] = DiffVisualize(git_parsed);
+  assert(diff_buf.line_count > 0);
+  assert(text_lines.size() == diff_buf.line_count);
+  assert(text_lines[0].style == TextLine::Style::FILE);
+
+  // 6. Test identical inputs produce empty diff
+  std::string same = "line1\nline2\n";
+  std::string empty_unified = DiffComputeUnified(same, same);
+  assert(empty_unified.empty());
+
+  std::cout << "  Diff tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -330,6 +408,7 @@ int main()
     test_parse_hex();
     test_terminal_keys();
     test_vt_sequences();
+    test_diff();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

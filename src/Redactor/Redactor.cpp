@@ -550,8 +550,6 @@ Redactor::Redactor(std::span<char*> args)
   this->cursor_ns_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
   this->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
 
-  auto diff = FS::ReadRawFileString("test_diff.diff");
-
   Doctor::LogInfo("argc: %d", args.size());
 
   if (args.size() == 2) {
