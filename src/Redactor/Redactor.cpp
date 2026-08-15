@@ -13,6 +13,8 @@
 #include "UI/Layout.hpp"
 #include "Button.hpp"
 #include "TextEngine/Minimap.hpp"
+#include "TextEngine/Diff.hpp"
+#include "TextEngine/DiffVis.hpp"
 #include <string_view>
 
 struct SaveFileContext
@@ -386,6 +388,151 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       ui.End();
     }
     break;
+  case SidebarViewKind::GIT:
+    {
+      ui.SetPadding(10, 10);
+      std::string search_dir = ".";
+      if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+        search_dir = redactor.file_tree->GetRoot()->path.string();
+      }
+      auto repo_opt = GitService::DetectRepo(search_dir);
+      if (!repo_opt.has_value()) {
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.MediaText("font.ui", "Not a git repository", 0xAAAAAAFF);
+        ui.End();
+      } else {
+        std::string repo_root = *repo_opt;
+        redactor.git_info = GitService::GetRepoInfo(repo_root);
+
+        // Branch header and Stage All button
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(4, 4);
+          ui.MediaText("font.ui", TempStringBuf::Fmt("Branch: %s", redactor.git_info.current_branch.c_str()), 0x88CCFFFF);
+          ui.Spring(1);
+          if (Button(ui, "Stage All")) {
+            GitService::StageAll(repo_root);
+            redactor.git_info = GitService::GetRepoInfo(repo_root);
+          }
+        ui.End();
+
+        // Commit box
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(4, 4);
+          ui.BeginRow();
+            ui.SetID("git_commit_box");
+            ui.SetDims(ui.DimProp(1), ui.DimPx(28));
+            ui.SetBorder(0x444444FF);
+            ui.SetColor(0x222222FF);
+            ui.SetPadding(4, 4);
+            if (redactor.git_commit_buf[0] != '\0') {
+              ui.MediaText("font.ui", redactor.git_commit_buf, 0xFFFFFFFF);
+            } else {
+              ui.MediaText("font.ui", "Commit message...", 0x777777FF);
+            }
+            if (ui.IsClicked()) {
+              redactor.git_commit_input_active = true;
+            }
+          ui.End();
+
+          ui.BeginRow();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetPadding(0, 4);
+            if (Button(ui, "Commit")) {
+              if (redactor.git_commit_buf[0] != '\0') {
+                GitService::Commit(repo_root, redactor.git_commit_buf);
+                redactor.git_commit_buf[0] = '\0';
+                redactor.git_commit_input_active = false;
+                redactor.git_info = GitService::GetRepoInfo(repo_root);
+              }
+            }
+          ui.End();
+        ui.End();
+
+        // Changed files list
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(0, 6);
+          ui.MediaText("font.ui", "Changes:", 0xFFFFFFFF);
+        ui.End();
+
+        if (redactor.git_info.status_files.empty()) {
+          ui.BeginRow();
+            ui.SetPadding(4, 2);
+            ui.MediaText("font.ui", "Working tree clean", 0x88FF88FF);
+          ui.End();
+        } else {
+          for (auto &st : redactor.git_info.status_files) {
+            ui.BeginRow();
+              ui.SetID(st.path + (st.is_staged ? "_staged" : "_unstaged"));
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              ui.SetPadding(4, 2);
+              if (ui.IsHovered()) ui.SetColor(0x444444FF);
+
+              const char *prefix = st.is_staged ? "[S]" : "[U]";
+              Rgba color = st.is_staged ? 0x88FF88FF : (st.state == GitFileStatus::State::UNTRACKED ? 0xFF8888FF : 0xFFFF88FF);
+              ui.MediaText("font.ui", prefix, color);
+              ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+              ui.MediaText("font.ui", st.path, 0xFFFFFFFF);
+              ui.Spring(1);
+
+              if (Button(ui, st.is_staged ? "-" : "+")) {
+                if (st.is_staged) {
+                  GitService::UnstageFile(repo_root, st.path);
+                } else {
+                  GitService::StageFile(repo_root, st.path);
+                }
+                redactor.git_info = GitService::GetRepoInfo(repo_root);
+              }
+              if (Button(ui, "Diff")) {
+                std::string file_diff = GitService::GetFileDiff(repo_root, st.path, st.is_staged);
+                if (!file_diff.empty()) {
+                  try {
+                    auto parsed = DiffParse(file_diff);
+                    auto [buf, ds] = DiffVisualize(parsed);
+                    auto diff_ed = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack);
+                    diff_ed->is_diff = true;
+                    diff_ed->buffer = std::move(buf);
+                    diff_ed->diff_segments = ds;
+                    diff_ed->file_target.is_file = true;
+                    diff_ed->file_target.filename = st.path + ".diff";
+                    diff_ed->Focus();
+                    redactor.editor_controller.editors.push_back(std::move(diff_ed));
+                    redactor.editor_controller.selected_editor = redactor.editor_controller.editors.size() - 1;
+                  } catch (const std::exception &e) {
+                    redactor.error_view.Error("Diff Error", e.what());
+                  }
+                }
+              }
+            ui.End();
+          }
+        }
+
+        // Recent commits list
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(0, 8);
+          ui.MediaText("font.ui", "History:", 0xFFFFFFFF);
+        ui.End();
+
+        for (auto &c : redactor.git_info.recent_commits) {
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetPadding(4, 2);
+            ui.SetBorder(0, 0x444444FF, 0, 0);
+            ui.BeginRow();
+              ui.MediaText("font.ui", c.short_hash, 0xFFAA44FF);
+              ui.Spring(1);
+              ui.MediaText("font.ui", c.date, 0x888888FF);
+            ui.End();
+            ui.MediaText("font.ui", c.summary, 0xCCCCCCFF);
+          ui.End();
+        }
+      }
+    }
+    break;
   case SidebarViewKind::SHORTCUTS:
     redactor.shortcut_view.Display(ui);
     break;
@@ -411,6 +558,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         case SidebarViewKind::FILE_TREE:
           ui.MediaText("font.ui", "File Tree", 0xFFFFFFFF);
           break;
+        case SidebarViewKind::GIT:
+          ui.MediaText("font.ui", "Source Control", 0xFFFFFFFF);
+          break;
         case SidebarViewKind::DOCTOR:
           ui.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
           break;
@@ -427,6 +577,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 
       if (PutIconButton(ui, "img.icons.file_tree", 21, "file_tree", redactor.sidebar_view==SidebarViewKind::FILE_TREE)) {
         redactor.sidebar_view = SidebarViewKind::FILE_TREE;
+      }
+      if (PutIconButton(ui, "img.icons.term", 21, "git_sidebar", redactor.sidebar_view==SidebarViewKind::GIT)) {
+        redactor.sidebar_view = SidebarViewKind::GIT;
       }
       if (PutIconButton(ui, "img.icons.doctor", 21, "doctor", redactor.sidebar_view==SidebarViewKind::DOCTOR)) {
         redactor.sidebar_view = SidebarViewKind::DOCTOR;
@@ -549,8 +702,6 @@ Redactor::Redactor(std::span<char*> args)
   this->cursor_ew_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
   this->cursor_ns_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
   this->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
-
-  auto diff = FS::ReadRawFileString("test_diff.diff");
 
   Doctor::LogInfo("argc: %d", args.size());
 
@@ -862,6 +1013,36 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       if (len + add_len < sizeof(this->search_buf) - 1) {
         strcat(this->search_buf, event.text.text);
         UpdateSearchMatches(*this);
+      }
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  if (this->git_commit_input_active) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->git_commit_input_active = false;
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_BACKSPACE) {
+        size_t len = strlen(this->git_commit_buf);
+        if (len > 0) {
+          this->git_commit_buf[len - 1] = '\0';
+        }
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (this->git_commit_buf[0] != '\0' && !this->git_info.repo_root.empty()) {
+          GitService::Commit(this->git_info.repo_root, this->git_commit_buf);
+          this->git_commit_buf[0] = '\0';
+          this->git_commit_input_active = false;
+          this->git_info = GitService::GetRepoInfo(this->git_info.repo_root);
+        }
+        return SDL_APP_CONTINUE;
+      }
+    } else if (event.type == SDL_EVENT_TEXT_INPUT) {
+      size_t len = strlen(this->git_commit_buf);
+      size_t add_len = strlen(event.text.text);
+      if (len + add_len < sizeof(this->git_commit_buf) - 1) {
+        strcat(this->git_commit_buf, event.text.text);
       }
       return SDL_APP_CONTINUE;
     }
@@ -1333,6 +1514,53 @@ auto Redactor::Frame() -> SDL_AppResult
       add_act("Open Folder...", [this]() { OpenFolderDialog(*this); });
       add_act("Save File (Ctrl+S)", [this]() { SaveFile(*this); });
       add_act("Save As...", [this]() { SaveFileDialog(*this); });
+      add_act("View File Diff (Changes vs Disk)", [this]() {
+        auto *editor = this->GetEditor();
+        if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
+          auto disk_content = FS::ReadRawFileString(editor->file_target.filename);
+          if (disk_content.has_value()) {
+            std::string current_content = editor->buffer.GetRange(editor->buffer.GetWholeRange());
+            std::string diff_str = DiffComputeUnified(*disk_content, current_content,
+              editor->file_target.filename + " (disk)",
+              editor->file_target.filename + " (working)");
+            if (diff_str.empty()) {
+              this->error_view.Error("Diff", "No differences found between buffer and disk file.");
+            } else {
+              try {
+                auto diff = DiffParse(diff_str);
+                auto [buf, ds] = DiffVisualize(diff);
+                auto diff_editor = std::make_unique<Editor>(*this->lsp_service, this->hl, this->res.pack);
+                diff_editor->is_diff = true;
+                diff_editor->buffer = std::move(buf);
+                diff_editor->diff_segments = ds;
+                diff_editor->file_target.is_file = true;
+                diff_editor->file_target.filename = editor->file_target.filename + ".diff";
+                diff_editor->is_dirty = false;
+                diff_editor->Focus();
+                this->editor_controller.editors.push_back(std::move(diff_editor));
+                this->editor_controller.selected_editor = this->editor_controller.editors.size() - 1;
+              } catch (const std::exception &e) {
+                this->error_view.Error("Diff Error", e.what());
+              }
+            }
+          }
+        }
+      });
+      add_act("Git: Open Source Control Sidebar", [this]() {
+        this->show_sidebar = true;
+        this->sidebar_view = SidebarViewKind::GIT;
+      });
+      add_act("Git: Stage All Changes", [this]() {
+        std::string search_dir = ".";
+        if (this->file_tree.has_value() && this->file_tree->GetRoot()) {
+          search_dir = this->file_tree->GetRoot()->path.string();
+        }
+        auto repo = GitService::DetectRepo(search_dir);
+        if (repo.has_value()) {
+          GitService::StageAll(*repo);
+          this->git_info = GitService::GetRepoInfo(*repo);
+        }
+      });
       add_act("Find in File (Ctrl+F)", [this]() {
         this->show_search = true;
         this->search_buf[0] = '\0';

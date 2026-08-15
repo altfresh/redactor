@@ -169,6 +169,403 @@ void test_word_wrapping()
   std::cout << "  Word wrapping unit tests passed successfully." << std::endl;
 }
 
+#include "Ext/Treesitter.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "Ext/HighlightScopes.hpp"
+
+void test_treesitter_sync_edits()
+{
+  std::cout << "Running test_treesitter_sync_edits..." << std::endl;
+
+  HighlightScopes hl;
+  TreeSitter ts(TreeSitter::Language::CPP);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "int main() {\n    return 0;\n}\n");
+
+  // Initial parse
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+  auto segments_initial = ts.GetSegments();
+  assert(!segments_initial.empty());
+
+  // Incremental insert: add variable declaration
+  std::string inserted_text = "    int x = 42;\n";
+  BufferCurs edit_from = {1, 0};
+  BufferCurs edit_to = buf.Insert(edit_from, inserted_text);
+
+  TextEdit insert_edit = {
+    .kind = TextEdit::Kind::INSERT,
+    .range = {edit_from, edit_to},
+    .value = inserted_text
+  };
+
+  ts.Edit(hl, buf, insert_edit);
+  assert(ts.tree != nullptr);
+  auto segments_after_insert = ts.GetSegments();
+  assert(segments_after_insert.size() >= segments_initial.size());
+
+  // Incremental remove: remove the inserted line
+  BufferRange remove_range = {edit_from, edit_to};
+  buf.Remove(remove_range);
+
+  TextEdit remove_edit = {
+    .kind = TextEdit::Kind::REMOVE,
+    .range = remove_range,
+    .value = inserted_text
+  };
+
+  ts.Edit(hl, buf, remove_edit);
+  assert(ts.tree != nullptr);
+  auto segments_after_remove = ts.GetSegments();
+  assert(!segments_after_remove.empty());
+
+  std::cout << "  TreeSitter incremental edit synchronization tests passed successfully." << std::endl;
+}
+
+void test_html_highlighting()
+{
+  std::cout << "Running test_html_highlighting..." << std::endl;
+
+  HighlightScopes hl;
+  hl.Register("editor.scope.tag", {0xFF7777FF});
+  hl.Register("editor.scope.attribute", {0x77FFFFFF});
+  hl.Register("editor.scope.string", {0xFFFF77FF});
+  hl.Register("editor.scope.comment", {0x888888FF});
+
+  TreeSitter ts(TreeSitter::Language::HTML);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "<!DOCTYPE html>\n<html>\n<head>\n  <title>Test</title>\n</head>\n<body>\n  <div id=\"app\" class=\"main\">\n    <!-- greeting -->\n    <h1>Hello World</h1>\n  </div>\n</body>\n</html>\n");
+
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+
+  auto segments = ts.GetSegments();
+  assert(!segments.empty());
+
+  bool found_tag_color = false;
+  bool found_attribute_color = false;
+  for (const auto &line : segments) {
+    for (const auto &seg : line.segments) {
+      if (seg.color == 0xFF7777FF) found_tag_color = true;
+      if (seg.color == 0x77FFFFFF) found_attribute_color = true;
+    }
+  }
+
+  assert(found_tag_color);
+  assert(found_attribute_color);
+
+  std::cout << "  HTML highlighting tests passed successfully." << std::endl;
+}
+
+#include "Terminal/TerminalKey.hpp"
+
+void test_terminal_keys()
+{
+  std::cout << "Running test_terminal_keys..." << std::endl;
+
+  SDL_KeyboardEvent ev{};
+  ev.type = SDL_EVENT_KEY_DOWN;
+
+  // Test Ctrl+C -> \x03
+  ev.key = SDLK_C;
+  ev.mod = SDL_KMOD_CTRL;
+  assert(TerminalKey::Translate(ev) == "\x03");
+
+  // Test Ctrl+A -> \x01
+  ev.key = SDLK_A;
+  ev.mod = SDL_KMOD_CTRL;
+  assert(TerminalKey::Translate(ev) == "\x01");
+
+  // Test Ctrl+Z -> \x1a
+  ev.key = SDLK_Z;
+  ev.mod = SDL_KMOD_CTRL;
+  assert(TerminalKey::Translate(ev) == "\x1a");
+
+  // Test Unmodified Navigation
+  ev.mod = 0;
+  ev.key = SDLK_UP;
+  assert(TerminalKey::Translate(ev) == "\x1b[A");
+  ev.key = SDLK_DOWN;
+  assert(TerminalKey::Translate(ev) == "\x1b[B");
+  ev.key = SDLK_HOME;
+  assert(TerminalKey::Translate(ev) == "\x1b[H");
+  ev.key = SDLK_END;
+  assert(TerminalKey::Translate(ev) == "\x1b[F");
+  ev.key = SDLK_DELETE;
+  assert(TerminalKey::Translate(ev) == "\x1b[3~");
+
+  // Test Modified Navigation (Ctrl+Up -> \x1b[1;5A, Shift+Down -> \x1b[1;2B, Alt+Left -> \x1b[1;3D)
+  ev.key = SDLK_UP;
+  ev.mod = SDL_KMOD_CTRL;
+  assert(TerminalKey::Translate(ev) == "\x1b[1;5A");
+
+  ev.key = SDLK_DOWN;
+  ev.mod = SDL_KMOD_SHIFT;
+  assert(TerminalKey::Translate(ev) == "\x1b[1;2B");
+
+  ev.key = SDLK_LEFT;
+  ev.mod = SDL_KMOD_ALT;
+  assert(TerminalKey::Translate(ev) == "\x1b[1;3D");
+
+  // Test Function Keys
+  ev.mod = 0;
+  ev.key = SDLK_F1;
+  assert(TerminalKey::Translate(ev) == "\x1bOP");
+  ev.key = SDLK_F5;
+  assert(TerminalKey::Translate(ev) == "\x1b[15~");
+  ev.key = SDLK_F12;
+  assert(TerminalKey::Translate(ev) == "\x1b[24~");
+
+  // Test Alt+Key combinations
+  ev.key = SDLK_F;
+  ev.mod = SDL_KMOD_ALT;
+  assert(TerminalKey::Translate(ev) == "\x1b" "f");
+
+  ev.key = SDLK_BACKSPACE;
+  ev.mod = SDL_KMOD_ALT;
+  assert(TerminalKey::Translate(ev) == "\x1b\b");
+
+  std::cout << "  Terminal extended key mapping checks passed successfully." << std::endl;
+}
+
+#include "Terminal/VtWindow.hpp"
+
+void test_vt_sequences()
+{
+  std::cout << "Running test_vt_sequences..." << std::endl;
+
+  VtWindow vt(20, 10);
+
+  // 1. Text output and cursor tracking
+  std::string s1 = "Hello";
+  vt.Write({(U8*)s1.data(), s1.size()});
+  assert(vt.cursor.x == 5 && vt.cursor.y == 0);
+  assert(vt.screen[0].rune == 'H' && vt.screen[4].rune == 'o');
+
+  // 2. Cursor Positioning (CUP / HVP)
+  // CSI 3 ; 8 H -> y=2, x=7
+  std::string cup = "\x1b[3;8H";
+  vt.Write({(U8*)cup.data(), cup.size()});
+  assert(vt.cursor.x == 7 && vt.cursor.y == 2);
+
+  // 3. Line Position Absolute (VPA)
+  // CSI 5 d -> y=4, keep x=7
+  std::string vpa = "\x1b[5d";
+  vt.Write({(U8*)vpa.data(), vpa.size()});
+  assert(vt.cursor.x == 7 && vt.cursor.y == 4);
+
+  // 4. Cursor Character Absolute (CHA)
+  // CSI 2 G -> x=1, keep y=4
+  std::string cha = "\x1b[2G";
+  vt.Write({(U8*)cha.data(), cha.size()});
+  assert(vt.cursor.x == 1 && vt.cursor.y == 4);
+
+  // 5. Cursor Next Line (CNL) / Previous Line (CPL)
+  // CSI 2 E -> x=0, y=6
+  std::string cnl = "\x1b[2E";
+  vt.Write({(U8*)cnl.data(), cnl.size()});
+  assert(vt.cursor.x == 0 && vt.cursor.y == 6);
+
+  // CSI 1 F -> x=0, y=5
+  std::string cpl = "\x1b[1F";
+  vt.Write({(U8*)cpl.data(), cpl.size()});
+  assert(vt.cursor.x == 0 && vt.cursor.y == 5);
+
+  // 6. Save & Restore Cursor (s / u and ESC 7 / 8)
+  std::string pos = "\x1b[4;12H"; // x=11, y=3
+  vt.Write({(U8*)pos.data(), pos.size()});
+  assert(vt.cursor.x == 11 && vt.cursor.y == 3);
+
+  std::string save_csi = "\x1b[s";
+  vt.Write({(U8*)save_csi.data(), save_csi.size()});
+  std::string move_away = "\x1b[1;1H";
+  vt.Write({(U8*)move_away.data(), move_away.size()});
+  assert(vt.cursor.x == 0 && vt.cursor.y == 0);
+  std::string restore_csi = "\x1b[u";
+  vt.Write({(U8*)restore_csi.data(), restore_csi.size()});
+  assert(vt.cursor.x == 11 && vt.cursor.y == 3);
+
+  // DECSC (ESC 7) & DECRC (ESC 8)
+  std::string save_dec = "\x1b" "7";
+  vt.Write({(U8*)save_dec.data(), save_dec.size()});
+  vt.Write({(U8*)move_away.data(), move_away.size()});
+  std::string restore_dec = "\x1b" "8";
+  vt.Write({(U8*)restore_dec.data(), restore_dec.size()});
+  assert(vt.cursor.x == 11 && vt.cursor.y == 3);
+
+  // 7. Delete Characters (DCH) & Insert Characters (ICH)
+  std::string setup_row = "\x1b[1;1HABCDEFGHIJ";
+  vt.Write({(U8*)setup_row.data(), setup_row.size()});
+  // Cursor is now at x=10, y=0. Move to x=2 ('C')
+  std::string move_to_c = "\x1b[1;3H";
+  vt.Write({(U8*)move_to_c.data(), move_to_c.size()});
+  // Delete 2 chars (C, D) -> AB EFGHIJ...
+  std::string del_char = "\x1b[2P";
+  vt.Write({(U8*)del_char.data(), del_char.size()});
+  assert(vt.screen[0].rune == 'A');
+  assert(vt.screen[1].rune == 'B');
+  assert(vt.screen[2].rune == 'E');
+  assert(vt.screen[3].rune == 'F');
+
+  // Insert 2 chars at x=2 -> AB  EF...
+  std::string ins_char = "\x1b[2@";
+  vt.Write({(U8*)ins_char.data(), ins_char.size()});
+  assert(vt.screen[0].rune == 'A');
+  assert(vt.screen[1].rune == 'B');
+  assert(vt.screen[2].rune == ' ');
+  assert(vt.screen[3].rune == ' ');
+  assert(vt.screen[4].rune == 'E');
+
+  // 8. 24-bit TrueColor and 256 color SGR
+  // CSI 38;2;100;150;200m (FG RGB: 100=0x64, 150=0x96, 200=0xC8 -> 0x6496C8FF)
+  std::string rgb_fg = "\x1b[38;2;100;150;200mX";
+  vt.Write({(U8*)rgb_fg.data(), rgb_fg.size()});
+  assert(vt.screen[2].rune == 'X');
+  assert(vt.screen[2].fg.kind == TermColor::Kind::RGB);
+  assert(vt.screen[2].fg.rgb == 0x6496C8FF);
+
+  // CSI 48;5;196m (BG 256 color #196)
+  std::string color_256_bg = "\x1b[48;5;196mY";
+  vt.Write({(U8*)color_256_bg.data(), color_256_bg.size()});
+  assert(vt.screen[3].rune == 'Y');
+  assert(vt.screen[3].bg.kind == TermColor::Kind::RGB); // 196 converts to RGB representation
+
+  // 9. Alternate Screen Buffer Mode (CSI ? 1049 h / l)
+  assert(!vt.alt_screen_active);
+  std::string enter_alt = "\x1b[?1049h";
+  vt.Write({(U8*)enter_alt.data(), enter_alt.size()});
+  assert(vt.alt_screen_active);
+  assert(vt.cursor.x == 0 && vt.cursor.y == 0);
+
+  std::string exit_alt = "\x1b[?1049l";
+  vt.Write({(U8*)exit_alt.data(), exit_alt.size()});
+  assert(!vt.alt_screen_active);
+  assert(vt.screen[0].rune == 'A'); // Restored main screen
+
+  // 10. Device Attributes (DA) and Cursor Status (DSR) responses
+  std::string da = "\x1b[c";
+  vt.Write({(U8*)da.data(), da.size()});
+  auto resp = vt.Flush();
+  std::string resp_str((char*)resp.data(), resp.size());
+  assert(resp_str == "\x1b[?1;2c");
+
+  std::string dsr = "\x1b[6n";
+  vt.Write({(U8*)dsr.data(), dsr.size()});
+  resp = vt.Flush();
+  std::string dsr_str((char*)resp.data(), resp.size());
+  assert(dsr_str == "\x1b[1;5R"); // cursor was restored at x=4, y=0 (1-based: row 1, col 5)
+
+  std::cout << "  VT sequence handler tests passed successfully." << std::endl;
+}
+
+#include "TextEngine/Diff.hpp"
+#include "TextEngine/DiffVis.hpp"
+
+void test_diff()
+{
+  std::cout << "Running test_diff..." << std::endl;
+
+  // 1. Compute diff between two simple strings
+  std::string a = "apple\nbanana\ncherry\n";
+  std::string b = "apple\nblueberry\ncherry\ndate\n";
+
+  std::string unified = DiffComputeUnified(a, b, "fruits_old.txt", "fruits_new.txt");
+  assert(!unified.empty());
+  assert(unified.find("--- fruits_old.txt") != std::string::npos);
+  assert(unified.find("+++ fruits_new.txt") != std::string::npos);
+  assert(unified.find("-banana") != std::string::npos);
+  assert(unified.find("+blueberry") != std::string::npos);
+  assert(unified.find("+date") != std::string::npos);
+
+  // 2. Parse computed diff
+  DiffParsed parsed = DiffParse(unified);
+  assert(parsed.file_a == "fruits_old.txt");
+  assert(parsed.file_b == "fruits_new.txt");
+  assert(parsed.diff.size() == 1); // 1 hunk
+
+  // Verify hunk lines
+  bool found_rem_banana = false;
+  bool found_add_blueberry = false;
+  bool found_add_date = false;
+
+  for (const auto &line : parsed.diff[0].lines) {
+    if (line.kind == DiffLine::Kind::REMOVE && line.value == "banana") found_rem_banana = true;
+    if (line.kind == DiffLine::Kind::ADD && line.value == "blueberry") found_add_blueberry = true;
+    if (line.kind == DiffLine::Kind::ADD && line.value == "date") found_add_date = true;
+  }
+  assert(found_rem_banana);
+  assert(found_add_blueberry);
+  assert(found_add_date);
+
+  // 3. DiffCompute direct function
+  DiffParsed direct_parsed = DiffCompute(a, b, "a.txt", "b.txt");
+  assert(direct_parsed.file_a == "a.txt");
+  assert(direct_parsed.file_b == "b.txt");
+  assert(!direct_parsed.diff.empty());
+
+  // 4. Test git-style multi-line header diff parsing
+  std::string git_patch =
+    "diff --git a/src/main.cpp b/src/main.cpp\n"
+    "index e69de29..4b825dc 100644\n"
+    "--- a/src/main.cpp\n"
+    "+++ b/src/main.cpp\n"
+    "@@ -1,3 +1,4 @@\n"
+    " #include <iostream>\n"
+    "-int old_func();\n"
+    "+int new_func();\n"
+    "+int extra_func();\n"
+    " return 0;\n";
+
+  DiffParsed git_parsed = DiffParse(git_patch);
+  assert(git_parsed.file_a == "a/src/main.cpp");
+  assert(git_parsed.file_b == "b/src/main.cpp");
+  assert(git_parsed.diff.size() == 1);
+  assert(git_parsed.diff[0].lines.size() == 5);
+
+  // 5. Test DiffVisualize
+  auto [diff_buf, text_lines] = DiffVisualize(git_parsed);
+  assert(diff_buf.line_count > 0);
+  assert(text_lines.size() == diff_buf.line_count);
+  assert(text_lines[0].style == TextLine::Style::FILE);
+
+  // 6. Test identical inputs produce empty diff
+  std::string same = "line1\nline2\n";
+  std::string empty_unified = DiffComputeUnified(same, same);
+  assert(empty_unified.empty());
+
+  std::cout << "  Diff tests passed successfully." << std::endl;
+}
+
+#include "Redactor/GitService.hpp"
+
+void test_git_service()
+{
+  std::cout << "Running test_git_service..." << std::endl;
+
+  // 1. Detect current repository
+  auto repo = GitService::DetectRepo(".");
+  assert(repo.has_value());
+  assert(!repo->empty());
+
+  // 2. Query repo info
+  GitRepoInfo info = GitService::GetRepoInfo(*repo);
+  assert(info.is_repo);
+  assert(!info.current_branch.empty());
+  assert(!info.branches.empty());
+  assert(!info.recent_commits.empty());
+
+  // 3. Verify commit info formatting
+  const auto &c = info.recent_commits[0];
+  assert(!c.hash.empty());
+  assert(!c.short_hash.empty());
+  assert(!c.author.empty());
+  assert(!c.summary.empty());
+
+  std::cout << "  Git service tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -176,6 +573,12 @@ int main()
     test_temp_string_buf();
     test_parse_hex();
     test_word_wrapping();
+    test_treesitter_sync_edits();
+    test_html_highlighting();
+    test_terminal_keys();
+    test_vt_sequences();
+    test_diff();
+    test_git_service();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

@@ -20,16 +20,20 @@ struct VtState
     OSC_SET_TITLE,
   };
 
-  I64 nums_i;
-  Kind kind;
+  I64 nums_i = 0;
+  Kind kind = Kind::IDLE;
+  bool is_private = false; // For sequences like CSI ? 25 h or CSI ? 1049 h
 
   union {
     struct {
       I64 n;
       I64 m;
       I64 o;
+      I64 p;
+      I64 q;
+      I64 r;
     };
-    I64 nums[3];
+    I64 nums[16] = {};
   };
 };
 
@@ -37,14 +41,21 @@ struct VtWindow
 {
   struct Cell
   {
-    Rune rune;
-    TermColor bg;
-    TermColor fg;
+    Rune rune = ' ';
+    TermColor bg = {};
+    TermColor fg = {};
   };  
 
   bool show_cursor=true;
   bool alt_keypad_mode=false;
+  bool bracketed_paste=false;
+  bool alt_screen_active=false;
+
   std::vector<Cell> screen;
+  std::vector<Cell> alt_screen;
+  Vector2i saved_cursor={0, 0};
+  Vector2i alt_saved_cursor={0, 0};
+
   Vector2i screen_size;
   Vector2i cursor={0, 0};
   VtState state={};
