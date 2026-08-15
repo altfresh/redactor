@@ -121,12 +121,49 @@ void test_parse_hex()
   std::cout << "  ParseHex safety checks passed successfully." << std::endl;
 }
 
+#include "Redactor/FileIcons.hpp"
+
+void test_file_icons()
+{
+  std::cout << "Running test_file_icons..." << std::endl;
+
+  auto dir_open = GetFileIcon("my_dir", true, true);
+  assert(dir_open.icon_id == "img.icons.open_dir");
+  assert(dir_open.color == 0xE8B84BFF);
+
+  auto dir_closed = GetFileIcon("my_dir", true, false);
+  assert(dir_closed.icon_id == "img.icons.open_dir");
+  assert(dir_closed.color == 0xD6A838FF);
+
+  auto cpp_icon = GetFileIcon("main.cpp", false);
+  assert(cpp_icon.icon_id == "img.icons.open_file");
+  assert(cpp_icon.color == 0x5C9CD6FF);
+
+  auto hpp_icon = GetFileIcon("header.hpp", false);
+  assert(hpp_icon.color == 0x9B59B6FF);
+
+  auto ts_icon = GetFileIcon("app.ts", false);
+  assert(ts_icon.color == 0x3178C6FF);
+
+  auto md_icon = GetFileIcon("README.md", false);
+  assert(md_icon.color == 0x42A5F5FF);
+
+  auto txt_icon = GetFileIcon("notes.txt", false);
+  assert(txt_icon.color == 0xCCCCCCFF);
+
+  auto unknown_icon = GetFileIcon("binary.bin", false);
+  assert(unknown_icon.color == 0xAAAAAAFF);
+
+  std::cout << "  File icon mapping tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
     test_strbuf();
     test_temp_string_buf();
     test_parse_hex();
+    test_file_icons();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {
