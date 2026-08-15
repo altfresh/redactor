@@ -151,12 +151,15 @@ add_executable(unit_tests
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
   src/Ext/Treesitter.cpp
+  src/Gfx/Graphics.cpp
+  src/Gfx/ResourcePack.cpp
+  src/Gfx/ScreenCache.cpp
   src/TextEngine/Buffer.cpp
+  src/TextEngine/TextEngine.cpp
   src/TextEngine/Segmenter.cpp
   src/Terminal/TermColor.cpp
   src/Terminal/TerminalKey.cpp
   src/Terminal/VtWindow.cpp
-  src/TextEngine/Buffer.cpp
   src/TextEngine/Diff.cpp
   src/TextEngine/DiffVis.cpp
   src/Redactor/GitService.cpp

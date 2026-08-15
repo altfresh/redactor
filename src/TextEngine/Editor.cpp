@@ -34,6 +34,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .cursor_a = editor.cursor_a,
     .cursor_b = editor.cursor_b,
     .is_focused = editor.is_focused,
+    .word_wrap = editor.word_wrap,
     .hl = editor.hl,
     .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments
   };

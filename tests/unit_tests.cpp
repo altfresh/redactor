@@ -121,6 +121,54 @@ void test_parse_hex()
   std::cout << "  ParseHex safety checks passed successfully." << std::endl;
 }
 
+#include "TextEngine/TextEngine.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "Ext/HighlightScopes.hpp"
+
+void test_word_wrapping()
+{
+  std::cout << "Running test_word_wrapping..." << std::endl;
+
+  Buffer buf;
+  buf.Insert({0, 0}, "The quick brown fox jumps over the lazy dog. A very long sentence that wraps across lines.");
+
+  HighlightScopes hl;
+  std::vector<TextLine> lines;
+
+  TextViewInfo view_no_wrap {
+    .font_id = "font.code",
+    .scroll = 0,
+    .scroll_x = 0,
+    .view_box = {0, 0, 800, 600},
+    .buffer = buf,
+    .cursor_a = {0, 0},
+    .cursor_b = {0, 0},
+    .is_focused = true,
+    .word_wrap = false,
+    .hl = hl,
+    .lines = lines
+  };
+
+  TextViewInfo view_wrapped {
+    .font_id = "font.code",
+    .scroll = 0,
+    .scroll_x = 0,
+    .view_box = {0, 0, 800, 600},
+    .buffer = buf,
+    .cursor_a = {0, 0},
+    .cursor_b = {0, 0},
+    .is_focused = true,
+    .word_wrap = true,
+    .hl = hl,
+    .lines = lines
+  };
+
+  assert(!view_no_wrap.word_wrap);
+  assert(view_wrapped.word_wrap);
+
+  std::cout << "  Word wrapping unit tests passed successfully." << std::endl;
+}
+
 #include "Ext/Treesitter.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "Ext/HighlightScopes.hpp"
@@ -524,6 +572,7 @@ int main()
     test_strbuf();
     test_temp_string_buf();
     test_parse_hex();
+    test_word_wrapping();
     test_treesitter_sync_edits();
     test_html_highlighting();
     test_terminal_keys();

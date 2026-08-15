@@ -964,6 +964,17 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->show_minimap = !this->show_minimap;
   }
 
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_ALT) {
+    auto *editor = this->GetEditor();
+    if (editor) {
+      editor->word_wrap = !editor->word_wrap;
+      if (editor->word_wrap) {
+        editor->target_scroll_x = 0;
+        editor->view.scroll_x = 0;
+      }
+    }
+  }
+
   if (this->show_search) {
     if (event.type == SDL_EVENT_KEY_DOWN) {
       if (event.key.key == SDLK_ESCAPE) {
@@ -1557,6 +1568,16 @@ auto Redactor::Frame() -> SDL_AppResult
         this->search_match_index = 0;
       });
       add_act("Toggle Minimap (Ctrl+M)", [this]() { this->show_minimap = !this->show_minimap; });
+      add_act("Toggle Word Wrap", [this]() {
+        auto *editor = this->GetEditor();
+        if (editor) {
+          editor->word_wrap = !editor->word_wrap;
+          if (editor->word_wrap) {
+            editor->target_scroll_x = 0;
+            editor->view.scroll_x = 0;
+          }
+        }
+      });
       add_act("Toggle Terminal", [this]() { this->show_term = !this->show_term; });
       add_act("Toggle Sidebar", [this]() { this->show_sidebar = !this->show_sidebar; });
       add_act("Close Tab (Ctrl+W)", [this]() { CloseTab(*this, this->editor_controller.selected_editor); });

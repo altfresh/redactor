@@ -3,6 +3,7 @@
 #include "Doctor/Doctor.hpp"
 #include <optional>
 #include <cassert>
+#include <cmath>
 
 #define LINE_HEIGHT_SCALE   1.5
 #define LINE_NUMBER_PADDING 10
@@ -106,17 +107,98 @@ static void DrawTextAligned(
   gfx.AddText(font_id, text, color, rect);
 }
 
+struct WrapRow
+{
+  I32 logical_line;
+  I32 start_col;
+  I32 end_col;
+  F32 y;
+};
+
+static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res, F32 max_w, F32 line_height)
+{
+  std::vector<WrapRow> rows;
+  F32 current_y = 0;
+
+  for (I32 l = 0; l < (I32)info.buffer.line_count; l++) {
+    I32 len = info.buffer.LineLength(l);
+    if (len == 0 || !info.word_wrap || max_w <= 50.0f) {
+      rows.push_back(WrapRow{
+        .logical_line = l,
+        .start_col = 0,
+        .end_col = len,
+        .y = current_y
+      });
+      current_y += line_height;
+      continue;
+    }
+
+    I32 start_col = 0;
+    while (start_col < len) {
+      I32 end_col = start_col;
+      F32 current_w = 0;
+      I32 last_break_col = -1;
+
+      while (end_col < len) {
+        int ch = info.buffer.GetChar({l, end_col});
+        F32 char_w = (F32)GetCharWidth(res, info.font_id, ch);
+        if (current_w + char_w > max_w && end_col > start_col) {
+          break;
+        }
+        current_w += char_w;
+        if (ch == ' ' || ch == '\t' || ch == '-' || ch == '/' || ch == '.' || ch == ',') {
+          last_break_col = end_col + 1;
+        }
+        end_col++;
+      }
+
+      if (end_col < len && last_break_col > start_col && last_break_col <= end_col) {
+        end_col = last_break_col;
+      }
+
+      rows.push_back(WrapRow{
+        .logical_line = l,
+        .start_col = start_col,
+        .end_col = end_col,
+        .y = current_y
+      });
+      current_y += line_height;
+      start_col = end_col;
+    }
+  }
+
+  return rows;
+}
+
 static
 CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, BufferCurs cursor)
 {
   CursorScr result = {};
-  result.x = draw_info.text_view_box.x - info.scroll_x;
+
+  if (!info.word_wrap) {
+    result.x = draw_info.text_view_box.x - info.scroll_x;
+    result.y0 = (-draw_info.line_from + cursor.line) * draw_info.line_height + draw_info.text_view_box.y + draw_info.offset_y;
+    result.y1 = result.y0 + draw_info.line_height;
+
+    std::string text = info.buffer.GetRange(info.buffer.GetPreRange(cursor));
+    result.x += GetTextSize(res, info.font_id, text).x;
+    return result;
+  }
+
+  auto rows = BuildWrapRows(info, res, draw_info.text_view_box.w, draw_info.line_height);
+  for (const auto &row : rows) {
+    if (row.logical_line == cursor.line && cursor.column >= row.start_col && cursor.column <= row.end_col) {
+      result.y0 = row.y - info.scroll + draw_info.text_view_box.y;
+      result.y1 = result.y0 + draw_info.line_height;
+      std::string text = info.buffer.GetRange({BufferCurs{cursor.line, row.start_col}, cursor});
+      result.x = draw_info.text_view_box.x + GetTextSize(res, info.font_id, text).x;
+      return result;
+    }
+  }
+
+  result.x = draw_info.text_view_box.x;
   result.y0 = (-draw_info.line_from + cursor.line) * draw_info.line_height + draw_info.text_view_box.y + draw_info.offset_y;
   result.y1 = result.y0 + draw_info.line_height;
-
-  std::string text = info.buffer.GetRange(info.buffer.GetPreRange(cursor));
-  result.x += GetTextSize(res, info.font_id, text).x;
-
   return result;
 }
 
@@ -127,6 +209,36 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
   bool is_out_of_bounds = false;
   if (!SDL_PointInRectFloat(&sdl_point, &info.view_box)) {
     is_out_of_bounds = true;
+  }
+
+  if (info.word_wrap) {
+    auto rows = BuildWrapRows(info, res, draw_info.text_view_box.w, draw_info.line_height);
+    F32 target_y = point.y - draw_info.text_view_box.y + info.scroll;
+    F32 target_x = point.x - draw_info.text_view_box.x;
+
+    for (const auto &row : rows) {
+      if (target_y >= row.y && target_y < row.y + draw_info.line_height) {
+        F32 cx = 0;
+        for (I32 col = row.start_col; col < row.end_col; col++) {
+          int ch = info.buffer.GetChar({row.logical_line, col});
+          F32 cw = (F32)GetCharWidth(res, info.font_id, ch);
+          if (cx + cw / 2.0f >= target_x) {
+            return {is_out_of_bounds, BufferCurs{row.logical_line, col}};
+          }
+          cx += cw;
+        }
+        return {is_out_of_bounds, BufferCurs{row.logical_line, row.end_col}};
+      }
+    }
+
+    if (!rows.empty()) {
+      if (target_y < 0) {
+        return {true, BufferCurs{0, 0}};
+      } else {
+        const auto &last = rows.back();
+        return {true, BufferCurs{last.logical_line, last.end_col}};
+      }
+    }
   }
 
   point.x -= draw_info.text_view_box.x;
@@ -141,13 +253,12 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
   if (line_y < 0) {
     line_y = 0;
     is_out_of_bounds = true;
-  } else if (line_y >= info.buffer.line_count) {
-    line_y = info.buffer.line_count-1;
+  } else if (line_y >= (I32)info.buffer.line_count) {
+    line_y = info.buffer.line_count - 1;
     is_out_of_bounds = true;
   }
 
-  // TODO: Maybe do a binary search.
-  while (view_x < point.x && line_x < info.buffer.lines[line_y].length && info.buffer.GetChar({line_y, line_x})) {
+  while (view_x < point.x && line_x < (I32)info.buffer.lines[line_y].length && info.buffer.GetChar({line_y, line_x})) {
     view_x += GetCharWidth(res, info.font_id, info.buffer.GetChar({line_y, line_x}));
     line_x++;
   }
@@ -157,11 +268,13 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
 
 F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
 {
-  I32 from, to;
-  F32 line_height, offset;
-  GetVisibleLines(res, info, from, to, offset, line_height);
+  DrawInfo draw_info = GetDrawInfo(info, res);
+  if (info.word_wrap) {
+    auto rows = BuildWrapRows(info, res, draw_info.text_view_box.w, draw_info.line_height);
+    return rows.size() * draw_info.line_height;
+  }
 
-  return info.buffer.line_count*line_height;
+  return info.buffer.line_count * draw_info.line_height;
 }
 
 auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg seg, Rect line_rect, F32 x) -> F32
@@ -178,7 +291,7 @@ auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg 
 auto TxtFindLineSegIdx(const std::vector<TextSeg> &segs, I32 line) -> UZ
 {
   UZ i = 0;
-  while (i<segs.size() && segs[i].range.from.line < line)
+  while (i < segs.size() && segs[i].range.from.line < line)
     i++;
 
   return i;
@@ -215,16 +328,38 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   Rect cur = CursorRect(res, this->cursor_a);
   gfx.AddRect(style_current_line.color, {view_box.x, cur.y, view_box.w, cur.h});
 
-  for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
-    F32 x = this->view_box.x + LINE_NUMBER_PADDING;
-    F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
-    F32 w = draw_info.number_w;
-    F32 h = draw_info.line_height;
+  if (!word_wrap) {
+    for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
+      F32 x = this->view_box.x + LINE_NUMBER_PADDING;
+      F32 y = (l - draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
+      F32 w = draw_info.number_w;
+      F32 h = draw_info.line_height;
 
-    char line_num_buf[32];
-    SDL_itoa(l + 1, line_num_buf, 10);
+      char line_num_buf[32];
+      SDL_itoa(l + 1, line_num_buf, 10);
 
-    DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
+      DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
+    }
+  } else {
+    auto rows = BuildWrapRows(*this, res, draw_info.text_view_box.w, draw_info.line_height);
+    I32 last_drawn_line = -1;
+    for (const auto &row : rows) {
+      F32 y = row.y - scroll + draw_info.text_view_box.y;
+      if (y + draw_info.line_height < view_box.y || y > view_box.y + view_box.h) {
+        continue;
+      }
+      if (row.logical_line != last_drawn_line) {
+        F32 x = this->view_box.x + LINE_NUMBER_PADDING;
+        F32 w = draw_info.number_w;
+        F32 h = draw_info.line_height;
+
+        char line_num_buf[32];
+        SDL_itoa(row.logical_line + 1, line_num_buf, 10);
+
+        DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
+        last_drawn_line = row.logical_line;
+      }
+    }
   }
 
   gfx.AddRect(style_border.color, {this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2, this->view_box.y, 1, this->view_box.h});
@@ -234,57 +369,100 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   // -- Text area clip (excludes gutter so text doesn't overlap line numbers) --
   gfx.BeginClip(draw_info.text_view_box);
 
-  for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
-    F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
-    F32 h = draw_info.line_height;
+  if (!word_wrap) {
+    for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
+      F32 y = (l - draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
+      F32 h = draw_info.line_height;
 
-    // Selection highlights
-    if (l == cursor_a.line && l == cursor_b.line) {
-      Vector2f pretext_size_a = GetPretextSize(font_id, res, buffer, cursor_a);
-      Vector2f pretext_size_b = GetPretextSize(font_id, res, buffer, cursor_b);
-      Rect pretext_rect = {draw_info.text_view_box.x - scroll_x + pretext_size_a.x, y, pretext_size_b.x-pretext_size_a.x, h};
-      gfx.AddRect(style_line_highlight.color, pretext_rect);
-    } else if (l == cursor_a.line) {
-      Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_a);
-      Rect pretext_rect = {draw_info.text_view_box.x - scroll_x + pretext_size.x, y, this->view_box.w-(pretext_size.x+draw_info.number_w), h};
-      gfx.AddRect(style_line_highlight.color, pretext_rect);
-    } else if (l == cursor_b.line) {
-      Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_b);
-      Rect pretext_rect = {0, y, draw_info.text_view_box.x - scroll_x + pretext_size.x, h};
-      gfx.AddRect(style_line_highlight.color, pretext_rect);
-    } else if (l > cursor_a.line && l < cursor_b.line) {
-      gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
-    }
-  }
-
-  for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
-    if (l >= this->lines.size()) {
-      break;
+      // Selection highlights
+      if (l == cursor_a.line && l == cursor_b.line) {
+        Vector2f pretext_size_a = GetPretextSize(font_id, res, buffer, cursor_a);
+        Vector2f pretext_size_b = GetPretextSize(font_id, res, buffer, cursor_b);
+        Rect pretext_rect = {draw_info.text_view_box.x - scroll_x + pretext_size_a.x, y, pretext_size_b.x - pretext_size_a.x, h};
+        gfx.AddRect(style_line_highlight.color, pretext_rect);
+      } else if (l == cursor_a.line) {
+        Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_a);
+        Rect pretext_rect = {draw_info.text_view_box.x - scroll_x + pretext_size.x, y, this->view_box.w - (pretext_size.x + draw_info.number_w), h};
+        gfx.AddRect(style_line_highlight.color, pretext_rect);
+      } else if (l == cursor_b.line) {
+        Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_b);
+        Rect pretext_rect = {0, y, draw_info.text_view_box.x - scroll_x + pretext_size.x, h};
+        gfx.AddRect(style_line_highlight.color, pretext_rect);
+      } else if (l > cursor_a.line && l < cursor_b.line) {
+        gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
+      }
     }
 
-    F32 x = 0;
-    F32 y = (l-draw_info.line_from) * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
-    F32 w = draw_info.text_view_box.w;
-    F32 h = draw_info.line_height;
-    Rect line_rect = {draw_info.text_view_box.x - this->scroll_x, y, w, h};
+    for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
+      if (l >= (I32)this->lines.size()) {
+        break;
+      }
 
-    const TextLine &line = this->lines[l];
-    switch (line.style) {
-    case TextLine::Style::ADDED:
-      gfx.AddRect(0x00FF0033, line_rect);
-      break;
-    case TextLine::Style::REMOVED:
-      gfx.AddRect(0xFF000033, line_rect);
-      break;
-    case TextLine::Style::FILE:
-      gfx.AddRect(0x0055FF33, line_rect);
-      break;
-    default:
-      break;
+      F32 x = 0;
+      F32 y = (l - draw_info.line_from) * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
+      F32 w = draw_info.text_view_box.w;
+      F32 h = draw_info.line_height;
+      Rect line_rect = {draw_info.text_view_box.x - this->scroll_x, y, w, h};
+
+      const TextLine &line = this->lines[l];
+      switch (line.style) {
+      case TextLine::Style::ADDED:
+        gfx.AddRect(0x00FF0033, line_rect);
+        break;
+      case TextLine::Style::REMOVED:
+        gfx.AddRect(0xFF000033, line_rect);
+        break;
+      case TextLine::Style::FILE:
+        gfx.AddRect(0x0055FF33, line_rect);
+        break;
+      default:
+        break;
+      }
+
+      for (auto &seg : line.segments) {
+        x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
+      }
     }
+  } else {
+    auto rows = BuildWrapRows(*this, res, draw_info.text_view_box.w, draw_info.line_height);
+    for (const auto &row : rows) {
+      F32 y = row.y - scroll + draw_info.text_view_box.y;
+      if (y + draw_info.line_height < view_box.y || y > view_box.y + view_box.h) {
+        continue;
+      }
 
-    for (auto &seg : line.segments) {
-      x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
+      F32 h = draw_info.line_height;
+      Rect line_rect = {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h};
+
+      if (row.logical_line < (I32)this->lines.size()) {
+        const TextLine &line = this->lines[row.logical_line];
+        switch (line.style) {
+        case TextLine::Style::ADDED:
+          gfx.AddRect(0x00FF0033, line_rect);
+          break;
+        case TextLine::Style::REMOVED:
+          gfx.AddRect(0xFF000033, line_rect);
+          break;
+        case TextLine::Style::FILE:
+          gfx.AddRect(0x0055FF33, line_rect);
+          break;
+        default:
+          break;
+        }
+
+        F32 x = 0;
+        for (const auto &seg : line.segments) {
+          if (seg.range.to.column <= row.start_col || seg.range.from.column >= row.end_col) {
+            continue;
+          }
+          I32 seg_from = Math::Max(seg.range.from.column, row.start_col);
+          I32 seg_to = Math::Min(seg.range.to.column, row.end_col);
+          std::string seg_part = buffer.GetRange({BufferCurs{row.logical_line, seg_from}, BufferCurs{row.logical_line, seg_to}});
+          Vector2f part_size = GetTextSize(res, font_id, seg_part);
+          DrawTextAligned(gfx, res, font_id, seg_part, seg.color, {line_rect.x + x, y, part_size.x, h}, 0.0, 0.5);
+          x += part_size.x;
+        }
+      }
     }
   }
 
@@ -292,21 +470,23 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     this->is_focused ? style_cursor.color : style_cursor_unfocused.color,
     CursorRect(res, orig_cursor_a));
 
-  // -- Horizontal scrollbar --
-  F32 max_line_w = this->MaxLineWidth(res);
-  F32 text_area_w = draw_info.text_view_box.w;
-  if (max_line_w > text_area_w) {
-    F32 scrollbar_h = 8.0f;
-    F32 scrollbar_y = draw_info.text_view_box.y + draw_info.text_view_box.h - scrollbar_h;
-    F32 content_w = max_line_w + text_area_w * 0.1f;
-    F32 thumb_w = Math::Max(text_area_w * (text_area_w / content_w), 20.0f);
-    F32 max_scroll = content_w - text_area_w;
-    F32 thumb_x = draw_info.text_view_box.x + (text_area_w - thumb_w) * (scroll_x / max_scroll);
+  // -- Horizontal scrollbar (only when not wrapping) --
+  if (!word_wrap) {
+    F32 max_line_w = this->MaxLineWidth(res);
+    F32 text_area_w = draw_info.text_view_box.w;
+    if (max_line_w > text_area_w) {
+      F32 scrollbar_h = 8.0f;
+      F32 scrollbar_y = draw_info.text_view_box.y + draw_info.text_view_box.h - scrollbar_h;
+      F32 content_w = max_line_w + text_area_w * 0.1f;
+      F32 thumb_w = Math::Max(text_area_w * (text_area_w / content_w), 20.0f);
+      F32 max_scroll = content_w - text_area_w;
+      F32 thumb_x = draw_info.text_view_box.x + (text_area_w - thumb_w) * (scroll_x / max_scroll);
 
-    // Track
-    gfx.AddRect(style_scrollbar_track.color, {draw_info.text_view_box.x, scrollbar_y, text_area_w, scrollbar_h});
-    // Thumb
-    gfx.AddRect(style_scrollbar_thumb.color, {thumb_x, scrollbar_y, thumb_w, scrollbar_h});
+      // Track
+      gfx.AddRect(style_scrollbar_track.color, {draw_info.text_view_box.x, scrollbar_y, text_area_w, scrollbar_h});
+      // Thumb
+      gfx.AddRect(style_scrollbar_thumb.color, {thumb_x, scrollbar_y, thumb_w, scrollbar_h});
+    }
   }
 
   gfx.EndClip();
@@ -321,6 +501,10 @@ auto TextViewInfo::Map(ResourcePack &res, Vector2f point) -> CursorMappingResult
 auto TextViewInfo::Height(ResourcePack &res) -> F32
 {
   DrawInfo draw_info = GetDrawInfo(*this, res);
+  if (word_wrap) {
+    auto rows = BuildWrapRows(*this, res, draw_info.text_view_box.w, draw_info.line_height);
+    return rows.size() * draw_info.line_height;
+  }
 
   return draw_info.line_height * buffer.line_count;
 }
@@ -338,6 +522,7 @@ auto TextViewInfo::MaxLineWidth(ResourcePack &res) -> F32
 
 auto TextViewInfo::MaxScrollX(ResourcePack &res) -> F32
 {
+  if (word_wrap) return 0;
   DrawInfo draw_info = GetDrawInfo(*this, res);
   F32 max_line_w = this->MaxLineWidth(res);
   F32 max_sx = max_line_w - draw_info.text_view_box.w + draw_info.text_view_box.w * 0.1f;
@@ -349,7 +534,7 @@ auto TextViewInfo::CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect
   DrawInfo draw_info = GetDrawInfo(*this, res);
   CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, cursor);
 
-  return {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1-cursor_scr.y0};
+  return {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1 - cursor_scr.y0};
 }
 
 auto TextViewInfo::KeepCursorInViewport(ResourcePack &res) -> void
@@ -359,21 +544,25 @@ auto TextViewInfo::KeepCursorInViewport(ResourcePack &res) -> void
     scroll -= this->view_box.y - rect.y;
   }
 
-  if (rect.y+rect.h >= this->view_box.y+this->view_box.h) {
-    scroll -= (this->view_box.y+this->view_box.h) - (rect.y+rect.h);
+  if (rect.y + rect.h >= this->view_box.y + this->view_box.h) {
+    scroll -= (this->view_box.y + this->view_box.h) - (rect.y + rect.h);
   }
 
   DrawInfo draw_info = GetDrawInfo(*this, res);
-  if (rect.x < draw_info.text_view_box.x) {
-    scroll_x -= draw_info.text_view_box.x - rect.x;
-  }
-  if (rect.x + rect.w > draw_info.text_view_box.x + draw_info.text_view_box.w) {
-    scroll_x += (rect.x + rect.w) - (draw_info.text_view_box.x + draw_info.text_view_box.w);
-  }
-  if (scroll_x < 0) scroll_x = 0;
+  if (!word_wrap) {
+    if (rect.x < draw_info.text_view_box.x) {
+      scroll_x -= draw_info.text_view_box.x - rect.x;
+    }
+    if (rect.x + rect.w > draw_info.text_view_box.x + draw_info.text_view_box.w) {
+      scroll_x += (rect.x + rect.w) - (draw_info.text_view_box.x + draw_info.text_view_box.w);
+    }
+    if (scroll_x < 0) scroll_x = 0;
 
-  F32 max_line_w = this->MaxLineWidth(res);
-  F32 max_scroll_x = max_line_w - draw_info.text_view_box.w + draw_info.text_view_box.w * 0.1f;
-  if (max_scroll_x < 0) max_scroll_x = 0;
-  if (scroll_x > max_scroll_x) scroll_x = max_scroll_x;
+    F32 max_line_w = this->MaxLineWidth(res);
+    F32 max_scroll_x = max_line_w - draw_info.text_view_box.w + draw_info.text_view_box.w * 0.1f;
+    if (max_scroll_x < 0) max_scroll_x = 0;
+    if (scroll_x > max_scroll_x) scroll_x = max_scroll_x;
+  } else {
+    scroll_x = 0;
+  }
 }
