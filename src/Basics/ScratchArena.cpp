@@ -1,6 +1,7 @@
 #include "ScratchArena.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/Mem.hpp"
+#include <cstdlib>
 
 ScratchArena::ScratchArena(UZ size)
 {

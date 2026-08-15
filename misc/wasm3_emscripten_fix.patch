@@ -1,0 +1,25 @@
+commit 1d4f4fc9db47c669b5b5a7b6d44e6dfc231420e0
+Author: Matej Linux <vrzala.matej@gmail.com>
+Date:   Sun Jul 19 19:57:08 2026 +0200
+
+    Fix compiler checks for Emscripten
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b0aec33..4ced9eb 100755
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -60,8 +60,12 @@ if(CLANG_CL)
+ endif()
+ 
+ if(EMSCRIPTEN OR EMSCRIPTEN_LIB)
+-  set(CMAKE_C_COMPILER   "emcc")
+-  set(CMAKE_CXX_COMPILER "em++")
++  if(NOT CMAKE_C_COMPILER)
++    set(CMAKE_C_COMPILER   "emcc")
++  endif()
++  if(NOT CMAKE_CXX_COMPILER)
++    set(CMAKE_CXX_COMPILER "em++")
++  endif()
+ 
+   if (EMSCRIPTEN_LIB)
+     set(APP_DIR          "platforms/emscripten_lib")

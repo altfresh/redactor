@@ -371,7 +371,8 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::str
   }
 
   if (!file.has_value()) {
-    throw std::runtime_error(std::string("Failed to read file: ") + std::string(filename));
+    Doctor::LogInfo("File does not exist, creating new buffer: %.*s", (int)filename.size(), filename.data());
+    file = "";
   }
 
   this->doc_info = DocDetect(*file);
