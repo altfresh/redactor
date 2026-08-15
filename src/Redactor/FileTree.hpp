@@ -22,10 +22,13 @@ struct FileTree
 
   std::vector<Node> nodes;
   ID root;
+  std::string root_path;
   
   FileTree(std::string_view path);
 
   auto GetRoot() -> Node*;
   auto GetChild(Node &node) -> Node*;
   auto GetSibling(Node &node) -> Node*;
+  auto Refresh() -> void;
+  auto MovePath(std::string_view src, std::string_view dst_dir) -> bool;
 };

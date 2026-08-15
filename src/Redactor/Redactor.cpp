@@ -267,10 +267,13 @@ static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr i
   return pressed;
 }
 
-static void PutFileTree(MsgQue &mq, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
+static void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
 {
   std::string name = node.path.filename().string();
   std::string path = node.path.string();
+
+  bool is_dragged = (redactor.file_tree_is_dragging && redactor.file_tree_drag_path == path);
+  bool is_drop_target = (redactor.file_tree_is_dragging && redactor.file_tree_drop_target == path);
 
   ui.BeginColumn();
   ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
@@ -279,9 +282,23 @@ static void PutFileTree(MsgQue &mq, UiBuilder &ui, FileTree &tree, FileTree::Nod
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
     ui.SetPadding(5, 2);
     ui.SetAlign(0.0f, 0.5f);
-    if (ui.IsHovered()) {
+
+    if (is_drop_target) {
+      ui.SetColor(0x2B4E7EFF); // Drop target highlight
+    } else if (is_dragged) {
+      ui.SetColor(0x555555AA);
+    } else if (ui.IsHovered()) {
       ui.SetColor(0x444444FF);
     }
+
+    if (ui.IsHovered() && redactor.file_tree_is_dragging && redactor.file_tree_drag_path != path) {
+      if (node.is_directory) {
+        redactor.file_tree_drop_target = path;
+      } else {
+        redactor.file_tree_drop_target = node.path.parent_path().string();
+      }
+    }
+
     const char *icon = node.is_open ? "img.icons.collapse" : "img.icons.expand";
     if (node.is_directory) {
       ui.MediaImage(icon, 16, 0xAAAAAAFF);
@@ -289,13 +306,22 @@ static void PutFileTree(MsgQue &mq, UiBuilder &ui, FileTree &tree, FileTree::Nod
     ui.BeginRow();
       ui.SetDims(ui.DimPx(15), ui.DimAuto());
     ui.End();
+
     if (ui.IsClicked()) {
       if (node.is_directory) {
         node.is_open = !node.is_open;
       } else {
-        mq.Send({(U8*)path.data(), path.size()});
+        redactor.open_file_que.Send({(U8*)path.data(), path.size()});
       }
     }
+
+    // Drag start detection
+    if (ui.IsPressed() && !redactor.file_tree_is_dragging) {
+      redactor.file_tree_is_dragging = true;
+      redactor.file_tree_drag_path = path;
+      redactor.file_tree_drop_target.clear();
+    }
+
     if (node.is_directory) {
       ui.MediaText("font.ui", name, 0xFFFFFFFF);
     } else {
@@ -307,7 +333,7 @@ static void PutFileTree(MsgQue &mq, UiBuilder &ui, FileTree &tree, FileTree::Nod
     ui.SetPadding(15, 0);
     if (node.is_open) {
       for (auto *child = tree.GetChild(node); child; child = tree.GetSibling(*child)) {
-        PutFileTree(mq, ui, tree, *child);
+        PutFileTree(redactor, ui, tree, *child);
       }
     }
   ui.End();
@@ -334,7 +360,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
         ui.SetID("FileTree");
         ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
-        PutFileTree(redactor.open_file_que, ui, *redactor.file_tree, *redactor.file_tree->GetRoot());
+        PutFileTree(redactor, ui, *redactor.file_tree, *redactor.file_tree->GetRoot());
       ui.End();
     } else {
       ui.BeginRow();
@@ -725,6 +751,15 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       SDL_SetCursor(this->cursor_default);
     } else {
       this->focus.EventMouseUp();
+    }
+
+    if (this->file_tree_is_dragging) {
+      if (!this->file_tree_drag_path.empty() && !this->file_tree_drop_target.empty() && this->file_tree.has_value()) {
+        this->file_tree->MovePath(this->file_tree_drag_path, this->file_tree_drop_target);
+      }
+      this->file_tree_is_dragging = false;
+      this->file_tree_drag_path.clear();
+      this->file_tree_drop_target.clear();
     }
   }
 
@@ -1345,6 +1380,21 @@ auto Redactor::Frame() -> SDL_AppResult
       }
 
       this->action_menu_open = action_menu.open;
+    }
+
+    if (this->file_tree_is_dragging && !this->file_tree_drag_path.empty()) {
+      ui.BeginRow();
+        ui.SetID("dnd_overlay");
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(8, 4);
+        ui.SetColor(0x224466DD);
+        ui.SetBorder(0x4488FFCC);
+        std::string drag_label = "Moving: " + FS::GetFileName(this->file_tree_drag_path);
+        if (!this->file_tree_drop_target.empty()) {
+          drag_label += " -> " + FS::GetFileName(this->file_tree_drop_target);
+        }
+        ui.MediaText("font.ui", drag_label, 0xFFFFFFFF);
+      ui.End();
     }
     ui.End();
   ui.End();

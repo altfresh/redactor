@@ -142,6 +142,7 @@ add_executable(unit_tests
   src/Basics/FS.cpp
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
+  src/Redactor/FileTree.cpp
   src/Terminal/TermColor.cpp
 )
 target_include_directories(unit_tests PRIVATE

@@ -112,6 +112,10 @@ struct Redactor
   std::vector<BufferRange> search_matches;
   IZ search_match_index=0;
 
+  std::string file_tree_drag_path;
+  std::string file_tree_drop_target;
+  bool file_tree_is_dragging=false;
+
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;
   auto Frame() -> SDL_AppResult;

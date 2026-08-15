@@ -121,12 +121,44 @@ void test_parse_hex()
   std::cout << "  ParseHex safety checks passed successfully." << std::endl;
 }
 
+#include "Redactor/FileTree.hpp"
+#include <filesystem>
+#include <fstream>
+
+void test_treeview_drag_and_drop()
+{
+  std::cout << "Running test_treeview_drag_and_drop..." << std::endl;
+
+  std::filesystem::path temp_dir = std::filesystem::temp_directory_path() / "redactor_dnd_test";
+  std::filesystem::remove_all(temp_dir);
+  std::filesystem::create_directories(temp_dir / "folder_a");
+  std::filesystem::create_directories(temp_dir / "folder_b");
+
+  std::ofstream(temp_dir / "folder_a" / "item.txt") << "drag test";
+
+  FileTree tree(temp_dir.string());
+  assert(tree.GetRoot() != nullptr);
+
+  // Move item.txt from folder_a into folder_b
+  std::string src_file = (temp_dir / "folder_a" / "item.txt").string();
+  std::string dst_dir = (temp_dir / "folder_b").string();
+
+  bool moved = tree.MovePath(src_file, dst_dir);
+  assert(moved);
+  assert(std::filesystem::exists(temp_dir / "folder_b" / "item.txt"));
+  assert(!std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
+
+  std::filesystem::remove_all(temp_dir);
+  std::cout << "  TreeView DragNDrop tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
     test_strbuf();
     test_temp_string_buf();
     test_parse_hex();
+    test_treeview_drag_and_drop();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {
