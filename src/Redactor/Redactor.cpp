@@ -269,6 +269,8 @@ static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr i
   return pressed;
 }
 
+#include "FileIcons.hpp"
+
 static void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
 {
   std::string name = node.path.filename().string();
@@ -305,8 +307,12 @@ static void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileT
     if (node.is_directory) {
       ui.MediaImage(icon, 16, 0xAAAAAAFF);
     }
+
+    FileIconInfo file_icon = GetFileIcon(name, node.is_directory, node.is_open);
+    ui.MediaImage(file_icon.icon_id, 16, file_icon.color);
+
     ui.BeginRow();
-      ui.SetDims(ui.DimPx(15), ui.DimAuto());
+      ui.SetDims(ui.DimPx(6), ui.DimAuto());
     ui.End();
 
     if (ui.IsClicked()) {
@@ -1233,14 +1239,16 @@ auto Redactor::Frame() -> SDL_AppResult
           IZ i=0;
           for (auto &editor : editor_controller.editors) {
             std::string title = "<scratch>";
+            FileIconInfo icon_info = {"img.icons.open_empty", 0xAAAAAAFF};
             if (editor->file_target.is_file) {
               title = FS::GetFileName(editor->file_target.filename);
+              icon_info = GetFileIcon(title, false, false);
             }
             if (editor->is_dirty) {
               title += "*";
             }
 
-            switch (tab_view.Put(title, i==editor_controller.selected_editor)) {
+            switch (tab_view.Put(title, i==editor_controller.selected_editor, icon_info.icon_id, icon_info.color)) {
               case TabView::Action::SELECT:
                 editor_controller.selected_editor = i;
                 break;
