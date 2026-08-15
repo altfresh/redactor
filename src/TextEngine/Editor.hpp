@@ -12,6 +12,7 @@
 #include "Ext/Treesitter.hpp"
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
+#include "MdTableParser.hpp"
 #include <chrono>
 #include <set>
 
@@ -37,6 +38,8 @@ struct Editor
   EditorFileTarget file_target;
   TableView *table_view=nullptr;
   bool is_table;
+  bool is_markdown;
+  std::vector<MdTableBlock> md_tables;
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;

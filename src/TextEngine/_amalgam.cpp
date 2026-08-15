@@ -6,6 +6,7 @@
 #include "TextLayout.cpp"
 #include "DocDetect.cpp"
 #include "TableView.cpp"
+#include "MdTableParser.cpp"
 #include "Segmenter.cpp"
 #include "Diff.cpp"
 #include "DiffVis.cpp"

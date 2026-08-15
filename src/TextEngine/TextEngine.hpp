@@ -6,6 +6,7 @@
 #include "Gfx/Graphics.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/FoldDetector.hpp"
+#include "TextEngine/MdTableParser.hpp"
 #include <set>
 
 struct TextView
@@ -52,6 +53,7 @@ struct TextViewInfo
   bool word_wrap = false;
   const HighlightScopes &hl;
   const std::vector<TextLine> &lines;
+  const std::vector<MdTableBlock> *md_tables = nullptr; // optional, set for .md files
 
   // Code folding — nullptr when not used
   const std::vector<FoldRange> *fold_ranges  = nullptr;
