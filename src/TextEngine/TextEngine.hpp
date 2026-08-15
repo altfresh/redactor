@@ -47,6 +47,7 @@ struct TextViewInfo
   BufferCurs       cursor_a;
   BufferCurs       cursor_b;
   bool is_focused;
+  bool word_wrap = false;
   const HighlightScopes &hl;
   const std::vector<TextLine> &lines;
 

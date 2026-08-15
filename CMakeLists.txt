@@ -55,6 +55,13 @@ target_include_directories(tree-sitter PRIVATE
   vendored/tree-sitter/lib/include
   vendored/tree-sitter/lib/src)
 
+add_library(tree-sitter-html STATIC
+  vendored/tree-sitter-html/src/parser.c
+  vendored/tree-sitter-html/src/scanner.c)
+target_include_directories(tree-sitter-html PRIVATE
+  vendored/tree-sitter-html/src
+  vendored/tree-sitter/lib/include)
+
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
@@ -85,6 +92,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
+  vendored/xdiff
 )
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
@@ -121,7 +129,7 @@ else()
 endif()
 
 set(COMMON_LIBRARIES
-  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown cJSON xdiff)
+  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-html cJSON xdiff)
 
 if(WIN32)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -142,13 +150,27 @@ add_executable(unit_tests
   src/Basics/FS.cpp
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
+  src/Ext/Treesitter.cpp
+  src/Gfx/Graphics.cpp
+  src/Gfx/ResourcePack.cpp
+  src/Gfx/ScreenCache.cpp
+  src/Redactor/FileTree.cpp
+  src/Redactor/GitService.cpp
   src/Terminal/TermColor.cpp
+  src/Terminal/TerminalKey.cpp
+  src/Terminal/VtWindow.cpp
+  src/TextEngine/Buffer.cpp
+  src/TextEngine/Diff.cpp
+  src/TextEngine/DiffVis.cpp
+  src/TextEngine/Segmenter.cpp
+  src/TextEngine/TextEngine.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
+  vendored/xdiff
 )
 if (USE_ASAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)

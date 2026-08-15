@@ -73,6 +73,7 @@ auto _OpenDir(FileTree &tree, FileTree::ID parent_id, std::string_view path) -> 
 
 FileTree::FileTree(std::string_view path)
 {
+  this->root_path = std::string(path);
   root = _OpenDir(*this, 0, path);
   Doctor::LogInfo("Indexing finished: %d entries", (int)nodes.size());
 }
@@ -90,4 +91,53 @@ auto FileTree::GetChild(FileTree::Node &node) -> Node*
 auto FileTree::GetSibling(FileTree::Node &node) -> Node*
 {
   return _GetNode(*this, node.next_sibling);
+}
+
+auto FileTree::Refresh() -> void
+{
+  std::vector<std::string> open_paths;
+  for (const auto &n : nodes) {
+    if (n.is_directory && n.is_open) {
+      open_paths.push_back(n.path.string());
+    }
+  }
+
+  nodes.clear();
+  root = _OpenDir(*this, 0, root_path);
+
+  for (auto &n : nodes) {
+    if (n.is_directory) {
+      std::string s = n.path.string();
+      for (const auto &op : open_paths) {
+        if (s == op) {
+          n.is_open = true;
+          break;
+        }
+      }
+    }
+  }
+}
+
+auto FileTree::MovePath(std::string_view src, std::string_view dst_dir) -> bool
+{
+  try {
+    std::filesystem::path src_path(src);
+    std::filesystem::path dst_dir_path(dst_dir);
+
+    if (!std::filesystem::exists(src_path) || !std::filesystem::exists(dst_dir_path)) {
+      return false;
+    }
+
+    std::filesystem::path target_path = dst_dir_path / src_path.filename();
+    if (target_path == src_path) {
+      return false;
+    }
+
+    std::filesystem::rename(src_path, target_path);
+    Refresh();
+    return true;
+  } catch (const std::exception &e) {
+    Doctor::LogInfo("MovePath error: %s", e.what());
+    return false;
+  }
 }

@@ -13,6 +13,8 @@
 #include "UI/Layout.hpp"
 #include "Button.hpp"
 #include "TextEngine/Minimap.hpp"
+#include "TextEngine/Diff.hpp"
+#include "TextEngine/DiffVis.hpp"
 #include <string_view>
 
 struct SaveFileContext
@@ -269,10 +271,13 @@ static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr i
 
 #include "FileIcons.hpp"
 
-static void PutFileTree(MsgQue &mq, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
+static void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
 {
   std::string name = node.path.filename().string();
   std::string path = node.path.string();
+
+  bool is_dragged = (redactor.file_tree_is_dragging && redactor.file_tree_drag_path == path);
+  bool is_drop_target = (redactor.file_tree_is_dragging && redactor.file_tree_drop_target == path);
 
   ui.BeginColumn();
   ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
@@ -281,9 +286,23 @@ static void PutFileTree(MsgQue &mq, UiBuilder &ui, FileTree &tree, FileTree::Nod
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
     ui.SetPadding(5, 2);
     ui.SetAlign(0.0f, 0.5f);
-    if (ui.IsHovered()) {
+
+    if (is_drop_target) {
+      ui.SetColor(0x2B4E7EFF); // Drop target highlight
+    } else if (is_dragged) {
+      ui.SetColor(0x555555AA);
+    } else if (ui.IsHovered()) {
       ui.SetColor(0x444444FF);
     }
+
+    if (ui.IsHovered() && redactor.file_tree_is_dragging && redactor.file_tree_drag_path != path) {
+      if (node.is_directory) {
+        redactor.file_tree_drop_target = path;
+      } else {
+        redactor.file_tree_drop_target = node.path.parent_path().string();
+      }
+    }
+
     const char *icon = node.is_open ? "img.icons.collapse" : "img.icons.expand";
     if (node.is_directory) {
       ui.MediaImage(icon, 16, 0xAAAAAAFF);
@@ -295,13 +314,22 @@ static void PutFileTree(MsgQue &mq, UiBuilder &ui, FileTree &tree, FileTree::Nod
     ui.BeginRow();
       ui.SetDims(ui.DimPx(6), ui.DimAuto());
     ui.End();
+
     if (ui.IsClicked()) {
       if (node.is_directory) {
         node.is_open = !node.is_open;
       } else {
-        mq.Send({(U8*)path.data(), path.size()});
+        redactor.open_file_que.Send({(U8*)path.data(), path.size()});
       }
     }
+
+    // Drag start detection
+    if (ui.IsPressed() && !redactor.file_tree_is_dragging) {
+      redactor.file_tree_is_dragging = true;
+      redactor.file_tree_drag_path = path;
+      redactor.file_tree_drop_target.clear();
+    }
+
     if (node.is_directory) {
       ui.MediaText("font.ui", name, 0xFFFFFFFF);
     } else {
@@ -313,7 +341,7 @@ static void PutFileTree(MsgQue &mq, UiBuilder &ui, FileTree &tree, FileTree::Nod
     ui.SetPadding(15, 0);
     if (node.is_open) {
       for (auto *child = tree.GetChild(node); child; child = tree.GetSibling(*child)) {
-        PutFileTree(mq, ui, tree, *child);
+        PutFileTree(redactor, ui, tree, *child);
       }
     }
   ui.End();
@@ -340,7 +368,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
         ui.SetID("FileTree");
         ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
-        PutFileTree(redactor.open_file_que, ui, *redactor.file_tree, *redactor.file_tree->GetRoot());
+        PutFileTree(redactor, ui, *redactor.file_tree, *redactor.file_tree->GetRoot());
       ui.End();
     } else {
       ui.BeginRow();
@@ -392,6 +420,151 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       ui.End();
     }
     break;
+  case SidebarViewKind::GIT:
+    {
+      ui.SetPadding(10, 10);
+      std::string search_dir = ".";
+      if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+        search_dir = redactor.file_tree->GetRoot()->path.string();
+      }
+      auto repo_opt = GitService::DetectRepo(search_dir);
+      if (!repo_opt.has_value()) {
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.MediaText("font.ui", "Not a git repository", 0xAAAAAAFF);
+        ui.End();
+      } else {
+        std::string repo_root = *repo_opt;
+        redactor.git_info = GitService::GetRepoInfo(repo_root);
+
+        // Branch header and Stage All button
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(4, 4);
+          ui.MediaText("font.ui", TempStringBuf::Fmt("Branch: %s", redactor.git_info.current_branch.c_str()), 0x88CCFFFF);
+          ui.Spring(1);
+          if (Button(ui, "Stage All")) {
+            GitService::StageAll(repo_root);
+            redactor.git_info = GitService::GetRepoInfo(repo_root);
+          }
+        ui.End();
+
+        // Commit box
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(4, 4);
+          ui.BeginRow();
+            ui.SetID("git_commit_box");
+            ui.SetDims(ui.DimProp(1), ui.DimPx(28));
+            ui.SetBorder(0x444444FF);
+            ui.SetColor(0x222222FF);
+            ui.SetPadding(4, 4);
+            if (redactor.git_commit_buf[0] != '\0') {
+              ui.MediaText("font.ui", redactor.git_commit_buf, 0xFFFFFFFF);
+            } else {
+              ui.MediaText("font.ui", "Commit message...", 0x777777FF);
+            }
+            if (ui.IsClicked()) {
+              redactor.git_commit_input_active = true;
+            }
+          ui.End();
+
+          ui.BeginRow();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetPadding(0, 4);
+            if (Button(ui, "Commit")) {
+              if (redactor.git_commit_buf[0] != '\0') {
+                GitService::Commit(repo_root, redactor.git_commit_buf);
+                redactor.git_commit_buf[0] = '\0';
+                redactor.git_commit_input_active = false;
+                redactor.git_info = GitService::GetRepoInfo(repo_root);
+              }
+            }
+          ui.End();
+        ui.End();
+
+        // Changed files list
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(0, 6);
+          ui.MediaText("font.ui", "Changes:", 0xFFFFFFFF);
+        ui.End();
+
+        if (redactor.git_info.status_files.empty()) {
+          ui.BeginRow();
+            ui.SetPadding(4, 2);
+            ui.MediaText("font.ui", "Working tree clean", 0x88FF88FF);
+          ui.End();
+        } else {
+          for (auto &st : redactor.git_info.status_files) {
+            ui.BeginRow();
+              ui.SetID(st.path + (st.is_staged ? "_staged" : "_unstaged"));
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              ui.SetPadding(4, 2);
+              if (ui.IsHovered()) ui.SetColor(0x444444FF);
+
+              const char *prefix = st.is_staged ? "[S]" : "[U]";
+              Rgba color = st.is_staged ? 0x88FF88FF : (st.state == GitFileStatus::State::UNTRACKED ? 0xFF8888FF : 0xFFFF88FF);
+              ui.MediaText("font.ui", prefix, color);
+              ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+              ui.MediaText("font.ui", st.path, 0xFFFFFFFF);
+              ui.Spring(1);
+
+              if (Button(ui, st.is_staged ? "-" : "+")) {
+                if (st.is_staged) {
+                  GitService::UnstageFile(repo_root, st.path);
+                } else {
+                  GitService::StageFile(repo_root, st.path);
+                }
+                redactor.git_info = GitService::GetRepoInfo(repo_root);
+              }
+              if (Button(ui, "Diff")) {
+                std::string file_diff = GitService::GetFileDiff(repo_root, st.path, st.is_staged);
+                if (!file_diff.empty()) {
+                  try {
+                    auto parsed = DiffParse(file_diff);
+                    auto [buf, ds] = DiffVisualize(parsed);
+                    auto diff_ed = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack);
+                    diff_ed->is_diff = true;
+                    diff_ed->buffer = std::move(buf);
+                    diff_ed->diff_segments = ds;
+                    diff_ed->file_target.is_file = true;
+                    diff_ed->file_target.filename = st.path + ".diff";
+                    diff_ed->Focus();
+                    redactor.editor_controller.editors.push_back(std::move(diff_ed));
+                    redactor.editor_controller.selected_editor = redactor.editor_controller.editors.size() - 1;
+                  } catch (const std::exception &e) {
+                    redactor.error_view.Error("Diff Error", e.what());
+                  }
+                }
+              }
+            ui.End();
+          }
+        }
+
+        // Recent commits list
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(0, 8);
+          ui.MediaText("font.ui", "History:", 0xFFFFFFFF);
+        ui.End();
+
+        for (auto &c : redactor.git_info.recent_commits) {
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetPadding(4, 2);
+            ui.SetBorder(0, 0x444444FF, 0, 0);
+            ui.BeginRow();
+              ui.MediaText("font.ui", c.short_hash, 0xFFAA44FF);
+              ui.Spring(1);
+              ui.MediaText("font.ui", c.date, 0x888888FF);
+            ui.End();
+            ui.MediaText("font.ui", c.summary, 0xCCCCCCFF);
+          ui.End();
+        }
+      }
+    }
+    break;
   case SidebarViewKind::SHORTCUTS:
     redactor.shortcut_view.Display(ui);
     break;
@@ -417,6 +590,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         case SidebarViewKind::FILE_TREE:
           ui.MediaText("font.ui", "File Tree", 0xFFFFFFFF);
           break;
+        case SidebarViewKind::GIT:
+          ui.MediaText("font.ui", "Source Control", 0xFFFFFFFF);
+          break;
         case SidebarViewKind::DOCTOR:
           ui.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
           break;
@@ -433,6 +609,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 
       if (PutIconButton(ui, "img.icons.file_tree", 21, "file_tree", redactor.sidebar_view==SidebarViewKind::FILE_TREE)) {
         redactor.sidebar_view = SidebarViewKind::FILE_TREE;
+      }
+      if (PutIconButton(ui, "img.icons.term", 21, "git_sidebar", redactor.sidebar_view==SidebarViewKind::GIT)) {
+        redactor.sidebar_view = SidebarViewKind::GIT;
       }
       if (PutIconButton(ui, "img.icons.doctor", 21, "doctor", redactor.sidebar_view==SidebarViewKind::DOCTOR)) {
         redactor.sidebar_view = SidebarViewKind::DOCTOR;
@@ -555,8 +734,6 @@ Redactor::Redactor(std::span<char*> args)
   this->cursor_ew_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
   this->cursor_ns_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
   this->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
-
-  auto diff = FS::ReadRawFileString("test_diff.diff");
 
   Doctor::LogInfo("argc: %d", args.size());
 
@@ -732,6 +909,15 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     } else {
       this->focus.EventMouseUp();
     }
+
+    if (this->file_tree_is_dragging) {
+      if (!this->file_tree_drag_path.empty() && !this->file_tree_drop_target.empty() && this->file_tree.has_value()) {
+        this->file_tree->MovePath(this->file_tree_drag_path, this->file_tree_drop_target);
+      }
+      this->file_tree_is_dragging = false;
+      this->file_tree_drag_path.clear();
+      this->file_tree_drop_target.clear();
+    }
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
@@ -819,6 +1005,17 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->show_minimap = !this->show_minimap;
   }
 
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_ALT) {
+    auto *editor = this->GetEditor();
+    if (editor) {
+      editor->word_wrap = !editor->word_wrap;
+      if (editor->word_wrap) {
+        editor->target_scroll_x = 0;
+        editor->view.scroll_x = 0;
+      }
+    }
+  }
+
   if (this->show_search) {
     if (event.type == SDL_EVENT_KEY_DOWN) {
       if (event.key.key == SDLK_ESCAPE) {
@@ -857,6 +1054,36 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       if (len + add_len < sizeof(this->search_buf) - 1) {
         strcat(this->search_buf, event.text.text);
         UpdateSearchMatches(*this);
+      }
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  if (this->git_commit_input_active) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->git_commit_input_active = false;
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_BACKSPACE) {
+        size_t len = strlen(this->git_commit_buf);
+        if (len > 0) {
+          this->git_commit_buf[len - 1] = '\0';
+        }
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (this->git_commit_buf[0] != '\0' && !this->git_info.repo_root.empty()) {
+          GitService::Commit(this->git_info.repo_root, this->git_commit_buf);
+          this->git_commit_buf[0] = '\0';
+          this->git_commit_input_active = false;
+          this->git_info = GitService::GetRepoInfo(this->git_info.repo_root);
+        }
+        return SDL_APP_CONTINUE;
+      }
+    } else if (event.type == SDL_EVENT_TEXT_INPUT) {
+      size_t len = strlen(this->git_commit_buf);
+      size_t add_len = strlen(event.text.text);
+      if (len + add_len < sizeof(this->git_commit_buf) - 1) {
+        strcat(this->git_commit_buf, event.text.text);
       }
       return SDL_APP_CONTINUE;
     }
@@ -1330,6 +1557,53 @@ auto Redactor::Frame() -> SDL_AppResult
       add_act("Open Folder...", [this]() { OpenFolderDialog(*this); });
       add_act("Save File (Ctrl+S)", [this]() { SaveFile(*this); });
       add_act("Save As...", [this]() { SaveFileDialog(*this); });
+      add_act("View File Diff (Changes vs Disk)", [this]() {
+        auto *editor = this->GetEditor();
+        if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
+          auto disk_content = FS::ReadRawFileString(editor->file_target.filename);
+          if (disk_content.has_value()) {
+            std::string current_content = editor->buffer.GetRange(editor->buffer.GetWholeRange());
+            std::string diff_str = DiffComputeUnified(*disk_content, current_content,
+              editor->file_target.filename + " (disk)",
+              editor->file_target.filename + " (working)");
+            if (diff_str.empty()) {
+              this->error_view.Error("Diff", "No differences found between buffer and disk file.");
+            } else {
+              try {
+                auto diff = DiffParse(diff_str);
+                auto [buf, ds] = DiffVisualize(diff);
+                auto diff_editor = std::make_unique<Editor>(*this->lsp_service, this->hl, this->res.pack);
+                diff_editor->is_diff = true;
+                diff_editor->buffer = std::move(buf);
+                diff_editor->diff_segments = ds;
+                diff_editor->file_target.is_file = true;
+                diff_editor->file_target.filename = editor->file_target.filename + ".diff";
+                diff_editor->is_dirty = false;
+                diff_editor->Focus();
+                this->editor_controller.editors.push_back(std::move(diff_editor));
+                this->editor_controller.selected_editor = this->editor_controller.editors.size() - 1;
+              } catch (const std::exception &e) {
+                this->error_view.Error("Diff Error", e.what());
+              }
+            }
+          }
+        }
+      });
+      add_act("Git: Open Source Control Sidebar", [this]() {
+        this->show_sidebar = true;
+        this->sidebar_view = SidebarViewKind::GIT;
+      });
+      add_act("Git: Stage All Changes", [this]() {
+        std::string search_dir = ".";
+        if (this->file_tree.has_value() && this->file_tree->GetRoot()) {
+          search_dir = this->file_tree->GetRoot()->path.string();
+        }
+        auto repo = GitService::DetectRepo(search_dir);
+        if (repo.has_value()) {
+          GitService::StageAll(*repo);
+          this->git_info = GitService::GetRepoInfo(*repo);
+        }
+      });
       add_act("Find in File (Ctrl+F)", [this]() {
         this->show_search = true;
         this->search_buf[0] = '\0';
@@ -1337,6 +1611,16 @@ auto Redactor::Frame() -> SDL_AppResult
         this->search_match_index = 0;
       });
       add_act("Toggle Minimap (Ctrl+M)", [this]() { this->show_minimap = !this->show_minimap; });
+      add_act("Toggle Word Wrap", [this]() {
+        auto *editor = this->GetEditor();
+        if (editor) {
+          editor->word_wrap = !editor->word_wrap;
+          if (editor->word_wrap) {
+            editor->target_scroll_x = 0;
+            editor->view.scroll_x = 0;
+          }
+        }
+      });
       add_act("Toggle Terminal", [this]() { this->show_term = !this->show_term; });
       add_act("Toggle Sidebar", [this]() { this->show_sidebar = !this->show_sidebar; });
       add_act("Close Tab (Ctrl+W)", [this]() { CloseTab(*this, this->editor_controller.selected_editor); });
@@ -1353,6 +1637,21 @@ auto Redactor::Frame() -> SDL_AppResult
       }
 
       this->action_menu_open = action_menu.open;
+    }
+
+    if (this->file_tree_is_dragging && !this->file_tree_drag_path.empty()) {
+      ui.BeginRow();
+        ui.SetID("dnd_overlay");
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(8, 4);
+        ui.SetColor(0x224466DD);
+        ui.SetBorder(0x4488FFCC);
+        std::string drag_label = "Moving: " + FS::GetFileName(this->file_tree_drag_path);
+        if (!this->file_tree_drop_target.empty()) {
+          drag_label += " -> " + FS::GetFileName(this->file_tree_drop_target);
+        }
+        ui.MediaText("font.ui", drag_label, 0xFFFFFFFF);
+      ui.End();
     }
     ui.End();
   ui.End();

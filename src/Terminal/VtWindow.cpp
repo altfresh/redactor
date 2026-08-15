@@ -100,20 +100,58 @@ void _VtClearScreen(VtWindow &self)
 }
 
 static
-void _VtSetColorArg(VtWindow &self, int arg)
+void _VtSetColorArg(VtWindow &self, int i, int &skip)
 {
+  skip = 0;
+  int arg = (int)self.state.nums[i];
+
   switch (arg) {
-  case 0: self.bg = {}; self.fg = {}; break;
-  case 38: self.fg = {}; break; /* TODO: 8 bit colors */
-  case 39: self.fg = {}; break;
-  case 48: self.bg = {}; break; /* TODO: 8 bit colors */
-  case 49: self.fg = {}; break;
-  default:
-    TermColor color = TermColor::FromColorCode(self.state.n);
+  case 0: 
+    self.bg = {}; 
+    self.fg = {}; 
+    break;
+  case 38: /* Extended FG */
+    if (i + 1 <= self.state.nums_i) {
+      if (self.state.nums[i+1] == 5 && i + 2 <= self.state.nums_i) { // 256 color: 38;5;<n>
+        self.fg = TermColor::From256((int)self.state.nums[i+2], false);
+        skip = 2;
+      } else if (self.state.nums[i+1] == 2 && i + 4 <= self.state.nums_i) { // RGB: 38;2;<r>;<g>;<b>
+        self.fg = TermColor::FromRgb((U8)self.state.nums[i+2], (U8)self.state.nums[i+3], (U8)self.state.nums[i+4], false);
+        skip = 4;
+      }
+    }
+    break;
+  case 39: 
+    self.fg = {}; 
+    break;
+  case 48: /* Extended BG */
+    if (i + 1 <= self.state.nums_i) {
+      if (self.state.nums[i+1] == 5 && i + 2 <= self.state.nums_i) { // 256 color: 48;5;<n>
+        self.bg = TermColor::From256((int)self.state.nums[i+2], true);
+        skip = 2;
+      } else if (self.state.nums[i+1] == 2 && i + 4 <= self.state.nums_i) { // RGB: 48;2;<r>;<g>;<b>
+        self.bg = TermColor::FromRgb((U8)self.state.nums[i+2], (U8)self.state.nums[i+3], (U8)self.state.nums[i+4], true);
+        skip = 4;
+      }
+    }
+    break;
+  case 49: 
+    self.bg = {}; 
+    break;
+  case 7: { /* Reverse video */
+    auto temp = self.fg;
+    self.fg = self.bg;
+    self.bg = temp;
+    break;
+  }
+  default: {
+    TermColor color = TermColor::FromColorCode(arg);
     if (color.is_background)
       self.bg = color;
     else
       self.fg = color;
+    break;
+  }
   }
 }
 
@@ -151,6 +189,23 @@ void _VtFeed(VtWindow &self, U8 byte)
       _VtReset(self);
     } else if (byte == '=') {
       self.alt_keypad_mode = true;
+      _VtReset(self);
+    } else if (byte == '7') { // DECSC: Save cursor
+      self.saved_cursor = self.cursor;
+      _VtReset(self);
+    } else if (byte == '8') { // DECRC: Restore cursor
+      self.cursor = self.saved_cursor;
+      if (self.cursor.x >= self.screen_size.x) self.cursor.x = self.screen_size.x - 1;
+      if (self.cursor.y >= self.screen_size.y) self.cursor.y = self.screen_size.y - 1;
+      _VtReset(self);
+    } else if (byte == 'M') { // Reverse Index (scroll up or move cursor up)
+      if (self.cursor.y > 0) {
+        self.cursor.y--;
+      } else {
+        // scroll down screen
+        self.screen.insert(self.screen.begin(), self.screen_size.x, VtWindow::Cell{});
+        self.screen.resize(self.screen_size.x * self.screen_size.y);
+      }
       _VtReset(self);
     } else if (byte == '\\') {
       /* ESC \ - String Terminator */
@@ -200,12 +255,14 @@ void _VtFeed(VtWindow &self, U8 byte)
     break;
   case VtState::Kind::CSI:
     if (byte>='0' && byte<='9') {
-      self.state.nums[self.state.nums_i] *= 10;
-      self.state.nums[self.state.nums_i] += byte-'0';
-    } else if (byte == ';' && self.state.nums_i < 2) {
+      if (self.state.nums_i < 16) {
+        self.state.nums[self.state.nums_i] *= 10;
+        self.state.nums[self.state.nums_i] += byte-'0';
+      }
+    } else if (byte == ';' && self.state.nums_i < 15) {
       self.state.nums_i++;
     } else if (byte == '?') {
-      /* TODO: there's gotta be a better way of doing this */
+      self.state.is_private = true;
     } else if (byte >= 'A' && byte <= 'D') {
       const Vector2i DIRS[4] = {
         {0, -1},
@@ -226,16 +283,50 @@ void _VtFeed(VtWindow &self, U8 byte)
       if (self.cursor.x > self.screen_size.x-1) self.cursor.x = self.screen_size.x-1;
       if (self.cursor.y > self.screen_size.y-1) self.cursor.y = self.screen_size.y-1;
       _VtReset(self);
+    } else if (byte == 'E') { /* Cursor Next Line */
+      if (self.state.n == 0) self.state.n = 1;
+      self.cursor.x = 0;
+      self.cursor.y += self.state.n;
+      if (self.cursor.y > self.screen_size.y-1) self.cursor.y = self.screen_size.y-1;
+      _VtReset(self);
+    } else if (byte == 'F') { /* Cursor Previous Line */
+      if (self.state.n == 0) self.state.n = 1;
+      self.cursor.x = 0;
+      self.cursor.y -= self.state.n;
+      if (self.cursor.y < 0) self.cursor.y = 0;
+      _VtReset(self);
+    } else if (byte == 'G' || byte == '`') { /* Cursor Character Absolute (CHA) */
+      if (self.state.n == 0) self.state.n = 1;
+      self.cursor.x = (self.state.n - 1);
+      if (self.cursor.x < 0) self.cursor.x = 0;
+      if (self.cursor.x > self.screen_size.x - 1) self.cursor.x = self.screen_size.x - 1;
+      _VtReset(self);
+    } else if (byte == 'd') { /* Line Position Absolute (VPA) */
+      if (self.state.n == 0) self.state.n = 1;
+      self.cursor.y = (self.state.n - 1);
+      if (self.cursor.y < 0) self.cursor.y = 0;
+      if (self.cursor.y > self.screen_size.y - 1) self.cursor.y = self.screen_size.y - 1;
+      _VtReset(self);
     } else if (byte == 'J') { /* erase display */ 
       switch (self.state.n) {
       case 0: /* erase to end */
         for (I64 i=self.cursor.y; i<self.screen_size.y; i++) {
-          for (I64 j=0; j<self.screen_size.x; j++) {
+          I64 start_x = (i == self.cursor.y) ? self.cursor.x : 0;
+          for (I64 j=start_x; j<self.screen_size.x; j++) {
+            _VtSetCell(self, {j, i}, ' ');
+          }
+        }
+        break;
+      case 1: /* erase above / from start */
+        for (I64 i=0; i<=self.cursor.y; i++) {
+          I64 end_x = (i == self.cursor.y) ? self.cursor.x : self.screen_size.x - 1;
+          for (I64 j=0; j<=end_x; j++) {
             _VtSetCell(self, {j, i}, ' ');
           }
         }
         break;
       case 2:
+      case 3:
         _VtClearScreen(self);
         self.cursor = {};
         break;
@@ -254,7 +345,7 @@ void _VtFeed(VtWindow &self, U8 byte)
         _VtSetCell(self, {self.cursor.x+i, self.cursor.y}, ' ');
       }
       _VtReset(self);
-    } else if (byte == 'K') { /* erase */
+    } else if (byte == 'K') { /* erase in line */
       switch (self.state.n) {
       case 0: /* erase to end */
         for (I64 i=self.cursor.x; i<self.screen_size.x; i++) {
@@ -274,7 +365,42 @@ void _VtFeed(VtWindow &self, U8 byte)
       }
 
       _VtReset(self);
-    } else if (byte == 'H') { /* set cursor position */
+    } else if (byte == 'P') { /* Delete Characters (DCH) */
+      if (self.state.n == 0) self.state.n = 1;
+      I64 count = self.state.n;
+      I64 y = self.cursor.y;
+      for (I64 x = self.cursor.x; x < self.screen_size.x; x++) {
+        if (x + count < self.screen_size.x) {
+          self.screen[x + y * self.screen_size.x] = self.screen[(x + count) + y * self.screen_size.x];
+        } else {
+          self.screen[x + y * self.screen_size.x] = { ' ', self.bg, self.fg };
+        }
+      }
+      _VtReset(self);
+    } else if (byte == '@') { /* Insert Characters (ICH) */
+      if (self.state.n == 0) self.state.n = 1;
+      I64 count = self.state.n;
+      I64 y = self.cursor.y;
+      for (I64 x = self.screen_size.x - 1; x >= self.cursor.x; x--) {
+        if (x - count >= self.cursor.x) {
+          self.screen[x + y * self.screen_size.x] = self.screen[(x - count) + y * self.screen_size.x];
+        } else {
+          self.screen[x + y * self.screen_size.x] = { ' ', self.bg, self.fg };
+        }
+      }
+      _VtReset(self);
+    } else if (byte == 'M') { /* Delete Lines (DL) */
+      if (self.state.n == 0) self.state.n = 1;
+      I64 count = self.state.n;
+      for (I64 i = 0; i < count; i++) {
+        if (self.cursor.y < self.screen_size.y) {
+          auto it = self.screen.begin() + self.cursor.y * self.screen_size.x;
+          self.screen.erase(it, it + self.screen_size.x);
+          self.screen.resize(self.screen_size.x * self.screen_size.y, VtWindow::Cell{});
+        }
+      }
+      _VtReset(self);
+    } else if (byte == 'H' || byte == 'f') { /* set cursor position (CUP / HVP) */
       if (self.state.n == 0) self.state.n = 1;
       if (self.state.m == 0) self.state.m = 1;
       if (self.state.n > self.screen_size.y) self.state.n = self.screen_size.y;
@@ -284,19 +410,51 @@ void _VtFeed(VtWindow &self, U8 byte)
 
       self.cursor = {self.state.m-1, self.state.n-1};
       _VtReset(self);
-    } else if (byte == 'm') { /* style */
-      for (I64 i = 0; i <= self.state.nums_i; i++)
-        _VtSetColorArg(self, self.state.nums[i]);
+    } else if (byte == 'm') { /* SGR style / color */
+      for (I64 i = 0; i <= self.state.nums_i; i++) {
+        int skip = 0;
+        _VtSetColorArg(self, i, skip);
+        i += skip;
+      }
 
       _VtReset(self);
+    } else if (byte == 's') { /* Save Cursor Position */
+      self.saved_cursor = self.cursor;
+      _VtReset(self);
+    } else if (byte == 'u') { /* Restore Cursor Position */
+      self.cursor = self.saved_cursor;
+      if (self.cursor.x >= self.screen_size.x) self.cursor.x = self.screen_size.x - 1;
+      if (self.cursor.y >= self.screen_size.y) self.cursor.y = self.screen_size.y - 1;
+      _VtReset(self);
     } else if (byte == 'h') {
-      if (self.state.n == 25) { /* CSI ? 25 h = show cursor */
-        self.show_cursor = true;
+      if (self.state.is_private) {
+        if (self.state.n == 25) { /* CSI ? 25 h = show cursor */
+          self.show_cursor = true;
+        } else if (self.state.n == 1049 || self.state.n == 47) { /* Switch to Alternate Screen Buffer */
+          if (!self.alt_screen_active) {
+            self.alt_screen = self.screen;
+            self.alt_saved_cursor = self.cursor;
+            _VtClearScreen(self);
+            self.alt_screen_active = true;
+          }
+        } else if (self.state.n == 2004) { /* Bracketed paste mode on */
+          self.bracketed_paste = true;
+        }
       }
       _VtReset(self);
     } else if (byte == 'l') {
-      if (self.state.n == 25) { /* CSI ? 25 l = hide cursor */
-        self.show_cursor = false;
+      if (self.state.is_private) {
+        if (self.state.n == 25) { /* CSI ? 25 l = hide cursor */
+          self.show_cursor = false;
+        } else if (self.state.n == 1049 || self.state.n == 47) { /* Switch to Main Screen Buffer */
+          if (self.alt_screen_active) {
+            self.screen = self.alt_screen;
+            self.cursor = self.alt_saved_cursor;
+            self.alt_screen_active = false;
+          }
+        } else if (self.state.n == 2004) { /* Bracketed paste mode off */
+          self.bracketed_paste = false;
+        }
       }
       _VtReset(self);
     } else if (byte == 't') {
@@ -305,11 +463,20 @@ void _VtFeed(VtWindow &self, U8 byte)
     }  else if (byte == 'r') {
       /* TODO: Scrolling region */
       _VtReset(self);
-    } else if (byte == 'L') {
+    } else if (byte == 'L') { /* Insert Line */
       if (self.state.n == 0) self.state.n = 1;
-      for (I64 i=0; i<self.state.n; i++) {
-        _VtFeed(self, '\n');
+      I64 count = self.state.n;
+      for (I64 i = 0; i < count; i++) {
+        if (self.cursor.y < self.screen_size.y) {
+          auto it = self.screen.begin() + self.cursor.y * self.screen_size.x;
+          self.screen.insert(it, self.screen_size.x, VtWindow::Cell{});
+          self.screen.resize(self.screen_size.x * self.screen_size.y);
+        }
       }
+      _VtReset(self);
+    } else if (byte == 'c') { /* Device Attributes (DA) */
+      // Respond as VT100 / VT220: CSI ? 1 ; 2 c
+      _VtRespondF(self, "\x1b[?1;2c");
       _VtReset(self);
     } else if (byte == 'n') { /* Device Status Report (DSR) */
       switch (self.state.n) {

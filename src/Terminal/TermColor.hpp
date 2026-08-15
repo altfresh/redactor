@@ -15,13 +15,17 @@ struct TermColor
     MAGENTA,
     CYAN,
     WHITE,
+    RGB,
   };
 
   bool is_background;
   bool is_bright;
   Kind kind;
+  Rgba rgb;
 
   static auto FromColorCode(int cc) -> TermColor;
+  static auto FromRgb(U8 r, U8 g, U8 b, bool is_bg = false) -> TermColor;
+  static auto From256(int index, bool is_bg = false) -> TermColor;
 };
 
 
@@ -33,8 +37,11 @@ struct TermColorscheme
   Rgba dark[8];
   Rgba light[8];
 
-  auto Get(const TermColor &tc) -> Rgba
+  auto Get(const TermColor &tc) const -> Rgba
   {
+    if (tc.kind == TermColor::Kind::RGB) {
+      return tc.rgb;
+    }
     if (tc.kind == TermColor::Kind::TEXT) {
       if (tc.is_background) {
         return background;
