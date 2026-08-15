@@ -23,17 +23,22 @@ auto DiffVisualize(DiffParsed &diff) -> std::pair<Buffer, std::vector<TextLine>>
 
   put(TextLine::Style::FILE);
   for (auto &hunk : diff.diff) {
-    for (auto &line: hunk.lines) {
-      cursor = buf.Insert(cursor, line.value);
+    for (auto &line_item: hunk.lines) {
+      cursor = buf.Insert(cursor, line_item.value);
       cursor = buf.Insert(cursor, "\n");
-      if (line.kind == DiffLine::Kind::ADD) {
+      if (line_item.kind == DiffLine::Kind::ADD) {
         put(TextLine::Style::ADDED);
-      } else if (line.kind == DiffLine::Kind::REMOVE) {
+      } else if (line_item.kind == DiffLine::Kind::REMOVE) {
         put(TextLine::Style::REMOVED);
       } else {
         put(TextLine::Style::DEFAULT);
       }
     }
+  }
+
+  while (lines.size() < buf.line_count) {
+    auto lr = buf.GetLineRange(line++);
+    lines.push_back({.style=TextLine::Style::DEFAULT, .segments={TextSeg{.range=lr, .color=0xFFFFFFFF}}});
   }
 
   return {std::move(buf), lines};

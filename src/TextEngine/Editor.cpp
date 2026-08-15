@@ -34,6 +34,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .cursor_a = editor.cursor_a,
     .cursor_b = editor.cursor_b,
     .is_focused = editor.is_focused,
+    .word_wrap = editor.word_wrap,
     .hl = editor.hl,
     .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments
   };
@@ -59,7 +60,7 @@ auto _EdFocusCursor(Editor &editor)
 static
 auto _EdInvalidateSrc(Editor &editor) -> void
 {
-  editor.ts.Edit(editor.hl, editor.buffer, {/*TODO*/});
+  editor.ts.Reparse(editor.hl, editor.buffer);
   editor.is_dirty = true;
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
@@ -80,15 +81,22 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
     return;
   }
 
-  switch (edit.type) {
-  case TxtAction::Type::INSERT:
+  TextEdit ts_edit;
+  if (edit.type == TxtAction::Type::INSERT) {
+    ts_edit.kind = TextEdit::Kind::INSERT;
+    ts_edit.range.from = edit.range.from;
+    ts_edit.value = edit.txt;
+
     editor.cursor_a = editor.buffer.Insert(edit.range.from, edit.txt);
     editor.cursor_b = editor.cursor_a;
-    break;
-  case TxtAction::Type::REMOVE:
+    ts_edit.range.to = editor.cursor_a;
+  } else if (edit.type == TxtAction::Type::REMOVE) {
+    ts_edit.kind = TextEdit::Kind::REMOVE;
+    ts_edit.range = edit.range;
+    ts_edit.value = edit.txt;
+
     editor.cursor_a = editor.buffer.Remove(edit.range);
     editor.cursor_b = editor.cursor_a;
-    break;
   }
 
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
@@ -108,7 +116,11 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
     });
   }
 
-  _EdInvalidateSrc(editor);
+  editor.ts.Edit(editor.hl, editor.buffer, ts_edit);
+  editor.is_dirty = true;
+  editor.completions_debounce = std::chrono::system_clock::now();
+  editor.completion_selected = 0;
+  editor.enable_completions = true;
   _EdFocusCursor(editor);
 }
 

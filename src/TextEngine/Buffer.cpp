@@ -442,4 +442,18 @@ Buffer::~Buffer()
   this->dirty = false; 
 }
 
+auto Buffer::CursorToByteOffset(BufferCurs cursor) const -> U64
+{
+  cursor = SanitizeCursor(cursor);
+  U64 offset = 0;
+  for (int i = 0; i < cursor.line && i < (int)line_count; i++) {
+    offset += lines[i].size + 1; // line bytes plus '\n'
+  }
+  if (cursor.line >= 0 && cursor.line < (int)line_count) {
+    BufferCurs utified = _BufUtifyCursor(*this, cursor);
+    offset += utified.column;
+  }
+  return offset;
+}
+
 

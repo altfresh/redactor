@@ -18,9 +18,12 @@
 #include <string>
 #include <unordered_map>
 
+#include "Redactor/GitService.hpp"
+
 enum class SidebarViewKind
 {
   FILE_TREE,
+  GIT,
   DOCTOR,
   EXTENSIONS,
   SHORTCUTS
@@ -115,6 +118,11 @@ struct Redactor
   std::string file_tree_drag_path;
   std::string file_tree_drop_target;
   bool file_tree_is_dragging=false;
+
+  // Git state
+  GitRepoInfo git_info;
+  char git_commit_buf[256]={0};
+  bool git_commit_input_active=false;
 
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;
