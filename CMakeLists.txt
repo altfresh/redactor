@@ -55,6 +55,13 @@ target_include_directories(tree-sitter PRIVATE
   vendored/tree-sitter/lib/include
   vendored/tree-sitter/lib/src)
 
+add_library(tree-sitter-html STATIC
+  vendored/tree-sitter-html/src/parser.c
+  vendored/tree-sitter-html/src/scanner.c)
+target_include_directories(tree-sitter-html PRIVATE
+  vendored/tree-sitter-html/src
+  vendored/tree-sitter/lib/include)
+
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
@@ -122,7 +129,7 @@ else()
 endif()
 
 set(COMMON_LIBRARIES
-  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown cJSON xdiff)
+  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-html cJSON xdiff)
 
 if(WIN32)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
