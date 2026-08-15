@@ -154,15 +154,16 @@ add_executable(unit_tests
   src/Gfx/Graphics.cpp
   src/Gfx/ResourcePack.cpp
   src/Gfx/ScreenCache.cpp
-  src/TextEngine/Buffer.cpp
-  src/TextEngine/TextEngine.cpp
-  src/TextEngine/Segmenter.cpp
+  src/Redactor/FileTree.cpp
+  src/Redactor/GitService.cpp
   src/Terminal/TermColor.cpp
   src/Terminal/TerminalKey.cpp
   src/Terminal/VtWindow.cpp
+  src/TextEngine/Buffer.cpp
   src/TextEngine/Diff.cpp
   src/TextEngine/DiffVis.cpp
-  src/Redactor/GitService.cpp
+  src/TextEngine/Segmenter.cpp
+  src/TextEngine/TextEngine.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src
