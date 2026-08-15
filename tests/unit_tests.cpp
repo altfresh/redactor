@@ -121,12 +121,67 @@ void test_parse_hex()
   std::cout << "  ParseHex safety checks passed successfully." << std::endl;
 }
 
+#include "Ext/Treesitter.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "Ext/HighlightScopes.hpp"
+
+void test_treesitter_sync_edits()
+{
+  std::cout << "Running test_treesitter_sync_edits..." << std::endl;
+
+  HighlightScopes hl;
+  TreeSitter ts(TreeSitter::Language::CPP);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "int main() {\n    return 0;\n}\n");
+
+  // Initial parse
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+  auto segments_initial = ts.GetSegments();
+  assert(!segments_initial.empty());
+
+  // Incremental insert: add variable declaration
+  std::string inserted_text = "    int x = 42;\n";
+  BufferCurs edit_from = {1, 0};
+  BufferCurs edit_to = buf.Insert(edit_from, inserted_text);
+
+  TextEdit insert_edit = {
+    .kind = TextEdit::Kind::INSERT,
+    .range = {edit_from, edit_to},
+    .value = inserted_text
+  };
+
+  ts.Edit(hl, buf, insert_edit);
+  assert(ts.tree != nullptr);
+  auto segments_after_insert = ts.GetSegments();
+  assert(segments_after_insert.size() >= segments_initial.size());
+
+  // Incremental remove: remove the inserted line
+  BufferRange remove_range = {edit_from, edit_to};
+  buf.Remove(remove_range);
+
+  TextEdit remove_edit = {
+    .kind = TextEdit::Kind::REMOVE,
+    .range = remove_range,
+    .value = inserted_text
+  };
+
+  ts.Edit(hl, buf, remove_edit);
+  assert(ts.tree != nullptr);
+  auto segments_after_remove = ts.GetSegments();
+  assert(!segments_after_remove.empty());
+
+  std::cout << "  TreeSitter incremental edit synchronization tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
     test_strbuf();
     test_temp_string_buf();
     test_parse_hex();
+    test_treesitter_sync_edits();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

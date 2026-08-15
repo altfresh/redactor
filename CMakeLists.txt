@@ -142,6 +142,9 @@ add_executable(unit_tests
   src/Basics/FS.cpp
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
+  src/Ext/Treesitter.cpp
+  src/TextEngine/Buffer.cpp
+  src/TextEngine/Segmenter.cpp
   src/Terminal/TermColor.cpp
 )
 target_include_directories(unit_tests PRIVATE
