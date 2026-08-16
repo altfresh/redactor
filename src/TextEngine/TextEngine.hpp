@@ -51,6 +51,7 @@ struct TextViewInfo
   BufferCurs       cursor_b;
   bool is_focused;
   bool word_wrap = false;
+  bool is_markdown = false; // enables rich visual decorations for .md files
   const HighlightScopes &hl;
   const std::vector<TextLine> &lines;
   const std::vector<MdTableBlock> *md_tables = nullptr; // optional, set for .md files

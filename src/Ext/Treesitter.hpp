@@ -14,7 +14,8 @@ struct TreeSitter
     CPP,
     JSTS,
     HTML,
-    MARKDOWN
+    MARKDOWN,
+    MARKDOWN_INLINE
   };
 
   TSParser *parser;
@@ -29,4 +30,8 @@ struct TreeSitter
   auto Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void;
   auto Reparse(const HighlightScopes &hl, const Buffer &buf) -> void;
   auto GetSegments() const -> const std::vector<TextLine> &;
+
+  // For MARKDOWN: walk block tree for `inline` nodes, parse each with the
+  // inline parser, and overlay those captures onto `lines`.
+  auto MergeInlineHighlights(const HighlightScopes &hl, const Buffer &buf, TreeSitter &inline_ts) -> void;
 };

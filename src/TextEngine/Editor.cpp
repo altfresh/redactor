@@ -36,6 +36,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .cursor_b = editor.cursor_b,
     .is_focused = editor.is_focused,
     .word_wrap = editor.word_wrap,
+    .is_markdown = editor.is_markdown,
     .hl = editor.hl,
     .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments,
     .md_tables = editor.is_markdown ? &editor.md_tables : nullptr,
@@ -90,6 +91,9 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   if (editor.is_markdown) {
     editor.md_tables = ParseMdTables(editor.buffer);
   }
+  if (editor.is_markdown && editor.ts_inline) {
+    editor.ts.MergeInlineHighlights(editor.hl, editor.buffer, *editor.ts_inline);
+  }
 }
 
 static
@@ -139,6 +143,9 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
   editor.enable_completions = true;
+  if (editor.is_markdown && editor.ts_inline) {
+    editor.ts.MergeInlineHighlights(editor.hl, editor.buffer, *editor.ts_inline);
+  }
   _EdFocusCursor(editor);
 }
 
@@ -395,6 +402,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::str
   }
   if (ext == ".md" || ext == ".markdown") {
     this->is_markdown = true;
+    this->ts_inline = new TreeSitter(TreeSitter::Language::MARKDOWN_INLINE);
   }
 
   std::optional<std::string> file;
@@ -463,6 +471,10 @@ Editor::~Editor()
         .path = this->file_target.filename,
       });
     }
+  }
+  if (this->ts_inline) {
+    delete this->ts_inline;
+    this->ts_inline = nullptr;
   }
 }
 
