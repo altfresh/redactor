@@ -66,6 +66,7 @@ struct Editor
 
   void Focus();
   void AckFocus();
+  void CenterScrollToCursor();
 
   void Insert(std::string_view text);
   void Remove();

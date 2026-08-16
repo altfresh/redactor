@@ -849,6 +849,22 @@ void Editor::AckFocus()
   }
 }
 
+void Editor::CenterScrollToCursor()
+{
+  auto text_view = _EdGetViewInfo(*this);
+  auto rect = text_view.CursorRect(this->res, this->cursor_a);
+  // Calculate exact absolute Y position of cursor and center it
+  F32 absolute_y = rect.y - text_view.view_box.y + text_view.scroll;
+  this->target_scroll = absolute_y - (text_view.view_box.h / 2.0f);
+  if (this->target_scroll < 0) this->target_scroll = 0;
+  
+  if (!this->word_wrap) {
+    F32 absolute_x = rect.x - text_view.view_box.x + text_view.scroll_x;
+    this->target_scroll_x = absolute_x - (text_view.view_box.w / 2.0f);
+    if (this->target_scroll_x < 0) this->target_scroll_x = 0;
+  }
+}
+
 void Editor::MoveLineUp() {
   if (this->is_diff) return;
   if (cursor_a.line <= 0) return;

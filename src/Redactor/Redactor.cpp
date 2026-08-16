@@ -736,10 +736,8 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
                 int line0 = result.line - 1;  // convert to 0-based
                 editor->cursor_a = {line0, result.column};
                 editor->cursor_b = {line0, result.column + (int)sv.query.size()};
-                // Scroll so the match is visible
-                F32 line_height = TTF_GetFontSize(redactor.res.pack.GetFont("font.code")) * 1.5f;
-                editor->target_scroll = line0 * line_height - editor->rect.h / 2.0f;
-                if (editor->target_scroll < 0) editor->target_scroll = 0;
+                // Scroll so the match is visible and centered
+                editor->CenterScrollToCursor();
                 editor->Focus();
               }
             }
@@ -1949,9 +1947,7 @@ auto Redactor::Frame() -> SDL_AppResult
         int qlen  = (int)this->search_view.pending_query.size();
         editor->cursor_a = {line0, col};
         editor->cursor_b = {line0, col + qlen};
-        F32 line_height = TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
-        editor->target_scroll = line0 * line_height - editor->rect.h / 2.0f;
-        if (editor->target_scroll < 0) editor->target_scroll = 0;
+        editor->CenterScrollToCursor();
         editor->Focus();
       }
 

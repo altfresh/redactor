@@ -45,7 +45,7 @@ void SearchView::SearchInPath()
   }
 
   char cmd[2048];
-  snprintf(cmd, sizeof(cmd), "grep -rn --include='*' \"%s\" \"%s\" 2>/dev/null",
+  snprintf(cmd, sizeof(cmd), "grep -rnI --exclude-dir='.git' --exclude-dir='build*' \"%s\" \"%s\" 2>/dev/null",
            escaped_query.c_str(), path.c_str());
 
   FILE *pipe = popen(cmd, "r");
