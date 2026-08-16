@@ -5,6 +5,8 @@
 #include <span>
 #include <cstdbool>
 #include <cstddef>
+#include <vector>
+#include <string>
 
 #include "Basics/Types.hpp"
 

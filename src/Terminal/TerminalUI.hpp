@@ -21,4 +21,6 @@ struct TerminalUI
   auto Event(SDL_Event &event) -> bool;
   auto Write(std::span<U8> bytes) -> void;
   auto Draw(ResourcePack &res, GfxBuilder &gfx) -> void;
+
+  static auto TranslateKey(const SDL_KeyboardEvent &key) -> std::string;
 };

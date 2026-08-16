@@ -19,13 +19,14 @@ struct TreeSitter
 
   TSParser *parser;
   TSQuery *query;
+  TSTree *tree = nullptr;
   std::vector<TextLine> lines;
 
   TreeSitter(const TreeSitter &other) = delete;
 
   TreeSitter(Language lang);
   ~TreeSitter();
-  /* TODO: for now */
   auto Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void;
+  auto Reparse(const HighlightScopes &hl, const Buffer &buf) -> void;
   auto GetSegments() const -> const std::vector<TextLine> &;
 };

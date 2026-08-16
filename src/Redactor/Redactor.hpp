@@ -19,9 +19,12 @@
 #include <string>
 #include <unordered_map>
 
+#include "Redactor/GitService.hpp"
+
 enum class SidebarViewKind
 {
   FILE_TREE,
+  GIT,
   DOCTOR,
   EXTENSIONS,
   SHORTCUTS,
@@ -100,6 +103,8 @@ struct Redactor
   bool unsaved_changes_exit=false;
   bool context_menu_open=false;
   bool action_menu_open=false;
+  IZ action_menu_selected=0;
+  bool action_menu_execute=false;
   Vector2f context_menu_pos=Vector2f{0, 0};
 
   CmdBuf cmd_buf;
@@ -107,6 +112,20 @@ struct Redactor
   Rect minimap_rect={};
   bool minimap_dragging=false;
   bool show_minimap=true;
+
+  bool show_search=false;
+  char search_buf[128]={0};
+  std::vector<BufferRange> search_matches;
+  IZ search_match_index=0;
+
+  std::string file_tree_drag_path;
+  std::string file_tree_drop_target;
+  bool file_tree_is_dragging=false;
+
+  // Git state
+  GitRepoInfo git_info;
+  char git_commit_buf[256]={0};
+  bool git_commit_input_active=false;
 
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;

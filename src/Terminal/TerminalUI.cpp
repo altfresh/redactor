@@ -13,16 +13,12 @@
 #include <unordered_map>
 #include <cmath>
 
-static const std::unordered_map<SDL_Keycode, std::string_view> KEY_MAP {
-  {SDLK_RETURN,       "\r"},
-  {SDLK_TAB,          "\t"},
-  {SDLK_BACKSPACE,    "\b"},
-  {SDLK_ESCAPE,       "\x1b"},
-  {SDLK_UP,           "\x1b[A"},
-  {SDLK_DOWN,         "\x1b[B"},
-  {SDLK_RIGHT,        "\x1b[C"},
-  {SDLK_LEFT,         "\x1b[D"},
-};
+#include "TerminalKey.hpp"
+
+auto TerminalUI::TranslateKey(const SDL_KeyboardEvent &key) -> std::string
+{
+  return TerminalKey::Translate(key);
+}
 
 TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c) : colorscheme(c), m_tty(cmd, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y)
 {
@@ -62,11 +58,14 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     } 
     return true;
   case SDL_EVENT_KEY_DOWN:
-    if (KEY_MAP.contains(event.key.key)) {
-      auto val = KEY_MAP.at(event.key.key);
-      this->Write({(U8*)val.data(), val.size()});
-      return true;
+    {
+      std::string seq = TranslateKey(event.key);
+      if (!seq.empty()) {
+        this->Write({(U8*)seq.data(), seq.size()});
+        return true;
+      }
     }
+    break;
   }
 
   return false;

@@ -23,6 +23,9 @@ struct Config
   static
   auto Load(std::string_view path) -> std::variant<Config, Error>;
 
+  static
+  auto ParseHex(std::string_view hex) -> std::optional<Rgba>;
+
   auto GetTermColorscheme() -> std::variant<TermColorscheme, Error>;
   auto GetHighlightScopes() -> HighlightScopes;
 };

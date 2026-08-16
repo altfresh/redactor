@@ -34,6 +34,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .cursor_a = editor.cursor_a,
     .cursor_b = editor.cursor_b,
     .is_focused = editor.is_focused,
+    .word_wrap = editor.word_wrap,
     .hl = editor.hl,
     .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments
   };
@@ -59,11 +60,16 @@ auto _EdFocusCursor(Editor &editor)
 static
 auto _EdInvalidateSrc(Editor &editor) -> void
 {
-  editor.ts.Edit(editor.hl, editor.buffer, {/*TODO*/});
+  editor.ts.Reparse(editor.hl, editor.buffer);
   editor.is_dirty = true;
   editor.completions_debounce = std::chrono::system_clock::now();
+  editor.completion_selected = 0;
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
     lsp_client->completions = {};
+    lsp_client->SendChangeFile({
+      .path = editor.file_target.filename,
+      .file = editor.buffer.GetRange(editor.buffer.GetWholeRange())
+    });
   }
   editor.enable_completions = true;
 }
@@ -75,15 +81,22 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
     return;
   }
 
-  switch (edit.type) {
-  case TxtAction::Type::INSERT:
+  TextEdit ts_edit;
+  if (edit.type == TxtAction::Type::INSERT) {
+    ts_edit.kind = TextEdit::Kind::INSERT;
+    ts_edit.range.from = edit.range.from;
+    ts_edit.value = edit.txt;
+
     editor.cursor_a = editor.buffer.Insert(edit.range.from, edit.txt);
     editor.cursor_b = editor.cursor_a;
-    break;
-  case TxtAction::Type::REMOVE:
+    ts_edit.range.to = editor.cursor_a;
+  } else if (edit.type == TxtAction::Type::REMOVE) {
+    ts_edit.kind = TextEdit::Kind::REMOVE;
+    ts_edit.range = edit.range;
+    ts_edit.value = edit.txt;
+
     editor.cursor_a = editor.buffer.Remove(edit.range);
     editor.cursor_b = editor.cursor_a;
-    break;
   }
 
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
@@ -103,7 +116,11 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
     });
   }
 
-  _EdInvalidateSrc(editor);
+  editor.ts.Edit(editor.hl, editor.buffer, ts_edit);
+  editor.is_dirty = true;
+  editor.completions_debounce = std::chrono::system_clock::now();
+  editor.completion_selected = 0;
+  editor.enable_completions = true;
   _EdFocusCursor(editor);
 }
 
@@ -154,6 +171,16 @@ auto _EdCut(Editor &editor) -> void
   edit.range = range;
   edit.type = TxtAction::Type::REMOVE;
   _EdPerformEdit(editor, edit);
+}
+
+static
+auto _EdWordStart(Editor &editor) -> int
+{
+  const char *line = editor.buffer.lines[editor.cursor_a.line].data;
+  int col = editor.cursor_a.column;
+  while (col > 0 && (isalnum((unsigned char)line[col-1]) || line[col-1] == '_'))
+    col--;
+  return col;
 }
 
 static
@@ -208,6 +235,41 @@ void _EdSkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
     cursor = buffer.GetEndCursor();
   }
 
+}
+
+static
+bool _IsWordChar(int c) {
+  return std::isalnum((unsigned char)c) || c == '_';
+}
+
+static
+void _EdSelectWordAt(const Buffer &buffer, BufferCurs cursor, BufferCurs &out_start, BufferCurs &out_end)
+{
+  cursor = buffer.SanitizeCursor(cursor);
+  int current_c = buffer.GetChar(cursor);
+  bool is_word = _IsWordChar(current_c);
+
+  out_start = cursor;
+  while (out_start.column > 0) {
+    BufferCurs prev = buffer.MoveCursor(out_start, -1, 0);
+    if (prev.line != out_start.line) break;
+    int c = buffer.GetChar(prev);
+    if (_IsWordChar(c) != is_word) break;
+    out_start = prev;
+  }
+
+  out_end = cursor;
+  int line_len = buffer.LineLength(out_end.line);
+  while (out_end.column < line_len) {
+    int c = buffer.GetChar(out_end);
+    if (_IsWordChar(c) != is_word) break;
+    BufferCurs next = buffer.MoveCursor(out_end, 1, 0);
+    if (next.line != out_end.line) {
+      out_end = BufferCurs{ out_end.line, line_len };
+      break;
+    }
+    out_end = next;
+  }
 }
 
 static
@@ -321,7 +383,8 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::str
   }
 
   if (!file.has_value()) {
-    Doctor::Fatal("Failed to read file: %.*s", (int)filename.size(), filename.data());
+    Doctor::LogInfo("File does not exist, creating new buffer: %.*s", (int)filename.size(), filename.data());
+    file = "";
   }
 
   this->doc_info = DocDetect(*file);
@@ -393,6 +456,40 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
 
     this->is_selecting = event.key.mod & SDL_KMOD_SHIFT;
 
+    if (enable_completions && GetLSP() && !GetLSP()->completions.empty() && !(event.key.mod & SDL_KMOD_CTRL)) {
+      auto &completions = GetLSP()->completions;
+      int count = (int)std::min(completions.size(), (size_t)11);
+      if (event.key.key == SDLK_DOWN) {
+        completion_selected = (completion_selected + 1) % count;
+        return true;
+      } else if (event.key.key == SDLK_UP) {
+        completion_selected = (completion_selected - 1 + count) % count;
+        return true;
+      } else if (event.key.key == SDLK_TAB) {
+        std::string label = completions[completion_selected].label;
+        int word_start = _EdWordStart(*this);
+        BufferCurs from = {cursor_a.line, word_start};
+        _EdStage(*this);
+        _EdDo(*this, TxtAction{
+          .type = TxtAction::Type::REMOVE,
+          .range = {from, cursor_a},
+          .txt = {}
+        });
+        _EdDo(*this, TxtAction{
+          .type = TxtAction::Type::INSERT,
+          .range = {cursor_a, cursor_a},
+          .txt = label
+        });
+        enable_completions = false;
+        completion_selected = 0;
+        return true;
+      } else if (event.key.key == SDLK_ESCAPE) {
+        enable_completions = false;
+        completion_selected = 0;
+        return true;
+      }
+    }
+
     if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_V) {
         _EdStage(*this);
@@ -442,6 +539,16 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         _EdStage(*this);
         _EdSelectAll(*this);
         _EdFocusCursor(*this);
+        return true;
+      }
+    } else if (event.key.mod & SDL_KMOD_ALT) {
+      if (event.key.key == SDLK_UP) {
+        _EdStage(*this);
+        MoveLineUp();
+        return true;
+      } else if (event.key.key == SDLK_DOWN) {
+        _EdStage(*this);
+        MoveLineDown();
         return true;
       }
     } else if (event.key.mod & SDL_KMOD_ALT) {
@@ -513,6 +620,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
   case SDL_EVENT_TEXT_INPUT:
     if (!is_focused)
       return false;
+    if (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))
+      return false;
 
     Insert(event.text.text);
     return true;
@@ -575,8 +684,27 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     if (event.button.button == SDL_BUTTON_LEFT) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(res, {event.button.x, event.button.y});
-      cursor_a = result.cursor;
-      cursor_b = cursor_a;
+
+      if (event.button.clicks >= 3) {
+        // Triple-click: Select line
+        cursor_b = BufferCurs{ result.cursor.line, 0 };
+        if (result.cursor.line + 1 < (IZ)buffer.line_count) {
+          cursor_a = BufferCurs{ result.cursor.line + 1, 0 };
+        } else {
+          cursor_a = BufferCurs{ result.cursor.line, (int)buffer.LineLength(result.cursor.line) };
+        }
+      } else if (event.button.clicks == 2) {
+        // Double-click: Select word
+        _EdSelectWordAt(buffer, result.cursor, cursor_b, cursor_a);
+      } else if (SDL_GetModState() & SDL_KMOD_SHIFT) {
+        // Shift+Click: Extend selection from current anchor (cursor_b)
+        cursor_a = result.cursor;
+      } else {
+        // Single-click: Reset selection anchor to click position
+        cursor_a = result.cursor;
+        cursor_b = cursor_a;
+      }
+
       enable_completions = false;
       _EdFocusCursor(*this);
       return true;
@@ -644,6 +772,7 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
     view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
     vi.Draw(gfx, resources);
+    this->cursor_rect = vi.CursorRect(resources, this->cursor_a);
   }
 }
 

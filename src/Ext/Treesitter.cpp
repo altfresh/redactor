@@ -12,6 +12,8 @@ extern "C"
 const TSLanguage *tree_sitter_cpp(void);
 extern "C" 
 const TSLanguage *tree_sitter_markdown(void);
+extern "C"
+const TSLanguage *tree_sitter_html(void);
 
 
 static
@@ -90,7 +92,7 @@ TreeSitter::TreeSitter(Language lang) {
       break;
     case Language::HTML:
       path = "../extensions/treesitter/html/highlights.scm";  
-      ts_parser_set_language(parser, tree_sitter_markdown());
+      ts_parser_set_language(parser, tree_sitter_html());
       break;
     default:
       path = "../extensions/treesitter/markdown/highlights.scm";  
@@ -99,6 +101,12 @@ TreeSitter::TreeSitter(Language lang) {
   }
 
   auto file = FS::ReadRawFileString(path);
+  if (!file.has_value() && path.starts_with("../")) {
+    file = FS::ReadRawFileString(path.substr(3));
+  }
+  if (!file.has_value() && !path.starts_with("../")) {
+    file = FS::ReadRawFileString("../" + std::string(path));
+  }
   if (!file.has_value()) {
     Doctor::Fatal("Failed to open highlighter scheme");
   }
@@ -113,17 +121,84 @@ TreeSitter::TreeSitter(Language lang) {
 
 TreeSitter::~TreeSitter()
 {
+  if (tree) {
+    ts_tree_delete(tree);
+    tree = nullptr;
+  }
   ts_query_delete(query);
   ts_parser_delete(parser);
+}
+
+auto TreeSitter::Reparse(const HighlightScopes &hl, const Buffer &buf) -> void
+{
+  std::string buf_data = buf.GetRange(buf.GetWholeRange());
+
+  if (tree) {
+    ts_tree_delete(tree);
+    tree = nullptr;
+  }
+
+  tree = ts_parser_parse_string(parser, NULL, buf_data.data(), buf_data.size());
+  if (tree) {
+    _TS_Tokenize(*this, hl, buf, buf_data.size(), lines, tree);
+  }
 }
 
 auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void
 {
   std::string buf_data = buf.GetRange(buf.GetWholeRange());
 
-  TSTree *tree = ts_parser_parse_string(parser, NULL, buf_data.data(), buf_data.size());
-  _TS_Tokenize(*this, hl, buf, buf_data.size(), lines, tree);
-  ts_tree_delete(tree);
+  if (!tree) {
+    tree = ts_parser_parse_string(parser, NULL, buf_data.data(), buf_data.size());
+    if (tree) {
+      _TS_Tokenize(*this, hl, buf, buf_data.size(), lines, tree);
+    }
+    return;
+  }
+
+  // Calculate byte offsets and points for ts_tree_edit
+  U64 start_byte = buf.CursorToByteOffset(edit.range.from);
+  U64 old_end_byte = start_byte;
+  U64 new_end_byte = start_byte;
+
+  TSPoint start_point = {
+    .row = (uint32_t)edit.range.from.line,
+    .column = (uint32_t)edit.range.from.column
+  };
+  TSPoint old_end_point = start_point;
+  TSPoint new_end_point = start_point;
+
+  if (edit.kind == TextEdit::Kind::INSERT) {
+    new_end_byte = start_byte + edit.value.size();
+    new_end_point = {
+      .row = (uint32_t)edit.range.to.line,
+      .column = (uint32_t)edit.range.to.column
+    };
+  } else if (edit.kind == TextEdit::Kind::REMOVE) {
+    old_end_byte = start_byte + edit.value.size();
+    old_end_point = {
+      .row = (uint32_t)edit.range.to.line,
+      .column = (uint32_t)edit.range.to.column
+    };
+  }
+
+  TSInputEdit ts_edit = {
+    .start_byte = (uint32_t)start_byte,
+    .old_end_byte = (uint32_t)old_end_byte,
+    .new_end_byte = (uint32_t)new_end_byte,
+    .start_point = start_point,
+    .old_end_point = old_end_point,
+    .new_end_point = new_end_point
+  };
+
+  ts_tree_edit(tree, &ts_edit);
+
+  TSTree *new_tree = ts_parser_parse_string(parser, tree, buf_data.data(), buf_data.size());
+  if (new_tree) {
+    ts_tree_delete(tree);
+    tree = new_tree;
+    _TS_Tokenize(*this, hl, buf, buf_data.size(), lines, tree);
+  }
 }
 
 auto TreeSitter::GetSegments() const -> const std::vector<TextLine> &

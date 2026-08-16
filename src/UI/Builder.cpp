@@ -4,6 +4,7 @@
 #include "UI/Focus.hpp"
 #include <assert.h>
 #include <stdio.h>
+#include <stdexcept>
 
 // TODO: Arena/Table allocator.
 #define UI_BUILDER_ELEMENT_COUNT 4096
@@ -19,7 +20,9 @@ UiBuilderResult AllocResultMalloc()
 
 UiBuilderElement *AllocElement(UiBuilderResult *result)
 {
-  assert(result->element_count < UI_BUILDER_ELEMENT_COUNT);
+  if (result->element_count >= UI_BUILDER_ELEMENT_COUNT) {
+    throw std::runtime_error("UI Builder element count exceeded limit");
+  }
   UiBuilderElement *element = &result->elements[result->element_count++];
   return Mem::Zero(element);
 }

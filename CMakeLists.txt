@@ -25,10 +25,26 @@ add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/xdiff EXCLUDE_FROM_ALL)
 
-# SDL3, SDL3_ttf, SDL3_image: use system packages
-find_package(SDL3 REQUIRED CONFIG)
-find_package(SDL3_ttf REQUIRED CONFIG)
-find_package(SDL3_image REQUIRED CONFIG)
+# SDL3, SDL3_ttf, SDL3_image: use system packages or fallback to vendored
+find_package(SDL3 CONFIG)
+find_package(SDL3_ttf CONFIG)
+find_package(SDL3_image CONFIG)
+
+if(NOT SDL3_FOUND)
+  add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
+endif()
+if(NOT SDL3_ttf_FOUND)
+  set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
+  add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
+endif()
+if(NOT SDL3_image_FOUND)
+  set(SDLIMAGE_VENDORED ON CACHE BOOL "" FORCE)
+  set(SDLIMAGE_AVIF OFF CACHE BOOL "" FORCE)
+  set(SDLIMAGE_BMP OFF CACHE BOOL "" FORCE)
+  set(SDLIMAGE_JPEG OFF CACHE BOOL "" FORCE)
+  set(SDLIMAGE_WEBP OFF CACHE BOOL "" FORCE)
+  add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
+endif()
 
 add_library(cJSON STATIC
   vendored/cJSON/cJSON.c)
@@ -36,6 +52,14 @@ add_library(cJSON STATIC
 add_library(tree-sitter STATIC
   vendored/tree-sitter/lib/src/lib.c)
 target_include_directories(tree-sitter PRIVATE
+  vendored/tree-sitter/lib/include
+  vendored/tree-sitter/lib/src)
+
+add_library(tree-sitter-html STATIC
+  vendored/tree-sitter-html/src/parser.c
+  vendored/tree-sitter-html/src/scanner.c)
+target_include_directories(tree-sitter-html PRIVATE
+  vendored/tree-sitter-html/src
   vendored/tree-sitter/lib/include)
 
 add_library(toml STATIC
@@ -55,6 +79,11 @@ set(SOURCES
   src/Terminal/_amalgam.cpp
 )
 
+if(EMSCRIPTEN)
+  set(CMAKE_EXECUTABLE_SUFFIX ".html")
+  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE STRING "" FORCE)
+endif()
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 add_executable(${PROJECT_NAME} ${SOURCES})
@@ -63,20 +92,35 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
+  vendored/xdiff
 )
 
-# if (CMAKE_BUILD_TYPE STREQUAL "Debug")
-#   target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
-# endif()
+option(USE_ASAN "Enable AddressSanitizer" OFF)
+option(USE_TSAN "Enable ThreadSanitizer" OFF)
+
+if (USE_ASAN)
+  target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+  target_link_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
+elseif (USE_TSAN)
+  target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=thread)
+  target_link_options(${PROJECT_NAME} PRIVATE -fsanitize=thread)
+endif()
 
 if(EMSCRIPTEN)
-  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE INTERNAL "")
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets")
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file redactor.toml")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets@assets")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../redactor.toml@redactor.toml")
 else()
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink
       "${CMAKE_SOURCE_DIR}/assets" "${CMAKE_BINARY_DIR}/assets"
+  )
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E create_symlink
+      "${CMAKE_SOURCE_DIR}/extensions" "${CMAKE_BINARY_DIR}/extensions"
+  )
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E create_symlink
+      "${CMAKE_BINARY_DIR}/compile_commands.json" "${CMAKE_SOURCE_DIR}/compile_commands.json"
   )
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E copy
@@ -85,7 +129,7 @@ else()
 endif()
 
 set(COMMON_LIBRARIES
-  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown cJSON xdiff)
+  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-html cJSON xdiff)
 
 if(WIN32)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -96,4 +140,48 @@ if(WIN32)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
+endif()
+
+add_executable(unit_tests
+  tests/unit_tests.cpp
+  src/Basics/StrBuf.cpp
+  src/Basics/StrBuilder.cpp
+  src/Basics/ScratchArena.cpp
+  src/Basics/FS.cpp
+  src/Doctor/Doctor.cpp
+  src/Ext/HighlightScopes.cpp
+  src/Ext/Treesitter.cpp
+  src/Gfx/Graphics.cpp
+  src/Gfx/ResourcePack.cpp
+  src/Gfx/ScreenCache.cpp
+  src/Redactor/FileTree.cpp
+  src/Redactor/GitService.cpp
+  src/Terminal/TermColor.cpp
+  src/Terminal/TerminalKey.cpp
+  src/Terminal/VtWindow.cpp
+  src/TextEngine/Buffer.cpp
+  src/TextEngine/Diff.cpp
+  src/TextEngine/DiffVis.cpp
+  src/TextEngine/Segmenter.cpp
+  src/TextEngine/TextEngine.cpp
+)
+target_include_directories(unit_tests PRIVATE
+  src
+  vendored/toml-c
+  vendored/cJSON
+  vendored/tree-sitter/lib/include
+  vendored/xdiff
+)
+if (USE_ASAN)
+  target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+  target_link_options(unit_tests PRIVATE -fsanitize=address)
+elseif (USE_TSAN)
+  target_compile_options(unit_tests PRIVATE -fsanitize=thread)
+  target_link_options(unit_tests PRIVATE -fsanitize=thread)
+endif()
+
+if(WIN32)
+  target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES})
+else()
+  target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES} m)
 endif()
