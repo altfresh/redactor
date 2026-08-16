@@ -633,6 +633,71 @@ void test_git_service()
   std::cout << "  Git service tests passed successfully." << std::endl;
 }
 
+#include "TextEngine/FoldDetector.hpp"
+
+void test_collapsible_sections()
+{
+  std::cout << "Running test_collapsible_sections..." << std::endl;
+
+  // Brace-based fold detection (C++/JS style)
+  {
+    Buffer buf;
+    buf.Insert({}, "void foo() {\n  int x = 1;\n  int y = 2;\n}\n");
+    auto folds = DetectFoldRanges(buf);
+    bool found = false;
+    for (const auto &fr : folds) {
+      if (fr.start_line == 0 && fr.end_line == 3) { found = true; break; }
+    }
+    assert(found && "brace fold from line 0 to 3");
+  }
+
+  // Markdown heading fold
+  {
+    Buffer buf;
+    buf.Insert({}, "# Section 1\n\nSome text here.\nMore text.\n\n## Subsection\n\nSub content.\n\n# Section 2\n\nAnother section.\n");
+    auto folds = DetectFoldRanges(buf);
+
+    // Section 1 should fold from line 0 to before "# Section 2"
+    bool found_h1 = false;
+    for (const auto &fr : folds) {
+      if (fr.start_line == 0 && fr.end_line >= 7) { found_h1 = true; break; }
+    }
+    assert(found_h1 && "h1 fold from line 0");
+
+    // Section 2 should fold from its heading to end
+    bool found_h1_2 = false;
+    for (const auto &fr : folds) {
+      if (fr.start_line == 9) { found_h1_2 = true; break; }
+    }
+    assert(found_h1_2 && "second h1 fold at line 9");
+  }
+
+  // IsLineFolded logic: lines inside a folded range should be hidden
+  {
+    FoldRange fr { 2, 6 };
+    std::vector<FoldRange> ranges = { fr };
+    std::set<I32> folded = { 2 };
+
+    // Lines 3-6 should be hidden, 2 and outside should not
+    // (We test directly without TextViewInfo by replicating the logic)
+    auto is_hidden = [&](I32 line) -> bool {
+      for (const auto &r : ranges) {
+        if (folded.count(r.start_line) && line > r.start_line && line <= r.end_line)
+          return true;
+      }
+      return false;
+    };
+
+    assert(!is_hidden(2));  // start line always visible
+    assert(is_hidden(3));
+    assert(is_hidden(6));
+    assert(!is_hidden(7));
+    assert(!is_hidden(1));
+  }
+
+  std::cout << "  Collapsible sections tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -648,6 +713,7 @@ int main()
     test_vt_sequences();
     test_diff();
     test_git_service();
+    test_collapsible_sections();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

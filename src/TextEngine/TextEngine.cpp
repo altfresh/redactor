@@ -49,6 +49,47 @@ Vector2f GetTextSize(ResourcePack &res, std::string_view font_id, std::string_vi
   return {(float)w, TTF_GetFontSize(font)};
 }
 
+#include "TextEngine/FoldDetector.hpp"
+#include <set>
+
+// Returns true if `line` is inside a collapsed fold (i.e. should be hidden).
+// The start_line of a fold is always visible (it shows the chevron + first line).
+static bool IsLineFolded(const TextViewInfo &info, I32 line)
+{
+  if (!info.fold_ranges || !info.folded_lines) return false;
+  for (const auto &fr : *info.fold_ranges) {
+    if (info.folded_lines->count(fr.start_line) && line > fr.start_line && line <= fr.end_line)
+      return true;
+  }
+  return false;
+}
+
+// Returns true if line is the start_line of a foldable block
+static bool IsFoldStart(const TextViewInfo &info, I32 line)
+{
+  if (!info.fold_ranges) return false;
+  for (const auto &fr : *info.fold_ranges)
+    if (fr.start_line == line) return true;
+  return false;
+}
+
+// Returns the number of lines hidden above `line` due to active folds.
+// Used to compute correct visual Y offsets.
+static I32 HiddenLinesBefore(const TextViewInfo &info, I32 line)
+{
+  if (!info.fold_ranges || !info.folded_lines) return 0;
+  I32 hidden = 0;
+  for (const auto &fr : *info.fold_ranges) {
+    if (!info.folded_lines->count(fr.start_line)) continue;
+    if (fr.end_line < line)
+      hidden += fr.end_line - fr.start_line; // lines fr.start+1 to fr.end are hidden
+    else if (fr.start_line < line)
+      hidden += line - fr.start_line - 1;
+  }
+  return hidden;
+}
+
+
 static void GetVisibleLines(
   ResourcePack &res,
   TextViewInfo &info,
@@ -329,16 +370,30 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   gfx.AddRect(style_current_line.color, {view_box.x, cur.y, view_box.w, cur.h});
 
   if (!word_wrap) {
+    I32 visual_row = 0; // counts only visible lines from line_from
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
+      if (IsLineFolded(*this, l)) continue;
+
       F32 x = this->view_box.x + LINE_NUMBER_PADDING;
-      F32 y = (l - draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
+      F32 y = visual_row * draw_info.line_height + draw_info.offset_y + this->view_box.y;
       F32 w = draw_info.number_w;
       F32 h = draw_info.line_height;
 
       char line_num_buf[32];
       SDL_itoa(l + 1, line_num_buf, 10);
-
       DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
+
+      // Draw fold chevron if this line starts a foldable block
+      if (IsFoldStart(*this, l)) {
+        bool is_folded = fold_ranges && folded_lines && folded_lines->count(l);
+        const char *chevron = is_folded ? "\xe2\x96\xb8" : "\xe2\x96\xbe"; // ▸ or ▾
+        Rgba chevron_color = is_folded ? 0xFFAA44FF : 0x888888FF;
+        // Draw chevron to the right of the line number
+        F32 cx = x + w + 2;
+        DrawTextAligned(gfx, res, this->font_id, chevron, chevron_color, {cx, y, h, h}, 0.5, 0.5);
+      }
+
+      visual_row++;
     }
   } else {
     auto rows = BuildWrapRows(*this, res, draw_info.text_view_box.w, draw_info.line_height);
@@ -370,11 +425,13 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   gfx.BeginClip(draw_info.text_view_box);
 
   if (!word_wrap) {
+    // Selection highlights — skip hidden lines
+    I32 vr = 0;
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
-      F32 y = (l - draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
+      if (IsLineFolded(*this, l)) continue;
+      F32 y = vr * draw_info.line_height + draw_info.offset_y + this->view_box.y;
       F32 h = draw_info.line_height;
 
-      // Selection highlights
       if (l == cursor_a.line && l == cursor_b.line) {
         Vector2f pretext_size_a = GetPretextSize(font_id, res, buffer, cursor_a);
         Vector2f pretext_size_b = GetPretextSize(font_id, res, buffer, cursor_b);
@@ -391,37 +448,47 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       } else if (l > cursor_a.line && l < cursor_b.line) {
         gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
       }
+      vr++;
     }
 
+    // Text segments — skip hidden lines
+    vr = 0;
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
-      if (l >= (I32)this->lines.size()) {
-        break;
-      }
+      if (l >= (I32)this->lines.size()) break;
+      if (IsLineFolded(*this, l)) continue;
 
       F32 x = 0;
-      F32 y = (l - draw_info.line_from) * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
+      F32 y = vr * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
       F32 w = draw_info.text_view_box.w;
       F32 h = draw_info.line_height;
       Rect line_rect = {draw_info.text_view_box.x - this->scroll_x, y, w, h};
 
       const TextLine &line = this->lines[l];
       switch (line.style) {
-      case TextLine::Style::ADDED:
-        gfx.AddRect(0x00FF0033, line_rect);
-        break;
-      case TextLine::Style::REMOVED:
-        gfx.AddRect(0xFF000033, line_rect);
-        break;
-      case TextLine::Style::FILE:
-        gfx.AddRect(0x0055FF33, line_rect);
-        break;
-      default:
-        break;
+      case TextLine::Style::ADDED:   gfx.AddRect(0x00FF0033, line_rect); break;
+      case TextLine::Style::REMOVED: gfx.AddRect(0xFF000033, line_rect); break;
+      case TextLine::Style::FILE:    gfx.AddRect(0x0055FF33, line_rect); break;
+      default: break;
       }
 
       for (auto &seg : line.segments) {
         x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
       }
+
+      // If this line is a fold start that is collapsed, draw a placeholder
+      if (fold_ranges && folded_lines && folded_lines->count(l)) {
+        for (const auto &fr : *fold_ranges) {
+          if (fr.start_line == l) {
+            char placeholder[64];
+            snprintf(placeholder, sizeof(placeholder), "  … %d lines", fr.end_line - fr.start_line);
+            F32 px = draw_info.text_view_box.x - this->scroll_x + x;
+            DrawTextAligned(gfx, res, this->font_id, placeholder, 0x888888FF, {px, y, w, h}, 0.0, 0.5);
+            break;
+          }
+        }
+      }
+
+      vr++;
     }
   } else {
     auto rows = BuildWrapRows(*this, res, draw_info.text_view_box.w, draw_info.line_height);

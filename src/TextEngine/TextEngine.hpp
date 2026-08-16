@@ -5,6 +5,8 @@
 #include "Gfx/ResourcePack.hpp"
 #include "Gfx/Graphics.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/FoldDetector.hpp"
+#include <set>
 
 struct TextView
 {
@@ -50,6 +52,10 @@ struct TextViewInfo
   bool word_wrap = false;
   const HighlightScopes &hl;
   const std::vector<TextLine> &lines;
+
+  // Code folding — nullptr when not used
+  const std::vector<FoldRange> *fold_ranges  = nullptr;
+  const std::set<I32>          *folded_lines = nullptr;
 
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
