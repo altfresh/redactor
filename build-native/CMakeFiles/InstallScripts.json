@@ -1,0 +1,26 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/matej/redactor/build/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/wasm3/cmake_install.cmake",
+		"/home/matej/redactor/build-native/_deps/uvwasi-build/cmake_install.cmake",
+		"/home/matej/redactor/build-native/_deps/libuv-build/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/wasm3/source/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/tree-sitter-cpp/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/tree-sitter-md/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/tree-sitter-md/tree-sitter-markdown/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/tree-sitter-md/tree-sitter-markdown-inline/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/xdiff/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/SDL_ttf/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/SDL_ttf/external/harfbuzz-build/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/SDL_ttf/external/freetype-build/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/SDL_ttf/external/plutovg-build/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/SDL_ttf/external/plutosvg-guild/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/SDL_image/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/SDL_image/external/libtiff-build/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/SDL_image/external/libtiff-build/port/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/SDL_image/external/libtiff-build/libtiff/cmake_install.cmake",
+		"/home/matej/redactor/build/vendored/SDL_image/external/libtiff-build/build/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

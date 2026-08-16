@@ -1,0 +1,3 @@
+/home/matej/redactor/build-native/_deps/libuv-subbuild/CMakeFiles/libuv-populate.dir
+/home/matej/redactor/build-native/_deps/libuv-subbuild/CMakeFiles/edit_cache.dir
+/home/matej/redactor/build-native/_deps/libuv-subbuild/CMakeFiles/rebuild_cache.dir

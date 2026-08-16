@@ -1,0 +1,2 @@
+/usr/bin/ar qc libtoml.a "CMakeFiles/toml.dir/vendored/toml-c/toml.c.o"
+/usr/bin/ranlib libtoml.a

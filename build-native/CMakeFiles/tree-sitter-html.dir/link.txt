@@ -1,0 +1,2 @@
+/usr/bin/ar qc libtree-sitter-html.a "CMakeFiles/tree-sitter-html.dir/vendored/tree-sitter-html/src/parser.c.o" "CMakeFiles/tree-sitter-html.dir/vendored/tree-sitter-html/src/scanner.c.o"
+/usr/bin/ranlib libtree-sitter-html.a

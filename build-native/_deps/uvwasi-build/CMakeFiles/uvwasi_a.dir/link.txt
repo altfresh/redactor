@@ -1,0 +1,2 @@
+/usr/bin/ar qc libuvwasi_a.a CMakeFiles/uvwasi_a.dir/src/clocks.c.o CMakeFiles/uvwasi_a.dir/src/fd_table.c.o CMakeFiles/uvwasi_a.dir/src/path_resolver.c.o CMakeFiles/uvwasi_a.dir/src/poll_oneoff.c.o CMakeFiles/uvwasi_a.dir/src/uv_mapping.c.o CMakeFiles/uvwasi_a.dir/src/uvwasi.c.o CMakeFiles/uvwasi_a.dir/src/wasi_rights.c.o CMakeFiles/uvwasi_a.dir/src/wasi_serdes.c.o
+/usr/bin/ranlib libuvwasi_a.a

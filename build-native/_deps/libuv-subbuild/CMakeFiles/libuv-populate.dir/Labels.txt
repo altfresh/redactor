@@ -1,0 +1,14 @@
+# Target labels
+ libuv-populate
+# Source files and their labels
+/home/matej/redactor/build-native/_deps/libuv-subbuild/CMakeFiles/libuv-populate
+/home/matej/redactor/build-native/_deps/libuv-subbuild/CMakeFiles/libuv-populate.rule
+/home/matej/redactor/build-native/_deps/libuv-subbuild/CMakeFiles/libuv-populate-complete.rule
+/home/matej/redactor/build-native/_deps/libuv-subbuild/libuv-populate-prefix/src/libuv-populate-stamp/libuv-populate-build.rule
+/home/matej/redactor/build-native/_deps/libuv-subbuild/libuv-populate-prefix/src/libuv-populate-stamp/libuv-populate-configure.rule
+/home/matej/redactor/build-native/_deps/libuv-subbuild/libuv-populate-prefix/src/libuv-populate-stamp/libuv-populate-download.rule
+/home/matej/redactor/build-native/_deps/libuv-subbuild/libuv-populate-prefix/src/libuv-populate-stamp/libuv-populate-install.rule
+/home/matej/redactor/build-native/_deps/libuv-subbuild/libuv-populate-prefix/src/libuv-populate-stamp/libuv-populate-mkdir.rule
+/home/matej/redactor/build-native/_deps/libuv-subbuild/libuv-populate-prefix/src/libuv-populate-stamp/libuv-populate-patch.rule
+/home/matej/redactor/build-native/_deps/libuv-subbuild/libuv-populate-prefix/src/libuv-populate-stamp/libuv-populate-test.rule
+/home/matej/redactor/build-native/_deps/libuv-subbuild/libuv-populate-prefix/src/libuv-populate-stamp/libuv-populate-update.rule
