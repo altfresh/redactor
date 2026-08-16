@@ -11,7 +11,9 @@
 #include "Gfx/ResourcePack.hpp"
 #include "Ext/Treesitter.hpp"
 #include "TableView.hpp"
+#include "TextEngine/FoldDetector.hpp"
 #include <chrono>
+#include <set>
 
 struct EditorFileTarget
 {
@@ -40,6 +42,10 @@ struct Editor
   bool is_dragging=false;
   bool is_selecting=false;
   bool word_wrap=false;
+
+  // Code folding
+  std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
+  std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
 
   TreeSitter ts;
   LspService &lsp_service;

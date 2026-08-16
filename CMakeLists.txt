@@ -164,6 +164,7 @@ add_executable(unit_tests
   src/TextEngine/DiffVis.cpp
   src/TextEngine/Segmenter.cpp
   src/TextEngine/TextEngine.cpp
+  src/TextEngine/FoldDetector.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src

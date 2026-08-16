@@ -16,6 +16,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "Doctor/Doctor.hpp"
 #include "TextEngine/TxtActionLog.hpp"
+#include "TextEngine/FoldDetector.hpp"
 #include <cctype>
 #include <chrono>
 #include <stdexcept>
@@ -36,7 +37,9 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .is_focused = editor.is_focused,
     .word_wrap = editor.word_wrap,
     .hl = editor.hl,
-    .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments
+    .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments,
+    .fold_ranges = &editor.fold_ranges,
+    .folded_lines = &editor.folded_lines,
   };
 
   return view;
@@ -72,6 +75,16 @@ auto _EdInvalidateSrc(Editor &editor) -> void
     });
   }
   editor.enable_completions = true;
+
+  // Redetect foldable ranges; prune any folded_lines that no longer exist
+  editor.fold_ranges = DetectFoldRanges(editor.buffer);
+  std::set<I32> valid_folded;
+  for (I32 sl : editor.folded_lines) {
+    for (const auto &fr : editor.fold_ranges) {
+      if (fr.start_line == sl) { valid_folded.insert(sl); break; }
+    }
+  }
+  editor.folded_lines = std::move(valid_folded);
 }
 
 static
@@ -683,6 +696,45 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     this->is_focused = true;
     if (event.button.button == SDL_BUTTON_LEFT) {
       auto vi = _EdGetViewInfo(*this);
+
+      // Check if click is in the gutter area (left of the border line)
+      // GetDrawInfo needs ResourcePack, use the res member
+      {
+        // Compute gutter boundary from font metrics
+        char last_number[32] = { 0 };
+        snprintf(last_number, 32, "%03d\n", (int)buffer.line_count);
+        TTF_Font *font = res.GetFont("font.code");
+        int number_w_i = 0;
+        TTF_MeasureString(font, last_number, strlen(last_number), 0, &number_w_i, nullptr);
+        F32 number_w = (F32)number_w_i;
+        F32 gutter_right = rect.x + number_w + 10 * 3; // LINE_NUMBER_PADDING*3
+
+        if (event.button.x < gutter_right && event.button.x >= rect.x) {
+          // Click in gutter — find which logical line was clicked
+          F32 line_height = TTF_GetFontSize(font) * 1.5f;
+          I32 clicked_line = (I32)floor((event.button.y - rect.y + view.scroll) / line_height);
+          clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.line_count - 1);
+
+          // Find a FoldRange starting at this line
+          for (const auto &fr : fold_ranges) {
+            if (fr.start_line == clicked_line) {
+              if (folded_lines.count(clicked_line)) {
+                folded_lines.erase(clicked_line);
+              } else {
+                folded_lines.insert(clicked_line);
+                // Move cursor out of the folded region if needed
+                if (cursor_a.line > fr.start_line && cursor_a.line <= fr.end_line) {
+                  cursor_a = { fr.start_line, 0 };
+                  cursor_b = cursor_a;
+                }
+              }
+              return true;
+            }
+          }
+          // No fold at this gutter line — let normal selection happen
+        }
+      }
+
       auto result = vi.Map(res, {event.button.x, event.button.y});
 
       if (event.button.clicks >= 3) {
