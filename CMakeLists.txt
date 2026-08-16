@@ -25,25 +25,33 @@ add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/xdiff EXCLUDE_FROM_ALL)
 
-# SDL3, SDL3_ttf, SDL3_image: use system packages or fallback to vendored
-find_package(SDL3 CONFIG)
-find_package(SDL3_ttf CONFIG)
-find_package(SDL3_image CONFIG)
+# SDL3, SDL3_ttf, SDL3_image: use Emscripten ports or system/vendored packages
+if(EMSCRIPTEN)
+  # Use Emscripten ports for SDL3 and SDL3_ttf.
+  # SDL3_image has no Emscripten port; use SDL3 built-in image loading.
+  add_compile_options(-sUSE_SDL=3 -sUSE_SDL_TTF=3)
+  add_link_options(-sUSE_SDL=3 -sUSE_SDL_TTF=3)
+else()
+  # SDL3, SDL3_ttf, SDL3_image: use system packages or fallback to vendored
+  find_package(SDL3 CONFIG)
+  find_package(SDL3_ttf CONFIG)
+  find_package(SDL3_image CONFIG)
 
-if(NOT SDL3_FOUND)
-  add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
-endif()
-if(NOT SDL3_ttf_FOUND)
-  set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
-  add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
-endif()
-if(NOT SDL3_image_FOUND)
-  set(SDLIMAGE_VENDORED ON CACHE BOOL "" FORCE)
-  set(SDLIMAGE_AVIF OFF CACHE BOOL "" FORCE)
-  set(SDLIMAGE_BMP OFF CACHE BOOL "" FORCE)
-  set(SDLIMAGE_JPEG OFF CACHE BOOL "" FORCE)
-  set(SDLIMAGE_WEBP OFF CACHE BOOL "" FORCE)
-  add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
+  if(NOT SDL3_FOUND)
+    add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
+  endif()
+  if(NOT SDL3_ttf_FOUND)
+    set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
+    add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
+  endif()
+  if(NOT SDL3_image_FOUND)
+    set(SDLIMAGE_VENDORED ON CACHE BOOL "" FORCE)
+    set(SDLIMAGE_AVIF OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_BMP OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_JPEG OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_WEBP OFF CACHE BOOL "" FORCE)
+    add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
+  endif()
 endif()
 
 add_library(cJSON STATIC
@@ -81,7 +89,6 @@ set(SOURCES
 
 if(EMSCRIPTEN)
   set(CMAKE_EXECUTABLE_SUFFIX ".html")
-  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE STRING "" FORCE)
 endif()
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
@@ -107,8 +114,8 @@ elseif (USE_TSAN)
 endif()
 
 if(EMSCRIPTEN)
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets@assets")
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../redactor.toml@redactor.toml")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/assets@/assets")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/redactor.toml@/redactor.toml")
 else()
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink
@@ -128,10 +135,13 @@ else()
   )
 endif()
 
-set(COMMON_LIBRARIES
-  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-html cJSON xdiff)
-
-if(WIN32)
+if(EMSCRIPTEN)
+  set(COMMON_LIBRARIES m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-html cJSON xdiff)
+  target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
+  target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
+elseif(WIN32)
+  set(COMMON_LIBRARIES
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-html cJSON xdiff)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -139,6 +149,8 @@ if(WIN32)
   x_copy_file($<TARGET_FILE:tree-sitter-markdown> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
+  set(COMMON_LIBRARIES
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-html cJSON xdiff)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 

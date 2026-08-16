@@ -164,6 +164,7 @@ auto JsonRpcReadPacket(SDL_IOStream *stream, JsonRpcHdr &header, std::vector<U8>
   return true;
 }
 
+#ifndef REDACTOR_WEB
 static auto JsonRpcThreadHandler(void *data) -> int
 {
   JsonRpcShared *rpc = (JsonRpcShared*)data;
@@ -240,9 +241,14 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
   return 0;
 }
+#endif // !REDACTOR_WEB
 
 static void JsonRpcRestartThread(JsonRpc &json_rpc)
 {
+#ifdef REDACTOR_WEB
+  (void)json_rpc;
+  return;
+#else
   if (!json_rpc.shared->is_command_valid) {
     return;
   }
@@ -254,6 +260,7 @@ static void JsonRpcRestartThread(JsonRpc &json_rpc)
   _RPCAt().Info("JsonRpc: restarting thread");
   json_rpc.shared->is_thread_alive = true;
   json_rpc.thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", json_rpc.shared);
+#endif
 }
 
 static inline
