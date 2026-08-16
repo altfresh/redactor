@@ -803,6 +803,39 @@ void test_md_table_embed()
   std::cout << "  MD table embed tests passed successfully." << std::endl;
 }
 
+#include "TextEngine/Buffer.hpp"
+
+void test_rich_markdown()
+{
+  std::cout << "Running test_rich_markdown..." << std::endl;
+
+  // Verify ByteOffsetToCursor roundtrip
+  {
+    Buffer buf;
+    buf.Insert({}, "# Hello\n\nSome *italic* and **bold** text.\n\n> Blockquote line\n\n---\n");
+
+    // Test roundtrip for a few known positions
+    // Line 0 "# Hello" — byte 0 should map to {0, 0}
+    BufferCurs c0 = buf.ByteOffsetToCursor(0);
+    assert(c0.line == 0 && c0.column == 0);
+
+    // "# Hello\n" = 8 bytes → byte 8 starts line 1 (empty)
+    BufferCurs c1 = buf.ByteOffsetToCursor(8);
+    assert(c1.line == 1);
+
+    // Verify CursorToByteOffset is the inverse of ByteOffsetToCursor for a range
+    for (int i = 0; i < (int)buf.GetWholeRange().to.line; i++) {
+      BufferCurs curs = {i, 0};
+      U64 byte_off = buf.CursorToByteOffset(curs);
+      BufferCurs roundtrip = buf.ByteOffsetToCursor(byte_off);
+      assert(roundtrip.line == i);
+      assert(roundtrip.column == 0);
+    }
+  }
+
+  std::cout << "  Rich markdown tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -820,6 +853,7 @@ int main()
     test_git_service();
     test_collapsible_sections();
     test_md_table_embed();
+    test_rich_markdown();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

@@ -13,6 +13,8 @@ const TSLanguage *tree_sitter_cpp(void);
 extern "C" 
 const TSLanguage *tree_sitter_markdown(void);
 extern "C"
+const TSLanguage *tree_sitter_markdown_inline(void);
+extern "C"
 const TSLanguage *tree_sitter_html(void);
 
 
@@ -89,6 +91,10 @@ TreeSitter::TreeSitter(Language lang) {
     case Language::MARKDOWN:
       path = "../extensions/treesitter/markdown/highlights.scm";  
       ts_parser_set_language(parser, tree_sitter_markdown());
+      break;
+    case Language::MARKDOWN_INLINE:
+      path = "../extensions/treesitter/markdown-inline/highlights.scm";
+      ts_parser_set_language(parser, tree_sitter_markdown_inline());
       break;
     case Language::HTML:
       path = "../extensions/treesitter/html/highlights.scm";  
@@ -204,5 +210,101 @@ auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEd
 auto TreeSitter::GetSegments() const -> const std::vector<TextLine> &
 {
   return this->lines;
+}
+
+// Walk a TSNode tree, collecting all nodes whose type == "inline"
+static void _TS_CollectInlineNodes(TSNode node, std::vector<TSNode> &out)
+{
+  const char *type = ts_node_type(node);
+  if (strcmp(type, "inline") == 0) {
+    out.push_back(node);
+    return; // don't recurse into inline (all children are inline content)
+  }
+  uint32_t count = ts_node_child_count(node);
+  for (uint32_t i = 0; i < count; i++) {
+    _TS_CollectInlineNodes(ts_node_child(node, i), out);
+  }
+}
+
+// Overlay inline highlights onto the block-level lines array.
+// For each segment in `lines`, if it falls within an inline byte range and
+// the inline parser gives it a more specific color, replace the segment's color.
+auto TreeSitter::MergeInlineHighlights(const HighlightScopes &hl, const Buffer &buf, TreeSitter &inline_ts) -> void
+{
+  if (!tree) return;
+
+  std::string buf_data = buf.GetRange(buf.GetWholeRange());
+
+  // 1. Collect all inline nodes from the block tree
+  std::vector<TSNode> inline_nodes;
+  _TS_CollectInlineNodes(ts_tree_root_node(tree), inline_nodes);
+
+  // 2. For each inline node: parse its text with the inline parser,
+  //    run highlights query, map captures back to absolute byte offsets,
+  //    and overlay into lines.
+  for (const TSNode &inode : inline_nodes) {
+    uint32_t start_byte = ts_node_start_byte(inode);
+    uint32_t end_byte   = ts_node_end_byte(inode);
+    if (start_byte >= end_byte) continue;
+
+    std::string_view inline_text(buf_data.data() + start_byte, end_byte - start_byte);
+
+    // Parse the inline substring
+    TSTree *itree = ts_parser_parse_string(inline_ts.parser, nullptr,
+                                           inline_text.data(), (uint32_t)inline_text.size());
+    if (!itree) continue;
+
+    // Build a Segmenter over just this inline range
+    uint32_t len = end_byte - start_byte;
+    Segmenter seg(len);
+
+    TSQueryCursor *qc = ts_query_cursor_new();
+    ts_query_cursor_exec(qc, inline_ts.query, ts_tree_root_node(itree));
+    TSQueryMatch match;
+    while (ts_query_cursor_next_match(qc, &match)) {
+      for (uint32_t i = 0; i < match.capture_count; i++) {
+        U32 name_len;
+        auto name = ts_query_capture_name_for_id(inline_ts.query, match.captures[i].index, &name_len);
+        Rgba color = _TS_TypeToColor(inline_ts, hl, {name, name_len});
+        uint32_t nb = ts_node_start_byte(match.captures[i].node);
+        uint32_t ne = ts_node_end_byte(match.captures[i].node);
+        if (ne > len) ne = len;
+        seg.Paint(nb, ne, (U64)color);
+      }
+    }
+    ts_query_cursor_delete(qc);
+    ts_tree_delete(itree);
+
+    // Now walk the segmenter result and overlay onto `lines`
+    // We convert local byte offsets → absolute byte offset → BufferCurs
+    std::vector<Segmenter::Segment> segs = seg.GetSegments();
+    uint32_t local_byte = 0;
+    for (auto &s : segs) {
+      if (s.id == 0) { local_byte += (uint32_t)s.size; continue; } // default color, skip
+
+      uint32_t abs_start = start_byte + local_byte;
+      uint32_t abs_end   = abs_start + (uint32_t)s.size;
+      Rgba color = Rgba(s.id);
+
+      // Convert abs bytes → BufferCurs via buf helper
+      BufferCurs from_c = buf.ByteOffsetToCursor(abs_start);
+      BufferCurs to_c   = buf.ByteOffsetToCursor(abs_end);
+
+      // Overlay: find segments in `lines` in the range [from_c, to_c) and recolor
+      for (int li = from_c.line; li <= to_c.line && li < (int)lines.size(); li++) {
+        auto &line_segs = lines[li].segments;
+        for (auto &seg_entry : line_segs) {
+          int sr_from = seg_entry.range.from.column;
+          int sr_to   = seg_entry.range.to.column;
+          int ov_from = (li == from_c.line) ? from_c.column : 0;
+          int ov_to   = (li == to_c.line)   ? to_c.column   : (int)buf.lines[li].length;
+          if (sr_to > ov_from && sr_from < ov_to) {
+            seg_entry.color = color;
+          }
+        }
+      }
+      local_byte += (uint32_t)s.size;
+    }
+  }
 }
 

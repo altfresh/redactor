@@ -414,6 +414,104 @@ static auto DrawMdTable(
   }
 }
 
+// Detects markdown line decoration type from segment colors for rich rendering
+enum class MdLineDecor {
+  NONE,
+  HEADING,
+  BLOCKQUOTE,
+  CODE_BLOCK,
+  THEMATIC_BREAK,
+};
+
+static auto DetectMdLineDecor(
+  const TextViewInfo &info,
+  I32 line) -> MdLineDecor
+{
+  if (!info.is_markdown || line >= (I32)info.lines.size()) return MdLineDecor::NONE;
+
+  const TextLine &tl = info.lines[line];
+  if (tl.segments.empty()) return MdLineDecor::NONE;
+
+  Rgba first_color = tl.segments[0].color;
+
+  // Check scope IDs by looking up known scopes
+  Rgba title_color   = info.hl.GetOr(info.hl.Map("editor.scope.text.title"),        {0xFF7777FF}).color;
+  Rgba punct_color   = info.hl.GetOr(info.hl.Map("editor.scope.punctuation.special"), {0xFF77FFFF}).color;
+  Rgba literal_color = info.hl.GetOr(info.hl.Map("editor.scope.text.literal"),      {0x75e15cFF}).color;
+  Rgba delim_color   = info.hl.GetOr(info.hl.Map("editor.scope.punctuation.delimiter"), {0x888888FF}).color;
+
+  // Headings: first segment is title text color
+  if (first_color == title_color) return MdLineDecor::HEADING;
+
+  // Thematic break: entire line is punctuation.special
+  if (first_color == punct_color) {
+    // Check if the raw line content is all dashes/stars/underscores (thematic break)
+    int len = info.buffer.LineLength(line);
+    if (len >= 3) {
+      bool all_hr = true;
+      int ch0 = info.buffer.GetChar({line, 0});
+      for (int c = 0; c < len; c++) {
+        int ch = info.buffer.GetChar({line, c});
+        if (ch != ch0 && ch != ' ') { all_hr = false; break; }
+        if (ch != '-' && ch != '*' && ch != '_' && ch != ' ') { all_hr = false; break; }
+      }
+      if (all_hr && (ch0 == '-' || ch0 == '*' || ch0 == '_'))
+        return MdLineDecor::THEMATIC_BREAK;
+    }
+  }
+
+  // Blockquote: first char is '>' and punct_color
+  if (first_color == punct_color) {
+    if (info.buffer.GetChar({line, 0}) == '>')
+      return MdLineDecor::BLOCKQUOTE;
+  }
+
+  // Code block: literal color or delimiter
+  if (first_color == literal_color || first_color == delim_color) {
+    // check first char to distinguish fenced (backtick/tilde) vs indented
+    int ch = info.buffer.LineLength(line) > 0 ? info.buffer.GetChar({line, 0}) : 0;
+    if (ch == '`' || ch == '~' || ch == ' ' || ch == '\t')
+      return MdLineDecor::CODE_BLOCK;
+  }
+
+  return MdLineDecor::NONE;
+}
+
+// Draw rich markdown line decoration (background, left bar, etc.)
+static auto DrawMdLineDecor(
+  GfxBuilder &gfx,
+  MdLineDecor decor,
+  Rect line_rect,
+  F32 text_area_x) -> void
+{
+  switch (decor) {
+  case MdLineDecor::HEADING:
+    // Amber left accent bar
+    gfx.AddRect(0xFF7777AA, {text_area_x, line_rect.y, 3, line_rect.h});
+    // Subtle heading background
+    gfx.AddRect(0xFF777716, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
+    break;
+  case MdLineDecor::BLOCKQUOTE:
+    // Amber left bar
+    gfx.AddRect(0xFFAA33FF, {text_area_x, line_rect.y, 3, line_rect.h});
+    // Tinted background
+    gfx.AddRect(0xFFAA3318, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
+    break;
+  case MdLineDecor::CODE_BLOCK:
+    // Subtle dark background
+    gfx.AddRect(0x00000044, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
+    // Left border
+    gfx.AddRect(0x75e15C88, {text_area_x, line_rect.y, 2, line_rect.h});
+    break;
+  case MdLineDecor::THEMATIC_BREAK:
+    // Draw nothing for the text, draw a full-width separator line instead
+    gfx.AddRect(0xFFFFFF33, {line_rect.x, line_rect.y + line_rect.h * 0.5f - 1, line_rect.w, 2});
+    break;
+  default:
+    break;
+  }
+}
+
 void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 {
   auto orig_cursor_a = cursor_a;
@@ -587,6 +685,13 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       case TextLine::Style::FILE:    gfx.AddRect(0x0055FF33, line_rect); break;
       default: break;
       }
+
+      // Rich markdown decorations (blockquote bar, code bg, heading accent, HR)
+      MdLineDecor md_decor = DetectMdLineDecor(*this, l);
+      DrawMdLineDecor(gfx, md_decor, line_rect, draw_info.text_view_box.x);
+
+      // Skip raw text for thematic break (replaced by the HR line above)
+      if (md_decor == MdLineDecor::THEMATIC_BREAK) continue;
 
       for (auto &seg : line.segments) {
         x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
