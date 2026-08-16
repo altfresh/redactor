@@ -78,6 +78,7 @@ struct Buffer
   auto GetChar(BufferCurs at) const -> I32;
   auto LineLength(I32 line) const -> I32;
   auto CursorLineOffset(BufferCurs cursor) const -> I32;
+  auto CursorToByteOffset(BufferCurs cursor) const -> U64;
  
   auto NextByteIter(BufferByteIter &iter) const -> void;
 
