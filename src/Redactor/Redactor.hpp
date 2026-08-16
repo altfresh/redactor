@@ -1,3 +1,4 @@
+#pragma once
 #include "Basics/MsgQue.hpp"
 #include "Basics/CmdBuf.hpp"
 #include "Ext/Extension.hpp"
@@ -10,6 +11,7 @@
 #include "Redactor/SearchView.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "Redactor/CrashRecovery.hpp"
+#include "Redactor/SqliteView.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_video.h"
@@ -29,7 +31,8 @@ enum class SidebarViewKind
   DOCTOR,
   EXTENSIONS,
   SHORTCUTS,
-  SEARCH
+  SEARCH,
+  SQLITE
 };
 
 struct ErrorPopup
@@ -55,6 +58,7 @@ struct Redactor
   TTF_TextEngine *sdl_textengine=nullptr;
   ShortcutView shortcut_view;
   SearchView search_view;
+  SqliteView sqlite_view;
   CrashRecovery crash_recovery;
   Uint64 last_autosave_time = 0;
 

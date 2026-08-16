@@ -13,3 +13,4 @@
 #include "ActionMenu.cpp"
 #include "GitService.cpp"
 #include "CrashRecovery.cpp"
+#include "SqliteView.cpp"

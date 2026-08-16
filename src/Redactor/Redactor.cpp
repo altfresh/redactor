@@ -752,8 +752,13 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
     ui.End();
     break;
   }
+  case SidebarViewKind::SQLITE: {
+    redactor.sqlite_view.Draw(redactor, ui, redactor.res.pack);
+    break;
+  }
   }
 }
+
 
 void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 {
@@ -788,6 +793,8 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
           break;
         case SidebarViewKind::SEARCH:
           ui.MediaText("font.ui", "Search", 0xFFFFFFFF);
+        case SidebarViewKind::SQLITE:
+          ui.MediaText("font.ui", "SQLite", 0xFFFFFFFF);
           break;
         }
       ui.End();
@@ -811,6 +818,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       }
       if (PutIconButton(ui, "img.icons.search", 21, "search", redactor.sidebar_view==SidebarViewKind::SEARCH)) {
         redactor.sidebar_view = SidebarViewKind::SEARCH;
+      }
+      if (PutIconButton(ui, "img.icons.info", 21, "sqlite", redactor.sidebar_view==SidebarViewKind::SQLITE)) {
+        redactor.sidebar_view = SidebarViewKind::SQLITE;
       }
 
       ui.SetBorder(0, 0x444444FF, 0, 0);
@@ -1051,6 +1061,14 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_MOUSE_WHEEL) {
     this->focus.EventMouseWheel(event.wheel.y);
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+    this->search_view.input_focused = false;
+    this->search_view.path_focused = false;
+    this->sqlite_view.db_path_focused = false;
+    this->sqlite_view.query_focused = false;
+    this->git_commit_input_active = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
@@ -1364,6 +1382,64 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       }
       if (event.key.key == SDLK_ESCAPE) {
         this->search_view.path_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to sqlite path input when focused
+  if (this->sqlite_view.db_path_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->sqlite_view.db_path += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->sqlite_view.db_path.empty()) {
+          this->sqlite_view.db_path.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        this->sqlite_view.Connect(this->sqlite_view.db_path);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->sqlite_view.db_path_focused = false;
+        this->sqlite_view.query_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->sqlite_view.db_path_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to sqlite query input when focused
+  if (this->sqlite_view.query_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->sqlite_view.query += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->sqlite_view.query.empty()) {
+          this->sqlite_view.query.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        this->sqlite_view.ExecuteQuery(*this, this->sqlite_view.query);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->sqlite_view.query_focused = false;
+        this->sqlite_view.db_path_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->sqlite_view.query_focused = false;
         return SDL_APP_CONTINUE;
       }
     }
