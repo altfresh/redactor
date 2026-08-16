@@ -9,6 +9,7 @@
 #include "Redactor/FileTree.hpp"
 #include "Redactor/SearchView.hpp"
 #include "Redactor/ShortcutView.hpp"
+#include "Redactor/CrashRecovery.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_video.h"
@@ -54,6 +55,8 @@ struct Redactor
   TTF_TextEngine *sdl_textengine=nullptr;
   ShortcutView shortcut_view;
   SearchView search_view;
+  CrashRecovery crash_recovery;
+  Uint64 last_autosave_time = 0;
 
   GfxRenderer gfx;
   ResLoader res;

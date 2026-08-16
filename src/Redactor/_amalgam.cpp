@@ -12,3 +12,4 @@
 #include "ContextMenu.cpp"
 #include "ActionMenu.cpp"
 #include "GitService.cpp"
+#include "CrashRecovery.cpp"

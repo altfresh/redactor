@@ -65,6 +65,9 @@ target_include_directories(tree-sitter-html PRIVATE
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
+add_library(sqlite3 STATIC
+  vendored/sqlite/sqlite3.c)
+
 set(SOURCES
   src/Boot/Boot_Redactor.cpp
   src/Gfx/_amalgam.cpp
@@ -93,6 +96,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/cJSON
   vendored/tree-sitter/lib/include
   vendored/xdiff
+  vendored/sqlite
 )
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
@@ -129,7 +133,7 @@ else()
 endif()
 
 set(COMMON_LIBRARIES
-  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-html cJSON xdiff)
+  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-html cJSON xdiff sqlite3)
 
 if(WIN32)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -171,6 +175,7 @@ target_include_directories(unit_tests PRIVATE
   vendored/cJSON
   vendored/tree-sitter/lib/include
   vendored/xdiff
+  vendored/sqlite
 )
 if (USE_ASAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)

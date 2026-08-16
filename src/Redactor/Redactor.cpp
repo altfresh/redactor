@@ -81,6 +81,8 @@ static void SaveFile(Redactor &redactor)
   if (redactor.GetEditor()) {
     if (!redactor.GetEditor()->Save()) {
       SaveFileDialog(redactor);
+    } else {
+      redactor.crash_recovery.ClearBuffer(redactor.GetEditor()->file_target.filename);
     }
   }
 }
@@ -152,6 +154,8 @@ static void FlushOpenFileQueue(Redactor &redactor)
       TryOpenFile(redactor, path);
     } else if (FS::IsDir(path)) {
       redactor.file_tree = FileTree(path);
+      redactor.crash_recovery.Init(std::string(path));
+      redactor.editor_controller.crash_recovery = &redactor.crash_recovery;
       redactor.show_sidebar = true;
       redactor.sidebar_view = SidebarViewKind::FILE_TREE;
     } else {
@@ -930,6 +934,8 @@ Redactor::Redactor(std::span<char*> args)
     if (FS::IsDir(root_object)) {
       Doctor::LogInfo("Root dir: %s\n", root_object.c_str());
       this->file_tree = FileTree(root_object);
+      this->crash_recovery.Init(root_object);
+      this->editor_controller.crash_recovery = &this->crash_recovery;
     } else {
       Doctor::LogInfo("File: %s\n", root_object.c_str());
       this->open_file_que.Send({(U8*)root_object.data(), root_object.size()});
@@ -1449,6 +1455,12 @@ auto Redactor::Frame() -> SDL_AppResult
 
   this->lsp_service->Update();
 
+  Uint64 now = SDL_GetTicks();
+  if (now - this->last_autosave_time > 5000) {
+    this->crash_recovery.SaveDirtyBuffers(this->editor_controller);
+    this->last_autosave_time = now;
+  }
+
   int window_w, window_h;
   SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
 
@@ -1730,11 +1742,16 @@ auto Redactor::Frame() -> SDL_AppResult
         .msg = "Are you sure you want to close without saving?",
         .options = {"Yes", "No"},
       }.Display(ui, res.pack)) {
-      case 0:
+      case 0: {
+        if (this->unsaved_file_index >= 0 && this->unsaved_file_index < this->editor_controller.editors.size()) {
+          auto &ed = this->editor_controller.editors[this->unsaved_file_index];
+          this->crash_recovery.ClearBuffer(ed->file_target.filename);
+        }
         this->editor_controller.CloseTab(this->unsaved_file_index);
         this->unsaved_file_index=0;
         this->unsaved_changes = false;
         break;
+      }
       case 1:
         this->unsaved_file_index=0;
         this->unsaved_changes = false;
@@ -1750,6 +1767,11 @@ auto Redactor::Frame() -> SDL_AppResult
         .options = {"Yes", "No"},
       }.Display(ui, res.pack)) {
       case 0:
+        for (auto &ed : this->editor_controller.editors) {
+          if (ed->is_dirty) {
+            this->crash_recovery.ClearBuffer(ed->file_target.filename);
+          }
+        }
         this->editor_controller = {};
         quit = true;
         this->unsaved_changes_exit = false;
