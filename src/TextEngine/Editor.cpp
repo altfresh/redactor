@@ -38,6 +38,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .word_wrap = editor.word_wrap,
     .hl = editor.hl,
     .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments,
+    .md_tables = editor.is_markdown ? &editor.md_tables : nullptr,
     .fold_ranges = &editor.fold_ranges,
     .folded_lines = &editor.folded_lines,
   };
@@ -85,6 +86,10 @@ auto _EdInvalidateSrc(Editor &editor) -> void
     }
   }
   editor.folded_lines = std::move(valid_folded);
+
+  if (editor.is_markdown) {
+    editor.md_tables = ParseMdTables(editor.buffer);
+  }
 }
 
 static
@@ -360,6 +365,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, TreeSitt
   this->is_focused = false;
   this->file_target.is_file = false;
   this->is_table = false;
+  this->is_markdown = false;
 }
 
 TreeSitter::Language _GetTSLang(std::string_view filename)
@@ -386,6 +392,9 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::str
   std::string ext = FS::GetExtension(filename);
   if (ext == ".csv") {
     this->is_table = true;
+  }
+  if (ext == ".md" || ext == ".markdown") {
+    this->is_markdown = true;
   }
 
   std::optional<std::string> file;

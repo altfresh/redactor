@@ -1,9 +1,11 @@
 #include "TextEngine.hpp"
+#include "TextEngine/MdTableParser.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
 #include <optional>
 #include <cassert>
 #include <cmath>
+#include <unordered_map>
 
 #define LINE_HEIGHT_SCALE   1.5
 #define LINE_NUMBER_PADDING 10
@@ -344,6 +346,74 @@ auto GetPretextSize(std::string_view font_id, ResourcePack &res, Buffer &buf, Bu
   return GetTextSize(res, font_id, text_before);
 }
 
+// Measure column widths for an embedded MD table
+static auto MdTableMeasureCols(
+  const MdTableBlock &block,
+  ResourcePack &res,
+  std::string_view font_id,
+  F32 cell_pad) -> std::vector<F32>
+{
+  std::vector<F32> col_widths(block.table.cols, 0.0f);
+  for (int row = 0; row < block.table.rows; row++) {
+    for (int col = 0; col < block.table.cols; col++) {
+      std::string val = block.table.Get(col, row);
+      F32 w = GetTextSize(res, font_id, val).x + cell_pad * 2;
+      if (w > col_widths[col]) col_widths[col] = w;
+    }
+  }
+  return col_widths;
+}
+
+// Draw an embedded MD table starting at (x, y) within the text clip area
+static auto DrawMdTable(
+  GfxBuilder &gfx,
+  ResourcePack &res,
+  std::string_view font_id,
+  const MdTableBlock &block,
+  F32 x,
+  F32 y,
+  F32 line_height) -> void
+{
+  const F32 cell_pad        = 8.0f;
+  const Rgba col_border     = 0x444444FF;
+  const Rgba col_header_bg  = 0x2A3A4AFF;
+  const Rgba col_cell_bg    = 0x1E2A34FF;
+  const Rgba col_alt_bg     = 0x223040FF;
+  const Rgba col_header_txt = 0xFFFFFFFF;
+  const Rgba col_cell_txt   = 0xEEEEEEFF;
+
+  auto col_widths = MdTableMeasureCols(block, res, font_id, cell_pad);
+  F32 row_h = line_height;
+
+  for (int row = 0; row < block.table.rows; row++) {
+    bool is_header = (row == 0);
+    F32 cx = x;
+    F32 cy = y + row * row_h;
+
+    for (int col = 0; col < block.table.cols; col++) {
+      F32 cw = col_widths[col];
+      Rect cell_rect = { cx, cy, cw, row_h };
+
+      if (is_header) {
+        gfx.AddRect(col_header_bg, cell_rect);
+      } else if (row % 2 == 0) {
+        gfx.AddRect(col_cell_bg, cell_rect);
+      } else {
+        gfx.AddRect(col_alt_bg, cell_rect);
+      }
+      gfx.AddRectLine(col_border, cell_rect);
+
+      std::string val = block.table.Get(col, row);
+      Rect text_rect = { cx + cell_pad, cy, cw - cell_pad * 2, row_h };
+      DrawTextAligned(gfx, res, font_id, val,
+        is_header ? col_header_txt : col_cell_txt,
+        text_rect, 0.0f, 0.5f);
+
+      cx += cw;
+    }
+  }
+}
+
 void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 {
   auto orig_cursor_a = cursor_a;
@@ -371,8 +441,27 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
   if (!word_wrap) {
     I32 visual_row = 0; // counts only visible lines from line_from
+    // Build line->table-block index for O(1) lookup
+    // md_line_map[l] = index into md_tables, or -1 if not a table line
+    // This avoids O(N*T) work in the loop
+    std::unordered_map<I32, int> md_line_map;
+    if (md_tables) {
+      for (int ti = 0; ti < (int)md_tables->size(); ti++) {
+        const auto &tb = (*md_tables)[ti];
+        for (int tl = tb.start_line; tl <= tb.end_line; tl++) {
+          md_line_map[tl] = ti;
+        }
+      }
+    }
+
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
       if (IsLineFolded(*this, l)) continue;
+      // Skip non-start table lines in gutter
+      auto it = md_line_map.find(l);
+      if (it != md_line_map.end()) {
+        const auto &tb = (*md_tables)[it->second];
+        if (l != tb.start_line) continue;
+      }
 
       F32 x = this->view_box.x + LINE_NUMBER_PADDING;
       F32 y = visual_row * draw_info.line_height + draw_info.offset_y + this->view_box.y;
@@ -427,11 +516,36 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   if (!word_wrap) {
     // Selection highlights — skip hidden lines
     I32 vr = 0;
+    // Build md_line_map for text area too
+    std::unordered_map<I32, int> md_line_map;
+    if (md_tables) {
+      for (int ti = 0; ti < (int)md_tables->size(); ti++) {
+        const auto &tb = (*md_tables)[ti];
+        for (int tl = tb.start_line; tl <= tb.end_line; tl++) {
+          md_line_map[tl] = ti;
+        }
+      }
+    }
+
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
       if (IsLineFolded(*this, l)) continue;
       F32 y = vr * draw_info.line_height + draw_info.offset_y + this->view_box.y;
       F32 h = draw_info.line_height;
 
+      // Check if this line belongs to a table block
+      auto it = md_line_map.find(l);
+      if (it != md_line_map.end()) {
+        const auto &tb = (*md_tables)[it->second];
+        if (l == tb.start_line) {
+          // Draw the whole table here
+          F32 table_x = draw_info.text_view_box.x - scroll_x;
+          DrawMdTable(gfx, res, font_id, tb, table_x, y, draw_info.line_height);
+        }
+        // Skip raw rendering for all table lines
+        continue;
+      }
+
+      // Selection highlights
       if (l == cursor_a.line && l == cursor_b.line) {
         Vector2f pretext_size_a = GetPretextSize(font_id, res, buffer, cursor_a);
         Vector2f pretext_size_b = GetPretextSize(font_id, res, buffer, cursor_b);
@@ -456,6 +570,9 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
       if (l >= (I32)this->lines.size()) break;
       if (IsLineFolded(*this, l)) continue;
+
+      // Skip table lines for raw text rendering
+      if (md_line_map.count(l)) continue;
 
       F32 x = 0;
       F32 y = vr * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;

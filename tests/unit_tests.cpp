@@ -698,6 +698,111 @@ void test_collapsible_sections()
   std::cout << "  Collapsible sections tests passed successfully." << std::endl;
 }
 
+#include "TextEngine/MdTableParser.hpp"
+
+void test_md_table_embed()
+{
+  std::cout << "Running test_md_table_embed..." << std::endl;
+
+  // Basic GFM pipe table
+  {
+    const char *md =
+      "| Name   | Age |\n"
+      "|--------|-----|\n"
+      "| Alice  | 30  |\n"
+      "| Bob    | 25  |\n";
+
+    Buffer buf;
+    buf.Insert({}, md);
+    auto tables = ParseMdTables(buf);
+    assert(tables.size() == 1);
+    const auto &t = tables[0];
+    assert(t.start_line == 0);
+    assert(t.end_line == 3);
+    assert(t.table.rows == 3); // header + 2 data rows
+    assert(t.table.cols == 2);
+    assert(t.table.Get(0, 0) == "Name");
+    assert(t.table.Get(1, 0) == "Age");
+    assert(t.table.Get(0, 1) == "Alice");
+    assert(t.table.Get(1, 1) == "30");
+    assert(t.table.Get(0, 2) == "Bob");
+    assert(t.table.Get(1, 2) == "25");
+  }
+
+  // Table embedded in surrounding text
+  {
+    const char *md =
+      "Some intro text\n"
+      "\n"
+      "| Col1 | Col2 | Col3 |\n"
+      "|------|------|------|\n"
+      "| A    | B    | C    |\n"
+      "\n"
+      "Some trailing text\n";
+
+    Buffer buf;
+    buf.Insert({}, md);
+    auto tables = ParseMdTables(buf);
+    assert(tables.size() == 1);
+    const auto &t = tables[0];
+    assert(t.start_line == 2);
+    assert(t.end_line == 4);
+    assert(t.table.rows == 2); // header + 1 data row
+    assert(t.table.cols == 3);
+    assert(t.table.Get(0, 0) == "Col1");
+    assert(t.table.Get(2, 1) == "C");
+  }
+
+  // Multiple tables in one document
+  {
+    const char *md =
+      "| A | B |\n"
+      "|---|---|\n"
+      "| 1 | 2 |\n"
+      "\n"
+      "| X | Y | Z |\n"
+      "|---|---|---|\n"
+      "| 7 | 8 | 9 |\n";
+
+    Buffer buf;
+    buf.Insert({}, md);
+    auto tables = ParseMdTables(buf);
+    assert(tables.size() == 2);
+    assert(tables[0].table.cols == 2);
+    assert(tables[1].table.cols == 3);
+    assert(tables[1].table.Get(2, 1) == "9");
+  }
+
+  // No table (header without separator) should produce no blocks
+  {
+    const char *md =
+      "| A | B |\n"
+      "| C | D |\n";
+
+    Buffer buf;
+    buf.Insert({}, md);
+    auto tables = ParseMdTables(buf);
+    assert(tables.empty());
+  }
+
+  // Table with no data rows
+  {
+    const char *md =
+      "| X | Y |\n"
+      "|---|---|\n";
+
+    Buffer buf;
+    buf.Insert({}, md);
+    auto tables = ParseMdTables(buf);
+    assert(tables.size() == 1);
+    assert(tables[0].table.rows == 1); // header only
+    assert(tables[0].start_line == 0);
+    assert(tables[0].end_line == 1);
+  }
+
+  std::cout << "  MD table embed tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -714,6 +819,7 @@ int main()
     test_diff();
     test_git_service();
     test_collapsible_sections();
+    test_md_table_embed();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {
