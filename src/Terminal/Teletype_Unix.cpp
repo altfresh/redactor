@@ -70,7 +70,7 @@ struct TeletypeImpl
 
   auto Resize(I16 w, I16 h) -> void
   {
-    struct winsize ws = {(U16)std::max(w, I16(0)), (U16)std::max(h, I16(0)), 0, 0};
+    struct winsize ws = {(U16)std::max(h, I16(0)), (U16)std::max(w, I16(0)), 0, 0};
     if (ioctl(master_fd, TIOCSWINSZ, &ws) < 0) {
       Doctor::Fatal("TeletypeImpl[Unix]: Failed to resize PTY");
     }
