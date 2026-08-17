@@ -319,6 +319,8 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.state.is_private = true;
     } else if (byte == '>') {
       self.state.is_gt = true;
+    } else if (byte >= 0x20 && byte <= 0x2F) {
+      self.state.intermediate = byte; // e.g. SP before q in DECSCUSR
     } else if (byte >= 'A' && byte <= 'D') {
       const Vector2i DIRS[4] = {
         {0, -1},
@@ -495,6 +497,10 @@ void _VtFeed(VtWindow &self, U8 byte)
           }
         } else if (self.state.n == 2004) { /* Bracketed paste mode on */
           self.bracketed_paste = true;
+        } else if (self.state.n == 1000 || self.state.n == 1002) { /* Mouse reporting on */
+          self.mouse_reporting = true;
+        } else if (self.state.n == 1006) { /* SGR extended mouse on */
+          self.mouse_sgr = true;
         }
       }
       _VtReset(self);
@@ -510,8 +516,15 @@ void _VtFeed(VtWindow &self, U8 byte)
           }
         } else if (self.state.n == 2004) { /* Bracketed paste mode off */
           self.bracketed_paste = false;
+        } else if (self.state.n == 1000 || self.state.n == 1002) { /* Mouse reporting off */
+          self.mouse_reporting = false;
+        } else if (self.state.n == 1006) { /* SGR extended mouse off */
+          self.mouse_sgr = false;
         }
       }
+      _VtReset(self);
+    } else if (byte == 'q') {
+      /* DECSCUSR — cursor style (CSI Ps SP q); just acknowledge, ignore shape */
       _VtReset(self);
     } else if (byte == 't') {
       /* TODO: Window management */

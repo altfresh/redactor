@@ -22,8 +22,9 @@ struct VtState
 
   I64 nums_i = 0;
   Kind kind = Kind::IDLE;
-  bool is_private = false; // For sequences like CSI ? 25 h or CSI ? 1049 h
-  bool is_gt = false;     // For sequences like CSI > c (Secondary DA)
+  bool is_private = false;  // For sequences like CSI ? 25 h or CSI ? 1049 h
+  bool is_gt = false;      // For sequences like CSI > c (Secondary DA)
+  U8   intermediate = 0;   // Intermediate byte (0x20-0x2F), e.g. SP before q in DECSCUSR
 
   union {
     struct {
@@ -51,6 +52,8 @@ struct VtWindow
   bool alt_keypad_mode=false;
   bool bracketed_paste=false;
   bool alt_screen_active=false;
+  bool mouse_reporting=false;  // CSI ? 1000/1002 h
+  bool mouse_sgr=false;        // CSI ? 1006 h (SGR extended mouse)
 
   std::vector<Cell> screen;
   std::vector<Cell> alt_screen;
