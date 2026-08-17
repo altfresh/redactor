@@ -263,6 +263,8 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.state.nums_i++;
     } else if (byte == '?') {
       self.state.is_private = true;
+    } else if (byte == '>') {
+      self.state.is_gt = true;
     } else if (byte >= 'A' && byte <= 'D') {
       const Vector2i DIRS[4] = {
         {0, -1},
@@ -475,8 +477,13 @@ void _VtFeed(VtWindow &self, U8 byte)
       }
       _VtReset(self);
     } else if (byte == 'c') { /* Device Attributes (DA) */
-      // Respond as VT100 / VT220: CSI ? 1 ; 2 c
-      _VtRespondF(self, "\x1b[?1;2c");
+      if (self.state.is_gt) {
+        /* Secondary DA (CSI > c) — respond as xterm */
+        _VtRespondF(self, "\x1b[>41;0;0c");
+      } else {
+        /* Primary DA — respond as VT100 / VT220: CSI ? 1 ; 2 c */
+        _VtRespondF(self, "\x1b[?1;2c");
+      }
       _VtReset(self);
     } else if (byte == 'n') { /* Device Status Report (DSR) */
       switch (self.state.n) {

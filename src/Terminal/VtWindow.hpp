@@ -23,6 +23,7 @@ struct VtState
   I64 nums_i = 0;
   Kind kind = Kind::IDLE;
   bool is_private = false; // For sequences like CSI ? 25 h or CSI ? 1049 h
+  bool is_gt = false;     // For sequences like CSI > c (Secondary DA)
 
   union {
     struct {
