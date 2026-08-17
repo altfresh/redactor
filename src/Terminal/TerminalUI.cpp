@@ -71,6 +71,30 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
   return false;
 }
 
+static
+int _EncodeUtf8(Rune r, char *buf)
+{
+  if (r < 0x80) {
+    buf[0] = (char)r;
+    return 1;
+  } else if (r < 0x800) {
+    buf[0] = (char)(0xC0 | (r >> 6));
+    buf[1] = (char)(0x80 | (r & 0x3F));
+    return 2;
+  } else if (r < 0x10000) {
+    buf[0] = (char)(0xE0 | (r >> 12));
+    buf[1] = (char)(0x80 | ((r >> 6) & 0x3F));
+    buf[2] = (char)(0x80 | (r & 0x3F));
+    return 3;
+  } else {
+    buf[0] = (char)(0xF0 | (r >> 18));
+    buf[1] = (char)(0x80 | ((r >> 12) & 0x3F));
+    buf[2] = (char)(0x80 | ((r >> 6) & 0x3F));
+    buf[3] = (char)(0x80 | (r & 0x3F));
+    return 4;
+  }
+}
+
 auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
   Vector2f chr_dims = GetTextSize(res, "font.code", "m");
@@ -96,7 +120,8 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     for (I64 x=0; x<tty_size.x; x++) {
       VtWindow::Cell cell = m_vt.screen[x+y*tty_size.x];
       Rect r = {x*chr_dims.x+m_viewport.x, y*chr_dims.y+m_viewport.y, chr_dims.x, chr_dims.y};
-      char buf[2] = {(char)cell.rune, 0};
+      char buf[5] = {};
+      _EncodeUtf8(cell.rune, buf);
 
       if (m_vt.show_cursor && x==m_vt.cursor.x && y==m_vt.cursor.y) {
         gfx.AddRect(colorscheme.default_text, r);

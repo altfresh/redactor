@@ -59,12 +59,19 @@ struct VtWindow
 
   Vector2i screen_size;
   Vector2i cursor={0, 0};
+  I64 scroll_top=0;
+  I64 scroll_bottom=0;
   VtState state={};
   std::vector<U8> feed;
   std::vector<U8> response;
   std::string title;
   TermColor bg={};
   TermColor fg={};
+
+  // UTF-8 multi-byte accumulation
+  U8  utf8_buf[4]={};
+  int utf8_len=0;
+  int utf8_pos=0;
 
   VtWindow(I16 width, I16 height);
   void Resize(I16 width, I16 height);
