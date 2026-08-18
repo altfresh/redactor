@@ -640,6 +640,14 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 
 Redactor::Redactor(std::span<char*> args)
 {
+  for (size_t i = 1; i < args.size(); i++) {
+    std::string_view arg = args[i];
+    if (arg == "--screenshot-and-exit" && i + 1 < args.size()) {
+      this->screenshot_and_exit_path = args[i + 1];
+      i++;
+    }
+  }
+
   this->shortcut_view.Register(Shortcut::Parse("ctrl+S"), "Save");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+O"), "Open");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+N"), "New");
@@ -1715,6 +1723,15 @@ auto Redactor::Frame() -> SDL_AppResult
   free(layout_result.results);
 
   SDL_RenderPresent(this->sdl_renderer);
+
+  if (!this->screenshot_and_exit_path.empty()) {
+    SDL_Surface *surface = SDL_RenderReadPixels(this->sdl_renderer, NULL);
+    if (surface) {
+      SDL_SaveBMP(surface, this->screenshot_and_exit_path.c_str());
+      SDL_DestroySurface(surface);
+    }
+    return SDL_APP_SUCCESS;
+  }
 
   if (quit) {
     if (this->editor_controller.IsDirty()) {

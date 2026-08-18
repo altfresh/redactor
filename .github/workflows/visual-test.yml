@@ -1,0 +1,43 @@
+name: Visual Regression Test
+
+on: [pull_request]
+
+jobs:
+  screenshot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ xvfb imagemagick
+      
+      - name: Build
+        run: |
+          cmake -B build-native -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build-native
+      
+      - name: Take Snapshot
+        run: |
+          xvfb-run -a ./build-native/redactor --screenshot-and-exit snapshot.bmp
+      
+      - name: Check against baseline
+        run: |
+          if [ ! -f .github/baseline.bmp ]; then
+            echo "Baseline not found, saving this snapshot as baseline for next run."
+            cp snapshot.bmp .github/baseline.bmp
+            exit 0
+          fi
+          
+          compare -fuzz 5% -metric AE .github/baseline.bmp snapshot.bmp diff.bmp
+          
+      - name: Upload artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-regression-diff
+          path: |
+            snapshot.bmp
+            diff.bmp

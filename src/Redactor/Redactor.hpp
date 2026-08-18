@@ -123,6 +123,9 @@ struct Redactor
   GitRepoInfo git_info;
   char git_commit_buf[256]={0};
   bool git_commit_input_active=false;
+  bool pending_focus_editor = false;
+  
+  std::string screenshot_and_exit_path;
 
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;
