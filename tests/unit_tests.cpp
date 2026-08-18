@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include "Basics/StrBuf.hpp"
 #include "Basics/TempStringBuf.hpp"
+#include "TextEngine/Buffer.hpp"
 
 // Include Config.cpp directly to test its static ParseHex function.
 // We mock or include necessary dependencies so that Config.cpp compiles.
