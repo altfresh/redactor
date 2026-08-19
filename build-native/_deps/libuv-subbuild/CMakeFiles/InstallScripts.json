@@ -1,7 +1,0 @@
-{
-	"InstallScripts" : 
-	[
-		"/home/matej/redactor/build-native/_deps/libuv-subbuild/cmake_install.cmake"
-	],
-	"Parallel" : false
-}

@@ -1,6 +1,6 @@
 build
-build-web
-build-linux
+build-*
+*.db
 compile_flags.txt
 compile_commands.json
 .cache
