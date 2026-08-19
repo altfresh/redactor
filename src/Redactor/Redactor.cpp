@@ -1722,8 +1722,6 @@ auto Redactor::Frame() -> SDL_AppResult
   ui.Free();
   free(layout_result.results);
 
-  SDL_RenderPresent(this->sdl_renderer);
-
   if (!this->screenshot_and_exit_path.empty()) {
     SDL_Surface *surface = SDL_RenderReadPixels(this->sdl_renderer, NULL);
     if (surface) {
@@ -1732,6 +1730,8 @@ auto Redactor::Frame() -> SDL_AppResult
     }
     return SDL_APP_SUCCESS;
   }
+
+  SDL_RenderPresent(this->sdl_renderer);
 
   if (quit) {
     if (this->editor_controller.IsDirty()) {
