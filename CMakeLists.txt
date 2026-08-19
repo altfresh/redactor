@@ -20,6 +20,10 @@ endfunction()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_EXPORT_COMPILE_COMMANDS 1)
 
+if(EMSCRIPTEN)
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries for Emscripten" FORCE)
+endif()
+
 add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
@@ -113,7 +117,12 @@ elseif (USE_TSAN)
   target_link_options(${PROJECT_NAME} PRIVATE -fsanitize=thread)
 endif()
 
+option(REDACTOR_FULLSCREEN_WEB "Render full application filling browser viewport" ON)
+
 if(EMSCRIPTEN)
+  if(REDACTOR_FULLSCREEN_WEB)
+    target_link_options(${PROJECT_NAME} PRIVATE "--shell-file" "${CMAKE_SOURCE_DIR}/misc/shell_web.html")
+  endif()
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/assets@/assets")
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/redactor.toml@/redactor.toml")
 else()

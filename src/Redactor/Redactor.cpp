@@ -16,6 +16,7 @@
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
 #include <string_view>
+#include <algorithm>
 
 struct SaveFileContext
 {
@@ -31,9 +32,12 @@ static void OpenFile(Redactor &redactor, std::string_view file)
 static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
 {
   Redactor *redactor = (Redactor*)userdata;
-  if (!filelist) return;
-
   if (!filelist) {
+    const char *err = SDL_GetError();
+    Doctor::LogWarning("SDL file dialog failed/unavailable: %s. Opening built-in picker fallback.", (err && err[0]) ? err : "None");
+    if (redactor) {
+      redactor->OpenFilePicker(redactor->pending_dialog_mode);
+    }
     return;
   }
 
@@ -66,8 +70,11 @@ static void OpenEmptyFile(Redactor &redactor)
 
 static void OpenFileDialog(Redactor &redactor)
 {
-#ifndef REDACTOR_WEB
-  SDL_ShowOpenFileDialog(OpenFileCallback, &redactor, NULL, NULL, 0, NULL, true);
+  redactor.pending_dialog_mode = FilePickerMode::OPEN_FILE;
+#ifdef REDACTOR_WEB
+  redactor.OpenFilePicker(FilePickerMode::OPEN_FILE);
+#else
+  SDL_ShowOpenFileDialog(OpenFileCallback, &redactor, redactor.sdl_window, NULL, 0, NULL, true);
 #endif
 }
 
@@ -75,8 +82,7 @@ static void SaveFileDialog(Redactor &redactor)
 {
 #ifndef REDACTOR_WEB
   auto ctx = new SaveFileContext{redactor.editor_controller.GetTabId(), redactor.cmd_buf};
-
-  SDL_ShowSaveFileDialog(SaveFileCallback, ctx, NULL, NULL, 0, NULL);
+  SDL_ShowSaveFileDialog(SaveFileCallback, ctx, redactor.sdl_window, NULL, 0, NULL);
 #endif
 }
 
@@ -91,8 +97,11 @@ static void SaveFile(Redactor &redactor)
 
 static void OpenFolderDialog(Redactor &redactor)
 {
-#ifndef REDACTOR_WEB
-  SDL_ShowOpenFolderDialog(OpenFileCallback, &redactor, NULL, NULL, false);
+  redactor.pending_dialog_mode = FilePickerMode::OPEN_FOLDER;
+#ifdef REDACTOR_WEB
+  redactor.OpenFilePicker(FilePickerMode::OPEN_FOLDER);
+#else
+  SDL_ShowOpenFolderDialog(OpenFileCallback, &redactor, redactor.sdl_window, NULL, false);
 #endif
 }
 
@@ -152,16 +161,22 @@ static void FlushOpenFileQueue(Redactor &redactor)
 {
   MsgQue::Packet packet;
   while (redactor.open_file_que.Peek(packet)) {
-    std::string_view path = {(char*)packet.data(), packet.size()};
+    std::string path{(char*)packet.data(), packet.size()};
 
-    if (path == "") {
+    if (path.empty()) {
       TryOpenFile(redactor, path);
-    } else if (FS::IsDir(path)) {
-      redactor.file_tree = FileTree(path);
-      redactor.show_sidebar = true;
-      redactor.sidebar_view = SidebarViewKind::FILE_TREE;
     } else {
-      TryOpenFile(redactor, path);
+      try {
+        if (FS::IsDir(path)) {
+          redactor.file_tree = FileTree(path);
+          redactor.show_sidebar = true;
+          redactor.sidebar_view = SidebarViewKind::FILE_TREE;
+        } else {
+          TryOpenFile(redactor, path);
+        }
+      } catch (const std::exception &e) {
+        redactor.error_view.Error("Error opening path", e.what());
+      }
     }
   }
 }
@@ -638,6 +653,194 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
   ui.End();
 }
 
+void Redactor::OpenFilePicker(FilePickerMode mode, std::string initial_dir)
+{
+  this->file_picker.mode = mode;
+  if (!initial_dir.empty() && FS::IsDir(initial_dir)) {
+    this->file_picker.current_dir = initial_dir;
+  } else if (this->file_tree.has_value() && this->file_tree->GetRoot()) {
+    this->file_picker.current_dir = this->file_tree->GetRoot()->path.string();
+  } else {
+    std::error_code ec;
+    auto cur = std::filesystem::current_path(ec);
+    this->file_picker.current_dir = ec ? "." : cur.string();
+  }
+  this->file_picker.path_input[0] = '\0';
+  this->file_picker.selected_index = 0;
+}
+
+void Redactor::DisplayFilePicker(UiBuilder &ui)
+{
+  if (this->file_picker.mode == FilePickerMode::NONE) return;
+
+  auto PickerButton = [&](UiBuilder &ui, const char *label) -> bool {
+    bool pressed = false;
+    ui.BeginRow();
+      ui.SetID(label);
+      ui.SetColor(0x3A3A3AFF);
+      ui.SetBorder(0x444444FF);
+      if (ui.IsHovered()) {
+        ui.SetColor(0x555555FF);
+        SDL_SetCursor(this->cursor_pointer);
+      }
+      pressed = ui.IsClicked();
+      ui.SetPadding(10, 5);
+      ui.MediaText("font.ui", label, 0xCCCCCCFF);
+    ui.End();
+    return pressed;
+  };
+
+  ui.BeginScreen();
+    ui.SetID("file_picker_overlay");
+    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+    ui.SetColor(0x000000AA);
+    ui.SetAlign(0.5f, 0.5f);
+
+    ui.BeginColumn();
+      ui.SetID("file_picker_container");
+      ui.SetDims(ui.DimPx(650), ui.DimPx(480));
+      ui.SetBorder(0x555555FF);
+      ui.SetColor(0x222222FF);
+      ui.SetPadding(12, 12);
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        std::string title = (this->file_picker.mode == FilePickerMode::OPEN_FILE) ? "Open File (Built-in Picker)" : "Open Folder (Built-in Picker)";
+        ui.MediaText("font.ui", title, 0xFFFFFFFF);
+        ui.Spring(1.0f);
+        if (PickerButton(ui, " X ")) {
+          this->file_picker.mode = FilePickerMode::NONE;
+        }
+      ui.End();
+
+      ui.InsertGap(8, 8);
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetAlign(0.0f, 0.5f);
+        if (PickerButton(ui, " [.. Up] ")) {
+          std::filesystem::path p(this->file_picker.current_dir);
+          if (p.has_parent_path()) {
+            this->file_picker.current_dir = p.parent_path().string();
+            this->file_picker.path_input[0] = '\0';
+          }
+        }
+        ui.InsertGap(8, 8);
+        std::string dir_display = "Location: " + this->file_picker.current_dir;
+        ui.MediaText("font.ui", dir_display, 0xCCCCCCFF);
+      ui.End();
+
+      ui.InsertGap(8, 8);
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetColor(0x111111FF);
+        ui.SetBorder(0x444444FF);
+        ui.SetPadding(6, 6);
+        if (ui.IsHovered()) {
+          SDL_SetCursor(this->cursor_text);
+        }
+        std::string filter_str = this->file_picker.path_input[0] ? this->file_picker.path_input : "Type path or filter...";
+        ui.MediaText("font.ui", filter_str, this->file_picker.path_input[0] ? 0xFFFFFFFF : 0x888888FF);
+      ui.End();
+
+      ui.InsertGap(8, 8);
+
+      ui.BeginColumn();
+        ui.SetID("file_picker_list");
+        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+        ui.SetColor(0x1A1A1AFF);
+        ui.SetBorder(0x333333FF);
+        ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+        ui.SetPadding(4, 4);
+
+        std::vector<FS::Entry> entries;
+        try {
+          entries = FS::ListDir(this->file_picker.current_dir);
+        } catch (...) {}
+
+        std::string filter_q = this->file_picker.path_input;
+        std::vector<FS::Entry> filtered;
+        for (auto &e : entries) {
+          std::string name = FS::GetFileName(e.path);
+          if (!filter_q.empty()) {
+            if (name.find(filter_q) == std::string::npos) continue;
+          }
+          filtered.push_back(e);
+        }
+
+        std::sort(filtered.begin(), filtered.end(), [](const FS::Entry &a, const FS::Entry &b) {
+          if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
+          return a.path < b.path;
+        });
+
+        for (auto &entry : filtered) {
+          std::string name = FS::GetFileName(entry.path);
+          ui.BeginRow();
+            ui.SetID(entry.path);
+            ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+            ui.SetPadding(4, 4);
+            if (ui.IsHovered()) {
+              ui.SetColor(0x333333FF);
+              SDL_SetCursor(this->cursor_pointer);
+            }
+            if (entry.is_dir) {
+              ui.MediaImage("img.icons.expand", 16, 0xFFD700FF);
+              ui.InsertGap(6, 6);
+              ui.MediaText("font.ui", name + "/", 0xFFFFFFFF);
+            } else {
+              ui.MediaImage("img.icons.open_file", 16, 0xAAAAAAFF);
+              ui.InsertGap(6, 6);
+              ui.MediaText("font.ui", name, 0xDDDDDDFF);
+            }
+
+            if (ui.IsClicked()) {
+              if (entry.is_dir) {
+                this->file_picker.current_dir = entry.path;
+                this->file_picker.path_input[0] = '\0';
+              } else {
+                if (this->file_picker.mode == FilePickerMode::OPEN_FILE) {
+                  OpenFile(*this, entry.path);
+                  this->file_picker.mode = FilePickerMode::NONE;
+                }
+              }
+            }
+          ui.End();
+        }
+      ui.End();
+
+      ui.InsertGap(8, 8);
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetAlign(1.0f, 0.5f);
+        if (this->file_picker.mode == FilePickerMode::OPEN_FOLDER) {
+          if (PickerButton(ui, "Select This Folder")) {
+            OpenFile(*this, this->file_picker.current_dir);
+            this->file_picker.mode = FilePickerMode::NONE;
+          }
+          ui.InsertGap(8, 8);
+        }
+        if (this->file_picker.path_input[0] != '\0') {
+          std::string target_path = (std::filesystem::path(this->file_picker.current_dir) / this->file_picker.path_input).string();
+          if (!FS::IsDir(target_path) && FS::IsDir(this->file_picker.path_input)) {
+            target_path = this->file_picker.path_input;
+          }
+          if (PickerButton(ui, "Open Typed Path")) {
+            OpenFile(*this, target_path);
+            this->file_picker.mode = FilePickerMode::NONE;
+          }
+          ui.InsertGap(8, 8);
+        }
+        if (PickerButton(ui, "Cancel")) {
+          this->file_picker.mode = FilePickerMode::NONE;
+        }
+      ui.End();
+
+    ui.End();
+  ui.End();
+}
+
 Redactor::Redactor(std::span<char*> args)
 {
   this->shortcut_view.Register(Shortcut::Parse("ctrl+S"), "Save");
@@ -668,11 +871,12 @@ Redactor::Redactor(std::span<char*> args)
   auto config_result = Config::Load("redactor.toml");
 
   if (std::holds_alternative<Config::Error>(config_result)) {
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error loading config", std::get<Config::Error>(config_result).c_str(), NULL);
-    exit(1);
+    Doctor::LogWarning("Error loading config: %s. Using default config.", std::get<Config::Error>(config_result).c_str());
+    this->config = Config{};
+  } else {
+    this->config = std::move(std::get<Config>(config_result));
   }
 
-  this->config = std::move(std::get<Config>(config_result));
   for (const auto &context : this->config.enabled_contexts) {
     Doctor::EnableContext(context);
   }
@@ -723,14 +927,16 @@ Redactor::Redactor(std::span<char*> args)
   #endif
   });
 
+  TermColorscheme term_colorscheme = {};
   auto term_colorscheme_result = this->config.GetTermColorscheme();
   if (std::holds_alternative<Config::Error>(term_colorscheme_result)) {
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error loading colorscheme for terminal", std::get<Config::Error>(term_colorscheme_result).c_str(), NULL);
-    exit(1);
+    Doctor::LogWarning("Error loading colorscheme for terminal: %s", std::get<Config::Error>(term_colorscheme_result).c_str());
+  } else {
+    term_colorscheme = std::get<TermColorscheme>(term_colorscheme_result);
   }
 
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
-  this->terminal_ui = new TerminalUI(this->config.terminal_cmd, std::get<TermColorscheme>(term_colorscheme_result));
+  this->terminal_ui = new TerminalUI(this->config.terminal_cmd, term_colorscheme);
 
   TryOpenFile(*this, "");
 
@@ -740,6 +946,7 @@ Redactor::Redactor(std::span<char*> args)
   this->cursor_ew_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
   this->cursor_ns_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
   this->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+  this->cursor_pointer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
 
   Doctor::LogInfo("argc: %d", args.size());
 
@@ -748,6 +955,8 @@ Redactor::Redactor(std::span<char*> args)
     if (FS::IsDir(root_object)) {
       Doctor::LogInfo("Root dir: %s\n", root_object.c_str());
       this->file_tree = FileTree(root_object);
+      this->show_sidebar = true;
+      this->sidebar_view = SidebarViewKind::FILE_TREE;
     } else {
       Doctor::LogInfo("File: %s\n", root_object.c_str());
       this->open_file_que.Send({(U8*)root_object.data(), root_object.size()});
@@ -764,6 +973,7 @@ Redactor::~Redactor()
   SDL_DestroyCursor(cursor_ew_resize);
   SDL_DestroyCursor(cursor_ns_resize);
   SDL_DestroyCursor(cursor_text);
+  SDL_DestroyCursor(cursor_pointer);
 
   SDL_DestroyRenderer(sdl_renderer);
   SDL_DestroyWindow(sdl_window);
@@ -884,6 +1094,12 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       this->dragging_terminal = true;
     } else {
       this->focus.EventMouseDown();
+    }
+  }
+
+  if (event.type == SDL_EVENT_DROP_FILE) {
+    if (event.drop.data) {
+      OpenFile(*this, event.drop.data);
     }
   }
 
@@ -1019,6 +1235,47 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         editor->target_scroll_x = 0;
         editor->view.scroll_x = 0;
       }
+    }
+  }
+
+  if (this->file_picker.mode != FilePickerMode::NONE) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->file_picker.mode = FilePickerMode::NONE;
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (this->file_picker.path_input[0] != '\0') {
+          std::string typed = this->file_picker.path_input;
+          std::filesystem::path p = std::filesystem::path(this->file_picker.current_dir) / typed;
+          if (FS::IsDir(p.string())) {
+            this->file_picker.current_dir = p.string();
+            this->file_picker.path_input[0] = '\0';
+          } else if (FS::IsDir(typed)) {
+            this->file_picker.current_dir = typed;
+            this->file_picker.path_input[0] = '\0';
+          } else {
+            OpenFile(*this, p.string());
+            this->file_picker.mode = FilePickerMode::NONE;
+          }
+        } else if (this->file_picker.mode == FilePickerMode::OPEN_FOLDER) {
+          OpenFile(*this, this->file_picker.current_dir);
+          this->file_picker.mode = FilePickerMode::NONE;
+        }
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_BACKSPACE) {
+        size_t len = strlen(this->file_picker.path_input);
+        if (len > 0) {
+          this->file_picker.path_input[len - 1] = '\0';
+        }
+        return SDL_APP_CONTINUE;
+      }
+    } else if (event.type == SDL_EVENT_TEXT_INPUT) {
+      size_t len = strlen(this->file_picker.path_input);
+      size_t add_len = strlen(event.text.text);
+      if (len + add_len < sizeof(this->file_picker.path_input) - 1) {
+        strcat(this->file_picker.path_input, event.text.text);
+      }
+      return SDL_APP_CONTINUE;
     }
   }
 
@@ -1561,6 +1818,8 @@ auto Redactor::Frame() -> SDL_AppResult
       add_act("New File (Ctrl+N)", [this]() { OpenFile(*this, ""); });
       add_act("Open File... (Ctrl+O)", [this]() { OpenFileDialog(*this); });
       add_act("Open Folder...", [this]() { OpenFolderDialog(*this); });
+      add_act("Open File (Built-in Picker)...", [this]() { OpenFilePicker(FilePickerMode::OPEN_FILE); });
+      add_act("Open Folder (Built-in Picker)...", [this]() { OpenFilePicker(FilePickerMode::OPEN_FOLDER); });
       add_act("Save File (Ctrl+S)", [this]() { SaveFile(*this); });
       add_act("Save As...", [this]() { SaveFileDialog(*this); });
       add_act("View File Diff (Changes vs Disk)", [this]() {
@@ -1659,6 +1918,8 @@ auto Redactor::Frame() -> SDL_AppResult
         ui.MediaText("font.ui", drag_label, 0xFFFFFFFF);
       ui.End();
     }
+
+    this->DisplayFilePicker(ui);
     ui.End();
   ui.End();
 
