@@ -77,6 +77,7 @@ auto MsgQue::Peek(Packet &packet) -> bool
   Packet msg = this->packets.front();
   this->packets.pop();
   packet = msg;
+  SDL_TryWaitSemaphore(this->sema);
   SDL_UnlockMutex(this->mux);
   return true;
 }

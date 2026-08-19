@@ -16,7 +16,8 @@ auto ResolveVirtualPath(std::filesystem::path path) -> std::string
 
 bool IsDir(std::string_view path)
 {
-  return std::filesystem::is_directory(path);
+  std::error_code ec;
+  return std::filesystem::is_directory(path, ec);
 }
 
 auto ListDir(std::string_view path) -> std::vector<Entry>

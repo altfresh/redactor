@@ -29,6 +29,21 @@ enum class SidebarViewKind
   SHORTCUTS
 };
 
+enum class FilePickerMode
+{
+  NONE,
+  OPEN_FILE,
+  OPEN_FOLDER
+};
+
+struct FilePickerState
+{
+  FilePickerMode mode = FilePickerMode::NONE;
+  std::string current_dir = ".";
+  char path_input[512] = {0};
+  IZ selected_index = 0;
+};
+
 struct ErrorPopup
 {
   std::string title;
@@ -94,6 +109,7 @@ struct Redactor
   SDL_Cursor *cursor_ew_resize=nullptr;
   SDL_Cursor *cursor_ns_resize=nullptr;
   SDL_Cursor *cursor_text=nullptr;
+  SDL_Cursor *cursor_pointer=nullptr;
 
   IZ unsaved_file_index=0;
   bool unsaved_changes=false;
@@ -123,6 +139,15 @@ struct Redactor
   GitRepoInfo git_info;
   char git_commit_buf[256]={0};
   bool git_commit_input_active=false;
+  bool pending_focus_editor = false;
+  
+  std::string screenshot_and_exit_path;
+
+  FilePickerMode pending_dialog_mode = FilePickerMode::OPEN_FILE;
+  FilePickerState file_picker;
+
+  void OpenFilePicker(FilePickerMode mode, std::string initial_dir = "");
+  void DisplayFilePicker(UiBuilder &ui);
 
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;

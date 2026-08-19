@@ -2,7 +2,13 @@
 #include "Doctor/Doctor.hpp"
 #include "Basics/Fnv64.hpp"
 #ifndef REDACTOR_WEB
+#if __has_include(<SDL3_image/SDL_image.h>)
 #include <SDL3_image/SDL_image.h>
+#elif __has_include(<SDL3/SDL_image.h>)
+#include <SDL3/SDL_image.h>
+#else
+#include <SDL_image.h>
+#endif
 #endif
 #include <string>
 
@@ -28,7 +34,9 @@ static void AddFileToPack(ResourcePack *pack, ResPackFile file)
 static void DisplayLoadErrorAndExit()
 {
   SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to load resource: %s", SDL_GetError());
+#ifndef __EMSCRIPTEN__
   exit(1);
+#endif
 }
 
 static void *GetFileFromPack(ResourcePack *pack, std::string_view id, ResPackFile::Type type)
@@ -125,7 +133,6 @@ void ResLoader::Load(SDL_Renderer *renderer)
         } else {
           std::string path{file->path};
 #ifdef REDACTOR_WEB
-          // SDL3_image not available on web; use SDL3 built-in BMP loading
           SDL_Surface *surface = SDL_LoadBMP(path.c_str());
           if (surface) {
             image->texture = SDL_CreateTextureFromSurface(renderer, surface);

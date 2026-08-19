@@ -168,6 +168,12 @@ auto JsonRpcReadPacket(SDL_IOStream *stream, JsonRpcHdr &header, std::vector<U8>
 static auto JsonRpcThreadHandler(void *data) -> int
 {
   JsonRpcShared *rpc = (JsonRpcShared*)data;
+#ifdef __EMSCRIPTEN__
+  rpc->is_thread_alive = false;
+  rpc->is_command_valid = false;
+  _RPCAt().Info("JsonRpc: Disabled in WebAssembly environment");
+  return 0;
+#else
   ScratchArena arena(1<<16);
   SDL_PropertiesID propid=SDL_CreateProperties();
 
@@ -240,6 +246,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
   delete rpc;
 
   return 0;
+#endif
 }
 #endif // !REDACTOR_WEB
 
