@@ -1065,7 +1065,9 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         && mx >= this->terminal_left_x && mx <= this->terminal_right_x
         && my >= this->terminal_edge_y && my <= this->terminal_bottom_y;
 
-      if (on_sidebar_edge) {
+      if (this->action_menu_open && this->action_menu_hovered) {
+        SDL_SetCursor(this->cursor_pointer);
+      } else if (on_sidebar_edge) {
         SDL_SetCursor(this->cursor_ew_resize);
       } else if (on_terminal_edge) {
         SDL_SetCursor(this->cursor_ns_resize);
@@ -1192,16 +1194,32 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (this->action_menu_open) {
-    if (event.type == SDL_EVENT_KEY_DOWN) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      size_t len = strlen(this->action_menu_search);
+      if (len + strlen(event.text.text) < sizeof(this->action_menu_search)) {
+        strcat(this->action_menu_search, event.text.text);
+        this->action_menu_selected = 0;
+      }
+      return SDL_APP_CONTINUE;
+    } else if (event.type == SDL_EVENT_KEY_DOWN) {
       if (event.key.key == SDLK_ESCAPE) {
         this->action_menu_open = false;
         return SDL_APP_CONTINUE;
       } else if (event.key.key == SDLK_DOWN) {
-        this->action_menu_selected++;
+        if (this->action_menu_selected + 1 < this->action_menu_item_count) {
+          this->action_menu_selected++;
+        }
         return SDL_APP_CONTINUE;
       } else if (event.key.key == SDLK_UP) {
         if (this->action_menu_selected > 0) {
           this->action_menu_selected--;
+        }
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_BACKSPACE) {
+        size_t len = strlen(this->action_menu_search);
+        if (len > 0) {
+          this->action_menu_search[len - 1] = '\0';
+          this->action_menu_selected = 0;
         }
         return SDL_APP_CONTINUE;
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
@@ -1216,6 +1234,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     if (this->action_menu_open) {
       this->action_menu_selected = 0;
       this->action_menu_execute = false;
+      this->action_menu_search[0] = '\0';
     }
   }
 
@@ -1816,10 +1835,40 @@ auto Redactor::Frame() -> SDL_AppResult
       IZ item_idx = 0;
       bool exec_trigger = this->action_menu_execute;
       this->action_menu_execute = false;
+      bool any_hovered = false;
+
+      ui.BeginRow();
+      ui.SetID("action_menu_search_row");
+      ui.SetPadding(10, 10);
+      ui.SetBorder(0, 0, 1, 0);
+      ui.SetColor(0x222222FF);
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      std::string search_str = this->action_menu_search;
+      std::string search_display = "> " + (search_str.empty() ? "Search actions..." : search_str);
+      ui.MediaText("font.ui", search_display, search_str.empty() ? 0x888888FF : 0xFFFFFFFF);
+      ui.End();
+
+      std::string query = this->action_menu_search;
+      for (auto &c : query) c = std::tolower(c);
+
+      auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
+        if (query.empty()) return true;
+        size_t i = 0;
+        for (char c : text) {
+          if (std::tolower(c) == query[i]) {
+            i++;
+            if (i == query.size()) return true;
+          }
+        }
+        return false;
+      };
 
       auto add_act = [&](std::string_view label, std::function<void()> cb) {
+        if (!fuzzy_match(query, label)) return;
         bool is_sel = (item_idx == this->action_menu_selected);
-        action_menu.PutAction(label, cb, is_sel, exec_trigger);
+        if (action_menu.PutAction(label, cb, is_sel, exec_trigger)) {
+          any_hovered = true;
+        }
         item_idx++;
       };
 
@@ -1910,6 +1959,8 @@ auto Redactor::Frame() -> SDL_AppResult
       }
 
       this->action_menu_open = action_menu.open;
+      this->action_menu_hovered = any_hovered;
+      this->action_menu_item_count = item_idx;
     }
 
     if (this->file_tree_is_dragging && !this->file_tree_drag_path.empty()) {

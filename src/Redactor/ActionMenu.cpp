@@ -14,13 +14,14 @@ ActionMenu::ActionMenu(UiBuilder &ui) : ui(ui)
 
   ui.BeginColumn();
   ui.SetID("action_menu_container");
-  ui.SetDims(ui.DimPx(450), ui.DimAuto());
+  ui.SetDims(ui.DimPx(450), ui.DimPx(400));
+  ui.SetOverflow(UiOverflow::NONE, UiOverflow::SCROLL);
   ui.SetBorder(0x444444FF);
   ui.SetColor(0x333333FF);
 
 }
 
-auto ActionMenu::PutAction(std::string_view label, std::function<void()> callback, bool is_selected, bool execute) -> void
+auto ActionMenu::PutAction(std::string_view label, std::function<void()> callback, bool is_selected, bool execute) -> bool
 {
   ui.BeginRow();
   ui.SetID(label);
@@ -28,7 +29,8 @@ auto ActionMenu::PutAction(std::string_view label, std::function<void()> callbac
   ui.SetBorder(0, 0x444444FF, 0, 0);
   ui.SetAlign(0.5, 0.5);
   ui.SetDims(ui.DimProp(1), ui.DimAuto());
-  if (is_selected || ui.IsHovered()) {
+  bool hovered = ui.IsHovered();
+  if (is_selected || hovered) {
     ui.SetColor(0x555555FF);
   } else {
     ui.SetColor(0x333333FF);
@@ -39,6 +41,7 @@ auto ActionMenu::PutAction(std::string_view label, std::function<void()> callbac
     open = false;
   }
   ui.End();
+  return hovered;
 }
 
 ActionMenu::~ActionMenu()

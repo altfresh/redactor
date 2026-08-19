@@ -117,7 +117,10 @@ struct Redactor
   bool context_menu_open=false;
   bool action_menu_open=false;
   IZ action_menu_selected=0;
+  IZ action_menu_item_count=0;
   bool action_menu_execute=false;
+  bool action_menu_hovered=false;
+  char action_menu_search[128]={0};
   Vector2f context_menu_pos=Vector2f{0, 0};
 
   CmdBuf cmd_buf;
