@@ -11,6 +11,8 @@ struct EditorController
 
   void SetResources(ResourcePack &res);
   void OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path="");
+  void OpenHome(LspService &lsp, HighlightScopes &hl);
+  void OpenSettings(LspService &lsp, HighlightScopes &hl);
   bool IsDirty() const;
   bool IsDirty(IZ tab_index);
   void CloseTab(IZ tab_index);

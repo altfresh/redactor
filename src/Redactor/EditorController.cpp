@@ -38,6 +38,38 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
   this->selected_editor = editors.size() - 1;
 }
 
+void EditorController::OpenHome(LspService &lsp, HighlightScopes &hl)
+{
+  for (size_t i = 0; i < editors.size(); i++) {
+    if (editors[i]->is_home) {
+      this->selected_editor = i;
+      return;
+    }
+  }
+  auto editor = std::make_unique<Editor>(lsp, hl, *res);
+  editor->is_home = true;
+  editor->file_target.is_file = false;
+  editor->file_target.filename = "Home";
+  editors.push_back(std::move(editor));
+  this->selected_editor = editors.size() - 1;
+}
+
+void EditorController::OpenSettings(LspService &lsp, HighlightScopes &hl)
+{
+  for (size_t i = 0; i < editors.size(); i++) {
+    if (editors[i]->is_settings) {
+      this->selected_editor = i;
+      return;
+    }
+  }
+  auto editor = std::make_unique<Editor>(lsp, hl, *res);
+  editor->is_settings = true;
+  editor->file_target.is_file = false;
+  editor->file_target.filename = "Settings";
+  editors.push_back(std::move(editor));
+  this->selected_editor = editors.size() - 1;
+}
+
 auto EditorController::IsDirty() const -> bool
 {
   for (auto &editor : editors) {

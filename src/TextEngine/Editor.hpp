@@ -57,6 +57,8 @@ struct Editor
   Rect cursor_rect;
   std::vector<TextLine> diff_segments;
   bool is_diff=false;
+  bool is_home=false;
+  bool is_settings=false;
   bool is_focus_request;
   TxtActionLog action_log;
   ResourcePack &res;

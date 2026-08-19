@@ -77,6 +77,11 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     }
   }
 
+  toml_value_t theme_val = toml_table_string(toml, "theme");
+  if (theme_val.ok) {
+    result.theme = theme_val.u.s;
+  }
+
   toml_value_t ui_scale = toml_table_double(toml, "ui_scale");
   if (!ui_scale.ok) {
     result.ui_scale = 1.0;
@@ -175,4 +180,125 @@ auto Config::GetHighlightScopes() -> HighlightScopes
   }
 
   return result;
+}
+
+auto Config::Save(std::string_view path) const -> bool
+{
+  std::string toml;
+  toml += "theme = \"" + theme + "\"\n";
+  toml += "ui_scale = " + std::to_string(ui_scale) + "\n";
+  if (!terminal_cmd.empty()) {
+    toml += "terminal_cmd = [";
+    for (size_t i = 0; i < terminal_cmd.size(); i++) {
+      toml += "\"" + terminal_cmd[i] + "\"";
+      if (i < terminal_cmd.size() - 1) toml += ", ";
+    }
+    toml += "]\n";
+  }
+  toml += "font_ui = \"" + font_ui + "\"\n";
+  toml += "font_code = \"" + font_code + "\"\n\n";
+
+  if (!enabled_contexts.empty()) {
+    toml += "[debug]\n";
+    toml += "enabled_contexts = [\n";
+    for (size_t i = 0; i < enabled_contexts.size(); i++) {
+      toml += "  \"" + enabled_contexts[i] + "\"";
+      if (i < enabled_contexts.size() - 1) toml += ",";
+      toml += "\n";
+    }
+    toml += "]\n\n";
+  }
+
+  toml += "[colors]\n";
+  auto hex = [](Rgba c) {
+    char buf[16];
+    snprintf(buf, sizeof(buf), "#%06X", c >> 8);
+    return std::string(buf);
+  };
+
+  for (auto &[k, v] : colorscheme) {
+    toml += "\"" + k + "\" = \"" + hex(v) + "\"\n";
+  }
+
+  return FS::WriteRawFile(path, std::span<U8>((U8*)toml.data(), toml.size()));
+}
+
+void Config::SetTheme(std::string_view name)
+{
+  this->theme = name;
+  if (name == "light") {
+    colorscheme["terminal.background"] = 0xFFFFFFFF;
+    colorscheme["terminal.default"]    = 0x333333FF;
+
+    colorscheme["terminal.black"]      = 0x000000FF;
+    colorscheme["terminal.red"]        = 0xCC0000FF;
+    colorscheme["terminal.green"]      = 0x008800FF;
+    colorscheme["terminal.yellow"]     = 0xAA5500FF;
+    colorscheme["terminal.blue"]       = 0x0000CCFF;
+    colorscheme["terminal.cyan"]       = 0x008888FF;
+    colorscheme["terminal.magenta"]    = 0xCC00CCFF;
+    colorscheme["terminal.white"]      = 0xAAAAAAFF;
+
+    colorscheme["terminal.light_black"]      = 0x555555FF;
+    colorscheme["terminal.light_red"]        = 0xFF5555FF;
+    colorscheme["terminal.light_green"]      = 0x55FF55FF;
+    colorscheme["terminal.light_yellow"]     = 0xFFFF55FF;
+    colorscheme["terminal.light_blue"]       = 0x5555FFFF;
+    colorscheme["terminal.light_cyan"]       = 0x55FFFFFF;
+    colorscheme["terminal.light_magenta"]    = 0xFF55FFFF;
+    colorscheme["terminal.light_white"]      = 0xFFFFFFFF;
+
+    colorscheme["editor.scope.keyword"]       = 0x880088FF;
+    colorscheme["editor.scope.function"]      = 0x0000AAFF;
+    colorscheme["editor.scope.type"]          = 0x444444FF;
+    colorscheme["editor.scope.constant"]      = 0xAA0000FF;
+    colorscheme["editor.scope.string"]        = 0x008800FF;
+    colorscheme["editor.scope.variable"]      = 0x222222FF;
+    colorscheme["editor.scope.comment"]       = 0x777777FF;
+
+    colorscheme["editor.gutter.border"]       = 0xCCCCCCFF;
+    colorscheme["editor.gutter.text"]         = 0x888888FF;
+    colorscheme["editor.cursor"]              = 0x0000FFFF;
+    colorscheme["editor.cursor_unfocused"]    = 0x888888FF;
+    colorscheme["editor.background"]          = 0xF5F5F5FF;
+    colorscheme["editor.current_line"]        = 0xEAEAEAFF;
+    colorscheme["editor.line_highlight"]      = 0xBBDDFFFF;
+  } else {
+    colorscheme["terminal.background"] = 0x222222FF;
+    colorscheme["terminal.default"]    = 0xCCCCCCFF;
+
+    colorscheme["terminal.black"]      = 0x000000FF;
+    colorscheme["terminal.red"]        = 0xEE3333FF;
+    colorscheme["terminal.green"]      = 0x33EE33FF;
+    colorscheme["terminal.yellow"]     = 0xEEEE33FF;
+    colorscheme["terminal.blue"]       = 0x3333EEFF;
+    colorscheme["terminal.cyan"]       = 0x33EEEEFF;
+    colorscheme["terminal.magenta"]    = 0xEEEE33FF;
+    colorscheme["terminal.white"]      = 0xEEEEEEFF;
+
+    colorscheme["terminal.light_black"]      = 0x777777FF;
+    colorscheme["terminal.light_red"]        = 0xFF7777FF;
+    colorscheme["terminal.light_green"]      = 0x77FF77FF;
+    colorscheme["terminal.light_yellow"]     = 0xFFFF77FF;
+    colorscheme["terminal.light_blue"]       = 0x7777FFFF;
+    colorscheme["terminal.light_cyan"]       = 0x77FFFFFF;
+    colorscheme["terminal.light_magenta"]    = 0xFFFF77FF;
+    colorscheme["terminal.light_white"]      = 0xFFFFFFFF;
+
+    colorscheme["editor.scope.keyword"]       = 0xFF77FFFF;
+    colorscheme["editor.scope.function"]      = 0x7777FFFF;
+    colorscheme["editor.scope.type"]          = 0xBBBBBBFF;
+    colorscheme["editor.scope.constant"]      = 0xFF7777FF;
+    colorscheme["editor.scope.string"]        = 0xFFFF77FF;
+    colorscheme["editor.scope.variable"]      = 0xFFFF77FF;
+    colorscheme["editor.scope.comment"]       = 0x888888FF;
+
+    colorscheme["editor.gutter.border"]       = 0x444444FF;
+    colorscheme["editor.gutter.text"]         = 0xBBBBBBFF;
+    colorscheme["editor.cursor"]              = 0x8888FFFF;
+    colorscheme["editor.cursor_unfocused"]    = 0x444444FF;
+    colorscheme["editor.background"]          = 0x222222FF;
+    colorscheme["editor.current_line"]        = 0x333333FF;
+    colorscheme["editor.line_highlight"]      = 0x4C6AD4FF;
+  }
 }

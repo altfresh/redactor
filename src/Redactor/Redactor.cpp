@@ -1511,7 +1511,13 @@ auto Redactor::Frame() -> SDL_AppResult
           for (auto &editor : editor_controller.editors) {
             std::string title = "<scratch>";
             FileIconInfo icon_info = {"img.icons.open_empty", 0xAAAAAAFF};
-            if (editor->file_target.is_file) {
+            if (editor->is_home) {
+              title = "Home";
+              icon_info = {"img.logo", 0xFFFFFFFF};
+            } else if (editor->is_settings) {
+              title = "Settings";
+              icon_info = {"img.icons.info", 0xFFFFFFFF};
+            } else if (editor->file_target.is_file) {
               title = FS::GetFileName(editor->file_target.filename);
               icon_info = GetFileIcon(title, false, false);
             }
@@ -1579,12 +1585,13 @@ auto Redactor::Frame() -> SDL_AppResult
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
                 ui.SetColor(this->hl.GetOr(this->hl.Map("editor.background"), {0x222222FF}).color);
                 ui.SetBorder(0, 0, 0, 0x444444FF);
-                if (!this->GetEditor()) {
-                  ui.SetAlign(0.5, 0.5);
-                  ui.MediaText("font.ui", "Nothing open yet", 0xAAAAAAFF);
+                if (!this->GetEditor() || this->GetEditor()->is_home) {
+                  this->home_view.Draw(*this, ui);
+                } else if (this->GetEditor()->is_settings) {
+                  this->settings_view.Draw(*this, ui);
                 }
               ui.End();
-              if (this->GetEditor() && this->show_minimap) {
+              if (this->GetEditor() && !this->GetEditor()->is_home && !this->GetEditor()->is_settings && this->show_minimap) {
                 ui.BeginColumn();
                   ui.SetID("minimap");
                   ui.SetDims(ui.DimPx(80), ui.DimProp(1.0f));
@@ -1592,7 +1599,7 @@ auto Redactor::Frame() -> SDL_AppResult
                 ui.End();
               }
             ui.End();
-            if (this->GetEditor()) {
+            if (this->GetEditor() && !this->GetEditor()->is_home && !this->GetEditor()->is_settings) {
               ui.BeginRow();
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
                 ui.SetPadding(10, 10);
@@ -1628,7 +1635,7 @@ auto Redactor::Frame() -> SDL_AppResult
               ui.End();
             ui.End();
           }
-          if (this->GetEditor()) {
+          if (this->GetEditor() && !this->GetEditor()->is_home && !this->GetEditor()->is_settings) {
             auto *editor = this->GetEditor();
             StatusBar status_bar(ui);
 
@@ -1826,6 +1833,8 @@ auto Redactor::Frame() -> SDL_AppResult
       add_act("New File (Ctrl+N)", [this]() { OpenFile(*this, ""); });
       add_act("Open File... (Ctrl+O)", [this]() { OpenFileDialog(*this); });
       add_act("Open Folder...", [this]() { OpenFolderDialog(*this); });
+      add_act("Open Home View", [this]() { this->editor_controller.OpenHome(*this->lsp_service, this->hl); });
+      add_act("Open Settings", [this]() { this->editor_controller.OpenSettings(*this->lsp_service, this->hl); });
       add_act("Open File (Built-in Picker)...", [this]() { OpenFilePicker(FilePickerMode::OPEN_FILE); });
       add_act("Open Folder (Built-in Picker)...", [this]() { OpenFilePicker(FilePickerMode::OPEN_FOLDER); });
       add_act("Save File (Ctrl+S)", [this]() { SaveFile(*this); });
@@ -1950,9 +1959,11 @@ auto Redactor::Frame() -> SDL_AppResult
 
     if (this->GetEditor() && obj->element->id == "editor") {
       auto editor = this->GetEditor();
-      editor->is_hovered = this->focus.IsHovered(obj->element->hash);
-      editor->SetRect(obj->rect);
-      editor->Draw(gfx, this->res.pack);
+      if (!editor->is_home && !editor->is_settings) {
+        editor->is_hovered = this->focus.IsHovered(obj->element->hash);
+        editor->SetRect(obj->rect);
+        editor->Draw(gfx, this->res.pack);
+      }
       if (this->show_sidebar) {
         this->sidebar_edge_x = obj->rect.x;
       }

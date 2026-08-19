@@ -11,3 +11,5 @@
 #include "ContextMenu.cpp"
 #include "ActionMenu.cpp"
 #include "GitService.cpp"
+#include "HomeView.cpp"
+#include "SettingsView.cpp"

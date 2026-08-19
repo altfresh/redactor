@@ -1,3 +1,5 @@
+#pragma once
+
 #include "Basics/MsgQue.hpp"
 #include "Basics/CmdBuf.hpp"
 #include "Ext/Extension.hpp"
@@ -8,6 +10,8 @@
 #include "Redactor/EditorController.hpp"
 #include "Redactor/FileTree.hpp"
 #include "Redactor/ShortcutView.hpp"
+#include "Redactor/HomeView.hpp"
+#include "Redactor/SettingsView.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_video.h"
@@ -66,6 +70,8 @@ struct Redactor
   SDL_Renderer *sdl_renderer=nullptr;
   TTF_TextEngine *sdl_textengine=nullptr;
   ShortcutView shortcut_view;
+  HomeView home_view;
+  SettingsView settings_view;
 
   GfxRenderer gfx;
   ResLoader res;
