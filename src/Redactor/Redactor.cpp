@@ -92,7 +92,10 @@ static void SaveFile(Redactor &redactor)
     if (!redactor.GetEditor()->Save()) {
       SaveFileDialog(redactor);
     } else {
-      redactor.crash_recovery.ClearBuffer(redactor.GetEditor()->file_target.filename);
+      std::string fname = redactor.GetEditor()->file_target.filename;
+      std::string content = redactor.GetEditor()->buffer.GetRange(redactor.GetEditor()->buffer.GetWholeRange());
+      redactor.crash_recovery.RecordHistory(fname, content, "Saved file");
+      redactor.crash_recovery.ClearBuffer(fname);
     }
   }
 }
