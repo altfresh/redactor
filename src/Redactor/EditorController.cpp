@@ -125,6 +125,7 @@ void EditorController::SaveAs(IZ tab_index, std::string_view filename)
     editors[tab_index]->Save();
     editors[tab_index]->Focus();
     if (this->crash_recovery) {
+      this->crash_recovery->RecordHistory(std::string(filename), contents, "Saved file as");
       this->crash_recovery->ClearBuffer(std::string(filename));
     }
   }

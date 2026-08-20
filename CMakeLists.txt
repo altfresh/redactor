@@ -213,6 +213,7 @@ add_executable(unit_tests
   src/TextEngine/FoldDetector.cpp
   src/TextEngine/MdTableParser.cpp
   src/Structures/StringTable.cpp
+  src/Redactor/CrashRecovery.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src
