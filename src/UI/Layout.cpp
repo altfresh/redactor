@@ -327,10 +327,20 @@ void LayoutClip(LayoutResultObj *obj, Rect clip_rect, bool clipped)
   obj->clipped = clipped;
   obj->clip_rect = clip_rect;
 
-  bool clip = obj->element->overflow_x == UiOverflow::CLIP || obj->element->overflow_y == UiOverflow::CLIP;
+  bool clip = obj->element->overflow_x == UiOverflow::CLIP || obj->element->overflow_y == UiOverflow::CLIP
+           || obj->element->overflow_x == UiOverflow::SCROLL || obj->element->overflow_y == UiOverflow::SCROLL;
   if (clip) {
+    if (clipped) {
+      Rect actual;
+      if (SDL_GetRectIntersectionFloat(&clip_rect, &obj->rect, &actual)) {
+        clip_rect = actual;
+      } else {
+        clip_rect = obj->rect;
+      }
+    } else {
+      clip_rect = obj->rect;
+    }
     clipped = true;
-    clip_rect = obj->rect;
   }
 
   for (LayoutResultObj *child = obj->child; child; child = child->next) {

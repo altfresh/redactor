@@ -2271,151 +2271,185 @@ static void PutPopups(Redactor &redactor, UiBuilder &ui)
 
 static void PutActionMenu(Redactor &redactor, UiBuilder &ui)
 {
-    if (redactor.action_menu_open) {
-      ActionMenu action_menu(ui);
-      IZ item_idx = 0;
-      bool exec_trigger = redactor.action_menu_execute;
-      redactor.action_menu_execute = false;
-      bool any_hovered = false;
+  if (redactor.action_menu_open) {
+    std::string query = redactor.action_menu_search;
+    for (auto &c : query) c = std::tolower(c);
 
-      ui.BeginRow();
-      ui.SetID("action_menu_search_row");
-      ui.SetPadding(10, 10);
-      ui.SetBorder(0, 0, 1, 0);
-      ui.SetColor(0x222222FF);
-      ui.SetDims(ui.DimProp(1), ui.DimAuto());
-      std::string search_str = redactor.action_menu_search;
-      std::string search_display = "> " + (search_str.empty() ? "Search actions..." : search_str);
-      ui.MediaText("font.ui", search_display, search_str.empty() ? 0x888888FF : 0xFFFFFFFF);
-      ui.End();
-
-      std::string query = redactor.action_menu_search;
-      for (auto &c : query) c = std::tolower(c);
-
-      auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
-        if (query.empty()) return true;
-        size_t i = 0;
-        for (char c : text) {
-          if (std::tolower(c) == query[i]) {
-            i++;
-            if (i == query.size()) return true;
-          }
+    auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
+      if (query.empty()) return true;
+      size_t i = 0;
+      for (char c : text) {
+        if (std::tolower(c) == query[i]) {
+          i++;
+          if (i == query.size()) return true;
         }
-        return false;
-      };
+      }
+      return false;
+    };
 
-      auto add_act = [&](std::string_view label, std::function<void()> cb) {
-        if (!fuzzy_match(query, label)) return;
-        bool is_sel = (item_idx == redactor.action_menu_selected);
-        if (action_menu.PutAction(label, cb, is_sel, exec_trigger)) {
-          any_hovered = true;
-        }
-        item_idx++;
-      };
+    struct ActionItem {
+      std::string_view label;
+      std::function<void()> cb;
+    };
 
-      add_act("New File (Ctrl+N)", [&redactor]() { OpenFile(redactor, ""); });
-      add_act("Open File... (Ctrl+O)", [&redactor]() { redactor.OpenFileDialog(); });
-      add_act("Open Folder...", [&redactor]() { OpenFolderDialog(redactor); });
-      add_act("Open Home View", [&redactor]() { redactor.editor_controller.OpenHome(*redactor.lsp_service, redactor.hl); });
-      add_act("Open Settings", [&redactor]() { redactor.editor_controller.OpenSettings(*redactor.lsp_service, redactor.hl); });
-      add_act("Open File (Built-in Picker)...", [&redactor]() { redactor.OpenFilePicker(FilePickerMode::OPEN_FILE); });
-      add_act("Open Folder (Built-in Picker)...", [&redactor]() { redactor.OpenFilePicker(FilePickerMode::OPEN_FOLDER); });
-      add_act("Save File (Ctrl+S)", [&redactor]() { SaveFile(redactor); });
-      add_act("Save As...", [&redactor]() { SaveFileDialog(redactor); });
-      add_act("View File Diff (Changes vs Disk)", [&redactor]() {
-        auto *editor = redactor.GetEditor();
-        if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
-          auto disk_content = FS::ReadRawFileString(editor->file_target.filename);
-          if (disk_content.has_value()) {
-            std::string current_content = editor->buffer.GetRange(editor->buffer.GetWholeRange());
-            std::string diff_str = DiffComputeUnified(*disk_content, current_content,
-              editor->file_target.filename + " (disk)",
-              editor->file_target.filename + " (working)");
-            if (diff_str.empty()) {
-              redactor.error_view.Error("Diff", "No differences found between buffer and disk file.");
-            } else {
-              try {
-                auto diff = DiffParse(diff_str);
-                auto [buf, ds] = DiffVisualize(diff);
-                auto diff_editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack);
-                diff_editor->is_diff = true;
-                diff_editor->buffer = std::move(buf);
-                diff_editor->diff_segments = ds;
-                diff_editor->file_target.is_file = true;
-                diff_editor->file_target.filename = editor->file_target.filename + ".diff";
-                diff_editor->is_dirty = false;
-                diff_editor->Focus();
-                redactor.editor_controller.editors.push_back(std::move(diff_editor));
-                redactor.editor_controller.selected_editor = redactor.editor_controller.editors.size() - 1;
-              } catch (const std::exception &e) {
-                redactor.error_view.Error("Diff Error", e.what());
-              }
+    std::vector<ActionItem> all_actions;
+    all_actions.push_back({"New File (Ctrl+N)", [&redactor]() { OpenFile(redactor, ""); }});
+    all_actions.push_back({"Open File... (Ctrl+O)", [&redactor]() { redactor.OpenFileDialog(); }});
+    all_actions.push_back({"Open Folder...", [&redactor]() { OpenFolderDialog(redactor); }});
+    all_actions.push_back({"Open Home View", [&redactor]() { redactor.editor_controller.OpenHome(*redactor.lsp_service, redactor.hl); }});
+    all_actions.push_back({"Open Settings", [&redactor]() { redactor.editor_controller.OpenSettings(*redactor.lsp_service, redactor.hl); }});
+    all_actions.push_back({"Open File (Built-in Picker)...", [&redactor]() { redactor.OpenFilePicker(FilePickerMode::OPEN_FILE); }});
+    all_actions.push_back({"Open Folder (Built-in Picker)...", [&redactor]() { redactor.OpenFilePicker(FilePickerMode::OPEN_FOLDER); }});
+    all_actions.push_back({"Save File (Ctrl+S)", [&redactor]() { SaveFile(redactor); }});
+    all_actions.push_back({"Save As...", [&redactor]() { SaveFileDialog(redactor); }});
+    all_actions.push_back({"View File Diff (Changes vs Disk)", [&redactor]() {
+      auto *editor = redactor.GetEditor();
+      if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
+        auto disk_content = FS::ReadRawFileString(editor->file_target.filename);
+        if (disk_content.has_value()) {
+          std::string current_content = editor->buffer.GetRange(editor->buffer.GetWholeRange());
+          std::string diff_str = DiffComputeUnified(*disk_content, current_content,
+            editor->file_target.filename + " (disk)",
+            editor->file_target.filename + " (working)");
+          if (diff_str.empty()) {
+            redactor.error_view.Error("Diff", "No differences found between buffer and disk file.");
+          } else {
+            try {
+              auto diff = DiffParse(diff_str);
+              auto [buf, ds] = DiffVisualize(diff);
+              auto diff_editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack);
+              diff_editor->is_diff = true;
+              diff_editor->buffer = std::move(buf);
+              diff_editor->diff_segments = ds;
+              diff_editor->file_target.is_file = true;
+              diff_editor->file_target.filename = editor->file_target.filename + ".diff";
+              diff_editor->is_dirty = false;
+              diff_editor->Focus();
+              redactor.editor_controller.editors.push_back(std::move(diff_editor));
+              redactor.editor_controller.selected_editor = redactor.editor_controller.editors.size() - 1;
+            } catch (const std::exception &e) {
+              redactor.error_view.Error("Diff Error", e.what());
             }
           }
         }
-      });
-      add_act("Git: Open Source Control Sidebar", [&redactor]() {
-        redactor.show_sidebar = true;
-        redactor.sidebar_view = SidebarViewKind::GIT;
-      });
-      add_act("Git: Stage All Changes", [&redactor]() {
-        std::string search_dir = ".";
-        if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
-          search_dir = redactor.file_tree->GetRoot()->path.string();
-        }
-        auto repo = GitService::DetectRepo(search_dir);
-        if (repo.has_value()) {
-          GitService::StageAll(*repo);
-          redactor.git_info = GitService::GetRepoInfo(*repo);
-        }
-      });
-      add_act("Find in File (Ctrl+F)", [&redactor]() {
-        redactor.show_search = true;
-        redactor.search_buf[0] = '\0';
-        redactor.search_matches.clear();
-        redactor.search_match_index = 0;
-      });
-      add_act("Search in Files (Ctrl+Shift+F)", [&redactor]() {
-        redactor.show_sidebar = true;
-        redactor.sidebar_view = SidebarViewKind::SEARCH;
-        redactor.search_view.input_focused = true;
-        redactor.search_view.path_focused = false;
-        if (redactor.search_view.path.empty() && redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
-          redactor.search_view.path = redactor.file_tree->GetRoot()->path.string();
-        }
-      });
-      add_act("Toggle Minimap (Ctrl+M)", [&redactor]() { redactor.show_minimap = !redactor.show_minimap; });
-      add_act("Toggle Word Wrap", [&redactor]() {
-        auto *editor = redactor.GetEditor();
-        if (editor) {
-          editor->word_wrap = !editor->word_wrap;
-          if (editor->word_wrap) {
-            editor->target_scroll_x = 0;
-            editor->view.scroll_x = 0;
-          }
-        }
-      });
-      add_act("Toggle Terminal", [&redactor]() { redactor.show_term = !redactor.show_term; });
-      add_act("Toggle Sidebar", [&redactor]() { redactor.show_sidebar = !redactor.show_sidebar; });
-      add_act("Close Tab (Ctrl+W)", [&redactor]() { CloseTab(redactor, redactor.editor_controller.selected_editor); });
-      add_act("Exit Redactor (Ctrl+Q)", [&redactor]() {
-        if (redactor.editor_controller.IsDirty()) {
-          redactor.unsaved_changes_exit = true;
-        } else {
-          redactor.quit = true;
-        }
-      });
-
-      if (redactor.action_menu_selected >= item_idx) {
-        redactor.action_menu_selected = item_idx > 0 ? item_idx - 1 : 0;
       }
+    }});
+    all_actions.push_back({"Git: Open Source Control Sidebar", [&redactor]() {
+      redactor.show_sidebar = true;
+      redactor.sidebar_view = SidebarViewKind::GIT;
+    }});
+    all_actions.push_back({"Git: Stage All Changes", [&redactor]() {
+      std::string search_dir = ".";
+      if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+        search_dir = redactor.file_tree->GetRoot()->path.string();
+      }
+      auto repo = GitService::DetectRepo(search_dir);
+      if (repo.has_value()) {
+        GitService::StageAll(*repo);
+        redactor.git_info = GitService::GetRepoInfo(*repo);
+      }
+    }});
+    all_actions.push_back({"Find in File (Ctrl+F)", [&redactor]() {
+      redactor.show_search = true;
+      redactor.search_buf[0] = '\0';
+      redactor.search_matches.clear();
+      redactor.search_match_index = 0;
+    }});
+    all_actions.push_back({"Search in Files (Ctrl+Shift+F)", [&redactor]() {
+      redactor.show_sidebar = true;
+      redactor.sidebar_view = SidebarViewKind::SEARCH;
+      redactor.search_view.input_focused = true;
+      redactor.search_view.path_focused = false;
+      if (redactor.search_view.path.empty() && redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+        redactor.search_view.path = redactor.file_tree->GetRoot()->path.string();
+      }
+    }});
+    all_actions.push_back({"Toggle Minimap (Ctrl+M)", [&redactor]() { redactor.show_minimap = !redactor.show_minimap; }});
+    all_actions.push_back({"Toggle Word Wrap", [&redactor]() {
+      auto *editor = redactor.GetEditor();
+      if (editor) {
+        editor->word_wrap = !editor->word_wrap;
+        if (editor->word_wrap) {
+          editor->target_scroll_x = 0;
+          editor->view.scroll_x = 0;
+        }
+      }
+    }});
+    all_actions.push_back({"Toggle Terminal", [&redactor]() { redactor.show_term = !redactor.show_term; }});
+    all_actions.push_back({"Toggle Sidebar", [&redactor]() { redactor.show_sidebar = !redactor.show_sidebar; }});
+    all_actions.push_back({"Close Tab (Ctrl+W)", [&redactor]() { CloseTab(redactor, redactor.editor_controller.selected_editor); }});
+    all_actions.push_back({"Exit Redactor (Ctrl+Q)", [&redactor]() {
+      if (redactor.editor_controller.IsDirty()) {
+        redactor.unsaved_changes_exit = true;
+      } else {
+        redactor.quit = true;
+      }
+    }});
 
-      redactor.action_menu_open = action_menu.open;
-      redactor.action_menu_hovered = any_hovered;
-      redactor.action_menu_item_count = item_idx;
+    std::vector<ActionItem> matching_actions;
+    for (const auto &act : all_actions) {
+      if (fuzzy_match(query, act.label)) {
+        matching_actions.push_back(act);
+      }
     }
 
-    if (redactor.file_tree_is_dragging && !redactor.file_tree_drag_path.empty()) {
+    int win_w, win_h;
+    SDL_GetWindowSize(redactor.sdl_window, &win_w, &win_h);
+    F32 viewport_h = (redactor.scale > 0.0f) ? ((F32)win_h / redactor.scale) : (F32)win_h;
+    F32 max_allowed_h = viewport_h * 0.80f;
+
+    const F32 row_h = 38.0f;
+    size_t row_count = 1 + (matching_actions.empty() ? 1 : matching_actions.size());
+    F32 content_h = (F32)row_count * row_h;
+    F32 menu_w = 450.0f;
+    F32 menu_h = Math::Min(content_h, max_allowed_h);
+    if (menu_h < row_h) menu_h = row_h;
+
+    ActionMenu action_menu(ui, menu_w, menu_h);
+    bool exec_trigger = redactor.action_menu_execute;
+    redactor.action_menu_execute = false;
+    bool any_hovered = false;
+
+    ui.BeginRow();
+    ui.SetID("action_menu_search_row");
+    ui.SetPadding(10, 10);
+    ui.SetBorder(0, 0, 1, 0);
+    ui.SetColor(0x222222FF);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    std::string search_str = redactor.action_menu_search;
+    std::string search_display = "> " + (search_str.empty() ? "Search actions..." : search_str);
+    ui.MediaText("font.ui", search_display, search_str.empty() ? 0x888888FF : 0xFFFFFFFF);
+    ui.End();
+
+    if (matching_actions.empty()) {
+      ui.BeginRow();
+      ui.SetID("action_menu_no_matches");
+      ui.SetPadding(10, 10);
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.MediaText("font.ui", "No matching actions", 0x888888FF);
+      ui.End();
+    } else {
+      IZ item_idx = 0;
+      for (auto &act : matching_actions) {
+        bool is_sel = (item_idx == redactor.action_menu_selected);
+        if (action_menu.PutAction(act.label, act.cb, is_sel, exec_trigger)) {
+          any_hovered = true;
+        }
+        item_idx++;
+      }
+    }
+
+    IZ count = (IZ)matching_actions.size();
+    if (redactor.action_menu_selected >= count) {
+      redactor.action_menu_selected = count > 0 ? count - 1 : 0;
+    }
+
+    redactor.action_menu_open = action_menu.open;
+    redactor.action_menu_hovered = any_hovered;
+    redactor.action_menu_item_count = count;
+  }
+
+  if (redactor.file_tree_is_dragging && !redactor.file_tree_drag_path.empty()) {
       ui.BeginRow();
         ui.SetID("dnd_overlay");
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
