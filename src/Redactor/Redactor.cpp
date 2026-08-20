@@ -768,21 +768,16 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
             sv.input_focused = false;
             sv.path_focused = false;
             if (!result.file.empty()) {
-              redactor.open_file_que.Send({(U8*)result.file.data(), result.file.size()});
-              sv.pending_nav = true;
-              sv.pending_line = result.line - 1;   // convert to 0-based
-              sv.pending_column = result.column;
-              sv.pending_query = sv.query;
-            } else {
-              Editor *editor = redactor.GetEditor();
-              if (editor) {
-                int line0 = result.line - 1;  // convert to 0-based
-                editor->cursor_a = {line0, result.column};
-                editor->cursor_b = {line0, result.column + (int)sv.query.size()};
-                // Scroll so the match is visible and centered
-                editor->CenterScrollToCursor();
-                editor->Focus();
-              }
+              TryOpenFile(redactor, result.file);
+            }
+            Editor *editor = redactor.GetEditor();
+            if (editor) {
+              int line0 = result.line - 1;  // convert to 0-based
+              editor->cursor_a = {line0, result.column};
+              editor->cursor_b = {line0, result.column + (int)sv.query.size()};
+              // Scroll so the match is visible and centered
+              editor->CenterScrollToCursor();
+              editor->Focus();
             }
           }
           ui.MediaText("font.ui", result_text.data, 0xCCCCCCFF);
@@ -1634,45 +1629,88 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && event.key.mod & SDL_KMOD_CTRL) {
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
+    this->show_sidebar = true;
+    this->sidebar_view = SidebarViewKind::SEARCH;
+    this->search_view.input_focused = true;
+    this->search_view.path_focused = false;
+    if (this->search_view.path.empty() && this->file_tree.has_value() && this->file_tree->GetRoot()) {
+      this->search_view.path = this->file_tree->GetRoot()->path.string();
+    }
+    return SDL_APP_CONTINUE;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && !(event.key.mod & SDL_KMOD_SHIFT)) {
     this->show_search = !this->show_search;
     if (this->show_search) {
       this->search_buf[0] = '\0';
       this->search_matches.clear();
       this->search_match_index = 0;
     }
+    return SDL_APP_CONTINUE;
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_CTRL) {
     if (this->GetEditor()) this->GetEditor()->Undo();
   }
 
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && event.key.mod & SDL_KMOD_CTRL) {
-    this->show_sidebar = true;
-    this->sidebar_view = SidebarViewKind::SEARCH;
-    this->search_view.input_focused = true;
-    return SDL_APP_CONTINUE;
-  }
-
   // Route events to search input when focused
   if (this->search_view.input_focused) {
     if (event.type == SDL_EVENT_TEXT_INPUT) {
       this->search_view.query += event.text.text;
+      if (this->search_view.path.empty()) {
+        Buffer *buf = this->GetEditor() ? &this->GetEditor()->buffer : nullptr;
+        if (buf) this->search_view.SearchInBuffer(*buf);
+      }
       return SDL_APP_CONTINUE;
     }
     if (event.type == SDL_EVENT_KEY_DOWN) {
       if (event.key.key == SDLK_BACKSPACE) {
         if (!this->search_view.query.empty()) {
           this->search_view.query.pop_back();
+          if (this->search_view.path.empty()) {
+            Buffer *buf = this->GetEditor() ? &this->GetEditor()->buffer : nullptr;
+            if (buf) this->search_view.SearchInBuffer(*buf);
+          }
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_DOWN) {
+        if (!this->search_view.results.empty()) {
+          this->search_view.selected_result = (this->search_view.selected_result + 1) % (int)this->search_view.results.size();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_UP) {
+        if (!this->search_view.results.empty()) {
+          this->search_view.selected_result = (this->search_view.selected_result > 0)
+            ? this->search_view.selected_result - 1
+            : (int)this->search_view.results.size() - 1;
         }
         return SDL_APP_CONTINUE;
       }
       if (event.key.key == SDLK_RETURN) {
-        Buffer *buf = nullptr;
-        if (this->GetEditor()) {
-          buf = &this->GetEditor()->buffer;
+        if (this->search_view.selected_result >= 0 && this->search_view.selected_result < (int)this->search_view.results.size()) {
+          auto &result = this->search_view.results[this->search_view.selected_result];
+          this->search_view.input_focused = false;
+          if (!result.file.empty()) {
+            TryOpenFile(*this, result.file);
+          }
+          Editor *editor = this->GetEditor();
+          if (editor) {
+            int line0 = result.line - 1;
+            editor->cursor_a = {line0, result.column};
+            editor->cursor_b = {line0, result.column + (int)this->search_view.query.size()};
+            editor->CenterScrollToCursor();
+            editor->Focus();
+          }
+        } else {
+          Buffer *buf = nullptr;
+          if (this->GetEditor()) {
+            buf = &this->GetEditor()->buffer;
+          }
+          this->search_view.Execute(buf);
         }
-        this->search_view.Execute(buf);
         return SDL_APP_CONTINUE;
       }
       if (event.key.key == SDLK_TAB) {
@@ -2336,6 +2374,15 @@ static void PutActionMenu(Redactor &redactor, UiBuilder &ui)
         redactor.search_buf[0] = '\0';
         redactor.search_matches.clear();
         redactor.search_match_index = 0;
+      });
+      add_act("Search in Files (Ctrl+Shift+F)", [&redactor]() {
+        redactor.show_sidebar = true;
+        redactor.sidebar_view = SidebarViewKind::SEARCH;
+        redactor.search_view.input_focused = true;
+        redactor.search_view.path_focused = false;
+        if (redactor.search_view.path.empty() && redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+          redactor.search_view.path = redactor.file_tree->GetRoot()->path.string();
+        }
       });
       add_act("Toggle Minimap (Ctrl+M)", [&redactor]() { redactor.show_minimap = !redactor.show_minimap; });
       add_act("Toggle Word Wrap", [&redactor]() {

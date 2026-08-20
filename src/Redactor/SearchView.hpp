@@ -1,7 +1,6 @@
 #pragma once
 
 #include "TextEngine/Buffer.hpp"
-#include "UI/Builder.hpp"
 #include <string>
 #include <vector>
 

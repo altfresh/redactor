@@ -6,6 +6,7 @@
 #include "Basics/TempStringBuf.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "Redactor/CrashRecovery.hpp"
+#include "Redactor/SearchView.hpp"
 
 // Include Config.cpp directly to test its static ParseHex function.
 // We mock or include necessary dependencies so that Config.cpp compiles.
@@ -975,6 +976,56 @@ void test_crash_recovery()
   std::cout << "  CrashRecovery and SQLite history tests passed successfully." << std::endl;
 }
 
+void test_search_view()
+{
+  std::cout << "Running test_search_view..." << std::endl;
+
+  Buffer buf;
+  buf.Insert({0, 0}, "Hello world\nThis is a Search Test\nCase Insensitive search test\nfinal line without match");
+
+  SearchView sv;
+  
+  // 1. Empty query should yield no results
+  sv.query = "";
+  sv.SearchInBuffer(buf);
+  assert(sv.results.empty());
+
+  // 2. Query not found
+  sv.query = "nonexistent_string";
+  sv.SearchInBuffer(buf);
+  assert(sv.results.empty());
+
+  // 3. Case-insensitive search match on line 1, 2, 3
+  sv.query = "search";
+  sv.SearchInBuffer(buf);
+  assert(sv.results.size() == 2);
+  // Match on line 2 (1-based: line 2, text: "This is a Search Test", column: 10)
+  assert(sv.results[0].line == 2);
+  assert(sv.results[0].column == 10);
+  assert(sv.results[0].text == "This is a Search Test");
+  // Match on line 3 (1-based: line 3, text: "Case Insensitive search test", column: 17)
+  assert(sv.results[1].line == 3);
+  assert(sv.results[1].column == 17);
+  assert(sv.results[1].text == "Case Insensitive search test");
+
+  // 4. Exact match at start of line
+  sv.query = "hello";
+  sv.SearchInBuffer(buf);
+  assert(sv.results.size() == 1);
+  assert(sv.results[0].line == 1);
+  assert(sv.results[0].column == 0);
+
+  // 5. Execute with null path calls SearchInBuffer
+  sv.path = "";
+  sv.query = "world";
+  sv.Execute(&buf);
+  assert(sv.results.size() == 1);
+  assert(sv.results[0].line == 1);
+  assert(sv.results[0].column == 6);
+
+  std::cout << "  SearchView tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -995,6 +1046,7 @@ int main()
     test_md_table_embed();
     test_rich_markdown();
     test_crash_recovery();
+    test_search_view();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {
