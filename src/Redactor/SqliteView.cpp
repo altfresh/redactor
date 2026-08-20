@@ -138,9 +138,15 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
   ui.End();
   
   if (!error_msg.empty()) {
-    ui.SetColor(0xFF0000FF);
-    ui.MediaText("font.ui", error_msg.c_str(), 0xFF6666FF);
-    ui.SetColor(0xFFFFFFFF);
+    ui.InsertGap(0, 6);
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(8, 6);
+      ui.SetColor(0x441111FF);  // Soft dark red error banner background
+      ui.SetBorder(0x883333FF); // Muted red border
+      ui.MediaText("font.ui", error_msg.c_str(), 0xFF8888FF); // Soft red text
+    ui.End();
+    ui.InsertGap(0, 4);
   }
   
   if (db) {
@@ -153,24 +159,28 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
         }
       }
       
-      ui.BeginRow();
-        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.InsertGap(0, 8);
+      ui.MediaText("font.ui", "SQL Query:", 0xCCCCCCFF);
+      ui.InsertGap(0, 4);
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimPx(80));
         ui.SetID("query_input");
-        ui.SetColor(query_focused ? 0x555555FF : 0x3A3A3AFF);
+        ui.SetColor(query_focused ? 0x2A2A2AFF : 0x222222FF);
         ui.SetBorder(query_focused ? 0x6688CCFF : 0x444444FF);
-        if (ui.IsHovered()) ui.SetColor(0x4A4A4AFF);
+        if (ui.IsHovered()) ui.SetColor(0x333333FF);
         if (ui.IsClicked()) {
           query_focused = true;
           db_path_focused = false;
         }
-        ui.SetPadding(8, 4);
+        ui.SetPadding(8, 8);
         if (query.empty() && !query_focused) {
-          ui.MediaText("font.ui", "Enter query...", 0x888888FF);
+          ui.MediaText("font.ui", "Enter SQL query...", 0x888888FF);
         } else {
           std::string display_text = query + (query_focused ? "|" : "");
           ui.MediaText("font.ui", display_text.c_str(), 0xFFFFFFFF);
         }
       ui.End();
+      ui.InsertGap(0, 6);
       
       if (Button(ui, "Execute Query")) {
         ExecuteQuery(redactor, query);
