@@ -187,6 +187,12 @@ struct Redactor
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;
   auto Frame() -> SDL_AppResult;
+  bool HandleActionMenuEvent(SDL_Event &event);
+  bool HandleFilePickerEvent(SDL_Event &event);
+  bool HandleSearchEvent(SDL_Event &event);
+  bool HandleGitCommitEvent(SDL_Event &event);
+  bool HandleFileRenameEvent(SDL_Event &event);
+  bool HandleFileCreateEvent(SDL_Event &event);
   auto Event(SDL_Event &event) -> SDL_AppResult;
   ~Redactor();
 };
