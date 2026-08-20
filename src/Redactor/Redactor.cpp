@@ -200,6 +200,222 @@ static void FlushOpenFileQueue(Redactor &redactor)
   }
 }
 
+static void SetupClaudeBridge(Redactor &redactor) {
+  redactor.claude_bridge.delegates.getCurrentSelection = [&redactor]() -> std::string {
+    cJSON *root = cJSON_CreateObject();
+    auto *editor = redactor.GetEditor();
+    if (editor && editor->file_target.is_file && !editor->is_home && !editor->is_settings) {
+      cJSON_AddStringToObject(root, "file", editor->file_target.filename.c_str());
+
+      auto curs_less = [](const BufferCurs &a, const BufferCurs &b) {
+        if (a.line != b.line) return a.line < b.line;
+        return a.column < b.column;
+      };
+      auto curs_equal = [](const BufferCurs &a, const BufferCurs &b) {
+        return a.line == b.line && a.column == b.column;
+      };
+
+      BufferCurs start = curs_less(editor->cursor_a, editor->cursor_b) ? editor->cursor_a : editor->cursor_b;
+      BufferCurs end = curs_less(editor->cursor_a, editor->cursor_b) ? editor->cursor_b : editor->cursor_a;
+
+      cJSON *sel = cJSON_CreateObject();
+      cJSON *start_obj = cJSON_CreateObject();
+      cJSON_AddNumberToObject(start_obj, "line", start.line + 1);
+      cJSON_AddNumberToObject(start_obj, "column", start.column);
+      cJSON_AddItemToObject(sel, "start", start_obj);
+
+      cJSON *end_obj = cJSON_CreateObject();
+      cJSON_AddNumberToObject(end_obj, "line", end.line + 1);
+      cJSON_AddNumberToObject(end_obj, "column", end.column);
+      cJSON_AddItemToObject(sel, "end", end_obj);
+
+      cJSON_AddItemToObject(root, "selection", sel);
+
+      std::string text = curs_equal(start, end) ? "" : editor->buffer.GetRange({start, end});
+      cJSON_AddStringToObject(root, "selectedText", text.c_str());
+    } else {
+      cJSON_AddStringToObject(root, "file", "");
+      cJSON_AddNullToObject(root, "selection");
+      cJSON_AddStringToObject(root, "selectedText", "");
+    }
+
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+
+  redactor.claude_bridge.delegates.getOpenEditors = [&redactor]() -> std::string {
+    cJSON *root = cJSON_CreateObject();
+    cJSON *editors_arr = cJSON_CreateArray();
+
+    const auto &editors = redactor.editor_controller.editors;
+    for (size_t i = 0; i < editors.size(); i++) {
+      const auto &ed = editors[i];
+      cJSON *item = cJSON_CreateObject();
+      std::string fname = ed->file_target.filename;
+      if (fname.empty()) {
+        if (ed->is_home) fname = "Home";
+        else if (ed->is_settings) fname = "Settings";
+        else fname = "Untitled";
+      }
+      cJSON_AddStringToObject(item, "file", fname.c_str());
+      cJSON_AddBoolToObject(item, "isDirty", ed->is_dirty);
+      cJSON_AddBoolToObject(item, "isActive", (i == (size_t)redactor.editor_controller.selected_editor));
+      cJSON_AddItemToArray(editors_arr, item);
+    }
+
+    cJSON_AddItemToObject(root, "editors", editors_arr);
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+
+  redactor.claude_bridge.delegates.getWorkspaceFolders = [&redactor]() -> std::string {
+    cJSON *root = cJSON_CreateObject();
+    cJSON *folders_arr = cJSON_CreateArray();
+
+    std::string ws = redactor.claude_bridge.workspace_dir;
+    if (ws.empty() && redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+      ws = redactor.file_tree->GetRoot()->path.string();
+    }
+    if (ws.empty()) ws = ".";
+
+    cJSON_AddItemToArray(folders_arr, cJSON_CreateString(ws.c_str()));
+    cJSON_AddItemToObject(root, "workspaceFolders", folders_arr);
+
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+
+  redactor.claude_bridge.delegates.getDiagnostics = [&redactor](const std::string &uri_filter) -> std::string {
+    cJSON *root = cJSON_CreateObject();
+    cJSON *diag_arr = cJSON_CreateArray();
+
+    if (redactor.lsp_service) {
+      for (const auto &pair : redactor.lsp_service->_clients) {
+        if (!uri_filter.empty() && pair.first.find(uri_filter) == std::string::npos) {
+          continue;
+        }
+        for (const auto &d : pair.second->diagnostics) {
+          cJSON *diag = cJSON_CreateObject();
+          cJSON_AddStringToObject(diag, "file", pair.first.c_str());
+          cJSON_AddNumberToObject(diag, "line", d.line_start + 1);
+          cJSON_AddStringToObject(diag, "message", d.msg.c_str());
+          cJSON_AddStringToObject(diag, "severity", "error");
+          cJSON_AddItemToArray(diag_arr, diag);
+        }
+      }
+    }
+
+    cJSON_AddItemToObject(root, "diagnostics", diag_arr);
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+
+  redactor.claude_bridge.delegates.openFile = [&redactor](const std::string &path, int line, int col) -> std::string {
+    cJSON *root = cJSON_CreateObject();
+    if (path.empty()) {
+      cJSON_AddBoolToObject(root, "success", false);
+      cJSON_AddStringToObject(root, "error", "File path cannot be empty");
+    } else {
+      redactor.open_file_que.Send({(U8*)path.data(), path.size()});
+      if (line > 0) {
+        redactor.search_view.pending_nav = true;
+        redactor.search_view.pending_line = line - 1;
+        redactor.search_view.pending_column = col;
+        redactor.search_view.pending_query = "";
+      }
+      cJSON_AddBoolToObject(root, "success", true);
+      cJSON_AddStringToObject(root, "path", path.c_str());
+    }
+
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+
+  redactor.claude_bridge.delegates.openDiff = [&redactor](const std::string &path, const std::string &new_content) -> std::string {
+    cJSON *root = cJSON_CreateObject();
+    if (path.empty()) {
+      cJSON_AddBoolToObject(root, "success", false);
+      cJSON_AddStringToObject(root, "error", "File path cannot be empty");
+    } else {
+      auto disk_content = FS::ReadRawFileString(path);
+      std::string old_str = disk_content.has_value() ? *disk_content : "";
+      std::string diff_str = DiffComputeUnified(old_str, new_content, path + " (disk)", path + " (claude)");
+
+      if (diff_str.empty()) {
+        cJSON_AddBoolToObject(root, "success", true);
+        cJSON_AddStringToObject(root, "message", "No differences between disk and newContent");
+      } else {
+        try {
+          auto diff = DiffParse(diff_str);
+          auto [buf, ds] = DiffVisualize(diff);
+          auto diff_editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack);
+          diff_editor->is_diff = true;
+          diff_editor->buffer = std::move(buf);
+          diff_editor->diff_segments = ds;
+          diff_editor->file_target.is_file = true;
+          diff_editor->file_target.filename = path + ".diff";
+          diff_editor->is_dirty = false;
+          diff_editor->Focus();
+
+          redactor.editor_controller.editors.push_back(std::move(diff_editor));
+          redactor.editor_controller.selected_editor = redactor.editor_controller.editors.size() - 1;
+
+          cJSON_AddBoolToObject(root, "success", true);
+          cJSON_AddStringToObject(root, "path", path.c_str());
+        } catch (const std::exception &e) {
+          cJSON_AddBoolToObject(root, "success", false);
+          cJSON_AddStringToObject(root, "error", e.what());
+        }
+      }
+    }
+
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+
+  redactor.claude_bridge.delegates.saveDocument = [&redactor](const std::string &path) -> std::string {
+    cJSON *root = cJSON_CreateObject();
+    if (path.empty()) {
+      cJSON_AddBoolToObject(root, "success", false);
+      cJSON_AddStringToObject(root, "error", "File path cannot be empty");
+    } else {
+      bool saved = false;
+      for (auto &ed : redactor.editor_controller.editors) {
+        if (ed->file_target.filename == path) {
+          saved = ed->Save();
+          break;
+        }
+      }
+      cJSON_AddBoolToObject(root, "success", saved);
+      cJSON_AddStringToObject(root, "path", path.c_str());
+    }
+
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+}
+
 static SDL_HitTestResult WithinHittableArea(const SDL_Point *area, int width, int height, int border_size)
 {
   int dir_x = 0;
@@ -1129,10 +1345,18 @@ Redactor::Redactor(std::span<char*> args)
       }
     }
   }
+
+  SetupClaudeBridge(*this);
+  std::string ws_dir = ".";
+  if (this->file_tree.has_value() && this->file_tree->GetRoot()) {
+    ws_dir = this->file_tree->GetRoot()->path.string();
+  }
+  this->claude_bridge.Start(ws_dir);
 }
 
 Redactor::~Redactor()
 {
+  claude_bridge.Stop();
   open_file_que.Del();
   delete lsp_service;
 
@@ -1880,7 +2104,6 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   return SDL_APP_CONTINUE;
 }
-
 
 
 

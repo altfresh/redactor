@@ -673,6 +673,14 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
       }
     }});
     all_actions.push_back({"Toggle Minimap (Ctrl+M)", [&redactor]() { redactor.show_minimap = !redactor.show_minimap; }});
+    all_actions.push_back({"Claude: Reconnect IDE Bridge", [&redactor]() {
+      redactor.claude_bridge.Stop();
+      std::string ws_dir = ".";
+      if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+        ws_dir = redactor.file_tree->GetRoot()->path.string();
+      }
+      redactor.claude_bridge.Start(ws_dir);
+    }});
     all_actions.push_back({"Toggle Word Wrap", [&redactor]() {
       auto *editor = redactor.GetEditor();
       if (editor) {

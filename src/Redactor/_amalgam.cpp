@@ -17,3 +17,4 @@
 #include "CrashRecovery.cpp"
 #include "SqliteView.cpp"
 #include "Redactor_Views.cpp"
+#include "ClaudeBridge.cpp"

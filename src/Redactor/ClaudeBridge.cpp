@@ -1,0 +1,426 @@
+#include "ClaudeBridge.hpp"
+#include "Basics/FS.hpp"
+#include "Doctor/Doctor.hpp"
+#include "cJSON.h"
+
+#include <filesystem>
+#include <random>
+#include <sstream>
+#include <iomanip>
+#include <iostream>
+
+#if !defined(REDACTOR_WEB)
+#include <ixwebsocket/IXWebSocketServer.h>
+#include <ixwebsocket/IXWebSocket.h>
+#include <ixwebsocket/IXUuid.h>
+#include <ixwebsocket/IXGetFreePort.h>
+#endif
+
+static std::string GenerateRandomToken() {
+  std::random_device rd;
+  std::mt19937_64 gen(rd());
+  std::uniform_int_distribution<uint64_t> dis;
+  uint64_t part1 = dis(gen);
+  uint64_t part2 = dis(gen);
+
+  std::ostringstream ss;
+  ss << std::hex << std::setfill('0') << std::setw(16) << part1 << std::setw(16) << part2;
+  return ss.str();
+}
+
+ClaudeBridge::ClaudeBridge() = default;
+
+ClaudeBridge::~ClaudeBridge() {
+  Stop();
+}
+
+bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
+  std::lock_guard<std::mutex> lock(mtx);
+  if (running) return true;
+
+  this->workspace_dir = ws_dir;
+  if (this->workspace_dir.empty()) {
+    std::error_code ec;
+    this->workspace_dir = std::filesystem::current_path(ec).string();
+  }
+
+  this->token = GenerateRandomToken();
+
+#if !defined(REDACTOR_WEB)
+  int listen_port = (explicit_port > 0) ? explicit_port : ix::getFreePort();
+  server = std::make_unique<ix::WebSocketServer>(listen_port, "127.0.0.1");
+  auto res = server->listen();
+  if (!res.first) {
+    Doctor::LogError("ClaudeBridge: Failed to listen on 127.0.0.1:%d: %s", listen_port, res.second.c_str());
+    server.reset();
+    return false;
+  }
+
+  this->port = listen_port;
+
+  // Create discovery lockfile at ~/.claude/ide/<port>.lock
+  std::string home_dir;
+  const char *h = getenv("HOME");
+  if (h) home_dir = h;
+#ifdef _WIN32
+  const char *userprofile = getenv("USERPROFILE");
+  if (userprofile) home_dir = userprofile;
+#endif
+
+  if (!home_dir.empty()) {
+    std::string dir = home_dir + "/.claude/ide";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (!ec) {
+      lockfile_path = dir + "/" + std::to_string(port) + ".lock";
+
+      cJSON *root = cJSON_CreateObject();
+      cJSON_AddNumberToObject(root, "port", port);
+      cJSON *folders = cJSON_CreateArray();
+      cJSON_AddItemToArray(folders, cJSON_CreateString(this->workspace_dir.c_str()));
+      cJSON_AddItemToObject(root, "workspaceFolders", folders);
+      cJSON_AddStringToObject(root, "ide", "Redactor");
+      cJSON_AddStringToObject(root, "token", this->token.c_str());
+
+      char *rendered = cJSON_PrintUnformatted(root);
+      if (rendered) {
+        std::string s(rendered);
+        FS::WriteRawFile(lockfile_path, {(U8*)s.data(), s.size()});
+        free(rendered);
+      }
+      cJSON_Delete(root);
+    }
+  }
+
+  server->setOnConnectionCallback([this](std::weak_ptr<ix::WebSocket> weak_ws,
+                                         std::shared_ptr<ix::ConnectionState>) {
+    auto ws = weak_ws.lock();
+    if (!ws) return;
+    ws->setOnMessageCallback([this, weak_ws](const ix::WebSocketMessagePtr &msg) {
+      auto ws_conn = weak_ws.lock();
+      if (!ws_conn) return;
+      if (msg->type == ix::WebSocketMessageType::Open) {
+        auto it = msg->openInfo.headers.find("x-claude-code-ide-authorization");
+        if (it != msg->openInfo.headers.end()) {
+          if (it->second != this->token) {
+            ws_conn->close(4001, "Unauthorized token");
+            return;
+          }
+        }
+      } else if (msg->type == ix::WebSocketMessageType::Message) {
+        std::string response = this->HandleJsonRpc(msg->str);
+        if (!response.empty()) {
+          ws_conn->sendText(response);
+        }
+      }
+    });
+  });
+
+  server->start();
+#endif
+
+  this->running = true;
+  Doctor::LogInfo("ClaudeBridge: Started Claude IDE server on port %d", this->port);
+  return true;
+}
+
+void ClaudeBridge::Stop() {
+  std::lock_guard<std::mutex> lock(mtx);
+  if (!running) return;
+
+#if !defined(REDACTOR_WEB)
+  if (server) {
+    server->stop();
+    server.reset();
+  }
+#endif
+
+  if (!lockfile_path.empty()) {
+    std::remove(lockfile_path.c_str());
+    lockfile_path.clear();
+  }
+
+  this->running = false;
+  Doctor::LogInfo("ClaudeBridge: Stopped Claude IDE server");
+}
+
+std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
+  cJSON *req = cJSON_Parse(raw_json.c_str());
+  if (!req) {
+    return "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}";
+  }
+
+  cJSON *id_item = cJSON_GetObjectItem(req, "id");
+  cJSON *method_item = cJSON_GetObjectItem(req, "method");
+  cJSON *params_item = cJSON_GetObjectItem(req, "params");
+
+  std::string method = (method_item && cJSON_IsString(method_item)) ? method_item->valuestring : "";
+
+  cJSON *resp = cJSON_CreateObject();
+  cJSON_AddStringToObject(resp, "jsonrpc", "2.0");
+
+  if (id_item) {
+    if (cJSON_IsNumber(id_item)) {
+      cJSON_AddNumberToObject(resp, "id", id_item->valuedouble);
+    } else if (cJSON_IsString(id_item)) {
+      cJSON_AddStringToObject(resp, "id", id_item->valuestring);
+    } else {
+      cJSON_AddNullToObject(resp, "id");
+    }
+  } else {
+    cJSON_AddNullToObject(resp, "id");
+  }
+
+  if (method == "initialize") {
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddStringToObject(result, "protocolVersion", "2024-11-05");
+
+    cJSON *caps = cJSON_CreateObject();
+    cJSON_AddItemToObject(caps, "tools", cJSON_CreateObject());
+    cJSON_AddItemToObject(result, "capabilities", caps);
+
+    cJSON *server_info = cJSON_CreateObject();
+    cJSON_AddStringToObject(server_info, "name", "Redactor");
+    cJSON_AddStringToObject(server_info, "version", "1.0.0");
+    cJSON_AddItemToObject(result, "serverInfo", server_info);
+
+    cJSON_AddItemToObject(resp, "result", result);
+  } else if (method == "ping") {
+    cJSON_AddItemToObject(resp, "result", cJSON_CreateObject());
+  } else if (method == "notifications/initialized") {
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+    return "";
+  } else if (method == "tools/list") {
+    cJSON *result = cJSON_CreateObject();
+    cJSON *tools_arr = cJSON_CreateArray();
+
+    auto add_tool = [&](const char *name, const char *desc, cJSON *props, cJSON *required) {
+      cJSON *tool = cJSON_CreateObject();
+      cJSON_AddStringToObject(tool, "name", name);
+      cJSON_AddStringToObject(tool, "description", desc);
+      cJSON *schema = cJSON_CreateObject();
+      cJSON_AddStringToObject(schema, "type", "object");
+      cJSON_AddItemToObject(schema, "properties", props ? props : cJSON_CreateObject());
+      if (required) {
+        cJSON_AddItemToObject(schema, "required", required);
+      }
+      cJSON_AddItemToObject(tool, "inputSchema", schema);
+      cJSON_AddItemToArray(tools_arr, tool);
+    };
+
+    // 1. getCurrentSelection
+    add_tool("getCurrentSelection", "Get the user's active editor selection, cursor range, and file path in Redactor", nullptr, nullptr);
+
+    // 2. getOpenEditors
+    add_tool("getOpenEditors", "Get the list of currently open tabs and files in Redactor", nullptr, nullptr);
+
+    // 3. getWorkspaceFolders
+    add_tool("getWorkspaceFolders", "Get the workspace root directories opened in Redactor", nullptr, nullptr);
+
+    // 4. getDiagnostics
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *uri_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(uri_prop, "type", "string");
+      cJSON_AddStringToObject(uri_prop, "description", "Optional file path to filter diagnostics");
+      cJSON_AddItemToObject(props, "uri", uri_prop);
+      add_tool("getDiagnostics", "Get language server diagnostics (errors, warnings) in Redactor", props, nullptr);
+    }
+
+    // 5. openFile
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *path_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(path_prop, "type", "string");
+      cJSON_AddItemToObject(props, "path", path_prop);
+      cJSON *line_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(line_prop, "type", "integer");
+      cJSON_AddItemToObject(props, "line", line_prop);
+      cJSON *col_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(col_prop, "type", "integer");
+      cJSON_AddItemToObject(props, "column", col_prop);
+
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("path"));
+      add_tool("openFile", "Open a file tab in Redactor and focus it, optionally navigating to a line and column", props, req_arr);
+    }
+
+    // 6. openDiff
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *path_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(path_prop, "type", "string");
+      cJSON_AddItemToObject(props, "path", path_prop);
+      cJSON *new_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(new_prop, "type", "string");
+      cJSON_AddItemToObject(props, "newContent", new_prop);
+
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("path"));
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("newContent"));
+      add_tool("openDiff", "Open a visual diff tab in Redactor showing proposed changes against disk", props, req_arr);
+    }
+
+    // 7. saveDocument
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *path_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(path_prop, "type", "string");
+      cJSON_AddItemToObject(props, "path", path_prop);
+
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("path"));
+      add_tool("saveDocument", "Save a file in Redactor", props, req_arr);
+    }
+
+    cJSON_AddItemToObject(result, "tools", tools_arr);
+    cJSON_AddItemToObject(resp, "result", result);
+  } else if (method == "tools/call") {
+    cJSON *name_item = cJSON_GetObjectItem(params_item, "name");
+    cJSON *args_item = cJSON_GetObjectItem(params_item, "arguments");
+    std::string tool_name = (name_item && cJSON_IsString(name_item)) ? name_item->valuestring : "";
+
+    std::string text_output;
+
+    if (tool_name == "getCurrentSelection") {
+      text_output = ToolGetCurrentSelection();
+    } else if (tool_name == "getOpenEditors") {
+      text_output = ToolGetOpenEditors();
+    } else if (tool_name == "getWorkspaceFolders") {
+      text_output = ToolGetWorkspaceFolders();
+    } else if (tool_name == "getDiagnostics") {
+      std::string uri;
+      if (args_item) {
+        cJSON *u = cJSON_GetObjectItem(args_item, "uri");
+        if (u && cJSON_IsString(u)) uri = u->valuestring;
+      }
+      text_output = ToolGetDiagnostics(uri);
+    } else if (tool_name == "openFile") {
+      std::string path;
+      int line = 1, col = 0;
+      if (args_item) {
+        cJSON *p = cJSON_GetObjectItem(args_item, "path");
+        if (p && cJSON_IsString(p)) path = p->valuestring;
+        cJSON *l = cJSON_GetObjectItem(args_item, "line");
+        if (l && cJSON_IsNumber(l)) line = (int)l->valuedouble;
+        cJSON *c = cJSON_GetObjectItem(args_item, "column");
+        if (c && cJSON_IsNumber(c)) col = (int)c->valuedouble;
+      }
+      text_output = ToolOpenFile(path, line, col);
+    } else if (tool_name == "openDiff") {
+      std::string path, new_content;
+      if (args_item) {
+        cJSON *p = cJSON_GetObjectItem(args_item, "path");
+        if (p && cJSON_IsString(p)) path = p->valuestring;
+        cJSON *n = cJSON_GetObjectItem(args_item, "newContent");
+        if (n && cJSON_IsString(n)) new_content = n->valuestring;
+      }
+      text_output = ToolOpenDiff(path, new_content);
+    } else if (tool_name == "saveDocument") {
+      std::string path;
+      if (args_item) {
+        cJSON *p = cJSON_GetObjectItem(args_item, "path");
+        if (p && cJSON_IsString(p)) path = p->valuestring;
+      }
+      text_output = ToolSaveDocument(path);
+    } else {
+      cJSON *err = cJSON_CreateObject();
+      cJSON_AddNumberToObject(err, "code", -32601);
+      cJSON_AddStringToObject(err, "message", ("Unknown tool: " + tool_name).c_str());
+      cJSON_AddItemToObject(resp, "error", err);
+      goto finish_response;
+    }
+
+    cJSON *result = cJSON_CreateObject();
+    cJSON *content_arr = cJSON_CreateArray();
+    cJSON *content_item = cJSON_CreateObject();
+    cJSON_AddStringToObject(content_item, "type", "text");
+    cJSON_AddStringToObject(content_item, "text", text_output.c_str());
+    cJSON_AddItemToArray(content_arr, content_item);
+    cJSON_AddItemToObject(result, "content", content_arr);
+    cJSON_AddItemToObject(resp, "result", result);
+  } else {
+    cJSON *err = cJSON_CreateObject();
+    cJSON_AddNumberToObject(err, "code", -32601);
+    cJSON_AddStringToObject(err, "message", "Method not found");
+    cJSON_AddItemToObject(resp, "error", err);
+  }
+
+finish_response:
+  char *output_str = cJSON_PrintUnformatted(resp);
+  std::string response_payload = output_str ? output_str : "{}";
+  if (output_str) free(output_str);
+
+  cJSON_Delete(req);
+  cJSON_Delete(resp);
+  return response_payload;
+}
+
+std::string ClaudeBridge::ToolGetCurrentSelection() {
+  if (delegates.getCurrentSelection) {
+    return delegates.getCurrentSelection();
+  }
+  return "{\"file\":\"\",\"selection\":null,\"selectedText\":\"\"}";
+}
+
+std::string ClaudeBridge::ToolGetOpenEditors() {
+  if (delegates.getOpenEditors) {
+    return delegates.getOpenEditors();
+  }
+  return "{\"editors\":[]}";
+}
+
+std::string ClaudeBridge::ToolGetWorkspaceFolders() {
+  if (delegates.getWorkspaceFolders) {
+    return delegates.getWorkspaceFolders();
+  }
+  cJSON *root = cJSON_CreateObject();
+  cJSON *folders_arr = cJSON_CreateArray();
+  std::string ws = this->workspace_dir.empty() ? "." : this->workspace_dir;
+  cJSON_AddItemToArray(folders_arr, cJSON_CreateString(ws.c_str()));
+  cJSON_AddItemToObject(root, "workspaceFolders", folders_arr);
+
+  char *str = cJSON_PrintUnformatted(root);
+  std::string result = str ? str : "{}";
+  if (str) free(str);
+  cJSON_Delete(root);
+  return result;
+}
+
+std::string ClaudeBridge::ToolGetDiagnostics(const std::string &uri_filter) {
+  if (delegates.getDiagnostics) {
+    return delegates.getDiagnostics(uri_filter);
+  }
+  return "{\"diagnostics\":[]}";
+}
+
+std::string ClaudeBridge::ToolOpenFile(const std::string &path, int line, int col) {
+  if (delegates.openFile) {
+    return delegates.openFile(path, line, col);
+  }
+  if (path.empty()) {
+    return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
+  }
+  return "{\"success\":true,\"path\":\"" + path + "\"}";
+}
+
+std::string ClaudeBridge::ToolOpenDiff(const std::string &path, const std::string &new_content) {
+  if (delegates.openDiff) {
+    return delegates.openDiff(path, new_content);
+  }
+  if (path.empty()) {
+    return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
+  }
+  return "{\"success\":true,\"path\":\"" + path + "\"}";
+}
+
+std::string ClaudeBridge::ToolSaveDocument(const std::string &path) {
+  if (delegates.saveDocument) {
+    return delegates.saveDocument(path);
+  }
+  if (path.empty()) {
+    return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
+  }
+  return "{\"success\":true,\"path\":\"" + path + "\"}";
+}

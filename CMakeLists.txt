@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.29.2)
-project(redactor)
+project(redactor VERSION 1.0.0)
 
 function (x_copy_file P_SRC P_DST)
   add_custom_command(
@@ -35,6 +35,18 @@ add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/xdiff EXCLUDE_FROM_ALL)
+
+if(NOT EMSCRIPTEN)
+  include(FetchContent)
+  FetchContent_Declare(
+    ixwebsocket
+    GIT_REPOSITORY https://github.com/machinezone/IXWebSocket.git
+    GIT_TAG v11.4.4
+  )
+  set(USE_TLS OFF CACHE BOOL "" FORCE)
+  set(USE_WS_TEST OFF CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(ixwebsocket)
+endif()
 
 # SDL3, SDL3_ttf, SDL3_image: use Emscripten ports or system/vendored packages
 if(EMSCRIPTEN)
@@ -175,7 +187,7 @@ if(EMSCRIPTEN)
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff sqlite3)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff sqlite3 ixwebsocket)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -184,7 +196,7 @@ elseif(WIN32)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff sqlite3)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff sqlite3 ixwebsocket)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 
@@ -215,6 +227,7 @@ add_executable(unit_tests
   src/Structures/StringTable.cpp
   src/Redactor/CrashRecovery.cpp
   src/Redactor/SearchView.cpp
+  src/Redactor/ClaudeBridge.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src
