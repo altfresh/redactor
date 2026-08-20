@@ -1870,7 +1870,7 @@ auto Redactor::Frame() -> SDL_AppResult
     ui.SetPadding(1, 1);
     ui.SetBorder(0x444444FF);
     ui.BeginColumn();
-      ui.SetColor(0x333333FF);
+      ui.SetColor(this->hl.GetOr(this->hl.Map("ui.background"), {0x333333FF}).color);
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
       ui.BeginRow();
         ui.SetID("titlebar");
