@@ -2,6 +2,7 @@
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "TextEngine/Editor.hpp"
+#include "CrashRecovery.hpp"
 #include <filesystem>
 
 void EditorController::SetResources(ResourcePack &res)
@@ -31,6 +32,15 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
     }
 
     auto editor = std::make_unique<Editor>(lsp, hl, *res, path);
+    if (this->crash_recovery) {
+      if (auto unsaved = this->crash_recovery->LoadBuffer(std::string(path))) {
+        editor = std::make_unique<Editor>(lsp, hl, *res, path, unsaved->contents);
+        editor->cursor_a = {unsaved->cursor_line, unsaved->cursor_col};
+        editor->cursor_b = editor->cursor_a;
+        editor->is_dirty = true;
+        editor->CenterScrollToCursor();
+      }
+    }
     editor->Focus();
     editors.push_back(std::move(editor));
   }
@@ -114,6 +124,9 @@ void EditorController::SaveAs(IZ tab_index, std::string_view filename)
     editors[tab_index].reset(new Editor(lsp, hl, *res, filename, contents));
     editors[tab_index]->Save();
     editors[tab_index]->Focus();
+    if (this->crash_recovery) {
+      this->crash_recovery->ClearBuffer(std::string(filename));
+    }
   }
 }
 

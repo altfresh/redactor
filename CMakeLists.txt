@@ -24,6 +24,13 @@ if(EMSCRIPTEN)
   set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries for Emscripten" FORCE)
 endif()
 
+option(REDACTOR_USE_ASAN "Enable Address and Undefined Behavior Sanitizers" OFF)
+
+if(REDACTOR_USE_ASAN)
+  add_compile_options(-fsanitize=address,undefined -g -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
@@ -77,6 +84,23 @@ target_include_directories(tree-sitter-html PRIVATE
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
+find_package(SQLite3 QUIET)
+if(SQLite3_FOUND AND NOT EMSCRIPTEN)
+  add_library(sqlite3 ALIAS SQLite::SQLite3)
+else()
+  include(FetchContent)
+  FetchContent_Declare(
+    sqlite3_amalgamation
+    URL https://www.sqlite.org/2024/sqlite-amalgamation-3450300.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  FetchContent_MakeAvailable(sqlite3_amalgamation)
+  add_library(sqlite3 STATIC
+    ${sqlite3_amalgamation_SOURCE_DIR}/sqlite3.c)
+  target_include_directories(sqlite3 PUBLIC
+    ${sqlite3_amalgamation_SOURCE_DIR})
+endif()
+
 set(SOURCES
   src/Boot/Boot_Redactor.cpp
   src/Gfx/_amalgam.cpp
@@ -104,6 +128,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/cJSON
   vendored/tree-sitter/lib/include
   vendored/xdiff
+  vendored/sqlite
 )
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
@@ -145,12 +170,12 @@ else()
 endif()
 
 if(EMSCRIPTEN)
-  set(COMMON_LIBRARIES m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff)
+  set(COMMON_LIBRARIES m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff sqlite3)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff sqlite3)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -159,7 +184,7 @@ elseif(WIN32)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff sqlite3)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 
@@ -195,6 +220,7 @@ target_include_directories(unit_tests PRIVATE
   vendored/cJSON
   vendored/tree-sitter/lib/include
   vendored/xdiff
+  vendored/sqlite
 )
 if (USE_ASAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)

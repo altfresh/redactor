@@ -68,13 +68,13 @@ static void OpenEmptyFile(Redactor &redactor)
   redactor.open_file_que.Send({});
 }
 
-static void OpenFileDialog(Redactor &redactor)
+void Redactor::OpenFileDialog()
 {
-  redactor.pending_dialog_mode = FilePickerMode::OPEN_FILE;
+  this->pending_dialog_mode = FilePickerMode::OPEN_FILE;
 #ifdef REDACTOR_WEB
-  redactor.OpenFilePicker(FilePickerMode::OPEN_FILE);
+  this->OpenFilePicker(FilePickerMode::OPEN_FILE);
 #else
-  SDL_ShowOpenFileDialog(OpenFileCallback, &redactor, redactor.sdl_window, NULL, 0, NULL, true);
+  SDL_ShowOpenFileDialog(OpenFileCallback, this, this->sdl_window, NULL, 0, NULL, true);
 #endif
 }
 
@@ -91,6 +91,8 @@ static void SaveFile(Redactor &redactor)
   if (redactor.GetEditor()) {
     if (!redactor.GetEditor()->Save()) {
       SaveFileDialog(redactor);
+    } else {
+      redactor.crash_recovery.ClearBuffer(redactor.GetEditor()->file_target.filename);
     }
   }
 }
@@ -157,6 +159,12 @@ static void TryOpenFile(Redactor &redactor, std::string_view path)
   }
 }
 
+static bool IsDbFile(std::string_view path)
+{
+  std::string ext = FS::GetExtension(path);
+  return (ext == ".db" || ext == ".sqlite" || ext == ".sqlite3");
+}
+
 static void FlushOpenFileQueue(Redactor &redactor)
 {
   MsgQue::Packet packet;
@@ -169,8 +177,15 @@ static void FlushOpenFileQueue(Redactor &redactor)
       try {
         if (FS::IsDir(path)) {
           redactor.file_tree = FileTree(path);
+          redactor.crash_recovery.Init(std::string(path));
+          redactor.editor_controller.crash_recovery = &redactor.crash_recovery;
           redactor.show_sidebar = true;
           redactor.sidebar_view = SidebarViewKind::FILE_TREE;
+        } else if (IsDbFile(path)) {
+          redactor.sqlite_view.db_path = path;
+          redactor.sqlite_view.Connect(path);
+          redactor.show_sidebar = true;
+          redactor.sidebar_view = SidebarViewKind::SQLITE;
         } else {
           TryOpenFile(redactor, path);
         }
@@ -404,7 +419,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
     break;
   case SidebarViewKind::DOCTOR:
     ui.SetPadding(10, 10);
-    lsp_client = redactor.GetEditor()->GetLSP();
+    lsp_client = redactor.GetEditor() ? redactor.GetEditor()->GetLSP() : nullptr;
     // print lsp diagnostics
     if (!lsp_client || lsp_client->diagnostics.empty()) {
       ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
@@ -589,8 +604,193 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
   case SidebarViewKind::SHORTCUTS:
     redactor.shortcut_view.Display(ui);
     break;
+  case SidebarViewKind::SEARCH: {
+    ui.SetPadding(10, 10);
+    SearchView &sv = redactor.search_view;
+
+    // Search query input row
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetID("search_input");
+      ui.SetColor(sv.input_focused ? 0x555555FF : 0x3A3A3AFF);
+      ui.SetBorder(sv.input_focused ? 0x6688CCFF : 0x444444FF);
+      if (ui.IsHovered()) {
+        ui.SetColor(0x4A4A4AFF);
+      }
+      if (ui.IsClicked()) {
+        sv.input_focused = true;
+        sv.path_focused = false;
+      }
+      ui.SetPadding(8, 4);
+      if (sv.query.empty() && !sv.input_focused) {
+        ui.MediaText("font.ui", "Type to search...", 0x888888FF);
+      } else {
+        TempStringBuf display_text;
+        if (sv.input_focused) {
+          snprintf(display_text.data, sizeof(display_text.data), "%s|", sv.query.c_str());
+        } else {
+          snprintf(display_text.data, sizeof(display_text.data), "%s", sv.query.c_str());
+        }
+        ui.MediaText("font.ui", display_text.data, 0xFFFFFFFF);
+      }
+    ui.End();
+
+    ui.InsertGap(0, 4);
+
+    // Path input row — shows project root when set, placeholder when file-only search
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetID("search_path");
+      ui.SetColor(sv.path_focused ? 0x555555FF : 0x3A3A3AFF);
+      ui.SetBorder(sv.path_focused ? 0x6688CCFF : 0x444444FF);
+      if (ui.IsHovered()) {
+        ui.SetColor(0x4A4A4AFF);
+      }
+      if (ui.IsClicked()) {
+        sv.path_focused = true;
+        sv.input_focused = false;
+        // If path is empty and we have a project, fill it with the project root
+        if (sv.path.empty() && redactor.file_tree.has_value()) {
+          sv.path = redactor.file_tree->GetRoot()->path.string();
+        }
+      }
+      ui.SetPadding(8, 4);
+      if (sv.path.empty() && !sv.path_focused) {
+        ui.MediaText("font.ui", "Current file (click for project)", 0x888888FF);
+      } else {
+        // Show path relative to project root
+        std::string_view display_path = sv.path;
+        std::string project_root;
+        if (redactor.file_tree.has_value()) {
+          project_root = redactor.file_tree->GetRoot()->path.string();
+          if (!project_root.empty() && display_path.substr(0, project_root.size()) == project_root) {
+            display_path.remove_prefix(project_root.size());
+            if (!display_path.empty() && display_path[0] == '/') {
+              display_path.remove_prefix(1);
+            }
+          }
+        }
+        TempStringBuf path_display;
+        if (display_path.empty()) {
+          snprintf(path_display.data, sizeof(path_display.data), "%s", sv.path_focused ? ".|" : ".");
+        } else if (sv.path_focused) {
+          snprintf(path_display.data, sizeof(path_display.data), "%.*s|", (int)display_path.size(), display_path.data());
+        } else {
+          snprintf(path_display.data, sizeof(path_display.data), "%.*s", (int)display_path.size(), display_path.data());
+        }
+        ui.MediaText("font.ui", path_display.data, 0xCCCCCCFF);
+      }
+    ui.End();
+
+    // Clear path button — lets user go back to current-file search
+    if (!sv.path.empty()) {
+      ui.InsertGap(0, 2);
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetID("search_clear_path");
+        ui.SetPadding(8, 2);
+        if (ui.IsHovered()) {
+          ui.SetColor(0x444444FF);
+        }
+        if (ui.IsClicked()) {
+          sv.path.clear();
+          sv.results.clear();
+          sv.selected_result = -1;
+        }
+        ui.MediaText("font.ui", "Clear path (search current file)", 0x888888FF);
+      ui.End();
+    }
+
+    ui.InsertGap(0, 8);
+
+    // Results count
+    {
+      TempStringBuf count_text;
+      if (sv.results.size() > 100) {
+        snprintf(count_text.data, sizeof(count_text.data), "%zu results (showing 100)", sv.results.size());
+      } else {
+        snprintf(count_text.data, sizeof(count_text.data), "%zu results", sv.results.size());
+      }
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPadding(4, 2);
+        ui.MediaText("font.ui", count_text.data, 0x999999FF);
+      ui.End();
+    }
+
+    ui.InsertGap(0, 4);
+
+    // Results list
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetID("search_results");
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+      ui.SetInteractive(false); // scroll container must not steal hover from child items
+
+      int max_display = Math::Min((int)sv.results.size(), 100);
+      for (int i = 0; i < max_display; i++) {
+        SearchResult &result = sv.results[i];
+        TempStringBuf result_text;
+        if (result.file.empty()) {
+          snprintf(result_text.data, sizeof(result_text.data), "%d: %s", result.line, result.text.c_str());
+        } else {
+          // Show path relative to search root
+          std::string_view display_file = result.file;
+          if (!sv.path.empty() && display_file.substr(0, sv.path.size()) == sv.path) {
+            display_file.remove_prefix(sv.path.size());
+            if (!display_file.empty() && display_file[0] == '/') {
+              display_file.remove_prefix(1);
+            }
+          }
+          snprintf(result_text.data, sizeof(result_text.data), "%.*s:%d: %s",
+                   (int)display_file.size(), display_file.data(), result.line, result.text.c_str());
+        }
+
+        TempStringBuf item_id;
+        snprintf(item_id.data, sizeof(item_id.data), "sr_%d", i);
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetID(item_id.data);
+          ui.SetPadding(4, 2);
+          if (ui.IsHovered() || i == sv.selected_result) {
+            ui.SetColor(0x444444FF);
+          }
+          if (ui.IsClicked()) {
+            sv.selected_result = i;
+            // Unfocus search inputs so editor gets keyboard events
+            sv.input_focused = false;
+            sv.path_focused = false;
+            if (!result.file.empty()) {
+              redactor.open_file_que.Send({(U8*)result.file.data(), result.file.size()});
+              sv.pending_nav = true;
+              sv.pending_line = result.line - 1;   // convert to 0-based
+              sv.pending_column = result.column;
+              sv.pending_query = sv.query;
+            } else {
+              Editor *editor = redactor.GetEditor();
+              if (editor) {
+                int line0 = result.line - 1;  // convert to 0-based
+                editor->cursor_a = {line0, result.column};
+                editor->cursor_b = {line0, result.column + (int)sv.query.size()};
+                // Scroll so the match is visible and centered
+                editor->CenterScrollToCursor();
+                editor->Focus();
+              }
+            }
+          }
+          ui.MediaText("font.ui", result_text.data, 0xCCCCCCFF);
+        ui.End();
+      }
+    ui.End();
+    break;
+  }
+  case SidebarViewKind::SQLITE: {
+    redactor.sqlite_view.Draw(redactor, ui, redactor.res.pack);
+    break;
+  }
   }
 }
+
 
 void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 {
@@ -623,6 +823,12 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         case SidebarViewKind::SHORTCUTS:
           ui.MediaText("font.ui", "Shortcuts", 0xFFFFFFFF);
           break;
+        case SidebarViewKind::SEARCH:
+          ui.MediaText("font.ui", "Search", 0xFFFFFFFF);
+          break;
+        case SidebarViewKind::SQLITE:
+          ui.MediaText("font.ui", "SQLite", 0xFFFFFFFF);
+          break;
         }
       ui.End();
 
@@ -631,7 +837,7 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       if (PutIconButton(ui, "img.icons.file_tree", 21, "file_tree", redactor.sidebar_view==SidebarViewKind::FILE_TREE)) {
         redactor.sidebar_view = SidebarViewKind::FILE_TREE;
       }
-      if (PutIconButton(ui, "img.icons.term", 21, "git_sidebar", redactor.sidebar_view==SidebarViewKind::GIT)) {
+      if (PutIconButton(ui, "img.icons.git", 21, "git_sidebar", redactor.sidebar_view==SidebarViewKind::GIT)) {
         redactor.sidebar_view = SidebarViewKind::GIT;
       }
       if (PutIconButton(ui, "img.icons.doctor", 21, "doctor", redactor.sidebar_view==SidebarViewKind::DOCTOR)) {
@@ -642,6 +848,12 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       }
       if (PutIconButton(ui, "img.icons.expand", 21, "shortcuts", redactor.sidebar_view==SidebarViewKind::SHORTCUTS)) {
         redactor.sidebar_view = SidebarViewKind::SHORTCUTS;
+      }
+      if (PutIconButton(ui, "img.icons.search", 21, "search", redactor.sidebar_view==SidebarViewKind::SEARCH)) {
+        redactor.sidebar_view = SidebarViewKind::SEARCH;
+      }
+      if (PutIconButton(ui, "img.icons.sqlite", 21, "sqlite", redactor.sidebar_view==SidebarViewKind::SQLITE)) {
+        redactor.sidebar_view = SidebarViewKind::SQLITE;
       }
 
       ui.SetBorder(0, 0x444444FF, 0, 0);
@@ -862,6 +1074,7 @@ Redactor::Redactor(std::span<char*> args)
   this->shortcut_view.Register(Shortcut::Parse("ctrl+Z"), "Undo");
   this->shortcut_view.Register(Shortcut::Parse("alt+UP"), "Move Line Up");
   this->shortcut_view.Register(Shortcut::Parse("alt+DOWN"), "Move Line Down");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+F"), "Search");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+M"), "Toggle Minimap");
 
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
@@ -908,6 +1121,9 @@ Redactor::Redactor(std::span<char*> args)
   this->res.AddSubImage("img.icons.extensions",   "img.icons", {64*6,  0, 64, 64});
   this->res.AddSubImage("img.icons.term",         "img.icons", {64*7,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_file",    "img.icons", {64*9,  0, 64, 64});
+  this->res.AddSubImage("img.icons.search",       "img.icons", {64*13, 0, 64, 64});
+  this->res.AddSubImage("img.icons.sqlite",       "img.icons", {64*14, 0, 64, 64});
+  this->res.AddSubImage("img.icons.git",          "img.icons", {64*15, 0, 64, 64});
   this->res.AddSubImage("img.icons.open_empty",   "img.icons", {64*5,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_dir",     "img.icons", {64*10, 0, 64, 64});
   this->res.AddSubImage("img.icons.info",         "img.icons", {64*12, 0, 64, 64});
@@ -963,6 +1179,8 @@ Redactor::Redactor(std::span<char*> args)
     if (FS::IsDir(root_object)) {
       Doctor::LogInfo("Root dir: %s\n", root_object.c_str());
       this->file_tree = FileTree(root_object);
+      this->crash_recovery.Init(root_object);
+      this->editor_controller.crash_recovery = &this->crash_recovery;
       this->show_sidebar = true;
       this->sidebar_view = SidebarViewKind::FILE_TREE;
     } else {
@@ -1065,7 +1283,9 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         && mx >= this->terminal_left_x && mx <= this->terminal_right_x
         && my >= this->terminal_edge_y && my <= this->terminal_bottom_y;
 
-      if (on_sidebar_edge) {
+      if (this->action_menu_open && this->action_menu_hovered) {
+        SDL_SetCursor(this->cursor_pointer);
+      } else if (on_sidebar_edge) {
         SDL_SetCursor(this->cursor_ew_resize);
       } else if (on_terminal_edge) {
         SDL_SetCursor(this->cursor_ns_resize);
@@ -1081,6 +1301,14 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_MOUSE_WHEEL) {
     this->focus.EventMouseWheel(event.wheel.y);
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+    this->search_view.input_focused = false;
+    this->search_view.path_focused = false;
+    this->sqlite_view.db_path_focused = false;
+    this->sqlite_view.query_focused = false;
+    this->git_commit_input_active = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
@@ -1176,7 +1404,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_O && event.key.mod & SDL_KMOD_CTRL) {
-    OpenFileDialog(*this);
+    this->OpenFileDialog();
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_W && event.key.mod & SDL_KMOD_CTRL) {
@@ -1192,16 +1420,32 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (this->action_menu_open) {
-    if (event.type == SDL_EVENT_KEY_DOWN) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      size_t len = strlen(this->action_menu_search);
+      if (len + strlen(event.text.text) < sizeof(this->action_menu_search)) {
+        strcat(this->action_menu_search, event.text.text);
+        this->action_menu_selected = 0;
+      }
+      return SDL_APP_CONTINUE;
+    } else if (event.type == SDL_EVENT_KEY_DOWN) {
       if (event.key.key == SDLK_ESCAPE) {
         this->action_menu_open = false;
         return SDL_APP_CONTINUE;
       } else if (event.key.key == SDLK_DOWN) {
-        this->action_menu_selected++;
+        if (this->action_menu_selected + 1 < this->action_menu_item_count) {
+          this->action_menu_selected++;
+        }
         return SDL_APP_CONTINUE;
       } else if (event.key.key == SDLK_UP) {
         if (this->action_menu_selected > 0) {
           this->action_menu_selected--;
+        }
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_BACKSPACE) {
+        size_t len = strlen(this->action_menu_search);
+        if (len > 0) {
+          this->action_menu_search[len - 1] = '\0';
+          this->action_menu_selected = 0;
         }
         return SDL_APP_CONTINUE;
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
@@ -1216,6 +1460,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     if (this->action_menu_open) {
       this->action_menu_selected = 0;
       this->action_menu_execute = false;
+      this->action_menu_search[0] = '\0';
     }
   }
 
@@ -1370,7 +1615,138 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_CTRL) {
-    this->GetEditor()->Undo();
+    if (this->GetEditor()) this->GetEditor()->Undo();
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && event.key.mod & SDL_KMOD_CTRL) {
+    this->show_sidebar = true;
+    this->sidebar_view = SidebarViewKind::SEARCH;
+    this->search_view.input_focused = true;
+    return SDL_APP_CONTINUE;
+  }
+
+  // Route events to search input when focused
+  if (this->search_view.input_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->search_view.query += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->search_view.query.empty()) {
+          this->search_view.query.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        Buffer *buf = nullptr;
+        if (this->GetEditor()) {
+          buf = &this->GetEditor()->buffer;
+        }
+        this->search_view.Execute(buf);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->search_view.input_focused = false;
+        this->search_view.path_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->search_view.input_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to search path input when focused
+  if (this->search_view.path_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->search_view.path += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->search_view.path.empty()) {
+          this->search_view.path.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        Buffer *buf = nullptr;
+        if (this->GetEditor()) {
+          buf = &this->GetEditor()->buffer;
+        }
+        this->search_view.Execute(buf);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->search_view.path_focused = false;
+        this->search_view.input_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->search_view.path_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to sqlite path input when focused
+  if (this->sqlite_view.db_path_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->sqlite_view.db_path += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->sqlite_view.db_path.empty()) {
+          this->sqlite_view.db_path.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        this->sqlite_view.Connect(this->sqlite_view.db_path);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->sqlite_view.db_path_focused = false;
+        this->sqlite_view.query_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->sqlite_view.db_path_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to sqlite query input when focused
+  if (this->sqlite_view.query_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->sqlite_view.query += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->sqlite_view.query.empty()) {
+          this->sqlite_view.query.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        this->sqlite_view.ExecuteQuery(*this, this->sqlite_view.query);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->sqlite_view.query_focused = false;
+        this->sqlite_view.db_path_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->sqlite_view.query_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
   }
 
   // Minimap click/drag handling
@@ -1401,7 +1777,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
         minimap_handled = true;
       }
-        }
+    }
 
     if (event.type == SDL_EVENT_MOUSE_MOTION && this->minimap_dragging) {
       F32 line_height =
@@ -1426,7 +1802,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         this->minimap_dragging = false;
         minimap_handled = true;
       }
-        }
+    }
   }
 
   // Forward event only if:
@@ -1446,7 +1822,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       if (this->GetEditor())
         this->GetEditor()->Event(event, this->res.pack);
     }
-      }
+  }
 
   this->scale = Math::Clamp(this->scale, 0.25f, 10.0f);
 
@@ -1456,7 +1832,14 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 auto Redactor::Frame() -> SDL_AppResult
 {
   FlushOpenFileQueue(*this);
+
   this->lsp_service->Update();
+
+  Uint64 now = SDL_GetTicks();
+  if (now - this->last_autosave_time > 5000) {
+    this->crash_recovery.SaveDirtyBuffers(this->editor_controller);
+    this->last_autosave_time = now;
+  }
 
   int window_w, window_h;
   SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
@@ -1497,7 +1880,7 @@ auto Redactor::Frame() -> SDL_AppResult
           OpenEmptyFile(*this);
         }
         if (PutIconButton(ui, "img.icons.open_file", 21, "open_file")) {
-          OpenFileDialog(*this);
+          this->OpenFileDialog();
         }
         if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir")) {
           OpenFolderDialog(*this);
@@ -1746,11 +2129,16 @@ auto Redactor::Frame() -> SDL_AppResult
         .msg = "Are you sure you want to close without saving?",
         .options = {"Yes", "No"},
       }.Display(ui, res.pack)) {
-      case 0:
+      case 0: {
+        if (this->unsaved_file_index >= 0 && this->unsaved_file_index < this->editor_controller.editors.size()) {
+          auto &ed = this->editor_controller.editors[this->unsaved_file_index];
+          this->crash_recovery.ClearBuffer(ed->file_target.filename);
+        }
         this->editor_controller.CloseTab(this->unsaved_file_index);
         this->unsaved_file_index=0;
         this->unsaved_changes = false;
         break;
+      }
       case 1:
         this->unsaved_file_index=0;
         this->unsaved_changes = false;
@@ -1766,6 +2154,11 @@ auto Redactor::Frame() -> SDL_AppResult
         .options = {"Yes", "No"},
       }.Display(ui, res.pack)) {
       case 0:
+        for (auto &ed : this->editor_controller.editors) {
+          if (ed->is_dirty) {
+            this->crash_recovery.ClearBuffer(ed->file_target.filename);
+          }
+        }
         this->editor_controller = {};
         quit = true;
         this->unsaved_changes_exit = false;
@@ -1823,15 +2216,45 @@ auto Redactor::Frame() -> SDL_AppResult
       IZ item_idx = 0;
       bool exec_trigger = this->action_menu_execute;
       this->action_menu_execute = false;
+      bool any_hovered = false;
+
+      ui.BeginRow();
+      ui.SetID("action_menu_search_row");
+      ui.SetPadding(10, 10);
+      ui.SetBorder(0, 0, 1, 0);
+      ui.SetColor(0x222222FF);
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      std::string search_str = this->action_menu_search;
+      std::string search_display = "> " + (search_str.empty() ? "Search actions..." : search_str);
+      ui.MediaText("font.ui", search_display, search_str.empty() ? 0x888888FF : 0xFFFFFFFF);
+      ui.End();
+
+      std::string query = this->action_menu_search;
+      for (auto &c : query) c = std::tolower(c);
+
+      auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
+        if (query.empty()) return true;
+        size_t i = 0;
+        for (char c : text) {
+          if (std::tolower(c) == query[i]) {
+            i++;
+            if (i == query.size()) return true;
+          }
+        }
+        return false;
+      };
 
       auto add_act = [&](std::string_view label, std::function<void()> cb) {
+        if (!fuzzy_match(query, label)) return;
         bool is_sel = (item_idx == this->action_menu_selected);
-        action_menu.PutAction(label, cb, is_sel, exec_trigger);
+        if (action_menu.PutAction(label, cb, is_sel, exec_trigger)) {
+          any_hovered = true;
+        }
         item_idx++;
       };
 
       add_act("New File (Ctrl+N)", [this]() { OpenFile(*this, ""); });
-      add_act("Open File... (Ctrl+O)", [this]() { OpenFileDialog(*this); });
+      add_act("Open File... (Ctrl+O)", [this]() { this->OpenFileDialog(); });
       add_act("Open Folder...", [this]() { OpenFolderDialog(*this); });
       add_act("Open Home View", [this]() { this->editor_controller.OpenHome(*this->lsp_service, this->hl); });
       add_act("Open Settings", [this]() { this->editor_controller.OpenSettings(*this->lsp_service, this->hl); });
@@ -1919,6 +2342,8 @@ auto Redactor::Frame() -> SDL_AppResult
       }
 
       this->action_menu_open = action_menu.open;
+      this->action_menu_hovered = any_hovered;
+      this->action_menu_item_count = item_idx;
     }
 
     if (this->file_tree_is_dragging && !this->file_tree_drag_path.empty()) {
@@ -1962,6 +2387,18 @@ auto Redactor::Frame() -> SDL_AppResult
       if (!editor->is_home && !editor->is_settings) {
         editor->is_hovered = this->focus.IsHovered(obj->element->hash);
         editor->SetRect(obj->rect);
+
+        if (this->search_view.pending_nav) {
+          this->search_view.pending_nav = false;
+          int line0 = this->search_view.pending_line;
+          int col   = this->search_view.pending_column;
+          int qlen  = (int)this->search_view.pending_query.size();
+          editor->cursor_a = {line0, col};
+          editor->cursor_b = {line0, col + qlen};
+          editor->CenterScrollToCursor();
+          editor->Focus();
+        }
+
         editor->Draw(gfx, this->res.pack);
       }
       if (this->show_sidebar) {

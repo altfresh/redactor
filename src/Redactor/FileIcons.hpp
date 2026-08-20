@@ -42,6 +42,8 @@ inline auto GetFileIcon(std::string_view filename, bool is_directory = false, bo
     return {"img.icons.open_file", 0x42A5F5FF}; // Markdown Light Blue
   } else if (ext == ".wasm" || ext == ".wat") {
     return {"img.icons.open_file", 0x654FF0FF}; // WebAssembly Purple
+  } else if (ext == ".db" || ext == ".sqlite" || ext == ".sqlite3") {
+    return {"img.icons.sqlite", 0x4CAF50FF}; // SQLite Database Green
   } else if (ext == ".txt" || ext == ".log") {
     return {"img.icons.open_file", 0xCCCCCCFF}; // Text Grey
   }

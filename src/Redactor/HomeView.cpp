@@ -24,7 +24,7 @@ void HomeView::Draw(Redactor &redactor, UiBuilder &ui) {
       }
       ui.InsertGap(10, 0);
       if (Button(ui, "Open File...")) {
-        OpenFileDialog(redactor);
+        redactor.OpenFileDialog();
       }
       ui.InsertGap(10, 0);
       if (Button(ui, "Open Folder...")) {

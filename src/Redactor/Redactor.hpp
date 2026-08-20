@@ -1,5 +1,4 @@
 #pragma once
-
 #include "Basics/MsgQue.hpp"
 #include "Basics/CmdBuf.hpp"
 #include "Ext/Extension.hpp"
@@ -9,9 +8,12 @@
 #include "Redactor/Config.hpp"
 #include "Redactor/EditorController.hpp"
 #include "Redactor/FileTree.hpp"
+#include "Redactor/SearchView.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "Redactor/HomeView.hpp"
 #include "Redactor/SettingsView.hpp"
+#include "Redactor/CrashRecovery.hpp"
+#include "Redactor/SqliteView.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_video.h"
@@ -30,7 +32,9 @@ enum class SidebarViewKind
   GIT,
   DOCTOR,
   EXTENSIONS,
-  SHORTCUTS
+  SHORTCUTS,
+  SEARCH,
+  SQLITE
 };
 
 enum class FilePickerMode
@@ -72,6 +76,10 @@ struct Redactor
   ShortcutView shortcut_view;
   HomeView home_view;
   SettingsView settings_view;
+  SearchView search_view;
+  SqliteView sqlite_view;
+  CrashRecovery crash_recovery;
+  Uint64 last_autosave_time = 0;
 
   GfxRenderer gfx;
   ResLoader res;
@@ -123,7 +131,10 @@ struct Redactor
   bool context_menu_open=false;
   bool action_menu_open=false;
   IZ action_menu_selected=0;
+  IZ action_menu_item_count=0;
   bool action_menu_execute=false;
+  bool action_menu_hovered=false;
+  char action_menu_search[128]={0};
   Vector2f context_menu_pos=Vector2f{0, 0};
 
   CmdBuf cmd_buf;
@@ -154,6 +165,7 @@ struct Redactor
 
   void OpenFilePicker(FilePickerMode mode, std::string initial_dir = "");
   void DisplayFilePicker(UiBuilder &ui);
+  void OpenFileDialog();
 
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;

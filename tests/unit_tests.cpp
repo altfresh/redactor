@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include "Basics/StrBuf.hpp"
 #include "Basics/TempStringBuf.hpp"
+#include "TextEngine/Buffer.hpp"
 
 // Include Config.cpp directly to test its static ParseHex function.
 // We mock or include necessary dependencies so that Config.cpp compiles.
@@ -57,6 +58,46 @@ void test_strbuf()
   }
 
   buf.Destroy();
+}
+
+void test_buffer()
+{
+  std::cout << "Running test_buffer..." << std::endl;
+  Buffer buf;
+  
+  // Test 1: Insert into empty buffer
+  BufferCurs curs = {0, 0};
+  curs = buf.Insert(curs, "Hello");
+  assert(buf.line_count == 1);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello");
+  assert(curs.line == 0 && curs.column == 5);
+
+  // Test 2: Insert newline
+  curs = buf.Insert(curs, "\nWorld");
+  assert(buf.line_count == 2);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello\nWorld");
+  assert(curs.line == 1 && curs.column == 5);
+
+  // Test 3: Insert between
+  curs = {0, 5};
+  curs = buf.Insert(curs, " Beautiful");
+  assert(buf.line_count == 2);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello Beautiful\nWorld");
+
+  // Test 4: Delete
+  BufferCurs del_from = {0, 5};
+  BufferCurs del_to = {0, 15};
+  curs = buf.Remove({del_from, del_to});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello\nWorld");
+  assert(curs.line == 0 && curs.column == 5);
+
+  // Test 5: Delete across lines
+  del_from = {0, 3};
+  del_to = {1, 2};
+  curs = buf.Remove({del_from, del_to});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Helrld");
+  assert(buf.line_count == 1);
+  assert(curs.line == 0 && curs.column == 3);
 }
 
 void test_temp_string_buf()
@@ -150,6 +191,14 @@ void test_file_icons()
 
   auto txt_icon = GetFileIcon("notes.txt", false);
   assert(txt_icon.color == 0xCCCCCCFF);
+
+  auto db_icon = GetFileIcon("data.db", false);
+  assert(db_icon.icon_id == "img.icons.sqlite");
+  assert(db_icon.color == 0x4CAF50FF);
+
+  auto sqlite_icon = GetFileIcon("mydb.sqlite3", false);
+  assert(sqlite_icon.icon_id == "img.icons.sqlite");
+  assert(sqlite_icon.color == 0x4CAF50FF);
 
   auto unknown_icon = GetFileIcon("binary.bin", false);
   assert(unknown_icon.color == 0xAAAAAAFF);
@@ -840,6 +889,7 @@ int main()
 {
   try {
     test_strbuf();
+    test_buffer();
     test_temp_string_buf();
     test_parse_hex();
     test_file_icons();

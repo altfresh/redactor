@@ -8,6 +8,7 @@ struct EditorController
   std::vector<std::unique_ptr<Editor>> editors;
   IZ selected_editor;
   ResourcePack *res;
+  struct CrashRecovery *crash_recovery = nullptr;
 
   void SetResources(ResourcePack &res);
   void OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path="");

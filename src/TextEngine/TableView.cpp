@@ -49,6 +49,13 @@ auto TableView::Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void
     cell_rect.x += viewport.x+this->panning.x;
     cell_rect.y += viewport.y+this->panning.y;
 
+    if (cell_rect.x + cell_rect.w < viewport.x ||
+        cell_rect.x > viewport.x + viewport.w ||
+        cell_rect.y + cell_rect.h < viewport.y ||
+        cell_rect.y > viewport.y + viewport.h) {
+      continue;
+    }
+
     Rect text_rect = {cell_rect.x+padding, cell_rect.y+padding};
 
     gfx.AddRectLine(0x888888FF, cell_rect);
