@@ -1876,7 +1876,8 @@ auto Redactor::Frame() -> SDL_AppResult
         ui.SetID("titlebar");
         // HACK!!
         this->titlebar_hash = ui.current->hash;
-        ui.SetBorder(0, 0x444444FF, 0, 0);
+        Rgba border_c = this->hl.GetOr(this->hl.Map("editor.gutter.border"), {0x444444FF}).color;
+        ui.SetBorder(0, border_c, 0, 0);
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetAlign(0.0f, 0.5f);
         ui.BeginRow();

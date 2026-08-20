@@ -70,9 +70,6 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
       ui.SetColor(selected_bg);
     } else if (is_hovered) {
       ui.SetColor(hover_bg);
-    } else {
-      Rgba bar_bg = hl ? hl->GetOr(hl->Map("ui.background"), {0x333333FF}).color : 0x333333FF;
-      ui.SetColor(bar_bg);
     }
 
     if (ui.IsClicked()) {
