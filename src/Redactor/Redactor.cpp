@@ -328,6 +328,10 @@ static void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileT
     ui.SetPadding(5, 2);
     ui.SetAlign(0.0f, 0.5f);
 
+    if (redactor.context_menu_open && redactor.context_menu_target_hash == ui.current->hash) {
+      redactor.context_menu_target_path = path;
+    }
+
     if (is_drop_target) {
       ui.SetColor(0x2B4E7EFF); // Drop target highlight
     } else if (is_dragged) {
@@ -1409,6 +1413,8 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT) {
     this->context_menu_open = true;
     this->context_menu_pos = Vector2f{event.button.x, event.button.y};
+    this->context_menu_target_hash = this->focus.GetImmediateHoverHash({event.button.x / this->scale, event.button.y / this->scale});
+    this->context_menu_target_path.clear();
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_EQUALS && event.key.mod & SDL_KMOD_CTRL) {
@@ -1512,6 +1518,65 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         editor->target_scroll_x = 0;
         editor->view.scroll_x = 0;
       }
+    }
+  }
+
+  if (this->file_rename_popup_open) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->file_rename_popup_open = false;
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (this->file_rename_input[0] != '\0') {
+          std::string dir = std::filesystem::path(this->file_rename_target).parent_path().string();
+          std::string new_path = dir + "/" + this->file_rename_input;
+          std::error_code ec;
+          std::filesystem::rename(this->file_rename_target, new_path, ec);
+          if (this->file_tree.has_value()) this->file_tree->Refresh();
+        }
+        this->file_rename_popup_open = false;
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_BACKSPACE) {
+        size_t len = strlen(this->file_rename_input);
+        if (len > 0) this->file_rename_input[len - 1] = '\0';
+        return SDL_APP_CONTINUE;
+      }
+    } else if (event.type == SDL_EVENT_TEXT_INPUT) {
+      size_t len = strlen(this->file_rename_input);
+      size_t add_len = strlen(event.text.text);
+      if (len + add_len < sizeof(this->file_rename_input) - 1) {
+        strcat(this->file_rename_input, event.text.text);
+      }
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  if (this->file_create_popup_open) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->file_create_popup_open = false;
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (this->file_create_input[0] != '\0') {
+          std::string new_path = this->file_create_target_dir + "/" + this->file_create_input;
+          FS::WriteRawFile(new_path, {});
+          OpenFile(*this, new_path);
+          if (this->file_tree.has_value()) this->file_tree->Refresh();
+        }
+        this->file_create_popup_open = false;
+        return SDL_APP_CONTINUE;
+      } else if (event.key.key == SDLK_BACKSPACE) {
+        size_t len = strlen(this->file_create_input);
+        if (len > 0) this->file_create_input[len - 1] = '\0';
+        return SDL_APP_CONTINUE;
+      }
+    } else if (event.type == SDL_EVENT_TEXT_INPUT) {
+      size_t len = strlen(this->file_create_input);
+      size_t add_len = strlen(event.text.text);
+      if (len + add_len < sizeof(this->file_create_input) - 1) {
+        strcat(this->file_create_input, event.text.text);
+      }
+      return SDL_APP_CONTINUE;
     }
   }
 
@@ -2159,7 +2224,57 @@ static void PutContextMenu(Redactor &redactor, UiBuilder &ui)
         ui.SetPadding(redactor.context_menu_pos.x/redactor.scale, redactor.context_menu_pos.y/redactor.scale);
         {
           ContextMenu context_menu(ui);
-          if (redactor.GetEditor()) {
+          if (!redactor.context_menu_target_path.empty()) {
+            bool is_root = false;
+            if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+              if (redactor.context_menu_target_path == redactor.file_tree->GetRoot()->path.string()) {
+                is_root = true;
+              }
+            }
+
+            if (!is_root) {
+              if (context_menu.AddButton("Copy")) {
+                redactor.clipboard_file_path = redactor.context_menu_target_path;
+              }
+            }
+            if (!redactor.clipboard_file_path.empty()) {
+              if (context_menu.AddButton("Paste")) {
+                std::string target_dir = redactor.context_menu_target_path;
+                if (!FS::IsDir(target_dir)) {
+                  target_dir = std::filesystem::path(target_dir).parent_path().string();
+                }
+                std::string filename = FS::GetFileName(redactor.clipboard_file_path);
+                std::string dest = target_dir + "/" + filename;
+                if (!std::filesystem::exists(dest)) {
+                  std::error_code ec;
+                  std::filesystem::copy(redactor.clipboard_file_path, dest, ec);
+                  if (redactor.file_tree.has_value()) {
+                    redactor.file_tree->Refresh();
+                  }
+                }
+              }
+            }
+            if (!is_root) {
+              if (context_menu.AddButton("Rename")) {
+                redactor.file_rename_popup_open = true;
+                redactor.file_rename_target = redactor.context_menu_target_path;
+                snprintf(redactor.file_rename_input, sizeof(redactor.file_rename_input), "%s", FS::GetFileName(redactor.file_rename_target).c_str());
+              }
+              if (context_menu.AddButton("Remove")) {
+                redactor.file_remove_confirm_open = true;
+                redactor.file_remove_target = redactor.context_menu_target_path;
+              }
+            }
+            if (context_menu.AddButton("Create File")) {
+              redactor.file_create_popup_open = true;
+              std::string target_dir = redactor.context_menu_target_path;
+              if (!FS::IsDir(target_dir)) {
+                target_dir = std::filesystem::path(target_dir).parent_path().string();
+              }
+              redactor.file_create_target_dir = target_dir;
+              redactor.file_create_input[0] = '\0';
+            }
+          } else if (redactor.GetEditor()) {
             if (context_menu.AddButton("Save")) {
               SaveFile(redactor);
             }
@@ -2238,6 +2353,71 @@ static void PutPopups(Redactor &redactor, UiBuilder &ui)
         redactor.error_view.errors.erase(redactor.error_view.errors.begin());
         break;
       }
+    }
+
+    if (redactor.file_remove_confirm_open) {
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = "Delete File",
+        .msg = "Are you sure you want to delete " + FS::GetFileName(redactor.file_remove_target) + "?",
+        .options = {"Yes", "No"},
+      }.Display(ui, redactor.res.pack)) {
+      case 0:
+        {
+          std::error_code ec;
+          std::filesystem::remove_all(redactor.file_remove_target, ec);
+          if (redactor.file_tree.has_value()) redactor.file_tree->Refresh();
+          redactor.file_remove_confirm_open = false;
+        }
+        break;
+      case 1:
+        redactor.file_remove_confirm_open = false;
+        break;
+      }
+    }
+
+    if (redactor.file_rename_popup_open) {
+      ui.BeginScreen();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetAlign(0.5f, 0.5f);
+        ui.BeginColumn();
+          ui.SetBorder(0x555555FF);
+          ui.SetColor(0x222222EE);
+          ui.SetPadding(20, 20);
+          ui.BeginRow();
+            ui.MediaText("font.ui", "Rename:", 0xFFFFFFFF);
+          ui.End();
+          ui.BeginRow();
+            ui.SetColor(0x111111FF);
+            ui.SetBorder(0x555555FF);
+            ui.SetPadding(5, 5);
+            ui.SetDims(ui.DimPx(300), ui.DimAuto());
+            ui.MediaText("font.ui", redactor.file_rename_input, 0xFFFFFFFF);
+          ui.End();
+        ui.End();
+      ui.End();
+    }
+
+    if (redactor.file_create_popup_open) {
+      ui.BeginScreen();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetAlign(0.5f, 0.5f);
+        ui.BeginColumn();
+          ui.SetBorder(0x555555FF);
+          ui.SetColor(0x222222EE);
+          ui.SetPadding(20, 20);
+          ui.BeginRow();
+            ui.MediaText("font.ui", "Create File in " + FS::GetFileName(redactor.file_create_target_dir) + ":", 0xFFFFFFFF);
+          ui.End();
+          ui.BeginRow();
+            ui.SetColor(0x111111FF);
+            ui.SetBorder(0x555555FF);
+            ui.SetPadding(5, 5);
+            ui.SetDims(ui.DimPx(300), ui.DimAuto());
+            ui.MediaText("font.ui", redactor.file_create_input, 0xFFFFFFFF);
+          ui.End();
+        ui.End();
+      ui.End();
     }
 
     if (redactor.show_search) {
@@ -2622,6 +2802,8 @@ auto Redactor::Frame() -> SDL_AppResult
     if (this->editor_controller.IsDirty()) {
       this->unsaved_changes_exit = true;
       this->quit = false;
+    } else {
+      return SDL_APP_SUCCESS;
     }
   }
 

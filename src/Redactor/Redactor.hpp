@@ -128,14 +128,29 @@ struct Redactor
   IZ unsaved_file_index=0;
   bool unsaved_changes=false;
   bool unsaved_changes_exit=false;
-  bool context_menu_open=false;
   bool action_menu_open=false;
   IZ action_menu_selected=0;
   IZ action_menu_item_count=0;
   bool action_menu_execute=false;
   bool action_menu_hovered=false;
   char action_menu_search[128]={0};
+  bool context_menu_open=false;
   Vector2f context_menu_pos=Vector2f{0, 0};
+  U64 context_menu_target_hash=0;
+  std::string context_menu_target_path="";
+  
+  std::string clipboard_file_path;
+  
+  bool file_rename_popup_open=false;
+  std::string file_rename_target;
+  char file_rename_input[1024]={0};
+
+  bool file_remove_confirm_open=false;
+  std::string file_remove_target;
+
+  bool file_create_popup_open=false;
+  std::string file_create_target_dir;
+  char file_create_input[1024]={0};
 
   CmdBuf cmd_buf;
 
