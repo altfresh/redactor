@@ -40,7 +40,7 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
     ui.InsertGap(0, 10);
     ui.BeginRow();
       bool is_light = (redactor.config.theme == "light");
-      std::string light_label = is_light ? "[Light Mode]" : "Light Mode";
+      std::string light_label = is_light ? "[Light Mode (Experimental)]" : "Light Mode (Experimental)";
       std::string dark_label  = !is_light ? "[Dark Mode]" : "Dark Mode";
 
       if (Button(ui, light_label.c_str())) {
