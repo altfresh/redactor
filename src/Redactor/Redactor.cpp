@@ -297,6 +297,7 @@ static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr i
     if (ui.IsHovered() || selected) {
       ui.SetColor(0x444444FF);
     }
+    ui.SetPointerCursor();
     pressed = ui.IsClicked();
     ui.SetPadding(10, 10);
     ui.MediaImage(res_id, size, 0xCCCCCCFF);
@@ -319,6 +320,7 @@ static void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileT
   ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
   ui.BeginRow();
     ui.SetID(path);
+    ui.SetPointerCursor();
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
     ui.SetPadding(5, 2);
     ui.SetAlign(0.0f, 0.5f);
@@ -688,6 +690,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
         ui.SetID("search_clear_path");
+        ui.SetPointerCursor();
         ui.SetPadding(8, 2);
         if (ui.IsHovered()) {
           ui.SetColor(0x444444FF);
@@ -751,6 +754,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
           ui.SetID(item_id.data);
+          ui.SetPointerCursor();
           ui.SetPadding(4, 2);
           if (ui.IsHovered() || i == sv.selected_result) {
             ui.SetColor(0x444444FF);
@@ -894,8 +898,8 @@ void Redactor::DisplayFilePicker(UiBuilder &ui)
       ui.SetBorder(0x444444FF);
       if (ui.IsHovered()) {
         ui.SetColor(0x555555FF);
-        SDL_SetCursor(this->cursor_pointer);
       }
+      ui.SetPointerCursor();
       pressed = ui.IsClicked();
       ui.SetPadding(10, 5);
       ui.MediaText("font.ui", label, 0xCCCCCCFF);
@@ -995,8 +999,8 @@ void Redactor::DisplayFilePicker(UiBuilder &ui)
             ui.SetPadding(4, 4);
             if (ui.IsHovered()) {
               ui.SetColor(0x333333FF);
-              SDL_SetCursor(this->cursor_pointer);
             }
+            ui.SetPointerCursor();
             if (entry.is_dir) {
               ui.MediaImage("img.icons.expand", 16, 0xFFD700FF);
               ui.InsertGap(6, 6);
@@ -1248,6 +1252,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
     F32 mx = event.motion.x;
     F32 my = event.motion.y;
+    this->focus.EventMouseMove(mx, my);
 
     // Handle active drag
     if (this->dragging_sidebar) {
@@ -1298,7 +1303,15 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         && mx >= this->terminal_left_x && mx <= this->terminal_right_x
         && my >= this->terminal_edge_y && my <= this->terminal_bottom_y;
 
-      if (this->action_menu_open && this->action_menu_hovered) {
+      bool wants_pointer = false;
+      if (this->focus.hovered_element_hash != 0) {
+        FocusElement *hovered = this->focus.Get(this->focus.hovered_element_hash);
+        if (hovered && hovered->pointer_cursor) {
+          wants_pointer = true;
+        }
+      }
+
+      if (wants_pointer || (this->action_menu_open && this->action_menu_hovered)) {
         SDL_SetCursor(this->cursor_pointer);
       } else if (on_sidebar_edge) {
         SDL_SetCursor(this->cursor_ew_resize);
@@ -1310,8 +1323,6 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         SDL_SetCursor(this->cursor_default);
       }
     }
-
-    this->focus.EventMouseMove(event.motion.x, event.motion.y);
   }
 
   if (event.type == SDL_EVENT_MOUSE_WHEEL) {

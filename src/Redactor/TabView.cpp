@@ -37,6 +37,7 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
 
   ui.BeginRow();
     ui.SetID(i++);
+    ui.SetPointerCursor();
     bool is_hovered = ui.IsHovered();
     ui.SetDims(ui.DimAuto(), ui.DimProp(1.0f));
     ui.SetAlign(0, 0.5);
@@ -53,6 +54,7 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
     ui.MediaText("font.ui", "   ", text_c);
     ui.BeginRow();
       ui.SetID("close");
+      ui.SetPointerCursor();
       ui.SetPadding(2, 2);
       if (ui.IsHovered())
         ui.MediaImage("img.icons.close", 12, text_c);

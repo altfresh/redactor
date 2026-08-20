@@ -25,6 +25,7 @@ auto ContextMenu::AddButton(std::string_view label) -> bool
     ui.SetPadding(10, 2);
     ui.SetAlign(0, 0.5);
     ui.MediaText("font.ui", label, 0xCCCCCCFF);
+    ui.SetPointerCursor();
     if (ui.IsHovered())
       ui.SetColor(0x444444FF);
 

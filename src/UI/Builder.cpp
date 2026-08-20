@@ -198,6 +198,12 @@ auto UiBuilder::SetOverflow(UiOverflow x, UiOverflow y) -> void
   current->overflow_y = y;
 }
 
+auto UiBuilder::SetPointerCursor() -> void
+{
+  assert(current != nullptr);
+  this->focus->SetPointerCursor(this->current->hash, true);
+}
+
 bool UiBuilder::IsHovered()
 {
   return focus->IsHovered(current->hash);

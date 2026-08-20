@@ -71,6 +71,7 @@ void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect)
       elements[i].rect = actual;
       elements[i].clip_rect = clip_rect;
       elements[i].interactive = true;
+      elements[i].pointer_cursor = false;
       elements[i].life_count = 3;
       return;
     }
@@ -82,6 +83,14 @@ void FocusManager::SetInteractive(U64 hash, bool interactive)
   FocusElement *element = GetElement(this, hash);
   if (element) {
     element->interactive = interactive;
+  }
+}
+
+void FocusManager::SetPointerCursor(U64 hash, bool pointer_cursor)
+{
+  FocusElement *element = GetElement(this, hash);
+  if (element) {
+    element->pointer_cursor = pointer_cursor;
   }
 }
 

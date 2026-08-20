@@ -16,6 +16,7 @@ struct FocusElement
   Rect rect;
   Rect clip_rect;
   bool interactive;
+  bool pointer_cursor;
   Vector2f scroll;
   ScrollDirection scroll_direction;
 };
@@ -37,6 +38,7 @@ struct FocusManager
   
   void SetScrollDirection(U64 hash, ScrollDirection direction);
   void SetInteractive(U64 hash, bool interactive);
+  void SetPointerCursor(U64 hash, bool pointer_cursor);
   void AddElement(U64 hash, Rect rect, Rect clip_rect);
   void EventMouseMove(int x, int y);
   void EventMouseDown();

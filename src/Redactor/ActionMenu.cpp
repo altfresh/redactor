@@ -30,6 +30,7 @@ auto ActionMenu::PutAction(std::string_view label, std::function<void()> callbac
   ui.SetAlign(0.5, 0.5);
   ui.SetDims(ui.DimProp(1), ui.DimAuto());
   bool hovered = ui.IsHovered();
+  ui.SetPointerCursor();
   if (is_selected || hovered) {
     ui.SetColor(0x555555FF);
   } else {

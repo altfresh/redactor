@@ -107,6 +107,7 @@ struct UiBuilder
   auto SetBorder(Rgba color) -> void;
   auto SetColor(Rgba color) -> void;
   auto SetOverflow(UiOverflow x, UiOverflow y) -> void;
+  auto SetPointerCursor() -> void;
   auto InsertGap(F32 w, F32 h) -> void;
 
   // Focus

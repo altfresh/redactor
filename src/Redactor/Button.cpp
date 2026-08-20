@@ -11,6 +11,7 @@ bool Button(UiBuilder &ui, std::string_view id)
     if (ui.IsHovered()) {
       ui.SetColor(0x444444FF);
     }
+    ui.SetPointerCursor();
     pressed = ui.IsClicked();
     ui.SetPadding(10, 2);
     ui.MediaText("font.ui", id, 0xCCCCCCFF);
