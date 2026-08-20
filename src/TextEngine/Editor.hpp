@@ -11,7 +11,10 @@
 #include "Gfx/ResourcePack.hpp"
 #include "Ext/Treesitter.hpp"
 #include "TableView.hpp"
+#include "TextEngine/FoldDetector.hpp"
+#include "MdTableParser.hpp"
 #include <chrono>
+#include <set>
 
 struct EditorFileTarget
 {
@@ -35,13 +38,20 @@ struct Editor
   EditorFileTarget file_target;
   TableView *table_view=nullptr;
   bool is_table;
+  bool is_markdown=false; // set for .md / .markdown files
+  std::vector<MdTableBlock> md_tables;
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;
   bool is_selecting=false;
   bool word_wrap=false;
 
+  // Code folding
+  std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
+  std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
+
   TreeSitter ts;
+  TreeSitter *ts_inline = nullptr; // non-null only for markdown files
   LspService &lsp_service;
   HighlightScopes &hl;
   Rect cursor_rect;

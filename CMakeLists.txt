@@ -20,30 +20,49 @@ endfunction()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_EXPORT_COMPILE_COMMANDS 1)
 
+if(EMSCRIPTEN)
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries for Emscripten" FORCE)
+endif()
+
+option(REDACTOR_USE_ASAN "Enable Address and Undefined Behavior Sanitizers" OFF)
+
+if(REDACTOR_USE_ASAN)
+  add_compile_options(-fsanitize=address,undefined -g -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/xdiff EXCLUDE_FROM_ALL)
 
-# SDL3, SDL3_ttf, SDL3_image: use system packages or fallback to vendored
-find_package(SDL3 CONFIG)
-find_package(SDL3_ttf CONFIG)
-find_package(SDL3_image CONFIG)
+# SDL3, SDL3_ttf, SDL3_image: use Emscripten ports or system/vendored packages
+if(EMSCRIPTEN)
+  # Use Emscripten ports for SDL3 and SDL3_ttf.
+  # SDL3_image has no Emscripten port; use SDL3 built-in image loading.
+  add_compile_options(-sUSE_SDL=3 -sUSE_SDL_TTF=3)
+  add_link_options(-sUSE_SDL=3 -sUSE_SDL_TTF=3)
+else()
+  # SDL3, SDL3_ttf, SDL3_image: use system packages or fallback to vendored
+  find_package(SDL3 CONFIG)
+  find_package(SDL3_ttf CONFIG)
+  find_package(SDL3_image CONFIG)
 
-if(NOT SDL3_FOUND)
-  add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
-endif()
-if(NOT SDL3_ttf_FOUND)
-  set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
-  add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
-endif()
-if(NOT SDL3_image_FOUND)
-  set(SDLIMAGE_VENDORED ON CACHE BOOL "" FORCE)
-  set(SDLIMAGE_AVIF OFF CACHE BOOL "" FORCE)
-  set(SDLIMAGE_BMP OFF CACHE BOOL "" FORCE)
-  set(SDLIMAGE_JPEG OFF CACHE BOOL "" FORCE)
-  set(SDLIMAGE_WEBP OFF CACHE BOOL "" FORCE)
-  add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
+  if(NOT SDL3_FOUND)
+    add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
+  endif()
+  if(NOT SDL3_ttf_FOUND)
+    set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
+    add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
+  endif()
+  if(NOT SDL3_image_FOUND)
+    set(SDLIMAGE_VENDORED ON CACHE BOOL "" FORCE)
+    set(SDLIMAGE_AVIF OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_BMP OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_JPEG OFF CACHE BOOL "" FORCE)
+    set(SDLIMAGE_WEBP OFF CACHE BOOL "" FORCE)
+    add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
+  endif()
 endif()
 
 add_library(cJSON STATIC
@@ -65,8 +84,22 @@ target_include_directories(tree-sitter-html PRIVATE
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
-add_library(sqlite3 STATIC
-  vendored/sqlite/sqlite3.c)
+find_package(SQLite3 QUIET)
+if(SQLite3_FOUND AND NOT EMSCRIPTEN)
+  add_library(sqlite3 ALIAS SQLite::SQLite3)
+else()
+  include(FetchContent)
+  FetchContent_Declare(
+    sqlite3_amalgamation
+    URL https://www.sqlite.org/2024/sqlite-amalgamation-3450300.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  FetchContent_MakeAvailable(sqlite3_amalgamation)
+  add_library(sqlite3 STATIC
+    ${sqlite3_amalgamation_SOURCE_DIR}/sqlite3.c)
+  target_include_directories(sqlite3 PUBLIC
+    ${sqlite3_amalgamation_SOURCE_DIR})
+endif()
 
 set(SOURCES
   src/Boot/Boot_Redactor.cpp
@@ -84,7 +117,6 @@ set(SOURCES
 
 if(EMSCRIPTEN)
   set(CMAKE_EXECUTABLE_SUFFIX ".html")
-  set(CMAKE_EXECUTABLE_SUFFIX ".html" CACHE STRING "" FORCE)
 endif()
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
@@ -110,9 +142,14 @@ elseif (USE_TSAN)
   target_link_options(${PROJECT_NAME} PRIVATE -fsanitize=thread)
 endif()
 
+option(REDACTOR_FULLSCREEN_WEB "Render full application filling browser viewport" ON)
+
 if(EMSCRIPTEN)
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../assets@assets")
-  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ../redactor.toml@redactor.toml")
+  if(REDACTOR_FULLSCREEN_WEB)
+    target_link_options(${PROJECT_NAME} PRIVATE "--shell-file" "${CMAKE_SOURCE_DIR}/misc/shell_web.html")
+  endif()
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/assets@/assets")
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/redactor.toml@/redactor.toml")
 else()
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink
@@ -132,10 +169,13 @@ else()
   )
 endif()
 
-set(COMMON_LIBRARIES
-  SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-html cJSON xdiff sqlite3)
-
-if(WIN32)
+if(EMSCRIPTEN)
+  set(COMMON_LIBRARIES m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff sqlite3)
+  target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
+  target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
+elseif(WIN32)
+  set(COMMON_LIBRARIES
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff sqlite3)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -143,6 +183,8 @@ if(WIN32)
   x_copy_file($<TARGET_FILE:tree-sitter-markdown> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
+  set(COMMON_LIBRARIES
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html cJSON xdiff sqlite3)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 
@@ -168,6 +210,9 @@ add_executable(unit_tests
   src/TextEngine/DiffVis.cpp
   src/TextEngine/Segmenter.cpp
   src/TextEngine/TextEngine.cpp
+  src/TextEngine/FoldDetector.cpp
+  src/TextEngine/MdTableParser.cpp
+  src/Structures/StringTable.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src

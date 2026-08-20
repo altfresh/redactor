@@ -57,15 +57,17 @@ auto _OpenDir(FileTree &tree, FileTree::ID parent_id, std::string_view path) -> 
 
   FileTree::ID my_id = _AddNode(tree, parent_id, path, true);
 
-  std::vector<FS::Entry> list = FS::ListDir(path);
-  for (auto &entry : list) {
-    FileTree::ID node;
-    
-    if (entry.is_dir) {
-      _OpenDir(tree, my_id, std::move(entry.path));
-    } else {
-      _AddNode(tree, my_id, std::move(entry.path), false);
+  try {
+    std::vector<FS::Entry> list = FS::ListDir(path);
+    for (auto &entry : list) {
+      if (entry.is_dir) {
+        _OpenDir(tree, my_id, std::move(entry.path));
+      } else {
+        _AddNode(tree, my_id, std::move(entry.path), false);
+      }
     }
+  } catch (const std::exception &e) {
+    Doctor::LogError("Failed listing directory %s: %s", std::string(path).c_str(), e.what());
   }
 
   return my_id;
@@ -75,6 +77,9 @@ FileTree::FileTree(std::string_view path)
 {
   this->root_path = std::string(path);
   root = _OpenDir(*this, 0, path);
+  if (auto *r = GetRoot()) {
+    r->is_open = true;
+  }
   Doctor::LogInfo("Indexing finished: %d entries", (int)nodes.size());
 }
 

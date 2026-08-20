@@ -3,6 +3,7 @@
 #include "Gfx/ResourcePack.hpp"
 #include "TextEngine/Editor.hpp"
 #include "CrashRecovery.hpp"
+#include <filesystem>
 
 void EditorController::SetResources(ResourcePack &res)
 {
@@ -14,12 +15,18 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
   if (path.empty()) {
     editors.push_back(std::make_unique<Editor>(lsp, hl, *res));
   } else {
+    std::error_code ec;
+    std::filesystem::path abs_target = std::filesystem::absolute(path, ec);
+
     IZ i=0;
     for (auto& editor : editors) {
-      if (editor.get()->file_target.is_file && editor.get()->file_target.filename == path) {
-        this->selected_editor = i;
-        editor->Focus();
-        return;
+      if (editor.get()->file_target.is_file) {
+        std::filesystem::path abs_existing = std::filesystem::absolute(editor.get()->file_target.filename, ec);
+        if (editor.get()->file_target.filename == path || (!abs_target.empty() && abs_existing == abs_target)) {
+          this->selected_editor = i;
+          editor->Focus();
+          return;
+        }
       }
       i++;
     }

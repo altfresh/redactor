@@ -456,4 +456,21 @@ auto Buffer::CursorToByteOffset(BufferCurs cursor) const -> U64
   return offset;
 }
 
+auto Buffer::ByteOffsetToCursor(U64 byte_offset) const -> BufferCurs
+{
+  if (line_count == 0) return {};
 
+  U64 accumulated = 0;
+  for (int i = 0; i < (int)line_count; i++) {
+    U64 line_bytes = lines[i].size + 1; // +1 for '\n'
+    if (accumulated + line_bytes > byte_offset || i == (int)line_count - 1) {
+      U64 col_byte = byte_offset - accumulated;
+      if (col_byte > lines[i].size) col_byte = lines[i].size;
+      return { i, (int)col_byte };
+    }
+    accumulated += line_bytes;
+  }
+  // Past end
+  int last = (int)line_count - 1;
+  return { last, (int)lines[last].length };
+}

@@ -1,9 +1,11 @@
 #include "TextEngine.hpp"
+#include "TextEngine/MdTableParser.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
 #include <optional>
 #include <cassert>
 #include <cmath>
+#include <unordered_map>
 
 #define LINE_HEIGHT_SCALE   1.5
 #define LINE_NUMBER_PADDING 10
@@ -48,6 +50,47 @@ Vector2f GetTextSize(ResourcePack &res, std::string_view font_id, std::string_vi
   TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
   return {(float)w, TTF_GetFontSize(font)};
 }
+
+#include "TextEngine/FoldDetector.hpp"
+#include <set>
+
+// Returns true if `line` is inside a collapsed fold (i.e. should be hidden).
+// The start_line of a fold is always visible (it shows the chevron + first line).
+static bool IsLineFolded(const TextViewInfo &info, I32 line)
+{
+  if (!info.fold_ranges || !info.folded_lines) return false;
+  for (const auto &fr : *info.fold_ranges) {
+    if (info.folded_lines->count(fr.start_line) && line > fr.start_line && line <= fr.end_line)
+      return true;
+  }
+  return false;
+}
+
+// Returns true if line is the start_line of a foldable block
+static bool IsFoldStart(const TextViewInfo &info, I32 line)
+{
+  if (!info.fold_ranges) return false;
+  for (const auto &fr : *info.fold_ranges)
+    if (fr.start_line == line) return true;
+  return false;
+}
+
+// Returns the number of lines hidden above `line` due to active folds.
+// Used to compute correct visual Y offsets.
+static I32 HiddenLinesBefore(const TextViewInfo &info, I32 line)
+{
+  if (!info.fold_ranges || !info.folded_lines) return 0;
+  I32 hidden = 0;
+  for (const auto &fr : *info.fold_ranges) {
+    if (!info.folded_lines->count(fr.start_line)) continue;
+    if (fr.end_line < line)
+      hidden += fr.end_line - fr.start_line; // lines fr.start+1 to fr.end are hidden
+    else if (fr.start_line < line)
+      hidden += line - fr.start_line - 1;
+  }
+  return hidden;
+}
+
 
 static void GetVisibleLines(
   ResourcePack &res,
@@ -303,6 +346,172 @@ auto GetPretextSize(std::string_view font_id, ResourcePack &res, Buffer &buf, Bu
   return GetTextSize(res, font_id, text_before);
 }
 
+// Measure column widths for an embedded MD table
+static auto MdTableMeasureCols(
+  const MdTableBlock &block,
+  ResourcePack &res,
+  std::string_view font_id,
+  F32 cell_pad) -> std::vector<F32>
+{
+  std::vector<F32> col_widths(block.table.cols, 0.0f);
+  for (int row = 0; row < block.table.rows; row++) {
+    for (int col = 0; col < block.table.cols; col++) {
+      std::string val = block.table.Get(col, row);
+      F32 w = GetTextSize(res, font_id, val).x + cell_pad * 2;
+      if (w > col_widths[col]) col_widths[col] = w;
+    }
+  }
+  return col_widths;
+}
+
+// Draw an embedded MD table starting at (x, y) within the text clip area
+static auto DrawMdTable(
+  GfxBuilder &gfx,
+  ResourcePack &res,
+  std::string_view font_id,
+  const MdTableBlock &block,
+  F32 x,
+  F32 y,
+  F32 line_height) -> void
+{
+  const F32 cell_pad        = 8.0f;
+  const Rgba col_border     = 0x444444FF;
+  const Rgba col_header_bg  = 0x2A3A4AFF;
+  const Rgba col_cell_bg    = 0x1E2A34FF;
+  const Rgba col_alt_bg     = 0x223040FF;
+  const Rgba col_header_txt = 0xFFFFFFFF;
+  const Rgba col_cell_txt   = 0xEEEEEEFF;
+
+  auto col_widths = MdTableMeasureCols(block, res, font_id, cell_pad);
+  F32 row_h = line_height;
+
+  for (int row = 0; row < block.table.rows; row++) {
+    bool is_header = (row == 0);
+    F32 cx = x;
+    F32 cy = y + row * row_h;
+
+    for (int col = 0; col < block.table.cols; col++) {
+      F32 cw = col_widths[col];
+      Rect cell_rect = { cx, cy, cw, row_h };
+
+      if (is_header) {
+        gfx.AddRect(col_header_bg, cell_rect);
+      } else if (row % 2 == 0) {
+        gfx.AddRect(col_cell_bg, cell_rect);
+      } else {
+        gfx.AddRect(col_alt_bg, cell_rect);
+      }
+      gfx.AddRectLine(col_border, cell_rect);
+
+      std::string val = block.table.Get(col, row);
+      Rect text_rect = { cx + cell_pad, cy, cw - cell_pad * 2, row_h };
+      DrawTextAligned(gfx, res, font_id, val,
+        is_header ? col_header_txt : col_cell_txt,
+        text_rect, 0.0f, 0.5f);
+
+      cx += cw;
+    }
+  }
+}
+
+// Detects markdown line decoration type from segment colors for rich rendering
+enum class MdLineDecor {
+  NONE,
+  HEADING,
+  BLOCKQUOTE,
+  CODE_BLOCK,
+  THEMATIC_BREAK,
+};
+
+static auto DetectMdLineDecor(
+  const TextViewInfo &info,
+  I32 line) -> MdLineDecor
+{
+  if (!info.is_markdown || line >= (I32)info.lines.size()) return MdLineDecor::NONE;
+
+  const TextLine &tl = info.lines[line];
+  if (tl.segments.empty()) return MdLineDecor::NONE;
+
+  Rgba first_color = tl.segments[0].color;
+
+  // Check scope IDs by looking up known scopes
+  Rgba title_color   = info.hl.GetOr(info.hl.Map("editor.scope.text.title"),        {0xFF7777FF}).color;
+  Rgba punct_color   = info.hl.GetOr(info.hl.Map("editor.scope.punctuation.special"), {0xFF77FFFF}).color;
+  Rgba literal_color = info.hl.GetOr(info.hl.Map("editor.scope.text.literal"),      {0x75e15cFF}).color;
+  Rgba delim_color   = info.hl.GetOr(info.hl.Map("editor.scope.punctuation.delimiter"), {0x888888FF}).color;
+
+  // Headings: first segment is title text color
+  if (first_color == title_color) return MdLineDecor::HEADING;
+
+  // Thematic break: entire line is punctuation.special
+  if (first_color == punct_color) {
+    // Check if the raw line content is all dashes/stars/underscores (thematic break)
+    int len = info.buffer.LineLength(line);
+    if (len >= 3) {
+      bool all_hr = true;
+      int ch0 = info.buffer.GetChar({line, 0});
+      for (int c = 0; c < len; c++) {
+        int ch = info.buffer.GetChar({line, c});
+        if (ch != ch0 && ch != ' ') { all_hr = false; break; }
+        if (ch != '-' && ch != '*' && ch != '_' && ch != ' ') { all_hr = false; break; }
+      }
+      if (all_hr && (ch0 == '-' || ch0 == '*' || ch0 == '_'))
+        return MdLineDecor::THEMATIC_BREAK;
+    }
+  }
+
+  // Blockquote: first char is '>' and punct_color
+  if (first_color == punct_color) {
+    if (info.buffer.GetChar({line, 0}) == '>')
+      return MdLineDecor::BLOCKQUOTE;
+  }
+
+  // Code block: literal color or delimiter
+  if (first_color == literal_color || first_color == delim_color) {
+    // check first char to distinguish fenced (backtick/tilde) vs indented
+    int ch = info.buffer.LineLength(line) > 0 ? info.buffer.GetChar({line, 0}) : 0;
+    if (ch == '`' || ch == '~' || ch == ' ' || ch == '\t')
+      return MdLineDecor::CODE_BLOCK;
+  }
+
+  return MdLineDecor::NONE;
+}
+
+// Draw rich markdown line decoration (background, left bar, etc.)
+static auto DrawMdLineDecor(
+  GfxBuilder &gfx,
+  MdLineDecor decor,
+  Rect line_rect,
+  F32 text_area_x) -> void
+{
+  switch (decor) {
+  case MdLineDecor::HEADING:
+    // Amber left accent bar
+    gfx.AddRect(0xFF7777AA, {text_area_x, line_rect.y, 3, line_rect.h});
+    // Subtle heading background
+    gfx.AddRect(0xFF777716, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
+    break;
+  case MdLineDecor::BLOCKQUOTE:
+    // Amber left bar
+    gfx.AddRect(0xFFAA33FF, {text_area_x, line_rect.y, 3, line_rect.h});
+    // Tinted background
+    gfx.AddRect(0xFFAA3318, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
+    break;
+  case MdLineDecor::CODE_BLOCK:
+    // Subtle dark background
+    gfx.AddRect(0x00000044, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
+    // Left border
+    gfx.AddRect(0x75e15C88, {text_area_x, line_rect.y, 2, line_rect.h});
+    break;
+  case MdLineDecor::THEMATIC_BREAK:
+    // Draw nothing for the text, draw a full-width separator line instead
+    gfx.AddRect(0xFFFFFF33, {line_rect.x, line_rect.y + line_rect.h * 0.5f - 1, line_rect.w, 2});
+    break;
+  default:
+    break;
+  }
+}
+
 void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 {
   auto orig_cursor_a = cursor_a;
@@ -329,16 +538,49 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   gfx.AddRect(style_current_line.color, {view_box.x, cur.y, view_box.w, cur.h});
 
   if (!word_wrap) {
+    I32 visual_row = 0; // counts only visible lines from line_from
+    // Build line->table-block index for O(1) lookup
+    // md_line_map[l] = index into md_tables, or -1 if not a table line
+    // This avoids O(N*T) work in the loop
+    std::unordered_map<I32, int> md_line_map;
+    if (md_tables) {
+      for (int ti = 0; ti < (int)md_tables->size(); ti++) {
+        const auto &tb = (*md_tables)[ti];
+        for (int tl = tb.start_line; tl <= tb.end_line; tl++) {
+          md_line_map[tl] = ti;
+        }
+      }
+    }
+
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
+      if (IsLineFolded(*this, l)) continue;
+      // Skip non-start table lines in gutter
+      auto it = md_line_map.find(l);
+      if (it != md_line_map.end()) {
+        const auto &tb = (*md_tables)[it->second];
+        if (l != tb.start_line) continue;
+      }
+
       F32 x = this->view_box.x + LINE_NUMBER_PADDING;
-      F32 y = (l - draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
+      F32 y = visual_row * draw_info.line_height + draw_info.offset_y + this->view_box.y;
       F32 w = draw_info.number_w;
       F32 h = draw_info.line_height;
 
       char line_num_buf[32];
       SDL_itoa(l + 1, line_num_buf, 10);
-
       DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
+
+      // Draw fold chevron if this line starts a foldable block
+      if (IsFoldStart(*this, l)) {
+        bool is_folded = fold_ranges && folded_lines && folded_lines->count(l);
+        const char *chevron = is_folded ? "\xe2\x96\xb8" : "\xe2\x96\xbe"; // ▸ or ▾
+        Rgba chevron_color = is_folded ? 0xFFAA44FF : 0x888888FF;
+        // Draw chevron to the right of the line number
+        F32 cx = x + w + 2;
+        DrawTextAligned(gfx, res, this->font_id, chevron, chevron_color, {cx, y, h, h}, 0.5, 0.5);
+      }
+
+      visual_row++;
     }
   } else {
     auto rows = BuildWrapRows(*this, res, draw_info.text_view_box.w, draw_info.line_height);
@@ -370,9 +612,36 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   gfx.BeginClip(draw_info.text_view_box);
 
   if (!word_wrap) {
+    // Selection highlights — skip hidden lines
+    I32 vr = 0;
+    // Build md_line_map for text area too
+    std::unordered_map<I32, int> md_line_map;
+    if (md_tables) {
+      for (int ti = 0; ti < (int)md_tables->size(); ti++) {
+        const auto &tb = (*md_tables)[ti];
+        for (int tl = tb.start_line; tl <= tb.end_line; tl++) {
+          md_line_map[tl] = ti;
+        }
+      }
+    }
+
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
-      F32 y = (l - draw_info.line_from) * draw_info.line_height + draw_info.offset_y + this->view_box.y;
+      if (IsLineFolded(*this, l)) continue;
+      F32 y = vr * draw_info.line_height + draw_info.offset_y + this->view_box.y;
       F32 h = draw_info.line_height;
+
+      // Check if this line belongs to a table block
+      auto it = md_line_map.find(l);
+      if (it != md_line_map.end()) {
+        const auto &tb = (*md_tables)[it->second];
+        if (l == tb.start_line) {
+          // Draw the whole table here
+          F32 table_x = draw_info.text_view_box.x - scroll_x;
+          DrawMdTable(gfx, res, font_id, tb, table_x, y, draw_info.line_height);
+        }
+        // Skip raw rendering for all table lines
+        continue;
+      }
 
       // Selection highlights
       if (l == cursor_a.line && l == cursor_b.line) {
@@ -391,37 +660,57 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       } else if (l > cursor_a.line && l < cursor_b.line) {
         gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
       }
+      vr++;
     }
 
+    // Text segments — skip hidden lines
+    vr = 0;
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
-      if (l >= (I32)this->lines.size()) {
-        break;
-      }
+      if (l >= (I32)this->lines.size()) break;
+      if (IsLineFolded(*this, l)) continue;
+
+      // Skip table lines for raw text rendering
+      if (md_line_map.count(l)) continue;
 
       F32 x = 0;
-      F32 y = (l - draw_info.line_from) * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
+      F32 y = vr * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
       F32 w = draw_info.text_view_box.w;
       F32 h = draw_info.line_height;
       Rect line_rect = {draw_info.text_view_box.x - this->scroll_x, y, w, h};
 
       const TextLine &line = this->lines[l];
       switch (line.style) {
-      case TextLine::Style::ADDED:
-        gfx.AddRect(0x00FF0033, line_rect);
-        break;
-      case TextLine::Style::REMOVED:
-        gfx.AddRect(0xFF000033, line_rect);
-        break;
-      case TextLine::Style::FILE:
-        gfx.AddRect(0x0055FF33, line_rect);
-        break;
-      default:
-        break;
+      case TextLine::Style::ADDED:   gfx.AddRect(0x00FF0033, line_rect); break;
+      case TextLine::Style::REMOVED: gfx.AddRect(0xFF000033, line_rect); break;
+      case TextLine::Style::FILE:    gfx.AddRect(0x0055FF33, line_rect); break;
+      default: break;
       }
+
+      // Rich markdown decorations (blockquote bar, code bg, heading accent, HR)
+      MdLineDecor md_decor = DetectMdLineDecor(*this, l);
+      DrawMdLineDecor(gfx, md_decor, line_rect, draw_info.text_view_box.x);
+
+      // Skip raw text for thematic break (replaced by the HR line above)
+      if (md_decor == MdLineDecor::THEMATIC_BREAK) continue;
 
       for (auto &seg : line.segments) {
         x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
       }
+
+      // If this line is a fold start that is collapsed, draw a placeholder
+      if (fold_ranges && folded_lines && folded_lines->count(l)) {
+        for (const auto &fr : *fold_ranges) {
+          if (fr.start_line == l) {
+            char placeholder[64];
+            snprintf(placeholder, sizeof(placeholder), "  … %d lines", fr.end_line - fr.start_line);
+            F32 px = draw_info.text_view_box.x - this->scroll_x + x;
+            DrawTextAligned(gfx, res, this->font_id, placeholder, 0x888888FF, {px, y, w, h}, 0.0, 0.5);
+            break;
+          }
+        }
+      }
+
+      vr++;
     }
   } else {
     auto rows = BuildWrapRows(*this, res, draw_info.text_view_box.w, draw_info.line_height);

@@ -4,11 +4,39 @@
 #include "Terminal/TermColor.hpp"
 #include <cassert>
 
+// Scroll the scroll region up by one line (used for LF at bottom margin)
 static
-void _VtTrimLine(VtWindow &self)
+void _VtScrollRegionUp(VtWindow &self)
 {
-  self.screen.erase(self.screen.begin(), self.screen.begin()+self.screen_size.x);
-  self.screen.resize(self.screen_size.x*self.screen_size.y);
+  I64 w = self.screen_size.x;
+  // Erase top row of region; rows below it shift up in the vector
+  self.screen.erase(self.screen.begin() + self.scroll_top * w,
+                    self.screen.begin() + (self.scroll_top + 1) * w);
+  // Insert blank row at the bottom of the region (now at index scroll_bottom*w after the erase)
+  self.screen.insert(self.screen.begin() + self.scroll_bottom * w,
+                     w, VtWindow::Cell{});
+}
+
+// Scroll the scroll region down by one line (used for reverse-index at top margin)
+static
+void _VtScrollRegionDown(VtWindow &self)
+{
+  I64 w = self.screen_size.x;
+  // Erase bottom row of region; rows above it stay, rows below shift up
+  self.screen.erase(self.screen.begin() + self.scroll_bottom * w,
+                    self.screen.begin() + (self.scroll_bottom + 1) * w);
+  // Insert blank row at the top of the region
+  self.screen.insert(self.screen.begin() + self.scroll_top * w,
+                     w, VtWindow::Cell{});
+}
+
+static
+Rune _DecodeUtf8(const U8 *buf, int len)
+{
+  if (len == 1) return buf[0];
+  if (len == 2) return ((buf[0] & 0x1F) << 6)  | (buf[1] & 0x3F);
+  if (len == 3) return ((buf[0] & 0x0F) << 12) | ((buf[1] & 0x3F) << 6)  | (buf[2] & 0x3F);
+  return         ((buf[0] & 0x07) << 18) | ((buf[1] & 0x3F) << 12) | ((buf[2] & 0x3F) << 6) | (buf[3] & 0x3F);
 }
 
 static
@@ -61,10 +89,10 @@ void _VtFlush(VtWindow &self)
 
   for (auto byte : self.feed) {
     if (byte == '\n') {
-      self.cursor.y++;
-      if (self.cursor.y == self.screen_size.y) {
-        _VtTrimLine(self);
-        self.cursor.y--;
+      if (self.cursor.y == self.scroll_bottom) {
+        _VtScrollRegionUp(self);
+      } else {
+        self.cursor.y = Math::Min<I64>(self.cursor.y + 1, self.screen_size.y - 1);
       }
     } else if (byte == '\r') {
       self.cursor.x = 0;
@@ -96,6 +124,8 @@ void _VtClearScreen(VtWindow &self)
   for (auto &c : self.screen) {
     c = {};
   }
+  self.scroll_top = 0;
+  self.scroll_bottom = self.screen_size.y - 1;
   self.cursor = {0, 0};
 }
 
@@ -169,6 +199,32 @@ void _VtRespondF(VtWindow &self, const char *response, ...)
 static
 void _VtFeed(VtWindow &self, U8 byte)
 {
+  // UTF-8 multi-byte sequence accumulation (only in IDLE state)
+  if (self.state.kind == VtState::Kind::IDLE) {
+    if (self.utf8_pos > 0) {
+      if ((byte & 0xC0) == 0x80) { // continuation byte
+        self.utf8_buf[self.utf8_pos++] = byte;
+        if (self.utf8_pos == self.utf8_len) {
+          Rune r = _DecodeUtf8(self.utf8_buf, self.utf8_len);
+          _VtSetCell(self, self.cursor, r);
+          self.cursor.x += 1;
+          self.utf8_pos = 0;
+          self.utf8_len = 0;
+        }
+        return;
+      }
+      // Invalid continuation — reset and fall through
+      self.utf8_pos = 0;
+      self.utf8_len = 0;
+    }
+    if (byte >= 0xC2 && byte <= 0xF4) { // multi-byte start
+      self.utf8_buf[0] = byte;
+      self.utf8_pos = 1;
+      self.utf8_len = (byte < 0xE0) ? 2 : (byte < 0xF0) ? 3 : 4;
+      return;
+    }
+  }
+
   self.feed.push_back(byte);
 
   switch (self.state.kind) {
@@ -199,12 +255,10 @@ void _VtFeed(VtWindow &self, U8 byte)
       if (self.cursor.y >= self.screen_size.y) self.cursor.y = self.screen_size.y - 1;
       _VtReset(self);
     } else if (byte == 'M') { // Reverse Index (scroll up or move cursor up)
-      if (self.cursor.y > 0) {
+      if (self.cursor.y == self.scroll_top) {
+        _VtScrollRegionDown(self);
+      } else if (self.cursor.y > 0) {
         self.cursor.y--;
-      } else {
-        // scroll down screen
-        self.screen.insert(self.screen.begin(), self.screen_size.x, VtWindow::Cell{});
-        self.screen.resize(self.screen_size.x * self.screen_size.y);
       }
       _VtReset(self);
     } else if (byte == '\\') {
@@ -263,6 +317,10 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.state.nums_i++;
     } else if (byte == '?') {
       self.state.is_private = true;
+    } else if (byte == '>') {
+      self.state.is_gt = true;
+    } else if (byte >= 0x20 && byte <= 0x2F) {
+      self.state.intermediate = byte; // e.g. SP before q in DECSCUSR
     } else if (byte >= 'A' && byte <= 'D') {
       const Vector2i DIRS[4] = {
         {0, -1},
@@ -439,6 +497,10 @@ void _VtFeed(VtWindow &self, U8 byte)
           }
         } else if (self.state.n == 2004) { /* Bracketed paste mode on */
           self.bracketed_paste = true;
+        } else if (self.state.n == 1000 || self.state.n == 1002) { /* Mouse reporting on */
+          self.mouse_reporting = true;
+        } else if (self.state.n == 1006) { /* SGR extended mouse on */
+          self.mouse_sgr = true;
         }
       }
       _VtReset(self);
@@ -454,14 +516,31 @@ void _VtFeed(VtWindow &self, U8 byte)
           }
         } else if (self.state.n == 2004) { /* Bracketed paste mode off */
           self.bracketed_paste = false;
+        } else if (self.state.n == 1000 || self.state.n == 1002) { /* Mouse reporting off */
+          self.mouse_reporting = false;
+        } else if (self.state.n == 1006) { /* SGR extended mouse off */
+          self.mouse_sgr = false;
         }
       }
+      _VtReset(self);
+    } else if (byte == 'q') {
+      /* DECSCUSR — cursor style (CSI Ps SP q); just acknowledge, ignore shape */
       _VtReset(self);
     } else if (byte == 't') {
       /* TODO: Window management */
       _VtReset(self);
-    }  else if (byte == 'r') {
-      /* TODO: Scrolling region */
+    } else if (byte == 'r') { /* DECSTBM — Set Top and Bottom Margins */
+      if (!self.state.is_private) {
+        I64 top = (self.state.n == 0) ? 1 : self.state.n;
+        I64 bot = (self.state.m == 0) ? self.screen_size.y : self.state.m;
+        top = Math::Clamp<I64>(top - 1, 0, self.screen_size.y - 1);
+        bot = Math::Clamp<I64>(bot - 1, 0, self.screen_size.y - 1);
+        if (top < bot) {
+          self.scroll_top = top;
+          self.scroll_bottom = bot;
+        }
+        self.cursor = {0, 0};
+      }
       _VtReset(self);
     } else if (byte == 'L') { /* Insert Line */
       if (self.state.n == 0) self.state.n = 1;
@@ -475,8 +554,13 @@ void _VtFeed(VtWindow &self, U8 byte)
       }
       _VtReset(self);
     } else if (byte == 'c') { /* Device Attributes (DA) */
-      // Respond as VT100 / VT220: CSI ? 1 ; 2 c
-      _VtRespondF(self, "\x1b[?1;2c");
+      if (self.state.is_gt) {
+        /* Secondary DA (CSI > c) — respond as xterm */
+        _VtRespondF(self, "\x1b[>41;0;0c");
+      } else {
+        /* Primary DA — respond as VT100 / VT220: CSI ? 1 ; 2 c */
+        _VtRespondF(self, "\x1b[?1;2c");
+      }
       _VtReset(self);
     } else if (byte == 'n') { /* Device Status Report (DSR) */
       switch (self.state.n) {
@@ -504,6 +588,8 @@ VtWindow::VtWindow(I16 width, I16 height)
   Doctor::LogInfo("Creating VtWindow: %dx%d", (int)width, (int)height);
   this->screen_size = {width, height};
   this->screen.resize(width*height);
+  this->scroll_top = 0;
+  this->scroll_bottom = height > 0 ? height - 1 : 0;
 }
 
 auto VtWindow::Write(std::span<U8> bytes) -> void
@@ -523,12 +609,22 @@ void VtWindow::Resize(I16 width, I16 height)
       new_screen[x+y*width] = this->screen[x+y*this->screen_size.x];
     }
 
+  // If the scroll region covered the full old screen, expand it to the new full screen
+  bool was_full = (this->scroll_bottom == this->screen_size.y - 1);
   this->screen_size = {width, height};
   if (width > 0 && height > 0) {
     this->cursor.x = Math::Clamp<I64>(this->cursor.x, 0, width - 1);
     this->cursor.y = Math::Clamp<I64>(this->cursor.y, 0, height - 1);
+    if (was_full) {
+      this->scroll_bottom = height - 1;
+    } else {
+      this->scroll_bottom = Math::Clamp<I64>(this->scroll_bottom, 0, height - 1);
+    }
+    this->scroll_top = Math::Clamp<I64>(this->scroll_top, 0, this->scroll_bottom);
   } else {
     this->cursor = {0, 0};
+    this->scroll_top = 0;
+    this->scroll_bottom = 0;
   }
   this->screen = new_screen;
 }

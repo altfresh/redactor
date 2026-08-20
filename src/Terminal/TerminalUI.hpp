@@ -9,6 +9,7 @@
 struct TerminalUI
 {
   Rect m_viewport;
+  Vector2f m_chr_dims = {8, 16};
   Teletype m_tty;
   VtWindow m_vt;
   TermColorscheme colorscheme;

@@ -5,6 +5,9 @@
 #include "Gfx/ResourcePack.hpp"
 #include "Gfx/Graphics.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/FoldDetector.hpp"
+#include "TextEngine/MdTableParser.hpp"
+#include <set>
 
 struct TextView
 {
@@ -48,8 +51,14 @@ struct TextViewInfo
   BufferCurs       cursor_b;
   bool is_focused;
   bool word_wrap = false;
+  bool is_markdown = false; // enables rich visual decorations for .md files
   const HighlightScopes &hl;
   const std::vector<TextLine> &lines;
+  const std::vector<MdTableBlock> *md_tables = nullptr; // optional, set for .md files
+
+  // Code folding — nullptr when not used
+  const std::vector<FoldRange> *fold_ranges  = nullptr;
+  const std::set<I32>          *folded_lines = nullptr;
 
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;

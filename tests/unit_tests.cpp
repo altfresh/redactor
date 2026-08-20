@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include "Basics/StrBuf.hpp"
 #include "Basics/TempStringBuf.hpp"
+#include "TextEngine/Buffer.hpp"
 
 // Include Config.cpp directly to test its static ParseHex function.
 // We mock or include necessary dependencies so that Config.cpp compiles.
@@ -57,6 +58,46 @@ void test_strbuf()
   }
 
   buf.Destroy();
+}
+
+void test_buffer()
+{
+  std::cout << "Running test_buffer..." << std::endl;
+  Buffer buf;
+  
+  // Test 1: Insert into empty buffer
+  BufferCurs curs = {0, 0};
+  curs = buf.Insert(curs, "Hello");
+  assert(buf.line_count == 1);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello");
+  assert(curs.line == 0 && curs.column == 5);
+
+  // Test 2: Insert newline
+  curs = buf.Insert(curs, "\nWorld");
+  assert(buf.line_count == 2);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello\nWorld");
+  assert(curs.line == 1 && curs.column == 5);
+
+  // Test 3: Insert between
+  curs = {0, 5};
+  curs = buf.Insert(curs, " Beautiful");
+  assert(buf.line_count == 2);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello Beautiful\nWorld");
+
+  // Test 4: Delete
+  BufferCurs del_from = {0, 5};
+  BufferCurs del_to = {0, 15};
+  curs = buf.Remove({del_from, del_to});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello\nWorld");
+  assert(curs.line == 0 && curs.column == 5);
+
+  // Test 5: Delete across lines
+  del_from = {0, 3};
+  del_to = {1, 2};
+  curs = buf.Remove({del_from, del_to});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Helrld");
+  assert(buf.line_count == 1);
+  assert(curs.line == 0 && curs.column == 3);
 }
 
 void test_temp_string_buf()
@@ -633,10 +674,214 @@ void test_git_service()
   std::cout << "  Git service tests passed successfully." << std::endl;
 }
 
+#include "TextEngine/FoldDetector.hpp"
+
+void test_collapsible_sections()
+{
+  std::cout << "Running test_collapsible_sections..." << std::endl;
+
+  // Brace-based fold detection (C++/JS style)
+  {
+    Buffer buf;
+    buf.Insert({}, "void foo() {\n  int x = 1;\n  int y = 2;\n}\n");
+    auto folds = DetectFoldRanges(buf);
+    bool found = false;
+    for (const auto &fr : folds) {
+      if (fr.start_line == 0 && fr.end_line == 3) { found = true; break; }
+    }
+    assert(found && "brace fold from line 0 to 3");
+  }
+
+  // Markdown heading fold
+  {
+    Buffer buf;
+    buf.Insert({}, "# Section 1\n\nSome text here.\nMore text.\n\n## Subsection\n\nSub content.\n\n# Section 2\n\nAnother section.\n");
+    auto folds = DetectFoldRanges(buf);
+
+    // Section 1 should fold from line 0 to before "# Section 2"
+    bool found_h1 = false;
+    for (const auto &fr : folds) {
+      if (fr.start_line == 0 && fr.end_line >= 7) { found_h1 = true; break; }
+    }
+    assert(found_h1 && "h1 fold from line 0");
+
+    // Section 2 should fold from its heading to end
+    bool found_h1_2 = false;
+    for (const auto &fr : folds) {
+      if (fr.start_line == 9) { found_h1_2 = true; break; }
+    }
+    assert(found_h1_2 && "second h1 fold at line 9");
+  }
+
+  // IsLineFolded logic: lines inside a folded range should be hidden
+  {
+    FoldRange fr { 2, 6 };
+    std::vector<FoldRange> ranges = { fr };
+    std::set<I32> folded = { 2 };
+
+    // Lines 3-6 should be hidden, 2 and outside should not
+    // (We test directly without TextViewInfo by replicating the logic)
+    auto is_hidden = [&](I32 line) -> bool {
+      for (const auto &r : ranges) {
+        if (folded.count(r.start_line) && line > r.start_line && line <= r.end_line)
+          return true;
+      }
+      return false;
+    };
+
+    assert(!is_hidden(2));  // start line always visible
+    assert(is_hidden(3));
+    assert(is_hidden(6));
+    assert(!is_hidden(7));
+    assert(!is_hidden(1));
+  }
+
+  std::cout << "  Collapsible sections tests passed successfully." << std::endl;
+}
+
+#include "TextEngine/MdTableParser.hpp"
+
+void test_md_table_embed()
+{
+  std::cout << "Running test_md_table_embed..." << std::endl;
+
+  // Basic GFM pipe table
+  {
+    const char *md =
+      "| Name   | Age |\n"
+      "|--------|-----|\n"
+      "| Alice  | 30  |\n"
+      "| Bob    | 25  |\n";
+
+    Buffer buf;
+    buf.Insert({}, md);
+    auto tables = ParseMdTables(buf);
+    assert(tables.size() == 1);
+    const auto &t = tables[0];
+    assert(t.start_line == 0);
+    assert(t.end_line == 3);
+    assert(t.table.rows == 3); // header + 2 data rows
+    assert(t.table.cols == 2);
+    assert(t.table.Get(0, 0) == "Name");
+    assert(t.table.Get(1, 0) == "Age");
+    assert(t.table.Get(0, 1) == "Alice");
+    assert(t.table.Get(1, 1) == "30");
+    assert(t.table.Get(0, 2) == "Bob");
+    assert(t.table.Get(1, 2) == "25");
+  }
+
+  // Table embedded in surrounding text
+  {
+    const char *md =
+      "Some intro text\n"
+      "\n"
+      "| Col1 | Col2 | Col3 |\n"
+      "|------|------|------|\n"
+      "| A    | B    | C    |\n"
+      "\n"
+      "Some trailing text\n";
+
+    Buffer buf;
+    buf.Insert({}, md);
+    auto tables = ParseMdTables(buf);
+    assert(tables.size() == 1);
+    const auto &t = tables[0];
+    assert(t.start_line == 2);
+    assert(t.end_line == 4);
+    assert(t.table.rows == 2); // header + 1 data row
+    assert(t.table.cols == 3);
+    assert(t.table.Get(0, 0) == "Col1");
+    assert(t.table.Get(2, 1) == "C");
+  }
+
+  // Multiple tables in one document
+  {
+    const char *md =
+      "| A | B |\n"
+      "|---|---|\n"
+      "| 1 | 2 |\n"
+      "\n"
+      "| X | Y | Z |\n"
+      "|---|---|---|\n"
+      "| 7 | 8 | 9 |\n";
+
+    Buffer buf;
+    buf.Insert({}, md);
+    auto tables = ParseMdTables(buf);
+    assert(tables.size() == 2);
+    assert(tables[0].table.cols == 2);
+    assert(tables[1].table.cols == 3);
+    assert(tables[1].table.Get(2, 1) == "9");
+  }
+
+  // No table (header without separator) should produce no blocks
+  {
+    const char *md =
+      "| A | B |\n"
+      "| C | D |\n";
+
+    Buffer buf;
+    buf.Insert({}, md);
+    auto tables = ParseMdTables(buf);
+    assert(tables.empty());
+  }
+
+  // Table with no data rows
+  {
+    const char *md =
+      "| X | Y |\n"
+      "|---|---|\n";
+
+    Buffer buf;
+    buf.Insert({}, md);
+    auto tables = ParseMdTables(buf);
+    assert(tables.size() == 1);
+    assert(tables[0].table.rows == 1); // header only
+    assert(tables[0].start_line == 0);
+    assert(tables[0].end_line == 1);
+  }
+
+  std::cout << "  MD table embed tests passed successfully." << std::endl;
+}
+
+#include "TextEngine/Buffer.hpp"
+
+void test_rich_markdown()
+{
+  std::cout << "Running test_rich_markdown..." << std::endl;
+
+  // Verify ByteOffsetToCursor roundtrip
+  {
+    Buffer buf;
+    buf.Insert({}, "# Hello\n\nSome *italic* and **bold** text.\n\n> Blockquote line\n\n---\n");
+
+    // Test roundtrip for a few known positions
+    // Line 0 "# Hello" — byte 0 should map to {0, 0}
+    BufferCurs c0 = buf.ByteOffsetToCursor(0);
+    assert(c0.line == 0 && c0.column == 0);
+
+    // "# Hello\n" = 8 bytes → byte 8 starts line 1 (empty)
+    BufferCurs c1 = buf.ByteOffsetToCursor(8);
+    assert(c1.line == 1);
+
+    // Verify CursorToByteOffset is the inverse of ByteOffsetToCursor for a range
+    for (int i = 0; i < (int)buf.GetWholeRange().to.line; i++) {
+      BufferCurs curs = {i, 0};
+      U64 byte_off = buf.CursorToByteOffset(curs);
+      BufferCurs roundtrip = buf.ByteOffsetToCursor(byte_off);
+      assert(roundtrip.line == i);
+      assert(roundtrip.column == 0);
+    }
+  }
+
+  std::cout << "  Rich markdown tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
     test_strbuf();
+    test_buffer();
     test_temp_string_buf();
     test_parse_hex();
     test_file_icons();
@@ -648,6 +893,9 @@ int main()
     test_vt_sequences();
     test_diff();
     test_git_service();
+    test_collapsible_sections();
+    test_md_table_embed();
+    test_rich_markdown();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

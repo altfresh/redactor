@@ -16,6 +16,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "Doctor/Doctor.hpp"
 #include "TextEngine/TxtActionLog.hpp"
+#include "TextEngine/FoldDetector.hpp"
 #include <cctype>
 #include <chrono>
 #include <stdexcept>
@@ -35,8 +36,12 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .cursor_b = editor.cursor_b,
     .is_focused = editor.is_focused,
     .word_wrap = editor.word_wrap,
+    .is_markdown = editor.is_markdown,
     .hl = editor.hl,
-    .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments
+    .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments,
+    .md_tables = editor.is_markdown ? &editor.md_tables : nullptr,
+    .fold_ranges = &editor.fold_ranges,
+    .folded_lines = &editor.folded_lines,
   };
 
   return view;
@@ -72,6 +77,23 @@ auto _EdInvalidateSrc(Editor &editor) -> void
     });
   }
   editor.enable_completions = true;
+
+  // Redetect foldable ranges; prune any folded_lines that no longer exist
+  editor.fold_ranges = DetectFoldRanges(editor.buffer);
+  std::set<I32> valid_folded;
+  for (I32 sl : editor.folded_lines) {
+    for (const auto &fr : editor.fold_ranges) {
+      if (fr.start_line == sl) { valid_folded.insert(sl); break; }
+    }
+  }
+  editor.folded_lines = std::move(valid_folded);
+
+  if (editor.is_markdown) {
+    editor.md_tables = ParseMdTables(editor.buffer);
+  }
+  if (editor.is_markdown && editor.ts_inline) {
+    editor.ts.MergeInlineHighlights(editor.hl, editor.buffer, *editor.ts_inline);
+  }
 }
 
 static
@@ -121,6 +143,9 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
   editor.enable_completions = true;
+  if (editor.is_markdown && editor.ts_inline) {
+    editor.ts.MergeInlineHighlights(editor.hl, editor.buffer, *editor.ts_inline);
+  }
   _EdFocusCursor(editor);
 }
 
@@ -347,6 +372,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, TreeSitt
   this->is_focused = false;
   this->file_target.is_file = false;
   this->is_table = false;
+  this->is_markdown = false;
 }
 
 TreeSitter::Language _GetTSLang(std::string_view filename)
@@ -373,6 +399,10 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::str
   std::string ext = FS::GetExtension(filename);
   if (ext == ".csv") {
     this->is_table = true;
+  }
+  if (ext == ".md" || ext == ".markdown") {
+    this->is_markdown = true;
+    this->ts_inline = new TreeSitter(TreeSitter::Language::MARKDOWN_INLINE);
   }
 
   std::optional<std::string> file;
@@ -441,6 +471,10 @@ Editor::~Editor()
         .path = this->file_target.filename,
       });
     }
+  }
+  if (this->ts_inline) {
+    delete this->ts_inline;
+    this->ts_inline = nullptr;
   }
 }
 
@@ -683,6 +717,45 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     this->is_focused = true;
     if (event.button.button == SDL_BUTTON_LEFT) {
       auto vi = _EdGetViewInfo(*this);
+
+      // Check if click is in the gutter area (left of the border line)
+      // GetDrawInfo needs ResourcePack, use the res member
+      {
+        // Compute gutter boundary from font metrics
+        char last_number[32] = { 0 };
+        snprintf(last_number, 32, "%03d\n", (int)buffer.line_count);
+        TTF_Font *font = res.GetFont("font.code");
+        int number_w_i = 0;
+        TTF_MeasureString(font, last_number, strlen(last_number), 0, &number_w_i, nullptr);
+        F32 number_w = (F32)number_w_i;
+        F32 gutter_right = rect.x + number_w + 10 * 3; // LINE_NUMBER_PADDING*3
+
+        if (event.button.x < gutter_right && event.button.x >= rect.x) {
+          // Click in gutter — find which logical line was clicked
+          F32 line_height = TTF_GetFontSize(font) * 1.5f;
+          I32 clicked_line = (I32)floor((event.button.y - rect.y + view.scroll) / line_height);
+          clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.line_count - 1);
+
+          // Find a FoldRange starting at this line
+          for (const auto &fr : fold_ranges) {
+            if (fr.start_line == clicked_line) {
+              if (folded_lines.count(clicked_line)) {
+                folded_lines.erase(clicked_line);
+              } else {
+                folded_lines.insert(clicked_line);
+                // Move cursor out of the folded region if needed
+                if (cursor_a.line > fr.start_line && cursor_a.line <= fr.end_line) {
+                  cursor_a = { fr.start_line, 0 };
+                  cursor_b = cursor_a;
+                }
+              }
+              return true;
+            }
+          }
+          // No fold at this gutter line — let normal selection happen
+        }
+      }
+
       auto result = vi.Map(res, {event.button.x, event.button.y});
 
       if (event.button.clicks >= 3) {

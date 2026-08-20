@@ -32,7 +32,7 @@ auto _SendKeys(TerminalUI &tui, std::array<U8, N> data) -> void
 
 auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
 {
-  Vector2f chr_dims = GetTextSize(res, "font.code", "m");
+  Vector2f chr_dims = this->m_chr_dims = GetTextSize(res, "font.code", "m");
   Vector2i prev_chars = {(I64)floor(m_viewport.w/chr_dims.x), (I64)floor(m_viewport.h/chr_dims.y)};
   Vector2i curr_chars = {(I64)floor(rect.w/chr_dims.x), (I64)floor(rect.h/chr_dims.y)};
   this->m_viewport = rect;
@@ -55,7 +55,7 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     {
       std::span<U8> bytes((U8*)event.text.text, strlen(event.text.text));
       Write(bytes);
-    } 
+    }
     return true;
   case SDL_EVENT_KEY_DOWN:
     {
@@ -66,9 +66,82 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
       }
     }
     break;
+  case SDL_EVENT_MOUSE_WHEEL:
+    if (m_vt.mouse_reporting) {
+      float mx = event.wheel.mouse_x;
+      float my = event.wheel.mouse_y;
+      int col = (int)((mx - m_viewport.x) / m_chr_dims.x) + 1;
+      int row = (int)((my - m_viewport.y) / m_chr_dims.y) + 1;
+      col = col < 1 ? 1 : col;
+      row = row < 1 ? 1 : row;
+      // button 64 = scroll up, 65 = scroll down
+      int steps = (int)(event.wheel.y < 0 ? -event.wheel.y : event.wheel.y);
+      if (steps < 1) steps = 1;
+      int button = event.wheel.y > 0 ? 64 : 65;
+      for (int i = 0; i < steps; i++) {
+        char buf[64];
+        if (m_vt.mouse_sgr) {
+          snprintf(buf, sizeof(buf), "\x1b[<%d;%d;%dM", button, col, row);
+        } else {
+          snprintf(buf, sizeof(buf), "\x1b[M%c%c%c",
+            (char)(button + 32), (char)(col + 32), (char)(row + 32));
+        }
+        Write({(U8*)buf, strlen(buf)});
+      }
+      return true;
+    }
+    break;
+  case SDL_EVENT_MOUSE_BUTTON_DOWN:
+  case SDL_EVENT_MOUSE_BUTTON_UP:
+    if (m_vt.mouse_reporting) {
+      float mx = event.button.x;
+      float my = event.button.y;
+      int col = (int)((mx - m_viewport.x) / m_chr_dims.x) + 1;
+      int row = (int)((my - m_viewport.y) / m_chr_dims.y) + 1;
+      col = col < 1 ? 1 : col;
+      row = row < 1 ? 1 : row;
+      int button = event.button.button - 1; // SDL 1-based → VT 0-based
+      bool release = (event.type == SDL_EVENT_MOUSE_BUTTON_UP);
+      char buf[64];
+      if (m_vt.mouse_sgr) {
+        snprintf(buf, sizeof(buf), "\x1b[<%d;%d;%d%c",
+          button, col, row, release ? 'm' : 'M');
+      } else {
+        int b = release ? 3 : button;
+        snprintf(buf, sizeof(buf), "\x1b[M%c%c%c",
+          (char)(b + 32), (char)(col + 32), (char)(row + 32));
+      }
+      Write({(U8*)buf, strlen(buf)});
+      return true;
+    }
+    break;
   }
 
   return false;
+}
+
+static
+int _EncodeUtf8(Rune r, char *buf)
+{
+  if (r < 0x80) {
+    buf[0] = (char)r;
+    return 1;
+  } else if (r < 0x800) {
+    buf[0] = (char)(0xC0 | (r >> 6));
+    buf[1] = (char)(0x80 | (r & 0x3F));
+    return 2;
+  } else if (r < 0x10000) {
+    buf[0] = (char)(0xE0 | (r >> 12));
+    buf[1] = (char)(0x80 | ((r >> 6) & 0x3F));
+    buf[2] = (char)(0x80 | (r & 0x3F));
+    return 3;
+  } else {
+    buf[0] = (char)(0xF0 | (r >> 18));
+    buf[1] = (char)(0x80 | ((r >> 12) & 0x3F));
+    buf[2] = (char)(0x80 | ((r >> 6) & 0x3F));
+    buf[3] = (char)(0x80 | (r & 0x3F));
+    return 4;
+  }
 }
 
 auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
@@ -98,7 +171,8 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       if (idx < 0 || idx >= (I64)m_vt.screen.size()) continue;
       VtWindow::Cell cell = m_vt.screen[idx];
       Rect r = {x*chr_dims.x+m_viewport.x, y*chr_dims.y+m_viewport.y, chr_dims.x, chr_dims.y};
-      char buf[2] = {(char)cell.rune, 0};
+      char buf[5] = {};
+      _EncodeUtf8(cell.rune, buf);
 
       if (m_vt.show_cursor && x==m_vt.cursor.x && y==m_vt.cursor.y) {
         gfx.AddRect(colorscheme.default_text, r);
