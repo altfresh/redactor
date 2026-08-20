@@ -1172,20 +1172,34 @@ Redactor::Redactor(std::span<char*> args)
   this->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
   this->cursor_pointer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
 
-  Doctor::LogInfo("argc: %d", args.size());
-
-  if (args.size() == 2) {
-    auto root_object =  std::string(args[1]);
-    if (FS::IsDir(root_object)) {
-      Doctor::LogInfo("Root dir: %s\n", root_object.c_str());
-      this->file_tree = FileTree(root_object);
-      this->crash_recovery.Init(root_object);
-      this->editor_controller.crash_recovery = &this->crash_recovery;
+  for (size_t i = 1; i < args.size(); i++) {
+    std::string_view arg = args[i];
+    if (arg == "--screenshot-and-exit" && i + 1 < args.size()) {
+      i++;
+    } else if (arg == "--open-home") {
+      this->editor_controller.OpenHome(*this->lsp_service, this->hl);
+    } else if (arg == "--open-settings") {
+      this->editor_controller.OpenSettings(*this->lsp_service, this->hl);
+    } else if (arg == "--open-sqlite" && i + 1 < args.size()) {
+      std::string db_path = args[i + 1];
+      this->sqlite_view.db_path = db_path;
+      this->sqlite_view.Connect(db_path);
       this->show_sidebar = true;
-      this->sidebar_view = SidebarViewKind::FILE_TREE;
+      this->sidebar_view = SidebarViewKind::SQLITE;
+      i++;
     } else {
-      Doctor::LogInfo("File: %s\n", root_object.c_str());
-      this->open_file_que.Send({(U8*)root_object.data(), root_object.size()});
+      std::string path(arg);
+      if (FS::IsDir(path)) {
+        Doctor::LogInfo("Root dir: %s\n", path.c_str());
+        this->file_tree = FileTree(path);
+        this->crash_recovery.Init(path);
+        this->editor_controller.crash_recovery = &this->crash_recovery;
+        this->show_sidebar = true;
+        this->sidebar_view = SidebarViewKind::FILE_TREE;
+      } else {
+        Doctor::LogInfo("File: %s\n", path.c_str());
+        this->open_file_que.Send({(U8*)path.data(), path.size()});
+      }
     }
   }
 }
