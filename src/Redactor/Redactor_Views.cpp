@@ -1,0 +1,777 @@
+#include "Redactor_Views.hpp"
+#include "FileIcons.hpp"
+#include "ContextMenu.hpp"
+#include "ActionMenu.hpp"
+#include "Popup.hpp"
+#include "Terminal/TerminalUI.hpp"
+#include "FileTree.hpp"
+#include <filesystem>
+
+void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
+{
+  std::string name = node.path.filename().string();
+  std::string path = node.path.string();
+
+  bool is_dragged = (redactor.file_tree_is_dragging && redactor.file_tree_drag_path == path);
+  bool is_drop_target = (redactor.file_tree_is_dragging && redactor.file_tree_drop_target == path);
+
+  ui.BeginColumn();
+  ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+  ui.BeginRow();
+    ui.SetID(path);
+    ui.SetPointerCursor();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetPadding(5, 2);
+    ui.SetAlign(0.0f, 0.5f);
+
+    if (redactor.context_menu_open && redactor.context_menu_target_hash == ui.current->hash) {
+      redactor.context_menu_target_path = path;
+    }
+
+    if (is_drop_target) {
+      ui.SetColor(0x2B4E7EFF); // Drop target highlight
+    } else if (is_dragged) {
+      ui.SetColor(0x555555AA);
+    } else if (ui.IsHovered()) {
+      ui.SetColor(0x444444FF);
+    }
+
+    if (ui.IsHovered() && redactor.file_tree_is_dragging && redactor.file_tree_drag_path != path) {
+      if (node.is_directory) {
+        redactor.file_tree_drop_target = path;
+      } else {
+        redactor.file_tree_drop_target = node.path.parent_path().string();
+      }
+    }
+
+    const char *icon = node.is_open ? "img.icons.collapse" : "img.icons.expand";
+    if (node.is_directory) {
+      ui.MediaImage(icon, 16, 0xAAAAAAFF);
+    }
+
+    FileIconInfo file_icon = GetFileIcon(name, node.is_directory, node.is_open);
+    ui.MediaImage(file_icon.icon_id, 16, file_icon.color);
+
+    ui.BeginRow();
+      ui.SetDims(ui.DimPx(6), ui.DimAuto());
+    ui.End();
+
+    if (ui.IsClicked()) {
+      if (node.is_directory) {
+        node.is_open = !node.is_open;
+      } else {
+        redactor.open_file_que.Send({(U8*)path.data(), path.size()});
+      }
+    }
+
+    // Drag start detection
+    if (ui.IsPressed() && !redactor.file_tree_is_dragging) {
+      redactor.file_tree_is_dragging = true;
+      redactor.file_tree_drag_path = path;
+      redactor.file_tree_drop_target.clear();
+    }
+
+    if (node.is_directory) {
+      ui.MediaText("font.ui", name, 0xFFFFFFFF);
+    } else {
+      ui.MediaText("font.ui", name, 0xBBBBBBFF);
+    }
+  ui.End();
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetPadding(15, 0);
+    if (node.is_open) {
+      for (auto *child = tree.GetChild(node); child; child = tree.GetSibling(*child)) {
+        PutFileTree(redactor, ui, tree, *child);
+      }
+    }
+  ui.End();
+  ui.End();
+}
+
+void PutTitleBar(Redactor &redactor, UiBuilder &ui)
+{
+      ui.BeginRow();
+        ui.SetID("titlebar");
+        // HACK!!
+        redactor.titlebar_hash = ui.current->hash;
+        Rgba border_c = redactor.hl.GetOr(redactor.hl.Map("editor.gutter.border"), {0x444444FF}).color;
+        ui.SetBorder(0, border_c, 0, 0);
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetAlign(0.0f, 0.5f);
+        ui.BeginRow();
+          ui.SetPadding(0, 0);
+          ui.BeginRow();
+            ui.SetPadding(10, 0);
+            ui.SetAlign(0.0f, 0.5f);
+            ui.BeginRow();
+              ui.SetPadding(5, 5);
+              ui.MediaImage("img.logo", 24);
+            ui.End();
+          ui.End();
+        ui.End();
+
+        if (PutIconButton(ui, "img.icons.open_empty", 21, "new_empty")) {
+          OpenEmptyFile(redactor);
+        }
+        if (PutIconButton(ui, "img.icons.open_file", 21, "open_file")) {
+          redactor.OpenFileDialog();
+        }
+        if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir")) {
+          OpenFolderDialog(redactor);
+        }
+
+        IZ tab_closed=-1;
+        {
+          TabView tab_view{ui, &redactor.hl};
+
+          IZ i=0;
+          for (auto &editor : redactor.editor_controller.editors) {
+            std::string title = "<scratch>";
+            FileIconInfo icon_info = {"img.icons.open_empty", 0xAAAAAAFF};
+            if (editor->is_home) {
+              title = "Home";
+              icon_info = {"img.logo", 0xFFFFFFFF};
+            } else if (editor->is_settings) {
+              title = "Settings";
+              icon_info = {"img.icons.info", 0xFFFFFFFF};
+            } else if (editor->file_target.is_file) {
+              title = FS::GetFileName(editor->file_target.filename);
+              icon_info = GetFileIcon(title, false, false);
+            }
+            if (editor->is_dirty) {
+              title += "*";
+            }
+
+            switch (tab_view.Put(title, i==redactor.editor_controller.selected_editor, icon_info.icon_id, icon_info.color)) {
+              case TabView::Action::SELECT:
+                redactor.editor_controller.selected_editor = i;
+                break;
+              case TabView::Action::CLOSE:
+                tab_closed=i;
+                break;
+              default:
+                break;
+            }
+            i++;
+          }
+        }
+
+        if (tab_closed != -1) {
+          CloseTab(redactor, tab_closed);
+        }
+
+        const char *SIDEBAR_ICON = redactor.show_sidebar
+          ? "img.icons.sidebar.on"
+          : "img.icons.sidebar.off";
+        if (PutIconButton(ui, SIDEBAR_ICON, 21, "sidebar")) {
+          redactor.show_sidebar = !redactor.show_sidebar;
+        }
+        if (PutIconButton(ui, "img.icons.term", 21, "termbtn")) {
+          redactor.show_term = !redactor.show_term;
+          redactor.terminal_ui->is_focused = redactor.show_term;
+          if (redactor.GetEditor()) {
+            redactor.GetEditor()->is_focused = !redactor.show_term;
+          }
+        }
+
+        ui.BeginRow();
+          ui.SetPadding(10, 10);
+        ui.End();
+        if (PutIconButton(ui, "img.icons.minimize", 21, "minimize")) {
+          SDL_MinimizeWindow(redactor.sdl_window);
+        }
+        if (PutIconButton(ui, "img.icons.maximize", 21, "maximize")) {
+          MaximizeOrRestore(redactor.sdl_window);
+        }
+        if (PutIconButton(ui, "img.icons.close", 21, "close")) {
+          redactor.quit = true;
+        }
+      ui.End();
+}
+
+void PutEditorArea(Redactor &redactor, UiBuilder &ui)
+{
+          ui.BeginScreen();
+            ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+            ui.BeginRow();
+              ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+              ui.BeginRow();
+                ui.SetID("editor");
+                ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+                ui.SetColor(redactor.hl.GetOr(redactor.hl.Map("editor.background"), {0x222222FF}).color);
+                ui.SetBorder(0, 0, 0, 0x444444FF);
+                if (!redactor.GetEditor() || redactor.GetEditor()->is_home) {
+                  redactor.home_view.Draw(redactor, ui);
+                } else if (redactor.GetEditor()->is_settings) {
+                  redactor.settings_view.Draw(redactor, ui);
+                }
+              ui.End();
+              if (redactor.GetEditor() && !redactor.GetEditor()->is_home && !redactor.GetEditor()->is_settings && redactor.show_minimap) {
+                ui.BeginColumn();
+                  ui.SetID("minimap");
+                  ui.SetDims(ui.DimPx(80), ui.DimProp(1.0f));
+                  ui.SetColor(redactor.hl.GetOr(redactor.hl.Map("editor.background"), {0x222222FF}).color);
+                ui.End();
+              }
+            ui.End();
+            if (redactor.GetEditor() && !redactor.GetEditor()->is_home && !redactor.GetEditor()->is_settings) {
+              ui.BeginRow();
+                ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+                ui.SetPadding(10, 10);
+                ui.SetAlign(1.0f, 1.0f);
+                ui.BeginRow();
+                  ui.SetColor(0x333333FF);
+                  ui.SetBorder(0x444444FF);
+                  if (redactor.GetEditor()->is_table) {
+                    if (Button(ui, "Table View")) {
+                      redactor.GetEditor()->ToggleTableView(redactor.res.pack);
+                    }
+                  }
+                  if (PutIconButton(ui, "img.icons.expand", 21, "expand")) {
+                    redactor.font_scale += 0.1;
+                  }
+                  if (PutIconButton(ui, "img.icons.collapse", 21, "collapse")) {
+                    redactor.font_scale -= 0.1;
+                  }
+                  redactor.font_scale = Math::Clamp(redactor.font_scale, 0.25f, 4.0f);
+                ui.End();
+              ui.End();
+            }
+          ui.End();
+
+}
+
+void PutTerminalArea(Redactor &redactor, UiBuilder &ui)
+{
+          if (redactor.show_term) {
+            ui.BeginRow();
+              ui.SetPadding(10, 10);
+              ui.SetBorder(0x444444FF, 0, 0, 0);
+              ui.SetDims(ui.DimProp(1.0f), ui.DimPx(redactor.terminal_height));
+              ui.BeginRow();
+                ui.SetID("term");
+                ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+              ui.End();
+            ui.End();
+          }
+}
+
+void PutStatusBar(Redactor &redactor, UiBuilder &ui)
+{
+          if (redactor.GetEditor() && !redactor.GetEditor()->is_home && !redactor.GetEditor()->is_settings) {
+            auto *editor = redactor.GetEditor();
+            StatusBar status_bar(ui);
+
+            // Dirty status
+            if (editor->is_dirty) {
+              status_bar.Add("● Unsaved");
+            } else {
+              status_bar.Add("Saved");
+            }
+
+            // Line Endings
+            switch (editor->doc_info.line_ending) {
+            case DocLineEndings::CR: status_bar.Add("CR"); break;
+            case DocLineEndings::CRLF: status_bar.Add("CRLF"); break;
+            case DocLineEndings::LF: status_bar.Add("LF"); break;
+            case DocLineEndings::UNKNOWN: status_bar.Add("UNK"); break;
+            }
+
+            // Indentation
+            switch (editor->doc_info.indent_style) {
+            case DocIndentStyle::TABS:
+              status_bar.Add("Tabs");
+              break;
+            case DocIndentStyle::SPACES:
+              status_bar.Add(TempStringBuf::Fmt("Spaces: %u", editor->doc_info.indent_size));
+              break;
+            case DocIndentStyle::UNKNOWN:
+              status_bar.Add("Unknown Indent");
+              break;
+            }
+
+            // Cursor & Selection Info
+            char sel_buf[64] = "";
+            if (editor->cursor_a.line != editor->cursor_b.line || editor->cursor_a.column != editor->cursor_b.column) {
+              BufferRange range = editor->buffer.NormalizeRange({editor->cursor_b, editor->cursor_a});
+              if (range.from.line == range.to.line) {
+                snprintf(sel_buf, sizeof(sel_buf), " (%d sel)", range.to.column - range.from.column);
+              } else {
+                snprintf(sel_buf, sizeof(sel_buf), " (%d lines sel)", range.to.line - range.from.line + 1);
+              }
+            }
+
+            status_bar.Add(TempStringBuf::Fmt("Ln %u/%u, Col %u%s",
+              (unsigned)(editor->cursor_a.line + 1),
+              (unsigned)editor->buffer.line_count,
+              (unsigned)(editor->cursor_a.column + 1),
+              sel_buf));
+          }
+}
+
+void PutCompletions(Redactor &redactor, UiBuilder &ui)
+{
+    if (redactor.GetEditor()) {
+      auto completions = redactor.GetEditor()->GetCompletions();
+      if (completions.size() > 0) {
+        Rect cursor_rect = redactor.GetEditor()->GetCursorRect(redactor.res.pack);
+        int selected = redactor.GetEditor()->completion_selected;
+        ui.BeginScreen();
+          ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+          ui.SetPadding(cursor_rect.x / redactor.scale, (cursor_rect.y + cursor_rect.h) / redactor.scale);
+          ui.BeginColumn();
+            ui.SetOverflow(UiOverflow::CLIP, UiOverflow::CLIP);
+            ui.SetBorder(0x444444FF);
+            ui.SetColor(0x222222FF);
+            int i = 0;
+            for (auto &completion : completions) {
+              ui.BeginRow();
+                ui.SetPadding(4, 2);
+                if (i == selected) {
+                  ui.SetColor(0x444488FF);
+                }
+                ui.BeginRow();
+                  ui.MediaText("font.code", completion, 0xFFFFFFFF);
+                ui.End();
+              ui.End();
+              i++;
+            }
+          ui.End();
+        ui.End();
+      }
+    }
+
+}
+
+void PutContextMenu(Redactor &redactor, UiBuilder &ui)
+{
+    if (redactor.context_menu_open) {
+      ui.BeginScreen();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetPadding(redactor.context_menu_pos.x/redactor.scale, redactor.context_menu_pos.y/redactor.scale);
+        {
+          ContextMenu context_menu(ui);
+          if (!redactor.context_menu_target_path.empty()) {
+            bool is_root = false;
+            if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+              if (redactor.context_menu_target_path == redactor.file_tree->GetRoot()->path.string()) {
+                is_root = true;
+              }
+            }
+
+            if (!is_root) {
+              if (context_menu.AddButton("Copy")) {
+                redactor.clipboard_file_path = redactor.context_menu_target_path;
+              }
+            }
+            if (!redactor.clipboard_file_path.empty()) {
+              if (context_menu.AddButton("Paste")) {
+                std::string target_dir = redactor.context_menu_target_path;
+                if (!FS::IsDir(target_dir)) {
+                  target_dir = std::filesystem::path(target_dir).parent_path().string();
+                }
+                std::string filename = FS::GetFileName(redactor.clipboard_file_path);
+                std::string dest = target_dir + "/" + filename;
+                if (!std::filesystem::exists(dest)) {
+                  std::error_code ec;
+                  std::filesystem::copy(redactor.clipboard_file_path, dest, ec);
+                  if (redactor.file_tree.has_value()) {
+                    redactor.file_tree->Refresh();
+                  }
+                }
+              }
+            }
+            if (!is_root) {
+              if (context_menu.AddButton("Rename")) {
+                redactor.file_rename_popup_open = true;
+                redactor.file_rename_target = redactor.context_menu_target_path;
+                snprintf(redactor.file_rename_input, sizeof(redactor.file_rename_input), "%s", FS::GetFileName(redactor.file_rename_target).c_str());
+              }
+              if (context_menu.AddButton("Remove")) {
+                redactor.file_remove_confirm_open = true;
+                redactor.file_remove_target = redactor.context_menu_target_path;
+              }
+            }
+            if (context_menu.AddButton("Create File")) {
+              redactor.file_create_popup_open = true;
+              std::string target_dir = redactor.context_menu_target_path;
+              if (!FS::IsDir(target_dir)) {
+                target_dir = std::filesystem::path(target_dir).parent_path().string();
+              }
+              redactor.file_create_target_dir = target_dir;
+              redactor.file_create_input[0] = '\0';
+            }
+          } else if (redactor.GetEditor()) {
+            if (context_menu.AddButton("Save")) {
+              SaveFile(redactor);
+            }
+            if (context_menu.AddButton("Save As")) {
+              SaveFileDialog(redactor);
+            }
+            if (context_menu.AddButton("Close")) {
+              CloseTab(redactor, redactor.editor_controller.selected_editor);
+            }
+          }
+        }
+      ui.End();
+    }
+
+}
+
+void PutPopups(Redactor &redactor, UiBuilder &ui)
+{
+    if (redactor.unsaved_changes) {
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = "Unsaved changes",
+        .msg = "Are you sure you want to close without saving?",
+        .options = {"Yes", "No"},
+      }.Display(ui, redactor.res.pack)) {
+      case 0: {
+        if (redactor.unsaved_file_index >= 0 && redactor.unsaved_file_index < redactor.editor_controller.editors.size()) {
+          auto &ed = redactor.editor_controller.editors[redactor.unsaved_file_index];
+          redactor.crash_recovery.ClearBuffer(ed->file_target.filename);
+        }
+        redactor.editor_controller.CloseTab(redactor.unsaved_file_index);
+        redactor.unsaved_file_index=0;
+        redactor.unsaved_changes = false;
+        break;
+      }
+      case 1:
+        redactor.unsaved_file_index=0;
+        redactor.unsaved_changes = false;
+        break;
+      }
+    }
+
+    if (redactor.unsaved_changes_exit) {
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = "Unsaved changes",
+        .msg = "Are you sure you want to exit without saving?",
+        .options = {"Yes", "No"},
+      }.Display(ui, redactor.res.pack)) {
+      case 0:
+        for (auto &ed : redactor.editor_controller.editors) {
+          if (ed->is_dirty) {
+            redactor.crash_recovery.ClearBuffer(ed->file_target.filename);
+          }
+        }
+        redactor.editor_controller = {};
+        redactor.quit = true;
+        redactor.unsaved_changes_exit = false;
+        break;
+      case 1:
+        redactor.quit = false;
+        redactor.unsaved_changes_exit = false;
+        break;
+      }
+    }
+
+    if (redactor.error_view.errors.size()) {
+      ErrorPopup &first = redactor.error_view.errors[0];
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = first.title,
+        .msg = first.msg,
+        .options = {"OK"},
+      }.Display(ui, redactor.res.pack)) {
+      case 0:
+        redactor.error_view.errors.erase(redactor.error_view.errors.begin());
+        break;
+      }
+    }
+
+    if (redactor.file_remove_confirm_open) {
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = "Delete File",
+        .msg = "Are you sure you want to delete " + FS::GetFileName(redactor.file_remove_target) + "?",
+        .options = {"Yes", "No"},
+      }.Display(ui, redactor.res.pack)) {
+      case 0:
+        {
+          std::error_code ec;
+          std::filesystem::remove_all(redactor.file_remove_target, ec);
+          if (redactor.file_tree.has_value()) redactor.file_tree->Refresh();
+          redactor.file_remove_confirm_open = false;
+        }
+        break;
+      case 1:
+        redactor.file_remove_confirm_open = false;
+        break;
+      }
+    }
+
+    if (redactor.file_rename_popup_open) {
+      ui.BeginScreen();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetAlign(0.5f, 0.5f);
+        ui.BeginColumn();
+          ui.SetBorder(0x555555FF);
+          ui.SetColor(0x222222EE);
+          ui.SetPadding(20, 20);
+          ui.BeginRow();
+            ui.MediaText("font.ui", "Rename:", 0xFFFFFFFF);
+          ui.End();
+          ui.BeginRow();
+            ui.SetColor(0x111111FF);
+            ui.SetBorder(0x555555FF);
+            ui.SetPadding(5, 5);
+            ui.SetDims(ui.DimPx(300), ui.DimAuto());
+            ui.MediaText("font.ui", redactor.file_rename_input, 0xFFFFFFFF);
+          ui.End();
+        ui.End();
+      ui.End();
+    }
+
+    if (redactor.file_create_popup_open) {
+      ui.BeginScreen();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetAlign(0.5f, 0.5f);
+        ui.BeginColumn();
+          ui.SetBorder(0x555555FF);
+          ui.SetColor(0x222222EE);
+          ui.SetPadding(20, 20);
+          ui.BeginRow();
+            ui.MediaText("font.ui", "Create File in " + FS::GetFileName(redactor.file_create_target_dir) + ":", 0xFFFFFFFF);
+          ui.End();
+          ui.BeginRow();
+            ui.SetColor(0x111111FF);
+            ui.SetBorder(0x555555FF);
+            ui.SetPadding(5, 5);
+            ui.SetDims(ui.DimPx(300), ui.DimAuto());
+            ui.MediaText("font.ui", redactor.file_create_input, 0xFFFFFFFF);
+          ui.End();
+        ui.End();
+      ui.End();
+    }
+
+    if (redactor.show_search) {
+      int window_w, window_h;
+      SDL_GetWindowSize(redactor.sdl_window, &window_w, &window_h);
+
+      ui.BeginScreen();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetPadding((window_w / redactor.scale) - 340, 10);
+        ui.BeginColumn();
+          ui.SetBorder(0x555555FF);
+          ui.SetColor(0x222222EE);
+          ui.SetPadding(8, 6);
+          ui.BeginRow();
+            ui.MediaText("font.ui", "Find:", 0xAAAAAAFF);
+            ui.InsertGap(8, 8);
+            std::string q_display = redactor.search_buf[0] ? redactor.search_buf : "Type to search...";
+            ui.MediaText("font.ui", q_display, redactor.search_buf[0] ? 0xFFFFFFFF : 0x888888FF);
+            ui.InsertGap(15, 15);
+            if (!redactor.search_matches.empty()) {
+              ui.MediaText("font.ui", TempStringBuf::Fmt("[%d/%d]", (int)redactor.search_match_index + 1, (int)redactor.search_matches.size()), 0x88FF88FF);
+            } else if (redactor.search_buf[0] != '\0') {
+              ui.MediaText("font.ui", "[No matches]", 0xFF8888FF);
+            }
+          ui.End();
+        ui.End();
+      ui.End();
+    }
+
+}
+
+void PutActionMenu(Redactor &redactor, UiBuilder &ui)
+{
+  if (redactor.action_menu_open) {
+    std::string query = redactor.action_menu_search;
+    for (auto &c : query) c = std::tolower(c);
+
+    auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
+      if (query.empty()) return true;
+      size_t i = 0;
+      for (char c : text) {
+        if (std::tolower(c) == query[i]) {
+          i++;
+          if (i == query.size()) return true;
+        }
+      }
+      return false;
+    };
+
+    struct ActionItem {
+      std::string_view label;
+      std::function<void()> cb;
+    };
+
+    std::vector<ActionItem> all_actions;
+    all_actions.push_back({"New File (Ctrl+N)", [&redactor]() { OpenFile(redactor, ""); }});
+    all_actions.push_back({"Open File... (Ctrl+O)", [&redactor]() { redactor.OpenFileDialog(); }});
+    all_actions.push_back({"Open Folder...", [&redactor]() { OpenFolderDialog(redactor); }});
+    all_actions.push_back({"Open Home View", [&redactor]() { redactor.editor_controller.OpenHome(*redactor.lsp_service, redactor.hl); }});
+    all_actions.push_back({"Open Settings", [&redactor]() { redactor.editor_controller.OpenSettings(*redactor.lsp_service, redactor.hl); }});
+    all_actions.push_back({"Open File (Built-in Picker)...", [&redactor]() { redactor.OpenFilePicker(FilePickerMode::OPEN_FILE); }});
+    all_actions.push_back({"Open Folder (Built-in Picker)...", [&redactor]() { redactor.OpenFilePicker(FilePickerMode::OPEN_FOLDER); }});
+    all_actions.push_back({"Save File (Ctrl+S)", [&redactor]() { SaveFile(redactor); }});
+    all_actions.push_back({"Save As...", [&redactor]() { SaveFileDialog(redactor); }});
+    all_actions.push_back({"View File Diff (Changes vs Disk)", [&redactor]() {
+      auto *editor = redactor.GetEditor();
+      if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
+        auto disk_content = FS::ReadRawFileString(editor->file_target.filename);
+        if (disk_content.has_value()) {
+          std::string current_content = editor->buffer.GetRange(editor->buffer.GetWholeRange());
+          std::string diff_str = DiffComputeUnified(*disk_content, current_content,
+            editor->file_target.filename + " (disk)",
+            editor->file_target.filename + " (working)");
+          if (diff_str.empty()) {
+            redactor.error_view.Error("Diff", "No differences found between buffer and disk file.");
+          } else {
+            try {
+              auto diff = DiffParse(diff_str);
+              auto [buf, ds] = DiffVisualize(diff);
+              auto diff_editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack);
+              diff_editor->is_diff = true;
+              diff_editor->buffer = std::move(buf);
+              diff_editor->diff_segments = ds;
+              diff_editor->file_target.is_file = true;
+              diff_editor->file_target.filename = editor->file_target.filename + ".diff";
+              diff_editor->is_dirty = false;
+              diff_editor->Focus();
+              redactor.editor_controller.editors.push_back(std::move(diff_editor));
+              redactor.editor_controller.selected_editor = redactor.editor_controller.editors.size() - 1;
+            } catch (const std::exception &e) {
+              redactor.error_view.Error("Diff Error", e.what());
+            }
+          }
+        }
+      }
+    }});
+    all_actions.push_back({"Git: Open Source Control Sidebar", [&redactor]() {
+      redactor.show_sidebar = true;
+      redactor.sidebar_view = SidebarViewKind::GIT;
+    }});
+    all_actions.push_back({"Git: Stage All Changes", [&redactor]() {
+      std::string search_dir = ".";
+      if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+        search_dir = redactor.file_tree->GetRoot()->path.string();
+      }
+      auto repo = GitService::DetectRepo(search_dir);
+      if (repo.has_value()) {
+        GitService::StageAll(*repo);
+        redactor.git_info = GitService::GetRepoInfo(*repo);
+      }
+    }});
+    all_actions.push_back({"Find in File (Ctrl+F)", [&redactor]() {
+      redactor.show_search = true;
+      redactor.search_buf[0] = '\0';
+      redactor.search_matches.clear();
+      redactor.search_match_index = 0;
+    }});
+    all_actions.push_back({"Search in Files (Ctrl+Shift+F)", [&redactor]() {
+      redactor.show_sidebar = true;
+      redactor.sidebar_view = SidebarViewKind::SEARCH;
+      redactor.search_view.input_focused = true;
+      redactor.search_view.path_focused = false;
+      if (redactor.search_view.path.empty() && redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+        redactor.search_view.path = redactor.file_tree->GetRoot()->path.string();
+      }
+    }});
+    all_actions.push_back({"Toggle Minimap (Ctrl+M)", [&redactor]() { redactor.show_minimap = !redactor.show_minimap; }});
+    all_actions.push_back({"Toggle Word Wrap", [&redactor]() {
+      auto *editor = redactor.GetEditor();
+      if (editor) {
+        editor->word_wrap = !editor->word_wrap;
+        if (editor->word_wrap) {
+          editor->target_scroll_x = 0;
+          editor->view.scroll_x = 0;
+        }
+      }
+    }});
+    all_actions.push_back({"Toggle Terminal", [&redactor]() { redactor.show_term = !redactor.show_term; }});
+    all_actions.push_back({"Toggle Sidebar", [&redactor]() { redactor.show_sidebar = !redactor.show_sidebar; }});
+    all_actions.push_back({"Close Tab (Ctrl+W)", [&redactor]() { CloseTab(redactor, redactor.editor_controller.selected_editor); }});
+    all_actions.push_back({"Exit Redactor (Ctrl+Q)", [&redactor]() {
+      if (redactor.editor_controller.IsDirty()) {
+        redactor.unsaved_changes_exit = true;
+      } else {
+        redactor.quit = true;
+      }
+    }});
+
+    std::vector<ActionItem> matching_actions;
+    for (const auto &act : all_actions) {
+      if (fuzzy_match(query, act.label)) {
+        matching_actions.push_back(act);
+      }
+    }
+
+    int win_w, win_h;
+    SDL_GetWindowSize(redactor.sdl_window, &win_w, &win_h);
+    F32 viewport_h = (redactor.scale > 0.0f) ? ((F32)win_h / redactor.scale) : (F32)win_h;
+    F32 max_allowed_h = viewport_h * 0.80f;
+
+    const F32 row_h = 38.0f;
+    size_t row_count = 1 + (matching_actions.empty() ? 1 : matching_actions.size());
+    F32 content_h = (F32)row_count * row_h;
+    F32 menu_w = 450.0f;
+    F32 menu_h = Math::Min(content_h, max_allowed_h);
+    if (menu_h < row_h) menu_h = row_h;
+
+    ActionMenu action_menu(ui, menu_w, menu_h);
+    bool exec_trigger = redactor.action_menu_execute;
+    redactor.action_menu_execute = false;
+    bool any_hovered = false;
+
+    ui.BeginRow();
+    ui.SetID("action_menu_search_row");
+    ui.SetPadding(10, 10);
+    ui.SetBorder(0, 0, 1, 0);
+    ui.SetColor(0x222222FF);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    std::string search_str = redactor.action_menu_search;
+    std::string search_display = "> " + (search_str.empty() ? "Search actions..." : search_str);
+    ui.MediaText("font.ui", search_display, search_str.empty() ? 0x888888FF : 0xFFFFFFFF);
+    ui.End();
+
+    if (matching_actions.empty()) {
+      ui.BeginRow();
+      ui.SetID("action_menu_no_matches");
+      ui.SetPadding(10, 10);
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.MediaText("font.ui", "No matching actions", 0x888888FF);
+      ui.End();
+    } else {
+      IZ item_idx = 0;
+      for (auto &act : matching_actions) {
+        bool is_sel = (item_idx == redactor.action_menu_selected);
+        if (action_menu.PutAction(act.label, act.cb, is_sel, exec_trigger)) {
+          any_hovered = true;
+        }
+        item_idx++;
+      }
+    }
+
+    IZ count = (IZ)matching_actions.size();
+    if (redactor.action_menu_selected >= count) {
+      redactor.action_menu_selected = count > 0 ? count - 1 : 0;
+    }
+
+    redactor.action_menu_open = action_menu.open;
+    redactor.action_menu_hovered = any_hovered;
+    redactor.action_menu_item_count = count;
+  }
+
+  if (redactor.file_tree_is_dragging && !redactor.file_tree_drag_path.empty()) {
+      ui.BeginRow();
+        ui.SetID("dnd_overlay");
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(8, 4);
+        ui.SetColor(0x224466DD);
+        ui.SetBorder(0x4488FFCC);
+        std::string drag_label = "Moving: " + FS::GetFileName(redactor.file_tree_drag_path);
+        if (!redactor.file_tree_drop_target.empty()) {
+          drag_label += " -> " + FS::GetFileName(redactor.file_tree_drop_target);
+        }
+        ui.MediaText("font.ui", drag_label, 0xFFFFFFFF);
+      ui.End();
+    }
+
+    redactor.DisplayFilePicker(ui);
+}
+

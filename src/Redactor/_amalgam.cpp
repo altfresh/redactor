@@ -16,3 +16,4 @@
 #include "SettingsView.cpp"
 #include "CrashRecovery.cpp"
 #include "SqliteView.cpp"
+#include "Redactor_Views.cpp"

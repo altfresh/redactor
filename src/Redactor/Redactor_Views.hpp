@@ -1,0 +1,14 @@
+#pragma once
+#include "Redactor.hpp"
+#include "UI/Builder.hpp"
+#include "FileTree.hpp"
+
+void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::Node &node);
+void PutTitleBar(Redactor &redactor, UiBuilder &ui);
+void PutEditorArea(Redactor &redactor, UiBuilder &ui);
+void PutTerminalArea(Redactor &redactor, UiBuilder &ui);
+void PutStatusBar(Redactor &redactor, UiBuilder &ui);
+void PutCompletions(Redactor &redactor, UiBuilder &ui);
+void PutContextMenu(Redactor &redactor, UiBuilder &ui);
+void PutPopups(Redactor &redactor, UiBuilder &ui);
+void PutActionMenu(Redactor &redactor, UiBuilder &ui);
