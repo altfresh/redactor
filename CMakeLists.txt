@@ -24,6 +24,13 @@ if(EMSCRIPTEN)
   set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries for Emscripten" FORCE)
 endif()
 
+option(REDACTOR_USE_ASAN "Enable Address and Undefined Behavior Sanitizers" OFF)
+
+if(REDACTOR_USE_ASAN)
+  add_compile_options(-fsanitize=address,undefined -g -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
