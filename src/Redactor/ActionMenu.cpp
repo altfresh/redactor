@@ -1,6 +1,6 @@
 #include "ActionMenu.hpp"
 
-ActionMenu::ActionMenu(UiBuilder &ui) : ui(ui)
+ActionMenu::ActionMenu(UiBuilder &ui, F32 width, F32 height) : ui(ui)
 {
   ui.BeginScreen();
   ui.SetID("action_menu");
@@ -14,11 +14,10 @@ ActionMenu::ActionMenu(UiBuilder &ui) : ui(ui)
 
   ui.BeginColumn();
   ui.SetID("action_menu_container");
-  ui.SetDims(ui.DimPx(450), ui.DimPx(400));
-  ui.SetOverflow(UiOverflow::NONE, UiOverflow::SCROLL);
+  ui.SetDims(ui.DimPx(width), ui.DimPx(height));
+  ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
   ui.SetBorder(0x444444FF);
   ui.SetColor(0x333333FF);
-
 }
 
 auto ActionMenu::PutAction(std::string_view label, std::function<void()> callback, bool is_selected, bool execute) -> bool

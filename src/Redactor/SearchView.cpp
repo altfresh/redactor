@@ -1,31 +1,41 @@
 #include "SearchView.hpp"
 #include <cstring>
 #include <cstdio>
+#include <cctype>
+#include <algorithm>
+
+static std::string ToLower(std::string_view str) {
+  std::string result(str);
+  for (char &c : result) {
+    c = (char)std::tolower((unsigned char)c);
+  }
+  return result;
+}
 
 void SearchView::SearchInBuffer(Buffer &buffer)
 {
   results.clear();
   if (query.empty()) return;
 
+  std::string lower_query = ToLower(query);
+  UZ query_len = query.size();
+
   for (UZ i = 0; i < buffer.line_count; i++) {
     BufferLine &line = buffer.lines[i];
-    const char *haystack = line.data;
     UZ haystack_len = line.size;
-    UZ query_len = query.size();
-
     if (query_len > haystack_len) continue;
 
-    for (UZ j = 0; j <= haystack_len - query_len; j++) {
-      if (memcmp(haystack + j, query.c_str(), query_len) == 0) {
-        std::string line_text(line.data, line.size);
-        results.push_back(SearchResult{
-          "",
-          (int)(i + 1),
-          (int)j,
-          line_text,
-        });
-        break; // one match per line
-      }
+    std::string line_text(line.data, line.size);
+    std::string lower_line = ToLower(line_text);
+
+    size_t pos = lower_line.find(lower_query);
+    if (pos != std::string::npos) {
+      results.push_back(SearchResult{
+        "",
+        (int)(i + 1),
+        (int)pos,
+        line_text,
+      });
     }
   }
 }
@@ -45,12 +55,13 @@ void SearchView::SearchInPath()
   }
 
   char cmd[2048];
-  snprintf(cmd, sizeof(cmd), "grep -rnI --exclude-dir='.git' --exclude-dir='build*' \"%s\" \"%s\" 2>/dev/null",
+  snprintf(cmd, sizeof(cmd), "grep -rnIi --exclude-dir='.git' --exclude-dir='build*' \"%s\" \"%s\" 2>/dev/null",
            escaped_query.c_str(), path.c_str());
 
   FILE *pipe = popen(cmd, "r");
   if (!pipe) return;
 
+  std::string lower_query = ToLower(query);
   char line_buf[4096];
   int count = 0;
   while (fgets(line_buf, sizeof(line_buf), pipe) && count < 500) {
@@ -73,7 +84,11 @@ void SearchView::SearchInPath()
     }
     std::string text(text_start, text_len);
 
-    results.push_back(SearchResult{file, line_num, 0, text});
+    std::string lower_text = ToLower(text);
+    size_t pos = lower_text.find(lower_query);
+    int col = (pos != std::string::npos) ? (int)pos : 0;
+
+    results.push_back(SearchResult{file, line_num, col, text});
     count++;
   }
 

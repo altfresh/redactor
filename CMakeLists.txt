@@ -214,6 +214,7 @@ add_executable(unit_tests
   src/TextEngine/MdTableParser.cpp
   src/Structures/StringTable.cpp
   src/Redactor/CrashRecovery.cpp
+  src/Redactor/SearchView.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src
