@@ -22,13 +22,15 @@ static
 auto _TS_TypeToColor(const TreeSitter &ts, const HighlightScopes &hl, std::string_view node_type) -> Rgba
 {
   std::string scope = "editor.scope."+std::string(node_type);
+  Rgba default_color = hl.GetOr(hl.Map("ui.text"), { 0xCCCCCCFF }).color;
 
-  return hl.GetOr(hl.Map(scope), { 0xFFFFFFFF }).color;
+  return hl.GetOr(hl.Map(scope), { default_color }).color;
 }
 
 auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf, U64 size, std::vector<TextLine> &lines, TSTree *tree) -> void
 {
   Segmenter seg(size);
+  Rgba default_color = hl.GetOr(hl.Map("ui.text"), { 0xCCCCCCFF }).color;
 
   TSQueryCursor *query_cursor = ts_query_cursor_new();
   ts_query_cursor_exec(query_cursor, ts.query, ts_tree_root_node(tree));
@@ -56,7 +58,7 @@ auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer 
 
   for (auto &segment : segmenter_segments) {
     if (segment.id == 0) {
-      segment.id = 0xFFFFFFFF;
+      segment.id = default_color;
     }
 
     BufferCurs from = bit.cursor;

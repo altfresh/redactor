@@ -1,15 +1,19 @@
 #include "TabView.hpp"
 #include <optional>
 
-TabView::TabView(UiBuilder &ui) : ui(ui)
+TabView::TabView(UiBuilder &ui, const HighlightScopes *hl) : ui(ui), hl(hl)
 {
   ui.BeginRow();
   ui.SetID("tab_view");
   ui.SetInteractive(false);
   ui.SetOverflow(UiOverflow::SCROLL, UiOverflow::CLIP);
   ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-  ui.SetColor(0x333333FF);
-  ui.SetBorder(0, 0, 0x444444FF, 0x444444FF);
+
+  Rgba bar_bg = hl ? hl->GetOr(hl->Map("ui.background"), {0x333333FF}).color : 0x333333FF;
+  Rgba border_c = hl ? hl->GetOr(hl->Map("editor.gutter.border"), {0x444444FF}).color : 0x444444FF;
+
+  ui.SetColor(bar_bg);
+  ui.SetBorder(0, 0, border_c, border_c);
 }
 
 TabView::~TabView()
@@ -26,6 +30,11 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
 {
   Action action = Action::NONE;
 
+  Rgba text_c = hl ? hl->GetOr(hl->Map("ui.text"), {0xCCCCCCFF}).color : 0xCCCCCCFF;
+  Rgba selected_bg = hl ? hl->GetOr(hl->Map("editor.background"), {0x222222FF}).color : 0x222222FF;
+  Rgba hover_bg = hl ? hl->GetOr(hl->Map("editor.current_line"), {0x444444FF}).color : 0x444444FF;
+  Rgba border_c = hl ? hl->GetOr(hl->Map("editor.gutter.border"), {0x444444FF}).color : 0x444444FF;
+
   ui.BeginRow();
     ui.SetID(i++);
     bool is_hovered = ui.IsHovered();
@@ -40,17 +49,17 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
       ui.End();
     }
 
-    ui.MediaText("font.ui", title, 0xCCCCCCFF);
-    ui.MediaText("font.ui", "   ", 0xCCCCCCFF);
+    ui.MediaText("font.ui", title, text_c);
+    ui.MediaText("font.ui", "   ", text_c);
     ui.BeginRow();
       ui.SetID("close");
       ui.SetPadding(2, 2);
       if (ui.IsHovered())
-        ui.MediaImage("img.icons.close", 12, 0xFFFFFFFF);
+        ui.MediaImage("img.icons.close", 12, text_c);
       else if (is_hovered)
-        ui.MediaImage("img.icons.close", 12, 0xCCCCCCFF);
+        ui.MediaImage("img.icons.close", 12, text_c);
       else
-        ui.MediaImage("img.icons.close", 12, 0x888888FF);
+        ui.MediaImage("img.icons.close", 12, (text_c & 0xFFFFFF00) | 0x88);
 
       if (ui.IsClicked()) {
         action = Action::CLOSE;
@@ -58,15 +67,15 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
     ui.End();
 
     if (selected) {
-      ui.SetColor(0x222222FF);
+      ui.SetColor(selected_bg);
     } else if (is_hovered) {
-      ui.SetColor(0x444444FF);
+      ui.SetColor(hover_bg);
     }
 
     if (ui.IsClicked()) {
       action = Action::SELECT;
     }
-    ui.SetBorder(0, 0, 0x444444FF, 0);
+    ui.SetBorder(0, 0, border_c, 0);
   ui.End();
 
   return action;

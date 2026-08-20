@@ -807,27 +807,28 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 
       ui.BeginRow();
         ui.SetPadding(6, 6);
+        Rgba header_text_color = redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xFFFFFFFF}).color;
         switch (view) {
         case SidebarViewKind::FILE_TREE:
-          ui.MediaText("font.ui", "File Tree", 0xFFFFFFFF);
+          ui.MediaText("font.ui", "File Tree", header_text_color);
           break;
         case SidebarViewKind::GIT:
-          ui.MediaText("font.ui", "Source Control", 0xFFFFFFFF);
+          ui.MediaText("font.ui", "Source Control", header_text_color);
           break;
         case SidebarViewKind::DOCTOR:
-          ui.MediaText("font.ui", "Doctor", 0xFFFFFFFF);
+          ui.MediaText("font.ui", "Doctor", header_text_color);
           break;
         case SidebarViewKind::EXTENSIONS:
-          ui.MediaText("font.ui", "Extensions", 0xFFFFFFFF);
+          ui.MediaText("font.ui", "Extensions", header_text_color);
           break;
         case SidebarViewKind::SHORTCUTS:
-          ui.MediaText("font.ui", "Shortcuts", 0xFFFFFFFF);
+          ui.MediaText("font.ui", "Shortcuts", header_text_color);
           break;
         case SidebarViewKind::SEARCH:
-          ui.MediaText("font.ui", "Search", 0xFFFFFFFF);
+          ui.MediaText("font.ui", "Search", header_text_color);
           break;
         case SidebarViewKind::SQLITE:
-          ui.MediaText("font.ui", "SQLite", 0xFFFFFFFF);
+          ui.MediaText("font.ui", "SQLite", header_text_color);
           break;
         }
       ui.End();
@@ -1902,7 +1903,7 @@ auto Redactor::Frame() -> SDL_AppResult
 
         IZ tab_closed=-1;
         {
-          TabView tab_view{ui};
+          TabView tab_view{ui, &this->hl};
 
           IZ i=0;
           for (auto &editor : editor_controller.editors) {
