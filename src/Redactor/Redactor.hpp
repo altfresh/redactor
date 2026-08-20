@@ -15,6 +15,7 @@
 #include "Redactor/CrashRecovery.hpp"
 #include "Redactor/SqliteView.hpp"
 #include "Redactor/ClaudeBridge.hpp"
+#include "Redactor/LlmService.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_video.h"
@@ -81,6 +82,7 @@ struct Redactor
   SqliteView sqlite_view;
   CrashRecovery crash_recovery;
   ClaudeBridge claude_bridge;
+  LlmService llm_service;
   Uint64 last_autosave_time = 0;
 
   GfxRenderer gfx;

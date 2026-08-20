@@ -42,6 +42,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .md_tables = editor.is_markdown ? &editor.md_tables : nullptr,
     .fold_ranges = &editor.fold_ranges,
     .folded_lines = &editor.folded_lines,
+    .ghost_text = editor.ghost_text,
+    .ghost_cursor = editor.ghost_cursor,
   };
 
   return view;
@@ -490,6 +492,21 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
 
     this->is_selecting = event.key.mod & SDL_KMOD_SHIFT;
 
+    if (!ghost_text.empty() && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+      if (event.key.key == SDLK_TAB) {
+        _EdStage(*this);
+        AcceptGhostText();
+        return true;
+      } else if (event.key.key == SDLK_ESCAPE) {
+        ClearGhostText();
+        return true;
+      } else if (event.key.key == SDLK_RIGHT && (cursor_a.line == ghost_cursor.line && cursor_a.column == ghost_cursor.column) && !this->is_selecting) {
+        _EdStage(*this);
+        AcceptGhostText();
+        return true;
+      }
+    }
+
     if (enable_completions && GetLSP() && !GetLSP()->completions.empty() && !(event.key.mod & SDL_KMOD_CTRL)) {
       auto &completions = GetLSP()->completions;
       int count = (int)std::min(completions.size(), (size_t)11);
@@ -525,7 +542,11 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     }
 
     if (event.key.mod & SDL_KMOD_CTRL) {
-      if (event.key.key == SDLK_V) {
+      if (event.key.key == SDLK_SPACE) {
+        ghost_pending = true;
+        last_edit_time = 0; // Trigger immediately
+        return true;
+      } else if (event.key.key == SDLK_V) {
         _EdStage(*this);
         _EdPaste(*this);
         return true;
@@ -811,8 +832,27 @@ void Editor::Undo()
   _EdUndo(*this);
 }
 
+void Editor::ClearGhostText()
+{
+  ghost_text.clear();
+  ghost_request_id = 0;
+}
+
+bool Editor::AcceptGhostText()
+{
+  if (ghost_text.empty()) return false;
+  std::string text_to_insert = std::move(ghost_text);
+  ClearGhostText();
+  Insert(text_to_insert);
+  return true;
+}
+
 void Editor::Insert(std::string_view text)
 {
+  ClearGhostText();
+  last_edit_time = SDL_GetTicks();
+  ghost_pending = true;
+
   _EdDo(*this, TxtAction{
     .type = TxtAction::Type::INSERT,
     .range = { cursor_a, cursor_b },
@@ -822,6 +862,10 @@ void Editor::Insert(std::string_view text)
 
 void Editor::Remove()
 {
+  ClearGhostText();
+  last_edit_time = SDL_GetTicks();
+  ghost_pending = true;
+
   TxtAction edit = {};
   edit.type = TxtAction::Type::REMOVE;
   if (buffer.CursorsEqual(cursor_a, cursor_b))

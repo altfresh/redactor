@@ -7,6 +7,18 @@
 #include <unordered_map>
 #include <variant>
 
+struct LlmConfig
+{
+  bool enabled = true;
+  std::string provider = "ollama";
+  std::string endpoint = "http://localhost:11434/api/generate";
+  std::string model = "qwen2.5-coder:1.5b";
+  std::string api_key = "";
+  int debounce_ms = 350;
+  int max_tokens = 64;
+  float temperature = 0.2f;
+};
+
 struct Config
 {
   using Error = std::string;
@@ -18,6 +30,7 @@ struct Config
   std::vector<std::string> enabled_contexts;
   std::string font_ui;
   std::string font_code;
+  LlmConfig llm;
 
   std::unordered_map<std::string, Rgba> colorscheme;
 

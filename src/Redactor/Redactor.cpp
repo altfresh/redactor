@@ -1352,10 +1352,12 @@ Redactor::Redactor(std::span<char*> args)
     ws_dir = this->file_tree->GetRoot()->path.string();
   }
   this->claude_bridge.Start(ws_dir);
+  this->llm_service.Init(this->config.llm);
 }
 
 Redactor::~Redactor()
 {
+  llm_service.Stop();
   claude_bridge.Stop();
   open_file_que.Del();
   delete lsp_service;
@@ -1949,6 +1951,30 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
           editor->cursor_b = {line0, col + qlen};
           editor->CenterScrollToCursor();
           editor->Focus();
+        }
+
+        if (redactor.config.llm.enabled && !editor->is_diff) {
+          Uint64 now_ticks = SDL_GetTicks();
+          if (editor->ghost_pending && (now_ticks - editor->last_edit_time >= (Uint64)redactor.config.llm.debounce_ms)) {
+            editor->ghost_pending = false;
+            I32 start_line = std::max(0, editor->cursor_a.line - 100);
+            I32 end_line = std::min((I32)editor->buffer.line_count - 1, editor->cursor_a.line + 50);
+
+            std::string prefix = editor->buffer.GetRange({BufferCurs{start_line, 0}, editor->cursor_a});
+            std::string suffix = editor->buffer.GetRange({editor->cursor_a, BufferCurs{end_line, editor->buffer.LineLength(end_line)}});
+
+            editor->ghost_cursor = editor->cursor_a;
+            editor->ghost_request_id = redactor.llm_service.RequestCompletion(prefix, suffix, editor->file_target.filename);
+          }
+
+          LlmResponse llm_resp;
+          while (redactor.llm_service.PollResponse(llm_resp)) {
+            if (llm_resp.id == editor->ghost_request_id && llm_resp.success) {
+              if (editor->cursor_a.line == editor->ghost_cursor.line && editor->cursor_a.column == editor->ghost_cursor.column) {
+                editor->ghost_text = llm_resp.completion;
+              }
+            }
+          }
         }
 
         editor->Draw(gfx, redactor.res.pack);

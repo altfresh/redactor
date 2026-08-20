@@ -681,6 +681,20 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
       }
       redactor.claude_bridge.Start(ws_dir);
     }});
+    all_actions.push_back({"LLM: Toggle Inline Completion", [&redactor]() {
+      redactor.config.llm.enabled = !redactor.config.llm.enabled;
+      if (!redactor.config.llm.enabled) {
+        auto *editor = redactor.GetEditor();
+        if (editor) editor->ClearGhostText();
+      }
+    }});
+    all_actions.push_back({"LLM: Trigger Completion Now (Ctrl+Space)", [&redactor]() {
+      auto *editor = redactor.GetEditor();
+      if (editor) {
+        editor->ghost_pending = true;
+        editor->last_edit_time = 0;
+      }
+    }});
     all_actions.push_back({"Toggle Word Wrap", [&redactor]() {
       auto *editor = redactor.GetEditor();
       if (editor) {

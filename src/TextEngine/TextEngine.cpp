@@ -759,6 +759,21 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     this->is_focused ? style_cursor.color : style_cursor_unfocused.color,
     CursorRect(res, orig_cursor_a));
 
+  // Render ghost text completion if present at cursor
+  if (!this->ghost_text.empty() && orig_cursor_a.line == this->ghost_cursor.line && orig_cursor_a.column == this->ghost_cursor.column) {
+    Rect cur_r = CursorRect(res, orig_cursor_a);
+    std::string first_line;
+    size_t nl_pos = this->ghost_text.find('\n');
+    if (nl_pos != std::string_view::npos) {
+      first_line = std::string(this->ghost_text.substr(0, nl_pos)) + " …";
+    } else {
+      first_line = std::string(this->ghost_text);
+    }
+    Vector2f ghost_size = GetTextSize(res, this->font_id, first_line);
+    DrawTextAligned(gfx, res, this->font_id, first_line.c_str(), 0x888888AA,
+                    {cur_r.x + cur_r.w, cur_r.y, ghost_size.x, cur_r.h}, 0.0, 0.5);
+  }
+
   // -- Horizontal scrollbar (only when not wrapping) --
   if (!word_wrap) {
     F32 max_line_w = this->MaxLineWidth(res);

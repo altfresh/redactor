@@ -9,6 +9,15 @@ enabled_contexts = [
   "LSP"
 ]
 
+[llm]
+enabled = true
+provider = "ollama"
+endpoint = "http://localhost:11434/api/generate"
+model = "qwen2.5-coder:1.5b"
+debounce_ms = 350
+max_tokens = 64
+temperature = 0.2
+
 [colors]
 "terminal.background" = "#222222"
 "terminal.default"    = "#CCCCCC"

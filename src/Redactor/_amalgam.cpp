@@ -19,3 +19,4 @@
 #include "Redactor_Views.cpp"
 #include "ClaudeBridge.cpp"
 #include "Redactor_Events.cpp"
+#include "LlmService.cpp"

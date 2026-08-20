@@ -50,6 +50,16 @@ struct Editor
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
   std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
 
+  // LLM Ghost Text Completion
+  std::string ghost_text = "";
+  BufferCurs  ghost_cursor = {0, 0};
+  uint64_t    ghost_request_id = 0;
+  Uint64      last_edit_time = 0;
+  bool        ghost_pending = false;
+
+  void ClearGhostText();
+  bool AcceptGhostText();
+
   TreeSitter ts;
   TreeSitter *ts_inline = nullptr; // non-null only for markdown files
   LspService &lsp_service;

@@ -228,6 +228,7 @@ add_executable(unit_tests
   src/Redactor/CrashRecovery.cpp
   src/Redactor/SearchView.cpp
   src/Redactor/ClaudeBridge.cpp
+  src/Redactor/LlmService.cpp
 )
 target_include_directories(unit_tests PRIVATE
   src
