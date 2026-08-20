@@ -161,6 +161,7 @@ struct Redactor
 
   void OpenFilePicker(FilePickerMode mode, std::string initial_dir = "");
   void DisplayFilePicker(UiBuilder &ui);
+  void OpenFileDialog();
 
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;

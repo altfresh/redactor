@@ -124,9 +124,18 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
     }
   ui.End();
   
-  if (Button(ui, "Connect")) {
-    Connect(db_path);
-  }
+  ui.InsertGap(0, 4);
+
+  ui.BeginRow();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    if (Button(ui, "Connect")) {
+      Connect(db_path);
+    }
+    ui.InsertGap(6, 0);
+    if (Button(ui, "Browse...")) {
+      redactor.OpenFileDialog();
+    }
+  ui.End();
   
   if (!error_msg.empty()) {
     ui.SetColor(0xFF0000FF);

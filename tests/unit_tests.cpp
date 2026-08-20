@@ -192,6 +192,14 @@ void test_file_icons()
   auto txt_icon = GetFileIcon("notes.txt", false);
   assert(txt_icon.color == 0xCCCCCCFF);
 
+  auto db_icon = GetFileIcon("data.db", false);
+  assert(db_icon.icon_id == "img.icons.sqlite");
+  assert(db_icon.color == 0x4CAF50FF);
+
+  auto sqlite_icon = GetFileIcon("mydb.sqlite3", false);
+  assert(sqlite_icon.icon_id == "img.icons.sqlite");
+  assert(sqlite_icon.color == 0x4CAF50FF);
+
   auto unknown_icon = GetFileIcon("binary.bin", false);
   assert(unknown_icon.color == 0xAAAAAAFF);
 

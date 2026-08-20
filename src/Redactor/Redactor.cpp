@@ -68,13 +68,13 @@ static void OpenEmptyFile(Redactor &redactor)
   redactor.open_file_que.Send({});
 }
 
-static void OpenFileDialog(Redactor &redactor)
+void Redactor::OpenFileDialog()
 {
-  redactor.pending_dialog_mode = FilePickerMode::OPEN_FILE;
+  this->pending_dialog_mode = FilePickerMode::OPEN_FILE;
 #ifdef REDACTOR_WEB
-  redactor.OpenFilePicker(FilePickerMode::OPEN_FILE);
+  this->OpenFilePicker(FilePickerMode::OPEN_FILE);
 #else
-  SDL_ShowOpenFileDialog(OpenFileCallback, &redactor, redactor.sdl_window, NULL, 0, NULL, true);
+  SDL_ShowOpenFileDialog(OpenFileCallback, this, this->sdl_window, NULL, 0, NULL, true);
 #endif
 }
 
@@ -159,6 +159,12 @@ static void TryOpenFile(Redactor &redactor, std::string_view path)
   }
 }
 
+static bool IsDbFile(std::string_view path)
+{
+  std::string ext = FS::GetExtension(path);
+  return (ext == ".db" || ext == ".sqlite" || ext == ".sqlite3");
+}
+
 static void FlushOpenFileQueue(Redactor &redactor)
 {
   MsgQue::Packet packet;
@@ -175,6 +181,11 @@ static void FlushOpenFileQueue(Redactor &redactor)
           redactor.editor_controller.crash_recovery = &redactor.crash_recovery;
           redactor.show_sidebar = true;
           redactor.sidebar_view = SidebarViewKind::FILE_TREE;
+        } else if (IsDbFile(path)) {
+          redactor.sqlite_view.db_path = path;
+          redactor.sqlite_view.Connect(path);
+          redactor.show_sidebar = true;
+          redactor.sidebar_view = SidebarViewKind::SQLITE;
         } else {
           TryOpenFile(redactor, path);
         }
@@ -814,6 +825,7 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
           break;
         case SidebarViewKind::SEARCH:
           ui.MediaText("font.ui", "Search", 0xFFFFFFFF);
+          break;
         case SidebarViewKind::SQLITE:
           ui.MediaText("font.ui", "SQLite", 0xFFFFFFFF);
           break;
@@ -825,7 +837,7 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       if (PutIconButton(ui, "img.icons.file_tree", 21, "file_tree", redactor.sidebar_view==SidebarViewKind::FILE_TREE)) {
         redactor.sidebar_view = SidebarViewKind::FILE_TREE;
       }
-      if (PutIconButton(ui, "img.icons.term", 21, "git_sidebar", redactor.sidebar_view==SidebarViewKind::GIT)) {
+      if (PutIconButton(ui, "img.icons.git", 21, "git_sidebar", redactor.sidebar_view==SidebarViewKind::GIT)) {
         redactor.sidebar_view = SidebarViewKind::GIT;
       }
       if (PutIconButton(ui, "img.icons.doctor", 21, "doctor", redactor.sidebar_view==SidebarViewKind::DOCTOR)) {
@@ -840,7 +852,7 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       if (PutIconButton(ui, "img.icons.search", 21, "search", redactor.sidebar_view==SidebarViewKind::SEARCH)) {
         redactor.sidebar_view = SidebarViewKind::SEARCH;
       }
-      if (PutIconButton(ui, "img.icons.info", 21, "sqlite", redactor.sidebar_view==SidebarViewKind::SQLITE)) {
+      if (PutIconButton(ui, "img.icons.sqlite", 21, "sqlite", redactor.sidebar_view==SidebarViewKind::SQLITE)) {
         redactor.sidebar_view = SidebarViewKind::SQLITE;
       }
 
@@ -1109,7 +1121,9 @@ Redactor::Redactor(std::span<char*> args)
   this->res.AddSubImage("img.icons.extensions",   "img.icons", {64*6,  0, 64, 64});
   this->res.AddSubImage("img.icons.term",         "img.icons", {64*7,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_file",    "img.icons", {64*9,  0, 64, 64});
-  this->res.AddSubImage("img.icons.search",       "img.icons", {64*12, 0, 64, 64}); // TODO: add dedicated search icon to spritesheet
+  this->res.AddSubImage("img.icons.search",       "img.icons", {64*13, 0, 64, 64});
+  this->res.AddSubImage("img.icons.sqlite",       "img.icons", {64*14, 0, 64, 64});
+  this->res.AddSubImage("img.icons.git",          "img.icons", {64*15, 0, 64, 64});
   this->res.AddSubImage("img.icons.open_empty",   "img.icons", {64*5,  0, 64, 64});
   this->res.AddSubImage("img.icons.open_dir",     "img.icons", {64*10, 0, 64, 64});
   this->res.AddSubImage("img.icons.info",         "img.icons", {64*12, 0, 64, 64});
@@ -1390,7 +1404,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_O && event.key.mod & SDL_KMOD_CTRL) {
-    OpenFileDialog(*this);
+    this->OpenFileDialog();
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_W && event.key.mod & SDL_KMOD_CTRL) {
@@ -1866,7 +1880,7 @@ auto Redactor::Frame() -> SDL_AppResult
           OpenEmptyFile(*this);
         }
         if (PutIconButton(ui, "img.icons.open_file", 21, "open_file")) {
-          OpenFileDialog(*this);
+          this->OpenFileDialog();
         }
         if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir")) {
           OpenFolderDialog(*this);
@@ -2233,7 +2247,7 @@ auto Redactor::Frame() -> SDL_AppResult
       };
 
       add_act("New File (Ctrl+N)", [this]() { OpenFile(*this, ""); });
-      add_act("Open File... (Ctrl+O)", [this]() { OpenFileDialog(*this); });
+      add_act("Open File... (Ctrl+O)", [this]() { this->OpenFileDialog(); });
       add_act("Open Folder...", [this]() { OpenFolderDialog(*this); });
       add_act("Open File (Built-in Picker)...", [this]() { OpenFilePicker(FilePickerMode::OPEN_FILE); });
       add_act("Open Folder (Built-in Picker)...", [this]() { OpenFilePicker(FilePickerMode::OPEN_FOLDER); });

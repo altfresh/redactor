@@ -6,12 +6,18 @@
 #include <sstream>
 #include <filesystem>
 
+struct PcloseDeleter {
+  void operator()(FILE *f) const {
+    if (f) pclose(f);
+  }
+};
+
 static std::string RunGitCmd(std::string_view repo_root, const std::string &args)
 {
   std::string cmd = "git -C \"" + std::string(repo_root) + "\" " + args + " 2>/dev/null";
   std::array<char, 256> buffer;
   std::string result;
-  std::unique_ptr<FILE, decltype(&pclose)> pipe(popen(cmd.c_str(), "r"), pclose);
+  std::unique_ptr<FILE, PcloseDeleter> pipe(popen(cmd.c_str(), "r"));
   if (!pipe) {
     return "";
   }
