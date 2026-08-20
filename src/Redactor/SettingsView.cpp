@@ -1,13 +1,13 @@
 #include "SettingsView.hpp"
 #include "Redactor.hpp"
 #include "Button.hpp"
+#include <cstdio>
 
 void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
   ui.BeginColumn();
     ui.SetID("settings_view_scroll");
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
     ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
-    ui.SetInteractive(false);
     ui.SetPadding(40, 40);
 
     ui.MediaText("font.ui", "Settings", redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xFFFFFFFF}).color);
@@ -16,7 +16,9 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
     ui.MediaText("font.ui", "UI Scale", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
     ui.InsertGap(0, 10);
     ui.BeginRow();
-      ui.MediaText("font.ui", std::to_string(redactor.config.ui_scale).substr(0, 4), redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xFFFFFFFF}).color);
+      char scale_buf[32];
+      snprintf(scale_buf, sizeof(scale_buf), "%.2f", redactor.config.ui_scale);
+      ui.MediaText("font.ui", scale_buf, redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xFFFFFFFF}).color);
       ui.InsertGap(15, 0);
       if (Button(ui, "-")) {
         redactor.config.ui_scale -= 0.05f;
@@ -37,7 +39,11 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
     ui.MediaText("font.ui", "Theme", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
     ui.InsertGap(0, 10);
     ui.BeginRow();
-      if (Button(ui, "Light Mode")) {
+      bool is_light = (redactor.config.theme == "light");
+      std::string light_label = is_light ? "[Light Mode]" : "Light Mode";
+      std::string dark_label  = !is_light ? "[Dark Mode]" : "Dark Mode";
+
+      if (Button(ui, light_label.c_str())) {
         redactor.config.SetTheme("light");
         redactor.hl = HighlightScopes(redactor.config.GetHighlightScopes());
         redactor.config.Save("redactor.toml");
@@ -50,7 +56,7 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
         }
       }
       ui.InsertGap(10, 0);
-      if (Button(ui, "Dark Mode")) {
+      if (Button(ui, dark_label.c_str())) {
         redactor.config.SetTheme("dark");
         redactor.hl = HighlightScopes(redactor.config.GetHighlightScopes());
         redactor.config.Save("redactor.toml");

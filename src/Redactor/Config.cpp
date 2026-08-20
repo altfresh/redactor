@@ -227,6 +227,8 @@ void Config::SetTheme(std::string_view name)
 {
   this->theme = name;
   if (name == "light") {
+    colorscheme["ui.text"]             = 0x222222FF;
+    colorscheme["ui.background"]       = 0xF5F5F5FF;
     colorscheme["terminal.background"] = 0xFFFFFFFF;
     colorscheme["terminal.default"]    = 0x333333FF;
 
@@ -264,6 +266,8 @@ void Config::SetTheme(std::string_view name)
     colorscheme["editor.current_line"]        = 0xEAEAEAFF;
     colorscheme["editor.line_highlight"]      = 0xBBDDFFFF;
   } else {
+    colorscheme["ui.text"]             = 0xFFFFFFFF;
+    colorscheme["ui.background"]       = 0x222222FF;
     colorscheme["terminal.background"] = 0x222222FF;
     colorscheme["terminal.default"]    = 0xCCCCCCFF;
 
