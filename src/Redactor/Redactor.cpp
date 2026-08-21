@@ -114,8 +114,8 @@ static void OpenFolderDialog(Redactor &redactor)
 static void CloseTab(Redactor &redactor, IZ i)
 {
   if (redactor.editor_controller.IsDirty(i)) {
-    redactor.unsaved_changes = true;
-    redactor.unsaved_file_index = i;
+    redactor.unsaved.changes = true;
+    redactor.unsaved.file_index = i;
   } else {
     redactor.editor_controller.CloseTab(i);
   }
@@ -123,13 +123,13 @@ static void CloseTab(Redactor &redactor, IZ i)
 
 static void UpdateSearchMatches(Redactor &redactor)
 {
-  redactor.search_matches.clear();
-  redactor.search_match_index = 0;
+  redactor.search.matches.clear();
+  redactor.search.match_index = 0;
 
   auto *editor = redactor.GetEditor();
-  if (!editor || redactor.search_buf[0] == '\0') return;
+  if (!editor || redactor.search.buf[0] == '\0') return;
 
-  std::string_view query = redactor.search_buf;
+  std::string_view query = redactor.search.buf;
   if (query.empty()) return;
 
   for (IZ l = 0; l < (IZ)editor->buffer.line_count; l++) {
@@ -138,14 +138,14 @@ static void UpdateSearchMatches(Redactor &redactor)
     while ((pos = line_text.find(query, pos)) != std::string_view::npos) {
       BufferCurs from = { (int)l, (int)pos };
       BufferCurs to = { (int)l, (int)(pos + query.length()) };
-      redactor.search_matches.push_back({ from, to });
+      redactor.search.matches.push_back({ from, to });
       pos += query.length();
     }
   }
 
-  if (!redactor.search_matches.empty()) {
-    editor->cursor_b = redactor.search_matches[0].from;
-    editor->cursor_a = redactor.search_matches[0].to;
+  if (!redactor.search.matches.empty()) {
+    editor->cursor_b = redactor.search.matches[0].from;
+    editor->cursor_a = redactor.search.matches[0].to;
   }
 }
 
@@ -183,12 +183,12 @@ static void FlushOpenFileQueue(Redactor &redactor)
           redactor.file_tree = FileTree(path);
           redactor.crash_recovery.Init(std::string(path));
           redactor.editor_controller.crash_recovery = &redactor.crash_recovery;
-          redactor.show_sidebar = true;
+          redactor.layout.show_sidebar = true;
           redactor.sidebar_view = SidebarViewKind::FILE_TREE;
         } else if (IsDbFile(path)) {
           redactor.sqlite_view.db_path = path;
           redactor.sqlite_view.Connect(path);
-          redactor.show_sidebar = true;
+          redactor.layout.show_sidebar = true;
           redactor.sidebar_view = SidebarViewKind::SQLITE;
         } else {
           TryOpenFile(redactor, path);
@@ -400,17 +400,17 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         ui.End();
       } else {
         std::string repo_root = *repo_opt;
-        redactor.git_info = GitService::GetRepoInfo(repo_root);
+        redactor.git.info = GitService::GetRepoInfo(repo_root);
 
         // Branch header and Stage All button
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
           ui.SetPadding(4, 4);
-          ui.MediaText("font.ui", TempStringBuf::Fmt("Branch: %s", redactor.git_info.current_branch.c_str()), 0x88CCFFFF);
+          ui.MediaText("font.ui", TempStringBuf::Fmt("Branch: %s", redactor.git.info.current_branch.c_str()), 0x88CCFFFF);
           ui.Spring(1);
           if (Button(ui, "Stage All")) {
             GitService::StageAll(repo_root);
-            redactor.git_info = GitService::GetRepoInfo(repo_root);
+            redactor.git.info = GitService::GetRepoInfo(repo_root);
           }
         ui.End();
 
@@ -424,13 +424,13 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
             ui.SetBorder(0x444444FF);
             ui.SetColor(0x222222FF);
             ui.SetPadding(4, 4);
-            if (redactor.git_commit_buf[0] != '\0') {
-              ui.MediaText("font.ui", redactor.git_commit_buf, 0xFFFFFFFF);
+            if (redactor.git.commit_buf[0] != '\0') {
+              ui.MediaText("font.ui", redactor.git.commit_buf, 0xFFFFFFFF);
             } else {
               ui.MediaText("font.ui", "Commit message...", 0x777777FF);
             }
             if (ui.IsClicked()) {
-              redactor.git_commit_input_active = true;
+              redactor.git.commit_input_active = true;
             }
           ui.End();
 
@@ -438,11 +438,11 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             ui.SetPadding(0, 4);
             if (Button(ui, "Commit")) {
-              if (redactor.git_commit_buf[0] != '\0') {
-                GitService::Commit(repo_root, redactor.git_commit_buf);
-                redactor.git_commit_buf[0] = '\0';
-                redactor.git_commit_input_active = false;
-                redactor.git_info = GitService::GetRepoInfo(repo_root);
+              if (redactor.git.commit_buf[0] != '\0') {
+                GitService::Commit(repo_root, redactor.git.commit_buf);
+                redactor.git.commit_buf[0] = '\0';
+                redactor.git.commit_input_active = false;
+                redactor.git.info = GitService::GetRepoInfo(repo_root);
               }
             }
           ui.End();
@@ -455,13 +455,13 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
           ui.MediaText("font.ui", "Changes:", 0xFFFFFFFF);
         ui.End();
 
-        if (redactor.git_info.status_files.empty()) {
+        if (redactor.git.info.status_files.empty()) {
           ui.BeginRow();
             ui.SetPadding(4, 2);
             ui.MediaText("font.ui", "Working tree clean", 0x88FF88FF);
           ui.End();
         } else {
-          for (auto &st : redactor.git_info.status_files) {
+          for (auto &st : redactor.git.info.status_files) {
             ui.BeginRow();
               ui.SetID(st.path + (st.is_staged ? "_staged" : "_unstaged"));
               ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -481,7 +481,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
                 } else {
                   GitService::StageFile(repo_root, st.path);
                 }
-                redactor.git_info = GitService::GetRepoInfo(repo_root);
+                redactor.git.info = GitService::GetRepoInfo(repo_root);
               }
               if (Button(ui, "Diff")) {
                 std::string file_diff = GitService::GetFileDiff(repo_root, st.path, st.is_staged);
@@ -514,7 +514,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
           ui.MediaText("font.ui", "History:", 0xFFFFFFFF);
         ui.End();
 
-        for (auto &c : redactor.git_info.recent_commits) {
+        for (auto &c : redactor.git.info.recent_commits) {
           ui.BeginColumn();
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             ui.SetPadding(4, 2);
@@ -720,12 +720,12 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 
 void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 {
-  if (!redactor.show_sidebar) {
+  if (!redactor.layout.show_sidebar) {
     return;
   }
 
   ui.BeginColumn();
-    ui.SetDims(ui.DimPx(redactor.sidebar_width), ui.DimProp(1));
+    ui.SetDims(ui.DimPx(redactor.layout.sidebar_width), ui.DimProp(1));
     ui.SetColor(0x333333FF);
     ui.SetBorder(0, 0, 0, 0x444444FF);
     ui.BeginRow();
@@ -1111,7 +1111,7 @@ Redactor::Redactor(std::span<char*> args)
       std::string db_path = args[i + 1];
       this->sqlite_view.db_path = db_path;
       this->sqlite_view.Connect(db_path);
-      this->show_sidebar = true;
+      this->layout.show_sidebar = true;
       this->sidebar_view = SidebarViewKind::SQLITE;
       i++;
     } else {
@@ -1121,7 +1121,7 @@ Redactor::Redactor(std::span<char*> args)
         this->file_tree = FileTree(path);
         this->crash_recovery.Init(path);
         this->editor_controller.crash_recovery = &this->crash_recovery;
-        this->show_sidebar = true;
+        this->layout.show_sidebar = true;
         this->sidebar_view = SidebarViewKind::FILE_TREE;
       } else {
         Doctor::LogInfo("File: %s\n", path.c_str());
@@ -1150,7 +1150,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 {
   if (event.type == SDL_EVENT_QUIT) {
     if (this->editor_controller.IsDirty()) {
-      this->unsaved_changes_exit = true;
+      this->unsaved.exit = true;
       return SDL_APP_CONTINUE;
     }
     return SDL_APP_SUCCESS;
@@ -1177,7 +1177,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->focus.EventMouseMove(mx, my);
 
     // Handle active drag
-    if (this->dragging_sidebar) {
+    if (this->layout.dragging_sidebar) {
       int window_w, window_h;
       SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
       F32 new_width = mx / this->scale;
@@ -1185,45 +1185,45 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       F32 min_width = (window_w / this->scale) * MIN_FRACTION;
       if (new_width < min_width * 0.5f) {
         // Dragged below half of minimum -> will hide on release
-        this->sidebar_width = min_width * 0.5f;
+        this->layout.sidebar_width = min_width * 0.5f;
       } else {
-        this->sidebar_width = Math::Clamp(new_width, min_width, max_width);
+        this->layout.sidebar_width = Math::Clamp(new_width, min_width, max_width);
       }
       SDL_SetCursor(this->cursor_ew_resize);
-    } else if (this->dragging_terminal) {
+    } else if (this->layout.dragging_terminal) {
       int window_w, window_h;
       SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
       F32 new_height = (window_h - my) / this->scale;
       F32 max_height = (window_h / this->scale) * MAX_FRACTION;
       F32 min_height = (window_h / this->scale) * MIN_FRACTION;
       if (new_height < min_height * 0.5f) {
-        this->terminal_height = min_height * 0.5f;
+        this->layout.terminal_height = min_height * 0.5f;
       } else {
-        this->terminal_height = Math::Clamp(new_height, min_height, max_height);
+        this->layout.terminal_height = Math::Clamp(new_height, min_height, max_height);
       }
       SDL_SetCursor(this->cursor_ns_resize);
     } else {
       // Check hover over drag zones for cursor
-      bool on_sidebar_edge = this->show_sidebar
-        && mx >= this->sidebar_edge_x - DRAG_ZONE
-        && mx <= this->sidebar_edge_x + DRAG_ZONE;
-      bool on_terminal_edge = this->show_term
-        && my >= this->terminal_edge_y - DRAG_ZONE
-        && my <= this->terminal_edge_y + DRAG_ZONE
-        && mx >= this->terminal_left_x
-        && mx <= this->terminal_right_x;
+      bool on_sidebar_edge = this->layout.show_sidebar
+        && mx >= this->layout.sidebar_edge_x - DRAG_ZONE
+        && mx <= this->layout.sidebar_edge_x + DRAG_ZONE;
+      bool on_terminal_edge = this->layout.show_term
+        && my >= this->layout.terminal_edge_y - DRAG_ZONE
+        && my <= this->layout.terminal_edge_y + DRAG_ZONE
+        && mx >= this->layout.terminal_left_x
+        && mx <= this->layout.terminal_right_x;
 
       auto *editor = this->GetEditor();
-      bool on_minimap = editor && this->show_minimap && this->minimap_rect.w > 0
-        && mx >= this->minimap_rect.x && mx <= this->minimap_rect.x + this->minimap_rect.w
-        && my >= this->minimap_rect.y && my <= this->minimap_rect.y + this->minimap_rect.h;
+      bool on_minimap = editor && this->minimap.show && this->minimap.rect.w > 0
+        && mx >= this->minimap.rect.x && mx <= this->minimap.rect.x + this->minimap.rect.w
+        && my >= this->minimap.rect.y && my <= this->minimap.rect.y + this->minimap.rect.h;
       bool on_editor = editor
         && mx >= editor->rect.x && mx <= editor->rect.x + editor->rect.w
         && my >= editor->rect.y && my <= editor->rect.y + editor->rect.h
         && !on_minimap;
-      bool on_terminal = this->show_term
-        && mx >= this->terminal_left_x && mx <= this->terminal_right_x
-        && my >= this->terminal_edge_y && my <= this->terminal_bottom_y;
+      bool on_terminal = this->layout.show_term
+        && mx >= this->layout.terminal_left_x && mx <= this->layout.terminal_right_x
+        && my >= this->layout.terminal_edge_y && my <= this->layout.terminal_bottom_y;
 
       bool wants_pointer = false;
       if (this->focus.hovered_element_hash != 0) {
@@ -1233,7 +1233,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         }
       }
 
-      if (wants_pointer || (this->action_menu_open && this->action_menu_hovered)) {
+      if (wants_pointer || (this->action_menu.open && this->action_menu.hovered)) {
         SDL_SetCursor(this->cursor_pointer);
       } else if (on_sidebar_edge) {
         SDL_SetCursor(this->cursor_ew_resize);
@@ -1256,26 +1256,26 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->search_view.path_focused = false;
     this->sqlite_view.db_path_focused = false;
     this->sqlite_view.query_focused = false;
-    this->git_commit_input_active = false;
+    this->git.commit_input_active = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
     F32 mx = event.button.x;
     F32 my = event.button.y;
 
-    bool on_sidebar_edge = this->show_sidebar
-      && mx >= this->sidebar_edge_x - DRAG_ZONE
-      && mx <= this->sidebar_edge_x + DRAG_ZONE;
-    bool on_terminal_edge = this->show_term
-      && my >= this->terminal_edge_y - DRAG_ZONE
-      && my <= this->terminal_edge_y + DRAG_ZONE
-      && mx >= this->terminal_left_x
-      && mx <= this->terminal_right_x;
+    bool on_sidebar_edge = this->layout.show_sidebar
+      && mx >= this->layout.sidebar_edge_x - DRAG_ZONE
+      && mx <= this->layout.sidebar_edge_x + DRAG_ZONE;
+    bool on_terminal_edge = this->layout.show_term
+      && my >= this->layout.terminal_edge_y - DRAG_ZONE
+      && my <= this->layout.terminal_edge_y + DRAG_ZONE
+      && mx >= this->layout.terminal_left_x
+      && mx <= this->layout.terminal_right_x;
 
     if (on_sidebar_edge) {
-      this->dragging_sidebar = true;
+      this->layout.dragging_sidebar = true;
     } else if (on_terminal_edge) {
-      this->dragging_terminal = true;
+      this->layout.dragging_terminal = true;
     } else {
       this->focus.EventMouseDown();
     }
@@ -1288,53 +1288,53 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
-    if (this->dragging_sidebar) {
+    if (this->layout.dragging_sidebar) {
       int window_w, window_h;
       SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
       F32 min_width = (window_w / this->scale) * MIN_FRACTION;
-      if (this->sidebar_width < min_width) {
-        this->show_sidebar = false;
-        this->sidebar_width = 400;
+      if (this->layout.sidebar_width < min_width) {
+        this->layout.show_sidebar = false;
+        this->layout.sidebar_width = 400;
       }
-      this->dragging_sidebar = false;
+      this->layout.dragging_sidebar = false;
       SDL_SetCursor(this->cursor_default);
-    } else if (this->dragging_terminal) {
+    } else if (this->layout.dragging_terminal) {
       int window_w, window_h;
       SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
       F32 min_height = (window_h / this->scale) * MIN_FRACTION;
-      if (this->terminal_height < min_height) {
-        this->show_term = false;
-        this->terminal_height = 300;
+      if (this->layout.terminal_height < min_height) {
+        this->layout.show_term = false;
+        this->layout.terminal_height = 300;
         this->terminal_ui->is_focused = false;
         if (this->GetEditor()) {
           this->GetEditor()->is_focused = true;
         }
       }
-      this->dragging_terminal = false;
+      this->layout.dragging_terminal = false;
       SDL_SetCursor(this->cursor_default);
     } else {
       this->focus.EventMouseUp();
     }
 
-    if (this->file_tree_is_dragging) {
-      if (!this->file_tree_drag_path.empty() && !this->file_tree_drop_target.empty() && this->file_tree.has_value()) {
-        this->file_tree->MovePath(this->file_tree_drag_path, this->file_tree_drop_target);
+    if (this->file_tree_drag.is_dragging) {
+      if (!this->file_tree_drag.drag_path.empty() && !this->file_tree_drag.drop_target.empty() && this->file_tree.has_value()) {
+        this->file_tree->MovePath(this->file_tree_drag.drag_path, this->file_tree_drag.drop_target);
       }
-      this->file_tree_is_dragging = false;
-      this->file_tree_drag_path.clear();
-      this->file_tree_drop_target.clear();
+      this->file_tree_drag.is_dragging = false;
+      this->file_tree_drag.drag_path.clear();
+      this->file_tree_drag.drop_target.clear();
     }
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
-    this->context_menu_open = false;
+    this->context_menu.open = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT) {
-    this->context_menu_open = true;
-    this->context_menu_pos = Vector2f{event.button.x, event.button.y};
-    this->context_menu_target_hash = this->focus.GetImmediateHoverHash({event.button.x / this->scale, event.button.y / this->scale});
-    this->context_menu_target_path.clear();
+    this->context_menu.open = true;
+    this->context_menu.pos = Vector2f{event.button.x, event.button.y};
+    this->context_menu.target_hash = this->focus.GetImmediateHoverHash({event.button.x / this->scale, event.button.y / this->scale});
+    this->context_menu.target_path.clear();
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_EQUALS && event.key.mod & SDL_KMOD_CTRL) {
@@ -1363,7 +1363,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Q && event.key.mod & SDL_KMOD_CTRL) {
     if (this->editor_controller.IsDirty()) {
-      this->unsaved_changes_exit = true;
+      this->unsaved.exit = true;
     } else {
       return SDL_APP_SUCCESS;
     }
@@ -1372,11 +1372,11 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_P && event.key.mod & SDL_KMOD_CTRL) {
-    this->action_menu_open = !this->action_menu_open;
-    if (this->action_menu_open) {
-      this->action_menu_selected = 0;
-      this->action_menu_execute = false;
-      this->action_menu_search[0] = '\0';
+    this->action_menu.open = !this->action_menu.open;
+    if (this->action_menu.open) {
+      this->action_menu.selected = 0;
+      this->action_menu.execute = false;
+      this->action_menu.search[0] = '\0';
     }
   }
 
@@ -1393,7 +1393,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_M && event.key.mod & SDL_KMOD_CTRL) {
-    this->show_minimap = !this->show_minimap;
+    this->minimap.show = !this->minimap.show;
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_ALT) {
@@ -1418,7 +1418,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   if (HandleGitCommitEvent(event)) return SDL_APP_CONTINUE;
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
-    this->show_sidebar = true;
+    this->layout.show_sidebar = true;
     this->sidebar_view = SidebarViewKind::SEARCH;
     this->search_view.input_focused = true;
     this->search_view.path_focused = false;
@@ -1429,11 +1429,11 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && !(event.key.mod & SDL_KMOD_SHIFT)) {
-    this->show_search = !this->show_search;
-    if (this->show_search) {
-      this->search_buf[0] = '\0';
-      this->search_matches.clear();
-      this->search_match_index = 0;
+    this->search.show = !this->search.show;
+    if (this->search.show) {
+      this->search.buf[0] = '\0';
+      this->search.matches.clear();
+      this->search.match_index = 0;
     }
     return SDL_APP_CONTINUE;
   }
@@ -1607,15 +1607,15 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   // Minimap click/drag handling
   bool minimap_handled = false;
 
-  if (this->GetEditor() && this->show_minimap && this->minimap_rect.w > 0) {
+  if (this->GetEditor() && this->minimap.show && this->minimap.rect.w > 0) {
     auto editor = this->GetEditor();
 
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
         event.button.button == SDL_BUTTON_LEFT) {
       SDL_FPoint mp = {event.button.x, event.button.y};
 
-      if (SDL_PointInRectFloat(&mp, &this->minimap_rect)) {
-        this->minimap_dragging = true;
+      if (SDL_PointInRectFloat(&mp, &this->minimap.rect)) {
+        this->minimap.dragging = true;
 
         F32 line_height =
           TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
@@ -1623,7 +1623,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
           line_height * editor->buffer.line_count;
 
         editor->target_scroll = MinimapMapClick(
-          this->minimap_rect,
+          this->minimap.rect,
           event.button.y,
           editor->buffer,
           content_height,
@@ -1634,14 +1634,14 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       }
     }
 
-    if (event.type == SDL_EVENT_MOUSE_MOTION && this->minimap_dragging) {
+    if (event.type == SDL_EVENT_MOUSE_MOTION && this->minimap.dragging) {
       F32 line_height =
         TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
       F32 content_height =
         line_height * editor->buffer.line_count;
 
       editor->target_scroll = MinimapMapClick(
-        this->minimap_rect,
+        this->minimap.rect,
         event.motion.y,
         editor->buffer,
         content_height,
@@ -1653,8 +1653,8 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
     if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
         event.button.button == SDL_BUTTON_LEFT) {
-      if (this->minimap_dragging) {
-        this->minimap_dragging = false;
+      if (this->minimap.dragging) {
+        this->minimap.dragging = false;
         minimap_handled = true;
       }
     }
@@ -1665,10 +1665,10 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   // - not dragging sidebar
   // - not dragging terminal
   if (!minimap_handled &&
-      !this->dragging_sidebar &&
-      !this->dragging_terminal) {
+      !this->layout.dragging_sidebar &&
+      !this->layout.dragging_terminal) {
 
-    if (this->show_term) {
+    if (this->layout.show_term) {
       if (!this->terminal_ui->Event(event)) {
         if (this->GetEditor())
           this->GetEditor()->Event(event, this->res.pack);
@@ -1730,12 +1730,12 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
 
         editor->Draw(gfx, redactor.res.pack);
       }
-      if (redactor.show_sidebar) {
-        redactor.sidebar_edge_x = obj->rect.x;
+      if (redactor.layout.show_sidebar) {
+        redactor.layout.sidebar_edge_x = obj->rect.x;
       }
     }
-    if (redactor.GetEditor() && redactor.show_minimap && obj->element->id == "minimap") {
-      redactor.minimap_rect = obj->rect;
+    if (redactor.GetEditor() && redactor.minimap.show && obj->element->id == "minimap") {
+      redactor.minimap.rect = obj->rect;
       auto editor = redactor.GetEditor();
       F32 line_height = TTF_GetFontSize(redactor.res.pack.GetFont("font.code")) * 1.5f;
       F32 content_height = line_height * editor->buffer.line_count;
@@ -1743,14 +1743,14 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
       DrawMinimap(gfx, obj->rect, editor->buffer, segments,
                   editor->view.scroll, content_height, editor->rect.h, editor->hl);
     }
-    if (redactor.show_term && obj->element->id == "term") {
+    if (redactor.layout.show_term && obj->element->id == "term") {
       redactor.terminal_ui->is_focused = redactor.focus.IsFocused(obj->element->hash);
       redactor.terminal_ui->SetViewport(obj->rect, redactor.res.pack);
       redactor.terminal_ui->Draw(redactor.res.pack, gfx);
-      redactor.terminal_edge_y = obj->rect.y;
-      redactor.terminal_bottom_y = obj->rect.y + obj->rect.h;
-      redactor.terminal_left_x = obj->rect.x;
-      redactor.terminal_right_x = obj->rect.x + obj->rect.w;
+      redactor.layout.terminal_edge_y = obj->rect.y;
+      redactor.layout.terminal_bottom_y = obj->rect.y + obj->rect.h;
+      redactor.layout.terminal_left_x = obj->rect.x;
+      redactor.layout.terminal_right_x = obj->rect.x + obj->rect.w;
     }
   }
 
@@ -1845,7 +1845,7 @@ auto Redactor::Frame() -> SDL_AppResult
 
   if (quit) {
     if (this->editor_controller.IsDirty()) {
-      this->unsaved_changes_exit = true;
+      this->unsaved.exit = true;
       this->quit = false;
     } else {
       return SDL_APP_SUCCESS;

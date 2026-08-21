@@ -12,8 +12,8 @@ void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::No
   std::string name = node.path.filename().string();
   std::string path = node.path.string();
 
-  bool is_dragged = (redactor.file_tree_is_dragging && redactor.file_tree_drag_path == path);
-  bool is_drop_target = (redactor.file_tree_is_dragging && redactor.file_tree_drop_target == path);
+  bool is_dragged = (redactor.file_tree_drag.is_dragging && redactor.file_tree_drag.drag_path == path);
+  bool is_drop_target = (redactor.file_tree_drag.is_dragging && redactor.file_tree_drag.drop_target == path);
 
   ui.BeginColumn();
   ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
@@ -24,8 +24,8 @@ void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::No
     ui.SetPadding(5, 2);
     ui.SetAlign(0.0f, 0.5f);
 
-    if (redactor.context_menu_open && redactor.context_menu_target_hash == ui.current->hash) {
-      redactor.context_menu_target_path = path;
+    if (redactor.context_menu.open && redactor.context_menu.target_hash == ui.current->hash) {
+      redactor.context_menu.target_path = path;
     }
 
     if (is_drop_target) {
@@ -36,11 +36,11 @@ void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::No
       ui.SetColor(0x444444FF);
     }
 
-    if (ui.IsHovered() && redactor.file_tree_is_dragging && redactor.file_tree_drag_path != path) {
+    if (ui.IsHovered() && redactor.file_tree_drag.is_dragging && redactor.file_tree_drag.drag_path != path) {
       if (node.is_directory) {
-        redactor.file_tree_drop_target = path;
+        redactor.file_tree_drag.drop_target = path;
       } else {
-        redactor.file_tree_drop_target = node.path.parent_path().string();
+        redactor.file_tree_drag.drop_target = node.path.parent_path().string();
       }
     }
 
@@ -65,10 +65,10 @@ void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::No
     }
 
     // Drag start detection
-    if (ui.IsPressed() && !redactor.file_tree_is_dragging) {
-      redactor.file_tree_is_dragging = true;
-      redactor.file_tree_drag_path = path;
-      redactor.file_tree_drop_target.clear();
+    if (ui.IsPressed() && !redactor.file_tree_drag.is_dragging) {
+      redactor.file_tree_drag.is_dragging = true;
+      redactor.file_tree_drag.drag_path = path;
+      redactor.file_tree_drag.drop_target.clear();
     }
 
     if (node.is_directory) {
@@ -161,17 +161,17 @@ void PutTitleBar(Redactor &redactor, UiBuilder &ui)
           CloseTab(redactor, tab_closed);
         }
 
-        const char *SIDEBAR_ICON = redactor.show_sidebar
+        const char *SIDEBAR_ICON = redactor.layout.show_sidebar
           ? "img.icons.sidebar.on"
           : "img.icons.sidebar.off";
         if (PutIconButton(ui, SIDEBAR_ICON, 21, "sidebar")) {
-          redactor.show_sidebar = !redactor.show_sidebar;
+          redactor.layout.show_sidebar = !redactor.layout.show_sidebar;
         }
         if (PutIconButton(ui, "img.icons.term", 21, "termbtn")) {
-          redactor.show_term = !redactor.show_term;
-          redactor.terminal_ui->is_focused = redactor.show_term;
+          redactor.layout.show_term = !redactor.layout.show_term;
+          redactor.terminal_ui->is_focused = redactor.layout.show_term;
           if (redactor.GetEditor()) {
-            redactor.GetEditor()->is_focused = !redactor.show_term;
+            redactor.GetEditor()->is_focused = !redactor.layout.show_term;
           }
         }
 
@@ -207,7 +207,7 @@ void PutEditorArea(Redactor &redactor, UiBuilder &ui)
                   redactor.settings_view.Draw(redactor, ui);
                 }
               ui.End();
-              if (redactor.GetEditor() && !redactor.GetEditor()->is_home && !redactor.GetEditor()->is_settings && redactor.show_minimap) {
+              if (redactor.GetEditor() && !redactor.GetEditor()->is_home && !redactor.GetEditor()->is_settings && redactor.minimap.show) {
                 ui.BeginColumn();
                   ui.SetID("minimap");
                   ui.SetDims(ui.DimPx(80), ui.DimProp(1.0f));
@@ -244,11 +244,11 @@ void PutEditorArea(Redactor &redactor, UiBuilder &ui)
 
 void PutTerminalArea(Redactor &redactor, UiBuilder &ui)
 {
-          if (redactor.show_term) {
+          if (redactor.layout.show_term) {
             ui.BeginRow();
               ui.SetPadding(10, 10);
               ui.SetBorder(0x444444FF, 0, 0, 0);
-              ui.SetDims(ui.DimProp(1.0f), ui.DimPx(redactor.terminal_height));
+              ui.SetDims(ui.DimProp(1.0f), ui.DimPx(redactor.layout.terminal_height));
               ui.BeginRow();
                 ui.SetID("term");
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
@@ -346,36 +346,36 @@ void PutCompletions(Redactor &redactor, UiBuilder &ui)
 
 void PutContextMenu(Redactor &redactor, UiBuilder &ui)
 {
-    if (redactor.context_menu_open) {
+    if (redactor.context_menu.open) {
       ui.BeginScreen();
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
-        ui.SetPadding(redactor.context_menu_pos.x/redactor.scale, redactor.context_menu_pos.y/redactor.scale);
+        ui.SetPadding(redactor.context_menu.pos.x/redactor.scale, redactor.context_menu.pos.y/redactor.scale);
         {
           ContextMenu context_menu(ui);
-          if (!redactor.context_menu_target_path.empty()) {
+          if (!redactor.context_menu.target_path.empty()) {
             bool is_root = false;
             if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
-              if (redactor.context_menu_target_path == redactor.file_tree->GetRoot()->path.string()) {
+              if (redactor.context_menu.target_path == redactor.file_tree->GetRoot()->path.string()) {
                 is_root = true;
               }
             }
 
             if (!is_root) {
               if (context_menu.AddButton("Copy")) {
-                redactor.clipboard_file_path = redactor.context_menu_target_path;
+                redactor.file_ops.clipboard_path = redactor.context_menu.target_path;
               }
             }
-            if (!redactor.clipboard_file_path.empty()) {
+            if (!redactor.file_ops.clipboard_path.empty()) {
               if (context_menu.AddButton("Paste")) {
-                std::string target_dir = redactor.context_menu_target_path;
+                std::string target_dir = redactor.context_menu.target_path;
                 if (!FS::IsDir(target_dir)) {
                   target_dir = std::filesystem::path(target_dir).parent_path().string();
                 }
-                std::string filename = FS::GetFileName(redactor.clipboard_file_path);
+                std::string filename = FS::GetFileName(redactor.file_ops.clipboard_path);
                 std::string dest = target_dir + "/" + filename;
                 if (!std::filesystem::exists(dest)) {
                   std::error_code ec;
-                  std::filesystem::copy(redactor.clipboard_file_path, dest, ec);
+                  std::filesystem::copy(redactor.file_ops.clipboard_path, dest, ec);
                   if (redactor.file_tree.has_value()) {
                     redactor.file_tree->Refresh();
                   }
@@ -384,23 +384,23 @@ void PutContextMenu(Redactor &redactor, UiBuilder &ui)
             }
             if (!is_root) {
               if (context_menu.AddButton("Rename")) {
-                redactor.file_rename_popup_open = true;
-                redactor.file_rename_target = redactor.context_menu_target_path;
-                snprintf(redactor.file_rename_input, sizeof(redactor.file_rename_input), "%s", FS::GetFileName(redactor.file_rename_target).c_str());
+                redactor.file_ops.rename_open = true;
+                redactor.file_ops.rename_target = redactor.context_menu.target_path;
+                snprintf(redactor.file_ops.rename_input, sizeof(redactor.file_ops.rename_input), "%s", FS::GetFileName(redactor.file_ops.rename_target).c_str());
               }
               if (context_menu.AddButton("Remove")) {
-                redactor.file_remove_confirm_open = true;
-                redactor.file_remove_target = redactor.context_menu_target_path;
+                redactor.file_ops.remove_open = true;
+                redactor.file_ops.remove_target = redactor.context_menu.target_path;
               }
             }
             if (context_menu.AddButton("Create File")) {
-              redactor.file_create_popup_open = true;
-              std::string target_dir = redactor.context_menu_target_path;
+              redactor.file_ops.create_open = true;
+              std::string target_dir = redactor.context_menu.target_path;
               if (!FS::IsDir(target_dir)) {
                 target_dir = std::filesystem::path(target_dir).parent_path().string();
               }
-              redactor.file_create_target_dir = target_dir;
-              redactor.file_create_input[0] = '\0';
+              redactor.file_ops.create_target_dir = target_dir;
+              redactor.file_ops.create_input[0] = '\0';
             }
           } else if (redactor.GetEditor()) {
             if (context_menu.AddButton("Save")) {
@@ -421,7 +421,7 @@ void PutContextMenu(Redactor &redactor, UiBuilder &ui)
 
 void PutPopups(Redactor &redactor, UiBuilder &ui)
 {
-    if (redactor.unsaved_changes) {
+    if (redactor.unsaved.changes) {
       switch (Popup{
         .icon = PopupIcon::WARNING,
         .title = "Unsaved changes",
@@ -429,23 +429,23 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
         .options = {"Yes", "No"},
       }.Display(ui, redactor.res.pack)) {
       case 0: {
-        if (redactor.unsaved_file_index >= 0 && redactor.unsaved_file_index < redactor.editor_controller.editors.size()) {
-          auto &ed = redactor.editor_controller.editors[redactor.unsaved_file_index];
+        if (redactor.unsaved.file_index >= 0 && redactor.unsaved.file_index < redactor.editor_controller.editors.size()) {
+          auto &ed = redactor.editor_controller.editors[redactor.unsaved.file_index];
           redactor.crash_recovery.ClearBuffer(ed->file_target.filename);
         }
-        redactor.editor_controller.CloseTab(redactor.unsaved_file_index);
-        redactor.unsaved_file_index=0;
-        redactor.unsaved_changes = false;
+        redactor.editor_controller.CloseTab(redactor.unsaved.file_index);
+        redactor.unsaved.file_index=0;
+        redactor.unsaved.changes = false;
         break;
       }
       case 1:
-        redactor.unsaved_file_index=0;
-        redactor.unsaved_changes = false;
+        redactor.unsaved.file_index=0;
+        redactor.unsaved.changes = false;
         break;
       }
     }
 
-    if (redactor.unsaved_changes_exit) {
+    if (redactor.unsaved.exit) {
       switch (Popup{
         .icon = PopupIcon::WARNING,
         .title = "Unsaved changes",
@@ -460,11 +460,11 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
         }
         redactor.editor_controller = {};
         redactor.quit = true;
-        redactor.unsaved_changes_exit = false;
+        redactor.unsaved.exit = false;
         break;
       case 1:
         redactor.quit = false;
-        redactor.unsaved_changes_exit = false;
+        redactor.unsaved.exit = false;
         break;
       }
     }
@@ -483,28 +483,28 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
       }
     }
 
-    if (redactor.file_remove_confirm_open) {
+    if (redactor.file_ops.remove_open) {
       switch (Popup{
         .icon = PopupIcon::WARNING,
         .title = "Delete File",
-        .msg = "Are you sure you want to delete " + FS::GetFileName(redactor.file_remove_target) + "?",
+        .msg = "Are you sure you want to delete " + FS::GetFileName(redactor.file_ops.remove_target) + "?",
         .options = {"Yes", "No"},
       }.Display(ui, redactor.res.pack)) {
       case 0:
         {
           std::error_code ec;
-          std::filesystem::remove_all(redactor.file_remove_target, ec);
+          std::filesystem::remove_all(redactor.file_ops.remove_target, ec);
           if (redactor.file_tree.has_value()) redactor.file_tree->Refresh();
-          redactor.file_remove_confirm_open = false;
+          redactor.file_ops.remove_open = false;
         }
         break;
       case 1:
-        redactor.file_remove_confirm_open = false;
+        redactor.file_ops.remove_open = false;
         break;
       }
     }
 
-    if (redactor.file_rename_popup_open) {
+    if (redactor.file_ops.rename_open) {
       ui.BeginScreen();
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
         ui.SetAlign(0.5f, 0.5f);
@@ -520,13 +520,13 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
             ui.SetBorder(0x555555FF);
             ui.SetPadding(5, 5);
             ui.SetDims(ui.DimPx(300), ui.DimAuto());
-            ui.MediaText("font.ui", redactor.file_rename_input, 0xFFFFFFFF);
+            ui.MediaText("font.ui", redactor.file_ops.rename_input, 0xFFFFFFFF);
           ui.End();
         ui.End();
       ui.End();
     }
 
-    if (redactor.file_create_popup_open) {
+    if (redactor.file_ops.create_open) {
       ui.BeginScreen();
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
         ui.SetAlign(0.5f, 0.5f);
@@ -535,20 +535,20 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
           ui.SetColor(0x222222EE);
           ui.SetPadding(20, 20);
           ui.BeginRow();
-            ui.MediaText("font.ui", "Create File in " + FS::GetFileName(redactor.file_create_target_dir) + ":", 0xFFFFFFFF);
+            ui.MediaText("font.ui", "Create File in " + FS::GetFileName(redactor.file_ops.create_target_dir) + ":", 0xFFFFFFFF);
           ui.End();
           ui.BeginRow();
             ui.SetColor(0x111111FF);
             ui.SetBorder(0x555555FF);
             ui.SetPadding(5, 5);
             ui.SetDims(ui.DimPx(300), ui.DimAuto());
-            ui.MediaText("font.ui", redactor.file_create_input, 0xFFFFFFFF);
+            ui.MediaText("font.ui", redactor.file_ops.create_input, 0xFFFFFFFF);
           ui.End();
         ui.End();
       ui.End();
     }
 
-    if (redactor.show_search) {
+    if (redactor.search.show) {
       int window_w, window_h;
       SDL_GetWindowSize(redactor.sdl_window, &window_w, &window_h);
 
@@ -562,12 +562,12 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
           ui.BeginRow();
             ui.MediaText("font.ui", "Find:", 0xAAAAAAFF);
             ui.InsertGap(8, 8);
-            std::string q_display = redactor.search_buf[0] ? redactor.search_buf : "Type to search...";
-            ui.MediaText("font.ui", q_display, redactor.search_buf[0] ? 0xFFFFFFFF : 0x888888FF);
+            std::string q_display = redactor.search.buf[0] ? redactor.search.buf : "Type to search...";
+            ui.MediaText("font.ui", q_display, redactor.search.buf[0] ? 0xFFFFFFFF : 0x888888FF);
             ui.InsertGap(15, 15);
-            if (!redactor.search_matches.empty()) {
-              ui.MediaText("font.ui", TempStringBuf::Fmt("[%d/%d]", (int)redactor.search_match_index + 1, (int)redactor.search_matches.size()), 0x88FF88FF);
-            } else if (redactor.search_buf[0] != '\0') {
+            if (!redactor.search.matches.empty()) {
+              ui.MediaText("font.ui", TempStringBuf::Fmt("[%d/%d]", (int)redactor.search.match_index + 1, (int)redactor.search.matches.size()), 0x88FF88FF);
+            } else if (redactor.search.buf[0] != '\0') {
               ui.MediaText("font.ui", "[No matches]", 0xFF8888FF);
             }
           ui.End();
@@ -579,8 +579,8 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
 
 void PutActionMenu(Redactor &redactor, UiBuilder &ui)
 {
-  if (redactor.action_menu_open) {
-    std::string query = redactor.action_menu_search;
+  if (redactor.action_menu.open) {
+    std::string query = redactor.action_menu.search;
     for (auto &c : query) c = std::tolower(c);
 
     auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
@@ -643,7 +643,7 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
       }
     }});
     all_actions.push_back({"Git: Open Source Control Sidebar", [&redactor]() {
-      redactor.show_sidebar = true;
+      redactor.layout.show_sidebar = true;
       redactor.sidebar_view = SidebarViewKind::GIT;
     }});
     all_actions.push_back({"Git: Stage All Changes", [&redactor]() {
@@ -654,17 +654,17 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
       auto repo = GitService::DetectRepo(search_dir);
       if (repo.has_value()) {
         GitService::StageAll(*repo);
-        redactor.git_info = GitService::GetRepoInfo(*repo);
+        redactor.git.info = GitService::GetRepoInfo(*repo);
       }
     }});
     all_actions.push_back({"Find in File (Ctrl+F)", [&redactor]() {
-      redactor.show_search = true;
-      redactor.search_buf[0] = '\0';
-      redactor.search_matches.clear();
-      redactor.search_match_index = 0;
+      redactor.search.show = true;
+      redactor.search.buf[0] = '\0';
+      redactor.search.matches.clear();
+      redactor.search.match_index = 0;
     }});
     all_actions.push_back({"Search in Files (Ctrl+Shift+F)", [&redactor]() {
-      redactor.show_sidebar = true;
+      redactor.layout.show_sidebar = true;
       redactor.sidebar_view = SidebarViewKind::SEARCH;
       redactor.search_view.input_focused = true;
       redactor.search_view.path_focused = false;
@@ -672,7 +672,7 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
         redactor.search_view.path = redactor.file_tree->GetRoot()->path.string();
       }
     }});
-    all_actions.push_back({"Toggle Minimap (Ctrl+M)", [&redactor]() { redactor.show_minimap = !redactor.show_minimap; }});
+    all_actions.push_back({"Toggle Minimap (Ctrl+M)", [&redactor]() { redactor.minimap.show = !redactor.minimap.show; }});
     all_actions.push_back({"Toggle Word Wrap", [&redactor]() {
       auto *editor = redactor.GetEditor();
       if (editor) {
@@ -683,12 +683,12 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
         }
       }
     }});
-    all_actions.push_back({"Toggle Terminal", [&redactor]() { redactor.show_term = !redactor.show_term; }});
-    all_actions.push_back({"Toggle Sidebar", [&redactor]() { redactor.show_sidebar = !redactor.show_sidebar; }});
+    all_actions.push_back({"Toggle Terminal", [&redactor]() { redactor.layout.show_term = !redactor.layout.show_term; }});
+    all_actions.push_back({"Toggle Sidebar", [&redactor]() { redactor.layout.show_sidebar = !redactor.layout.show_sidebar; }});
     all_actions.push_back({"Close Tab (Ctrl+W)", [&redactor]() { CloseTab(redactor, redactor.editor_controller.selected_editor); }});
     all_actions.push_back({"Exit Redactor (Ctrl+Q)", [&redactor]() {
       if (redactor.editor_controller.IsDirty()) {
-        redactor.unsaved_changes_exit = true;
+        redactor.unsaved.exit = true;
       } else {
         redactor.quit = true;
       }
@@ -714,8 +714,8 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
     if (menu_h < row_h) menu_h = row_h;
 
     ActionMenu action_menu(ui, menu_w, menu_h);
-    bool exec_trigger = redactor.action_menu_execute;
-    redactor.action_menu_execute = false;
+    bool exec_trigger = redactor.action_menu.execute;
+    redactor.action_menu.execute = false;
     bool any_hovered = false;
 
     ui.BeginRow();
@@ -724,7 +724,7 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
     ui.SetBorder(0, 0, 1, 0);
     ui.SetColor(0x222222FF);
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
-    std::string search_str = redactor.action_menu_search;
+    std::string search_str = redactor.action_menu.search;
     std::string search_display = "> " + (search_str.empty() ? "Search actions..." : search_str);
     ui.MediaText("font.ui", search_display, search_str.empty() ? 0x888888FF : 0xFFFFFFFF);
     ui.End();
@@ -739,7 +739,7 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
     } else {
       IZ item_idx = 0;
       for (auto &act : matching_actions) {
-        bool is_sel = (item_idx == redactor.action_menu_selected);
+        bool is_sel = (item_idx == redactor.action_menu.selected);
         if (action_menu.PutAction(act.label, act.cb, is_sel, exec_trigger)) {
           any_hovered = true;
         }
@@ -748,25 +748,25 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
     }
 
     IZ count = (IZ)matching_actions.size();
-    if (redactor.action_menu_selected >= count) {
-      redactor.action_menu_selected = count > 0 ? count - 1 : 0;
+    if (redactor.action_menu.selected >= count) {
+      redactor.action_menu.selected = count > 0 ? count - 1 : 0;
     }
 
-    redactor.action_menu_open = action_menu.open;
-    redactor.action_menu_hovered = any_hovered;
-    redactor.action_menu_item_count = count;
+    redactor.action_menu.open = action_menu.open;
+    redactor.action_menu.hovered = any_hovered;
+    redactor.action_menu.item_count = count;
   }
 
-  if (redactor.file_tree_is_dragging && !redactor.file_tree_drag_path.empty()) {
+  if (redactor.file_tree_drag.is_dragging && !redactor.file_tree_drag.drag_path.empty()) {
       ui.BeginRow();
         ui.SetID("dnd_overlay");
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetPadding(8, 4);
         ui.SetColor(0x224466DD);
         ui.SetBorder(0x4488FFCC);
-        std::string drag_label = "Moving: " + FS::GetFileName(redactor.file_tree_drag_path);
-        if (!redactor.file_tree_drop_target.empty()) {
-          drag_label += " -> " + FS::GetFileName(redactor.file_tree_drop_target);
+        std::string drag_label = "Moving: " + FS::GetFileName(redactor.file_tree_drag.drag_path);
+        if (!redactor.file_tree_drag.drop_target.empty()) {
+          drag_label += " -> " + FS::GetFileName(redactor.file_tree_drag.drop_target);
         }
         ui.MediaText("font.ui", drag_label, 0xFFFFFFFF);
       ui.End();
