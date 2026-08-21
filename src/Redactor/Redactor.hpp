@@ -21,6 +21,7 @@
 #include "Terminal/TerminalUI.hpp"
 #include "TextEngine/Editor.hpp"
 #include "UI/Focus.hpp"
+#include "UI/TextInput.hpp"
 #include <string>
 #include <unordered_map>
 
@@ -48,7 +49,7 @@ struct FilePickerState
 {
   FilePickerMode mode = FilePickerMode::NONE;
   std::string current_dir = ".";
-  char path_input[512] = {0};
+  TextInput path_input;
   IZ selected_index = 0;
 };
 
@@ -111,7 +112,7 @@ struct Redactor
     IZ item_count=0;
     bool execute=false;
     bool hovered=false;
-    char search[128]={0};
+    TextInput search;
   } action_menu;
 
   struct ContextMenuState {
@@ -125,12 +126,12 @@ struct Redactor
     std::string clipboard_path;
     bool rename_open=false;
     std::string rename_target;
-    char rename_input[1024]={0};
+    TextInput rename_input;
     bool remove_open=false;
     std::string remove_target;
     bool create_open=false;
     std::string create_target_dir;
-    char create_input[1024]={0};
+    TextInput create_input;
   } file_ops;
 
   struct LayoutState {
@@ -155,7 +156,7 @@ struct Redactor
 
   struct SearchState {
     bool show=false;
-    char buf[128]={0};
+    TextInput buf;
     std::vector<BufferRange> matches;
     IZ match_index=0;
   } search;
@@ -168,7 +169,7 @@ struct Redactor
 
   struct GitState {
     GitRepoInfo info;
-    char commit_buf[256]={0};
+    TextInput commit_buf;
     bool commit_input_active=false;
   } git;
 

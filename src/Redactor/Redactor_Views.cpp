@@ -386,7 +386,8 @@ void PutContextMenu(Redactor &redactor, UiBuilder &ui)
               if (context_menu.AddButton("Rename")) {
                 redactor.file_ops.rename_open = true;
                 redactor.file_ops.rename_target = redactor.context_menu.target_path;
-                snprintf(redactor.file_ops.rename_input, sizeof(redactor.file_ops.rename_input), "%s", FS::GetFileName(redactor.file_ops.rename_target).c_str());
+                redactor.file_ops.rename_input.buf = FS::GetFileName(redactor.file_ops.rename_target); redactor.file_ops.rename_input.cursor = redactor.file_ops.rename_input.buf.size();
+                redactor.file_ops.rename_input.focused = true;
               }
               if (context_menu.AddButton("Remove")) {
                 redactor.file_ops.remove_open = true;
@@ -400,7 +401,8 @@ void PutContextMenu(Redactor &redactor, UiBuilder &ui)
                 target_dir = std::filesystem::path(target_dir).parent_path().string();
               }
               redactor.file_ops.create_target_dir = target_dir;
-              redactor.file_ops.create_input[0] = '\0';
+              redactor.file_ops.create_input.buf.clear(); redactor.file_ops.create_input.cursor = 0;
+              redactor.file_ops.create_input.focused = true;
             }
           } else if (redactor.GetEditor()) {
             if (context_menu.AddButton("Save")) {
@@ -520,7 +522,7 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
             ui.SetBorder(0x555555FF);
             ui.SetPadding(5, 5);
             ui.SetDims(ui.DimPx(300), ui.DimAuto());
-            ui.MediaText("font.ui", redactor.file_ops.rename_input, 0xFFFFFFFF);
+            redactor.file_ops.rename_input.Render(ui, "New name...", true);
           ui.End();
         ui.End();
       ui.End();
@@ -542,7 +544,7 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
             ui.SetBorder(0x555555FF);
             ui.SetPadding(5, 5);
             ui.SetDims(ui.DimPx(300), ui.DimAuto());
-            ui.MediaText("font.ui", redactor.file_ops.create_input, 0xFFFFFFFF);
+            redactor.file_ops.create_input.Render(ui, "File or folder name...", true);
           ui.End();
         ui.End();
       ui.End();
@@ -562,12 +564,11 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
           ui.BeginRow();
             ui.MediaText("font.ui", "Find:", 0xAAAAAAFF);
             ui.InsertGap(8, 8);
-            std::string q_display = redactor.search.buf[0] ? redactor.search.buf : "Type to search...";
-            ui.MediaText("font.ui", q_display, redactor.search.buf[0] ? 0xFFFFFFFF : 0x888888FF);
+            redactor.search.buf.Render(ui, "Type to search...", false);
             ui.InsertGap(15, 15);
             if (!redactor.search.matches.empty()) {
               ui.MediaText("font.ui", TempStringBuf::Fmt("[%d/%d]", (int)redactor.search.match_index + 1, (int)redactor.search.matches.size()), 0x88FF88FF);
-            } else if (redactor.search.buf[0] != '\0') {
+            } else if (!redactor.search.buf.buf.empty()) {
               ui.MediaText("font.ui", "[No matches]", 0xFF8888FF);
             }
           ui.End();
@@ -580,7 +581,7 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
 void PutActionMenu(Redactor &redactor, UiBuilder &ui)
 {
   if (redactor.action_menu.open) {
-    std::string query = redactor.action_menu.search;
+    std::string query = redactor.action_menu.search.buf;
     for (auto &c : query) c = std::tolower(c);
 
     auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
@@ -659,7 +660,8 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
     }});
     all_actions.push_back({"Find in File (Ctrl+F)", [&redactor]() {
       redactor.search.show = true;
-      redactor.search.buf[0] = '\0';
+      redactor.search.buf.buf.clear(); redactor.search.buf.cursor = 0;
+      redactor.search.buf.focused = true;
       redactor.search.matches.clear();
       redactor.search.match_index = 0;
     }});
@@ -718,16 +720,7 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
     redactor.action_menu.execute = false;
     bool any_hovered = false;
 
-    ui.BeginRow();
-    ui.SetID("action_menu_search_row");
-    ui.SetPadding(10, 10);
-    ui.SetBorder(0, 0, 1, 0);
-    ui.SetColor(0x222222FF);
-    ui.SetDims(ui.DimProp(1), ui.DimAuto());
-    std::string search_str = redactor.action_menu.search;
-    std::string search_display = "> " + (search_str.empty() ? "Search actions..." : search_str);
-    ui.MediaText("font.ui", search_display, search_str.empty() ? 0x888888FF : 0xFFFFFFFF);
-    ui.End();
+    redactor.action_menu.search.Render(ui, "> Search actions...", true);
 
     if (matching_actions.empty()) {
       ui.BeginRow();
