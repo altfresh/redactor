@@ -1117,8 +1117,10 @@ void test_claude_bridge()
     cJSON *lf_json = cJSON_Parse(lock_content->c_str());
     assert(lf_json != nullptr);
     assert(cJSON_GetObjectItem(lf_json, "port")->valueint == bridge.port);
-    assert(std::string(cJSON_GetObjectItem(lf_json, "ide")->valuestring) == "Redactor");
-    assert(std::string(cJSON_GetObjectItem(lf_json, "token")->valuestring) == bridge.token);
+    assert(std::string(cJSON_GetObjectItem(lf_json, "ideName")->valuestring) == "Redactor");
+    assert(std::string(cJSON_GetObjectItem(lf_json, "transport")->valuestring) == "ws");
+    assert(cJSON_GetObjectItem(lf_json, "pid")->valueint > 0);
+    assert(std::string(cJSON_GetObjectItem(lf_json, "authToken")->valuestring) == bridge.token);
     cJSON_Delete(lf_json);
   }
 

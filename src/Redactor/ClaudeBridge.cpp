@@ -9,6 +9,12 @@
 #include <iomanip>
 #include <iostream>
 
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
 #if !defined(REDACTOR_WEB)
 #include <ixwebsocket/IXWebSocketServer.h>
 #include <ixwebsocket/IXWebSocket.h>
@@ -42,6 +48,16 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
   if (this->workspace_dir.empty()) {
     std::error_code ec;
     this->workspace_dir = std::filesystem::current_path(ec).string();
+  } else {
+    std::error_code ec;
+    std::filesystem::path abs = std::filesystem::absolute(this->workspace_dir, ec);
+    if (!ec) this->workspace_dir = abs.lexically_normal().string();
+  }
+  // Node's path.resolve() (used by the Claude CLI for workspace matching) strips
+  // trailing separators; keep ours in sync so folder-equality checks still match.
+  while (this->workspace_dir.size() > 1 &&
+         (this->workspace_dir.back() == '/' || this->workspace_dir.back() == '\\')) {
+    this->workspace_dir.pop_back();
   }
 
   this->token = GenerateRandomToken();
@@ -79,8 +95,23 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
       cJSON *folders = cJSON_CreateArray();
       cJSON_AddItemToArray(folders, cJSON_CreateString(this->workspace_dir.c_str()));
       cJSON_AddItemToObject(root, "workspaceFolders", folders);
-      cJSON_AddStringToObject(root, "ide", "Redactor");
-      cJSON_AddStringToObject(root, "token", this->token.c_str());
+      cJSON_AddStringToObject(root, "ideName", "Redactor");
+      cJSON_AddStringToObject(root, "transport", "ws");
+      cJSON_AddNumberToObject(root, "pid", (double)
+#ifdef _WIN32
+        _getpid()
+#else
+        getpid()
+#endif
+      );
+      cJSON_AddBoolToObject(root, "runningInWindows",
+#ifdef _WIN32
+        true
+#else
+        false
+#endif
+      );
+      cJSON_AddStringToObject(root, "authToken", this->token.c_str());
 
       char *rendered = cJSON_PrintUnformatted(root);
       if (rendered) {
