@@ -1,0 +1,25 @@
+diff --git a/ixwebsocket/IXWebSocketHandshake.cpp b/ixwebsocket/IXWebSocketHandshake.cpp
+index 206b0790..b6b7eb47 100644
+--- a/ixwebsocket/IXWebSocketHandshake.cpp
++++ b/ixwebsocket/IXWebSocketHandshake.cpp
+@@ -362,6 +362,20 @@ namespace ix
+         ss << "Connection: Upgrade\r\n";
+         ss << "Server: " << userAgent() << "\r\n";
+ 
++        // RFC 6455 4.2.2: if the client offered a Sec-WebSocket-Protocol, the
++        // server must echo back the one it selected or the client must fail
++        // the connection. Some client implementations (e.g. the ws npm
++        // package used by the Claude Code CLI) abort the handshake with an
++        // abnormal closure (code 1006) if this header is left out entirely.
++        auto secWebSocketProtocolIt = headers.find("sec-websocket-protocol");
++        if (secWebSocketProtocolIt != headers.end() && !secWebSocketProtocolIt->second.empty())
++        {
++            std::string firstProtocol = secWebSocketProtocolIt->second;
++            auto commaPos = firstProtocol.find(',');
++            if (commaPos != std::string::npos) firstProtocol = firstProtocol.substr(0, commaPos);
++            ss << "Sec-WebSocket-Protocol: " << firstProtocol << "\r\n";
++        }
++
+         // Parse the client headers. Does it support deflate ?
+         std::string header = headers["sec-websocket-extensions"];
+         WebSocketPerMessageDeflateOptions webSocketPerMessageDeflateOptions(header);
