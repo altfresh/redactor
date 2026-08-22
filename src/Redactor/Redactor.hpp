@@ -109,19 +109,80 @@ struct Redactor
   HighlightScopes hl;
   ErrorView error_view;
 
-  bool show_term=false;
-  bool show_sidebar=false;
-  bool quit=false;
+  struct ActionMenuState {
+    bool open=false;
+    IZ selected=0;
+    IZ item_count=0;
+    bool execute=false;
+    bool hovered=false;
+    char search[128]={0};
+  } action_menu;
 
-  F32 sidebar_width=400;
-  F32 terminal_height=300;
-  bool dragging_sidebar=false;
-  bool dragging_terminal=false;
-  F32 sidebar_edge_x=0;   // pixel x of sidebar right edge (from layout)
-  F32 terminal_edge_y=0;    // pixel y of terminal top edge (from layout)
-  F32 terminal_bottom_y=0;  // pixel y of terminal bottom edge (from layout)
-  F32 terminal_left_x=0;    // pixel x of terminal left edge (from layout)
-  F32 terminal_right_x=0;   // pixel x of terminal right edge (from layout)
+  struct ContextMenuState {
+    bool open=false;
+    Vector2f pos=Vector2f{0, 0};
+    U64 target_hash=0;
+    std::string target_path="";
+  } context_menu;
+
+  struct FileOpsState {
+    std::string clipboard_path;
+    bool rename_open=false;
+    std::string rename_target;
+    char rename_input[1024]={0};
+    bool remove_open=false;
+    std::string remove_target;
+    bool create_open=false;
+    std::string create_target_dir;
+    char create_input[1024]={0};
+  } file_ops;
+
+  struct LayoutState {
+    bool show_sidebar=false;
+    bool show_term=false;
+    F32 sidebar_width=400;
+    F32 terminal_height=300;
+    bool dragging_sidebar=false;
+    bool dragging_terminal=false;
+    F32 sidebar_edge_x=0;
+    F32 terminal_edge_y=0;
+    F32 terminal_bottom_y=0;
+    F32 terminal_left_x=0;
+    F32 terminal_right_x=0;
+  } layout;
+
+  struct MinimapState {
+    Rect rect={};
+    bool dragging=false;
+    bool show=true;
+  } minimap;
+
+  struct SearchState {
+    bool show=false;
+    char buf[128]={0};
+    std::vector<BufferRange> matches;
+    IZ match_index=0;
+  } search;
+
+  struct FileTreeDragState {
+    std::string drag_path;
+    std::string drop_target;
+    bool is_dragging=false;
+  } file_tree_drag;
+
+  struct GitState {
+    GitRepoInfo info;
+    char commit_buf[256]={0};
+    bool commit_input_active=false;
+  } git;
+
+  struct UnsavedState {
+    IZ file_index=0;
+    bool changes=false;
+    bool exit=false;
+  } unsaved;
+
+  bool quit=false;
 
   SDL_Cursor *cursor_default=nullptr;
   SDL_Cursor *cursor_ew_resize=nullptr;
@@ -129,57 +190,12 @@ struct Redactor
   SDL_Cursor *cursor_text=nullptr;
   SDL_Cursor *cursor_pointer=nullptr;
 
-  IZ unsaved_file_index=0;
-  bool unsaved_changes=false;
-  bool unsaved_changes_exit=false;
-  bool action_menu_open=false;
-  IZ action_menu_selected=0;
-  IZ action_menu_item_count=0;
-  bool action_menu_execute=false;
-  bool action_menu_hovered=false;
-  char action_menu_search[128]={0};
-  bool context_menu_open=false;
-  Vector2f context_menu_pos=Vector2f{0, 0};
-  U64 context_menu_target_hash=0;
-  std::string context_menu_target_path="";
-  
-  std::string clipboard_file_path;
-  
-  bool file_rename_popup_open=false;
-  std::string file_rename_target;
-  char file_rename_input[1024]={0};
-
-  bool file_remove_confirm_open=false;
-  std::string file_remove_target;
-
-  bool file_create_popup_open=false;
-  std::string file_create_target_dir;
-  char file_create_input[1024]={0};
-
   CmdBuf cmd_buf;
 
-  Rect minimap_rect={};
-  bool minimap_dragging=false;
-  bool show_minimap=true;
-
-  bool show_search=false;
-  char search_buf[128]={0};
-  std::vector<BufferRange> search_matches;
-  IZ search_match_index=0;
-
-  std::string file_tree_drag_path;
-  std::string file_tree_drop_target;
-  bool file_tree_is_dragging=false;
-
-  // Git state
-  GitRepoInfo git_info;
-  char git_commit_buf[256]={0};
-  bool git_commit_input_active=false;
   bool pending_focus_editor = false;
-  
   std::string screenshot_and_exit_path;
-
   FilePickerMode pending_dialog_mode = FilePickerMode::OPEN_FILE;
+
   FilePickerState file_picker;
 
   void OpenFilePicker(FilePickerMode mode, std::string initial_dir = "");
