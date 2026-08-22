@@ -127,9 +127,9 @@ static void UpdateSearchMatches(Redactor &redactor)
   redactor.search.match_index = 0;
 
   auto *editor = redactor.GetEditor();
-  if (!editor || redactor.search.buf[0] == '\0') return;
+  if (!editor || redactor.search.buf.buf.empty()) return;
 
-  std::string_view query = redactor.search.buf;
+  std::string_view query = redactor.search.buf.buf;
   if (query.empty()) return;
 
   for (IZ l = 0; l < (IZ)editor->buffer.line_count; l++) {
@@ -418,29 +418,17 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         ui.BeginColumn();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
           ui.SetPadding(4, 4);
-          ui.BeginRow();
-            ui.SetID("git_commit_box");
-            ui.SetDims(ui.DimProp(1), ui.DimPx(28));
-            ui.SetBorder(0x444444FF);
-            ui.SetColor(0x222222FF);
-            ui.SetPadding(4, 4);
-            if (redactor.git.commit_buf[0] != '\0') {
-              ui.MediaText("font.ui", redactor.git.commit_buf, 0xFFFFFFFF);
-            } else {
-              ui.MediaText("font.ui", "Commit message...", 0x777777FF);
-            }
-            if (ui.IsClicked()) {
+            if (redactor.git.commit_buf.Render(ui, "Commit message...", true)) {
               redactor.git.commit_input_active = true;
             }
-          ui.End();
 
           ui.BeginRow();
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             ui.SetPadding(0, 4);
             if (Button(ui, "Commit")) {
-              if (redactor.git.commit_buf[0] != '\0') {
-                GitService::Commit(repo_root, redactor.git.commit_buf);
-                redactor.git.commit_buf[0] = '\0';
+              if (!redactor.git.commit_buf.buf.empty()) {
+                GitService::Commit(repo_root, redactor.git.commit_buf.buf.c_str());
+                redactor.git.commit_buf.buf.clear(); redactor.git.commit_buf.cursor = 0;
                 redactor.git.commit_input_active = false;
                 redactor.git.info = GitService::GetRepoInfo(repo_root);
               }
@@ -804,7 +792,8 @@ void Redactor::OpenFilePicker(FilePickerMode mode, std::string initial_dir)
     auto cur = std::filesystem::current_path(ec);
     this->file_picker.current_dir = ec ? "." : cur.string();
   }
-  this->file_picker.path_input[0] = '\0';
+  this->file_picker.path_input.buf.clear(); this->file_picker.path_input.cursor = 0;
+  this->file_picker.path_input.focused = true;
   this->file_picker.selected_index = 0;
 }
 
@@ -861,7 +850,7 @@ void Redactor::DisplayFilePicker(UiBuilder &ui)
           std::filesystem::path p(this->file_picker.current_dir);
           if (p.has_parent_path()) {
             this->file_picker.current_dir = p.parent_path().string();
-            this->file_picker.path_input[0] = '\0';
+            this->file_picker.path_input.buf.clear(); this->file_picker.path_input.cursor = 0;
           }
         }
         ui.InsertGap(8, 8);
@@ -871,17 +860,7 @@ void Redactor::DisplayFilePicker(UiBuilder &ui)
 
       ui.InsertGap(8, 8);
 
-      ui.BeginRow();
-        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-        ui.SetColor(0x111111FF);
-        ui.SetBorder(0x444444FF);
-        ui.SetPadding(6, 6);
-        if (ui.IsHovered()) {
-          SDL_SetCursor(this->cursor_text);
-        }
-        std::string filter_str = this->file_picker.path_input[0] ? this->file_picker.path_input : "Type path or filter...";
-        ui.MediaText("font.ui", filter_str, this->file_picker.path_input[0] ? 0xFFFFFFFF : 0x888888FF);
-      ui.End();
+      this->file_picker.path_input.Render(ui, "Type path or filter...", true);
 
       ui.InsertGap(8, 8);
 
@@ -898,7 +877,7 @@ void Redactor::DisplayFilePicker(UiBuilder &ui)
           entries = FS::ListDir(this->file_picker.current_dir);
         } catch (...) {}
 
-        std::string filter_q = this->file_picker.path_input;
+        std::string filter_q = this->file_picker.path_input.buf;
         std::vector<FS::Entry> filtered;
         for (auto &e : entries) {
           std::string name = FS::GetFileName(e.path);
@@ -936,7 +915,7 @@ void Redactor::DisplayFilePicker(UiBuilder &ui)
             if (ui.IsClicked()) {
               if (entry.is_dir) {
                 this->file_picker.current_dir = entry.path;
-                this->file_picker.path_input[0] = '\0';
+                this->file_picker.path_input.buf.clear(); this->file_picker.path_input.cursor = 0;
               } else {
                 if (this->file_picker.mode == FilePickerMode::OPEN_FILE) {
                   OpenFile(*this, entry.path);
@@ -960,10 +939,10 @@ void Redactor::DisplayFilePicker(UiBuilder &ui)
           }
           ui.InsertGap(8, 8);
         }
-        if (this->file_picker.path_input[0] != '\0') {
-          std::string target_path = (std::filesystem::path(this->file_picker.current_dir) / this->file_picker.path_input).string();
-          if (!FS::IsDir(target_path) && FS::IsDir(this->file_picker.path_input)) {
-            target_path = this->file_picker.path_input;
+        if (!this->file_picker.path_input.buf.empty()) {
+          std::string target_path = (std::filesystem::path(this->file_picker.current_dir) / this->file_picker.path_input.buf).string();
+          if (!FS::IsDir(target_path) && FS::IsDir(this->file_picker.path_input.buf)) {
+            target_path = this->file_picker.path_input.buf;
           }
           if (PickerButton(ui, "Open Typed Path")) {
             OpenFile(*this, target_path);
@@ -1376,7 +1355,8 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     if (this->action_menu.open) {
       this->action_menu.selected = 0;
       this->action_menu.execute = false;
-      this->action_menu.search[0] = '\0';
+      this->action_menu.search.buf.clear(); this->action_menu.search.cursor = 0;
+      this->action_menu.search.focused = true;
     }
   }
 
@@ -1431,7 +1411,8 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && !(event.key.mod & SDL_KMOD_SHIFT)) {
     this->search.show = !this->search.show;
     if (this->search.show) {
-      this->search.buf[0] = '\0';
+      this->search.buf.buf.clear(); this->search.buf.cursor = 0;
+      this->search.buf.focused = true;
       this->search.matches.clear();
       this->search.match_index = 0;
     }
