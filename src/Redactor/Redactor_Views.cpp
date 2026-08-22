@@ -681,6 +681,12 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
       }
       redactor.claude_bridge.Start(ws_dir);
     }});
+    all_actions.push_back({"Claude: Send Selection to Claude (Ctrl+Alt+K)", [&redactor]() {
+      ClaudeSelectionInfo sel = GetClaudeSelectionInfo(redactor);
+      if (sel.has_file) {
+        redactor.claude_bridge.NotifyAtMentioned(sel.file, sel.start_line, sel.end_line, sel.text);
+      }
+    }});
     all_actions.push_back({"LLM: Toggle Inline Completion", [&redactor]() {
       redactor.config.llm.enabled = !redactor.config.llm.enabled;
       if (!redactor.config.llm.enabled) {

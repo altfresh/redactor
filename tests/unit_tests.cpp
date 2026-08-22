@@ -1124,9 +1124,26 @@ void test_claude_bridge()
     cJSON_Delete(lf_json);
   }
 
+  // 7. Test selection_changed push dedup bookkeeping. No client is attached in this
+  // test, so the notification itself is a no-op, but the dedup state must still track
+  // the last-sent selection so a redundant call (same cursor position) is skipped.
+  assert(!bridge.has_last_selection);
+  bridge.NotifySelectionChanged("/tmp/foo.cpp", 1, 0, 1, 0, "");
+  assert(bridge.has_last_selection);
+  assert(bridge.last_selection_file == "/tmp/foo.cpp");
+  assert(bridge.last_selection_start_line == 1);
+
+  bridge.NotifySelectionChanged("/tmp/foo.cpp", 1, 0, 1, 0, ""); // redundant, should be a no-op
+  assert(bridge.last_selection_start_line == 1);
+
+  bridge.NotifySelectionChanged("/tmp/foo.cpp", 2, 3, 2, 3, "x");
+  assert(bridge.last_selection_start_line == 2);
+  assert(bridge.last_selection_start_col == 3);
+
   std::string saved_lockfile = bridge.lockfile_path;
   bridge.Stop();
   assert(!bridge.running);
+  assert(!bridge.has_last_selection);
   if (!saved_lockfile.empty()) {
     assert(!std::filesystem::exists(saved_lockfile));
   }
