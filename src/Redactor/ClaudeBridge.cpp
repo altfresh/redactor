@@ -131,18 +131,41 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
       auto ws_conn = weak_ws.lock();
       if (!ws_conn) return;
       if (msg->type == ix::WebSocketMessageType::Open) {
+        Doctor::LogInfo("ClaudeBridge: incoming connection, uri=%s headers=%d",
+                         msg->openInfo.uri.c_str(), (int)msg->openInfo.headers.size());
+        for (auto &kv : msg->openInfo.headers) {
+          Doctor::LogInfo("ClaudeBridge:   header %s = %s", kv.first.c_str(), kv.second.c_str());
+        }
         auto it = msg->openInfo.headers.find("x-claude-code-ide-authorization");
         if (it != msg->openInfo.headers.end()) {
           if (it->second != this->token) {
+            Doctor::LogError("ClaudeBridge: rejecting connection, token mismatch (got=%s want=%s)",
+                              it->second.c_str(), this->token.c_str());
             ws_conn->close(4001, "Unauthorized token");
             return;
           }
+        } else {
+          Doctor::LogInfo("ClaudeBridge: no auth header present on connection");
         }
+        Doctor::LogInfo("ClaudeBridge: connection accepted");
+        std::lock_guard<std::mutex> lock(this->mtx);
+        this->active_client = weak_ws;
       } else if (msg->type == ix::WebSocketMessageType::Message) {
+        Doctor::LogInfo("ClaudeBridge: message in: %s", msg->str.c_str());
         std::string response = this->HandleJsonRpc(msg->str);
+        Doctor::LogInfo("ClaudeBridge: message out: %s", response.c_str());
         if (!response.empty()) {
           ws_conn->sendText(response);
         }
+      } else if (msg->type == ix::WebSocketMessageType::Close) {
+        Doctor::LogInfo("ClaudeBridge: connection closed, code=%d reason=%s",
+                         (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
+        std::lock_guard<std::mutex> lock(this->mtx);
+        if (this->active_client.lock() == ws_conn) {
+          this->active_client.reset();
+        }
+      } else if (msg->type == ix::WebSocketMessageType::Error) {
+        Doctor::LogError("ClaudeBridge: connection error: %s", msg->errorInfo.reason.c_str());
       }
     });
   });
@@ -164,7 +187,9 @@ void ClaudeBridge::Stop() {
     server->stop();
     server.reset();
   }
+  active_client.reset();
 #endif
+  has_last_selection = false;
 
   if (!lockfile_path.empty()) {
     std::remove(lockfile_path.c_str());
@@ -187,17 +212,20 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
 
   std::string method = (method_item && cJSON_IsString(method_item)) ? method_item->valuestring : "";
 
+  // JSON-RPC 2.0: a request with no "id" member is a notification and must
+  // never receive a response, regardless of method or outcome.
+  if (!id_item) {
+    cJSON_Delete(req);
+    return "";
+  }
+
   cJSON *resp = cJSON_CreateObject();
   cJSON_AddStringToObject(resp, "jsonrpc", "2.0");
 
-  if (id_item) {
-    if (cJSON_IsNumber(id_item)) {
-      cJSON_AddNumberToObject(resp, "id", id_item->valuedouble);
-    } else if (cJSON_IsString(id_item)) {
-      cJSON_AddStringToObject(resp, "id", id_item->valuestring);
-    } else {
-      cJSON_AddNullToObject(resp, "id");
-    }
+  if (cJSON_IsNumber(id_item)) {
+    cJSON_AddNumberToObject(resp, "id", id_item->valuedouble);
+  } else if (cJSON_IsString(id_item)) {
+    cJSON_AddStringToObject(resp, "id", id_item->valuestring);
   } else {
     cJSON_AddNullToObject(resp, "id");
   }
@@ -218,10 +246,6 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
     cJSON_AddItemToObject(resp, "result", result);
   } else if (method == "ping") {
     cJSON_AddItemToObject(resp, "result", cJSON_CreateObject());
-  } else if (method == "notifications/initialized") {
-    cJSON_Delete(req);
-    cJSON_Delete(resp);
-    return "";
   } else if (method == "tools/list") {
     cJSON *result = cJSON_CreateObject();
     cJSON *tools_arr = cJSON_CreateArray();
@@ -305,6 +329,9 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
       add_tool("saveDocument", "Save a file in Redactor", props, req_arr);
     }
 
+    // 8. closeAllDiffTabs
+    add_tool("closeAllDiffTabs", "Close all open diff tabs in Redactor", nullptr, nullptr);
+
     cJSON_AddItemToObject(result, "tools", tools_arr);
     cJSON_AddItemToObject(resp, "result", result);
   } else if (method == "tools/call") {
@@ -355,6 +382,8 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
         if (p && cJSON_IsString(p)) path = p->valuestring;
       }
       text_output = ToolSaveDocument(path);
+    } else if (tool_name == "closeAllDiffTabs") {
+      text_output = ToolCloseAllDiffTabs();
     } else {
       cJSON *err = cJSON_CreateObject();
       cJSON_AddNumberToObject(err, "code", -32601);
@@ -454,4 +483,85 @@ std::string ClaudeBridge::ToolSaveDocument(const std::string &path) {
     return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
   }
   return "{\"success\":true,\"path\":\"" + path + "\"}";
+}
+
+std::string ClaudeBridge::ToolCloseAllDiffTabs() {
+  if (delegates.closeAllDiffTabs) {
+    return delegates.closeAllDiffTabs();
+  }
+  return "{\"success\":true,\"closedCount\":0}";
+}
+
+void ClaudeBridge::SendNotification(const std::string &method, cJSON *params) {
+#if !defined(REDACTOR_WEB)
+  std::shared_ptr<ix::WebSocket> client;
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    client = active_client.lock();
+  }
+
+  if (client) {
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "jsonrpc", "2.0");
+    cJSON_AddStringToObject(root, "method", method.c_str());
+    cJSON_AddItemToObject(root, "params", params ? params : cJSON_CreateObject());
+
+    char *rendered = cJSON_PrintUnformatted(root);
+    if (rendered) {
+      client->sendText(rendered);
+      free(rendered);
+    }
+    cJSON_Delete(root);
+    return;
+  }
+#endif
+  if (params) cJSON_Delete(params);
+}
+
+void ClaudeBridge::NotifySelectionChanged(const std::string &file, int start_line, int start_col,
+                                           int end_line, int end_col, const std::string &selected_text) {
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (has_last_selection && last_selection_file == file &&
+        last_selection_start_line == start_line && last_selection_start_col == start_col &&
+        last_selection_end_line == end_line && last_selection_end_col == end_col) {
+      return;
+    }
+    has_last_selection = true;
+    last_selection_file = file;
+    last_selection_start_line = start_line;
+    last_selection_start_col = start_col;
+    last_selection_end_line = end_line;
+    last_selection_end_col = end_col;
+  }
+
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "file", file.c_str());
+
+  cJSON *sel = cJSON_CreateObject();
+  cJSON *start_obj = cJSON_CreateObject();
+  cJSON_AddNumberToObject(start_obj, "line", start_line);
+  cJSON_AddNumberToObject(start_obj, "column", start_col);
+  cJSON_AddItemToObject(sel, "start", start_obj);
+  cJSON *end_obj = cJSON_CreateObject();
+  cJSON_AddNumberToObject(end_obj, "line", end_line);
+  cJSON_AddNumberToObject(end_obj, "column", end_col);
+  cJSON_AddItemToObject(sel, "end", end_obj);
+  cJSON_AddBoolToObject(sel, "isEmpty", start_line == end_line && start_col == end_col);
+  cJSON_AddItemToObject(params, "selection", sel);
+
+  cJSON_AddStringToObject(params, "selectedText", selected_text.c_str());
+
+  SendNotification("selection_changed", params);
+}
+
+void ClaudeBridge::NotifyAtMentioned(const std::string &file, int start_line, int end_line,
+                                      const std::string &selected_text) {
+  cJSON *params = cJSON_CreateObject();
+  cJSON_AddStringToObject(params, "file", file.c_str());
+  cJSON_AddNumberToObject(params, "lineStart", start_line);
+  cJSON_AddNumberToObject(params, "lineEnd", end_line);
+  cJSON_AddStringToObject(params, "selectedText", selected_text.c_str());
+
+  SendNotification("at_mentioned", params);
 }

@@ -214,3 +214,15 @@ struct Redactor
   auto Event(SDL_Event &event) -> SDL_AppResult;
   ~Redactor();
 };
+
+struct ClaudeSelectionInfo {
+  std::string file;
+  bool has_file = false;
+  int start_line = 0, start_col = 0, end_line = 0, end_col = 0;
+  std::string text;
+};
+
+// Snapshot of the active editor's cursor/selection, shared by the Claude Code
+// getCurrentSelection tool, the selection_changed push notification, and the
+// "Send Selection to Claude" action.
+ClaudeSelectionInfo GetClaudeSelectionInfo(Redactor &redactor);

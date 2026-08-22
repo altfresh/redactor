@@ -200,41 +200,54 @@ static void FlushOpenFileQueue(Redactor &redactor)
   }
 }
 
+ClaudeSelectionInfo GetClaudeSelectionInfo(Redactor &redactor) {
+  ClaudeSelectionInfo info;
+  auto *editor = redactor.GetEditor();
+  if (editor && editor->file_target.is_file && !editor->is_home && !editor->is_settings) {
+    info.has_file = true;
+    info.file = editor->file_target.filename;
+
+    auto curs_less = [](const BufferCurs &a, const BufferCurs &b) {
+      if (a.line != b.line) return a.line < b.line;
+      return a.column < b.column;
+    };
+    auto curs_equal = [](const BufferCurs &a, const BufferCurs &b) {
+      return a.line == b.line && a.column == b.column;
+    };
+
+    BufferCurs start = curs_less(editor->cursor_a, editor->cursor_b) ? editor->cursor_a : editor->cursor_b;
+    BufferCurs end = curs_less(editor->cursor_a, editor->cursor_b) ? editor->cursor_b : editor->cursor_a;
+
+    info.start_line = start.line + 1;
+    info.start_col = start.column;
+    info.end_line = end.line + 1;
+    info.end_col = end.column;
+    info.text = curs_equal(start, end) ? "" : editor->buffer.GetRange({start, end});
+  }
+  return info;
+}
+
 static void SetupClaudeBridge(Redactor &redactor) {
   redactor.claude_bridge.delegates.getCurrentSelection = [&redactor]() -> std::string {
+    ClaudeSelectionInfo info = GetClaudeSelectionInfo(redactor);
+
     cJSON *root = cJSON_CreateObject();
-    auto *editor = redactor.GetEditor();
-    if (editor && editor->file_target.is_file && !editor->is_home && !editor->is_settings) {
-      cJSON_AddStringToObject(root, "file", editor->file_target.filename.c_str());
-
-      auto curs_less = [](const BufferCurs &a, const BufferCurs &b) {
-        if (a.line != b.line) return a.line < b.line;
-        return a.column < b.column;
-      };
-      auto curs_equal = [](const BufferCurs &a, const BufferCurs &b) {
-        return a.line == b.line && a.column == b.column;
-      };
-
-      BufferCurs start = curs_less(editor->cursor_a, editor->cursor_b) ? editor->cursor_a : editor->cursor_b;
-      BufferCurs end = curs_less(editor->cursor_a, editor->cursor_b) ? editor->cursor_b : editor->cursor_a;
-
+    cJSON_AddStringToObject(root, "file", info.file.c_str());
+    if (info.has_file) {
       cJSON *sel = cJSON_CreateObject();
       cJSON *start_obj = cJSON_CreateObject();
-      cJSON_AddNumberToObject(start_obj, "line", start.line + 1);
-      cJSON_AddNumberToObject(start_obj, "column", start.column);
+      cJSON_AddNumberToObject(start_obj, "line", info.start_line);
+      cJSON_AddNumberToObject(start_obj, "column", info.start_col);
       cJSON_AddItemToObject(sel, "start", start_obj);
 
       cJSON *end_obj = cJSON_CreateObject();
-      cJSON_AddNumberToObject(end_obj, "line", end.line + 1);
-      cJSON_AddNumberToObject(end_obj, "column", end.column);
+      cJSON_AddNumberToObject(end_obj, "line", info.end_line);
+      cJSON_AddNumberToObject(end_obj, "column", info.end_col);
       cJSON_AddItemToObject(sel, "end", end_obj);
 
       cJSON_AddItemToObject(root, "selection", sel);
-
-      std::string text = curs_equal(start, end) ? "" : editor->buffer.GetRange({start, end});
-      cJSON_AddStringToObject(root, "selectedText", text.c_str());
+      cJSON_AddStringToObject(root, "selectedText", info.text.c_str());
     } else {
-      cJSON_AddStringToObject(root, "file", "");
       cJSON_AddNullToObject(root, "selection");
       cJSON_AddStringToObject(root, "selectedText", "");
     }
@@ -407,6 +420,27 @@ static void SetupClaudeBridge(Redactor &redactor) {
       cJSON_AddBoolToObject(root, "success", saved);
       cJSON_AddStringToObject(root, "path", path.c_str());
     }
+
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+
+  redactor.claude_bridge.delegates.closeAllDiffTabs = [&redactor]() -> std::string {
+    int closed_count = 0;
+    auto &editors = redactor.editor_controller.editors;
+    for (IZ i = (IZ)editors.size() - 1; i >= 0; i--) {
+      if (editors[i]->is_diff) {
+        redactor.editor_controller.CloseTab(i);
+        closed_count++;
+      }
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "success", true);
+    cJSON_AddNumberToObject(root, "closedCount", closed_count);
 
     char *str = cJSON_PrintUnformatted(root);
     std::string result = str ? str : "{}";
@@ -1622,6 +1656,15 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->minimap.show = !this->minimap.show;
   }
 
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_K &&
+      (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_ALT)) {
+    ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*this);
+    if (sel.has_file) {
+      this->claude_bridge.NotifyAtMentioned(sel.file, sel.start_line, sel.end_line, sel.text);
+    }
+    return SDL_APP_CONTINUE;
+  }
+
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_ALT) {
     auto *editor = this->GetEditor();
     if (editor) {
@@ -2043,6 +2086,14 @@ auto Redactor::Frame() -> SDL_AppResult
 {
   FlushOpenFileQueue(*this);
   this->lsp_service->Update();
+
+  if (this->claude_bridge.running) {
+    ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*this);
+    if (sel.has_file) {
+      this->claude_bridge.NotifySelectionChanged(sel.file, sel.start_line, sel.start_col,
+                                                  sel.end_line, sel.end_col, sel.text);
+    }
+  }
 
   Uint64 now = SDL_GetTicks();
   if (now - this->last_autosave_time > 5000) {
