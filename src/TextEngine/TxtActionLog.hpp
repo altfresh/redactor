@@ -24,6 +24,7 @@ using TxtActionHandler = std::function<void(TxtAction action)>;
 struct TxtActionLog
 {
   std::vector<std::vector<TxtAction>> actions;
+  std::vector<std::vector<TxtAction>> redo_stack;
 
   TxtActionLog();
 
@@ -31,6 +32,10 @@ struct TxtActionLog
 
   // Undo Last bucket
   void Undo(TxtActionHandler handler);
+
+  // Redo Last undone bucket
+  void Redo(TxtActionHandler handler);
   
   void NewBatch();
+  void Clear();
 };

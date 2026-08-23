@@ -24,6 +24,46 @@ bool TextInput::HandleEvent(SDL_Event &event)
     auto key = event.key.key;
     bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
 
+    bool ctrl = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+
+    if (ctrl) {
+      if (key == SDLK_A) {
+        sel_start = 0;
+        cursor = buf.size();
+        return true;
+      }
+      if (key == SDLK_C || key == SDLK_X) {
+        if (sel_start != (size_t)-1 && sel_start != cursor) {
+          size_t a = std::min(sel_start, cursor);
+          size_t b = std::max(sel_start, cursor);
+          std::string selected = buf.substr(a, b - a);
+          SDL_SetClipboardText(selected.c_str());
+          if (key == SDLK_X) {
+            buf.erase(a, b - a);
+            cursor = a;
+            sel_start = (size_t)-1;
+          }
+        }
+        return true;
+      }
+      if (key == SDLK_V) {
+        char *cb = SDL_GetClipboardText();
+        if (cb) {
+          if (sel_start != (size_t)-1 && sel_start != cursor) {
+            size_t a = std::min(sel_start, cursor);
+            size_t b = std::max(sel_start, cursor);
+            buf.erase(a, b - a);
+            cursor = a;
+            sel_start = (size_t)-1;
+          }
+          buf.insert(cursor, cb);
+          cursor += strlen(cb);
+          SDL_free(cb);
+        }
+        return true;
+      }
+    }
+
     if (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_HOME || key == SDLK_END) {
       if (shift && sel_start == (size_t)-1) sel_start = cursor;
       if (!shift) sel_start = (size_t)-1;

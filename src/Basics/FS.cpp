@@ -85,11 +85,10 @@ bool WriteRawFile(std::string_view path, std::span<U8> span)
     return false;
   }
 
-  /* TODO: Handle errors */
-  fwrite(span.data(), 1, span.size(), file);
-  fclose(file);
+  size_t written = fwrite(span.data(), 1, span.size(), file);
+  int close_res = fclose(file);
 
-  return file != NULL;
+  return (written == span.size()) && (close_res == 0);
 }
 
 /* TODO: Remove this wrapper */

@@ -192,13 +192,13 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
       my_dimensions.y.size = Math::Max(child_result->size.y.size, my_dimensions.y.size);
       break;
     case UiLayoutType::COLUMN:
+    case UiLayoutType::TABLE:
       my_dimensions.y.size += child_result->size.y.size;
       my_dimensions.x.size = Math::Max(child_result->size.x.size, my_dimensions.x.size);
       break;
     case UiLayoutType::SCREEN:
-      break;
     default:
-      assert(false && "TODO!");
+      break;
     }
   }
 
@@ -257,8 +257,19 @@ void LayoutFitProportions(LayoutResultObj *obj)
       LayoutFitProportions(child);
     }
     break;
+  case UiLayoutType::TABLE:
   default:
-    assert(false && "TODO!");
+    for (LayoutResultObj *child = obj->child; child; child = child->next) {
+      FitLayoutDimensions(&child->size.x, 1, inner_width);
+      dimensions[index++] = child->size.y;
+    }
+    FitLayoutDimensions(dimensions, index, inner_height);
+    index = 0;
+    for (LayoutResultObj *child = obj->child; child; child = child->next) {
+      child->size.y = dimensions[index++];
+      LayoutFitProportions(child);
+    }
+    break;
   }
   free(dimensions);
 }
@@ -297,14 +308,14 @@ void LayoutPosition(LayoutResultObj *obj, FocusManager *focus, Vector2f offset)
       offset_x += child->size.x.size;
       break;
     case UiLayoutType::COLUMN:
+    case UiLayoutType::TABLE:
       LayoutPosition(child, focus, {offset_x + align_offs_x, offset_y + align_offs_y});
       offset_y += child->size.y.size;
       break;
     case UiLayoutType::SCREEN:
+    default:
       LayoutPosition(child, focus, {offset_x + align_offs_x, offset_y + align_offs_y});
       break;
-    default:
-      assert(false && "TODO!");
     }
   }
 

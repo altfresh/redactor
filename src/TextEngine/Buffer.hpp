@@ -8,6 +8,8 @@ struct BufferCurs
 {
   int line;
   int column;
+
+  constexpr auto operator<=>(const BufferCurs&) const = default;
 };
 
 struct BufferRange
