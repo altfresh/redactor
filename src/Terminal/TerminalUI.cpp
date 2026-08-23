@@ -4,6 +4,7 @@
 #include "Gfx/ResourcePack.hpp"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keycode.h"
+#include "SDL3/SDL_clipboard.h"
 #include "Terminal/Teletype.hpp"
 #include "Terminal/TermColor.hpp"
 #include "Terminal/VtWindow.hpp"
@@ -14,6 +15,8 @@
 #include <cmath>
 
 #include "TerminalKey.hpp"
+
+static int _EncodeUtf8(Rune r, char *buf);
 
 auto TerminalUI::TranslateKey(const SDL_KeyboardEvent &key) -> std::string
 {
@@ -89,6 +92,22 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
         Write({(U8*)buf, strlen(buf)});
       }
       return true;
+    } else {
+      scroll_offset -= event.wheel.y * 3;
+      if (scroll_offset < 0) scroll_offset = 0;
+      if (scroll_offset > (I64)m_vt.scrollback.size()) scroll_offset = m_vt.scrollback.size();
+      return true;
+    }
+    break;
+  case SDL_EVENT_MOUSE_MOTION:
+    if (!m_vt.mouse_reporting && selecting) {
+      float mx = event.motion.x;
+      float my = event.motion.y;
+      int col = (int)((mx - m_viewport.x) / m_chr_dims.x);
+      int row = (int)((my - m_viewport.y) / m_chr_dims.y);
+      row -= scroll_offset;
+      sel_end = {col, row};
+      return true;
     }
     break;
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -113,6 +132,71 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
       }
       Write({(U8*)buf, strlen(buf)});
       return true;
+    } else {
+      if (event.button.button == SDL_BUTTON_LEFT) {
+        float mx = event.button.x;
+        float my = event.button.y;
+        int col = (int)((mx - m_viewport.x) / m_chr_dims.x);
+        int row = (int)((my - m_viewport.y) / m_chr_dims.y);
+        row -= scroll_offset;
+        
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+          selecting = true;
+          sel_start = {col, row};
+          sel_end = {col, row};
+        } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+          if (!selecting) return true; // Ignore if we didn't start the selection
+          selecting = false;
+          sel_end = {col, row};
+          // copy to clipboard
+          if (sel_start != sel_end) {
+            std::string text = "";
+            int r_min = std::min(sel_start.y, sel_end.y);
+            int r_max = std::max(sel_start.y, sel_end.y);
+            for (int r = r_min; r <= r_max; r++) {
+              int c_min = (r == sel_start.y) ? sel_start.x : 0;
+              int c_max = (r == sel_end.y) ? sel_end.x : m_vt.screen_size.x - 1;
+              if (sel_start.y > sel_end.y) { // Swap if backward
+                c_min = (r == sel_end.y) ? sel_end.x : 0;
+                c_max = (r == sel_start.y) ? sel_start.x : m_vt.screen_size.x - 1;
+              } else if (sel_start.y == sel_end.y) {
+                c_min = std::min(sel_start.x, sel_end.x);
+                c_max = std::max(sel_start.x, sel_end.x);
+              }
+              std::vector<VtWindow::Cell>* row_ptr = nullptr;
+              if (r < 0) {
+                int sb_idx = m_vt.scrollback.size() + r;
+                if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
+                  row_ptr = &m_vt.scrollback[sb_idx];
+                }
+              } else if (r < m_vt.screen_size.y) {
+                row_ptr = &m_vt.screen;
+              }
+              if (row_ptr) {
+                for (int c = c_min; c <= c_max; c++) {
+                  VtWindow::Cell cell;
+                  if (r < 0) {
+                    if (c >= 0 && c < (int)row_ptr->size()) cell = (*row_ptr)[c];
+                  } else {
+                    int idx = c + r * m_vt.screen_size.x;
+                    if (idx >= 0 && idx < (int)row_ptr->size()) cell = (*row_ptr)[idx];
+                  }
+                  if (cell.rune) {
+                    char u[5] = {};
+                    _EncodeUtf8(cell.rune, u);
+                    text += u;
+                  } else {
+                    text += " ";
+                  }
+                }
+              }
+              if (r < r_max) text += "\n";
+            }
+            SDL_SetClipboardText(text.c_str());
+          }
+        }
+        return true;
+      }
     }
     break;
   }
@@ -167,23 +251,80 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
   for (I64 y=0; y<tty_size.y; y++) {
     for (I64 x=0; x<tty_size.x; x++) {
-      I64 idx = x+y*tty_size.x;
-      if (idx < 0 || idx >= (I64)m_vt.screen.size()) continue;
-      VtWindow::Cell cell = m_vt.screen[idx];
+      I64 logical_y = y - scroll_offset;
+      VtWindow::Cell cell = {};
+      if (logical_y < 0) {
+        int sb_idx = m_vt.scrollback.size() + logical_y;
+        if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
+          if (x < (I64)m_vt.scrollback[sb_idx].size()) {
+            cell = m_vt.scrollback[sb_idx][x];
+          }
+        }
+      } else {
+        I64 idx = x + logical_y * tty_size.x;
+        if (idx >= 0 && idx < (I64)m_vt.screen.size()) {
+          cell = m_vt.screen[idx];
+        }
+      }
+
       Rect r = {x*chr_dims.x+m_viewport.x, y*chr_dims.y+m_viewport.y, chr_dims.x, chr_dims.y};
       char buf[5] = {};
-      _EncodeUtf8(cell.rune, buf);
+      _EncodeUtf8(cell.rune ? cell.rune : ' ', buf);
 
-      if (m_vt.show_cursor && x==m_vt.cursor.x && y==m_vt.cursor.y) {
+      bool selected = false;
+      if (selecting || sel_start != sel_end) {
+        Vector2i a = sel_start;
+        Vector2i b = sel_end;
+        if (a.y > b.y || (a.y == b.y && a.x > b.x)) {
+          std::swap(a, b);
+        }
+        if (logical_y > a.y && logical_y < b.y) {
+          selected = true;
+        } else if (logical_y == a.y && logical_y == b.y) {
+          if (x >= a.x && x <= b.x) selected = true;
+        } else if (logical_y == a.y && x >= a.x) {
+          selected = true;
+        } else if (logical_y == b.y && x <= b.x) {
+          selected = true;
+        }
+      }
+
+      if (m_vt.show_cursor && x==m_vt.cursor.x && logical_y==m_vt.cursor.y) {
         gfx.AddRect(colorscheme.default_text, r);
         gfx.AddText("font.code", buf, colorscheme.background, r);
       } else {
-        if (cell.bg.kind != TermColor::Kind::TEXT) {
-          gfx.AddRect(colorscheme.Get(cell.bg), r);
+        if (selected) {
+          gfx.AddRect(colorscheme.default_text, r);
+          gfx.AddText("font.code", buf, colorscheme.background, r);
+        } else {
+          if (cell.bg.kind != TermColor::Kind::TEXT) {
+            gfx.AddRect(colorscheme.Get(cell.bg), r);
+          }
+          gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
         }
-        gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
       }
     }
+  }
+
+  // Draw scrollbar if there is scrollback
+  I64 total_lines = m_vt.scrollback.size() + m_vt.screen_size.y;
+  if (total_lines > m_vt.screen_size.y) {
+    float scroll_ratio = (float)m_vt.screen_size.y / (float)total_lines;
+    float handle_height = m_viewport.h * scroll_ratio;
+    if (handle_height < 10.0f) handle_height = 10.0f;
+    float max_scroll_offset = m_vt.scrollback.size();
+    float scroll_y = 0.0f;
+    if (max_scroll_offset > 0) {
+      float p = (max_scroll_offset - scroll_offset) / max_scroll_offset;
+      scroll_y = p * (m_viewport.h - handle_height);
+    }
+    Rect scroll_rect = {
+      m_viewport.x + m_viewport.w - 6,
+      m_viewport.y + scroll_y,
+      6,
+      handle_height
+    };
+    gfx.AddRect(0x888888AA, scroll_rect); // Semi-transparent scrollbar handle
   }
 }
 

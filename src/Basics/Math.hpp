@@ -16,7 +16,7 @@ struct Vector2x
 
   constexpr
   bool operator!=(const Vector2x &other) const {
-    return !(this==other);
+    return !(*this==other);
   }
 
   constexpr

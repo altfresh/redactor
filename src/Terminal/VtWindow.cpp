@@ -5,11 +5,15 @@
 #include <cassert>
 
 // Scroll the scroll region up by one line (used for LF at bottom margin)
-static
-void _VtScrollRegionUp(VtWindow &self)
-{
-  I64 w = self.screen_size.x;
-  // Erase top row of region; rows below it shift up in the vector
+static void _VtScrollRegionUp(VtWindow &self) {
+  int w = self.screen_size.x;
+  if (!self.alt_screen_active && self.scroll_top == 0 && self.scroll_bottom == self.screen_size.y - 1) {
+    std::vector<VtWindow::Cell> row(self.screen.begin() + self.scroll_top * w, self.screen.begin() + (self.scroll_top + 1) * w);
+    self.scrollback.push_back(std::move(row));
+    if (self.scrollback.size() > 5000) {
+      self.scrollback.erase(self.scrollback.begin());
+    }
+  }
   self.screen.erase(self.screen.begin() + self.scroll_top * w,
                     self.screen.begin() + (self.scroll_top + 1) * w);
   // Insert blank row at the bottom of the region (now at index scroll_bottom*w after the erase)

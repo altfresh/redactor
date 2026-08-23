@@ -15,6 +15,10 @@ struct TerminalUI
   TermColorscheme colorscheme;
 
   bool is_focused;
+  I64 scroll_offset = 0;
+  bool selecting = false;
+  Vector2i sel_start = {0,0};
+  Vector2i sel_end = {0,0};
 
   TerminalUI(const std::vector<std::string> &cmd, TermColorscheme colorscheme);
 

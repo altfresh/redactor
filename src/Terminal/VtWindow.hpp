@@ -57,6 +57,7 @@ struct VtWindow
 
   std::vector<Cell> screen;
   std::vector<Cell> alt_screen;
+  std::vector<std::vector<Cell>> scrollback;
   Vector2i saved_cursor={0, 0};
   Vector2i alt_saved_cursor={0, 0};
 

@@ -5,3 +5,4 @@
 namespace TerminalKey {
   auto Translate(const SDL_KeyboardEvent &key) -> std::string;
 }
+ 
