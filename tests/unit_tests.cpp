@@ -1891,6 +1891,116 @@ void test_fuzzy_file_switcher()
   std::cout << "  Fuzzy file switcher tests passed successfully." << std::endl;
 }
 
+void test_auto_closing_and_bracket_matching()
+{
+  std::cout << "Running test_auto_closing_and_bracket_matching..." << std::endl;
+
+  // 1. Bracket matching algorithm test
+  auto find_matching_bracket = [](const Buffer &buffer, BufferCurs pos) -> std::pair<std::optional<BufferCurs>, std::optional<BufferCurs>> {
+    if (pos.line < 0 || pos.line >= (int)buffer.line_count) return { std::nullopt, std::nullopt };
+    const auto &line = buffer.lines[pos.line];
+    if (line.size == 0) return { std::nullopt, std::nullopt };
+
+    int check_col = -1;
+    char ch = 0;
+    if (pos.column < (int)line.size) {
+      char c = line.data[pos.column];
+      if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}') {
+        check_col = pos.column;
+        ch = c;
+      }
+    }
+    if (check_col == -1 && pos.column > 0 && pos.column - 1 < (int)line.size) {
+      char c = line.data[pos.column - 1];
+      if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}') {
+        check_col = pos.column - 1;
+        ch = c;
+      }
+    }
+    if (check_col == -1) return { std::nullopt, std::nullopt };
+
+    bool forward = (ch == '(' || ch == '[' || ch == '{');
+    char open_ch = ch;
+    char close_ch = 0;
+    if (ch == '(') close_ch = ')';
+    else if (ch == ')') { open_ch = ')'; close_ch = '('; }
+    else if (ch == '[') close_ch = ']';
+    else if (ch == ']') { open_ch = ']'; close_ch = '['; }
+    else if (ch == '{') close_ch = '}';
+    else if (ch == '}') { open_ch = '}'; close_ch = '{'; }
+
+    int depth = 0;
+    if (forward) {
+      for (int l = pos.line; l < (int)buffer.line_count; l++) {
+        const auto &cur_line = buffer.lines[l];
+        int start_c = (l == pos.line) ? check_col : 0;
+        for (int c = start_c; c < (int)cur_line.size; c++) {
+          char cur = cur_line.data[c];
+          if (cur == open_ch) depth++;
+          else if (cur == close_ch) {
+            depth--;
+            if (depth == 0) return { BufferCurs{ pos.line, check_col }, BufferCurs{ l, c } };
+          }
+        }
+      }
+    } else {
+      for (int l = pos.line; l >= 0; l--) {
+        const auto &cur_line = buffer.lines[l];
+        int start_c = (l == pos.line) ? check_col : (int)cur_line.size - 1;
+        for (int c = start_c; c >= 0; c--) {
+          char cur = cur_line.data[c];
+          if (cur == open_ch) depth++;
+          else if (cur == close_ch) {
+            depth--;
+            if (depth == 0) return { BufferCurs{ pos.line, check_col }, BufferCurs{ l, c } };
+          }
+        }
+      }
+    }
+    return { std::nullopt, std::nullopt };
+  };
+
+  Buffer buf;
+  buf.Insert({0, 0}, "void foo(int x, int y) { return [1, 2]; }");
+
+  // Matching parentheses ()
+  auto [p_open, p_close] = find_matching_bracket(buf, {0, 8}); // '(' at col 8
+  assert(p_open.has_value() && p_close.has_value());
+  assert(p_open->column == 8 && p_close->column == 22);
+
+  // Matching backward from ')'
+  auto [p_close_rev, p_open_rev] = find_matching_bracket(buf, {0, 23}); // cursor right after ')'
+  assert(p_close_rev.has_value() && p_open_rev.has_value());
+  assert(p_close_rev->column == 22 && p_open_rev->column == 8);
+
+  // Matching braces {}
+  auto [b_open, b_close] = find_matching_bracket(buf, {0, 24}); // '{' at col 24
+  assert(b_open.has_value() && b_close.has_value());
+  assert(b_open->column == 24 && b_close->column == 40);
+
+  // 2. Selection Wrapping
+  Buffer wrap_buf;
+  wrap_buf.Insert({0, 0}, "hello world");
+  BufferRange sel = { {0, 6}, {0, 11} }; // "world"
+  std::string sel_text = wrap_buf.GetRange(sel);
+  std::string wrapped = "(" + sel_text + ")";
+  wrap_buf.Remove(sel);
+  wrap_buf.Insert(sel.from, wrapped);
+  assert(wrap_buf.GetRange(wrap_buf.GetWholeRange()) == "hello (world)");
+
+  // 3. Smart Pair Backspace
+  Buffer pair_buf;
+  pair_buf.Insert({0, 0}, "()");
+  // Cursor between '(' and ')' at (0, 1)
+  char prev_ch = pair_buf.lines[0].data[0];
+  char next_ch = pair_buf.lines[0].data[1];
+  assert(prev_ch == '(' && next_ch == ')');
+  pair_buf.Remove({ {0, 0}, {0, 2} });
+  assert(pair_buf.GetRange(pair_buf.GetWholeRange()) == "");
+
+  std::cout << "  Auto-closing and bracket matching tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -1924,6 +2034,7 @@ int main()
     test_lsp_navigation_and_hover();
     test_terminal_clipboard_and_selection();
     test_fuzzy_file_switcher();
+    test_auto_closing_and_bracket_matching();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

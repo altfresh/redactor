@@ -45,6 +45,7 @@ struct Editor
   bool is_dragging=false;
   bool is_selecting=false;
   bool word_wrap=false;
+  bool auto_close_pairs=true;
 
   // Code folding
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)

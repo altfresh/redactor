@@ -64,6 +64,10 @@ struct TextViewInfo
   std::string_view ghost_text = "";
   BufferCurs       ghost_cursor = {0, 0};
 
+  // Bracket Matching Highlight
+  std::optional<BufferCurs> matching_bracket_a;
+  std::optional<BufferCurs> matching_bracket_b;
+
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
   auto Height(ResourcePack &res) -> F32;

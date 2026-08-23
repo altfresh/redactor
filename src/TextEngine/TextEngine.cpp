@@ -759,6 +759,15 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     this->is_focused ? style_cursor.color : style_cursor_unfocused.color,
     CursorRect(res, orig_cursor_a));
 
+  // Render bracket matching highlights if present
+  if (this->matching_bracket_a.has_value() && this->matching_bracket_b.has_value()) {
+    Rect r1 = CursorRect(res, *this->matching_bracket_a);
+    Rect r2 = CursorRect(res, *this->matching_bracket_b);
+    Rgba bracket_hl_color = 0x6699DD88;
+    gfx.AddRect(bracket_hl_color, {r1.x, r1.y + r1.h - 2, r1.w, 2});
+    gfx.AddRect(bracket_hl_color, {r2.x, r2.y + r2.h - 2, r2.w, 2});
+  }
+
   // Render ghost text completion if present at cursor
   if (!this->ghost_text.empty() && orig_cursor_a.line == this->ghost_cursor.line && orig_cursor_a.column == this->ghost_cursor.column) {
     Rect cur_r = CursorRect(res, orig_cursor_a);

@@ -23,9 +23,85 @@
 
 using namespace std::chrono_literals;
 
+static auto _EdFindMatchingBracket(const Buffer &buffer, BufferCurs pos) -> std::pair<std::optional<BufferCurs>, std::optional<BufferCurs>>
+{
+  if (pos.line < 0 || pos.line >= (int)buffer.line_count) return { std::nullopt, std::nullopt };
+  const auto &line = buffer.lines[pos.line];
+  if (line.size == 0) return { std::nullopt, std::nullopt };
+
+  int check_col = -1;
+  char ch = 0;
+  if (pos.column < (int)line.size) {
+    char c = line.data[pos.column];
+    if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}') {
+      check_col = pos.column;
+      ch = c;
+    }
+  }
+  if (check_col == -1 && pos.column > 0 && pos.column - 1 < (int)line.size) {
+    char c = line.data[pos.column - 1];
+    if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}') {
+      check_col = pos.column - 1;
+      ch = c;
+    }
+  }
+
+  if (check_col == -1) {
+    return { std::nullopt, std::nullopt };
+  }
+
+  bool forward = (ch == '(' || ch == '[' || ch == '{');
+  char open_ch = ch;
+  char close_ch = 0;
+  if (ch == '(') close_ch = ')';
+  else if (ch == ')') { open_ch = ')'; close_ch = '('; }
+  else if (ch == '[') close_ch = ']';
+  else if (ch == ']') { open_ch = ']'; close_ch = '['; }
+  else if (ch == '{') close_ch = '}';
+  else if (ch == '}') { open_ch = '}'; close_ch = '{'; }
+
+  int depth = 0;
+  if (forward) {
+    for (int l = pos.line; l < (int)buffer.line_count; l++) {
+      const auto &cur_line = buffer.lines[l];
+      int start_c = (l == pos.line) ? check_col : 0;
+      for (int c = start_c; c < (int)cur_line.size; c++) {
+        char cur = cur_line.data[c];
+        if (cur == open_ch) {
+          depth++;
+        } else if (cur == close_ch) {
+          depth--;
+          if (depth == 0) {
+            return { BufferCurs{ pos.line, check_col }, BufferCurs{ l, c } };
+          }
+        }
+      }
+    }
+  } else {
+    for (int l = pos.line; l >= 0; l--) {
+      const auto &cur_line = buffer.lines[l];
+      int start_c = (l == pos.line) ? check_col : (int)cur_line.size - 1;
+      for (int c = start_c; c >= 0; c--) {
+        char cur = cur_line.data[c];
+        if (cur == open_ch) {
+          depth++;
+        } else if (cur == close_ch) {
+          depth--;
+          if (depth == 0) {
+            return { BufferCurs{ pos.line, check_col }, BufferCurs{ l, c } };
+          }
+        }
+      }
+    }
+  }
+  return { std::nullopt, std::nullopt };
+}
+
 static
 auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
+  auto [mb_a, mb_b] = _EdFindMatchingBracket(editor.buffer, editor.cursor_a);
+
   TextViewInfo view {
     .font_id = "font.code",
     .scroll = editor.view.scroll,
@@ -44,6 +120,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .folded_lines = &editor.folded_lines,
     .ghost_text = editor.ghost_text,
     .ghost_cursor = editor.ghost_cursor,
+    .matching_bracket_a = mb_a,
+    .matching_bracket_b = mb_b,
   };
 
   return view;
@@ -658,7 +736,27 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           Insert("\n");
         }
         return true;
-      case SDLK_BACKSPACE: _EdStage(*this); Remove(); return true;
+      case SDLK_BACKSPACE:
+        if (this->auto_close_pairs && buffer.CursorsEqual(cursor_a, cursor_b) && cursor_a.column > 0) {
+          if (cursor_a.line < (int)buffer.line_count) {
+            char prev_ch = buffer.lines[cursor_a.line].data[cursor_a.column - 1];
+            char next_ch = (cursor_a.column < (int)buffer.lines[cursor_a.line].size) ? buffer.lines[cursor_a.line].data[cursor_a.column] : 0;
+            if ((prev_ch == '(' && next_ch == ')') ||
+                (prev_ch == '[' && next_ch == ']') ||
+                (prev_ch == '{' && next_ch == '}') ||
+                (prev_ch == '"' && next_ch == '"') ||
+                (prev_ch == '\'' && next_ch == '\'') ||
+                (prev_ch == '`' && next_ch == '`')) {
+              _EdStage(*this);
+              BufferRange pair_range = { { cursor_a.line, cursor_a.column - 1 }, { cursor_a.line, cursor_a.column + 1 } };
+              _EdDo(*this, TxtAction{ .type = TxtAction::Type::REMOVE, .range = pair_range, .txt = {} });
+              return true;
+            }
+          }
+        }
+        _EdStage(*this);
+        Remove();
+        return true;
       case SDLK_TAB:       _EdTab(*this); return true;
       }
     }
@@ -668,6 +766,58 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       return false;
     if (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))
       return false;
+
+    if (this->auto_close_pairs && strlen(event.text.text) == 1) {
+      char ch = event.text.text[0];
+      bool has_selection = !buffer.CursorsEqual(cursor_a, cursor_b);
+
+      // 1. Skip over closing character if already present at cursor
+      if (!has_selection && (ch == ')' || ch == ']' || ch == '}' || ch == '"' || ch == '\'' || ch == '`')) {
+        if (cursor_a.line < (int)buffer.line_count && cursor_a.column < (int)buffer.lines[cursor_a.line].size) {
+          char next_ch = buffer.lines[cursor_a.line].data[cursor_a.column];
+          if (next_ch == ch) {
+            _EdStage(*this);
+            MoveCursor(1, 0);
+            return true;
+          }
+        }
+      }
+
+      // 2. Open brackets
+      if (ch == '(' || ch == '[' || ch == '{') {
+        char close_ch = (ch == '(' ? ')' : (ch == '[' ? ']' : '}'));
+        _EdStage(*this);
+        if (has_selection) {
+          BufferRange sel = { cursor_b, cursor_a };
+          if (sel.from > sel.to) std::swap(sel.from, sel.to);
+          std::string sel_text = buffer.GetRange(sel);
+          std::string wrapped = std::string(1, ch) + sel_text + close_ch;
+          Insert(wrapped);
+        } else {
+          std::string pair = std::string(1, ch) + close_ch;
+          Insert(pair);
+          MoveCursor(-1, 0);
+        }
+        return true;
+      }
+
+      // 3. Quotes
+      if (ch == '"' || ch == '\'' || ch == '`') {
+        _EdStage(*this);
+        if (has_selection) {
+          BufferRange sel = { cursor_b, cursor_a };
+          if (sel.from > sel.to) std::swap(sel.from, sel.to);
+          std::string sel_text = buffer.GetRange(sel);
+          std::string wrapped = std::string(1, ch) + sel_text + ch;
+          Insert(wrapped);
+        } else {
+          std::string pair = std::string(2, ch);
+          Insert(pair);
+          MoveCursor(-1, 0);
+        }
+        return true;
+      }
+    }
 
     Insert(event.text.text);
     return true;
