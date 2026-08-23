@@ -675,6 +675,34 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
       }
     }});
     all_actions.push_back({"Toggle Minimap (Ctrl+M)", [&redactor]() { redactor.minimap.show = !redactor.minimap.show; }});
+    all_actions.push_back({"Claude: Reconnect IDE Bridge", [&redactor]() {
+      redactor.claude_bridge.Stop();
+      std::string ws_dir = ".";
+      if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
+        ws_dir = redactor.file_tree->GetRoot()->path.string();
+      }
+      redactor.claude_bridge.Start(ws_dir);
+    }});
+    all_actions.push_back({"Claude: Send Selection to Claude (Ctrl+Alt+K)", [&redactor]() {
+      ClaudeSelectionInfo sel = GetClaudeSelectionInfo(redactor);
+      if (sel.has_file) {
+        redactor.claude_bridge.NotifyAtMentioned(sel.file, sel.start_line, sel.end_line, sel.text);
+      }
+    }});
+    all_actions.push_back({"LLM: Toggle Inline Completion", [&redactor]() {
+      redactor.config.llm.enabled = !redactor.config.llm.enabled;
+      if (!redactor.config.llm.enabled) {
+        auto *editor = redactor.GetEditor();
+        if (editor) editor->ClearGhostText();
+      }
+    }});
+    all_actions.push_back({"LLM: Trigger Completion Now (Ctrl+Space)", [&redactor]() {
+      auto *editor = redactor.GetEditor();
+      if (editor) {
+        editor->ghost_pending = true;
+        editor->last_edit_time = 0;
+      }
+    }});
     all_actions.push_back({"Toggle Word Wrap", [&redactor]() {
       auto *editor = redactor.GetEditor();
       if (editor) {

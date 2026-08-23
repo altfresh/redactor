@@ -1,0 +1,80 @@
+#pragma once
+
+#include <string>
+#include <vector>
+#include <memory>
+#include <mutex>
+#include <functional>
+#include <optional>
+
+#if !defined(REDACTOR_WEB)
+namespace ix {
+  class WebSocketServer;
+  class WebSocket;
+}
+#endif
+
+struct cJSON;
+
+struct ClaudeBridgeDelegates {
+  std::function<std::string()> getCurrentSelection;
+  std::function<std::string()> getOpenEditors;
+  std::function<std::string()> getWorkspaceFolders;
+  std::function<std::string(const std::string &uri)> getDiagnostics;
+  std::function<std::string(const std::string &path, int line, int col)> openFile;
+  std::function<std::string(const std::string &path, const std::string &new_content)> openDiff;
+  std::function<std::string(const std::string &path)> saveDocument;
+  std::function<std::string()> closeAllDiffTabs;
+};
+
+struct ClaudeBridge {
+  int port = 0;
+  std::string token;
+  std::string lockfile_path;
+  std::string workspace_dir;
+  bool running = false;
+
+  ClaudeBridgeDelegates delegates;
+
+#if !defined(REDACTOR_WEB)
+  std::unique_ptr<ix::WebSocketServer> server;
+  std::weak_ptr<ix::WebSocket> active_client;
+#endif
+  mutable std::mutex mtx;
+
+  // Dedup state for selection_changed pushes, so we only notify on real change.
+  bool has_last_selection = false;
+  std::string last_selection_file;
+  int last_selection_start_line = 0, last_selection_start_col = 0;
+  int last_selection_end_line = 0, last_selection_end_col = 0;
+
+  ClaudeBridge();
+  ~ClaudeBridge();
+
+  bool Start(const std::string &workspace_dir = "", int explicit_port = 0);
+  void Stop();
+
+  // Core JSON-RPC 2.0 / MCP handling
+  std::string HandleJsonRpc(const std::string &raw_json);
+
+  // MCP Tools
+  std::string ToolGetCurrentSelection();
+  std::string ToolGetOpenEditors();
+  std::string ToolGetWorkspaceFolders();
+  std::string ToolGetDiagnostics(const std::string &uri_filter);
+  std::string ToolOpenFile(const std::string &path, int line, int column);
+  std::string ToolOpenDiff(const std::string &path, const std::string &new_content);
+  std::string ToolSaveDocument(const std::string &path);
+  std::string ToolCloseAllDiffTabs();
+
+  // Server-initiated push notifications to the connected Claude Code client.
+  // NotifySelectionChanged is deduped internally, so it is safe to call every frame.
+  void NotifySelectionChanged(const std::string &file, int start_line, int start_col,
+                               int end_line, int end_col, const std::string &selected_text);
+  void NotifyAtMentioned(const std::string &file, int start_line, int end_line,
+                          const std::string &selected_text);
+
+private:
+  // Takes ownership of params (may be nullptr).
+  void SendNotification(const std::string &method, cJSON *params);
+};

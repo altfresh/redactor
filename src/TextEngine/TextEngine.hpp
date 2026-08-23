@@ -60,6 +60,10 @@ struct TextViewInfo
   const std::vector<FoldRange> *fold_ranges  = nullptr;
   const std::set<I32>          *folded_lines = nullptr;
 
+  // LLM Ghost Text Completion
+  std::string_view ghost_text = "";
+  BufferCurs       ghost_cursor = {0, 0};
+
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
   auto Height(ResourcePack &res) -> F32;

@@ -101,6 +101,33 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
   }
   result.font_code = font_code.u.s;
 
+  toml_table_t *llm_tab = toml_table_table(toml, "llm");
+  if (llm_tab) {
+    toml_value_t enabled = toml_table_bool(llm_tab, "enabled");
+    if (enabled.ok) result.llm.enabled = enabled.u.b;
+
+    toml_value_t provider = toml_table_string(llm_tab, "provider");
+    if (provider.ok) { result.llm.provider = provider.u.s; free(provider.u.s); }
+
+    toml_value_t endpoint = toml_table_string(llm_tab, "endpoint");
+    if (endpoint.ok) { result.llm.endpoint = endpoint.u.s; free(endpoint.u.s); }
+
+    toml_value_t model = toml_table_string(llm_tab, "model");
+    if (model.ok) { result.llm.model = model.u.s; free(model.u.s); }
+
+    toml_value_t api_key = toml_table_string(llm_tab, "api_key");
+    if (api_key.ok) { result.llm.api_key = api_key.u.s; free(api_key.u.s); }
+
+    toml_value_t debounce = toml_table_int(llm_tab, "debounce_ms");
+    if (debounce.ok) result.llm.debounce_ms = (int)debounce.u.i;
+
+    toml_value_t max_tok = toml_table_int(llm_tab, "max_tokens");
+    if (max_tok.ok) result.llm.max_tokens = (int)max_tok.u.i;
+
+    toml_value_t temp = toml_table_double(llm_tab, "temperature");
+    if (temp.ok) result.llm.temperature = (float)temp.u.d;
+  }
+
   toml_table_t *colors_table = toml_table_table(toml, "colors");
   if (colors_table == nullptr) {
     return "expected a [colors] table";
@@ -208,6 +235,18 @@ auto Config::Save(std::string_view path) const -> bool
     }
     toml += "]\n\n";
   }
+
+  toml += "[llm]\n";
+  toml += "enabled = " + std::string(llm.enabled ? "true" : "false") + "\n";
+  toml += "provider = \"" + llm.provider + "\"\n";
+  toml += "endpoint = \"" + llm.endpoint + "\"\n";
+  toml += "model = \"" + llm.model + "\"\n";
+  if (!llm.api_key.empty()) {
+    toml += "api_key = \"" + llm.api_key + "\"\n";
+  }
+  toml += "debounce_ms = " + std::to_string(llm.debounce_ms) + "\n";
+  toml += "max_tokens = " + std::to_string(llm.max_tokens) + "\n";
+  toml += "temperature = " + std::to_string(llm.temperature) + "\n\n";
 
   toml += "[colors]\n";
   auto hex = [](Rgba c) {

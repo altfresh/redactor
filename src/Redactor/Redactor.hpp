@@ -14,6 +14,8 @@
 #include "Redactor/SettingsView.hpp"
 #include "Redactor/CrashRecovery.hpp"
 #include "Redactor/SqliteView.hpp"
+#include "Redactor/ClaudeBridge.hpp"
+#include "Redactor/LlmService.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_video.h"
@@ -80,6 +82,8 @@ struct Redactor
   SearchView search_view;
   SqliteView sqlite_view;
   CrashRecovery crash_recovery;
+  ClaudeBridge claude_bridge;
+  LlmService llm_service;
   Uint64 last_autosave_time = 0;
 
   GfxRenderer gfx;
@@ -211,3 +215,15 @@ struct Redactor
   auto Event(SDL_Event &event) -> SDL_AppResult;
   ~Redactor();
 };
+
+struct ClaudeSelectionInfo {
+  std::string file;
+  bool has_file = false;
+  int start_line = 0, start_col = 0, end_line = 0, end_col = 0;
+  std::string text;
+};
+
+// Snapshot of the active editor's cursor/selection, shared by the Claude Code
+// getCurrentSelection tool, the selection_changed push notification, and the
+// "Send Selection to Claude" action.
+ClaudeSelectionInfo GetClaudeSelectionInfo(Redactor &redactor);

@@ -7,6 +7,9 @@
 #include "TextEngine/Buffer.hpp"
 #include "Redactor/CrashRecovery.hpp"
 #include "Redactor/SearchView.hpp"
+#include "Redactor/ClaudeBridge.hpp"
+#include "Redactor/LlmService.hpp"
+#include "cJSON.h"
 
 // Include Config.cpp directly to test its static ParseHex function.
 // We mock or include necessary dependencies so that Config.cpp compiles.
@@ -1026,6 +1029,217 @@ void test_search_view()
   std::cout << "  SearchView tests passed successfully." << std::endl;
 }
 
+void test_claude_bridge()
+{
+  std::cout << "Running test_claude_bridge..." << std::endl;
+
+  ClaudeBridge bridge;
+  bridge.workspace_dir = "/Users/test/project";
+
+  // 1. Test initialize method
+  std::string init_req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
+  std::string init_resp = bridge.HandleJsonRpc(init_req);
+  cJSON *init_json = cJSON_Parse(init_resp.c_str());
+  assert(init_json != nullptr);
+  cJSON *init_res = cJSON_GetObjectItem(init_json, "result");
+  assert(init_res != nullptr);
+  cJSON *sinfo = cJSON_GetObjectItem(init_res, "serverInfo");
+  assert(sinfo != nullptr);
+  assert(std::string(cJSON_GetObjectItem(sinfo, "name")->valuestring) == "Redactor");
+  cJSON_Delete(init_json);
+
+  // 2. Test tools/list method
+  std::string list_req = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
+  std::string list_resp = bridge.HandleJsonRpc(list_req);
+  cJSON *list_json = cJSON_Parse(list_resp.c_str());
+  assert(list_json != nullptr);
+  cJSON *list_res = cJSON_GetObjectItem(list_json, "result");
+  assert(list_res != nullptr);
+  cJSON *tools_arr = cJSON_GetObjectItem(list_res, "tools");
+  assert(tools_arr != nullptr && cJSON_IsArray(tools_arr));
+  assert(cJSON_GetArraySize(tools_arr) == 7);
+  cJSON_Delete(list_json);
+
+  // 3. Test tools/call: getWorkspaceFolders
+  std::string ws_req = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"getWorkspaceFolders\",\"arguments\":{}}}";
+  std::string ws_resp = bridge.HandleJsonRpc(ws_req);
+  cJSON *ws_json = cJSON_Parse(ws_resp.c_str());
+  assert(ws_json != nullptr);
+  cJSON *ws_res = cJSON_GetObjectItem(ws_json, "result");
+  assert(ws_res != nullptr);
+  cJSON *content_arr = cJSON_GetObjectItem(ws_res, "content");
+  assert(content_arr != nullptr && cJSON_GetArraySize(content_arr) > 0);
+  std::string ws_text = cJSON_GetObjectItem(cJSON_GetArrayItem(content_arr, 0), "text")->valuestring;
+  cJSON *ws_payload = cJSON_Parse(ws_text.c_str());
+  assert(ws_payload != nullptr);
+  cJSON *folders = cJSON_GetObjectItem(ws_payload, "workspaceFolders");
+  assert(folders != nullptr && cJSON_GetArraySize(folders) > 0);
+  assert(std::string(cJSON_GetArrayItem(folders, 0)->valuestring) == "/Users/test/project");
+  cJSON_Delete(ws_payload);
+  cJSON_Delete(ws_json);
+
+  // 4. Test tools/call: getCurrentSelection with no editor
+  std::string sel_req = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"getCurrentSelection\",\"arguments\":{}}}";
+  std::string sel_resp = bridge.HandleJsonRpc(sel_req);
+  cJSON *sel_json = cJSON_Parse(sel_resp.c_str());
+  assert(sel_json != nullptr);
+  cJSON *sel_res = cJSON_GetObjectItem(sel_json, "result");
+  assert(sel_res != nullptr);
+  cJSON_Delete(sel_json);
+
+  // 5. Test error handling on unknown method and bad JSON
+  std::string unknown_req = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"nonexistent/method\"}";
+  std::string unknown_resp = bridge.HandleJsonRpc(unknown_req);
+  cJSON *err_json = cJSON_Parse(unknown_resp.c_str());
+  assert(err_json != nullptr);
+  assert(cJSON_GetObjectItem(err_json, "error") != nullptr);
+  assert(cJSON_GetObjectItem(cJSON_GetObjectItem(err_json, "error"), "code")->valueint == -32601);
+  cJSON_Delete(err_json);
+
+  std::string bad_json_resp = bridge.HandleJsonRpc("invalid json string");
+  cJSON *bad_json = cJSON_Parse(bad_json_resp.c_str());
+  assert(bad_json != nullptr);
+  assert(cJSON_GetObjectItem(bad_json, "error") != nullptr);
+  assert(cJSON_GetObjectItem(cJSON_GetObjectItem(bad_json, "error"), "code")->valueint == -32700);
+  cJSON_Delete(bad_json);
+
+  // 6. Test lifecycle and lockfile creation/cleanup
+  bool start_ok = bridge.Start("/Users/test/project");
+  assert(start_ok);
+  assert(bridge.running);
+  assert(bridge.port > 0);
+  assert(!bridge.token.empty());
+
+  if (!bridge.lockfile_path.empty()) {
+    assert(std::filesystem::exists(bridge.lockfile_path));
+    auto lock_content = FS::ReadRawFileString(bridge.lockfile_path);
+    assert(lock_content.has_value());
+    cJSON *lf_json = cJSON_Parse(lock_content->c_str());
+    assert(lf_json != nullptr);
+    assert(cJSON_GetObjectItem(lf_json, "port")->valueint == bridge.port);
+    assert(std::string(cJSON_GetObjectItem(lf_json, "ideName")->valuestring) == "Redactor");
+    assert(std::string(cJSON_GetObjectItem(lf_json, "transport")->valuestring) == "ws");
+    assert(cJSON_GetObjectItem(lf_json, "pid")->valueint > 0);
+    assert(std::string(cJSON_GetObjectItem(lf_json, "authToken")->valuestring) == bridge.token);
+    cJSON_Delete(lf_json);
+  }
+
+  // 7. Test selection_changed push dedup bookkeeping. No client is attached in this
+  // test, so the notification itself is a no-op, but the dedup state must still track
+  // the last-sent selection so a redundant call (same cursor position) is skipped.
+  assert(!bridge.has_last_selection);
+  bridge.NotifySelectionChanged("/tmp/foo.cpp", 1, 0, 1, 0, "");
+  assert(bridge.has_last_selection);
+  assert(bridge.last_selection_file == "/tmp/foo.cpp");
+  assert(bridge.last_selection_start_line == 1);
+
+  bridge.NotifySelectionChanged("/tmp/foo.cpp", 1, 0, 1, 0, ""); // redundant, should be a no-op
+  assert(bridge.last_selection_start_line == 1);
+
+  bridge.NotifySelectionChanged("/tmp/foo.cpp", 2, 3, 2, 3, "x");
+  assert(bridge.last_selection_start_line == 2);
+  assert(bridge.last_selection_start_col == 3);
+
+  std::string saved_lockfile = bridge.lockfile_path;
+  bridge.Stop();
+  assert(!bridge.running);
+  assert(!bridge.has_last_selection);
+  if (!saved_lockfile.empty()) {
+    assert(!std::filesystem::exists(saved_lockfile));
+  }
+
+  std::cout << "  ClaudeBridge tests passed successfully." << std::endl;
+}
+
+void test_llm_service()
+{
+  std::cout << "Running test_llm_service..." << std::endl;
+
+  // 1. Test FIM prompt formatting
+  std::string prefix = "def add(a, b):\n";
+  std::string suffix = "\n    return a + b";
+
+  std::string qwen_prompt = LlmService::FormatFimPrompt("ollama", prefix, suffix, "qwen2.5-coder:1.5b");
+  assert(qwen_prompt == "<|fim_prefix|>def add(a, b):\n<|fim_suffix|>\n    return a + b<|fim_middle|>");
+
+  std::string ds_prompt = LlmService::FormatFimPrompt("ollama", prefix, suffix, "deepseek-coder:1.3b");
+  assert(ds_prompt == "<｜fim begin｜>def add(a, b):\n<｜fim hole｜>\n    return a + b<｜fim end｜>");
+
+  std::string codestral_prompt = LlmService::FormatFimPrompt("ollama", prefix, suffix, "codestral-latest");
+  assert(codestral_prompt == "[PREFIX]def add(a, b):\n[SUFFIX]\n    return a + b[MIDDLE]");
+
+  std::string generic_prompt = LlmService::FormatFimPrompt("ollama", prefix, suffix, "starcoder2:3b");
+  assert(generic_prompt == "<fim_prefix>def add(a, b):\n<fim_suffix>\n    return a + b<fim_middle>");
+
+  // 2. Test Request Body Building (Ollama)
+  LlmConfig ollama_cfg;
+  ollama_cfg.enabled = true;
+  ollama_cfg.provider = "ollama";
+  ollama_cfg.endpoint = "http://localhost:11434/api/generate";
+  ollama_cfg.model = "qwen2.5-coder:1.5b";
+  ollama_cfg.max_tokens = 64;
+  ollama_cfg.temperature = 0.2f;
+
+  std::string ollama_body = LlmService::BuildRequestBody(ollama_cfg, prefix, suffix, "test.py");
+  cJSON *o_json = cJSON_Parse(ollama_body.c_str());
+  assert(o_json != nullptr);
+  assert(std::string(cJSON_GetObjectItem(o_json, "model")->valuestring) == "qwen2.5-coder:1.5b");
+  assert(std::string(cJSON_GetObjectItem(o_json, "prompt")->valuestring) == qwen_prompt);
+  assert(cJSON_GetObjectItem(o_json, "stream")->valueint == 0); // false
+  cJSON *options = cJSON_GetObjectItem(o_json, "options");
+  assert(options != nullptr);
+  assert(cJSON_GetObjectItem(options, "num_predict")->valueint == 64);
+  cJSON_Delete(o_json);
+
+  // 3. Test Request Body Building (OpenAI)
+  LlmConfig openai_cfg;
+  openai_cfg.enabled = true;
+  openai_cfg.provider = "openai";
+  openai_cfg.endpoint = "https://api.openai.com/v1/completions";
+  openai_cfg.model = "gpt-4o-mini";
+  openai_cfg.max_tokens = 128;
+  openai_cfg.temperature = 0.1f;
+
+  std::string openai_body = LlmService::BuildRequestBody(openai_cfg, prefix, suffix, "test.py");
+  cJSON *oa_json = cJSON_Parse(openai_body.c_str());
+  assert(oa_json != nullptr);
+  assert(std::string(cJSON_GetObjectItem(oa_json, "model")->valuestring) == "gpt-4o-mini");
+  assert(std::string(cJSON_GetObjectItem(oa_json, "prompt")->valuestring) == prefix);
+  assert(std::string(cJSON_GetObjectItem(oa_json, "suffix")->valuestring) == suffix);
+  assert(cJSON_GetObjectItem(oa_json, "max_tokens")->valueint == 128);
+  cJSON_Delete(oa_json);
+
+  // 4. Test Response Parsing
+  std::string raw_ollama_resp = "{\"model\":\"qwen2.5-coder\",\"response\":\"    return a + b\",\"done\":true}";
+  std::string parsed_ollama = LlmService::ParseCompletionResponse("ollama", raw_ollama_resp);
+  assert(parsed_ollama == "    return a + b");
+
+  std::string raw_openai_resp = "{\"id\":\"cmpl-1\",\"choices\":[{\"text\":\"    return a + b\",\"index\":0}]}";
+  std::string parsed_openai = LlmService::ParseCompletionResponse("openai", raw_openai_resp);
+  assert(parsed_openai == "    return a + b");
+
+  std::string raw_chat_resp = "{\"id\":\"chat-1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"    return a + b\"}}]}";
+  std::string parsed_chat = LlmService::ParseCompletionResponse("openai", raw_chat_resp);
+  assert(parsed_chat == "    return a + b");
+
+  // 5. Test LlmService Lifecycle & Queue
+  LlmService service;
+  assert(service.RequestCompletion("prefix", "suffix") == 0); // Not initialized/disabled
+
+  service.Init(ollama_cfg);
+  uint64_t id1 = service.RequestCompletion(prefix, suffix, "test.py");
+  assert(id1 > 0);
+
+  LlmResponse out_resp;
+  // Polling without waiting should safely return false or any finished response
+  (void)service.PollResponse(out_resp);
+
+  service.Stop();
+  assert(service.RequestCompletion(prefix, suffix) == 0);
+
+  std::cout << "  LlmService tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -1047,6 +1261,8 @@ int main()
     test_rich_markdown();
     test_crash_recovery();
     test_search_view();
+    test_claude_bridge();
+    test_llm_service();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {
