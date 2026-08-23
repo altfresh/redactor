@@ -8,6 +8,7 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
     ui.SetID("settings_view_scroll");
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
     ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+    ui.SetInteractive(false); // scroll container must not steal hover from child rows
     ui.SetPadding(40, 40);
 
     ui.MediaText("font.ui", "Settings", redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xFFFFFFFF}).color);

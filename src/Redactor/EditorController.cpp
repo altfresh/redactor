@@ -122,9 +122,9 @@ void EditorController::SaveAs(IZ tab_index, std::string_view filename)
     std::string contents = buf.GetRange(buf.GetWholeRange());
 
     editors[tab_index].reset(new Editor(lsp, hl, *res, filename, contents));
-    editors[tab_index]->Save();
+    bool saved = editors[tab_index]->Save();
     editors[tab_index]->Focus();
-    if (this->crash_recovery) {
+    if (saved && this->crash_recovery) {
       this->crash_recovery->RecordHistory(std::string(filename), contents, "Saved file as");
       this->crash_recovery->ClearBuffer(std::string(filename));
     }

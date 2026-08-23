@@ -202,6 +202,9 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
     }
   }
 
+  my_dimensions.x.size = Math::Clamp(my_dimensions.x.size, my_dimensions.x.min_size, my_dimensions.x.max_size);
+  my_dimensions.y.size = Math::Clamp(my_dimensions.y.size, my_dimensions.y.min_size, my_dimensions.y.max_size);
+
   my_dimensions.x.content = my_dimensions.x.size;
   my_dimensions.y.content = my_dimensions.y.size;
 

@@ -16,6 +16,7 @@ ActionMenu::ActionMenu(UiBuilder &ui, F32 width, F32 height) : ui(ui)
   ui.SetID("action_menu_container");
   ui.SetDims(ui.DimPx(width), ui.DimPx(height));
   ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+  ui.SetInteractive(false); // scroll container must not steal hover from child rows
   ui.SetBorder(0x444444FF);
   ui.SetColor(0x333333FF);
 }
