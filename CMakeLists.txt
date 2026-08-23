@@ -2,6 +2,15 @@ cmake_minimum_required(VERSION 3.29.2)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Minimum policy version for subprojects")
 project(redactor VERSION 1.0.0)
 
+# Default to an optimized build with debug info when no build type/generator
+# config was specified, so a plain `cmake .. && cmake --build .` produces
+# meaningful performance numbers instead of an unoptimized -O0 binary.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE "RelWithDebInfo" CACHE STRING "Build type" FORCE)
+  set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
+    "Debug" "Release" "RelWithDebInfo" "MinSizeRel")
+endif()
+
 function (x_copy_file P_SRC P_DST)
   add_custom_command(
     TARGET ${PROJECT_NAME} POST_BUILD

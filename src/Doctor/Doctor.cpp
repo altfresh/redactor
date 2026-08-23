@@ -1,11 +1,14 @@
 #include "Doctor.hpp"
+#include <algorithm>
 #include <chrono>
+#include <deque>
 #include <mutex>
 #include <set>
 #include <shared_mutex>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 #include <cstdarg>
 
 using namespace Doctor;
@@ -14,6 +17,10 @@ struct Doctor_Impl
 {
   mutable std::shared_mutex mutex;
   std::set<std::string> enabled_contexts;
+
+  static constexpr UZ kMaxLogs = 200;
+  std::deque<Log> logs;
+  std::vector<ProfileStat> profile_stats;
 
   void EnableContext(std::string_view context_name)
   {
@@ -30,6 +37,35 @@ struct Doctor_Impl
     std::shared_lock lock(mutex);
     return enabled_contexts.contains(std::string(context_name));
   }
+
+  void PushLog(Log log)
+  {
+    std::unique_lock lock(mutex);
+    logs.push_back(std::move(log));
+    if (logs.size() > kMaxLogs) {
+      logs.pop_front();
+    }
+  }
+
+  void RecordProfile(const char *name, double duration_us)
+  {
+    std::unique_lock lock(mutex);
+    auto it = std::find_if(profile_stats.begin(), profile_stats.end(),
+                            [&](const ProfileStat &s){ return s.name == name; });
+    if (it == profile_stats.end()) {
+      profile_stats.push_back(ProfileStat{
+        .name = name, .count = 0, .last_us = 0, .min_us = duration_us,
+        .max_us = duration_us, .avg_us = 0,
+      });
+      it = profile_stats.end() - 1;
+    }
+    it->count += 1;
+    it->last_us = duration_us;
+    it->min_us = std::min(it->min_us, duration_us);
+    it->max_us = std::max(it->max_us, duration_us);
+    it->avg_us += (duration_us - it->avg_us) / static_cast<double>(it->count);
+    it->last_timestamp = std::chrono::system_clock::now();
+  }
 };
 
 static Doctor_Impl _DOCTOR;
@@ -45,6 +81,19 @@ static void PrintLogV(std::string_view log_context, Logt logt, const char *fmt, 
     if ( !_DOCTOR.IsContextEnabled(log_context)) {
       return; // Skip logging if context is not enabled
     }
+  }
+
+  {
+    va_list args_copy;
+    va_copy(args_copy, args);
+    char msg_buf[512];
+    vsnprintf(msg_buf, sizeof(msg_buf), fmt, args_copy);
+    va_end(args_copy);
+    _DOCTOR.PushLog(Log{
+      .typ = logt,
+      .msg = std::string(msg_buf),
+      .timestamp = std::chrono::system_clock::now(),
+    });
   }
 
   const char *pfx = "";
@@ -117,7 +166,18 @@ void Doctor::Fatal(const char *fmt, ...)
 
 void Doctor::IterLogs(std::function<void(const Log &log)> CallBack)
 {
-  /* this function doesn't do anything right now as I'm not storing logs */
+  std::shared_lock lock(_DOCTOR.mutex);
+  for (const Log &log : _DOCTOR.logs) {
+    CallBack(log);
+  }
+}
+
+void Doctor::IterProfileStats(std::function<void(const ProfileStat &stat)> CallBack)
+{
+  std::shared_lock lock(_DOCTOR.mutex);
+  for (const ProfileStat &stat : _DOCTOR.profile_stats) {
+    CallBack(stat);
+  }
 }
 
 void Doctor::Deinit()
@@ -130,8 +190,20 @@ void Doctor::Profile(const char *name, std::function<void()> CallBack)
   auto start = std::chrono::high_resolution_clock::now();
   CallBack();
   auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-  LogInfo("Profile: %s took %lld microseconds", name, duration.count());
+  double us = std::chrono::duration<double, std::micro>(end - start).count();
+  _DOCTOR.RecordProfile(name, us);
+}
+
+Doctor::ProfileScope::ProfileScope(const char *name)
+  : name(name), start(std::chrono::high_resolution_clock::now())
+{
+}
+
+Doctor::ProfileScope::~ProfileScope()
+{
+  auto end = std::chrono::high_resolution_clock::now();
+  double us = std::chrono::duration<double, std::micro>(end - start).count();
+  _DOCTOR.RecordProfile(name, us);
 }
 
 auto Doctor::At(std::string_view context) -> LogContext

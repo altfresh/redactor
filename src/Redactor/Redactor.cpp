@@ -693,18 +693,45 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
     break;
   case SidebarViewKind::DOCTOR:
     ui.SetPadding(10, 10);
-    lsp_client = redactor.GetEditor() ? redactor.GetEditor()->GetLSP() : nullptr;
-    // print lsp diagnostics
-    if (!lsp_client || lsp_client->diagnostics.empty()) {
-      ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
-    } else {
-      for (const auto & diag : lsp_client->diagnostics) {
-        char diagnostic[1024];
-        snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %s",
-        diag.line_start + 1, diag.line_end + 1, diag.msg.c_str());
-        ui.MediaText("font.ui", diagnostic, 0xFFFFFFFF);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetID("Doctor");
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+
+      lsp_client = redactor.GetEditor() ? redactor.GetEditor()->GetLSP() : nullptr;
+      // print lsp diagnostics
+      if (!lsp_client || lsp_client->diagnostics.empty()) {
+        ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
+      } else {
+        for (const auto & diag : lsp_client->diagnostics) {
+          char diagnostic[1024];
+          snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %s",
+          diag.line_start + 1, diag.line_end + 1, diag.msg.c_str());
+          ui.MediaText("font.ui", diagnostic, 0xFFFFFFFF);
+        }
       }
-    }
+
+      ui.MediaText("font.ui", "Profiling", 0x999999FF);
+      Doctor::IterProfileStats([&](const Doctor::ProfileStat &stat) {
+        char line[256];
+        snprintf(line, sizeof(line), "%s: last %.2fms avg %.2fms max %.2fms (n=%zu)",
+                 stat.name.c_str(), stat.last_us/1000.0, stat.avg_us/1000.0,
+                 stat.max_us/1000.0, stat.count);
+        ui.MediaText("font.ui", line, 0xFFFFFFFF);
+      });
+
+      ui.MediaText("font.ui", "Recent Logs", 0x999999FF);
+      Doctor::IterLogs([&](const Doctor::Log &log) {
+        Uint32 color = 0xFFFFFFFF;
+        switch (log.typ) {
+          case Doctor::Logt::ERROR:
+          case Doctor::Logt::FATAL:   color = 0xFF6666FF; break;
+          case Doctor::Logt::WARNING: color = 0xFFCC66FF; break;
+          case Doctor::Logt::INFO:    color = 0xFFFFFFFF; break;
+        }
+        ui.MediaText("font.ui", log.msg.c_str(), color);
+      });
+    ui.End();
     break;
   case SidebarViewKind::EXTENSIONS:
     if (redactor.ext_host.extensions.size() == 0) {
@@ -2244,6 +2271,7 @@ static void ProcessCommands(Redactor &redactor)
 
 auto Redactor::Frame() -> SDL_AppResult
 {
+  Doctor::ProfileScope _profile("Frame");
   FlushOpenFileQueue(*this);
   this->lsp_service->Update();
 
