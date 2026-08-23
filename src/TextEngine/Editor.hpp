@@ -93,6 +93,7 @@ struct Editor
   void Insert(std::string_view text);
   void Remove();
   void Undo();
+  void Redo();
   bool Event(SDL_Event &event, ResourcePack &resources);
   void MoveCursor(I32 by_x, I32 by_y);
   void SetRect(Rect rect);
@@ -101,6 +102,12 @@ struct Editor
   void ToggleTableView(ResourcePack &res);
   auto GetCursorRect(ResourcePack &res) -> Rect;
   auto GetCompletions() -> std::vector<std::string>;
+
+  bool show_hover = false;
+
+  void RequestDefinition();
+  void RequestHover();
+  void AcceptCompletion(int index);
 
   void MoveLineUp();
   void MoveLineDown();

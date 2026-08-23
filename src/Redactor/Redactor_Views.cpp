@@ -312,11 +312,11 @@ void PutStatusBar(Redactor &redactor, UiBuilder &ui)
 
 void PutCompletions(Redactor &redactor, UiBuilder &ui)
 {
-    if (redactor.GetEditor()) {
-      auto completions = redactor.GetEditor()->GetCompletions();
+    if (auto *ed = redactor.GetEditor()) {
+      auto completions = ed->GetCompletions();
       if (completions.size() > 0) {
-        Rect cursor_rect = redactor.GetEditor()->GetCursorRect(redactor.res.pack);
-        int selected = redactor.GetEditor()->completion_selected;
+        Rect cursor_rect = ed->GetCursorRect(redactor.res.pack);
+        int selected = ed->completion_selected;
         ui.BeginScreen();
           ui.SetDims(ui.DimProp(1), ui.DimProp(1));
           ui.SetPadding(cursor_rect.x / redactor.scale, (cursor_rect.y + cursor_rect.h) / redactor.scale);
@@ -327,9 +327,15 @@ void PutCompletions(Redactor &redactor, UiBuilder &ui)
             int i = 0;
             for (auto &completion : completions) {
               ui.BeginRow();
+                ui.SetID(TempStringBuf::Fmt("completion_%d", i));
+                ui.SetInteractive(true);
+                ui.SetPointerCursor();
                 ui.SetPadding(4, 2);
-                if (i == selected) {
+                if (i == selected || ui.IsHovered()) {
                   ui.SetColor(0x444488FF);
+                }
+                if (ui.IsClicked()) {
+                  ed->AcceptCompletion(i);
                 }
                 ui.BeginRow();
                   ui.MediaText("font.code", completion, 0xFFFFFFFF);
@@ -339,6 +345,24 @@ void PutCompletions(Redactor &redactor, UiBuilder &ui)
             }
           ui.End();
         ui.End();
+      }
+
+      // Hover Tooltip
+      if (ed->show_hover && ed->GetLSP() && ed->GetLSP()->hover.has_value() && ed->GetLSP()->hover->available) {
+        std::string hover_text = ed->GetLSP()->hover->text;
+        if (!hover_text.empty()) {
+          Rect cursor_rect = ed->GetCursorRect(redactor.res.pack);
+          ui.BeginScreen();
+            ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+            ui.SetPadding(cursor_rect.x / redactor.scale, (cursor_rect.y + cursor_rect.h + 4) / redactor.scale);
+            ui.BeginColumn();
+              ui.SetBorder(0x556688FF);
+              ui.SetColor(0x1E222AEE);
+              ui.SetPadding(8, 6);
+              ui.MediaText("font.code", hover_text, 0xEEEEEEFF);
+            ui.End();
+          ui.End();
+        }
       }
     }
 
@@ -556,22 +580,139 @@ void PutPopups(Redactor &redactor, UiBuilder &ui)
 
       ui.BeginScreen();
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
-        ui.SetPadding((window_w / redactor.scale) - 340, 10);
+        ui.SetPadding((window_w / redactor.scale) - 480, 10);
         ui.BeginColumn();
           ui.SetBorder(0x555555FF);
           ui.SetColor(0x222222EE);
           ui.SetPadding(8, 6);
+
+          // Find Row
           ui.BeginRow();
+            // Toggle Replace mode
+            ui.BeginRow();
+              ui.SetID("toggle_replace_mode");
+              ui.SetColor(redactor.search.replace_mode ? 0x556688FF : 0x333333FF);
+              ui.SetBorder(0x444444FF);
+              ui.SetPointerCursor();
+              ui.SetPadding(6, 2);
+              ui.MediaText("font.ui", redactor.search.replace_mode ? "v" : ">", 0xFFFFFFFF);
+              if (ui.IsClicked()) {
+                redactor.search.replace_mode = !redactor.search.replace_mode;
+              }
+            ui.End();
+            ui.InsertGap(6, 6);
+
             ui.MediaText("font.ui", "Find:", 0xAAAAAAFF);
+            ui.InsertGap(6, 6);
+            redactor.search.buf.Render(ui, "Search...", false);
             ui.InsertGap(8, 8);
-            redactor.search.buf.Render(ui, "Type to search...", false);
-            ui.InsertGap(15, 15);
+
+            // Match count
             if (!redactor.search.matches.empty()) {
               ui.MediaText("font.ui", TempStringBuf::Fmt("[%d/%d]", (int)redactor.search.match_index + 1, (int)redactor.search.matches.size()), 0x88FF88FF);
             } else if (!redactor.search.buf.buf.empty()) {
               ui.MediaText("font.ui", "[No matches]", 0xFF8888FF);
             }
+            ui.InsertGap(8, 8);
+
+            // Prev Match button
+            ui.BeginRow();
+              ui.SetID("search_prev");
+              ui.SetColor(0x3A3A3AFF);
+              ui.SetBorder(0x444444FF);
+              ui.SetPointerCursor();
+              ui.SetPadding(6, 2);
+              ui.MediaText("font.ui", "<", 0xCCCCCCFF);
+              if (ui.IsClicked()) {
+                redactor.SearchPrevMatch();
+              }
+            ui.End();
+            ui.InsertGap(4, 4);
+
+            // Next Match button
+            ui.BeginRow();
+              ui.SetID("search_next");
+              ui.SetColor(0x3A3A3AFF);
+              ui.SetBorder(0x444444FF);
+              ui.SetPointerCursor();
+              ui.SetPadding(6, 2);
+              ui.MediaText("font.ui", ">", 0xCCCCCCFF);
+              if (ui.IsClicked()) {
+                redactor.SearchNextMatch();
+              }
+            ui.End();
+            ui.InsertGap(6, 6);
+
+            // Case sensitivity toggle button
+            ui.BeginRow();
+              ui.SetID("search_match_case");
+              ui.SetColor(redactor.search.match_case ? 0x4466AAFF : 0x333333FF);
+              ui.SetBorder(0x444444FF);
+              ui.SetPointerCursor();
+              ui.SetPadding(6, 2);
+              ui.MediaText("font.ui", "Aa", redactor.search.match_case ? 0xFFFFFFFF : 0x888888FF);
+              if (ui.IsClicked()) {
+                redactor.search.match_case = !redactor.search.match_case;
+                redactor.UpdateSearchMatches();
+              }
+            ui.End();
+            ui.InsertGap(6, 6);
+
+            // Close button
+            ui.BeginRow();
+              ui.SetID("search_close");
+              ui.SetColor(0x3A3A3AFF);
+              ui.SetBorder(0x444444FF);
+              ui.SetPointerCursor();
+              ui.SetPadding(6, 2);
+              ui.MediaText("font.ui", "X", 0xCCCCCCFF);
+              if (ui.IsClicked()) {
+                redactor.search.show = false;
+                redactor.search.buf.focused = false;
+                redactor.search.replace_buf.focused = false;
+              }
+            ui.End();
           ui.End();
+
+          // Replace Row (when replace_mode is active)
+          if (redactor.search.replace_mode) {
+            ui.InsertGap(4, 4);
+            ui.BeginRow();
+              ui.InsertGap(20, 20);
+              ui.MediaText("font.ui", "Replace:", 0xAAAAAAFF);
+              ui.InsertGap(6, 6);
+              redactor.search.replace_buf.Render(ui, "Replace with...", false);
+              ui.InsertGap(8, 8);
+
+              // Replace button
+              ui.BeginRow();
+                ui.SetID("search_btn_replace");
+                ui.SetColor(0x3A3A3AFF);
+                ui.SetBorder(0x444444FF);
+                ui.SetPointerCursor();
+                ui.SetPadding(8, 2);
+                ui.MediaText("font.ui", "Replace", 0xCCCCCCFF);
+                if (ui.IsClicked()) {
+                  redactor.ReplaceCurrentMatch();
+                }
+              ui.End();
+              ui.InsertGap(4, 4);
+
+              // Replace All button
+              ui.BeginRow();
+                ui.SetID("search_btn_replace_all");
+                ui.SetColor(0x3A3A3AFF);
+                ui.SetBorder(0x444444FF);
+                ui.SetPointerCursor();
+                ui.SetPadding(8, 2);
+                ui.MediaText("font.ui", "All", 0xCCCCCCFF);
+                if (ui.IsClicked()) {
+                  redactor.ReplaceAllMatches();
+                }
+              ui.End();
+            ui.End();
+          }
+
         ui.End();
       ui.End();
     }
@@ -794,5 +935,99 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
     }
 
     redactor.DisplayFilePicker(ui);
+}
+
+void PutFileSwitcher(Redactor &redactor, UiBuilder &ui)
+{
+  if (redactor.file_switcher.open) {
+    std::string query = redactor.file_switcher.search.buf;
+    for (auto &c : query) c = std::tolower(c);
+
+    auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
+      if (query.empty()) return true;
+      size_t i = 0;
+      for (char c : text) {
+        if (std::tolower(c) == query[i]) {
+          i++;
+          if (i == query.size()) return true;
+        }
+      }
+      return false;
+    };
+
+    std::string root_prefix = "";
+    if (redactor.file_tree.has_value()) {
+      root_prefix = redactor.file_tree->root_path;
+      if (!root_prefix.empty() && root_prefix.back() != '/' && root_prefix.back() != '\\') {
+        root_prefix += "/";
+      }
+    }
+
+    struct SwitcherItem {
+      std::string full_path;
+      std::string display_name;
+    };
+
+    std::vector<SwitcherItem> matching_files;
+    for (const auto &full_path : redactor.file_switcher.indexed_files) {
+      std::string rel_path = full_path;
+      if (!root_prefix.empty() && rel_path.rfind(root_prefix, 0) == 0) {
+        rel_path = rel_path.substr(root_prefix.size());
+      }
+      if (fuzzy_match(query, rel_path)) {
+        matching_files.push_back({ full_path, rel_path });
+        if (matching_files.size() >= 50) break;
+      }
+    }
+
+    int win_w = 1280, win_h = 720;
+    if (redactor.sdl_window) {
+      SDL_GetWindowSize(redactor.sdl_window, &win_w, &win_h);
+    }
+    F32 max_allowed_h = (F32)(win_h / redactor.scale) * 0.70f;
+    const F32 row_h = 38.0f;
+    size_t row_count = 1 + (matching_files.empty() ? 1 : matching_files.size());
+    F32 content_h = (F32)row_count * row_h;
+    F32 menu_w = 550.0f;
+    F32 menu_h = Math::Min(content_h, max_allowed_h);
+    if (menu_h < row_h) menu_h = row_h;
+
+    ActionMenu file_menu(ui, menu_w, menu_h);
+    bool exec_trigger = redactor.file_switcher.execute;
+    redactor.file_switcher.execute = false;
+    bool any_hovered = false;
+
+    redactor.file_switcher.search.Render(ui, "Search files by name (Ctrl+P)...", true);
+
+    if (matching_files.empty()) {
+      ui.BeginRow();
+      ui.SetID("file_switcher_no_matches");
+      ui.SetPadding(10, 10);
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.MediaText("font.ui", "No matching files", 0x888888FF);
+      ui.End();
+    } else {
+      IZ item_idx = 0;
+      for (auto &item : matching_files) {
+        bool is_sel = (item_idx == redactor.file_switcher.selected);
+        std::string target_path = item.full_path;
+        if (file_menu.PutAction(item.display_name, [&redactor, target_path]() {
+          OpenFile(redactor, target_path);
+        }, is_sel, exec_trigger)) {
+          any_hovered = true;
+        }
+        item_idx++;
+      }
+    }
+
+    IZ count = (IZ)matching_files.size();
+    if (redactor.file_switcher.selected >= count) {
+      redactor.file_switcher.selected = count > 0 ? count - 1 : 0;
+    }
+
+    redactor.file_switcher.open = file_menu.open;
+    redactor.file_switcher.hovered = any_hovered;
+    redactor.file_switcher.item_count = count;
+  }
 }
 

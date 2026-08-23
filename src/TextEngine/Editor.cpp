@@ -164,6 +164,12 @@ auto _EdUndo(Editor &editor)
 }
 
 static
+auto _EdRedo(Editor &editor)
+{
+  editor.action_log.Redo([&editor](TxtAction a) { _EdPerformEdit(editor, a); });
+}
+
+static
 auto _EdPaste(Editor &editor) -> void
 {
   char *clipboard = SDL_GetClipboardText();
@@ -516,23 +522,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       } else if (event.key.key == SDLK_UP) {
         completion_selected = (completion_selected - 1 + count) % count;
         return true;
-      } else if (event.key.key == SDLK_TAB) {
-        std::string label = completions[completion_selected].label;
-        int word_start = _EdWordStart(*this);
-        BufferCurs from = {cursor_a.line, word_start};
-        _EdStage(*this);
-        _EdDo(*this, TxtAction{
-          .type = TxtAction::Type::REMOVE,
-          .range = {from, cursor_a},
-          .txt = {}
-        });
-        _EdDo(*this, TxtAction{
-          .type = TxtAction::Type::INSERT,
-          .range = {cursor_a, cursor_a},
-          .txt = label
-        });
-        enable_completions = false;
-        completion_selected = 0;
+      } else if (event.key.key == SDLK_TAB || event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        AcceptCompletion(completion_selected);
         return true;
       } else if (event.key.key == SDLK_ESCAPE) {
         enable_completions = false;
@@ -832,6 +823,12 @@ void Editor::Undo()
   _EdUndo(*this);
 }
 
+void Editor::Redo()
+{
+  Doctor::LogInfo("Redo");
+  _EdRedo(*this);
+}
+
 void Editor::ClearGhostText()
 {
   ghost_text.clear();
@@ -1012,4 +1009,53 @@ void Editor::MoveLineDown() {
   cursor_a.line = cur_line + 1;
   cursor_a.column = cur_col > new_line_len ? new_line_len : cur_col;
   cursor_b = cursor_a;
+}
+
+void Editor::AcceptCompletion(int index)
+{
+  if (!GetLSP() || GetLSP()->completions.empty()) return;
+  auto &completions = GetLSP()->completions;
+  if (index < 0 || index >= (int)completions.size()) return;
+
+  std::string label = completions[index].label;
+  int word_start = _EdWordStart(*this);
+  BufferCurs from = {cursor_a.line, word_start};
+  _EdStage(*this);
+  _EdDo(*this, TxtAction{
+    .type = TxtAction::Type::REMOVE,
+    .range = {from, cursor_a},
+    .txt = {}
+  });
+  _EdDo(*this, TxtAction{
+    .type = TxtAction::Type::INSERT,
+    .range = {cursor_a, cursor_a},
+    .txt = label
+  });
+  enable_completions = false;
+  completion_selected = 0;
+}
+
+void Editor::RequestDefinition()
+{
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    lsp_client->definition = std::nullopt;
+    lsp_client->SendReqDefinition({
+      .text_document_uri = file_target.filename,
+      .cursor_line = cursor_a.line,
+      .cursor_column = cursor_a.column
+    });
+  }
+}
+
+void Editor::RequestHover()
+{
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    lsp_client->hover = std::nullopt;
+    lsp_client->SendReqHover({
+      .text_document_uri = file_target.filename,
+      .cursor_line = cursor_a.line,
+      .cursor_column = cursor_a.column
+    });
+    this->show_hover = true;
+  }
 }

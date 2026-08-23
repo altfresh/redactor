@@ -33,6 +33,37 @@ bool Redactor::HandleActionMenuEvent(SDL_Event &event)
   return false;
 }
 
+bool Redactor::HandleFileSwitcherEvent(SDL_Event &event)
+{
+  if (this->file_switcher.open) {
+    if (this->file_switcher.search.HandleEvent(event)) {
+      this->file_switcher.selected = 0;
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->file_switcher.open = false;
+        return true;
+      } else if (event.key.key == SDLK_DOWN) {
+        if (this->file_switcher.selected + 1 < this->file_switcher.item_count) {
+          this->file_switcher.selected++;
+        }
+        return true;
+      } else if (event.key.key == SDLK_UP) {
+        if (this->file_switcher.selected > 0) {
+          this->file_switcher.selected--;
+        }
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        this->file_switcher.execute = true;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 bool Redactor::HandleFilePickerEvent(SDL_Event &event)
 {
   if (this->file_picker.mode != FilePickerMode::NONE) {
@@ -74,32 +105,51 @@ bool Redactor::HandleFilePickerEvent(SDL_Event &event)
 bool Redactor::HandleSearchEvent(SDL_Event &event)
 {
   if (this->search.show) {
-    if (this->search.buf.HandleEvent(event)) {
-      UpdateSearchMatches(*this);
+    if (this->search.buf.focused && this->search.buf.HandleEvent(event)) {
+      this->UpdateSearchMatches();
+      return true;
+    }
+    if (this->search.replace_buf.focused && this->search.replace_buf.HandleEvent(event)) {
       return true;
     }
 
     if (event.type == SDL_EVENT_KEY_DOWN) {
       if (event.key.key == SDLK_ESCAPE) {
         this->search.show = false;
+        this->search.buf.focused = false;
+        this->search.replace_buf.focused = false;
         return true;
-      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
-        if (!this->search.matches.empty()) {
-          if (event.key.mod & SDL_KMOD_SHIFT) {
-            if (this->search.match_index == 0) {
-              this->search.match_index = this->search.matches.size() - 1;
-            } else {
-              this->search.match_index--;
-            }
+      } else if (event.key.key == SDLK_TAB) {
+        if (this->search.replace_mode) {
+          if (this->search.buf.focused) {
+            this->search.buf.focused = false;
+            this->search.replace_buf.focused = true;
           } else {
-            this->search.match_index = (this->search.match_index + 1) % this->search.matches.size();
+            this->search.replace_buf.focused = false;
+            this->search.buf.focused = true;
           }
-          auto *editor = this->GetEditor();
-          if (editor) {
-            auto m = this->search.matches[this->search.match_index];
-            editor->cursor_b = m.from;
-            editor->cursor_a = m.to;
+          return true;
+        }
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (this->search.replace_buf.focused) {
+          if (event.key.mod & SDL_KMOD_ALT) {
+            this->ReplaceAllMatches();
+          } else {
+            this->ReplaceCurrentMatch();
           }
+        } else {
+          if (event.key.mod & SDL_KMOD_SHIFT) {
+            this->SearchPrevMatch();
+          } else {
+            this->SearchNextMatch();
+          }
+        }
+        return true;
+      } else if (event.key.key == SDLK_F3) {
+        if (event.key.mod & SDL_KMOD_SHIFT) {
+          this->SearchPrevMatch();
+        } else {
+          this->SearchNextMatch();
         }
         return true;
       }

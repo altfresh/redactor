@@ -121,33 +121,128 @@ static void CloseTab(Redactor &redactor, IZ i)
   }
 }
 
-static void UpdateSearchMatches(Redactor &redactor)
+static bool CaseInsensitiveFind(std::string_view haystack, std::string_view needle, size_t &found_pos, size_t start_pos = 0)
 {
-  redactor.search.matches.clear();
-  redactor.search.match_index = 0;
+  if (needle.empty()) return false;
+  if (start_pos >= haystack.size()) return false;
+  
+  auto it = std::search(
+    haystack.begin() + start_pos, haystack.end(),
+    needle.begin(), needle.end(),
+    [](char ch1, char ch2) {
+      return std::tolower((unsigned char)ch1) == std::tolower((unsigned char)ch2);
+    }
+  );
+  
+  if (it != haystack.end()) {
+    found_pos = std::distance(haystack.begin(), it);
+    return true;
+  }
+  return false;
+}
 
-  auto *editor = redactor.GetEditor();
-  if (!editor || redactor.search.buf.buf.empty()) return;
+void Redactor::UpdateSearchMatches()
+{
+  this->search.matches.clear();
+  this->search.match_index = 0;
 
-  std::string_view query = redactor.search.buf.buf;
+  auto *editor = this->GetEditor();
+  if (!editor || this->search.buf.buf.empty()) return;
+
+  std::string_view query = this->search.buf.buf;
   if (query.empty()) return;
 
   for (IZ l = 0; l < (IZ)editor->buffer.line_count; l++) {
     std::string_view line_text(editor->buffer.lines[l].data, editor->buffer.lines[l].size);
     size_t pos = 0;
-    while ((pos = line_text.find(query, pos)) != std::string_view::npos) {
-      BufferCurs from = { (int)l, (int)pos };
-      BufferCurs to = { (int)l, (int)(pos + query.length()) };
-      redactor.search.matches.push_back({ from, to });
-      pos += query.length();
+    if (this->search.match_case) {
+      while ((pos = line_text.find(query, pos)) != std::string_view::npos) {
+        BufferCurs from = { (int)l, (int)pos };
+        BufferCurs to = { (int)l, (int)(pos + query.length()) };
+        this->search.matches.push_back({ from, to });
+        pos += query.length();
+      }
+    } else {
+      size_t found_pos = 0;
+      while (CaseInsensitiveFind(line_text, query, found_pos, pos)) {
+        BufferCurs from = { (int)l, (int)found_pos };
+        BufferCurs to = { (int)l, (int)(found_pos + query.length()) };
+        this->search.matches.push_back({ from, to });
+        pos = found_pos + query.length();
+      }
     }
   }
 
-  if (!redactor.search.matches.empty()) {
-    editor->cursor_b = redactor.search.matches[0].from;
-    editor->cursor_a = redactor.search.matches[0].to;
+  if (!this->search.matches.empty()) {
+    editor->cursor_b = this->search.matches[0].from;
+    editor->cursor_a = this->search.matches[0].to;
+    editor->CenterScrollToCursor();
   }
 }
+
+void Redactor::SearchNextMatch()
+{
+  if (this->search.matches.empty()) return;
+  this->search.match_index = (this->search.match_index + 1) % this->search.matches.size();
+  auto *editor = this->GetEditor();
+  if (editor) {
+    auto m = this->search.matches[this->search.match_index];
+    editor->cursor_b = m.from;
+    editor->cursor_a = m.to;
+    editor->CenterScrollToCursor();
+  }
+}
+
+void Redactor::SearchPrevMatch()
+{
+  if (this->search.matches.empty()) return;
+  if (this->search.match_index == 0) {
+    this->search.match_index = this->search.matches.size() - 1;
+  } else {
+    this->search.match_index--;
+  }
+  auto *editor = this->GetEditor();
+  if (editor) {
+    auto m = this->search.matches[this->search.match_index];
+    editor->cursor_b = m.from;
+    editor->cursor_a = m.to;
+    editor->CenterScrollToCursor();
+  }
+}
+
+void Redactor::ReplaceCurrentMatch()
+{
+  auto *editor = this->GetEditor();
+  if (!editor || this->search.matches.empty() || this->search.match_index >= (IZ)this->search.matches.size()) return;
+
+  auto m = this->search.matches[this->search.match_index];
+  editor->cursor_b = m.from;
+  editor->cursor_a = m.to;
+  editor->Insert(this->search.replace_buf.buf);
+  this->UpdateSearchMatches();
+}
+
+void Redactor::ReplaceAllMatches()
+{
+  auto *editor = this->GetEditor();
+  if (!editor || this->search.matches.empty()) return;
+
+  std::string replacement = this->search.replace_buf.buf;
+  editor->action_log.NewBatch();
+  for (int i = (int)this->search.matches.size() - 1; i >= 0; --i) {
+    auto m = this->search.matches[i];
+    editor->cursor_b = m.from;
+    editor->cursor_a = m.to;
+    editor->Insert(replacement);
+  }
+  this->UpdateSearchMatches();
+}
+
+static void UpdateSearchMatches(Redactor &redactor) { redactor.UpdateSearchMatches(); }
+static void SearchNextMatch(Redactor &redactor) { redactor.SearchNextMatch(); }
+static void SearchPrevMatch(Redactor &redactor) { redactor.SearchPrevMatch(); }
+static void ReplaceCurrentMatch(Redactor &redactor) { redactor.ReplaceCurrentMatch(); }
+static void ReplaceAllMatches(Redactor &redactor) { redactor.ReplaceAllMatches(); }
 
 static void TryOpenFile(Redactor &redactor, std::string_view path)
 {
@@ -1228,10 +1323,19 @@ Redactor::Redactor(std::span<char*> args)
   this->shortcut_view.Register(Shortcut::Parse("ctrl+X"), "Cut");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+V"), "Paste");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+Z"), "Undo");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+Z"), "Redo");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+Y"), "Redo");
   this->shortcut_view.Register(Shortcut::Parse("alt+UP"), "Move Line Up");
   this->shortcut_view.Register(Shortcut::Parse("alt+DOWN"), "Move Line Down");
-  this->shortcut_view.Register(Shortcut::Parse("ctrl+F"), "Search");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+F"), "Find in Buffer");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+H"), "Find and Replace");
+  this->shortcut_view.Register(Shortcut::Parse("F12"), "Go to Definition");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+I"), "Hover Information");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+M"), "Toggle Minimap");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+P"), "Quick Open File");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+P"), "Command Palette");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+C"), "Terminal Copy");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+V"), "Terminal Paste");
 
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
 
@@ -1472,7 +1576,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         }
       }
 
-      if (wants_pointer || (this->action_menu.open && this->action_menu.hovered)) {
+      if (wants_pointer || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered)) {
         SDL_SetCursor(this->cursor_pointer);
       } else if (on_sidebar_edge) {
         SDL_SetCursor(this->cursor_ew_resize);
@@ -1609,15 +1713,37 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
+  if (HandleFileSwitcherEvent(event)) return SDL_APP_CONTINUE;
 
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_P && event.key.mod & SDL_KMOD_CTRL) {
-    this->action_menu.open = !this->action_menu.open;
-    if (this->action_menu.open) {
-      this->action_menu.selected = 0;
-      this->action_menu.execute = false;
-      this->action_menu.search.buf.clear(); this->action_menu.search.cursor = 0;
-      this->action_menu.search.focused = true;
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_P && (event.key.mod & SDL_KMOD_CTRL)) {
+    if (event.key.mod & SDL_KMOD_SHIFT) {
+      this->action_menu.open = !this->action_menu.open;
+      if (this->action_menu.open) {
+        this->file_switcher.open = false;
+        this->action_menu.selected = 0;
+        this->action_menu.execute = false;
+        this->action_menu.search.buf.clear(); this->action_menu.search.cursor = 0;
+        this->action_menu.search.focused = true;
+      }
+    } else {
+      this->file_switcher.open = !this->file_switcher.open;
+      if (this->file_switcher.open) {
+        this->action_menu.open = false;
+        this->file_switcher.selected = 0;
+        this->file_switcher.execute = false;
+        this->file_switcher.search.buf.clear(); this->file_switcher.search.cursor = 0;
+        this->file_switcher.search.focused = true;
+        this->file_switcher.indexed_files.clear();
+        if (this->file_tree.has_value()) {
+          for (const auto &node : this->file_tree->nodes) {
+            if (!node.is_directory) {
+              this->file_switcher.indexed_files.push_back(node.path.string());
+            }
+          }
+        }
+      }
     }
+    return SDL_APP_CONTINUE;
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_PAGEDOWN || event.key.key == SDLK_TAB) && (event.key.mod & SDL_KMOD_CTRL)) {
@@ -1677,19 +1803,72 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     return SDL_APP_CONTINUE;
   }
 
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && !(event.key.mod & SDL_KMOD_SHIFT)) {
-    this->search.show = !this->search.show;
-    if (this->search.show) {
-      this->search.buf.buf.clear(); this->search.buf.cursor = 0;
-      this->search.buf.focused = true;
-      this->search.matches.clear();
-      this->search.match_index = 0;
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL)) {
+    if (event.key.key == SDLK_F && !(event.key.mod & SDL_KMOD_SHIFT)) {
+      this->search.show = !this->search.show;
+      if (this->search.show) {
+        this->search.buf.focused = true;
+        this->search.replace_buf.focused = false;
+        auto *ed = this->GetEditor();
+        if (ed && ed->cursor_a != ed->cursor_b) {
+          BufferRange r = { ed->cursor_b, ed->cursor_a };
+          if (r.from > r.to) std::swap(r.from, r.to);
+          std::string sel = ed->buffer.GetRange(r);
+          if (!sel.empty() && sel.find('\n') == std::string::npos) {
+            this->search.buf.buf = sel;
+            this->search.buf.cursor = sel.size();
+          }
+        }
+        this->UpdateSearchMatches();
+      }
+      return SDL_APP_CONTINUE;
     }
-    return SDL_APP_CONTINUE;
+    if (event.key.key == SDLK_H) {
+      this->search.show = true;
+      this->search.replace_mode = true;
+      this->search.buf.focused = true;
+      this->search.replace_buf.focused = false;
+      auto *ed = this->GetEditor();
+      if (ed && ed->cursor_a != ed->cursor_b) {
+        BufferRange r = { ed->cursor_b, ed->cursor_a };
+        if (r.from > r.to) std::swap(r.from, r.to);
+        std::string sel = ed->buffer.GetRange(r);
+        if (!sel.empty() && sel.find('\n') == std::string::npos) {
+          this->search.buf.buf = sel;
+          this->search.buf.cursor = sel.size();
+        }
+      }
+      this->UpdateSearchMatches();
+      return SDL_APP_CONTINUE;
+    }
   }
 
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Z && event.key.mod & SDL_KMOD_CTRL) {
-    if (this->GetEditor()) this->GetEditor()->Undo();
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL)) {
+    if (event.key.key == SDLK_Z) {
+      if (event.key.mod & SDL_KMOD_SHIFT) {
+        if (this->GetEditor()) this->GetEditor()->Redo();
+      } else {
+        if (this->GetEditor()) this->GetEditor()->Undo();
+      }
+    } else if (event.key.key == SDLK_Y) {
+      if (this->GetEditor()) this->GetEditor()->Redo();
+    } else if (event.key.key == SDLK_I) {
+      if (auto *ed = this->GetEditor()) {
+        if (ed->show_hover) {
+          ed->show_hover = false;
+        } else {
+          ed->RequestHover();
+        }
+      }
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12) {
+    if (auto *ed = this->GetEditor()) {
+      ed->RequestDefinition();
+    }
+    return SDL_APP_CONTINUE;
   }
 
   // Route events to search input when focused
@@ -2068,6 +2247,23 @@ auto Redactor::Frame() -> SDL_AppResult
   FlushOpenFileQueue(*this);
   this->lsp_service->Update();
 
+  if (auto *ed = this->GetEditor()) {
+    if (auto *lsp = ed->GetLSP()) {
+      if (lsp->definition.has_value() && lsp->definition->available) {
+        auto def = *lsp->definition;
+        lsp->definition = std::nullopt;
+        if (!def.path.empty()) {
+          this->editor_controller.OpenPath(*this->lsp_service, this->hl, def.path);
+          if (auto *new_ed = this->GetEditor()) {
+            new_ed->cursor_a = { (int)def.line, (int)def.column };
+            new_ed->cursor_b = new_ed->cursor_a;
+            new_ed->CenterScrollToCursor();
+          }
+        }
+      }
+    }
+  }
+
   if (this->claude_bridge.running) {
     ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*this);
     if (sel.has_file) {
@@ -2118,6 +2314,7 @@ auto Redactor::Frame() -> SDL_AppResult
     PutContextMenu(*this, ui);
     PutPopups(*this, ui);
     PutActionMenu(*this, ui);
+    PutFileSwitcher(*this, ui);
 
     ui.End();
   ui.End();

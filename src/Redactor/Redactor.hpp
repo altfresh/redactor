@@ -119,6 +119,16 @@ struct Redactor
     TextInput search;
   } action_menu;
 
+  struct FileSwitcherState {
+    bool open=false;
+    IZ selected=0;
+    IZ item_count=0;
+    bool execute=false;
+    bool hovered=false;
+    TextInput search;
+    std::vector<std::string> indexed_files;
+  } file_switcher;
+
   struct ContextMenuState {
     bool open=false;
     Vector2f pos=Vector2f{0, 0};
@@ -160,7 +170,10 @@ struct Redactor
 
   struct SearchState {
     bool show=false;
+    bool replace_mode=false;
+    bool match_case=false;
     TextInput buf;
+    TextInput replace_buf;
     std::vector<BufferRange> matches;
     IZ match_index=0;
   } search;
@@ -203,10 +216,17 @@ struct Redactor
   void DisplayFilePicker(UiBuilder &ui);
   void OpenFileDialog();
 
+  void UpdateSearchMatches();
+  void SearchNextMatch();
+  void SearchPrevMatch();
+  void ReplaceCurrentMatch();
+  void ReplaceAllMatches();
+
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;
   auto Frame() -> SDL_AppResult;
   bool HandleActionMenuEvent(SDL_Event &event);
+  bool HandleFileSwitcherEvent(SDL_Event &event);
   bool HandleFilePickerEvent(SDL_Event &event);
   bool HandleSearchEvent(SDL_Event &event);
   bool HandleGitCommitEvent(SDL_Event &event);
