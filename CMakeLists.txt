@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.29.2)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Minimum policy version for subprojects")
 project(redactor VERSION 1.0.0)
 
 function (x_copy_file P_SRC P_DST)
