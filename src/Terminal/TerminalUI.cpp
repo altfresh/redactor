@@ -47,6 +47,54 @@ auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
   this->m_vt.Resize(curr_chars.x, curr_chars.y);
 }
 
+auto TerminalUI::GetSelectedText() -> std::string
+{
+  if (sel_start == sel_end) return "";
+  std::string text = "";
+  int r_min = std::min(sel_start.y, sel_end.y);
+  int r_max = std::max(sel_start.y, sel_end.y);
+  for (int r = r_min; r <= r_max; r++) {
+    int c_min = (r == sel_start.y) ? sel_start.x : 0;
+    int c_max = (r == sel_end.y) ? sel_end.x : m_vt.screen_size.x - 1;
+    if (sel_start.y > sel_end.y) { // Swap if backward
+      c_min = (r == sel_end.y) ? sel_end.x : 0;
+      c_max = (r == sel_start.y) ? sel_start.x : m_vt.screen_size.x - 1;
+    } else if (sel_start.y == sel_end.y) {
+      c_min = std::min(sel_start.x, sel_end.x);
+      c_max = std::max(sel_start.x, sel_end.x);
+    }
+    std::vector<VtWindow::Cell>* row_ptr = nullptr;
+    if (r < 0) {
+      int sb_idx = m_vt.scrollback.size() + r;
+      if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
+        row_ptr = &m_vt.scrollback[sb_idx];
+      }
+    } else if (r < m_vt.screen_size.y) {
+      row_ptr = &m_vt.screen;
+    }
+    if (row_ptr) {
+      for (int c = c_min; c <= c_max; c++) {
+        VtWindow::Cell cell;
+        if (r < 0) {
+          if (c >= 0 && c < (int)row_ptr->size()) cell = (*row_ptr)[c];
+        } else {
+          int idx = c + r * m_vt.screen_size.x;
+          if (idx >= 0 && idx < (int)row_ptr->size()) cell = (*row_ptr)[idx];
+        }
+        if (cell.rune) {
+          char u[5] = {};
+          _EncodeUtf8(cell.rune, u);
+          text += u;
+        } else {
+          text += " ";
+        }
+      }
+    }
+    if (r < r_max) text += "\n";
+  }
+  return text;
+}
+
 auto TerminalUI::Event(SDL_Event &event) -> bool
 {
   if (!is_focused) {
@@ -62,6 +110,34 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     return true;
   case SDL_EVENT_KEY_DOWN:
     {
+      if ((event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
+        if (event.key.key == SDLK_C) {
+          std::string text = GetSelectedText();
+          if (!text.empty()) {
+            SDL_SetClipboardText(text.c_str());
+          }
+          return true;
+        } else if (event.key.key == SDLK_V) {
+          if (SDL_HasClipboardText()) {
+            char *text = SDL_GetClipboardText();
+            if (text) {
+              Write({(U8*)text, strlen(text)});
+              SDL_free(text);
+            }
+          }
+          return true;
+        }
+      }
+      if ((event.key.mod & SDL_KMOD_SHIFT) && event.key.key == SDLK_INSERT) {
+        if (SDL_HasClipboardText()) {
+          char *text = SDL_GetClipboardText();
+          if (text) {
+            Write({(U8*)text, strlen(text)});
+            SDL_free(text);
+          }
+        }
+        return true;
+      }
       std::string seq = TranslateKey(event.key);
       if (!seq.empty()) {
         this->Write({(U8*)seq.data(), seq.size()});
@@ -149,49 +225,8 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
           selecting = false;
           sel_end = {col, row};
           // copy to clipboard
-          if (sel_start != sel_end) {
-            std::string text = "";
-            int r_min = std::min(sel_start.y, sel_end.y);
-            int r_max = std::max(sel_start.y, sel_end.y);
-            for (int r = r_min; r <= r_max; r++) {
-              int c_min = (r == sel_start.y) ? sel_start.x : 0;
-              int c_max = (r == sel_end.y) ? sel_end.x : m_vt.screen_size.x - 1;
-              if (sel_start.y > sel_end.y) { // Swap if backward
-                c_min = (r == sel_end.y) ? sel_end.x : 0;
-                c_max = (r == sel_start.y) ? sel_start.x : m_vt.screen_size.x - 1;
-              } else if (sel_start.y == sel_end.y) {
-                c_min = std::min(sel_start.x, sel_end.x);
-                c_max = std::max(sel_start.x, sel_end.x);
-              }
-              std::vector<VtWindow::Cell>* row_ptr = nullptr;
-              if (r < 0) {
-                int sb_idx = m_vt.scrollback.size() + r;
-                if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
-                  row_ptr = &m_vt.scrollback[sb_idx];
-                }
-              } else if (r < m_vt.screen_size.y) {
-                row_ptr = &m_vt.screen;
-              }
-              if (row_ptr) {
-                for (int c = c_min; c <= c_max; c++) {
-                  VtWindow::Cell cell;
-                  if (r < 0) {
-                    if (c >= 0 && c < (int)row_ptr->size()) cell = (*row_ptr)[c];
-                  } else {
-                    int idx = c + r * m_vt.screen_size.x;
-                    if (idx >= 0 && idx < (int)row_ptr->size()) cell = (*row_ptr)[idx];
-                  }
-                  if (cell.rune) {
-                    char u[5] = {};
-                    _EncodeUtf8(cell.rune, u);
-                    text += u;
-                  } else {
-                    text += " ";
-                  }
-                }
-              }
-              if (r < r_max) text += "\n";
-            }
+          std::string text = GetSelectedText();
+          if (!text.empty()) {
             SDL_SetClipboardText(text.c_str());
           }
         }
