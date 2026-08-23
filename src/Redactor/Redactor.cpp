@@ -1516,7 +1516,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     } else if (on_terminal_edge) {
       this->layout.dragging_terminal = true;
     } else {
-      this->focus.EventMouseDown();
+      this->focus.EventMouseDown(event.button.clicks);
     }
   }
 

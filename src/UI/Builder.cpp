@@ -219,6 +219,14 @@ bool UiBuilder::IsClicked()
   return focus->IsClicked(current->hash);
 }
 
+int UiBuilder::GetClicks()
+{
+  if (focus->IsClicked(current->hash)) {
+    return focus->click_count;
+  }
+  return 0;
+}
+
 bool UiBuilder::IsPressed()
 {
   return focus->IsPressed(current->hash);

@@ -33,6 +33,7 @@ auto FocusManager::Create() -> FocusManager
 
 void FocusManager::Clear()
 {
+  mouse_down = false;
   for (U32 i = 0; i < MAX_ELEMENTS; i++) {
     if (elements[i].life_count > 0) {
       elements[i].life_count--;
@@ -108,11 +109,13 @@ void FocusManager::EventMouseMove(I32 x, I32 y)
   }
 }
 
-void FocusManager::EventMouseDown()
+void FocusManager::EventMouseDown(int clicks)
 {
   focused_element_hash = hovered_element_hash;
   pressed_element_hash = hovered_element_hash;
   clicked_element_hash = hovered_element_hash;
+  click_count = clicks;
+  mouse_down = true;
 }
 
 void FocusManager::EventMouseUp()

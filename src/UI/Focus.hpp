@@ -31,6 +31,8 @@ struct FocusManager
   U64 focused_element_hash;
   U64 clicked_element_hash;
   U64 pressed_element_hash;
+  int click_count = 0;
+  bool mouse_down = false;
   
   static
   auto Create() -> FocusManager;
@@ -41,7 +43,7 @@ struct FocusManager
   void SetPointerCursor(U64 hash, bool pointer_cursor);
   void AddElement(U64 hash, Rect rect, Rect clip_rect);
   void EventMouseMove(int x, int y);
-  void EventMouseDown();
+  void EventMouseDown(int clicks);
   void EventMouseUp();
   void EventMouseWheel(F32 delta);
   

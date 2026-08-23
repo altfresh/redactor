@@ -7,6 +7,7 @@
 struct TextInput {
   std::string buf;
   size_t cursor = 0;
+  size_t sel_start = (size_t)-1;
   bool focused = false;
 
   // Returns true if the event was consumed by the text input.

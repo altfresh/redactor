@@ -114,6 +114,7 @@ struct UiBuilder
   auto IsHovered() -> bool;
   auto IsFocused() -> bool;
   auto IsClicked() -> bool;
+  auto GetClicks() -> int;
   auto IsPressed() -> bool;
 
   // Dimension generators

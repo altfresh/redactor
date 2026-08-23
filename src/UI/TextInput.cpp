@@ -1,4 +1,5 @@
 #include "TextInput.hpp"
+#include "TextEngine/TextEngine.hpp"
 #include <cstring>
 #include <algorithm>
 
@@ -7,6 +8,13 @@ bool TextInput::HandleEvent(SDL_Event &event)
   if (!focused) return false;
 
   if (event.type == SDL_EVENT_TEXT_INPUT) {
+    if (sel_start != (size_t)-1 && sel_start != cursor) {
+      size_t a = std::min(sel_start, cursor);
+      size_t b = std::max(sel_start, cursor);
+      buf.erase(a, b - a);
+      cursor = a;
+      sel_start = (size_t)-1;
+    }
     buf.insert(cursor, event.text.text);
     cursor += strlen(event.text.text);
     return true;
@@ -14,16 +22,18 @@ bool TextInput::HandleEvent(SDL_Event &event)
   
   if (event.type == SDL_EVENT_KEY_DOWN) {
     auto key = event.key.key;
+    bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+
+    if (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_HOME || key == SDLK_END) {
+      if (shift && sel_start == (size_t)-1) sel_start = cursor;
+      if (!shift) sel_start = (size_t)-1;
+    }
+
     if (key == SDLK_LEFT) {
-      if (cursor > 0) {
-        // basic UTF-8 skip back (very naive, assumes standard ASCII or just steps by 1 byte)
-        cursor--;
-      }
+      if (cursor > 0) cursor--;
       return true;
     } else if (key == SDLK_RIGHT) {
-      if (cursor < buf.size()) {
-        cursor++;
-      }
+      if (cursor < buf.size()) cursor++;
       return true;
     } else if (key == SDLK_HOME) {
       cursor = 0;
@@ -31,15 +41,24 @@ bool TextInput::HandleEvent(SDL_Event &event)
     } else if (key == SDLK_END) {
       cursor = buf.size();
       return true;
-    } else if (key == SDLK_BACKSPACE) {
-      if (cursor > 0) {
-        cursor--;
-        buf.erase(cursor, 1);
+    } else if (key == SDLK_BACKSPACE || key == SDLK_DELETE) {
+      if (sel_start != (size_t)-1 && sel_start != cursor) {
+        size_t a = std::min(sel_start, cursor);
+        size_t b = std::max(sel_start, cursor);
+        buf.erase(a, b - a);
+        cursor = a;
+        sel_start = (size_t)-1;
+        return true;
       }
-      return true;
-    } else if (key == SDLK_DELETE) {
-      if (cursor < buf.size()) {
-        buf.erase(cursor, 1);
+      if (key == SDLK_BACKSPACE) {
+        if (cursor > 0) {
+          cursor--;
+          buf.erase(cursor, 1);
+        }
+      } else {
+        if (cursor < buf.size()) {
+          buf.erase(cursor, 1);
+        }
       }
       return true;
     }
@@ -52,6 +71,8 @@ bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand)
   if (cursor > buf.size()) cursor = buf.size();
 
   ui.BeginRow();
+    ui.SetID(placeholder);
+    ui.SetInteractive(true);
     if (expand) {
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
     } else {
@@ -65,8 +86,54 @@ bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand)
     }
     
     bool clicked = ui.IsClicked();
-    if (clicked) {
+    bool pressed = ui.IsPressed();
+    
+    if (clicked || pressed) {
       this->focused = true;
+      
+      float mx = ui.focus->mouse_x;
+      float scroll_x = 0;
+      // We are currently building the outer row, so we don't have the inner row's hash yet.
+      // But we can approximate it.
+      float local_x = mx - 8;
+      FocusElement* el = ui.focus->Get(ui.current->hash);
+      if (el) local_x -= el->rect.x;
+      
+      size_t target_cursor = 0;
+      if (local_x > 0) {
+        float closest_dist = 1e9;
+        for (size_t i = 0; i <= buf.size(); i++) {
+          float w = GetTextSize(*ui.res, "font.ui", buf.substr(0, i)).x;
+          float dist = std::abs(w - local_x);
+          if (dist < closest_dist) {
+            closest_dist = dist;
+            target_cursor = i;
+          }
+        }
+      }
+
+      int clicks = ui.GetClicks();
+      if (clicked && clicks == 2) {
+        int start = target_cursor;
+        while (start > 0 && isalnum(buf[start - 1])) start--;
+        int end = target_cursor;
+        while (end < (int)buf.size() && isalnum(buf[end])) end++;
+        sel_start = start;
+        cursor = end;
+      } else if (clicked && clicks >= 3) {
+        sel_start = 0;
+        cursor = buf.size();
+      } else if (pressed) {
+        if (clicked) {
+           sel_start = (size_t)-1;
+           cursor = target_cursor;
+        } else {
+           if (sel_start == (size_t)-1) sel_start = cursor;
+           cursor = target_cursor;
+        }
+      }
+    } else if (ui.focus->mouse_down) {
+      this->focused = false;
     }
 
     // Scrollable inner row
@@ -77,26 +144,35 @@ bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand)
       if (buf.empty() && !this->focused) {
         ui.MediaText("font.ui", placeholder, 0x888888FF);
       } else {
-        std::string before = buf.substr(0, cursor);
-        std::string after = buf.substr(cursor);
+        size_t a = cursor, b = cursor;
+        if (sel_start != (size_t)-1) {
+          a = std::min(sel_start, cursor);
+          b = std::max(sel_start, cursor);
+        }
+        
+        std::string before = buf.substr(0, a);
+        std::string selected = buf.substr(a, b - a);
+        std::string after = buf.substr(b);
 
         if (!before.empty()) {
           ui.MediaText("font.ui", before, 0xFFFFFFFF);
         }
 
-        if (this->focused) {
+        if (sel_start != (size_t)-1 && !selected.empty()) {
+          ui.BeginRow();
+            ui.SetDims(ui.DimAuto(), ui.DimAuto());
+            ui.SetColor(0x6688CCAA);
+            ui.MediaText("font.ui", selected, 0xFFFFFFFF);
+          ui.End();
+        }
+
+        if (this->focused && (sel_start == (size_t)-1 || sel_start == cursor)) {
           // cursor
+          float text_height = GetTextSize(*ui.res, "font.ui", "").y;
           ui.BeginColumn();
-            ui.SetDims(ui.DimPx(2), ui.DimPx(16));
+            ui.SetDims(ui.DimPx(2), ui.DimPx(text_height));
             ui.SetColor(0xAAAAAAFF);
           ui.End();
-        } else if (buf.empty()) {
-          // still show placeholder if empty but focused and typing? Wait, if empty and focused, it hits the `else` branch
-          // wait, if buf.empty() and focused, before and after are empty, and it draws cursor.
-          // But it's good to show placeholder even when focused if empty!
-          // So let's draw placeholder with low opacity if empty.
-          // Since it's absolutely positioned? We don't have absolute positioning.
-          // So just no placeholder when focused.
         }
 
         if (!after.empty()) {
