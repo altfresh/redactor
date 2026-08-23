@@ -209,6 +209,8 @@ add_executable(unit_tests
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
   src/Basics/FS.cpp
+  src/Basics/CmdBuf.cpp
+  src/Basics/MsgQue.cpp
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
   src/Ext/Treesitter.cpp
@@ -223,11 +225,22 @@ add_executable(unit_tests
   src/TextEngine/Buffer.cpp
   src/TextEngine/Diff.cpp
   src/TextEngine/DiffVis.cpp
+  src/TextEngine/DocDetect.cpp
   src/TextEngine/Segmenter.cpp
   src/TextEngine/TextEngine.cpp
   src/TextEngine/FoldDetector.cpp
   src/TextEngine/MdTableParser.cpp
+  src/TextEngine/TxtActionLog.cpp
   src/Structures/StringTable.cpp
+  src/UI/TextInput.cpp
+  src/UI/Focus.cpp
+  src/UI/Builder.cpp
+  src/UI/Layout.cpp
+  src/LSP/ErrCtx.cpp
+  src/LSP/JsonWriter.cpp
+  src/LSP/JsonReader.cpp
+  src/LSP/JsonRpc.cpp
+  src/LSP/LspClient.cpp
   src/Redactor/CrashRecovery.cpp
   src/Redactor/SearchView.cpp
   src/Redactor/ClaudeBridge.cpp
@@ -254,3 +267,11 @@ if(WIN32)
 else()
   target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES} m)
 endif()
+
+add_custom_target(run_tests
+  COMMAND $<TARGET_FILE:unit_tests>
+  DEPENDS unit_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMENT "Running unit tests"
+)
+

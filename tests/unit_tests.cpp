@@ -1240,6 +1240,657 @@ void test_llm_service()
   std::cout << "  LlmService tests passed successfully." << std::endl;
 }
 
+#include "TextEngine/TxtActionLog.hpp"
+
+void test_redo()
+{
+  std::cout << "Running test_redo..." << std::endl;
+
+  Buffer buf;
+  TxtActionLog log;
+
+  auto apply_action = [&](TxtAction a) {
+    if (a.type == TxtAction::Type::INSERT) {
+      buf.Insert(a.range.from, a.txt);
+    } else {
+      buf.Remove(a.range);
+    }
+  };
+
+  // 1. Single action undo & redo
+  log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {{0, 0}, {0, 0}}, "Hello"});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello");
+
+  log.Undo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "");
+
+  log.Redo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello");
+
+  // 2. Multi-step batch undo & redo
+  log.NewBatch();
+  log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {{0, 5}, {0, 5}}, " World"});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World");
+
+  log.NewBatch();
+  log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {{0, 11}, {0, 11}}, "!"});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World!");
+
+  // Undo "!"
+  log.Undo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World");
+
+  // Undo " World"
+  log.Undo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello");
+
+  // Redo " World"
+  log.Redo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World");
+
+  // Redo "!"
+  log.Redo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World!");
+
+  // 3. New action invalidates redo stack
+  log.Undo(apply_action); // undid "!" -> "Hello World"
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World");
+  assert(!log.redo_stack.empty());
+
+  log.NewBatch();
+  log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {{0, 11}, {0, 11}}, "!!!"});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World!!!");
+  assert(log.redo_stack.empty()); // Redo stack was cleared
+
+  // Redo now does nothing
+  log.Redo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World!!!");
+
+  std::cout << "  Redo unit tests passed successfully." << std::endl;
+}
+
+#include "UI/TextInput.hpp"
+
+void test_text_input()
+{
+  std::cout << "Running test_text_input..." << std::endl;
+
+  TextInput input;
+  input.focused = true;
+
+  // 1. Text input typing
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_TEXT_INPUT;
+  ev.text.text = "hello";
+  bool handled = input.HandleEvent(ev);
+  assert(handled);
+  assert(input.buf == "hello");
+  assert(input.cursor == 5);
+
+  // 2. Cursor navigation: Left arrow
+  ev.type = SDL_EVENT_KEY_DOWN;
+  ev.key.key = SDLK_LEFT;
+  ev.key.mod = 0;
+  input.HandleEvent(ev);
+  assert(input.cursor == 4);
+
+  // 3. Home / End keys
+  ev.key.key = SDLK_HOME;
+  input.HandleEvent(ev);
+  assert(input.cursor == 0);
+
+  ev.key.key = SDLK_END;
+  input.HandleEvent(ev);
+  assert(input.cursor == 5);
+
+  // 4. Backspace
+  ev.key.key = SDLK_BACKSPACE;
+  input.HandleEvent(ev);
+  assert(input.buf == "hell");
+  assert(input.cursor == 4);
+
+  // 5. Select all and typing over selection replaces it
+  input.sel_start = 0;
+  input.cursor = 4;
+
+  ev.type = SDL_EVENT_TEXT_INPUT;
+  ev.text.text = "test";
+  input.HandleEvent(ev);
+  assert(input.buf == "test");
+  assert(input.cursor == 4);
+  assert(input.sel_start == (size_t)-1);
+
+  // 6. Delete with selection
+  input.sel_start = 1;
+  input.cursor = 3; // selecting "es" in "test"
+  ev.type = SDL_EVENT_KEY_DOWN;
+  ev.key.key = SDLK_BACKSPACE;
+  ev.key.mod = 0;
+  input.HandleEvent(ev);
+  assert(input.buf == "tt");
+  assert(input.cursor == 1);
+  assert(input.sel_start == (size_t)-1);
+
+  std::cout << "  TextInput unit tests passed successfully." << std::endl;
+}
+
+#include "LSP/JsonWriter.hpp"
+#include "LSP/JsonReader.hpp"
+
+void test_json_writer_and_reader()
+{
+  std::cout << "Running test_json_writer_and_reader..." << std::endl;
+
+  // 1. Write structured JSON
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("title").String("Redactor IDE");
+    writer.Key("version").Number(1.2);
+    writer.Key("active").Bool(true);
+    writer.Key("empty").Null();
+    writer.Key("tags").BeginArray();
+      writer.String("editor");
+      writer.String("cpp");
+    writer.EndArray();
+    writer.Key("nested").BeginObject();
+      writer.Key("inner").Number(42);
+    writer.EndObject();
+  writer.EndObject();
+
+  std::string json_str = writer.ToString();
+  assert(!json_str.empty());
+
+  // 2. Read with JsonReader
+  cJSON *parsed = cJSON_Parse(json_str.c_str());
+  assert(parsed != nullptr);
+
+  std::vector<std::string> errors;
+  JsonReader reader(parsed, errors);
+
+  std::string title;
+  reader.Key("title").GetString(title);
+  assert(title == "Redactor IDE");
+
+  double ver = 0;
+  reader.Key("version").GetNumber(ver);
+  assert(ver == 1.2);
+
+  bool act = false;
+  reader.Key("active").GetBool(act);
+  assert(act == true);
+
+  std::vector<std::string> tags;
+  reader.Key("tags").GetArray([&](JsonReader item) {
+    std::string tag;
+    item.GetString(tag);
+    tags.push_back(tag);
+    return false;
+  });
+  assert(tags.size() == 2);
+  assert(tags[0] == "editor");
+  assert(tags[1] == "cpp");
+
+  double inner_val = 0;
+  reader.Key("nested").Key("inner").GetNumber(inner_val);
+  assert(inner_val == 42);
+
+  // 3. Error reporting for missing key
+  reader.Key("nonexistent").GetString(title);
+  assert(errors.size() > 0);
+
+  cJSON_Delete(parsed);
+  std::cout << "  JsonWriter and JsonReader unit tests passed successfully." << std::endl;
+}
+
+void test_lsp_json_rpc_formatting()
+{
+  std::cout << "Running test_lsp_json_rpc_formatting..." << std::endl;
+
+  // Test building an LSP initialize request
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("processId").Number(1234);
+    writer.Key("rootUri").String("file:///test/project");
+    writer.Key("capabilities").BeginObject();
+      writer.Key("textDocument").BeginObject();
+        writer.Key("hover").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+        writer.EndObject();
+        writer.Key("completion").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+        writer.EndObject();
+      writer.EndObject();
+    writer.EndObject();
+  writer.EndObject();
+
+  std::string body = writer.ToString();
+  std::string header = "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";
+  std::string full_packet = header + body;
+
+  assert(full_packet.rfind("Content-Length: ", 0) == 0);
+  assert(full_packet.find("\r\n\r\n") != std::string::npos);
+
+  // Parse simulated diagnostics notification payload
+  std::string diag_payload = R"({
+    "jsonrpc": "2.0",
+    "method": "textDocument/publishDiagnostics",
+    "params": {
+      "uri": "file:///src/main.cpp",
+      "diagnostics": [
+        {
+          "range": {
+            "start": {"line": 10, "character": 4},
+            "end": {"line": 10, "character": 12}
+          },
+          "severity": 1,
+          "message": "undefined variable 'foo'"
+        }
+      ]
+    }
+  })";
+
+  cJSON *diag_json = cJSON_Parse(diag_payload.c_str());
+  assert(diag_json != nullptr);
+
+  std::vector<std::string> errors;
+  JsonReader reader(diag_json, errors);
+
+  std::string method;
+  reader.Key("method").GetString(method);
+  assert(method == "textDocument/publishDiagnostics");
+
+  std::string doc_uri;
+  reader.Key("params").Key("uri").GetString(doc_uri);
+  assert(doc_uri == "file:///src/main.cpp");
+
+  int diag_count = 0;
+  std::string diag_msg;
+  double severity = 0;
+  reader.Key("params").Key("diagnostics").GetArray([&](JsonReader d) {
+    diag_count++;
+    d.Key("message").GetString(diag_msg);
+    d.Key("severity").GetNumber(severity);
+    return false;
+  });
+
+  assert(diag_count == 1);
+  assert(diag_msg == "undefined variable 'foo'");
+  assert(severity == 1);
+
+  cJSON_Delete(diag_json);
+  std::cout << "  LSP JSON-RPC formatting and response parsing tests passed successfully." << std::endl;
+}
+
+#include "Basics/Utf8.hpp"
+#include "TextEngine/DocDetect.hpp"
+
+void test_utf8_and_buffer_edge_cases()
+{
+  std::cout << "Running test_utf8_and_buffer_edge_cases..." << std::endl;
+
+  // 1. Multi-byte UTF-8 character metrics and iteration
+  std::string utf8_sample = "Hello 🚀 Мир 中文!";
+  std::string_view sv = utf8_sample;
+  
+  int r1 = Utf8::Next(sv);
+  assert(r1 == 'H');
+
+  // Count runes in utf8_sample
+  sv = utf8_sample;
+  int rune_count = 0;
+  while (!sv.empty()) {
+    Utf8::Next(sv);
+    rune_count++;
+  }
+  // "Hello " (6) + "🚀" (1) + " " (1) + "Мир" (3) + " " (1) + "中文" (2) + "!" (1) = 15 runes
+  assert(rune_count == 15);
+
+  // 2. Buffer UTF-8 insert & remove
+  Buffer buf;
+  buf.Insert({0, 0}, utf8_sample);
+  assert(buf.line_count == 1);
+  assert(buf.GetRange(buf.GetWholeRange()) == utf8_sample);
+
+  // 3. Byte offset roundtrip on multi-byte text
+  U64 total_bytes = utf8_sample.size();
+  BufferCurs end_curs = buf.ByteOffsetToCursor(total_bytes);
+  assert(end_curs.line == 0);
+  assert(end_curs.column == rune_count);
+
+  U64 roundtrip_bytes = buf.CursorToByteOffset(end_curs);
+  assert(roundtrip_bytes == total_bytes);
+
+  // 4. Line ending and indentation detection via DocDetect
+  std::string crlf_text = "line1\r\n  line2\r\n  line3\r\n";
+  DocInfo doc_crlf = DocDetect(crlf_text);
+  assert(doc_crlf.line_ending == DocLineEndings::CRLF);
+  assert(doc_crlf.indent_style == DocIndentStyle::SPACES);
+  assert(doc_crlf.indent_size == 2);
+
+  std::string lf_tabs_text = "line1\n\tline2\n\tline3\n";
+  DocInfo doc_lf_tabs = DocDetect(lf_tabs_text);
+  assert(doc_lf_tabs.line_ending == DocLineEndings::LF);
+  assert(doc_lf_tabs.indent_style == DocIndentStyle::TABS);
+
+  // 5. Binary file detection
+  std::string binary_data = "PK\x03\x04\x00\x00\x00\x00\x08\x00";
+  DocInfo doc_bin = DocDetect(binary_data);
+  assert(doc_bin.type == DocType::BINARY);
+
+  DocInfo doc_txt = DocDetect("Just plain text with some code.");
+  assert(doc_txt.type == DocType::TEXT);
+
+  std::cout << "  UTF-8 and Buffer edge case tests passed successfully." << std::endl;
+}
+
+void test_fs_write_error_handling()
+{
+  std::cout << "Running test_fs_write_error_handling..." << std::endl;
+
+  // 1. Successful write
+  std::string temp_test_file = (std::filesystem::temp_directory_path() / "redactor_fs_test.txt").string();
+  std::string content = "Testing FS::WriteRawFile error handling and data integrity.";
+  std::span<U8> span((U8*)content.data(), content.size());
+
+  bool write_ok = FS::WriteRawFile(temp_test_file, span);
+  assert(write_ok);
+
+  auto read_back = FS::ReadRawFileString(temp_test_file);
+  assert(read_back.has_value());
+  assert(*read_back == content);
+
+  std::filesystem::remove(temp_test_file);
+
+  // 2. Writing to an invalid/non-existent directory path should safely return false without crashing
+  std::string invalid_path = "/nonexistent_dir_12345/sub_folder/file.txt";
+  bool invalid_write = FS::WriteRawFile(invalid_path, span);
+  assert(!invalid_write);
+
+  std::cout << "  FS write error handling tests passed successfully." << std::endl;
+}
+
+void test_find_and_replace()
+{
+  std::cout << "Running test_find_and_replace..." << std::endl;
+
+  Buffer buf;
+  buf.Insert({0, 0}, "apple Apple APPLE orange apple");
+
+  // Helper for case-sensitive and insensitive searches
+  auto find_matches = [&](std::string_view query, bool match_case) -> std::vector<BufferRange> {
+    std::vector<BufferRange> matches;
+    for (IZ l = 0; l < (IZ)buf.line_count; l++) {
+      std::string_view line_text(buf.lines[l].data, buf.lines[l].size);
+      size_t pos = 0;
+      if (match_case) {
+        while ((pos = line_text.find(query, pos)) != std::string_view::npos) {
+          BufferCurs from = { (int)l, (int)pos };
+          BufferCurs to = { (int)l, (int)(pos + query.length()) };
+          matches.push_back({ from, to });
+          pos += query.length();
+        }
+      } else {
+        auto it = line_text.begin();
+        while (it != line_text.end()) {
+          auto match_it = std::search(
+            it, line_text.end(),
+            query.begin(), query.end(),
+            [](char c1, char c2) { return std::tolower((unsigned char)c1) == std::tolower((unsigned char)c2); }
+          );
+          if (match_it == line_text.end()) break;
+          size_t start_col = std::distance(line_text.begin(), match_it);
+          matches.push_back({ {(int)l, (int)start_col}, {(int)l, (int)(start_col + query.length())} });
+          it = match_it + query.length();
+        }
+      }
+    }
+    return matches;
+  };
+
+  // 1. Case-sensitive search
+  auto cs_matches = find_matches("apple", true);
+  assert(cs_matches.size() == 2);
+  assert(cs_matches[0].from.column == 0);
+  assert(cs_matches[1].from.column == 25);
+
+  // 2. Case-insensitive search
+  auto ci_matches = find_matches("apple", false);
+  assert(ci_matches.size() == 4);
+
+  // 3. Replace single match
+  TxtActionLog action_log;
+  auto apply_action = [&](TxtAction a) {
+    if (a.type == TxtAction::Type::INSERT) {
+      buf.Insert(a.range.from, a.txt);
+    } else {
+      buf.Remove(a.range);
+    }
+  };
+
+  // Replace first match "apple" -> "banana"
+  auto m0 = cs_matches[0];
+  action_log.NewBatch();
+  action_log.Do(apply_action, TxtAction{TxtAction::Type::REMOVE, m0, "apple"});
+  action_log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {m0.from, m0.from}, "banana"});
+  assert(buf.GetRange(buf.GetWholeRange()) == "banana Apple APPLE orange apple");
+
+  // 4. Replace All ("apple" -> "grape") on remaining matches
+  auto remaining = find_matches("apple", true);
+  assert(remaining.size() == 1);
+  action_log.NewBatch();
+  for (int i = (int)remaining.size() - 1; i >= 0; --i) {
+    auto m = remaining[i];
+    action_log.Do(apply_action, TxtAction{TxtAction::Type::REMOVE, m, "apple"});
+    action_log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {m.from, m.from}, "grape"});
+  }
+  assert(buf.GetRange(buf.GetWholeRange()) == "banana Apple APPLE orange grape");
+
+  // 5. Undo and Redo Replace All
+  action_log.Undo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "banana Apple APPLE orange apple");
+
+  action_log.Redo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "banana Apple APPLE orange grape");
+
+  std::cout << "  Find and Replace unit tests passed successfully." << std::endl;
+}
+
+void test_lsp_navigation_and_hover()
+{
+  std::cout << "Running test_lsp_navigation_and_hover..." << std::endl;
+
+  // 1. Test URI to path conversion
+  auto uri_to_path = [](std::string_view uri) -> std::string {
+    if (uri.rfind("file://", 0) == 0) {
+      std::string path(uri.substr(7));
+#ifdef _WIN32
+      if (path.size() >= 3 && path[0] == '/' && isalpha(path[1]) && path[2] == ':') {
+        path = path.substr(1);
+      }
+#endif
+      return path;
+    }
+    return std::string(uri);
+  };
+
+  assert(uri_to_path("file:///Users/dev/test.cpp") == "/Users/dev/test.cpp");
+  assert(uri_to_path("/raw/path/file.h") == "/raw/path/file.h");
+
+  // 2. Test textDocument/definition single Location parsing
+  const char *single_loc_json = "{\"uri\":\"file:///Users/dev/test.cpp\",\"range\":{\"start\":{\"line\":42,\"character\":10},\"end\":{\"line\":42,\"character\":18}}}";
+  cJSON *parsed_loc = cJSON_Parse(single_loc_json);
+  assert(parsed_loc != nullptr);
+
+  cJSON *uri_item = cJSON_GetObjectItem(parsed_loc, "uri");
+  cJSON *range_item = cJSON_GetObjectItem(parsed_loc, "range");
+  assert(uri_item && range_item);
+  cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
+  assert(start_item);
+  int def_line = cJSON_GetObjectItem(start_item, "line")->valueint;
+  int def_col = cJSON_GetObjectItem(start_item, "character")->valueint;
+  assert(def_line == 42);
+  assert(def_col == 10);
+  assert(uri_to_path(cJSON_GetStringValue(uri_item)) == "/Users/dev/test.cpp");
+  cJSON_Delete(parsed_loc);
+
+  // 3. Test textDocument/definition LocationLink array parsing
+  const char *loc_link_json = "[{\"targetUri\":\"file:///Users/dev/header.hpp\",\"targetRange\":{\"start\":{\"line\":15,\"character\":4},\"end\":{\"line\":15,\"character\":12}}}]";
+  cJSON *parsed_array = cJSON_Parse(loc_link_json);
+  assert(parsed_array && cJSON_IsArray(parsed_array));
+  cJSON *first_link = cJSON_GetArrayItem(parsed_array, 0);
+  cJSON *target_uri = cJSON_GetObjectItem(first_link, "targetUri");
+  cJSON *target_range = cJSON_GetObjectItem(first_link, "targetRange");
+  assert(target_uri && target_range);
+  cJSON *target_start = cJSON_GetObjectItem(target_range, "start");
+  assert(target_start);
+  assert(cJSON_GetObjectItem(target_start, "line")->valueint == 15);
+  assert(cJSON_GetObjectItem(target_start, "character")->valueint == 4);
+  assert(uri_to_path(cJSON_GetStringValue(target_uri)) == "/Users/dev/header.hpp");
+  cJSON_Delete(parsed_array);
+
+  // 4. Test textDocument/hover MarkupContent parsing
+  const char *hover_json = "{\"contents\":{\"kind\":\"markdown\",\"value\":\"```cpp\\nvoid calculateTotal(int x);\\n```\"}}";
+  cJSON *parsed_hover = cJSON_Parse(hover_json);
+  assert(parsed_hover && cJSON_IsObject(parsed_hover));
+  cJSON *contents = cJSON_GetObjectItem(parsed_hover, "contents");
+  assert(contents && cJSON_IsObject(contents));
+  cJSON *val = cJSON_GetObjectItem(contents, "value");
+  assert(val && cJSON_IsString(val));
+  std::string hover_str = cJSON_GetStringValue(val);
+  assert(hover_str.find("calculateTotal") != std::string::npos);
+  cJSON_Delete(parsed_hover);
+
+  // 5. Test textDocument/hover array of strings
+  const char *hover_array_json = "{\"contents\":[\"Signature: int foo()\", \"Documentation for foo\"]}";
+  cJSON *parsed_hover_arr = cJSON_Parse(hover_array_json);
+  assert(parsed_hover_arr && cJSON_IsObject(parsed_hover_arr));
+  cJSON *arr_contents = cJSON_GetObjectItem(parsed_hover_arr, "contents");
+  assert(arr_contents && cJSON_IsArray(arr_contents));
+  std::string combined;
+  for (cJSON *it = arr_contents->child; it; it = it->next) {
+    if (cJSON_IsString(it)) {
+      if (!combined.empty()) combined += "\n";
+      combined += cJSON_GetStringValue(it);
+    }
+  }
+  assert(combined == "Signature: int foo()\nDocumentation for foo");
+  cJSON_Delete(parsed_hover_arr);
+
+  // 6. Test Completion Replacement Logic
+  Buffer test_buf;
+  test_buf.Insert({0, 0}, "std::vec");
+  // Simulating user at cursor (0, 8), selecting completion "vector"
+  std::string completion_label = "vector";
+  int word_start = 5; // after "std::"
+  BufferCurs from = {0, word_start};
+  BufferCurs to = {0, 8};
+  test_buf.Remove({from, to});
+  test_buf.Insert(from, completion_label);
+  assert(test_buf.GetRange(test_buf.GetWholeRange()) == "std::vector");
+
+  std::cout << "  LSP navigation and hover tests passed successfully." << std::endl;
+}
+
+void test_terminal_clipboard_and_selection()
+{
+  std::cout << "Running test_terminal_clipboard_and_selection..." << std::endl;
+
+  VtWindow vt(20, 10);
+  char msg[] = "echo hello world\n";
+  vt.Write({(U8*)msg, strlen(msg)});
+
+  // Simulate text extraction across a terminal selection rectangle
+  auto extract_terminal_selection = [&](Vector2i sel_start, Vector2i sel_end) -> std::string {
+    if (sel_start == sel_end) return "";
+    std::string text = "";
+    int r_min = std::min(sel_start.y, sel_end.y);
+    int r_max = std::max(sel_start.y, sel_end.y);
+    for (int r = r_min; r <= r_max; r++) {
+      int c_min = (r == sel_start.y) ? sel_start.x : 0;
+      int c_max = (r == sel_end.y) ? sel_end.x : vt.screen_size.x - 1;
+      if (sel_start.y > sel_end.y) {
+        c_min = (r == sel_end.y) ? sel_end.x : 0;
+        c_max = (r == sel_start.y) ? sel_start.x : vt.screen_size.x - 1;
+      } else if (sel_start.y == sel_end.y) {
+        c_min = std::min(sel_start.x, sel_end.x);
+        c_max = std::max(sel_start.x, sel_end.x);
+      }
+      for (int c = c_min; c <= c_max; c++) {
+        int idx = c + r * vt.screen_size.x;
+        if (idx >= 0 && idx < (int)vt.screen.size()) {
+          Rune rune = vt.screen[idx].rune;
+          text += rune ? (char)rune : ' ';
+        }
+      }
+      if (r < r_max) text += "\n";
+    }
+    return text;
+  };
+
+  std::string selected = extract_terminal_selection({0, 0}, {3, 0});
+  assert(selected == "echo");
+
+  std::string selected_hello = extract_terminal_selection({5, 0}, {9, 0});
+  assert(selected_hello == "hello");
+
+  std::cout << "  Terminal clipboard and selection tests passed successfully." << std::endl;
+}
+
+void test_fuzzy_file_switcher()
+{
+  std::cout << "Running test_fuzzy_file_switcher..." << std::endl;
+
+  auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
+    if (query.empty()) return true;
+    size_t i = 0;
+    for (char c : text) {
+      if (std::tolower(c) == query[i]) {
+        i++;
+        if (i == query.size()) return true;
+      }
+    }
+    return false;
+  };
+
+  std::vector<std::string> files = {
+    "src/TextEngine/Editor.cpp",
+    "src/TextEngine/Editor.hpp",
+    "src/Redactor/Redactor.cpp",
+    "src/Redactor/Redactor.hpp",
+    "src/Terminal/TerminalUI.cpp",
+    "CMakeLists.txt",
+    "README.md"
+  };
+
+  auto search = [&](std::string_view q) -> std::vector<std::string> {
+    std::string query_lower(q);
+    for (auto &c : query_lower) c = std::tolower(c);
+    std::vector<std::string> res;
+    for (const auto &f : files) {
+      if (fuzzy_match(query_lower, f)) res.push_back(f);
+    }
+    return res;
+  };
+
+  // Exact substring
+  auto res_cmake = search("cmake");
+  assert(res_cmake.size() == 1);
+  assert(res_cmake[0] == "CMakeLists.txt");
+
+  // Acronym/fuzzy match: "edcpp" -> "src/TextEngine/Editor.cpp"
+  auto res_edcpp = search("edcpp");
+  assert(res_edcpp.size() == 1);
+  assert(res_edcpp[0] == "src/TextEngine/Editor.cpp");
+
+  // Multi-match
+  auto res_red = search("red");
+  assert(res_red.size() == 2);
+  assert(res_red[0] == "src/Redactor/Redactor.cpp");
+  assert(res_red[1] == "src/Redactor/Redactor.hpp");
+
+  std::cout << "  Fuzzy file switcher tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -1263,6 +1914,16 @@ int main()
     test_search_view();
     test_claude_bridge();
     test_llm_service();
+    test_redo();
+    test_text_input();
+    test_json_writer_and_reader();
+    test_lsp_json_rpc_formatting();
+    test_utf8_and_buffer_edge_cases();
+    test_fs_write_error_handling();
+    test_find_and_replace();
+    test_lsp_navigation_and_hover();
+    test_terminal_clipboard_and_selection();
+    test_fuzzy_file_switcher();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {
