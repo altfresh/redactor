@@ -63,12 +63,44 @@ struct LspCompletion
   std::string label;
 };
 
+struct LspClientMsgReqDefinition
+{
+  std::string_view text_document_uri;
+  I64 cursor_line;
+  I64 cursor_column;
+};
+
+struct LspClientMsgReqHover
+{
+  std::string_view text_document_uri;
+  I64 cursor_line;
+  I64 cursor_column;
+};
+
+struct LspDefinitionResult
+{
+  std::string path;
+  I64 line = 0;
+  I64 column = 0;
+  bool available = false;
+};
+
+struct LspHoverInfo
+{
+  std::string text;
+  I64 line = 0;
+  I64 column = 0;
+  bool available = false;
+};
+
 struct LspClient
 {
   ErrCtx errors;
   JsonRpc json_rpc;
   std::vector<LspDiagnostic> diagnostics;
   std::vector<LspCompletion> completions;
+  std::optional<LspDefinitionResult> definition;
+  std::optional<LspHoverInfo> hover;
   std::string language_id;
   UZ file_version = 0;
   LspState state = LspState::INIT_WAIT;
@@ -86,4 +118,6 @@ struct LspClient
   auto SendChangeFile(const LspClientMsgFile &msg) -> void;
   auto SendCloseFile(const LspClientMsgFile &msg) -> void;
   auto SendReqComplete(const LspClientMsgReqComplete &msg) -> void;
+  auto SendReqDefinition(const LspClientMsgReqDefinition &msg) -> void;
+  auto SendReqHover(const LspClientMsgReqHover &msg) -> void;
 };

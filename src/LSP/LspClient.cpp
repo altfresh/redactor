@@ -43,6 +43,21 @@ std::string NormalizePath(std::string_view path)
 }
 
 static inline
+std::string UriToPath(std::string_view uri)
+{
+  if (uri.rfind("file://", 0) == 0) {
+    std::string path(uri.substr(7));
+#ifdef _WIN32
+    if (path.size() >= 3 && path[0] == '/' && isalpha(path[1]) && path[2] == ':') {
+      path = path.substr(1);
+    }
+#endif
+    return path;
+  }
+  return std::string(uri);
+}
+
+static inline
 void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 {
   JsonReader::Errors errors;
@@ -127,6 +142,77 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 
       item = item->next;
     } 
+  } else if (rpc_msg.method == "textDocument/definition") {
+    _LSPAt().Info("Got definition response");
+    cJSON *target = nullptr;
+    if (cJSON_IsArray(rpc_msg.params) && cJSON_GetArraySize(rpc_msg.params) > 0) {
+      target = cJSON_GetArrayItem(rpc_msg.params, 0);
+    } else if (cJSON_IsObject(rpc_msg.params)) {
+      target = rpc_msg.params;
+    }
+
+    if (target != nullptr) {
+      cJSON *uri_item = cJSON_GetObjectItem(target, "uri");
+      if (!uri_item) uri_item = cJSON_GetObjectItem(target, "targetUri");
+
+      cJSON *range_item = cJSON_GetObjectItem(target, "range");
+      if (!range_item) range_item = cJSON_GetObjectItem(target, "targetRange");
+      if (!range_item) range_item = cJSON_GetObjectItem(target, "targetSelectionRange");
+
+      if (uri_item && cJSON_IsString(uri_item) && range_item && cJSON_IsObject(range_item)) {
+        cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
+        if (start_item && cJSON_IsObject(start_item)) {
+          cJSON *line_item = cJSON_GetObjectItem(start_item, "line");
+          cJSON *col_item = cJSON_GetObjectItem(start_item, "character");
+          if (line_item && col_item) {
+            LspDefinitionResult def;
+            def.path = UriToPath(cJSON_GetStringValue(uri_item));
+            def.line = line_item->valueint;
+            def.column = col_item->valueint;
+            def.available = true;
+            client.definition = def;
+            _LSPAt().Info("LSP definition resolved: %s:%lld:%lld", def.path.c_str(), def.line, def.column);
+          }
+        }
+      }
+    }
+  } else if (rpc_msg.method == "textDocument/hover") {
+    _LSPAt().Info("Got hover response");
+    if (cJSON_IsObject(rpc_msg.params)) {
+      cJSON *contents = cJSON_GetObjectItem(rpc_msg.params, "contents");
+      std::string hover_str;
+      if (contents) {
+        if (cJSON_IsString(contents)) {
+          hover_str = cJSON_GetStringValue(contents);
+        } else if (cJSON_IsObject(contents)) {
+          cJSON *val = cJSON_GetObjectItem(contents, "value");
+          if (val && cJSON_IsString(val)) {
+            hover_str = cJSON_GetStringValue(val);
+          }
+        } else if (cJSON_IsArray(contents)) {
+          for (cJSON *it = contents->child; it; it = it->next) {
+            if (cJSON_IsString(it)) {
+              if (!hover_str.empty()) hover_str += "\n";
+              hover_str += cJSON_GetStringValue(it);
+            } else if (cJSON_IsObject(it)) {
+              cJSON *val = cJSON_GetObjectItem(it, "value");
+              if (val && cJSON_IsString(val)) {
+                if (!hover_str.empty()) hover_str += "\n";
+                hover_str += cJSON_GetStringValue(val);
+              }
+            }
+          }
+        }
+      }
+
+      if (!hover_str.empty()) {
+        LspHoverInfo h;
+        h.text = hover_str;
+        h.available = true;
+        client.hover = h;
+        _LSPAt().Info("LSP hover resolved: %s", hover_str.c_str());
+      }
+    }
   }
 }
 
@@ -228,6 +314,38 @@ auto LspClient::SendCloseFile(const LspClientMsgFile &msg) -> void
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didClose", writer);
 }
 
+auto LspClient::SendReqDefinition(const LspClientMsgReqDefinition &msg) -> void
+{
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
+    writer.EndObject();
+    writer.Key("position").BeginObject();
+      writer.Key("line").Number(msg.cursor_line);
+      writer.Key("character").Number(msg.cursor_column);
+    writer.EndObject();
+  writer.EndObject();
+
+  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/definition", writer);
+}
+
+auto LspClient::SendReqHover(const LspClientMsgReqHover &msg) -> void
+{
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
+    writer.EndObject();
+    writer.Key("position").BeginObject();
+      writer.Key("line").Number(msg.cursor_line);
+      writer.Key("character").Number(msg.cursor_column);
+    writer.EndObject();
+  writer.EndObject();
+
+  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/hover", writer);
+}
+
 LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
 {
   _LSPAt().Info("LSP: Initializing LSP client");
@@ -256,6 +374,16 @@ LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
             }
           writer.EndArray();
           writer.Key("dynamicRegistration").Bool(false);
+        writer.EndObject();
+        writer.Key("hover").BeginObject();
+          writer.Key("contentFormat").BeginArray();
+            writer.String("markdown");
+            writer.String("plaintext");
+          writer.EndArray();
+        writer.EndObject();
+        writer.Key("definition").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+          writer.Key("linkSupport").Bool(true);
         writer.EndObject();
       writer.EndObject();
     writer.EndObject();
