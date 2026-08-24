@@ -1608,6 +1608,8 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->sqlite_view.db_path_focused = false;
     this->sqlite_view.query_focused = false;
     this->git.commit_input_active = false;
+    this->search.buf.focused = false;
+    this->search.replace_buf.focused = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {

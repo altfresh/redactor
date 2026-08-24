@@ -780,6 +780,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           if (next_ch == ch) {
             _EdStage(*this);
             MoveCursor(1, 0);
+            cursor_b = cursor_a;
             return true;
           }
         }
@@ -799,6 +800,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           std::string pair = std::string(1, ch) + close_ch;
           Insert(pair);
           MoveCursor(-1, 0);
+          cursor_b = cursor_a;
         }
         return true;
       }
@@ -816,6 +818,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           std::string pair = std::string(2, ch);
           Insert(pair);
           MoveCursor(-1, 0);
+          cursor_b = cursor_a;
         }
         return true;
       }
