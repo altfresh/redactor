@@ -49,8 +49,10 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
         redactor.hl = HighlightScopes(redactor.config.GetHighlightScopes());
         redactor.config.Save("redactor.toml");
         auto term_c = redactor.config.GetTermColorscheme();
-        if (std::holds_alternative<TermColorscheme>(term_c) && redactor.terminal_ui) {
-          redactor.terminal_ui->colorscheme = std::get<TermColorscheme>(term_c);
+        if (std::holds_alternative<TermColorscheme>(term_c)) {
+          for (auto &term : redactor.terminals) {
+            term->colorscheme = std::get<TermColorscheme>(term_c);
+          }
         }
         for (auto &ed : redactor.editor_controller.editors) {
           ed->hl = redactor.hl;
@@ -62,8 +64,10 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
         redactor.hl = HighlightScopes(redactor.config.GetHighlightScopes());
         redactor.config.Save("redactor.toml");
         auto term_c = redactor.config.GetTermColorscheme();
-        if (std::holds_alternative<TermColorscheme>(term_c) && redactor.terminal_ui) {
-          redactor.terminal_ui->colorscheme = std::get<TermColorscheme>(term_c);
+        if (std::holds_alternative<TermColorscheme>(term_c)) {
+          for (auto &term : redactor.terminals) {
+            term->colorscheme = std::get<TermColorscheme>(term_c);
+          }
         }
         for (auto &ed : redactor.editor_controller.editors) {
           ed->hl = redactor.hl;

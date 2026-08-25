@@ -95,6 +95,30 @@ auto TerminalUI::GetSelectedText() -> std::string
   return text;
 }
 
+auto TerminalUI::CopyToClipboard() -> void
+{
+  std::string text = GetSelectedText();
+  if (!text.empty()) {
+    SDL_SetClipboardText(text.c_str());
+  }
+}
+
+auto TerminalUI::PasteFromClipboard() -> void
+{
+  if (SDL_HasClipboardText()) {
+    char *text = SDL_GetClipboardText();
+    if (text) {
+      if (m_vt.bracketed_paste) {
+        std::string wrapped = "\x1b[200~" + std::string(text) + "\x1b[201~";
+        Write({(U8*)wrapped.data(), wrapped.size()});
+      } else {
+        Write({(U8*)text, strlen(text)});
+      }
+      SDL_free(text);
+    }
+  }
+}
+
 auto TerminalUI::Event(SDL_Event &event) -> bool
 {
   if (!is_focused) {
@@ -110,32 +134,26 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     return true;
   case SDL_EVENT_KEY_DOWN:
     {
-      if ((event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
+      if (event.key.mod & SDL_KMOD_GUI) {
         if (event.key.key == SDLK_C) {
-          std::string text = GetSelectedText();
-          if (!text.empty()) {
-            SDL_SetClipboardText(text.c_str());
-          }
+          CopyToClipboard();
           return true;
         } else if (event.key.key == SDLK_V) {
-          if (SDL_HasClipboardText()) {
-            char *text = SDL_GetClipboardText();
-            if (text) {
-              Write({(U8*)text, strlen(text)});
-              SDL_free(text);
-            }
-          }
+          PasteFromClipboard();
+          return true;
+        }
+      }
+      if ((event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
+        if (event.key.key == SDLK_C) {
+          CopyToClipboard();
+          return true;
+        } else if (event.key.key == SDLK_V) {
+          PasteFromClipboard();
           return true;
         }
       }
       if ((event.key.mod & SDL_KMOD_SHIFT) && event.key.key == SDLK_INSERT) {
-        if (SDL_HasClipboardText()) {
-          char *text = SDL_GetClipboardText();
-          if (text) {
-            Write({(U8*)text, strlen(text)});
-            SDL_free(text);
-          }
-        }
+        PasteFromClipboard();
         return true;
       }
       std::string seq = TranslateKey(event.key);
@@ -209,6 +227,12 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
       Write({(U8*)buf, strlen(buf)});
       return true;
     } else {
+      if (event.button.button == SDL_BUTTON_MIDDLE) {
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+          PasteFromClipboard();
+        }
+        return true;
+      }
       if (event.button.button == SDL_BUTTON_LEFT) {
         float mx = event.button.x;
         float my = event.button.y;
@@ -224,11 +248,7 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
           if (!selecting) return true; // Ignore if we didn't start the selection
           selecting = false;
           sel_end = {col, row};
-          // copy to clipboard
-          std::string text = GetSelectedText();
-          if (!text.empty()) {
-            SDL_SetClipboardText(text.c_str());
-          }
+          CopyToClipboard();
         }
         return true;
       }

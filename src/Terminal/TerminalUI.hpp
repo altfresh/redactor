@@ -14,7 +14,8 @@ struct TerminalUI
   VtWindow m_vt;
   TermColorscheme colorscheme;
 
-  bool is_focused;
+  std::string title = "Terminal";
+  bool is_focused = false;
   I64 scroll_offset = 0;
   bool selecting = false;
   Vector2i sel_start = {0,0};
@@ -27,6 +28,8 @@ struct TerminalUI
   auto Write(std::span<U8> bytes) -> void;
   auto Draw(ResourcePack &res, GfxBuilder &gfx) -> void;
   auto GetSelectedText() -> std::string;
+  auto CopyToClipboard() -> void;
+  auto PasteFromClipboard() -> void;
 
   static auto TranslateKey(const SDL_KeyboardEvent &key) -> std::string;
 };

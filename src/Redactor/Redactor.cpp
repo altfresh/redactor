@@ -1455,7 +1455,7 @@ Redactor::Redactor(std::span<char*> args)
   }
 
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
-  this->terminal_ui = new TerminalUI(this->config.terminal_cmd, term_colorscheme);
+  this->CreateTerminal();
 
   TryOpenFile(*this, "");
 
@@ -1513,6 +1513,8 @@ Redactor::~Redactor()
   claude_bridge.Stop();
   open_file_que.Del();
   delete lsp_service;
+  terminals.clear();
+  terminal_ui = nullptr;
 
   SDL_DestroyCursor(cursor_default);
   SDL_DestroyCursor(cursor_ew_resize);
@@ -1829,6 +1831,20 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (HandleGitCommitEvent(event)) return SDL_APP_CONTINUE;
 
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && (event.key.mod & SDL_KMOD_SHIFT)) {
+    if (event.key.key == SDLK_T) {
+      this->layout.show_term = true;
+      this->CreateTerminal();
+      if (this->terminal_ui) this->terminal_ui->is_focused = true;
+      if (this->GetEditor()) this->GetEditor()->is_focused = false;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.key.key == SDLK_W && this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused) {
+      this->CloseTerminal(this->active_terminal_idx);
+      return SDL_APP_CONTINUE;
+    }
+  }
+
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
     this->layout.show_sidebar = true;
     this->sidebar_view = SidebarViewKind::SEARCH;
@@ -2134,8 +2150,8 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       !this->layout.dragging_sidebar &&
       !this->layout.dragging_terminal) {
 
-    if (this->layout.show_term) {
-      if (!this->terminal_ui->Event(event)) {
+    if (this->layout.show_term && this->GetActiveTerminal()) {
+      if (!this->GetActiveTerminal()->Event(event)) {
         if (this->GetEditor())
           this->GetEditor()->Event(event, this->res.pack);
       }
@@ -2233,9 +2249,12 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
                   editor->view.scroll, content_height, editor->rect.h, editor->hl);
     }
     if (redactor.layout.show_term && obj->element->id == "term") {
-      redactor.terminal_ui->is_focused = redactor.focus.IsFocused(obj->element->hash);
-      redactor.terminal_ui->SetViewport(obj->rect, redactor.res.pack);
-      redactor.terminal_ui->Draw(redactor.res.pack, gfx);
+      auto *term = redactor.GetActiveTerminal();
+      if (term) {
+        term->is_focused = redactor.focus.IsFocused(obj->element->hash);
+        term->SetViewport(obj->rect, redactor.res.pack);
+        term->Draw(redactor.res.pack, gfx);
+      }
       redactor.layout.terminal_edge_y = obj->rect.y;
       redactor.layout.terminal_bottom_y = obj->rect.y + obj->rect.h;
       redactor.layout.terminal_left_x = obj->rect.x;
@@ -2380,4 +2399,48 @@ auto Redactor::Frame() -> SDL_AppResult
 auto Redactor::GetEditor() -> Editor*
 {
   return this->editor_controller.GetEditor();
+}
+
+TerminalUI* Redactor::GetActiveTerminal()
+{
+  if (this->terminals.empty()) {
+    return this->CreateTerminal();
+  }
+  if (this->active_terminal_idx >= this->terminals.size()) {
+    this->active_terminal_idx = this->terminals.size() - 1;
+  }
+  this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+  return this->terminal_ui;
+}
+
+TerminalUI* Redactor::CreateTerminal()
+{
+  TermColorscheme term_colorscheme = {};
+  auto term_colorscheme_result = this->config.GetTermColorscheme();
+  if (std::holds_alternative<TermColorscheme>(term_colorscheme_result)) {
+    term_colorscheme = std::get<TermColorscheme>(term_colorscheme_result);
+  }
+  auto term = std::make_unique<TerminalUI>(this->config.terminal_cmd, term_colorscheme);
+  term->title = "Terminal " + std::to_string(this->terminals.size() + 1);
+  this->terminals.push_back(std::move(term));
+  this->active_terminal_idx = this->terminals.size() - 1;
+  this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+  return this->terminal_ui;
+}
+
+void Redactor::CloseTerminal(size_t index)
+{
+  if (index >= this->terminals.size()) return;
+  this->terminals.erase(this->terminals.begin() + index);
+  if (this->terminals.empty()) {
+    this->layout.show_term = false;
+    this->terminal_ui = nullptr;
+    this->active_terminal_idx = 0;
+    if (this->GetEditor()) this->GetEditor()->is_focused = true;
+  } else {
+    if (this->active_terminal_idx >= this->terminals.size()) {
+      this->active_terminal_idx = this->terminals.size() - 1;
+    }
+    this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+  }
 }

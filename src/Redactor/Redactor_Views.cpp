@@ -244,17 +244,108 @@ void PutEditorArea(Redactor &redactor, UiBuilder &ui)
 
 void PutTerminalArea(Redactor &redactor, UiBuilder &ui)
 {
-          if (redactor.layout.show_term) {
-            ui.BeginRow();
-              ui.SetPadding(10, 10);
-              ui.SetBorder(0x444444FF, 0, 0, 0);
-              ui.SetDims(ui.DimProp(1.0f), ui.DimPx(redactor.layout.terminal_height));
+  if (redactor.layout.show_term) {
+    ui.BeginColumn();
+      ui.SetBorder(0x444444FF, 0, 0, 0);
+      ui.SetDims(ui.DimProp(1.0f), ui.DimPx(redactor.layout.terminal_height));
+      
+      // Terminal Tab Bar
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimPx(26));
+        ui.SetColor(0x1E1E1EFF);
+        ui.SetBorder(0, 0, 0x333333FF, 0);
+        
+        int tab_to_close = -1;
+        for (size_t i = 0; i < redactor.terminals.size(); i++) {
+          auto &term = redactor.terminals[i];
+          bool is_active = (i == redactor.active_terminal_idx);
+          std::string title = !term->m_vt.title.empty() ? term->m_vt.title : term->title;
+          
+          ui.BeginRow();
+            ui.SetID((UZ)(0x7E80 + i));
+            ui.SetPointerCursor();
+            ui.SetPadding(8, 4);
+            ui.SetAlign(0, 0.5f);
+            if (is_active) {
+              ui.SetColor(0x2D2D2DFF);
+              ui.SetBorder(0, 0, 0x007ACCFF, 0);
+            } else if (ui.IsHovered()) {
+              ui.SetColor(0x252526FF);
+            }
+            
+            ui.MediaImage("img.icons.term", 12, is_active ? 0xFFFFFFFF : 0x888888FF);
+            ui.BeginRow(); ui.SetDims(ui.DimPx(4), ui.DimAuto()); ui.End();
+            ui.MediaText("font.ui", title, is_active ? 0xFFFFFFFF : 0xAAAAAAFF);
+            
+            if (redactor.terminals.size() > 1) {
+              ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
               ui.BeginRow();
-                ui.SetID("term");
-                ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+                ui.SetID((UZ)(0x8E80 + i));
+                ui.SetPointerCursor();
+                ui.SetPadding(2, 2);
+                ui.MediaImage("img.icons.close", 10, ui.IsHovered() ? 0xFFFFFFFF : 0x777777FF);
+                if (ui.IsClicked()) {
+                  tab_to_close = (int)i;
+                }
               ui.End();
-            ui.End();
+            }
+            
+            if (ui.IsClicked()) {
+              redactor.active_terminal_idx = i;
+              redactor.terminal_ui = redactor.terminals[i].get();
+              redactor.terminal_ui->is_focused = true;
+            }
+          ui.End();
+        }
+        
+        if (tab_to_close != -1) {
+          redactor.CloseTerminal(tab_to_close);
+        }
+        
+        // '+' button to add new terminal tab
+        ui.BeginRow();
+          ui.SetID("new_term_tab");
+          ui.SetPointerCursor();
+          ui.SetPadding(6, 4);
+          ui.SetAlign(0.5f, 0.5f);
+          if (ui.IsHovered()) ui.SetColor(0x333333FF);
+          ui.MediaText("font.ui", "+", 0xAAAAAAFF);
+          if (ui.IsClicked()) {
+            redactor.CreateTerminal();
           }
+        ui.End();
+        
+        // Spacer
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.End();
+        
+        // Close dock button
+        ui.BeginRow();
+          ui.SetID("close_term_dock");
+          ui.SetPointerCursor();
+          ui.SetPadding(6, 4);
+          ui.SetAlign(0.5f, 0.5f);
+          if (ui.IsHovered()) ui.SetColor(0x333333FF);
+          ui.MediaImage("img.icons.close", 12, 0x888888FF);
+          if (ui.IsClicked()) {
+            redactor.layout.show_term = false;
+            if (redactor.GetEditor()) redactor.GetEditor()->is_focused = true;
+          }
+        ui.End();
+      ui.End();
+      
+      // Terminal Body
+      ui.BeginRow();
+        ui.SetPadding(6, 6);
+        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+        ui.BeginRow();
+          ui.SetID("term");
+          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+        ui.End();
+      ui.End();
+    ui.End();
+  }
 }
 
 void PutStatusBar(Redactor &redactor, UiBuilder &ui)

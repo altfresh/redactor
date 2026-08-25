@@ -106,9 +106,15 @@ struct Redactor
 
   LspService *lsp_service=nullptr;
   TerminalUI *terminal_ui=nullptr;
+  std::vector<std::unique_ptr<TerminalUI>> terminals;
+  size_t active_terminal_idx=0;
   Config config;
   HighlightScopes hl;
   ErrorView error_view;
+
+  TerminalUI* GetActiveTerminal();
+  TerminalUI* CreateTerminal();
+  void CloseTerminal(size_t index);
 
   struct ActionMenuState {
     bool open=false;

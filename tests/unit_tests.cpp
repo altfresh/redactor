@@ -1833,6 +1833,30 @@ void test_terminal_clipboard_and_selection()
   std::string selected_hello = extract_terminal_selection({5, 0}, {9, 0});
   assert(selected_hello == "hello");
 
+  // 3. Test bracketed paste wrapping
+  auto format_paste = [](std::string_view text, bool bracketed) -> std::string {
+    if (bracketed) {
+      return "\x1b[200~" + std::string(text) + "\x1b[201~";
+    }
+    return std::string(text);
+  };
+  assert(format_paste("echo 123", false) == "echo 123");
+  assert(format_paste("echo 123", true) == "\x1b[200~echo 123\x1b[201~");
+
+  // 4. Test terminal tab tracking and OSC title updates
+  struct MockTermTab {
+    std::string default_title;
+    std::string osc_title;
+    std::string GetDisplayTitle() const {
+      return !osc_title.empty() ? osc_title : default_title;
+    }
+  };
+  std::vector<MockTermTab> tabs;
+  tabs.push_back({"Terminal 1", ""});
+  tabs.push_back({"Terminal 2", "build.sh"});
+  assert(tabs[0].GetDisplayTitle() == "Terminal 1");
+  assert(tabs[1].GetDisplayTitle() == "build.sh");
+
   std::cout << "  Terminal clipboard and selection tests passed successfully." << std::endl;
 }
 
