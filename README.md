@@ -24,9 +24,12 @@ Use Cmake to build the project.
 ```bash
 mkdir build
 cd build
-cmake ..
+cmake ..            # defaults to an optimized RelWithDebInfo build
 cmake --build .
 ```
+
+For a debug build (no optimizations, useful when stepping in a debugger), pass
+`-DCMAKE_BUILD_TYPE=Debug` to the `cmake ..` step.
 
 ## Building for Web
 

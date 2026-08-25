@@ -218,7 +218,9 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
     });
   }
 
-  editor.ts.Edit(editor.hl, editor.buffer, ts_edit);
+  Doctor::Profile("TreeSitter::Edit", [&]{
+    editor.ts.Edit(editor.hl, editor.buffer, ts_edit);
+  });
   editor.is_dirty = true;
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
@@ -495,7 +497,9 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::str
   if (contents.has_value()) {
     file = contents;
   } else {
-    file = FS::ReadRawFileString(filename);
+    Doctor::Profile("Editor::LoadFile", [&]{
+      file = FS::ReadRawFileString(filename);
+    });
   }
 
   if (!file.has_value()) {
