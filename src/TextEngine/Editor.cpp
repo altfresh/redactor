@@ -125,6 +125,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .matching_bracket_a = mb_a,
     .matching_bracket_b = mb_b,
     .diagnostics = lsp ? &lsp->diagnostics : nullptr,
+    .is_block_cursor = editor.vim_mode && editor.vim_state.mode != VimMode::INSERT,
   };
 
   return view;
@@ -575,6 +576,13 @@ Editor::~Editor()
 
 bool Editor::Event(SDL_Event &event, ResourcePack &res)
 {
+  if (this->vim_mode && this->is_focused) {
+    if (VimEngine::Event(*this, event, res)) {
+      _EdFocusCursor(*this);
+      return true;
+    }
+  }
+
   switch (event.type) {
   case SDL_EVENT_KEY_UP:
     this->is_selecting = event.key.mod & SDL_KMOD_SHIFT;

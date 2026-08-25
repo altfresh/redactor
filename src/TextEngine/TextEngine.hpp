@@ -71,6 +71,9 @@ struct TextViewInfo
   // LSP Diagnostics Underlines
   const std::vector<struct LspDiagnostic> *diagnostics = nullptr;
 
+  // Block cursor (for Vim normal/visual modes)
+  bool is_block_cursor = false;
+
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
   auto Height(ResourcePack &res) -> F32;

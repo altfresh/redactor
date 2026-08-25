@@ -354,6 +354,15 @@ void PutStatusBar(Redactor &redactor, UiBuilder &ui)
             auto *editor = redactor.GetEditor();
             StatusBar status_bar(ui);
 
+            // Vim Mode Badge
+            if (editor->vim_mode) {
+              if (editor->vim_state.mode == VimMode::COMMAND) {
+                status_bar.Add(TempStringBuf::Fmt(":%s", editor->vim_state.command_buffer.c_str()));
+              } else {
+                status_bar.Add(TempStringBuf::Fmt("-- %s --", editor->vim_state.GetModeString()));
+              }
+            }
+
             // Dirty status
             if (editor->is_dirty) {
               status_bar.Add("● Unsaved");
@@ -971,6 +980,13 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
           editor->view.scroll_x = 0;
         }
       }
+    }});
+    all_actions.push_back({"Toggle Vim Mode", [&redactor]() {
+      redactor.config.vim_mode = !redactor.config.vim_mode;
+      for (auto &ed : redactor.editor_controller.editors) {
+        ed->vim_mode = redactor.config.vim_mode;
+      }
+      redactor.config.Save("redactor.toml");
     }});
     all_actions.push_back({"Toggle Terminal", [&redactor]() { redactor.layout.show_term = !redactor.layout.show_term; }});
     all_actions.push_back({"Toggle Sidebar", [&redactor]() { redactor.layout.show_sidebar = !redactor.layout.show_sidebar; }});

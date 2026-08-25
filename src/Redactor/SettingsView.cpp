@@ -75,5 +75,20 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
       }
     ui.End();
 
+    ui.InsertGap(0, 30);
+    ui.MediaText("font.ui", "Keybindings & Modal Editing", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
+    ui.InsertGap(0, 10);
+    ui.BeginRow();
+      bool vim_on = redactor.config.vim_mode;
+      std::string vim_label = vim_on ? "[Vim Mode (Enabled)]" : "Vim Mode (Disabled)";
+      if (Button(ui, vim_label.c_str())) {
+        redactor.config.vim_mode = !redactor.config.vim_mode;
+        redactor.config.Save("redactor.toml");
+        for (auto &ed : redactor.editor_controller.editors) {
+          ed->vim_mode = redactor.config.vim_mode;
+        }
+      }
+    ui.End();
+
   ui.End();
 }

@@ -2208,6 +2208,7 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
       if (!editor->is_home && !editor->is_settings) {
         editor->is_hovered = redactor.focus.IsHovered(obj->element->hash);
         editor->SetRect(obj->rect);
+        editor->vim_mode = redactor.config.vim_mode;
 
         if (redactor.search_view.pending_nav) {
           redactor.search_view.pending_nav = false;

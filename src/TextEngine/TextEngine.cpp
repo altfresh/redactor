@@ -876,8 +876,9 @@ auto TextViewInfo::CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect
 {
   DrawInfo draw_info = GetDrawInfo(*this, res);
   CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, cursor);
+  F32 cur_w = is_block_cursor ? (F32)GetTextSize(res, font_id, "W").x : 2.0f;
 
-  return {cursor_scr.x, cursor_scr.y0, 2, cursor_scr.y1 - cursor_scr.y0};
+  return {cursor_scr.x, cursor_scr.y0, cur_w, cursor_scr.y1 - cursor_scr.y0};
 }
 
 auto TextViewInfo::KeepCursorInViewport(ResourcePack &res) -> void

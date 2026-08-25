@@ -237,9 +237,13 @@ add_executable(unit_tests
   src/TextEngine/DocDetect.cpp
   src/TextEngine/Segmenter.cpp
   src/TextEngine/TextEngine.cpp
+  src/TextEngine/TextLayout.cpp
+  src/TextEngine/TableView.cpp
+  src/TextEngine/Editor.cpp
   src/TextEngine/FoldDetector.cpp
   src/TextEngine/MdTableParser.cpp
   src/TextEngine/TxtActionLog.cpp
+  src/TextEngine/VimEngine.cpp
   src/Structures/StringTable.cpp
   src/UI/TextInput.cpp
   src/UI/Focus.cpp
@@ -250,6 +254,7 @@ add_executable(unit_tests
   src/LSP/JsonReader.cpp
   src/LSP/JsonRpc.cpp
   src/LSP/LspClient.cpp
+  src/LSP/LspService.cpp
   src/Redactor/CrashRecovery.cpp
   src/Redactor/SearchView.cpp
   src/Redactor/ClaudeBridge.cpp
