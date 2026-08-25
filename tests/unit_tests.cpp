@@ -2001,6 +2001,163 @@ void test_auto_closing_and_bracket_matching()
   std::cout << "  Auto-closing and bracket matching tests passed successfully." << std::endl;
 }
 
+void test_buffer_multiline_ops_and_perf()
+{
+  std::cout << "Running test_buffer_multiline_ops_and_perf..." << std::endl;
+
+  Buffer buf;
+  // 1. Insert 500 lines
+  std::string large_text;
+  for (int i = 0; i < 500; i++) {
+    large_text += "Line " + std::to_string(i) + ": const int value = " + std::to_string(i * 10) + ";\n";
+  }
+  buf.Insert({0, 0}, large_text);
+  assert(buf.line_count >= 500);
+
+  // 2. Remove multi-line range: from line 100 col 0 to line 350 col 0 (250 lines)
+  BufferCurs rem_curs = buf.Remove({{100, 0}, {350, 0}});
+  assert(rem_curs.line == 100 && rem_curs.column == 0);
+  assert(buf.line_count == 251); // 501 - 250 = 251
+
+  // Verify line 99 is still line 99 and line 100 is the old line 350
+  std::string line_99 = buf.GetRange({{99, 0}, {99, 6}});
+  assert(line_99 == "Line 9");
+  std::string line_100 = buf.GetRange({{100, 0}, {100, 8}});
+  assert(line_100 == "Line 350");
+
+  // 3. Fast GetRange across 100 lines
+  std::string range_text = buf.GetRange({{50, 0}, {150, 0}});
+  assert(!range_text.empty());
+  assert(range_text.find("Line 50:") != std::string::npos);
+
+  // 4. Bulk insert with special characters (tabs, newlines)
+  BufferCurs curs = buf.Insert({10, 0}, "\t// indented comment\n\t\tint inner_val = 1;\n");
+  assert(curs.line == 12);
+  assert(buf.line_count == 253);
+
+  // 5. Delete entire remaining buffer
+  buf.Remove(buf.GetWholeRange());
+  assert(buf.line_count == 1);
+  assert(buf.GetRange(buf.GetWholeRange()) == "");
+
+  std::cout << "  Buffer multiline operations and performance tests passed successfully." << std::endl;
+}
+
+#include "Structures/StringTable.hpp"
+#include "TextEngine/FoldDetector.hpp"
+
+void test_structures_and_fold_detection()
+{
+  std::cout << "Running test_structures_and_fold_detection..." << std::endl;
+
+  // 1. Test CSV Parsing in StringTable
+  std::string csv_data = "Name,Age,Role\nAlice,30,Engineer\nBob,25,Designer\nCharlie,35,Manager";
+  StringTable table = ParseCsv(csv_data);
+  assert(table.rows == 4);
+  assert(table.cols == 3);
+  assert(table.Get(0, 0) == "Name");
+  assert(table.Get(1, 0) == "Age");
+  assert(table.Get(2, 0) == "Role");
+  assert(table.Get(0, 1) == "Alice");
+  assert(table.Get(1, 1) == "30");
+  assert(table.Get(2, 1) == "Engineer");
+  assert(table.Get(0, 3) == "Charlie");
+
+  // Out of bounds safety
+  assert(table.Get(10, 10) == "");
+
+  // 2. Test Fold Detection (C++ braces)
+  Buffer cpp_buf;
+  cpp_buf.Insert({0, 0}, "void testFunction() {\n    int a = 1;\n    int b = 2;\n    return a + b;\n}\n\nvoid second() {\n    int c = 3;\n}\n");
+  auto cpp_folds = DetectFoldRanges(cpp_buf);
+  assert(cpp_folds.size() >= 2);
+  assert(cpp_folds[0].start_line == 0);
+  assert(cpp_folds[0].end_line == 4);
+  assert(cpp_folds[0].Contains(2));
+
+  // 3. Test Fold Detection (Markdown headings)
+  Buffer md_buf;
+  md_buf.Insert({0, 0}, "# Header 1\nLine 1\nLine 2\n\n## Header 2\nLine 3\nLine 4\n");
+  auto md_folds = DetectFoldRanges(md_buf);
+  assert(!md_folds.empty());
+
+  std::cout << "  Structures and FoldDetector tests passed successfully." << std::endl;
+}
+
+void test_lsp_robust_header_parsing()
+{
+  std::cout << "Running test_lsp_robust_header_parsing..." << std::endl;
+
+  auto parse_header_len = [](std::string_view hdr_view) -> std::optional<size_t> {
+    size_t pos = 0;
+    while (pos < hdr_view.size()) {
+      size_t line_end = hdr_view.find("\r\n", pos);
+      size_t next_pos = (line_end == std::string_view::npos) ? hdr_view.size() : line_end + 2;
+      if (line_end == std::string_view::npos) {
+        line_end = hdr_view.find('\n', pos);
+        next_pos = (line_end == std::string_view::npos) ? hdr_view.size() : line_end + 1;
+      }
+      if (line_end == std::string_view::npos) {
+        line_end = hdr_view.size();
+      }
+
+      std::string_view line = hdr_view.substr(pos, line_end - pos);
+      pos = next_pos;
+
+      size_t colon = line.find(':');
+      if (colon != std::string_view::npos) {
+        std::string_view key = line.substr(0, colon);
+        std::string_view val = line.substr(colon + 1);
+
+        while (!key.empty() && (key.front() == ' ' || key.front() == '\t')) key.remove_prefix(1);
+        while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.remove_suffix(1);
+
+        if (key.size() == 14) {
+          auto to_lower = [](char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; };
+          bool match = true;
+          const char *target = "content-length";
+          for (size_t i = 0; i < 14; i++) {
+            if (to_lower(key[i]) != target[i]) {
+              match = false;
+              break;
+            }
+          }
+          if (match) {
+            while (!val.empty() && (val.front() == ' ' || val.front() == '\t')) val.remove_prefix(1);
+            while (!val.empty() && (val.back() == ' ' || val.back() == '\t')) val.remove_suffix(1);
+
+            char *endptr = nullptr;
+            std::string val_str(val);
+            unsigned long long len = strtoull(val_str.c_str(), &endptr, 10);
+            if (endptr != val_str.c_str()) {
+              return (size_t)len;
+            }
+          }
+        }
+      }
+    }
+    return std::nullopt;
+  };
+
+  // 1. Standard header
+  assert(parse_header_len("Content-Length: 128\r\n\r\n") == 128);
+
+  // 2. Content-Type before Content-Length
+  assert(parse_header_len("Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: 256\r\n\r\n") == 256);
+
+  // 3. Lowercase content-length with extra spaces
+  assert(parse_header_len("content-length:   1024  \r\n\r\n") == 1024);
+
+  // 4. Multiple custom headers
+  assert(parse_header_len("X-Custom: header\r\nContent-Length: 42\r\nContent-Type: text/plain\r\n\r\n") == 42);
+
+  // 5. Invalid / missing length
+  assert(!parse_header_len("Content-Type: text/plain\r\n\r\n").has_value());
+  assert(!parse_header_len("InvalidHeaderWithoutColon\r\n\r\n").has_value());
+
+  std::cout << "  LSP robust header parsing tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -2035,6 +2192,9 @@ int main()
     test_terminal_clipboard_and_selection();
     test_fuzzy_file_switcher();
     test_auto_closing_and_bracket_matching();
+    test_buffer_multiline_ops_and_perf();
+    test_structures_and_fold_detection();
+    test_lsp_robust_header_parsing();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

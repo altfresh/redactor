@@ -23,20 +23,22 @@ bool IsDir(std::string_view path)
 auto ListDir(std::string_view path) -> std::vector<Entry>
 {
   std::vector<Entry> entries;
+  std::error_code ec;
 
-  for (const auto &entry : std::filesystem::directory_iterator(path)) {
-    /* TODO: hack */
-    if (std::filesystem::is_symlink(entry)) {
+  for (const auto &entry : std::filesystem::directory_iterator(path, ec)) {
+    if (ec) break;
+    std::error_code entry_ec;
+    if (entry.is_symlink(entry_ec)) {
       continue;
     }
 
     entries.push_back(Entry{
       .path = entry.path().string(),
-      .is_dir = entry.is_directory()
+      .is_dir = entry.is_directory(entry_ec)
     });
   }
 
-  return std::move(entries);
+  return entries;
 }
 
 auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>

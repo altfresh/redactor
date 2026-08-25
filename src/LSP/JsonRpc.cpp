@@ -103,18 +103,20 @@ static auto IoReadUntil(SDL_IOStream *stream, ConstCStr chk, std::vector<U8> &bu
 [[nodiscard]]
 static auto IoReadN(SDL_IOStream *stream, std::vector<U8> &buf, UZ n) -> bool
 {
-  buf.clear();
+  buf.resize(n);
+  UZ total_read = 0;
   
-  while (buf.size()!=n) {
-    /* TODO: inefficient to read byte-by-byte, but it's ok for now */
-    U8 byte;
-    while (buf.size()!=n && SDL_ReadU8(stream, &byte))
-      buf.push_back(byte);
-      
-    if (SDL_GetIOStatus(stream) == SDL_IO_STATUS_EOF)
-      return false;
-
-    SDL_Delay(1);
+  while (total_read < n) {
+    size_t read_bytes = SDL_ReadIO(stream, buf.data() + total_read, n - total_read);
+    if (read_bytes > 0) {
+      total_read += read_bytes;
+    } else {
+      SDL_IOStatus status = SDL_GetIOStatus(stream);
+      if (status == SDL_IO_STATUS_EOF || status == SDL_IO_STATUS_ERROR) {
+        return false;
+      }
+      SDL_Delay(1);
+    }
   }
 
   return true;
@@ -123,15 +125,60 @@ static auto IoReadN(SDL_IOStream *stream, std::vector<U8> &buf, UZ n) -> bool
 [[nodiscard]]
 static auto JsonRpcHdrParse(const std::vector<U8> &hdr, JsonRpcHdr &header) -> bool
 {
-  header={};
-  std::string hdr_str((char*)hdr.data(), hdr.size());
+  header = {};
+  std::string_view hdr_view((const char*)hdr.data(), hdr.size());
 
-  // TODO: not a good idea to use sscanf, but it'll do the job for now.
-  if (sscanf(hdr_str.c_str(), "Content-Length: %zu", &header.content_length)!=1) {
-    return false;
+  size_t pos = 0;
+  while (pos < hdr_view.size()) {
+    size_t line_end = hdr_view.find("\r\n", pos);
+    size_t next_pos = (line_end == std::string_view::npos) ? hdr_view.size() : line_end + 2;
+    if (line_end == std::string_view::npos) {
+      line_end = hdr_view.find('\n', pos);
+      next_pos = (line_end == std::string_view::npos) ? hdr_view.size() : line_end + 1;
+    }
+    if (line_end == std::string_view::npos) {
+      line_end = hdr_view.size();
+    }
+
+    std::string_view line = hdr_view.substr(pos, line_end - pos);
+    pos = next_pos;
+
+    size_t colon = line.find(':');
+    if (colon != std::string_view::npos) {
+      std::string_view key = line.substr(0, colon);
+      std::string_view val = line.substr(colon + 1);
+
+      while (!key.empty() && (key.front() == ' ' || key.front() == '\t')) key.remove_prefix(1);
+      while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.remove_suffix(1);
+
+      // Case-insensitive check for "content-length"
+      if (key.size() == 14) {
+        auto to_lower = [](char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; };
+        bool match = true;
+        const char *target = "content-length";
+        for (size_t i = 0; i < 14; i++) {
+          if (to_lower(key[i]) != target[i]) {
+            match = false;
+            break;
+          }
+        }
+        if (match) {
+          while (!val.empty() && (val.front() == ' ' || val.front() == '\t')) val.remove_prefix(1);
+          while (!val.empty() && (val.back() == ' ' || val.back() == '\t')) val.remove_suffix(1);
+
+          char *endptr = nullptr;
+          std::string val_str(val);
+          unsigned long long len = strtoull(val_str.c_str(), &endptr, 10);
+          if (endptr != val_str.c_str()) {
+            header.content_length = (UZ)len;
+            return true;
+          }
+        }
+      }
+    }
   }
 
-  return true;
+  return false;
 }
 
 static inline

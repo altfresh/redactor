@@ -135,13 +135,13 @@ auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text, int alignm
   buffer.dirty = true;
   BufferCurs test_cursor = _BufSanitizeCursor(buffer, cursor);
   cursor = _BufUtifyCursor(buffer, test_cursor);
-  UZ sl = Utf8::LengthCStr(text);
-  char c;
-  while ((c = *text++)) {
+  while (*text) {
+    char c = *text;
     if (c == '\r') {
-      // Temporary?
-      sl -= 1;
+      text++;
+      continue;
     } else if (c == '\n') {
+      text++;
       int pl = cursor.line;
       char *tail = buffer.lines[cursor.line].data+cursor.column;
       _BufInsertLine(buffer, ++cursor.line);
@@ -150,15 +150,29 @@ auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text, int alignm
       buffer.lines[pl].size = cursor.column;
       buffer.lines[pl].length = Utf8::LengthCStr(buffer.lines[pl].data);
       cursor.column = 0;
-      sl = Utf8::LengthCStr(text);
     } else if (c == '\t') {
+      text++;
       char s[] = { ' ', 0 };
       for (int j = 0; j < alignment; j++) {
         _BufLineWriteAt(buffer.lines[cursor.line], cursor.column++, s);
       }
     } else {
-      char s[] = {c, 0};
-      _BufLineWriteAt(buffer.lines[cursor.line], cursor.column++, s);
+      const char *start = text;
+      while (*text && *text != '\r' && *text != '\n' && *text != '\t') {
+        text++;
+      }
+      size_t chunk_len = text - start;
+      if (chunk_len > 0) {
+        BufferLine &line = buffer.lines[cursor.line];
+        size_t needed = line.size + chunk_len + LINE_REALLOC_PERIOD + 1;
+        line.data = (char *)realloc(line.data, needed);
+        memmove(line.data + cursor.column + chunk_len, line.data + cursor.column, line.size - cursor.column);
+        memcpy(line.data + cursor.column, start, chunk_len);
+        line.size += chunk_len;
+        line.data[line.size] = 0;
+        line.length = Utf8::LengthCStr(line.data);
+        cursor.column += chunk_len;
+      }
     }
   }
   
@@ -230,22 +244,29 @@ auto Buffer::Remove(BufferRange range) -> BufferCurs
     _BufLineWriteAt(this->lines[range.from.line], range.from.column, this->lines[range.to.line].data+range.to.column);
     this->lines[range.from.line].length = Utf8::LengthCStr(this->lines[range.from.line].data);
 
-    for (int i = range.from.line+1; i <= range.to.line; ++i) {
-      _BufRemoveLIne(*this, range.from.line+1);
+    int lines_to_remove = range.to.line - range.from.line;
+    for (int i = range.from.line + 1; i <= range.to.line; ++i) {
+      free(this->lines[i].data);
     }
+    int remaining_lines_after = (int)this->line_count - (range.to.line + 1);
+    if (remaining_lines_after > 0) {
+      memmove(this->lines + range.from.line + 1,
+              this->lines + range.to.line + 1,
+              sizeof(BufferLine) * remaining_lines_after);
+    }
+    this->line_count -= lines_to_remove;
   }
   return return_range.from;
 }
 
-// FIXME: SLOW!
 auto Buffer::Insert(BufferCurs cursor, std::string_view str) -> BufferCurs 
 {
+  if (str.empty()) return cursor;
   std::string copy{str};
 
   return _BufInsert2(*this, cursor, copy.c_str(), 8);
 }
 
-// FIXME: This function is atrocious
 auto Buffer::GetRange(BufferRange range) const -> std::string
 {
   std::string buf;
@@ -258,23 +279,23 @@ auto Buffer::GetRange(BufferRange range) const -> std::string
   buf.reserve(buf_len);
 
   if (range.from.line == range.to.line) {
-    buf += std::string_view(this->lines[range.from.line].data+range.from.column, range_len);
+    buf.append(this->lines[range.from.line].data+range.from.column, range_len);
   } else {
-    buf += this->lines[range.from.line].data+range.from.column;
+    buf.append(this->lines[range.from.line].data+range.from.column);
     buf += '\n';
 
     for (int i = range.from.line+1; i < range.to.line; ++i) {
-      buf += this->lines[i].data;
+      buf.append(this->lines[i].data, this->lines[i].size);
       buf += '\n';
     }
 
-    buf += std::string_view(this->lines[range.to.line].data, range.to.column);
+    buf.append(this->lines[range.to.line].data, range.to.column);
   }
 
   if (overline) 
     buf += '\n';
 
-  return std::move(buf);
+  return buf;
 }
 
 auto Buffer::GetChar(BufferCurs at) const -> int 
