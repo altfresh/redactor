@@ -545,7 +545,9 @@ bool Editor::Save()
   if (this->file_target.is_file) {
     std::string buf = buffer.GetRange(buffer.GetWholeRange());
     std::string buf_conv = DocConvToStr(buf, DocConvDir::WRITE, this->doc_info);
-    FS::WriteRawFile(this->file_target.filename, {(U8*)buf_conv.data(), buf_conv.size()});
+    if (!FS::WriteRawFile(this->file_target.filename, {(U8*)buf_conv.data(), buf_conv.size()})) {
+      return false;
+    }
     this->is_dirty = false;
     return true;
   }
@@ -782,6 +784,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           if (next_ch == ch) {
             _EdStage(*this);
             MoveCursor(1, 0);
+            cursor_b = cursor_a;
             return true;
           }
         }
@@ -801,6 +804,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           std::string pair = std::string(1, ch) + close_ch;
           Insert(pair);
           MoveCursor(-1, 0);
+          cursor_b = cursor_a;
         }
         return true;
       }
@@ -818,6 +822,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           std::string pair = std::string(2, ch);
           Insert(pair);
           MoveCursor(-1, 0);
+          cursor_b = cursor_a;
         }
         return true;
       }
@@ -1003,6 +1008,14 @@ void Editor::Insert(std::string_view text)
   ClearGhostText();
   last_edit_time = SDL_GetTicks();
   ghost_pending = true;
+
+  if (!buffer.CursorsEqual(cursor_a, cursor_b)) {
+    _EdDo(*this, TxtAction{
+      .type = TxtAction::Type::REMOVE,
+      .range = { cursor_a, cursor_b },
+      .txt = {}
+    });
+  }
 
   _EdDo(*this, TxtAction{
     .type = TxtAction::Type::INSERT,

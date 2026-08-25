@@ -218,6 +218,7 @@ void Redactor::ReplaceCurrentMatch()
   auto m = this->search.matches[this->search.match_index];
   editor->cursor_b = m.from;
   editor->cursor_a = m.to;
+  editor->action_log.NewBatch();
   editor->Insert(this->search.replace_buf.buf);
   this->UpdateSearchMatches();
 }
@@ -678,6 +679,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
         ui.SetID("FileTree");
         ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+        ui.SetInteractive(false); // scroll container must not steal hover from child rows
         PutFileTree(redactor, ui, *redactor.file_tree, *redactor.file_tree->GetRoot());
       ui.End();
     } else {
@@ -821,6 +823,10 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
             ui.MediaText("font.ui", "Working tree clean", 0x88FF88FF);
           ui.End();
         } else {
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+            ui.SetInteractive(false); // scroll container must not steal hover from child rows
           for (auto &st : redactor.git.info.status_files) {
             ui.BeginRow();
               ui.SetID(st.path + (st.is_staged ? "_staged" : "_unstaged"));
@@ -865,6 +871,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
               }
             ui.End();
           }
+          ui.End();
         }
 
         // Recent commits list
@@ -1242,6 +1249,7 @@ void Redactor::DisplayFilePicker(UiBuilder &ui)
         ui.SetColor(0x1A1A1AFF);
         ui.SetBorder(0x333333FF);
         ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+        ui.SetInteractive(false); // scroll container must not steal hover from child rows
         ui.SetPadding(4, 4);
 
         std::vector<FS::Entry> entries;
@@ -1627,6 +1635,8 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->sqlite_view.db_path_focused = false;
     this->sqlite_view.query_focused = false;
     this->git.commit_input_active = false;
+    this->search.buf.focused = false;
+    this->search.replace_buf.focused = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {

@@ -655,7 +655,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         gfx.AddRect(style_line_highlight.color, pretext_rect);
       } else if (l == cursor_b.line) {
         Vector2f pretext_size = GetPretextSize(font_id, res, buffer, cursor_b);
-        Rect pretext_rect = {0, y, draw_info.text_view_box.x - scroll_x + pretext_size.x, h};
+        Rect pretext_rect = {draw_info.text_view_box.x - scroll_x, y, pretext_size.x, h};
         gfx.AddRect(style_line_highlight.color, pretext_rect);
       } else if (l > cursor_a.line && l < cursor_b.line) {
         gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
