@@ -9,10 +9,12 @@
 #include "Terminal/TermColor.hpp"
 #include "Terminal/VtWindow.hpp"
 #include "TextEngine/TextEngine.hpp"
+#include "Basics/TempStringBuf.hpp"
 #include <array>
 #include <string_view>
 #include <unordered_map>
 #include <cmath>
+#include <algorithm>
 
 #include "TerminalKey.hpp"
 
@@ -119,10 +121,167 @@ auto TerminalUI::PasteFromClipboard() -> void
   }
 }
 
+void TerminalUI::UpdateSearchMatches()
+{
+  search_matches.clear();
+  search_selected_match = -1;
+  if (search_query.empty()) return;
+
+  std::string query_lower = search_query;
+  for (auto &c : query_lower) c = (char)tolower(c);
+
+  Vector2i tty_size = m_tty.Size();
+  I64 sb_size = (I64)m_vt.scrollback.size();
+
+  // 1. Search scrollback buffer (logical_y from -sb_size to -1)
+  for (I64 i = 0; i < sb_size; i++) {
+    I64 logical_y = i - sb_size;
+    std::string line_text;
+    const auto &row_cells = m_vt.scrollback[i];
+    for (const auto &cell : row_cells) {
+      char c = cell.rune ? (char)cell.rune : ' ';
+      line_text += (char)tolower(c);
+    }
+    size_t pos = 0;
+    while ((pos = line_text.find(query_lower, pos)) != std::string::npos) {
+      search_matches.push_back({
+        .logical_y = logical_y,
+        .col_start = (int)pos,
+        .col_end = (int)(pos + query_lower.size())
+      });
+      pos += query_lower.size();
+    }
+  }
+
+  // 2. Search active screen (logical_y from 0 to tty_size.y - 1)
+  for (I64 y = 0; y < tty_size.y; y++) {
+    std::string line_text;
+    for (I64 x = 0; x < tty_size.x; x++) {
+      I64 idx = x + y * tty_size.x;
+      char c = ' ';
+      if (idx >= 0 && idx < (I64)m_vt.screen.size()) {
+        c = m_vt.screen[idx].rune ? (char)m_vt.screen[idx].rune : ' ';
+      }
+      line_text += (char)tolower(c);
+    }
+    size_t pos = 0;
+    while ((pos = line_text.find(query_lower, pos)) != std::string::npos) {
+      search_matches.push_back({
+        .logical_y = y,
+        .col_start = (int)pos,
+        .col_end = (int)(pos + query_lower.size())
+      });
+      pos += query_lower.size();
+    }
+  }
+
+  if (!search_matches.empty()) {
+    search_selected_match = 0;
+    I64 match_y = search_matches[0].logical_y;
+    if (match_y < 0) {
+      scroll_offset = -match_y;
+    } else {
+      scroll_offset = 0;
+    }
+  }
+}
+
+void TerminalUI::SearchNextMatch()
+{
+  if (search_matches.empty()) return;
+  search_selected_match = (search_selected_match + 1) % (int)search_matches.size();
+  I64 match_y = search_matches[search_selected_match].logical_y;
+  if (match_y < 0) {
+    scroll_offset = -match_y;
+  } else {
+    scroll_offset = 0;
+  }
+}
+
+void TerminalUI::SearchPrevMatch()
+{
+  if (search_matches.empty()) return;
+  search_selected_match = (search_selected_match > 0)
+    ? search_selected_match - 1
+    : (int)search_matches.size() - 1;
+  I64 match_y = search_matches[search_selected_match].logical_y;
+  if (match_y < 0) {
+    scroll_offset = -match_y;
+  } else {
+    scroll_offset = 0;
+  }
+}
+
+void TerminalUI::Restart()
+{
+  m_tty.Restart();
+  m_vt = VtWindow(m_tty.Size().x, m_tty.Size().y);
+  is_process_exited = false;
+  exit_code = 0;
+  scroll_offset = 0;
+  search_open = false;
+  search_matches.clear();
+  search_selected_match = -1;
+}
+
 auto TerminalUI::Event(SDL_Event &event) -> bool
 {
   if (!is_focused) {
     return false;
+  }
+
+  if (!is_process_exited && m_tty.HasExited(&exit_code)) {
+    is_process_exited = true;
+  }
+
+  if (is_process_exited) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER || event.key.key == SDLK_R) {
+        Restart();
+        return true;
+      }
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN) {
+    if (((event.key.mod & SDL_KMOD_GUI) && event.key.key == SDLK_F) ||
+        ((event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT) && event.key.key == SDLK_F) ||
+        ((event.key.mod & SDL_KMOD_CTRL) && event.key.key == SDLK_F)) {
+      search_open = !search_open;
+      if (search_open) {
+        UpdateSearchMatches();
+      }
+      return true;
+    }
+  }
+
+  if (search_open) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      search_query += event.text.text;
+      UpdateSearchMatches();
+      return true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        search_open = false;
+        return true;
+      }
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!search_query.empty()) {
+          search_query.pop_back();
+          UpdateSearchMatches();
+        }
+        return true;
+      }
+      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (event.key.mod & SDL_KMOD_SHIFT) {
+          SearchPrevMatch();
+        } else {
+          SearchNextMatch();
+        }
+        return true;
+      }
+    }
   }
 
   switch (event.type) {
@@ -348,7 +507,28 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         gfx.AddRect(colorscheme.default_text, r);
         gfx.AddText("font.code", buf, colorscheme.background, r);
       } else {
-        if (selected) {
+        bool in_search_match = false;
+        bool in_selected_search_match = false;
+        if (search_open && !search_matches.empty()) {
+          for (size_t mi = 0; mi < search_matches.size(); mi++) {
+            const auto &sm = search_matches[mi];
+            if (sm.logical_y == logical_y && x >= sm.col_start && x < sm.col_end) {
+              in_search_match = true;
+              if ((int)mi == search_selected_match) {
+                in_selected_search_match = true;
+              }
+              break;
+            }
+          }
+        }
+
+        if (in_selected_search_match) {
+          gfx.AddRect(0xFF8800EE, r);
+          gfx.AddText("font.code", buf, 0x000000FF, r);
+        } else if (in_search_match) {
+          gfx.AddRect(0xAA7700AA, r);
+          gfx.AddText("font.code", buf, 0xFFFFFFFF, r);
+        } else if (selected) {
           gfx.AddRect(colorscheme.default_text, r);
           gfx.AddText("font.code", buf, colorscheme.background, r);
         } else {
@@ -380,6 +560,32 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       handle_height
     };
     gfx.AddRect(0x888888AA, scroll_rect); // Semi-transparent scrollbar handle
+  }
+
+  // Process completed banner
+  if (is_process_exited) {
+    char banner_buf[128];
+    snprintf(banner_buf, sizeof(banner_buf), "[Process completed (exit code %d) - Press Enter to restart]", exit_code);
+    Rect banner_rect = {m_viewport.x + 8, m_viewport.y + m_viewport.h - chr_dims.y * 1.8f - 4, m_viewport.w - 16, chr_dims.y * 1.6f};
+    gfx.AddRect(0x331111EE, banner_rect);
+    gfx.AddText("font.code", banner_buf, 0xFFAAAAFF, banner_rect);
+  }
+
+  // Search Bar Overlay
+  if (search_open) {
+    F32 bar_w = std::min(m_viewport.w - 20.0f, 320.0f);
+    F32 bar_h = chr_dims.y + 10;
+    F32 bar_x = m_viewport.x + m_viewport.w - bar_w - 15;
+    F32 bar_y = m_viewport.y + 6;
+    Rect bar_rect = {bar_x, bar_y, bar_w, bar_h};
+    gfx.AddRect(0x22252BEE, bar_rect);
+
+    std::string match_info = (search_selected_match >= 0 && !search_matches.empty())
+      ? TempStringBuf::Fmt(" (%d/%d)", search_selected_match + 1, (int)search_matches.size()).c_str()
+      : (!search_query.empty() ? " (0/0)" : "");
+
+    std::string text_to_draw = "Find: " + search_query + match_info;
+    gfx.AddText("font.code", text_to_draw, 0xEEEEEEFF, {bar_x + 6, bar_y + 5, bar_w - 12, bar_h - 10});
   }
 }
 

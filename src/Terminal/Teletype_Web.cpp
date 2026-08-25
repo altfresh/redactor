@@ -22,4 +22,11 @@ struct TeletypeImpl
   {
     return {true, 0};
   }
+
+  auto HasExited(int *out_exit_code) -> bool
+  {
+    return false;
+  }
+
+  auto Restart() -> void {}
 };

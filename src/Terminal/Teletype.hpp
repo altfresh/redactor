@@ -35,4 +35,6 @@ public:
   auto Resize(I16 w, I16 h) -> void;
   auto Read(UZ n, U8 *buf) -> std::pair<bool, UZ>;
   auto Write(UZ n, U8 *buf) -> std::pair<bool, UZ>;
+  auto HasExited(int *out_exit_code = nullptr) -> bool;
+  auto Restart() -> void;
 };

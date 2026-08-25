@@ -23,6 +23,13 @@ struct TeletypeImpl
     return {true, n};
   }
 
+  auto HasExited(int *out_exit_code) -> bool
+  {
+    return false;
+  }
+
+  auto Restart() -> void {}
+
   ~TeletypeImpl()
   {
     Doctor::LogInfo("TeletypeImpl[Wasm]: Destroyed dummy terminal");
