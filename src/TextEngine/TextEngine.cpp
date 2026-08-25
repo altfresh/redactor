@@ -1,5 +1,6 @@
 #include "TextEngine.hpp"
 #include "TextEngine/MdTableParser.hpp"
+#include "LSP/LspClient.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
 #include <optional>
@@ -766,6 +767,35 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     Rgba bracket_hl_color = 0x6699DD88;
     gfx.AddRect(bracket_hl_color, {r1.x, r1.y + r1.h - 2, r1.w, 2});
     gfx.AddRect(bracket_hl_color, {r2.x, r2.y + r2.h - 2, r2.w, 2});
+  }
+
+  // Render diagnostic highlights/underlines if present
+  if (this->diagnostics) {
+    for (const auto &diag : *this->diagnostics) {
+      for (UZ dl = diag.line_start; dl <= diag.line_end; dl++) {
+        if (IsLineFolded(*this, (I32)dl)) continue;
+        if ((I32)dl < draw_info.line_from || (I32)dl > draw_info.line_to) continue;
+
+        I32 line_len = buffer.LineLength((I32)dl);
+        I32 c_start = (dl == diag.line_start) ? (I32)diag.col_start : 0;
+        I32 c_end = (dl == diag.line_end && diag.col_end > diag.col_start) ? (I32)diag.col_end : line_len;
+        if (c_end <= c_start) {
+          c_end = std::max(c_start + 1, line_len);
+        }
+
+        Rect r_start = CursorRect(res, BufferCurs{(I32)dl, c_start});
+        Rect r_end = CursorRect(res, BufferCurs{(I32)dl, c_end});
+        F32 underline_x = r_start.x;
+        F32 underline_w = std::max(r_end.x - r_start.x, 8.0f);
+        F32 underline_y = r_start.y + r_start.h - 2;
+
+        Rgba diag_color = 0xFF3333DD; // Error
+        if (diag.severity == 2) diag_color = 0xFFCC00DD; // Warning
+        else if (diag.severity >= 3) diag_color = 0x3399FFDD; // Info/Hint
+
+        gfx.AddRect(diag_color, {underline_x, underline_y, underline_w, 2});
+      }
+    }
   }
 
   // Render ghost text completion if present at cursor

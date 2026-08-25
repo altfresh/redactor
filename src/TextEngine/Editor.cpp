@@ -102,6 +102,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
   auto [mb_a, mb_b] = _EdFindMatchingBracket(editor.buffer, editor.cursor_a);
 
+  LspClient *lsp = editor.GetLSP();
+
   TextViewInfo view {
     .font_id = "font.code",
     .scroll = editor.view.scroll,
@@ -122,6 +124,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .ghost_cursor = editor.ghost_cursor,
     .matching_bracket_a = mb_a,
     .matching_bracket_b = mb_b,
+    .diagnostics = lsp ? &lsp->diagnostics : nullptr,
   };
 
   return view;

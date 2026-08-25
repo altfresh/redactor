@@ -393,6 +393,22 @@ void PutStatusBar(Redactor &redactor, UiBuilder &ui)
               }
             }
 
+            // Diagnostics Summary
+            if (auto *lsp = editor->GetLSP(); lsp && !lsp->diagnostics.empty()) {
+              int error_count = 0;
+              int warning_count = 0;
+              for (const auto &diag : lsp->diagnostics) {
+                if (diag.severity == 1) error_count++;
+                else if (diag.severity == 2) warning_count++;
+              }
+              if (error_count > 0 || warning_count > 0) {
+                std::string diag_str;
+                if (error_count > 0) diag_str += TempStringBuf::Fmt("✕ %d ", error_count).c_str();
+                if (warning_count > 0) diag_str += TempStringBuf::Fmt("⚠ %d", warning_count).c_str();
+                status_bar.Add(diag_str);
+              }
+            }
+
             status_bar.Add(TempStringBuf::Fmt("Ln %u/%u, Col %u%s",
               (unsigned)(editor->cursor_a.line + 1),
               (unsigned)editor->buffer.line_count,
@@ -438,22 +454,33 @@ void PutCompletions(Redactor &redactor, UiBuilder &ui)
         ui.End();
       }
 
-      // Hover Tooltip
-      if (ed->show_hover && ed->GetLSP() && ed->GetLSP()->hover.has_value() && ed->GetLSP()->hover->available) {
-        std::string hover_text = ed->GetLSP()->hover->text;
-        if (!hover_text.empty()) {
-          Rect cursor_rect = ed->GetCursorRect(redactor.res.pack);
-          ui.BeginScreen();
-            ui.SetDims(ui.DimProp(1), ui.DimProp(1));
-            ui.SetPadding(cursor_rect.x / redactor.scale, (cursor_rect.y + cursor_rect.h + 4) / redactor.scale);
-            ui.BeginColumn();
-              ui.SetBorder(0x556688FF);
-              ui.SetColor(0x1E222AEE);
-              ui.SetPadding(8, 6);
-              ui.MediaText("font.code", hover_text, 0xEEEEEEFF);
-            ui.End();
-          ui.End();
+      // Hover Tooltip (Diagnostics & LSP Hover)
+      std::string hover_text;
+      if (ed->GetLSP()) {
+        for (const auto &diag : ed->GetLSP()->diagnostics) {
+          if ((UZ)ed->cursor_a.line >= diag.line_start && (UZ)ed->cursor_a.line <= diag.line_end) {
+            std::string prefix = (diag.severity == 1) ? "[Error] " : (diag.severity == 2 ? "[Warning] " : "[Info] ");
+            if (!hover_text.empty()) hover_text += "\n";
+            hover_text += prefix + diag.msg;
+          }
         }
+      }
+      if (ed->show_hover && ed->GetLSP() && ed->GetLSP()->hover.has_value() && ed->GetLSP()->hover->available) {
+        if (!hover_text.empty()) hover_text += "\n---\n";
+        hover_text += ed->GetLSP()->hover->text;
+      }
+      if (!hover_text.empty() && ed->show_hover) {
+        Rect cursor_rect = ed->GetCursorRect(redactor.res.pack);
+        ui.BeginScreen();
+          ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+          ui.SetPadding(cursor_rect.x / redactor.scale, (cursor_rect.y + cursor_rect.h + 4) / redactor.scale);
+          ui.BeginColumn();
+            ui.SetBorder(0x556688FF);
+            ui.SetColor(0x1E222AEE);
+            ui.SetPadding(8, 6);
+            ui.MediaText("font.code", hover_text, 0xEEEEEEFF);
+          ui.End();
+        ui.End();
       }
     }
 

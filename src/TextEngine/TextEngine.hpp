@@ -68,6 +68,9 @@ struct TextViewInfo
   std::optional<BufferCurs> matching_bracket_a;
   std::optional<BufferCurs> matching_bracket_b;
 
+  // LSP Diagnostics Underlines
+  const std::vector<struct LspDiagnostic> *diagnostics = nullptr;
+
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
   auto Height(ResourcePack &res) -> F32;

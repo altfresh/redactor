@@ -1819,6 +1819,17 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         editor->view.scroll_x = 0;
       }
     }
+    return SDL_APP_CONTINUE;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_ALT)) {
+    if (event.key.key == SDLK_LEFT) {
+      this->NavigateBack();
+      return SDL_APP_CONTINUE;
+    } else if (event.key.key == SDLK_RIGHT) {
+      this->NavigateForward();
+      return SDL_APP_CONTINUE;
+    }
   }
 
   if (HandleFileRenameEvent(event)) return SDL_APP_CONTINUE;
@@ -2310,6 +2321,7 @@ auto Redactor::Frame() -> SDL_AppResult
         auto def = *lsp->definition;
         lsp->definition = std::nullopt;
         if (!def.path.empty()) {
+          this->PushNavLocation();
           this->editor_controller.OpenPath(*this->lsp_service, this->hl, def.path);
           if (auto *new_ed = this->GetEditor()) {
             new_ed->cursor_a = { (int)def.line, (int)def.column };
@@ -2442,5 +2454,64 @@ void Redactor::CloseTerminal(size_t index)
       this->active_terminal_idx = this->terminals.size() - 1;
     }
     this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+  }
+}
+
+void Redactor::PushNavLocation()
+{
+  auto *ed = this->GetEditor();
+  if (!ed || ed->is_home || ed->is_settings || ed->file_target.filename.empty()) return;
+  NavLocation loc {
+    .path = ed->file_target.filename,
+    .cursor = ed->cursor_a
+  };
+  if (!nav_back_stack.empty() && nav_back_stack.back().path == loc.path && 
+      nav_back_stack.back().cursor.line == loc.cursor.line && 
+      nav_back_stack.back().cursor.column == loc.cursor.column) {
+    return;
+  }
+  nav_back_stack.push_back(loc);
+  nav_forward_stack.clear();
+}
+
+void Redactor::NavigateBack()
+{
+  if (nav_back_stack.empty()) return;
+  auto *cur_ed = this->GetEditor();
+  if (cur_ed && !cur_ed->is_home && !cur_ed->is_settings && !cur_ed->file_target.filename.empty()) {
+    nav_forward_stack.push_back({
+      .path = cur_ed->file_target.filename,
+      .cursor = cur_ed->cursor_a
+    });
+  }
+  NavLocation target = nav_back_stack.back();
+  nav_back_stack.pop_back();
+
+  this->editor_controller.OpenPath(*this->lsp_service, this->hl, target.path);
+  if (auto *ed = this->GetEditor()) {
+    ed->cursor_a = target.cursor;
+    ed->cursor_b = target.cursor;
+    ed->CenterScrollToCursor();
+  }
+}
+
+void Redactor::NavigateForward()
+{
+  if (nav_forward_stack.empty()) return;
+  auto *cur_ed = this->GetEditor();
+  if (cur_ed && !cur_ed->is_home && !cur_ed->is_settings && !cur_ed->file_target.filename.empty()) {
+    nav_back_stack.push_back({
+      .path = cur_ed->file_target.filename,
+      .cursor = cur_ed->cursor_a
+    });
+  }
+  NavLocation target = nav_forward_stack.back();
+  nav_forward_stack.pop_back();
+
+  this->editor_controller.OpenPath(*this->lsp_service, this->hl, target.path);
+  if (auto *ed = this->GetEditor()) {
+    ed->cursor_a = target.cursor;
+    ed->cursor_b = target.cursor;
+    ed->CenterScrollToCursor();
   }
 }

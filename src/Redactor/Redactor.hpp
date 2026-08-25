@@ -228,6 +228,17 @@ struct Redactor
   void ReplaceCurrentMatch();
   void ReplaceAllMatches();
 
+  struct NavLocation {
+    std::string path;
+    BufferCurs cursor;
+  };
+  std::vector<NavLocation> nav_back_stack;
+  std::vector<NavLocation> nav_forward_stack;
+
+  void PushNavLocation();
+  void NavigateBack();
+  void NavigateForward();
+
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;
   auto Frame() -> SDL_AppResult;

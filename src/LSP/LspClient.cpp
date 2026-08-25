@@ -76,10 +76,14 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
       obj.Key("diagnostics").GetArray([&](JsonReader diagnostics_obj) {
         diagnostics_obj.GetObject([&](JsonReader diag) {
           std::string msg;
-          UZ line_start, line_end;
+          UZ line_start = 0, line_end = 0, col_start = 0, col_end = 0;
+          double severity = 1;
           diag.Key("message").GetString(msg);
           diag.Key("range").Key("start").Key("line").GetUZ(line_start);
+          diag.Key("range").Key("start").Key("character").GetUZ(col_start);
           diag.Key("range").Key("end").Key("line").GetUZ(line_end);
+          diag.Key("range").Key("end").Key("character").GetUZ(col_end);
+          diag.Key("severity").GetNumber(severity);
 
           if (line_start > line_end) {
             _LSPAt().Error("LSP: Invalid diagnostic range (%zu > %zu)", line_start, line_end);
@@ -90,6 +94,10 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           diagnostic.msg = msg;
           diagnostic.line_start = line_start;
           diagnostic.line_end = line_end;
+          diagnostic.col_start = col_start;
+          diagnostic.col_end = col_end;
+          diagnostic.severity = (int)severity;
+          diagnostic.uri = uri;
           client.diagnostics.push_back(diagnostic);
         });       
 

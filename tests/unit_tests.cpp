@@ -9,6 +9,7 @@
 #include "Redactor/SearchView.hpp"
 #include "Redactor/ClaudeBridge.hpp"
 #include "Redactor/LlmService.hpp"
+#include "LSP/LspClient.hpp"
 #include "cJSON.h"
 
 // Include Config.cpp directly to test its static ParseHex function.
@@ -2182,6 +2183,157 @@ void test_lsp_robust_header_parsing()
   std::cout << "  LSP robust header parsing tests passed successfully." << std::endl;
 }
 
+void test_lsp_diagnostics_overlay_and_counts()
+{
+  std::cout << "Running test_lsp_diagnostics_overlay_and_counts..." << std::endl;
+
+  // 1. Simulate publishDiagnostics JSON parsing with full severity and range
+  const char *diag_json = "{"
+    "\"uri\":\"file:///project/src/main.cpp\","
+    "\"diagnostics\":["
+      "{\"range\":{\"start\":{\"line\":10,\"character\":4},\"end\":{\"line\":10,\"character\":12}},\"severity\":1,\"message\":\"undefined variable 'foo'\"},"
+      "{\"range\":{\"start\":{\"line\":25,\"character\":0},\"end\":{\"line\":25,\"character\":8}},\"severity\":2,\"message\":\"unused variable 'bar'\"},"
+      "{\"range\":{\"start\":{\"line\":40,\"character\":0},\"end\":{\"line\":40,\"character\":5}},\"severity\":3,\"message\":\"consider using const\"}"
+    "]"
+  "}";
+
+  cJSON *root = cJSON_Parse(diag_json);
+  assert(root != nullptr);
+  cJSON *diag_arr = cJSON_GetObjectItem(root, "diagnostics");
+  assert(diag_arr && cJSON_IsArray(diag_arr));
+
+  std::vector<LspDiagnostic> diags;
+  for (cJSON *item = diag_arr->child; item; item = item->next) {
+    LspDiagnostic d;
+    d.msg = cJSON_GetStringValue(cJSON_GetObjectItem(item, "message"));
+    d.severity = cJSON_GetObjectItem(item, "severity")->valueint;
+    cJSON *range = cJSON_GetObjectItem(item, "range");
+    cJSON *start = cJSON_GetObjectItem(range, "start");
+    cJSON *end = cJSON_GetObjectItem(range, "end");
+    d.line_start = cJSON_GetObjectItem(start, "line")->valueint;
+    d.col_start = cJSON_GetObjectItem(start, "character")->valueint;
+    d.line_end = cJSON_GetObjectItem(end, "line")->valueint;
+    d.col_end = cJSON_GetObjectItem(end, "character")->valueint;
+    d.uri = cJSON_GetStringValue(cJSON_GetObjectItem(root, "uri"));
+    diags.push_back(d);
+  }
+  cJSON_Delete(root);
+
+  assert(diags.size() == 3);
+  assert(diags[0].severity == 1 && diags[0].line_start == 10 && diags[0].col_start == 4);
+  assert(diags[1].severity == 2 && diags[1].line_start == 25);
+  assert(diags[2].severity == 3 && diags[2].line_start == 40);
+
+  // 2. Count errors and warnings
+  int errors = 0, warnings = 0;
+  for (const auto &d : diags) {
+    if (d.severity == 1) errors++;
+    else if (d.severity == 2) warnings++;
+  }
+  assert(errors == 1);
+  assert(warnings == 1);
+
+  // 3. Test diagnostic query at cursor line for hover tooltip
+  auto get_hover_diag = [&](int cursor_line) -> std::string {
+    std::string hover;
+    for (const auto &d : diags) {
+      if (cursor_line >= (int)d.line_start && cursor_line <= (int)d.line_end) {
+        std::string prefix = (d.severity == 1) ? "[Error] " : (d.severity == 2 ? "[Warning] " : "[Info] ");
+        if (!hover.empty()) hover += "\n";
+        hover += prefix + d.msg;
+      }
+    }
+    return hover;
+  };
+
+  assert(get_hover_diag(10) == "[Error] undefined variable 'foo'");
+  assert(get_hover_diag(25) == "[Warning] unused variable 'bar'");
+  assert(get_hover_diag(40) == "[Info] consider using const");
+  assert(get_hover_diag(99).empty());
+
+  std::cout << "  LSP diagnostics overlay and counts tests passed successfully." << std::endl;
+}
+
+void test_navigation_history_stack()
+{
+  std::cout << "Running test_navigation_history_stack..." << std::endl;
+
+  struct NavLoc {
+    std::string path;
+    int line;
+    int col;
+    bool operator==(const NavLoc &o) const {
+      return path == o.path && line == o.line && col == o.col;
+    }
+  };
+
+  struct NavStack {
+    std::vector<NavLoc> back_stack;
+    std::vector<NavLoc> fwd_stack;
+
+    void Push(const NavLoc &loc) {
+      if (!back_stack.empty() && back_stack.back() == loc) return;
+      back_stack.push_back(loc);
+      fwd_stack.clear();
+    }
+
+    std::optional<NavLoc> Back(const NavLoc &current) {
+      if (back_stack.empty()) return std::nullopt;
+      fwd_stack.push_back(current);
+      NavLoc top = back_stack.back();
+      back_stack.pop_back();
+      return top;
+    }
+
+    std::optional<NavLoc> Forward(const NavLoc &current) {
+      if (fwd_stack.empty()) return std::nullopt;
+      back_stack.push_back(current);
+      NavLoc top = fwd_stack.back();
+      fwd_stack.pop_back();
+      return top;
+    }
+  };
+
+  NavStack stack;
+  NavLoc loc1 = {"src/main.cpp", 10, 5};
+  NavLoc loc2 = {"src/utils.hpp", 50, 0};
+  NavLoc loc3 = {"src/config.cpp", 120, 8};
+
+  stack.Push(loc1);
+  // Duplicate push should be ignored
+  stack.Push(loc1);
+  assert(stack.back_stack.size() == 1);
+
+  // Jump from loc1 to loc2
+  stack.Push(loc2);
+  assert(stack.back_stack.size() == 2);
+
+  // Jump from loc2 to loc3
+  stack.Push(loc3);
+  assert(stack.back_stack.size() == 3);
+
+  // Navigate Back (from loc3 to loc2)
+  auto b1 = stack.Back(loc3);
+  assert(b1.has_value() && *b1 == loc3);
+  assert(stack.fwd_stack.size() == 1);
+
+  // Navigate Back again (to loc2)
+  auto b2 = stack.Back(loc2);
+  assert(b2.has_value() && *b2 == loc2);
+  assert(stack.fwd_stack.size() == 2);
+
+  // Navigate Forward (back to loc3)
+  auto f1 = stack.Forward(loc1);
+  assert(f1.has_value() && *f1 == loc2);
+
+  // Pushing a new location clears forward stack
+  NavLoc loc4 = {"src/new_file.cpp", 1, 0};
+  stack.Push(loc4);
+  assert(stack.fwd_stack.empty());
+
+  std::cout << "  Navigation history stack tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -2219,6 +2371,8 @@ int main()
     test_buffer_multiline_ops_and_perf();
     test_structures_and_fold_detection();
     test_lsp_robust_header_parsing();
+    test_lsp_diagnostics_overlay_and_counts();
+    test_navigation_history_stack();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

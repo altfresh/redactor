@@ -54,8 +54,12 @@ enum class LspTriggerKind
 struct LspDiagnostic
 {
   std::string msg;
-  UZ line_start;
-  UZ line_end;
+  UZ line_start = 0;
+  UZ line_end = 0;
+  UZ col_start = 0;
+  UZ col_end = 0;
+  int severity = 1;
+  std::string uri;
 };
 
 struct LspCompletion
