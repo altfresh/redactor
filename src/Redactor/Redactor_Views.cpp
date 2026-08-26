@@ -966,10 +966,10 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
       auto *editor = redactor.GetEditor();
       if (editor) {
         editor->word_wrap = !editor->word_wrap;
-        if (editor->word_wrap) {
-          editor->target_scroll_x = 0;
-          editor->view.scroll_x = 0;
-        }
+        editor->target_scroll_x = 0;
+        editor->view.scroll_x = 0;
+        editor->target_scroll = 0;
+        editor->view.scroll = 0;
       }
     }});
     all_actions.push_back({"Toggle Terminal", [&redactor]() { redactor.layout.show_term = !redactor.layout.show_term; }});

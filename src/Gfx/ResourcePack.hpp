@@ -38,8 +38,8 @@ struct ResourceImage
 struct ResourcePack
 {
   StrBuf str_buf;
-  ResPackFile *files;
-  UZ file_count;
+  ResPackFile *files = nullptr;
+  UZ file_count = 0;
 
   TTF_Font *GetFont(std::string_view id);
   ResourceImage *GetImage(std::string_view id);

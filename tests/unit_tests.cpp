@@ -289,6 +289,11 @@ void test_word_wrapping()
   assert(!view_no_wrap.word_wrap);
   assert(view_wrapped.word_wrap);
 
+  GfxBuilder gfx = GfxBuilder::Begin();
+  ResourcePack res;
+  view_wrapped.Draw(gfx, res);
+  assert(view_wrapped.Height(res) > 0);
+
   std::cout << "  Word wrapping unit tests passed successfully." << std::endl;
 }
 

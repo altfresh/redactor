@@ -1814,10 +1814,10 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     auto *editor = this->GetEditor();
     if (editor) {
       editor->word_wrap = !editor->word_wrap;
-      if (editor->word_wrap) {
-        editor->target_scroll_x = 0;
-        editor->view.scroll_x = 0;
-      }
+      editor->target_scroll_x = 0;
+      editor->view.scroll_x = 0;
+      editor->target_scroll = 0;
+      editor->view.scroll = 0;
     }
     return SDL_APP_CONTINUE;
   }

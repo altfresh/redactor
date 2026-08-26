@@ -30,9 +30,9 @@ struct DrawInfo
 int GetCharWidth(ResourcePack &res, std::string_view font_id, U32 chr)
 {
   TTF_Font *font = res.GetFont(font_id);
-  assert(font != nullptr);
+  if (!font) return 8;
 
-  int min_x, max_x, min_y, max_y, advance;
+  int min_x, max_x, min_y, max_y, advance = 8;
   TTF_GetGlyphMetrics(font, chr, &min_x, &max_x, &min_y, &max_y, &advance);
 
   return advance;
@@ -41,7 +41,9 @@ int GetCharWidth(ResourcePack &res, std::string_view font_id, U32 chr)
 Vector2f GetTextSize(ResourcePack &res, std::string_view font_id, std::string_view text)
 {
   TTF_Font *font = res.GetFont(font_id);
-  assert(font != nullptr);
+  if (!font) {
+    return {(float)(text.size() * 8), 16.0f};
+  }
 
   if (text.size() == 0) {
     return {0, TTF_GetFontSize(font)};
@@ -67,12 +69,13 @@ static bool IsLineFolded(const TextViewInfo &info, I32 line)
   return false;
 }
 
-// Returns true if line is the start_line of a foldable block
+// Returns true if line starts a fold block
 static bool IsFoldStart(const TextViewInfo &info, I32 line)
 {
   if (!info.fold_ranges) return false;
-  for (const auto &fr : *info.fold_ranges)
+  for (const auto &fr : *info.fold_ranges) {
     if (fr.start_line == line) return true;
+  }
   return false;
 }
 
@@ -198,6 +201,9 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
 
       if (end_col < len && last_break_col > start_col && last_break_col <= end_col) {
         end_col = last_break_col;
+      }
+      if (end_col <= start_col) {
+        end_col = start_col + 1;
       }
 
       rows.push_back(WrapRow{
@@ -526,6 +532,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   auto style_current_line     = this->hl.GetOr(this->hl.Map("editor.current_line"), { 0x333333FF });
   auto style_border           = this->hl.GetOr(this->hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
   auto style_line             = this->hl.GetOr(this->hl.Map("editor.gutter.text"), { 0xFFFFFFAA });
+  auto style_text             = this->hl.GetOr(this->hl.Map("editor.text"), { 0xEEEEEEFF });
   auto style_cursor           = this->hl.GetOr(this->hl.Map("editor.cursor"), { 0x8888FFFF });
   auto style_cursor_unfocused = this->hl.GetOr(this->hl.Map("editor.cursor_unfocused"), { 0x444444FF });
   auto style_line_highlight   = this->hl.GetOr(this->hl.Map("editor.line_highlight"), { 0x555555FF });
@@ -727,31 +734,62 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       if (row.logical_line < (I32)this->lines.size()) {
         const TextLine &line = this->lines[row.logical_line];
         switch (line.style) {
-        case TextLine::Style::ADDED:
-          gfx.AddRect(0x00FF0033, line_rect);
-          break;
-        case TextLine::Style::REMOVED:
-          gfx.AddRect(0xFF000033, line_rect);
-          break;
-        case TextLine::Style::FILE:
-          gfx.AddRect(0x0055FF33, line_rect);
-          break;
-        default:
-          break;
+        case TextLine::Style::ADDED:   gfx.AddRect(0x00FF0033, line_rect); break;
+        case TextLine::Style::REMOVED: gfx.AddRect(0xFF000033, line_rect); break;
+        case TextLine::Style::FILE:    gfx.AddRect(0x0055FF33, line_rect); break;
+        default: break;
         }
+      }
 
-        F32 x = 0;
+      // Selection highlight in word-wrap mode
+      if (!buffer.CursorsEqual(cursor_a, cursor_b)) {
+        BufferCurs sel_min = cursor_a < cursor_b ? cursor_a : cursor_b;
+        BufferCurs sel_max = cursor_a < cursor_b ? cursor_b : cursor_a;
+        if (row.logical_line >= sel_min.line && row.logical_line <= sel_max.line) {
+          I32 sel_start = (row.logical_line == sel_min.line) ? Math::Max(row.start_col, sel_min.column) : row.start_col;
+          I32 sel_end = (row.logical_line == sel_max.line) ? Math::Min(row.end_col, sel_max.column) : row.end_col;
+          if (sel_start < sel_end) {
+            std::string pre_text = buffer.GetRange({BufferCurs{row.logical_line, row.start_col}, BufferCurs{row.logical_line, sel_start}});
+            std::string sel_text = buffer.GetRange({BufferCurs{row.logical_line, sel_start}, BufferCurs{row.logical_line, sel_end}});
+            F32 pre_w = GetTextSize(res, font_id, pre_text).x;
+            F32 sel_w = GetTextSize(res, font_id, sel_text).x;
+            gfx.AddRect(style_line_highlight.color, {line_rect.x + pre_w, y, sel_w, h});
+          }
+        }
+      }
+
+      I32 cur_col = row.start_col;
+      F32 x = 0;
+
+      if (row.logical_line < (I32)this->lines.size() && !this->lines[row.logical_line].segments.empty()) {
+        const TextLine &line = this->lines[row.logical_line];
         for (const auto &seg : line.segments) {
-          if (seg.range.to.column <= row.start_col || seg.range.from.column >= row.end_col) {
+          if (seg.range.to.column <= cur_col || seg.range.from.column >= row.end_col) {
             continue;
           }
           I32 seg_from = Math::Max(seg.range.from.column, row.start_col);
           I32 seg_to = Math::Min(seg.range.to.column, row.end_col);
+
+          if (seg_from > cur_col) {
+            std::string gap_part = buffer.GetRange({BufferCurs{row.logical_line, cur_col}, BufferCurs{row.logical_line, seg_from}});
+            Vector2f gap_size = GetTextSize(res, font_id, gap_part);
+            DrawTextAligned(gfx, res, font_id, gap_part, style_text.color, {line_rect.x + x, y, gap_size.x, h}, 0.0, 0.5);
+            x += gap_size.x;
+            cur_col = seg_from;
+          }
+
           std::string seg_part = buffer.GetRange({BufferCurs{row.logical_line, seg_from}, BufferCurs{row.logical_line, seg_to}});
           Vector2f part_size = GetTextSize(res, font_id, seg_part);
           DrawTextAligned(gfx, res, font_id, seg_part, seg.color, {line_rect.x + x, y, part_size.x, h}, 0.0, 0.5);
           x += part_size.x;
+          cur_col = seg_to;
         }
+      }
+
+      if (cur_col < row.end_col) {
+        std::string rem_part = buffer.GetRange({BufferCurs{row.logical_line, cur_col}, BufferCurs{row.logical_line, row.end_col}});
+        Vector2f rem_size = GetTextSize(res, font_id, rem_part);
+        DrawTextAligned(gfx, res, font_id, rem_part, style_text.color, {line_rect.x + x, y, rem_size.x, h}, 0.0, 0.5);
       }
     }
   }
