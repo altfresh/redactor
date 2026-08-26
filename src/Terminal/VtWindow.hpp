@@ -44,9 +44,16 @@ struct VtWindow
     Rune rune = ' ';
     TermColor bg = {};
     TermColor fg = {};
-  };  
+  };
+
+  enum class CursorStyle : U8 {
+    Block = 0,     // DECSCUSR 0/1/2
+    Underline = 1, // DECSCUSR 3/4
+    Bar = 2,       // DECSCUSR 5/6
+  };
 
   bool show_cursor=true;
+  CursorStyle cursor_style=CursorStyle::Block;
   bool alt_keypad_mode=false;
   bool bracketed_paste=false;
   bool alt_screen_active=false;

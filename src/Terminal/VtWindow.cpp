@@ -539,7 +539,14 @@ void _VtFeed(VtWindow &self, U8 byte)
       }
       _VtReset(self);
     } else if (byte == 'q') {
-      /* DECSCUSR — cursor style (CSI Ps SP q); just acknowledge, ignore shape */
+      /* DECSCUSR — cursor style (CSI Ps SP q) */
+      if (self.state.intermediate == 0x20) {
+        switch (self.state.n) {
+        case 0: case 1: case 2: self.cursor_style = VtWindow::CursorStyle::Block;     break;
+        case 3: case 4:         self.cursor_style = VtWindow::CursorStyle::Underline;  break;
+        case 5: case 6:         self.cursor_style = VtWindow::CursorStyle::Bar;        break;
+        }
+      }
       _VtReset(self);
     } else if (byte == 't') {
       /* TODO: Window management */

@@ -504,8 +504,30 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       }
 
       if (m_vt.show_cursor && x==m_vt.cursor.x && logical_y==m_vt.cursor.y) {
-        gfx.AddRect(colorscheme.default_text, r);
-        gfx.AddText("font.code", buf, colorscheme.background, r);
+        switch (m_vt.cursor_style) {
+        case VtWindow::CursorStyle::Block:
+          gfx.AddRect(colorscheme.default_text, r);
+          gfx.AddText("font.code", buf, colorscheme.background, r);
+          break;
+        case VtWindow::CursorStyle::Bar: {
+          if (cell.bg.kind != TermColor::Kind::TEXT) {
+            gfx.AddRect(colorscheme.Get(cell.bg), r);
+          }
+          gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
+          Rect bar = {r.x, r.y, 2.0f, r.h};
+          gfx.AddRect(colorscheme.default_text, bar);
+          break;
+        }
+        case VtWindow::CursorStyle::Underline: {
+          if (cell.bg.kind != TermColor::Kind::TEXT) {
+            gfx.AddRect(colorscheme.Get(cell.bg), r);
+          }
+          gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
+          Rect underline = {r.x, r.y + r.h - 2.0f, r.w, 2.0f};
+          gfx.AddRect(colorscheme.default_text, underline);
+          break;
+        }
+        }
       } else {
         bool in_search_match = false;
         bool in_selected_search_match = false;
