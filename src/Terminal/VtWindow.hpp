@@ -15,9 +15,7 @@ struct VtState
     ESCAPE,
     CSI, 
     OSC,
-    OSC_SET_TITLE_AND_ICON,
-    OSC_SET_ICON,
-    OSC_SET_TITLE,
+    OSC_ESCAPE,
   };
 
   I64 nums_i = 0;
@@ -69,6 +67,7 @@ struct VtWindow
   std::vector<U8> feed;
   std::vector<U8> response;
   std::string title;
+  std::string osc_buf;
   TermColor bg={};
   TermColor fg={};
 

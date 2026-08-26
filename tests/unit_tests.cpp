@@ -580,6 +580,15 @@ void test_vt_sequences()
   std::string dsr_str((char*)resp.data(), resp.size());
   assert(dsr_str == "\x1b[1;5R"); // cursor was restored at x=4, y=0 (1-based: row 1, col 5)
 
+  // 11. OSC sequences (Title, VTE shell integration, CWD notification)
+  std::string osc_title = "\x1b]0;Redactor Terminal\x07";
+  vt.Write({(U8*)osc_title.data(), osc_title.size()});
+  assert(vt.title == "Redactor Terminal");
+
+  std::string osc_vte = "\x1b]66;vte.shell.postexec=0\x07\x1b]777;vte.shell.precmd!\x07\x1b]7;file://fedora/home/matej\x07";
+  vt.Write({(U8*)osc_vte.data(), osc_vte.size()});
+  assert(vt.screen[4].rune != '6' && vt.screen[4].rune != 'f');
+
   std::cout << "  VT sequence handler tests passed successfully." << std::endl;
 }
 

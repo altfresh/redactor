@@ -83,6 +83,25 @@ void _VtReset(VtWindow &self)
 {
   self.state = {};
   self.feed.clear();
+  self.osc_buf.clear();
+}
+
+static
+void _VtHandleOsc(VtWindow &self)
+{
+  if (self.osc_buf.empty()) return;
+
+  size_t semicolon = self.osc_buf.find(';');
+  std::string_view num_str = (semicolon != std::string::npos)
+                               ? std::string_view(self.osc_buf).substr(0, semicolon)
+                               : std::string_view(self.osc_buf);
+  std::string_view arg_str = (semicolon != std::string::npos)
+                               ? std::string_view(self.osc_buf).substr(semicolon + 1)
+                               : "";
+
+  if (num_str == "0" || num_str == "2") {
+    self.title = std::string(arg_str);
+  }
 }
 
 static
@@ -244,6 +263,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.state.kind = VtState::Kind::CSI;
     } else if (byte == ']') { 
       self.state.kind = VtState::Kind::OSC;
+      self.osc_buf.clear();
     } else if (byte == '>') {
       self.alt_keypad_mode = false;
       _VtReset(self);
@@ -273,42 +293,25 @@ void _VtFeed(VtWindow &self, U8 byte)
     }
     break;
   case VtState::Kind::OSC:
-    if (byte=='\x07') {
+    if (byte == '\x07') {
+      _VtHandleOsc(self);
       _VtReset(self);
-    } else if (byte=='0') {
-      self.title = "";
-      self.state.kind = VtState::Kind::OSC_SET_TITLE_AND_ICON;
-    } else if (byte=='1') {
-      self.state.kind = VtState::Kind::OSC_SET_ICON;
-    } else if (byte=='2') {
-      self.title = "";
-      self.state.kind = VtState::Kind::OSC_SET_TITLE;
+    } else if (byte == '\x1b') {
+      self.state.kind = VtState::Kind::OSC_ESCAPE;
     } else {
-      _VtReset(self);
+      if (self.osc_buf.size() < 4096) {
+        self.osc_buf += (char)byte;
+      }
     }
     break;
-  case VtState::Kind::OSC_SET_TITLE_AND_ICON:
-    if (byte=='\x07') {
-      _VtReset(self);
-    } else if (byte==';') {
-      /* TODO: Icon */
-      self.state.kind = VtState::Kind::OSC_SET_TITLE;
-    } else {
-      _VtReset(self);
-    }
-    break;
-  case VtState::Kind::OSC_SET_ICON:
-    if (byte=='\x07') {
+  case VtState::Kind::OSC_ESCAPE:
+    if (byte == '\\') {
+      _VtHandleOsc(self);
       _VtReset(self);
     } else {
-      /* TODO: Icon */
-    }
-    break;
-  case VtState::Kind::OSC_SET_TITLE:
-    if (byte=='\x07') {
+      _VtHandleOsc(self);
       _VtReset(self);
-    } else {
-      self.title += byte;
+      _VtFeed(self, byte);
     }
     break;
   case VtState::Kind::CSI:
