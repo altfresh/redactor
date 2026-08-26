@@ -83,14 +83,26 @@ struct TeletypeImpl
 
   ~TeletypeImpl()
   {
+    if (child_pid > 0) {
+      kill(-child_pid, SIGHUP);
+      kill(-child_pid, SIGTERM);
+      int status = 0;
+      for (int i = 0; i < 10; i++) {
+        if (waitpid(child_pid, &status, WNOHANG) == child_pid) {
+          child_pid = -1;
+          break;
+        }
+        usleep(2000);
+      }
+      if (child_pid > 0) {
+        kill(-child_pid, SIGKILL);
+        waitpid(child_pid, &status, 0);
+        child_pid = -1;
+      }
+    }
     if (master_fd >= 0) {
       close(master_fd);
       master_fd = -1;
-    }
-    if (child_pid > 0) {
-      kill(child_pid, SIGHUP);
-      waitpid(child_pid, nullptr, WNOHANG);
-      child_pid = -1;
     }
   }
 

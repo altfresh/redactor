@@ -183,11 +183,11 @@ void ClaudeBridge::Stop() {
   if (!running) return;
 
 #if !defined(REDACTOR_WEB)
+  active_client.reset();
   if (server) {
     server->stop();
     server.reset();
   }
-  active_client.reset();
 #endif
   has_last_selection = false;
 

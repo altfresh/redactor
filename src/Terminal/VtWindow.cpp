@@ -501,40 +501,46 @@ void _VtFeed(VtWindow &self, U8 byte)
       _VtReset(self);
     } else if (byte == 'h') {
       if (self.state.is_private) {
-        if (self.state.n == 25) { /* CSI ? 25 h = show cursor */
-          self.show_cursor = true;
-        } else if (self.state.n == 1049 || self.state.n == 47) { /* Switch to Alternate Screen Buffer */
-          if (!self.alt_screen_active) {
-            self.alt_screen = self.screen;
-            self.alt_saved_cursor = self.cursor;
-            _VtClearScreen(self);
-            self.alt_screen_active = true;
+        for (I64 i = 0; i <= self.state.nums_i; i++) {
+          I64 arg = self.state.nums[i];
+          if (arg == 25) { /* CSI ? 25 h = show cursor */
+            self.show_cursor = true;
+          } else if (arg == 1049 || arg == 47) { /* Switch to Alternate Screen Buffer */
+            if (!self.alt_screen_active) {
+              self.alt_screen = self.screen;
+              self.alt_saved_cursor = self.cursor;
+              _VtClearScreen(self);
+              self.alt_screen_active = true;
+            }
+          } else if (arg == 2004) { /* Bracketed paste mode on */
+            self.bracketed_paste = true;
+          } else if (arg == 1000 || arg == 1002) { /* Mouse reporting on */
+            self.mouse_reporting = true;
+          } else if (arg == 1006) { /* SGR extended mouse on */
+            self.mouse_sgr = true;
           }
-        } else if (self.state.n == 2004) { /* Bracketed paste mode on */
-          self.bracketed_paste = true;
-        } else if (self.state.n == 1000 || self.state.n == 1002) { /* Mouse reporting on */
-          self.mouse_reporting = true;
-        } else if (self.state.n == 1006) { /* SGR extended mouse on */
-          self.mouse_sgr = true;
         }
       }
       _VtReset(self);
     } else if (byte == 'l') {
       if (self.state.is_private) {
-        if (self.state.n == 25) { /* CSI ? 25 l = hide cursor */
-          self.show_cursor = false;
-        } else if (self.state.n == 1049 || self.state.n == 47) { /* Switch to Main Screen Buffer */
-          if (self.alt_screen_active) {
-            self.screen = self.alt_screen;
-            self.cursor = self.alt_saved_cursor;
-            self.alt_screen_active = false;
+        for (I64 i = 0; i <= self.state.nums_i; i++) {
+          I64 arg = self.state.nums[i];
+          if (arg == 25) { /* CSI ? 25 l = hide cursor */
+            self.show_cursor = false;
+          } else if (arg == 1049 || arg == 47) { /* Switch to Main Screen Buffer */
+            if (self.alt_screen_active) {
+              self.screen = self.alt_screen;
+              self.cursor = self.alt_saved_cursor;
+              self.alt_screen_active = false;
+            }
+          } else if (arg == 2004) { /* Bracketed paste mode off */
+            self.bracketed_paste = false;
+          } else if (arg == 1000 || arg == 1002) { /* Mouse reporting off */
+            self.mouse_reporting = false;
+          } else if (arg == 1006) { /* SGR extended mouse off */
+            self.mouse_sgr = false;
           }
-        } else if (self.state.n == 2004) { /* Bracketed paste mode off */
-          self.bracketed_paste = false;
-        } else if (self.state.n == 1000 || self.state.n == 1002) { /* Mouse reporting off */
-          self.mouse_reporting = false;
-        } else if (self.state.n == 1006) { /* SGR extended mouse off */
-          self.mouse_sgr = false;
         }
       }
       _VtReset(self);
