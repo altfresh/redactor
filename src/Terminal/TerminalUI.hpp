@@ -6,6 +6,12 @@
 #include "Gfx/ResourcePack.hpp"
 #include "Gfx/Graphics.hpp"
 
+struct TermSearchMatch {
+  I64 logical_y = 0;
+  int col_start = 0;
+  int col_end = 0;
+};
+
 struct TerminalUI
 {
   Rect m_viewport;
@@ -21,6 +27,16 @@ struct TerminalUI
   Vector2i sel_start = {0,0};
   Vector2i sel_end = {0,0};
 
+  // Process Exit & Restart State
+  bool is_process_exited = false;
+  int exit_code = 0;
+
+  // In-Buffer Search State
+  bool search_open = false;
+  std::string search_query = "";
+  std::vector<TermSearchMatch> search_matches;
+  int search_selected_match = -1;
+
   TerminalUI(const std::vector<std::string> &cmd, TermColorscheme colorscheme);
 
   auto SetViewport(Rect rect, ResourcePack &res) -> void;
@@ -30,6 +46,11 @@ struct TerminalUI
   auto GetSelectedText() -> std::string;
   auto CopyToClipboard() -> void;
   auto PasteFromClipboard() -> void;
+
+  void UpdateSearchMatches();
+  void SearchNextMatch();
+  void SearchPrevMatch();
+  void Restart();
 
   static auto TranslateKey(const SDL_KeyboardEvent &key) -> std::string;
 };

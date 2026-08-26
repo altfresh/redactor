@@ -31,6 +31,16 @@ auto Teletype::Write(UZ n, U8 *buf) -> std::pair<bool, UZ>
   return this->impl->Write(n, buf);
 }
 
+auto Teletype::HasExited(int *out_exit_code) -> bool
+{
+  return this->impl->HasExited(out_exit_code);
+}
+
+auto Teletype::Restart() -> void
+{
+  this->impl->Restart();
+}
+
 Teletype::~Teletype()
 {
   delete this->impl;

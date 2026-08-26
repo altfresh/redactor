@@ -133,6 +133,18 @@ struct TeletypeImpl
     }
   }
 
+  auto HasExited(int *out_exit_code) -> bool
+  {
+    DWORD exit_c = 0;
+    if (GetExitCodeProcess(pif.hProcess, &exit_c) && exit_c != STILL_ACTIVE) {
+      if (out_exit_code) *out_exit_code = (int)exit_c;
+      return true;
+    }
+    return false;
+  }
+
+  auto Restart() -> void {}
+
   ~TeletypeImpl()
   {
     if (TerminateProcess(pif.hProcess, 0) == FALSE) {

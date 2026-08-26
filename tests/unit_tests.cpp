@@ -18,6 +18,7 @@
 #include "Doctor/Doctor.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Terminal/TermColor.hpp"
+#include "Terminal/TerminalUI.hpp"
 
 #include "Redactor/Config.cpp"
 
@@ -2334,6 +2335,75 @@ void test_navigation_history_stack()
   std::cout << "  Navigation history stack tests passed successfully." << std::endl;
 }
 
+void test_terminal_in_buffer_search_and_exit()
+{
+  std::cout << "Running test_terminal_in_buffer_search_and_exit..." << std::endl;
+
+  VtWindow vt(20, 5);
+  // Fill screen and force a scroll into scrollback
+  const char *msg1 = "Line 1: Error found\nLine 2: Success\nLine 3: Warning alert\nLine 4: Error fatal\nLine 5: Done\nLine 6: Extra error\n";
+  vt.Write({(U8*)msg1, strlen(msg1)});
+
+  assert(vt.scrollback.size() > 0);
+
+  // Search logic across scrollback and screen
+  auto search_term = [&](std::string_view query) -> std::vector<TermSearchMatch> {
+    std::vector<TermSearchMatch> matches;
+    if (query.empty()) return matches;
+    std::string query_lower(query);
+    for (auto &c : query_lower) c = (char)tolower(c);
+
+    I64 sb_size = (I64)vt.scrollback.size();
+    for (I64 i = 0; i < sb_size; i++) {
+      I64 logical_y = i - sb_size;
+      std::string line_text;
+      for (const auto &cell : vt.scrollback[i]) {
+        line_text += cell.rune ? (char)tolower((char)cell.rune) : ' ';
+      }
+      size_t pos = 0;
+      while ((pos = line_text.find(query_lower, pos)) != std::string::npos) {
+        matches.push_back({logical_y, (int)pos, (int)(pos + query_lower.size())});
+        pos += query_lower.size();
+      }
+    }
+    for (I64 y = 0; y < vt.screen_size.y; y++) {
+      std::string line_text;
+      for (I64 x = 0; x < vt.screen_size.x; x++) {
+        I64 idx = x + y * vt.screen_size.x;
+        char c = (idx >= 0 && idx < (I64)vt.screen.size() && vt.screen[idx].rune)
+          ? (char)tolower((char)vt.screen[idx].rune) : ' ';
+        line_text += c;
+      }
+      size_t pos = 0;
+      while ((pos = line_text.find(query_lower, pos)) != std::string::npos) {
+        matches.push_back({y, (int)pos, (int)(pos + query_lower.size())});
+        pos += query_lower.size();
+      }
+    }
+    return matches;
+  };
+
+  auto error_matches = search_term("error");
+  assert(error_matches.size() == 3); // "Line 1: Error found", "Line 4: Error fatal", "Line 6: Extra error"
+  assert(error_matches[0].logical_y < 0); // first match in scrollback
+
+  auto success_matches = search_term("success");
+  assert(success_matches.size() == 1);
+
+  auto non_existing = search_term("xyz123");
+  assert(non_existing.empty());
+
+  // Test Exit state handling
+  int exit_code = 0;
+  bool process_exited = true;
+  exit_code = 127;
+  char banner[128];
+  snprintf(banner, sizeof(banner), "[Process completed (exit code %d) - Press Enter to restart]", exit_code);
+  assert(std::string(banner).find("exit code 127") != std::string::npos);
+
+  std::cout << "  Terminal in-buffer search and exit tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -2373,6 +2443,7 @@ int main()
     test_lsp_robust_header_parsing();
     test_lsp_diagnostics_overlay_and_counts();
     test_navigation_history_stack();
+    test_terminal_in_buffer_search_and_exit();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

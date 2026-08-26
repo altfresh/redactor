@@ -12,27 +12,32 @@
 #include <poll.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <signal.h>
 
 extern char **environ;
 
 struct TeletypeImpl
 {
-  int master_fd;
-  int slave_fd;
+  int master_fd = -1;
+  int slave_fd = -1;
+  pid_t child_pid = -1;
+  std::vector<std::string> saved_args;
+  I16 saved_w = 80;
+  I16 saved_h = 25;
+  bool process_exited = false;
+  int exit_code = 0;
 
-  TeletypeImpl(const std::vector<std::string> &args__, I16 w, I16 h)
+  void Spawn()
   {
-    if (w < 0) w = 0;
-    if (h < 0) h = 0;
-
-    struct winsize ws = {(U16)h, (U16)w, 0, 0};
+    process_exited = false;
+    exit_code = 0;
+    struct winsize ws = {(U16)std::max((int)saved_h, 0), (U16)std::max((int)saved_w, 0), 0, 0};
     if (openpty(&master_fd, &slave_fd, nullptr, nullptr, &ws) < 0) {
       Doctor::Fatal("TeletypeImpl[Unix]: Failed to open PTY");
     }
-    Doctor::LogInfo("TeletypeImpl[Unix]: OpenPTY ok");
 
-    std::vector<std::string> args = args__;
-
+    std::vector<std::string> args = saved_args;
     if (args.empty()) {
       const char *shell = getenv("SHELL");
       args.push_back(shell ? shell : "/bin/sh");
@@ -41,12 +46,11 @@ struct TeletypeImpl
     char **args_ = (char**)malloc(sizeof(char*) * (args.size() + 1));
     size_t i = 0;
     for (const auto &arg : args) {
-      char *s = strdup(arg.c_str());
-      args_[i++] = s;
+      args_[i++] = strdup(arg.c_str());
     }
     args_[i] = nullptr;
 
-    int p = fork();
+    pid_t p = fork();
     if (p == 0) {  // child
       close(master_fd);
       setsid();
@@ -63,33 +67,101 @@ struct TeletypeImpl
       Doctor::Fatal("TeletypeImpl[Unix] execve failed");
     }
 
-    // Cleanup child arg memory in parent
+    child_pid = p;
+    close(slave_fd);
+    slave_fd = -1;
+
     for (size_t j = 0; j < i; j++) free(args_[j]);
     free(args_);
   }
 
+  TeletypeImpl(const std::vector<std::string> &args__, I16 w, I16 h)
+    : saved_args(args__), saved_w(w), saved_h(h)
+  {
+    Spawn();
+  }
+
+  ~TeletypeImpl()
+  {
+    if (master_fd >= 0) {
+      close(master_fd);
+      master_fd = -1;
+    }
+    if (child_pid > 0) {
+      kill(child_pid, SIGHUP);
+      waitpid(child_pid, nullptr, WNOHANG);
+      child_pid = -1;
+    }
+  }
+
+  auto Restart() -> void
+  {
+    if (master_fd >= 0) {
+      close(master_fd);
+      master_fd = -1;
+    }
+    if (child_pid > 0) {
+      kill(child_pid, SIGHUP);
+      waitpid(child_pid, nullptr, WNOHANG);
+      child_pid = -1;
+    }
+    Spawn();
+  }
+
+  auto HasExited(int *out_exit_code) -> bool
+  {
+    if (process_exited) {
+      if (out_exit_code) *out_exit_code = exit_code;
+      return true;
+    }
+    if (child_pid > 0) {
+      int status = 0;
+      pid_t res = waitpid(child_pid, &status, WNOHANG);
+      if (res > 0) {
+        process_exited = true;
+        if (WIFEXITED(status)) {
+          exit_code = WEXITSTATUS(status);
+        } else if (WIFSIGNALED(status)) {
+          exit_code = 128 + WTERMSIG(status);
+        }
+        if (out_exit_code) *out_exit_code = exit_code;
+        return true;
+      }
+    }
+    return false;
+  }
+
   auto Resize(I16 w, I16 h) -> void
   {
+    saved_w = w;
+    saved_h = h;
+    if (master_fd < 0) return;
     struct winsize ws = {(U16)std::max(h, I16(0)), (U16)std::max(w, I16(0)), 0, 0};
-    if (ioctl(master_fd, TIOCSWINSZ, &ws) < 0) {
-      Doctor::Fatal("TeletypeImpl[Unix]: Failed to resize PTY");
-    }
+    ioctl(master_fd, TIOCSWINSZ, &ws);
   }
 
   auto Read(UZ n, U8 *b) -> std::pair<bool, UZ>
   {
+    if (master_fd < 0) return {false, 0};
     struct pollfd fds[1] = {{ master_fd, POLLIN, 0 }};
     if (poll(fds, 1, 0) != 1) return {true, 0};
 
     ssize_t size = read(master_fd, b, n);
-    if (size == -1) return {false, 0};
+    if (size <= 0) {
+      HasExited(nullptr);
+      return {false, 0};
+    }
     return {true, static_cast<UZ>(size)};
   }
 
   auto Write(UZ n, U8 *b) -> std::pair<bool, UZ>
   {
+    if (master_fd < 0) return {false, 0};
     ssize_t size = write(master_fd, b, n);
-    if (size == -1) return {false, 0};
+    if (size == -1) {
+      HasExited(nullptr);
+      return {false, 0};
+    }
     return {true, static_cast<UZ>(size)};
   }
 };
