@@ -107,8 +107,11 @@ void _VtHandleOsc(VtWindow &self)
 static
 void _VtFlush(VtWindow &self)
 {
-  if (self.feed.size() > 1)
-    Doctor::LogWarning("Unhandled sequence: %s", _GetSequence(self).c_str());
+  if (!self.feed.empty() && (self.feed[0] == '\x1b' || self.feed[0] == 0x9B || self.feed[0] == 0x9D)) {
+    Doctor::LogWarning("Unhandled sequence discarded: %s", _GetSequence(self).c_str());
+    _VtReset(self);
+    return;
+  }
 
   for (auto byte : self.feed) {
     if (byte == '\n') {
@@ -254,6 +257,11 @@ void _VtFeed(VtWindow &self, U8 byte)
   case VtState::Kind::IDLE:
     if (byte == '\x1b') {
       self.state.kind = VtState::Kind::ESCAPE;
+    } else if (byte == 0x9B) {
+      self.state.kind = VtState::Kind::CSI;
+    } else if (byte == 0x9D) {
+      self.state.kind = VtState::Kind::OSC;
+      self.osc_buf.clear();
     } else {
       _VtFlush(self);
     }
@@ -289,7 +297,7 @@ void _VtFeed(VtWindow &self, U8 byte)
       /* ESC \ - String Terminator */
       _VtReset(self);
     } else {
-      _VtFlush(self);
+      _VtReset(self);
     }
     break;
   case VtState::Kind::OSC:
@@ -582,9 +590,12 @@ void _VtFeed(VtWindow &self, U8 byte)
         break;
       }
       _VtReset(self);
+    } else if (byte >= 0x40 && byte <= 0x7E) {
+      Doctor::LogWarning("Unhandled CSI sequence ending with char '%c'", byte);
+      _VtReset(self);
     } else {
-      Doctor::LogWarning("Unhandled CSI sequence");
-      _VtFlush(self);
+      Doctor::LogWarning("Unhandled CSI byte %d", byte);
+      _VtReset(self);
     }
     break;
   }
