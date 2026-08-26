@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.29.2)
-set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Minimum policy version for subprojects")
+set(CMAKE_POLICY_VERSION_MINIMUM 3.10 CACHE STRING "Minimum policy version for subprojects")
+set(CMAKE_POLICY_DEFAULT_CMP0169 OLD)
+set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "" FORCE)
 project(redactor VERSION 1.0.0)
 
 # Default to an optimized build with debug info when no build type/generator

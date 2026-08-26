@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 #include "UI/Layout.hpp"
 #include "UI/Builder.hpp"

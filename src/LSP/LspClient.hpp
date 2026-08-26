@@ -2,6 +2,7 @@
 
 #include "LSP/ErrCtx.hpp"
 #include "LSP/JsonRpc.hpp"
+#include <optional>
 #include <SDL3/SDL_process.h>
 
 enum class LspState

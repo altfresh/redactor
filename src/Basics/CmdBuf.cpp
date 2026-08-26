@@ -1,4 +1,5 @@
 #include "CmdBuf.hpp"
+#include <cstring>
 #include <stdexcept>
 
 #define ITEM_CMD 1
@@ -13,7 +14,7 @@ auto _PutU8(CmdBuf& buf, U8 value)
 auto _PutI64(CmdBuf& buf, I64 value)
 {
   buf.data.resize(buf.data.size() + sizeof(I64));
-  std::memcpy(&buf.data[buf.data.size() - sizeof(I64)], &value, sizeof(I64));
+  memcpy(&buf.data[buf.data.size() - sizeof(I64)], &value, sizeof(I64));
 }
 
 auto CmdBuf::Flush() -> std::vector<U8>
@@ -59,7 +60,7 @@ auto _ReadI64(CmdBufRead& buf)
   if (buf.offset + sizeof(I64) > buf.data.size())
     throw std::runtime_error("Buffer underflow");
   I64 value;
-  std::memcpy(&value, &buf.data[buf.offset], sizeof(I64));
+  memcpy(&value, &buf.data[buf.offset], sizeof(I64));
   buf.offset += sizeof(I64);
   return value;
 }

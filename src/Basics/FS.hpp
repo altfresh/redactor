@@ -3,7 +3,6 @@
 #include <filesystem>
 #include <optional>
 #include <span>
-#include <cstdbool>
 #include <cstddef>
 #include <vector>
 #include <string>
