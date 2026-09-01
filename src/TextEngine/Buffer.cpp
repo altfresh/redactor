@@ -363,8 +363,9 @@ auto Buffer::GetWholeRange() const -> BufferRange
 
 auto Buffer::GetEndCursor() const -> BufferCurs
 {
-  // like that would ever happen :)
-  assert(this->line_count > 0);
+  if (this->line_count == 0) {
+    return {0, 0};
+  }
 
   return {(I32)this->line_count-1, (I32)this->lines[this->line_count-1].size};
 }

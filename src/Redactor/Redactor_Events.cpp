@@ -171,10 +171,14 @@ bool Redactor::HandleGitCommitEvent(SDL_Event &event)
         return true;
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (!this->git.commit_buf.buf.empty() && !this->git.info.repo_root.empty()) {
-          GitService::Commit(this->git.info.repo_root, this->git.commit_buf.buf.c_str());
-          this->git.commit_buf.buf.clear();
-          this->git.commit_buf.cursor = 0;
-          this->git.commit_input_active = false;
+          bool ok = GitService::Commit(this->git.info.repo_root, this->git.commit_buf.buf.c_str());
+          if (ok) {
+            this->git.commit_buf.buf.clear();
+            this->git.commit_buf.cursor = 0;
+            this->git.commit_input_active = false;
+          } else {
+            this->error_view.Error("Git commit failed", "Could not create commit. Check staged files.");
+          }
           this->git.info = GitService::GetRepoInfo(this->git.info.repo_root);
         }
         return true;
@@ -201,6 +205,9 @@ bool Redactor::HandleFileRenameEvent(SDL_Event &event)
           std::string new_path = dir + "/" + this->file_ops.rename_input.buf;
           std::error_code ec;
           std::filesystem::rename(this->file_ops.rename_target, new_path, ec);
+          if (ec) {
+            this->error_view.Error("Rename failed", ec.message());
+          }
           if (this->file_tree.has_value()) this->file_tree->Refresh();
         }
         this->file_ops.rename_open = false;
@@ -225,7 +232,9 @@ bool Redactor::HandleFileCreateEvent(SDL_Event &event)
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (!this->file_ops.create_input.buf.empty()) {
           std::string new_path = this->file_ops.create_target_dir + "/" + this->file_ops.create_input.buf;
-          FS::WriteRawFile(new_path, {});
+          if (!FS::WriteRawFile(new_path, {})) {
+            this->error_view.Error("File creation failed", "Could not create " + new_path);
+          }
           OpenFile(*this, new_path);
           if (this->file_tree.has_value()) this->file_tree->Refresh();
         }

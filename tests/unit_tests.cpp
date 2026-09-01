@@ -2571,6 +2571,48 @@ void test_critical_fixes()
     assert(sanitized.column == 0);
   }
 
+  // 8. Buffer: GetEndCursor on empty buffer returns {0,0} instead of crashing
+  {
+    Buffer empty_buf;
+    BufferCurs end = empty_buf.GetEndCursor();
+    assert(end.line == 0);
+    assert(end.column == 0);
+
+    // Non-empty buffer still works normally
+    Buffer buf;
+    buf.Insert({0, 0}, "Hello\nWorld");
+    BufferCurs end2 = buf.GetEndCursor();
+    assert(end2.line == 1);
+    assert(end2.column == 5); // "World" is 5 bytes
+  }
+
+  // 9. VtWindow: out-of-bounds cursor doesn't crash
+  {
+    VtWindow vt(10, 5);
+    // Write text normally
+    std::string s = "AB";
+    vt.Write({(U8*)s.data(), s.size()});
+    assert(vt.screen[0].rune == 'A');
+    assert(vt.screen[1].rune == 'B');
+
+    // Move cursor way out of bounds via CSI, should be clamped
+    std::string move_oob = "\x1b[999;999H";
+    vt.Write({(U8*)move_oob.data(), move_oob.size()});
+    assert(vt.cursor.x <= 9);
+    assert(vt.cursor.y <= 4);
+  }
+
+  // 10. VtWindow: CSI parameters are capped to prevent overflow
+  {
+    VtWindow vt(10, 5);
+    // Send absurdly large cursor position CSI sequence
+    std::string huge_param = "\x1b[99999999;99999999H";
+    vt.Write({(U8*)huge_param.data(), huge_param.size()});
+    // Should be capped and clamped, not overflow
+    assert(vt.cursor.x >= 0 && vt.cursor.x < vt.screen_size.x);
+    assert(vt.cursor.y >= 0 && vt.cursor.y < vt.screen_size.y);
+  }
+
   std::cout << "  Critical fixes tests passed successfully." << std::endl;
 }
 

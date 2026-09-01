@@ -46,11 +46,10 @@ Rune _DecodeUtf8(const U8 *buf, int len)
 static
 void _VtSetCell(VtWindow &self, Vector2i cursor, Rune rune)
 {
-  assert(cursor.y < self.screen_size.y);
+  if (cursor.y < 0 || cursor.y >= self.screen_size.y) return;
+  if (cursor.x < 0 || cursor.x >= self.screen_size.x) return;
 
-  if (cursor.x < self.screen_size.x) {
-    self.screen[cursor.x+cursor.y*self.screen_size.x] = {rune, self.bg, self.fg};
-  }
+  self.screen[cursor.x+cursor.y*self.screen_size.x] = {rune, self.bg, self.fg};
 }
 
 static
@@ -327,6 +326,9 @@ void _VtFeed(VtWindow &self, U8 byte)
       if (self.state.nums_i < 16) {
         self.state.nums[self.state.nums_i] *= 10;
         self.state.nums[self.state.nums_i] += byte-'0';
+        if (self.state.nums[self.state.nums_i] > 100000) {
+          self.state.nums[self.state.nums_i] = 100000;
+        }
       }
     } else if (byte == ';' && self.state.nums_i < 15) {
       self.state.nums_i++;
