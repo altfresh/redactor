@@ -118,6 +118,7 @@ bool Redactor::HandleSearchEvent(SDL_Event &event)
         this->search.show = false;
         this->search.buf.focused = false;
         this->search.replace_buf.focused = false;
+        this->search.replace_mode = false;
         return true;
       } else if (event.key.key == SDLK_TAB) {
         if (this->search.replace_mode) {
@@ -232,10 +233,11 @@ bool Redactor::HandleFileCreateEvent(SDL_Event &event)
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (!this->file_ops.create_input.buf.empty()) {
           std::string new_path = this->file_ops.create_target_dir + "/" + this->file_ops.create_input.buf;
-          if (!FS::WriteRawFile(new_path, {})) {
+          if (FS::WriteRawFile(new_path, {})) {
+            OpenFile(*this, new_path);
+          } else {
             this->error_view.Error("File creation failed", "Could not create " + new_path);
           }
-          OpenFile(*this, new_path);
           if (this->file_tree.has_value()) this->file_tree->Refresh();
         }
         this->file_ops.create_open = false;

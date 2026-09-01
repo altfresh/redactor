@@ -3,6 +3,7 @@
 #include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
 #include "Terminal/TermColor.hpp"
+#include <deque>
 #include <span>
 #include <string>
 #include <vector>
@@ -62,7 +63,7 @@ struct VtWindow
 
   std::vector<Cell> screen;
   std::vector<Cell> alt_screen;
-  std::vector<std::vector<Cell>> scrollback;
+  std::deque<std::vector<Cell>> scrollback;
   Vector2i saved_cursor={0, 0};
   Vector2i alt_saved_cursor={0, 0};
 

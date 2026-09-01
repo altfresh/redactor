@@ -43,10 +43,36 @@ std::string NormalizePath(std::string_view path)
 }
 
 static inline
+std::string _DecodePercent(const std::string &input)
+{
+  std::string result;
+  result.reserve(input.size());
+  for (size_t i = 0; i < input.size(); i++) {
+    if (input[i] == '%' && i + 2 < input.size()) {
+      char hi = input[i+1], lo = input[i+2];
+      auto hex_val = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+      };
+      int h = hex_val(hi), l = hex_val(lo);
+      if (h >= 0 && l >= 0) {
+        result += (char)(h * 16 + l);
+        i += 2;
+        continue;
+      }
+    }
+    result += input[i];
+  }
+  return result;
+}
+
+static inline
 std::string UriToPath(std::string_view uri)
 {
   if (uri.rfind("file://", 0) == 0) {
-    std::string path(uri.substr(7));
+    std::string path = _DecodePercent(std::string(uri.substr(7)));
 #ifdef _WIN32
     if (path.size() >= 3 && path[0] == '/' && isalpha(path[1]) && path[2] == ':') {
       path = path.substr(1);
@@ -128,12 +154,12 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
       }
       cJSON *label = cJSON_GetObjectItem(item, "label");
       if (label != nullptr && cJSON_IsString(label)) {
-        char *label_str = cJSON_GetStringValue(label);
-        if (strlen(label_str) < 100) {
+        const char *label_cstr = cJSON_GetStringValue(label);
+        if (label_cstr && strlen(label_cstr) < 100) {
           LspCompletion completion = {};
           /* find if it's a duplicate */
           bool is_duplicate = false;
-          std::string label_str = cJSON_GetStringValue(label);
+          std::string label_str = label_cstr;
           for (UZ i = 0; i < client.completions.size(); i++) {
             if (client.completions[i].label == label_str) {
               is_duplicate = true;

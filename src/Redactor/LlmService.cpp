@@ -185,7 +185,14 @@ void LlmService::WorkerLoop() {
       pending_requests.pop();
     }
 
-    if (req.prefix.empty()) continue;
+    if (req.prefix.empty()) {
+      LlmResponse res;
+      res.id = req.id;
+      res.success = false;
+      res.error = "Empty prefix";
+      PushResponse(res);
+      continue;
+    }
 
 #if !defined(REDACTOR_WEB)
     try {

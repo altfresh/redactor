@@ -1341,14 +1341,6 @@ void Redactor::DisplayFilePicker(UiBuilder &ui)
 
 Redactor::Redactor(std::span<char*> args)
 {
-  for (size_t i = 1; i < args.size(); i++) {
-    std::string_view arg = args[i];
-    if (arg == "--screenshot-and-exit" && i + 1 < args.size()) {
-      this->screenshot_and_exit_path = args[i + 1];
-      i++;
-    }
-  }
-
   this->shortcut_view.Register(Shortcut::Parse("ctrl+S"), "Save");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+O"), "Open");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+N"), "New");
@@ -1470,6 +1462,7 @@ Redactor::Redactor(std::span<char*> args)
   for (size_t i = 1; i < args.size(); i++) {
     std::string_view arg = args[i];
     if (arg == "--screenshot-and-exit" && i + 1 < args.size()) {
+      this->screenshot_and_exit_path = args[i + 1];
       i++;
     } else if (arg == "--open-home") {
       this->editor_controller.OpenHome(*this->lsp_service, this->hl);

@@ -18,10 +18,10 @@ struct TermColor
     RGB,
   };
 
-  bool is_background;
-  bool is_bright;
-  Kind kind;
-  Rgba rgb;
+  bool is_background = false;
+  bool is_bright = false;
+  Kind kind = Kind::TEXT;
+  Rgba rgb = 0;
 
   static auto FromColorCode(int cc) -> TermColor;
   static auto FromRgb(U8 r, U8 g, U8 b, bool is_bg = false) -> TermColor;

@@ -686,16 +686,6 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         MoveLineDown();
         return true;
       }
-    } else if (event.key.mod & SDL_KMOD_ALT) {
-      if (event.key.key == SDLK_UP) {
-        _EdStage(*this);
-        MoveLineUp();
-        return true;
-      } else if (event.key.key == SDLK_DOWN) {
-        _EdStage(*this);
-        MoveLineDown();
-        return true;
-      }
     } else {
       switch (event.key.key) {
 

@@ -53,18 +53,16 @@ auto TerminalUI::GetSelectedText() -> std::string
 {
   if (sel_start == sel_end) return "";
   std::string text = "";
-  int r_min = std::min(sel_start.y, sel_end.y);
-  int r_max = std::max(sel_start.y, sel_end.y);
-  for (int r = r_min; r <= r_max; r++) {
-    int c_min = (r == sel_start.y) ? sel_start.x : 0;
-    int c_max = (r == sel_end.y) ? sel_end.x : m_vt.screen_size.x - 1;
-    if (sel_start.y > sel_end.y) { // Swap if backward
-      c_min = (r == sel_end.y) ? sel_end.x : 0;
-      c_max = (r == sel_start.y) ? sel_start.x : m_vt.screen_size.x - 1;
-    } else if (sel_start.y == sel_end.y) {
-      c_min = std::min(sel_start.x, sel_end.x);
-      c_max = std::max(sel_start.x, sel_end.x);
-    }
+
+  // Normalize selection so s_start is always before s_end
+  Vector2i s_start = sel_start, s_end = sel_end;
+  if (s_start.y > s_end.y || (s_start.y == s_end.y && s_start.x > s_end.x)) {
+    std::swap(s_start, s_end);
+  }
+
+  for (int r = s_start.y; r <= s_end.y; r++) {
+    int c_min = (r == s_start.y) ? s_start.x : 0;
+    int c_max = (r == s_end.y) ? s_end.x : m_vt.screen_size.x - 1;
     std::vector<VtWindow::Cell>* row_ptr = nullptr;
     if (r < 0) {
       int sb_idx = m_vt.scrollback.size() + r;
@@ -92,7 +90,7 @@ auto TerminalUI::GetSelectedText() -> std::string
         }
       }
     }
-    if (r < r_max) text += "\n";
+    if (r < s_end.y) text += "\n";
   }
   return text;
 }
@@ -138,6 +136,7 @@ void TerminalUI::UpdateSearchMatches()
     I64 logical_y = i - sb_size;
     std::string line_text;
     const auto &row_cells = m_vt.scrollback[i];
+    line_text.reserve(row_cells.size());
     for (const auto &cell : row_cells) {
       char c = cell.rune ? (char)cell.rune : ' ';
       line_text += (char)tolower(c);
@@ -156,6 +155,7 @@ void TerminalUI::UpdateSearchMatches()
   // 2. Search active screen (logical_y from 0 to tty_size.y - 1)
   for (I64 y = 0; y < tty_size.y; y++) {
     std::string line_text;
+    line_text.reserve(tty_size.x);
     for (I64 x = 0; x < tty_size.x; x++) {
       I64 idx = x + y * tty_size.x;
       char c = ' ';
