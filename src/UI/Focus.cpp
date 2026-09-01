@@ -5,6 +5,8 @@
 #include "Doctor/Doctor.hpp"
 
 #define MAX_ELEMENTS 4096
+#define LIFE_EXISTING 2  // Frames an existing element stays alive after re-registration
+#define LIFE_NEW      3  // Frames a newly added element stays alive (extra frame for first-frame setup)
 
 static
 auto GetElement(FocusManager *manager, U64 hash) -> FocusElement*
@@ -59,7 +61,7 @@ void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect)
     SDL_GetRectIntersectionFloat(&rect, &clip_rect, &actual);
     element->rect = actual;
     element->clip_rect = clip_rect;
-    element->life_count = 2;
+    element->life_count = LIFE_EXISTING;
     return;
   }
 
@@ -73,7 +75,7 @@ void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect)
       elements[i].clip_rect = clip_rect;
       elements[i].interactive = true;
       elements[i].pointer_cursor = false;
-      elements[i].life_count = 3;
+      elements[i].life_count = LIFE_NEW;
       return;
     }
   }

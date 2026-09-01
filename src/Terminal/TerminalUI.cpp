@@ -457,7 +457,12 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       std::span span = buf;
       m_vt.Write(span.subspan(0, bytes_read));
       auto response = m_vt.Flush();
-      m_tty.Write(response.size(), response.data());
+      if (!response.empty()) {
+        auto [write_ok, _] = m_tty.Write(response.size(), response.data());
+        if (!write_ok) {
+          Doctor::LogWarning("TerminalUI: failed to write response to tty");
+        }
+      }
     } else {
       break;
     }
