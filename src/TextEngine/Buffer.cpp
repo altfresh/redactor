@@ -12,8 +12,11 @@
 static 
 void _BufAddLine(Buffer &buffer)
 {
-  if (buffer.line_count % LINES_REALLOC_PERIOD == 0)
-    buffer.lines = (BufferLine *)realloc(buffer.lines, sizeof(BufferLine)*(buffer.line_count+LINES_REALLOC_PERIOD));
+  if (buffer.line_count % LINES_REALLOC_PERIOD == 0) {
+    BufferLine *new_lines = (BufferLine *)realloc(buffer.lines, sizeof(BufferLine)*(buffer.line_count+LINES_REALLOC_PERIOD));
+    if (!new_lines) return;
+    buffer.lines = new_lines;
+  }
   buffer.line_count += 1;
 }
 
@@ -38,8 +41,11 @@ void _BufRemoveLIne(Buffer &buffer, int at)
 static
 void _BufLinePutAt(BufferLine &line, int at, int c)
 {
-  if (line.size % LINE_REALLOC_PERIOD == 0)
-    line.data = (char *)realloc(line.data, line.size+LINE_REALLOC_PERIOD+1);
+  if (line.size % LINE_REALLOC_PERIOD == 0) {
+    char *new_data = (char *)realloc(line.data, line.size+LINE_REALLOC_PERIOD+1);
+    if (!new_data) return;
+    line.data = new_data;
+  }
   memmove(line.data+at+1, line.data+at, line.size-at);
   line.data[at] = c;
   line.data[++line.size] = 0;

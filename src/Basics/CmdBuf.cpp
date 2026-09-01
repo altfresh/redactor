@@ -82,6 +82,8 @@ auto CmdBufRead::GetCmd() -> std::string_view
   if (type != ITEM_CMD)
     throw std::runtime_error("Invalid command");
   auto size = _ReadI64(*this);
+  if (size < 0 || offset + (UZ)size > data.size())
+    throw std::runtime_error("Command size out of bounds");
   std::string_view cmd(reinterpret_cast<const char*>(&data[offset]), size);
   offset += size;
   return cmd;
@@ -93,6 +95,8 @@ auto CmdBufRead::GetStr() -> std::string_view
   if (type != ITEM_STR)
     throw std::runtime_error("Invalid string");
   auto size = _ReadI64(*this);
+  if (size < 0 || offset + (UZ)size > data.size())
+    throw std::runtime_error("String size out of bounds");
   std::string_view str(reinterpret_cast<const char*>(&data[offset]), size);
   offset += size;
   return str;

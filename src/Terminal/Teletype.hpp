@@ -17,8 +17,9 @@ public:
     if (&other==this) {
       return;
     }
-    other.impl = impl;
-    impl = nullptr;
+    impl = other.impl;
+    other.impl = nullptr;
+    size = other.size;
   }
 
   Teletype(const Teletype &other) = delete;

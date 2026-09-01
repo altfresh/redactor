@@ -29,21 +29,24 @@ void LlmService::Init(const LlmConfig &cfg) {
 }
 
 void LlmService::Stop() {
-  if (running) {
-    running = false;
+  bool was_running = running.exchange(false);
+  if (was_running) {
     req_cv.notify_all();
     if (worker_thread.joinable()) {
       worker_thread.join();
     }
   }
 
-  std::lock_guard<std::mutex> lock1(req_mutex);
-  std::queue<LlmRequest> empty_req;
-  std::swap(pending_requests, empty_req);
-
-  std::lock_guard<std::mutex> lock2(resp_mutex);
-  std::queue<LlmResponse> empty_resp;
-  std::swap(completed_responses, empty_resp);
+  {
+    std::lock_guard<std::mutex> lock1(req_mutex);
+    std::queue<LlmRequest> empty_req;
+    std::swap(pending_requests, empty_req);
+  }
+  {
+    std::lock_guard<std::mutex> lock2(resp_mutex);
+    std::queue<LlmResponse> empty_resp;
+    std::swap(completed_responses, empty_resp);
+  }
 }
 
 uint64_t LlmService::RequestCompletion(const std::string &prefix, const std::string &suffix,

@@ -1,7 +1,7 @@
 #include "StrBuilder.hpp"
-#include <cassert>
 #include <cstdlib>
 #include <cstring>
+#include <stdexcept>
 
 #define STR_BUILDER_DEFAULT_CAPACITY 1024
 
@@ -9,7 +9,7 @@ StrBuilder StrBuilder::Create()
 {
   StrBuilder result = {};
   result.data = (U8*)malloc(STR_BUILDER_DEFAULT_CAPACITY);
-  assert(result.data != nullptr && "str_builder: malloc failed");
+  if (!result.data) throw std::runtime_error("str_builder: malloc failed");
   result.size = 0;
   result.capacity = STR_BUILDER_DEFAULT_CAPACITY;
   return result;
@@ -26,8 +26,9 @@ void StrBuilder::Destroy()
 void StrBuilder::Reserve(UZ new_capacity)
 {
   if (new_capacity > capacity) {
-    data = (U8*)realloc(data, new_capacity);
-    assert(data != nullptr && "str_builder: realloc failed");
+    U8 *new_data = (U8*)realloc(data, new_capacity);
+    if (!new_data) throw std::runtime_error("str_builder: realloc failed");
+    data = new_data;
     capacity = new_capacity;
   }
 }

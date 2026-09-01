@@ -19,7 +19,7 @@ static inline Rune NextCStr(const char **const s_, UZ *max)
   unsigned char *s = (unsigned char*)*s_;
   Rune c = 0;
   UZ cl = CLASS[*s>>3];
-  if (cl > *max) {
+  if (cl == 0 || cl > *max) {
     return 0;
   }
   *max -= cl;
@@ -28,22 +28,25 @@ static inline Rune NextCStr(const char **const s_, UZ *max)
     c = *s;
     break;
   case 2:
+    if (((s[1]) & 0xC0) != 0x80) { c = 0xFFFD; s += 1; break; }
     c = (*s&0x1f)<<6;
     c |= (*++s&0x3f);
     break;
   case 3:
+    if (((s[1]) & 0xC0) != 0x80 || ((s[2]) & 0xC0) != 0x80) { c = 0xFFFD; s += 1; break; }
     c = (*s&0xf)<<12;
     c |= (*++s&0x3f)<<6;
     c |= (*++s&0x3f);
     break;
   case 4:
+    if (((s[1]) & 0xC0) != 0x80 || ((s[2]) & 0xC0) != 0x80 || ((s[3]) & 0xC0) != 0x80) { c = 0xFFFD; s += 1; break; }
     c = (*s&0x7)<<18;
     c |= (*++s&0x3f)<<12;
     c |= (*++s&0x3f)<<6;
     c |= (*++s&0x3f);
     break;
   }
-  *s_ = (char*)(s+!!c); 
+  *s_ = (char*)(s+!!c);
   return c;
 }
 

@@ -300,6 +300,10 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
   I32 line_y = view_y / draw_info.line_height;
   I32 line_x = 0;
 
+  if (info.buffer.line_count == 0) {
+    return {true, BufferCurs{0, 0}};
+  }
+
   if (line_y < 0) {
     line_y = 0;
     is_out_of_bounds = true;

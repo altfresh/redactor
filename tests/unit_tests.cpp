@@ -10,6 +10,7 @@
 #include "Redactor/ClaudeBridge.hpp"
 #include "Redactor/LlmService.hpp"
 #include "LSP/LspClient.hpp"
+#include "Basics/CmdBuf.hpp"
 #include "cJSON.h"
 
 // Include Config.cpp directly to test its static ParseHex function.
@@ -2418,6 +2419,161 @@ void test_terminal_in_buffer_search_and_exit()
   std::cout << "  Terminal in-buffer search and exit tests passed successfully." << std::endl;
 }
 
+void test_critical_fixes()
+{
+  std::cout << "Running test_critical_fixes..." << std::endl;
+
+  // 1. Buffer move assignment frees old memory (no leak / no crash)
+  {
+    Buffer b1;
+    b1.Insert({0, 0}, "Hello World\nLine 2\nLine 3");
+    assert(b1.line_count == 3);
+
+    Buffer b2;
+    b2.Insert({0, 0}, "Replaced content");
+    assert(b2.line_count == 1);
+
+    // Move-assign b2 into b1. Old b1 lines must be freed, not leaked.
+    b1 = std::move(b2);
+    assert(b1.line_count == 1);
+    assert(b1.GetRange(b1.GetWholeRange()) == "Replaced content");
+    assert(b2.lines == nullptr);
+    assert(b2.line_count == 0);
+  }
+
+  // 2. UTF-8 malformed continuation bytes produce replacement character
+  {
+    // Valid 2-byte sequence: Ã© (U+00E9) = 0xC3 0xA9
+    const char valid2[] = {(char)0xC3, (char)0xA9, 0};
+    std::string_view sv2(valid2, 2);
+    Rune r2 = Utf8::Next(sv2);
+    assert(r2 == 0xE9); // é
+
+    // Invalid 2-byte: leading byte says 2 bytes but second byte is not continuation
+    const char invalid2[] = {(char)0xC3, (char)0x20, 0};
+    std::string_view sv2i(invalid2, 2);
+    Rune r2i = Utf8::Next(sv2i);
+    assert(r2i == 0xFFFD); // replacement character
+
+    // Invalid 3-byte: first continuation byte is wrong
+    const char invalid3[] = {(char)0xE4, (char)0x20, (char)0x80, 0};
+    std::string_view sv3i(invalid3, 3);
+    Rune r3i = Utf8::Next(sv3i);
+    assert(r3i == 0xFFFD);
+
+    // Invalid 4-byte: third continuation byte is wrong
+    const char invalid4[] = {(char)0xF0, (char)0x9F, (char)0x20, (char)0x80, 0};
+    std::string_view sv4i(invalid4, 4);
+    Rune r4i = Utf8::Next(sv4i);
+    assert(r4i == 0xFFFD);
+
+    // Byte classified as cl=0 (invalid lead byte 0x80-0xBF range)
+    const char invalid_lead[] = {(char)0x80, 0};
+    std::string_view sv_lead(invalid_lead, 1);
+    Rune r_lead = Utf8::Next(sv_lead);
+    assert(r_lead == 0); // cl=0 returns 0
+  }
+
+  // 3. CmdBuf bounds validation: oversized size field triggers exception
+  {
+    CmdBuf buf;
+    buf.PutCmd("hello");
+    buf.PutStr("world");
+    buf.PutInt(42);
+
+    CmdBufRead reader(buf);
+
+    // Normal reads should work fine
+    auto cmd = reader.GetCmd();
+    assert(cmd == "hello");
+    auto str = reader.GetStr();
+    assert(str == "world");
+    auto val = reader.GetInt();
+    assert(val == 42);
+    assert(!reader.HasCmd());
+
+    // Now craft a buffer with an oversized size field
+    CmdBuf bad_buf;
+    bad_buf.data.resize(sizeof(I64) * 2);
+    I64 type_cmd = 1; // ITEM_CMD
+    I64 huge_size = 999999;
+    memcpy(bad_buf.data.data(), &type_cmd, sizeof(I64));
+    memcpy(bad_buf.data.data() + sizeof(I64), &huge_size, sizeof(I64));
+
+    CmdBufRead bad_reader(bad_buf);
+    bool caught = false;
+    try {
+      bad_reader.GetCmd();
+    } catch (const std::runtime_error &e) {
+      caught = true;
+      assert(std::string(e.what()).find("out of bounds") != std::string::npos);
+    }
+    assert(caught);
+  }
+
+  // 4. LlmService double-stop does not crash
+  {
+    LlmService service;
+    LlmConfig cfg;
+    cfg.enabled = true;
+    cfg.provider = "ollama";
+    cfg.endpoint = "http://localhost:99999/api/generate"; // non-connectable
+    cfg.model = "test";
+    cfg.max_tokens = 16;
+    cfg.temperature = 0.0f;
+
+    service.Init(cfg);
+    service.Stop();
+    service.Stop(); // second stop must not crash or deadlock
+  }
+
+  // 5. ClaudeBridge JSON escaping: paths with special chars produce valid JSON
+  {
+    ClaudeBridge bridge;
+    bridge.workspace_dir = "/tmp/test";
+
+    // Path with quotes and backslashes
+    std::string tricky_path = "C:\\Users\\test\\file \"name\".txt";
+    std::string result = bridge.ToolOpenFile(tricky_path, 0, 0);
+
+    cJSON *parsed = cJSON_Parse(result.c_str());
+    assert(parsed != nullptr); // Must be valid JSON
+    cJSON *path_item = cJSON_GetObjectItem(parsed, "path");
+    assert(path_item != nullptr && cJSON_IsString(path_item));
+    assert(std::string(path_item->valuestring) == tricky_path); // roundtrip
+    cJSON_Delete(parsed);
+
+    // Path with unicode
+    std::string unicode_path = "/home/用户/документы/file.txt";
+    result = bridge.ToolSaveDocument(unicode_path);
+    parsed = cJSON_Parse(result.c_str());
+    assert(parsed != nullptr);
+    path_item = cJSON_GetObjectItem(parsed, "path");
+    assert(path_item != nullptr && cJSON_IsString(path_item));
+    assert(std::string(path_item->valuestring) == unicode_path);
+    cJSON_Delete(parsed);
+  }
+
+  // 6. FS: reading nonexistent file returns nullopt (ftell safety)
+  {
+    auto result = FS::ReadRawFile("/nonexistent_path_12345/file.bin");
+    assert(!result.has_value());
+
+    auto result_str = FS::ReadRawFileString("/nonexistent_path_12345/file.txt");
+    assert(!result_str.has_value());
+  }
+
+  // 7. Buffer: empty buffer SanitizeCursor returns {0,0}
+  {
+    Buffer empty_buf;
+    BufferCurs sanitized = empty_buf.SanitizeCursor({5, 10});
+    assert(sanitized.line == 0);
+    assert(sanitized.column == 0);
+  }
+
+  std::cout << "  Critical fixes tests passed successfully." << std::endl;
+}
+
 int main()
 {
   try {
@@ -2458,6 +2614,7 @@ int main()
     test_lsp_diagnostics_overlay_and_counts();
     test_navigation_history_stack();
     test_terminal_in_buffer_search_and_exit();
+    test_critical_fixes();
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;
   } catch (const std::exception& e) {

@@ -28,7 +28,9 @@ static void AddGraphicsCommand(GfxBuffer *buffer, GfxCmd command)
 {
   if (buffer->size >= buffer->capacity) {
     buffer->capacity *= 2;
-    buffer->commands = (GfxCmd *)realloc(buffer->commands, buffer->capacity * sizeof(GfxCmd));
+    GfxCmd *new_cmds = (GfxCmd *)realloc(buffer->commands, buffer->capacity * sizeof(GfxCmd));
+    if (!new_cmds) return;
+    buffer->commands = new_cmds;
   }
   buffer->commands[buffer->size++] = command;
 }

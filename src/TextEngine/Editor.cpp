@@ -338,6 +338,8 @@ void _EdSkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
   // Locate empty line
   while (cursor.line >= 0 && cursor.line < buffer.line_count) {
     cursor.line += dir;
+    if (cursor.line < 0 || cursor.line >= (IZ)buffer.line_count)
+      break;
     if (buffer.lines[cursor.line].length == 0)
       break;
   }

@@ -14,6 +14,7 @@ UiBuilderResult AllocResultMalloc()
 {
   UiBuilderResult result = {};
   result.elements = (UiBuilderElement *)malloc(sizeof(UiBuilderElement) * UI_BUILDER_ELEMENT_COUNT);
+  if (!result.elements) throw std::runtime_error("UI Builder: malloc failed");
   result.strbuf = StrBuf::Create(1<<16);
   return result;
 }

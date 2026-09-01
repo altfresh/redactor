@@ -114,7 +114,8 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     if (cJSON_IsArray(rpc_msg.params)) {
       item = rpc_msg.params->child;
     } else if (cJSON_IsObject(rpc_msg.params)) {
-      item = cJSON_GetObjectItem(rpc_msg.params, "items")->child;
+      cJSON *items_obj = cJSON_GetObjectItem(rpc_msg.params, "items");
+      item = items_obj ? items_obj->child : nullptr;
     } else {
       _LSPAt().Error("LSP: Invalid completion item");
       return;

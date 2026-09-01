@@ -50,12 +50,21 @@ auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>
     return std::nullopt;
   }
 
-  fseek(file, 0, SEEK_END);
-  result.resize(ftell(file));
+  if (fseek(file, 0, SEEK_END) != 0) {
+    fclose(file);
+    return std::nullopt;
+  }
+  long file_size = ftell(file);
+  if (file_size < 0) {
+    fclose(file);
+    return std::nullopt;
+  }
+  result.resize((size_t)file_size);
   fseek(file, 0, SEEK_SET);
 
-  fread(result.data(), 1, result.size(), file);
+  size_t read = fread(result.data(), 1, result.size(), file);
   fclose(file);
+  result.resize(read);
 
   return std::move(result);
 }
@@ -69,12 +78,21 @@ auto ReadRawFileString(std::string_view path) -> std::optional<std::string>
     return std::nullopt;
   }
 
-  fseek(file, 0, SEEK_END);
-  result.resize(ftell(file));
+  if (fseek(file, 0, SEEK_END) != 0) {
+    fclose(file);
+    return std::nullopt;
+  }
+  long file_size = ftell(file);
+  if (file_size < 0) {
+    fclose(file);
+    return std::nullopt;
+  }
+  result.resize((size_t)file_size);
   fseek(file, 0, SEEK_SET);
 
-  fread(result.data(), 1, result.size(), file);
+  size_t read = fread(result.data(), 1, result.size(), file);
   fclose(file);
+  result.resize(read);
 
   return std::move(result);
 }

@@ -144,6 +144,8 @@ void ResLoader::Load(SDL_Renderer *renderer)
           if (image->texture)
           {
             file->data = image;
+          } else {
+            free(image);
           }
         }
       }

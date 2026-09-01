@@ -462,7 +462,14 @@ std::string ClaudeBridge::ToolOpenFile(const std::string &path, int line, int co
   if (path.empty()) {
     return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
   }
-  return "{\"success\":true,\"path\":\"" + path + "\"}";
+  cJSON *r = cJSON_CreateObject();
+  cJSON_AddBoolToObject(r, "success", true);
+  cJSON_AddStringToObject(r, "path", path.c_str());
+  char *s = cJSON_PrintUnformatted(r);
+  std::string result = s ? s : "{}";
+  if (s) free(s);
+  cJSON_Delete(r);
+  return result;
 }
 
 std::string ClaudeBridge::ToolOpenDiff(const std::string &path, const std::string &new_content) {
@@ -472,7 +479,14 @@ std::string ClaudeBridge::ToolOpenDiff(const std::string &path, const std::strin
   if (path.empty()) {
     return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
   }
-  return "{\"success\":true,\"path\":\"" + path + "\"}";
+  cJSON *r = cJSON_CreateObject();
+  cJSON_AddBoolToObject(r, "success", true);
+  cJSON_AddStringToObject(r, "path", path.c_str());
+  char *s = cJSON_PrintUnformatted(r);
+  std::string result = s ? s : "{}";
+  if (s) free(s);
+  cJSON_Delete(r);
+  return result;
 }
 
 std::string ClaudeBridge::ToolSaveDocument(const std::string &path) {
@@ -482,7 +496,14 @@ std::string ClaudeBridge::ToolSaveDocument(const std::string &path) {
   if (path.empty()) {
     return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
   }
-  return "{\"success\":true,\"path\":\"" + path + "\"}";
+  cJSON *r = cJSON_CreateObject();
+  cJSON_AddBoolToObject(r, "success", true);
+  cJSON_AddStringToObject(r, "path", path.c_str());
+  char *s = cJSON_PrintUnformatted(r);
+  std::string result = s ? s : "{}";
+  if (s) free(s);
+  cJSON_Delete(r);
+  return result;
 }
 
 std::string ClaudeBridge::ToolCloseAllDiffTabs() {

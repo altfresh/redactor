@@ -55,9 +55,16 @@ struct Buffer
       other.line_count = 0;
     }
   }
-  Buffer& operator=(Buffer&& other) 
+  Buffer& operator=(Buffer&& other)
   {
     if (&other != this) {
+      // Free existing lines before taking ownership of other's
+      if (this->lines) {
+        for (UZ i = 0; i < this->line_count; i++) {
+          free(this->lines[i].data);
+        }
+        free(this->lines);
+      }
       this->dirty = other.dirty;
       other.dirty = false;
       this->lines = other.lines;
