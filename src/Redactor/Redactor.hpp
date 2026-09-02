@@ -2,6 +2,7 @@
 #include "Basics/MsgQue.hpp"
 #include "Basics/CmdBuf.hpp"
 #include "Ext/Extension.hpp"
+#include "Ext/ExtensionRegistry.hpp"
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "LSP/LspService.hpp"
@@ -100,6 +101,7 @@ struct Redactor
 
   std::optional<FileTree> file_tree;
   ExtHost ext_host;
+  ExtensionRegistry ext_registry;
 
   F32 scale=1.0;
   F32 font_scale=1.0;

@@ -9,7 +9,8 @@
 #include "TextEngine/TextEngine.hpp"
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
-#include "Ext/Treesitter.hpp"
+#include "Ext/ExtensionAPI.hpp"
+#include "Ext/ExtensionRegistry.hpp"
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
 #include "MdTableParser.hpp"
@@ -72,8 +73,8 @@ struct Editor
   void RefreshGitBaseline();
   void UpdateGutterDiff();
 
-  TreeSitter ts;
-  TreeSitter *ts_inline = nullptr; // non-null only for markdown files
+  ExtensionAPI *extension = nullptr;
+  std::unique_ptr<ExtensionState> ext_state;
   LspService &lsp_service;
   HighlightScopes &hl;
   Rect cursor_rect;
@@ -89,8 +90,8 @@ struct Editor
 
   Editor(const Editor &other) = delete;
 
-  Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, TreeSitter::Language lang = TreeSitter::Language::NONE);
-  Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::string_view filename, std::optional<std::string_view> contents = std::nullopt);
+  Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, ExtensionRegistry &ext_registry);
+  Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, ExtensionRegistry &ext_registry, std::string_view filename, std::optional<std::string_view> contents = std::nullopt);
 
   ~Editor();
 

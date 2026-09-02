@@ -1,7 +1,7 @@
 #include "Editor.hpp"
 #include "Buffer.hpp"
 #include "Ext/HighlightScopes.hpp"
-#include "Ext/Treesitter.hpp"
+
 #include "Gfx/ResourcePack.hpp"
 #include "LSP/LspClient.hpp"
 #include "Basics/FS.hpp"
@@ -99,6 +99,28 @@ static auto _EdFindMatchingBracket(const Buffer &buffer, BufferCurs pos) -> std:
 }
 
 static
+auto _EdMakeDocInfo(Editor &editor) -> DocumentInfo
+{
+  return DocumentInfo{
+    .buffer = editor.buffer,
+    .cursor = editor.cursor_a,
+    .filename = editor.file_target.filename,
+    .file_extension = {},
+    .hl = editor.hl,
+  };
+}
+
+static
+auto _EdGetHighlights(Editor &editor) -> const std::vector<TextLine> &
+{
+  if (!editor.is_diff && editor.extension && editor.ext_state) {
+    auto doc = _EdMakeDocInfo(editor);
+    return editor.extension->GetHighlights(*editor.ext_state, doc);
+  }
+  return editor.diff_segments;
+}
+
+static
 auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
   auto [mb_a, mb_b] = _EdFindMatchingBracket(editor.buffer, editor.cursor_a);
@@ -117,7 +139,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .word_wrap = editor.word_wrap,
     .is_markdown = editor.is_markdown,
     .hl = editor.hl,
-    .lines = !editor.is_diff ? editor.ts.GetSegments() : editor.diff_segments,
+    .lines = _EdGetHighlights(editor),
     .md_tables = editor.is_markdown ? &editor.md_tables : nullptr,
     .fold_ranges = &editor.fold_ranges,
     .folded_lines = &editor.folded_lines,
@@ -150,7 +172,10 @@ auto _EdFocusCursor(Editor &editor)
 static
 auto _EdInvalidateSrc(Editor &editor) -> void
 {
-  editor.ts.Reparse(editor.hl, editor.buffer);
+  if (editor.extension && editor.ext_state) {
+    auto doc = _EdMakeDocInfo(editor);
+    editor.extension->OnBufferOpen(*editor.ext_state, doc);
+  }
   editor.is_dirty = true;
   editor.gutter_diff_dirty = true;
   editor.last_edit_time = SDL_GetTicks();
@@ -177,9 +202,6 @@ auto _EdInvalidateSrc(Editor &editor) -> void
 
   if (editor.is_markdown) {
     editor.md_tables = ParseMdTables(editor.buffer);
-  }
-  if (editor.is_markdown && editor.ts_inline) {
-    editor.ts.MergeInlineHighlights(editor.hl, editor.buffer, *editor.ts_inline);
   }
 }
 
@@ -225,16 +247,16 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
     });
   }
 
-  Doctor::Profile("TreeSitter::Edit", [&]{
-    editor.ts.Edit(editor.hl, editor.buffer, ts_edit);
-  });
+  if (editor.extension && editor.ext_state) {
+    auto doc = _EdMakeDocInfo(editor);
+    Doctor::Profile("Extension::OnBufferEdit", [&]{
+      editor.extension->OnBufferEdit(*editor.ext_state, doc, ts_edit);
+    });
+  }
   editor.is_dirty = true;
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
   editor.enable_completions = true;
-  if (editor.is_markdown && editor.ts_inline) {
-    editor.ts.MergeInlineHighlights(editor.hl, editor.buffer, *editor.ts_inline);
-  }
   _EdFocusCursor(editor);
 }
 
@@ -452,8 +474,8 @@ void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
 }
 
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, TreeSitter::Language lang)
-  : lsp_service(lsp), hl(hl), res(res), ts(lang)
+Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, ExtensionRegistry &ext_registry)
+  : lsp_service(lsp), hl(hl), res(res)
 {
   this->completions_debounce = std::chrono::system_clock::now();
   this->cursor_a = {};
@@ -470,28 +492,25 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, TreeSitt
   this->file_target.is_file = false;
   this->is_table = false;
   this->is_markdown = false;
-}
-
-TreeSitter::Language _GetTSLang(std::string_view filename)
-{
-  std::string ext = FS::GetExtension(filename);
-  if (ext == ".md" || ext == ".markdown") {
-    trace_log("TreeSitter markdown");
-    return TreeSitter::Language::MARKDOWN;
-  } else if (ext == ".cpp" || ext == ".c" || ext == ".h" || ext == ".hpp") {
-    return TreeSitter::Language::CPP;
-  } else if (ext == ".ts" || ext == ".js" || ext == ".tsx" || ext == ".jsx" || ext == ".mts" || ext == ".mjs") {
-    return TreeSitter::Language::JSTS;
-  } else if (ext == ".html" || ext == ".htm") {
-    return TreeSitter::Language::HTML;
+  this->extension = ext_registry.fallback;
+  if (this->extension) {
+    auto doc = _EdMakeDocInfo(*this);
+    this->ext_state = this->extension->CreateState(doc);
   }
-  return TreeSitter::Language::NONE;
 }
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::string_view filename, std::optional<std::string_view> contents) : Editor(lsp, hl, res, _GetTSLang(filename))
+Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, ExtensionRegistry &ext_registry, std::string_view filename, std::optional<std::string_view> contents)
+  : Editor(lsp, hl, res, ext_registry)
 {
   this->file_target.is_file = true;
   this->file_target.filename = filename;
+
+  // Re-resolve extension now that we have a filename
+  this->extension = ext_registry.FindByPath(filename);
+  if (this->extension) {
+    auto doc = _EdMakeDocInfo(*this);
+    this->ext_state = this->extension->CreateState(doc);
+  }
 
   std::string ext = FS::GetExtension(filename);
   if (ext == ".csv") {
@@ -499,7 +518,6 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::str
   }
   if (ext == ".md" || ext == ".markdown") {
     this->is_markdown = true;
-    this->ts_inline = new TreeSitter(TreeSitter::Language::MARKDOWN_INLINE);
   }
 
   std::optional<std::string> file;
@@ -580,10 +598,6 @@ Editor::~Editor()
         .path = this->file_target.filename,
       });
     }
-  }
-  if (this->ts_inline) {
-    delete this->ts_inline;
-    this->ts_inline = nullptr;
   }
 }
 

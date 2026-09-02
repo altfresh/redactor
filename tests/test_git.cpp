@@ -1,0 +1,145 @@
+#include "test_common.hpp"
+#include "TextEngine/Diff.hpp"
+#include "TextEngine/DiffVis.hpp"
+#include "Redactor/GitService.hpp"
+#include <cassert>
+#include <string>
+#include <vector>
+
+void test_diff()
+{
+  // 1. Compute diff between two simple strings
+  std::string a = "apple\nbanana\ncherry\n";
+  std::string b = "apple\nblueberry\ncherry\ndate\n";
+
+  std::string unified = DiffComputeUnified(a, b, "fruits_old.txt", "fruits_new.txt");
+  assert(!unified.empty());
+  assert(unified.find("--- fruits_old.txt") != std::string::npos);
+  assert(unified.find("+++ fruits_new.txt") != std::string::npos);
+  assert(unified.find("-banana") != std::string::npos);
+  assert(unified.find("+blueberry") != std::string::npos);
+  assert(unified.find("+date") != std::string::npos);
+
+  // 2. Parse computed diff
+  DiffParsed parsed = DiffParse(unified);
+  assert(parsed.file_a == "fruits_old.txt");
+  assert(parsed.file_b == "fruits_new.txt");
+  assert(parsed.diff.size() == 1); // 1 hunk
+
+  // Verify hunk lines
+  bool found_rem_banana = false;
+  bool found_add_blueberry = false;
+  bool found_add_date = false;
+
+  for (const auto &line : parsed.diff[0].lines) {
+    if (line.kind == DiffLine::Kind::REMOVE && line.value == "banana") found_rem_banana = true;
+    if (line.kind == DiffLine::Kind::ADD && line.value == "blueberry") found_add_blueberry = true;
+    if (line.kind == DiffLine::Kind::ADD && line.value == "date") found_add_date = true;
+  }
+  assert(found_rem_banana);
+  assert(found_add_blueberry);
+  assert(found_add_date);
+
+  // 3. DiffCompute direct function
+  DiffParsed direct_parsed = DiffCompute(a, b, "a.txt", "b.txt");
+  assert(direct_parsed.file_a == "a.txt");
+  assert(direct_parsed.file_b == "b.txt");
+  assert(!direct_parsed.diff.empty());
+
+  // 4. Test git-style multi-line header diff parsing
+  std::string git_patch =
+    "diff --git a/src/main.cpp b/src/main.cpp\n"
+    "index e69de29..4b825dc 100644\n"
+    "--- a/src/main.cpp\n"
+    "+++ b/src/main.cpp\n"
+    "@@ -1,3 +1,4 @@\n"
+    " #include <iostream>\n"
+    "-int old_func();\n"
+    "+int new_func();\n"
+    "+int extra_func();\n"
+    " return 0;\n";
+
+  DiffParsed git_parsed = DiffParse(git_patch);
+  assert(git_parsed.file_a == "a/src/main.cpp");
+  assert(git_parsed.file_b == "b/src/main.cpp");
+  assert(git_parsed.diff.size() == 1);
+  assert(git_parsed.diff[0].lines.size() == 5);
+
+  // 5. Test DiffVisualize
+  auto [diff_buf, text_lines] = DiffVisualize(git_parsed);
+  assert(diff_buf.line_count > 0);
+  assert(text_lines.size() == diff_buf.line_count);
+  assert(text_lines[0].style == TextLine::Style::FILE);
+
+  // 6. Test identical inputs produce empty diff
+  std::string same = "line1\nline2\n";
+  std::string empty_unified = DiffComputeUnified(same, same);
+  assert(empty_unified.empty());
+
+  // 7. Test ComputeGutterDiff with identical content
+  auto diff_same = ComputeGutterDiff(same, same, 2);
+  assert(diff_same.size() == 2);
+  assert(diff_same[0] == GutterDiffKind::NONE);
+  assert(diff_same[1] == GutterDiffKind::NONE);
+
+  // 8. Test ComputeGutterDiff with added lines
+  std::string base_add = "first\nlast\n";
+  std::string cur_add = "first\nmiddle1\nmiddle2\nlast\n";
+  auto diff_add = ComputeGutterDiff(base_add, cur_add, 4);
+  assert(diff_add.size() == 4);
+  assert(diff_add[0] == GutterDiffKind::NONE);
+  assert(diff_add[1] == GutterDiffKind::ADDED);
+  assert(diff_add[2] == GutterDiffKind::ADDED);
+  assert(diff_add[3] == GutterDiffKind::NONE);
+
+  // 9. Test ComputeGutterDiff with modified lines
+  std::string base_mod = "line1\nold_text\nline3\n";
+  std::string cur_mod = "line1\nnew_text\nline3\n";
+  auto diff_mod = ComputeGutterDiff(base_mod, cur_mod, 3);
+  assert(diff_mod.size() == 3);
+  assert(diff_mod[0] == GutterDiffKind::NONE);
+  assert(diff_mod[1] == GutterDiffKind::MODIFIED);
+  assert(diff_mod[2] == GutterDiffKind::NONE);
+
+  // 10. Test ComputeGutterDiff with deleted line
+  std::string base_del = "line1\ndeleted_line\nline3\n";
+  std::string cur_del = "line1\nline3\n";
+  auto diff_del = ComputeGutterDiff(base_del, cur_del, 2);
+  assert(diff_del.size() == 2);
+  assert(diff_del[0] == GutterDiffKind::NONE);
+  assert(diff_del[1] == GutterDiffKind::DELETED);
+
+  // 11. Test ComputeGutterDiff with mixed hunk (replace 1 line with 2 lines)
+  std::string base_mix = "start\norig\nend\n";
+  std::string cur_mix = "start\nreplaced\nextra\nend\n";
+  auto diff_mix = ComputeGutterDiff(base_mix, cur_mix, 4);
+  assert(diff_mix.size() == 4);
+  assert(diff_mix[0] == GutterDiffKind::NONE);
+  assert(diff_mix[1] == GutterDiffKind::MODIFIED);
+  assert(diff_mix[2] == GutterDiffKind::ADDED);
+  assert(diff_mix[3] == GutterDiffKind::NONE);
+}
+REGISTER_TEST(test_diff);
+
+void test_git_service()
+{
+  // 1. Detect current repository
+  auto repo = GitService::DetectRepo(".");
+  assert(repo.has_value());
+  assert(!repo->empty());
+
+  // 2. Query repo info
+  GitRepoInfo info = GitService::GetRepoInfo(*repo);
+  assert(info.is_repo);
+  assert(!info.current_branch.empty());
+  assert(!info.branches.empty());
+  assert(!info.recent_commits.empty());
+
+  // 3. Verify commit info formatting
+  const auto &c = info.recent_commits[0];
+  assert(!c.hash.empty());
+  assert(!c.short_hash.empty());
+  assert(!c.author.empty());
+  assert(!c.summary.empty());
+}
+REGISTER_TEST(test_git_service);

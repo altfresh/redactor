@@ -90,7 +90,7 @@ void SqliteView::ExecuteQuery(Redactor &redactor, const std::string &query) {
   }
   sqlite3_finalize(stmt);
   
-  auto editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack, "Query Result", csv);
+  auto editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack, redactor.ext_registry, "Query Result", csv);
   editor->ToggleTableView(redactor.res.pack);
   editor->Focus();
   redactor.editor_controller.editors.push_back(std::move(editor));

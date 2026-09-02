@@ -1,4 +1,5 @@
 #include "Redactor.hpp"
+#include "Ext/TreeSitterExtension.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/ActionMenu.hpp"
 #include "Redactor/ContextMenu.hpp"
@@ -472,7 +473,7 @@ static void SetupClaudeBridge(Redactor &redactor) {
         try {
           auto diff = DiffParse(diff_str);
           auto [buf, ds] = DiffVisualize(diff);
-          auto diff_editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack);
+          auto diff_editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack, redactor.ext_registry);
           diff_editor->is_diff = true;
           diff_editor->buffer = std::move(buf);
           diff_editor->diff_segments = ds;
@@ -950,7 +951,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
                   try {
                     auto parsed = DiffParse(file_diff);
                     auto [buf, ds] = DiffVisualize(parsed);
-                    auto diff_ed = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack);
+                    auto diff_ed = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack, redactor.ext_registry);
                     diff_ed->is_diff = true;
                     diff_ed->buffer = std::move(buf);
                     diff_ed->diff_segments = ds;
@@ -1520,6 +1521,7 @@ Redactor::Redactor(std::span<char*> args)
   this->res.Load(this->sdl_renderer);
   this->focus = FocusManager::Create();
   this->editor_controller.SetResources(this->res.pack);
+  this->editor_controller.SetExtensionRegistry(this->ext_registry);
 
   this->scale = this->config.ui_scale;
   this->font_scale = 1.0;
@@ -1546,6 +1548,18 @@ Redactor::Redactor(std::span<char*> args)
   }
 
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
+
+  // Register built-in language extensions
+  this->ext_registry.Register({".cpp", ".c", ".h", ".hpp", ".cxx", ".cc"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::CPP));
+  this->ext_registry.Register({".ts", ".js", ".tsx", ".jsx", ".mts", ".mjs"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::JSTS));
+  this->ext_registry.Register({".html", ".htm"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::HTML));
+  this->ext_registry.Register({".md", ".markdown"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::MARKDOWN, true));
+  this->ext_registry.Register({}, std::make_unique<PlainTextExtension>());
+
   this->CreateTerminal();
 
   TryOpenFile(*this, "");
@@ -2378,7 +2392,15 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
       auto editor = redactor.GetEditor();
       F32 line_height = TTF_GetFontSize(redactor.res.pack.GetFont("font.code")) * 1.5f;
       F32 content_height = line_height * editor->buffer.line_count;
-      const auto &segments = !editor->is_diff ? editor->ts.GetSegments() : editor->diff_segments;
+      static std::vector<TextLine> empty_lines;
+      const auto &segments = [&]() -> const std::vector<TextLine>& {
+        if (!editor->is_diff && editor->extension && editor->ext_state) {
+          DocumentInfo doc{editor->buffer, editor->cursor_a, editor->file_target.filename, {}, editor->hl};
+          return editor->extension->GetHighlights(*editor->ext_state, doc);
+        }
+        if (editor->is_diff) return editor->diff_segments;
+        return empty_lines;
+      }();
       const auto *diffs = !editor->is_diff ? &editor->gutter_diffs : nullptr;
       DrawMinimap(gfx, obj->rect, editor->buffer, segments,
                   editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs);

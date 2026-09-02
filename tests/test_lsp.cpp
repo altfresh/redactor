@@ -1,0 +1,438 @@
+#include "test_common.hpp"
+#include "LSP/LspClient.hpp"
+#include "LSP/JsonWriter.hpp"
+#include "LSP/JsonReader.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "Redactor/ClaudeBridge.hpp"
+#include "cJSON.h"
+#include <cassert>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <optional>
+
+void test_lsp_json_rpc_formatting()
+{
+  // Test building an LSP initialize request
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("processId").Number(1234);
+    writer.Key("rootUri").String("file:///test/project");
+    writer.Key("capabilities").BeginObject();
+      writer.Key("textDocument").BeginObject();
+        writer.Key("hover").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+        writer.EndObject();
+        writer.Key("completion").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+        writer.EndObject();
+      writer.EndObject();
+    writer.EndObject();
+  writer.EndObject();
+
+  std::string body = writer.ToString();
+  std::string header = "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";
+  std::string full_packet = header + body;
+
+  assert(full_packet.rfind("Content-Length: ", 0) == 0);
+  assert(full_packet.find("\r\n\r\n") != std::string::npos);
+
+  // Parse simulated diagnostics notification payload
+  std::string diag_payload = R"({
+    "jsonrpc": "2.0",
+    "method": "textDocument/publishDiagnostics",
+    "params": {
+      "uri": "file:///src/main.cpp",
+      "diagnostics": [
+        {
+          "range": {
+            "start": {"line": 10, "character": 4},
+            "end": {"line": 10, "character": 12}
+          },
+          "severity": 1,
+          "message": "undefined variable 'foo'"
+        }
+      ]
+    }
+  })";
+
+  cJSON *diag_json = cJSON_Parse(diag_payload.c_str());
+  assert(diag_json != nullptr);
+
+  std::vector<std::string> errors;
+  JsonReader reader(diag_json, errors);
+
+  std::string method;
+  reader.Key("method").GetString(method);
+  assert(method == "textDocument/publishDiagnostics");
+
+  std::string doc_uri;
+  reader.Key("params").Key("uri").GetString(doc_uri);
+  assert(doc_uri == "file:///src/main.cpp");
+
+  int diag_count = 0;
+  std::string diag_msg;
+  double severity = 0;
+  reader.Key("params").Key("diagnostics").GetArray([&](JsonReader d) {
+    diag_count++;
+    d.Key("message").GetString(diag_msg);
+    d.Key("severity").GetNumber(severity);
+    return false;
+  });
+
+  assert(diag_count == 1);
+  assert(diag_msg == "undefined variable 'foo'");
+  assert(severity == 1);
+
+  cJSON_Delete(diag_json);
+}
+REGISTER_TEST(test_lsp_json_rpc_formatting);
+
+void test_lsp_navigation_and_hover()
+{
+  // 1. Test URI to path conversion
+  auto uri_to_path = [](std::string_view uri) -> std::string {
+    if (uri.rfind("file://", 0) == 0) {
+      std::string path(uri.substr(7));
+#ifdef _WIN32
+      if (path.size() >= 3 && path[0] == '/' && isalpha(path[1]) && path[2] == ':') {
+        path = path.substr(1);
+      }
+#endif
+      return path;
+    }
+    return std::string(uri);
+  };
+
+  assert(uri_to_path("file:///Users/dev/test.cpp") == "/Users/dev/test.cpp");
+  assert(uri_to_path("/raw/path/file.h") == "/raw/path/file.h");
+
+  // 2. Test textDocument/definition single Location parsing
+  const char *single_loc_json = "{\"uri\":\"file:///Users/dev/test.cpp\",\"range\":{\"start\":{\"line\":42,\"character\":10},\"end\":{\"line\":42,\"character\":18}}}";
+  cJSON *parsed_loc = cJSON_Parse(single_loc_json);
+  assert(parsed_loc != nullptr);
+
+  cJSON *uri_item = cJSON_GetObjectItem(parsed_loc, "uri");
+  cJSON *range_item = cJSON_GetObjectItem(parsed_loc, "range");
+  assert(uri_item && range_item);
+  cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
+  assert(start_item);
+  int def_line = cJSON_GetObjectItem(start_item, "line")->valueint;
+  int def_col = cJSON_GetObjectItem(start_item, "character")->valueint;
+  assert(def_line == 42);
+  assert(def_col == 10);
+  assert(uri_to_path(cJSON_GetStringValue(uri_item)) == "/Users/dev/test.cpp");
+  cJSON_Delete(parsed_loc);
+
+  // 3. Test textDocument/definition LocationLink array parsing
+  const char *loc_link_json = "[{\"targetUri\":\"file:///Users/dev/header.hpp\",\"targetRange\":{\"start\":{\"line\":15,\"character\":4},\"end\":{\"line\":15,\"character\":12}}}]";
+  cJSON *parsed_array = cJSON_Parse(loc_link_json);
+  assert(parsed_array && cJSON_IsArray(parsed_array));
+  cJSON *first_link = cJSON_GetArrayItem(parsed_array, 0);
+  cJSON *target_uri = cJSON_GetObjectItem(first_link, "targetUri");
+  cJSON *target_range = cJSON_GetObjectItem(first_link, "targetRange");
+  assert(target_uri && target_range);
+  cJSON *target_start = cJSON_GetObjectItem(target_range, "start");
+  assert(target_start);
+  assert(cJSON_GetObjectItem(target_start, "line")->valueint == 15);
+  assert(cJSON_GetObjectItem(target_start, "character")->valueint == 4);
+  assert(uri_to_path(cJSON_GetStringValue(target_uri)) == "/Users/dev/header.hpp");
+  cJSON_Delete(parsed_array);
+
+  // 4. Test textDocument/hover MarkupContent parsing
+  const char *hover_json = "{\"contents\":{\"kind\":\"markdown\",\"value\":\"```cpp\\nvoid calculateTotal(int x);\\n```\"}}";
+  cJSON *parsed_hover = cJSON_Parse(hover_json);
+  assert(parsed_hover && cJSON_IsObject(parsed_hover));
+  cJSON *contents = cJSON_GetObjectItem(parsed_hover, "contents");
+  assert(contents && cJSON_IsObject(contents));
+  cJSON *val = cJSON_GetObjectItem(contents, "value");
+  assert(val && cJSON_IsString(val));
+  std::string hover_str = cJSON_GetStringValue(val);
+  assert(hover_str.find("calculateTotal") != std::string::npos);
+  cJSON_Delete(parsed_hover);
+
+  // 5. Test textDocument/hover array of strings & objects
+  const char *hover_array_json = "{\"contents\":[\"Signature: int foo()\", {\"language\":\"cpp\",\"value\":\"int foo(int x, int y);\"}, \"Documentation for foo\"],\"range\":{\"start\":{\"line\":10,\"character\":4},\"end\":{\"line\":10,\"character\":7}}}";
+  cJSON *parsed_hover_arr = cJSON_Parse(hover_array_json);
+  assert(parsed_hover_arr && cJSON_IsObject(parsed_hover_arr));
+  cJSON *arr_contents = cJSON_GetObjectItem(parsed_hover_arr, "contents");
+  assert(arr_contents && cJSON_IsArray(arr_contents));
+  std::string combined;
+  for (cJSON *it = arr_contents->child; it; it = it->next) {
+    if (cJSON_IsString(it)) {
+      if (!combined.empty()) combined += "\n";
+      combined += cJSON_GetStringValue(it);
+    } else if (cJSON_IsObject(it)) {
+      cJSON *v = cJSON_GetObjectItem(it, "value");
+      if (v && cJSON_IsString(v)) {
+        if (!combined.empty()) combined += "\n";
+        combined += cJSON_GetStringValue(v);
+      }
+    }
+  }
+  assert(combined == "Signature: int foo()\nint foo(int x, int y);\nDocumentation for foo");
+
+  cJSON *range_obj = cJSON_GetObjectItem(parsed_hover_arr, "range");
+  assert(range_obj && cJSON_IsObject(range_obj));
+  cJSON *range_start = cJSON_GetObjectItem(range_obj, "start");
+  assert(range_start && cJSON_IsObject(range_start));
+  assert(cJSON_GetObjectItem(range_start, "line")->valueint == 10);
+  assert(cJSON_GetObjectItem(range_start, "character")->valueint == 4);
+  cJSON_Delete(parsed_hover_arr);
+
+  // 6. Test textDocument/hover null response (empty/null result)
+  const char *null_hover_json = "null";
+  cJSON *parsed_null_hover = cJSON_Parse(null_hover_json);
+  assert(parsed_null_hover == nullptr || cJSON_IsNull(parsed_null_hover));
+  if (parsed_null_hover) cJSON_Delete(parsed_null_hover);
+
+  // 7. Test Completion Replacement Logic
+  Buffer test_buf;
+  test_buf.Insert({0, 0}, "std::vec");
+  // Simulating user at cursor (0, 8), selecting completion "vector"
+  std::string completion_label = "vector";
+  int word_start = 5; // after "std::"
+  BufferCurs from = {0, word_start};
+  BufferCurs to = {0, 8};
+  test_buf.Remove({from, to});
+  test_buf.Insert(from, completion_label);
+  assert(test_buf.GetRange(test_buf.GetWholeRange()) == "std::vector");
+
+  // 8. Test textDocument/references parsing
+  const char *refs_json = "[{\"uri\":\"file:///src/main.cpp\",\"range\":{\"start\":{\"line\":5,\"character\":2},\"end\":{\"line\":5,\"character\":10}}},{\"uri\":\"file:///src/utils.cpp\",\"range\":{\"start\":{\"line\":12,\"character\":8},\"end\":{\"line\":12,\"character\":16}}}]";
+  cJSON *parsed_refs = cJSON_Parse(refs_json);
+  assert(parsed_refs && cJSON_IsArray(parsed_refs));
+  assert(cJSON_GetArraySize(parsed_refs) == 2);
+  cJSON *first_ref = cJSON_GetArrayItem(parsed_refs, 0);
+  assert(std::string(cJSON_GetObjectItem(first_ref, "uri")->valuestring).find("main.cpp") != std::string::npos);
+  cJSON_Delete(parsed_refs);
+
+  // 9. Test textDocument/codeAction parsing
+  const char *code_actions_json = "[{\"title\":\"Add missing include <vector>\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{\"file:///src/main.cpp\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"#include <vector>\\n\"}]}}}]";
+  cJSON *parsed_actions = cJSON_Parse(code_actions_json);
+  assert(parsed_actions && cJSON_IsArray(parsed_actions));
+  cJSON *first_act = cJSON_GetArrayItem(parsed_actions, 0);
+  assert(std::string(cJSON_GetObjectItem(first_act, "title")->valuestring) == "Add missing include <vector>");
+  assert(std::string(cJSON_GetObjectItem(first_act, "kind")->valuestring) == "quickfix");
+  cJSON *act_edit = cJSON_GetObjectItem(first_act, "edit");
+  assert(act_edit && cJSON_IsObject(act_edit));
+  cJSON_Delete(parsed_actions);
+
+  // 10. Test textDocument/rename and WorkspaceEdit changes & documentChanges parsing
+  const char *ws_edit_json = "{\"changes\":{\"file:///src/a.cpp\":[{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":7}},\"newText\":\"bar\"},{\"range\":{\"start\":{\"line\":3,\"character\":4},\"end\":{\"line\":3,\"character\":7}},\"newText\":\"bar\"}]}}";
+  cJSON *parsed_ws = cJSON_Parse(ws_edit_json);
+  assert(parsed_ws && cJSON_IsObject(parsed_ws));
+  cJSON *changes_node = cJSON_GetObjectItem(parsed_ws, "changes");
+  assert(changes_node && cJSON_IsObject(changes_node));
+  cJSON_Delete(parsed_ws);
+
+  const char *ws_doc_changes_json = "{\"documentChanges\":[{\"textDocument\":{\"uri\":\"file:///src/b.cpp\",\"version\":1},\"edits\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":3}},\"newText\":\"xyz\"}]}]}";
+  cJSON *parsed_doc_ws = cJSON_Parse(ws_doc_changes_json);
+  assert(parsed_doc_ws && cJSON_IsObject(parsed_doc_ws));
+  cJSON *doc_changes = cJSON_GetObjectItem(parsed_doc_ws, "documentChanges");
+  assert(doc_changes && cJSON_IsArray(doc_changes));
+  cJSON_Delete(parsed_doc_ws);
+
+  // 11. Multi-edit buffer application with descending sort
+  Buffer edit_buf;
+  edit_buf.Insert({0, 0}, "int foo = 1;\nint bar = foo + 1;\nreturn foo;\n");
+  std::vector<LspTextEdit> edits = {
+    { .start_line = 0, .start_col = 4, .end_line = 0, .end_col = 7, .new_text = "my_var" },
+    { .start_line = 1, .start_col = 10, .end_line = 1, .end_col = 13, .new_text = "my_var" },
+    { .start_line = 2, .start_col = 7, .end_line = 2, .end_col = 10, .new_text = "my_var" }
+  };
+  std::sort(edits.begin(), edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
+    if (a.start_line != b.start_line) return a.start_line > b.start_line;
+    return a.start_col > b.start_col;
+  });
+  for (const auto &ed : edits) {
+    BufferCurs f = {(int)ed.start_line, (int)ed.start_col};
+    BufferCurs t = {(int)ed.end_line, (int)ed.end_col};
+    if (!edit_buf.CursorsEqual(f, t)) edit_buf.Remove({f, t});
+    if (!ed.new_text.empty()) edit_buf.Insert(f, ed.new_text);
+  }
+  std::string result_text = edit_buf.GetRange(edit_buf.GetWholeRange());
+  assert(result_text == "int my_var = 1;\nint bar = my_var + 1;\nreturn my_var;\n");
+
+  // 12. ClaudeBridge MCP tools dispatch for new LSP capabilities
+  ClaudeBridge bridge;
+  bool called_refs = false, called_actions = false, called_format = false, called_rename = false;
+  bridge.delegates.findReferences = [&](const std::string &path, int line, int col) -> std::string {
+    called_refs = true;
+    return "{\"references\":[{\"file\":\"" + path + "\",\"line\":" + std::to_string(line) + ",\"column\":" + std::to_string(col) + "}]}";
+  };
+  bridge.delegates.getCodeActions = [&](const std::string &path, int sl, int sc, int el, int ec) -> std::string {
+    called_actions = true;
+    return "{\"codeActions\":[{\"title\":\"QuickFix\"}]}";
+  };
+  bridge.delegates.formatDocument = [&](const std::string &path) -> std::string {
+    called_format = true;
+    return "{\"success\":true,\"formatted\":\"" + path + "\"}";
+  };
+  bridge.delegates.renameSymbol = [&](const std::string &path, int line, int col, const std::string &new_name) -> std::string {
+    called_rename = true;
+    return "{\"success\":true,\"renamedTo\":\"" + new_name + "\"}";
+  };
+
+  std::string tools_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}");
+  assert(tools_resp.find("findReferences") != std::string::npos);
+  assert(tools_resp.find("getCodeActions") != std::string::npos);
+  assert(tools_resp.find("formatDocument") != std::string::npos);
+  assert(tools_resp.find("renameSymbol") != std::string::npos);
+
+  std::string call_refs_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"findReferences\",\"arguments\":{\"path\":\"main.cpp\",\"line\":10,\"column\":5}}}");
+  assert(called_refs);
+  assert(call_refs_resp.find("references") != std::string::npos);
+
+  std::string call_actions_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"getCodeActions\",\"arguments\":{\"path\":\"main.cpp\",\"startLine\":1,\"startColumn\":0,\"endLine\":2,\"endColumn\":0}}}");
+  assert(called_actions);
+  assert(call_actions_resp.find("QuickFix") != std::string::npos);
+
+  std::string call_format_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"formatDocument\",\"arguments\":{\"path\":\"main.cpp\"}}}");
+  assert(called_format);
+  assert(call_format_resp.find("formatted") != std::string::npos);
+
+  std::string call_rename_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"renameSymbol\",\"arguments\":{\"path\":\"main.cpp\",\"line\":10,\"column\":5,\"newName\":\"new_identifier\"}}}");
+  assert(called_rename);
+  assert(call_rename_resp.find("new_identifier") != std::string::npos);
+}
+REGISTER_TEST(test_lsp_navigation_and_hover);
+
+void test_lsp_robust_header_parsing()
+{
+  auto parse_header_len = [](std::string_view hdr_view) -> std::optional<size_t> {
+    size_t pos = 0;
+    while (pos < hdr_view.size()) {
+      size_t line_end = hdr_view.find("\r\n", pos);
+      size_t next_pos = (line_end == std::string_view::npos) ? hdr_view.size() : line_end + 2;
+      if (line_end == std::string_view::npos) {
+        line_end = hdr_view.find('\n', pos);
+        next_pos = (line_end == std::string_view::npos) ? hdr_view.size() : line_end + 1;
+      }
+      if (line_end == std::string_view::npos) {
+        line_end = hdr_view.size();
+      }
+
+      std::string_view line = hdr_view.substr(pos, line_end - pos);
+      pos = next_pos;
+
+      size_t colon = line.find(':');
+      if (colon != std::string_view::npos) {
+        std::string_view key = line.substr(0, colon);
+        std::string_view val = line.substr(colon + 1);
+
+        while (!key.empty() && (key.front() == ' ' || key.front() == '\t')) key.remove_prefix(1);
+        while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.remove_suffix(1);
+
+        if (key.size() == 14) {
+          auto to_lower = [](char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; };
+          bool match = true;
+          const char *target = "content-length";
+          for (size_t i = 0; i < 14; i++) {
+            if (to_lower(key[i]) != target[i]) {
+              match = false;
+              break;
+            }
+          }
+          if (match) {
+            while (!val.empty() && (val.front() == ' ' || val.front() == '\t')) val.remove_prefix(1);
+            while (!val.empty() && (val.back() == ' ' || val.back() == '\t')) val.remove_suffix(1);
+
+            char *endptr = nullptr;
+            std::string val_str(val);
+            unsigned long long len = strtoull(val_str.c_str(), &endptr, 10);
+            if (endptr != val_str.c_str()) {
+              return (size_t)len;
+            }
+          }
+        }
+      }
+    }
+    return std::nullopt;
+  };
+
+  // 1. Standard header
+  assert(parse_header_len("Content-Length: 128\r\n\r\n") == 128);
+
+  // 2. Content-Type before Content-Length
+  assert(parse_header_len("Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: 256\r\n\r\n") == 256);
+
+  // 3. Lowercase content-length with extra spaces
+  assert(parse_header_len("content-length:   1024  \r\n\r\n") == 1024);
+
+  // 4. Multiple custom headers
+  assert(parse_header_len("X-Custom: header\r\nContent-Length: 42\r\nContent-Type: text/plain\r\n\r\n") == 42);
+
+  // 5. Invalid / missing length
+  assert(!parse_header_len("Content-Type: text/plain\r\n\r\n").has_value());
+  assert(!parse_header_len("InvalidHeaderWithoutColon\r\n\r\n").has_value());
+}
+REGISTER_TEST(test_lsp_robust_header_parsing);
+
+void test_lsp_diagnostics_overlay_and_counts()
+{
+  // 1. Simulate publishDiagnostics JSON parsing with full severity and range
+  const char *diag_json = "{"
+    "\"uri\":\"file:///project/src/main.cpp\","
+    "\"diagnostics\":["
+      "{\"range\":{\"start\":{\"line\":10,\"character\":4},\"end\":{\"line\":10,\"character\":12}},\"severity\":1,\"message\":\"undefined variable 'foo'\"},"
+      "{\"range\":{\"start\":{\"line\":25,\"character\":0},\"end\":{\"line\":25,\"character\":8}},\"severity\":2,\"message\":\"unused variable 'bar'\"},"
+      "{\"range\":{\"start\":{\"line\":40,\"character\":0},\"end\":{\"line\":40,\"character\":5}},\"severity\":3,\"message\":\"consider using const\"}"
+    "]"
+  "}";
+
+  cJSON *root = cJSON_Parse(diag_json);
+  assert(root != nullptr);
+  cJSON *diag_arr = cJSON_GetObjectItem(root, "diagnostics");
+  assert(diag_arr && cJSON_IsArray(diag_arr));
+
+  std::vector<LspDiagnostic> diags;
+  for (cJSON *item = diag_arr->child; item; item = item->next) {
+    LspDiagnostic d;
+    d.msg = cJSON_GetStringValue(cJSON_GetObjectItem(item, "message"));
+    d.severity = cJSON_GetObjectItem(item, "severity")->valueint;
+    cJSON *range = cJSON_GetObjectItem(item, "range");
+    cJSON *start = cJSON_GetObjectItem(range, "start");
+    cJSON *end = cJSON_GetObjectItem(range, "end");
+    d.line_start = cJSON_GetObjectItem(start, "line")->valueint;
+    d.col_start = cJSON_GetObjectItem(start, "character")->valueint;
+    d.line_end = cJSON_GetObjectItem(end, "line")->valueint;
+    d.col_end = cJSON_GetObjectItem(end, "character")->valueint;
+    d.uri = cJSON_GetStringValue(cJSON_GetObjectItem(root, "uri"));
+    diags.push_back(d);
+  }
+  cJSON_Delete(root);
+
+  assert(diags.size() == 3);
+  assert(diags[0].severity == 1 && diags[0].line_start == 10 && diags[0].col_start == 4);
+  assert(diags[1].severity == 2 && diags[1].line_start == 25);
+  assert(diags[2].severity == 3 && diags[2].line_start == 40);
+
+  // 2. Count errors and warnings
+  int errors = 0, warnings = 0;
+  for (const auto &d : diags) {
+    if (d.severity == 1) errors++;
+    else if (d.severity == 2) warnings++;
+  }
+  assert(errors == 1);
+  assert(warnings == 1);
+
+  // 3. Test diagnostic query at cursor line for hover tooltip
+  auto get_hover_diag = [&](int cursor_line) -> std::string {
+    std::string hover;
+    for (const auto &d : diags) {
+      if (cursor_line >= (int)d.line_start && cursor_line <= (int)d.line_end) {
+        std::string prefix = (d.severity == 1) ? "[Error] " : (d.severity == 2 ? "[Warning] " : "[Info] ");
+        if (!hover.empty()) hover += "\n";
+        hover += prefix + d.msg;
+      }
+    }
+    return hover;
+  };
+
+  assert(get_hover_diag(10) == "[Error] undefined variable 'foo'");
+  assert(get_hover_diag(25) == "[Warning] unused variable 'bar'");
+  assert(get_hover_diag(40) == "[Info] consider using const");
+  assert(get_hover_diag(99).empty());
+}
+REGISTER_TEST(test_lsp_diagnostics_overlay_and_counts);

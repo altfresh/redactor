@@ -1,0 +1,481 @@
+#include "test_common.hpp"
+#include "Basics/StrBuf.hpp"
+#include "Basics/TempStringBuf.hpp"
+#include "Redactor/Config.hpp"
+#include "Redactor/FileIcons.hpp"
+#include "Redactor/FileTree.hpp"
+#include "LSP/JsonWriter.hpp"
+#include "LSP/JsonReader.hpp"
+#include "Structures/StringTable.hpp"
+#include "TextEngine/FoldDetector.hpp"
+#include "Basics/CmdBuf.hpp"
+#include "Redactor/ClaudeBridge.hpp"
+#include "Redactor/LlmService.hpp"
+#include "Terminal/VtWindow.hpp"
+#include "Basics/FS.hpp"
+#include "Basics/Utf8.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "cJSON.h"
+#include <cassert>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+void test_strbuf()
+{
+  // Test basic creation and additions
+  StrBuf buf = StrBuf::Create(16);
+  assert(buf.capacity == 16);
+  assert(buf.size == 0);
+
+  std::string_view s1 = buf.AddStr("abc");
+  assert(s1 == "abc");
+  assert(buf.size == 4); // "abc" + null terminator
+  assert(buf.data[3] == 0);
+  assert(std::string_view((char*)buf.data, 3) == "abc");
+
+  std::string_view s2 = buf.AddStr("defg");
+  assert(s2 == "defg");
+  assert(buf.size == 9); // "abc\0" + "defg\0"
+  assert(buf.data[8] == 0);
+  assert(std::string_view((char*)buf.data + 4, 4) == "defg");
+
+  // Verify that subsequent strings are correctly null-terminated and do not overwrite each other's null terminators
+  assert(buf.data[3] == 0); 
+  assert(buf.data[8] == 0);
+
+  // Test AddFormat
+  std::string_view s3 = buf.AddFormat("x=%d", 42);
+  assert(s3 == "x=42");
+  assert(buf.size == 14); // 9 + 5 ("x=42\0")
+  assert(buf.data[13] == 0);
+  assert(buf.data[8] == 0); // Previous string's null terminator remains untouched!
+
+  // Test overflow handling
+  try {
+    // 14 + 3 ("hi\0") = 17 > 16. Should throw.
+    buf.AddStr("hi");
+    assert(false && "Should have thrown runtime_error on overflow");
+  } catch (const std::runtime_error& e) {
+    // Passed overflow check
+  }
+
+  buf.Destroy();
+}
+REGISTER_TEST(test_strbuf);
+
+void test_temp_string_buf()
+{
+  // Test normal size string
+  TempStringBuf normal("hello");
+  assert(std::string_view(normal.c_str()) == "hello");
+
+  // Test limit size string (511 chars + null)
+  std::string limit_str(511, 'a');
+  TempStringBuf limit_buf(limit_str);
+  assert(std::string_view(limit_buf.c_str()) == limit_str);
+
+  // Test overflow string (512 chars)
+  try {
+    std::string overflow_str(512, 'b');
+    TempStringBuf overflow_buf(overflow_str);
+    assert(false && "Should have thrown runtime_error on TempStringBuf overflow");
+  } catch (const std::runtime_error& e) {
+    // Passed TempStringBuf overflow check
+  }
+}
+REGISTER_TEST(test_temp_string_buf);
+
+void test_parse_hex()
+{
+  // Valid hex codes
+  auto c1 = Config::ParseHex("#FFFFFF");
+  assert(c1.has_value());
+  assert(*c1 == 0xFFFFFFFF);
+
+  auto c2 = Config::ParseHex("#123456");
+  assert(c2.has_value());
+  assert(*c2 == 0x123456FF);
+
+  // Invalid prefix
+  auto c3 = Config::ParseHex("1234567");
+  assert(!c3.has_value());
+
+  // Invalid length
+  auto c4 = Config::ParseHex("#12345");
+  assert(!c4.has_value());
+
+  auto c5 = Config::ParseHex("#1234567");
+  assert(!c5.has_value());
+
+  // Invalid characters
+  auto c6 = Config::ParseHex("#12345G");
+  assert(!c6.has_value());
+
+  // Test safety against non-null-terminated string_view slicing
+  char text[] = "#1234567"; // 8 chars + null
+  std::string_view slice(text, 7); // "#123456"
+  auto c7 = Config::ParseHex(slice);
+  assert(c7.has_value());
+  assert(*c7 == 0x123456FF); // parsed "#123456", ignored "7"
+}
+REGISTER_TEST(test_parse_hex);
+
+void test_file_icons()
+{
+  auto dir_open = GetFileIcon("my_dir", true, true);
+  assert(dir_open.icon_id == "img.icons.open_dir");
+  assert(dir_open.color == 0xE8B84BFF);
+
+  auto dir_closed = GetFileIcon("my_dir", true, false);
+  assert(dir_closed.icon_id == "img.icons.open_dir");
+  assert(dir_closed.color == 0xD6A838FF);
+
+  auto cpp_icon = GetFileIcon("main.cpp", false);
+  assert(cpp_icon.icon_id == "img.icons.open_file");
+  assert(cpp_icon.color == 0x5C9CD6FF);
+
+  auto hpp_icon = GetFileIcon("header.hpp", false);
+  assert(hpp_icon.color == 0x9B59B6FF);
+
+  auto ts_icon = GetFileIcon("app.ts", false);
+  assert(ts_icon.color == 0x3178C6FF);
+
+  auto md_icon = GetFileIcon("README.md", false);
+  assert(md_icon.color == 0x42A5F5FF);
+
+  auto txt_icon = GetFileIcon("notes.txt", false);
+  assert(txt_icon.color == 0xCCCCCCFF);
+
+  auto db_icon = GetFileIcon("data.db", false);
+  assert(db_icon.icon_id == "img.icons.sqlite");
+  assert(db_icon.color == 0x4CAF50FF);
+
+  auto sqlite_icon = GetFileIcon("mydb.sqlite3", false);
+  assert(sqlite_icon.icon_id == "img.icons.sqlite");
+  assert(sqlite_icon.color == 0x4CAF50FF);
+
+  auto unknown_icon = GetFileIcon("binary.bin", false);
+  assert(unknown_icon.color == 0xAAAAAAFF);
+}
+REGISTER_TEST(test_file_icons);
+
+void test_treeview_drag_and_drop()
+{
+  std::filesystem::path temp_dir = std::filesystem::temp_directory_path() / "redactor_dnd_test";
+  std::filesystem::remove_all(temp_dir);
+  std::filesystem::create_directories(temp_dir / "folder_a");
+  std::filesystem::create_directories(temp_dir / "folder_b");
+
+  std::ofstream(temp_dir / "folder_a" / "item.txt") << "drag test";
+
+  FileTree tree(temp_dir.string());
+  assert(tree.GetRoot() != nullptr);
+
+  // Move item.txt from folder_a into folder_b
+  std::string src_file = (temp_dir / "folder_a" / "item.txt").string();
+  std::string dst_dir = (temp_dir / "folder_b").string();
+
+  bool moved = tree.MovePath(src_file, dst_dir);
+  assert(moved);
+  assert(std::filesystem::exists(temp_dir / "folder_b" / "item.txt"));
+  assert(!std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
+
+  std::filesystem::remove_all(temp_dir);
+}
+REGISTER_TEST(test_treeview_drag_and_drop);
+
+void test_json_writer_and_reader()
+{
+  // 1. Write structured JSON
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("title").String("Redactor IDE");
+    writer.Key("version").Number(1.2);
+    writer.Key("active").Bool(true);
+    writer.Key("empty").Null();
+    writer.Key("tags").BeginArray();
+      writer.String("editor");
+      writer.String("cpp");
+    writer.EndArray();
+    writer.Key("nested").BeginObject();
+      writer.Key("inner").Number(42);
+    writer.EndObject();
+  writer.EndObject();
+
+  std::string json_str = writer.ToString();
+  assert(!json_str.empty());
+
+  // 2. Read with JsonReader
+  cJSON *parsed = cJSON_Parse(json_str.c_str());
+  assert(parsed != nullptr);
+
+  std::vector<std::string> errors;
+  JsonReader reader(parsed, errors);
+
+  std::string title;
+  reader.Key("title").GetString(title);
+  assert(title == "Redactor IDE");
+
+  double ver = 0;
+  reader.Key("version").GetNumber(ver);
+  assert(ver == 1.2);
+
+  bool act = false;
+  reader.Key("active").GetBool(act);
+  assert(act == true);
+
+  std::vector<std::string> tags;
+  reader.Key("tags").GetArray([&](JsonReader item) {
+    std::string tag;
+    item.GetString(tag);
+    tags.push_back(tag);
+    return false;
+  });
+  assert(tags.size() == 2);
+  assert(tags[0] == "editor");
+  assert(tags[1] == "cpp");
+
+  double inner_val = 0;
+  reader.Key("nested").Key("inner").GetNumber(inner_val);
+  assert(inner_val == 42);
+
+  // 3. Error reporting for missing key
+  reader.Key("nonexistent").GetString(title);
+  assert(errors.size() > 0);
+
+  cJSON_Delete(parsed);
+}
+REGISTER_TEST(test_json_writer_and_reader);
+
+void test_structures_and_fold_detection()
+{
+  // 1. Test CSV Parsing in StringTable
+  std::string csv_data = "Name,Age,Role\nAlice,30,Engineer\nBob,25,Designer\nCharlie,35,Manager";
+  StringTable table = ParseCsv(csv_data);
+  assert(table.rows == 4);
+  assert(table.cols == 3);
+  assert(table.Get(0, 0) == "Name");
+  assert(table.Get(1, 0) == "Age");
+  assert(table.Get(2, 0) == "Role");
+  assert(table.Get(0, 1) == "Alice");
+  assert(table.Get(1, 1) == "30");
+  assert(table.Get(2, 1) == "Engineer");
+  assert(table.Get(0, 3) == "Charlie");
+
+  // Out of bounds safety
+  assert(table.Get(10, 10) == "");
+
+  // 2. Test Fold Detection (C++ braces)
+  Buffer cpp_buf;
+  cpp_buf.Insert({0, 0}, "void testFunction() {\n    int a = 1;\n    int b = 2;\n    return a + b;\n}\n\nvoid second() {\n    int c = 3;\n}\n");
+  auto cpp_folds = DetectFoldRanges(cpp_buf);
+  assert(cpp_folds.size() >= 2);
+  assert(cpp_folds[0].start_line == 0);
+  assert(cpp_folds[0].end_line == 4);
+  assert(cpp_folds[0].Contains(2));
+
+  // 3. Test Fold Detection (Markdown headings)
+  Buffer md_buf;
+  md_buf.Insert({0, 0}, "# Header 1\nLine 1\nLine 2\n\n## Header 2\nLine 3\nLine 4\n");
+  auto md_folds = DetectFoldRanges(md_buf);
+  assert(!md_folds.empty());
+}
+REGISTER_TEST(test_structures_and_fold_detection);
+
+void test_critical_fixes()
+{
+  // 1. Buffer move assignment frees old memory (no leak / no crash)
+  {
+    Buffer b1;
+    b1.Insert({0, 0}, "Hello World\nLine 2\nLine 3");
+    assert(b1.line_count == 3);
+
+    Buffer b2;
+    b2.Insert({0, 0}, "Replaced content");
+    assert(b2.line_count == 1);
+
+    // Move-assign b2 into b1. Old b1 lines must be freed, not leaked.
+    b1 = std::move(b2);
+    assert(b1.line_count == 1);
+    assert(b1.GetRange(b1.GetWholeRange()) == "Replaced content");
+    assert(b2.lines == nullptr);
+    assert(b2.line_count == 0);
+  }
+
+  // 2. UTF-8 malformed continuation bytes produce replacement character
+  {
+    // Valid 2-byte sequence: é (U+00E9) = 0xC3 0xA9
+    const char valid2[] = {(char)0xC3, (char)0xA9, 0};
+    std::string_view sv2(valid2, 2);
+    Rune r2 = Utf8::Next(sv2);
+    assert(r2 == 0xE9); // é
+
+    // Invalid 2-byte: leading byte says 2 bytes but second byte is not continuation
+    const char invalid2[] = {(char)0xC3, (char)0x20, 0};
+    std::string_view sv2i(invalid2, 2);
+    Rune r2i = Utf8::Next(sv2i);
+    assert(r2i == 0xFFFD); // replacement character
+
+    // Invalid 3-byte: first continuation byte is wrong
+    const char invalid3[] = {(char)0xE4, (char)0x20, (char)0x80, 0};
+    std::string_view sv3i(invalid3, 3);
+    Rune r3i = Utf8::Next(sv3i);
+    assert(r3i == 0xFFFD);
+
+    // Invalid 4-byte: third continuation byte is wrong
+    const char invalid4[] = {(char)0xF0, (char)0x9F, (char)0x20, (char)0x80, 0};
+    std::string_view sv4i(invalid4, 4);
+    Rune r4i = Utf8::Next(sv4i);
+    assert(r4i == 0xFFFD);
+
+    // Byte classified as cl=0 (invalid lead byte 0x80-0xBF range)
+    const char invalid_lead[] = {(char)0x80, 0};
+    std::string_view sv_lead(invalid_lead, 1);
+    Rune r_lead = Utf8::Next(sv_lead);
+    assert(r_lead == 0); // cl=0 returns 0
+  }
+
+  // 3. CmdBuf bounds validation: oversized size field triggers exception
+  {
+    CmdBuf buf;
+    buf.PutCmd("hello");
+    buf.PutStr("world");
+    buf.PutInt(42);
+
+    CmdBufRead reader(buf);
+
+    // Normal reads should work fine
+    auto cmd = reader.GetCmd();
+    assert(cmd == "hello");
+    auto str = reader.GetStr();
+    assert(str == "world");
+    auto val = reader.GetInt();
+    assert(val == 42);
+    assert(!reader.HasCmd());
+
+    // Now craft a buffer with an oversized size field
+    CmdBuf bad_buf;
+    bad_buf.data.resize(sizeof(I64) * 2);
+    I64 type_cmd = 1; // ITEM_CMD
+    I64 huge_size = 999999;
+    memcpy(bad_buf.data.data(), &type_cmd, sizeof(I64));
+    memcpy(bad_buf.data.data() + sizeof(I64), &huge_size, sizeof(I64));
+
+    CmdBufRead bad_reader(bad_buf);
+    bool caught = false;
+    try {
+      bad_reader.GetCmd();
+    } catch (const std::runtime_error &e) {
+      caught = true;
+      assert(std::string(e.what()).find("out of bounds") != std::string::npos);
+    }
+    assert(caught);
+  }
+
+  // 4. LlmService double-stop does not crash
+  {
+    LlmService service;
+    LlmConfig cfg;
+    cfg.enabled = true;
+    cfg.provider = "ollama";
+    cfg.endpoint = "http://localhost:99999/api/generate"; // non-connectable
+    cfg.model = "test";
+    cfg.max_tokens = 16;
+    cfg.temperature = 0.0f;
+
+    service.Init(cfg);
+    service.Stop();
+    service.Stop(); // second stop must not crash or deadlock
+  }
+
+  // 5. ClaudeBridge JSON escaping: paths with special chars produce valid JSON
+  {
+    ClaudeBridge bridge;
+    bridge.workspace_dir = "/tmp/test";
+
+    // Path with quotes and backslashes
+    std::string tricky_path = "C:\\Users\\test\\file \"name\".txt";
+    std::string result = bridge.ToolOpenFile(tricky_path, 0, 0);
+
+    cJSON *parsed = cJSON_Parse(result.c_str());
+    assert(parsed != nullptr); // Must be valid JSON
+    cJSON *path_item = cJSON_GetObjectItem(parsed, "path");
+    assert(path_item != nullptr && cJSON_IsString(path_item));
+    assert(std::string(path_item->valuestring) == tricky_path); // roundtrip
+    cJSON_Delete(parsed);
+
+    // Path with unicode
+    std::string unicode_path = "/home/用户/документы/file.txt";
+    result = bridge.ToolSaveDocument(unicode_path);
+    parsed = cJSON_Parse(result.c_str());
+    assert(parsed != nullptr);
+    path_item = cJSON_GetObjectItem(parsed, "path");
+    assert(path_item != nullptr && cJSON_IsString(path_item));
+    assert(std::string(path_item->valuestring) == unicode_path);
+    cJSON_Delete(parsed);
+  }
+
+  // 6. FS: reading nonexistent file returns nullopt (ftell safety)
+  {
+    auto result = FS::ReadRawFile("/nonexistent_path_12345/file.bin");
+    assert(!result.has_value());
+
+    auto result_str = FS::ReadRawFileString("/nonexistent_path_12345/file.txt");
+    assert(!result_str.has_value());
+  }
+
+  // 7. Buffer: empty buffer SanitizeCursor returns {0,0}
+  {
+    Buffer empty_buf;
+    BufferCurs sanitized = empty_buf.SanitizeCursor({5, 10});
+    assert(sanitized.line == 0);
+    assert(sanitized.column == 0);
+  }
+
+  // 8. Buffer: GetEndCursor on empty buffer returns {0,0} instead of crashing
+  {
+    Buffer empty_buf;
+    BufferCurs end = empty_buf.GetEndCursor();
+    assert(end.line == 0);
+    assert(end.column == 0);
+
+    // Non-empty buffer still works normally
+    Buffer buf;
+    buf.Insert({0, 0}, "Hello\nWorld");
+    BufferCurs end2 = buf.GetEndCursor();
+    assert(end2.line == 1);
+    assert(end2.column == 5); // "World" is 5 bytes
+  }
+
+  // 9. VtWindow: out-of-bounds cursor doesn't crash
+  {
+    VtWindow vt(10, 5);
+    // Write text normally
+    std::string s = "AB";
+    vt.Write({(U8*)s.data(), s.size()});
+    assert(vt.screen[0].rune == 'A');
+    assert(vt.screen[1].rune == 'B');
+
+    // Move cursor way out of bounds via CSI, should be clamped
+    std::string move_oob = "\x1b[999;999H";
+    vt.Write({(U8*)move_oob.data(), move_oob.size()});
+    assert(vt.cursor.x <= 9);
+    assert(vt.cursor.y <= 4);
+  }
+
+  // 10. VtWindow: CSI parameters are capped to prevent overflow
+  {
+    VtWindow vt(10, 5);
+    // Send absurdly large cursor position CSI sequence
+    std::string huge_param = "\x1b[99999999;99999999H";
+    vt.Write({(U8*)huge_param.data(), huge_param.size()});
+    // Should be capped and clamped, not overflow
+    assert(vt.cursor.x >= 0 && vt.cursor.x < vt.screen_size.x);
+    assert(vt.cursor.y >= 0 && vt.cursor.y < vt.screen_size.y);
+  }
+}
+REGISTER_TEST(test_critical_fixes);

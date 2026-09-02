@@ -10,10 +10,15 @@ void EditorController::SetResources(ResourcePack &res)
   this->res = &res;
 }
 
+void EditorController::SetExtensionRegistry(ExtensionRegistry &registry)
+{
+  this->ext_registry = &registry;
+}
+
 void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path)
 {
   if (path.empty()) {
-    editors.push_back(std::make_unique<Editor>(lsp, hl, *res));
+    editors.push_back(std::make_unique<Editor>(lsp, hl, *res, *ext_registry));
   } else {
     std::error_code ec;
     std::filesystem::path abs_target = std::filesystem::absolute(path, ec);
@@ -31,10 +36,10 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
       i++;
     }
 
-    auto editor = std::make_unique<Editor>(lsp, hl, *res, path);
+    auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path);
     if (this->crash_recovery) {
       if (auto unsaved = this->crash_recovery->LoadBuffer(std::string(path))) {
-        editor = std::make_unique<Editor>(lsp, hl, *res, path, unsaved->contents);
+        editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path, unsaved->contents);
         editor->cursor_a = {unsaved->cursor_line, unsaved->cursor_col};
         editor->cursor_b = editor->cursor_a;
         editor->is_dirty = true;
@@ -56,7 +61,7 @@ void EditorController::OpenHome(LspService &lsp, HighlightScopes &hl)
       return;
     }
   }
-  auto editor = std::make_unique<Editor>(lsp, hl, *res);
+  auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry);
   editor->is_home = true;
   editor->file_target.is_file = false;
   editor->file_target.filename = "Home";
@@ -72,7 +77,7 @@ void EditorController::OpenSettings(LspService &lsp, HighlightScopes &hl)
       return;
     }
   }
-  auto editor = std::make_unique<Editor>(lsp, hl, *res);
+  auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry);
   editor->is_settings = true;
   editor->file_target.is_file = false;
   editor->file_target.filename = "Settings";
@@ -121,7 +126,7 @@ void EditorController::SaveAs(IZ tab_index, std::string_view filename)
 
     std::string contents = buf.GetRange(buf.GetWholeRange());
 
-    editors[tab_index].reset(new Editor(lsp, hl, *res, filename, contents));
+    editors[tab_index].reset(new Editor(lsp, hl, *res, *ext_registry, filename, contents));
     bool saved = editors[tab_index]->Save();
     editors[tab_index]->Focus();
     if (saved && this->crash_recovery) {

@@ -899,7 +899,7 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
             try {
               auto diff = DiffParse(diff_str);
               auto [buf, ds] = DiffVisualize(diff);
-              auto diff_editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack);
+              auto diff_editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack, redactor.ext_registry);
               diff_editor->is_diff = true;
               diff_editor->buffer = std::move(buf);
               diff_editor->diff_segments = ds;

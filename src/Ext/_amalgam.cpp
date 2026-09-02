@@ -1,3 +1,5 @@
 #include "Extension.cpp"
 #include "Treesitter.cpp"
 #include "HighlightScopes.cpp"
+#include "ExtensionRegistry.cpp"
+#include "TreeSitterExtension.cpp"

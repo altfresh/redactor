@@ -220,7 +220,18 @@ else()
 endif()
 
 add_executable(unit_tests
-  tests/unit_tests.cpp
+  tests/main_test.cpp
+  tests/test_buffer.cpp
+  tests/test_editor.cpp
+  tests/test_lsp.cpp
+  tests/test_terminal.cpp
+  tests/test_git.cpp
+  tests/test_search.cpp
+  tests/test_crash_recovery.cpp
+  tests/test_claude_bridge.cpp
+  tests/test_llm_service.cpp
+  tests/test_markdown_and_ext.cpp
+  tests/test_basics_and_structures.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -230,9 +241,12 @@ add_executable(unit_tests
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
   src/Ext/Treesitter.cpp
+  src/Ext/ExtensionRegistry.cpp
+  src/Ext/TreeSitterExtension.cpp
   src/Gfx/Graphics.cpp
   src/Gfx/ResourcePack.cpp
   src/Gfx/ScreenCache.cpp
+  src/Redactor/Config.cpp
   src/Redactor/FileTree.cpp
   src/Redactor/GitService.cpp
   src/Terminal/TermColor.cpp

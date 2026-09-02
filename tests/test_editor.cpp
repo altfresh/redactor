@@ -1,0 +1,316 @@
+#include "test_common.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "TextEngine/TxtActionLog.hpp"
+#include "UI/TextInput.hpp"
+#include <cassert>
+#include <string>
+#include <vector>
+#include <optional>
+
+void test_redo()
+{
+  Buffer buf;
+  TxtActionLog log;
+
+  auto apply_action = [&](TxtAction a) {
+    if (a.type == TxtAction::Type::INSERT) {
+      buf.Insert(a.range.from, a.txt);
+    } else {
+      buf.Remove(a.range);
+    }
+  };
+
+  // 1. Single action undo & redo
+  log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {{0, 0}, {0, 0}}, "Hello"});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello");
+
+  log.Undo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "");
+
+  log.Redo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello");
+
+  // 2. Multi-step batch undo & redo
+  log.NewBatch();
+  log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {{0, 5}, {0, 5}}, " World"});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World");
+
+  log.NewBatch();
+  log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {{0, 11}, {0, 11}}, "!"});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World!");
+
+  // Undo "!"
+  log.Undo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World");
+
+  // Undo " World"
+  log.Undo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello");
+
+  // Redo " World"
+  log.Redo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World");
+
+  // Redo "!"
+  log.Redo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World!");
+
+  // 3. New action invalidates redo stack
+  log.Undo(apply_action); // undid "!" -> "Hello World"
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World");
+  assert(!log.redo_stack.empty());
+
+  log.NewBatch();
+  log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {{0, 11}, {0, 11}}, "!!!"});
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World!!!");
+  assert(log.redo_stack.empty()); // Redo stack was cleared
+
+  // Redo now does nothing
+  log.Redo(apply_action);
+  assert(buf.GetRange(buf.GetWholeRange()) == "Hello World!!!");
+}
+REGISTER_TEST(test_redo);
+
+void test_text_input()
+{
+  TextInput input;
+  input.focused = true;
+
+  // 1. Text input typing
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_TEXT_INPUT;
+  ev.text.text = "hello";
+  bool handled = input.HandleEvent(ev);
+  assert(handled);
+  assert(input.buf == "hello");
+  assert(input.cursor == 5);
+
+  // 2. Cursor navigation: Left arrow
+  ev.type = SDL_EVENT_KEY_DOWN;
+  ev.key.key = SDLK_LEFT;
+  ev.key.mod = 0;
+  input.HandleEvent(ev);
+  assert(input.cursor == 4);
+
+  // 3. Home / End keys
+  ev.key.key = SDLK_HOME;
+  input.HandleEvent(ev);
+  assert(input.cursor == 0);
+
+  ev.key.key = SDLK_END;
+  input.HandleEvent(ev);
+  assert(input.cursor == 5);
+
+  // 4. Backspace
+  ev.key.key = SDLK_BACKSPACE;
+  input.HandleEvent(ev);
+  assert(input.buf == "hell");
+  assert(input.cursor == 4);
+
+  // 5. Select all and typing over selection replaces it
+  input.sel_start = 0;
+  input.cursor = 4;
+
+  ev.type = SDL_EVENT_TEXT_INPUT;
+  ev.text.text = "test";
+  input.HandleEvent(ev);
+  assert(input.buf == "test");
+  assert(input.cursor == 4);
+  assert(input.sel_start == (size_t)-1);
+
+  // 6. Delete with selection
+  input.sel_start = 1;
+  input.cursor = 3; // selecting "es" in "test"
+  ev.type = SDL_EVENT_KEY_DOWN;
+  ev.key.key = SDLK_BACKSPACE;
+  ev.key.mod = 0;
+  input.HandleEvent(ev);
+  assert(input.buf == "tt");
+  assert(input.cursor == 1);
+  assert(input.sel_start == (size_t)-1);
+}
+REGISTER_TEST(test_text_input);
+
+void test_auto_closing_and_bracket_matching()
+{
+  // 1. Bracket matching algorithm test
+  auto find_matching_bracket = [](const Buffer &buffer, BufferCurs pos) -> std::pair<std::optional<BufferCurs>, std::optional<BufferCurs>> {
+    if (pos.line < 0 || pos.line >= (int)buffer.line_count) return { std::nullopt, std::nullopt };
+    const auto &line = buffer.lines[pos.line];
+    if (line.size == 0) return { std::nullopt, std::nullopt };
+
+    int check_col = -1;
+    char ch = 0;
+    if (pos.column < (int)line.size) {
+      char c = line.data[pos.column];
+      if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}') {
+        check_col = pos.column;
+        ch = c;
+      }
+    }
+    if (check_col == -1 && pos.column > 0 && pos.column - 1 < (int)line.size) {
+      char c = line.data[pos.column - 1];
+      if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}') {
+        check_col = pos.column - 1;
+        ch = c;
+      }
+    }
+    if (check_col == -1) return { std::nullopt, std::nullopt };
+
+    bool forward = (ch == '(' || ch == '[' || ch == '{');
+    char open_ch = ch;
+    char close_ch = 0;
+    if (ch == '(') close_ch = ')';
+    else if (ch == ')') { open_ch = ')'; close_ch = '('; }
+    else if (ch == '[') close_ch = ']';
+    else if (ch == ']') { open_ch = ']'; close_ch = '['; }
+    else if (ch == '{') close_ch = '}';
+    else if (ch == '}') { open_ch = '}'; close_ch = '{'; }
+
+    int depth = 0;
+    if (forward) {
+      for (int l = pos.line; l < (int)buffer.line_count; l++) {
+        const auto &cur_line = buffer.lines[l];
+        int start_c = (l == pos.line) ? check_col : 0;
+        for (int c = start_c; c < (int)cur_line.size; c++) {
+          char cur = cur_line.data[c];
+          if (cur == open_ch) depth++;
+          else if (cur == close_ch) {
+            depth--;
+            if (depth == 0) return { BufferCurs{ pos.line, check_col }, BufferCurs{ l, c } };
+          }
+        }
+      }
+    } else {
+      for (int l = pos.line; l >= 0; l--) {
+        const auto &cur_line = buffer.lines[l];
+        int start_c = (l == pos.line) ? check_col : (int)cur_line.size - 1;
+        for (int c = start_c; c >= 0; c--) {
+          char cur = cur_line.data[c];
+          if (cur == open_ch) depth++;
+          else if (cur == close_ch) {
+            depth--;
+            if (depth == 0) return { BufferCurs{ pos.line, check_col }, BufferCurs{ l, c } };
+          }
+        }
+      }
+    }
+    return { std::nullopt, std::nullopt };
+  };
+
+  Buffer buf;
+  buf.Insert({0, 0}, "void foo(int x, int y) { return [1, 2]; }");
+
+  // Matching parentheses ()
+  auto [p_open, p_close] = find_matching_bracket(buf, {0, 8}); // '(' at col 8
+  assert(p_open.has_value() && p_close.has_value());
+  assert(p_open->column == 8 && p_close->column == 22);
+
+  // Matching backward from ')'
+  auto [p_close_rev, p_open_rev] = find_matching_bracket(buf, {0, 23}); // cursor right after ')'
+  assert(p_close_rev.has_value() && p_open_rev.has_value());
+  assert(p_close_rev->column == 22 && p_open_rev->column == 8);
+
+  // Matching braces {}
+  auto [b_open, b_close] = find_matching_bracket(buf, {0, 24}); // '{' at col 24
+  assert(b_open.has_value() && b_close.has_value());
+  assert(b_open->column == 24 && b_close->column == 40);
+
+  // 2. Selection Wrapping
+  Buffer wrap_buf;
+  wrap_buf.Insert({0, 0}, "hello world");
+  BufferRange sel = { {0, 6}, {0, 11} }; // "world"
+  std::string sel_text = wrap_buf.GetRange(sel);
+  std::string wrapped = "(" + sel_text + ")";
+  wrap_buf.Remove(sel);
+  wrap_buf.Insert(sel.from, wrapped);
+  assert(wrap_buf.GetRange(wrap_buf.GetWholeRange()) == "hello (world)");
+
+  // 3. Smart Pair Backspace
+  Buffer pair_buf;
+  pair_buf.Insert({0, 0}, "()");
+  // Cursor between '(' and ')' at (0, 1)
+  char prev_ch = pair_buf.lines[0].data[0];
+  char next_ch = pair_buf.lines[0].data[1];
+  assert(prev_ch == '(' && next_ch == ')');
+  pair_buf.Remove({ {0, 0}, {0, 2} });
+  assert(pair_buf.GetRange(pair_buf.GetWholeRange()) == "");
+}
+REGISTER_TEST(test_auto_closing_and_bracket_matching);
+
+void test_navigation_history_stack()
+{
+  struct NavLoc {
+    std::string path;
+    int line;
+    int col;
+    bool operator==(const NavLoc &o) const {
+      return path == o.path && line == o.line && col == o.col;
+    }
+  };
+
+  struct NavStack {
+    std::vector<NavLoc> back_stack;
+    std::vector<NavLoc> fwd_stack;
+
+    void Push(const NavLoc &loc) {
+      if (!back_stack.empty() && back_stack.back() == loc) return;
+      back_stack.push_back(loc);
+      fwd_stack.clear();
+    }
+
+    std::optional<NavLoc> Back(const NavLoc &current) {
+      if (back_stack.empty()) return std::nullopt;
+      fwd_stack.push_back(current);
+      NavLoc top = back_stack.back();
+      back_stack.pop_back();
+      return top;
+    }
+
+    std::optional<NavLoc> Forward(const NavLoc &current) {
+      if (fwd_stack.empty()) return std::nullopt;
+      back_stack.push_back(current);
+      NavLoc top = fwd_stack.back();
+      fwd_stack.pop_back();
+      return top;
+    }
+  };
+
+  NavStack stack;
+  NavLoc loc1 = {"src/main.cpp", 10, 5};
+  NavLoc loc2 = {"src/utils.hpp", 50, 0};
+  NavLoc loc3 = {"src/config.cpp", 120, 8};
+
+  stack.Push(loc1);
+  // Duplicate push should be ignored
+  stack.Push(loc1);
+  assert(stack.back_stack.size() == 1);
+
+  // Jump from loc1 to loc2
+  stack.Push(loc2);
+  assert(stack.back_stack.size() == 2);
+
+  // Jump from loc2 to loc3
+  stack.Push(loc3);
+  assert(stack.back_stack.size() == 3);
+
+  // Navigate Back (from loc3 to loc2)
+  auto b1 = stack.Back(loc3);
+  assert(b1.has_value() && *b1 == loc3);
+  assert(stack.fwd_stack.size() == 1);
+
+  // Navigate Back again (to loc2)
+  auto b2 = stack.Back(loc2);
+  assert(b2.has_value() && *b2 == loc2);
+  assert(stack.fwd_stack.size() == 2);
+
+  // Navigate Forward (back to loc3)
+  auto f1 = stack.Forward(loc1);
+  assert(f1.has_value() && *f1 == loc2);
+
+  // Pushing a new location clears forward stack
+  NavLoc loc4 = {"src/new_file.cpp", 1, 0};
+  stack.Push(loc4);
+  assert(stack.fwd_stack.empty());
+}
+REGISTER_TEST(test_navigation_history_stack);
