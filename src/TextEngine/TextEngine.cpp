@@ -574,6 +574,20 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       SDL_itoa(l + 1, line_num_buf, 10);
       DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
 
+      // Draw git diff change indicator in gutter
+      if (this->gutter_diffs && l >= 0 && l < (I32)this->gutter_diffs->size()) {
+        GutterDiffKind kind = (*this->gutter_diffs)[l];
+        F32 strip_x = this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
+        F32 strip_w = 3.0f;
+        if (kind == GutterDiffKind::ADDED) {
+          gfx.AddRect(0x28A745FF, {strip_x, y, strip_w, h});
+        } else if (kind == GutterDiffKind::MODIFIED) {
+          gfx.AddRect(0x007ACCFF, {strip_x, y, strip_w, h});
+        } else if (kind == GutterDiffKind::DELETED) {
+          gfx.AddRect(0xE5534BFF, {strip_x - 1, y, strip_w + 2, 3});
+        }
+      }
+
       // Draw fold chevron if this line starts a foldable block
       if (IsFoldStart(*this, l)) {
         bool is_folded = fold_ranges && folded_lines && folded_lines->count(l);
@@ -603,6 +617,21 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         SDL_itoa(row.logical_line + 1, line_num_buf, 10);
 
         DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
+
+        // Draw git diff change indicator in gutter
+        if (this->gutter_diffs && row.logical_line >= 0 && row.logical_line < (I32)this->gutter_diffs->size()) {
+          GutterDiffKind kind = (*this->gutter_diffs)[row.logical_line];
+          F32 strip_x = this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
+          F32 strip_w = 3.0f;
+          if (kind == GutterDiffKind::ADDED) {
+            gfx.AddRect(0x28A745FF, {strip_x, y, strip_w, h});
+          } else if (kind == GutterDiffKind::MODIFIED) {
+            gfx.AddRect(0x007ACCFF, {strip_x, y, strip_w, h});
+          } else if (kind == GutterDiffKind::DELETED) {
+            gfx.AddRect(0xE5534BFF, {strip_x - 1, y, strip_w + 2, 3});
+          }
+        }
+
         last_drawn_line = row.logical_line;
       }
     }

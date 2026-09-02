@@ -177,6 +177,9 @@ bool Redactor::HandleGitCommitEvent(SDL_Event &event)
             this->git.commit_buf.buf.clear();
             this->git.commit_buf.cursor = 0;
             this->git.commit_input_active = false;
+            for (auto &ed : this->editor_controller.editors) {
+              if (ed) ed->RefreshGitBaseline();
+            }
           } else {
             this->error_view.Error("Git commit failed", "Could not create commit. Check staged files.");
           }

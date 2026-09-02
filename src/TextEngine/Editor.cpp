@@ -17,6 +17,7 @@
 #include "Doctor/Doctor.hpp"
 #include "TextEngine/TxtActionLog.hpp"
 #include "TextEngine/FoldDetector.hpp"
+#include "Redactor/GitService.hpp"
 #include <cctype>
 #include <chrono>
 #include <stdexcept>
@@ -125,6 +126,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .matching_bracket_a = mb_a,
     .matching_bracket_b = mb_b,
     .diagnostics = lsp ? &lsp->diagnostics : nullptr,
+    .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
   };
 
   return view;
@@ -150,6 +152,8 @@ auto _EdInvalidateSrc(Editor &editor) -> void
 {
   editor.ts.Reparse(editor.hl, editor.buffer);
   editor.is_dirty = true;
+  editor.gutter_diff_dirty = true;
+  editor.last_edit_time = SDL_GetTicks();
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
@@ -542,6 +546,8 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, std::str
     }
     is_dirty = false;
     enable_completions = false;
+    this->RefreshGitBaseline();
+    this->UpdateGutterDiff();
   }
 }
 
@@ -554,6 +560,12 @@ bool Editor::Save()
       return false;
     }
     this->is_dirty = false;
+    if (this->git_repo_root.empty()) {
+      this->git_baseline_text = buf;
+      this->has_git_baseline = true;
+    }
+    this->gutter_diff_dirty = true;
+    this->UpdateGutterDiff();
     return true;
   }
   return false;
@@ -1050,11 +1062,90 @@ void Editor::SetRect(Rect rect)
   this->rect = rect;
 }
 
+void Editor::RefreshGitBaseline()
+{
+  this->has_git_baseline = false;
+  this->git_baseline_text.clear();
+  this->git_repo_root.clear();
+  this->gutter_diff_dirty = true;
+
+  if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff) {
+    return;
+  }
+
+  std::filesystem::path file_p(this->file_target.filename);
+  std::string parent_dir = file_p.parent_path().string();
+  if (parent_dir.empty()) parent_dir = ".";
+
+  auto repo_opt = GitService::DetectRepo(parent_dir);
+  if (repo_opt.has_value()) {
+    this->git_repo_root = *repo_opt;
+    std::error_code ec;
+    std::string rel_p = std::filesystem::relative(file_p, this->git_repo_root, ec).string();
+    if (!ec && !rel_p.empty()) {
+      std::string cmd = "git -C \"" + this->git_repo_root + "\" show HEAD:\"" + rel_p + "\" 2>/dev/null";
+      std::array<char, 256> pipe_buf;
+      std::string head_content;
+      std::unique_ptr<FILE, int(*)(FILE*)> pipe(popen(cmd.c_str(), "r"), pclose);
+      if (pipe) {
+        while (fgets(pipe_buf.data(), pipe_buf.size(), pipe.get()) != nullptr) {
+          head_content += pipe_buf.data();
+        }
+      }
+      if (!head_content.empty()) {
+        this->git_baseline_text = std::move(head_content);
+        this->has_git_baseline = true;
+        return;
+      }
+    }
+  }
+
+  // Non-git or untracked: fallback to disk content if available
+  auto disk_str = FS::ReadRawFileString(this->file_target.filename);
+  if (disk_str.has_value()) {
+    this->git_baseline_text = *disk_str;
+    this->has_git_baseline = true;
+  }
+}
+
+void Editor::UpdateGutterDiff()
+{
+  if (this->is_diff || this->is_home || this->is_settings) {
+    this->gutter_diffs.clear();
+    return;
+  }
+
+  Uint64 now = SDL_GetTicks();
+  if (!this->gutter_diff_dirty && (now - this->last_gutter_diff_update_time < 2000)) {
+    return;
+  }
+
+  // Debounce rapid typing (200ms)
+  if (this->gutter_diff_dirty && (now - this->last_edit_time < 200) && this->last_gutter_diff_update_time != 0) {
+    return;
+  }
+
+  this->gutter_diff_dirty = false;
+  this->last_gutter_diff_update_time = now;
+
+  if (!this->has_git_baseline) {
+    this->RefreshGitBaseline();
+  }
+
+  if (this->has_git_baseline) {
+    std::string current_text = this->buffer.GetRange(this->buffer.GetWholeRange());
+    this->gutter_diffs = ComputeGutterDiff(this->git_baseline_text, current_text, this->buffer.line_count);
+  } else {
+    this->gutter_diffs.assign(this->buffer.line_count, GutterDiffKind::NONE);
+  }
+}
+
 void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 {
   if (this->table_view) {
     this->table_view->Draw(this->rect, gfx, resources);
   } else {
+    this->UpdateGutterDiff();
     view.scroll += (target_scroll - view.scroll) / 2.0f;
     view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
     auto vi = _EdGetViewInfo(*this);

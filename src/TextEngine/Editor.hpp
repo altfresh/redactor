@@ -61,6 +61,17 @@ struct Editor
   void ClearGhostText();
   bool AcceptGhostText();
 
+  // Live Git Diff Gutter Change Tracking
+  std::string                 git_baseline_text;
+  bool                        has_git_baseline = false;
+  std::string                 git_repo_root;
+  std::vector<GutterDiffKind> gutter_diffs;
+  bool                        gutter_diff_dirty = true;
+  Uint64                      last_gutter_diff_update_time = 0;
+
+  void RefreshGitBaseline();
+  void UpdateGutterDiff();
+
   TreeSitter ts;
   TreeSitter *ts_inline = nullptr; // non-null only for markdown files
   LspService &lsp_service;

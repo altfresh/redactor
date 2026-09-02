@@ -1,5 +1,6 @@
 #include "Diff.hpp"
 #include <stdexcept>
+#include <algorithm>
 
 struct Line
 {
@@ -301,4 +302,63 @@ auto DiffCompute(std::string_view text_a, std::string_view text_b, std::string_v
     return res;
   }
   return DiffParse(unified);
+}
+
+auto ComputeGutterDiff(std::string_view baseline_text, std::string_view current_text, size_t current_line_count) -> std::vector<GutterDiffKind>
+{
+  std::vector<GutterDiffKind> result(current_line_count, GutterDiffKind::NONE);
+  if (baseline_text == current_text || current_line_count == 0) {
+    return result;
+  }
+
+  DiffParsed diff = DiffCompute(baseline_text, current_text, "a", "b", 0);
+  for (const auto &hunk : diff.diff) {
+    IZ b_idx = hunk.line_from_b - 1;
+
+    size_t i = 0;
+    while (i < hunk.lines.size()) {
+      if (hunk.lines[i].kind == DiffLine::Kind::ORIGINAL) {
+        b_idx++;
+        i++;
+      } else {
+        size_t rem_count = 0;
+        size_t add_count = 0;
+        while (i < hunk.lines.size() && hunk.lines[i].kind != DiffLine::Kind::ORIGINAL) {
+          if (hunk.lines[i].kind == DiffLine::Kind::REMOVE) rem_count++;
+          else if (hunk.lines[i].kind == DiffLine::Kind::ADD) add_count++;
+          i++;
+        }
+
+        if (rem_count > 0 && add_count > 0) {
+          size_t mod_count = std::min(rem_count, add_count);
+          for (size_t m = 0; m < mod_count && (b_idx + (IZ)m) < (IZ)result.size(); m++) {
+            if (b_idx + (IZ)m >= 0) result[b_idx + m] = GutterDiffKind::MODIFIED;
+          }
+          for (size_t a = mod_count; a < add_count && (b_idx + (IZ)a) < (IZ)result.size(); a++) {
+            if (b_idx + (IZ)a >= 0) result[b_idx + a] = GutterDiffKind::ADDED;
+          }
+          if (rem_count > add_count && (b_idx + (IZ)add_count) < (IZ)result.size() && (b_idx + (IZ)add_count) >= 0) {
+            if (result[b_idx + add_count] == GutterDiffKind::NONE) {
+              result[b_idx + add_count] = GutterDiffKind::DELETED;
+            }
+          }
+          b_idx += add_count;
+        } else if (add_count > 0) {
+          for (size_t a = 0; a < add_count && (b_idx + (IZ)a) < (IZ)result.size(); a++) {
+            if (b_idx + (IZ)a >= 0) result[b_idx + a] = GutterDiffKind::ADDED;
+          }
+          b_idx += add_count;
+        } else if (rem_count > 0) {
+          IZ target_l = std::clamp<IZ>(b_idx, 0, (IZ)result.size() - 1);
+          if (target_l >= 0 && target_l < (IZ)result.size()) {
+            if (result[target_l] == GutterDiffKind::NONE) {
+              result[target_l] = GutterDiffKind::DELETED;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return result;
 }

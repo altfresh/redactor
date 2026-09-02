@@ -49,6 +49,15 @@ struct DiffParsed
   std::vector<DiffHunk> diff;
 };
 
+enum class GutterDiffKind : uint8_t
+{
+  NONE = 0,
+  ADDED,
+  MODIFIED,
+  DELETED,
+};
+
 auto DiffParse(std::string_view diff) -> DiffParsed;
 auto DiffComputeUnified(std::string_view text_a, std::string_view text_b, std::string_view file_a = "a", std::string_view file_b = "b", long ctxlen = 3) -> std::string;
 auto DiffCompute(std::string_view text_a, std::string_view text_b, std::string_view file_a = "a", std::string_view file_b = "b", long ctxlen = 3) -> DiffParsed;
+auto ComputeGutterDiff(std::string_view baseline_text, std::string_view current_text, size_t current_line_count) -> std::vector<GutterDiffKind>;

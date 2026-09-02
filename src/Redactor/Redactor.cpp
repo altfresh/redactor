@@ -897,6 +897,9 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
                 redactor.git.commit_buf.buf.clear(); redactor.git.commit_buf.cursor = 0;
                 redactor.git.commit_input_active = false;
                 redactor.git.info = GitService::GetRepoInfo(repo_root);
+                for (auto &ed : redactor.editor_controller.editors) {
+                  if (ed) ed->RefreshGitBaseline();
+                }
               }
             }
           ui.End();
@@ -2376,8 +2379,9 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
       F32 line_height = TTF_GetFontSize(redactor.res.pack.GetFont("font.code")) * 1.5f;
       F32 content_height = line_height * editor->buffer.line_count;
       const auto &segments = !editor->is_diff ? editor->ts.GetSegments() : editor->diff_segments;
+      const auto *diffs = !editor->is_diff ? &editor->gutter_diffs : nullptr;
       DrawMinimap(gfx, obj->rect, editor->buffer, segments,
-                  editor->view.scroll, content_height, editor->rect.h, editor->hl);
+                  editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs);
     }
     if (redactor.layout.show_term && obj->element->id == "term") {
       auto *term = redactor.GetActiveTerminal();

@@ -673,7 +673,50 @@ void test_diff()
   std::string empty_unified = DiffComputeUnified(same, same);
   assert(empty_unified.empty());
 
-  std::cout << "  Diff tests passed successfully." << std::endl;
+  // 7. Test ComputeGutterDiff with identical content
+  auto diff_same = ComputeGutterDiff(same, same, 2);
+  assert(diff_same.size() == 2);
+  assert(diff_same[0] == GutterDiffKind::NONE);
+  assert(diff_same[1] == GutterDiffKind::NONE);
+
+  // 8. Test ComputeGutterDiff with added lines
+  std::string base_add = "first\nlast\n";
+  std::string cur_add = "first\nmiddle1\nmiddle2\nlast\n";
+  auto diff_add = ComputeGutterDiff(base_add, cur_add, 4);
+  assert(diff_add.size() == 4);
+  assert(diff_add[0] == GutterDiffKind::NONE);
+  assert(diff_add[1] == GutterDiffKind::ADDED);
+  assert(diff_add[2] == GutterDiffKind::ADDED);
+  assert(diff_add[3] == GutterDiffKind::NONE);
+
+  // 9. Test ComputeGutterDiff with modified lines
+  std::string base_mod = "line1\nold_text\nline3\n";
+  std::string cur_mod = "line1\nnew_text\nline3\n";
+  auto diff_mod = ComputeGutterDiff(base_mod, cur_mod, 3);
+  assert(diff_mod.size() == 3);
+  assert(diff_mod[0] == GutterDiffKind::NONE);
+  assert(diff_mod[1] == GutterDiffKind::MODIFIED);
+  assert(diff_mod[2] == GutterDiffKind::NONE);
+
+  // 10. Test ComputeGutterDiff with deleted line
+  std::string base_del = "line1\ndeleted_line\nline3\n";
+  std::string cur_del = "line1\nline3\n";
+  auto diff_del = ComputeGutterDiff(base_del, cur_del, 2);
+  assert(diff_del.size() == 2);
+  assert(diff_del[0] == GutterDiffKind::NONE);
+  assert(diff_del[1] == GutterDiffKind::DELETED);
+
+  // 11. Test ComputeGutterDiff with mixed hunk (replace 1 line with 2 lines)
+  std::string base_mix = "start\norig\nend\n";
+  std::string cur_mix = "start\nreplaced\nextra\nend\n";
+  auto diff_mix = ComputeGutterDiff(base_mix, cur_mix, 4);
+  assert(diff_mix.size() == 4);
+  assert(diff_mix[0] == GutterDiffKind::NONE);
+  assert(diff_mix[1] == GutterDiffKind::MODIFIED);
+  assert(diff_mix[2] == GutterDiffKind::ADDED);
+  assert(diff_mix[3] == GutterDiffKind::NONE);
+
+  std::cout << "  Diff and live gutter diff tests passed successfully." << std::endl;
 }
 
 #include "Redactor/GitService.hpp"

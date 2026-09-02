@@ -19,7 +19,8 @@ void DrawMinimap(
   F32 scroll,
   F32 content_height,
   F32 viewport_height,
-  const HighlightScopes &hl)
+  const HighlightScopes &hl,
+  const std::vector<GutterDiffKind> *gutter_diffs)
 {
   Rgba bg_color = hl.GetOr(hl.Map("editor.background"), {0x222222FF}).color;
   gfx.AddRect(bg_color, minimap_rect);
@@ -51,6 +52,18 @@ void DrawMinimap(
   // Draw code segments — one rect per segment, skip offscreen
   for (I32 i = first_line; i <= last_line; i++) {
     F32 line_y = minimap_rect.y + (i - first_line) * MINIMAP_LINE_HEIGHT + offset_y;
+
+    // Draw git diff marker on minimap left edge
+    if (gutter_diffs && i >= 0 && i < (I32)gutter_diffs->size()) {
+      GutterDiffKind kind = (*gutter_diffs)[i];
+      if (kind == GutterDiffKind::ADDED) {
+        gfx.AddRect(0x28A745FF, {minimap_rect.x, line_y, 2.0f, MINIMAP_LINE_HEIGHT});
+      } else if (kind == GutterDiffKind::MODIFIED) {
+        gfx.AddRect(0x007ACCFF, {minimap_rect.x, line_y, 2.0f, MINIMAP_LINE_HEIGHT});
+      } else if (kind == GutterDiffKind::DELETED) {
+        gfx.AddRect(0xE5534BFF, {minimap_rect.x, line_y, 2.0f, MINIMAP_LINE_HEIGHT});
+      }
+    }
 
     if (i >= (I32)lines.size()) continue;
 

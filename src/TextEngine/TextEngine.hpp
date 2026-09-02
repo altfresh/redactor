@@ -7,6 +7,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/MdTableParser.hpp"
+#include "TextEngine/Diff.hpp"
 #include <set>
 #include <optional>
 
@@ -79,6 +80,9 @@ struct TextViewInfo
 
   // LSP Diagnostics Underlines
   const std::vector<struct LspDiagnostic> *diagnostics = nullptr;
+
+  // Live Git Diff Gutter Change Indicators
+  const std::vector<GutterDiffKind> *gutter_diffs = nullptr;
 
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;

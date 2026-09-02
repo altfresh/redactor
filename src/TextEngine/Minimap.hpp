@@ -13,7 +13,8 @@ void DrawMinimap(
   F32 scroll,
   F32 content_height,
   F32 viewport_height,
-  const HighlightScopes &hl);
+  const HighlightScopes &hl,
+  const std::vector<GutterDiffKind> *gutter_diffs = nullptr);
 
 F32 MinimapMapClick(
   Rect minimap_rect,
