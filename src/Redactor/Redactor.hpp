@@ -239,6 +239,19 @@ struct Redactor
   void NavigateBack();
   void NavigateForward();
 
+  struct LspSymbolRenameState {
+    bool open = false;
+    TextInput new_name_input;
+  } lsp_rename;
+
+  struct LspCodeActionMenuState {
+    bool open = false;
+    int selected = 0;
+    std::vector<LspCodeAction> actions;
+  } lsp_code_actions;
+
+  void ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit);
+
   Redactor(std::span<char*> args);
   auto GetEditor() -> Editor*;
   auto Frame() -> SDL_AppResult;
@@ -249,6 +262,8 @@ struct Redactor
   bool HandleGitCommitEvent(SDL_Event &event);
   bool HandleFileRenameEvent(SDL_Event &event);
   bool HandleFileCreateEvent(SDL_Event &event);
+  bool HandleLspRenameEvent(SDL_Event &event);
+  bool HandleLspCodeActionsEvent(SDL_Event &event);
   auto Event(SDL_Event &event) -> SDL_AppResult;
   ~Redactor();
 };

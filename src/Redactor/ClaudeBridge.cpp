@@ -332,6 +332,86 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
     // 8. closeAllDiffTabs
     add_tool("closeAllDiffTabs", "Close all open diff tabs in Redactor", nullptr, nullptr);
 
+    // 9. findReferences
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *path_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(path_prop, "type", "string");
+      cJSON_AddItemToObject(props, "path", path_prop);
+      cJSON *line_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(line_prop, "type", "integer");
+      cJSON_AddItemToObject(props, "line", line_prop);
+      cJSON *col_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(col_prop, "type", "integer");
+      cJSON_AddItemToObject(props, "column", col_prop);
+
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("path"));
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("line"));
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("column"));
+      add_tool("findReferences", "Find all references to the symbol at the given file location using LSP", props, req_arr);
+    }
+
+    // 10. getCodeActions
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *path_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(path_prop, "type", "string");
+      cJSON_AddItemToObject(props, "path", path_prop);
+      cJSON *start_l = cJSON_CreateObject();
+      cJSON_AddStringToObject(start_l, "type", "integer");
+      cJSON_AddItemToObject(props, "startLine", start_l);
+      cJSON *start_c = cJSON_CreateObject();
+      cJSON_AddStringToObject(start_c, "type", "integer");
+      cJSON_AddItemToObject(props, "startColumn", start_c);
+      cJSON *end_l = cJSON_CreateObject();
+      cJSON_AddStringToObject(end_l, "type", "integer");
+      cJSON_AddItemToObject(props, "endLine", end_l);
+      cJSON *end_c = cJSON_CreateObject();
+      cJSON_AddStringToObject(end_c, "type", "integer");
+      cJSON_AddItemToObject(props, "endColumn", end_c);
+
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("path"));
+      add_tool("getCodeActions", "Get available code actions and quick fixes for a file range using LSP", props, req_arr);
+    }
+
+    // 11. formatDocument
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *path_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(path_prop, "type", "string");
+      cJSON_AddItemToObject(props, "path", path_prop);
+
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("path"));
+      add_tool("formatDocument", "Format a document using the configured LSP language server", props, req_arr);
+    }
+
+    // 12. renameSymbol
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *path_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(path_prop, "type", "string");
+      cJSON_AddItemToObject(props, "path", path_prop);
+      cJSON *line_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(line_prop, "type", "integer");
+      cJSON_AddItemToObject(props, "line", line_prop);
+      cJSON *col_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(col_prop, "type", "integer");
+      cJSON_AddItemToObject(props, "column", col_prop);
+      cJSON *name_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(name_prop, "type", "string");
+      cJSON_AddItemToObject(props, "newName", name_prop);
+
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("path"));
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("line"));
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("column"));
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("newName"));
+      add_tool("renameSymbol", "Rename the symbol across the workspace using LSP", props, req_arr);
+    }
+
     cJSON_AddItemToObject(result, "tools", tools_arr);
     cJSON_AddItemToObject(resp, "result", result);
   } else if (method == "tools/call") {
@@ -384,6 +464,55 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
       text_output = ToolSaveDocument(path);
     } else if (tool_name == "closeAllDiffTabs") {
       text_output = ToolCloseAllDiffTabs();
+    } else if (tool_name == "findReferences") {
+      std::string path;
+      int line = 0, col = 0;
+      if (args_item) {
+        cJSON *p = cJSON_GetObjectItem(args_item, "path");
+        if (p && cJSON_IsString(p)) path = p->valuestring;
+        cJSON *l = cJSON_GetObjectItem(args_item, "line");
+        if (l && cJSON_IsNumber(l)) line = (int)l->valuedouble;
+        cJSON *c = cJSON_GetObjectItem(args_item, "column");
+        if (c && cJSON_IsNumber(c)) col = (int)c->valuedouble;
+      }
+      text_output = ToolFindReferences(path, line, col);
+    } else if (tool_name == "getCodeActions") {
+      std::string path;
+      int start_l = 0, start_c = 0, end_l = 0, end_c = 0;
+      if (args_item) {
+        cJSON *p = cJSON_GetObjectItem(args_item, "path");
+        if (p && cJSON_IsString(p)) path = p->valuestring;
+        cJSON *sl = cJSON_GetObjectItem(args_item, "startLine");
+        if (sl && cJSON_IsNumber(sl)) start_l = (int)sl->valuedouble;
+        cJSON *sc = cJSON_GetObjectItem(args_item, "startColumn");
+        if (sc && cJSON_IsNumber(sc)) start_c = (int)sc->valuedouble;
+        cJSON *el = cJSON_GetObjectItem(args_item, "endLine");
+        if (el && cJSON_IsNumber(el)) end_l = (int)el->valuedouble;
+        cJSON *ec = cJSON_GetObjectItem(args_item, "endColumn");
+        if (ec && cJSON_IsNumber(ec)) end_c = (int)ec->valuedouble;
+      }
+      text_output = ToolGetCodeActions(path, start_l, start_c, end_l, end_c);
+    } else if (tool_name == "formatDocument") {
+      std::string path;
+      if (args_item) {
+        cJSON *p = cJSON_GetObjectItem(args_item, "path");
+        if (p && cJSON_IsString(p)) path = p->valuestring;
+      }
+      text_output = ToolFormatDocument(path);
+    } else if (tool_name == "renameSymbol") {
+      std::string path, new_name;
+      int line = 0, col = 0;
+      if (args_item) {
+        cJSON *p = cJSON_GetObjectItem(args_item, "path");
+        if (p && cJSON_IsString(p)) path = p->valuestring;
+        cJSON *l = cJSON_GetObjectItem(args_item, "line");
+        if (l && cJSON_IsNumber(l)) line = (int)l->valuedouble;
+        cJSON *c = cJSON_GetObjectItem(args_item, "column");
+        if (c && cJSON_IsNumber(c)) col = (int)c->valuedouble;
+        cJSON *n = cJSON_GetObjectItem(args_item, "newName");
+        if (n && cJSON_IsString(n)) new_name = n->valuestring;
+      }
+      text_output = ToolRenameSymbol(path, line, col, new_name);
     } else {
       cJSON *err = cJSON_CreateObject();
       cJSON_AddNumberToObject(err, "code", -32601);
@@ -511,6 +640,34 @@ std::string ClaudeBridge::ToolCloseAllDiffTabs() {
     return delegates.closeAllDiffTabs();
   }
   return "{\"success\":true,\"closedCount\":0}";
+}
+
+std::string ClaudeBridge::ToolFindReferences(const std::string &path, int line, int column) {
+  if (delegates.findReferences) {
+    return delegates.findReferences(path, line, column);
+  }
+  return "{\"references\":[]}";
+}
+
+std::string ClaudeBridge::ToolGetCodeActions(const std::string &path, int start_l, int start_c, int end_l, int end_c) {
+  if (delegates.getCodeActions) {
+    return delegates.getCodeActions(path, start_l, start_c, end_l, end_c);
+  }
+  return "{\"codeActions\":[]}";
+}
+
+std::string ClaudeBridge::ToolFormatDocument(const std::string &path) {
+  if (delegates.formatDocument) {
+    return delegates.formatDocument(path);
+  }
+  return "{\"success\":false,\"error\":\"Format document delegate not set\"}";
+}
+
+std::string ClaudeBridge::ToolRenameSymbol(const std::string &path, int line, int column, const std::string &new_name) {
+  if (delegates.renameSymbol) {
+    return delegates.renameSymbol(path, line, column, new_name);
+  }
+  return "{\"success\":false,\"error\":\"Rename symbol delegate not set\"}";
 }
 
 void ClaudeBridge::SendNotification(const std::string &method, cJSON *params) {

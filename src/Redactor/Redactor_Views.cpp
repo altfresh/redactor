@@ -948,6 +948,30 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
         ed->RequestDefinition();
       }
     }});
+    all_actions.push_back({"LSP: Find All References (Shift+F12)", [&redactor]() {
+      if (auto *ed = redactor.GetEditor()) {
+        ed->RequestReferences();
+      }
+    }});
+    all_actions.push_back({"LSP: Rename Symbol (F2)", [&redactor]() {
+      if (auto *ed = redactor.GetEditor()) {
+        redactor.lsp_rename.open = true;
+        std::string word = ed->GetWordAtCursor();
+        redactor.lsp_rename.new_name_input.buf = word;
+        redactor.lsp_rename.new_name_input.cursor = word.size();
+        redactor.lsp_rename.new_name_input.focused = true;
+      }
+    }});
+    all_actions.push_back({"LSP: Quick Fix / Code Actions (Ctrl+.)", [&redactor]() {
+      if (auto *ed = redactor.GetEditor()) {
+        ed->RequestCodeActions();
+      }
+    }});
+    all_actions.push_back({"LSP: Format Document (Shift+Alt+F)", [&redactor]() {
+      if (auto *ed = redactor.GetEditor()) {
+        ed->RequestFormatting();
+      }
+    }});
     all_actions.push_back({"Search in Files (Ctrl+Shift+F)", [&redactor]() {
       redactor.layout.show_sidebar = true;
       redactor.sidebar_view = SidebarViewKind::SEARCH;
@@ -1170,6 +1194,84 @@ void PutFileSwitcher(Redactor &redactor, UiBuilder &ui)
     redactor.file_switcher.open = file_menu.open;
     redactor.file_switcher.hovered = any_hovered;
     redactor.file_switcher.item_count = count;
+  }
+}
+
+void PutLspModals(Redactor &redactor, UiBuilder &ui)
+{
+  if (redactor.lsp_rename.open) {
+    ui.BeginScreen();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetAlign(0.5f, 0.5f);
+      ui.BeginColumn();
+        ui.SetBorder(0x556688FF);
+        ui.SetColor(0x222222EE);
+        ui.SetPadding(20, 20);
+        ui.BeginRow();
+          ui.MediaText("font.ui", "Rename Symbol (F2):", 0xFFFFFFFF);
+        ui.End();
+        ui.BeginRow();
+          ui.SetColor(0x111111FF);
+          ui.SetBorder(0x556688FF);
+          ui.SetPadding(5, 5);
+          ui.SetDims(ui.DimPx(320), ui.DimAuto());
+          redactor.lsp_rename.new_name_input.Render(ui, "New symbol name...", true);
+        ui.End();
+      ui.End();
+    ui.End();
+  }
+
+  if (redactor.lsp_code_actions.open && !redactor.lsp_code_actions.actions.empty()) {
+    auto *ed = redactor.GetEditor();
+    Rect cursor_rect = ed ? ed->GetCursorRect(redactor.res.pack) : Rect{0, 0, 0, 0};
+    int win_w = 1280, win_h = 720;
+    if (redactor.sdl_window) {
+      SDL_GetWindowSize(redactor.sdl_window, &win_w, &win_h);
+    }
+    float pad_x = cursor_rect.x / redactor.scale;
+    float pad_y = (cursor_rect.y + cursor_rect.h + 4) / redactor.scale;
+    if (pad_x > ((float)win_w / redactor.scale) - 340.0f) {
+      pad_x = std::max(10.0f, ((float)win_w / redactor.scale) - 340.0f);
+    }
+    if (pad_y > ((float)win_h / redactor.scale) - 200.0f) {
+      pad_y = std::max(10.0f, (cursor_rect.y - 150.0f) / redactor.scale);
+    }
+
+    ui.BeginScreen();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetPadding(pad_x, pad_y);
+      ui.BeginColumn();
+        ui.SetBorder(0x556688FF);
+        ui.SetColor(0x222222EE);
+        ui.SetPadding(6, 4);
+        ui.BeginRow();
+          ui.MediaText("font.ui", "Quick Fix / Code Actions:", 0xAAAAFFFF);
+        ui.End();
+        int i = 0;
+        for (auto &action : redactor.lsp_code_actions.actions) {
+          ui.BeginRow();
+            ui.SetID(TempStringBuf::Fmt("code_action_%d", i));
+            ui.SetInteractive(true);
+            ui.SetPointerCursor();
+            ui.SetPadding(4, 3);
+            if (i == redactor.lsp_code_actions.selected || ui.IsHovered()) {
+              ui.SetColor(0x334466FF);
+            }
+            if (ui.IsClicked()) {
+              if (action.edit.has_value()) {
+                redactor.ApplyWorkspaceEdit(*action.edit);
+              }
+              redactor.lsp_code_actions.open = false;
+            }
+            ui.BeginRow();
+              std::string prefix = action.kind.empty() ? "[Fix] " : ("[" + action.kind + "] ");
+              ui.MediaText("font.code", prefix + action.title, 0xEEEEEEFF);
+            ui.End();
+          ui.End();
+          i++;
+        }
+      ui.End();
+    ui.End();
   }
 }
 

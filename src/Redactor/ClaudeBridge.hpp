@@ -25,6 +25,10 @@ struct ClaudeBridgeDelegates {
   std::function<std::string(const std::string &path, const std::string &new_content)> openDiff;
   std::function<std::string(const std::string &path)> saveDocument;
   std::function<std::string()> closeAllDiffTabs;
+  std::function<std::string(const std::string &path, int line, int col)> findReferences;
+  std::function<std::string(const std::string &path, int start_l, int start_c, int end_l, int end_c)> getCodeActions;
+  std::function<std::string(const std::string &path)> formatDocument;
+  std::function<std::string(const std::string &path, int line, int col, const std::string &new_name)> renameSymbol;
 };
 
 struct ClaudeBridge {
@@ -66,6 +70,10 @@ struct ClaudeBridge {
   std::string ToolOpenDiff(const std::string &path, const std::string &new_content);
   std::string ToolSaveDocument(const std::string &path);
   std::string ToolCloseAllDiffTabs();
+  std::string ToolFindReferences(const std::string &path, int line, int column);
+  std::string ToolGetCodeActions(const std::string &path, int start_l, int start_c, int end_l, int end_c);
+  std::string ToolFormatDocument(const std::string &path);
+  std::string ToolRenameSymbol(const std::string &path, int line, int column, const std::string &new_name);
 
   // Server-initiated push notifications to the connected Claude Code client.
   // NotifySelectionChanged is deduped internally, so it is safe to call every frame.

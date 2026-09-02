@@ -544,6 +544,98 @@ static void SetupClaudeBridge(Redactor &redactor) {
     cJSON_Delete(root);
     return result;
   };
+
+  redactor.claude_bridge.delegates.findReferences = [&redactor](const std::string &path, int line, int col) -> std::string {
+    cJSON *root = cJSON_CreateObject();
+    cJSON *refs_arr = cJSON_CreateArray();
+
+    if (redactor.lsp_service) {
+      if (auto *client = redactor.lsp_service->GetClient(path)) {
+        client->SendReqReferences({
+          .text_document_uri = path,
+          .cursor_line = line,
+          .cursor_column = col,
+          .include_declaration = true
+        });
+      }
+    }
+
+    cJSON_AddItemToObject(root, "references", refs_arr);
+    cJSON_AddBoolToObject(root, "success", true);
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+
+  redactor.claude_bridge.delegates.getCodeActions = [&redactor](const std::string &path, int start_l, int start_c, int end_l, int end_c) -> std::string {
+    cJSON *root = cJSON_CreateObject();
+    cJSON *actions_arr = cJSON_CreateArray();
+
+    if (redactor.lsp_service) {
+      if (auto *client = redactor.lsp_service->GetClient(path)) {
+        client->SendReqCodeAction({
+          .text_document_uri = path,
+          .start_line = start_l,
+          .start_column = start_c,
+          .end_line = end_l,
+          .end_column = end_c
+        });
+      }
+    }
+
+    cJSON_AddItemToObject(root, "codeActions", actions_arr);
+    cJSON_AddBoolToObject(root, "success", true);
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+
+  redactor.claude_bridge.delegates.formatDocument = [&redactor](const std::string &path) -> std::string {
+    bool requested = false;
+    if (redactor.lsp_service) {
+      if (auto *client = redactor.lsp_service->GetClient(path)) {
+        client->SendReqFormatting({
+          .text_document_uri = path,
+          .tab_size = 2,
+          .insert_spaces = true
+        });
+        requested = true;
+      }
+    }
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "success", requested);
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
+
+  redactor.claude_bridge.delegates.renameSymbol = [&redactor](const std::string &path, int line, int col, const std::string &new_name) -> std::string {
+    bool requested = false;
+    if (redactor.lsp_service) {
+      if (auto *client = redactor.lsp_service->GetClient(path)) {
+        client->SendReqRename({
+          .text_document_uri = path,
+          .cursor_line = line,
+          .cursor_column = col,
+          .new_name = new_name
+        });
+        requested = true;
+      }
+    }
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "success", requested);
+    char *str = cJSON_PrintUnformatted(root);
+    std::string result = str ? str : "{}";
+    if (str) free(str);
+    cJSON_Delete(root);
+    return result;
+  };
 }
 
 static SDL_HitTestResult WithinHittableArea(const SDL_Point *area, int width, int height, int border_size)
@@ -1357,6 +1449,10 @@ Redactor::Redactor(std::span<char*> args)
   this->shortcut_view.Register(Shortcut::Parse("ctrl+F"), "Find in Buffer");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+H"), "Find and Replace");
   this->shortcut_view.Register(Shortcut::Parse("F12"), "Go to Definition");
+  this->shortcut_view.Register(Shortcut::Parse("shift+F12"), "Find All References");
+  this->shortcut_view.Register(Shortcut::Parse("F2"), "Rename Symbol");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+."), "Quick Fix / Code Actions");
+  this->shortcut_view.Register(Shortcut::Parse("shift+alt+F"), "Format Document");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+I"), "Hover Information");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+M"), "Toggle Minimap");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+P"), "Quick Open File");
@@ -1835,6 +1931,10 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (HandleGitCommitEvent(event)) return SDL_APP_CONTINUE;
 
+  if (HandleLspRenameEvent(event)) return SDL_APP_CONTINUE;
+
+  if (HandleLspCodeActionsEvent(event)) return SDL_APP_CONTINUE;
+
   if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && (event.key.mod & SDL_KMOD_SHIFT)) {
     if (event.key.key == SDLK_T) {
       this->layout.show_term = true;
@@ -1918,12 +2018,39 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         }
       }
       return SDL_APP_CONTINUE;
+    } else if (event.key.key == SDLK_PERIOD) {
+      if (auto *ed = this->GetEditor()) {
+        ed->RequestCodeActions();
+      }
+      return SDL_APP_CONTINUE;
     }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_SHIFT) && (event.key.mod & SDL_KMOD_ALT) && event.key.key == SDLK_F) {
+    if (auto *ed = this->GetEditor()) {
+      ed->RequestFormatting();
+    }
+    return SDL_APP_CONTINUE;
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12) {
     if (auto *ed = this->GetEditor()) {
-      ed->RequestDefinition();
+      if (event.key.mod & SDL_KMOD_SHIFT) {
+        ed->RequestReferences();
+      } else {
+        ed->RequestDefinition();
+      }
+    }
+    return SDL_APP_CONTINUE;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F2) {
+    if (auto *ed = this->GetEditor()) {
+      this->lsp_rename.open = true;
+      std::string word = ed->GetWordAtCursor();
+      this->lsp_rename.new_name_input.buf = word;
+      this->lsp_rename.new_name_input.cursor = word.size();
+      this->lsp_rename.new_name_input.focused = true;
     }
     return SDL_APP_CONTINUE;
   }
@@ -2302,6 +2429,52 @@ static void ProcessCommands(Redactor &redactor)
 
 }
 
+void Redactor::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
+{
+  for (const auto &[path, edits] : ws_edit.changes) {
+    if (edits.empty()) continue;
+
+    bool applied_to_open = false;
+    for (size_t i = 0; i < this->editor_controller.editors.size(); i++) {
+      auto *ed = this->editor_controller.editors[i].get();
+      if (ed && ed->file_target.filename == path) {
+        ed->ApplyTextEdits(edits);
+        applied_to_open = true;
+        break;
+      }
+    }
+
+    if (!applied_to_open) {
+      auto file_str = FS::ReadRawFileString(path);
+      if (file_str.has_value()) {
+        Buffer temp_buf;
+        temp_buf.Insert({0, 0}, *file_str);
+        auto sorted_edits = edits;
+        std::sort(sorted_edits.begin(), sorted_edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
+          if (a.start_line != b.start_line) return a.start_line > b.start_line;
+          return a.start_col > b.start_col;
+        });
+        for (const auto &edit : sorted_edits) {
+          BufferCurs from = { (int)edit.start_line, (int)edit.start_col };
+          BufferCurs to = { (int)edit.end_line, (int)edit.end_col };
+          if (!temp_buf.CursorsEqual(from, to)) {
+            temp_buf.Remove({ from, to });
+          }
+          if (!edit.new_text.empty()) {
+            temp_buf.Insert(from, edit.new_text);
+          }
+        }
+        std::string new_content = temp_buf.GetRange(temp_buf.GetWholeRange());
+        FS::WriteRawFile(path, {(U8*)new_content.data(), new_content.size()});
+      }
+    }
+  }
+
+  if (this->file_tree.has_value()) {
+    this->file_tree->Refresh();
+  }
+}
+
 auto Redactor::Frame() -> SDL_AppResult
 {
   Doctor::ProfileScope _profile("Frame");
@@ -2321,6 +2494,64 @@ auto Redactor::Frame() -> SDL_AppResult
             new_ed->cursor_b = new_ed->cursor_a;
             new_ed->CenterScrollToCursor();
           }
+        }
+      }
+
+      if (lsp->references_available) {
+        lsp->references_available = false;
+        auto refs = std::move(lsp->references);
+        if (!refs.empty()) {
+          this->search_view.results.clear();
+          this->search_view.query = "References";
+          for (const auto &ref : refs) {
+            std::string line_snippet;
+            if (ref.path == ed->file_target.filename) {
+              if (ref.line >= 0 && ref.line < (I64)ed->buffer.line_count) {
+                line_snippet = ed->buffer.lines[ref.line].data;
+              }
+            } else {
+              auto f = FS::ReadRawFileString(ref.path);
+              if (f.has_value()) {
+                Buffer temp_buf;
+                temp_buf.Insert({0, 0}, *f);
+                if (ref.line >= 0 && ref.line < (I64)temp_buf.line_count) {
+                  line_snippet = temp_buf.lines[ref.line].data;
+                }
+              }
+            }
+            SearchResult res;
+            res.file = ref.path;
+            res.line = (int)ref.line + 1;
+            res.column = (int)ref.column;
+            res.text = line_snippet;
+            this->search_view.results.push_back(res);
+          }
+          this->search_view.selected_result = 0;
+          this->sidebar_view = SidebarViewKind::SEARCH;
+          this->layout.show_sidebar = true;
+        }
+      }
+
+      if (lsp->code_actions_available) {
+        lsp->code_actions_available = false;
+        if (!lsp->code_actions.empty()) {
+          this->lsp_code_actions.actions = std::move(lsp->code_actions);
+          this->lsp_code_actions.selected = 0;
+          this->lsp_code_actions.open = true;
+        }
+      }
+
+      if (lsp->rename_result.has_value() && lsp->rename_result->available) {
+        auto ws = *lsp->rename_result;
+        lsp->rename_result = std::nullopt;
+        this->ApplyWorkspaceEdit(ws);
+      }
+
+      if (lsp->formatting_available) {
+        lsp->formatting_available = false;
+        auto edits = std::move(lsp->formatting_edits);
+        if (!edits.empty()) {
+          ed->ApplyTextEdits(std::move(edits));
         }
       }
     }
@@ -2377,6 +2608,7 @@ auto Redactor::Frame() -> SDL_AppResult
     PutPopups(*this, ui);
     PutActionMenu(*this, ui);
     PutFileSwitcher(*this, ui);
+    PutLspModals(*this, ui);
 
     ui.End();
   ui.End();

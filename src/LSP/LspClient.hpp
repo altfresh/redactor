@@ -68,11 +68,75 @@ struct LspCompletion
   std::string label;
 };
 
+struct LspLocation
+{
+  std::string path;
+  I64 line = 0;
+  I64 column = 0;
+  I64 end_line = 0;
+  I64 end_column = 0;
+};
+
+struct LspTextEdit
+{
+  I64 start_line = 0;
+  I64 start_col = 0;
+  I64 end_line = 0;
+  I64 end_col = 0;
+  std::string new_text;
+};
+
+struct LspWorkspaceEdit
+{
+  std::vector<std::pair<std::string, std::vector<LspTextEdit>>> changes;
+  bool available = false;
+};
+
+struct LspCodeAction
+{
+  std::string title;
+  std::string kind;
+  bool is_preferred = false;
+  std::optional<LspWorkspaceEdit> edit;
+};
+
 struct LspClientMsgReqDefinition
 {
   std::string_view text_document_uri;
   I64 cursor_line;
   I64 cursor_column;
+};
+
+struct LspClientMsgReqReferences
+{
+  std::string_view text_document_uri;
+  I64 cursor_line;
+  I64 cursor_column;
+  bool include_declaration = true;
+};
+
+struct LspClientMsgReqCodeAction
+{
+  std::string_view text_document_uri;
+  I64 start_line = 0;
+  I64 start_column = 0;
+  I64 end_line = 0;
+  I64 end_column = 0;
+};
+
+struct LspClientMsgReqRename
+{
+  std::string_view text_document_uri;
+  I64 cursor_line;
+  I64 cursor_column;
+  std::string_view new_name;
+};
+
+struct LspClientMsgReqFormatting
+{
+  std::string_view text_document_uri;
+  int tab_size = 2;
+  bool insert_spaces = true;
 };
 
 struct LspClientMsgReqHover
@@ -106,6 +170,14 @@ struct LspClient
   std::vector<LspCompletion> completions;
   std::optional<LspDefinitionResult> definition;
   std::optional<LspHoverInfo> hover;
+  std::vector<LspLocation> references;
+  bool references_available = false;
+  std::vector<LspCodeAction> code_actions;
+  bool code_actions_available = false;
+  std::optional<LspWorkspaceEdit> rename_result;
+  std::vector<LspTextEdit> formatting_edits;
+  bool formatting_available = false;
+
   std::string language_id;
   UZ file_version = 0;
   LspState state = LspState::INIT_WAIT;
@@ -124,5 +196,9 @@ struct LspClient
   auto SendCloseFile(const LspClientMsgFile &msg) -> void;
   auto SendReqComplete(const LspClientMsgReqComplete &msg) -> void;
   auto SendReqDefinition(const LspClientMsgReqDefinition &msg) -> void;
+  auto SendReqReferences(const LspClientMsgReqReferences &msg) -> void;
+  auto SendReqCodeAction(const LspClientMsgReqCodeAction &msg) -> void;
+  auto SendReqRename(const LspClientMsgReqRename &msg) -> void;
+  auto SendReqFormatting(const LspClientMsgReqFormatting &msg) -> void;
   auto SendReqHover(const LspClientMsgReqHover &msg) -> void;
 };

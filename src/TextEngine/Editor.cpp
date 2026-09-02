@@ -1208,6 +1208,13 @@ void Editor::AcceptCompletion(int index)
   completion_selected = 0;
 }
 
+std::string Editor::GetWordAtCursor() const
+{
+  BufferCurs from, to;
+  _EdSelectWordAt(buffer, cursor_a, from, to);
+  return buffer.GetRange({from, to});
+}
+
 void Editor::RequestDefinition()
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
@@ -1231,4 +1238,97 @@ void Editor::RequestHover()
     });
     this->show_hover = true;
   }
+}
+
+void Editor::RequestReferences()
+{
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    lsp_client->references.clear();
+    lsp_client->references_available = false;
+    lsp_client->SendReqReferences({
+      .text_document_uri = file_target.filename,
+      .cursor_line = cursor_a.line,
+      .cursor_column = cursor_a.column,
+      .include_declaration = true
+    });
+  }
+}
+
+void Editor::RequestCodeActions()
+{
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    lsp_client->code_actions.clear();
+    lsp_client->code_actions_available = false;
+    I64 start_l = std::min(cursor_a.line, cursor_b.line);
+    I64 end_l = std::max(cursor_a.line, cursor_b.line);
+    I64 start_c = (cursor_a.line <= cursor_b.line) ? cursor_a.column : cursor_b.column;
+    I64 end_c = (cursor_a.line >= cursor_b.line) ? cursor_a.column : cursor_b.column;
+    lsp_client->SendReqCodeAction({
+      .text_document_uri = file_target.filename,
+      .start_line = start_l,
+      .start_column = start_c,
+      .end_line = end_l,
+      .end_column = end_c
+    });
+  }
+}
+
+void Editor::RequestRename(const std::string &new_name)
+{
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    lsp_client->rename_result = std::nullopt;
+    lsp_client->SendReqRename({
+      .text_document_uri = file_target.filename,
+      .cursor_line = cursor_a.line,
+      .cursor_column = cursor_a.column,
+      .new_name = new_name
+    });
+  }
+}
+
+void Editor::RequestFormatting()
+{
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    lsp_client->formatting_edits.clear();
+    lsp_client->formatting_available = false;
+    int tab_size = (doc_info.indent_size > 0) ? doc_info.indent_size : 2;
+    bool insert_spaces = (doc_info.indent_style == DocIndentStyle::SPACES);
+    lsp_client->SendReqFormatting({
+      .text_document_uri = file_target.filename,
+      .tab_size = tab_size,
+      .insert_spaces = insert_spaces
+    });
+  }
+}
+
+void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
+{
+  if (edits.empty()) return;
+
+  // Sort descending by start position so applying earlier edits doesn't invalidate line/column offsets
+  std::sort(edits.begin(), edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
+    if (a.start_line != b.start_line) return a.start_line > b.start_line;
+    return a.start_col > b.start_col;
+  });
+
+  _EdStage(*this);
+  for (const auto &edit : edits) {
+    BufferCurs from = { (int)edit.start_line, (int)edit.start_col };
+    BufferCurs to = { (int)edit.end_line, (int)edit.end_col };
+    if (!buffer.CursorsEqual(from, to)) {
+      _EdDo(*this, TxtAction{
+        .type = TxtAction::Type::REMOVE,
+        .range = { from, to },
+        .txt = {}
+      });
+    }
+    if (!edit.new_text.empty()) {
+      _EdDo(*this, TxtAction{
+        .type = TxtAction::Type::INSERT,
+        .range = { from, from },
+        .txt = edit.new_text
+      });
+    }
+  }
+  _EdFocusCursor(*this);
 }

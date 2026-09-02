@@ -1824,7 +1824,105 @@ void test_lsp_navigation_and_hover()
   test_buf.Insert(from, completion_label);
   assert(test_buf.GetRange(test_buf.GetWholeRange()) == "std::vector");
 
-  std::cout << "  LSP navigation and hover tests passed successfully." << std::endl;
+  // 8. Test textDocument/references parsing
+  const char *refs_json = "[{\"uri\":\"file:///src/main.cpp\",\"range\":{\"start\":{\"line\":5,\"character\":2},\"end\":{\"line\":5,\"character\":10}}},{\"uri\":\"file:///src/utils.cpp\",\"range\":{\"start\":{\"line\":12,\"character\":8},\"end\":{\"line\":12,\"character\":16}}}]";
+  cJSON *parsed_refs = cJSON_Parse(refs_json);
+  assert(parsed_refs && cJSON_IsArray(parsed_refs));
+  assert(cJSON_GetArraySize(parsed_refs) == 2);
+  cJSON *first_ref = cJSON_GetArrayItem(parsed_refs, 0);
+  assert(std::string(cJSON_GetObjectItem(first_ref, "uri")->valuestring).find("main.cpp") != std::string::npos);
+  cJSON_Delete(parsed_refs);
+
+  // 9. Test textDocument/codeAction parsing
+  const char *code_actions_json = "[{\"title\":\"Add missing include <vector>\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{\"file:///src/main.cpp\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"#include <vector>\\n\"}]}}}]";
+  cJSON *parsed_actions = cJSON_Parse(code_actions_json);
+  assert(parsed_actions && cJSON_IsArray(parsed_actions));
+  cJSON *first_act = cJSON_GetArrayItem(parsed_actions, 0);
+  assert(std::string(cJSON_GetObjectItem(first_act, "title")->valuestring) == "Add missing include <vector>");
+  assert(std::string(cJSON_GetObjectItem(first_act, "kind")->valuestring) == "quickfix");
+  cJSON *act_edit = cJSON_GetObjectItem(first_act, "edit");
+  assert(act_edit && cJSON_IsObject(act_edit));
+  cJSON_Delete(parsed_actions);
+
+  // 10. Test textDocument/rename and WorkspaceEdit changes & documentChanges parsing
+  const char *ws_edit_json = "{\"changes\":{\"file:///src/a.cpp\":[{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":7}},\"newText\":\"bar\"},{\"range\":{\"start\":{\"line\":3,\"character\":4},\"end\":{\"line\":3,\"character\":7}},\"newText\":\"bar\"}]}}";
+  cJSON *parsed_ws = cJSON_Parse(ws_edit_json);
+  assert(parsed_ws && cJSON_IsObject(parsed_ws));
+  cJSON *changes_node = cJSON_GetObjectItem(parsed_ws, "changes");
+  assert(changes_node && cJSON_IsObject(changes_node));
+  cJSON_Delete(parsed_ws);
+
+  const char *ws_doc_changes_json = "{\"documentChanges\":[{\"textDocument\":{\"uri\":\"file:///src/b.cpp\",\"version\":1},\"edits\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":3}},\"newText\":\"xyz\"}]}]}";
+  cJSON *parsed_doc_ws = cJSON_Parse(ws_doc_changes_json);
+  assert(parsed_doc_ws && cJSON_IsObject(parsed_doc_ws));
+  cJSON *doc_changes = cJSON_GetObjectItem(parsed_doc_ws, "documentChanges");
+  assert(doc_changes && cJSON_IsArray(doc_changes));
+  cJSON_Delete(parsed_doc_ws);
+
+  // 11. Multi-edit buffer application with descending sort
+  Buffer edit_buf;
+  edit_buf.Insert({0, 0}, "int foo = 1;\nint bar = foo + 1;\nreturn foo;\n");
+  std::vector<LspTextEdit> edits = {
+    { .start_line = 0, .start_col = 4, .end_line = 0, .end_col = 7, .new_text = "my_var" },
+    { .start_line = 1, .start_col = 10, .end_line = 1, .end_col = 13, .new_text = "my_var" },
+    { .start_line = 2, .start_col = 7, .end_line = 2, .end_col = 10, .new_text = "my_var" }
+  };
+  std::sort(edits.begin(), edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
+    if (a.start_line != b.start_line) return a.start_line > b.start_line;
+    return a.start_col > b.start_col;
+  });
+  for (const auto &ed : edits) {
+    BufferCurs f = {(int)ed.start_line, (int)ed.start_col};
+    BufferCurs t = {(int)ed.end_line, (int)ed.end_col};
+    if (!edit_buf.CursorsEqual(f, t)) edit_buf.Remove({f, t});
+    if (!ed.new_text.empty()) edit_buf.Insert(f, ed.new_text);
+  }
+  std::string result_text = edit_buf.GetRange(edit_buf.GetWholeRange());
+  assert(result_text == "int my_var = 1;\nint bar = my_var + 1;\nreturn my_var;\n");
+
+  // 12. ClaudeBridge MCP tools dispatch for new LSP capabilities
+  ClaudeBridge bridge;
+  bool called_refs = false, called_actions = false, called_format = false, called_rename = false;
+  bridge.delegates.findReferences = [&](const std::string &path, int line, int col) -> std::string {
+    called_refs = true;
+    return "{\"references\":[{\"file\":\"" + path + "\",\"line\":" + std::to_string(line) + ",\"column\":" + std::to_string(col) + "}]}";
+  };
+  bridge.delegates.getCodeActions = [&](const std::string &path, int sl, int sc, int el, int ec) -> std::string {
+    called_actions = true;
+    return "{\"codeActions\":[{\"title\":\"QuickFix\"}]}";
+  };
+  bridge.delegates.formatDocument = [&](const std::string &path) -> std::string {
+    called_format = true;
+    return "{\"success\":true,\"formatted\":\"" + path + "\"}";
+  };
+  bridge.delegates.renameSymbol = [&](const std::string &path, int line, int col, const std::string &new_name) -> std::string {
+    called_rename = true;
+    return "{\"success\":true,\"renamedTo\":\"" + new_name + "\"}";
+  };
+
+  std::string tools_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}");
+  assert(tools_resp.find("findReferences") != std::string::npos);
+  assert(tools_resp.find("getCodeActions") != std::string::npos);
+  assert(tools_resp.find("formatDocument") != std::string::npos);
+  assert(tools_resp.find("renameSymbol") != std::string::npos);
+
+  std::string call_refs_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"findReferences\",\"arguments\":{\"path\":\"main.cpp\",\"line\":10,\"column\":5}}}");
+  assert(called_refs);
+  assert(call_refs_resp.find("references") != std::string::npos);
+
+  std::string call_actions_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"getCodeActions\",\"arguments\":{\"path\":\"main.cpp\",\"startLine\":1,\"startColumn\":0,\"endLine\":2,\"endColumn\":0}}}");
+  assert(called_actions);
+  assert(call_actions_resp.find("QuickFix") != std::string::npos);
+
+  std::string call_format_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"formatDocument\",\"arguments\":{\"path\":\"main.cpp\"}}}");
+  assert(called_format);
+  assert(call_format_resp.find("formatted") != std::string::npos);
+
+  std::string call_rename_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"renameSymbol\",\"arguments\":{\"path\":\"main.cpp\",\"line\":10,\"column\":5,\"newName\":\"new_identifier\"}}}");
+  assert(called_rename);
+  assert(call_rename_resp.find("new_identifier") != std::string::npos);
+
+  std::cout << "  LSP navigation, hover, references, code actions, formatting, and rename tests passed successfully." << std::endl;
 }
 
 void test_terminal_clipboard_and_selection()

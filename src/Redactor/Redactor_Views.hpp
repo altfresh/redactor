@@ -13,3 +13,4 @@ void PutContextMenu(Redactor &redactor, UiBuilder &ui);
 void PutPopups(Redactor &redactor, UiBuilder &ui);
 void PutActionMenu(Redactor &redactor, UiBuilder &ui);
 void PutFileSwitcher(Redactor &redactor, UiBuilder &ui);
+void PutLspModals(Redactor &redactor, UiBuilder &ui);

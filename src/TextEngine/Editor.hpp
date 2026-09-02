@@ -103,11 +103,17 @@ struct Editor
   void ToggleTableView(ResourcePack &res);
   auto GetCursorRect(ResourcePack &res) -> Rect;
   auto GetCompletions() -> std::vector<std::string>;
+  std::string GetWordAtCursor() const;
 
   bool show_hover = false;
 
   void RequestDefinition();
   void RequestHover();
+  void RequestReferences();
+  void RequestCodeActions();
+  void RequestRename(const std::string &new_name);
+  void RequestFormatting();
+  void ApplyTextEdits(std::vector<LspTextEdit> edits);
   void AcceptCompletion(int index);
 
   void MoveLineUp();

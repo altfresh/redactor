@@ -247,3 +247,60 @@ bool Redactor::HandleFileCreateEvent(SDL_Event &event)
   }
   return false;
 }
+
+bool Redactor::HandleLspRenameEvent(SDL_Event &event)
+{
+  if (this->lsp_rename.open) {
+    if (this->lsp_rename.new_name_input.HandleEvent(event)) {
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->lsp_rename.open = false;
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (!this->lsp_rename.new_name_input.buf.empty()) {
+          if (auto *ed = this->GetEditor()) {
+            ed->RequestRename(this->lsp_rename.new_name_input.buf);
+          }
+        }
+        this->lsp_rename.open = false;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool Redactor::HandleLspCodeActionsEvent(SDL_Event &event)
+{
+  if (this->lsp_code_actions.open) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->lsp_code_actions.open = false;
+        return true;
+      }
+      int count = (int)this->lsp_code_actions.actions.size();
+      if (count > 0) {
+        if (event.key.key == SDLK_DOWN) {
+          this->lsp_code_actions.selected = (this->lsp_code_actions.selected + 1) % count;
+          return true;
+        } else if (event.key.key == SDLK_UP) {
+          this->lsp_code_actions.selected = (this->lsp_code_actions.selected - 1 + count) % count;
+          return true;
+        } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+          if (this->lsp_code_actions.selected >= 0 && this->lsp_code_actions.selected < count) {
+            auto &action = this->lsp_code_actions.actions[this->lsp_code_actions.selected];
+            if (action.edit.has_value()) {
+              this->ApplyWorkspaceEdit(*action.edit);
+            }
+          }
+          this->lsp_code_actions.open = false;
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
