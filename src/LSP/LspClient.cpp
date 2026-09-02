@@ -244,9 +244,27 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
         LspHoverInfo h;
         h.text = hover_str;
         h.available = true;
+
+        cJSON *range_item = cJSON_GetObjectItem(rpc_msg.params, "range");
+        if (range_item && cJSON_IsObject(range_item)) {
+          cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
+          if (start_item && cJSON_IsObject(start_item)) {
+            cJSON *line_item = cJSON_GetObjectItem(start_item, "line");
+            cJSON *col_item = cJSON_GetObjectItem(start_item, "character");
+            if (line_item && col_item) {
+              h.line = line_item->valueint;
+              h.column = col_item->valueint;
+            }
+          }
+        }
+
         client.hover = h;
         _LSPAt().Info("LSP hover resolved: %s", hover_str.c_str());
+      } else {
+        client.hover = std::nullopt;
       }
+    } else {
+      client.hover = std::nullopt;
     }
   }
 }

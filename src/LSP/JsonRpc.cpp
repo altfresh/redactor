@@ -433,23 +433,17 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
     } 
 
     if (obj.HasKey("error")) {
-      obj.Key("error").GetObject([&](JsonReader obj){
-        req.error = obj.root;
-      });
+      req.error = cJSON_GetObjectItemCaseSensitive(obj.root, "error");
     } else if (obj.HasKey("method")) {
       req.kind = JsonRpcMsg::Kind::NOTIFICATION;
       obj.Key("method").GetString(req.method);
-      obj.Key("params").GetObject([&](JsonReader obj){
-        req.params = obj.root;
-      });
+      req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "params");
     } else {
       req.kind = JsonRpcMsg::Kind::RESPONSE;
       UZ id;
       obj.Key("id").GetUZ(id);
       if (obj.HasKey("result")) {
-        obj.Key("result").GetObject([&](JsonReader obj){
-          req.params = obj.root;
-        });
+        req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "result");
       }
 
       auto removed = std::find_if(this->ids.begin(), this->ids.end(),

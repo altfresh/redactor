@@ -1777,8 +1777,8 @@ void test_lsp_navigation_and_hover()
   assert(hover_str.find("calculateTotal") != std::string::npos);
   cJSON_Delete(parsed_hover);
 
-  // 5. Test textDocument/hover array of strings
-  const char *hover_array_json = "{\"contents\":[\"Signature: int foo()\", \"Documentation for foo\"]}";
+  // 5. Test textDocument/hover array of strings & objects
+  const char *hover_array_json = "{\"contents\":[\"Signature: int foo()\", {\"language\":\"cpp\",\"value\":\"int foo(int x, int y);\"}, \"Documentation for foo\"],\"range\":{\"start\":{\"line\":10,\"character\":4},\"end\":{\"line\":10,\"character\":7}}}";
   cJSON *parsed_hover_arr = cJSON_Parse(hover_array_json);
   assert(parsed_hover_arr && cJSON_IsObject(parsed_hover_arr));
   cJSON *arr_contents = cJSON_GetObjectItem(parsed_hover_arr, "contents");
@@ -1788,12 +1788,31 @@ void test_lsp_navigation_and_hover()
     if (cJSON_IsString(it)) {
       if (!combined.empty()) combined += "\n";
       combined += cJSON_GetStringValue(it);
+    } else if (cJSON_IsObject(it)) {
+      cJSON *v = cJSON_GetObjectItem(it, "value");
+      if (v && cJSON_IsString(v)) {
+        if (!combined.empty()) combined += "\n";
+        combined += cJSON_GetStringValue(v);
+      }
     }
   }
-  assert(combined == "Signature: int foo()\nDocumentation for foo");
+  assert(combined == "Signature: int foo()\nint foo(int x, int y);\nDocumentation for foo");
+
+  cJSON *range_obj = cJSON_GetObjectItem(parsed_hover_arr, "range");
+  assert(range_obj && cJSON_IsObject(range_obj));
+  cJSON *range_start = cJSON_GetObjectItem(range_obj, "start");
+  assert(range_start && cJSON_IsObject(range_start));
+  assert(cJSON_GetObjectItem(range_start, "line")->valueint == 10);
+  assert(cJSON_GetObjectItem(range_start, "character")->valueint == 4);
   cJSON_Delete(parsed_hover_arr);
 
-  // 6. Test Completion Replacement Logic
+  // 6. Test textDocument/hover null response (empty/null result)
+  const char *null_hover_json = "null";
+  cJSON *parsed_null_hover = cJSON_Parse(null_hover_json);
+  assert(parsed_null_hover == nullptr || cJSON_IsNull(parsed_null_hover));
+  if (parsed_null_hover) cJSON_Delete(parsed_null_hover);
+
+  // 7. Test Completion Replacement Logic
   Buffer test_buf;
   test_buf.Insert({0, 0}, "std::vec");
   // Simulating user at cursor (0, 8), selecting completion "vector"

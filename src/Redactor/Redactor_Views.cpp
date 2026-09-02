@@ -471,9 +471,23 @@ void PutCompletions(Redactor &redactor, UiBuilder &ui)
       }
       if (!hover_text.empty() && ed->show_hover) {
         Rect cursor_rect = ed->GetCursorRect(redactor.res.pack);
+        int win_w = 1280, win_h = 720;
+        SDL_GetWindowSize(redactor.sdl_window, &win_w, &win_h);
+        float pad_x = cursor_rect.x / redactor.scale;
+        float pad_y = (cursor_rect.y + cursor_rect.h + 4) / redactor.scale;
+        float max_x = ((float)win_w / redactor.scale) - 320.0f;
+        if (pad_x > max_x && max_x > 10.0f) {
+          pad_x = max_x;
+        }
+        if (pad_x < 10.0f) {
+          pad_x = 10.0f;
+        }
+        if (pad_y > ((float)win_h / redactor.scale) - 150.0f) {
+          pad_y = std::max(10.0f, (cursor_rect.y - 120.0f) / redactor.scale);
+        }
         ui.BeginScreen();
           ui.SetDims(ui.DimProp(1), ui.DimProp(1));
-          ui.SetPadding(cursor_rect.x / redactor.scale, (cursor_rect.y + cursor_rect.h + 4) / redactor.scale);
+          ui.SetPadding(pad_x, pad_y);
           ui.BeginColumn();
             ui.SetBorder(0x556688FF);
             ui.SetColor(0x1E222AEE);
@@ -923,6 +937,16 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
       redactor.search.buf.focused = true;
       redactor.search.matches.clear();
       redactor.search.match_index = 0;
+    }});
+    all_actions.push_back({"LSP: Show Hover Information (Ctrl+I)", [&redactor]() {
+      if (auto *ed = redactor.GetEditor()) {
+        ed->RequestHover();
+      }
+    }});
+    all_actions.push_back({"LSP: Go to Definition (F12)", [&redactor]() {
+      if (auto *ed = redactor.GetEditor()) {
+        ed->RequestDefinition();
+      }
     }});
     all_actions.push_back({"Search in Files (Ctrl+Shift+F)", [&redactor]() {
       redactor.layout.show_sidebar = true;

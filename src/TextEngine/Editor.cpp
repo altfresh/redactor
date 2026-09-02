@@ -621,6 +621,13 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       }
     }
 
+    if (this->show_hover && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->show_hover = false;
+        return true;
+      }
+    }
+
     if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_SPACE) {
         ghost_pending = true;
@@ -945,6 +952,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       }
 
       enable_completions = false;
+      show_hover = false;
       _EdFocusCursor(*this);
       return true;
     }
@@ -964,6 +972,7 @@ LspClient *Editor::GetLSP()
 
 void Editor::MoveCursor(I32 by_x, I32 by_y)
 {
+  show_hover = false;
   cursor_a = buffer.MoveCursor(cursor_a, by_x, by_y);
   if (!this->is_selecting) {
     cursor_b = cursor_a;
@@ -1000,6 +1009,7 @@ bool Editor::AcceptGhostText()
 
 void Editor::Insert(std::string_view text)
 {
+  show_hover = false;
   ClearGhostText();
   last_edit_time = SDL_GetTicks();
   ghost_pending = true;
@@ -1021,6 +1031,7 @@ void Editor::Insert(std::string_view text)
 
 void Editor::Remove()
 {
+  show_hover = false;
   ClearGhostText();
   last_edit_time = SDL_GetTicks();
   ghost_pending = true;
