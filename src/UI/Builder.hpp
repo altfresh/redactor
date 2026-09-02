@@ -47,6 +47,7 @@ struct UiBuilderElement
   UiBuilderElement *parent;
   UiBuilderElement *child;
   UiBuilderElement *next;
+  UZ child_count;
   F32 padding_x;
   F32 padding_y;
   F32 align_x;

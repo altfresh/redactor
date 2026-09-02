@@ -43,6 +43,7 @@ UiBuilderElement *EnterElement(UiBuilder *builder)
       }
       Current->next = element;
     }
+    builder->current->child_count++;
   } else {
     builder->result.root = element;
   }

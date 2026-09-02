@@ -133,14 +133,7 @@ static LayoutResultObj *_AddResultObj(LayoutResult *Result)
 
 UZ ChildCount(UiBuilderElement *element)
 {
-  // TODO: Get rid of iteration here.
-  UZ count = 0;
-
-  for (UiBuilderElement *child = element->child; child; child = child->next) {
-    count++;
-  }
-
-  return count;
+  return element->child_count;
 }
 
 void PrintFlexDimension(FlexDimension *dimension)
