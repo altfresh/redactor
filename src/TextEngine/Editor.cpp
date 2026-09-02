@@ -654,6 +654,13 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       }
     }
 
+    if (this->show_signature_help && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->show_signature_help = false;
+        return true;
+      }
+    }
+
     if (event.key.mod & SDL_KMOD_CTRL) {
       if (event.key.key == SDLK_SPACE) {
         ghost_pending = true;
@@ -1053,6 +1060,12 @@ void Editor::Insert(std::string_view text)
     .range = { cursor_a, cursor_b },
     .txt = std::string(text)
   });
+
+  if (text == "(" || text == ",") {
+    this->RequestSignatureHelp(text);
+  } else if (text == ")") {
+    this->show_signature_help = false;
+  }
 }
 
 void Editor::Remove()
@@ -1436,4 +1449,20 @@ void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
     }
   }
   _EdFocusCursor(*this);
+}
+
+void Editor::RequestSignatureHelp(std::string_view trigger_char)
+{
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    lsp_client->signature_help = std::nullopt;
+    lsp_client->signature_help_available = false;
+    lsp_client->SendReqSignatureHelp({
+      .text_document_uri = file_target.filename,
+      .cursor_line = cursor_a.line,
+      .cursor_column = cursor_a.column,
+      .trigger_char = std::string(trigger_char),
+      .is_retrigger = this->show_signature_help
+    });
+    this->show_signature_help = true;
+  }
 }

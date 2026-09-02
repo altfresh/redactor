@@ -146,6 +146,40 @@ struct LspClientMsgReqHover
   I64 cursor_column;
 };
 
+struct LspParameterInformation
+{
+  std::string label;
+  size_t label_start = 0;
+  size_t label_end = 0;
+  bool is_range_offset = false;
+  std::string documentation;
+};
+
+struct LspSignatureInformation
+{
+  std::string label;
+  std::string documentation;
+  std::vector<LspParameterInformation> parameters;
+  int active_parameter = -1;
+};
+
+struct LspSignatureHelp
+{
+  std::vector<LspSignatureInformation> signatures;
+  int active_signature = 0;
+  int active_parameter = 0;
+  bool available = false;
+};
+
+struct LspClientMsgReqSignatureHelp
+{
+  std::string_view text_document_uri;
+  I64 cursor_line;
+  I64 cursor_column;
+  std::string trigger_char;
+  bool is_retrigger = false;
+};
+
 struct LspDefinitionResult
 {
   std::string path;
@@ -177,6 +211,8 @@ struct LspClient
   std::optional<LspWorkspaceEdit> rename_result;
   std::vector<LspTextEdit> formatting_edits;
   bool formatting_available = false;
+  std::optional<LspSignatureHelp> signature_help;
+  bool signature_help_available = false;
 
   std::string language_id;
   UZ file_version = 0;
@@ -201,4 +237,5 @@ struct LspClient
   auto SendReqRename(const LspClientMsgReqRename &msg) -> void;
   auto SendReqFormatting(const LspClientMsgReqFormatting &msg) -> void;
   auto SendReqHover(const LspClientMsgReqHover &msg) -> void;
+  auto SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg) -> void;
 };

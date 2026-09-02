@@ -430,6 +430,95 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     } else {
       client.hover = std::nullopt;
     }
+  } else if (rpc_msg.method == "textDocument/signatureHelp") {
+    _LSPAt().Info("Got signatureHelp response");
+    client.signature_help = std::nullopt;
+    client.signature_help_available = true;
+
+    if (rpc_msg.params && cJSON_IsObject(rpc_msg.params)) {
+      LspSignatureHelp sig_help;
+      sig_help.available = true;
+      cJSON *active_sig = cJSON_GetObjectItem(rpc_msg.params, "activeSignature");
+      if (active_sig && cJSON_IsNumber(active_sig)) {
+        sig_help.active_signature = active_sig->valueint;
+      }
+      cJSON *active_param = cJSON_GetObjectItem(rpc_msg.params, "activeParameter");
+      if (active_param && cJSON_IsNumber(active_param)) {
+        sig_help.active_parameter = active_param->valueint;
+      }
+
+      cJSON *signatures = cJSON_GetObjectItem(rpc_msg.params, "signatures");
+      if (signatures && cJSON_IsArray(signatures)) {
+        for (cJSON *s = signatures->child; s; s = s->next) {
+          if (!cJSON_IsObject(s)) continue;
+          LspSignatureInformation sig_info;
+          cJSON *label = cJSON_GetObjectItem(s, "label");
+          if (label && cJSON_IsString(label)) {
+            sig_info.label = cJSON_GetStringValue(label);
+          }
+
+          cJSON *doc = cJSON_GetObjectItem(s, "documentation");
+          if (doc) {
+            if (cJSON_IsString(doc)) {
+              sig_info.documentation = cJSON_GetStringValue(doc);
+            } else if (cJSON_IsObject(doc)) {
+              cJSON *val = cJSON_GetObjectItem(doc, "value");
+              if (val && cJSON_IsString(val)) {
+                sig_info.documentation = cJSON_GetStringValue(val);
+              }
+            }
+          }
+
+          cJSON *sig_active_param = cJSON_GetObjectItem(s, "activeParameter");
+          if (sig_active_param && cJSON_IsNumber(sig_active_param)) {
+            sig_info.active_parameter = sig_active_param->valueint;
+          }
+
+          cJSON *parameters = cJSON_GetObjectItem(s, "parameters");
+          if (parameters && cJSON_IsArray(parameters)) {
+            for (cJSON *p = parameters->child; p; p = p->next) {
+              if (!cJSON_IsObject(p)) continue;
+              LspParameterInformation param_info;
+              cJSON *p_label = cJSON_GetObjectItem(p, "label");
+              if (p_label) {
+                if (cJSON_IsString(p_label)) {
+                  param_info.label = cJSON_GetStringValue(p_label);
+                  param_info.is_range_offset = false;
+                } else if (cJSON_IsArray(p_label) && cJSON_GetArraySize(p_label) >= 2) {
+                  param_info.label_start = (size_t)cJSON_GetArrayItem(p_label, 0)->valueint;
+                  param_info.label_end = (size_t)cJSON_GetArrayItem(p_label, 1)->valueint;
+                  param_info.is_range_offset = true;
+                  if (param_info.label_end <= sig_info.label.size() && param_info.label_start < param_info.label_end) {
+                    param_info.label = sig_info.label.substr(param_info.label_start, param_info.label_end - param_info.label_start);
+                  }
+                }
+              }
+
+              cJSON *p_doc = cJSON_GetObjectItem(p, "documentation");
+              if (p_doc) {
+                if (cJSON_IsString(p_doc)) {
+                  param_info.documentation = cJSON_GetStringValue(p_doc);
+                } else if (cJSON_IsObject(p_doc)) {
+                  cJSON *val = cJSON_GetObjectItem(p_doc, "value");
+                  if (val && cJSON_IsString(val)) {
+                    param_info.documentation = cJSON_GetStringValue(val);
+                  }
+                }
+              }
+
+              sig_info.parameters.push_back(std::move(param_info));
+            }
+          }
+
+          sig_help.signatures.push_back(std::move(sig_info));
+        }
+      }
+
+      if (!sig_help.signatures.empty()) {
+        client.signature_help = std::move(sig_help);
+      }
+    }
+    _LSPAt().Info("LSP signatureHelp count: %zu", client.signature_help.has_value() ? client.signature_help->signatures.size() : 0);
   }
 }
 
@@ -652,6 +741,32 @@ auto LspClient::SendReqFormatting(const LspClientMsgReqFormatting &msg) -> void
   this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/formatting", writer);
 }
 
+auto LspClient::SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg) -> void
+{
+  this->signature_help = std::nullopt;
+  this->signature_help_available = false;
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
+    writer.EndObject();
+    writer.Key("position").BeginObject();
+      writer.Key("line").Number(msg.cursor_line);
+      writer.Key("character").Number(msg.cursor_column);
+    writer.EndObject();
+    if (!msg.trigger_char.empty()) {
+      writer.Key("context").BeginObject();
+        writer.Key("triggerKind").Number(2); // TriggerCharacter
+        writer.Key("triggerCharacter").String(msg.trigger_char);
+        writer.Key("isRetrigger").Bool(msg.is_retrigger);
+      writer.EndObject();
+    }
+  writer.EndObject();
+
+  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/signatureHelp", writer);
+}
+
 LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
 {
   _LSPAt().Info("LSP: Initializing LSP client");
@@ -686,6 +801,19 @@ LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
             writer.String("markdown");
             writer.String("plaintext");
           writer.EndArray();
+        writer.EndObject();
+        writer.Key("signatureHelp").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+          writer.Key("signatureInformation").BeginObject();
+            writer.Key("documentationFormat").BeginArray();
+              writer.String("markdown");
+              writer.String("plaintext");
+            writer.EndArray();
+            writer.Key("parameterInformation").BeginObject();
+              writer.Key("labelOffsetSupport").Bool(true);
+            writer.EndObject();
+            writer.Key("activeParameterSupport").Bool(true);
+          writer.EndObject();
         writer.EndObject();
         writer.Key("definition").BeginObject();
           writer.Key("dynamicRegistration").Bool(false);

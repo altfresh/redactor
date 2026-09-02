@@ -496,6 +496,69 @@ void PutCompletions(Redactor &redactor, UiBuilder &ui)
           ui.End();
         ui.End();
       }
+
+      // Signature Help Tooltip (textDocument/signatureHelp)
+      if (ed->show_signature_help && ed->GetLSP() && ed->GetLSP()->signature_help.has_value() && ed->GetLSP()->signature_help->available) {
+        const auto &sig_help = *ed->GetLSP()->signature_help;
+        if (!sig_help.signatures.empty()) {
+          int sig_idx = sig_help.active_signature;
+          if (sig_idx < 0 || sig_idx >= (int)sig_help.signatures.size()) sig_idx = 0;
+          const auto &active_sig = sig_help.signatures[sig_idx];
+
+          int param_idx = active_sig.active_parameter >= 0 ? active_sig.active_parameter : sig_help.active_parameter;
+          std::string active_param_doc;
+          if (param_idx >= 0 && param_idx < (int)active_sig.parameters.size()) {
+            active_param_doc = active_sig.parameters[param_idx].documentation;
+          }
+
+          Rect cursor_rect = ed->GetCursorRect(redactor.res.pack);
+          int win_w = 1280, win_h = 720;
+          SDL_GetWindowSize(redactor.sdl_window, &win_w, &win_h);
+          float pad_x = cursor_rect.x / redactor.scale;
+          float pad_y = (cursor_rect.y - 45.0f) / redactor.scale; // Render above cursor line
+          if (pad_y < 10.0f) {
+            pad_y = (cursor_rect.y + cursor_rect.h + 4) / redactor.scale; // fallback below
+          }
+          float max_x = ((float)win_w / redactor.scale) - 360.0f;
+          if (pad_x > max_x && max_x > 10.0f) {
+            pad_x = max_x;
+          }
+          if (pad_x < 10.0f) {
+            pad_x = 10.0f;
+          }
+
+          ui.BeginScreen();
+            ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+            ui.SetPadding(pad_x, pad_y);
+            ui.BeginColumn();
+              ui.SetBorder(0x007ACCFF);
+              ui.SetColor(0x1E222AFA);
+              ui.SetPadding(8, 6);
+
+              // Signature label with overload count
+              ui.BeginRow();
+                if (sig_help.signatures.size() > 1) {
+                  char count_buf[32];
+                  snprintf(count_buf, sizeof(count_buf), "(%d/%zu) ", sig_idx + 1, sig_help.signatures.size());
+                  ui.MediaText("font.code", count_buf, 0x888888FF);
+                }
+                ui.MediaText("font.code", active_sig.label, 0xFFFFFFFF);
+              ui.End();
+
+              // Active parameter / signature doc
+              if (!active_param_doc.empty()) {
+                ui.BeginRow();
+                  ui.MediaText("font.code", active_param_doc, 0x5C9CD6FF);
+                ui.End();
+              } else if (!active_sig.documentation.empty()) {
+                ui.BeginRow();
+                  ui.MediaText("font.code", active_sig.documentation, 0xAAAAAAFF);
+                ui.End();
+              }
+            ui.End();
+          ui.End();
+        }
+      }
     }
 
 }
@@ -941,6 +1004,11 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
     all_actions.push_back({"LSP: Show Hover Information (Ctrl+I)", [&redactor]() {
       if (auto *ed = redactor.GetEditor()) {
         ed->RequestHover();
+      }
+    }});
+    all_actions.push_back({"LSP: Trigger Parameter Hints / Signature Help (Ctrl+Shift+Space)", [&redactor]() {
+      if (auto *ed = redactor.GetEditor()) {
+        ed->RequestSignatureHelp();
       }
     }});
     all_actions.push_back({"LSP: Go to Definition (F12)", [&redactor]() {

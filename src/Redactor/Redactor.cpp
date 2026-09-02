@@ -637,6 +637,47 @@ static void SetupClaudeBridge(Redactor &redactor) {
     cJSON_Delete(root);
     return result;
   };
+
+  redactor.claude_bridge.delegates.getSignatureHelp = [&redactor](const std::string &path, int line, int col) -> std::string {
+    if (redactor.lsp_service) {
+      if (auto *client = redactor.lsp_service->GetClient(path)) {
+        client->SendReqSignatureHelp({
+          .text_document_uri = path,
+          .cursor_line = line,
+          .cursor_column = col,
+          .trigger_char = "",
+          .is_retrigger = false
+        });
+        if (client->signature_help.has_value() && client->signature_help->available) {
+          cJSON *root = cJSON_CreateObject();
+          cJSON_AddNumberToObject(root, "activeSignature", client->signature_help->active_signature);
+          cJSON_AddNumberToObject(root, "activeParameter", client->signature_help->active_parameter);
+          cJSON *sigs_arr = cJSON_CreateArray();
+          for (const auto &s : client->signature_help->signatures) {
+            cJSON *s_obj = cJSON_CreateObject();
+            cJSON_AddStringToObject(s_obj, "label", s.label.c_str());
+            if (!s.documentation.empty()) cJSON_AddStringToObject(s_obj, "documentation", s.documentation.c_str());
+            cJSON *params_arr = cJSON_CreateArray();
+            for (const auto &p : s.parameters) {
+              cJSON *p_obj = cJSON_CreateObject();
+              cJSON_AddStringToObject(p_obj, "label", p.label.c_str());
+              if (!p.documentation.empty()) cJSON_AddStringToObject(p_obj, "documentation", p.documentation.c_str());
+              cJSON_AddItemToArray(params_arr, p_obj);
+            }
+            cJSON_AddItemToObject(s_obj, "parameters", params_arr);
+            cJSON_AddItemToArray(sigs_arr, s_obj);
+          }
+          cJSON_AddItemToObject(root, "signatures", sigs_arr);
+          char *str = cJSON_PrintUnformatted(root);
+          std::string result = str ? str : "{}";
+          if (str) free(str);
+          cJSON_Delete(root);
+          return result;
+        }
+      }
+    }
+    return "{\"signatures\":[]}";
+  };
 }
 
 static SDL_HitTestResult WithinHittableArea(const SDL_Point *area, int width, int height, int border_size)
@@ -2038,6 +2079,11 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     } else if (event.key.key == SDLK_PERIOD) {
       if (auto *ed = this->GetEditor()) {
         ed->RequestCodeActions();
+      }
+      return SDL_APP_CONTINUE;
+    } else if (event.key.key == SDLK_SPACE && (event.key.mod & SDL_KMOD_SHIFT)) {
+      if (auto *ed = this->GetEditor()) {
+        ed->RequestSignatureHelp();
       }
       return SDL_APP_CONTINUE;
     }

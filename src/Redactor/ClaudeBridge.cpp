@@ -412,6 +412,26 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
       add_tool("renameSymbol", "Rename the symbol across the workspace using LSP", props, req_arr);
     }
 
+    // 13. getSignatureHelp
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *path_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(path_prop, "type", "string");
+      cJSON_AddItemToObject(props, "path", path_prop);
+      cJSON *line_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(line_prop, "type", "integer");
+      cJSON_AddItemToObject(props, "line", line_prop);
+      cJSON *col_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(col_prop, "type", "integer");
+      cJSON_AddItemToObject(props, "column", col_prop);
+
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("path"));
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("line"));
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("column"));
+      add_tool("getSignatureHelp", "Get active function signatures, parameter hints, and documentation at cursor position using LSP", props, req_arr);
+    }
+
     cJSON_AddItemToObject(result, "tools", tools_arr);
     cJSON_AddItemToObject(resp, "result", result);
   } else if (method == "tools/call") {
@@ -513,6 +533,18 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
         if (n && cJSON_IsString(n)) new_name = n->valuestring;
       }
       text_output = ToolRenameSymbol(path, line, col, new_name);
+    } else if (tool_name == "getSignatureHelp") {
+      std::string path;
+      int line = 0, col = 0;
+      if (args_item) {
+        cJSON *p = cJSON_GetObjectItem(args_item, "path");
+        if (p && cJSON_IsString(p)) path = p->valuestring;
+        cJSON *l = cJSON_GetObjectItem(args_item, "line");
+        if (l && cJSON_IsNumber(l)) line = (int)l->valuedouble;
+        cJSON *c = cJSON_GetObjectItem(args_item, "column");
+        if (c && cJSON_IsNumber(c)) col = (int)c->valuedouble;
+      }
+      text_output = ToolGetSignatureHelp(path, line, col);
     } else {
       cJSON *err = cJSON_CreateObject();
       cJSON_AddNumberToObject(err, "code", -32601);
@@ -668,6 +700,13 @@ std::string ClaudeBridge::ToolRenameSymbol(const std::string &path, int line, in
     return delegates.renameSymbol(path, line, column, new_name);
   }
   return "{\"success\":false,\"error\":\"Rename symbol delegate not set\"}";
+}
+
+std::string ClaudeBridge::ToolGetSignatureHelp(const std::string &path, int line, int column) {
+  if (delegates.getSignatureHelp) {
+    return delegates.getSignatureHelp(path, line, column);
+  }
+  return "{\"signatures\":[]}";
 }
 
 void ClaudeBridge::SendNotification(const std::string &method, cJSON *params) {

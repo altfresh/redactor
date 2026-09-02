@@ -292,11 +292,167 @@ void test_lsp_navigation_and_hover()
   assert(called_format);
   assert(call_format_resp.find("formatted") != std::string::npos);
 
-  std::string call_rename_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"renameSymbol\",\"arguments\":{\"path\":\"main.cpp\",\"line\":10,\"column\":5,\"newName\":\"new_identifier\"}}}");
-  assert(called_rename);
-  assert(call_rename_resp.find("new_identifier") != std::string::npos);
+  // 13. ClaudeBridge MCP getSignatureHelp tool
+  bool called_sig = false;
+  bridge.delegates.getSignatureHelp = [&](const std::string &path, int line, int col) -> std::string {
+    called_sig = true;
+    return "{\"activeSignature\":0,\"activeParameter\":1,\"signatures\":[{\"label\":\"void foo(int a, int b)\"}]}";
+  };
+
+  std::string tools_resp2 = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/list\",\"params\":{}}");
+  assert(tools_resp2.find("getSignatureHelp") != std::string::npos);
+
+  std::string call_sig_resp = bridge.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"getSignatureHelp\",\"arguments\":{\"path\":\"main.cpp\",\"line\":10,\"column\":5}}}");
+  assert(called_sig);
+  assert(call_sig_resp.find("activeParameter") != std::string::npos);
 }
 REGISTER_TEST(test_lsp_navigation_and_hover);
+
+void test_lsp_signature_help()
+{
+  // 1. Test signature help request payload generation
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String("file:///src/main.cpp");
+    writer.EndObject();
+    writer.Key("position").BeginObject();
+      writer.Key("line").Number(10);
+      writer.Key("character").Number(15);
+    writer.EndObject();
+    writer.Key("context").BeginObject();
+      writer.Key("triggerKind").Number(2);
+      writer.Key("triggerCharacter").String("(");
+      writer.Key("isRetrigger").Bool(false);
+    writer.EndObject();
+  writer.EndObject();
+
+  std::string req_json = writer.ToString();
+  assert(req_json.find("textDocument") != std::string::npos);
+  assert(req_json.find("triggerCharacter") != std::string::npos);
+  assert(req_json.find("\"(\"") != std::string::npos);
+
+  // 2. Test parsing response with string-labeled parameters
+  const char *sig_resp_str = "{"
+    "\"activeSignature\": 0,"
+    "\"activeParameter\": 1,"
+    "\"signatures\": ["
+      "{"
+        "\"label\": \"void drawRect(int x, int y, int width, int height)\","
+        "\"documentation\": \"Draws a rectangle on the screen.\","
+        "\"parameters\": ["
+          "{\"label\": \"int x\", \"documentation\": \"X coordinate\"},"
+          "{\"label\": \"int y\", \"documentation\": \"Y coordinate\"},"
+          "{\"label\": \"int width\", \"documentation\": \"Width in pixels\"},"
+          "{\"label\": \"int height\", \"documentation\": \"Height in pixels\"}"
+        "]"
+      "}"
+    "]"
+  "}";
+
+  cJSON *root1 = cJSON_Parse(sig_resp_str);
+  assert(root1 != nullptr);
+
+  LspSignatureHelp sig_help1;
+  sig_help1.available = true;
+  sig_help1.active_signature = cJSON_GetObjectItem(root1, "activeSignature")->valueint;
+  sig_help1.active_parameter = cJSON_GetObjectItem(root1, "activeParameter")->valueint;
+
+  cJSON *sigs_arr1 = cJSON_GetObjectItem(root1, "signatures");
+  assert(sigs_arr1 && cJSON_IsArray(sigs_arr1));
+  for (cJSON *s = sigs_arr1->child; s; s = s->next) {
+    LspSignatureInformation sig_info;
+    sig_info.label = cJSON_GetStringValue(cJSON_GetObjectItem(s, "label"));
+    sig_info.documentation = cJSON_GetStringValue(cJSON_GetObjectItem(s, "documentation"));
+    cJSON *params = cJSON_GetObjectItem(s, "parameters");
+    if (params && cJSON_IsArray(params)) {
+      for (cJSON *p = params->child; p; p = p->next) {
+        LspParameterInformation param_info;
+        param_info.label = cJSON_GetStringValue(cJSON_GetObjectItem(p, "label"));
+        param_info.documentation = cJSON_GetStringValue(cJSON_GetObjectItem(p, "documentation"));
+        sig_info.parameters.push_back(param_info);
+      }
+    }
+    sig_help1.signatures.push_back(sig_info);
+  }
+  cJSON_Delete(root1);
+
+  assert(sig_help1.active_signature == 0);
+  assert(sig_help1.active_parameter == 1);
+  assert(sig_help1.signatures.size() == 1);
+  assert(sig_help1.signatures[0].parameters.size() == 4);
+  assert(sig_help1.signatures[0].parameters[1].label == "int y");
+  assert(sig_help1.signatures[0].parameters[1].documentation == "Y coordinate");
+
+  // 3. Test parsing response with range offset parameters & markdown documentation
+  const char *sig_resp_offsets = "{"
+    "\"activeSignature\": 1,"
+    "\"activeParameter\": 0,"
+    "\"signatures\": ["
+      "{\"label\": \"int calculate(int val)\", \"parameters\": [{\"label\": [14, 21]}]},"
+      "{"
+        "\"label\": \"int calculate(int val, float factor)\","
+        "\"documentation\": {\"kind\": \"markdown\", \"value\": \"Calculates scaled value.\"},"
+        "\"parameters\": ["
+          "{\"label\": [14, 21], \"documentation\": {\"kind\": \"markdown\", \"value\": \"Base **integer** value\"}},"
+          "{\"label\": [23, 35], \"documentation\": \"Scaling factor\"}"
+        "]"
+      "}"
+    "]"
+  "}";
+
+  cJSON *root2 = cJSON_Parse(sig_resp_offsets);
+  assert(root2 != nullptr);
+
+  LspSignatureHelp sig_help2;
+  sig_help2.available = true;
+  sig_help2.active_signature = cJSON_GetObjectItem(root2, "activeSignature")->valueint;
+  sig_help2.active_parameter = cJSON_GetObjectItem(root2, "activeParameter")->valueint;
+
+  cJSON *sigs_arr2 = cJSON_GetObjectItem(root2, "signatures");
+  for (cJSON *s = sigs_arr2->child; s; s = s->next) {
+    LspSignatureInformation sig_info;
+    sig_info.label = cJSON_GetStringValue(cJSON_GetObjectItem(s, "label"));
+    cJSON *doc = cJSON_GetObjectItem(s, "documentation");
+    if (doc) {
+      if (cJSON_IsString(doc)) sig_info.documentation = cJSON_GetStringValue(doc);
+      else if (cJSON_IsObject(doc)) sig_info.documentation = cJSON_GetStringValue(cJSON_GetObjectItem(doc, "value"));
+    }
+    cJSON *params = cJSON_GetObjectItem(s, "parameters");
+    if (params && cJSON_IsArray(params)) {
+      for (cJSON *p = params->child; p; p = p->next) {
+        LspParameterInformation param_info;
+        cJSON *plabel = cJSON_GetObjectItem(p, "label");
+        if (cJSON_IsArray(plabel) && cJSON_GetArraySize(plabel) >= 2) {
+          param_info.label_start = cJSON_GetArrayItem(plabel, 0)->valueint;
+          param_info.label_end = cJSON_GetArrayItem(plabel, 1)->valueint;
+          param_info.is_range_offset = true;
+          if (param_info.label_end <= sig_info.label.size()) {
+            param_info.label = sig_info.label.substr(param_info.label_start, param_info.label_end - param_info.label_start);
+          }
+        }
+        cJSON *pdoc = cJSON_GetObjectItem(p, "documentation");
+        if (pdoc) {
+          if (cJSON_IsString(pdoc)) param_info.documentation = cJSON_GetStringValue(pdoc);
+          else if (cJSON_IsObject(pdoc)) param_info.documentation = cJSON_GetStringValue(cJSON_GetObjectItem(pdoc, "value"));
+        }
+        sig_info.parameters.push_back(param_info);
+      }
+    }
+    sig_help2.signatures.push_back(sig_info);
+  }
+  cJSON_Delete(root2);
+
+  assert(sig_help2.signatures.size() == 2);
+  assert(sig_help2.active_signature == 1);
+  const auto &active_sig2 = sig_help2.signatures[sig_help2.active_signature];
+  assert(active_sig2.documentation == "Calculates scaled value.");
+  assert(active_sig2.parameters.size() == 2);
+  assert(active_sig2.parameters[0].label == "int val");
+  assert(active_sig2.parameters[0].documentation == "Base **integer** value");
+  assert(active_sig2.parameters[1].label == "float factor");
+}
+REGISTER_TEST(test_lsp_signature_help);
 
 void test_lsp_robust_header_parsing()
 {

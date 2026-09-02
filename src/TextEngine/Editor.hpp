@@ -118,6 +118,8 @@ struct Editor
   std::string GetWordAtCursor() const;
 
   bool show_hover = false;
+  bool show_signature_help = false;
+  int signature_help_selected = 0;
 
   void RequestDefinition();
   void RequestHover();
@@ -125,6 +127,7 @@ struct Editor
   void RequestCodeActions();
   void RequestRename(const std::string &new_name);
   void RequestFormatting();
+  void RequestSignatureHelp(std::string_view trigger_char = "");
   void ApplyTextEdits(std::vector<LspTextEdit> edits);
   void AcceptCompletion(int index);
 

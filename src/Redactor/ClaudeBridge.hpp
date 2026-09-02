@@ -29,6 +29,7 @@ struct ClaudeBridgeDelegates {
   std::function<std::string(const std::string &path, int start_l, int start_c, int end_l, int end_c)> getCodeActions;
   std::function<std::string(const std::string &path)> formatDocument;
   std::function<std::string(const std::string &path, int line, int col, const std::string &new_name)> renameSymbol;
+  std::function<std::string(const std::string &path, int line, int col)> getSignatureHelp;
 };
 
 struct ClaudeBridge {
@@ -74,6 +75,7 @@ struct ClaudeBridge {
   std::string ToolGetCodeActions(const std::string &path, int start_l, int start_c, int end_l, int end_c);
   std::string ToolFormatDocument(const std::string &path);
   std::string ToolRenameSymbol(const std::string &path, int line, int column, const std::string &new_name);
+  std::string ToolGetSignatureHelp(const std::string &path, int line, int column);
 
   // Server-initiated push notifications to the connected Claude Code client.
   // NotifySelectionChanged is deduped internally, so it is safe to call every frame.
