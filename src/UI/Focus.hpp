@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/Math.hpp"
+#include <unordered_map>
 
 enum class ScrollDirection
 {
@@ -23,21 +24,21 @@ struct FocusElement
 
 struct FocusManager
 {
-  FocusElement *elements;
+  std::unordered_map<U64, FocusElement> elements;
   I32 mouse_x;
   I32 mouse_y;
-  
+
   U64 hovered_element_hash;
   U64 focused_element_hash;
   U64 clicked_element_hash;
   U64 pressed_element_hash;
   int click_count = 0;
   bool mouse_down = false;
-  
+
   static
   auto Create() -> FocusManager;
   void Clear();
-  
+
   void SetScrollDirection(U64 hash, ScrollDirection direction);
   void SetInteractive(U64 hash, bool interactive);
   void SetPointerCursor(U64 hash, bool pointer_cursor);
@@ -46,10 +47,10 @@ struct FocusManager
   void EventMouseDown(int clicks);
   void EventMouseUp();
   void EventMouseWheel(F32 delta);
-  
+
   // For hit tests
   auto GetImmediateHoverHash(Vector2f pos) -> U64;
-  
+
   auto Get(U64 hash) -> FocusElement*;
 
   bool IsHovered(U64 hash);

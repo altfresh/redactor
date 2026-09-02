@@ -12,7 +12,7 @@
 Teletype::Teletype(const std::vector<std::string> &args, I16 w, I16 h)
 {
   this->size = {w, h};
-  this->impl = new TeletypeImpl(args, w, h);
+  this->impl = std::make_unique<TeletypeImpl>(args, w, h);
 }
 
 auto Teletype::Resize(I16 w, I16 h) -> void
@@ -41,7 +41,4 @@ auto Teletype::Restart() -> void
   this->impl->Restart();
 }
 
-Teletype::~Teletype()
-{
-  delete this->impl;
-}
+Teletype::~Teletype() = default;

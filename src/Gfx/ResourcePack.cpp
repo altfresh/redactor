@@ -60,27 +60,8 @@ ResLoader ResLoader::Create()
 
 void ResLoader::Destroy()
 {
-  for (UZ i = 0; i < pack.file_count; i++) {
-    ResPackFile *file = &pack.files[i];
-    switch (file->type) {
-    case ResPackFile::Type::NONE:
-      break;
-    case ResPackFile::Type::IMAGE:
-      {
-        ResourceImage *image = (ResourceImage*)file->data;
-        // Original image
-        if (!image->trim) {
-          SDL_DestroyTexture(image->texture);
-        }
-
-        free(image);
-      }
-      break;
-    case ResPackFile::Type::FONT:
-      TTF_CloseFont((TTF_Font *)file->data);
-      break;
-    }
-  }
+  // Move pack into a temporary — its destructor handles all cleanup
+  ResourcePack tmp = std::move(pack);
 }
 
 void ResLoader::AddImage(std::string_view id, std::string_view path)
@@ -162,6 +143,56 @@ void ResLoader::Load(SDL_Renderer *renderer)
       DisplayLoadErrorAndExit();
     }
   }
+}
+
+ResourcePack::~ResourcePack()
+{
+  for (UZ i = 0; i < file_count; i++) {
+    ResPackFile *file = &files[i];
+    switch (file->type) {
+    case ResPackFile::Type::NONE:
+      break;
+    case ResPackFile::Type::IMAGE:
+      {
+        ResourceImage *image = (ResourceImage*)file->data;
+        if (image) {
+          if (!image->trim) {
+            SDL_DestroyTexture(image->texture);
+          }
+          free(image);
+        }
+      }
+      break;
+    case ResPackFile::Type::FONT:
+      if (file->data) TTF_CloseFont((TTF_Font *)file->data);
+      break;
+    }
+  }
+  free(files);
+  str_buf.Destroy();
+}
+
+ResourcePack::ResourcePack(ResourcePack &&other)
+  : str_buf(other.str_buf), files(other.files), file_count(other.file_count)
+{
+  other.files = nullptr;
+  other.file_count = 0;
+  other.str_buf = {};
+}
+
+ResourcePack &ResourcePack::operator=(ResourcePack &&other)
+{
+  if (this != &other) {
+    free(files);
+    str_buf.Destroy();
+    str_buf = other.str_buf;
+    files = other.files;
+    file_count = other.file_count;
+    other.files = nullptr;
+    other.file_count = 0;
+    other.str_buf = {};
+  }
+  return *this;
 }
 
 ResourceImage *ResourcePack::GetImage(std::string_view id)

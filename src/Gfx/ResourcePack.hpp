@@ -41,6 +41,13 @@ struct ResourcePack
   ResPackFile *files = nullptr;
   UZ file_count = 0;
 
+  ~ResourcePack();
+  ResourcePack() = default;
+  ResourcePack(ResourcePack &&other);
+  ResourcePack &operator=(ResourcePack &&other);
+  ResourcePack(const ResourcePack &) = delete;
+  ResourcePack &operator=(const ResourcePack &) = delete;
+
   TTF_Font *GetFont(std::string_view id);
   ResourceImage *GetImage(std::string_view id);
 };
