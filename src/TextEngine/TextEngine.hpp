@@ -8,6 +8,7 @@
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include <set>
+#include <optional>
 
 struct TextView
 {
@@ -38,6 +39,14 @@ struct CursorMappingResult
 {
   bool is_out_of_bounds;
   BufferCurs cursor;
+};
+
+struct WrapRow
+{
+  I32 logical_line;
+  I32 start_col;
+  I32 end_col;
+  F32 y;
 };
 
 struct TextViewInfo
@@ -78,6 +87,13 @@ struct TextViewInfo
   auto MaxScrollX(ResourcePack &res) -> F32;
   auto CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect;
   auto KeepCursorInViewport(ResourcePack &res) -> void;
+
+  // Per-frame caches (computed lazily, valid for the lifetime of this struct)
+  mutable std::optional<std::vector<WrapRow>> _wrap_cache;
+  mutable std::optional<F32> _max_line_width_cache;
+
+  auto GetWrapRows(ResourcePack &res, F32 max_w, F32 line_height) const -> const std::vector<WrapRow>&;
+  auto GetMaxLineWidth(ResourcePack &res) -> F32;
 };
 
 Vector2f GetTextSize(ResourcePack &resources, std::string_view font_id, std::string_view text);

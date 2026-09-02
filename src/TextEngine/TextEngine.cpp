@@ -154,14 +154,6 @@ static void DrawTextAligned(
   gfx.AddText(font_id, text, color, rect);
 }
 
-struct WrapRow
-{
-  I32 logical_line;
-  I32 start_col;
-  I32 end_col;
-  F32 y;
-};
-
 static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res, F32 max_w, F32 line_height)
 {
   std::vector<WrapRow> rows;
@@ -235,7 +227,7 @@ CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, 
     return result;
   }
 
-  auto rows = BuildWrapRows(info, res, draw_info.text_view_box.w, draw_info.line_height);
+  const auto &rows = info.GetWrapRows(res, draw_info.text_view_box.w, draw_info.line_height);
   for (const auto &row : rows) {
     if (row.logical_line == cursor.line && cursor.column >= row.start_col && cursor.column <= row.end_col) {
       result.y0 = row.y - info.scroll + draw_info.text_view_box.y;
@@ -262,7 +254,7 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
   }
 
   if (info.word_wrap) {
-    auto rows = BuildWrapRows(info, res, draw_info.text_view_box.w, draw_info.line_height);
+    const auto &rows = info.GetWrapRows(res, draw_info.text_view_box.w, draw_info.line_height);
     F32 target_y = point.y - draw_info.text_view_box.y + info.scroll;
     F32 target_x = point.x - draw_info.text_view_box.x;
 
@@ -324,7 +316,7 @@ F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
 {
   DrawInfo draw_info = GetDrawInfo(info, res);
   if (info.word_wrap) {
-    auto rows = BuildWrapRows(info, res, draw_info.text_view_box.w, draw_info.line_height);
+    const auto &rows = info.GetWrapRows(res, draw_info.text_view_box.w, draw_info.line_height);
     return rows.size() * draw_info.line_height;
   }
 
@@ -595,7 +587,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       visual_row++;
     }
   } else {
-    auto rows = BuildWrapRows(*this, res, draw_info.text_view_box.w, draw_info.line_height);
+    const auto &rows = this->GetWrapRows(res, draw_info.text_view_box.w, draw_info.line_height);
     I32 last_drawn_line = -1;
     for (const auto &row : rows) {
       F32 y = row.y - scroll + draw_info.text_view_box.y;
@@ -725,7 +717,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       vr++;
     }
   } else {
-    auto rows = BuildWrapRows(*this, res, draw_info.text_view_box.w, draw_info.line_height);
+    const auto &rows = this->GetWrapRows(res, draw_info.text_view_box.w, draw_info.line_height);
     for (const auto &row : rows) {
       F32 y = row.y - scroll + draw_info.text_view_box.y;
       if (y + draw_info.line_height < view_box.y || y > view_box.y + view_box.h) {
@@ -887,22 +879,38 @@ auto TextViewInfo::Height(ResourcePack &res) -> F32
 {
   DrawInfo draw_info = GetDrawInfo(*this, res);
   if (word_wrap) {
-    auto rows = BuildWrapRows(*this, res, draw_info.text_view_box.w, draw_info.line_height);
+    const auto &rows = this->GetWrapRows(res, draw_info.text_view_box.w, draw_info.line_height);
     return rows.size() * draw_info.line_height;
   }
 
   return draw_info.line_height * buffer.line_count;
 }
 
+auto TextViewInfo::GetWrapRows(ResourcePack &res, F32 max_w, F32 line_height) const -> const std::vector<WrapRow>&
+{
+  if (!_wrap_cache.has_value()) {
+    _wrap_cache = BuildWrapRows(const_cast<TextViewInfo&>(*this), res, max_w, line_height);
+  }
+  return *_wrap_cache;
+}
+
+auto TextViewInfo::GetMaxLineWidth(ResourcePack &res) -> F32
+{
+  if (!_max_line_width_cache.has_value()) {
+    F32 max_w = 0;
+    for (IZ l = 0; l < (IZ)buffer.line_count; l++) {
+      std::string line_text = buffer.GetRange({BufferCurs{(int)l, 0}, BufferCurs{(int)l, (int)buffer.lines[l].length}});
+      F32 w = GetTextSize(res, font_id, line_text).x;
+      if (w > max_w) max_w = w;
+    }
+    _max_line_width_cache = max_w;
+  }
+  return *_max_line_width_cache;
+}
+
 auto TextViewInfo::MaxLineWidth(ResourcePack &res) -> F32
 {
-  F32 max_w = 0;
-  for (IZ l = 0; l < (IZ)buffer.line_count; l++) {
-    std::string line_text = buffer.GetRange({BufferCurs{(int)l, 0}, BufferCurs{(int)l, (int)buffer.lines[l].length}});
-    F32 w = GetTextSize(res, font_id, line_text).x;
-    if (w > max_w) max_w = w;
-  }
-  return max_w;
+  return GetMaxLineWidth(res);
 }
 
 auto TextViewInfo::MaxScrollX(ResourcePack &res) -> F32

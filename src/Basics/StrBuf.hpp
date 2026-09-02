@@ -6,9 +6,9 @@
 
 struct StrBuf
 {
-  U8 *data;
-  UZ size;
-  UZ capacity;
+  U8 *data = nullptr;
+  UZ size = 0;
+  UZ capacity = 0;
 
   static StrBuf Create(UZ capacity);
   std::string_view AddStr(std::string_view str);

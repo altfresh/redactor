@@ -147,29 +147,33 @@ void ResLoader::Load(SDL_Renderer *renderer)
 
 ResourcePack::~ResourcePack()
 {
-  for (UZ i = 0; i < file_count; i++) {
-    ResPackFile *file = &files[i];
-    switch (file->type) {
-    case ResPackFile::Type::NONE:
-      break;
-    case ResPackFile::Type::IMAGE:
-      {
-        ResourceImage *image = (ResourceImage*)file->data;
-        if (image) {
-          if (!image->trim) {
-            SDL_DestroyTexture(image->texture);
+  if (files) {
+    for (UZ i = 0; i < file_count; i++) {
+      ResPackFile *file = &files[i];
+      switch (file->type) {
+      case ResPackFile::Type::NONE:
+        break;
+      case ResPackFile::Type::IMAGE:
+        {
+          ResourceImage *image = (ResourceImage*)file->data;
+          if (image) {
+            if (!image->trim) {
+              SDL_DestroyTexture(image->texture);
+            }
+            free(image);
           }
-          free(image);
         }
+        break;
+      case ResPackFile::Type::FONT:
+        if (file->data) TTF_CloseFont((TTF_Font *)file->data);
+        break;
       }
-      break;
-    case ResPackFile::Type::FONT:
-      if (file->data) TTF_CloseFont((TTF_Font *)file->data);
-      break;
     }
+    free(files);
   }
-  free(files);
-  str_buf.Destroy();
+  if (str_buf.data) {
+    str_buf.Destroy();
+  }
 }
 
 ResourcePack::ResourcePack(ResourcePack &&other)
