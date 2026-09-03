@@ -165,6 +165,77 @@ void test_php_highlighting()
 }
 REGISTER_TEST(test_php_highlighting);
 
+#include "Ext/UmkaExtension.hpp"
+
+void test_umka_extension()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.keyword", {0xFF7777FF});
+  hl.Register("editor.scope.type", {0x77FF77FF});
+  hl.Register("editor.scope.function", {0x77FFFFFF});
+  hl.Register("editor.scope.string", {0xFFFF77FF});
+  hl.Register("editor.scope.number", {0xFFAAAAFF});
+  hl.Register("editor.scope.comment", {0x888888FF});
+  hl.Register("editor.scope.operator", {0xFF8800FF});
+
+  UmkaExtension ext;
+  Buffer buf;
+  buf.Insert({0, 0},
+    "import \"std.um\"\n\n"
+    "// Compute factorial in Umka\n"
+    "fn fact(n: int): int {\n"
+    "    /* base case */\n"
+    "    if n <= 1 { return 1 }\n"
+    "    return n * fact(n - 1)\n"
+    "}\n\n"
+    "fn main() {\n"
+    "    msg := `Result:`\n"
+    "    printf(\"%s %d\\n\", msg, fact(5))\n"
+    "}\n");
+
+  DocumentInfo doc{
+    .buffer = buf,
+    .cursor = {0, 0},
+    .filename = "main.um",
+    .file_extension = ".um",
+    .hl = hl
+  };
+
+  auto state = ext.CreateState(doc);
+  assert(state != nullptr);
+
+  ext.OnBufferOpen(*state, doc);
+  const auto &lines = ext.GetHighlights(*state, doc);
+  assert(lines.size() == buf.line_count);
+
+  bool found_kw = false, found_type = false, found_fn = false, found_str = false, found_comment = false, found_op = false;
+  for (const auto &line : lines) {
+    for (const auto &seg : line.segments) {
+      if (seg.color == 0xFF7777FF) found_kw = true;
+      if (seg.color == 0x77FF77FF) found_type = true;
+      if (seg.color == 0x77FFFFFF) found_fn = true;
+      if (seg.color == 0xFFFF77FF) found_str = true;
+      if (seg.color == 0x888888FF) found_comment = true;
+      if (seg.color == 0xFF8800FF) found_op = true;
+    }
+  }
+
+  assert(found_kw);
+  assert(found_type);
+  assert(found_fn);
+  assert(found_str);
+  assert(found_comment);
+  assert(found_op);
+
+  // Test completions
+  auto completions = ext.GetCompletions(*state, doc);
+  assert(!completions.empty());
+  assert(std::find(completions.begin(), completions.end(), "fn") != completions.end());
+  assert(std::find(completions.begin(), completions.end(), "int") != completions.end());
+  assert(std::find(completions.begin(), completions.end(), "printf") != completions.end());
+}
+REGISTER_TEST(test_umka_extension);
+
 void test_collapsible_sections()
 {
   // Brace-based fold detection (C++/JS style)
@@ -375,6 +446,10 @@ void test_extension_registry()
   auto *raw_php = php_ext.get();
   registry.Register({".php", ".phtml"}, std::move(php_ext));
 
+  auto umka_ext = std::make_unique<UmkaExtension>();
+  auto *raw_umka = umka_ext.get();
+  registry.Register({".um"}, std::move(umka_ext));
+
   auto fallback = std::make_unique<PlainTextExtension>();
   auto *raw_fallback = fallback.get();
   registry.Register({}, std::move(fallback));
@@ -388,6 +463,7 @@ void test_extension_registry()
   assert(registry.FindByPath("types.pyi") == raw_py);
   assert(registry.FindByPath("index.php") == raw_php);
   assert(registry.FindByPath("template.phtml") == raw_php);
+  assert(registry.FindByPath("game.um") == raw_umka);
 
   // Unregistered extension falls back to PlainTextExtension
   assert(registry.FindByPath("script.rb") == raw_fallback);

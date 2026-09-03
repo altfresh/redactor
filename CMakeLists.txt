@@ -258,6 +258,7 @@ add_executable(unit_tests
   src/Ext/Treesitter.cpp
   src/Ext/ExtensionRegistry.cpp
   src/Ext/TreeSitterExtension.cpp
+  src/Ext/UmkaExtension.cpp
   src/Gfx/Graphics.cpp
   src/Gfx/ResourcePack.cpp
   src/Gfx/ScreenCache.cpp

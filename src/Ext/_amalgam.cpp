@@ -3,3 +3,4 @@
 #include "HighlightScopes.cpp"
 #include "ExtensionRegistry.cpp"
 #include "TreeSitterExtension.cpp"
+#include "UmkaExtension.cpp"
