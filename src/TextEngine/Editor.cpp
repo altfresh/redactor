@@ -725,6 +725,63 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         _EdSelectAll(*this);
         _EdFocusCursor(*this);
         return true;
+      } else if (event.key.key == SDLK_HOME) {
+        _EdStage(*this);
+        cursor_a = {0, 0};
+        if (!is_selecting) cursor_b = cursor_a;
+        _EdFocusCursor(*this);
+        return true;
+      } else if (event.key.key == SDLK_END) {
+        _EdStage(*this);
+        cursor_a = buffer.GetEndCursor();
+        if (!is_selecting) cursor_b = cursor_a;
+        _EdFocusCursor(*this);
+        return true;
+      } else if (event.key.key == SDLK_L) {
+        _EdStage(*this);
+        // If no existing line selection or cursor_b is not at a line start, start fresh
+        if (cursor_b.column != 0 || buffer.CursorsEqual(cursor_a, cursor_b)) {
+          cursor_b = {cursor_a.line, 0};
+        }
+        // Extend selection by one line
+        int target_line = cursor_a.line;
+        // If cursor_a is already past cursor_b, extend from cursor_a's line
+        if (cursor_a > cursor_b) {
+          target_line = cursor_a.line;
+          // If cursor_a is already at a line start (from previous Ctrl+L), go one more
+          if (cursor_a.column == 0 && cursor_a.line > cursor_b.line)
+            target_line = cursor_a.line;
+        }
+        if (target_line + 1 < (int)buffer.line_count) {
+          cursor_a = {target_line + 1, 0};
+        } else {
+          cursor_a = {target_line, buffer.LineLength(target_line)};
+        }
+        _EdFocusCursor(*this);
+        return true;
+      } else if (event.key.key == SDLK_D) {
+        _EdStage(*this);
+        if (buffer.CursorsEqual(cursor_a, cursor_b)) {
+          // No selection: select word at cursor
+          _EdSelectWordAt(buffer, cursor_a, cursor_b, cursor_a);
+        } else {
+          // Selection exists: find next occurrence of selected text
+          std::string selected = buffer.GetRange({cursor_b, cursor_a});
+          BufferCurs search_from = cursor_a > cursor_b ? cursor_a : cursor_b;
+          // Search forward from end of current selection
+          for (int l = search_from.line; l < (int)buffer.line_count; l++) {
+            std::string_view line_text(buffer.lines[l].data, buffer.lines[l].size);
+            size_t start_col = (l == search_from.line) ? (size_t)search_from.column : 0;
+            size_t pos = line_text.find(selected, start_col);
+            if (pos != std::string_view::npos) {
+              cursor_b = {l, (int)pos};
+              cursor_a = {l, (int)(pos + selected.length())};
+              break;
+            }
+          }
+        }
+        _EdFocusCursor(*this);
+        return true;
       }
     } else if (event.key.mod & SDL_KMOD_ALT) {
       if (event.key.key == SDLK_UP) {
@@ -744,6 +801,56 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       case SDLK_RIGHT:     _EdStage(*this); MoveCursor( 1, 0); return true;
       case SDLK_UP:        _EdStage(*this); MoveCursor( 0,-1); return true;
       case SDLK_DOWN:      _EdStage(*this); MoveCursor( 0, 1); return true;
+      case SDLK_HOME: {
+        _EdStage(*this);
+        // Smart home: toggle between first non-whitespace and column 0
+        const char *line_data = buffer.lines[cursor_a.line].data;
+        int first_non_ws = 0;
+        while (first_non_ws < (int)buffer.lines[cursor_a.line].size &&
+               (line_data[first_non_ws] == ' ' || line_data[first_non_ws] == '\t'))
+          first_non_ws++;
+        cursor_a.column = (cursor_a.column != first_non_ws) ? first_non_ws : 0;
+        if (!is_selecting) cursor_b = cursor_a;
+        _EdFocusCursor(*this);
+        return true;
+      }
+      case SDLK_END: {
+        _EdStage(*this);
+        cursor_a.column = buffer.LineLength(cursor_a.line);
+        if (!is_selecting) cursor_b = cursor_a;
+        _EdFocusCursor(*this);
+        return true;
+      }
+      case SDLK_DELETE: {
+        _EdStage(*this);
+        if (!buffer.CursorsEqual(cursor_a, cursor_b)) {
+          _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = {cursor_a, cursor_b}, .txt = {}});
+        } else {
+          BufferCurs next = buffer.MoveCursor(cursor_a, 1, 0);
+          if (!buffer.CursorsEqual(cursor_a, next)) {
+            _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = {cursor_a, next}, .txt = {}});
+          }
+        }
+        return true;
+      }
+      case SDLK_PAGEUP: {
+        _EdStage(*this);
+        TTF_Font *font = res.GetFont("font.code");
+        F32 line_height = TTF_GetFontSize(font) * 1.5f;
+        int page_lines = (int)(rect.h / line_height);
+        if (page_lines < 1) page_lines = 1;
+        MoveCursor(0, -page_lines);
+        return true;
+      }
+      case SDLK_PAGEDOWN: {
+        _EdStage(*this);
+        TTF_Font *font = res.GetFont("font.code");
+        F32 line_height = TTF_GetFontSize(font) * 1.5f;
+        int page_lines = (int)(rect.h / line_height);
+        if (page_lines < 1) page_lines = 1;
+        MoveCursor(0, page_lines);
+        return true;
+      }
       case SDLK_RETURN:
         if (GetLSP()) {
           const char *line_data = buffer.lines[cursor_a.line].data;
