@@ -18,6 +18,12 @@ struct BufferRange
   BufferCurs to;
 };
 
+struct CursorPair
+{
+  BufferCurs active;  // the moving end (like cursor_a)
+  BufferCurs anchor;  // the selection anchor (like cursor_b)
+};
+
 struct BufferLine
 {
   char *data;

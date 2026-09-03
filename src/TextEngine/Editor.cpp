@@ -1,5 +1,6 @@
 #include "Editor.hpp"
 #include "Buffer.hpp"
+#include <algorithm>
 #include "Ext/HighlightScopes.hpp"
 
 #include "Gfx/ResourcePack.hpp"
@@ -148,6 +149,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .matching_bracket_a = mb_a,
     .matching_bracket_b = mb_b,
     .diagnostics = lsp ? &lsp->diagnostics : nullptr,
+    .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
   };
 
@@ -1631,4 +1633,55 @@ bool Editor::ExecuteExtensionCommand(std::string_view cmd)
     return this->extension->ExecuteCommand(*this->ext_state, doc, cmd);
   }
   return false;
+}
+
+auto Editor::GetAllCursors() const -> std::vector<CursorPair>
+{
+  std::vector<CursorPair> result;
+  result.reserve(1 + extra_cursors.size());
+  result.push_back({cursor_a, cursor_b});
+  result.insert(result.end(), extra_cursors.begin(), extra_cursors.end());
+  std::sort(result.begin(), result.end(), [](const CursorPair &a, const CursorPair &b) {
+    return a.active < b.active;
+  });
+  return result;
+}
+
+void Editor::MergeCursors()
+{
+  if (extra_cursors.empty()) return;
+
+  auto all = GetAllCursors();
+
+  // Merge overlapping pairs: two cursors overlap if their selection ranges intersect
+  std::vector<CursorPair> merged;
+  merged.push_back(all[0]);
+  for (size_t i = 1; i < all.size(); i++) {
+    auto &prev = merged.back();
+    BufferCurs prev_min = std::min(prev.active, prev.anchor);
+    BufferCurs prev_max = std::max(prev.active, prev.anchor);
+    BufferCurs cur_min = std::min(all[i].active, all[i].anchor);
+    BufferCurs cur_max = std::max(all[i].active, all[i].anchor);
+
+    if (cur_min <= prev_max) {
+      // Overlapping — merge by extending the previous pair
+      BufferCurs new_min = std::min(prev_min, cur_min);
+      BufferCurs new_max = std::max(prev_max, cur_max);
+      // Keep the active end as the further-out active position
+      prev.active = new_max;
+      prev.anchor = new_min;
+    } else {
+      merged.push_back(all[i]);
+    }
+  }
+
+  // First element becomes the primary cursor
+  cursor_a = merged[0].active;
+  cursor_b = merged[0].anchor;
+  extra_cursors.assign(merged.begin() + 1, merged.end());
+}
+
+void Editor::CollapseToSingleCursor()
+{
+  extra_cursors.clear();
 }

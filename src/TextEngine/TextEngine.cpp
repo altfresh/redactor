@@ -693,6 +693,27 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       } else if (l > cursor_a.line && l < cursor_b.line) {
         gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
       }
+
+      // Extra cursor selection highlights
+      if (this->extra_cursors) {
+        for (const auto &cp : *this->extra_cursors) {
+          BufferCurs ca = cp.active, cb = cp.anchor;
+          if (ca > cb) std::swap(ca, cb);
+          if (l == ca.line && l == cb.line) {
+            Vector2f pa = GetPretextSize(font_id, res, buffer, ca);
+            Vector2f pb = GetPretextSize(font_id, res, buffer, cb);
+            gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x - scroll_x + pa.x, y, pb.x - pa.x, h});
+          } else if (l == ca.line) {
+            Vector2f pa = GetPretextSize(font_id, res, buffer, ca);
+            gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x - scroll_x + pa.x, y, this->view_box.w - (pa.x + draw_info.number_w), h});
+          } else if (l == cb.line) {
+            Vector2f pb = GetPretextSize(font_id, res, buffer, cb);
+            gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x - scroll_x, y, pb.x, h});
+          } else if (l > ca.line && l < cb.line) {
+            gfx.AddRect(style_line_highlight.color, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
+          }
+        }
+      }
       vr++;
     }
 
@@ -767,9 +788,10 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       }
 
       // Selection highlight in word-wrap mode
-      if (!buffer.CursorsEqual(cursor_a, cursor_b)) {
-        BufferCurs sel_min = cursor_a < cursor_b ? cursor_a : cursor_b;
-        BufferCurs sel_max = cursor_a < cursor_b ? cursor_b : cursor_a;
+      auto draw_wrap_sel = [&](BufferCurs ca, BufferCurs cb) {
+        if (buffer.CursorsEqual(ca, cb)) return;
+        BufferCurs sel_min = ca < cb ? ca : cb;
+        BufferCurs sel_max = ca < cb ? cb : ca;
         if (row.logical_line >= sel_min.line && row.logical_line <= sel_max.line) {
           I32 sel_start = (row.logical_line == sel_min.line) ? Math::Max(row.start_col, sel_min.column) : row.start_col;
           I32 sel_end = (row.logical_line == sel_max.line) ? Math::Min(row.end_col, sel_max.column) : row.end_col;
@@ -780,6 +802,12 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
             F32 sel_w = GetTextSize(res, font_id, sel_text).x;
             gfx.AddRect(style_line_highlight.color, {line_rect.x + pre_w, y, sel_w, h});
           }
+        }
+      };
+      draw_wrap_sel(cursor_a, cursor_b);
+      if (this->extra_cursors) {
+        for (const auto &cp : *this->extra_cursors) {
+          draw_wrap_sel(cp.active, cp.anchor);
         }
       }
 
@@ -822,6 +850,15 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   gfx.AddRect(
     this->is_focused ? style_cursor.color : style_cursor_unfocused.color,
     CursorRect(res, orig_cursor_a));
+
+  // Render extra cursors
+  if (this->extra_cursors && !this->extra_cursors->empty()) {
+    for (const auto &cp : *this->extra_cursors) {
+      gfx.AddRect(
+        this->is_focused ? style_cursor.color : style_cursor_unfocused.color,
+        CursorRect(res, cp.active));
+    }
+  }
 
   // Render bracket matching highlights if present
   if (this->matching_bracket_a.has_value() && this->matching_bracket_b.has_value()) {

@@ -1,0 +1,196 @@
+#include "test_common.hpp"
+#include "DAP/DapClient.hpp"
+#include "DAP/DapService.hpp"
+#include "DAP/DapTypes.hpp"
+#include "Redactor/CommandRegistry.hpp"
+#include "cJSON.h"
+#include <cassert>
+#include <string>
+#include <vector>
+
+void test_dap_types_and_adapter_detection()
+{
+  // 1. Language adapter detection
+  assert(DapService::DetectAdapter("main.cpp")[0] == "lldb-dap");
+  assert(DapService::DetectAdapter("src/lib.rs")[0] == "lldb-dap");
+  assert(DapService::DetectAdapter("script.py")[0] == "python3");
+  assert(DapService::DetectAdapter("app.js")[0] == "node");
+  assert(DapService::DetectAdapter("index.ts")[0] == "node");
+  assert(DapService::DetectAdapter("server.php")[0] == "php-debug");
+  assert(DapService::DetectAdapter("main.go")[0] == "dlv");
+
+  // 2. Breakpoint state
+  DapBreakpoint bp{
+    .id = 1,
+    .file = "main.cpp",
+    .line = 42,
+    .verified = true,
+    .condition = "x > 10"
+  };
+  assert(bp.id == 1);
+  assert(bp.file == "main.cpp");
+  assert(bp.line == 42);
+  assert(bp.verified);
+  assert(bp.condition == "x > 10");
+}
+REGISTER_TEST(test_dap_types_and_adapter_detection);
+
+void test_dap_breakpoint_management()
+{
+  DapService dap;
+  assert(!dap.HasBreakpoint("main.cpp", 10));
+
+  // Toggle on
+  dap.ToggleBreakpoint("main.cpp", 10);
+  assert(dap.HasBreakpoint("main.cpp", 10));
+  assert(dap.GetBreakpointLines("main.cpp").size() == 1);
+  assert(dap.GetBreakpointLines("main.cpp")[0] == 10);
+
+  // Add another
+  dap.ToggleBreakpoint("main.cpp", 25);
+  assert(dap.HasBreakpoint("main.cpp", 25));
+  assert(dap.GetBreakpointLines("main.cpp").size() == 2);
+
+  // Toggle off line 10
+  dap.ToggleBreakpoint("main.cpp", 10);
+  assert(!dap.HasBreakpoint("main.cpp", 10));
+  assert(dap.HasBreakpoint("main.cpp", 25));
+  assert(dap.GetBreakpointLines("main.cpp").size() == 1);
+
+  // Clear file breakpoints
+  dap.ClearBreakpoints("main.cpp");
+  assert(!dap.HasBreakpoint("main.cpp", 25));
+  assert(dap.GetBreakpointLines("main.cpp").empty());
+}
+REGISTER_TEST(test_dap_breakpoint_management);
+
+void test_dap_response_parsing()
+{
+  DapClient client;
+
+  // 1. Test threads response parsing
+  std::vector<DapThread> received_threads;
+  client.on_threads_response = [&received_threads](const std::vector<DapThread> &t) {
+    received_threads = t;
+  };
+
+  const char *threads_json =
+    "{\"seq\":2,\"type\":\"response\",\"request_seq\":1,\"command\":\"threads\",\"success\":true,"
+    "\"body\":{\"threads\":[{\"id\":1,\"name\":\"main\"},{\"id\":2,\"name\":\"worker\"}]}}";
+  client.HandleIncomingMessage(threads_json);
+
+  assert(received_threads.size() == 2);
+  assert(received_threads[0].id == 1);
+  assert(received_threads[0].name == "main");
+  assert(received_threads[1].id == 2);
+  assert(received_threads[1].name == "worker");
+
+  // 2. Test stackTrace response parsing
+  std::vector<DapStackFrame> received_frames;
+  client.on_stack_trace_response = [&received_frames](const std::vector<DapStackFrame> &f) {
+    received_frames = f;
+  };
+
+  const char *stack_json =
+    "{\"seq\":3,\"type\":\"response\",\"request_seq\":2,\"command\":\"stackTrace\",\"success\":true,"
+    "\"body\":{\"stackFrames\":[{\"id\":100,\"name\":\"foo()\",\"line\":15,\"column\":4,\"source\":{\"path\":\"/app/main.cpp\"}}]}}";
+  client.HandleIncomingMessage(stack_json);
+
+  assert(received_frames.size() == 1);
+  assert(received_frames[0].id == 100);
+  assert(received_frames[0].name == "foo()");
+  assert(received_frames[0].line == 15);
+  assert(received_frames[0].column == 4);
+  assert(received_frames[0].file == "/app/main.cpp");
+
+  // 3. Test scopes response parsing
+  std::vector<DapScope> received_scopes;
+  client.on_scopes_response = [&received_scopes](const std::vector<DapScope> &s) {
+    received_scopes = s;
+  };
+
+  const char *scopes_json =
+    "{\"seq\":4,\"type\":\"response\",\"request_seq\":3,\"command\":\"scopes\",\"success\":true,"
+    "\"body\":{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":1001,\"expensive\":false}]}}";
+  client.HandleIncomingMessage(scopes_json);
+
+  assert(received_scopes.size() == 1);
+  assert(received_scopes[0].name == "Locals");
+  assert(received_scopes[0].variables_reference == 1001);
+  assert(!received_scopes[0].expensive);
+
+  // 4. Test variables response parsing
+  std::vector<DapVariable> received_vars;
+  client.on_variables_response = [&received_vars](int /*ref*/, const std::vector<DapVariable> &v) {
+    received_vars = v;
+  };
+
+  const char *vars_json =
+    "{\"seq\":5,\"type\":\"response\",\"request_seq\":4,\"command\":\"variables\",\"success\":true,"
+    "\"body\":{\"variables\":[{\"name\":\"count\",\"value\":\"42\",\"type\":\"int\",\"variablesReference\":0}]}}";
+  client.HandleIncomingMessage(vars_json);
+
+  assert(received_vars.size() == 1);
+  assert(received_vars[0].name == "count");
+  assert(received_vars[0].value == "42");
+  assert(received_vars[0].type == "int");
+
+  // 5. Test evaluate response parsing
+  std::string eval_result;
+  client.on_evaluate_response = [&eval_result](const std::string &res) {
+    eval_result = res;
+  };
+
+  const char *eval_json =
+    "{\"seq\":6,\"type\":\"response\",\"request_seq\":5,\"command\":\"evaluate\",\"success\":true,"
+    "\"body\":{\"result\":\"84\"}}";
+  client.HandleIncomingMessage(eval_json);
+
+  assert(eval_result == "84");
+}
+REGISTER_TEST(test_dap_response_parsing);
+
+void test_dap_event_handling()
+{
+  DapClient client;
+
+  // 1. Test stopped event
+  DapStoppedEvent stopped;
+  client.on_stopped = [&stopped](const DapStoppedEvent &ev) {
+    stopped = ev;
+  };
+
+  const char *stopped_json =
+    "{\"seq\":10,\"type\":\"event\",\"event\":\"stopped\",\"body\":{\"reason\":\"breakpoint\",\"threadId\":1,\"description\":\"Hit breakpoint 1\"}}";
+  client.HandleIncomingMessage(stopped_json);
+
+  assert(stopped.reason == "breakpoint");
+  assert(stopped.thread_id == 1);
+  assert(stopped.description == "Hit breakpoint 1");
+
+  // 2. Test output event
+  DapOutputEvent output;
+  client.on_output = [&output](const DapOutputEvent &ev) {
+    output = ev;
+  };
+
+  const char *out_json =
+    "{\"seq\":11,\"type\":\"event\",\"event\":\"output\",\"body\":{\"category\":\"stdout\",\"output\":\"Hello, debug!\\n\"}}";
+  client.HandleIncomingMessage(out_json);
+
+  assert(output.category == "stdout");
+  assert(output.output == "Hello, debug!\n");
+
+  // 3. Test exited event
+  int exit_code = -1;
+  client.on_exited = [&exit_code](int code) {
+    exit_code = code;
+  };
+
+  const char *exit_json =
+    "{\"seq\":12,\"type\":\"event\",\"event\":\"exited\",\"body\":{\"exitCode\":0}}";
+  client.HandleIncomingMessage(exit_json);
+
+  assert(exit_code == 0);
+}
+REGISTER_TEST(test_dap_event_handling);

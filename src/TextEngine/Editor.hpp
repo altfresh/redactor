@@ -16,6 +16,7 @@
 #include "MdTableParser.hpp"
 #include <chrono>
 #include <set>
+#include <vector>
 
 struct EditorFileTarget
 {
@@ -47,6 +48,13 @@ struct Editor
   bool is_selecting=false;
   bool word_wrap=false;
   bool auto_close_pairs=true;
+
+  // Multi-cursor support
+  std::vector<CursorPair> extra_cursors;
+
+  auto GetAllCursors() const -> std::vector<CursorPair>;
+  void MergeCursors();
+  void CollapseToSingleCursor();
 
   // Code folding
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)

@@ -81,6 +81,9 @@ struct TextViewInfo
   // LSP Diagnostics Underlines
   const std::vector<struct LspDiagnostic> *diagnostics = nullptr;
 
+  // Multi-cursor support
+  const std::vector<CursorPair> *extra_cursors = nullptr;
+
   // Live Git Diff Gutter Change Indicators
   const std::vector<GutterDiffKind> *gutter_diffs = nullptr;
 

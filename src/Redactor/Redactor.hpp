@@ -31,6 +31,7 @@
 #include "Basics/AsyncJobPool.hpp"
 #include "Redactor/CommandRegistry.hpp"
 #include "Redactor/GitService.hpp"
+#include "DAP/DapService.hpp"
 
 enum class SidebarViewKind
 {
@@ -40,7 +41,8 @@ enum class SidebarViewKind
   EXTENSIONS,
   SHORTCUTS,
   SEARCH,
-  SQLITE
+  SQLITE,
+  DEBUGGER
 };
 
 enum class FilePickerMode
@@ -106,6 +108,7 @@ struct Redactor
   ExtensionRegistry ext_registry;
   CommandRegistry commands;
   AsyncJobPool job_pool;
+  DapService dap;
 
   F32 scale=1.0;
   F32 font_scale=1.0;

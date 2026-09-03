@@ -153,6 +153,7 @@ set(SOURCES
   src/TextEngine/_amalgam.cpp
   src/Structures/_amalgam.cpp
   src/LSP/_amalgam.cpp
+  src/DAP/_amalgam.cpp
   src/Terminal/_amalgam.cpp
 )
 
@@ -247,6 +248,7 @@ add_executable(unit_tests
   tests/test_llm_service.cpp
   tests/test_markdown_and_ext.cpp
   tests/test_basics_and_structures.cpp
+  tests/test_dap.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -254,6 +256,8 @@ add_executable(unit_tests
   src/Basics/CmdBuf.cpp
   src/Basics/MsgQue.cpp
   src/Basics/AsyncJobPool.cpp
+  src/DAP/DapClient.cpp
+  src/DAP/DapService.cpp
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
   src/Ext/Treesitter.cpp

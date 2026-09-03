@@ -1220,6 +1220,142 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
     redactor.sqlite_view.Draw(redactor, ui, redactor.res.pack);
     break;
   }
+  case SidebarViewKind::DEBUGGER: {
+    auto PutTextBtn = [](UiBuilder &ui, const char *label, const char *id) -> bool {
+      bool clicked = false;
+      ui.BeginRow();
+        ui.SetID(id);
+        ui.SetPointerCursor();
+        ui.SetPadding(6, 4);
+        if (ui.IsHovered()) {
+          ui.SetColor(0x444444FF);
+        } else {
+          ui.SetColor(0x333333FF);
+        }
+        ui.SetBorder(0x555555FF);
+        if (ui.IsClicked()) {
+          clicked = true;
+        }
+        ui.MediaText("font.ui", label, 0xFFFFFFFF);
+      ui.End();
+      return clicked;
+    };
+
+    // Debug Controls Toolbar
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(4, 4);
+      ui.SetColor(0x282828FF);
+
+      if (redactor.dap.state == DapSessionState::PAUSED) {
+        if (PutTextBtn(ui, "Continue", "btn_dap_continue")) {
+          redactor.dap.Continue();
+        }
+      } else if (redactor.dap.state == DapSessionState::RUNNING) {
+        if (PutTextBtn(ui, "Pause", "btn_dap_pause")) {
+          redactor.dap.Pause();
+        }
+      } else {
+        if (PutTextBtn(ui, "Start", "btn_dap_start")) {
+          auto *ed = redactor.GetEditor();
+          if (ed && ed->file_target.is_file) {
+            redactor.dap.StartDebuggingForFile(ed->file_target.filename);
+          }
+        }
+      }
+
+      if (redactor.dap.state == DapSessionState::PAUSED) {
+        if (PutTextBtn(ui, "Next", "btn_dap_next")) {
+          redactor.dap.StepOver();
+        }
+        if (PutTextBtn(ui, "In", "btn_dap_in")) {
+          redactor.dap.StepInto();
+        }
+        if (PutTextBtn(ui, "Out", "btn_dap_out")) {
+          redactor.dap.StepOut();
+        }
+      }
+
+      if (redactor.dap.state == DapSessionState::RUNNING || redactor.dap.state == DapSessionState::PAUSED) {
+        if (PutTextBtn(ui, "Stop", "btn_dap_stop")) {
+          redactor.dap.StopDebugging();
+        }
+      }
+    ui.End();
+
+    // Session State Status Banner
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(6, 4);
+      std::string st_str = "Status: ";
+      U32 st_col = 0x888888FF;
+      switch (redactor.dap.state) {
+        case DapSessionState::IDLE: st_str += "Idle"; st_col = 0x888888FF; break;
+        case DapSessionState::INITIALIZING: st_str += "Starting..."; st_col = 0xE0AF68FF; break;
+        case DapSessionState::RUNNING: st_str += "Running"; st_col = 0x73DACAFF; break;
+        case DapSessionState::PAUSED:
+          st_str += "Paused (" + redactor.dap.stopped_reason + ") Line " + std::to_string(redactor.dap.stopped_line);
+          st_col = 0xFF9E64FF;
+          break;
+        case DapSessionState::STOPPED: st_str += "Stopped"; st_col = 0xF7768EFF; break;
+      }
+      ui.MediaText("font.ui", st_str, st_col);
+    ui.End();
+
+    // Call Stack Section
+    if (!redactor.dap.stack_frames.empty()) {
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(6, 2);
+        ui.MediaText("font.ui", "CALL STACK", 0xAAAAAAFF);
+      ui.End();
+      for (const auto &frame : redactor.dap.stack_frames) {
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.SetPadding(8, 2);
+          std::string f_text = frame.name + " (" + FS::GetFileName(frame.file) + ":" + std::to_string(frame.line) + ")";
+          U32 f_color = (frame.id == redactor.dap.active_frame_id) ? 0x7AA2F7FF : 0xCCCCCCFF;
+          ui.MediaText("font.ui", f_text, f_color);
+        ui.End();
+      }
+    }
+
+    // Variables Section
+    if (!redactor.dap.variables.empty()) {
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(6, 2);
+        ui.MediaText("font.ui", "VARIABLES", 0xAAAAAAFF);
+      ui.End();
+      for (const auto &var : redactor.dap.variables) {
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.SetPadding(8, 2);
+          std::string v_text = var.name + " = " + var.value;
+          if (!var.type.empty()) v_text += " (" + var.type + ")";
+          ui.MediaText("font.ui", v_text, 0x9ECE6AFF);
+        ui.End();
+      }
+    }
+
+    // Breakpoints Section
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(6, 2);
+      ui.MediaText("font.ui", "BREAKPOINTS", 0xAAAAAAFF);
+    ui.End();
+    for (const auto &[file, bps] : redactor.dap.breakpoints) {
+      for (const auto &bp : bps) {
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.SetPadding(8, 2);
+          std::string bp_text = "* " + FS::GetFileName(file) + ":" + std::to_string(bp.line);
+          ui.MediaText("font.ui", bp_text, 0xF7768EFF);
+        ui.End();
+      }
+    }
+    break;
+  }
   }
 }
 
@@ -1262,6 +1398,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         case SidebarViewKind::SQLITE:
           ui.MediaText("font.ui", "SQLite", header_text_color);
           break;
+        case SidebarViewKind::DEBUGGER:
+          ui.MediaText("font.ui", "Debugger", header_text_color);
+          break;
         }
       ui.End();
 
@@ -1287,6 +1426,9 @@ void PutSidebar(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       }
       if (PutIconButton(ui, "img.icons.sqlite", 21, "sqlite", redactor.sidebar_view==SidebarViewKind::SQLITE)) {
         redactor.sidebar_view = SidebarViewKind::SQLITE;
+      }
+      if (PutIconButton(ui, "img.icons.doctor", 21, "debugger_tab", redactor.sidebar_view==SidebarViewKind::DEBUGGER)) {
+        redactor.sidebar_view = SidebarViewKind::DEBUGGER;
       }
 
       ui.SetBorder(0, 0x444444FF, 0, 0);
@@ -1900,6 +2042,37 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_W && event.key.mod & SDL_KMOD_CTRL) {
     this->commands.Execute("workbench.action.closeTab", cmd_ctx);
+  }
+
+  // Debugger Shortcuts
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F5) {
+    if (event.key.mod & SDL_KMOD_CTRL && event.key.mod & SDL_KMOD_SHIFT) {
+      this->commands.Execute("workbench.action.debug.restart", cmd_ctx);
+    } else if (event.key.mod & SDL_KMOD_SHIFT) {
+      this->commands.Execute("workbench.action.debug.stop", cmd_ctx);
+    } else {
+      this->commands.Execute("workbench.action.debug.start", cmd_ctx);
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F9) {
+    this->commands.Execute("workbench.action.debug.toggleBreakpoint", cmd_ctx);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F10) {
+    this->commands.Execute("workbench.action.debug.stepOver", cmd_ctx);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11) {
+    if (event.key.mod & SDL_KMOD_SHIFT) {
+      this->commands.Execute("workbench.action.debug.stepOut", cmd_ctx);
+    } else {
+      this->commands.Execute("workbench.action.debug.stepInto", cmd_ctx);
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_D && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
+    this->commands.Execute("workbench.action.debug.openSidebar", cmd_ctx);
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Q && event.key.mod & SDL_KMOD_CTRL) {
@@ -2563,6 +2736,7 @@ auto Redactor::Frame() -> SDL_AppResult
 {
   Doctor::ProfileScope _profile("Frame");
   this->job_pool.ProcessMainThreadCallbacks();
+  this->dap.Update();
   FlushOpenFileQueue(*this);
   this->lsp_service->Update();
 
