@@ -134,7 +134,12 @@ void ResLoader::Load(SDL_Renderer *renderer)
     case ResPackFile::Type::FONT:
       {
         std::string path{file->path};
-        file->data = TTF_OpenFont(path.c_str(), (int)file->size);
+        TTF_Font *font = TTF_OpenFont(path.c_str(), (int)file->size);
+        if (font) {
+          TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
+          TTF_SetFontScript(font, TTF_StringToTag("Latn"));
+        }
+        file->data = font;
       }
       break;
     }
@@ -208,3 +213,19 @@ TTF_Font *ResourcePack::GetFont(std::string_view id)
 {
   return (TTF_Font *)GetFileFromPack(this, id, ResPackFile::Type::FONT);
 }
+
+void ResourcePack::SetLigatures(bool enable)
+{
+  for (UZ i = 0; i < file_count; i++) {
+    if (files[i].type == ResPackFile::Type::FONT && files[i].data) {
+      TTF_Font *font = (TTF_Font *)files[i].data;
+      if (enable) {
+        TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
+        TTF_SetFontScript(font, TTF_StringToTag("Latn"));
+      } else {
+        TTF_SetFontDirection(font, TTF_DIRECTION_INVALID);
+      }
+    }
+  }
+}
+

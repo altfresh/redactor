@@ -143,6 +143,13 @@ auto EditorController::GetEditor() -> Editor*
   return nullptr;
 }
 
+Editor* EditorController::GetEditorAt(int index)
+{
+  if (index >= 0 && index < (int)editors.size())
+    return editors[index].get();
+  return nullptr;
+}
+
 I64 EditorController::GetTabId() const
 {
   return selected_editor;

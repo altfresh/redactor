@@ -109,6 +109,14 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
         redactor.minimap.show = redactor.config.editor.minimap;
         redactor.config.Save("redactor.toml");
       }
+      ui.InsertGap(15, 0);
+
+      std::string fl_label = redactor.config.editor.font_ligatures ? "Font Ligatures: [ON]" : "Font Ligatures: [OFF]";
+      if (Button(ui, fl_label.c_str())) {
+        redactor.config.editor.font_ligatures = !redactor.config.editor.font_ligatures;
+        redactor.res.pack.SetLigatures(redactor.config.editor.font_ligatures);
+        redactor.config.Save("redactor.toml");
+      }
     ui.End();
 
     ui.InsertGap(0, 25);

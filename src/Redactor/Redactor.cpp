@@ -1910,6 +1910,19 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         this->layout.terminal_height = Math::Clamp(new_height, min_height, max_height);
       }
       SDL_SetCursor(this->cursor_ns_resize);
+    } else if (this->layout.dragging_dock_divider) {
+      DockNode *node = this->dock.FindNode(this->layout.dock_drag_node_id);
+      if (node) {
+        float new_ratio = 0.5f;
+        if (node->split == DockSplitDirection::HORIZONTAL && node->computed_rect.w > 0) {
+          new_ratio = (mx / this->scale - node->computed_rect.x) / node->computed_rect.w;
+          SDL_SetCursor(this->cursor_ew_resize);
+        } else if (node->split == DockSplitDirection::VERTICAL && node->computed_rect.h > 0) {
+          new_ratio = (my / this->scale - node->computed_rect.y) / node->computed_rect.h;
+          SDL_SetCursor(this->cursor_ns_resize);
+        }
+        node->ratio = std::clamp(new_ratio, 0.1f, 0.9f);
+      }
     } else {
       // Check hover over drag zones for cursor
       bool on_sidebar_edge = this->layout.show_sidebar
@@ -1941,8 +1954,12 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         }
       }
 
+      auto dock_hit = this->dock.FindDividerAt(mx / this->scale, my / this->scale, DRAG_ZONE);
+
       if (wants_pointer || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered)) {
         SDL_SetCursor(this->cursor_pointer);
+      } else if (dock_hit) {
+        SDL_SetCursor(dock_hit->direction == DockSplitDirection::HORIZONTAL ? this->cursor_ew_resize : this->cursor_ns_resize);
       } else if (on_sidebar_edge) {
         SDL_SetCursor(this->cursor_ew_resize);
       } else if (on_terminal_edge) {
@@ -1982,7 +1999,11 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       && mx >= this->layout.terminal_left_x
       && mx <= this->layout.terminal_right_x;
 
-    if (on_sidebar_edge) {
+    auto dock_div = this->dock.FindDividerAt(mx / this->scale, my / this->scale, DRAG_ZONE);
+    if (dock_div) {
+      this->layout.dragging_dock_divider = true;
+      this->layout.dock_drag_node_id = dock_div->node_id;
+    } else if (on_sidebar_edge) {
       this->layout.dragging_sidebar = true;
     } else if (on_terminal_edge) {
       this->layout.dragging_terminal = true;
@@ -2021,6 +2042,10 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         }
       }
       this->layout.dragging_terminal = false;
+      SDL_SetCursor(this->cursor_default);
+    } else if (this->layout.dragging_dock_divider) {
+      this->layout.dragging_dock_divider = false;
+      this->layout.dock_drag_node_id = 0;
       SDL_SetCursor(this->cursor_default);
     } else {
       this->focus.EventMouseUp();
@@ -2600,7 +2625,8 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
   // - not dragging terminal
   if (!minimap_handled &&
       !this->layout.dragging_sidebar &&
-      !this->layout.dragging_terminal) {
+      !this->layout.dragging_terminal &&
+      !this->layout.dragging_dock_divider) {
 
     if (this->layout.show_term && this->GetActiveTerminal()) {
       if (!this->GetActiveTerminal()->Event(event)) {
@@ -2644,13 +2670,21 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
 
     AddCommandFromLayoutResult(&gfx, obj);
 
-    if (redactor.GetEditor() && obj->element->id == "editor") {
-      auto editor = redactor.GetEditor();
-      if (!editor->is_home && !editor->is_settings) {
+    if (obj->element->id.starts_with("editor_")) {
+      uint64_t leaf_id = 0;
+      { std::string id_str(obj->element->id.substr(7)); if (!id_str.empty()) leaf_id = std::stoull(id_str); }
+      DockNode *leaf = redactor.dock.FindNode(leaf_id);
+      if (leaf) leaf->computed_rect = obj->rect;
+      // If unsplit (root is a leaf), follow selected_editor; otherwise -1 means empty/home
+      int ei = (leaf && leaf->editor_index >= 0)
+        ? leaf->editor_index
+        : (leaf == redactor.dock.root.get() ? (int)redactor.editor_controller.selected_editor : -1);
+      Editor *editor = leaf ? redactor.editor_controller.GetEditorAt(ei) : nullptr;
+      if (editor && !editor->is_home && !editor->is_settings) {
         editor->is_hovered = redactor.focus.IsHovered(obj->element->hash);
         editor->SetRect(obj->rect);
 
-        if (redactor.search_view.pending_nav) {
+        if (editor == redactor.GetEditor() && redactor.search_view.pending_nav) {
           redactor.search_view.pending_nav = false;
           int line0 = redactor.search_view.pending_line;
           int col   = redactor.search_view.pending_column;
@@ -2661,7 +2695,7 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
           editor->Focus();
         }
 
-        if (redactor.config.llm.enabled && !editor->is_diff) {
+        if (editor == redactor.GetEditor() && redactor.config.llm.enabled && !editor->is_diff) {
           Uint64 now_ticks = SDL_GetTicks();
           if (editor->ghost_pending && (now_ticks - editor->last_edit_time >= (Uint64)redactor.config.llm.debounce_ms)) {
             editor->ghost_pending = false;
@@ -2711,7 +2745,7 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
         }
 
         // Sync DAP debugger state (breakpoints and execution pointer)
-        if (editor->file_target.is_file && !editor->file_target.filename.empty()) {
+        if (editor == redactor.GetEditor() && editor->file_target.is_file && !editor->file_target.filename.empty()) {
           editor->breakpoints = redactor.dap.GetBreakpointLines(editor->file_target.filename);
           if (redactor.dap.state == DapSessionState::PAUSED && redactor.dap.stopped_file == editor->file_target.filename) {
             editor->execution_line = redactor.dap.stopped_line;
@@ -2769,6 +2803,9 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
       redactor.layout.terminal_right_x = obj->rect.x + obj->rect.w;
     }
   }
+
+  // Propagate leaf rects up to split nodes for divider hit-testing
+  redactor.dock.PropagateRects();
 
   GfxBuffer *gfx_buffer = gfx.End();
   redactor.gfx.Render(gfx_buffer, &redactor.res.pack);

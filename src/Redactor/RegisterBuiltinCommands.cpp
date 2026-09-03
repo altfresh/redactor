@@ -253,7 +253,10 @@ void RegisterBuiltinCommands(Redactor &redactor)
     .category = "View",
     .default_shortcut = "Ctrl+\\",
     .execute = [](CommandContext &ctx) {
-      return ctx.redactor.dock.Split(ctx.redactor.dock.active_leaf_id, DockSplitDirection::HORIZONTAL);
+      auto &dock = ctx.redactor.dock;
+      auto *leaf = dock.FindNode(dock.active_leaf_id);
+      if (leaf) leaf->editor_index = (int)ctx.redactor.editor_controller.selected_editor;
+      return dock.Split(dock.active_leaf_id, DockSplitDirection::HORIZONTAL);
     }
   });
 
@@ -263,7 +266,10 @@ void RegisterBuiltinCommands(Redactor &redactor)
     .category = "View",
     .default_shortcut = "Ctrl+K Ctrl+\\",
     .execute = [](CommandContext &ctx) {
-      return ctx.redactor.dock.Split(ctx.redactor.dock.active_leaf_id, DockSplitDirection::VERTICAL);
+      auto &dock = ctx.redactor.dock;
+      auto *leaf = dock.FindNode(dock.active_leaf_id);
+      if (leaf) leaf->editor_index = (int)ctx.redactor.editor_controller.selected_editor;
+      return dock.Split(dock.active_leaf_id, DockSplitDirection::VERTICAL);
     }
   });
 

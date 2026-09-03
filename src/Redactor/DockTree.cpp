@@ -14,6 +14,23 @@ void DockTree::Layout(Rect bounds)
   LayoutRecursive(root.get(), bounds);
 }
 
+static void PropagateRectsUp(DockNode *node)
+{
+  if (!node || node->IsLeaf()) return;
+  PropagateRectsUp(node->first.get());
+  PropagateRectsUp(node->second.get());
+  // Compute this split node's rect as the union of its children
+  if (node->first && node->second) {
+    float x = std::min(node->first->computed_rect.x, node->second->computed_rect.x);
+    float y = std::min(node->first->computed_rect.y, node->second->computed_rect.y);
+    float r = std::max(node->first->computed_rect.x + node->first->computed_rect.w,
+                       node->second->computed_rect.x + node->second->computed_rect.w);
+    float b = std::max(node->first->computed_rect.y + node->first->computed_rect.h,
+                       node->second->computed_rect.y + node->second->computed_rect.h);
+    node->computed_rect = {x, y, r - x, b - y};
+  }
+}
+
 void DockTree::LayoutRecursive(DockNode *node, Rect rect)
 {
   if (!node) return;
@@ -59,10 +76,12 @@ bool DockTree::Split(uint64_t leaf_id, DockSplitDirection direction, float ratio
   child1->split = DockSplitDirection::NONE;
   child1->tabs = std::move(target->tabs);
   child1->active_tab_index = target->active_tab_index;
+  child1->editor_index = target->editor_index;
 
   auto child2 = std::make_unique<DockNode>();
   child2->id = next_id++;
   child2->split = DockSplitDirection::NONE;
+  child2->editor_index = -1;
 
   target->tabs.clear();
   target->first = std::move(child1);
@@ -191,4 +210,41 @@ size_t DockTree::LeafCount() const
   std::vector<DockNode *> leaves;
   const_cast<DockTree *>(this)->CollectLeavesRecursive(root.get(), leaves);
   return leaves.size();
+}
+
+void DockTree::PropagateRects()
+{
+  if (root) PropagateRectsUp(root.get());
+}
+
+std::optional<DockTree::DividerHit> DockTree::FindDividerAt(float x, float y, float tolerance) const
+{
+  std::optional<DividerHit> result;
+  if (root) FindDividerRecursive(root.get(), x, y, tolerance, result);
+  return result;
+}
+
+void DockTree::FindDividerRecursive(const DockNode *node, float x, float y, float tol, std::optional<DividerHit> &out) const
+{
+  if (!node || node->IsLeaf()) return;
+
+  const Rect &r = node->computed_rect;
+  float ratio = std::clamp(node->ratio, 0.1f, 0.9f);
+
+  if (node->split == DockSplitDirection::HORIZONTAL) {
+    float div_x = r.x + r.w * ratio;
+    if (x >= div_x - tol && x <= div_x + tol && y >= r.y && y <= r.y + r.h) {
+      out = DividerHit{node->id, DockSplitDirection::HORIZONTAL};
+      return;
+    }
+  } else if (node->split == DockSplitDirection::VERTICAL) {
+    float div_y = r.y + r.h * ratio;
+    if (y >= div_y - tol && y <= div_y + tol && x >= r.x && x <= r.x + r.w) {
+      out = DividerHit{node->id, DockSplitDirection::VERTICAL};
+      return;
+    }
+  }
+
+  FindDividerRecursive(node->first.get(), x, y, tol, out);
+  if (!out) FindDividerRecursive(node->second.get(), x, y, tol, out);
 }

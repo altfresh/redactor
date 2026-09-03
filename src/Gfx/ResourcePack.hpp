@@ -50,6 +50,7 @@ struct ResourcePack
 
   TTF_Font *GetFont(std::string_view id);
   ResourceImage *GetImage(std::string_view id);
+  void SetLigatures(bool enable);
 };
 
 struct ResLoader

@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <algorithm>
+#include <optional>
 
 enum class DockSplitDirection {
   NONE,
@@ -28,6 +29,8 @@ struct DockNode {
 
   std::unique_ptr<DockNode> first;
   std::unique_ptr<DockNode> second;
+
+  int editor_index = -1; // Index into EditorController::editors (-1 = empty/home)
 
   std::vector<DockTab> tabs;
   size_t active_tab_index = 0;
@@ -64,9 +67,16 @@ public:
   std::vector<DockNode *> GetAllLeaves();
   size_t LeafCount() const;
 
+  // Recompute split node rects from leaf rects (call after leaf computed_rects are set)
+  void PropagateRects();
+
+  struct DividerHit { uint64_t node_id; DockSplitDirection direction; };
+  std::optional<DividerHit> FindDividerAt(float x, float y, float tolerance) const;
+
 private:
   DockNode *FindNodeRecursive(DockNode *current, uint64_t node_id);
   void LayoutRecursive(DockNode *node, Rect rect);
   void CollectLeavesRecursive(DockNode *node, std::vector<DockNode *> &leaves);
   bool RemoveLeafRecursive(std::unique_ptr<DockNode> &node, uint64_t leaf_id);
+  void FindDividerRecursive(const DockNode *node, float x, float y, float tol, std::optional<DividerHit> &out) const;
 };

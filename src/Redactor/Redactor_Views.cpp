@@ -5,7 +5,9 @@
 #include "Popup.hpp"
 #include "Terminal/TerminalUI.hpp"
 #include "FileTree.hpp"
+#include "DockTree.hpp"
 #include <filesystem>
+#include <string>
 
 void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
 {
@@ -190,23 +192,85 @@ void PutTitleBar(Redactor &redactor, UiBuilder &ui)
       ui.End();
 }
 
+void PutDockNode(Redactor &redactor, UiBuilder &ui, DockNode *node)
+{
+  if (!node) return;
+
+  if (node->IsLeaf()) {
+    std::string leaf_id = "editor_" + std::to_string(node->id);
+    ui.BeginRow();
+      ui.SetID(leaf_id);
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+      ui.SetColor(redactor.hl.GetOr(redactor.hl.Map("editor.background"), {0x222222FF}).color);
+
+      // If unsplit (root is a leaf), follow selected_editor; otherwise -1 means empty/home
+      int ei = node->editor_index >= 0
+        ? node->editor_index
+        : (redactor.dock.root.get() == node ? (int)redactor.editor_controller.selected_editor : -1);
+      Editor *editor = redactor.editor_controller.GetEditorAt(ei);
+      if (!editor || editor->is_home) {
+        redactor.home_view.Draw(redactor, ui);
+      } else if (editor->is_settings) {
+        redactor.settings_view.Draw(redactor, ui);
+      }
+    ui.End();
+    return;
+  }
+
+  if (node->split == DockSplitDirection::HORIZONTAL) {
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(node->ratio), ui.DimProp(1.0f));
+        PutDockNode(redactor, ui, node->first.get());
+      ui.End();
+
+      // Divider
+      std::string div_id = "divider_" + std::to_string(node->id);
+      ui.BeginRow();
+        ui.SetID(div_id);
+        ui.SetDims(ui.DimPx(4), ui.DimProp(1.0f));
+        ui.SetColor(0x444444FF);
+      ui.End();
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f - node->ratio), ui.DimProp(1.0f));
+        PutDockNode(redactor, ui, node->second.get());
+      ui.End();
+    ui.End();
+  } else if (node->split == DockSplitDirection::VERTICAL) {
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(node->ratio));
+        PutDockNode(redactor, ui, node->first.get());
+      ui.End();
+
+      // Divider
+      std::string div_id = "divider_" + std::to_string(node->id);
+      ui.BeginColumn();
+        ui.SetID(div_id);
+        ui.SetDims(ui.DimProp(1.0f), ui.DimPx(4));
+        ui.SetColor(0x444444FF);
+      ui.End();
+
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f - node->ratio));
+        PutDockNode(redactor, ui, node->second.get());
+      ui.End();
+    ui.End();
+  }
+}
+
 void PutEditorArea(Redactor &redactor, UiBuilder &ui)
 {
           ui.BeginScreen();
             ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
             ui.BeginRow();
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-              ui.BeginRow();
-                ui.SetID("editor");
-                ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-                ui.SetColor(redactor.hl.GetOr(redactor.hl.Map("editor.background"), {0x222222FF}).color);
-                ui.SetBorder(0, 0, 0, 0x444444FF);
-                if (!redactor.GetEditor() || redactor.GetEditor()->is_home) {
-                  redactor.home_view.Draw(redactor, ui);
-                } else if (redactor.GetEditor()->is_settings) {
-                  redactor.settings_view.Draw(redactor, ui);
-                }
-              ui.End();
+              PutDockNode(redactor, ui, redactor.dock.root.get());
               if (redactor.GetEditor() && !redactor.GetEditor()->is_home && !redactor.GetEditor()->is_settings && redactor.minimap.show) {
                 ui.BeginColumn();
                   ui.SetID("minimap");
@@ -239,7 +303,6 @@ void PutEditorArea(Redactor &redactor, UiBuilder &ui)
               ui.End();
             }
           ui.End();
-
 }
 
 void PutTerminalArea(Redactor &redactor, UiBuilder &ui)

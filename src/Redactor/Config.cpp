@@ -143,6 +143,9 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     toml_value_t mm = toml_table_bool(editor_tab, "minimap");
     if (mm.ok) result.editor.minimap = mm.u.b;
 
+    toml_value_t fl = toml_table_bool(editor_tab, "font_ligatures");
+    if (fl.ok) result.editor.font_ligatures = fl.u.b;
+
     toml_value_t ts = toml_table_int(editor_tab, "tab_size");
     if (ts.ok) result.editor.tab_size = (int)ts.u.i;
   }
@@ -273,6 +276,7 @@ auto Config::Save(std::string_view path) const -> bool
   toml += "auto_close_pairs = " + std::string(editor.auto_close_pairs ? "true" : "false") + "\n";
   toml += "line_numbers = " + std::string(editor.line_numbers ? "true" : "false") + "\n";
   toml += "minimap = " + std::string(editor.minimap ? "true" : "false") + "\n";
+  toml += "font_ligatures = " + std::string(editor.font_ligatures ? "true" : "false") + "\n";
   toml += "tab_size = " + std::to_string(editor.tab_size) + "\n\n";
 
   if (!keybindings.empty()) {

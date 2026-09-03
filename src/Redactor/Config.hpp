@@ -25,6 +25,7 @@ struct EditorConfig
   bool auto_close_pairs = true;
   bool line_numbers = true;
   bool minimap = true;
+  bool font_ligatures = true;
   int tab_size = 2;
 };
 

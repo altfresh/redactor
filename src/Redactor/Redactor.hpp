@@ -186,6 +186,8 @@ struct Redactor
     F32 terminal_height=300;
     bool dragging_sidebar=false;
     bool dragging_terminal=false;
+    bool dragging_dock_divider=false;
+    uint64_t dock_drag_node_id=0;
     F32 sidebar_edge_x=0;
     F32 terminal_edge_y=0;
     F32 terminal_bottom_y=0;

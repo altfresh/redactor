@@ -104,3 +104,36 @@ void test_cursor_pulse_animation_invariants()
   }
 }
 REGISTER_TEST(test_cursor_pulse_animation_invariants);
+
+void test_dock_tree_divider_hit_test_and_ratio_adjustment()
+{
+  DockTree tree;
+  tree.Split(tree.active_leaf_id, DockSplitDirection::HORIZONTAL, 0.5f);
+  Rect bounds{0, 0, 1000, 800};
+  tree.Layout(bounds);
+
+  // Split node root computed rect covers bounds
+  tree.PropagateRects();
+
+  // Divider is located at x = 500 across y in [0, 800]
+  auto hit = tree.FindDividerAt(500.0f, 400.0f, 6.0f);
+  assert(hit.has_value());
+  assert(hit->direction == DockSplitDirection::HORIZONTAL);
+
+  // Hit test away from divider returns nullopt
+  auto miss = tree.FindDividerAt(200.0f, 400.0f, 6.0f);
+  assert(!miss.has_value());
+
+  // Dynamically adjust ratio to 0.7f
+  DockNode *split_node = tree.FindNode(hit->node_id);
+  assert(split_node != nullptr);
+  split_node->ratio = 0.7f;
+  tree.Layout(bounds);
+
+  auto leaves = tree.GetAllLeaves();
+  assert(leaves.size() == 2);
+  assert(leaves[0]->computed_rect.w == 700.0f);
+  assert(leaves[1]->computed_rect.w == 300.0f);
+}
+REGISTER_TEST(test_dock_tree_divider_hit_test_and_ratio_adjustment);
+

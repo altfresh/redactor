@@ -21,5 +21,6 @@ struct EditorController
   void CloseTab(IZ tab_index);
   void SaveAs(IZ tab_index, std::string_view filename);
   auto GetEditor() -> Editor*;
+  Editor* GetEditorAt(int index);
   I64 GetTabId() const;
 };
