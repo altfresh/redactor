@@ -82,6 +82,11 @@ struct Editor
   void RefreshGitBaseline();
   void UpdateGutterDiff();
 
+  // DAP Breakpoints & Stepping
+  std::vector<int>            breakpoints;
+  int                         execution_line = -1;
+  std::function<void(const std::string &, const std::vector<int> &)> on_breakpoints_changed = nullptr;
+
   ExtensionAPI *extension = nullptr;
   std::unique_ptr<ExtensionState> ext_state;
   LspService &lsp_service;

@@ -1248,4 +1248,67 @@ void PutAiEditModal(Redactor &redactor, UiBuilder &ui)
   }
 }
 
+void PutDebugToolbar(Redactor &redactor, UiBuilder &ui)
+{
+  if (redactor.dap.state == DapSessionState::IDLE || redactor.dap.state == DapSessionState::STOPPED) {
+    return;
+  }
+
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetAlign(0.5f, 0.0f);
+    ui.SetPadding(0, 10);
+
+    ui.BeginRow();
+      ui.SetID("floating_debug_toolbar");
+      ui.SetDims(ui.DimPx(260.0f), ui.DimPx(36.0f));
+      ui.SetColor(0x24283BEE);
+      ui.SetBorder(0x7AA2F7AA);
+      ui.SetPadding(6, 4);
+      ui.SetAlign(0.5f, 0.5f);
+
+      auto PutToolbarBtn = [&](const char *label, const char *id, Rgba col = 0xFFFFFFFF) -> bool {
+        ui.BeginRow();
+          ui.SetID(id);
+          ui.SetInteractive(true);
+          ui.SetPointerCursor();
+          ui.SetPadding(6, 2);
+          if (ui.IsHovered()) ui.SetColor(0x3B4261FF);
+          bool clicked = ui.IsClicked();
+          ui.MediaText("font.ui", label, col);
+        ui.End();
+        return clicked;
+      };
+
+      if (redactor.dap.state == DapSessionState::PAUSED) {
+        if (PutToolbarBtn("Continue (F5)", "tb_dap_continue", 0x73DACAFF)) {
+          redactor.dap.Continue();
+        }
+        if (PutToolbarBtn("Step (F10)", "tb_dap_stepover", 0x7AA2F7FF)) {
+          redactor.dap.StepOver();
+        }
+        if (PutToolbarBtn("In (F11)", "tb_dap_stepin", 0x7AA2F7FF)) {
+          redactor.dap.StepInto();
+        }
+        if (PutToolbarBtn("Out", "tb_dap_stepout", 0x7AA2F7FF)) {
+          redactor.dap.StepOut();
+        }
+      } else {
+        if (PutToolbarBtn("Pause", "tb_dap_pause", 0xE0AF68FF)) {
+          redactor.dap.Pause();
+        }
+      }
+
+      if (PutToolbarBtn("Restart", "tb_dap_restart", 0xBB9AF7FF)) {
+        redactor.dap.RestartDebugging();
+      }
+
+      if (PutToolbarBtn("Stop", "tb_dap_stop", 0xF7768EFF)) {
+        redactor.dap.StopDebugging();
+      }
+    ui.End();
+  ui.End();
+}
+
+
 

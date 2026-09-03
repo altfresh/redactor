@@ -87,6 +87,10 @@ struct TextViewInfo
   // Live Git Diff Gutter Change Indicators
   const std::vector<GutterDiffKind> *gutter_diffs = nullptr;
 
+  // DAP Breakpoints & Execution Pointer
+  const std::vector<int> *breakpoints = nullptr;
+  int execution_line = -1; // 1-indexed stopped line, or -1
+
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
   auto Height(ResourcePack &res) -> F32;

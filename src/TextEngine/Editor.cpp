@@ -151,6 +151,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .diagnostics = lsp ? &lsp->diagnostics : nullptr,
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
+    .breakpoints = &editor.breakpoints,
+    .execution_line = editor.execution_line,
   };
 
   return view;
@@ -1186,28 +1188,45 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         F32 gutter_right = rect.x + number_w + 10 * 3; // LINE_NUMBER_PADDING*3
 
         if (event.button.x < gutter_right && event.button.x >= rect.x) {
-          // Click in gutter — find which logical line was clicked
           F32 line_height = TTF_GetFontSize(font) * 1.5f;
           I32 clicked_line = (I32)floor((event.button.y - rect.y + view.scroll) / line_height);
           clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.line_count - 1);
 
-          // Find a FoldRange starting at this line
-          for (const auto &fr : fold_ranges) {
-            if (fr.start_line == clicked_line) {
-              if (folded_lines.count(clicked_line)) {
-                folded_lines.erase(clicked_line);
-              } else {
-                folded_lines.insert(clicked_line);
-                // Move cursor out of the folded region if needed
-                if (cursor_a.line > fr.start_line && cursor_a.line <= fr.end_line) {
-                  cursor_a = { fr.start_line, 0 };
-                  cursor_b = cursor_a;
+          // Check if click was on the right side of gutter where fold chevron is
+          bool fold_handled = false;
+          if (event.button.x > gutter_right - 18) {
+            for (const auto &fr : fold_ranges) {
+              if (fr.start_line == clicked_line) {
+                if (folded_lines.count(clicked_line)) {
+                  folded_lines.erase(clicked_line);
+                } else {
+                  folded_lines.insert(clicked_line);
+                  if (cursor_a.line > fr.start_line && cursor_a.line <= fr.end_line) {
+                    cursor_a = { fr.start_line, 0 };
+                    cursor_b = cursor_a;
+                  }
                 }
+                fold_handled = true;
+                return true;
               }
-              return true;
             }
           }
-          // No fold at this gutter line — let normal selection happen
+
+          if (!fold_handled) {
+            // Toggle breakpoint on this line (1-indexed)
+            int target_line = clicked_line + 1;
+            auto it = std::find(breakpoints.begin(), breakpoints.end(), target_line);
+            if (it != breakpoints.end()) {
+              breakpoints.erase(it);
+            } else {
+              breakpoints.push_back(target_line);
+              std::sort(breakpoints.begin(), breakpoints.end());
+            }
+            if (on_breakpoints_changed) {
+              on_breakpoints_changed(file_target.filename, breakpoints);
+            }
+            return true;
+          }
         }
       }
 

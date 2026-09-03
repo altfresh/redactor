@@ -15,3 +15,5 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui);
 void PutFileSwitcher(Redactor &redactor, UiBuilder &ui);
 void PutLspModals(Redactor &redactor, UiBuilder &ui);
 void PutAiEditModal(Redactor &redactor, UiBuilder &ui);
+void PutDebugToolbar(Redactor &redactor, UiBuilder &ui);
+

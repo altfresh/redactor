@@ -574,6 +574,22 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       SDL_itoa(l + 1, line_num_buf, 10);
       DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
 
+      // Draw DAP breakpoint indicator (red dot)
+      if (this->breakpoints) {
+        if (std::find(this->breakpoints->begin(), this->breakpoints->end(), l + 1) != this->breakpoints->end()) {
+          F32 bp_size = 8.0f;
+          F32 bp_x = this->view_box.x + 3.0f;
+          F32 bp_y = y + (h - bp_size) / 2.0f;
+          gfx.AddRect(0xF7768EFF, {bp_x, bp_y, bp_size, bp_size});
+        }
+      }
+
+      // Draw DAP execution pointer (yellow arrow)
+      if (this->execution_line == l + 1) {
+        F32 arrow_x = this->view_box.x + 2.0f;
+        DrawTextAligned(gfx, res, this->font_id, "\xe2\x96\xb6", 0xE0AF68FF, {arrow_x, y, h, h}, 0.0, 0.5);
+      }
+
       // Draw git diff change indicator in gutter
       if (this->gutter_diffs && l >= 0 && l < (I32)this->gutter_diffs->size()) {
         GutterDiffKind kind = (*this->gutter_diffs)[l];
@@ -593,7 +609,6 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         bool is_folded = fold_ranges && folded_lines && folded_lines->count(l);
         const char *chevron = is_folded ? "\xe2\x96\xb8" : "\xe2\x96\xbe"; // ▸ or ▾
         Rgba chevron_color = is_folded ? 0xFFAA44FF : 0x888888FF;
-        // Draw chevron to the right of the line number
         F32 cx = x + w + 2;
         DrawTextAligned(gfx, res, this->font_id, chevron, chevron_color, {cx, y, h, h}, 0.5, 0.5);
       }
@@ -662,6 +677,11 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       if (IsLineFolded(*this, l)) continue;
       F32 y = vr * draw_info.line_height + draw_info.offset_y + this->view_box.y;
       F32 h = draw_info.line_height;
+
+      // Draw DAP paused execution line highlight
+      if (this->execution_line == l + 1) {
+        gfx.AddRect(0xE0AF682A, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
+      }
 
       // Check if this line belongs to a table block
       auto it = md_line_map.find(l);

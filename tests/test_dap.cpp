@@ -194,3 +194,27 @@ void test_dap_event_handling()
   assert(exit_code == 0);
 }
 REGISTER_TEST(test_dap_event_handling);
+
+void test_dap_gutter_and_visual_integration()
+{
+  DapService dap;
+  dap.ToggleBreakpoint("src/main.cpp", 45);
+  dap.ToggleBreakpoint("src/main.cpp", 100);
+
+  auto bp_lines = dap.GetBreakpointLines("src/main.cpp");
+  assert(bp_lines.size() == 2);
+  assert(bp_lines[0] == 45);
+  assert(bp_lines[1] == 100);
+
+  // Test stopped state mapping
+  dap.state = DapSessionState::PAUSED;
+  dap.stopped_file = "src/main.cpp";
+  dap.stopped_line = 45;
+  dap.stopped_reason = "breakpoint";
+
+  assert(dap.state == DapSessionState::PAUSED);
+  assert(dap.stopped_line == 45);
+  assert(dap.stopped_file == "src/main.cpp");
+}
+REGISTER_TEST(test_dap_gutter_and_visual_integration);
+

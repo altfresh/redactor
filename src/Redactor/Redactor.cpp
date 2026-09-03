@@ -1309,10 +1309,26 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         ui.SetPadding(6, 2);
         ui.MediaText("font.ui", "CALL STACK", 0xAAAAAAFF);
       ui.End();
+      int f_idx = 0;
       for (const auto &frame : redactor.dap.stack_frames) {
         ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("dap_frame_%d", f_idx++));
+          ui.SetInteractive(true);
+          ui.SetPointerCursor();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
           ui.SetPadding(8, 2);
+          if (ui.IsHovered()) ui.SetColor(0x334466FF);
+          if (ui.IsClicked()) {
+            redactor.dap.SelectStackFrame(frame.id);
+            if (!frame.file.empty()) {
+              redactor.editor_controller.OpenPath(*redactor.lsp_service, redactor.hl, frame.file);
+              if (auto *ed = redactor.GetEditor()) {
+                ed->cursor_a = {std::max(0, frame.line - 1), std::max(0, frame.column - 1)};
+                ed->cursor_b = ed->cursor_a;
+                ed->CenterScrollToCursor();
+              }
+            }
+          }
           std::string f_text = frame.name + " (" + FS::GetFileName(frame.file) + ":" + std::to_string(frame.line) + ")";
           U32 f_color = (frame.id == redactor.dap.active_frame_id) ? 0x7AA2F7FF : 0xCCCCCCFF;
           ui.MediaText("font.ui", f_text, f_color);
@@ -1344,12 +1360,25 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       ui.SetPadding(6, 2);
       ui.MediaText("font.ui", "BREAKPOINTS", 0xAAAAAAFF);
     ui.End();
+    int bp_idx = 0;
     for (const auto &[file, bps] : redactor.dap.breakpoints) {
       for (const auto &bp : bps) {
         ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("dap_bp_%d", bp_idx++));
+          ui.SetInteractive(true);
+          ui.SetPointerCursor();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
           ui.SetPadding(8, 2);
-          std::string bp_text = "* " + FS::GetFileName(file) + ":" + std::to_string(bp.line);
+          if (ui.IsHovered()) ui.SetColor(0x334466FF);
+          if (ui.IsClicked()) {
+            redactor.editor_controller.OpenPath(*redactor.lsp_service, redactor.hl, file);
+            if (auto *ed = redactor.GetEditor()) {
+              ed->cursor_a = {std::max(0, bp.line - 1), 0};
+              ed->cursor_b = ed->cursor_a;
+              ed->CenterScrollToCursor();
+            }
+          }
+          std::string bp_text = "● " + FS::GetFileName(file) + ":" + std::to_string(bp.line);
           ui.MediaText("font.ui", bp_text, 0xF7768EFF);
         ui.End();
       }
@@ -2664,6 +2693,28 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
           }
         }
 
+        // Sync DAP debugger state (breakpoints and execution pointer)
+        if (editor->file_target.is_file && !editor->file_target.filename.empty()) {
+          editor->breakpoints = redactor.dap.GetBreakpointLines(editor->file_target.filename);
+          if (redactor.dap.state == DapSessionState::PAUSED && redactor.dap.stopped_file == editor->file_target.filename) {
+            editor->execution_line = redactor.dap.stopped_line;
+          } else {
+            editor->execution_line = -1;
+          }
+
+          if (!editor->on_breakpoints_changed) {
+            editor->on_breakpoints_changed = [&redactor](const std::string &file, const std::vector<int> &lines) {
+              redactor.dap.breakpoints[file].clear();
+              for (int l : lines) {
+                redactor.dap.breakpoints[file].push_back({.line = l, .verified = true});
+              }
+              if (redactor.dap.client && redactor.dap.client->is_alive.load()) {
+                redactor.dap.client->SetBreakpoints(file, lines);
+              }
+            };
+          }
+        }
+
         editor->Draw(gfx, redactor.res.pack);
       }
       if (redactor.layout.show_sidebar) {
@@ -2921,6 +2972,7 @@ auto Redactor::Frame() -> SDL_AppResult
     PutFileSwitcher(*this, ui);
     PutLspModals(*this, ui);
     PutAiEditModal(*this, ui);
+    PutDebugToolbar(*this, ui);
 
     ui.End();
   ui.End();
