@@ -1159,6 +1159,37 @@ bool Editor::AcceptGhostText()
   return true;
 }
 
+bool Editor::AcceptGhostTextWord()
+{
+  if (ghost_text.empty()) return false;
+
+  size_t i = 0;
+  while (i < ghost_text.size() && (ghost_text[i] == ' ' || ghost_text[i] == '\t')) {
+    i++;
+  }
+  if (i < ghost_text.size() && (std::isalnum((unsigned char)ghost_text[i]) || ghost_text[i] == '_')) {
+    while (i < ghost_text.size() && (std::isalnum((unsigned char)ghost_text[i]) || ghost_text[i] == '_')) {
+      i++;
+    }
+  } else if (i < ghost_text.size()) {
+    i++;
+  }
+
+  if (i == 0) i = 1;
+
+  std::string word = ghost_text.substr(0, i);
+  std::string remaining = ghost_text.substr(i);
+  ghost_text.clear();
+
+  Insert(word);
+
+  if (!remaining.empty()) {
+    ghost_text = remaining;
+    ghost_cursor = cursor_a;
+  }
+  return true;
+}
+
 void Editor::Insert(std::string_view text)
 {
   show_hover = false;

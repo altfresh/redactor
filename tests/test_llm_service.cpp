@@ -1,5 +1,6 @@
 #include "test_common.hpp"
 #include "Redactor/LlmService.hpp"
+#include "TextEngine/Editor.hpp"
 #include "cJSON.h"
 #include <cassert>
 #include <string>
@@ -22,7 +23,7 @@ void test_llm_service()
   std::string generic_prompt = LlmService::FormatFimPrompt("ollama", prefix, suffix, "starcoder2:3b");
   assert(generic_prompt == "<fim_prefix>def add(a, b):\n<fim_suffix>\n    return a + b<fim_middle>");
 
-  // 2. Test Request Body Building (Ollama)
+  // 2. Test Request Body Building (Ollama FIM)
   LlmConfig ollama_cfg;
   ollama_cfg.enabled = true;
   ollama_cfg.provider = "ollama";
@@ -31,7 +32,15 @@ void test_llm_service()
   ollama_cfg.max_tokens = 64;
   ollama_cfg.temperature = 0.2f;
 
-  std::string ollama_body = LlmService::BuildRequestBody(ollama_cfg, prefix, suffix, "test.py");
+  LlmRequest fim_req{
+    .id = 1,
+    .kind = LlmRequestKind::COMPLETION,
+    .prefix = prefix,
+    .suffix = suffix,
+    .filename = "test.py"
+  };
+
+  std::string ollama_body = LlmService::BuildRequestBody(ollama_cfg, fim_req);
   cJSON *o_json = cJSON_Parse(ollama_body.c_str());
   assert(o_json != nullptr);
   assert(std::string(cJSON_GetObjectItem(o_json, "model")->valuestring) == "qwen2.5-coder:1.5b");
@@ -42,48 +51,55 @@ void test_llm_service()
   assert(cJSON_GetObjectItem(options, "num_predict")->valueint == 64);
   cJSON_Delete(o_json);
 
-  // 3. Test Request Body Building (OpenAI)
+  // 3. Test Request Body Building (Instruction Edit Mode)
   LlmConfig openai_cfg;
   openai_cfg.enabled = true;
   openai_cfg.provider = "openai";
-  openai_cfg.endpoint = "https://api.openai.com/v1/completions";
+  openai_cfg.endpoint = "https://api.openai.com/v1/chat/completions";
   openai_cfg.model = "gpt-4o-mini";
   openai_cfg.max_tokens = 128;
   openai_cfg.temperature = 0.1f;
 
-  std::string openai_body = LlmService::BuildRequestBody(openai_cfg, prefix, suffix, "test.py");
-  cJSON *oa_json = cJSON_Parse(openai_body.c_str());
+  LlmRequest edit_req{
+    .id = 2,
+    .kind = LlmRequestKind::INSTRUCTION_EDIT,
+    .prefix = "int old_func() { return -1; }",
+    .instruction = "Refactor old_func to return 42",
+    .filename = "main.cpp",
+    .language = "cpp"
+  };
+
+  std::string openai_edit_body = LlmService::BuildRequestBody(openai_cfg, edit_req);
+  cJSON *oa_json = cJSON_Parse(openai_edit_body.c_str());
   assert(oa_json != nullptr);
   assert(std::string(cJSON_GetObjectItem(oa_json, "model")->valuestring) == "gpt-4o-mini");
-  assert(std::string(cJSON_GetObjectItem(oa_json, "prompt")->valuestring) == prefix);
-  assert(std::string(cJSON_GetObjectItem(oa_json, "suffix")->valuestring) == suffix);
-  assert(cJSON_GetObjectItem(oa_json, "max_tokens")->valueint == 128);
+  cJSON *messages = cJSON_GetObjectItem(oa_json, "messages");
+  assert(messages && cJSON_GetArraySize(messages) == 2);
   cJSON_Delete(oa_json);
 
-  // 4. Test Response Parsing
+  // 4. Test Response Parsing & Fence Stripping
   std::string raw_ollama_resp = "{\"model\":\"qwen2.5-coder\",\"response\":\"    return a + b\",\"done\":true}";
   std::string parsed_ollama = LlmService::ParseCompletionResponse("ollama", raw_ollama_resp);
   assert(parsed_ollama == "    return a + b");
 
-  std::string raw_openai_resp = "{\"id\":\"cmpl-1\",\"choices\":[{\"text\":\"    return a + b\",\"index\":0}]}";
-  std::string parsed_openai = LlmService::ParseCompletionResponse("openai", raw_openai_resp);
-  assert(parsed_openai == "    return a + b");
+  std::string raw_fenced_resp = "{\"choices\":[{\"message\":{\"content\":\"```cpp\\nint old_func() { return 42; }\\n```\"}}]}";
+  std::string parsed_fenced = LlmService::ParseCompletionResponse("openai", raw_fenced_resp);
+  assert(parsed_fenced == "int old_func() { return 42; }\n");
 
-  std::string raw_chat_resp = "{\"id\":\"chat-1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"    return a + b\"}}]}";
-  std::string parsed_chat = LlmService::ParseCompletionResponse("openai", raw_chat_resp);
-  assert(parsed_chat == "    return a + b");
+  std::string raw_anthropic_resp = "{\"content\":[{\"type\":\"text\",\"text\":\"int old_func() { return 42; }\"}]}";
+  std::string parsed_anthropic = LlmService::ParseCompletionResponse("anthropic", raw_anthropic_resp);
+  assert(parsed_anthropic == "int old_func() { return 42; }");
 
   // 5. Test LlmService Lifecycle & Queue
   LlmService service;
-  assert(service.RequestCompletion("prefix", "suffix") == 0); // Not initialized/disabled
+  assert(service.RequestCompletion("prefix", "suffix") == 0);
 
   service.Init(ollama_cfg);
   uint64_t id1 = service.RequestCompletion(prefix, suffix, "test.py");
   assert(id1 > 0);
 
-  LlmResponse out_resp;
-  // Polling without waiting should safely return false or any finished response
-  (void)service.PollResponse(out_resp);
+  uint64_t id2 = service.RequestEdit("instruction", "code", "main.cpp");
+  assert(id2 > id1);
 
   service.Stop();
   assert(service.RequestCompletion(prefix, suffix) == 0);

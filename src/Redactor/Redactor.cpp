@@ -2075,6 +2075,50 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->commands.Execute("workbench.action.debug.openSidebar", cmd_ctx);
   }
 
+  // AI Shortcuts
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_I && (event.key.mod & SDL_KMOD_CTRL)) {
+    this->commands.Execute("editor.action.aiEdit", cmd_ctx);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_RIGHT && (event.key.mod & SDL_KMOD_ALT)) {
+    this->commands.Execute("editor.action.acceptGhostWord", cmd_ctx);
+  }
+
+  if (this->ai_edit.open) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->ai_edit.open = false;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (this->ai_edit.show_diff_preview) {
+          auto *editor = this->GetEditor();
+          if (editor) {
+            editor->buffer.Remove(this->ai_edit.target_range);
+            editor->buffer.Insert(this->ai_edit.target_range.from, this->ai_edit.proposed_code);
+            editor->cursor_a = this->ai_edit.target_range.from;
+            editor->cursor_b = editor->cursor_a;
+          }
+          this->ai_edit.open = false;
+          return SDL_APP_CONTINUE;
+        } else if (!this->ai_edit.is_generating && !this->ai_edit.input.buf.empty()) {
+          auto *editor = this->GetEditor();
+          std::string fn = editor ? editor->file_target.filename : "";
+          std::string lang = "";
+          this->ai_edit.is_generating = true;
+          this->ai_edit.request_id = this->llm_service.RequestEdit(
+            this->ai_edit.input.buf, this->ai_edit.original_code, fn, lang);
+          return SDL_APP_CONTINUE;
+        }
+      }
+    }
+    if (this->ai_edit.input.focused) {
+      if (this->ai_edit.input.HandleEvent(event)) {
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Q && event.key.mod & SDL_KMOD_CTRL) {
     if (this->editor_controller.IsDirty()) {
       this->unsaved.exit = true;
@@ -2608,6 +2652,14 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
               if (editor->cursor_a.line == editor->ghost_cursor.line && editor->cursor_a.column == editor->ghost_cursor.column) {
                 editor->ghost_text = llm_resp.completion;
               }
+            } else if (llm_resp.id == redactor.ai_edit.request_id) {
+              redactor.ai_edit.is_generating = false;
+              if (llm_resp.success) {
+                redactor.ai_edit.proposed_code = llm_resp.completion;
+                redactor.ai_edit.show_diff_preview = true;
+              } else {
+                redactor.error_view.Error("AI Edit Failed", llm_resp.error.empty() ? "Model returned no output" : llm_resp.error);
+              }
             }
           }
         }
@@ -2868,6 +2920,7 @@ auto Redactor::Frame() -> SDL_AppResult
     PutActionMenu(*this, ui);
     PutFileSwitcher(*this, ui);
     PutLspModals(*this, ui);
+    PutAiEditModal(*this, ui);
 
     ui.End();
   ui.End();

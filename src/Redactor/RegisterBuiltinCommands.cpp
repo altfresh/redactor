@@ -516,6 +516,64 @@ void RegisterBuiltinCommands(Redactor &redactor)
     }
   });
 
+  reg.Register({
+    .id = "editor.action.acceptGhostWord",
+    .title = "Accept Inline Suggestion Word",
+    .category = "AI",
+    .default_shortcut = "Alt+Right",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.redactor.GetEditor();
+      if (editor) {
+        return editor->AcceptGhostTextWord();
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.acceptGhostText",
+    .title = "Accept Inline Suggestion",
+    .category = "AI",
+    .default_shortcut = "Tab",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.redactor.GetEditor();
+      if (editor) {
+        return editor->AcceptGhostText();
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.aiEdit",
+    .title = "Edit Code with AI Instruction",
+    .category = "AI",
+    .default_shortcut = "Ctrl+I",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.redactor.GetEditor();
+      if (!editor) return false;
+
+      ctx.redactor.ai_edit.open = true;
+      ctx.redactor.ai_edit.show_diff_preview = false;
+      ctx.redactor.ai_edit.is_generating = false;
+      ctx.redactor.ai_edit.input.buf.clear();
+      ctx.redactor.ai_edit.input.cursor = 0;
+      ctx.redactor.ai_edit.input.focused = true;
+
+      // Select active selection range, or whole line / whole buffer if no selection
+      if (!editor->buffer.CursorsEqual(editor->cursor_a, editor->cursor_b)) {
+        BufferCurs p1 = std::min(editor->cursor_a, editor->cursor_b);
+        BufferCurs p2 = std::max(editor->cursor_a, editor->cursor_b);
+        ctx.redactor.ai_edit.target_range = {p1, p2};
+      } else {
+        int l = editor->cursor_a.line;
+        ctx.redactor.ai_edit.target_range = editor->buffer.GetLineRangeInside(l);
+      }
+      ctx.redactor.ai_edit.original_code = editor->buffer.GetRange(ctx.redactor.ai_edit.target_range);
+      return true;
+    }
+  });
+
   // 6. Debug / DAP Commands
   reg.Register({
     .id = "workbench.action.debug.start",

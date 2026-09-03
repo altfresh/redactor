@@ -1162,3 +1162,90 @@ void PutLspModals(Redactor &redactor, UiBuilder &ui)
   }
 }
 
+void PutAiEditModal(Redactor &redactor, UiBuilder &ui)
+{
+  if (!redactor.ai_edit.open) return;
+
+  int win_w, win_h;
+  SDL_GetWindowSize(redactor.sdl_window, &win_w, &win_h);
+  F32 menu_w = 540.0f;
+  F32 menu_h = redactor.ai_edit.show_diff_preview ? 280.0f : 110.0f;
+
+  ActionMenu modal(ui, menu_w, menu_h);
+  redactor.ai_edit.input.Render(ui, "Ask AI to edit code (e.g. 'Add error handling', 'Refactor')...", true);
+
+  if (redactor.ai_edit.is_generating) {
+    ui.BeginRow();
+      ui.SetPadding(8, 6);
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.MediaText("font.ui", "Generating AI modification...", 0xE0AF68FF);
+    ui.End();
+  } else if (redactor.ai_edit.show_diff_preview) {
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetPadding(6, 4);
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.MediaText("font.ui", "AI PROPOSED DIFF (Ctrl+Enter: Apply, Esc: Dismiss)", 0x73DACAFF);
+      ui.End();
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPadding(4, 2);
+        ui.SetColor(0x223322FF);
+        std::string preview_text = redactor.ai_edit.proposed_code;
+        if (preview_text.size() > 200) {
+          preview_text = preview_text.substr(0, 197) + "...";
+        }
+        ui.MediaText("font.code", preview_text, 0x9ECE6AFF);
+      ui.End();
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPadding(6, 4);
+
+        // Apply Button
+        ui.BeginRow();
+          ui.SetID("btn_ai_apply");
+          ui.SetPointerCursor();
+          ui.SetPadding(6, 4);
+          if (ui.IsHovered()) ui.SetColor(0x2E7D32FF); else ui.SetColor(0x1B5E20FF);
+          ui.SetBorder(0x4CAF50FF);
+          if (ui.IsClicked()) {
+            auto *editor = redactor.GetEditor();
+            if (editor) {
+              editor->buffer.Remove(redactor.ai_edit.target_range);
+              editor->buffer.Insert(redactor.ai_edit.target_range.from, redactor.ai_edit.proposed_code);
+              editor->cursor_a = redactor.ai_edit.target_range.from;
+              editor->cursor_b = editor->cursor_a;
+            }
+            redactor.ai_edit.open = false;
+          }
+          ui.MediaText("font.ui", "Apply (Ctrl+Enter)", 0xFFFFFFFF);
+        ui.End();
+
+        // Dismiss Button
+        ui.BeginRow();
+          ui.SetID("btn_ai_dismiss");
+          ui.SetPointerCursor();
+          ui.SetPadding(6, 4);
+          if (ui.IsHovered()) ui.SetColor(0x555555FF); else ui.SetColor(0x333333FF);
+          ui.SetBorder(0x777777FF);
+          if (ui.IsClicked()) {
+            redactor.ai_edit.open = false;
+          }
+          ui.MediaText("font.ui", "Dismiss (Esc)", 0xCCCCCCFF);
+        ui.End();
+      ui.End();
+    ui.End();
+  } else {
+    ui.BeginRow();
+      ui.SetPadding(8, 4);
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.MediaText("font.ui", "Press Enter to run prompt on selection. Esc to cancel.", 0x888888FF);
+    ui.End();
+  }
+}
+
+

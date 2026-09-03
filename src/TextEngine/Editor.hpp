@@ -69,6 +69,7 @@ struct Editor
 
   void ClearGhostText();
   bool AcceptGhostText();
+  bool AcceptGhostTextWord();
 
   // Live Git Diff Gutter Change Tracking
   std::string                 git_baseline_text;

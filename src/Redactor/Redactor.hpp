@@ -76,6 +76,19 @@ struct ErrorView
   }
 };
 
+struct AiEditState
+{
+  bool open = false;
+  TextInput input;
+  std::string instruction;
+  std::string original_code;
+  std::string proposed_code;
+  BufferRange target_range;
+  uint64_t request_id = 0;
+  bool is_generating = false;
+  bool show_diff_preview = false;
+};
+
 struct Redactor
 {
   SDL_Window *sdl_window=nullptr;
@@ -86,6 +99,7 @@ struct Redactor
   SettingsView settings_view;
   SearchView search_view;
   SqliteView sqlite_view;
+  AiEditState ai_edit;
   CrashRecovery crash_recovery;
   ClaudeBridge claude_bridge;
   LlmService llm_service;
