@@ -2685,6 +2685,7 @@ auto Redactor::Frame() -> SDL_AppResult
     ui.End();
   ui.End();
 
+  this->focus.clicked_element_hash = 0;
   RenderFrame(*this, ui);
 
   if (quit) {

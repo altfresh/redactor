@@ -1,5 +1,6 @@
 #include "Focus.hpp"
 #include "SDL3/SDL_rect.h"
+#include <limits>
 
 #define LIFE_EXISTING 2  // Frames an existing element stays alive after re-registration
 #define LIFE_NEW      3  // Frames a newly added element stays alive (extra frame for first-frame setup)
@@ -39,8 +40,6 @@ void FocusManager::SetScrollDirection(U64 hash, ScrollDirection direction)
 
 void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect)
 {
-  clicked_element_hash = 0;
-
   Rect actual;
   SDL_GetRectIntersectionFloat(&rect, &clip_rect, &actual);
 
@@ -84,9 +83,14 @@ void FocusManager::EventMouseMove(I32 x, I32 y)
   mouse_y = y;
 
   hovered_element_hash = 0;
+  F32 best_area = std::numeric_limits<F32>::max();
   for (auto &[key, element] : elements) {
     if (element.interactive && RectContains(element.rect, mouse_x, mouse_y)) {
-      hovered_element_hash = element.hash;
+      F32 area = element.rect.w * element.rect.h;
+      if (area < best_area) {
+        best_area = area;
+        hovered_element_hash = element.hash;
+      }
     }
   }
 }
@@ -108,10 +112,15 @@ void FocusManager::EventMouseUp()
 void FocusManager::EventMouseWheel(F32 delta)
 {
   U64 hash = 0;
+  F32 best_area = std::numeric_limits<F32>::max();
 
   for (auto &[key, element] : elements) {
     if (element.scroll_direction != ScrollDirection::NONE && RectContains(element.rect, mouse_x, mouse_y)) {
-      hash = element.hash;
+      F32 area = element.rect.w * element.rect.h;
+      if (area < best_area) {
+        best_area = area;
+        hash = element.hash;
+      }
     }
   }
 
@@ -128,10 +137,15 @@ void FocusManager::EventMouseWheel(F32 delta)
 auto FocusManager::GetImmediateHoverHash(Vector2f pos) -> U64
 {
   U64 hash = 0;
+  F32 best_area = std::numeric_limits<F32>::max();
 
   for (auto &[key, element] : elements) {
     if (element.interactive && RectContains(element.rect, pos.x, pos.y)) {
-      hash = element.hash;
+      F32 area = element.rect.w * element.rect.h;
+      if (area < best_area) {
+        best_area = area;
+        hash = element.hash;
+      }
     }
   }
 
