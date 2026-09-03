@@ -16,6 +16,8 @@ extern "C"
 const TSLanguage *tree_sitter_markdown_inline(void);
 extern "C"
 const TSLanguage *tree_sitter_html(void);
+extern "C"
+const TSLanguage *tree_sitter_python(void);
 
 
 static
@@ -101,6 +103,10 @@ TreeSitter::TreeSitter(Language lang) {
     case Language::HTML:
       path = "../extensions/treesitter/html/highlights.scm";  
       ts_parser_set_language(parser, tree_sitter_html());
+      break;
+    case Language::PYTHON:
+      path = "../extensions/treesitter/python/highlights.scm";
+      ts_parser_set_language(parser, tree_sitter_python());
       break;
     default:
       path = "../extensions/treesitter/markdown/highlights.scm";  

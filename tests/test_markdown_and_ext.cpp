@@ -89,6 +89,42 @@ void test_html_highlighting()
 }
 REGISTER_TEST(test_html_highlighting);
 
+void test_python_highlighting()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.keyword", {0xFF7777FF});
+  hl.Register("editor.scope.function", {0x77FFFFFF});
+  hl.Register("editor.scope.string", {0xFFFF77FF});
+  hl.Register("editor.scope.comment", {0x888888FF});
+
+  TreeSitter ts(TreeSitter::Language::PYTHON);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "def calculate_sum(a, b):\n    # compute sum\n    return a + b\n");
+
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+
+  auto segments = ts.GetSegments();
+  assert(!segments.empty());
+
+  bool found_keyword = false;
+  bool found_function = false;
+  bool found_comment = false;
+  for (const auto &line : segments) {
+    for (const auto &seg : line.segments) {
+      if (seg.color == 0xFF7777FF) found_keyword = true;
+      if (seg.color == 0x77FFFFFF) found_function = true;
+      if (seg.color == 0x888888FF) found_comment = true;
+    }
+  }
+
+  assert(found_keyword);
+  assert(found_function);
+  assert(found_comment);
+}
+REGISTER_TEST(test_python_highlighting);
+
 void test_collapsible_sections()
 {
   // Brace-based fold detection (C++/JS style)
@@ -291,6 +327,10 @@ void test_extension_registry()
   auto *raw_jsts = jsts_ext.get();
   registry.Register({".ts", ".js"}, std::move(jsts_ext));
 
+  auto py_ext = std::make_unique<TreeSitterExtension>(TreeSitter::Language::PYTHON);
+  auto *raw_py = py_ext.get();
+  registry.Register({".py", ".pyw", ".pyi"}, std::move(py_ext));
+
   auto fallback = std::make_unique<PlainTextExtension>();
   auto *raw_fallback = fallback.get();
   registry.Register({}, std::move(fallback));
@@ -300,9 +340,11 @@ void test_extension_registry()
   assert(registry.FindByPath("src/math/vector.hpp") == raw_cpp);
   assert(registry.FindByPath("client/index.ts") == raw_jsts);
   assert(registry.FindByPath("app.js") == raw_jsts);
+  assert(registry.FindByPath("script.py") == raw_py);
+  assert(registry.FindByPath("types.pyi") == raw_py);
 
   // Unregistered extension falls back to PlainTextExtension
-  assert(registry.FindByPath("script.py") == raw_fallback);
+  assert(registry.FindByPath("script.rb") == raw_fallback);
   assert(registry.FindByPath("Makefile") == raw_fallback);
   assert(registry.FindByPath("LICENSE") == raw_fallback);
 }

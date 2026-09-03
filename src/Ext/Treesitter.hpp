@@ -14,6 +14,7 @@ struct TreeSitter
     CPP,
     JSTS,
     HTML,
+    PYTHON,
     MARKDOWN,
     MARKDOWN_INLINE
   };
