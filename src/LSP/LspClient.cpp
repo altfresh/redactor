@@ -242,6 +242,36 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           }
           if (!is_duplicate) {
             completion.label = label_str;
+
+            // Parse insertText if present
+            cJSON *insert_text = cJSON_GetObjectItem(item, "insertText");
+            if (insert_text && cJSON_IsString(insert_text)) {
+              completion.insert_text = cJSON_GetStringValue(insert_text);
+            }
+
+            // Parse textEdit if present (preferred over insertText)
+            cJSON *text_edit = cJSON_GetObjectItem(item, "textEdit");
+            if (text_edit && cJSON_IsObject(text_edit)) {
+              cJSON *new_text = cJSON_GetObjectItem(text_edit, "newText");
+              cJSON *range = cJSON_GetObjectItem(text_edit, "range");
+              if (new_text && cJSON_IsString(new_text) && range && cJSON_IsObject(range)) {
+                completion.edit_new_text = cJSON_GetStringValue(new_text);
+                completion.has_text_edit = true;
+                cJSON *start = cJSON_GetObjectItem(range, "start");
+                cJSON *end = cJSON_GetObjectItem(range, "end");
+                if (start && end) {
+                  cJSON *sl = cJSON_GetObjectItem(start, "line");
+                  cJSON *sc = cJSON_GetObjectItem(start, "character");
+                  cJSON *el = cJSON_GetObjectItem(end, "line");
+                  cJSON *ec = cJSON_GetObjectItem(end, "character");
+                  if (sl) completion.edit_start_line = (I64)cJSON_GetNumberValue(sl);
+                  if (sc) completion.edit_start_col  = (I64)cJSON_GetNumberValue(sc);
+                  if (el) completion.edit_end_line   = (I64)cJSON_GetNumberValue(el);
+                  if (ec) completion.edit_end_col    = (I64)cJSON_GetNumberValue(ec);
+                }
+              }
+            }
+
             client.completions.push_back(completion);
           }
         }

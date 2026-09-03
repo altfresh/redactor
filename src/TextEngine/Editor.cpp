@@ -1308,20 +1308,44 @@ void Editor::AcceptCompletion(int index)
   auto &completions = GetLSP()->completions;
   if (index < 0 || index >= (int)completions.size()) return;
 
-  std::string label = completions[index].label;
-  int word_start = _EdWordStart(*this);
-  BufferCurs from = {cursor_a.line, word_start};
+  const auto &comp = completions[index];
   _EdStage(*this);
-  _EdDo(*this, TxtAction{
-    .type = TxtAction::Type::REMOVE,
-    .range = {from, cursor_a},
-    .txt = {}
-  });
-  _EdDo(*this, TxtAction{
-    .type = TxtAction::Type::INSERT,
-    .range = {cursor_a, cursor_a},
-    .txt = label
-  });
+
+  if (comp.has_text_edit) {
+    // Use the LSP-provided textEdit range and text
+    BufferCurs from = {(int)comp.edit_start_line, (int)comp.edit_start_col};
+    BufferCurs to   = {(int)comp.edit_end_line,   (int)comp.edit_end_col};
+    if (!buffer.CursorsEqual(from, to)) {
+      _EdDo(*this, TxtAction{
+        .type = TxtAction::Type::REMOVE,
+        .range = {from, to},
+        .txt = {}
+      });
+    }
+    _EdDo(*this, TxtAction{
+      .type = TxtAction::Type::INSERT,
+      .range = {cursor_a, cursor_a},
+      .txt = comp.edit_new_text
+    });
+  } else {
+    // Fallback: replace the word at cursor with insertText or label
+    std::string text = comp.insert_text.empty() ? comp.label : comp.insert_text;
+    int word_start = _EdWordStart(*this);
+    BufferCurs from = {cursor_a.line, word_start};
+    if (!buffer.CursorsEqual(from, cursor_a)) {
+      _EdDo(*this, TxtAction{
+        .type = TxtAction::Type::REMOVE,
+        .range = {from, cursor_a},
+        .txt = {}
+      });
+    }
+    _EdDo(*this, TxtAction{
+      .type = TxtAction::Type::INSERT,
+      .range = {cursor_a, cursor_a},
+      .txt = text
+    });
+  }
+
   enable_completions = false;
   completion_selected = 0;
 }

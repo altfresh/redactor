@@ -66,6 +66,13 @@ struct LspDiagnostic
 struct LspCompletion
 {
   std::string label;
+  std::string insert_text;   // insertText from LSP; empty → use label
+  bool has_text_edit = false;
+  I64 edit_start_line = 0;
+  I64 edit_start_col  = 0;
+  I64 edit_end_line   = 0;
+  I64 edit_end_col    = 0;
+  std::string edit_new_text; // textEdit.newText from LSP
 };
 
 struct LspLocation
