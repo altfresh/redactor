@@ -51,3 +51,8 @@ jobs:
         run: |
           ./build/Debug/unit_tests
 
+      - name: Run Performance Benchmarks
+        run: |
+          ./build/Debug/unit_tests --benchmark
+
+

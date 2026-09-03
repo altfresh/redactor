@@ -249,6 +249,8 @@ add_executable(unit_tests
   tests/test_markdown_and_ext.cpp
   tests/test_basics_and_structures.cpp
   tests/test_dap.cpp
+  tests/test_fuzzing.cpp
+  tests/test_headless_runner.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
