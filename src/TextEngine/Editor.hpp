@@ -60,6 +60,9 @@ struct Editor
   // Vim Mode
   bool vim_mode=false;
   VimState vim_state;
+  bool close_requested = false;
+  int split_requested = 0; // 1 = horizontal, 2 = vertical
+  std::string open_file_requested;
 
 
   // Code folding

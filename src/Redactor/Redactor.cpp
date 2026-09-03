@@ -2637,6 +2637,29 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       if (this->GetEditor())
         this->GetEditor()->Event(event, this->res.pack);
     }
+
+    if (this->GetEditor()) {
+      auto *ed = this->GetEditor();
+      if (ed->close_requested) {
+        ed->close_requested = false;
+        CloseTab(*this, this->editor_controller.selected_editor);
+      } else if (ed->split_requested == 1) {
+        ed->split_requested = 0;
+        auto *leaf = this->dock.FindNode(this->dock.active_leaf_id);
+        if (leaf) leaf->editor_index = (int)this->editor_controller.selected_editor;
+        this->dock.Split(this->dock.active_leaf_id, DockSplitDirection::HORIZONTAL);
+      } else if (ed->split_requested == 2) {
+        ed->split_requested = 0;
+        auto *leaf = this->dock.FindNode(this->dock.active_leaf_id);
+        if (leaf) leaf->editor_index = (int)this->editor_controller.selected_editor;
+        this->dock.Split(this->dock.active_leaf_id, DockSplitDirection::VERTICAL);
+      } else if (!ed->open_file_requested.empty()) {
+        std::string path = ed->open_file_requested;
+        ed->open_file_requested.clear();
+        TryOpenFile(*this, path);
+      }
+    }
+
   }
 
   this->scale = Math::Clamp(this->scale, 0.25f, 10.0f);

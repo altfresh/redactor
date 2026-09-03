@@ -63,3 +63,104 @@ void test_vim_engine()
   assert(vs.GetCount() == 1); // resets to 1 after consumption
 }
 REGISTER_TEST(test_vim_engine);
+
+void test_vim_text_objects()
+{
+  Buffer buf;
+  buf.Insert({}, "const char *str = \"hello world\";\nint fn(int a, int b) {\n  return a + b;\n}\n");
+
+  // 1. Inner word (iw)
+  auto iw = VimEngine::FindTextObject(buf, {0, 21}, 'i', 'w'); // inside "world"
+  assert(iw.has_value());
+  assert(buf.GetRange(*iw) == "world");
+
+  // 2. Around word (aw)
+  auto aw = VimEngine::FindTextObject(buf, {0, 7}, 'a', 'w'); // on "char "
+  assert(aw.has_value());
+  assert(buf.GetRange(*aw) == "char ");
+
+  // 3. Inner quote (i")
+  auto iq = VimEngine::FindTextObject(buf, {0, 22}, 'i', '"');
+  assert(iq.has_value());
+  assert(buf.GetRange(*iq) == "hello world");
+
+  // 4. Around quote (a")
+  auto aq = VimEngine::FindTextObject(buf, {0, 22}, 'a', '"');
+  assert(aq.has_value());
+  assert(buf.GetRange(*aq) == "\"hello world\"");
+
+  // 5. Inner parentheses (i( or ib)
+  auto ip = VimEngine::FindTextObject(buf, {1, 12}, 'i', '(');
+  assert(ip.has_value());
+  assert(buf.GetRange(*ip) == "int a, int b");
+
+  // 6. Around parentheses (a()
+  auto ap = VimEngine::FindTextObject(buf, {1, 12}, 'a', '(');
+  assert(ap.has_value());
+  assert(buf.GetRange(*ap) == "(int a, int b)");
+
+  // 7. Inner braces (i{ or iB)
+  auto ib = VimEngine::FindTextObject(buf, {2, 5}, 'i', '{');
+  assert(ib.has_value());
+  std::string inside_brace = buf.GetRange(*ib);
+  assert(inside_brace.find("return a + b;") != std::string::npos);
+}
+REGISTER_TEST(test_vim_text_objects);
+
+void test_vim_bracket_matching()
+{
+  Buffer buf;
+  buf.Insert({}, "void calc(int x) {\n  int y = (x + 1);\n  return;\n}\n");
+
+  // Matching ( on line 0
+  auto match_paren = VimEngine::FindMatchingBracket(buf, {0, 9});
+  assert(match_paren.has_value());
+  assert(match_paren->line == 0 && match_paren->column == 16); // closes at ')'
+
+  // Matching ) backwards
+  auto match_paren_back = VimEngine::FindMatchingBracket(buf, {0, 16});
+  assert(match_paren_back.has_value());
+  assert(match_paren_back->line == 0 && match_paren_back->column == 9);
+
+  // Matching { on line 0 to } on line 3
+  auto match_brace = VimEngine::FindMatchingBracket(buf, {0, 17});
+  assert(match_brace.has_value());
+  assert(match_brace->line == 3 && match_brace->column == 0);
+
+  // Reverse matching } on line 3 to { on line 0
+  auto match_brace_rev = VimEngine::FindMatchingBracket(buf, {3, 0});
+  assert(match_brace_rev.has_value());
+  assert(match_brace_rev->line == 0 && match_brace_rev->column == 17);
+}
+REGISTER_TEST(test_vim_bracket_matching);
+
+void test_vim_search_and_word_nav()
+{
+  Buffer buf;
+  buf.Insert({}, "apple banana orange\napple cherry apple\nbanana grape\n");
+
+  // 1. Forward search for "apple"
+  auto m1 = VimEngine::FindNextMatch(buf, {0, 0}, "apple", true);
+  assert(m1.has_value());
+  assert(m1->line == 1 && m1->column == 0); // next line
+
+  auto m2 = VimEngine::FindNextMatch(buf, *m1, "apple", true);
+  assert(m2.has_value());
+  assert(m2->line == 1 && m2->column == 13);
+
+  // Wrap around back to line 0
+  auto m3 = VimEngine::FindNextMatch(buf, *m2, "apple", true);
+  assert(m3.has_value());
+  assert(m3->line == 0 && m3->column == 0);
+
+  // 2. Backward search for "banana"
+  auto mb1 = VimEngine::FindNextMatch(buf, {2, 0}, "banana", false);
+  assert(mb1.has_value());
+  assert(mb1->line == 0 && mb1->column == 6);
+
+  // Wrap around from line 0 backwards to end of buffer
+  auto mb2 = VimEngine::FindNextMatch(buf, {0, 0}, "banana", false);
+  assert(mb2.has_value());
+  assert(mb2->line == 2 && mb2->column == 0);
+}
+REGISTER_TEST(test_vim_search_and_word_nav);

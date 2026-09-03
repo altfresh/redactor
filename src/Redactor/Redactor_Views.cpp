@@ -420,7 +420,7 @@ void PutStatusBar(Redactor &redactor, UiBuilder &ui)
             // Vim Mode Badge
             if (editor->vim_mode) {
               if (editor->vim_state.mode == VimMode::COMMAND) {
-                status_bar.Add(TempStringBuf::Fmt(":%s", editor->vim_state.command_buffer.c_str()));
+                status_bar.Add(TempStringBuf::Fmt("%c%s", editor->vim_state.command_prefix, editor->vim_state.command_buffer.c_str()));
               } else {
                 status_bar.Add(TempStringBuf::Fmt("-- %s --", editor->vim_state.GetModeString()));
               }
