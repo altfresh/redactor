@@ -659,6 +659,11 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       }
     }
 
+    if (event.key.key == SDLK_ESCAPE && !extra_cursors.empty()) {
+      CollapseToSingleCursor();
+      return true;
+    }
+
     if (this->show_hover && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
       if (event.key.key == SDLK_ESCAPE) {
         this->show_hover = false;
@@ -684,6 +689,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         return true;
       } else if (event.key.key == SDLK_LEFT) {
         _EdStage(*this);
+        if (!extra_cursors.empty()) CollapseToSingleCursor();
         _EdSkipWord(buffer, cursor_a, -1);
         if (!this->is_selecting) {
           cursor_b = cursor_a;
@@ -692,6 +698,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         return true;
       } else if (event.key.key == SDLK_RIGHT) {
         _EdStage(*this);
+        if (!extra_cursors.empty()) CollapseToSingleCursor();
         _EdSkipWord(buffer, cursor_a, 1);
         if (!this->is_selecting) {
           cursor_b = cursor_a;
@@ -700,6 +707,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         return true;
       } else if (event.key.key == SDLK_UP) {
         _EdStage(*this);
+        if (!extra_cursors.empty()) CollapseToSingleCursor();
         _EdSkipParagraph(buffer, cursor_a, -1);
         if (!this->is_selecting) {
           cursor_b = cursor_a;
@@ -708,6 +716,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         return true;
       } else if (event.key.key == SDLK_DOWN) {
         _EdStage(*this);
+        if (!extra_cursors.empty()) CollapseToSingleCursor();
         _EdSkipParagraph(buffer, cursor_a, 1);
         if (!this->is_selecting) {
           cursor_b = cursor_a;
@@ -763,21 +772,35 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         return true;
       } else if (event.key.key == SDLK_D) {
         _EdStage(*this);
-        if (buffer.CursorsEqual(cursor_a, cursor_b)) {
-          // No selection: select word at cursor
+        if (buffer.CursorsEqual(cursor_a, cursor_b) && extra_cursors.empty()) {
+          // No selection and no extra cursors: select word at cursor
           _EdSelectWordAt(buffer, cursor_a, cursor_b, cursor_a);
         } else {
-          // Selection exists: find next occurrence of selected text
-          std::string selected = buffer.GetRange({cursor_b, cursor_a});
-          BufferCurs search_from = cursor_a > cursor_b ? cursor_a : cursor_b;
-          // Search forward from end of current selection
+          // Selection exists: find next occurrence and add as extra cursor
+          // Determine the selected text from the primary cursor
+          BufferRange sel = {cursor_b, cursor_a};
+          if (sel.from > sel.to) std::swap(sel.from, sel.to);
+          std::string selected = buffer.GetRange(sel);
+
+          // Search from the end of the last cursor's selection
+          auto all = GetAllCursors();
+          BufferCurs search_from = {0, 0};
+          for (const auto &cp : all) {
+            BufferCurs cp_max = std::max(cp.active, cp.anchor);
+            if (cp_max > search_from) search_from = cp_max;
+          }
+
+          // Search forward from end of last selection
           for (int l = search_from.line; l < (int)buffer.line_count; l++) {
             std::string_view line_text(buffer.lines[l].data, buffer.lines[l].size);
             size_t start_col = (l == search_from.line) ? (size_t)search_from.column : 0;
             size_t pos = line_text.find(selected, start_col);
             if (pos != std::string_view::npos) {
-              cursor_b = {l, (int)pos};
-              cursor_a = {l, (int)(pos + selected.length())};
+              extra_cursors.push_back({
+                BufferCurs{l, (int)(pos + selected.length())},
+                BufferCurs{l, (int)pos}
+              });
+              MergeCursors();
               break;
             }
           }
@@ -1094,11 +1117,16 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       } else if (event.button.clicks == 2) {
         // Double-click: Select word
         _EdSelectWordAt(buffer, result.cursor, cursor_b, cursor_a);
+      } else if (SDL_GetModState() & SDL_KMOD_ALT) {
+        // Alt+Click: add extra cursor at click position
+        extra_cursors.push_back({result.cursor, result.cursor});
+        MergeCursors();
       } else if (SDL_GetModState() & SDL_KMOD_SHIFT) {
         // Shift+Click: Extend selection from current anchor (cursor_b)
         cursor_a = result.cursor;
       } else {
         // Single-click: Reset selection anchor to click position
+        if (!extra_cursors.empty()) CollapseToSingleCursor();
         cursor_a = result.cursor;
         cursor_b = cursor_a;
       }
@@ -1125,6 +1153,7 @@ LspClient *Editor::GetLSP()
 void Editor::MoveCursor(I32 by_x, I32 by_y)
 {
   show_hover = false;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
   cursor_a = buffer.MoveCursor(cursor_a, by_x, by_y);
   if (!this->is_selecting) {
     cursor_b = cursor_a;
@@ -1197,19 +1226,48 @@ void Editor::Insert(std::string_view text)
   last_edit_time = SDL_GetTicks();
   ghost_pending = true;
 
-  if (!buffer.CursorsEqual(cursor_a, cursor_b)) {
+  if (!extra_cursors.empty()) {
+    // Multi-cursor insert: apply in reverse document order
+    auto all = GetAllCursors();
+    _EdStage(*this);
+
+    // Process bottom-to-top to preserve earlier positions
+    for (int i = (int)all.size() - 1; i >= 0; i--) {
+      auto &cp = all[i];
+      // Remove selection if any
+      if (!buffer.CursorsEqual(cp.active, cp.anchor)) {
+        BufferRange sel = {cp.active, cp.anchor};
+        if (sel.from > sel.to) std::swap(sel.from, sel.to);
+        cp.active = buffer.Remove(sel);
+        cp.anchor = cp.active;
+      }
+      // Insert text
+      cp.active = buffer.Insert(cp.active, std::string(text));
+      cp.anchor = cp.active;
+    }
+
+    // Rebuild primary + extra cursors from the modified list
+    cursor_a = all[0].active;
+    cursor_b = all[0].anchor;
+    extra_cursors.assign(all.begin() + 1, all.end());
+
+    _EdInvalidateSrc(*this);
+    _EdFocusCursor(*this);
+  } else {
+    if (!buffer.CursorsEqual(cursor_a, cursor_b)) {
+      _EdDo(*this, TxtAction{
+        .type = TxtAction::Type::REMOVE,
+        .range = { cursor_a, cursor_b },
+        .txt = {}
+      });
+    }
+
     _EdDo(*this, TxtAction{
-      .type = TxtAction::Type::REMOVE,
+      .type = TxtAction::Type::INSERT,
       .range = { cursor_a, cursor_b },
-      .txt = {}
+      .txt = std::string(text)
     });
   }
-
-  _EdDo(*this, TxtAction{
-    .type = TxtAction::Type::INSERT,
-    .range = { cursor_a, cursor_b },
-    .txt = std::string(text)
-  });
 
   if (text == "(" || text == ",") {
     this->RequestSignatureHelp(text);
@@ -1225,13 +1283,39 @@ void Editor::Remove()
   last_edit_time = SDL_GetTicks();
   ghost_pending = true;
 
-  TxtAction edit = {};
-  edit.type = TxtAction::Type::REMOVE;
-  if (buffer.CursorsEqual(cursor_a, cursor_b))
-    edit.range = buffer.CursorRemoveRange(cursor_a);
-  else
-    edit.range = {cursor_a, cursor_b};
-  _EdDo(*this, edit);
+  if (!extra_cursors.empty()) {
+    // Multi-cursor remove: apply in reverse document order
+    auto all = GetAllCursors();
+    _EdStage(*this);
+
+    for (int i = (int)all.size() - 1; i >= 0; i--) {
+      auto &cp = all[i];
+      BufferRange range;
+      if (buffer.CursorsEqual(cp.active, cp.anchor)) {
+        range = buffer.CursorRemoveRange(cp.active);
+      } else {
+        range = {cp.active, cp.anchor};
+        if (range.from > range.to) std::swap(range.from, range.to);
+      }
+      cp.active = buffer.Remove(range);
+      cp.anchor = cp.active;
+    }
+
+    cursor_a = all[0].active;
+    cursor_b = all[0].anchor;
+    extra_cursors.assign(all.begin() + 1, all.end());
+
+    _EdInvalidateSrc(*this);
+    _EdFocusCursor(*this);
+  } else {
+    TxtAction edit = {};
+    edit.type = TxtAction::Type::REMOVE;
+    if (buffer.CursorsEqual(cursor_a, cursor_b))
+      edit.range = buffer.CursorRemoveRange(cursor_a);
+    else
+      edit.range = {cursor_a, cursor_b};
+    _EdDo(*this, edit);
+  }
 }
 
 void Editor::SetRect(Rect rect)
