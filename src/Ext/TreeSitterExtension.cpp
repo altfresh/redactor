@@ -59,7 +59,20 @@ auto PlainTextExtension::CreateState(DocumentInfo &doc) -> std::unique_ptr<Exten
 auto PlainTextExtension::GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> &
 {
   auto &s = static_cast<PlainTextState &>(state);
+  Rgba default_color = doc.hl.GetOr(doc.hl.Map("ui.text"), {0xCCCCCCFF}).color;
+
   s.empty_lines.clear();
-  s.empty_lines.resize(doc.buffer.line_count);
+  s.empty_lines.reserve(doc.buffer.line_count);
+  for (IZ i = 0; i < (IZ)doc.buffer.line_count; i++) {
+    TextLine line{};
+    int len = doc.buffer.LineLength(i);
+    if (len > 0) {
+      line.segments.push_back(TextSeg{
+        .range = {{(int)i, 0}, {(int)i, len}},
+        .color = default_color,
+      });
+    }
+    s.empty_lines.push_back(std::move(line));
+  }
   return s.empty_lines;
 }
