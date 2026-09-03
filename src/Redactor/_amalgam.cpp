@@ -22,3 +22,5 @@
 #include "ClaudeBridge.cpp"
 #include "Redactor_Events.cpp"
 #include "LlmService.cpp"
+#include "DockTree.cpp"
+

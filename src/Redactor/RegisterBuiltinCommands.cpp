@@ -247,6 +247,74 @@ void RegisterBuiltinCommands(Redactor &redactor)
     }
   });
 
+  reg.Register({
+    .id = "workbench.action.splitEditorRight",
+    .title = "Split Editor Right",
+    .category = "View",
+    .default_shortcut = "Ctrl+\\",
+    .execute = [](CommandContext &ctx) {
+      return ctx.redactor.dock.Split(ctx.redactor.dock.active_leaf_id, DockSplitDirection::HORIZONTAL);
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.splitEditorDown",
+    .title = "Split Editor Down",
+    .category = "View",
+    .default_shortcut = "Ctrl+K Ctrl+\\",
+    .execute = [](CommandContext &ctx) {
+      return ctx.redactor.dock.Split(ctx.redactor.dock.active_leaf_id, DockSplitDirection::VERTICAL);
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.closeActiveSplit",
+    .title = "Close Active Split Pane",
+    .category = "View",
+    .default_shortcut = "Ctrl+K Ctrl+W",
+    .execute = [](CommandContext &ctx) {
+      return ctx.redactor.dock.CloseLeaf(ctx.redactor.dock.active_leaf_id);
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.focusNextSplit",
+    .title = "Focus Next Split Pane",
+    .category = "View",
+    .default_shortcut = "Ctrl+K Ctrl+Right",
+    .execute = [](CommandContext &ctx) {
+      auto leaves = ctx.redactor.dock.GetAllLeaves();
+      if (leaves.size() <= 1) return false;
+      for (size_t i = 0; i < leaves.size(); i++) {
+        if (leaves[i]->id == ctx.redactor.dock.active_leaf_id) {
+          size_t next_idx = (i + 1) % leaves.size();
+          ctx.redactor.dock.active_leaf_id = leaves[next_idx]->id;
+          return true;
+        }
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.focusPrevSplit",
+    .title = "Focus Previous Split Pane",
+    .category = "View",
+    .default_shortcut = "Ctrl+K Ctrl+Left",
+    .execute = [](CommandContext &ctx) {
+      auto leaves = ctx.redactor.dock.GetAllLeaves();
+      if (leaves.size() <= 1) return false;
+      for (size_t i = 0; i < leaves.size(); i++) {
+        if (leaves[i]->id == ctx.redactor.dock.active_leaf_id) {
+          size_t prev_idx = (i + leaves.size() - 1) % leaves.size();
+          ctx.redactor.dock.active_leaf_id = leaves[prev_idx]->id;
+          return true;
+        }
+      }
+      return false;
+    }
+  });
+
   // 3. Git & Search Commands
   reg.Register({
     .id = "git.openSidebar",

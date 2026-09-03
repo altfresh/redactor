@@ -17,6 +17,7 @@
 #include "Redactor/SqliteView.hpp"
 #include "Redactor/ClaudeBridge.hpp"
 #include "Redactor/LlmService.hpp"
+#include "Redactor/DockTree.hpp"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_video.h"
@@ -123,6 +124,7 @@ struct Redactor
   CommandRegistry commands;
   AsyncJobPool job_pool;
   DapService dap;
+  DockTree dock;
 
   F32 scale=1.0;
   F32 font_scale=1.0;

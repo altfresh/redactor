@@ -252,6 +252,7 @@ add_executable(unit_tests
   tests/test_fuzzing.cpp
   tests/test_headless_runner.cpp
   tests/test_plugins_and_settings.cpp
+  tests/test_docking_and_design_system.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -275,6 +276,7 @@ add_executable(unit_tests
   src/Redactor/FileTree.cpp
   src/Redactor/GitService.cpp
   src/Redactor/CommandRegistry.cpp
+  src/Redactor/DockTree.cpp
   src/Terminal/TermColor.cpp
   src/Terminal/TerminalKey.cpp
   src/Terminal/VtWindow.cpp

@@ -1,0 +1,194 @@
+#include "DockTree.hpp"
+
+DockTree::DockTree()
+{
+  root = std::make_unique<DockNode>();
+  root->id = next_id++;
+  root->split = DockSplitDirection::NONE;
+  active_leaf_id = root->id;
+}
+
+void DockTree::Layout(Rect bounds)
+{
+  if (!root) return;
+  LayoutRecursive(root.get(), bounds);
+}
+
+void DockTree::LayoutRecursive(DockNode *node, Rect rect)
+{
+  if (!node) return;
+  node->computed_rect = rect;
+
+  if (node->IsLeaf()) return;
+
+  float r = std::clamp(node->ratio, 0.1f, 0.9f);
+
+  if (node->split == DockSplitDirection::HORIZONTAL) {
+    float w1 = rect.w * r;
+    float w2 = rect.w - w1;
+    if (node->first) {
+      LayoutRecursive(node->first.get(), {rect.x, rect.y, w1, rect.h});
+    }
+    if (node->second) {
+      LayoutRecursive(node->second.get(), {rect.x + w1, rect.y, w2, rect.h});
+    }
+  } else if (node->split == DockSplitDirection::VERTICAL) {
+    float h1 = rect.h * r;
+    float h2 = rect.h - h1;
+    if (node->first) {
+      LayoutRecursive(node->first.get(), {rect.x, rect.y, rect.w, h1});
+    }
+    if (node->second) {
+      LayoutRecursive(node->second.get(), {rect.x, rect.y + h1, rect.w, h2});
+    }
+  }
+}
+
+bool DockTree::Split(uint64_t leaf_id, DockSplitDirection direction, float ratio)
+{
+  if (direction == DockSplitDirection::NONE) return false;
+
+  DockNode *target = FindNode(leaf_id);
+  if (!target || !target->IsLeaf()) return false;
+
+  target->split = direction;
+  target->ratio = std::clamp(ratio, 0.1f, 0.9f);
+
+  auto child1 = std::make_unique<DockNode>();
+  child1->id = next_id++;
+  child1->split = DockSplitDirection::NONE;
+  child1->tabs = std::move(target->tabs);
+  child1->active_tab_index = target->active_tab_index;
+
+  auto child2 = std::make_unique<DockNode>();
+  child2->id = next_id++;
+  child2->split = DockSplitDirection::NONE;
+
+  target->tabs.clear();
+  target->first = std::move(child1);
+  target->second = std::move(child2);
+
+  active_leaf_id = target->second->id;
+  return true;
+}
+
+bool DockTree::CloseLeaf(uint64_t leaf_id)
+{
+  if (!root || root->IsLeaf()) return false;
+  return RemoveLeafRecursive(root, leaf_id);
+}
+
+bool DockTree::RemoveLeafRecursive(std::unique_ptr<DockNode> &node, uint64_t leaf_id)
+{
+  if (!node || node->IsLeaf()) return false;
+
+  if (node->first && node->first->id == leaf_id) {
+    // Replace node with node->second
+    std::unique_ptr<DockNode> survivor = std::move(node->second);
+    node = std::move(survivor);
+    auto leaves = GetAllLeaves();
+    if (!leaves.empty()) active_leaf_id = leaves[0]->id;
+    return true;
+  }
+
+  if (node->second && node->second->id == leaf_id) {
+    // Replace node with node->first
+    std::unique_ptr<DockNode> survivor = std::move(node->first);
+    node = std::move(survivor);
+    auto leaves = GetAllLeaves();
+    if (!leaves.empty()) active_leaf_id = leaves[0]->id;
+    return true;
+  }
+
+  if (node->first && RemoveLeafRecursive(node->first, leaf_id)) return true;
+  if (node->second && RemoveLeafRecursive(node->second, leaf_id)) return true;
+
+  return false;
+}
+
+bool DockTree::AddTab(uint64_t leaf_id, const DockTab &tab)
+{
+  DockNode *leaf = FindNode(leaf_id);
+  if (!leaf || !leaf->IsLeaf()) return false;
+
+  leaf->tabs.push_back(tab);
+  leaf->active_tab_index = leaf->tabs.size() - 1;
+  active_leaf_id = leaf_id;
+  return true;
+}
+
+bool DockTree::CloseTab(uint64_t leaf_id, size_t tab_index)
+{
+  DockNode *leaf = FindNode(leaf_id);
+  if (!leaf || !leaf->IsLeaf() || tab_index >= leaf->tabs.size()) return false;
+
+  leaf->tabs.erase(leaf->tabs.begin() + tab_index);
+  if (leaf->active_tab_index >= leaf->tabs.size() && !leaf->tabs.empty()) {
+    leaf->active_tab_index = leaf->tabs.size() - 1;
+  }
+  return true;
+}
+
+bool DockTree::SelectTab(uint64_t leaf_id, size_t tab_index)
+{
+  DockNode *leaf = FindNode(leaf_id);
+  if (!leaf || !leaf->IsLeaf() || tab_index >= leaf->tabs.size()) return false;
+
+  leaf->active_tab_index = tab_index;
+  active_leaf_id = leaf_id;
+  return true;
+}
+
+DockNode *DockTree::FindNode(uint64_t node_id)
+{
+  return FindNodeRecursive(root.get(), node_id);
+}
+
+DockNode *DockTree::FindNodeRecursive(DockNode *current, uint64_t node_id)
+{
+  if (!current) return nullptr;
+  if (current->id == node_id) return current;
+
+  if (auto *f = FindNodeRecursive(current->first.get(), node_id)) return f;
+  if (auto *s = FindNodeRecursive(current->second.get(), node_id)) return s;
+
+  return nullptr;
+}
+
+DockNode *DockTree::GetActiveLeaf()
+{
+  DockNode *leaf = FindNode(active_leaf_id);
+  if (leaf && leaf->IsLeaf()) return leaf;
+
+  auto leaves = GetAllLeaves();
+  if (!leaves.empty()) {
+    active_leaf_id = leaves[0]->id;
+    return leaves[0];
+  }
+  return nullptr;
+}
+
+std::vector<DockNode *> DockTree::GetAllLeaves()
+{
+  std::vector<DockNode *> leaves;
+  CollectLeavesRecursive(root.get(), leaves);
+  return leaves;
+}
+
+void DockTree::CollectLeavesRecursive(DockNode *node, std::vector<DockNode *> &leaves)
+{
+  if (!node) return;
+  if (node->IsLeaf()) {
+    leaves.push_back(node);
+  } else {
+    CollectLeavesRecursive(node->first.get(), leaves);
+    CollectLeavesRecursive(node->second.get(), leaves);
+  }
+}
+
+size_t DockTree::LeafCount() const
+{
+  std::vector<DockNode *> leaves;
+  const_cast<DockTree *>(this)->CollectLeavesRecursive(root.get(), leaves);
+  return leaves.size();
+}

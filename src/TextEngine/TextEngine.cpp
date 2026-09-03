@@ -847,16 +847,18 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     }
   }
 
-  gfx.AddRect(
-    this->is_focused ? style_cursor.color : style_cursor_unfocused.color,
-    CursorRect(res, orig_cursor_a));
+  Uint64 ticks = SDL_GetTicks();
+  float pulse = 0.5f + 0.5f * std::sin((float)ticks * 0.007f);
+  U8 pulse_alpha = (U8)(170.0f + 85.0f * pulse);
+  Rgba active_cursor_color = (style_cursor.color & 0xFFFFFF00) | pulse_alpha;
+  Rgba cur_color = this->is_focused ? active_cursor_color : style_cursor_unfocused.color;
+
+  gfx.AddRect(cur_color, CursorRect(res, orig_cursor_a));
 
   // Render extra cursors
   if (this->extra_cursors && !this->extra_cursors->empty()) {
     for (const auto &cp : *this->extra_cursors) {
-      gfx.AddRect(
-        this->is_focused ? style_cursor.color : style_cursor_unfocused.color,
-        CursorRect(res, cp.active));
+      gfx.AddRect(cur_color, CursorRect(res, cp.active));
     }
   }
 
