@@ -187,3 +187,66 @@ void test_bm25_context_retrieval()
 }
 REGISTER_TEST(test_bm25_context_retrieval);
 
+void test_vector_embeddings_and_semantic_retrieval()
+{
+  ContextRetriever retriever;
+  retriever.embedding_dim = 64;
+
+  // 1. Vector computation and Cosine Similarity
+  auto vec_a = retriever.ComputeEmbedding("calculate vector length and euclidean distance");
+  auto vec_b = retriever.ComputeEmbedding("calculate vector distance");
+  auto vec_c = retriever.ComputeEmbedding("render user interface graphics buffer");
+
+  assert(vec_a.size() == 64);
+  assert(vec_b.size() == 64);
+  assert(vec_c.size() == 64);
+
+  // Self similarity is 1.0
+  float sim_self = ContextRetriever::CosineSimilarity(vec_a, vec_a);
+  assert(std::abs(sim_self - 1.0f) < 1e-4f);
+
+  // Related text has higher similarity than unrelated text
+  float sim_ab = ContextRetriever::CosineSimilarity(vec_a, vec_b);
+  float sim_ac = ContextRetriever::CosineSimilarity(vec_a, vec_c);
+  assert(sim_ab > sim_ac);
+
+  // 2. Semantic Indexing
+  retriever.IndexFile("src/Auth.cpp",
+    "bool VerifySessionToken(const std::string &token) {\n"
+    "  return ValidateAuthBearer(token);\n"
+    "}\n");
+
+  retriever.IndexFile("src/Gfx.cpp",
+    "void RenderPipelineDrawTriangles(Batch *batch) {\n"
+    "  glDrawElements(GL_TRIANGLES, batch->count, GL_UNSIGNED_INT, 0);\n"
+    "}\n");
+
+  // Semantic query: "authentication and token validation"
+  // Note: "authentication" and "validation" differ in exact words from "VerifySessionToken" and "ValidateAuthBearer"
+  auto semantic_res = retriever.QuerySemantic("authenticate token session validation", 1);
+  assert(!semantic_res.empty());
+  assert(semantic_res[0].chunk.file_path == "src/Auth.cpp");
+  assert(semantic_res[0].vector_score > 0.0);
+
+  // 3. Hybrid search (BM25 + Semantic Cosine Similarity)
+  auto hybrid_res = retriever.QueryHybrid("VerifySessionToken authenticate", 2, 0.5);
+  assert(!hybrid_res.empty());
+  assert(hybrid_res[0].chunk.file_path == "src/Auth.cpp");
+  assert(hybrid_res[0].score > 0.0);
+  assert(hybrid_res[0].bm25_score > 0.0);
+  assert(hybrid_res[0].vector_score > 0.0);
+
+  // 4. Custom Neural Embedding Injection
+  std::vector<float> custom_vec(64, 0.0f);
+  custom_vec[0] = 1.0f;
+  assert(!retriever.GetChunks().empty());
+  retriever.SetChunkEmbedding(0, custom_vec);
+
+  std::vector<float> probe_vec(64, 0.0f);
+  probe_vec[0] = 1.0f;
+  auto vec_results = retriever.QueryVector(probe_vec, 1);
+  assert(!vec_results.empty());
+  assert(std::abs(vec_results[0].vector_score - 1.0f) < 1e-4f);
+}
+REGISTER_TEST(test_vector_embeddings_and_semantic_retrieval);
+

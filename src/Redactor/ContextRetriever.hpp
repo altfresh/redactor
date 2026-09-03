@@ -12,32 +12,52 @@ struct CodeChunk {
   int end_line = 0;
   std::string content;
   std::vector<std::string> tokens;
+  std::vector<float> embedding;
 };
 
 struct ScoredChunk {
   CodeChunk chunk;
   double score = 0.0;
+  double bm25_score = 0.0;
+  double vector_score = 0.0;
 };
 
 class ContextRetriever {
 public:
   double k1 = 1.2;
   double b = 0.75;
+  size_t embedding_dim = 64;
+  double hybrid_alpha = 0.5; // weight for vector similarity (1.0 - alpha for BM25)
 
   ContextRetriever();
 
-  // Index a document/file content into chunks
+  // Index a document/file content into chunks (generates tokens and semantic embeddings)
   void IndexFile(const std::string &file_path, const std::string &content);
   void Clear();
 
-  // Query relevant snippets using BM25 scoring
+  // BM25 keyword query
   std::vector<ScoredChunk> Query(const std::string &query_text, size_t top_k = 3) const;
+
+  // Semantic Vector nearest-neighbor query
+  std::vector<ScoredChunk> QuerySemantic(const std::string &query_text, size_t top_k = 3) const;
+  std::vector<ScoredChunk> QueryVector(const std::vector<float> &query_vec, size_t top_k = 3) const;
+
+  // Hybrid search combining BM25 keyword scoring and Vector Cosine Similarity
+  std::vector<ScoredChunk> QueryHybrid(const std::string &query_text, size_t top_k = 3, double alpha = 0.5) const;
 
   // Helper to format retrieved context into prompt preamble
   std::string FormatContextPrompt(const std::string &query_text, size_t top_k = 3) const;
 
   // Tokenization helper
   static std::vector<std::string> Tokenize(const std::string &text);
+
+  // Embedding & vector utilities
+  std::vector<float> ComputeEmbedding(const std::string &text) const;
+  static float CosineSimilarity(const std::vector<float> &a, const std::vector<float> &b);
+
+  // Accessors
+  const std::vector<CodeChunk>& GetChunks() const { return chunks; }
+  void SetChunkEmbedding(size_t chunk_index, const std::vector<float> &embedding);
 
 private:
   std::vector<CodeChunk> chunks;
