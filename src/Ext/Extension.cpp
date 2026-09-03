@@ -1,4 +1,5 @@
 #include "Extension.hpp"
+#include "UmkaRunner.hpp"
 #include "Basics/FS.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Redactor/CommandRegistry.hpp"
@@ -134,6 +135,42 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       }
     }
 
+    // Wire WASM plugins
+    if (manifest->main_script.size() >= 5 &&
+        manifest->main_script.substr(manifest->main_script.size() - 5) == ".wasm") {
+      std::string wasm_path = entry.path + "/" + manifest->main_script;
+      if (wasm_runner.LoadPlugin(wasm_path, manifest->name)) {
+        for (const auto &cmd : manifest->commands) {
+          std::string pname = manifest->name;
+          std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
+          this->script_bindings[cmd.id] = [this, pname, entry_fn]() {
+            return this->wasm_runner.CallFunction(pname, entry_fn);
+          };
+        }
+      }
+    }
+
+    // Wire Umka scripts
+    if (manifest->main_script.size() >= 3 &&
+        manifest->main_script.substr(manifest->main_script.size() - 3) == ".um") {
+      std::string script_path = entry.path + "/" + manifest->main_script;
+      auto script_content = FS::ReadRawFileString(script_path);
+      if (script_content) {
+        auto runner = std::make_shared<UmkaRunner>();
+        runner->RegisterAPI("log", []() {
+          Doctor::LogInfo("[UmkaPlugin] called log");
+          return true;
+        });
+        runner->LoadScript(*script_content);
+        for (const auto &cmd : manifest->commands) {
+          std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
+          this->script_bindings[cmd.id] = [runner, entry_fn]() {
+            return runner->CallFunction(entry_fn);
+          };
+        }
+      }
+    }
+
     extensions.push_back(std::move(ext));
   }
 }
@@ -155,6 +192,7 @@ void ExtHost::RegisterScriptFunction(const std::string &command_id, std::functio
 
 void ExtHost::Destroy()
 {
+  wasm_runner.Destroy();
   extensions.clear();
   script_bindings.clear();
 }

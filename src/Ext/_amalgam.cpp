@@ -4,3 +4,5 @@
 #include "ExtensionRegistry.cpp"
 #include "TreeSitterExtension.cpp"
 #include "UmkaExtension.cpp"
+#include "WasmRunner.cpp"
+#include "UmkaRunner.cpp"

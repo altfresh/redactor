@@ -171,9 +171,24 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
         ui.SetPadding(4, 2);
         std::string cat_tag = cmd.category.empty() ? "" : ("[" + cmd.category + "] ");
         ui.MediaText("font.ui", cat_tag + cmd.title, 0xDDDDDDFF);
-        if (!cmd.default_shortcut.empty()) {
-          ui.InsertGap(20, 0);
-          ui.MediaText("font.ui", cmd.default_shortcut, 0x7AA2F7FF);
+
+        // Show current shortcut (config override > default)
+        std::string shortcut = cmd.default_shortcut;
+        auto it = redactor.config.keybindings.find(cmd.id);
+        if (it != redactor.config.keybindings.end()) shortcut = it->second;
+
+        ui.InsertGap(20, 0);
+        if (editing_command_id == cmd.id && waiting_for_key) {
+          ui.MediaText("font.ui", "Press key combo...", 0xFFCC00FF);
+        } else {
+          ui.MediaText("font.ui", shortcut.empty() ? "\xe2\x80\x94" : shortcut, 0x7AA2F7FF);
+        }
+        ui.InsertGap(10, 0);
+
+        std::string edit_id = "bind_" + cmd.id;
+        if (Button(ui, edit_id.c_str())) {
+          editing_command_id = cmd.id;
+          waiting_for_key = true;
         }
       ui.End();
     }

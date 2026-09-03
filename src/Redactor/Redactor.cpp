@@ -1790,7 +1790,7 @@ Redactor::Redactor(std::span<char*> args)
 
   this->scale = this->config.ui_scale;
   this->font_scale = 1.0;
-  this->ext_host.LoadDirectory("extensions");
+  this->ext_host.LoadDirectoryWithRegistry("extensions", &this->commands);
   this->lsp_service = new LspService({
     {"clangd",
       {{".c", "c"}, {".cpp", "cpp"}, {".h", "cpp"}, {".hpp", "cpp"}, {".cxx", "cpp"}, {".cc", "cpp"}},
@@ -1905,8 +1905,34 @@ Redactor::~Redactor()
   SDL_DestroyWindow(sdl_window);
 }
 
+static std::string BuildShortcutString(const SDL_KeyboardEvent &key)
+{
+  std::string s;
+  if (key.mod & SDL_KMOD_CTRL) s += "Ctrl+";
+  if (key.mod & SDL_KMOD_ALT) s += "Alt+";
+  if (key.mod & SDL_KMOD_SHIFT) s += "Shift+";
+  const char *name = SDL_GetKeyName(key.key);
+  if (name && name[0]) s += name;
+  return s;
+}
+
 auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
 {
+  // Keybinding capture for settings view
+  if (this->settings_view.waiting_for_key && event.type == SDL_EVENT_KEY_DOWN) {
+    if (event.key.key == SDLK_ESCAPE) {
+      this->settings_view.waiting_for_key = false;
+      this->settings_view.editing_command_id.clear();
+    } else {
+      std::string shortcut = BuildShortcutString(event.key);
+      this->config.keybindings[this->settings_view.editing_command_id] = shortcut;
+      this->config.Save("redactor.toml");
+      this->settings_view.waiting_for_key = false;
+      this->settings_view.editing_command_id.clear();
+    }
+    return SDL_APP_CONTINUE;
+  }
+
   if (event.type == SDL_EVENT_QUIT) {
     if (this->editor_controller.IsDirty()) {
       this->unsaved.exit = true;

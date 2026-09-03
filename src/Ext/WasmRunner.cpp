@@ -1,7 +1,6 @@
 #include "WasmRunner.hpp"
 #include "Basics/FS.hpp"
 #include "Doctor/Doctor.hpp"
-#include <cstring>
 
 WasmPlugin::~WasmPlugin()
 {
@@ -11,6 +10,7 @@ WasmPlugin::~WasmPlugin()
 
 static m3ApiRawFunction(wasm_env_log)
 {
+  m3ApiReturnType(int32_t);
   m3ApiGetArgMem(const uint8_t *, ptr);
   m3ApiGetArg(uint32_t, len);
 

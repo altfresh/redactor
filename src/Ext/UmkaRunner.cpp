@@ -1,6 +1,5 @@
 #include "UmkaRunner.hpp"
 #include <sstream>
-#include <algorithm>
 
 void UmkaRunner::RegisterAPI(const std::string &name, std::function<bool()> fn)
 {

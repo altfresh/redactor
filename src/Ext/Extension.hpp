@@ -5,6 +5,7 @@
 #include <optional>
 #include <unordered_map>
 #include <functional>
+#include "WasmRunner.hpp"
 
 struct PluginCommand
 {
@@ -39,6 +40,7 @@ struct ExtHost
 {
   std::vector<Ext> extensions;
   std::unordered_map<std::string, std::function<bool()>> script_bindings;
+  WasmRunner wasm_runner;
 
   void Destroy();
   void LoadDirectory(std::string_view path);

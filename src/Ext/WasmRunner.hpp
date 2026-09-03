@@ -3,8 +3,6 @@
 #include <string>
 #include <vector>
 #include <memory>
-#include <functional>
-
 struct WasmPlugin {
   IM3Environment env = nullptr;
   IM3Runtime runtime = nullptr;

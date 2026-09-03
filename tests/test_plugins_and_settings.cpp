@@ -1,5 +1,7 @@
 #include "test_common.hpp"
 #include "Ext/Extension.hpp"
+#include "Ext/WasmRunner.hpp"
+#include "Ext/UmkaRunner.hpp"
 #include "Redactor/Config.hpp"
 #include "Redactor/CommandRegistry.hpp"
 #include <cassert>
@@ -174,4 +176,90 @@ void test_plugin_script_execution()
   assert(executed);
 }
 REGISTER_TEST(test_plugin_script_execution);
+
+void test_wasm_runner_lifecycle()
+{
+  WasmRunner runner;
+
+  // Loading invalid data should return false
+  assert(!runner.LoadPlugin("/tmp/nonexistent_plugin.wasm", "bad_plugin"));
+  assert(runner.plugins.empty());
+
+  // CallFunction on non-existent plugin should return false
+  assert(!runner.CallFunction("no_such_plugin", "no_func"));
+
+  // Destroy on empty runner should not crash
+  runner.Destroy();
+  assert(runner.plugins.empty());
+}
+REGISTER_TEST(test_wasm_runner_lifecycle);
+
+void test_umka_runner_script_execution()
+{
+  UmkaRunner runner;
+
+  bool log_called = false;
+  bool save_called = false;
+
+  runner.RegisterAPI("log", [&log_called]() {
+    log_called = true;
+    return true;
+  });
+  runner.RegisterAPI("save", [&save_called]() {
+    save_called = true;
+    return true;
+  });
+
+  std::string script = R"(
+fn greet() {
+  log()
+}
+
+fn do_save() {
+  log()
+  save()
+}
+)";
+
+  assert(runner.LoadScript(script));
+
+  // Call greet — should invoke log
+  assert(runner.CallFunction("greet"));
+  assert(log_called);
+  assert(!save_called);
+
+  // Call do_save — should invoke log and save
+  log_called = false;
+  assert(runner.CallFunction("do_save"));
+  assert(log_called);
+  assert(save_called);
+
+  // Call non-existent function should return false
+  assert(!runner.CallFunction("nonexistent"));
+}
+REGISTER_TEST(test_umka_runner_script_execution);
+
+void test_keybinding_override_persistence()
+{
+  Config cfg;
+  cfg.font_ui = "font.ui";
+  cfg.font_code = "font.code";
+  cfg.SetTheme("dark");
+  cfg.keybindings["editor.action.find"] = "Ctrl+F";
+  cfg.keybindings["editor.action.save"] = "Ctrl+Shift+S";
+
+  std::string temp_path = "/tmp/test_keybinding_override.toml";
+  bool saved = cfg.Save(temp_path);
+  assert(saved);
+
+  auto loaded = Config::Load(temp_path);
+  assert(std::holds_alternative<Config>(loaded));
+
+  const Config &reloaded = std::get<Config>(loaded);
+  assert(reloaded.keybindings.contains("editor.action.find"));
+  assert(reloaded.keybindings.at("editor.action.find") == "Ctrl+F");
+  assert(reloaded.keybindings.contains("editor.action.save"));
+  assert(reloaded.keybindings.at("editor.action.save") == "Ctrl+Shift+S");
+}
+REGISTER_TEST(test_keybinding_override_persistence);
 

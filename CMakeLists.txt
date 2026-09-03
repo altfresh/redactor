@@ -272,6 +272,8 @@ add_executable(unit_tests
   src/Ext/ExtensionRegistry.cpp
   src/Ext/TreeSitterExtension.cpp
   src/Ext/UmkaExtension.cpp
+  src/Ext/WasmRunner.cpp
+  src/Ext/UmkaRunner.cpp
   src/Gfx/Graphics.cpp
   src/Gfx/ResourcePack.cpp
   src/Gfx/ScreenCache.cpp
@@ -320,6 +322,7 @@ target_include_directories(unit_tests PRIVATE
   vendored/tree-sitter/lib/include
   vendored/xdiff
   vendored/sqlite
+  vendored/wasm3/source
 )
 if (USE_ASAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)
