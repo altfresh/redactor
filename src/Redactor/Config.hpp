@@ -41,6 +41,7 @@ struct Config
   std::vector<std::string> enabled_contexts;
   std::string font_ui;
   std::string font_code;
+  bool vim_mode = false;
   LlmConfig llm;
   EditorConfig editor;
   std::unordered_map<std::string, std::string> keybindings;

@@ -284,6 +284,22 @@ void RegisterBuiltinCommands(Redactor &redactor)
   });
 
   reg.Register({
+    .id = "workbench.action.toggleVimMode",
+    .title = "Toggle Vim Mode",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.config.vim_mode = !ctx.redactor.config.vim_mode;
+      for (auto &ed : ctx.redactor.editor_controller.editors) {
+        ed->vim_mode = ctx.redactor.config.vim_mode;
+      }
+      ctx.redactor.config.Save("redactor.toml");
+      return true;
+    }
+  });
+
+
+  reg.Register({
     .id = "workbench.action.focusNextSplit",
     .title = "Focus Next Split Pane",
     .category = "View",

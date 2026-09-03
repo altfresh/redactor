@@ -1,6 +1,7 @@
 #include "Editor.hpp"
 #include "Buffer.hpp"
 #include <algorithm>
+#include <cmath>
 #include "Ext/HighlightScopes.hpp"
 
 #include "Gfx/ResourcePack.hpp"
@@ -153,6 +154,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
     .breakpoints = &editor.breakpoints,
     .execution_line = editor.execution_line,
+    .is_block_cursor = editor.vim_mode && editor.vim_state.mode != VimMode::INSERT,
+
   };
 
   return view;
@@ -682,6 +685,13 @@ Editor::~Editor()
 
 bool Editor::Event(SDL_Event &event, ResourcePack &res)
 {
+  if (this->vim_mode && this->is_focused) {
+    if (VimEngine::Event(*this, event, res)) {
+      _EdFocusCursor(*this);
+      return true;
+    }
+  }
+
   switch (event.type) {
   case SDL_EVENT_KEY_UP:
     this->is_selecting = event.key.mod & SDL_KMOD_SHIFT;
@@ -1246,8 +1256,9 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
 
         if (event.button.x < gutter_right && event.button.x >= rect.x) {
           F32 line_height = TTF_GetFontSize(font) * 1.5f;
-          I32 clicked_line = (I32)floor((event.button.y - rect.y + view.scroll) / line_height);
+          I32 clicked_line = (I32)std::floor((event.button.y - rect.y + view.scroll) / line_height);
           clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.line_count - 1);
+
 
           // Check if click was on the right side of gutter where fold chevron is
           bool fold_handled = false;

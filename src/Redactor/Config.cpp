@@ -102,6 +102,11 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
   }
   result.font_code = font_code.u.s;
 
+  toml_value_t vim_mode_val = toml_table_bool(toml, "vim_mode");
+  if (vim_mode_val.ok) {
+    result.vim_mode = vim_mode_val.u.b;
+  }
+
   toml_table_t *llm_tab = toml_table_table(toml, "llm");
   if (llm_tab) {
     toml_value_t enabled = toml_table_bool(llm_tab, "enabled");
@@ -258,7 +263,8 @@ auto Config::Save(std::string_view path) const -> bool
     toml += "]\n";
   }
   toml += "font_ui = \"" + font_ui + "\"\n";
-  toml += "font_code = \"" + font_code + "\"\n\n";
+  toml += "font_code = \"" + font_code + "\"\n";
+  toml += "vim_mode = " + std::string(vim_mode ? "true" : "false") + "\n\n";
 
   if (!enabled_contexts.empty()) {
     toml += "[debug]\n";

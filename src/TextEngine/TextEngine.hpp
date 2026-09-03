@@ -91,6 +91,10 @@ struct TextViewInfo
   const std::vector<int> *breakpoints = nullptr;
   int execution_line = -1; // 1-indexed stopped line, or -1
 
+  // Block cursor (for Vim normal/visual modes)
+  bool is_block_cursor = false;
+
+
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
   auto Height(ResourcePack &res) -> F32;

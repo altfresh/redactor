@@ -417,6 +417,15 @@ void PutStatusBar(Redactor &redactor, UiBuilder &ui)
             auto *editor = redactor.GetEditor();
             StatusBar status_bar(ui);
 
+            // Vim Mode Badge
+            if (editor->vim_mode) {
+              if (editor->vim_state.mode == VimMode::COMMAND) {
+                status_bar.Add(TempStringBuf::Fmt(":%s", editor->vim_state.command_buffer.c_str()));
+              } else {
+                status_bar.Add(TempStringBuf::Fmt("-- %s --", editor->vim_state.GetModeString()));
+              }
+            }
+
             // Dirty status
             if (editor->is_dirty) {
               status_bar.Add("● Unsaved");
@@ -983,6 +992,7 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
     std::string query = redactor.action_menu.search.buf;
     CommandContext ctx{redactor};
     auto matching_cmds = redactor.commands.FindMatching(query, ctx);
+
 
     int win_w, win_h;
     SDL_GetWindowSize(redactor.sdl_window, &win_w, &win_h);

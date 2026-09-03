@@ -13,7 +13,8 @@
 #include "Ext/ExtensionRegistry.hpp"
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
-#include "MdTableParser.hpp"
+#include "TextEngine/MdTableParser.hpp"
+#include "TextEngine/VimEngine.hpp"
 #include <chrono>
 #include <set>
 #include <vector>
@@ -55,6 +56,11 @@ struct Editor
   auto GetAllCursors() const -> std::vector<CursorPair>;
   void MergeCursors();
   void CollapseToSingleCursor();
+
+  // Vim Mode
+  bool vim_mode=false;
+  VimState vim_state;
+
 
   // Code folding
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
