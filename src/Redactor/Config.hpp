@@ -35,6 +35,7 @@ struct Config
   F32 ui_scale=1;
 
   std::string theme = "dark";
+  std::string keymap_preset = "standard"; // "standard", "vim", "emacs", "sublime"
   std::vector<std::string> terminal_cmd;
   std::vector<std::string> enabled_contexts;
   std::string font_ui;
@@ -55,5 +56,8 @@ struct Config
   auto GetHighlightScopes() -> HighlightScopes;
   auto Save(std::string_view path) const -> bool;
   void SetTheme(std::string_view name);
+  void ApplyKeymapPreset(const std::string &preset);
+  bool Validate(std::string &out_error) const;
 };
+
 

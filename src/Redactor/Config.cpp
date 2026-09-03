@@ -392,3 +392,74 @@ void Config::SetTheme(std::string_view name)
     colorscheme["editor.line_highlight"]      = 0x4C6AD4FF;
   }
 }
+
+void Config::ApplyKeymapPreset(const std::string &preset)
+{
+  this->keymap_preset = preset;
+  keybindings.clear();
+
+  if (preset == "vim") {
+    keybindings["workbench.action.quickOpen"] = "Ctrl+P";
+    keybindings["workbench.action.showCommands"] = "Alt+X";
+    keybindings["editor.action.find"] = "/";
+    keybindings["workbench.action.saveFile"] = ":w";
+    keybindings["workbench.action.closeActiveEditor"] = ":q";
+    keybindings["workbench.action.splitEditorRight"] = "Ctrl+W V";
+    keybindings["workbench.action.splitEditorDown"] = "Ctrl+W S";
+    keybindings["ai.action.editSelection"] = "Ctrl+I";
+  } else if (preset == "emacs") {
+    keybindings["workbench.action.quickOpen"] = "Ctrl+X Ctrl+F";
+    keybindings["workbench.action.saveFile"] = "Ctrl+X Ctrl+S";
+    keybindings["workbench.action.showCommands"] = "Alt+X";
+    keybindings["editor.action.find"] = "Ctrl+S";
+    keybindings["editor.action.replace"] = "Alt+%";
+    keybindings["workbench.action.closeActiveEditor"] = "Ctrl+X K";
+    keybindings["workbench.action.splitEditorRight"] = "Ctrl+X 3";
+    keybindings["workbench.action.splitEditorDown"] = "Ctrl+X 2";
+    keybindings["ai.action.editSelection"] = "Ctrl+I";
+  } else if (preset == "sublime") {
+    keybindings["workbench.action.quickOpen"] = "Ctrl+P";
+    keybindings["workbench.action.showCommands"] = "Ctrl+Shift+P";
+    keybindings["editor.action.find"] = "Ctrl+F";
+    keybindings["editor.action.replace"] = "Ctrl+H";
+    keybindings["editor.action.addSelectionToNextFindMatch"] = "Ctrl+D";
+    keybindings["editor.action.selectAllOccurrences"] = "Alt+F3";
+    keybindings["workbench.action.toggleSidebar"] = "Ctrl+K Ctrl+B";
+    keybindings["workbench.action.splitEditorRight"] = "Alt+Shift+2";
+    keybindings["ai.action.editSelection"] = "Ctrl+I";
+  } else {
+    // "standard"
+    keybindings["workbench.action.quickOpen"] = "Ctrl+P";
+    keybindings["workbench.action.showCommands"] = "Ctrl+Shift+P";
+    keybindings["editor.action.find"] = "Ctrl+F";
+    keybindings["editor.action.replace"] = "Ctrl+H";
+    keybindings["editor.action.addSelectionToNextFindMatch"] = "Ctrl+D";
+    keybindings["editor.action.selectAllOccurrences"] = "Ctrl+Shift+L";
+    keybindings["workbench.action.splitEditorRight"] = "Ctrl+\\";
+    keybindings["workbench.action.splitEditorDown"] = "Ctrl+K Ctrl+\\";
+    keybindings["ai.action.editSelection"] = "Ctrl+I";
+  }
+}
+
+bool Config::Validate(std::string &out_error) const
+{
+  out_error.clear();
+  if (ui_scale < 0.25f || ui_scale > 5.0f) {
+    out_error = "ui_scale must be between 0.25 and 5.0";
+    return false;
+  }
+  if (editor.tab_size < 1 || editor.tab_size > 8) {
+    out_error = "editor.tab_size must be between 1 and 8";
+    return false;
+  }
+  if (llm.temperature < 0.0f || llm.temperature > 2.0f) {
+    out_error = "llm.temperature must be between 0.0 and 2.0";
+    return false;
+  }
+  if (llm.max_tokens < 1 || llm.max_tokens > 8192) {
+    out_error = "llm.max_tokens must be between 1 and 8192";
+    return false;
+  }
+  return true;
+}
+

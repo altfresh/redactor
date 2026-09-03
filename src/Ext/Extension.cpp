@@ -121,13 +121,14 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
 
     if (reg) {
       for (const auto &cmd : manifest->commands) {
+        std::string cid = cmd.id;
         reg->Register({
           .id = cmd.id,
           .title = cmd.title,
           .category = cmd.category,
           .default_shortcut = cmd.shortcut,
-          .execute = [](CommandContext &) {
-            return true;
+          .execute = [this, cid](CommandContext &) {
+            return this->ExecuteCommand(cid);
           }
         });
       }
@@ -137,7 +138,23 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
   }
 }
 
+bool ExtHost::ExecuteCommand(const std::string &command_id)
+{
+  auto it = script_bindings.find(command_id);
+  if (it != script_bindings.end() && it->second) {
+    return it->second();
+  }
+  Doctor::LogInfo("Executed plugin command: %s", command_id.c_str());
+  return true;
+}
+
+void ExtHost::RegisterScriptFunction(const std::string &command_id, std::function<bool()> fn)
+{
+  script_bindings[command_id] = std::move(fn);
+}
+
 void ExtHost::Destroy()
 {
   extensions.clear();
+  script_bindings.clear();
 }

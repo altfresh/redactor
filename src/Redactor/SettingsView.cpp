@@ -131,8 +131,29 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
     ui.InsertGap(0, 25);
 
     // 4. Keybindings & Commands Table
-    ui.MediaText("font.ui", "KEYBINDINGS & COMMANDS", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
+    ui.MediaText("font.ui", "KEYMAP PRESETS & KEYBINDINGS", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
     ui.InsertGap(0, 10);
+
+    ui.BeginRow();
+      ui.MediaText("font.ui", "Active Profile: ", redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xCCCCCCFF}).color);
+      auto PutPresetBtn = [&](const char *name, const char *label) {
+        bool active = (redactor.config.keymap_preset == name);
+        std::string btn_text = active ? ("[" + std::string(label) + "]") : label;
+        if (Button(ui, btn_text.c_str())) {
+          redactor.config.ApplyKeymapPreset(name);
+          redactor.config.Save("redactor.toml");
+        }
+        ui.InsertGap(8, 0);
+      };
+
+      PutPresetBtn("standard", "Standard");
+      PutPresetBtn("vim", "Vim");
+      PutPresetBtn("emacs", "Emacs");
+      PutPresetBtn("sublime", "Sublime");
+    ui.End();
+
+    ui.InsertGap(0, 15);
+
 
     const auto &all_cmds = redactor.commands.GetAll();
     for (const auto &cmd : all_cmds) {
