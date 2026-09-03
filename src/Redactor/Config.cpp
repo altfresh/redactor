@@ -129,6 +129,37 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     if (temp.ok) result.llm.temperature = (float)temp.u.d;
   }
 
+  toml_table_t *editor_tab = toml_table_table(toml, "editor");
+  if (editor_tab) {
+    toml_value_t ww = toml_table_bool(editor_tab, "word_wrap");
+    if (ww.ok) result.editor.word_wrap = ww.u.b;
+
+    toml_value_t acp = toml_table_bool(editor_tab, "auto_close_pairs");
+    if (acp.ok) result.editor.auto_close_pairs = acp.u.b;
+
+    toml_value_t ln = toml_table_bool(editor_tab, "line_numbers");
+    if (ln.ok) result.editor.line_numbers = ln.u.b;
+
+    toml_value_t mm = toml_table_bool(editor_tab, "minimap");
+    if (mm.ok) result.editor.minimap = mm.u.b;
+
+    toml_value_t ts = toml_table_int(editor_tab, "tab_size");
+    if (ts.ok) result.editor.tab_size = (int)ts.u.i;
+  }
+
+  toml_table_t *kb_tab = toml_table_table(toml, "keybindings");
+  if (kb_tab) {
+    for (I64 i = 0; i < kb_tab->nkval; i++) {
+      int keylen;
+      const char *key = toml_table_key(kb_tab, i, &keylen);
+      toml_value_t val = toml_table_string(kb_tab, key);
+      if (val.ok) {
+        result.keybindings[key] = val.u.s;
+        free(val.u.s);
+      }
+    }
+  }
+
   toml_table_t *colors_table = toml_table_table(toml, "colors");
   if (colors_table == nullptr) {
     return "expected a [colors] table";
@@ -235,6 +266,21 @@ auto Config::Save(std::string_view path) const -> bool
       toml += "\n";
     }
     toml += "]\n\n";
+  }
+
+  toml += "[editor]\n";
+  toml += "word_wrap = " + std::string(editor.word_wrap ? "true" : "false") + "\n";
+  toml += "auto_close_pairs = " + std::string(editor.auto_close_pairs ? "true" : "false") + "\n";
+  toml += "line_numbers = " + std::string(editor.line_numbers ? "true" : "false") + "\n";
+  toml += "minimap = " + std::string(editor.minimap ? "true" : "false") + "\n";
+  toml += "tab_size = " + std::to_string(editor.tab_size) + "\n\n";
+
+  if (!keybindings.empty()) {
+    toml += "[keybindings]\n";
+    for (const auto &[cmd, shortcut] : keybindings) {
+      toml += "\"" + cmd + "\" = \"" + shortcut + "\"\n";
+    }
+    toml += "\n";
   }
 
   toml += "[llm]\n";

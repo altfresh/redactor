@@ -8,15 +8,17 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
     ui.SetID("settings_view_scroll");
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
     ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
-    ui.SetInteractive(false); // scroll container must not steal hover from child rows
+    ui.SetInteractive(false);
     ui.SetPadding(40, 40);
 
-    ui.MediaText("font.ui", "Settings", redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xFFFFFFFF}).color);
-    ui.InsertGap(0, 30);
+    ui.MediaText("font.ui", "Settings & Configuration", redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xFFFFFFFF}).color);
+    ui.InsertGap(0, 25);
 
-    ui.MediaText("font.ui", "UI Scale", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
+    // 1. Appearance & UI Scale
+    ui.MediaText("font.ui", "APPEARANCE", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
     ui.InsertGap(0, 10);
     ui.BeginRow();
+      ui.MediaText("font.ui", "UI Scale: ", redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xCCCCCCFF}).color);
       char scale_buf[32];
       snprintf(scale_buf, sizeof(scale_buf), "%.2f", redactor.config.ui_scale);
       ui.MediaText("font.ui", scale_buf, redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xFFFFFFFF}).color);
@@ -36,12 +38,11 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
       }
     ui.End();
 
-    ui.InsertGap(0, 30);
-    ui.MediaText("font.ui", "Theme", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
-    ui.InsertGap(0, 10);
+    ui.InsertGap(0, 15);
     ui.BeginRow();
+      ui.MediaText("font.ui", "Theme: ", redactor.hl.GetOr(redactor.hl.Map("ui.text"), {0xCCCCCCFF}).color);
       bool is_light = (redactor.config.theme == "light");
-      std::string light_label = is_light ? "[Light Mode (Experimental)]" : "Light Mode (Experimental)";
+      std::string light_label = is_light ? "[Light Mode]" : "Light Mode";
       std::string dark_label  = !is_light ? "[Dark Mode]" : "Dark Mode";
 
       if (Button(ui, light_label.c_str())) {
@@ -74,6 +75,78 @@ void SettingsView::Draw(Redactor &redactor, UiBuilder &ui) {
         }
       }
     ui.End();
+
+    ui.InsertGap(0, 25);
+
+    // 2. Editor Preferences
+    ui.MediaText("font.ui", "EDITOR PREFERENCES", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
+    ui.InsertGap(0, 10);
+
+    ui.BeginRow();
+      std::string ww_label = redactor.config.editor.word_wrap ? "Word Wrap: [ON]" : "Word Wrap: [OFF]";
+      if (Button(ui, ww_label.c_str())) {
+        redactor.config.editor.word_wrap = !redactor.config.editor.word_wrap;
+        for (auto &ed : redactor.editor_controller.editors) {
+          ed->word_wrap = redactor.config.editor.word_wrap;
+        }
+        redactor.config.Save("redactor.toml");
+      }
+      ui.InsertGap(15, 0);
+
+      std::string acp_label = redactor.config.editor.auto_close_pairs ? "Auto-Close Pairs: [ON]" : "Auto-Close Pairs: [OFF]";
+      if (Button(ui, acp_label.c_str())) {
+        redactor.config.editor.auto_close_pairs = !redactor.config.editor.auto_close_pairs;
+        for (auto &ed : redactor.editor_controller.editors) {
+          ed->auto_close_pairs = redactor.config.editor.auto_close_pairs;
+        }
+        redactor.config.Save("redactor.toml");
+      }
+      ui.InsertGap(15, 0);
+
+      std::string mm_label = redactor.config.editor.minimap ? "Minimap: [ON]" : "Minimap: [OFF]";
+      if (Button(ui, mm_label.c_str())) {
+        redactor.config.editor.minimap = !redactor.config.editor.minimap;
+        redactor.minimap.show = redactor.config.editor.minimap;
+        redactor.config.Save("redactor.toml");
+      }
+    ui.End();
+
+    ui.InsertGap(0, 25);
+
+    // 3. AI / LLM Engine Settings
+    ui.MediaText("font.ui", "AI ASSISTANT (LLM)", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
+    ui.InsertGap(0, 10);
+
+    ui.BeginRow();
+      std::string ai_label = redactor.config.llm.enabled ? "Inline AI Completions: [ENABLED]" : "Inline AI Completions: [DISABLED]";
+      if (Button(ui, ai_label.c_str())) {
+        redactor.config.llm.enabled = !redactor.config.llm.enabled;
+        redactor.llm_service.Init(redactor.config.llm);
+        redactor.config.Save("redactor.toml");
+      }
+      ui.InsertGap(15, 0);
+      ui.MediaText("font.ui", "Provider: " + redactor.config.llm.provider + " (" + redactor.config.llm.model + ")", 0xAAAAAAFF);
+    ui.End();
+
+    ui.InsertGap(0, 25);
+
+    // 4. Keybindings & Commands Table
+    ui.MediaText("font.ui", "KEYBINDINGS & COMMANDS", redactor.hl.GetOr(redactor.hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
+    ui.InsertGap(0, 10);
+
+    const auto &all_cmds = redactor.commands.GetAll();
+    for (const auto &cmd : all_cmds) {
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(4, 2);
+        std::string cat_tag = cmd.category.empty() ? "" : ("[" + cmd.category + "] ");
+        ui.MediaText("font.ui", cat_tag + cmd.title, 0xDDDDDDFF);
+        if (!cmd.default_shortcut.empty()) {
+          ui.InsertGap(20, 0);
+          ui.MediaText("font.ui", cmd.default_shortcut, 0x7AA2F7FF);
+        }
+      ui.End();
+    }
 
   ui.End();
 }

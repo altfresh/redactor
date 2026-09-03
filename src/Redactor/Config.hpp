@@ -19,6 +19,15 @@ struct LlmConfig
   float temperature = 0.2f;
 };
 
+struct EditorConfig
+{
+  bool word_wrap = false;
+  bool auto_close_pairs = true;
+  bool line_numbers = true;
+  bool minimap = true;
+  int tab_size = 2;
+};
+
 struct Config
 {
   using Error = std::string;
@@ -31,6 +40,8 @@ struct Config
   std::string font_ui;
   std::string font_code;
   LlmConfig llm;
+  EditorConfig editor;
+  std::unordered_map<std::string, std::string> keybindings;
 
   std::unordered_map<std::string, Rgba> colorscheme;
 

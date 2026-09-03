@@ -251,6 +251,7 @@ add_executable(unit_tests
   tests/test_dap.cpp
   tests/test_fuzzing.cpp
   tests/test_headless_runner.cpp
+  tests/test_plugins_and_settings.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -263,6 +264,7 @@ add_executable(unit_tests
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
   src/Ext/Treesitter.cpp
+  src/Ext/Extension.cpp
   src/Ext/ExtensionRegistry.cpp
   src/Ext/TreeSitterExtension.cpp
   src/Ext/UmkaExtension.cpp
