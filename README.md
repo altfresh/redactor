@@ -43,3 +43,9 @@ emmake make
 ```bash
 firefox redactor.html
 ```
+
+## Documentation
+
+- 🔌 [**Umka Plugin & Declarative UI API Reference**](docs/UMKA_PLUGIN_API.md): Guide on authoring custom commands, buffer transforms, and interactive declarative UI dialogs in Umka.
+- 🎨 [**Design System & UI Component Library**](design/README.md): Design tokens, SVG vector assets, and setup guide for Figma & Penpot.
+
