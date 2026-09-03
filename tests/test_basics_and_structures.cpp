@@ -479,3 +479,96 @@ void test_critical_fixes()
   }
 }
 REGISTER_TEST(test_critical_fixes);
+
+#include "Redactor/CommandRegistry.hpp"
+#include "Basics/AsyncJobPool.hpp"
+#include <atomic>
+#include <thread>
+#include <chrono>
+
+void test_command_registry()
+{
+  CommandRegistry reg;
+
+  bool executed_save = false;
+  bool executed_format = false;
+
+  reg.Register({
+    .id = "workbench.action.saveFile",
+    .title = "Save File",
+    .category = "File",
+    .default_shortcut = "Ctrl+S",
+    .execute = [&](CommandContext &ctx) {
+      executed_save = true;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.format",
+    .title = "Format Document",
+    .category = "LSP",
+    .default_shortcut = "Ctrl+Shift+I",
+    .execute = [&](CommandContext &ctx) {
+      executed_format = true;
+      return true;
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      return true;
+    }
+  });
+
+  // Verify Get by ID
+  const Command *cmd_save = reg.Get("workbench.action.saveFile");
+  assert(cmd_save != nullptr);
+  assert(cmd_save->title == "Save File");
+  assert(cmd_save->category == "File");
+  assert(cmd_save->GetDisplayLabel() == "File: Save File (Ctrl+S)");
+
+  // Verify non-existent ID
+  assert(reg.Get("unknown.id") == nullptr);
+
+  // Verify Execute
+  CommandContext dummy_ctx{ *(Redactor*)nullptr };
+  bool res_save = reg.Execute("workbench.action.saveFile", dummy_ctx);
+  assert(res_save);
+  assert(executed_save);
+
+  bool res_format = reg.Execute("editor.action.format", dummy_ctx);
+  assert(res_format);
+  assert(executed_format);
+
+  // Verify FindMatching (fuzzy search)
+  auto matches = reg.FindMatching("save", dummy_ctx);
+  assert(matches.size() == 1);
+  assert(matches[0]->id == "workbench.action.saveFile");
+
+  auto matches_fmt = reg.FindMatching("format", dummy_ctx);
+  assert(matches_fmt.size() == 1);
+  assert(matches_fmt[0]->id == "editor.action.format");
+}
+REGISTER_TEST(test_command_registry);
+
+void test_async_job_pool()
+{
+  AsyncJobPool pool(2);
+
+  std::atomic<int> worker_counter{0};
+  int main_thread_result = 0;
+
+  pool.Enqueue([&worker_counter]() {
+    worker_counter += 10;
+  }, [&main_thread_result, &worker_counter]() {
+    main_thread_result = worker_counter.load();
+  });
+
+  // Give worker a moment to execute
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+  // Process main thread callbacks
+  pool.ProcessMainThreadCallbacks();
+
+  assert(worker_counter.load() == 10);
+  assert(main_thread_result == 10);
+}
+REGISTER_TEST(test_async_job_pool);

@@ -1,0 +1,518 @@
+#include "RegisterBuiltinCommands.hpp"
+#include "Redactor.hpp"
+#include "TextEngine/Diff.hpp"
+#include "TextEngine/DiffVis.hpp"
+#include "Doctor/Doctor.hpp"
+#include "Basics/FS.hpp"
+
+// Forward declarations of helpers in Redactor.cpp
+static void OpenFile(Redactor &redactor, std::string_view file);
+static void SaveFile(Redactor &redactor);
+static void SaveFileDialog(Redactor &redactor);
+static void OpenFolderDialog(Redactor &redactor);
+static void CloseTab(Redactor &redactor, size_t index);
+
+void RegisterBuiltinCommands(Redactor &redactor)
+{
+  auto &reg = redactor.commands;
+  reg.Clear();
+
+  // 1. File & Workbench Commands
+  reg.Register({
+    .id = "workbench.action.newFile",
+    .title = "New File",
+    .category = "File",
+    .default_shortcut = "Ctrl+N",
+    .execute = [](CommandContext &ctx) {
+      OpenFile(ctx.redactor, "");
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.openFile",
+    .title = "Open File...",
+    .category = "File",
+    .default_shortcut = "Ctrl+O",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.OpenFileDialog();
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.openFolder",
+    .title = "Open Folder...",
+    .category = "File",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      OpenFolderDialog(ctx.redactor);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.openFilePicker",
+    .title = "Open File (Built-in Picker)...",
+    .category = "File",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.OpenFilePicker(FilePickerMode::OPEN_FILE);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.openFolderPicker",
+    .title = "Open Folder (Built-in Picker)...",
+    .category = "File",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.OpenFilePicker(FilePickerMode::OPEN_FOLDER);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.openHome",
+    .title = "Open Home View",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.editor_controller.OpenHome(*ctx.redactor.lsp_service, ctx.redactor.hl);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.openSettings",
+    .title = "Open Settings",
+    .category = "Preferences",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.editor_controller.OpenSettings(*ctx.redactor.lsp_service, ctx.redactor.hl);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.saveFile",
+    .title = "Save File",
+    .category = "File",
+    .default_shortcut = "Ctrl+S",
+    .execute = [](CommandContext &ctx) {
+      SaveFile(ctx.redactor);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.saveFileAs",
+    .title = "Save As...",
+    .category = "File",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      SaveFileDialog(ctx.redactor);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.closeTab",
+    .title = "Close Active Tab",
+    .category = "View",
+    .default_shortcut = "Ctrl+W",
+    .execute = [](CommandContext &ctx) {
+      CloseTab(ctx.redactor, ctx.redactor.editor_controller.selected_editor);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.exit",
+    .title = "Exit Redactor",
+    .category = "File",
+    .default_shortcut = "Ctrl+Q",
+    .execute = [](CommandContext &ctx) {
+      if (ctx.redactor.editor_controller.IsDirty()) {
+        ctx.redactor.unsaved.exit = true;
+      } else {
+        ctx.redactor.quit = true;
+      }
+      return true;
+    }
+  });
+
+  // 2. Layout & UI Commands
+  reg.Register({
+    .id = "workbench.action.toggleSidebar",
+    .title = "Toggle Primary Sidebar",
+    .category = "View",
+    .default_shortcut = "Ctrl+B",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.layout.show_sidebar = !ctx.redactor.layout.show_sidebar;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.toggleTerminal",
+    .title = "Toggle Integrated Terminal",
+    .category = "Terminal",
+    .default_shortcut = "Ctrl+`",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.layout.show_term = !ctx.redactor.layout.show_term;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.newTerminal",
+    .title = "New Terminal Tab",
+    .category = "Terminal",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.CreateTerminal();
+      ctx.redactor.layout.show_term = true;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.closeTerminal",
+    .title = "Close Active Terminal Tab",
+    .category = "Terminal",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.CloseTerminal(ctx.redactor.active_terminal_idx);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.toggleFuzzySwitcher",
+    .title = "Switch File (Fuzzy Finder)",
+    .category = "Navigation",
+    .default_shortcut = "Ctrl+P",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.file_switcher.open = true;
+      ctx.redactor.file_switcher.search.buf.clear();
+      ctx.redactor.file_switcher.search.cursor = 0;
+      ctx.redactor.file_switcher.search.focused = true;
+      ctx.redactor.file_switcher.selected = 0;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.commandPalette",
+    .title = "Command Palette",
+    .category = "View",
+    .default_shortcut = "Ctrl+Shift+P",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.action_menu.open = true;
+      ctx.redactor.action_menu.search.buf.clear();
+      ctx.redactor.action_menu.search.cursor = 0;
+      ctx.redactor.action_menu.search.focused = true;
+      ctx.redactor.action_menu.selected = 0;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.toggleMinimap",
+    .title = "Toggle Editor Minimap",
+    .category = "View",
+    .default_shortcut = "Ctrl+M",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.minimap.show = !ctx.redactor.minimap.show;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.toggleWordWrap",
+    .title = "Toggle Word Wrap",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *editor = ctx.redactor.GetEditor()) {
+        editor->word_wrap = !editor->word_wrap;
+        editor->target_scroll_x = 0;
+        editor->view.scroll_x = 0;
+        editor->target_scroll = 0;
+        editor->view.scroll = 0;
+      }
+      return true;
+    }
+  });
+
+  // 3. Git & Search Commands
+  reg.Register({
+    .id = "git.openSidebar",
+    .title = "Open Source Control Sidebar",
+    .category = "Git",
+    .default_shortcut = "Ctrl+Shift+G",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.layout.show_sidebar = true;
+      ctx.redactor.sidebar_view = SidebarViewKind::GIT;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "git.stageAll",
+    .title = "Stage All Changes",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      std::string search_dir = ".";
+      if (ctx.redactor.file_tree.has_value() && ctx.redactor.file_tree->GetRoot()) {
+        search_dir = ctx.redactor.file_tree->GetRoot()->path.string();
+      }
+      auto repo = GitService::DetectRepo(search_dir);
+      if (repo.has_value()) {
+        GitService::StageAll(*repo);
+        ctx.redactor.git.info = GitService::GetRepoInfo(*repo);
+      }
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.viewDiff",
+    .title = "View File Diff (Changes vs Disk)",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.redactor.GetEditor();
+      if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
+        auto disk_content = FS::ReadRawFileString(editor->file_target.filename);
+        if (disk_content.has_value()) {
+          std::string current_content = editor->buffer.GetRange(editor->buffer.GetWholeRange());
+          std::string diff_str = DiffComputeUnified(*disk_content, current_content,
+            editor->file_target.filename + " (disk)",
+            editor->file_target.filename + " (working)");
+          if (diff_str.empty()) {
+            ctx.redactor.error_view.Error("Diff", "No differences found between buffer and disk file.");
+          } else {
+            try {
+              auto diff = DiffParse(diff_str);
+              auto [buf, ds] = DiffVisualize(diff);
+              auto diff_editor = std::make_unique<Editor>(*ctx.redactor.lsp_service, ctx.redactor.hl, ctx.redactor.res.pack, ctx.redactor.ext_registry);
+              diff_editor->is_diff = true;
+              diff_editor->buffer = std::move(buf);
+              diff_editor->diff_segments = ds;
+              diff_editor->file_target.is_file = true;
+              diff_editor->file_target.filename = editor->file_target.filename + ".diff";
+              diff_editor->is_dirty = false;
+              diff_editor->Focus();
+              ctx.redactor.editor_controller.editors.push_back(std::move(diff_editor));
+              ctx.redactor.editor_controller.selected_editor = ctx.redactor.editor_controller.editors.size() - 1;
+            } catch (const std::exception &e) {
+              ctx.redactor.error_view.Error("Diff Error", e.what());
+            }
+          }
+        }
+      }
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.searchInFiles",
+    .title = "Search in Files",
+    .category = "Search",
+    .default_shortcut = "Ctrl+Shift+F",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.layout.show_sidebar = true;
+      ctx.redactor.sidebar_view = SidebarViewKind::SEARCH;
+      ctx.redactor.search_view.input_focused = true;
+      ctx.redactor.search_view.path_focused = false;
+      if (ctx.redactor.search_view.path.empty() && ctx.redactor.file_tree.has_value() && ctx.redactor.file_tree->GetRoot()) {
+        ctx.redactor.search_view.path = ctx.redactor.file_tree->GetRoot()->path.string();
+      }
+      return true;
+    }
+  });
+
+  // 4. Editor & LSP Commands
+  reg.Register({
+    .id = "editor.action.find",
+    .title = "Find in File",
+    .category = "Editor",
+    .default_shortcut = "Ctrl+F",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.search.show = true;
+      ctx.redactor.search.buf.buf.clear();
+      ctx.redactor.search.buf.cursor = 0;
+      ctx.redactor.search.buf.focused = true;
+      ctx.redactor.search.matches.clear();
+      ctx.redactor.search.match_index = 0;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.format",
+    .title = "Format Document",
+    .category = "LSP",
+    .default_shortcut = "Shift+Alt+F",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.redactor.GetEditor()) {
+        ed->RequestFormatting();
+        return true;
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.hover",
+    .title = "Show Hover Information",
+    .category = "LSP",
+    .default_shortcut = "Ctrl+I",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.redactor.GetEditor()) {
+        ed->RequestHover();
+        return true;
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.signatureHelp",
+    .title = "Trigger Parameter Hints / Signature Help",
+    .category = "LSP",
+    .default_shortcut = "Ctrl+Shift+Space",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.redactor.GetEditor()) {
+        ed->RequestSignatureHelp();
+        return true;
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.goToDefinition",
+    .title = "Go to Definition",
+    .category = "LSP",
+    .default_shortcut = "F12",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.redactor.GetEditor()) {
+        ed->RequestDefinition();
+        return true;
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.findReferences",
+    .title = "Find All References",
+    .category = "LSP",
+    .default_shortcut = "Shift+F12",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.redactor.GetEditor()) {
+        ed->RequestReferences();
+        return true;
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.rename",
+    .title = "Rename Symbol",
+    .category = "LSP",
+    .default_shortcut = "F2",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.redactor.GetEditor()) {
+        ctx.redactor.lsp_rename.open = true;
+        std::string word = ed->GetWordAtCursor();
+        ctx.redactor.lsp_rename.new_name_input.buf = word;
+        ctx.redactor.lsp_rename.new_name_input.cursor = word.size();
+        ctx.redactor.lsp_rename.new_name_input.focused = true;
+        return true;
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.codeActions",
+    .title = "Quick Fix / Code Actions",
+    .category = "LSP",
+    .default_shortcut = "Ctrl+.",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.redactor.GetEditor()) {
+        ed->RequestCodeActions();
+        return true;
+      }
+      return false;
+    }
+  });
+
+  // 5. AI / Claude Commands
+  reg.Register({
+    .id = "claude.reconnectBridge",
+    .title = "Reconnect IDE Bridge",
+    .category = "Claude",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.claude_bridge.Stop();
+      std::string ws_dir = ".";
+      if (ctx.redactor.file_tree.has_value() && ctx.redactor.file_tree->GetRoot()) {
+        ws_dir = ctx.redactor.file_tree->GetRoot()->path.string();
+      }
+      ctx.redactor.claude_bridge.Start(ws_dir);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "claude.sendSelection",
+    .title = "Send Selection to Claude",
+    .category = "Claude",
+    .default_shortcut = "Ctrl+Alt+K",
+    .execute = [](CommandContext &ctx) {
+      ClaudeSelectionInfo sel = GetClaudeSelectionInfo(ctx.redactor);
+      if (sel.has_file) {
+        ctx.redactor.claude_bridge.NotifyAtMentioned(sel.file, sel.start_line, sel.end_line, sel.text);
+      }
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "llm.toggleCompletion",
+    .title = "Toggle Inline Completion",
+    .category = "AI",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.config.llm.enabled = !ctx.redactor.config.llm.enabled;
+      if (!ctx.redactor.config.llm.enabled) {
+        auto *editor = ctx.redactor.GetEditor();
+        if (editor) editor->ClearGhostText();
+      }
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "llm.triggerCompletion",
+    .title = "Trigger Inline Completion Now",
+    .category = "AI",
+    .default_shortcut = "Ctrl+Space",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.redactor.GetEditor();
+      if (editor) {
+        editor->ghost_pending = true;
+        editor->last_edit_time = 0;
+      }
+      return true;
+    }
+  });
+}

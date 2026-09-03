@@ -253,6 +253,7 @@ add_executable(unit_tests
   src/Basics/FS.cpp
   src/Basics/CmdBuf.cpp
   src/Basics/MsgQue.cpp
+  src/Basics/AsyncJobPool.cpp
   src/Doctor/Doctor.cpp
   src/Ext/HighlightScopes.cpp
   src/Ext/Treesitter.cpp
@@ -265,6 +266,7 @@ add_executable(unit_tests
   src/Redactor/Config.cpp
   src/Redactor/FileTree.cpp
   src/Redactor/GitService.cpp
+  src/Redactor/CommandRegistry.cpp
   src/Terminal/TermColor.cpp
   src/Terminal/TerminalKey.cpp
   src/Terminal/VtWindow.cpp

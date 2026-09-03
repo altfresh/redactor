@@ -1,6 +1,8 @@
+#include "CommandRegistry.cpp"
 #include "FileTree.cpp"
 #include "Config.cpp"
 #include "Redactor.cpp"
+#include "RegisterBuiltinCommands.cpp"
 #include "Popup.cpp"
 #include "Button.cpp"
 #include "StatusBar.cpp"

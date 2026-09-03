@@ -918,193 +918,8 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
 {
   if (redactor.action_menu.open) {
     std::string query = redactor.action_menu.search.buf;
-    for (auto &c : query) c = std::tolower(c);
-
-    auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
-      if (query.empty()) return true;
-      size_t i = 0;
-      for (char c : text) {
-        if (std::tolower(c) == query[i]) {
-          i++;
-          if (i == query.size()) return true;
-        }
-      }
-      return false;
-    };
-
-    struct ActionItem {
-      std::string_view label;
-      std::function<void()> cb;
-    };
-
-    std::vector<ActionItem> all_actions;
-    all_actions.push_back({"New File (Ctrl+N)", [&redactor]() { OpenFile(redactor, ""); }});
-    all_actions.push_back({"Open File... (Ctrl+O)", [&redactor]() { redactor.OpenFileDialog(); }});
-    all_actions.push_back({"Open Folder...", [&redactor]() { OpenFolderDialog(redactor); }});
-    all_actions.push_back({"Open Home View", [&redactor]() { redactor.editor_controller.OpenHome(*redactor.lsp_service, redactor.hl); }});
-    all_actions.push_back({"Open Settings", [&redactor]() { redactor.editor_controller.OpenSettings(*redactor.lsp_service, redactor.hl); }});
-    all_actions.push_back({"Open File (Built-in Picker)...", [&redactor]() { redactor.OpenFilePicker(FilePickerMode::OPEN_FILE); }});
-    all_actions.push_back({"Open Folder (Built-in Picker)...", [&redactor]() { redactor.OpenFilePicker(FilePickerMode::OPEN_FOLDER); }});
-    all_actions.push_back({"Save File (Ctrl+S)", [&redactor]() { SaveFile(redactor); }});
-    all_actions.push_back({"Save As...", [&redactor]() { SaveFileDialog(redactor); }});
-    all_actions.push_back({"View File Diff (Changes vs Disk)", [&redactor]() {
-      auto *editor = redactor.GetEditor();
-      if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
-        auto disk_content = FS::ReadRawFileString(editor->file_target.filename);
-        if (disk_content.has_value()) {
-          std::string current_content = editor->buffer.GetRange(editor->buffer.GetWholeRange());
-          std::string diff_str = DiffComputeUnified(*disk_content, current_content,
-            editor->file_target.filename + " (disk)",
-            editor->file_target.filename + " (working)");
-          if (diff_str.empty()) {
-            redactor.error_view.Error("Diff", "No differences found between buffer and disk file.");
-          } else {
-            try {
-              auto diff = DiffParse(diff_str);
-              auto [buf, ds] = DiffVisualize(diff);
-              auto diff_editor = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack, redactor.ext_registry);
-              diff_editor->is_diff = true;
-              diff_editor->buffer = std::move(buf);
-              diff_editor->diff_segments = ds;
-              diff_editor->file_target.is_file = true;
-              diff_editor->file_target.filename = editor->file_target.filename + ".diff";
-              diff_editor->is_dirty = false;
-              diff_editor->Focus();
-              redactor.editor_controller.editors.push_back(std::move(diff_editor));
-              redactor.editor_controller.selected_editor = redactor.editor_controller.editors.size() - 1;
-            } catch (const std::exception &e) {
-              redactor.error_view.Error("Diff Error", e.what());
-            }
-          }
-        }
-      }
-    }});
-    all_actions.push_back({"Git: Open Source Control Sidebar", [&redactor]() {
-      redactor.layout.show_sidebar = true;
-      redactor.sidebar_view = SidebarViewKind::GIT;
-    }});
-    all_actions.push_back({"Git: Stage All Changes", [&redactor]() {
-      std::string search_dir = ".";
-      if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
-        search_dir = redactor.file_tree->GetRoot()->path.string();
-      }
-      auto repo = GitService::DetectRepo(search_dir);
-      if (repo.has_value()) {
-        GitService::StageAll(*repo);
-        redactor.git.info = GitService::GetRepoInfo(*repo);
-      }
-    }});
-    all_actions.push_back({"Find in File (Ctrl+F)", [&redactor]() {
-      redactor.search.show = true;
-      redactor.search.buf.buf.clear(); redactor.search.buf.cursor = 0;
-      redactor.search.buf.focused = true;
-      redactor.search.matches.clear();
-      redactor.search.match_index = 0;
-    }});
-    all_actions.push_back({"LSP: Show Hover Information (Ctrl+I)", [&redactor]() {
-      if (auto *ed = redactor.GetEditor()) {
-        ed->RequestHover();
-      }
-    }});
-    all_actions.push_back({"LSP: Trigger Parameter Hints / Signature Help (Ctrl+Shift+Space)", [&redactor]() {
-      if (auto *ed = redactor.GetEditor()) {
-        ed->RequestSignatureHelp();
-      }
-    }});
-    all_actions.push_back({"LSP: Go to Definition (F12)", [&redactor]() {
-      if (auto *ed = redactor.GetEditor()) {
-        ed->RequestDefinition();
-      }
-    }});
-    all_actions.push_back({"LSP: Find All References (Shift+F12)", [&redactor]() {
-      if (auto *ed = redactor.GetEditor()) {
-        ed->RequestReferences();
-      }
-    }});
-    all_actions.push_back({"LSP: Rename Symbol (F2)", [&redactor]() {
-      if (auto *ed = redactor.GetEditor()) {
-        redactor.lsp_rename.open = true;
-        std::string word = ed->GetWordAtCursor();
-        redactor.lsp_rename.new_name_input.buf = word;
-        redactor.lsp_rename.new_name_input.cursor = word.size();
-        redactor.lsp_rename.new_name_input.focused = true;
-      }
-    }});
-    all_actions.push_back({"LSP: Quick Fix / Code Actions (Ctrl+.)", [&redactor]() {
-      if (auto *ed = redactor.GetEditor()) {
-        ed->RequestCodeActions();
-      }
-    }});
-    all_actions.push_back({"LSP: Format Document (Shift+Alt+F)", [&redactor]() {
-      if (auto *ed = redactor.GetEditor()) {
-        ed->RequestFormatting();
-      }
-    }});
-    all_actions.push_back({"Search in Files (Ctrl+Shift+F)", [&redactor]() {
-      redactor.layout.show_sidebar = true;
-      redactor.sidebar_view = SidebarViewKind::SEARCH;
-      redactor.search_view.input_focused = true;
-      redactor.search_view.path_focused = false;
-      if (redactor.search_view.path.empty() && redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
-        redactor.search_view.path = redactor.file_tree->GetRoot()->path.string();
-      }
-    }});
-    all_actions.push_back({"Toggle Minimap (Ctrl+M)", [&redactor]() { redactor.minimap.show = !redactor.minimap.show; }});
-    all_actions.push_back({"Claude: Reconnect IDE Bridge", [&redactor]() {
-      redactor.claude_bridge.Stop();
-      std::string ws_dir = ".";
-      if (redactor.file_tree.has_value() && redactor.file_tree->GetRoot()) {
-        ws_dir = redactor.file_tree->GetRoot()->path.string();
-      }
-      redactor.claude_bridge.Start(ws_dir);
-    }});
-    all_actions.push_back({"Claude: Send Selection to Claude (Ctrl+Alt+K)", [&redactor]() {
-      ClaudeSelectionInfo sel = GetClaudeSelectionInfo(redactor);
-      if (sel.has_file) {
-        redactor.claude_bridge.NotifyAtMentioned(sel.file, sel.start_line, sel.end_line, sel.text);
-      }
-    }});
-    all_actions.push_back({"LLM: Toggle Inline Completion", [&redactor]() {
-      redactor.config.llm.enabled = !redactor.config.llm.enabled;
-      if (!redactor.config.llm.enabled) {
-        auto *editor = redactor.GetEditor();
-        if (editor) editor->ClearGhostText();
-      }
-    }});
-    all_actions.push_back({"LLM: Trigger Completion Now (Ctrl+Space)", [&redactor]() {
-      auto *editor = redactor.GetEditor();
-      if (editor) {
-        editor->ghost_pending = true;
-        editor->last_edit_time = 0;
-      }
-    }});
-    all_actions.push_back({"Toggle Word Wrap", [&redactor]() {
-      auto *editor = redactor.GetEditor();
-      if (editor) {
-        editor->word_wrap = !editor->word_wrap;
-        editor->target_scroll_x = 0;
-        editor->view.scroll_x = 0;
-        editor->target_scroll = 0;
-        editor->view.scroll = 0;
-      }
-    }});
-    all_actions.push_back({"Toggle Terminal", [&redactor]() { redactor.layout.show_term = !redactor.layout.show_term; }});
-    all_actions.push_back({"Toggle Sidebar", [&redactor]() { redactor.layout.show_sidebar = !redactor.layout.show_sidebar; }});
-    all_actions.push_back({"Close Tab (Ctrl+W)", [&redactor]() { CloseTab(redactor, redactor.editor_controller.selected_editor); }});
-    all_actions.push_back({"Exit Redactor (Ctrl+Q)", [&redactor]() {
-      if (redactor.editor_controller.IsDirty()) {
-        redactor.unsaved.exit = true;
-      } else {
-        redactor.quit = true;
-      }
-    }});
-
-    std::vector<ActionItem> matching_actions;
-    for (const auto &act : all_actions) {
-      if (fuzzy_match(query, act.label)) {
-        matching_actions.push_back(act);
-      }
-    }
+    CommandContext ctx{redactor};
+    auto matching_cmds = redactor.commands.FindMatching(query, ctx);
 
     int win_w, win_h;
     SDL_GetWindowSize(redactor.sdl_window, &win_w, &win_h);
@@ -1112,9 +927,9 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
     F32 max_allowed_h = viewport_h * 0.80f;
 
     const F32 row_h = 38.0f;
-    size_t row_count = 1 + (matching_actions.empty() ? 1 : matching_actions.size());
+    size_t row_count = 1 + (matching_cmds.empty() ? 1 : matching_cmds.size());
     F32 content_h = (F32)row_count * row_h;
-    F32 menu_w = 450.0f;
+    F32 menu_w = 480.0f;
     F32 menu_h = Math::Min(content_h, max_allowed_h);
     if (menu_h < row_h) menu_h = row_h;
 
@@ -1125,7 +940,7 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
 
     redactor.action_menu.search.Render(ui, "> Search actions...", true);
 
-    if (matching_actions.empty()) {
+    if (matching_cmds.empty()) {
       ui.BeginRow();
       ui.SetID("action_menu_no_matches");
       ui.SetPadding(10, 10);
@@ -1134,16 +949,20 @@ void PutActionMenu(Redactor &redactor, UiBuilder &ui)
       ui.End();
     } else {
       IZ item_idx = 0;
-      for (auto &act : matching_actions) {
+      for (const auto *cmd : matching_cmds) {
         bool is_sel = (item_idx == redactor.action_menu.selected);
-        if (action_menu.PutAction(act.label, act.cb, is_sel, exec_trigger)) {
+        std::string label = cmd->GetDisplayLabel();
+        if (action_menu.PutAction(label, [&redactor, cmd_id = cmd->id]() {
+          CommandContext c{redactor};
+          redactor.commands.Execute(cmd_id, c);
+        }, is_sel, exec_trigger)) {
           any_hovered = true;
         }
         item_idx++;
       }
     }
 
-    IZ count = (IZ)matching_actions.size();
+    IZ count = (IZ)matching_cmds.size();
     if (redactor.action_menu.selected >= count) {
       redactor.action_menu.selected = count > 0 ? count - 1 : 0;
     }

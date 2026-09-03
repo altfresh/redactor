@@ -28,6 +28,8 @@
 #include <string>
 #include <unordered_map>
 
+#include "Basics/AsyncJobPool.hpp"
+#include "Redactor/CommandRegistry.hpp"
 #include "Redactor/GitService.hpp"
 
 enum class SidebarViewKind
@@ -102,6 +104,8 @@ struct Redactor
   std::optional<FileTree> file_tree;
   ExtHost ext_host;
   ExtensionRegistry ext_registry;
+  CommandRegistry commands;
+  AsyncJobPool job_pool;
 
   F32 scale=1.0;
   F32 font_scale=1.0;

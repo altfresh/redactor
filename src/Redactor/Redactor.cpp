@@ -1,6 +1,7 @@
 #include "Redactor.hpp"
 #include "Ext/TreeSitterExtension.hpp"
 #include "Ext/UmkaExtension.hpp"
+#include "Redactor/RegisterBuiltinCommands.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/ActionMenu.hpp"
 #include "Redactor/ContextMenu.hpp"
@@ -1608,6 +1609,8 @@ Redactor::Redactor(std::span<char*> args)
       std::make_unique<TreeSitterExtension>(TreeSitter::Language::MARKDOWN, true));
   this->ext_registry.Register({}, std::make_unique<PlainTextExtension>());
 
+  RegisterBuiltinCommands(*this);
+
   this->CreateTerminal();
 
   TryOpenFile(*this, "");
@@ -1881,20 +1884,22 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->scale -= 0.1;
   }
 
+  CommandContext cmd_ctx{*this};
+
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_S && event.key.mod & SDL_KMOD_CTRL) {
-    SaveFile(*this);
+    this->commands.Execute("workbench.action.saveFile", cmd_ctx);
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_N && event.key.mod & SDL_KMOD_CTRL) {
-    OpenFile(*this, "");
+    this->commands.Execute("workbench.action.newFile", cmd_ctx);
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_O && event.key.mod & SDL_KMOD_CTRL) {
-    this->OpenFileDialog();
+    this->commands.Execute("workbench.action.openFile", cmd_ctx);
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_W && event.key.mod & SDL_KMOD_CTRL) {
-    CloseTab(*this, this->editor_controller.selected_editor);
+    this->commands.Execute("workbench.action.closeTab", cmd_ctx);
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Q && event.key.mod & SDL_KMOD_CTRL) {
@@ -2557,6 +2562,7 @@ void Redactor::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
 auto Redactor::Frame() -> SDL_AppResult
 {
   Doctor::ProfileScope _profile("Frame");
+  this->job_pool.ProcessMainThreadCallbacks();
   FlushOpenFileQueue(*this);
   this->lsp_service->Update();
 
