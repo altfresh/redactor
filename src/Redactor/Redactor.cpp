@@ -1599,6 +1599,8 @@ Redactor::Redactor(std::span<char*> args)
       std::make_unique<TreeSitterExtension>(TreeSitter::Language::HTML));
   this->ext_registry.Register({".py", ".pyw", ".pyi"},
       std::make_unique<TreeSitterExtension>(TreeSitter::Language::PYTHON));
+  this->ext_registry.Register({".php", ".phtml", ".php3", ".php4", ".php5", ".php7", ".php8", ".phps"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::PHP));
   this->ext_registry.Register({".md", ".markdown"},
       std::make_unique<TreeSitterExtension>(TreeSitter::Language::MARKDOWN, true));
   this->ext_registry.Register({}, std::make_unique<PlainTextExtension>());

@@ -15,6 +15,7 @@ struct TreeSitter
     JSTS,
     HTML,
     PYTHON,
+    PHP,
     MARKDOWN,
     MARKDOWN_INLINE
   };

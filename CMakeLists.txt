@@ -114,6 +114,14 @@ target_include_directories(tree-sitter-python PRIVATE
   vendored/tree-sitter-python/src
   vendored/tree-sitter/lib/include)
 
+add_library(tree-sitter-php STATIC
+  vendored/tree-sitter-php/php/src/parser.c
+  vendored/tree-sitter-php/php/src/scanner.c)
+target_include_directories(tree-sitter-php PRIVATE
+  vendored/tree-sitter-php/php/src
+  vendored/tree-sitter-php/common
+  vendored/tree-sitter/lib/include)
+
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
@@ -208,12 +216,12 @@ else()
 endif()
 
 if(EMSCRIPTEN)
-  set(COMMON_LIBRARIES m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python cJSON xdiff sqlite3)
+  set(COMMON_LIBRARIES m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php cJSON xdiff sqlite3)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python cJSON xdiff sqlite3 ixwebsocket)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php cJSON xdiff sqlite3 ixwebsocket)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -222,7 +230,7 @@ elseif(WIN32)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python cJSON xdiff sqlite3 ixwebsocket)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php cJSON xdiff sqlite3 ixwebsocket)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 

@@ -125,6 +125,46 @@ void test_python_highlighting()
 }
 REGISTER_TEST(test_python_highlighting);
 
+void test_php_highlighting()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.keyword", {0xFF7777FF});
+  hl.Register("editor.scope.function", {0x77FFFFFF});
+  hl.Register("editor.scope.string", {0xFFFF77FF});
+  hl.Register("editor.scope.comment", {0x888888FF});
+  hl.Register("editor.scope.tag", {0xFFAAAAFF});
+
+  TreeSitter ts(TreeSitter::Language::PHP);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "<?php\n// User service\nfunction getUser($id) {\n    return \"User \" . $id;\n}\n");
+
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+
+  auto segments = ts.GetSegments();
+  assert(!segments.empty());
+
+  bool found_keyword = false;
+  bool found_function = false;
+  bool found_comment = false;
+  bool found_tag = false;
+  for (const auto &line : segments) {
+    for (const auto &seg : line.segments) {
+      if (seg.color == 0xFF7777FF) found_keyword = true;
+      if (seg.color == 0x77FFFFFF) found_function = true;
+      if (seg.color == 0x888888FF) found_comment = true;
+      if (seg.color == 0xFFAAAAFF) found_tag = true;
+    }
+  }
+
+  assert(found_keyword);
+  assert(found_function);
+  assert(found_comment);
+  assert(found_tag);
+}
+REGISTER_TEST(test_php_highlighting);
+
 void test_collapsible_sections()
 {
   // Brace-based fold detection (C++/JS style)
@@ -331,6 +371,10 @@ void test_extension_registry()
   auto *raw_py = py_ext.get();
   registry.Register({".py", ".pyw", ".pyi"}, std::move(py_ext));
 
+  auto php_ext = std::make_unique<TreeSitterExtension>(TreeSitter::Language::PHP);
+  auto *raw_php = php_ext.get();
+  registry.Register({".php", ".phtml"}, std::move(php_ext));
+
   auto fallback = std::make_unique<PlainTextExtension>();
   auto *raw_fallback = fallback.get();
   registry.Register({}, std::move(fallback));
@@ -342,6 +386,8 @@ void test_extension_registry()
   assert(registry.FindByPath("app.js") == raw_jsts);
   assert(registry.FindByPath("script.py") == raw_py);
   assert(registry.FindByPath("types.pyi") == raw_py);
+  assert(registry.FindByPath("index.php") == raw_php);
+  assert(registry.FindByPath("template.phtml") == raw_php);
 
   // Unregistered extension falls back to PlainTextExtension
   assert(registry.FindByPath("script.rb") == raw_fallback);
