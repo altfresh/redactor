@@ -279,6 +279,7 @@ add_executable(unit_tests
   src/Redactor/GitService.cpp
   src/Redactor/CommandRegistry.cpp
   src/Redactor/DockTree.cpp
+  src/Redactor/ContextRetriever.cpp
   src/Terminal/TermColor.cpp
   src/Terminal/TerminalKey.cpp
   src/Terminal/VtWindow.cpp

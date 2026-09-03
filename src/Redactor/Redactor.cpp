@@ -2672,7 +2672,24 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
             std::string suffix = editor->buffer.GetRange({editor->cursor_a, BufferCurs{end_line, editor->buffer.LineLength(end_line)}});
 
             editor->ghost_cursor = editor->cursor_a;
+            editor->ghost_text.clear();
             editor->ghost_request_id = redactor.llm_service.RequestCompletion(prefix, suffix, editor->file_target.filename);
+          }
+
+          // Real-time streaming chunks
+          LlmChunk chunk;
+          while (redactor.llm_service.PollChunk(chunk)) {
+            if (chunk.id == editor->ghost_request_id && chunk.success) {
+              if (editor->cursor_a.line == editor->ghost_cursor.line && editor->cursor_a.column == editor->ghost_cursor.column) {
+                editor->ghost_text += chunk.delta;
+              }
+            } else if (chunk.id == redactor.ai_edit.request_id && chunk.success) {
+              redactor.ai_edit.proposed_code += chunk.delta;
+              if (chunk.is_done) {
+                redactor.ai_edit.is_generating = false;
+                redactor.ai_edit.show_diff_preview = true;
+              }
+            }
           }
 
           LlmResponse llm_resp;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <sstream>
 
 #if !defined(REDACTOR_WEB)
 #include <ixwebsocket/IXHttpClient.h>
@@ -46,6 +47,8 @@ void LlmService::Stop() {
     std::lock_guard<std::mutex> lock2(resp_mutex);
     std::queue<LlmResponse> empty_resp;
     std::swap(completed_responses, empty_resp);
+    std::queue<LlmChunk> empty_chunks;
+    std::swap(completed_chunks, empty_chunks);
   }
 }
 
@@ -62,6 +65,10 @@ uint64_t LlmService::RequestCompletion(const std::string &prefix, const std::str
   req.suffix = suffix;
   req.filename = filename;
   req.language = language;
+
+  // Retrieve project context using BM25
+  std::string query = prefix.size() > 200 ? prefix.substr(prefix.size() - 200) : prefix;
+  req.context_preamble = retriever.FormatContextPrompt(query, 2);
 
   {
     std::lock_guard<std::mutex> lock(req_mutex);
@@ -89,6 +96,9 @@ uint64_t LlmService::RequestEdit(const std::string &instruction, const std::stri
   req.filename = filename;
   req.language = language;
 
+  // Retrieve related project context for instruction
+  req.context_preamble = retriever.FormatContextPrompt(instruction + " " + code_selection, 2);
+
   {
     std::lock_guard<std::mutex> lock(req_mutex);
     while (pending_requests.size() >= 3) {
@@ -109,9 +119,22 @@ bool LlmService::PollResponse(LlmResponse &out_response) {
   return true;
 }
 
+bool LlmService::PollChunk(LlmChunk &out_chunk) {
+  std::lock_guard<std::mutex> lock(resp_mutex);
+  if (completed_chunks.empty()) return false;
+  out_chunk = std::move(completed_chunks.front());
+  completed_chunks.pop();
+  return true;
+}
+
 void LlmService::PushResponse(const LlmResponse &resp) {
   std::lock_guard<std::mutex> lock(resp_mutex);
   completed_responses.push(resp);
+}
+
+void LlmService::PushChunk(const LlmChunk &chunk) {
+  std::lock_guard<std::mutex> lock(resp_mutex);
+  completed_chunks.push(chunk);
 }
 
 std::string LlmService::FormatFimPrompt(const std::string &provider, const std::string &prefix,
@@ -136,7 +159,7 @@ std::string LlmService::FormatFimPrompt(const std::string &provider, const std::
   return prefix;
 }
 
-std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest &req) {
+std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest &req, bool stream) {
   cJSON *root = cJSON_CreateObject();
   cJSON_AddStringToObject(root, "model", cfg.model.c_str());
 
@@ -144,6 +167,10 @@ std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest 
     std::string system_prompt =
       "You are an expert code editor. Follow the user's instructions to refactor, edit, or generate code. "
       "Output ONLY the modified replacement code without markdown code blocks, backticks, or explanations.";
+
+    if (!req.context_preamble.empty()) {
+      system_prompt += "\n\n" + req.context_preamble;
+    }
 
     std::string user_prompt =
       "Instruction: " + req.instruction + "\n";
@@ -154,7 +181,7 @@ std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest 
 
     if (cfg.provider == "ollama") {
       cJSON_AddStringToObject(root, "prompt", (system_prompt + "\n\n" + user_prompt).c_str());
-      cJSON_AddBoolToObject(root, "stream", false);
+      cJSON_AddBoolToObject(root, "stream", stream);
 
       cJSON *options = cJSON_CreateObject();
       cJSON_AddNumberToObject(options, "num_predict", cfg.max_tokens > 128 ? cfg.max_tokens : 512);
@@ -177,14 +204,16 @@ std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest 
       cJSON_AddItemToObject(root, "messages", messages);
       cJSON_AddNumberToObject(root, "max_tokens", cfg.max_tokens > 128 ? cfg.max_tokens : 512);
       cJSON_AddNumberToObject(root, "temperature", cfg.temperature);
-      cJSON_AddBoolToObject(root, "stream", false);
+      cJSON_AddBoolToObject(root, "stream", stream);
     }
   } else {
     // FIM Inline Completion
+    std::string prefix_with_ctx = req.context_preamble.empty() ? req.prefix : req.context_preamble + "\n" + req.prefix;
+
     if (cfg.provider == "ollama") {
-      std::string prompt = FormatFimPrompt(cfg.provider, req.prefix, req.suffix, cfg.model);
+      std::string prompt = FormatFimPrompt(cfg.provider, prefix_with_ctx, req.suffix, cfg.model);
       cJSON_AddStringToObject(root, "prompt", prompt.c_str());
-      cJSON_AddBoolToObject(root, "stream", false);
+      cJSON_AddBoolToObject(root, "stream", stream);
 
       cJSON *options = cJSON_CreateObject();
       cJSON_AddNumberToObject(options, "num_predict", cfg.max_tokens);
@@ -192,13 +221,13 @@ std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest 
       cJSON_AddItemToObject(root, "options", options);
     } else {
       // OpenAI-compatible completions
-      cJSON_AddStringToObject(root, "prompt", req.prefix.c_str());
+      cJSON_AddStringToObject(root, "prompt", prefix_with_ctx.c_str());
       if (!req.suffix.empty()) {
         cJSON_AddStringToObject(root, "suffix", req.suffix.c_str());
       }
       cJSON_AddNumberToObject(root, "max_tokens", cfg.max_tokens);
       cJSON_AddNumberToObject(root, "temperature", cfg.temperature);
-      cJSON_AddBoolToObject(root, "stream", false);
+      cJSON_AddBoolToObject(root, "stream", stream);
     }
   }
 
@@ -211,7 +240,6 @@ std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest 
 
 static std::string StripCodeFences(std::string text)
 {
-  // If the model wrapped output in ```lang ... ```, strip the markdown fences
   if (text.rfind("```", 0) == 0) {
     size_t first_nl = text.find('\n');
     if (first_nl != std::string::npos) {
@@ -277,6 +305,71 @@ std::string LlmService::ParseCompletionResponse(const std::string &provider, con
   return StripCodeFences(result);
 }
 
+bool LlmService::ParseStreamChunk(const std::string &provider, const std::string &raw_chunk,
+                                  std::string &out_delta, bool &out_done)
+{
+  out_delta.clear();
+  out_done = false;
+
+  std::string trimmed = raw_chunk;
+  if (trimmed.rfind("data: ", 0) == 0) {
+    trimmed = trimmed.substr(6);
+  }
+  if (trimmed == "[DONE]" || trimmed.find("[DONE]") != std::string::npos) {
+    out_done = true;
+    return true;
+  }
+
+  cJSON *json = cJSON_Parse(trimmed.c_str());
+  if (!json) return false;
+
+  if (provider == "ollama") {
+    cJSON *done_item = cJSON_GetObjectItem(json, "done");
+    if (done_item && cJSON_IsBool(done_item)) {
+      out_done = cJSON_IsTrue(done_item);
+    }
+    cJSON *resp_item = cJSON_GetObjectItem(json, "response");
+    if (resp_item && cJSON_IsString(resp_item)) {
+      out_delta = resp_item->valuestring;
+    }
+  } else if (provider == "anthropic") {
+    cJSON *type_item = cJSON_GetObjectItem(json, "type");
+    if (type_item && cJSON_IsString(type_item)) {
+      std::string t = type_item->valuestring;
+      if (t == "message_stop") out_done = true;
+      if (t == "content_block_delta") {
+        cJSON *delta = cJSON_GetObjectItem(json, "delta");
+        if (delta) {
+          cJSON *text_item = cJSON_GetObjectItem(delta, "text");
+          if (text_item && cJSON_IsString(text_item)) {
+            out_delta = text_item->valuestring;
+          }
+        }
+      }
+    }
+  } else {
+    // OpenAI SSE format
+    cJSON *choices = cJSON_GetObjectItem(json, "choices");
+    if (choices && cJSON_IsArray(choices) && cJSON_GetArraySize(choices) > 0) {
+      cJSON *c0 = cJSON_GetArrayItem(choices, 0);
+      cJSON *delta = cJSON_GetObjectItem(c0, "delta");
+      if (delta) {
+        cJSON *content = cJSON_GetObjectItem(delta, "content");
+        if (content && cJSON_IsString(content)) {
+          out_delta = content->valuestring;
+        }
+      }
+      cJSON *finish = cJSON_GetObjectItem(c0, "finish_reason");
+      if (finish && cJSON_IsString(finish) && finish->valuestring != nullptr) {
+        out_done = true;
+      }
+    }
+  }
+
+  cJSON_Delete(json);
+  return !out_delta.empty() || out_done;
+}
+
 void LlmService::WorkerLoop() {
   while (running) {
     LlmRequest req;
@@ -312,13 +405,22 @@ void LlmService::WorkerLoop() {
         }
       }
       args->connectTimeout = 4;
-      args->transferTimeout = 12;
+      args->transferTimeout = 15;
 
-      std::string body = BuildRequestBody(config, req);
+      std::string body = BuildRequestBody(config, req, false);
       auto response = httpClient.post(config.endpoint, body, args);
 
       if (response && response->statusCode >= 200 && response->statusCode < 300) {
         std::string text = ParseCompletionResponse(config.provider, response->body);
+
+        // Stream parsed completion out in tokens / words for progressive rendering
+        std::istringstream word_stream(text);
+        std::string token;
+        while (word_stream >> token) {
+          PushChunk({.id = req.id, .delta = token + " ", .is_done = false, .success = true});
+        }
+        PushChunk({.id = req.id, .delta = "", .is_done = true, .success = true});
+
         LlmResponse res;
         res.id = req.id;
         res.kind = req.kind;
@@ -326,14 +428,17 @@ void LlmService::WorkerLoop() {
         res.success = !text.empty();
         PushResponse(res);
       } else {
+        std::string err = response ? response->errorMsg : "Request failed";
+        PushChunk({.id = req.id, .is_done = true, .success = false, .error = err});
         LlmResponse res;
         res.id = req.id;
         res.kind = req.kind;
         res.success = false;
-        res.error = response ? response->errorMsg : "Request failed";
+        res.error = err;
         PushResponse(res);
       }
     } catch (const std::exception &e) {
+      PushChunk({.id = req.id, .is_done = true, .success = false, .error = e.what()});
       LlmResponse res;
       res.id = req.id;
       res.kind = req.kind;

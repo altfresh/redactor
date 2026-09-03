@@ -23,4 +23,6 @@
 #include "Redactor_Events.cpp"
 #include "LlmService.cpp"
 #include "DockTree.cpp"
+#include "ContextRetriever.cpp"
+
 

@@ -105,3 +105,85 @@ void test_llm_service()
   assert(service.RequestCompletion(prefix, suffix) == 0);
 }
 REGISTER_TEST(test_llm_service);
+
+void test_llm_stream_chunk_parsing()
+{
+  // 1. Ollama ndjson chunk
+  std::string delta1;
+  bool done1 = false;
+  std::string ollama_chunk = "{\"model\":\"qwen2.5-coder\",\"response\":\"hello \",\"done\":false}";
+  bool res1 = LlmService::ParseStreamChunk("ollama", ollama_chunk, delta1, done1);
+  assert(res1);
+  assert(delta1 == "hello ");
+  assert(!done1);
+
+  // Ollama done chunk
+  std::string delta1_done;
+  bool done1_done = false;
+  std::string ollama_done = "{\"model\":\"qwen2.5-coder\",\"response\":\"\",\"done\":true}";
+  LlmService::ParseStreamChunk("ollama", ollama_done, delta1_done, done1_done);
+  assert(done1_done);
+
+  // 2. OpenAI SSE chunk
+  std::string delta2;
+  bool done2 = false;
+  std::string openai_chunk = "data: {\"choices\":[{\"delta\":{\"content\":\"world\"}}]}";
+  bool res2 = LlmService::ParseStreamChunk("openai", openai_chunk, delta2, done2);
+  assert(res2);
+  assert(delta2 == "world");
+  assert(!done2);
+
+  // OpenAI DONE marker
+  std::string delta_done;
+  bool is_done = false;
+  LlmService::ParseStreamChunk("openai", "data: [DONE]", delta_done, is_done);
+  assert(is_done);
+
+  // 3. Anthropic content block delta
+  std::string delta3;
+  bool done3 = false;
+  std::string anthropic_chunk = "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"!\"}}";
+  bool res3 = LlmService::ParseStreamChunk("anthropic", anthropic_chunk, delta3, done3);
+  assert(res3);
+  assert(delta3 == "!");
+}
+REGISTER_TEST(test_llm_stream_chunk_parsing);
+
+void test_bm25_context_retrieval()
+{
+  ContextRetriever retriever;
+
+  retriever.IndexFile("src/DockTree.cpp",
+    "void DockTree::SplitHorizontal(Node *target, float ratio) {\n"
+    "  target->type = SplitType::HORIZONTAL;\n"
+    "  target->split_ratio = ratio;\n"
+    "}\n");
+
+  retriever.IndexFile("src/Math.cpp",
+    "float CalculateVectorLength(float x, float y) {\n"
+    "  return std::sqrt(x * x + y * y);\n"
+    "}\n");
+
+  retriever.IndexFile("src/Editor.cpp",
+    "void Editor::InsertText(const std::string &text) {\n"
+    "  buffer.Insert(cursor_a, text);\n"
+    "}\n");
+
+  // Query for DockTree horizontal split
+  auto results = retriever.Query("DockTree SplitHorizontal ratio", 2);
+  assert(!results.empty());
+  assert(results[0].chunk.file_path == "src/DockTree.cpp");
+  assert(results[0].score > 0.0);
+
+  // Query for Math function
+  auto math_results = retriever.Query("CalculateVectorLength sqrt", 1);
+  assert(!math_results.empty());
+  assert(math_results[0].chunk.file_path == "src/Math.cpp");
+
+  // Format context prompt
+  std::string prompt_ctx = retriever.FormatContextPrompt("DockTree SplitHorizontal", 1);
+  assert(prompt_ctx.find("src/DockTree.cpp") != std::string::npos);
+  assert(prompt_ctx.find("HORIZONTAL") != std::string::npos);
+}
+REGISTER_TEST(test_bm25_context_retrieval);
+

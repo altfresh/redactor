@@ -178,13 +178,32 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
       F32 current_w = 0;
       I32 last_break_col = -1;
 
+      TTF_Font *wrap_font = res.GetFont(info.font_id);
+      if (!wrap_font) {
+        F32 char_w = 8.0f;
+        int max_chars = std::max(1, (int)(max_w / char_w));
+        while (start_col < len) {
+          I32 end_col = std::min((I32)len, start_col + max_chars);
+          rows.push_back(WrapRow{
+            .logical_line = l,
+            .start_col = start_col,
+            .end_col = end_col,
+            .y = current_y,
+          });
+          current_y += line_height;
+          start_col = end_col;
+        }
+        break;
+      }
+
+      const char *wrap_ld = info.buffer.lines[l].data + start_col;
       while (end_col < len) {
-        int ch = info.buffer.GetChar({l, end_col});
-        F32 char_w = (F32)GetCharWidth(res, info.font_id, ch);
-        if (current_w + char_w > max_w && end_col > start_col) {
+        int w = 0;
+        TTF_MeasureString(wrap_font, wrap_ld, end_col - start_col + 1, 0, &w, nullptr);
+        if ((F32)w > max_w && end_col > start_col) {
           break;
         }
-        current_w += char_w;
+        int ch = info.buffer.GetChar({l, end_col});
         if (ch == ' ' || ch == '\t' || ch == '-' || ch == '/' || ch == '.' || ch == ',') {
           last_break_col = end_col + 1;
         }
@@ -260,14 +279,17 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
 
     for (const auto &row : rows) {
       if (target_y >= row.y && target_y < row.y + draw_info.line_height) {
-        F32 cx = 0;
-        for (I32 col = row.start_col; col < row.end_col; col++) {
-          int ch = info.buffer.GetChar({row.logical_line, col});
-          F32 cw = (F32)GetCharWidth(res, info.font_id, ch);
-          if (cx + cw / 2.0f >= target_x) {
-            return {is_out_of_bounds, BufferCurs{row.logical_line, col}};
+        TTF_Font *font = res.GetFont(info.font_id);
+        const char *ld = info.buffer.lines[row.logical_line].data + row.start_col;
+        I32 seg_len = row.end_col - row.start_col;
+        F32 prev_w = 0;
+        for (I32 i = 0; i < seg_len; i++) {
+          int w = 0;
+          TTF_MeasureString(font, ld, i + 1, 0, &w, nullptr);
+          if (prev_w + ((F32)w - prev_w) / 2.0f >= target_x) {
+            return {is_out_of_bounds, BufferCurs{row.logical_line, row.start_col + i}};
           }
-          cx += cw;
+          prev_w = (F32)w;
         }
         return {is_out_of_bounds, BufferCurs{row.logical_line, row.end_col}};
       }
@@ -304,9 +326,18 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
     is_out_of_bounds = true;
   }
 
-  while (view_x < point.x && line_x < (I32)info.buffer.lines[line_y].length && info.buffer.GetChar({line_y, line_x})) {
-    view_x += GetCharWidth(res, info.font_id, info.buffer.GetChar({line_y, line_x}));
-    line_x++;
+  {
+    TTF_Font *font = res.GetFont(info.font_id);
+    const char *ld = info.buffer.lines[line_y].data;
+    I32 len = info.buffer.LineLength(line_y);
+    F32 prev_w = 0;
+    while (line_x < len) {
+      int w = 0;
+      TTF_MeasureString(font, ld, line_x + 1, 0, &w, nullptr);
+      if (prev_w + ((F32)w - prev_w) / 2.0f >= point.x) break;
+      prev_w = (F32)w;
+      line_x++;
+    }
   }
 
   return {is_out_of_bounds, BufferCurs{line_y, line_x}};
