@@ -274,3 +274,164 @@ void test_rich_markdown()
   }
 }
 REGISTER_TEST(test_rich_markdown);
+
+#include "Ext/ExtensionAPI.hpp"
+#include "Ext/ExtensionRegistry.hpp"
+#include "Ext/TreeSitterExtension.hpp"
+
+void test_extension_registry()
+{
+  ExtensionRegistry registry;
+
+  auto cpp_ext = std::make_unique<TreeSitterExtension>(TreeSitter::Language::CPP);
+  auto *raw_cpp = cpp_ext.get();
+  registry.Register({".cpp", ".c", ".h", ".hpp"}, std::move(cpp_ext));
+
+  auto jsts_ext = std::make_unique<TreeSitterExtension>(TreeSitter::Language::JSTS);
+  auto *raw_jsts = jsts_ext.get();
+  registry.Register({".ts", ".js"}, std::move(jsts_ext));
+
+  auto fallback = std::make_unique<PlainTextExtension>();
+  auto *raw_fallback = fallback.get();
+  registry.Register({}, std::move(fallback));
+
+  // Verify extension lookup by file extension
+  assert(registry.FindByPath("main.cpp") == raw_cpp);
+  assert(registry.FindByPath("src/math/vector.hpp") == raw_cpp);
+  assert(registry.FindByPath("client/index.ts") == raw_jsts);
+  assert(registry.FindByPath("app.js") == raw_jsts);
+
+  // Unregistered extension falls back to PlainTextExtension
+  assert(registry.FindByPath("script.py") == raw_fallback);
+  assert(registry.FindByPath("Makefile") == raw_fallback);
+  assert(registry.FindByPath("LICENSE") == raw_fallback);
+}
+REGISTER_TEST(test_extension_registry);
+
+void test_custom_extension_api()
+{
+  struct MockExtState : ExtensionState {
+    int open_count = 0;
+    int edit_count = 0;
+    int save_count = 0;
+    int close_count = 0;
+    std::string last_cmd;
+    std::vector<TextLine> lines;
+  };
+
+  struct MockExtension : ExtensionAPI {
+    auto CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState> override {
+      auto s = std::make_unique<MockExtState>();
+      s->lines.resize(doc.buffer.line_count);
+      return s;
+    }
+
+    void OnBufferOpen(ExtensionState &state, DocumentInfo &doc) override {
+      static_cast<MockExtState &>(state).open_count++;
+    }
+
+    void OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &edit) override {
+      static_cast<MockExtState &>(state).edit_count++;
+    }
+
+    void OnBufferSave(ExtensionState &state, DocumentInfo &doc) override {
+      static_cast<MockExtState &>(state).save_count++;
+    }
+
+    void OnBufferClose(ExtensionState &state, DocumentInfo &doc) override {
+      static_cast<MockExtState &>(state).close_count++;
+    }
+
+    auto GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> & override {
+      auto &s = static_cast<MockExtState &>(state);
+      s.lines.resize(doc.buffer.line_count);
+      return s.lines;
+    }
+
+    auto GetCompletions(ExtensionState &state, DocumentInfo &doc) -> std::vector<std::string> override {
+      return {"custom_keyword_a", "custom_keyword_b"};
+    }
+
+    auto GetDiagnostics(ExtensionState &state, DocumentInfo &doc) -> std::vector<LspDiagnostic> override {
+      return { LspDiagnostic{ .msg = "custom lint warning", .line_start = 0, .line_end = 0, .severity = 2 } };
+    }
+
+    auto Format(ExtensionState &state, DocumentInfo &doc) -> std::vector<LspTextEdit> override {
+      return { LspTextEdit{ .start_line = 0, .start_col = 0, .end_line = 0, .end_col = 0, .new_text = "// formatted\n" } };
+    }
+
+    auto ExecuteCommand(ExtensionState &state, DocumentInfo &doc, std::string_view cmd) -> bool override {
+      static_cast<MockExtState &>(state).last_cmd = cmd;
+      return cmd == "run_custom_action";
+    }
+  };
+
+  Buffer buf;
+  buf.Insert({0, 0}, "hello custom extension\n");
+  HighlightScopes hl;
+
+  DocumentInfo doc{
+    .buffer = buf,
+    .cursor = {0, 0},
+    .filename = "test.custom",
+    .file_extension = ".custom",
+    .hl = hl
+  };
+
+  MockExtension ext;
+  auto state = ext.CreateState(doc);
+  assert(state != nullptr);
+
+  auto &mstate = static_cast<MockExtState &>(*state);
+
+  // 1. Test Lifecycle hooks
+  ext.OnBufferOpen(*state, doc);
+  assert(mstate.open_count == 1);
+
+  TextEdit edit{ .kind = TextEdit::Kind::INSERT, .range = {{0, 0}, {0, 5}}, .value = "hello" };
+  ext.OnBufferEdit(*state, doc, edit);
+  assert(mstate.edit_count == 1);
+
+  ext.OnBufferSave(*state, doc);
+  assert(mstate.save_count == 1);
+
+  // 2. Test GetHighlights
+  const auto &hl_lines = ext.GetHighlights(*state, doc);
+  assert(hl_lines.size() == buf.line_count);
+
+  // 3. Test GetCompletions
+  auto completions = ext.GetCompletions(*state, doc);
+  assert(completions.size() == 2);
+  assert(completions[0] == "custom_keyword_a");
+
+  // 4. Test GetDiagnostics
+  auto diags = ext.GetDiagnostics(*state, doc);
+  assert(diags.size() == 1);
+  assert(diags[0].msg == "custom lint warning");
+
+  // 5. Test Format
+  auto format_edits = ext.Format(*state, doc);
+  assert(format_edits.size() == 1);
+  assert(format_edits[0].new_text == "// formatted\n");
+
+  // 6. Test ExecuteCommand
+  bool executed = ext.ExecuteCommand(*state, doc, "run_custom_action");
+  assert(executed);
+  assert(mstate.last_cmd == "run_custom_action");
+
+  bool invalid_cmd = ext.ExecuteCommand(*state, doc, "unknown_action");
+  assert(!invalid_cmd);
+
+  ext.OnBufferClose(*state, doc);
+  assert(mstate.close_count == 1);
+
+  // 7. Test PlainTextExtension with DocumentInfo
+  PlainTextExtension pt_ext;
+  auto pt_state = pt_ext.CreateState(doc);
+  assert(pt_state != nullptr);
+  const auto &pt_lines = pt_ext.GetHighlights(*pt_state, doc);
+  assert(pt_lines.size() == buf.line_count);
+  assert(!pt_lines.empty());
+  assert(!pt_lines[0].segments.empty());
+}
+REGISTER_TEST(test_custom_extension_api);

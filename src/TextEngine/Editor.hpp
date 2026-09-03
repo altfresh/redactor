@@ -130,6 +130,7 @@ struct Editor
   void RequestSignatureHelp(std::string_view trigger_char = "");
   void ApplyTextEdits(std::vector<LspTextEdit> edits);
   void AcceptCompletion(int index);
+  bool ExecuteExtensionCommand(std::string_view cmd);
 
   void MoveLineUp();
   void MoveLineDown();

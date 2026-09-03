@@ -584,6 +584,11 @@ bool Editor::Save()
     }
     this->gutter_diff_dirty = true;
     this->UpdateGutterDiff();
+
+    if (this->extension && this->ext_state) {
+      auto doc = _EdMakeDocInfo(*this);
+      this->extension->OnBufferSave(*this->ext_state, doc);
+    }
     return true;
   }
   return false;
@@ -598,6 +603,11 @@ Editor::~Editor()
         .path = this->file_target.filename,
       });
     }
+  }
+
+  if (this->extension && this->ext_state) {
+    auto doc = _EdMakeDocInfo(*this);
+    this->extension->OnBufferClose(*this->ext_state, doc);
   }
 }
 
@@ -1212,6 +1222,8 @@ auto Editor::GetCompletions() -> std::vector<std::string>
     return {};
   }
 
+  std::vector<std::string> result;
+
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
     auto now = std::chrono::system_clock::now();
 
@@ -1225,20 +1237,28 @@ auto Editor::GetCompletions() -> std::vector<std::string>
       });
     }
 
-    std::vector<std::string> result;
     int i = 0;
-    for (auto completion : lsp_client->completions) {
-      if (i > 10) {
+    for (const auto &completion : lsp_client->completions) {
+      if (i >= 10) {
         break;
       }
       result.push_back(completion.label);
       i++;
     }
-
-    return result;
   }
 
-  return {};
+  if (this->extension && this->ext_state) {
+    auto doc = _EdMakeDocInfo(*this);
+    auto ext_completions = this->extension->GetCompletions(*this->ext_state, doc);
+    for (const auto &c : ext_completions) {
+      if (result.size() >= 15) break;
+      if (std::find(result.begin(), result.end(), c) == result.end()) {
+        result.push_back(c);
+      }
+    }
+  }
+
+  return result;
 }
 
 void Editor::Focus()
@@ -1440,6 +1460,12 @@ void Editor::RequestFormatting()
       .tab_size = tab_size,
       .insert_spaces = insert_spaces
     });
+  } else if (this->extension && this->ext_state) {
+    auto doc = _EdMakeDocInfo(*this);
+    auto edits = this->extension->Format(*this->ext_state, doc);
+    if (!edits.empty()) {
+      this->ApplyTextEdits(std::move(edits));
+    }
   }
 }
 
@@ -1489,4 +1515,13 @@ void Editor::RequestSignatureHelp(std::string_view trigger_char)
     });
     this->show_signature_help = true;
   }
+}
+
+bool Editor::ExecuteExtensionCommand(std::string_view cmd)
+{
+  if (this->extension && this->ext_state) {
+    auto doc = _EdMakeDocInfo(*this);
+    return this->extension->ExecuteCommand(*this->ext_state, doc, cmd);
+  }
+  return false;
 }
