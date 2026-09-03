@@ -1,0 +1,269 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080" style="background-color: #1a1b26; font-family: 'JetBrains Mono', 'Fira Code', 'Inter', monospace, sans-serif;">
+  <defs>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="8" stdDeviation="16" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+
+  <!-- 1. TOP TITLEBAR (H: 36px) -->
+  <rect x="0" y="0" width="1920" height="36" fill="#16161e" />
+  <line x1="0" y1="36" x2="1920" y2="36" stroke="#292e42" stroke-width="1" />
+  
+  <!-- Window Controls -->
+  <circle cx="20" cy="18" r="6" fill="#f7768e" />
+  <circle cx="38" cy="18" r="6" fill="#e0af68" />
+  <circle cx="56" cy="18" r="6" fill="#73daca" />
+  
+  <!-- Title / Global Search Input -->
+  <rect x="710" y="6" width="500" height="24" rx="4" fill="#1f2335" stroke="#292e42" stroke-width="1" />
+  <text x="960" y="22" font-size="12" fill="#787c99" text-anchor="middle" font-family="'Inter', sans-serif">🔍 Go to file or run command (Ctrl+P / Ctrl+Shift+P)</text>
+
+  <!-- Title Right Text -->
+  <text x="1890" y="23" font-size="12" fill="#787c99" text-anchor="end" font-family="'Inter', sans-serif">Redactor IDE v2.0</text>
+
+  <!-- 2. MAIN WORKSPACE (Y: 36px, H: 1018px) -->
+  
+  <!-- 2.1 ACTIVITY BAR (X: 0, W: 48px) -->
+  <rect x="0" y="36" width="48" height="1018" fill="#16161e" />
+  <line x1="48" y1="36" x2="48" y2="1054" stroke="#292e42" stroke-width="1" />
+
+  <!-- Active Indicator for Files -->
+  <rect x="0" y="44" width="2" height="36" fill="#7aa2f7" />
+  <!-- Files Icon -->
+  <g transform="translate(14, 52)" stroke="#7aa2f7" stroke-width="1.8" fill="none" stroke-linecap="round">
+    <path d="M13 2H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6Z"/>
+    <path d="M12 2v4a2 2 0 0 0 2 2h4"/>
+  </g>
+
+  <!-- Search Icon -->
+  <g transform="translate(14, 100)" stroke="#787c99" stroke-width="1.8" fill="none" stroke-linecap="round">
+    <circle cx="8" cy="8" r="6"/>
+    <path d="m15 15-3.5-3.5"/>
+  </g>
+
+  <!-- Git Icon -->
+  <g transform="translate(14, 148)" stroke="#787c99" stroke-width="1.8" fill="none" stroke-linecap="round">
+    <line x1="4" x2="4" y1="2" y2="12"/>
+    <circle cx="14" cy="5" r="2.5"/>
+    <circle cx="4" cy="14" r="2.5"/>
+    <path d="M14 7.5a7 7 0 0 1-7 7"/>
+  </g>
+
+  <!-- Debugger Icon -->
+  <g transform="translate(14, 196)" stroke="#787c99" stroke-width="1.8" fill="none" stroke-linecap="round">
+    <path d="M9 2v3M9 13v3M3.5 4.5l2 2M12.5 11.5l2 2M1.5 9h3M12.5 9h3M3.5 13.5l2-2M12.5 4.5l2 2"/>
+    <rect width="6" height="9" x="6" y="4.5" rx="3"/>
+  </g>
+
+  <!-- Settings Icon (Bottom) -->
+  <g transform="translate(14, 1014)" stroke="#787c99" stroke-width="1.8" fill="none" stroke-linecap="round">
+    <circle cx="9" cy="9" r="2.5"/>
+    <path d="M9 1v2M9 15v2M1 9h2M15 9h2M3.3 3.3l1.5 1.5M13.2 13.2l1.5 1.5M3.3 14.7l1.5-1.5M13.2 4.8l1.5-1.5"/>
+  </g>
+
+  <!-- 2.2 PRIMARY SIDEBAR (X: 48, W: 280px) -->
+  <rect x="48" y="36" width="280" height="1018" fill="#1f2335" />
+  <line x1="328" y1="36" x2="328" y2="1054" stroke="#292e42" stroke-width="1" />
+
+  <!-- Sidebar Header -->
+  <text x="64" y="60" font-size="11" font-weight="bold" fill="#787c99" font-family="'Inter', sans-serif" letter-spacing="1">EXPLORER</text>
+  
+  <!-- Workspace Title -->
+  <text x="64" y="88" font-size="12" font-weight="bold" fill="#c0caf5" font-family="'Inter', sans-serif">▼ REDACTOR</text>
+
+  <!-- File Tree Items -->
+  <g transform="translate(64, 110)" font-size="13" font-family="'Inter', sans-serif">
+    <!-- Folder src -->
+    <text x="0" y="0" fill="#c0caf5">▼ 📁 src</text>
+    <text x="16" y="24" fill="#c0caf5">▼ 📁 DAP</text>
+    <text x="32" y="48" fill="#787c99">📄 DapClient.cpp</text>
+    <text x="32" y="72" fill="#787c99">📄 DapService.cpp</text>
+    
+    <text x="16" y="100" fill="#c0caf5">▼ 📁 Redactor</text>
+    <text x="32" y="124" fill="#7aa2f7" font-weight="bold">📄 Redactor.cpp</text>
+    <text x="32" y="148" fill="#787c99">📄 DockTree.cpp</text>
+    <text x="32" y="172" fill="#787c99">📄 LlmService.cpp</text>
+    
+    <text x="16" y="200" fill="#c0caf5">▶ 📁 TextEngine</text>
+    <text x="16" y="228" fill="#c0caf5">▶ 📁 Ext</text>
+    
+    <!-- Root Files -->
+    <text x="0" y="260" fill="#787c99">📄 CMakeLists.txt</text>
+    <text x="0" y="284" fill="#787c99">📄 redactor.toml</text>
+    <text x="0" y="308" fill="#787c99">📄 README.md</text>
+  </g>
+
+  <!-- Debugger Section in Sidebar -->
+  <rect x="48" y="460" width="280" height="26" fill="#16161e" />
+  <text x="64" y="478" font-size="11" font-weight="bold" fill="#787c99" font-family="'Inter', sans-serif" letter-spacing="1">▼ DEBUG: CALL STACK</text>
+  <g transform="translate(64, 504)" font-size="12" font-family="'JetBrains Mono', monospace">
+    <rect x="-8" y="-14" width="264" height="22" rx="4" fill="#24283b" />
+    <text x="0" y="0" fill="#7aa2f7">▶ Redactor::Frame()</text>
+    <text x="0" y="22" fill="#787c99">  Editor::Draw()</text>
+    <text x="0" y="44" fill="#787c99">  main()</text>
+  </g>
+
+  <rect x="48" y="580" width="280" height="26" fill="#16161e" />
+  <text x="64" y="598" font-size="11" font-weight="bold" fill="#787c99" font-family="'Inter', sans-serif" letter-spacing="1">▼ BREAKPOINTS</text>
+  <g transform="translate(64, 624)" font-size="12" font-family="'JetBrains Mono', monospace">
+    <circle cx="4" cy="-4" r="4" fill="#f7768e" />
+    <text x="16" y="0" fill="#c0caf5">Redactor.cpp:2048</text>
+    <circle cx="4" cy="18" r="4" fill="#f7768e" />
+    <text x="16" y="22" fill="#c0caf5">DapClient.cpp:112</text>
+  </g>
+
+  <!-- 2.3 CENTRAL EDITOR & TERMINAL (X: 328, W: 1592px) -->
+  
+  <!-- 2.3.1 TAB BAR (H: 36px) -->
+  <rect x="328" y="36" width="1592" height="36" fill="#16161e" />
+  <line x1="328" y1="72" x2="1920" y2="72" stroke="#292e42" stroke-width="1" />
+
+  <!-- Active Tab: Redactor.cpp -->
+  <rect x="328" y="36" width="160" height="36" fill="#1a1b26" />
+  <rect x="328" y="36" width="160" height="2" fill="#7aa2f7" />
+  <text x="348" y="59" font-size="13" fill="#c0caf5" font-family="'Inter', sans-serif">📄 Redactor.cpp</text>
+  <circle cx="468" cy="54" r="3.5" fill="#7aa2f7" /> <!-- Dirty Dot -->
+
+  <!-- Inactive Tab: DockTree.cpp -->
+  <rect x="488" y="36" width="160" height="36" fill="#1f2335" />
+  <line x1="648" y1="36" x2="648" y2="72" stroke="#292e42" stroke-width="1" />
+  <text x="508" y="59" font-size="13" fill="#787c99" font-family="'Inter', sans-serif">📄 DockTree.cpp</text>
+  <text x="632" y="59" font-size="13" fill="#787c99">×</text>
+
+  <!-- Inactive Tab: LlmService.hpp -->
+  <rect x="648" y="36" width="160" height="36" fill="#1f2335" />
+  <line x1="808" y1="36" x2="808" y2="72" stroke="#292e42" stroke-width="1" />
+  <text x="668" y="59" font-size="13" fill="#787c99" font-family="'Inter', sans-serif">📄 LlmService.hpp</text>
+  <text x="792" y="59" font-size="13" fill="#787c99">×</text>
+
+  <!-- Breadcrumbs Bar -->
+  <rect x="328" y="72" width="1592" height="24" fill="#1a1b26" />
+  <text x="348" y="88" font-size="12" fill="#787c99" font-family="'Inter', sans-serif">src  ›  Redactor  ›  Redactor.cpp  ›  Redactor::Frame()</text>
+  <line x1="328" y1="96" x2="1920" y2="96" stroke="#292e42" stroke-width="1" />
+
+  <!-- 2.3.2 EDITOR CANVAS (Y: 96px, H: 660px) -->
+  <rect x="328" y="96" width="1592" height="660" fill="#1a1b26" />
+
+  <!-- Gutter (W: 56px) -->
+  <rect x="328" y="96" width="56" height="660" fill="#1a1b26" />
+  <line x1="384" y1="96" x2="384" y2="756" stroke="#292e42" stroke-width="1" />
+
+  <!-- Current Active Line Highlight -->
+  <rect x="384" y="240" width="1456" height="24" fill="#292e42" />
+
+  <!-- Breakpoint at Line 45 -->
+  <circle cx="348" cy="252" r="5" fill="#f7768e" />
+  <!-- Current Execution Arrow at Line 45 -->
+  <polygon points="358,247 366,252 358,257" fill="#e0af68" />
+
+  <!-- Line Numbers -->
+  <g transform="translate(374, 126)" font-size="13" fill="#565f89" text-anchor="end" font-family="'JetBrains Mono', monospace">
+    <text x="0" y="0">39</text>
+    <text x="0" y="24">40</text>
+    <text x="0" y="48">41</text>
+    <text x="0" y="72">42</text>
+    <text x="0" y="96">43</text>
+    <text x="0" y="120">44</text>
+    <text x="0" y="144" fill="#c0caf5" font-weight="bold">45</text>
+    <text x="0" y="168">46</text>
+    <text x="0" y="192">47</text>
+    <text x="0" y="216">48</text>
+    <text x="0" y="240">49</text>
+    <text x="0" y="264">50</text>
+  </g>
+
+  <!-- Syntax Highlighted Code -->
+  <g transform="translate(404, 126)" font-size="14" font-family="'JetBrains Mono', monospace">
+    <text x="0" y="0"><tspan fill="#bb9af7">void</tspan> <tspan fill="#7aa2f7">Redactor::Frame</tspan><tspan fill="#c0caf5">() {</tspan></text>
+    <text x="20" y="24"><tspan fill="#bb9af7">if</tspan> <tspan fill="#c0caf5">(!</tspan><tspan fill="#7dcfff">editor</tspan><tspan fill="#c0caf5">) </tspan><tspan fill="#bb9af7">return</tspan><tspan fill="#c0caf5">;</tspan></text>
+    <text x="20" y="48"><tspan fill="#565f89">// Poll background DAP debugger and LLM events</tspan></text>
+    <text x="20" y="72"><tspan fill="#7dcfff">dap</tspan><tspan fill="#c0caf5">.</tspan><tspan fill="#7aa2f7">PollEvents</tspan><tspan fill="#c0caf5">();</tspan></text>
+    <text x="20" y="96"><tspan fill="#7dcfff">llm_service</tspan><tspan fill="#c0caf5">.</tspan><tspan fill="#7aa2f7">PollResponse</tspan><tspan fill="#c0caf5">(</tspan><tspan fill="#7dcfff">resp</tspan><tspan fill="#c0caf5">);</tspan></text>
+    <text x="20" y="120"></text>
+    <text x="20" y="144"><tspan fill="#7dcfff">dock</tspan><tspan fill="#c0caf5">.</tspan><tspan fill="#7aa2f7">Layout</tspan><tspan fill="#c0caf5">(</tspan><tspan fill="#7dcfff">editor_rect</tspan><tspan fill="#c0caf5">);</tspan><tspan fill="#565f89" font-style="italic"> // Compute multi-split layout</tspan></text>
+    <!-- Cursor at Line 45 -->
+    <rect x="296" y="130" width="2" height="18" fill="#7aa2f7" />
+    <!-- Inline AI Ghost Text Suggestion -->
+    <text x="302" y="144" fill="#565f89" font-style="italic">editor-&gt;Draw(gfx, res.pack); <tspan fill="#7aa2f7" font-weight="bold">[Tab to accept]</tspan></text>
+
+    <text x="20" y="168"><tspan fill="#7dcfff">editor</tspan><tspan fill="#c0caf5">-&gt;</tspan><tspan fill="#7aa2f7">Draw</tspan><tspan fill="#c0caf5">(</tspan><tspan fill="#7dcfff">gfx</tspan><tspan fill="#c0caf5">, </tspan><tspan fill="#7dcfff">res</tspan><tspan fill="#c0caf5">.</tspan><tspan fill="#7dcfff">pack</tspan><tspan fill="#c0caf5">);</tspan></text>
+    <text x="20" y="192"><tspan fill="#7dcfff">status_bar</tspan><tspan fill="#c0caf5">.</tspan><tspan fill="#7aa2f7">Render</tspan><tspan fill="#c0caf5">(</tspan><tspan fill="#7dcfff">ui</tspan><tspan fill="#c0caf5">);</tspan></text>
+    <text x="0" y="216"><tspan fill="#c0caf5">}</tspan></text>
+  </g>
+
+  <!-- Minimap (W: 80px) -->
+  <rect x="1840" y="96" width="80" height="660" fill="#1f2335" opacity="0.4" />
+  <line x1="1840" y1="96" x2="1840" y2="756" stroke="#292e42" stroke-width="1" />
+  <!-- Minimap Viewport Slider -->
+  <rect x="1842" y="180" width="76" height="120" rx="3" fill="#364a82" opacity="0.3" stroke="#7aa2f7" stroke-width="1" />
+
+  <!-- 2.3.3 BOTTOM DOCKED TERMINAL / DEBUG CONSOLE (Y: 756px, H: 298px) -->
+  <rect x="328" y="756" width="1592" height="298" fill="#16161e" />
+  <line x1="328" y1="756" x2="1920" y2="756" stroke="#292e42" stroke-width="1" />
+
+  <!-- Terminal Header / Tabs -->
+  <rect x="328" y="756" width="1592" height="30" fill="#1f2335" />
+  <line x1="328" y1="786" x2="1920" y2="786" stroke="#292e42" stroke-width="1" />
+  <text x="348" y="776" font-size="12" font-weight="bold" fill="#7aa2f7" font-family="'Inter', sans-serif">TERMINAL</text>
+  <text x="430" y="776" font-size="12" fill="#787c99" font-family="'Inter', sans-serif">OUTPUT</text>
+  <text x="496" y="776" font-size="12" fill="#787c99" font-family="'Inter', sans-serif">DEBUG CONSOLE</text>
+  <text x="616" y="776" font-size="12" fill="#787c99" font-family="'Inter', sans-serif">PROBLEMS (0)</text>
+
+  <!-- Terminal Output Lines -->
+  <g transform="translate(348, 814)" font-size="13" font-family="'JetBrains Mono', monospace">
+    <text x="0" y="0" fill="#73daca">[user@host redactor]$ <tspan fill="#c0caf5">cmake --build build --target run_tests</tspan></text>
+    <text x="0" y="24" fill="#787c99">[100%] Running unit tests...</text>
+    <text x="0" y="48" fill="#73daca">==================================================</text>
+    <text x="0" y="72" fill="#73daca">Test Summary: 64 passed, 0 failed in 340ms</text>
+    <text x="0" y="96" fill="#73daca">ALL TESTS PASSED SUCCESSFULLY!</text>
+    <text x="0" y="120" fill="#73daca">[user@host redactor]$ <tspan fill="#7aa2f7">▋</tspan></text>
+  </g>
+
+  <!-- 3. BOTTOM STATUS BAR (Y: 1054px, H: 26px) -->
+  <rect x="0" y="1054" width="1920" height="26" fill="#1f2335" />
+  <line x1="0" y1="1054" x2="1920" y2="1054" stroke="#292e42" stroke-width="1" />
+
+  <!-- Git Branch Badge (Left) -->
+  <g transform="translate(14, 1071)" font-size="12" font-family="'Inter', sans-serif">
+    <text x="0" y="0" fill="#7aa2f7"> main*</text>
+    <text x="70" y="0" fill="#73daca">✓ 64 tests</text>
+    <text x="140" y="0" fill="#e0af68">● DAP: Active (Paused)</text>
+  </g>
+
+  <!-- Status Info (Right) -->
+  <g transform="translate(1900, 1071)" font-size="12" fill="#787c99" text-anchor="end" font-family="'Inter', sans-serif">
+    <text x="-240" y="0">✨ AI: Ready (Qwen 2.5)</text>
+    <text x="-160" y="0">Spaces: 2</text>
+    <text x="-100" y="0">UTF-8</text>
+    <text x="-40" y="0">C++</text>
+    <text x="0" y="0" fill="#c0caf5">Ln 45, Col 22</text>
+  </g>
+
+  <!-- 4. FLOATING AI EDIT / COMMAND PALETTE MODAL OVERLAY (Centered) -->
+  <g transform="translate(680, 140)" filter="url(#shadow)">
+    <!-- Modal Card Background -->
+    <rect x="0" y="0" width="560" height="220" rx="8" fill="#24283b" stroke="#7aa2f7" stroke-width="1.5" />
+    
+    <!-- Modal Header / Title -->
+    <text x="20" y="28" font-size="13" font-weight="bold" fill="#7aa2f7" font-family="'Inter', sans-serif">✨ AI CODE ASSISTANT (Ctrl+I)</text>
+    
+    <!-- Prompt Input Box -->
+    <rect x="20" y="44" width="520" height="36" rx="4" fill="#1a1b26" stroke="#3b4261" stroke-width="1" />
+    <text x="32" y="67" font-size="13" fill="#c0caf5" font-family="'Inter', sans-serif">Refactor to use DockTree split recursion and add error handling</text>
+
+    <!-- Proposed Diff Box -->
+    <rect x="20" y="92" width="520" height="74" rx="4" fill="#1a1b26" stroke="#292e42" stroke-width="1" />
+    <rect x="20" y="92" width="520" height="24" fill="#f7768e" opacity="0.15" />
+    <text x="32" y="109" font-size="12" fill="#f7768e" font-family="'JetBrains Mono', monospace">- void Frame() { editor-&gt;Draw(); }</text>
+    <rect x="20" y="116" width="520" height="24" fill="#73daca" opacity="0.15" />
+    <text x="32" y="133" font-size="12" fill="#73daca" font-family="'JetBrains Mono', monospace">+ if (dock.Split(active_id, HORIZONTAL)) { dock.Layout(); }</text>
+    <text x="32" y="157" font-size="12" fill="#73daca" font-family="'JetBrains Mono', monospace">+ editor-&gt;Draw(gfx, res.pack);</text>
+
+    <!-- Action Buttons -->
+    <rect x="360" y="178" width="80" height="28" rx="4" fill="#1f2335" stroke="#3b4261" stroke-width="1" />
+    <text x="400" y="196" font-size="12" fill="#c0caf5" text-anchor="middle" font-family="'Inter', sans-serif">Dismiss</text>
+
+    <rect x="450" y="178" width="90" height="28" rx="4" fill="#7aa2f7" />
+    <text x="495" y="196" font-size="12" font-weight="bold" fill="#1a1b26" text-anchor="middle" font-family="'Inter', sans-serif">Apply (↵)</text>
+  </g>
+</svg>
