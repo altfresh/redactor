@@ -124,6 +124,7 @@ struct Redactor
   CommandRegistry commands;
   AsyncJobPool job_pool;
   DapService dap;
+  TextInput dap_repl_input;
   DockTree dock;
 
   F32 scale=1.0;

@@ -1383,6 +1383,57 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         ui.End();
       }
     }
+
+    // Debug Console / REPL Section
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(6, 4);
+      ui.MediaText("font.ui", "DEBUG CONSOLE / REPL", 0xAAAAAAFF);
+      ui.InsertGap(10, 0);
+      if (PutTextBtn(ui, "Clear", "btn_dap_clear_console")) {
+        redactor.dap.console_output.clear();
+      }
+    ui.End();
+
+    // Output Log Area
+    int out_start = std::max(0, (int)redactor.dap.console_output.size() - 25);
+    for (size_t i = out_start; i < redactor.dap.console_output.size(); i++) {
+      const auto &line = redactor.dap.console_output[i];
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(6, 1);
+        U32 line_col = 0xCCCCCCFF;
+        if (line.rfind(">", 0) == 0) line_col = 0x7AA2F7FF;
+        else if (line.rfind("=", 0) == 0) line_col = 0x9ECE6AFF;
+        else if (line.rfind("[stderr]", 0) == 0 || line.find("Error") != std::string::npos) line_col = 0xF7768EFF;
+        else if (line.rfind("[DAP]", 0) == 0) line_col = 0xE0AF68FF;
+        ui.MediaText("font.code", line, line_col);
+      ui.End();
+    }
+
+    // REPL Expression Input
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(4, 4);
+      ui.SetColor(0x1F232BFF);
+      ui.MediaText("font.code", "> ", 0x7AA2F7FF);
+      redactor.dap_repl_input.Render(ui, "Evaluate expression (e.g. x + 1)...", true);
+      if (PutTextBtn(ui, "Eval", "btn_dap_eval_btn")) {
+        if (!redactor.dap_repl_input.buf.empty()) {
+          std::string expr = redactor.dap_repl_input.buf;
+          redactor.dap_repl_input.buf.clear();
+          redactor.dap_repl_input.cursor = 0;
+          redactor.dap.console_output.push_back("> " + expr);
+          if (redactor.dap.state == DapSessionState::PAUSED) {
+            redactor.dap.EvaluateExpression(expr, [&redactor](const std::string &res) {
+              redactor.dap.console_output.push_back("= " + res);
+            });
+          } else {
+            redactor.dap.console_output.push_back("[DAP] Cannot evaluate: debugger is not paused.");
+          }
+        }
+      }
+    ui.End();
     break;
   }
   }
@@ -2399,6 +2450,34 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       this->lsp_rename.new_name_input.focused = true;
     }
     return SDL_APP_CONTINUE;
+  }
+
+  // Route events to DAP REPL input when focused
+  if (this->dap_repl_input.focused) {
+    if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) {
+      if (!this->dap_repl_input.buf.empty()) {
+        std::string expr = this->dap_repl_input.buf;
+        this->dap_repl_input.buf.clear();
+        this->dap_repl_input.cursor = 0;
+        this->dap.console_output.push_back("> " + expr);
+        if (this->dap.state == DapSessionState::PAUSED) {
+          this->dap.EvaluateExpression(expr, [this](const std::string &res) {
+            this->dap.console_output.push_back("= " + res);
+          });
+        } else {
+          this->dap.console_output.push_back("[DAP] Cannot evaluate: debugger is not paused.");
+        }
+      }
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->dap_repl_input.focused = false;
+      if (this->GetEditor()) this->GetEditor()->is_focused = true;
+      return SDL_APP_CONTINUE;
+    }
+    if (this->dap_repl_input.HandleEvent(event)) {
+      return SDL_APP_CONTINUE;
+    }
   }
 
   // Route events to search input when focused

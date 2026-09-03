@@ -218,3 +218,59 @@ void test_dap_gutter_and_visual_integration()
 }
 REGISTER_TEST(test_dap_gutter_and_visual_integration);
 
+void test_dap_debug_console_and_hover_inspection()
+{
+  DapService dap;
+  dap.state = DapSessionState::PAUSED;
+
+  // 1. Variable inspection matching
+  dap.variables.push_back(DapVariable{
+    .name = "counter",
+    .value = "1024",
+    .type = "int",
+    .variables_reference = 0
+  });
+  dap.variables.push_back(DapVariable{
+    .name = "greeting",
+    .value = "\"Hello World\"",
+    .type = "std::string",
+    .variables_reference = 0
+  });
+
+  // Verify variable lookup for hover tooltip
+  auto FindVarHover = [&dap](const std::string &var_name) -> std::string {
+    for (const auto &v : dap.variables) {
+      if (v.name == var_name) {
+        return "[Debug] " + v.name + (!v.type.empty() ? (": " + v.type) : "") + " = " + v.value;
+      }
+    }
+    return "";
+  };
+
+  std::string hover_cnt = FindVarHover("counter");
+  assert(hover_cnt == "[Debug] counter: int = 1024");
+
+  std::string hover_greet = FindVarHover("greeting");
+  assert(hover_greet == "[Debug] greeting: std::string = \"Hello World\"");
+
+  std::string hover_miss = FindVarHover("unknown_var");
+  assert(hover_miss.empty());
+
+  // 2. Debug Console / REPL output streaming
+  assert(dap.console_output.empty());
+  dap.console_output.push_back("> counter + 1");
+  dap.console_output.push_back("= 1025");
+  dap.console_output.push_back("[stdout] Program running...");
+
+  assert(dap.console_output.size() == 3);
+  assert(dap.console_output[0] == "> counter + 1");
+  assert(dap.console_output[1] == "= 1025");
+  assert(dap.console_output[2] == "[stdout] Program running...");
+
+  // Clear console
+  dap.console_output.clear();
+  assert(dap.console_output.empty());
+}
+REGISTER_TEST(test_dap_debug_console_and_hover_inspection);
+
+

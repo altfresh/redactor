@@ -526,8 +526,23 @@ void PutCompletions(Redactor &redactor, UiBuilder &ui)
         ui.End();
       }
 
-      // Hover Tooltip (Diagnostics & LSP Hover)
+      // Hover Tooltip (Diagnostics, LSP Hover & DAP Variables)
       std::string hover_text;
+
+      // 1. DAP Debugger variable inspection
+      if (redactor.dap.state == DapSessionState::PAUSED) {
+        std::string var_name = ed->GetWordAtCursor();
+        if (!var_name.empty()) {
+          for (const auto &var : redactor.dap.variables) {
+            if (var.name == var_name) {
+              hover_text = "[Debug] " + var.name + (!var.type.empty() ? (": " + var.type) : "") + " = " + var.value;
+              break;
+            }
+          }
+        }
+      }
+
+      // 2. LSP Diagnostics
       if (ed->GetLSP()) {
         for (const auto &diag : ed->GetLSP()->diagnostics) {
           if ((UZ)ed->cursor_a.line >= diag.line_start && (UZ)ed->cursor_a.line <= diag.line_end) {
@@ -537,11 +552,13 @@ void PutCompletions(Redactor &redactor, UiBuilder &ui)
           }
         }
       }
+
+      // 3. LSP Hover Documentation
       if (ed->show_hover && ed->GetLSP() && ed->GetLSP()->hover.has_value() && ed->GetLSP()->hover->available) {
         if (!hover_text.empty()) hover_text += "\n---\n";
         hover_text += ed->GetLSP()->hover->text;
       }
-      if (!hover_text.empty() && ed->show_hover) {
+      if (!hover_text.empty() && (ed->show_hover || (redactor.dap.state == DapSessionState::PAUSED && ed->is_hovered))) {
         Rect cursor_rect = ed->GetCursorRect(redactor.res.pack);
         int win_w = 1280, win_h = 720;
         SDL_GetWindowSize(redactor.sdl_window, &win_w, &win_h);

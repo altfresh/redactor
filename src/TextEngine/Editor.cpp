@@ -1827,6 +1827,7 @@ void Editor::RequestDefinition()
 
 void Editor::RequestHover()
 {
+  this->show_hover = true;
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
     lsp_client->hover = std::nullopt;
     lsp_client->SendReqHover({
@@ -1834,7 +1835,6 @@ void Editor::RequestHover()
       .cursor_line = cursor_a.line,
       .cursor_column = cursor_a.column
     });
-    this->show_hover = true;
   }
 }
 
