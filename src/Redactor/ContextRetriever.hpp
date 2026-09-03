@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <cmath>
 #include <algorithm>
+#include <mutex>
 
 struct CodeChunk {
   std::string file_path;
@@ -33,6 +34,8 @@ public:
 
   // Index a document/file content into chunks (generates tokens and semantic embeddings)
   void IndexFile(const std::string &file_path, const std::string &content);
+  void RemoveFile(const std::string &file_path);
+  void IndexDirectory(const std::string &root_path, const std::vector<std::string> &allowed_extensions = {});
   void Clear();
 
   // BM25 keyword query
@@ -56,10 +59,13 @@ public:
   static float CosineSimilarity(const std::vector<float> &a, const std::vector<float> &b);
 
   // Accessors
-  const std::vector<CodeChunk>& GetChunks() const { return chunks; }
+  std::vector<CodeChunk> GetChunks() const;
+  size_t GetChunkCount() const;
+  size_t GetIndexedFileCount() const;
   void SetChunkEmbedding(size_t chunk_index, const std::vector<float> &embedding);
 
 private:
+  mutable std::mutex mtx;
   std::vector<CodeChunk> chunks;
   std::unordered_map<std::string, int> doc_freqs; // term -> number of chunks containing term
   double avg_doc_len = 0.0;

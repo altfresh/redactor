@@ -1,5 +1,6 @@
 #include "test_common.hpp"
 #include "Redactor/LlmService.hpp"
+#include "Redactor/SearchView.hpp"
 #include "TextEngine/Editor.hpp"
 #include "cJSON.h"
 #include <cassert>
@@ -249,4 +250,56 @@ void test_vector_embeddings_and_semantic_retrieval()
   assert(std::abs(vec_results[0].vector_score - 1.0f) < 1e-4f);
 }
 REGISTER_TEST(test_vector_embeddings_and_semantic_retrieval);
+
+void test_semantic_search_view_and_workspace_indexing()
+{
+  ContextRetriever retriever;
+
+  // 1. Initial indexing of two files
+  retriever.IndexFile("src/Database.cpp",
+    "void ConnectPostgres(const std::string &conn_str) {\n"
+    "  PGconn *conn = PQconnectdb(conn_str.c_str());\n"
+    "}\n");
+
+  retriever.IndexFile("src/Router.cpp",
+    "void RegisterHttpRoute(const std::string &path, Handler h) {\n"
+    "  routes[path] = h;\n"
+    "}\n");
+
+  assert(retriever.GetIndexedFileCount() == 2);
+  size_t initial_chunks = retriever.GetChunkCount();
+  assert(initial_chunks >= 2);
+
+  // 2. Incremental re-indexing (e.g. on file save) replaces chunks without bloating
+  retriever.IndexFile("src/Database.cpp",
+    "void ConnectPostgresPool(const std::string &conn_str, int max_conns) {\n"
+    "  InitPool(conn_str, max_conns);\n"
+    "}\n");
+
+  assert(retriever.GetIndexedFileCount() == 2);
+  assert(retriever.GetChunkCount() == initial_chunks);
+
+  // Verify content was updated
+  auto updated_query = retriever.Query("ConnectPostgresPool InitPool", 1);
+  assert(!updated_query.empty());
+  assert(updated_query[0].chunk.content.find("ConnectPostgresPool") != std::string::npos);
+
+  // 3. Test SearchView in SEMANTIC mode
+  SearchView sv;
+  sv.kind = SearchKind::SEMANTIC;
+  sv.query = "database connection pool postgres";
+
+  sv.ExecuteSemantic(retriever);
+  assert(!sv.results.empty());
+  assert(sv.results[0].file == "src/Database.cpp");
+  assert(sv.results[0].line == 1);
+  assert(sv.results[0].text.find("%]") != std::string::npos);
+
+  // 4. File Removal
+  retriever.RemoveFile("src/Database.cpp");
+  assert(retriever.GetIndexedFileCount() == 1);
+  auto after_remove = retriever.Query("ConnectPostgresPool", 1);
+  assert(after_remove.empty());
+}
+REGISTER_TEST(test_semantic_search_view_and_workspace_indexing);
 

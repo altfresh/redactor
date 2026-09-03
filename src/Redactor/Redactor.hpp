@@ -141,6 +141,7 @@ struct Redactor
   TerminalUI* GetActiveTerminal();
   TerminalUI* CreateTerminal();
   void CloseTerminal(size_t index);
+  void IndexWorkspaceForAi(const std::string &root_path);
 
   struct ActionMenuState {
     bool open=false;

@@ -781,5 +781,35 @@ void RegisterBuiltinCommands(Redactor &redactor)
       return true;
     }
   });
+
+  // 12. AI Commands
+  reg.Register({
+    .id = "workbench.action.aiSearch",
+    .title = "Semantic Code Search",
+    .category = "AI",
+    .default_shortcut = "Ctrl+Shift+A",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.layout.show_sidebar = true;
+      ctx.redactor.sidebar_view = SidebarViewKind::SEARCH;
+      ctx.redactor.search_view.kind = SearchKind::SEMANTIC;
+      ctx.redactor.search_view.input_focused = true;
+      ctx.redactor.search_view.path_focused = false;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "ai.action.indexWorkspace",
+    .title = "Reindex Workspace for AI Semantic Search",
+    .category = "AI",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (ctx.redactor.file_tree.has_value() && ctx.redactor.file_tree->GetRoot()) {
+        ctx.redactor.IndexWorkspaceForAi(ctx.redactor.file_tree->GetRoot()->path.string());
+        return true;
+      }
+      return false;
+    }
+  });
 }
 

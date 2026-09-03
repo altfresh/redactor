@@ -100,6 +100,7 @@ static void SaveFile(Redactor &redactor)
       std::string content = redactor.GetEditor()->buffer.GetRange(redactor.GetEditor()->buffer.GetWholeRange());
       redactor.crash_recovery.RecordHistory(fname, content, "Saved file");
       redactor.crash_recovery.ClearBuffer(fname);
+      redactor.llm_service.retriever.IndexFile(fname, content);
     }
   }
 }
@@ -284,6 +285,7 @@ static void FlushOpenFileQueue(Redactor &redactor)
           redactor.editor_controller.crash_recovery = &redactor.crash_recovery;
           redactor.layout.show_sidebar = true;
           redactor.sidebar_view = SidebarViewKind::FILE_TREE;
+          redactor.IndexWorkspaceForAi(path);
         } else if (IsDbFile(path)) {
           redactor.sqlite_view.db_path = path;
           redactor.sqlite_view.Connect(path);
@@ -804,6 +806,27 @@ void MaximizeOrRestore(SDL_Window *window)
   }
 }
 
+static bool PutTextBtn(UiBuilder &ui, const char *label, const char *id)
+{
+  bool clicked = false;
+  ui.BeginRow();
+    ui.SetID(id);
+    ui.SetPointerCursor();
+    ui.SetPadding(6, 4);
+    if (ui.IsHovered()) {
+      ui.SetColor(0x444444FF);
+    } else {
+      ui.SetColor(0x333333FF);
+    }
+    ui.SetBorder(0x555555FF);
+    if (ui.IsClicked()) {
+      clicked = true;
+    }
+    ui.MediaText("font.ui", label, 0xCCCCCCFF);
+  ui.End();
+  return clicked;
+}
+
 void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 {
   LspClient *lsp_client;
@@ -1043,6 +1066,29 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
     ui.SetPadding(10, 10);
     SearchView &sv = redactor.search_view;
 
+    // Search Mode Switcher: Text vs AI Semantic
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(2, 2);
+      if (PutTextBtn(ui, "Text", "btn_search_text")) {
+        sv.kind = SearchKind::TEXT;
+        Buffer *buf = redactor.GetEditor() ? &redactor.GetEditor()->buffer : nullptr;
+        sv.Execute(buf);
+      }
+      ui.InsertGap(6, 0);
+      if (PutTextBtn(ui, "AI Semantic", "btn_search_semantic")) {
+        sv.kind = SearchKind::SEMANTIC;
+        sv.ExecuteSemantic(redactor.llm_service.retriever);
+      }
+      ui.InsertGap(8, 0);
+      if (sv.kind == SearchKind::SEMANTIC) {
+        std::string stats = std::string(TempStringBuf::Fmt("%zu chunks", redactor.llm_service.retriever.GetChunkCount()).data);
+        ui.MediaText("font.ui", stats, 0x9ECE6AFF);
+      }
+    ui.End();
+
+    ui.InsertGap(0, 6);
+
     // Search query input row
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -1058,7 +1104,8 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       }
       ui.SetPadding(8, 4);
       if (sv.query.empty() && !sv.input_focused) {
-        ui.MediaText("font.ui", "Type to search...", 0x888888FF);
+        const char *hint = (sv.kind == SearchKind::SEMANTIC) ? "Describe what to find..." : "Type to search...";
+        ui.MediaText("font.ui", hint, 0x888888FF);
       } else {
         TempStringBuf display_text;
         if (sv.input_focused) {
@@ -1072,6 +1119,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
 
     ui.InsertGap(0, 4);
 
+    if (sv.kind == SearchKind::TEXT) {
     // Path input row — shows project root when set, placeholder when file-only search
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -1135,6 +1183,7 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
         }
         ui.MediaText("font.ui", "Clear path (search current file)", 0x888888FF);
       ui.End();
+    }
     }
 
     ui.InsertGap(0, 8);
@@ -1221,26 +1270,6 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
     break;
   }
   case SidebarViewKind::DEBUGGER: {
-    auto PutTextBtn = [](UiBuilder &ui, const char *label, const char *id) -> bool {
-      bool clicked = false;
-      ui.BeginRow();
-        ui.SetID(id);
-        ui.SetPointerCursor();
-        ui.SetPadding(6, 4);
-        if (ui.IsHovered()) {
-          ui.SetColor(0x444444FF);
-        } else {
-          ui.SetColor(0x333333FF);
-        }
-        ui.SetBorder(0x555555FF);
-        if (ui.IsClicked()) {
-          clicked = true;
-        }
-        ui.MediaText("font.ui", label, 0xFFFFFFFF);
-      ui.End();
-      return clicked;
-    };
-
     // Debug Controls Toolbar
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
@@ -1884,6 +1913,20 @@ Redactor::Redactor(std::span<char*> args)
   }
   this->claude_bridge.Start(ws_dir);
   this->llm_service.Init(this->config.llm);
+  if (this->file_tree.has_value()) {
+    this->IndexWorkspaceForAi(ws_dir);
+  }
+}
+
+void Redactor::IndexWorkspaceForAi(const std::string &root_path)
+{
+  Doctor::LogInfo("AI Search: Starting background indexing of %s", root_path.c_str());
+  this->job_pool.Enqueue([this, root_path]() {
+    this->llm_service.retriever.IndexDirectory(root_path);
+    Doctor::LogInfo("AI Search: Indexing finished: %zu chunks (%zu files) indexed.",
+                    this->llm_service.retriever.GetChunkCount(),
+                    this->llm_service.retriever.GetIndexedFileCount());
+  });
 }
 
 Redactor::~Redactor()
@@ -2557,11 +2600,15 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
             editor->Focus();
           }
         } else {
-          Buffer *buf = nullptr;
-          if (this->GetEditor()) {
-            buf = &this->GetEditor()->buffer;
+          if (this->search_view.kind == SearchKind::SEMANTIC) {
+            this->search_view.ExecuteSemantic(this->llm_service.retriever);
+          } else {
+            Buffer *buf = nullptr;
+            if (this->GetEditor()) {
+              buf = &this->GetEditor()->buffer;
+            }
+            this->search_view.Execute(buf);
           }
-          this->search_view.Execute(buf);
         }
         return SDL_APP_CONTINUE;
       }

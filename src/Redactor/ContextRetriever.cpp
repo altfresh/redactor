@@ -1,9 +1,12 @@
 #include "ContextRetriever.hpp"
+#include "Basics/FS.hpp"
 #include <sstream>
 #include <cctype>
 #include <unordered_set>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 
 ContextRetriever::ContextRetriever() = default;
 
@@ -105,13 +108,32 @@ float ContextRetriever::CosineSimilarity(const std::vector<float> &a, const std:
 
 void ContextRetriever::SetChunkEmbedding(size_t chunk_index, const std::vector<float> &embedding)
 {
+  std::lock_guard lock(mtx);
   if (chunk_index < chunks.size()) {
     chunks[chunk_index].embedding = embedding;
   }
 }
 
+void ContextRetriever::RemoveFile(const std::string &file_path)
+{
+  std::unique_lock lock(mtx);
+  chunks.erase(std::remove_if(chunks.begin(), chunks.end(), [&](const CodeChunk &c) {
+    return c.file_path == file_path;
+  }), chunks.end());
+
+  RecomputeStats();
+}
+
 void ContextRetriever::IndexFile(const std::string &file_path, const std::string &content)
 {
+  // First, remove existing chunks for this file to support clean incremental re-indexing
+  {
+    std::unique_lock lock(mtx);
+    chunks.erase(std::remove_if(chunks.begin(), chunks.end(), [&](const CodeChunk &c) {
+      return c.file_path == file_path;
+    }), chunks.end());
+  }
+
   std::istringstream stream(content);
   std::string line;
   std::vector<std::string> lines;
@@ -125,6 +147,8 @@ void ContextRetriever::IndexFile(const std::string &file_path, const std::string
   // Split file into chunks of ~40 lines with 10 lines overlap
   const size_t chunk_size = 40;
   const size_t overlap = 10;
+
+  std::vector<CodeChunk> new_chunks;
 
   for (size_t i = 0; i < lines.size(); i += (chunk_size - overlap)) {
     size_t end = std::min(lines.size(), i + chunk_size);
@@ -142,17 +166,78 @@ void ContextRetriever::IndexFile(const std::string &file_path, const std::string
     chunk.embedding = ComputeEmbedding(chunk_text);
 
     if (!chunk.tokens.empty()) {
-      chunks.push_back(std::move(chunk));
+      new_chunks.push_back(std::move(chunk));
     }
 
     if (end >= lines.size()) break;
   }
 
-  RecomputeStats();
+  {
+    std::unique_lock lock(mtx);
+    for (auto &nc : new_chunks) {
+      chunks.push_back(std::move(nc));
+    }
+    RecomputeStats();
+  }
+}
+
+void ContextRetriever::IndexDirectory(const std::string &root_path, const std::vector<std::string> &allowed_extensions)
+{
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  if (!fs::exists(root_path, ec) || !fs::is_directory(root_path, ec)) return;
+
+  static const std::unordered_set<std::string> default_exts = {
+    ".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".hxx",
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".rs", ".go", ".php",
+    ".lua", ".rb", ".sh", ".md", ".toml", ".json", ".sql", ".um"
+  };
+
+  for (const auto &entry : fs::recursive_directory_iterator(root_path, fs::directory_options::skip_permission_denied, ec)) {
+    if (ec) break;
+
+    // Skip hidden dirs and build artifacts
+    if (entry.is_directory()) {
+      std::string dir_name = entry.path().filename().string();
+      if (!dir_name.empty() && dir_name[0] == '.') {
+        // Skip hidden directories like .git
+        continue;
+      }
+      if (dir_name == "build" || dir_name == "node_modules" || dir_name == "target" || dir_name == "dist") {
+        continue;
+      }
+    }
+
+    if (!entry.is_regular_file(ec)) continue;
+
+    // Check size limit (skip files > 1 MB)
+    auto fsize = entry.file_size(ec);
+    if (ec || fsize > 1024 * 1024 || fsize == 0) continue;
+
+    std::string ext = entry.path().extension().string();
+    for (char &c : ext) c = (char)std::tolower((unsigned char)c);
+
+    bool match_ext = false;
+    if (!allowed_extensions.empty()) {
+      for (const auto &ae : allowed_extensions) {
+        if (ext == ae) { match_ext = true; break; }
+      }
+    } else {
+      match_ext = (default_exts.find(ext) != default_exts.end());
+    }
+
+    if (!match_ext) continue;
+
+    auto raw_content = FS::ReadRawFileString(entry.path().string());
+    if (raw_content.has_value()) {
+      IndexFile(entry.path().string(), *raw_content);
+    }
+  }
 }
 
 void ContextRetriever::Clear()
 {
+  std::unique_lock lock(mtx);
   chunks.clear();
   doc_freqs.clear();
   avg_doc_len = 0.0;
@@ -178,8 +263,31 @@ void ContextRetriever::RecomputeStats()
   avg_doc_len = (double)total_tokens / (double)chunks.size();
 }
 
+std::vector<CodeChunk> ContextRetriever::GetChunks() const
+{
+  std::lock_guard lock(mtx);
+  return chunks;
+}
+
+size_t ContextRetriever::GetChunkCount() const
+{
+  std::lock_guard lock(mtx);
+  return chunks.size();
+}
+
+size_t ContextRetriever::GetIndexedFileCount() const
+{
+  std::lock_guard lock(mtx);
+  std::unordered_set<std::string> files;
+  for (const auto &c : chunks) {
+    files.insert(c.file_path);
+  }
+  return files.size();
+}
+
 std::vector<ScoredChunk> ContextRetriever::Query(const std::string &query_text, size_t top_k) const
 {
+  std::lock_guard lock(mtx);
   if (chunks.empty()) return {};
 
   auto query_tokens = Tokenize(query_text);
@@ -234,6 +342,7 @@ std::vector<ScoredChunk> ContextRetriever::Query(const std::string &query_text, 
 
 std::vector<ScoredChunk> ContextRetriever::QueryVector(const std::vector<float> &query_vec, size_t top_k) const
 {
+  std::lock_guard lock(mtx);
   if (chunks.empty() || query_vec.empty()) return {};
 
   std::vector<ScoredChunk> scored;
@@ -270,18 +379,17 @@ std::vector<ScoredChunk> ContextRetriever::QuerySemantic(const std::string &quer
 
 std::vector<ScoredChunk> ContextRetriever::QueryHybrid(const std::string &query_text, size_t top_k, double alpha) const
 {
-  if (chunks.empty()) return {};
-
-  auto bm25_results = Query(query_text, chunks.size());
+  auto bm25_results = Query(query_text, 100);
   auto q_vec = ComputeEmbedding(query_text);
 
-  std::unordered_map<const CodeChunk*, double> bm25_map;
+  std::lock_guard lock(mtx);
+  if (chunks.empty()) return {};
+
   double max_bm25 = 0.0;
   for (const auto &r : bm25_results) {
     max_bm25 = std::max(max_bm25, r.bm25_score);
   }
 
-  // Build lookup index by chunk pointer
   std::vector<ScoredChunk> hybrid_scored;
 
   for (const auto &chunk : chunks) {

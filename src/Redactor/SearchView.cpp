@@ -104,3 +104,37 @@ void SearchView::Execute(Buffer *buffer)
   }
   selected_result = -1;
 }
+
+void SearchView::ExecuteSemantic(const ContextRetriever &retriever)
+{
+  results.clear();
+  semantic_results.clear();
+  if (query.empty()) return;
+
+  semantic_results = retriever.QueryHybrid(query, 25, 0.6);
+  for (const auto &sc : semantic_results) {
+    // Extract first meaningful line
+    std::string preview = sc.chunk.content;
+    size_t first_non_empty = 0;
+    while (first_non_empty < preview.size() && (preview[first_non_empty] == '\n' || preview[first_non_empty] == ' ')) {
+      first_non_empty++;
+    }
+    size_t nl = preview.find('\n', first_non_empty);
+    std::string line_snippet = (nl != std::string::npos) ? preview.substr(first_non_empty, nl - first_non_empty) : preview.substr(first_non_empty);
+    if (line_snippet.size() > 80) {
+      line_snippet = line_snippet.substr(0, 77) + "...";
+    }
+
+    int match_pct = std::min(99, std::max(10, (int)(sc.score * 100.0)));
+    std::string display = "[" + std::to_string(match_pct) + "%] " + line_snippet;
+
+    results.push_back(SearchResult{
+      sc.chunk.file_path,
+      sc.chunk.start_line,
+      0,
+      display
+    });
+  }
+  selected_result = -1;
+}
+
