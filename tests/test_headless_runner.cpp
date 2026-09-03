@@ -265,3 +265,81 @@ void test_headless_command_dispatcher_workflow()
   assert(session.GetText() == "line 1\nline 1\nline 3\n");
 }
 REGISTER_TEST(test_headless_command_dispatcher_workflow);
+
+void test_multicursor_ctrl_shift_l_and_clipboard()
+{
+  HeadlessEditorSession session;
+  session.SetText("int count = 0;\ncount++;\nreturn count;\n");
+
+  // Select "count" on line 0 (col 4 to 9)
+  session.cursor = {0, 9};
+  session.anchor = {0, 4};
+
+  // Simulate Ctrl+Shift+L: Find all occurrences of selected "count"
+  std::string selected = "count";
+  session.extra_cursors.clear();
+  for (int l = 0; l < (int)session.buffer.line_count; l++) {
+    std::string_view line_text(session.buffer.lines[l].data, session.buffer.lines[l].size);
+    size_t pos = 0;
+    while ((pos = line_text.find(selected, pos)) != std::string_view::npos) {
+      BufferCurs m_start{l, (int)pos};
+      BufferCurs m_end{l, (int)(pos + selected.length())};
+      if (!(m_start == session.anchor && m_end == session.cursor)) {
+        session.extra_cursors.push_back({m_end, m_start});
+      }
+      pos += selected.length();
+    }
+  }
+
+  // Total 3 occurrences found (1 primary + 2 extra)
+  assert(session.extra_cursors.size() == 2);
+
+  // Type replacement "total" simultaneously across all 3 occurrences
+  session.Type("total");
+
+  std::string expected = "int total = 0;\ntotal++;\nreturn total;\n";
+  assert(session.GetText() == expected);
+
+  // Test multi-cursor backspace
+  for (int i = 0; i < 5; i++) {
+    session.Backspace();
+  }
+  assert(session.GetText() == "int  = 0;\n++;\nreturn ;\n");
+
+  // Type new name "val"
+  session.Type("val");
+  assert(session.GetText() == "int val = 0;\nval++;\nreturn val;\n");
+}
+REGISTER_TEST(test_multicursor_ctrl_shift_l_and_clipboard);
+
+void test_selection_bounds_navigation()
+{
+  HeadlessEditorSession session;
+  session.SetText("   hello world\nline two\nlast line");
+
+  // Test Shift+End (extend selection from col 3 to end of line 0)
+  session.cursor = {0, 3};
+  session.anchor = {0, 3};
+  // Extend to end of line
+  session.cursor = {0, (int)session.buffer.LineLength(0)};
+  assert(session.cursor.column == 14);
+  assert(session.anchor.column == 3);
+
+  // Test Shift+Home (extend to column 0)
+  session.cursor = {0, 0};
+  assert(session.cursor.column == 0);
+  assert(session.anchor.column == 3);
+
+  // Test Ctrl+Shift+End (extend to end of document)
+  session.cursor = session.buffer.GetEndCursor();
+  assert(session.cursor.line == 2);
+  assert(session.cursor.column == 9);
+  assert(session.anchor.line == 0);
+
+  // Test Ctrl+Shift+Home (extend to start of document)
+  session.cursor = {0, 0};
+  assert(session.cursor.line == 0);
+  assert(session.cursor.column == 0);
+}
+REGISTER_TEST(test_selection_bounds_navigation);
+

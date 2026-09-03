@@ -362,6 +362,12 @@ auto _EdCopy(Editor &editor) -> void
 static
 auto _EdCut(Editor &editor) -> void
 {
+  if (!editor.extra_cursors.empty()) {
+    _EdCopy(editor);
+    editor.Remove();
+    return;
+  }
+
   BufferRange range = {editor.cursor_a, editor.cursor_b};
   if (Buffer::CursorsEqual(editor.cursor_a, editor.cursor_b)) {
     range = editor.buffer.GetLineRange(editor.cursor_a.line);
@@ -750,19 +756,41 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         return true;
       } else if (event.key.key == SDLK_LEFT) {
         _EdStage(*this);
-        if (!extra_cursors.empty()) CollapseToSingleCursor();
-        _EdSkipWord(buffer, cursor_a, -1);
-        if (!this->is_selecting) {
-          cursor_b = cursor_a;
+        if (!extra_cursors.empty()) {
+          auto all = GetAllCursors();
+          for (auto &cp : all) {
+            _EdSkipWord(buffer, cp.active, -1);
+            if (!this->is_selecting) cp.anchor = cp.active;
+          }
+          cursor_a = all[0].active;
+          cursor_b = all[0].anchor;
+          extra_cursors.assign(all.begin() + 1, all.end());
+          MergeCursors();
+        } else {
+          _EdSkipWord(buffer, cursor_a, -1);
+          if (!this->is_selecting) {
+            cursor_b = cursor_a;
+          }
         }
         _EdFocusCursor(*this);
         return true;
       } else if (event.key.key == SDLK_RIGHT) {
         _EdStage(*this);
-        if (!extra_cursors.empty()) CollapseToSingleCursor();
-        _EdSkipWord(buffer, cursor_a, 1);
-        if (!this->is_selecting) {
-          cursor_b = cursor_a;
+        if (!extra_cursors.empty()) {
+          auto all = GetAllCursors();
+          for (auto &cp : all) {
+            _EdSkipWord(buffer, cp.active, 1);
+            if (!this->is_selecting) cp.anchor = cp.active;
+          }
+          cursor_a = all[0].active;
+          cursor_b = all[0].anchor;
+          extra_cursors.assign(all.begin() + 1, all.end());
+          MergeCursors();
+        } else {
+          _EdSkipWord(buffer, cursor_a, 1);
+          if (!this->is_selecting) {
+            cursor_b = cursor_a;
+          }
         }
         _EdFocusCursor(*this);
         return true;
@@ -934,21 +962,50 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       case SDLK_DOWN:      _EdStage(*this); MoveCursor( 0, 1); return true;
       case SDLK_HOME: {
         _EdStage(*this);
-        // Smart home: toggle between first non-whitespace and column 0
-        const char *line_data = buffer.lines[cursor_a.line].data;
-        int first_non_ws = 0;
-        while (first_non_ws < (int)buffer.lines[cursor_a.line].size &&
-               (line_data[first_non_ws] == ' ' || line_data[first_non_ws] == '\t'))
-          first_non_ws++;
-        cursor_a.column = (cursor_a.column != first_non_ws) ? first_non_ws : 0;
-        if (!is_selecting) cursor_b = cursor_a;
+        auto ApplyHome = [&](BufferCurs &ca, BufferCurs &cb) {
+          const char *line_data = buffer.lines[ca.line].data;
+          int first_non_ws = 0;
+          while (first_non_ws < (int)buffer.lines[ca.line].size &&
+                 (line_data[first_non_ws] == ' ' || line_data[first_non_ws] == '\t'))
+            first_non_ws++;
+          ca.column = (ca.column != first_non_ws) ? first_non_ws : 0;
+          if (!is_selecting) cb = ca;
+        };
+
+        if (!extra_cursors.empty()) {
+          auto all = GetAllCursors();
+          for (auto &cp : all) {
+            ApplyHome(cp.active, cp.anchor);
+          }
+          cursor_a = all[0].active;
+          cursor_b = all[0].anchor;
+          extra_cursors.assign(all.begin() + 1, all.end());
+          MergeCursors();
+        } else {
+          ApplyHome(cursor_a, cursor_b);
+        }
         _EdFocusCursor(*this);
         return true;
       }
       case SDLK_END: {
         _EdStage(*this);
-        cursor_a.column = buffer.LineLength(cursor_a.line);
-        if (!is_selecting) cursor_b = cursor_a;
+        auto ApplyEnd = [&](BufferCurs &ca, BufferCurs &cb) {
+          ca.column = buffer.LineLength(ca.line);
+          if (!is_selecting) cb = ca;
+        };
+
+        if (!extra_cursors.empty()) {
+          auto all = GetAllCursors();
+          for (auto &cp : all) {
+            ApplyEnd(cp.active, cp.anchor);
+          }
+          cursor_a = all[0].active;
+          cursor_b = all[0].anchor;
+          extra_cursors.assign(all.begin() + 1, all.end());
+          MergeCursors();
+        } else {
+          ApplyEnd(cursor_a, cursor_b);
+        }
         _EdFocusCursor(*this);
         return true;
       }
@@ -1279,10 +1336,21 @@ LspClient *Editor::GetLSP()
 void Editor::MoveCursor(I32 by_x, I32 by_y)
 {
   show_hover = false;
-  if (!extra_cursors.empty()) CollapseToSingleCursor();
-  cursor_a = buffer.MoveCursor(cursor_a, by_x, by_y);
-  if (!this->is_selecting) {
-    cursor_b = cursor_a;
+  if (!extra_cursors.empty()) {
+    auto all = GetAllCursors();
+    for (auto &cp : all) {
+      cp.active = buffer.MoveCursor(cp.active, by_x, by_y);
+      if (!this->is_selecting) cp.anchor = cp.active;
+    }
+    cursor_a = all[0].active;
+    cursor_b = all[0].anchor;
+    extra_cursors.assign(all.begin() + 1, all.end());
+    MergeCursors();
+  } else {
+    cursor_a = buffer.MoveCursor(cursor_a, by_x, by_y);
+    if (!this->is_selecting) {
+      cursor_b = cursor_a;
+    }
   }
   _EdFocusCursor(*this);
 }
