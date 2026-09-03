@@ -253,6 +253,7 @@ add_executable(unit_tests
   tests/test_headless_runner.cpp
   tests/test_plugins_and_settings.cpp
   tests/test_docking_and_design_system.cpp
+  tests/test_declarative_ui.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -260,6 +261,7 @@ add_executable(unit_tests
   src/Basics/CmdBuf.cpp
   src/Basics/MsgQue.cpp
   src/Basics/AsyncJobPool.cpp
+  src/UI/DeclarativeUi.cpp
   src/DAP/DapClient.cpp
   src/DAP/DapService.cpp
   src/Doctor/Doctor.cpp

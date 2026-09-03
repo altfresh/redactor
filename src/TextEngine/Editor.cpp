@@ -284,13 +284,70 @@ static
 auto _EdPaste(Editor &editor) -> void
 {
   char *clipboard = SDL_GetClipboardText();
-  editor.Insert(clipboard);
+  if (!editor.extra_cursors.empty()) {
+    std::string clip_str(clipboard);
+    // Split clipboard by newline
+    std::vector<std::string> lines;
+    size_t start = 0;
+    for (size_t i = 0; i <= clip_str.size(); i++) {
+      if (i == clip_str.size() || clip_str[i] == '\n') {
+        lines.push_back(clip_str.substr(start, i - start));
+        start = i + 1;
+      }
+    }
+    auto all = editor.GetAllCursors();
+    if (lines.size() == all.size()) {
+      // Distribute one line per cursor — use the multi-cursor Insert path
+      // Process in reverse document order
+      _EdStage(editor);
+      std::vector<CursorPair> updated(all.size());
+      for (int i = (int)all.size() - 1; i >= 0; i--) {
+        auto &cp = all[i];
+        if (!editor.buffer.CursorsEqual(cp.active, cp.anchor)) {
+          BufferRange sel = {cp.active, cp.anchor};
+          if (sel.from > sel.to) std::swap(sel.from, sel.to);
+          editor.cursor_a = sel.to; editor.cursor_b = sel.from;
+          _EdDo(editor, TxtAction{.type = TxtAction::Type::REMOVE, .range = sel, .txt = editor.buffer.GetRange(sel)});
+        } else {
+          editor.cursor_a = cp.active; editor.cursor_b = cp.active;
+        }
+        _EdDo(editor, TxtAction{.type = TxtAction::Type::INSERT, .range = {editor.cursor_a, editor.cursor_a}, .txt = lines[i]});
+        updated[i] = {editor.cursor_a, editor.cursor_a};
+      }
+      editor.cursor_a = updated[0].active; editor.cursor_b = updated[0].anchor;
+      editor.extra_cursors.assign(updated.begin() + 1, updated.end());
+      _EdInvalidateSrc(editor);
+      _EdFocusCursor(editor);
+    } else {
+      // Line count doesn't match cursor count — paste full text at every cursor
+      editor.Insert(clipboard);
+    }
+  } else {
+    editor.Insert(clipboard);
+  }
   SDL_free(clipboard);
 }
 
 static
 auto _EdCopy(Editor &editor) -> void
 {
+  if (!editor.extra_cursors.empty()) {
+    // Multi-cursor copy: collect text from all selections in document order
+    auto all = editor.GetAllCursors();
+    std::string combined;
+    for (size_t i = 0; i < all.size(); i++) {
+      BufferRange range = {all[i].active, all[i].anchor};
+      if (range.from > range.to) std::swap(range.from, range.to);
+      if (Buffer::CursorsEqual(all[i].active, all[i].anchor)) {
+        range = editor.buffer.GetLineRange(all[i].active.line);
+      }
+      if (i > 0) combined += '\n';
+      combined += editor.buffer.GetRange(range);
+    }
+    SDL_SetClipboardText(combined.c_str());
+    return;
+  }
+
   BufferRange range = {editor.cursor_a, editor.cursor_b};
   if (Buffer::CursorsEqual(editor.cursor_a, editor.cursor_b)) {
     range = editor.buffer.GetLineRange(editor.cursor_a.line);
@@ -312,8 +369,10 @@ auto _EdCut(Editor &editor) -> void
   SDL_SetClipboardText(data.c_str());
 
   TxtAction edit = {};
+  if (range.from > range.to) std::swap(range.from, range.to);
   edit.range = range;
   edit.type = TxtAction::Type::REMOVE;
+  edit.txt = data;
   _EdPerformEdit(editor, edit);
 }
 
@@ -766,6 +825,33 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         if (!is_selecting) cursor_b = cursor_a;
         _EdFocusCursor(*this);
         return true;
+      } else if (event.key.key == SDLK_L && (event.key.mod & SDL_KMOD_SHIFT)) {
+        // Ctrl+Shift+L: select all occurrences
+        _EdStage(*this);
+        if (buffer.CursorsEqual(cursor_a, cursor_b)) {
+          _EdSelectWordAt(buffer, cursor_a, cursor_b, cursor_a);
+        }
+        BufferRange sel = {cursor_b, cursor_a};
+        if (sel.from > sel.to) std::swap(sel.from, sel.to);
+        std::string selected = buffer.GetRange(sel);
+        if (!selected.empty()) {
+          extra_cursors.clear();
+          for (int l = 0; l < (int)buffer.line_count; l++) {
+            std::string_view line_text(buffer.lines[l].data, buffer.lines[l].size);
+            size_t pos = 0;
+            while ((pos = line_text.find(selected, pos)) != std::string_view::npos) {
+              BufferCurs match_start{l, (int)pos};
+              BufferCurs match_end{l, (int)(pos + selected.length())};
+              if (!(match_start == sel.from && match_end == sel.to)) {
+                extra_cursors.push_back({match_end, match_start});
+              }
+              pos += selected.length();
+            }
+          }
+          MergeCursors();
+        }
+        _EdFocusCursor(*this);
+        return true;
       } else if (event.key.key == SDLK_L) {
         _EdStage(*this);
         // If no existing line selection or cursor_b is not at a line start, start fresh
@@ -867,11 +953,14 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       case SDLK_DELETE: {
         _EdStage(*this);
         if (!buffer.CursorsEqual(cursor_a, cursor_b)) {
-          _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = {cursor_a, cursor_b}, .txt = {}});
+          BufferRange range = {cursor_a, cursor_b};
+          if (range.from > range.to) std::swap(range.from, range.to);
+          _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = range, .txt = buffer.GetRange(range)});
         } else {
           BufferCurs next = buffer.MoveCursor(cursor_a, 1, 0);
           if (!buffer.CursorsEqual(cursor_a, next)) {
-            _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = {cursor_a, next}, .txt = {}});
+            BufferRange range = {cursor_a, next};
+            _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = range, .txt = buffer.GetRange(range)});
           }
         }
         return true;
@@ -950,7 +1039,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
                 (prev_ch == '`' && next_ch == '`')) {
               _EdStage(*this);
               BufferRange pair_range = { { cursor_a.line, cursor_a.column - 1 }, { cursor_a.line, cursor_a.column + 1 } };
-              _EdDo(*this, TxtAction{ .type = TxtAction::Type::REMOVE, .range = pair_range, .txt = {} });
+              _EdDo(*this, TxtAction{ .type = TxtAction::Type::REMOVE, .range = pair_range, .txt = buffer.GetRange(pair_range) });
               return true;
             }
           }
@@ -1245,44 +1334,44 @@ void Editor::Insert(std::string_view text)
   ghost_pending = true;
 
   if (!extra_cursors.empty()) {
-    // Multi-cursor insert: apply in reverse document order
+    // Multi-cursor insert: apply in reverse document order via _EdDo for undo support
     auto all = GetAllCursors();
     _EdStage(*this);
+    std::vector<CursorPair> updated(all.size());
 
-    // Process bottom-to-top to preserve earlier positions
     for (int i = (int)all.size() - 1; i >= 0; i--) {
       auto &cp = all[i];
-      // Remove selection if any
       if (!buffer.CursorsEqual(cp.active, cp.anchor)) {
         BufferRange sel = {cp.active, cp.anchor};
         if (sel.from > sel.to) std::swap(sel.from, sel.to);
-        cp.active = buffer.Remove(sel);
-        cp.anchor = cp.active;
+        cursor_a = sel.to; cursor_b = sel.from;
+        _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = sel, .txt = buffer.GetRange(sel)});
+      } else {
+        cursor_a = cp.active; cursor_b = cp.active;
       }
-      // Insert text
-      cp.active = buffer.Insert(cp.active, std::string(text));
-      cp.anchor = cp.active;
+      _EdDo(*this, TxtAction{.type = TxtAction::Type::INSERT, .range = {cursor_a, cursor_a}, .txt = std::string(text)});
+      updated[i] = {cursor_a, cursor_a};
     }
 
-    // Rebuild primary + extra cursors from the modified list
-    cursor_a = all[0].active;
-    cursor_b = all[0].anchor;
-    extra_cursors.assign(all.begin() + 1, all.end());
+    cursor_a = updated[0].active; cursor_b = updated[0].anchor;
+    extra_cursors.assign(updated.begin() + 1, updated.end());
 
     _EdInvalidateSrc(*this);
     _EdFocusCursor(*this);
   } else {
     if (!buffer.CursorsEqual(cursor_a, cursor_b)) {
+      BufferRange sel = {cursor_a, cursor_b};
+      if (sel.from > sel.to) std::swap(sel.from, sel.to);
       _EdDo(*this, TxtAction{
         .type = TxtAction::Type::REMOVE,
-        .range = { cursor_a, cursor_b },
-        .txt = {}
+        .range = sel,
+        .txt = buffer.GetRange(sel)
       });
     }
 
     _EdDo(*this, TxtAction{
       .type = TxtAction::Type::INSERT,
-      .range = { cursor_a, cursor_b },
+      .range = { cursor_a, cursor_a },
       .txt = std::string(text)
     });
   }
@@ -1302,9 +1391,10 @@ void Editor::Remove()
   ghost_pending = true;
 
   if (!extra_cursors.empty()) {
-    // Multi-cursor remove: apply in reverse document order
+    // Multi-cursor remove: apply in reverse document order via _EdDo for undo support
     auto all = GetAllCursors();
     _EdStage(*this);
+    std::vector<CursorPair> updated(all.size());
 
     for (int i = (int)all.size() - 1; i >= 0; i--) {
       auto &cp = all[i];
@@ -1315,13 +1405,13 @@ void Editor::Remove()
         range = {cp.active, cp.anchor};
         if (range.from > range.to) std::swap(range.from, range.to);
       }
-      cp.active = buffer.Remove(range);
-      cp.anchor = cp.active;
+      cursor_a = range.to; cursor_b = range.from;
+      _EdDo(*this, TxtAction{.type = TxtAction::Type::REMOVE, .range = range, .txt = buffer.GetRange(range)});
+      updated[i] = {cursor_a, cursor_a};
     }
 
-    cursor_a = all[0].active;
-    cursor_b = all[0].anchor;
-    extra_cursors.assign(all.begin() + 1, all.end());
+    cursor_a = updated[0].active; cursor_b = updated[0].anchor;
+    extra_cursors.assign(updated.begin() + 1, updated.end());
 
     _EdInvalidateSrc(*this);
     _EdFocusCursor(*this);
@@ -1330,8 +1420,11 @@ void Editor::Remove()
     edit.type = TxtAction::Type::REMOVE;
     if (buffer.CursorsEqual(cursor_a, cursor_b))
       edit.range = buffer.CursorRemoveRange(cursor_a);
-    else
+    else {
       edit.range = {cursor_a, cursor_b};
+      if (edit.range.from > edit.range.to) std::swap(edit.range.from, edit.range.to);
+    }
+    edit.txt = buffer.GetRange(edit.range);
     _EdDo(*this, edit);
   }
 }
@@ -1578,10 +1671,12 @@ void Editor::AcceptCompletion(int index)
     BufferCurs from = {(int)comp.edit_start_line, (int)comp.edit_start_col};
     BufferCurs to   = {(int)comp.edit_end_line,   (int)comp.edit_end_col};
     if (!buffer.CursorsEqual(from, to)) {
+      BufferRange r = {from, to};
+      if (r.from > r.to) std::swap(r.from, r.to);
       _EdDo(*this, TxtAction{
         .type = TxtAction::Type::REMOVE,
-        .range = {from, to},
-        .txt = {}
+        .range = r,
+        .txt = buffer.GetRange(r)
       });
     }
     _EdDo(*this, TxtAction{
@@ -1595,10 +1690,11 @@ void Editor::AcceptCompletion(int index)
     int word_start = _EdWordStart(*this);
     BufferCurs from = {cursor_a.line, word_start};
     if (!buffer.CursorsEqual(from, cursor_a)) {
+      BufferRange r = {from, cursor_a};
       _EdDo(*this, TxtAction{
         .type = TxtAction::Type::REMOVE,
-        .range = {from, cursor_a},
-        .txt = {}
+        .range = r,
+        .txt = buffer.GetRange(r)
       });
     }
     _EdDo(*this, TxtAction{
@@ -1726,10 +1822,12 @@ void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
     BufferCurs from = { (int)edit.start_line, (int)edit.start_col };
     BufferCurs to = { (int)edit.end_line, (int)edit.end_col };
     if (!buffer.CursorsEqual(from, to)) {
+      BufferRange r = {from, to};
+      if (r.from > r.to) std::swap(r.from, r.to);
       _EdDo(*this, TxtAction{
         .type = TxtAction::Type::REMOVE,
-        .range = { from, to },
-        .txt = {}
+        .range = r,
+        .txt = buffer.GetRange(r)
       });
     }
     if (!edit.new_text.empty()) {
