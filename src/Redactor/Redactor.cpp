@@ -2103,6 +2103,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->search_view.path_focused = false;
     this->sqlite_view.db_path_focused = false;
     this->sqlite_view.query_focused = false;
+    this->sqlite_view.table_filter_focused = false;
     this->git.commit_input_active = false;
     this->search.buf.focused = false;
     this->search.replace_buf.focused = false;
@@ -2720,6 +2721,26 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       }
       if (event.key.key == SDLK_ESCAPE) {
         this->sqlite_view.query_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to sqlite table filter input when focused
+  if (this->sqlite_view.table_filter_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->sqlite_view.table_filter += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->sqlite_view.table_filter.empty()) {
+          this->sqlite_view.table_filter.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_ESCAPE) {
+        this->sqlite_view.table_filter_focused = false;
         return SDL_APP_CONTINUE;
       }
     }

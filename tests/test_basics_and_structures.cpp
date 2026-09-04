@@ -652,6 +652,37 @@ void test_sqlite_query_scratchpad_logic()
   assert(col_count == 3);
   sqlite3_finalize(stmt);
 
+  // 4. Create a VIEW and verify view detection
+  rc = sqlite3_exec(db, "CREATE VIEW active_users AS SELECT id, name FROM users;", nullptr, nullptr, &err);
+  assert(rc == SQLITE_OK);
+
+  rc = sqlite3_prepare_v2(db, "SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY type, name;", -1, &stmt, nullptr);
+  assert(rc == SQLITE_OK);
+  bool found_table = false;
+  bool found_view = false;
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    std::string type = (const char*)sqlite3_column_text(stmt, 0);
+    std::string name = (const char*)sqlite3_column_text(stmt, 1);
+    if (type == "table" && name == "users") found_table = true;
+    if (type == "view" && name == "active_users") found_view = true;
+  }
+  assert(found_table);
+  assert(found_view);
+  sqlite3_finalize(stmt);
+
+  // 5. Verify PRAGMA table_info detailed column flags: pk=1, notnull
+  rc = sqlite3_prepare_v2(db, "PRAGMA table_info(users);", -1, &stmt, nullptr);
+  assert(rc == SQLITE_OK);
+  // Row 0: id (pk=1)
+  assert(sqlite3_step(stmt) == SQLITE_ROW);
+  assert(std::string((const char*)sqlite3_column_text(stmt, 1)) == "id");
+  assert(sqlite3_column_int(stmt, 5) == 1); // pk
+  // Row 1: name
+  assert(sqlite3_step(stmt) == SQLITE_ROW);
+  assert(std::string((const char*)sqlite3_column_text(stmt, 1)) == "name");
+  assert(sqlite3_column_int(stmt, 5) == 0); // not pk
+  sqlite3_finalize(stmt);
+
   sqlite3_close(db);
 }
 REGISTER_TEST(test_sqlite_query_scratchpad_logic);

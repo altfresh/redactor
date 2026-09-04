@@ -7,6 +7,12 @@
 #include <cctype>
 #include <algorithm>
 
+static std::string ToLowerStr(std::string_view s) {
+  std::string res(s);
+  for (char &c : res) c = (char)std::tolower((unsigned char)c);
+  return res;
+}
+
 SqliteView::~SqliteView() {
   Disconnect();
 }
@@ -29,7 +35,7 @@ void SqliteView::Connect(const std::string &path) {
   
   db_path = path;
   LoadTables();
-  status_msg = "✓ Connected to " + path;
+  status_msg = "✓ Connected: " + std::to_string(tables.size()) + " tables/views found";
 }
 
 void SqliteView::Disconnect() {
@@ -38,29 +44,75 @@ void SqliteView::Disconnect() {
     db = nullptr;
   }
   tables.clear();
+  error_msg.clear();
+  status_msg.clear();
 }
 
 void SqliteView::LoadTables() {
   tables.clear();
   if (!db) return;
   
-  const char *sql = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name;";
-  sqlite3_stmt *stmt;
+  const char *sql = "SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name;";
+  sqlite3_stmt *stmt = nullptr;
   if (sqlite3_prepare_v2((sqlite3*)db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
     while (sqlite3_step(stmt) == SQLITE_ROW) {
-      const unsigned char *name = sqlite3_column_text(stmt, 0);
-      if (name) {
-        tables.push_back((const char *)name);
+      const unsigned char *type_txt = sqlite3_column_text(stmt, 0);
+      const unsigned char *name_txt = sqlite3_column_text(stmt, 1);
+      if (name_txt) {
+        SqliteTable tbl;
+        tbl.name = (const char*)name_txt;
+        tbl.is_view = (type_txt && std::string((const char*)type_txt) == "view");
+        tables.push_back(std::move(tbl));
       }
     }
     sqlite3_finalize(stmt);
   } else {
     error_msg = sqlite3_errmsg((sqlite3*)db);
+    return;
+  }
+
+  // Load row counts and column schemas
+  for (auto &table : tables) {
+    // 1. Row count (for tables)
+    if (!table.is_view) {
+      std::string count_sql = "SELECT COUNT(*) FROM \"" + table.name + "\";";
+      sqlite3_stmt *cnt_stmt = nullptr;
+      if (sqlite3_prepare_v2((sqlite3*)db, count_sql.c_str(), -1, &cnt_stmt, nullptr) == SQLITE_OK) {
+        if (sqlite3_step(cnt_stmt) == SQLITE_ROW) {
+          table.row_count = sqlite3_column_int(cnt_stmt, 0);
+        }
+        sqlite3_finalize(cnt_stmt);
+      }
+    }
+
+    // 2. Column schema via PRAGMA table_info
+    std::string pragma_sql = "PRAGMA table_info(\"" + table.name + "\");";
+    sqlite3_stmt *p_stmt = nullptr;
+    if (sqlite3_prepare_v2((sqlite3*)db, pragma_sql.c_str(), -1, &p_stmt, nullptr) == SQLITE_OK) {
+      while (sqlite3_step(p_stmt) == SQLITE_ROW) {
+        SqliteColumn col;
+        const unsigned char *cname = sqlite3_column_text(p_stmt, 1);
+        const unsigned char *ctype = sqlite3_column_text(p_stmt, 2);
+        int notnull = sqlite3_column_int(p_stmt, 3);
+        const unsigned char *dflt = sqlite3_column_text(p_stmt, 4);
+        int pk = sqlite3_column_int(p_stmt, 5);
+
+        if (cname) col.name = (const char*)cname;
+        if (ctype) col.type = (const char*)ctype;
+        col.not_null = (notnull != 0);
+        col.is_pk = (pk > 0);
+        if (dflt) col.default_val = (const char*)dflt;
+
+        table.columns.push_back(std::move(col));
+      }
+      sqlite3_finalize(p_stmt);
+    }
   }
 }
 
 void SqliteView::OpenNewQueryTab(Redactor &redactor, const std::string &initial_sql) {
-  std::string default_table = !tables.empty() ? tables[0] : "sqlite_master";
+  auto names = GetTableNames();
+  std::string default_table = !names.empty() ? names[0] : "sqlite_master";
   std::string sql = !initial_sql.empty() ? initial_sql :
     "-- SQLite Query Scratchpad\n"
     "-- Write SQL queries and press Ctrl+Enter to execute\n\n"
@@ -216,6 +268,7 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
   ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
   ui.BeginColumn();
   
+  // Database Path Input Row
   ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
   ui.BeginRow();
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
@@ -226,6 +279,7 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
     if (ui.IsClicked()) {
       db_path_focused = true;
       query_focused = false;
+      table_filter_focused = false;
     }
     ui.SetPadding(8, 4);
     if (db_path.empty() && !db_path_focused) {
@@ -238,6 +292,7 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
   
   ui.InsertGap(0, 4);
 
+  // Connect & Browse Buttons
   ui.BeginRow();
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
     if (Button(ui, "Connect")) {
@@ -247,8 +302,15 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
     if (Button(ui, "Browse...")) {
       redactor.OpenFileDialog();
     }
+    if (db) {
+      ui.InsertGap(6, 0);
+      if (Button(ui, "Disconnect")) {
+        Disconnect();
+      }
+    }
   ui.End();
   
+  // Error Banner
   if (!error_msg.empty()) {
     ui.InsertGap(0, 6);
     ui.BeginRow();
@@ -261,6 +323,7 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
     ui.InsertGap(0, 4);
   }
 
+  // Status Banner
   if (!status_msg.empty()) {
     ui.InsertGap(0, 6);
     ui.BeginRow();
@@ -274,49 +337,145 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
   }
   
   if (db) {
-    ui.InsertGap(0, 4);
+    ui.InsertGap(0, 6);
+
+    // New SQL Query Button
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
       if (Button(ui, "+ New SQL Query (Editor)")) {
         OpenNewQueryTab(redactor);
       }
     ui.End();
-    ui.InsertGap(0, 6);
+    ui.InsertGap(0, 8);
 
-    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-    ui.BeginColumn();
-      ui.MediaText("font.ui", "Tables:", 0xFFFFFFFF);
-      for (const auto &table : tables) {
-        if (Button(ui, table.c_str())) {
-          ExecuteQuery(redactor, "SELECT * FROM " + table + " LIMIT 1000;");
+    // Filter tables input
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetID("table_filter_input");
+      ui.SetColor(table_filter_focused ? 0x444444FF : 0x2A2A2AFF);
+      ui.SetBorder(table_filter_focused ? 0x6688CCFF : 0x444444FF);
+      if (ui.IsHovered()) ui.SetColor(0x353535FF);
+      if (ui.IsClicked()) {
+        table_filter_focused = true;
+        db_path_focused = false;
+        query_focused = false;
+      }
+      ui.SetPadding(6, 4);
+      if (table_filter.empty() && !table_filter_focused) {
+        ui.MediaText("font.ui", "Filter tables & views...", 0x888888FF);
+      } else {
+        std::string filter_display = table_filter + (table_filter_focused ? "|" : "");
+        ui.MediaText("font.ui", filter_display.c_str(), 0xFFFFFFFF);
+      }
+      if (!table_filter.empty()) {
+        ui.Spring(1);
+        if (Button(ui, "x")) {
+          table_filter.clear();
         }
       }
-      
-      ui.InsertGap(0, 8);
-      ui.MediaText("font.ui", "SQL Query:", 0xCCCCCCFF);
-      ui.InsertGap(0, 4);
-      ui.BeginColumn();
-        ui.SetDims(ui.DimProp(1.0f), ui.DimPx(80));
-        ui.SetID("query_input");
-        ui.SetColor(query_focused ? 0x2A2A2AFF : 0x222222FF);
-        ui.SetBorder(query_focused ? 0x6688CCFF : 0x444444FF);
-        if (ui.IsHovered()) ui.SetColor(0x333333FF);
-        if (ui.IsClicked()) {
-          query_focused = true;
-          db_path_focused = false;
+    ui.End();
+    ui.InsertGap(0, 6);
+
+    // Section Header
+    ui.BeginRow();
+      std::string tbl_hdr = "Objects (" + std::to_string(tables.size()) + "):";
+      ui.MediaText("font.ui", tbl_hdr.c_str(), 0xAAAAAAFF);
+      ui.Spring(1);
+      if (Button(ui, "Refresh")) {
+        LoadTables();
+      }
+    ui.End();
+    ui.InsertGap(0, 4);
+
+    // Scrollable Table & Column Tree Container
+    std::string lower_filter = ToLowerStr(table_filter);
+
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+      ui.SetID("SqliteTableTree");
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+      ui.SetInteractive(false);
+
+      for (size_t t_idx = 0; t_idx < tables.size(); t_idx++) {
+        auto &table = tables[t_idx];
+        if (!lower_filter.empty() && ToLowerStr(table.name).find(lower_filter) == std::string::npos) {
+          continue;
         }
-        ui.SetPadding(8, 8);
-        if (query.empty() && !query_focused) {
-          ui.MediaText("font.ui", "Enter SQL query...", 0x888888FF);
-        } else {
-          std::string display_text = query + (query_focused ? "|" : "");
-          ui.MediaText("font.ui", display_text.c_str(), 0xFFFFFFFF);
+
+        // Table Header Row
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.SetPadding(2, 2);
+          ui.SetPointerCursor();
+          if (ui.IsHovered()) ui.SetColor(0x2E3440FF);
+
+          // Chevron expand/collapse button
+          std::string chev_id = "chev_" + table.name;
+          std::string chev_text = table.expanded ? "v " : "> ";
+          ui.SetID(chev_id.c_str());
+          if (ui.IsClicked()) {
+            table.expanded = !table.expanded;
+          }
+          ui.MediaText("font.ui", chev_text.c_str(), 0x888888FF);
+
+          // Table / View Badge
+          if (table.is_view) {
+            ui.MediaText("font.ui", "[VIEW] ", 0xBB9AF7FF);
+          } else {
+            ui.MediaText("font.ui", "[TBL] ", 0x7AA2F7FF);
+          }
+
+          // Table Name Button (clicks to query top 1000)
+          std::string tbl_btn_id = "tbl_" + table.name;
+          if (Button(ui, tbl_btn_id.c_str())) {
+            ExecuteQuery(redactor, "SELECT * FROM \"" + table.name + "\" LIMIT 1000;");
+          }
+          ui.MediaText("font.ui", table.name.c_str(), 0xEEEEEEFF);
+
+          // Row Count Tag
+          if (table.row_count >= 0) {
+            std::string cnt_str = " (" + std::to_string(table.row_count) + ")";
+            ui.MediaText("font.ui", cnt_str.c_str(), 0x888888FF);
+          }
+        ui.End();
+
+        // Columns List (when expanded)
+        if (table.expanded) {
+          for (const auto &col : table.columns) {
+            ui.BeginRow();
+              ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+              ui.SetPadding(2, 1);
+              ui.InsertGap(20, 0); // Indent for column
+              
+              // Column name
+              ui.MediaText("font.ui", col.name.c_str(), 0xDDDDDDFF);
+              ui.InsertGap(6, 0);
+              
+              // Column type
+              ui.MediaText("font.ui", col.type.c_str(), 0x7DCFFFFF);
+              
+              // PK badge
+              if (col.is_pk) {
+                ui.InsertGap(4, 0);
+                ui.MediaText("font.ui", "[PK]", 0xE0AF68FF);
+              }
+              
+              // Not Null badge
+              if (col.not_null) {
+                ui.InsertGap(4, 0);
+                ui.MediaText("font.ui", "[NN]", 0x7AA2F7FF);
+              }
+
+              // Default value
+              if (!col.default_val.empty()) {
+                ui.InsertGap(4, 0);
+                std::string def_text = "=" + col.default_val;
+                ui.MediaText("font.ui", def_text.c_str(), 0x666666FF);
+              }
+            ui.End();
+          }
         }
-      ui.End();
-      ui.InsertGap(0, 6);
-      
-      if (Button(ui, "Execute Query")) {
-        ExecuteQuery(redactor, query);
+        ui.InsertGap(0, 2);
       }
     ui.End();
   }
