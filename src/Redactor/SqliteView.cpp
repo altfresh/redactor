@@ -126,6 +126,54 @@ void SqliteView::OpenNewQueryTab(Redactor &redactor, const std::string &initial_
   redactor.editor_controller.selected_editor = redactor.editor_controller.editors.size() - 1;
 }
 
+void SqliteView::InsertTemplateForTable(Redactor &redactor, const SqliteTable &table) {
+  std::string cols;
+  std::string vals;
+  for (const auto &c : table.columns) {
+    if (c.is_pk && c.type.find("INT") != std::string::npos) {
+      continue; // Skip autoincrement integer PK
+    }
+    if (!cols.empty()) {
+      cols += ", ";
+      vals += ", ";
+    }
+    cols += "\"" + c.name + "\"";
+    if (c.type.find("INT") != std::string::npos || c.type.find("REAL") != std::string::npos || c.type.find("NUM") != std::string::npos || c.type.find("FLOA") != std::string::npos || c.type.find("DOUB") != std::string::npos) {
+      vals += "0";
+    } else {
+      vals += "'value'";
+    }
+  }
+
+  std::string sql = "INSERT INTO \"" + table.name + "\" (" + cols + ")\nVALUES (" + vals + ");\n";
+
+  Editor *editor = redactor.GetEditor();
+  if (editor && editor->file_target.filename == "query.sql") {
+    editor->buffer.Insert(editor->buffer.GetEndCursor(), "\n" + sql);
+    editor->cursor_a = editor->buffer.GetEndCursor();
+    editor->cursor_b = editor->cursor_a;
+    editor->CenterScrollToCursor();
+    editor->Focus();
+  } else {
+    OpenNewQueryTab(redactor, "-- Insert Template for " + table.name + "\n" + sql);
+  }
+}
+
+void SqliteView::CountRowsForTable(SqliteTable &table) {
+  if (!db) return;
+  std::string sql = "SELECT COUNT(*) FROM \"" + table.name + "\";";
+  sqlite3_stmt *stmt = nullptr;
+  if (sqlite3_prepare_v2((sqlite3*)db, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+      table.row_count = sqlite3_column_int(stmt, 0);
+      status_msg = "✓ Table \"" + table.name + "\" has " + std::to_string(table.row_count) + " rows";
+    }
+    sqlite3_finalize(stmt);
+  } else {
+    error_msg = sqlite3_errmsg((sqlite3*)db);
+  }
+}
+
 void SqliteView::ExecuteActiveEditorQuery(Redactor &redactor) {
   if (!db) {
     redactor.layout.show_sidebar = true;
@@ -441,6 +489,40 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
 
         // Columns List (when expanded)
         if (table.expanded) {
+          // Table Quick Actions Bar
+          ui.BeginRow();
+            ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+            ui.SetPadding(2, 2);
+            ui.InsertGap(18, 0);
+
+            if (Button(ui, ("sel_" + table.name).c_str())) {
+              ExecuteQuery(redactor, "SELECT * FROM \"" + table.name + "\" LIMIT 100;");
+            }
+            ui.MediaText("font.ui", "Select 100", 0x7AA2F7FF);
+            ui.InsertGap(6, 0);
+
+            if (Button(ui, ("sch_" + table.name).c_str())) {
+              ExecuteQuery(redactor, "PRAGMA table_info(\"" + table.name + "\");");
+            }
+            ui.MediaText("font.ui", "Schema", 0xE0AF68FF);
+            ui.InsertGap(6, 0);
+
+            if (!table.is_view) {
+              if (Button(ui, ("ins_" + table.name).c_str())) {
+                InsertTemplateForTable(redactor, table);
+              }
+              ui.MediaText("font.ui", "Insert", 0x9ECE6AFF);
+              ui.InsertGap(6, 0);
+            }
+
+            if (Button(ui, ("cnt_" + table.name).c_str())) {
+              CountRowsForTable(table);
+            }
+            ui.MediaText("font.ui", "Count", 0xBB9AF7FF);
+          ui.End();
+
+          ui.InsertGap(0, 4);
+
           for (const auto &col : table.columns) {
             ui.BeginRow();
               ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());

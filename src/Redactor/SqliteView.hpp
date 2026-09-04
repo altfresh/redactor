@@ -44,6 +44,10 @@ struct SqliteView {
   void LoadTables();
   void ExecuteQuery(Redactor &redactor, const std::string &query);
   
+  // Table Quick Actions
+  void InsertTemplateForTable(Redactor &redactor, const SqliteTable &table);
+  void CountRowsForTable(SqliteTable &table);
+
   // Reusing Redactor Text Engine for SQL
   void OpenNewQueryTab(Redactor &redactor, const std::string &initial_sql = "");
   void ExecuteActiveEditorQuery(Redactor &redactor);

@@ -683,6 +683,22 @@ void test_sqlite_query_scratchpad_logic()
   assert(sqlite3_column_int(stmt, 5) == 0); // not pk
   sqlite3_finalize(stmt);
 
+  // 6. Test quick action query formulations:
+  // a) Select 100
+  std::string q_select = "SELECT * FROM \"users\" LIMIT 100;";
+  rc = sqlite3_prepare_v2(db, q_select.c_str(), -1, &stmt, nullptr);
+  assert(rc == SQLITE_OK);
+  assert(sqlite3_column_count(stmt) == 3);
+  sqlite3_finalize(stmt);
+
+  // b) Count
+  std::string q_count = "SELECT COUNT(*) FROM \"users\";";
+  rc = sqlite3_prepare_v2(db, q_count.c_str(), -1, &stmt, nullptr);
+  assert(rc == SQLITE_OK);
+  assert(sqlite3_step(stmt) == SQLITE_ROW);
+  assert(sqlite3_column_int(stmt, 0) == 1);
+  sqlite3_finalize(stmt);
+
   sqlite3_close(db);
 }
 REGISTER_TEST(test_sqlite_query_scratchpad_logic);
