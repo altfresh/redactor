@@ -37,6 +37,12 @@ struct SqliteView {
   bool query_focused = false;
   bool table_filter_focused = false;
   
+  // Tab Management & Result Export
+  bool reuse_result_tab = true;
+  std::string last_result_csv;
+  std::string last_result_json;
+  std::string last_result_table;
+
   ~SqliteView();
   void Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res);
   void Connect(const std::string &path);
@@ -47,6 +53,10 @@ struct SqliteView {
   // Table Quick Actions
   void InsertTemplateForTable(Redactor &redactor, const SqliteTable &table);
   void CountRowsForTable(SqliteTable &table);
+
+  // Result Export
+  bool ExportLastResultToCsv(const std::string &filepath);
+  bool ExportLastResultToJson(const std::string &filepath);
 
   // Reusing Redactor Text Engine for SQL
   void OpenNewQueryTab(Redactor &redactor, const std::string &initial_sql = "");

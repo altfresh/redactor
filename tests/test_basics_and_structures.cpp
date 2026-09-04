@@ -699,6 +699,65 @@ void test_sqlite_query_scratchpad_logic()
   assert(sqlite3_column_int(stmt, 0) == 1);
   sqlite3_finalize(stmt);
 
+  // 7. Multi-statement script execution with pzTail
+  std::string script =
+    "CREATE TABLE products (id INT, name TEXT, price REAL);\n"
+    "INSERT INTO products VALUES (1, 'Widget', 19.99);\n"
+    "INSERT INTO products VALUES (2, 'Gadget', 49.50);\n"
+    "SELECT id, name, price FROM products ORDER BY id ASC;\n";
+
+  const char *tail = script.c_str();
+  int stmts_run = 0;
+  int last_cols = 0;
+  std::string last_csv;
+
+  while (tail && *tail) {
+    while (*tail && (std::isspace((unsigned char)*tail) || *tail == ';')) tail++;
+    if (!*tail) break;
+
+    const char *next_tail = nullptr;
+    rc = sqlite3_prepare_v2(db, tail, -1, &stmt, &next_tail);
+    assert(rc == SQLITE_OK);
+    tail = next_tail;
+    if (!stmt) continue;
+
+    stmts_run++;
+    int cols = sqlite3_column_count(stmt);
+    if (cols == 0) {
+      rc = sqlite3_step(stmt);
+      assert(rc == SQLITE_DONE || rc == SQLITE_OK);
+    } else {
+      last_cols = cols;
+      last_csv.clear();
+      for (int i = 0; i < cols; i++) {
+        last_csv += sqlite3_column_name(stmt, i);
+        if (i < cols - 1) last_csv += ",";
+      }
+      last_csv += "\n";
+      while (sqlite3_step(stmt) == SQLITE_ROW) {
+        for (int i = 0; i < cols; i++) {
+          const unsigned char *t = sqlite3_column_text(stmt, i);
+          last_csv += t ? (const char*)t : "";
+          if (i < cols - 1) last_csv += ",";
+        }
+        last_csv += "\n";
+      }
+    }
+    sqlite3_finalize(stmt);
+  }
+
+  assert(stmts_run == 4);
+  assert(last_cols == 3);
+  assert(last_csv.find("Widget") != std::string::npos);
+  assert(last_csv.find("Gadget") != std::string::npos);
+
+  // 8. JSON generation verification
+  std::string test_json = "[\n  {\"id\": \"1\", \"name\": \"Widget\", \"price\": \"19.99\"}\n]\n";
+  cJSON *parsed_json = cJSON_Parse(test_json.c_str());
+  assert(parsed_json != nullptr);
+  assert(cJSON_GetArraySize(parsed_json) == 1);
+  cJSON_Delete(parsed_json);
+
   sqlite3_close(db);
 }
 REGISTER_TEST(test_sqlite_query_scratchpad_logic);

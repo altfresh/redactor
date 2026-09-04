@@ -846,5 +846,29 @@ void RegisterBuiltinCommands(Redactor &redactor)
       return true;
     }
   });
+
+  reg.Register({
+    .id = "workbench.action.sqlite.exportCsv",
+    .title = "SQLite: Export Query Results as CSV",
+    .category = "Database",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      std::string tbl = ctx.redactor.sqlite_view.last_result_table;
+      std::string out = "query_result_" + (tbl.empty() ? "data" : tbl) + ".csv";
+      return ctx.redactor.sqlite_view.ExportLastResultToCsv(out);
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.sqlite.exportJson",
+    .title = "SQLite: Export Query Results as JSON",
+    .category = "Database",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      std::string tbl = ctx.redactor.sqlite_view.last_result_table;
+      std::string out = "query_result_" + (tbl.empty() ? "data" : tbl) + ".json";
+      return ctx.redactor.sqlite_view.ExportLastResultToJson(out);
+    }
+  });
 }
 
