@@ -7,6 +7,8 @@
 #include <cctype>
 #include <algorithm>
 #include <fstream>
+#include <SDL3/SDL_clipboard.h>
+#include <SDL3/SDL_timer.h>
 
 static std::string ToLowerStr(std::string_view s) {
   std::string res(s);
@@ -35,6 +37,17 @@ void SqliteView::Connect(const std::string &path) {
   }
   
   db_path = path;
+
+  // Add to recent databases
+  auto it = std::find(recent_dbs.begin(), recent_dbs.end(), path);
+  if (it != recent_dbs.end()) {
+    recent_dbs.erase(it);
+  }
+  recent_dbs.insert(recent_dbs.begin(), path);
+  if (recent_dbs.size() > 5) {
+    recent_dbs.pop_back();
+  }
+
   LoadTables();
   status_msg = "✓ Connected: " + std::to_string(tables.size()) + " tables/views found";
 }
@@ -56,16 +69,18 @@ void SqliteView::LoadTables() {
   tables.clear();
   if (!db) return;
   
-  const char *sql = "SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name;";
+  const char *sql = "SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name;";
   sqlite3_stmt *stmt = nullptr;
   if (sqlite3_prepare_v2((sqlite3*)db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
     while (sqlite3_step(stmt) == SQLITE_ROW) {
       const unsigned char *type_txt = sqlite3_column_text(stmt, 0);
       const unsigned char *name_txt = sqlite3_column_text(stmt, 1);
+      const unsigned char *sql_txt  = sqlite3_column_text(stmt, 2);
       if (name_txt) {
         SqliteTable tbl;
         tbl.name = (const char*)name_txt;
         tbl.is_view = (type_txt && std::string((const char*)type_txt) == "view");
+        if (sql_txt) tbl.ddl_sql = (const char*)sql_txt;
         tables.push_back(std::move(tbl));
       }
     }
@@ -75,7 +90,7 @@ void SqliteView::LoadTables() {
     return;
   }
 
-  // Load row counts and column schemas
+  // Load row counts, column schemas, foreign keys, and indexes
   for (auto &table : tables) {
     // 1. Row count (for tables)
     if (!table.is_view) {
@@ -110,6 +125,61 @@ void SqliteView::LoadTables() {
         table.columns.push_back(std::move(col));
       }
       sqlite3_finalize(p_stmt);
+    }
+
+    // 3. Foreign Keys via PRAGMA foreign_key_list
+    std::string fk_sql = "PRAGMA foreign_key_list(\"" + table.name + "\");";
+    sqlite3_stmt *fk_stmt = nullptr;
+    if (sqlite3_prepare_v2((sqlite3*)db, fk_sql.c_str(), -1, &fk_stmt, nullptr) == SQLITE_OK) {
+      while (sqlite3_step(fk_stmt) == SQLITE_ROW) {
+        const unsigned char *to_tbl = sqlite3_column_text(fk_stmt, 2);
+        const unsigned char *from_c = sqlite3_column_text(fk_stmt, 3);
+        const unsigned char *to_c   = sqlite3_column_text(fk_stmt, 4);
+        if (from_c && to_tbl) {
+          SqliteForeignKey fk;
+          fk.from_col = (const char*)from_c;
+          fk.to_table = (const char*)to_tbl;
+          fk.to_col   = to_c ? (const char*)to_c : "";
+          table.foreign_keys.push_back(fk);
+          for (auto &c : table.columns) {
+            if (c.name == fk.from_col) {
+              c.fk_target = fk.to_table + (fk.to_col.empty() ? "" : ("(" + fk.to_col + ")"));
+              break;
+            }
+          }
+        }
+      }
+      sqlite3_finalize(fk_stmt);
+    }
+
+    // 4. Indexes via PRAGMA index_list
+    std::string idx_sql = "PRAGMA index_list(\"" + table.name + "\");";
+    sqlite3_stmt *idx_stmt = nullptr;
+    if (sqlite3_prepare_v2((sqlite3*)db, idx_sql.c_str(), -1, &idx_stmt, nullptr) == SQLITE_OK) {
+      while (sqlite3_step(idx_stmt) == SQLITE_ROW) {
+        const unsigned char *iname = sqlite3_column_text(idx_stmt, 1);
+        int uniq = sqlite3_column_int(idx_stmt, 2);
+        if (iname) {
+          SqliteIndex index;
+          index.name = (const char*)iname;
+          index.is_unique = (uniq != 0);
+
+          // Get columns in this index via PRAGMA index_info
+          std::string info_sql = "PRAGMA index_info(\"" + index.name + "\");";
+          sqlite3_stmt *info_stmt = nullptr;
+          if (sqlite3_prepare_v2((sqlite3*)db, info_sql.c_str(), -1, &info_stmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(info_stmt) == SQLITE_ROW) {
+              const unsigned char *col_name = sqlite3_column_text(info_stmt, 2);
+              if (col_name) {
+                index.columns.push_back((const char*)col_name);
+              }
+            }
+            sqlite3_finalize(info_stmt);
+          }
+          table.indexes.push_back(std::move(index));
+        }
+      }
+      sqlite3_finalize(idx_stmt);
     }
   }
 }
@@ -176,6 +246,72 @@ void SqliteView::CountRowsForTable(SqliteTable &table) {
   } else {
     error_msg = sqlite3_errmsg((sqlite3*)db);
   }
+}
+
+void SqliteView::CopyTableDdl(Redactor &redactor, const SqliteTable &table) {
+  if (table.ddl_sql.empty()) {
+    error_msg = "No DDL found for \"" + table.name + "\"";
+    return;
+  }
+  std::string full_ddl = table.ddl_sql + ";\n";
+  SDL_SetClipboardText(full_ddl.c_str());
+
+  // Also insert or append to query.sql editor
+  Editor *editor = redactor.GetEditor();
+  if (editor && editor->file_target.filename == "query.sql") {
+    editor->buffer.Insert(editor->buffer.GetEndCursor(), "\n-- DDL for " + table.name + "\n" + full_ddl);
+    editor->cursor_a = editor->buffer.GetEndCursor();
+    editor->cursor_b = editor->cursor_a;
+    editor->CenterScrollToCursor();
+    editor->Focus();
+  } else {
+    OpenNewQueryTab(redactor, "-- DDL for " + table.name + "\n" + full_ddl);
+  }
+  status_msg = "✓ Copied DDL for \"" + table.name + "\" to clipboard";
+}
+
+void SqliteView::ExportTableData(Redactor &redactor, const SqliteTable &table, bool is_json) {
+  ExecuteQuery(redactor, "SELECT * FROM \"" + table.name + "\";");
+  std::string out_path = (db_path.empty() ? "export" : db_path) + "_" + table.name + (is_json ? ".json" : ".csv");
+  if (is_json) {
+    ExportLastResultToJson(out_path);
+  } else {
+    ExportLastResultToCsv(out_path);
+  }
+}
+
+void SqliteView::RefreshDiscoveredDatabases(Redactor &redactor) {
+  uint64_t now = SDL_GetTicks();
+  if (now - last_discovery_time < 2000 && !discovered_dbs.empty()) return;
+  last_discovery_time = now;
+
+  std::vector<std::string> found;
+  auto check_file = [&](const std::filesystem::path &p) {
+    std::string ext = p.extension().string();
+    for (char &c : ext) c = (char)std::tolower((unsigned char)c);
+    if (ext == ".db" || ext == ".sqlite" || ext == ".sqlite3") {
+      std::string path_str = p.string();
+      if (std::find(found.begin(), found.end(), path_str) == found.end()) {
+        found.push_back(path_str);
+      }
+    }
+  };
+
+  if (redactor.file_tree.has_value()) {
+    for (const auto &node : redactor.file_tree->nodes) {
+      if (!node.is_directory) {
+        check_file(node.path);
+      }
+    }
+  } else {
+    std::error_code ec;
+    for (const auto &entry : std::filesystem::directory_iterator(".", ec)) {
+      if (entry.is_regular_file()) {
+        check_file(entry.path());
+      }
+    }
+  }
+  discovered_dbs = std::move(found);
 }
 
 void SqliteView::ExecuteActiveEditorQuery(Redactor &redactor) {
@@ -404,6 +540,25 @@ void SqliteView::ExecuteQuery(Redactor &redactor, const std::string &query_text)
   } else {
     status_msg = "✓ " + std::to_string(statements_executed) + " statement(s) executed (" + std::to_string(total_rows_affected) + " rows affected in " + time_str + " ms)";
   }
+
+  // Record in query_history
+  SqliteHistoryEntry hist;
+  hist.sql = query;
+  hist.duration_ms = ms;
+  hist.rows = has_select ? last_select_rows : total_rows_affected;
+  hist.success = error_msg.empty();
+
+  auto now_tp = std::chrono::system_clock::now();
+  auto now_c = std::chrono::system_clock::to_time_t(now_tp);
+  char tbuf[32];
+  if (struct tm *tm_info = std::localtime(&now_c)) {
+    std::strftime(tbuf, sizeof(tbuf), "%H:%M:%S", tm_info);
+    hist.timestamp = tbuf;
+  }
+  query_history.insert(query_history.begin(), std::move(hist));
+  if (query_history.size() > 50) {
+    query_history.pop_back();
+  }
 }
 
 bool SqliteView::ExportLastResultToCsv(const std::string &filepath) {
@@ -510,6 +665,47 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
     ui.End();
     ui.InsertGap(0, 4);
   }
+
+  if (!db) {
+    RefreshDiscoveredDatabases(redactor);
+    if (!discovered_dbs.empty()) {
+      ui.InsertGap(0, 8);
+      ui.MediaText("font.ui", "Discovered in Workspace:", 0xAAAAAAFF);
+      ui.InsertGap(0, 4);
+      for (const auto &disc_path : discovered_dbs) {
+        std::string filename = std::filesystem::path(disc_path).filename().string();
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          std::string disc_btn = "disc_" + disc_path;
+          if (Button(ui, disc_btn.c_str())) {
+            Connect(disc_path);
+          }
+          ui.MediaText("font.ui", ("📁 " + filename).c_str(), 0x7AA2F7FF);
+        ui.End();
+        ui.InsertGap(0, 2);
+      }
+    }
+
+    if (!recent_dbs.empty()) {
+      ui.InsertGap(0, 8);
+      ui.MediaText("font.ui", "Recent Databases:", 0xAAAAAAFF);
+      ui.InsertGap(0, 4);
+      for (const auto &rec_path : recent_dbs) {
+        std::string filename = std::filesystem::path(rec_path).filename().string();
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          std::string rec_btn = "rec_" + rec_path;
+          if (Button(ui, rec_btn.c_str())) {
+            Connect(rec_path);
+          }
+          ui.MediaText("font.ui", filename.c_str(), 0xBB9AF7FF);
+          ui.InsertGap(6, 0);
+          ui.MediaText("font.ui", rec_path.c_str(), 0x666666FF);
+        ui.End();
+        ui.InsertGap(0, 2);
+      }
+    }
+  }
   
   if (db) {
     ui.InsertGap(0, 6);
@@ -545,6 +741,73 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
         }
       ui.End();
       ui.InsertGap(0, 6);
+    }
+
+    // Query History Section
+    if (!query_history.empty()) {
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPointerCursor();
+        std::string hist_chev = history_expanded ? "v " : "> ";
+        std::string hist_hdr = hist_chev + "Recent Queries (" + std::to_string(query_history.size()) + ")";
+        if (Button(ui, "toggle_hist")) {
+          history_expanded = !history_expanded;
+        }
+        ui.MediaText("font.ui", hist_hdr.c_str(), 0xAAAAAAFF);
+        ui.Spring(1);
+        if (history_expanded && Button(ui, "Clear")) {
+          query_history.clear();
+        }
+      ui.End();
+      ui.InsertGap(0, 4);
+
+      if (history_expanded) {
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          for (size_t h_idx = 0; h_idx < std::min(query_history.size(), (size_t)8); h_idx++) {
+            const auto &h = query_history[h_idx];
+            ui.BeginRow();
+              ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+              ui.SetPadding(2, 2);
+              if (h.success) {
+                ui.MediaText("font.ui", "✓ ", 0x73D216FF);
+              } else {
+                ui.MediaText("font.ui", "✗ ", 0xFF6666FF);
+              }
+              // Quick Run button
+              std::string run_btn_id = "hrun_" + std::to_string(h_idx);
+              if (Button(ui, run_btn_id.c_str())) {
+                ExecuteQuery(redactor, h.sql);
+              }
+              ui.MediaText("font.ui", "▶ ", 0x7AA2F7FF);
+              
+              // Click to load into editor
+              std::string load_btn_id = "hload_" + std::to_string(h_idx);
+              if (Button(ui, load_btn_id.c_str())) {
+                Editor *ed = redactor.GetEditor();
+                if (ed && ed->file_target.filename == "query.sql") {
+                  ed->buffer.Remove(ed->buffer.GetWholeRange());
+                  ed->buffer.Insert({0, 0}, h.sql);
+                  ed->Focus();
+                } else {
+                  OpenNewQueryTab(redactor, h.sql);
+                }
+              }
+              std::string preview = h.sql;
+              std::replace(preview.begin(), preview.end(), '\n', ' ');
+              if (preview.size() > 22) preview = preview.substr(0, 22) + "...";
+              ui.MediaText("font.ui", preview.c_str(), 0xDDDDDDFF);
+              
+              ui.Spring(1);
+              char dur_str[16];
+              snprintf(dur_str, sizeof(dur_str), "%.1fms", h.duration_ms);
+              ui.MediaText("font.ui", dur_str, 0x666666FF);
+            ui.End();
+            ui.InsertGap(0, 1);
+          }
+        ui.End();
+        ui.InsertGap(0, 4);
+      }
     }
 
     // Filter tables input
@@ -666,6 +929,20 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
               ui.InsertGap(6, 0);
             }
 
+            if (Button(ui, ("ddl_" + table.name).c_str())) {
+              CopyTableDdl(redactor, table);
+            }
+            ui.MediaText("font.ui", "DDL", 0x7DCFFFFF);
+            ui.InsertGap(6, 0);
+
+            if (!table.is_view) {
+              if (Button(ui, ("exp_" + table.name).c_str())) {
+                ExportTableData(redactor, table, false);
+              }
+              ui.MediaText("font.ui", "Export", 0xF7768EFF);
+              ui.InsertGap(6, 0);
+            }
+
             if (Button(ui, ("cnt_" + table.name).c_str())) {
               CountRowsForTable(table);
             }
@@ -699,6 +976,13 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
                 ui.MediaText("font.ui", "[NN]", 0x7AA2F7FF);
               }
 
+              // Foreign Key badge
+              if (!col.fk_target.empty()) {
+                ui.InsertGap(4, 0);
+                std::string fk_str = "[FK -> " + col.fk_target + "]";
+                ui.MediaText("font.ui", fk_str.c_str(), 0xBB9AF7FF);
+              }
+
               // Default value
               if (!col.default_val.empty()) {
                 ui.InsertGap(4, 0);
@@ -706,6 +990,47 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
                 ui.MediaText("font.ui", def_text.c_str(), 0x666666FF);
               }
             ui.End();
+          }
+
+          // Indexes collapsible section
+          if (!table.indexes.empty()) {
+            ui.InsertGap(0, 2);
+            ui.BeginRow();
+              ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+              ui.SetPadding(2, 2);
+              ui.InsertGap(18, 0);
+              std::string idx_chev_id = "idx_chev_" + table.name;
+              std::string idx_chev = table.indexes_expanded ? "v " : "> ";
+              if (Button(ui, idx_chev_id.c_str())) {
+                table.indexes_expanded = !table.indexes_expanded;
+              }
+              ui.MediaText("font.ui", (idx_chev + "Indexes (" + std::to_string(table.indexes.size()) + ")").c_str(), 0x888888FF);
+            ui.End();
+
+            if (table.indexes_expanded) {
+              for (const auto &idx : table.indexes) {
+                ui.BeginRow();
+                  ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+                  ui.SetPadding(2, 1);
+                  ui.InsertGap(26, 0);
+                  if (idx.is_unique) {
+                    ui.MediaText("font.ui", "[UNIQ] ", 0xE0AF68FF);
+                  } else {
+                    ui.MediaText("font.ui", "[IDX] ", 0x7AA2F7FF);
+                  }
+                  ui.MediaText("font.ui", idx.name.c_str(), 0xCCCCCCFF);
+                  if (!idx.columns.empty()) {
+                    std::string col_list = " (";
+                    for (size_t c = 0; c < idx.columns.size(); c++) {
+                      col_list += idx.columns[c];
+                      if (c + 1 < idx.columns.size()) col_list += ", ";
+                    }
+                    col_list += ")";
+                    ui.MediaText("font.ui", col_list.c_str(), 0x666666FF);
+                  }
+                ui.End();
+              }
+            }
           }
         }
         ui.InsertGap(0, 2);

@@ -1,6 +1,7 @@
 #include "Redactor.hpp"
 #include "Ext/TreeSitterExtension.hpp"
 #include "Ext/UmkaExtension.hpp"
+#include "Ext/SqlExtension.hpp"
 #include "Redactor/RegisterBuiltinCommands.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/ActionMenu.hpp"
@@ -1858,6 +1859,8 @@ Redactor::Redactor(std::span<char*> args)
       std::make_unique<UmkaExtension>());
   this->ext_registry.Register({".md", ".markdown"},
       std::make_unique<TreeSitterExtension>(TreeSitter::Language::MARKDOWN, true));
+  this->ext_registry.Register({".sql"},
+      std::make_unique<SqlExtension>(&this->sqlite_view));
   this->ext_registry.Register({}, std::make_unique<PlainTextExtension>());
 
   RegisterBuiltinCommands(*this);

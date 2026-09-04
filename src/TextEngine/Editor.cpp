@@ -717,22 +717,24 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       }
     }
 
-    if (enable_completions && GetLSP() && !GetLSP()->completions.empty() && !(event.key.mod & SDL_KMOD_CTRL)) {
-      auto &completions = GetLSP()->completions;
-      int count = (int)std::min(completions.size(), (size_t)11);
-      if (event.key.key == SDLK_DOWN) {
-        completion_selected = (completion_selected + 1) % count;
-        return true;
-      } else if (event.key.key == SDLK_UP) {
-        completion_selected = (completion_selected - 1 + count) % count;
-        return true;
-      } else if (event.key.key == SDLK_TAB || event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
-        AcceptCompletion(completion_selected);
-        return true;
-      } else if (event.key.key == SDLK_ESCAPE) {
-        enable_completions = false;
-        completion_selected = 0;
-        return true;
+    if (enable_completions && !(event.key.mod & SDL_KMOD_CTRL)) {
+      auto comp_list = GetCompletions();
+      if (!comp_list.empty()) {
+        int count = (int)std::min(comp_list.size(), (size_t)11);
+        if (event.key.key == SDLK_DOWN) {
+          completion_selected = (completion_selected + 1) % count;
+          return true;
+        } else if (event.key.key == SDLK_UP) {
+          completion_selected = (completion_selected - 1 + count) % count;
+          return true;
+        } else if (event.key.key == SDLK_TAB || event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+          AcceptCompletion(completion_selected);
+          return true;
+        } else if (event.key.key == SDLK_ESCAPE) {
+          enable_completions = false;
+          completion_selected = 0;
+          return true;
+        }
       }
     }
 
@@ -1683,8 +1685,25 @@ auto Editor::GetCompletions() -> std::vector<std::string>
   if (this->extension && this->ext_state) {
     auto doc = _EdMakeDocInfo(*this);
     auto ext_completions = this->extension->GetCompletions(*this->ext_state, doc);
+    std::string typed_word;
+    int w_start = _EdWordStart(*this);
+    if (cursor_a.column > w_start && cursor_a.line < (int)buffer.line_count) {
+      typed_word = buffer.GetRange({{cursor_a.line, w_start}, cursor_a});
+    }
+
     for (const auto &c : ext_completions) {
       if (result.size() >= 15) break;
+      if (!typed_word.empty()) {
+        if (c.size() < typed_word.size()) continue;
+        bool match = true;
+        for (size_t k = 0; k < typed_word.size(); k++) {
+          if (std::tolower((unsigned char)c[k]) != std::tolower((unsigned char)typed_word[k])) {
+            match = false;
+            break;
+          }
+        }
+        if (!match) continue;
+      }
       if (std::find(result.begin(), result.end(), c) == result.end()) {
         result.push_back(c);
       }
@@ -1757,34 +1776,54 @@ void Editor::MoveLineDown() {
 
 void Editor::AcceptCompletion(int index)
 {
-  if (!GetLSP() || GetLSP()->completions.empty()) return;
-  auto &completions = GetLSP()->completions;
-  if (index < 0 || index >= (int)completions.size()) return;
+  auto comp_list = GetCompletions();
+  if (index < 0 || index >= (int)comp_list.size()) return;
 
-  const auto &comp = completions[index];
-  _EdStage(*this);
+  if (GetLSP() && !GetLSP()->completions.empty() && index < (int)GetLSP()->completions.size()) {
+    const auto &comp = GetLSP()->completions[index];
+    _EdStage(*this);
 
-  if (comp.has_text_edit) {
-    // Use the LSP-provided textEdit range and text
-    BufferCurs from = {(int)comp.edit_start_line, (int)comp.edit_start_col};
-    BufferCurs to   = {(int)comp.edit_end_line,   (int)comp.edit_end_col};
-    if (!buffer.CursorsEqual(from, to)) {
-      BufferRange r = {from, to};
-      if (r.from > r.to) std::swap(r.from, r.to);
+    if (comp.has_text_edit) {
+      // Use the LSP-provided textEdit range and text
+      BufferCurs from = {(int)comp.edit_start_line, (int)comp.edit_start_col};
+      BufferCurs to   = {(int)comp.edit_end_line,   (int)comp.edit_end_col};
+      if (!buffer.CursorsEqual(from, to)) {
+        BufferRange r = {from, to};
+        if (r.from > r.to) std::swap(r.from, r.to);
+        _EdDo(*this, TxtAction{
+          .type = TxtAction::Type::REMOVE,
+          .range = r,
+          .txt = buffer.GetRange(r)
+        });
+      }
       _EdDo(*this, TxtAction{
-        .type = TxtAction::Type::REMOVE,
-        .range = r,
-        .txt = buffer.GetRange(r)
+        .type = TxtAction::Type::INSERT,
+        .range = {cursor_a, cursor_a},
+        .txt = comp.edit_new_text
+      });
+    } else {
+      // Fallback: replace the word at cursor with insertText or label
+      std::string text = comp.insert_text.empty() ? comp.label : comp.insert_text;
+      int word_start = _EdWordStart(*this);
+      BufferCurs from = {cursor_a.line, word_start};
+      if (!buffer.CursorsEqual(from, cursor_a)) {
+        BufferRange r = {from, cursor_a};
+        _EdDo(*this, TxtAction{
+          .type = TxtAction::Type::REMOVE,
+          .range = r,
+          .txt = buffer.GetRange(r)
+        });
+      }
+      _EdDo(*this, TxtAction{
+        .type = TxtAction::Type::INSERT,
+        .range = {cursor_a, cursor_a},
+        .txt = text
       });
     }
-    _EdDo(*this, TxtAction{
-      .type = TxtAction::Type::INSERT,
-      .range = {cursor_a, cursor_a},
-      .txt = comp.edit_new_text
-    });
   } else {
-    // Fallback: replace the word at cursor with insertText or label
-    std::string text = comp.insert_text.empty() ? comp.label : comp.insert_text;
+    // Non-LSP completion (Extension / SQL)
+    std::string text = comp_list[index];
+    _EdStage(*this);
     int word_start = _EdWordStart(*this);
     BufferCurs from = {cursor_a.line, word_start};
     if (!buffer.CursorsEqual(from, cursor_a)) {

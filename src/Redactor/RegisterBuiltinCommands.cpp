@@ -870,5 +870,18 @@ void RegisterBuiltinCommands(Redactor &redactor)
       return ctx.redactor.sqlite_view.ExportLastResultToJson(out);
     }
   });
+
+  reg.Register({
+    .id = "workbench.action.sqlite.history",
+    .title = "SQLite: Toggle Query History",
+    .category = "Database",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.layout.show_sidebar = true;
+      ctx.redactor.sidebar_view = SidebarViewKind::SQLITE;
+      ctx.redactor.sqlite_view.history_expanded = !ctx.redactor.sqlite_view.history_expanded;
+      return true;
+    }
+  });
 }
 

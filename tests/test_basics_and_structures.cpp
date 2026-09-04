@@ -17,6 +17,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "cJSON.h"
 #include "sqlite3.h"
+#include "Ext/SqlExtension.hpp"
 #include <cassert>
 #include <cstring>
 #include <filesystem>
@@ -757,6 +758,81 @@ void test_sqlite_query_scratchpad_logic()
   assert(parsed_json != nullptr);
   assert(cJSON_GetArraySize(parsed_json) == 1);
   cJSON_Delete(parsed_json);
+
+  // 9. Foreign Key introspection verification
+  rc = sqlite3_exec(db, "CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT);", nullptr, nullptr, nullptr);
+  assert(rc == SQLITE_OK);
+  rc = sqlite3_exec(db, "CREATE TABLE books (id INTEGER PRIMARY KEY, author_id INTEGER, title TEXT, FOREIGN KEY (author_id) REFERENCES authors(id));", nullptr, nullptr, nullptr);
+  assert(rc == SQLITE_OK);
+
+  sqlite3_stmt *fk_stmt = nullptr;
+  rc = sqlite3_prepare_v2(db, "PRAGMA foreign_key_list(books);", -1, &fk_stmt, nullptr);
+  assert(rc == SQLITE_OK);
+  bool has_fk = false;
+  while (sqlite3_step(fk_stmt) == SQLITE_ROW) {
+    const unsigned char *to_tbl = sqlite3_column_text(fk_stmt, 2);
+    const unsigned char *from_c = sqlite3_column_text(fk_stmt, 3);
+    const unsigned char *to_c   = sqlite3_column_text(fk_stmt, 4);
+    assert(std::string((const char*)to_tbl) == "authors");
+    assert(std::string((const char*)from_c) == "author_id");
+    assert(std::string((const char*)to_c) == "id");
+    has_fk = true;
+  }
+  sqlite3_finalize(fk_stmt);
+  assert(has_fk);
+
+  // 10. Index introspection verification
+  rc = sqlite3_exec(db, "CREATE UNIQUE INDEX idx_book_author_title ON books(author_id, title);", nullptr, nullptr, nullptr);
+  assert(rc == SQLITE_OK);
+
+  sqlite3_stmt *idx_stmt = nullptr;
+  rc = sqlite3_prepare_v2(db, "PRAGMA index_list(books);", -1, &idx_stmt, nullptr);
+  assert(rc == SQLITE_OK);
+  bool has_idx = false;
+  while (sqlite3_step(idx_stmt) == SQLITE_ROW) {
+    const unsigned char *iname = sqlite3_column_text(idx_stmt, 1);
+    int uniq = sqlite3_column_int(idx_stmt, 2);
+    if (iname && std::string((const char*)iname) == "idx_book_author_title") {
+      assert(uniq == 1);
+      has_idx = true;
+    }
+  }
+  sqlite3_finalize(idx_stmt);
+  assert(has_idx);
+
+  // Check columns in the index
+  sqlite3_stmt *info_stmt = nullptr;
+  rc = sqlite3_prepare_v2(db, "PRAGMA index_info(idx_book_author_title);", -1, &info_stmt, nullptr);
+  assert(rc == SQLITE_OK);
+  std::vector<std::string> idx_cols;
+  while (sqlite3_step(info_stmt) == SQLITE_ROW) {
+    const unsigned char *c = sqlite3_column_text(info_stmt, 2);
+    if (c) idx_cols.push_back((const char*)c);
+  }
+  sqlite3_finalize(info_stmt);
+  assert(idx_cols.size() == 2);
+  assert(idx_cols[0] == "author_id");
+  assert(idx_cols[1] == "title");
+
+  // 11. SqlExtension autocompletion and syntax highlights
+  {
+    SqlExtension sql_ext(nullptr);
+    HighlightScopes dummy_hl;
+    Buffer test_buf;
+    test_buf.Insert({0, 0}, "SELECT * FROM books WHERE id = 42; -- query\n");
+    DocumentInfo doc{test_buf, {0, 0}, "query.sql", ".sql", dummy_hl};
+
+    auto state = sql_ext.CreateState(doc);
+    auto &segments = sql_ext.GetHighlights(*state, doc);
+    assert(!segments.empty());
+    assert(segments[0].segments.size() >= 3); // SELECT, WHERE, number, comment
+
+    auto completions = sql_ext.GetCompletions(*state, doc);
+    assert(!completions.empty());
+    assert(std::find(completions.begin(), completions.end(), "SELECT") != completions.end());
+    assert(std::find(completions.begin(), completions.end(), "INSERT INTO") != completions.end());
+    assert(std::find(completions.begin(), completions.end(), "PRIMARY KEY") != completions.end());
+  }
 
   sqlite3_close(db);
 }

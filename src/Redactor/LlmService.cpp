@@ -30,7 +30,13 @@ void LlmService::Init(const LlmConfig &cfg) {
 }
 
 void LlmService::Stop() {
-  bool was_running = running.exchange(false);
+  bool was_running = false;
+  {
+    std::lock_guard<std::mutex> lock(req_mutex);
+    was_running = running.exchange(false);
+    std::queue<LlmRequest> empty_req;
+    std::swap(pending_requests, empty_req);
+  }
   if (was_running) {
     req_cv.notify_all();
     if (worker_thread.joinable()) {
@@ -38,11 +44,6 @@ void LlmService::Stop() {
     }
   }
 
-  {
-    std::lock_guard<std::mutex> lock1(req_mutex);
-    std::queue<LlmRequest> empty_req;
-    std::swap(pending_requests, empty_req);
-  }
   {
     std::lock_guard<std::mutex> lock2(resp_mutex);
     std::queue<LlmResponse> empty_resp;

@@ -275,6 +275,7 @@ add_executable(unit_tests
   src/Ext/UmkaExtension.cpp
   src/Ext/WasmRunner.cpp
   src/Ext/UmkaRunner.cpp
+  src/Ext/SqlExtension.cpp
   src/Gfx/Graphics.cpp
   src/Gfx/ResourcePack.cpp
   src/Gfx/ScreenCache.cpp

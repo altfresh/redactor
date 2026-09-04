@@ -6,3 +6,4 @@
 #include "UmkaExtension.cpp"
 #include "WasmRunner.cpp"
 #include "UmkaRunner.cpp"
+#include "SqlExtension.cpp"
