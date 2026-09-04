@@ -16,6 +16,7 @@
 #include "Basics/Utf8.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "cJSON.h"
+#include "sqlite3.h"
 #include <cassert>
 #include <cstring>
 #include <filesystem>
@@ -546,8 +547,115 @@ void test_command_registry()
   auto matches_fmt = reg.FindMatching("format", dummy_ctx);
   assert(matches_fmt.size() == 1);
   assert(matches_fmt[0]->id == "editor.action.format");
+
+  // Test SQLite commands
+  bool executed_sqlite_open = false;
+  bool executed_sqlite_new = false;
+  bool executed_sqlite_exec = false;
+
+  reg.Register({
+    .id = "workbench.action.openSqlite",
+    .title = "SQLite: Open Database Explorer",
+    .category = "Database",
+    .default_shortcut = "",
+    .execute = [&](CommandContext &ctx) {
+      executed_sqlite_open = true;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.sqlite.newQuery",
+    .title = "SQLite: New SQL Query Editor",
+    .category = "Database",
+    .default_shortcut = "",
+    .execute = [&](CommandContext &ctx) {
+      executed_sqlite_new = true;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.sqlite.executeQuery",
+    .title = "SQLite: Execute SQL Query",
+    .category = "Database",
+    .default_shortcut = "Ctrl+Enter",
+    .execute = [&](CommandContext &ctx) {
+      executed_sqlite_exec = true;
+      return true;
+    }
+  });
+
+  assert(reg.Execute("workbench.action.openSqlite", dummy_ctx));
+  assert(executed_sqlite_open);
+
+  assert(reg.Execute("workbench.action.sqlite.newQuery", dummy_ctx));
+  assert(executed_sqlite_new);
+
+  assert(reg.Execute("workbench.action.sqlite.executeQuery", dummy_ctx));
+  assert(executed_sqlite_exec);
+
+  const Command *cmd_exec = reg.Get("workbench.action.sqlite.executeQuery");
+  assert(cmd_exec != nullptr);
+  assert(cmd_exec->default_shortcut == "Ctrl+Enter");
+  assert(cmd_exec->category == "Database");
+
+  auto matches_sqlite = reg.FindMatching("sqlite", dummy_ctx);
+  assert(matches_sqlite.size() == 3);
 }
 REGISTER_TEST(test_command_registry);
+
+void test_sqlite_query_scratchpad_logic()
+{
+  sqlite3 *db = nullptr;
+  int rc = sqlite3_open(":memory:", &db);
+  assert(rc == SQLITE_OK && db != nullptr);
+
+  // 1. Create table (DDL)
+  char *err = nullptr;
+  rc = sqlite3_exec(db, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT);", nullptr, nullptr, &err);
+  assert(rc == SQLITE_OK);
+
+  // Verify column count for DDL statement is 0
+  sqlite3_stmt *stmt = nullptr;
+  rc = sqlite3_prepare_v2(db, "INSERT INTO users (name, email) VALUES ('Alice', 'alice@redactor.io');", -1, &stmt, nullptr);
+  assert(rc == SQLITE_OK);
+  assert(sqlite3_column_count(stmt) == 0);
+  rc = sqlite3_step(stmt);
+  assert(rc == SQLITE_DONE);
+  sqlite3_finalize(stmt);
+  assert(sqlite3_changes(db) == 1);
+
+  // 2. Query data (SELECT)
+  rc = sqlite3_prepare_v2(db, "SELECT id, name, email FROM users;", -1, &stmt, nullptr);
+  assert(rc == SQLITE_OK);
+  assert(sqlite3_column_count(stmt) == 3);
+  assert(std::string(sqlite3_column_name(stmt, 0)) == "id");
+  assert(std::string(sqlite3_column_name(stmt, 1)) == "name");
+  assert(std::string(sqlite3_column_name(stmt, 2)) == "email");
+
+  int rows = 0;
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    rows++;
+    assert(std::string((const char*)sqlite3_column_text(stmt, 1)) == "Alice");
+  }
+  assert(rows == 1);
+  sqlite3_finalize(stmt);
+
+  // 3. Schema inspection via PRAGMA table_info
+  rc = sqlite3_prepare_v2(db, "PRAGMA table_info(users);", -1, &stmt, nullptr);
+  assert(rc == SQLITE_OK);
+  int col_count = 0;
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    col_count++;
+  }
+  assert(col_count == 3);
+  sqlite3_finalize(stmt);
+
+  sqlite3_close(db);
+}
+REGISTER_TEST(test_sqlite_query_scratchpad_logic);
+
 
 void test_async_job_pool()
 {

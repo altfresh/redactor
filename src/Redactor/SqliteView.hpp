@@ -12,6 +12,7 @@ struct SqliteView {
   
   std::vector<std::string> tables;
   std::string error_msg;
+  std::string status_msg;
   
   std::string query = "";
   
@@ -24,4 +25,9 @@ struct SqliteView {
   void Disconnect();
   void LoadTables();
   void ExecuteQuery(Redactor &redactor, const std::string &query);
+  
+  // Reusing Redactor Text Engine for SQL
+  void OpenNewQueryTab(Redactor &redactor, const std::string &initial_sql = "");
+  void ExecuteActiveEditorQuery(Redactor &redactor);
+  bool IsConnected() const { return db != nullptr; }
 };

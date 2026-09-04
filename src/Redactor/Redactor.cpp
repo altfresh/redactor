@@ -2251,6 +2251,14 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
     this->commands.Execute("workbench.action.debug.openSidebar", cmd_ctx);
   }
 
+  // SQLite Shortcuts
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) && (event.key.mod & SDL_KMOD_CTRL)) {
+    if (this->sqlite_view.IsConnected()) {
+      this->commands.Execute("workbench.action.sqlite.executeQuery", cmd_ctx);
+      return SDL_APP_CONTINUE;
+    }
+  }
+
   // AI Shortcuts
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_I && (event.key.mod & SDL_KMOD_CTRL)) {
     this->commands.Execute("editor.action.aiEdit", cmd_ctx);

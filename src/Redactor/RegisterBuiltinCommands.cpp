@@ -811,5 +811,40 @@ void RegisterBuiltinCommands(Redactor &redactor)
       return false;
     }
   });
+
+  // 13. SQLite Database Commands
+  reg.Register({
+    .id = "workbench.action.openSqlite",
+    .title = "SQLite: Open Database Explorer",
+    .category = "Database",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.layout.show_sidebar = true;
+      ctx.redactor.sidebar_view = SidebarViewKind::SQLITE;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.sqlite.newQuery",
+    .title = "SQLite: New SQL Query Editor",
+    .category = "Database",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.sqlite_view.OpenNewQueryTab(ctx.redactor);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.sqlite.executeQuery",
+    .title = "SQLite: Execute SQL Query",
+    .category = "Database",
+    .default_shortcut = "Ctrl+Enter",
+    .execute = [](CommandContext &ctx) {
+      ctx.redactor.sqlite_view.ExecuteActiveEditorQuery(ctx.redactor);
+      return true;
+    }
+  });
 }
 
