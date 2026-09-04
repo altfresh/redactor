@@ -12,7 +12,7 @@ static auto TryGetCh(std::string_view doc, UZ idx) -> U8
 
 auto IsBinaryChar(U8 ch) -> bool
 {
-  return(ch == 0 || ch == 0x7F);
+  return (ch == 0 || ch == 0x7F || (ch < 0x09 && ch > 0) || (ch > 0x0D && ch < 0x20));
 }
 
 auto DocConvBegin(std::string_view doc, DocConvDir dir, DocLineEndings line_ending) -> DocConv

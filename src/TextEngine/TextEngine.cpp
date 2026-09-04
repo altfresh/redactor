@@ -105,8 +105,10 @@ static void GetVisibleLines(
   F32 &line_height)
 {
   TTF_Font *font = res.GetFont(info.font_id);
+  F32 font_sz = font ? TTF_GetFontSize(font) : 16.0f;
+  if (font_sz <= 0.0f) font_sz = 16.0f;
 
-  line_height = TTF_GetFontSize(font) * LINE_HEIGHT_SCALE;
+  line_height = font_sz * LINE_HEIGHT_SCALE;
   from     = Math::Max<I32>(floor(info.scroll / line_height), 0);
   to     = Math::Min<I32>(ceil((info.scroll + info.view_box.h) / line_height), (info.buffer.line_count-1));
   // if scroll < 0 we want to have offset more than LineHeight

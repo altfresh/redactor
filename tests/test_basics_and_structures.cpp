@@ -18,6 +18,8 @@
 #include "cJSON.h"
 #include "sqlite3.h"
 #include "Ext/SqlExtension.hpp"
+#include "Redactor/WordPieceTokenizer.hpp"
+#include "Redactor/EmbeddingEngine.hpp"
 #include <cassert>
 #include <cstring>
 #include <filesystem>
@@ -862,3 +864,98 @@ void test_async_job_pool()
   assert(main_thread_result == 10);
 }
 REGISTER_TEST(test_async_job_pool);
+
+#define REQUIRE(cond) do { if (!(cond)) { throw std::runtime_error(std::string("Assertion failed: ") + #cond + " at " + __FILE__ + ":" + std::to_string(__LINE__)); } } while(0)
+
+void test_wordpiece_tokenizer()
+{
+  WordPieceTokenizer tokenizer;
+  // Nonexistent file should fail gracefully
+  REQUIRE(!tokenizer.LoadVocab("/nonexistent/vocab.txt"));
+  REQUIRE(!tokenizer.IsLoaded());
+  REQUIRE(tokenizer.VocabSize() == 0);
+
+  // Load actual vocab
+  bool ok = tokenizer.LoadVocab("models/all-MiniLM-L6-v2/vocab.txt");
+  if (!ok) {
+    ok = tokenizer.LoadVocab("../models/all-MiniLM-L6-v2/vocab.txt");
+  }
+  REQUIRE(ok);
+  REQUIRE(tokenizer.IsLoaded());
+  REQUIRE(tokenizer.VocabSize() == 30522);
+
+  // Basic tokenization
+  auto tokens = tokenizer.BasicTokenize("Hello, world! Redactor_v2");
+  REQUIRE(tokens.size() == 7);
+  REQUIRE(tokens[0] == "hello");
+  REQUIRE(tokens[1] == ",");
+  REQUIRE(tokens[2] == "world");
+  REQUIRE(tokens[3] == "!");
+  REQUIRE(tokens[4] == "redactor");
+  REQUIRE(tokens[5] == "_");
+  REQUIRE(tokens[6] == "v2");
+
+  // Encode with CLS and SEP
+  auto seq = tokenizer.Encode("Hello, world!", 128);
+  REQUIRE(seq.input_ids.size() >= 4);
+  REQUIRE(seq.input_ids.front() == 101); // [CLS]
+  REQUIRE(seq.input_ids.back() == 102);  // [SEP]
+  REQUIRE(seq.input_ids.size() == seq.attention_mask.size());
+  REQUIRE(seq.input_ids.size() == seq.token_type_ids.size());
+
+  // Attention mask and token type ids invariant
+  for (auto m : seq.attention_mask) REQUIRE(m == 1);
+  for (auto t : seq.token_type_ids) REQUIRE(t == 0);
+
+  // Empty string encoding
+  auto empty_seq = tokenizer.Encode("", 128);
+  REQUIRE(empty_seq.input_ids.size() == 2);
+  REQUIRE(empty_seq.input_ids[0] == 101);
+  REQUIRE(empty_seq.input_ids[1] == 102);
+}
+REGISTER_TEST(test_wordpiece_tokenizer);
+
+void test_embedding_engine()
+{
+  EmbeddingEngine engine;
+  bool ok = engine.Init();
+  REQUIRE(ok);
+  REQUIRE(engine.IsMlActive());
+  REQUIRE(engine.GetDimension() == 384);
+  REQUIRE(engine.GetBackendName().find("ONNX") != std::string::npos);
+
+  // Compute embedding for semantic queries
+  auto emb_vec_calc = engine.Compute("calculate euclidean distance between two vectors");
+  auto emb_vec_dist = engine.Compute("compute vector length and geometric distance");
+  auto emb_fruit = engine.Compute("fresh banana apple orange strawberry smoothie recipe");
+
+  REQUIRE(emb_vec_calc.size() == 384);
+  REQUIRE(emb_vec_dist.size() == 384);
+  REQUIRE(emb_fruit.size() == 384);
+
+  // L2 unit normalization check
+  double sum_sq = 0.0;
+  for (float v : emb_vec_calc) sum_sq += v * v;
+  REQUIRE(std::abs(sum_sq - 1.0) < 1e-3);
+
+  // Cosine similarity comparison (unit vectors => dot product)
+  auto dot = [](const std::vector<float> &a, const std::vector<float> &b) -> double {
+    double d = 0.0;
+    for (size_t i = 0; i < a.size(); i++) d += a[i] * b[i];
+    return d;
+  };
+
+  double sim_related = dot(emb_vec_calc, emb_vec_dist);
+  double sim_unrelated = dot(emb_vec_calc, emb_fruit);
+  REQUIRE(sim_related > sim_unrelated);
+  REQUIRE(sim_related > 0.5); // High semantic similarity between distance/vector concepts
+
+  // Hash fallback engine test
+  auto hash_emb = EmbeddingEngine::ComputeHashEmbedding("test fallback hash projection", 64);
+  REQUIRE(hash_emb.size() == 64);
+  double hash_sum_sq = 0.0;
+  for (float v : hash_emb) hash_sum_sq += v * v;
+  REQUIRE(std::abs(hash_sum_sq - 1.0) < 1e-3);
+}
+REGISTER_TEST(test_embedding_engine);
+

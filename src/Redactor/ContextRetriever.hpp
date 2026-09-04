@@ -6,6 +6,7 @@
 #include <cmath>
 #include <algorithm>
 #include <mutex>
+#include "EmbeddingEngine.hpp"
 
 struct sqlite3;
 
@@ -29,9 +30,13 @@ class ContextRetriever {
 public:
   size_t embedding_dim = 64;
   double hybrid_alpha = 0.5; // weight for vector similarity (1.0 - alpha for BM25)
+  EmbeddingEngine embedding_engine;
 
   ContextRetriever();
   ~ContextRetriever();
+
+  bool IsMlEmbeddingsActive() const { return embedding_engine.IsMlActive(); }
+  std::string GetEmbeddingBackendName() const { return embedding_engine.GetBackendName(); }
 
   // FTS5 database lifecycle
   bool InitFts(const std::string &db_path);

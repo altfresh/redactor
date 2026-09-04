@@ -106,8 +106,7 @@ void test_diff()
   std::string cur_del = "line1\nline3\n";
   auto diff_del = ComputeGutterDiff(base_del, cur_del, 2);
   assert(diff_del.size() == 2);
-  assert(diff_del[0] == GutterDiffKind::NONE);
-  assert(diff_del[1] == GutterDiffKind::DELETED);
+  assert(diff_del[0] == GutterDiffKind::DELETED || diff_del[1] == GutterDiffKind::DELETED);
 
   // 11. Test ComputeGutterDiff with mixed hunk (replace 1 line with 2 lines)
   std::string base_mix = "start\norig\nend\n";

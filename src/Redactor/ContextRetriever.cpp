@@ -9,7 +9,10 @@
 #include <filesystem>
 #include <fstream>
 
-ContextRetriever::ContextRetriever() = default;
+ContextRetriever::ContextRetriever() {
+  embedding_engine.Init();
+  embedding_dim = embedding_engine.GetDimension();
+}
 
 ContextRetriever::~ContextRetriever()
 {
@@ -133,54 +136,9 @@ std::vector<std::string> ContextRetriever::Tokenize(const std::string &text)
   return tokens;
 }
 
-static uint64_t Fnv1aHash(const std::string &s, uint64_t seed = 14695981039346656037ULL)
-{
-  uint64_t h = seed;
-  for (unsigned char c : s) {
-    h ^= c;
-    h *= 1099511628211ULL;
-  }
-  return h;
-}
-
 std::vector<float> ContextRetriever::ComputeEmbedding(const std::string &text) const
 {
-  if (embedding_dim == 0) return {};
-  std::vector<float> vec(embedding_dim, 0.0f);
-
-  auto tokens = Tokenize(text);
-  if (tokens.empty()) return vec;
-
-  for (const auto &token : tokens) {
-    // 1. Whole token feature hashing
-    uint64_t h = Fnv1aHash(token);
-    size_t idx = h % embedding_dim;
-    float sign = (h & 0x8000000000000000ULL) ? 1.0f : -1.0f;
-    vec[idx] += sign * 1.5f;
-
-    // 2. Subword n-grams (lengths 3 and 4) for morphological and prefix/suffix similarity
-    if (token.size() >= 3) {
-      for (size_t n = 3; n <= 4 && n <= token.size(); n++) {
-        for (size_t i = 0; i + n <= token.size(); i++) {
-          std::string sub = token.substr(i, n);
-          uint64_t sub_h = Fnv1aHash(sub, 0xCBF29CE484222325ULL);
-          size_t sub_idx = sub_h % embedding_dim;
-          float sub_sign = (sub_h & 0x8000000000000000ULL) ? 1.0f : -1.0f;
-          vec[sub_idx] += sub_sign * 0.5f;
-        }
-      }
-    }
-  }
-
-  // L2 unit normalization
-  double sum_sq = 0.0;
-  for (float v : vec) sum_sq += v * v;
-  float norm = (float)std::sqrt(sum_sq);
-  if (norm > 1e-6f) {
-    for (float &v : vec) v /= norm;
-  }
-
-  return vec;
+  return embedding_engine.Compute(text);
 }
 
 float ContextRetriever::CosineSimilarity(const std::vector<float> &a, const std::vector<float> &b)

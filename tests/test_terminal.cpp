@@ -278,7 +278,7 @@ void test_terminal_in_buffer_search_and_exit()
 {
   VtWindow vt(20, 5);
   // Fill screen and force a scroll into scrollback
-  const char *msg1 = "Line 1: Error found\nLine 2: Success\nLine 3: Warning alert\nLine 4: Error fatal\nLine 5: Done\nLine 6: Extra error\n";
+  const char *msg1 = "Line 1: Error found\r\nLine 2: Success\r\nLine 3: Warning alert\r\nLine 4: Error fatal\r\nLine 5: Done\r\nLine 6: Extra error\r\n";
   vt.Write({(U8*)msg1, strlen(msg1)});
 
   assert(vt.scrollback.size() > 0);

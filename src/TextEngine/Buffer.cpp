@@ -494,7 +494,8 @@ auto Buffer::ByteOffsetToCursor(U64 byte_offset) const -> BufferCurs
     if (accumulated + line_bytes > byte_offset || i == (int)line_count - 1) {
       U64 col_byte = byte_offset - accumulated;
       if (col_byte > lines[i].size) col_byte = lines[i].size;
-      return { i, (int)col_byte };
+      int rune_col = (int)Utf8::Length(std::string_view(lines[i].data, col_byte));
+      return { i, rune_col };
     }
     accumulated += line_bytes;
   }

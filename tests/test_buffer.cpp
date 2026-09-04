@@ -142,7 +142,7 @@ void test_utf8_and_buffer_edge_cases()
   assert(doc_lf_tabs.indent_style == DocIndentStyle::TABS);
 
   // 5. Binary file detection
-  std::string binary_data = "PK\x03\x04\x00\x00\x00\x00\x08\x00";
+  std::string binary_data("PK\x03\x04\x00\x00\x00\x00\x08\x00", 10);
   DocInfo doc_bin = DocDetect(binary_data);
   assert(doc_bin.type == DocType::BINARY);
 

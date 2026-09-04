@@ -204,17 +204,17 @@ void test_auto_closing_and_bracket_matching()
   // Matching parentheses ()
   auto [p_open, p_close] = find_matching_bracket(buf, {0, 8}); // '(' at col 8
   assert(p_open.has_value() && p_close.has_value());
-  assert(p_open->column == 8 && p_close->column == 22);
+  assert(p_open->column == 8 && p_close->column == 21);
 
   // Matching backward from ')'
-  auto [p_close_rev, p_open_rev] = find_matching_bracket(buf, {0, 23}); // cursor right after ')'
+  auto [p_close_rev, p_open_rev] = find_matching_bracket(buf, {0, 22}); // cursor right after ')'
   assert(p_close_rev.has_value() && p_open_rev.has_value());
-  assert(p_close_rev->column == 22 && p_open_rev->column == 8);
+  assert(p_close_rev->column == 21 && p_open_rev->column == 8);
 
   // Matching braces {}
-  auto [b_open, b_close] = find_matching_bracket(buf, {0, 24}); // '{' at col 24
+  auto [b_open, b_close] = find_matching_bracket(buf, {0, 23}); // '{' at col 23
   assert(b_open.has_value() && b_close.has_value());
-  assert(b_open->column == 24 && b_close->column == 40);
+  assert(b_open->column == 23 && b_close->column == 40);
 
   // 2. Selection Wrapping
   Buffer wrap_buf;

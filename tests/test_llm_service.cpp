@@ -207,16 +207,18 @@ void test_vector_embeddings_and_semantic_retrieval()
   ContextRetriever retriever;
   std::string db = MakeTempDbPath("test_vector.db");
   assert(retriever.InitFts(db));
-  retriever.embedding_dim = 64;
-
   // 1. Vector computation and Cosine Similarity
   auto vec_a = retriever.ComputeEmbedding("calculate vector length and euclidean distance");
   auto vec_b = retriever.ComputeEmbedding("calculate vector distance");
   auto vec_c = retriever.ComputeEmbedding("render user interface graphics buffer");
 
-  assert(vec_a.size() == 64);
-  assert(vec_b.size() == 64);
-  assert(vec_c.size() == 64);
+  assert(vec_a.size() == retriever.embedding_dim);
+  assert(vec_b.size() == retriever.embedding_dim);
+  assert(vec_c.size() == retriever.embedding_dim);
+
+  // Direct hash fallback test
+  auto hash_a = EmbeddingEngine::ComputeHashEmbedding("calculate vector length", 64);
+  assert(hash_a.size() == 64);
 
   // Self similarity is 1.0
   float sim_self = ContextRetriever::CosineSimilarity(vec_a, vec_a);
