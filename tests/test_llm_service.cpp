@@ -5,6 +5,8 @@
 #include "cJSON.h"
 #include <cassert>
 #include <string>
+#include <cstdio>
+#include <filesystem>
 
 void test_llm_service()
 {
@@ -150,9 +152,18 @@ void test_llm_stream_chunk_parsing()
 }
 REGISTER_TEST(test_llm_stream_chunk_parsing);
 
+static std::string MakeTempDbPath(const char *name)
+{
+  auto tmp = std::filesystem::temp_directory_path() / name;
+  std::filesystem::remove(tmp);
+  return tmp.string();
+}
+
 void test_bm25_context_retrieval()
 {
   ContextRetriever retriever;
+  std::string db = MakeTempDbPath("test_bm25.db");
+  assert(retriever.InitFts(db));
 
   retriever.IndexFile("src/DockTree.cpp",
     "void DockTree::SplitHorizontal(Node *target, float ratio) {\n"
@@ -185,12 +196,17 @@ void test_bm25_context_retrieval()
   std::string prompt_ctx = retriever.FormatContextPrompt("DockTree SplitHorizontal", 1);
   assert(prompt_ctx.find("src/DockTree.cpp") != std::string::npos);
   assert(prompt_ctx.find("HORIZONTAL") != std::string::npos);
+
+  retriever.CloseFts();
+  std::filesystem::remove(db);
 }
 REGISTER_TEST(test_bm25_context_retrieval);
 
 void test_vector_embeddings_and_semantic_retrieval()
 {
   ContextRetriever retriever;
+  std::string db = MakeTempDbPath("test_vector.db");
+  assert(retriever.InitFts(db));
   retriever.embedding_dim = 64;
 
   // 1. Vector computation and Cosine Similarity
@@ -248,12 +264,17 @@ void test_vector_embeddings_and_semantic_retrieval()
   auto vec_results = retriever.QueryVector(probe_vec, 1);
   assert(!vec_results.empty());
   assert(std::abs(vec_results[0].vector_score - 1.0f) < 1e-4f);
+
+  retriever.CloseFts();
+  std::filesystem::remove(db);
 }
 REGISTER_TEST(test_vector_embeddings_and_semantic_retrieval);
 
 void test_semantic_search_view_and_workspace_indexing()
 {
   ContextRetriever retriever;
+  std::string db = MakeTempDbPath("test_workspace.db");
+  assert(retriever.InitFts(db));
 
   // 1. Initial indexing of two files
   retriever.IndexFile("src/Database.cpp",
@@ -300,6 +321,113 @@ void test_semantic_search_view_and_workspace_indexing()
   assert(retriever.GetIndexedFileCount() == 1);
   auto after_remove = retriever.Query("ConnectPostgresPool", 1);
   assert(after_remove.empty());
+
+  retriever.CloseFts();
+  std::filesystem::remove(db);
 }
 REGISTER_TEST(test_semantic_search_view_and_workspace_indexing);
 
+void test_fts5_bm25_query()
+{
+  ContextRetriever retriever;
+  std::string db = MakeTempDbPath("test_fts5_bm25.db");
+  assert(retriever.InitFts(db));
+
+  retriever.IndexFile("src/Parser.cpp",
+    "Token Parser::ParseExpression(int precedence) {\n"
+    "  Token left = ParsePrimary();\n"
+    "  while (CurrentPrecedence() > precedence) {\n"
+    "    left = ParseBinaryOp(left);\n"
+    "  }\n"
+    "  return left;\n"
+    "}\n");
+
+  retriever.IndexFile("src/Lexer.cpp",
+    "void Lexer::Advance() {\n"
+    "  current_char = source[++pos];\n"
+    "}\n"
+    "Token Lexer::NextToken() {\n"
+    "  SkipWhitespace();\n"
+    "  return ScanToken();\n"
+    "}\n");
+
+  // BM25 should rank Parser higher for expression parsing queries
+  auto results = retriever.Query("ParseExpression precedence", 2);
+  assert(!results.empty());
+  assert(results[0].chunk.file_path == "src/Parser.cpp");
+  assert(results[0].bm25_score > 0.0);
+
+  // Both files mention Token, but Parser has more relevant terms
+  auto token_results = retriever.Query("Token ParsePrimary", 2);
+  assert(!token_results.empty());
+  assert(token_results[0].chunk.file_path == "src/Parser.cpp");
+
+  retriever.CloseFts();
+  std::filesystem::remove(db);
+}
+REGISTER_TEST(test_fts5_bm25_query);
+
+void test_fts5_incremental_reindex()
+{
+  ContextRetriever retriever;
+  std::string db = MakeTempDbPath("test_fts5_reindex.db");
+  assert(retriever.InitFts(db));
+
+  retriever.IndexFile("src/Config.cpp",
+    "void LoadConfig(const std::string &path) {\n"
+    "  auto data = ReadFile(path);\n"
+    "  ParseToml(data);\n"
+    "}\n");
+
+  auto old_results = retriever.Query("ParseToml ReadFile", 1);
+  assert(!old_results.empty());
+  assert(old_results[0].chunk.content.find("ParseToml") != std::string::npos);
+
+  // Re-index with updated content
+  retriever.IndexFile("src/Config.cpp",
+    "void LoadConfig(const std::string &path) {\n"
+    "  auto data = ReadFile(path);\n"
+    "  ParseJson(data);\n"
+    "}\n");
+
+  // Old content should be gone
+  auto toml_results = retriever.Query("ParseToml", 1);
+  assert(toml_results.empty());
+
+  // New content should be found
+  auto json_results = retriever.Query("ParseJson ReadFile", 1);
+  assert(!json_results.empty());
+  assert(json_results[0].chunk.content.find("ParseJson") != std::string::npos);
+
+  // Chunk count should not have grown
+  assert(retriever.GetChunkCount() == 1);
+
+  retriever.CloseFts();
+  std::filesystem::remove(db);
+}
+REGISTER_TEST(test_fts5_incremental_reindex);
+
+void test_fts5_remove_file()
+{
+  ContextRetriever retriever;
+  std::string db = MakeTempDbPath("test_fts5_remove.db");
+  assert(retriever.InitFts(db));
+
+  retriever.IndexFile("src/Logger.cpp",
+    "void Logger::LogError(const std::string &msg) {\n"
+    "  WriteToFile(error_log, msg);\n"
+    "}\n");
+
+  auto before = retriever.Query("LogError WriteToFile", 1);
+  assert(!before.empty());
+
+  retriever.RemoveFile("src/Logger.cpp");
+
+  auto after = retriever.Query("LogError WriteToFile", 1);
+  assert(after.empty());
+  assert(retriever.GetChunkCount() == 0);
+
+  retriever.CloseFts();
+  std::filesystem::remove(db);
+}
+REGISTER_TEST(test_fts5_remove_file);

@@ -140,6 +140,7 @@ else()
     ${sqlite3_amalgamation_SOURCE_DIR}/sqlite3.c)
   target_include_directories(sqlite3 PUBLIC
     ${sqlite3_amalgamation_SOURCE_DIR})
+  target_compile_definitions(sqlite3 PRIVATE SQLITE_ENABLE_FTS5)
 endif()
 
 set(SOURCES

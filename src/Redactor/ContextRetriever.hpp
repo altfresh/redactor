@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <mutex>
 
+struct sqlite3;
+
 struct CodeChunk {
   std::string file_path;
   int start_line = 0;
@@ -25,12 +27,15 @@ struct ScoredChunk {
 
 class ContextRetriever {
 public:
-  double k1 = 1.2;
-  double b = 0.75;
   size_t embedding_dim = 64;
   double hybrid_alpha = 0.5; // weight for vector similarity (1.0 - alpha for BM25)
 
   ContextRetriever();
+  ~ContextRetriever();
+
+  // FTS5 database lifecycle
+  bool InitFts(const std::string &db_path);
+  void CloseFts();
 
   // Index a document/file content into chunks (generates tokens and semantic embeddings)
   void IndexFile(const std::string &file_path, const std::string &content);
@@ -38,7 +43,7 @@ public:
   void IndexDirectory(const std::string &root_path, const std::vector<std::string> &allowed_extensions = {});
   void Clear();
 
-  // BM25 keyword query
+  // BM25 keyword query (via FTS5)
   std::vector<ScoredChunk> Query(const std::string &query_text, size_t top_k = 3) const;
 
   // Semantic Vector nearest-neighbor query
@@ -67,8 +72,9 @@ public:
 private:
   mutable std::mutex mtx;
   std::vector<CodeChunk> chunks;
-  std::unordered_map<std::string, int> doc_freqs; // term -> number of chunks containing term
-  double avg_doc_len = 0.0;
 
-  void RecomputeStats();
+  // FTS5 backing store
+  sqlite3 *fts_db = nullptr;
+  void InsertChunkFts(const CodeChunk &chunk, int chunk_id);
+  void DeleteFileFts(const std::string &file_path);
 };

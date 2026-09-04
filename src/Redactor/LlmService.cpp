@@ -50,6 +50,8 @@ void LlmService::Stop() {
     std::queue<LlmChunk> empty_chunks;
     std::swap(completed_chunks, empty_chunks);
   }
+
+  retriever.CloseFts();
 }
 
 uint64_t LlmService::RequestCompletion(const std::string &prefix, const std::string &suffix,

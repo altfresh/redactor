@@ -1,5 +1,6 @@
 #include "ContextRetriever.hpp"
 #include "Basics/FS.hpp"
+#include "sqlite3.h"
 #include <sstream>
 #include <cctype>
 #include <unordered_set>
@@ -9,6 +10,103 @@
 #include <fstream>
 
 ContextRetriever::ContextRetriever() = default;
+
+ContextRetriever::~ContextRetriever()
+{
+  CloseFts();
+}
+
+bool ContextRetriever::InitFts(const std::string &db_path)
+{
+  CloseFts();
+
+  int rc = sqlite3_open(db_path.c_str(), &fts_db);
+  if (rc != SQLITE_OK) {
+    if (fts_db) { sqlite3_close(fts_db); fts_db = nullptr; }
+    return false;
+  }
+
+  const char *sql =
+    "CREATE VIRTUAL TABLE IF NOT EXISTS fts_chunks USING fts5("
+    "  file_path,"
+    "  content,"
+    "  tokenize='unicode61'"
+    ");"
+    "CREATE TABLE IF NOT EXISTS chunk_meta ("
+    "  rowid INTEGER PRIMARY KEY,"
+    "  file_path TEXT NOT NULL,"
+    "  start_line INTEGER,"
+    "  end_line INTEGER"
+    ");";
+
+  char *err = nullptr;
+  rc = sqlite3_exec(fts_db, sql, nullptr, nullptr, &err);
+  if (rc != SQLITE_OK) {
+    if (err) sqlite3_free(err);
+    sqlite3_close(fts_db);
+    fts_db = nullptr;
+    return false;
+  }
+
+  return true;
+}
+
+void ContextRetriever::CloseFts()
+{
+  if (fts_db) {
+    sqlite3_close(fts_db);
+    fts_db = nullptr;
+  }
+}
+
+void ContextRetriever::InsertChunkFts(const CodeChunk &chunk, int chunk_id)
+{
+  if (!fts_db) return;
+
+  // Insert into chunk_meta first to get the rowid
+  const char *meta_sql = "INSERT INTO chunk_meta (rowid, file_path, start_line, end_line) VALUES (?, ?, ?, ?)";
+  sqlite3_stmt *stmt = nullptr;
+  if (sqlite3_prepare_v2(fts_db, meta_sql, -1, &stmt, nullptr) == SQLITE_OK) {
+    sqlite3_bind_int(stmt, 1, chunk_id);
+    sqlite3_bind_text(stmt, 2, chunk.file_path.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 3, chunk.start_line);
+    sqlite3_bind_int(stmt, 4, chunk.end_line);
+    sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+  }
+
+  // Insert into FTS5 table with matching rowid
+  const char *fts_sql = "INSERT INTO fts_chunks (rowid, file_path, content) VALUES (?, ?, ?)";
+  stmt = nullptr;
+  if (sqlite3_prepare_v2(fts_db, fts_sql, -1, &stmt, nullptr) == SQLITE_OK) {
+    sqlite3_bind_int(stmt, 1, chunk_id);
+    sqlite3_bind_text(stmt, 2, chunk.file_path.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, chunk.content.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+  }
+}
+
+void ContextRetriever::DeleteFileFts(const std::string &file_path)
+{
+  if (!fts_db) return;
+
+  const char *del_fts = "DELETE FROM fts_chunks WHERE rowid IN (SELECT rowid FROM chunk_meta WHERE file_path = ?)";
+  sqlite3_stmt *stmt = nullptr;
+  if (sqlite3_prepare_v2(fts_db, del_fts, -1, &stmt, nullptr) == SQLITE_OK) {
+    sqlite3_bind_text(stmt, 1, file_path.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+  }
+
+  const char *del_meta = "DELETE FROM chunk_meta WHERE file_path = ?";
+  stmt = nullptr;
+  if (sqlite3_prepare_v2(fts_db, del_meta, -1, &stmt, nullptr) == SQLITE_OK) {
+    sqlite3_bind_text(stmt, 1, file_path.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+  }
+}
 
 std::vector<std::string> ContextRetriever::Tokenize(const std::string &text)
 {
@@ -117,11 +215,10 @@ void ContextRetriever::SetChunkEmbedding(size_t chunk_index, const std::vector<f
 void ContextRetriever::RemoveFile(const std::string &file_path)
 {
   std::unique_lock lock(mtx);
+  DeleteFileFts(file_path);
   chunks.erase(std::remove_if(chunks.begin(), chunks.end(), [&](const CodeChunk &c) {
     return c.file_path == file_path;
   }), chunks.end());
-
-  RecomputeStats();
 }
 
 void ContextRetriever::IndexFile(const std::string &file_path, const std::string &content)
@@ -129,6 +226,7 @@ void ContextRetriever::IndexFile(const std::string &file_path, const std::string
   // First, remove existing chunks for this file to support clean incremental re-indexing
   {
     std::unique_lock lock(mtx);
+    DeleteFileFts(file_path);
     chunks.erase(std::remove_if(chunks.begin(), chunks.end(), [&](const CodeChunk &c) {
       return c.file_path == file_path;
     }), chunks.end());
@@ -174,10 +272,23 @@ void ContextRetriever::IndexFile(const std::string &file_path, const std::string
 
   {
     std::unique_lock lock(mtx);
+
+    // Determine next rowid for FTS tables
+    int next_id = 1;
+    if (fts_db) {
+      sqlite3_stmt *stmt = nullptr;
+      if (sqlite3_prepare_v2(fts_db, "SELECT COALESCE(MAX(rowid), 0) + 1 FROM chunk_meta", -1, &stmt, nullptr) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+          next_id = sqlite3_column_int(stmt, 0);
+        }
+        sqlite3_finalize(stmt);
+      }
+    }
+
     for (auto &nc : new_chunks) {
+      InsertChunkFts(nc, next_id++);
       chunks.push_back(std::move(nc));
     }
-    RecomputeStats();
   }
 }
 
@@ -239,28 +350,10 @@ void ContextRetriever::Clear()
 {
   std::unique_lock lock(mtx);
   chunks.clear();
-  doc_freqs.clear();
-  avg_doc_len = 0.0;
-}
 
-void ContextRetriever::RecomputeStats()
-{
-  doc_freqs.clear();
-  if (chunks.empty()) {
-    avg_doc_len = 0.0;
-    return;
+  if (fts_db) {
+    sqlite3_exec(fts_db, "DELETE FROM fts_chunks; DELETE FROM chunk_meta;", nullptr, nullptr, nullptr);
   }
-
-  size_t total_tokens = 0;
-  for (const auto &chunk : chunks) {
-    total_tokens += chunk.tokens.size();
-    std::unordered_set<std::string> unique_terms(chunk.tokens.begin(), chunk.tokens.end());
-    for (const auto &term : unique_terms) {
-      doc_freqs[term]++;
-    }
-  }
-
-  avg_doc_len = (double)total_tokens / (double)chunks.size();
 }
 
 std::vector<CodeChunk> ContextRetriever::GetChunks() const
@@ -285,59 +378,78 @@ size_t ContextRetriever::GetIndexedFileCount() const
   return files.size();
 }
 
+// Escape FTS5 query: double-quote each token to avoid syntax errors from special chars
+static std::string BuildFts5Query(const std::string &query_text)
+{
+  auto tokens = ContextRetriever::Tokenize(query_text);
+  if (tokens.empty()) return "";
+
+  std::string fts_query;
+  for (size_t i = 0; i < tokens.size(); i++) {
+    if (i > 0) fts_query += " OR ";
+    fts_query += "\"" + tokens[i] + "\"";
+  }
+  return fts_query;
+}
+
 std::vector<ScoredChunk> ContextRetriever::Query(const std::string &query_text, size_t top_k) const
 {
   std::lock_guard lock(mtx);
-  if (chunks.empty()) return {};
 
-  auto query_tokens = Tokenize(query_text);
-  if (query_tokens.empty()) return {};
-
-  std::vector<ScoredChunk> scored;
-  double N = (double)chunks.size();
-
-  for (const auto &chunk : chunks) {
-    std::unordered_map<std::string, int> tf;
-    for (const auto &t : chunk.tokens) {
-      tf[t]++;
-    }
-
-    double doc_len = (double)chunk.tokens.size();
-    double score = 0.0;
-
-    for (const auto &q_term : query_tokens) {
-      auto df_it = doc_freqs.find(q_term);
-      if (df_it == doc_freqs.end()) continue;
-
-      double n_q = (double)df_it->second;
-      double idf = std::log((N - n_q + 0.5) / (n_q + 0.5) + 1.0);
-
-      double term_freq = (double)tf[q_term];
-      double num = term_freq * (k1 + 1.0);
-      double denom = term_freq + k1 * (1.0 - b + b * (doc_len / (avg_doc_len > 0.0 ? avg_doc_len : 1.0)));
-
-      score += idf * (num / denom);
-    }
-
-    if (score > 0.0) {
-      ScoredChunk sc;
-      sc.chunk = chunk;
-      sc.score = score;
-      sc.bm25_score = score;
-      sc.vector_score = 0.0;
-      scored.push_back(std::move(sc));
-    }
+  if (!fts_db) {
+    // Fallback: no FTS database available
+    return {};
   }
 
-  std::sort(scored.begin(), scored.end(), [](const ScoredChunk &a, const ScoredChunk &b) {
-    return a.score > b.score;
-  });
+  std::string fts_query = BuildFts5Query(query_text);
+  if (fts_query.empty()) return {};
 
-  if (scored.size() > top_k) {
-    scored.resize(top_k);
+  const char *sql =
+    "SELECT cm.rowid, cm.file_path, cm.start_line, cm.end_line, fc.content,"
+    "       bm25(fts_chunks) AS score"
+    " FROM fts_chunks fc"
+    " JOIN chunk_meta cm ON cm.rowid = fc.rowid"
+    " WHERE fts_chunks MATCH ?"
+    " ORDER BY score"
+    " LIMIT ?";
+
+  sqlite3_stmt *stmt = nullptr;
+  if (sqlite3_prepare_v2(fts_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+    return {};
   }
 
-  return scored;
+  sqlite3_bind_text(stmt, 1, fts_query.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_int(stmt, 2, (int)top_k);
+
+  std::vector<ScoredChunk> results;
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    ScoredChunk sc;
+    const char *fp = (const char *)sqlite3_column_text(stmt, 1);
+    sc.chunk.file_path = fp ? fp : "";
+    sc.chunk.start_line = sqlite3_column_int(stmt, 2);
+    sc.chunk.end_line = sqlite3_column_int(stmt, 3);
+    const char *ct = (const char *)sqlite3_column_text(stmt, 4);
+    sc.chunk.content = ct ? ct : "";
+    // bm25() returns negative values (lower = better), negate for positive-is-better convention
+    double raw_score = sqlite3_column_double(stmt, 5);
+    sc.score = -raw_score;
+    sc.bm25_score = -raw_score;
+    sc.vector_score = 0.0;
+
+    // Populate tokens and embedding from in-memory chunks if available
+    for (const auto &c : chunks) {
+      if (c.file_path == sc.chunk.file_path && c.start_line == sc.chunk.start_line) {
+        sc.chunk.tokens = c.tokens;
+        sc.chunk.embedding = c.embedding;
+        break;
+      }
+    }
+
+    results.push_back(std::move(sc));
+  }
+
+  sqlite3_finalize(stmt);
+  return results;
 }
 
 std::vector<ScoredChunk> ContextRetriever::QueryVector(const std::vector<float> &query_vec, size_t top_k) const

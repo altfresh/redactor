@@ -1914,6 +1914,8 @@ Redactor::Redactor(std::span<char*> args)
   this->claude_bridge.Start(ws_dir);
   this->llm_service.Init(this->config.llm);
   if (this->file_tree.has_value()) {
+    std::string fts_path = ws_dir + "/.redactor_index.db";
+    this->llm_service.retriever.InitFts(fts_path);
     this->IndexWorkspaceForAi(ws_dir);
   }
 }
