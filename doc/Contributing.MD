@@ -48,7 +48,9 @@ struct Type
 
 5. Use `auto ...() -> T` type, it aligns the names nicely and allows to use `decltype` on parameters (well, this is rare, but it's better to be consistent).
 
-**TODO: Guidelines for using methods vs procedures.**
+6. **Methods vs Procedures**:
+   - **Methods (`obj.DoSomething()`)**: Use methods when a function directly mutates or heavily relies on the internal, private state of a specific struct/class instance.
+   - **Procedures (`Module::DoSomething(obj)`)**: Prefer standalone procedures (often within namespaces or as static methods) for stateless utility functions, pure functions, or algorithms that operate on data without needing access to private implementation details. This keeps types small and separates logic from data.
 
 ## Structure guide
 
