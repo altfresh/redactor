@@ -557,7 +557,24 @@ void _VtFeed(VtWindow &self, U8 byte)
       }
       _VtReset(self);
     } else if (byte == 't') {
-      /* TODO: Window management */
+      /* Window management (CSI Ps t) */
+      switch (self.state.n) {
+      case 11:
+        _VtRespondF(self, "\x1b[1t"); // Report non-iconified
+        break;
+      case 13:
+        _VtRespondF(self, "\x1b[3;0;0t"); // Report position
+        break;
+      case 14:
+        _VtRespondF(self, "\x1b[4;%d;%dt", self.screen_size.y * 16, self.screen_size.x * 8); // Report pixel size (estimate)
+        break;
+      case 18:
+        _VtRespondF(self, "\x1b[8;%d;%dt", (int)self.screen_size.y, (int)self.screen_size.x); // Report chars size
+        break;
+      case 21:
+        _VtRespondF(self, "\x1b]l%s\x1b\\", self.title.c_str()); // Report title
+        break;
+      }
       _VtReset(self);
     } else if (byte == 'r') { /* DECSTBM — Set Top and Bottom Margins */
       if (!self.state.is_private) {
