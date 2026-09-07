@@ -72,10 +72,12 @@ struct UiBuilderElement
   U64 hash;
 };
 
+struct UiBuilderChunk;
+
 struct UiBuilderResult
 {
   UiBuilderElement *root;
-  UiBuilderElement *elements;
+  UiBuilderChunk *chunks;
   UZ element_count;
   StrBuf strbuf;
 };

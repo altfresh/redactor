@@ -6,25 +6,46 @@
 #include <stdio.h>
 #include <stdexcept>
 
-// TODO: Arena/Table allocator.
-#define UI_BUILDER_ELEMENT_COUNT 4096
+#define UI_BUILDER_CHUNK_SIZE 1024
 #define UI_BUILDER_STRING_BUFFER_SIZE (1<<16)
+
+struct UiBuilderChunk
+{
+  UiBuilderElement elements[UI_BUILDER_CHUNK_SIZE];
+  UiBuilderChunk *next;
+};
 
 UiBuilderResult AllocResultMalloc()
 {
   UiBuilderResult result = {};
-  result.elements = (UiBuilderElement *)malloc(sizeof(UiBuilderElement) * UI_BUILDER_ELEMENT_COUNT);
-  if (!result.elements) throw std::runtime_error("UI Builder: malloc failed");
-  result.strbuf = StrBuf::Create(1<<16);
+  result.chunks = (UiBuilderChunk *)malloc(sizeof(UiBuilderChunk));
+  if (!result.chunks) throw std::runtime_error("UI Builder: malloc failed");
+  result.chunks->next = nullptr;
+  result.strbuf = StrBuf::Create(UI_BUILDER_STRING_BUFFER_SIZE);
   return result;
 }
 
 UiBuilderElement *AllocElement(UiBuilderResult *result)
 {
-  if (result->element_count >= UI_BUILDER_ELEMENT_COUNT) {
-    throw std::runtime_error("UI Builder element count exceeded limit");
+  UZ chunk_idx = result->element_count / UI_BUILDER_CHUNK_SIZE;
+  UZ elem_idx = result->element_count % UI_BUILDER_CHUNK_SIZE;
+
+  // We can optimize this by keeping track of the current chunk,
+  // but since element_count only ever increases sequentially during Builder usage,
+  // we can just traverse to the end or keep a pointer in UiBuilderResult.
+  // Wait, traversing is fast enough for typical UI sizes, but let's just do it cleanly.
+  UiBuilderChunk *curr = result->chunks;
+  for (UZ i = 0; i < chunk_idx; i++) {
+    if (!curr->next) {
+      curr->next = (UiBuilderChunk *)malloc(sizeof(UiBuilderChunk));
+      if (!curr->next) throw std::runtime_error("UI Builder: chunk malloc failed");
+      curr->next->next = nullptr;
+    }
+    curr = curr->next;
   }
-  UiBuilderElement *element = &result->elements[result->element_count++];
+
+  UiBuilderElement *element = &curr->elements[elem_idx];
+  result->element_count++;
   return Mem::Zero(element);
 }
 
@@ -357,5 +378,11 @@ auto UiBuilder::InsertGap(F32 w, F32 h) -> void
 void UiBuilder::Free()
 {
   result.strbuf.Destroy();
-  free(result.elements);
+  UiBuilderChunk *curr = result.chunks;
+  while (curr) {
+    UiBuilderChunk *next = curr->next;
+    free(curr);
+    curr = next;
+  }
+  result.chunks = nullptr;
 }
