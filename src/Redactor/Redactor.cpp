@@ -758,11 +758,30 @@ static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
 
   switch (obj->element->media_type) {
   case UiMediaType::NONE:
-    gfx->AddRect(obj->element->color,        obj->rect);
-    gfx->AddRect(obj->element->color_top,    {rect.x, rect.y, rect.w, 1});
-    gfx->AddRect(obj->element->color_bottom, {rect.x, rect.y + rect.h - 1, rect.w, 1});
-    gfx->AddRect(obj->element->color_left,   {rect.x, rect.y, 1, rect.h});
-    gfx->AddRect(obj->element->color_right,  {rect.x + rect.w - 1, rect.y, 1, rect.h});
+    if (obj->element->color != 0) {
+      gfx->AddRect(obj->element->color, obj->rect);
+    }
+    if (rect.w > 0 && rect.h > 0) {
+      bool has_top = obj->element->color_top != 0;
+      bool has_bottom = obj->element->color_bottom != 0;
+      bool has_left = obj->element->color_left != 0;
+      bool has_right = obj->element->color_right != 0;
+
+      if (has_top)
+        gfx->AddRect(obj->element->color_top, {rect.x, rect.y, rect.w, 1});
+      if (has_bottom)
+        gfx->AddRect(obj->element->color_bottom, {rect.x, rect.y + rect.h - 1, rect.w, 1});
+      
+      F32 left_y = rect.y + (has_top ? 1 : 0);
+      F32 left_h = rect.h - (has_top ? 1 : 0) - (has_bottom ? 1 : 0);
+      
+      if (left_h > 0) {
+        if (has_left)
+          gfx->AddRect(obj->element->color_left, {rect.x, left_y, 1, left_h});
+        if (has_right)
+          gfx->AddRect(obj->element->color_right, {rect.x + rect.w - 1, left_y, 1, left_h});
+      }
+    }
     break;
   case UiMediaType::IMAGE:
     gfx->AddImage(obj->element->resource, obj->rect, obj->element->color);

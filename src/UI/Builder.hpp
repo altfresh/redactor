@@ -57,7 +57,7 @@ struct UiBuilderElement
 
   Rgba color;
 
-  // TODO: For borders, doesn't look very nice though
+  // Border colors
   Rgba color_top;
   Rgba color_bottom;
   Rgba color_left;
