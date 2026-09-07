@@ -166,7 +166,49 @@ auto TreeSitter::Reparse(const HighlightScopes &hl, const Buffer &buf) -> void
 
 auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void
 {
-  Reparse(hl, buf);
+  if (!tree) {
+    Reparse(hl, buf);
+    return;
+  }
+
+  TSInputEdit ts_edit;
+  
+  if (edit.kind == TextEdit::Kind::INSERT) {
+    uint32_t start_byte = (uint32_t)buf.CursorToByteOffset(edit.range.from);
+    uint32_t new_end_byte = (uint32_t)buf.CursorToByteOffset(edit.range.to);
+
+    ts_edit.start_byte = start_byte;
+    ts_edit.old_end_byte = start_byte;
+    ts_edit.new_end_byte = new_end_byte;
+    
+    ts_edit.start_point = { (uint32_t)edit.range.from.line, (uint32_t)edit.range.from.column };
+    ts_edit.old_end_point = ts_edit.start_point;
+    ts_edit.new_end_point = { (uint32_t)edit.range.to.line, (uint32_t)edit.range.to.column };
+  } else {
+    // REMOVE
+    uint32_t start_byte = (uint32_t)buf.CursorToByteOffset(edit.range.from);
+    
+    ts_edit.start_byte = start_byte;
+    ts_edit.old_end_byte = start_byte + (uint32_t)edit.value.size();
+    ts_edit.new_end_byte = start_byte;
+    
+    ts_edit.start_point = { (uint32_t)edit.range.from.line, (uint32_t)edit.range.from.column };
+    ts_edit.old_end_point = { (uint32_t)edit.range.to.line, (uint32_t)edit.range.to.column };
+    ts_edit.new_end_point = ts_edit.start_point;
+  }
+
+  ts_tree_edit(tree, &ts_edit);
+
+  std::string buf_data = buf.GetRange(buf.GetWholeRange());
+  TSTree *new_tree = ts_parser_parse_string(parser, tree, buf_data.data(), buf_data.size());
+  
+  if (new_tree) {
+    ts_tree_delete(tree);
+    tree = new_tree;
+    _TS_Tokenize(*this, hl, buf, buf_data.size(), lines, tree);
+  } else {
+    Reparse(hl, buf);
+  }
 }
 
 auto TreeSitter::GetSegments() const -> const std::vector<TextLine> &
