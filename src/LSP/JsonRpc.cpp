@@ -17,12 +17,7 @@ Doctor::LogContext _RPCAt()
   return Doctor::At("_RPC");
 }
 
-JsonRpcMsg::~JsonRpcMsg()
-{
-  if (json) {
-    cJSON_Delete(json);
-  }
-}
+
 
 struct JsonRpcHdr
 {
@@ -419,7 +414,12 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
     }
   }
 
+  req.doc = RefCnt<JsonDocument>::Make(json);
   req.json = json;
+  req.params = nullptr;
+  req.error = nullptr;
+  req.method = "";
+  req.kind = JsonRpcMsg::Kind::REQUEST;
 
   JsonReader::Errors errors;
   JsonReader reader(json, errors);

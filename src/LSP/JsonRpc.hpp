@@ -3,9 +3,34 @@
 #include "Basics/MsgQue.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
+#include "Basics/RefCnt.hpp"
 #include <atomic>
 #include <string>
 #include <algorithm>
+
+struct JsonDocument
+{
+  cJSON *root = nullptr;
+  JsonDocument(cJSON *r = nullptr) : root(r) {}
+  ~JsonDocument() {
+    if (root) {
+      cJSON_Delete(root);
+    }
+  }
+  // Prevent copy
+  JsonDocument(const JsonDocument&) = delete;
+  JsonDocument& operator=(const JsonDocument&) = delete;
+  // Allow move
+  JsonDocument(JsonDocument&& other) noexcept : root(other.root) { other.root = nullptr; }
+  JsonDocument& operator=(JsonDocument&& other) noexcept {
+    if (this != &other) {
+      if (root) cJSON_Delete(root);
+      root = other.root;
+      other.root = nullptr;
+    }
+    return *this;
+  }
+};
 
 struct JsonRpcMsg
 {
@@ -17,14 +42,13 @@ struct JsonRpcMsg
 
   Kind kind=JsonRpcMsg::Kind::REQUEST;
   std::string method;
-  cJSON *json   = nullptr; // The full JSON object
+  RefCnt<JsonDocument> doc;
+  cJSON *json   = nullptr; // The full JSON object (points to doc->root)
   cJSON *params = nullptr;
   cJSON *error  = nullptr;
 
   inline
   JsonRpcMsg() {};
-  JsonRpcMsg(const JsonRpcMsg &&other) = delete;
-  ~JsonRpcMsg();
 };
 
 struct JsonRpcId
