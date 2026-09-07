@@ -314,6 +314,7 @@ add_executable(unit_tests
   tests/test_headless_runner.cpp
   tests/test_plugins_and_settings.cpp
   tests/test_docking_and_design_system.cpp
+  tests/test_raii.cpp
   tests/test_declarative_ui.cpp
   tests/test_vim_engine.cpp
   src/Basics/StrBuf.cpp
