@@ -584,7 +584,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, Extensio
     this->ext_state = this->extension->CreateState(doc);
   }
 
-  std::string ext = FS::GetExtension(filename);
+  std::string ext = std::filesystem::path(filename).extension().string();
   if (ext == ".csv") {
     this->is_table = true;
   }

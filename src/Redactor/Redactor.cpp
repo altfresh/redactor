@@ -266,7 +266,7 @@ static void TryOpenFile(Redactor &redactor, std::string_view path)
 
 static bool IsDbFile(std::string_view path)
 {
-  std::string ext = FS::GetExtension(path);
+  std::string ext = std::filesystem::path(path).extension().string();
   return (ext == ".db" || ext == ".sqlite" || ext == ".sqlite3");
 }
 

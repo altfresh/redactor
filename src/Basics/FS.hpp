@@ -33,6 +33,5 @@ auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>;
 auto ReadRawFileString(std::string_view path) -> std::optional<std::string>;
 bool WriteRawFile(std::string_view path, std::span<U8> data);
 
-auto GetExtension(std::string_view path) -> std::string;
 auto GetFileName(std::string_view path) -> std::string;
 };

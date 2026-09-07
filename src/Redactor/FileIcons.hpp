@@ -21,7 +21,7 @@ inline auto GetFileIcon(std::string_view filename, bool is_directory = false, bo
     }
   }
 
-  std::string ext = FS::GetExtension(filename);
+  std::string ext = std::filesystem::path(filename).extension().string();
   if (ext == ".cpp" || ext == ".cxx" || ext == ".cc" || ext == ".c") {
     return {"img.icons.open_file", 0x5C9CD6FF}; // C/C++ Blue
   } else if (ext == ".hpp" || ext == ".h" || ext == ".hxx" || ext == ".hh") {

@@ -111,12 +111,7 @@ bool WriteRawFile(std::string_view path, std::span<U8> span)
   return (written == span.size()) && (close_res == 0);
 }
 
-/* TODO: Remove this wrapper */
-auto GetExtension(std::string_view path) -> std::string
-{
-  std::filesystem::path p(path);
-  return p.extension().string();
-}
+
 
 auto GetFileName(std::string_view path) -> std::string
 {

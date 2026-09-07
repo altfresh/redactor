@@ -68,7 +68,7 @@ void DapService::ClearBreakpoints(const std::string &file)
 
 std::vector<std::string> DapService::DetectAdapter(const std::string &file_path)
 {
-  std::string ext = FS::GetExtension(file_path);
+  std::string ext = std::filesystem::path(file_path).extension().string();
   for (char &c : ext) c = std::tolower(c);
 
   if (ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".rs") {

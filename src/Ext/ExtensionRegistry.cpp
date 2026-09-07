@@ -18,7 +18,7 @@ void ExtensionRegistry::Register(std::initializer_list<std::string_view> exts, s
 
 auto ExtensionRegistry::FindByPath(std::string_view filename) -> ExtensionAPI *
 {
-  std::string ext = FS::GetExtension(filename);
+  std::string ext = std::filesystem::path(filename).extension().string();
   auto it = by_extension.find(ext);
   if (it != by_extension.end()) {
     return it->second;
