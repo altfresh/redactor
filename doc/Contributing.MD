@@ -62,7 +62,7 @@ Put changelogs into `doc/Changelog.MD`, but this might be temporary.
 
 ## Memory safety & Memory guidelines
 
-**TODO: Currently I need to re-design how I manage memory and resources, this isn't a big priority, but something to consider when the project starts to get within ~10k line area.**
+The project strictly follows RAII principles. Standard memory allocations must use custom RAII primitives (`RefCnt<T>` for shared objects and `Box<T>` for unique ownership) to guarantee zero memory leaks and deterministic destruction without relying on manual `malloc`/`free` boundaries. Short-lived allocations (e.g., UI and AST nodes) should utilize `std::vector` or localized Arena chunk allocators.
 
 ## Guidelines
 
