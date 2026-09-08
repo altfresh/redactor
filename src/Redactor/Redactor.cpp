@@ -884,11 +884,33 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
       if (!lsp_client || lsp_client->diagnostics.empty()) {
         ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
       } else {
+        int i = 0;
         for (const auto & diag : lsp_client->diagnostics) {
           char diagnostic[1024];
-          snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %s",
-          diag.line_start + 1, diag.line_end + 1, diag.msg.c_str());
-          ui.MediaText("font.ui", diagnostic, 0xFFFFFFFF);
+          
+          const char* prefix = "";
+          Uint32 color = 0xFFFFFFFF;
+          if (diag.severity == 1) { prefix = "✕ "; color = 0xFF6666FF; } // Error
+          else if (diag.severity == 2) { prefix = "⚠ "; color = 0xFFCC66FF; } // Warning
+          else if (diag.severity == 3) { prefix = "ℹ "; color = 0x66CCFFFF; } // Info
+          else if (diag.severity == 4) { prefix = "💡 "; color = 0xAAAAAAFF; } // Hint
+          
+          snprintf(diagnostic, sizeof(diagnostic), "%s(Ln %zu): %s",
+                   prefix, diag.line_start + 1, diag.msg.c_str());
+                   
+          ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("diag_%d", i++).data);
+          ui.SetInteractive(true);
+          ui.SetPointerCursor();
+          ui.SetPadding(4, 4);
+          if (ui.IsHovered()) ui.SetColor(0xFFFFFF22);
+          ui.MediaText("font.ui", diagnostic, color);
+          if (ui.IsClicked() && redactor.GetEditor()) {
+            redactor.GetEditor()->cursor_a = { (int)diag.line_start, (int)diag.col_start };
+            redactor.GetEditor()->cursor_b = { (int)diag.line_end, (int)diag.col_end };
+            redactor.GetEditor()->CenterScrollToCursor();
+          }
+          ui.End();
         }
       }
 
@@ -3125,6 +3147,13 @@ auto Redactor::Frame() -> SDL_AppResult
   this->dap.Update();
   FlushOpenFileQueue(*this);
   this->lsp_service->Update();
+  
+  static Uint64 last_poll_time = 0;
+  Uint64 current_time = SDL_GetTicks();
+  if (current_time - last_poll_time > 1000) {
+    this->ext_host.PollForChanges();
+    last_poll_time = current_time;
+  }
 
   if (auto *ed = this->GetEditor()) {
     if (auto *lsp = ed->GetLSP()) {

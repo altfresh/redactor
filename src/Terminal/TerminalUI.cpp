@@ -404,10 +404,50 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
           sel_start = {col, row};
           sel_end = {col, row};
         } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-          if (!selecting) return true; // Ignore if we didn't start the selection
+          if (!selecting) return true;
           selecting = false;
           sel_end = {col, row};
-          CopyToClipboard();
+          if (sel_start == sel_end) {
+             // single click - check for URLs
+             I64 logical_y = row - 1 - scroll_offset; // Wait, row is 1-based, but we subtracted scroll_offset earlier: row -= scroll_offset.
+             // Let's reconstruct logical_y
+             int raw_row = (int)((my - m_viewport.y) / m_chr_dims.y);
+             logical_y = raw_row - scroll_offset;
+             int raw_col = (int)((mx - m_viewport.x) / m_chr_dims.x);
+             
+             std::string line_text;
+             for (I64 lx=0; lx<m_tty.Size().x; lx++) {
+                VtWindow::Cell cell = {};
+                if (logical_y < 0) {
+                  int sb_idx = m_vt.scrollback.size() + logical_y;
+                  if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
+                    if (lx < (I64)m_vt.scrollback[sb_idx].size()) cell = m_vt.scrollback[sb_idx][lx];
+                  }
+                } else {
+                  I64 idx = lx + logical_y * m_tty.Size().x;
+                  if (idx >= 0 && idx < (I64)m_vt.screen.size()) cell = m_vt.screen[idx];
+                }
+                line_text += cell.rune ? (char)cell.rune : ' ';
+             }
+             size_t pos = 0;
+             while ((pos = line_text.find("http", pos)) != std::string::npos) {
+               if (line_text.compare(pos, 7, "http://") == 0 || line_text.compare(pos, 8, "https://") == 0) {
+                 size_t end = pos;
+                 while (end < line_text.size() && line_text[end] != ' ' && line_text[end] != '\n' && line_text[end] != '\r' && line_text[end] != '"' && line_text[end] != '\'' && line_text[end] != '>' && line_text[end] != '<') {
+                   end++;
+                 }
+                 if (raw_col >= (int)pos && raw_col < (int)end) {
+                    SDL_OpenURL(line_text.substr(pos, end - pos).c_str());
+                    break;
+                 }
+                 pos = end;
+               } else {
+                 pos++;
+               }
+             }
+          } else {
+             CopyToClipboard();
+          }
         }
         return true;
       }
@@ -469,8 +509,40 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
   }
 
   for (I64 y=0; y<tty_size.y; y++) {
+    I64 logical_y = y - scroll_offset;
+    std::string line_text;
+    line_text.reserve(tty_size.x);
     for (I64 x=0; x<tty_size.x; x++) {
-      I64 logical_y = y - scroll_offset;
+      VtWindow::Cell cell = {};
+      if (logical_y < 0) {
+        int sb_idx = m_vt.scrollback.size() + logical_y;
+        if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
+          if (x < (I64)m_vt.scrollback[sb_idx].size()) cell = m_vt.scrollback[sb_idx][x];
+        }
+      } else {
+        I64 idx = x + logical_y * tty_size.x;
+        if (idx >= 0 && idx < (I64)m_vt.screen.size()) cell = m_vt.screen[idx];
+      }
+      line_text += cell.rune ? (char)cell.rune : ' ';
+    }
+    
+    struct UrlMatch { int start, end; std::string url; };
+    std::vector<UrlMatch> urls;
+    size_t pos = 0;
+    while ((pos = line_text.find("http", pos)) != std::string::npos) {
+      if (line_text.compare(pos, 7, "http://") == 0 || line_text.compare(pos, 8, "https://") == 0) {
+        size_t end = pos;
+        while (end < line_text.size() && line_text[end] != ' ' && line_text[end] != '\n' && line_text[end] != '\r' && line_text[end] != '"' && line_text[end] != '\'' && line_text[end] != '>' && line_text[end] != '<') {
+          end++;
+        }
+        urls.push_back(UrlMatch{(int)pos, (int)end, line_text.substr(pos, end - pos)});
+        pos = end;
+      } else {
+        pos++;
+      }
+    }
+
+    for (I64 x=0; x<tty_size.x; x++) {
       VtWindow::Cell cell = {};
       if (logical_y < 0) {
         int sb_idx = m_vt.scrollback.size() + logical_y;

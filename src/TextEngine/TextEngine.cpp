@@ -622,6 +622,26 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         F32 arrow_x = this->view_box.x + 2.0f;
         DrawTextAligned(gfx, res, this->font_id, "\xe2\x96\xb6", 0xE0AF68FF, {arrow_x, y, h, h}, 0.0, 0.5);
       }
+      
+      // Draw LSP diagnostic indicator in gutter
+      if (this->diagnostics) {
+        int max_sev = 99;
+        for (const auto &diag : *this->diagnostics) {
+          if (l >= (I32)diag.line_start && l <= (I32)diag.line_end) {
+             if (diag.severity < max_sev) max_sev = diag.severity;
+          }
+        }
+        if (max_sev <= 4) {
+          const char* icon = "";
+          Rgba color = 0xFFFFFFFF;
+          if (max_sev == 1) { icon = "✕"; color = 0xFF6666FF; }
+          else if (max_sev == 2) { icon = "⚠"; color = 0xFFCC66FF; }
+          else if (max_sev == 3) { icon = "ℹ"; color = 0x66CCFFFF; }
+          else if (max_sev == 4) { icon = "💡"; color = 0xAAAAAAFF; }
+          F32 diag_x = this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING - 12.0f;
+          DrawTextAligned(gfx, res, this->font_id, icon, color, {diag_x, y, 12.0f, h}, 1.0, 0.5);
+        }
+      }
 
       // Draw git diff change indicator in gutter
       if (this->gutter_diffs && l >= 0 && l < (I32)this->gutter_diffs->size()) {
