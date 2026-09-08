@@ -34,4 +34,5 @@ auto ReadRawFileString(std::string_view path) -> std::optional<std::string>;
 bool WriteRawFile(std::string_view path, std::span<U8> data);
 
 auto GetFileName(std::string_view path) -> std::string;
+auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>;
 };

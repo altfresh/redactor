@@ -78,6 +78,17 @@ bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &nam
   return true;
 }
 
+bool WasmRunner::ReloadPlugin(const std::string &wasm_path, const std::string &name)
+{
+  for (auto it = plugins.begin(); it != plugins.end(); ++it) {
+    if ((*it)->name == name) {
+      plugins.erase(it);
+      break;
+    }
+  }
+  return LoadPlugin(wasm_path, name);
+}
+
 bool WasmRunner::CallFunction(const std::string &plugin_name, const std::string &func_name)
 {
   for (auto &p : plugins) {

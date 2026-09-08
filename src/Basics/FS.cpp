@@ -119,4 +119,14 @@ auto GetFileName(std::string_view path) -> std::string
   return p.filename().string();
 }
 
+auto GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>
+{
+  std::error_code ec;
+  auto time = std::filesystem::last_write_time(path, ec);
+  if (ec) {
+    return std::nullopt;
+  }
+  return time;
+}
+
 }

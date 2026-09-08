@@ -5,6 +5,7 @@
 #include <optional>
 #include <unordered_map>
 #include <functional>
+#include <filesystem>
 #include "WasmRunner.hpp"
 
 struct PluginCommand
@@ -32,6 +33,7 @@ struct Ext
   std::string path;
   bool is_enabled = true;
   PluginManifest manifest;
+  std::filesystem::file_time_type last_modified;
 };
 
 struct CommandRegistry;
@@ -45,8 +47,8 @@ struct ExtHost
   void Destroy();
   void LoadDirectory(std::string_view path);
   void LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *reg);
+  void PollForChanges();
   bool ExecuteCommand(const std::string &command_id);
   void RegisterScriptFunction(const std::string &command_id, std::function<bool()> fn);
   static std::optional<PluginManifest> ParseManifest(const std::string &toml_content);
 };
-

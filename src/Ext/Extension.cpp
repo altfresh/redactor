@@ -113,13 +113,9 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       continue;
     }
 
-    Ext ext{
-      .name = manifest->name,
-      .path = entry.path,
-      .is_enabled = true,
-      .manifest = *manifest
-    };
-
+    std::string script_path = "";
+    std::filesystem::file_time_type script_mod_time{};
+    
     if (reg) {
       for (const auto &cmd : manifest->commands) {
         std::string cid = cmd.id;
@@ -138,8 +134,11 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
     // Wire WASM plugins
     if (manifest->main_script.size() >= 5 &&
         manifest->main_script.substr(manifest->main_script.size() - 5) == ".wasm") {
-      std::string wasm_path = entry.path + "/" + manifest->main_script;
-      if (wasm_runner.LoadPlugin(wasm_path, manifest->name)) {
+      script_path = entry.path + "/" + manifest->main_script;
+      if (auto mod = FS::GetFileModTime(script_path)) {
+        script_mod_time = *mod;
+      }
+      if (wasm_runner.LoadPlugin(script_path, manifest->name)) {
         for (const auto &cmd : manifest->commands) {
           std::string pname = manifest->name;
           std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
@@ -153,7 +152,10 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
     // Wire Umka scripts
     if (manifest->main_script.size() >= 3 &&
         manifest->main_script.substr(manifest->main_script.size() - 3) == ".um") {
-      std::string script_path = entry.path + "/" + manifest->main_script;
+      script_path = entry.path + "/" + manifest->main_script;
+      if (auto mod = FS::GetFileModTime(script_path)) {
+        script_mod_time = *mod;
+      }
       auto script_content = FS::ReadRawFileString(script_path);
       if (script_content) {
         auto runner = std::make_shared<UmkaRunner>();
@@ -171,7 +173,59 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       }
     }
 
+    Ext ext{
+      .name = manifest->name,
+      .path = entry.path,
+      .is_enabled = true,
+      .manifest = *manifest,
+      .last_modified = script_mod_time
+    };
     extensions.push_back(std::move(ext));
+  }
+}
+
+void ExtHost::PollForChanges()
+{
+  for (auto &ext : extensions) {
+    if (ext.manifest.main_script.empty()) continue;
+    
+    std::string script_path = ext.path + "/" + ext.manifest.main_script;
+    auto current_mod = FS::GetFileModTime(script_path);
+    if (!current_mod) continue;
+    
+    if (*current_mod > ext.last_modified) {
+      ext.last_modified = *current_mod;
+      Doctor::LogInfo("Live reload: detected change in %s", script_path.c_str());
+      
+      if (ext.manifest.main_script.size() >= 5 &&
+          ext.manifest.main_script.substr(ext.manifest.main_script.size() - 5) == ".wasm") {
+        if (!wasm_runner.ReloadPlugin(script_path, ext.manifest.name)) {
+          Doctor::LogError("Failed to reload WASM plugin: %s", ext.manifest.name.c_str());
+        }
+      }
+      
+      if (ext.manifest.main_script.size() >= 3 &&
+          ext.manifest.main_script.substr(ext.manifest.main_script.size() - 3) == ".um") {
+        auto script_content = FS::ReadRawFileString(script_path);
+        if (script_content) {
+          auto runner = std::make_shared<UmkaRunner>();
+          runner->RegisterAPI("log", []() {
+            Doctor::LogInfo("[UmkaPlugin] called log");
+            return true;
+          });
+          if (runner->LoadScript(*script_content)) {
+            for (const auto &cmd : ext.manifest.commands) {
+              std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
+              this->script_bindings[cmd.id] = [runner, entry_fn]() {
+                return runner->CallFunction(entry_fn);
+              };
+            }
+          } else {
+             Doctor::LogError("Failed to parse updated Umka plugin: %s", ext.manifest.name.c_str());
+          }
+        }
+      }
+    }
   }
 }
 
