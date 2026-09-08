@@ -135,20 +135,20 @@ void test_auto_closing_and_bracket_matching()
 {
   // 1. Bracket matching algorithm test
   auto find_matching_bracket = [](const Buffer &buffer, BufferCurs pos) -> std::pair<std::optional<BufferCurs>, std::optional<BufferCurs>> {
-    if (pos.line < 0 || pos.line >= (int)buffer.line_count) return { std::nullopt, std::nullopt };
+    if (pos.line < 0 || pos.line >= (int)buffer.lines.size()) return { std::nullopt, std::nullopt };
     const auto &line = buffer.lines[pos.line];
-    if (line.size == 0) return { std::nullopt, std::nullopt };
+    if (line.data.size() == 0) return { std::nullopt, std::nullopt };
 
     int check_col = -1;
     char ch = 0;
-    if (pos.column < (int)line.size) {
+    if (pos.column < (int)line.data.size()) {
       char c = line.data[pos.column];
       if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}') {
         check_col = pos.column;
         ch = c;
       }
     }
-    if (check_col == -1 && pos.column > 0 && pos.column - 1 < (int)line.size) {
+    if (check_col == -1 && pos.column > 0 && pos.column - 1 < (int)line.data.size()) {
       char c = line.data[pos.column - 1];
       if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}') {
         check_col = pos.column - 1;
@@ -169,11 +169,11 @@ void test_auto_closing_and_bracket_matching()
 
     int depth = 0;
     if (forward) {
-      for (int l = pos.line; l < (int)buffer.line_count; l++) {
+      for (int l = pos.line; l < (int)buffer.lines.size(); l++) {
         const auto &cur_line = buffer.lines[l];
         int start_c = (l == pos.line) ? check_col : 0;
-        for (int c = start_c; c < (int)cur_line.size; c++) {
-          char cur = cur_line.data[c];
+        for (int c = start_c; c < (int)cur_line.data.size(); c++) {
+          char cur = cur_line.data.c_str()[c];
           if (cur == open_ch) depth++;
           else if (cur == close_ch) {
             depth--;
@@ -184,9 +184,9 @@ void test_auto_closing_and_bracket_matching()
     } else {
       for (int l = pos.line; l >= 0; l--) {
         const auto &cur_line = buffer.lines[l];
-        int start_c = (l == pos.line) ? check_col : (int)cur_line.size - 1;
+        int start_c = (l == pos.line) ? check_col : (int)cur_line.data.size() - 1;
         for (int c = start_c; c >= 0; c--) {
-          char cur = cur_line.data[c];
+          char cur = cur_line.data.c_str()[c];
           if (cur == open_ch) depth++;
           else if (cur == close_ch) {
             depth--;

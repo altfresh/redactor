@@ -16,20 +16,20 @@ void test_buffer()
   // Test 1: Insert into empty buffer
   BufferCurs curs = {0, 0};
   curs = buf.Insert(curs, "Hello");
-  assert(buf.line_count == 1);
+  assert(buf.lines.size() == 1);
   assert(buf.GetRange(buf.GetWholeRange()) == "Hello");
   assert(curs.line == 0 && curs.column == 5);
 
   // Test 2: Insert newline
   curs = buf.Insert(curs, "\nWorld");
-  assert(buf.line_count == 2);
+  assert(buf.lines.size() == 2);
   assert(buf.GetRange(buf.GetWholeRange()) == "Hello\nWorld");
   assert(curs.line == 1 && curs.column == 5);
 
   // Test 3: Insert between
   curs = {0, 5};
   curs = buf.Insert(curs, " Beautiful");
-  assert(buf.line_count == 2);
+  assert(buf.lines.size() == 2);
   assert(buf.GetRange(buf.GetWholeRange()) == "Hello Beautiful\nWorld");
 
   // Test 4: Delete
@@ -44,7 +44,7 @@ void test_buffer()
   del_to = {1, 2};
   curs = buf.Remove({del_from, del_to});
   assert(buf.GetRange(buf.GetWholeRange()) == "Helrld");
-  assert(buf.line_count == 1);
+  assert(buf.lines.size() == 1);
   assert(curs.line == 0 && curs.column == 3);
 }
 REGISTER_TEST(test_buffer);
@@ -117,7 +117,7 @@ void test_utf8_and_buffer_edge_cases()
   // 2. Buffer UTF-8 insert & remove
   Buffer buf;
   buf.Insert({0, 0}, utf8_sample);
-  assert(buf.line_count == 1);
+  assert(buf.lines.size() == 1);
   assert(buf.GetRange(buf.GetWholeRange()) == utf8_sample);
 
   // 3. Byte offset roundtrip on multi-byte text
@@ -160,12 +160,12 @@ void test_buffer_multiline_ops_and_perf()
     large_text += "Line " + std::to_string(i) + ": const int value = " + std::to_string(i * 10) + ";\n";
   }
   buf.Insert({0, 0}, large_text);
-  assert(buf.line_count >= 500);
+  assert(buf.lines.size() >= 500);
 
   // 2. Remove multi-line range: from line 100 col 0 to line 350 col 0 (250 lines)
   BufferCurs rem_curs = buf.Remove({{100, 0}, {350, 0}});
   assert(rem_curs.line == 100 && rem_curs.column == 0);
-  assert(buf.line_count == 251); // 501 - 250 = 251
+  assert(buf.lines.size() == 251); // 501 - 250 = 251
 
   // Verify line 99 is still line 99 and line 100 is the old line 350
   std::string line_99 = buf.GetRange({{99, 0}, {99, 6}});
@@ -181,11 +181,11 @@ void test_buffer_multiline_ops_and_perf()
   // 4. Bulk insert with special characters (tabs, newlines)
   BufferCurs curs = buf.Insert({10, 0}, "\t// indented comment\n\t\tint inner_val = 1;\n");
   assert(curs.line == 12);
-  assert(buf.line_count == 253);
+  assert(buf.lines.size() == 253);
 
   // 5. Delete entire remaining buffer
   buf.Remove(buf.GetWholeRange());
-  assert(buf.line_count == 1);
+  assert(buf.lines.size() == 1);
   assert(buf.GetRange(buf.GetWholeRange()) == "");
 }
 REGISTER_TEST(test_buffer_multiline_ops_and_perf);

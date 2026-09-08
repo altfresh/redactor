@@ -24,12 +24,13 @@ struct CursorPair
   BufferCurs anchor;  // the selection anchor (like cursor_b)
 };
 
+#include <vector>
+
 struct BufferLine
 {
-  char *data;
-  UZ size;
+  std::string data;
   // UTF8 Length
-  UZ length;
+  UZ length = 0;
 };
 
 struct BufferByteIter
@@ -43,44 +44,14 @@ struct BufferByteIter
 struct Buffer
 {
   bool dirty=false;
-  struct BufferLine *lines=nullptr;
-  UZ line_count=0;
+  std::vector<BufferLine> lines;
 
   Buffer();
   ~Buffer();
 
   Buffer(const Buffer &other) = delete;
-  Buffer(Buffer &&other)
-  {
-    if (&other != this) {
-      this->dirty = other.dirty;
-      other.dirty = false;
-      this->lines = other.lines;
-      other.lines = nullptr;
-      this->line_count = other.line_count;
-      other.line_count = 0;
-    }
-  }
-  Buffer& operator=(Buffer&& other)
-  {
-    if (&other != this) {
-      // Free existing lines before taking ownership of other's
-      if (this->lines) {
-        for (UZ i = 0; i < this->line_count; i++) {
-          free(this->lines[i].data);
-        }
-        free(this->lines);
-      }
-      this->dirty = other.dirty;
-      other.dirty = false;
-      this->lines = other.lines;
-      other.lines = nullptr;
-      this->line_count = other.line_count;
-      other.line_count = 0;
-    }
-
-    return *this;
-  }
+  Buffer(Buffer &&other) = default;
+  Buffer& operator=(Buffer&& other) = default;
 
   auto SanitizeRange(BufferRange range) const -> BufferRange;
   auto SanitizeCursor(BufferCurs cursor) const -> BufferCurs;

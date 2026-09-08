@@ -70,7 +70,7 @@ static auto GetLine(const Buffer &buf, int line) -> std::string
 auto ParseMdTables(const Buffer &buf) -> std::vector<MdTableBlock>
 {
   std::vector<MdTableBlock> result;
-  int num_lines = (int)buf.line_count;
+  int num_lines = (int)buf.lines.size();
 
   int l = 0;
   while (l < num_lines) {

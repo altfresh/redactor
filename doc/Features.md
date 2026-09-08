@@ -236,7 +236,7 @@ Functional for basic shell usage. See `doc/terminal-prd.md` for full tracking.
 - Configurable colorscheme, live config reload
 
 **Missing / incomplete**:
-- 8-bit and 24-bit color support (TODOs in `VtWindow.cpp:107,109`)
+- 8-bit and 24-bit color support
 - Copy selected text to clipboard
 - Terminal tabs / splits
 - Terminal search
@@ -344,19 +344,16 @@ missing PNG image support (icons) and potentially missing filesystem paths.
 | 9 | **Hover information** (`textDocument/hover`) | Not implemented |
 | 10 | **Diagnostic navigation** -- click diagnostic to jump to location | Not implemented |
 | 11 | **Terminal copy-to-clipboard** | Not implemented |
-| 12 | **Terminal 8-bit/24-bit color** | TODOs in VtWindow.cpp |
+| 12 | **Terminal 8-bit/24-bit color** | Not implemented |
 
 ### 4.3 Recommended (Polish items)
 
 | # | Requirement | Current State |
 |---|-------------|---------------|
-| 13 | Fix `Buffer::Insert` performance (FIXME: SLOW!) | Known issue |
-| 14 | Fix `Buffer::GetRange` implementation | Self-described as "atrocious" |
-| 15 | Resolve `assert(false && "TODO!")` in Layout.cpp | Crashes on unhandled layout cases |
-| 16 | Handle file write errors (`FS.cpp:87` TODO) | Errors silently ignored |
-| 17 | CI on macOS and Windows (currently Linux only) | Only Ubuntu in GitHub Actions |
-| 18 | Any form of automated testing | Zero test coverage |
-| 19 | Shortcut system used for actual dispatch | Currently decorative |
+| 13 | Fix `Buffer::GetRange` implementation | Self-described as "atrocious" |
+| 14 | CI on macOS and Windows (currently Linux only) | Only Ubuntu in GitHub Actions |
+| 15 | Any form of automated testing | Zero test coverage |
+| 16 | Shortcut system used for actual dispatch | Currently decorative |
 
 ---
 
@@ -386,8 +383,7 @@ missing PNG image support (icons) and potentially missing filesystem paths.
   this triggers and whether it causes data loss are unclear.
 
 - **[UNCERTAIN] What happens with large files?**
-  Buffer operations have known performance issues (FIXME comments). Tree-sitter
-  does a full reparse on every edit. There are no benchmarks or file-size limits
+  Tree-sitter does a full reparse on every edit. There are no benchmarks or file-size limits
   documented.
 
 - **[UNCERTAIN] Is the AI feature planned for the demo release?**
@@ -400,12 +396,6 @@ missing PNG image support (icons) and potentially missing filesystem paths.
   (`doc/MemMgmt.MD` discusses this). No sanitizers or static analysis are
   configured in CI. Potential for leaks and use-after-free, especially in the
   terminal and LSP threads.
-
-- **[UNCERTAIN] Are the TODOs in `Layout.cpp` reachable?**
-  Three `assert(false && "TODO!")` exist in the layout engine
-  (`Layout.cpp:201,261,307`). If these code paths are hit in production, the
-  application will crash. It is unclear whether current UI configurations
-  can trigger them.
 
 ### Project & Timeline
 
@@ -422,14 +412,11 @@ missing PNG image support (icons) and potentially missing filesystem paths.
 
 | Area | Issue | Location |
 |------|-------|----------|
-| Buffer | `Insert` makes unnecessary string copies -- "FIXME: SLOW!" | `Buffer.cpp:240` |
 | Buffer | `GetRange` is "atrocious" per inline comment | `Buffer.cpp:248` |
-| Layout | Three `assert(false && "TODO!")` for unhandled cases | `Layout.cpp:201,261,307` |
 | UI Builder | Hardcoded 4096-element flat array, needs arena allocator | `Builder.cpp:8` |
 | Focus system | Linear scan of up to 4096 elements per frame | `UI/Focus.cpp` |
 | LSP I/O | Byte-by-byte reading acknowledged as inefficient | `JsonRpc.cpp` |
 | LSP header | `sscanf`-based Content-Length parsing noted as fragile | `JsonRpc.cpp` |
-| Filesystem | `WriteRawFile` has "Handle errors" TODO | `FS.cpp:87` |
 | Filesystem | Symlinks skipped with "hack" comment | `FS.cpp:27` |
 | Text engine | Linear scan for cursor-to-screen mapping, should be binary search | `TextEngine.cpp:148` |
 | Tree-sitter | Full reparse on every edit (incremental edit is a TODO) | `Treesitter.cpp` |

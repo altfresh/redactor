@@ -206,7 +206,7 @@ void test_umka_extension()
 
   ext.OnBufferOpen(*state, doc);
   const auto &lines = ext.GetHighlights(*state, doc);
-  assert(lines.size() == buf.line_count);
+  assert(lines.size() == buf.lines.size());
 
   bool found_kw = false, found_type = false, found_fn = false, found_str = false, found_comment = false, found_op = false;
   for (const auto &line : lines) {
@@ -486,7 +486,7 @@ void test_custom_extension_api()
   struct MockExtension : ExtensionAPI {
     auto CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState> override {
       auto s = std::make_unique<MockExtState>();
-      s->lines.resize(doc.buffer.line_count);
+      s->lines.resize(doc.buffer.lines.size());
       return s;
     }
 
@@ -508,7 +508,7 @@ void test_custom_extension_api()
 
     auto GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> & override {
       auto &s = static_cast<MockExtState &>(state);
-      s.lines.resize(doc.buffer.line_count);
+      s.lines.resize(doc.buffer.lines.size());
       return s.lines;
     }
 
@@ -561,7 +561,7 @@ void test_custom_extension_api()
 
   // 2. Test GetHighlights
   const auto &hl_lines = ext.GetHighlights(*state, doc);
-  assert(hl_lines.size() == buf.line_count);
+  assert(hl_lines.size() == buf.lines.size());
 
   // 3. Test GetCompletions
   auto completions = ext.GetCompletions(*state, doc);
@@ -594,7 +594,7 @@ void test_custom_extension_api()
   auto pt_state = pt_ext.CreateState(doc);
   assert(pt_state != nullptr);
   const auto &pt_lines = pt_ext.GetHighlights(*pt_state, doc);
-  assert(pt_lines.size() == buf.line_count);
+  assert(pt_lines.size() == buf.lines.size());
   assert(!pt_lines.empty());
   assert(!pt_lines[0].segments.empty());
 }

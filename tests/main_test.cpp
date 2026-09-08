@@ -62,9 +62,9 @@ static void RunBenchmarks()
     ts.Reparse(hl, buf);
     auto t1 = std::chrono::high_resolution_clock::now();
     double sec = std::chrono::duration<double>(t1 - t0).count();
-    double lines_per_sec = (double)buf.line_count / sec;
+    double lines_per_sec = (double)buf.lines.size() / sec;
 
-    std::cout << "[ BENCH ] TreeSitter C++ Parse (" << buf.line_count << " lines): "
+    std::cout << "[ BENCH ] TreeSitter C++ Parse (" << buf.lines.size() << " lines): "
               << sec * 1000.0 << " ms (" << (long)lines_per_sec << " lines/sec)\n";
   }
 

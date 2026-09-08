@@ -28,21 +28,21 @@ using namespace std::chrono_literals;
 
 static auto _EdFindMatchingBracket(const Buffer &buffer, BufferCurs pos) -> std::pair<std::optional<BufferCurs>, std::optional<BufferCurs>>
 {
-  if (pos.line < 0 || pos.line >= (int)buffer.line_count) return { std::nullopt, std::nullopt };
+  if (pos.line < 0 || pos.line >= (int)buffer.lines.size()) return { std::nullopt, std::nullopt };
   const auto &line = buffer.lines[pos.line];
-  if (line.size == 0) return { std::nullopt, std::nullopt };
+  if (line.data.size() == 0) return { std::nullopt, std::nullopt };
 
   int check_col = -1;
   char ch = 0;
-  if (pos.column < (int)line.size) {
-    char c = line.data[pos.column];
+  if (pos.column < (int)line.data.size()) {
+    char c = line.data.c_str()[pos.column];
     if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}') {
       check_col = pos.column;
       ch = c;
     }
   }
-  if (check_col == -1 && pos.column > 0 && pos.column - 1 < (int)line.size) {
-    char c = line.data[pos.column - 1];
+  if (check_col == -1 && pos.column > 0 && pos.column - 1 < (int)line.data.size()) {
+    char c = line.data.c_str()[pos.column - 1];
     if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}') {
       check_col = pos.column - 1;
       ch = c;
@@ -65,10 +65,10 @@ static auto _EdFindMatchingBracket(const Buffer &buffer, BufferCurs pos) -> std:
 
   int depth = 0;
   if (forward) {
-    for (int l = pos.line; l < (int)buffer.line_count; l++) {
+    for (int l = pos.line; l < (int)buffer.lines.size(); l++) {
       const auto &cur_line = buffer.lines[l];
       int start_c = (l == pos.line) ? check_col : 0;
-      for (int c = start_c; c < (int)cur_line.size; c++) {
+      for (int c = start_c; c < (int)cur_line.data.size(); c++) {
         char cur = cur_line.data[c];
         if (cur == open_ch) {
           depth++;
@@ -83,7 +83,7 @@ static auto _EdFindMatchingBracket(const Buffer &buffer, BufferCurs pos) -> std:
   } else {
     for (int l = pos.line; l >= 0; l--) {
       const auto &cur_line = buffer.lines[l];
-      int start_c = (l == pos.line) ? check_col : (int)cur_line.size - 1;
+      int start_c = (l == pos.line) ? check_col : (int)cur_line.data.size() - 1;
       for (int c = start_c; c >= 0; c--) {
         char cur = cur_line.data[c];
         if (cur == open_ch) {
@@ -390,7 +390,7 @@ auto _EdCut(Editor &editor) -> void
 static
 auto _EdWordStart(Editor &editor) -> int
 {
-  const char *line = editor.buffer.lines[editor.cursor_a.line].data;
+  const char *line = editor.buffer.lines[editor.cursor_a.line].data.c_str();
   int col = editor.cursor_a.column;
   while (col > 0 && (isalnum((unsigned char)line[col-1]) || line[col-1] == '_'))
     col--;
@@ -434,9 +434,9 @@ static
 void _EdSkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
 {
   // Locate empty line
-  while (cursor.line >= 0 && cursor.line < buffer.line_count) {
+  while (cursor.line >= 0 && cursor.line < buffer.lines.size()) {
     cursor.line += dir;
-    if (cursor.line < 0 || cursor.line >= (IZ)buffer.line_count)
+    if (cursor.line < 0 || cursor.line >= (IZ)buffer.lines.size())
       break;
     if (buffer.lines[cursor.line].length == 0)
       break;
@@ -447,7 +447,7 @@ void _EdSkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
     cursor.line = 0;
   }
 
-  if (cursor.line >= (IZ)buffer.line_count) {
+  if (cursor.line >= (IZ)buffer.lines.size()) {
     cursor = buffer.GetEndCursor();
   }
 
@@ -817,7 +817,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         return true;
       } else if (event.key.key == SDLK_DOWN && (event.key.mod & SDL_KMOD_ALT)) {
         // Ctrl+Alt+Down: add cursor on line below
-        if (cursor_a.line + 1 < (int)buffer.line_count) {
+        if (cursor_a.line + 1 < (int)buffer.lines.size()) {
           int target_line = cursor_a.line + 1;
           int col = std::min(cursor_a.column, buffer.LineLength(target_line));
           extra_cursors.push_back({BufferCurs{target_line, col}, BufferCurs{target_line, col}});
@@ -878,8 +878,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         std::string selected = buffer.GetRange(sel);
         if (!selected.empty()) {
           extra_cursors.clear();
-          for (int l = 0; l < (int)buffer.line_count; l++) {
-            std::string_view line_text(buffer.lines[l].data, buffer.lines[l].size);
+          for (int l = 0; l < (int)buffer.lines.size(); l++) {
+            std::string_view line_text(buffer.lines[l].data.c_str(), buffer.lines[l].data.size());
             size_t pos = 0;
             while ((pos = line_text.find(selected, pos)) != std::string_view::npos) {
               BufferCurs match_start{l, (int)pos};
@@ -909,7 +909,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           if (cursor_a.column == 0 && cursor_a.line > cursor_b.line)
             target_line = cursor_a.line;
         }
-        if (target_line + 1 < (int)buffer.line_count) {
+        if (target_line + 1 < (int)buffer.lines.size()) {
           cursor_a = {target_line + 1, 0};
         } else {
           cursor_a = {target_line, buffer.LineLength(target_line)};
@@ -937,8 +937,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           }
 
           // Search forward from end of last selection
-          for (int l = search_from.line; l < (int)buffer.line_count; l++) {
-            std::string_view line_text(buffer.lines[l].data, buffer.lines[l].size);
+          for (int l = search_from.line; l < (int)buffer.lines.size(); l++) {
+            std::string_view line_text(buffer.lines[l].data.c_str(), buffer.lines[l].data.size());
             size_t start_col = (l == search_from.line) ? (size_t)search_from.column : 0;
             size_t pos = line_text.find(selected, start_col);
             if (pos != std::string_view::npos) {
@@ -975,9 +975,9 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       case SDLK_HOME: {
         _EdStage(*this);
         auto ApplyHome = [&](BufferCurs &ca, BufferCurs &cb) {
-          const char *line_data = buffer.lines[ca.line].data;
+          const char *line_data = buffer.lines[ca.line].data.c_str();
           int first_non_ws = 0;
-          while (first_non_ws < (int)buffer.lines[ca.line].size &&
+          while (first_non_ws < (int)buffer.lines[ca.line].data.size() &&
                  (line_data[first_non_ws] == ' ' || line_data[first_non_ws] == '\t'))
             first_non_ws++;
           ca.column = (ca.column != first_non_ws) ? first_non_ws : 0;
@@ -1056,7 +1056,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       }
       case SDLK_RETURN:
         if (GetLSP()) {
-          const char *line_data = buffer.lines[cursor_a.line].data;
+          const char *line_data = buffer.lines[cursor_a.line].data.c_str();
           int col = cursor_a.column;
 
           // Copy baseline indentation from current line
@@ -1099,9 +1099,9 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         return true;
       case SDLK_BACKSPACE:
         if (this->auto_close_pairs && buffer.CursorsEqual(cursor_a, cursor_b) && cursor_a.column > 0) {
-          if (cursor_a.line < (int)buffer.line_count) {
-            char prev_ch = buffer.lines[cursor_a.line].data[cursor_a.column - 1];
-            char next_ch = (cursor_a.column < (int)buffer.lines[cursor_a.line].size) ? buffer.lines[cursor_a.line].data[cursor_a.column] : 0;
+          if (cursor_a.line < (int)buffer.lines.size()) {
+            char prev_ch = buffer.lines[cursor_a.line].data.c_str()[cursor_a.column - 1];
+            char next_ch = (cursor_a.column < (int)buffer.lines[cursor_a.line].data.size()) ? buffer.lines[cursor_a.line].data.c_str()[cursor_a.column] : 0;
             if ((prev_ch == '(' && next_ch == ')') ||
                 (prev_ch == '[' && next_ch == ']') ||
                 (prev_ch == '{' && next_ch == '}') ||
@@ -1134,8 +1134,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
 
       // 1. Skip over closing character if already present at cursor
       if (!has_selection && (ch == ')' || ch == ']' || ch == '}' || ch == '"' || ch == '\'' || ch == '`')) {
-        if (cursor_a.line < (int)buffer.line_count && cursor_a.column < (int)buffer.lines[cursor_a.line].size) {
-          char next_ch = buffer.lines[cursor_a.line].data[cursor_a.column];
+        if (cursor_a.line < (int)buffer.lines.size() && cursor_a.column < (int)buffer.lines[cursor_a.line].data.size()) {
+          char next_ch = buffer.lines[cursor_a.line].data.c_str()[cursor_a.column];
           if (next_ch == ch) {
             _EdStage(*this);
             MoveCursor(1, 0);
@@ -1249,7 +1249,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       {
         // Compute gutter boundary from font metrics
         char last_number[32] = { 0 };
-        snprintf(last_number, 32, "%03d\n", (int)buffer.line_count);
+        snprintf(last_number, 32, "%03d\n", (int)buffer.lines.size());
         TTF_Font *font = res.GetFont("font.code");
         int number_w_i = 0;
         TTF_MeasureString(font, last_number, strlen(last_number), 0, &number_w_i, nullptr);
@@ -1259,7 +1259,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         if (event.button.x < gutter_right && event.button.x >= rect.x) {
           F32 line_height = TTF_GetFontSize(font) * 1.5f;
           I32 clicked_line = (I32)std::floor((event.button.y - rect.y + view.scroll) / line_height);
-          clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.line_count - 1);
+          clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.lines.size() - 1);
 
 
           // Check if click was on the right side of gutter where fold chevron is
@@ -1305,7 +1305,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       if (event.button.clicks >= 3) {
         // Triple-click: Select line
         cursor_b = BufferCurs{ result.cursor.line, 0 };
-        if (result.cursor.line + 1 < (IZ)buffer.line_count) {
+        if (result.cursor.line + 1 < (IZ)buffer.lines.size()) {
           cursor_a = BufferCurs{ result.cursor.line + 1, 0 };
         } else {
           cursor_a = BufferCurs{ result.cursor.line, (int)buffer.LineLength(result.cursor.line) };
@@ -1606,9 +1606,9 @@ void Editor::UpdateGutterDiff()
 
   if (this->has_git_baseline) {
     std::string current_text = this->buffer.GetRange(this->buffer.GetWholeRange());
-    this->gutter_diffs = ComputeGutterDiff(this->git_baseline_text, current_text, this->buffer.line_count);
+    this->gutter_diffs = ComputeGutterDiff(this->git_baseline_text, current_text, this->buffer.lines.size());
   } else {
-    this->gutter_diffs.assign(this->buffer.line_count, GutterDiffKind::NONE);
+    this->gutter_diffs.assign(this->buffer.lines.size(), GutterDiffKind::NONE);
   }
 }
 
@@ -1687,7 +1687,7 @@ auto Editor::GetCompletions() -> std::vector<std::string>
     auto ext_completions = this->extension->GetCompletions(*this->ext_state, doc);
     std::string typed_word;
     int w_start = _EdWordStart(*this);
-    if (cursor_a.column > w_start && cursor_a.line < (int)buffer.line_count) {
+    if (cursor_a.column > w_start && cursor_a.line < (int)buffer.lines.size()) {
       typed_word = buffer.GetRange({{cursor_a.line, w_start}, cursor_a});
     }
 
@@ -1760,7 +1760,7 @@ void Editor::MoveLineUp() {
 
 void Editor::MoveLineDown() {
   if (this->is_diff) return;
-  if (cursor_a.line + 1 >= (I32)buffer.line_count) return;
+  if (cursor_a.line + 1 >= (I32)buffer.lines.size()) return;
 
   I32 cur_line = cursor_a.line;
   I32 cur_col = cursor_a.column;

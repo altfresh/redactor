@@ -36,7 +36,7 @@ auto DiffVisualize(DiffParsed &diff) -> std::pair<Buffer, std::vector<TextLine>>
     }
   }
 
-  while (lines.size() < buf.line_count) {
+  while (lines.size() < buf.lines.size()) {
     auto lr = buf.GetLineRange(line++);
     lines.push_back({.style=TextLine::Style::DEFAULT, .segments={TextSeg{.range=lr, .color=0xFFFFFFFF}}});
   }

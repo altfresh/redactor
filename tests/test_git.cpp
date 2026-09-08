@@ -67,8 +67,8 @@ void test_diff()
 
   // 5. Test DiffVisualize
   auto [diff_buf, text_lines] = DiffVisualize(git_parsed);
-  assert(diff_buf.line_count > 0);
-  assert(text_lines.size() == diff_buf.line_count);
+  assert(diff_buf.lines.size() > 0);
+  assert(text_lines.size() == diff_buf.lines.size());
   assert(text_lines[0].style == TextLine::Style::FILE);
 
   // 6. Test identical inputs produce empty diff

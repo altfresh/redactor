@@ -110,7 +110,7 @@ static void GetVisibleLines(
 
   line_height = font_sz * LINE_HEIGHT_SCALE;
   from     = Math::Max<I32>(floor(info.scroll / line_height), 0);
-  to     = Math::Min<I32>(ceil((info.scroll + info.view_box.h) / line_height), (info.buffer.line_count-1));
+  to     = Math::Min<I32>(ceil((info.scroll + info.view_box.h) / line_height), (info.buffer.lines.size()-1));
   // if scroll < 0 we want to have offset more than LineHeight
   offset   = info.scroll < 0 ? -info.scroll : -fmod(info.scroll, line_height);
 }
@@ -118,7 +118,7 @@ static void GetVisibleLines(
 static DrawInfo GetDrawInfo(TextViewInfo &info, ResourcePack &res)
 {
   char last_number[32] = { 0 };
-  snprintf(last_number, 32, "%03d\n", (int)info.buffer.line_count);
+  snprintf(last_number, 32, "%03d\n", (int)info.buffer.lines.size());
   F32 number_w = GetTextSize(res, info.font_id, last_number).x;
   F32 lines_start_x = number_w + LINE_NUMBER_PADDING*3;
 
@@ -161,7 +161,7 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
   std::vector<WrapRow> rows;
   F32 current_y = 0;
 
-  for (I32 l = 0; l < (I32)info.buffer.line_count; l++) {
+  for (I32 l = 0; l < (I32)info.buffer.lines.size(); l++) {
     I32 len = info.buffer.LineLength(l);
     if (len == 0 || !info.word_wrap || max_w <= 50.0f) {
       rows.push_back(WrapRow{
@@ -198,7 +198,7 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
         break;
       }
 
-      const char *wrap_ld = info.buffer.lines[l].data + start_col;
+      const char *wrap_ld = info.buffer.lines[l].data.c_str() + start_col;
       while (end_col < len) {
         int w = 0;
         TTF_MeasureString(wrap_font, wrap_ld, end_col - start_col + 1, 0, &w, nullptr);
@@ -282,7 +282,7 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
     for (const auto &row : rows) {
       if (target_y >= row.y && target_y < row.y + draw_info.line_height) {
         TTF_Font *font = res.GetFont(info.font_id);
-        const char *ld = info.buffer.lines[row.logical_line].data + row.start_col;
+        const char *ld = info.buffer.lines[row.logical_line].data.c_str() + row.start_col;
         I32 seg_len = row.end_col - row.start_col;
         F32 prev_w = 0;
         for (I32 i = 0; i < seg_len; i++) {
@@ -316,21 +316,21 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
   I32 line_y = view_y / draw_info.line_height;
   I32 line_x = 0;
 
-  if (info.buffer.line_count == 0) {
+  if (info.buffer.lines.size() == 0) {
     return {true, BufferCurs{0, 0}};
   }
 
   if (line_y < 0) {
     line_y = 0;
     is_out_of_bounds = true;
-  } else if (line_y >= (I32)info.buffer.line_count) {
-    line_y = info.buffer.line_count - 1;
+  } else if (line_y >= (I32)info.buffer.lines.size()) {
+    line_y = info.buffer.lines.size() - 1;
     is_out_of_bounds = true;
   }
 
   {
     TTF_Font *font = res.GetFont(info.font_id);
-    const char *ld = info.buffer.lines[line_y].data;
+    const char *ld = info.buffer.lines[line_y].data.c_str();
     I32 len = info.buffer.LineLength(line_y);
     F32 prev_w = 0;
     while (line_x < len) {
@@ -353,7 +353,7 @@ F32 GetContentHeight(TextViewInfo &info, ResourcePack &res)
     return rows.size() * draw_info.line_height;
   }
 
-  return info.buffer.line_count * draw_info.line_height;
+  return info.buffer.lines.size() * draw_info.line_height;
 }
 
 auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg seg, Rect line_rect, F32 x) -> F32
@@ -1004,7 +1004,7 @@ auto TextViewInfo::Height(ResourcePack &res) -> F32
     return rows.size() * draw_info.line_height;
   }
 
-  return draw_info.line_height * buffer.line_count;
+  return draw_info.line_height * buffer.lines.size();
 }
 
 auto TextViewInfo::GetWrapRows(ResourcePack &res, F32 max_w, F32 line_height) const -> const std::vector<WrapRow>&
@@ -1019,7 +1019,7 @@ auto TextViewInfo::GetMaxLineWidth(ResourcePack &res) -> F32
 {
   if (!_max_line_width_cache.has_value()) {
     F32 max_w = 0;
-    for (IZ l = 0; l < (IZ)buffer.line_count; l++) {
+    for (IZ l = 0; l < (IZ)buffer.lines.size(); l++) {
       std::string line_text = buffer.GetRange({BufferCurs{(int)l, 0}, BufferCurs{(int)l, (int)buffer.lines[l].length}});
       F32 w = GetTextSize(res, font_id, line_text).x;
       if (w > max_w) max_w = w;

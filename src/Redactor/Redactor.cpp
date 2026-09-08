@@ -157,8 +157,8 @@ void Redactor::UpdateSearchMatches()
   std::string_view query = this->search.buf.buf;
   if (query.empty()) return;
 
-  for (IZ l = 0; l < (IZ)editor->buffer.line_count; l++) {
-    std::string_view line_text(editor->buffer.lines[l].data, editor->buffer.lines[l].size);
+  for (IZ l = 0; l < (IZ)editor->buffer.lines.size(); l++) {
+    std::string_view line_text(editor->buffer.lines[l].data);
     size_t pos = 0;
     if (this->search.match_case) {
       while ((pos = line_text.find(query, pos)) != std::string_view::npos) {
@@ -2784,7 +2784,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
         F32 line_height =
           TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
         F32 content_height =
-          line_height * editor->buffer.line_count;
+          line_height * editor->buffer.lines.size();
 
         editor->target_scroll = MinimapMapClick(
           this->minimap.rect,
@@ -2802,7 +2802,7 @@ auto Redactor::Event(SDL_Event &event) -> SDL_AppResult
       F32 line_height =
         TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
       F32 content_height =
-        line_height * editor->buffer.line_count;
+        line_height * editor->buffer.lines.size();
 
       editor->target_scroll = MinimapMapClick(
         this->minimap.rect,
@@ -2929,7 +2929,7 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
           if (editor->ghost_pending && (now_ticks - editor->last_edit_time >= (Uint64)redactor.config.llm.debounce_ms)) {
             editor->ghost_pending = false;
             I32 start_line = std::max(0, editor->cursor_a.line - 100);
-            I32 end_line = std::min((I32)editor->buffer.line_count - 1, editor->cursor_a.line + 50);
+            I32 end_line = std::min((I32)editor->buffer.lines.size() - 1, editor->cursor_a.line + 50);
 
             std::string prefix = editor->buffer.GetRange({BufferCurs{start_line, 0}, editor->cursor_a});
             std::string suffix = editor->buffer.GetRange({editor->cursor_a, BufferCurs{end_line, editor->buffer.LineLength(end_line)}});
@@ -3005,7 +3005,7 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
       redactor.minimap.rect = obj->rect;
       auto editor = redactor.GetEditor();
       F32 line_height = TTF_GetFontSize(redactor.res.pack.GetFont("font.code")) * 1.5f;
-      F32 content_height = line_height * editor->buffer.line_count;
+      F32 content_height = line_height * editor->buffer.lines.size();
       static std::vector<TextLine> empty_lines;
       const auto &segments = [&]() -> const std::vector<TextLine>& {
         if (!editor->is_diff && editor->extension && editor->ext_state) {
@@ -3151,7 +3151,7 @@ auto Redactor::Frame() -> SDL_AppResult
           for (const auto &ref : refs) {
             std::string line_snippet;
             if (ref.path == ed->file_target.filename) {
-              if (ref.line >= 0 && ref.line < (I64)ed->buffer.line_count) {
+              if (ref.line >= 0 && ref.line < (I64)ed->buffer.lines.size()) {
                 line_snippet = ed->buffer.lines[ref.line].data;
               }
             } else {
@@ -3159,7 +3159,7 @@ auto Redactor::Frame() -> SDL_AppResult
               if (f.has_value()) {
                 Buffer temp_buf;
                 temp_buf.Insert({0, 0}, *f);
-                if (ref.line >= 0 && ref.line < (I64)temp_buf.line_count) {
+                if (ref.line >= 0 && ref.line < (I64)temp_buf.lines.size()) {
                   line_snippet = temp_buf.lines[ref.line].data;
                 }
               }

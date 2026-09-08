@@ -62,8 +62,8 @@ auto PlainTextExtension::GetHighlights(ExtensionState &state, DocumentInfo &doc)
   Rgba default_color = doc.hl.GetOr(doc.hl.Map("ui.text"), {0xCCCCCCFF}).color;
 
   s.empty_lines.clear();
-  s.empty_lines.reserve(doc.buffer.line_count);
-  for (IZ i = 0; i < (IZ)doc.buffer.line_count; i++) {
+  s.empty_lines.reserve(doc.buffer.lines.size());
+  for (IZ i = 0; i < (IZ)doc.buffer.lines.size(); i++) {
     TextLine line{};
     int len = doc.buffer.LineLength(i);
     if (len > 0) {

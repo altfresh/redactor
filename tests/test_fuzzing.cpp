@@ -11,23 +11,23 @@
 // Invariant verification helper for Buffer
 static void VerifyBufferInvariants(const Buffer &buf)
 {
-  assert(buf.line_count > 0 && "Buffer must always have at least 1 line");
+  assert(buf.lines.size() > 0 && "Buffer must always have at least 1 line");
   assert(buf.lines != nullptr && "Buffer lines array must not be null");
 
   size_t total_bytes = 0;
-  for (size_t i = 0; i < buf.line_count; i++) {
+  for (size_t i = 0; i < buf.lines.size(); i++) {
     const auto &line = buf.lines[i];
-    if (line.size > 0) {
+    if (line.data.size() > 0) {
       assert(line.data != nullptr && "Non-empty line must have valid data pointer");
-      total_bytes += line.size;
+      total_bytes += line.data.size();
     }
   }
 
   // Range and cursor sanitization invariants
   BufferRange whole = buf.GetWholeRange();
   assert(whole.from.line == 0 && whole.from.column == 0);
-  assert(whole.to.line == (int)buf.line_count - 1);
-  assert(whole.to.column == (int)buf.lines[buf.line_count - 1].size);
+  assert(whole.to.line == (int)buf.lines.size() - 1);
+  assert(whole.to.column == (int)buf.lines[buf.lines.size() - 1].data.size());
 
   BufferCurs end_curs = buf.GetEndCursor();
   assert(end_curs.line == whole.to.line && end_curs.column == whole.to.column);
@@ -36,8 +36,8 @@ static void VerifyBufferInvariants(const Buffer &buf)
   assert(clamped_neg.line == 0 && clamped_neg.column == 0);
 
   BufferCurs clamped_overflow = buf.SanitizeCursor({999999, 999999});
-  assert(clamped_overflow.line == (int)buf.line_count - 1);
-  assert(clamped_overflow.column == (int)buf.lines[buf.line_count - 1].size);
+  assert(clamped_overflow.line == (int)buf.lines.size() - 1);
+  assert(clamped_overflow.column == (int)buf.lines[buf.lines.size() - 1].data.size());
 }
 
 void test_buffer_property_fuzzing()
@@ -59,9 +59,9 @@ void test_buffer_property_fuzzing()
 
   // 1. Perform 500 random insertions at random valid cursor locations
   for (int step = 0; step < 500; step++) {
-    std::uniform_int_distribution<int> line_dist(0, (int)buf.line_count - 1);
+    std::uniform_int_distribution<int> line_dist(0, (int)buf.lines.size() - 1);
     int target_line = line_dist(rng);
-    int line_len = (int)buf.lines[target_line].size;
+    int line_len = (int)buf.lines[target_line].data.size();
     std::uniform_int_distribution<int> col_dist(0, line_len);
     int target_col = col_dist(rng);
 
@@ -74,13 +74,13 @@ void test_buffer_property_fuzzing()
 
   // 2. Perform 300 random range removals
   for (int step = 0; step < 300; step++) {
-    if (buf.line_count == 1 && buf.lines[0].size == 0) break;
+    if (buf.lines.size() == 1 && buf.lines[0].data.size() == 0) break;
 
-    std::uniform_int_distribution<int> line_dist(0, (int)buf.line_count - 1);
+    std::uniform_int_distribution<int> line_dist(0, (int)buf.lines.size() - 1);
     int l1 = line_dist(rng);
     int l2 = line_dist(rng);
-    int c1 = std::uniform_int_distribution<int>(0, (int)buf.lines[l1].size)(rng);
-    int c2 = std::uniform_int_distribution<int>(0, (int)buf.lines[l2].size)(rng);
+    int c1 = std::uniform_int_distribution<int>(0, (int)buf.lines[l1].data.size())(rng);
+    int c2 = std::uniform_int_distribution<int>(0, (int)buf.lines[l2].data.size())(rng);
 
     BufferCurs p1 = {l1, c1};
     BufferCurs p2 = {l2, c2};
@@ -116,7 +116,7 @@ void test_buffer_undo_redo_fidelity()
   std::vector<std::string> words = {"alpha", "beta", "gamma", "delta", "epsilon\n", "zeta\n"};
   for (size_t i = 0; i < words.size(); i++) {
     log.NewBatch();
-    BufferCurs insert_pos = { (int)(i % buf.line_count), 0 };
+    BufferCurs insert_pos = { (int)(i % buf.lines.size()), 0 };
     std::string text_to_insert = words[i] + " ";
     log.Do(apply_action, TxtAction{TxtAction::Type::INSERT, {insert_pos, insert_pos}, text_to_insert});
     VerifyBufferInvariants(buf);
@@ -173,9 +173,9 @@ void test_treesitter_incremental_fuzzing()
   };
 
   for (int i = 0; i < 100; i++) {
-    std::uniform_int_distribution<int> l_dist(0, (int)buf.line_count - 1);
+    std::uniform_int_distribution<int> l_dist(0, (int)buf.lines.size() - 1);
     int l = l_dist(rng);
-    int c = std::uniform_int_distribution<int>(0, (int)buf.lines[l].size)(rng);
+    int c = std::uniform_int_distribution<int>(0, (int)buf.lines[l].data.size())(rng);
     const std::string &frag = fragments[i % fragments.size()];
 
     buf.Insert({l, c}, frag);

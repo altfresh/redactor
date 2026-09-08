@@ -26,7 +26,7 @@ void DrawMinimap(
   gfx.AddRect(bg_color, minimap_rect);
   gfx.BeginClip(minimap_rect);
 
-  I32 total_lines = (I32)buffer.line_count;
+  I32 total_lines = (I32)buffer.lines.size();
   if (total_lines == 0 || content_height <= 0) {
     gfx.EndClip();
     return;
@@ -112,7 +112,7 @@ F32 MinimapMapClick(
   F32 content_height,
   F32 viewport_height)
 {
-  I32 total_lines = (I32)buffer.line_count;
+  I32 total_lines = (I32)buffer.lines.size();
   F32 minimap_total_height = total_lines * MINIMAP_LINE_HEIGHT;
 
   F32 viewport_ratio = viewport_height / content_height;

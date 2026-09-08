@@ -2,62 +2,28 @@
 #include <cstdlib>
 #include <string>
 #include <cassert>
+#include <vector>
 #include "Basics/Utf8.hpp"
 #include "Buffer.hpp"
 #include "Doctor/Doctor.hpp"
 
-#define LINE_REALLOC_PERIOD 1024
-#define LINES_REALLOC_PERIOD 32
-
-static 
-void _BufAddLine(Buffer &buffer)
-{
-  if (buffer.line_count % LINES_REALLOC_PERIOD == 0) {
-    BufferLine *new_lines = (BufferLine *)realloc(buffer.lines, sizeof(BufferLine)*(buffer.line_count+LINES_REALLOC_PERIOD));
-    if (!new_lines) return;
-    buffer.lines = new_lines;
-  }
-  buffer.line_count += 1;
-}
-
 static
 void _BufInsertLine(Buffer &buffer, int at)
 {
-  _BufAddLine(buffer);
-  memmove(buffer.lines+at+1, buffer.lines+at, sizeof(BufferLine)*(buffer.line_count-at-1));
-  buffer.lines[at].data = (char *)calloc(1, LINE_REALLOC_PERIOD+1 /* plus sentinel */);
-  buffer.lines[at].length = 0;
-  buffer.lines[at].size = 0;
+  buffer.lines.insert(buffer.lines.begin() + at, BufferLine());
 }
 
 static
 void _BufRemoveLIne(Buffer &buffer, int at)
 {
-  free(buffer.lines[at].data);
-  memmove(buffer.lines+at, buffer.lines+at+1, sizeof(BufferLine)*(buffer.line_count-at-1));
-  buffer.line_count -= 1;
-}
-
-static
-void _BufLinePutAt(BufferLine &line, int at, int c)
-{
-  if (line.size % LINE_REALLOC_PERIOD == 0) {
-    char *new_data = (char *)realloc(line.data, line.size+LINE_REALLOC_PERIOD+1);
-    if (!new_data) return;
-    line.data = new_data;
-  }
-  memmove(line.data+at+1, line.data+at, line.size-at);
-  line.data[at] = c;
-  line.data[++line.size] = 0;
+  buffer.lines.erase(buffer.lines.begin() + at);
 }
 
 static
 void _BufLineWriteAt(BufferLine &line, int at, const char *s) 
 {
-  for (int i = 0; s[i]; i++) {
-    _BufLinePutAt(line, at++, s[i]);
-  }
-  line.length = Utf8::LengthCStr(line.data);
+  line.data.insert(at, s);
+  line.length = Utf8::LengthCStr(line.data.c_str());
 }
 
 static
@@ -65,12 +31,12 @@ auto _BufSanitizeCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
 {
   if (cursor.line < 0) {
     cursor.line = 0;
-  } else if (cursor.line >= buffer.line_count) {
-    cursor.line = (int)(buffer.line_count-1);
-    cursor.column = buffer.lines[cursor.line].size;
+  } else if (cursor.line >= buffer.lines.size()) {
+    cursor.line = (int)(buffer.lines.size()-1);
+    cursor.column = (int)Utf8::LengthCStr(buffer.lines[cursor.line].data.c_str());
   }
 
-  UZ ulen = Utf8::LengthCStr(buffer.lines[cursor.line].data);
+  UZ ulen = Utf8::LengthCStr(buffer.lines[cursor.line].data.c_str());
 
   if (cursor.column < 0)
     cursor.column = 0;
@@ -106,9 +72,9 @@ auto _BufSanitizeRange(const Buffer &buffer, BufferRange range) -> BufferRange
 static
 auto _BufUtifyCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs 
 {
-  const char *line = buffer.lines[cursor.line].data;
+  const char *line = buffer.lines[cursor.line].data.c_str();
   const char *line_original = line;
-  UZ max = buffer.lines[cursor.line].size;
+  UZ max = buffer.lines[cursor.line].data.size();
 
   while (cursor.column-- && Utf8::NextCStr(&line, &max)) 
     ;
@@ -129,10 +95,8 @@ auto _BufUtifyRange(const Buffer &buffer, BufferRange range) -> BufferRange
 static
 void _BufEraseFromLine(BufferLine &line, int from, int to)
 {
-  memmove(line.data+from, line.data+to, line.size-to);
-  line.size -= to-from;
-  line.data[line.size] = 0;
-  line.length = Utf8::LengthCStr(line.data);
+  line.data.erase(from, to - from);
+  line.length = Utf8::LengthCStr(line.data.c_str());
 }
 
 static
@@ -149,12 +113,12 @@ auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text, int alignm
     } else if (c == '\n') {
       text++;
       int pl = cursor.line;
-      char *tail = buffer.lines[cursor.line].data+cursor.column;
+      std::string tail = buffer.lines[cursor.line].data.substr(cursor.column);
       _BufInsertLine(buffer, ++cursor.line);
-      _BufLineWriteAt(buffer.lines[cursor.line], 0, tail);
-      buffer.lines[pl].data[cursor.column] = 0;
-      buffer.lines[pl].size = cursor.column;
-      buffer.lines[pl].length = Utf8::LengthCStr(buffer.lines[pl].data);
+      buffer.lines[cursor.line].data = tail;
+      buffer.lines[cursor.line].length = Utf8::LengthCStr(tail.c_str());
+      buffer.lines[pl].data.erase(cursor.column);
+      buffer.lines[pl].length = Utf8::LengthCStr(buffer.lines[pl].data.c_str());
       cursor.column = 0;
     } else if (c == '\t') {
       text++;
@@ -170,13 +134,8 @@ auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text, int alignm
       size_t chunk_len = text - start;
       if (chunk_len > 0) {
         BufferLine &line = buffer.lines[cursor.line];
-        size_t needed = line.size + chunk_len + LINE_REALLOC_PERIOD + 1;
-        line.data = (char *)realloc(line.data, needed);
-        memmove(line.data + cursor.column + chunk_len, line.data + cursor.column, line.size - cursor.column);
-        memcpy(line.data + cursor.column, start, chunk_len);
-        line.size += chunk_len;
-        line.data[line.size] = 0;
-        line.length = Utf8::LengthCStr(line.data);
+        line.data.insert(cursor.column, start, chunk_len);
+        line.length = Utf8::LengthCStr(line.data.c_str());
         cursor.column += chunk_len;
       }
     }
@@ -191,9 +150,9 @@ auto _BufRangeLength(const Buffer &buffer, BufferRange range) -> UZ
   if (range.from.line == range.to.line) {
     return range.to.column - range.from.column;
   } else {
-    UZ length = buffer.lines[range.from.line].size-range.from.column+range.to.column;
+    UZ length = buffer.lines[range.from.line].data.size()-range.from.column+range.to.column;
     for (int i = range.from.line+1; i < range.to.line; i++) {
-      length += buffer.lines[i].size;
+      length += buffer.lines[i].data.size();
     }
     return length;
   }
@@ -207,7 +166,7 @@ auto _BufMoveCursor(const Buffer &buffer, BufferCurs cursor, I32 hor, I32 ver) -
     cursor.line--;
     cursor.column = (int)buffer.lines[cursor.line].length;
     return _BufMoveCursor(buffer, cursor, hor+1, 0);
-  } else if (cursor.line < buffer.line_count-1 && cursor.column >= buffer.lines[cursor.line].length && hor > 0) {
+  } else if (cursor.line < buffer.lines.size()-1 && cursor.column >= buffer.lines[cursor.line].length && hor > 0) {
     cursor.line++;
     cursor.column = 0;
     return _BufMoveCursor(buffer, cursor, hor-1, 0);
@@ -245,22 +204,12 @@ auto Buffer::Remove(BufferRange range) -> BufferCurs
   if (range.from.line == range.to.line) {
     _BufEraseFromLine(this->lines[range.from.line], range.from.column, range.to.column);
   } else {
-    this->lines[range.from.line].data[range.from.column] = 0;
-    this->lines[range.from.line].size = range.from.column;
-    _BufLineWriteAt(this->lines[range.from.line], range.from.column, this->lines[range.to.line].data+range.to.column);
-    this->lines[range.from.line].length = Utf8::LengthCStr(this->lines[range.from.line].data);
+    std::string tail = this->lines[range.to.line].data.substr(range.to.column);
+    this->lines[range.from.line].data.erase(range.from.column);
+    this->lines[range.from.line].data.append(tail);
+    this->lines[range.from.line].length = Utf8::LengthCStr(this->lines[range.from.line].data.c_str());
 
-    int lines_to_remove = range.to.line - range.from.line;
-    for (int i = range.from.line + 1; i <= range.to.line; ++i) {
-      free(this->lines[i].data);
-    }
-    int remaining_lines_after = (int)this->line_count - (range.to.line + 1);
-    if (remaining_lines_after > 0) {
-      memmove(this->lines + range.from.line + 1,
-              this->lines + range.to.line + 1,
-              sizeof(BufferLine) * remaining_lines_after);
-    }
-    this->line_count -= lines_to_remove;
+    this->lines.erase(this->lines.begin() + range.from.line + 1, this->lines.begin() + range.to.line + 1);
   }
   return return_range.from;
 }
@@ -277,7 +226,7 @@ auto Buffer::GetRange(BufferRange range) const -> std::string
 {
   std::string buf;
 
-  int overline = _BufSwapRanges(range).to.line > this->line_count;
+  int overline = _BufSwapRanges(range).to.line > this->lines.size();
   range = _BufUtifyRange(*this, this->SanitizeRange(range));
 
   UZ range_len = _BufRangeLength(*this, range);
@@ -285,13 +234,13 @@ auto Buffer::GetRange(BufferRange range) const -> std::string
   buf.reserve(buf_len);
 
   if (range.from.line == range.to.line) {
-    buf.append(this->lines[range.from.line].data+range.from.column, range_len);
+    buf.append(this->lines[range.from.line].data.c_str()+range.from.column, range_len);
   } else {
-    buf.append(this->lines[range.from.line].data+range.from.column);
+    buf.append(this->lines[range.from.line].data.c_str()+range.from.column);
     buf += '\n';
 
     for (int i = range.from.line+1; i < range.to.line; ++i) {
-      buf.append(this->lines[i].data, this->lines[i].size);
+      buf.append(this->lines[i].data.c_str(), this->lines[i].data.size());
       buf += '\n';
     }
 
@@ -308,22 +257,22 @@ auto Buffer::GetChar(BufferCurs at) const -> int
 {
   if (at.line < 0)
     return 0;
-  else if (at.line >= this->line_count)
+  else if (at.line >= this->lines.size())
     return 0;
   else if (at.column < 0)
     return 0;
-  else if (at.column == this->lines[at.line].size)
+  else if (at.column == this->lines[at.line].data.size())
   {
     // NOTE: We shouldn't report a newline on the last line.
-    if (at.line == this->line_count-1)
+    if (at.line == this->lines.size()-1)
       return 0;
     else
       return '\n';
   }
-  else if (at.column > this->lines[at.line].size)
+  else if (at.column > this->lines[at.line].data.size())
     return 0;
   at = _BufUtifyCursor(*this, at);
-  UZ max = this->lines[at.line].size-at.column;
+  UZ max = this->lines[at.line].data.size()-at.column;
   const char *l = &this->lines[at.line].data[at.column];
   return Utf8::NextCStr(&l, &max);
 }
@@ -331,19 +280,19 @@ auto Buffer::GetChar(BufferCurs at) const -> int
 auto Buffer::NextByteIter(BufferByteIter &iter) const -> void
 {
   if (!iter.started) {
-    iter.remaining_for_column = Utf8::GlyphLength(lines[iter.cursor.line].data);
+    iter.remaining_for_column = Utf8::GlyphLength(lines[iter.cursor.line].data.c_str());
   }
 
   iter.remaining_for_column--;
   if (iter.remaining_for_column == 0) {
     iter.cursor.column += 1;
-    iter.remaining_for_column = Utf8::GlyphLength(lines[iter.cursor.line].data+iter.index_for_line);
+    iter.remaining_for_column = Utf8::GlyphLength(lines[iter.cursor.line].data.c_str()+iter.index_for_line);
   }
 
-  if (iter.index_for_line < lines[iter.cursor.line].size) {
+  if (iter.index_for_line < lines[iter.cursor.line].data.size()) {
     iter.index_for_line += 1;
   } else {
-    if (iter.cursor.line+1 < line_count) {
+    if (iter.cursor.line+1 < lines.size()) {
       iter.index_for_line = 0;
       iter.cursor.line++;
       iter.cursor.column = 0;
@@ -363,11 +312,11 @@ auto Buffer::GetWholeRange() const -> BufferRange
 
 auto Buffer::GetEndCursor() const -> BufferCurs
 {
-  if (this->line_count == 0) {
+  if (this->lines.size() == 0) {
     return {0, 0};
   }
 
-  return {(I32)this->line_count-1, (I32)this->lines[this->line_count-1].size};
+  return {(I32)this->lines.size()-1, (I32)this->lines[this->lines.size()-1].data.size()};
 }
 
 auto Buffer::GetPreRange(BufferCurs cursor) const -> BufferRange 
@@ -392,7 +341,7 @@ auto Buffer::GetPostRange(BufferCurs cursor) const -> BufferRange
 
 auto Buffer::GetLineRangeInside(I32 line) const -> BufferRange
 {
-  if (line < 0 || line >= this->line_count) {
+  if (line < 0 || line >= this->lines.size()) {
     Doctor::Fatal("Buffer: Out of bounds line %d\n", line);
   }
 
@@ -419,13 +368,13 @@ bool Buffer::TryMoveCursor(BufferCurs &cursor, int hor, int ver) const
 
 bool Buffer::IsValid() const 
 {
-  return this->line_count > 0;
+  return this->lines.size() > 0;
 }
 
 auto Buffer::LineLength(int line) const -> int 
 {
-  if (line >= 0 && line < this->line_count)
-    return (int)Utf8::LengthCStr(this->lines[line].data);
+  if (line >= 0 && line < this->lines.size())
+    return (int)Utf8::LengthCStr(this->lines[line].data.c_str());
   else
     return 0;
 }
@@ -460,24 +409,17 @@ Buffer::Buffer()
   _BufInsertLine(*this, 0);
 }
 
-Buffer::~Buffer()
-{
-  for (int i = 0; i < this->line_count; i += 1)
-    free(this->lines[i].data);
-  free(this->lines);
-  this->lines = nullptr;
-  this->line_count = 0;
-  this->dirty = false; 
-}
+Buffer::~Buffer() {}
+
 
 auto Buffer::CursorToByteOffset(BufferCurs cursor) const -> U64
 {
   cursor = SanitizeCursor(cursor);
   U64 offset = 0;
-  for (int i = 0; i < cursor.line && i < (int)line_count; i++) {
-    offset += lines[i].size + 1; // line bytes plus '\n'
+  for (int i = 0; i < cursor.line && i < (int)lines.size(); i++) {
+    offset += lines[i].data.size() + 1; // line bytes plus '\n'
   }
-  if (cursor.line >= 0 && cursor.line < (int)line_count) {
+  if (cursor.line >= 0 && cursor.line < (int)lines.size()) {
     BufferCurs utified = _BufUtifyCursor(*this, cursor);
     offset += utified.column;
   }
@@ -486,20 +428,20 @@ auto Buffer::CursorToByteOffset(BufferCurs cursor) const -> U64
 
 auto Buffer::ByteOffsetToCursor(U64 byte_offset) const -> BufferCurs
 {
-  if (line_count == 0) return {};
+  if (lines.size() == 0) return {};
 
   U64 accumulated = 0;
-  for (int i = 0; i < (int)line_count; i++) {
-    U64 line_bytes = lines[i].size + 1; // +1 for '\n'
-    if (accumulated + line_bytes > byte_offset || i == (int)line_count - 1) {
+  for (int i = 0; i < (int)lines.size(); i++) {
+    U64 line_bytes = lines[i].data.size() + 1; // +1 for '\n'
+    if (accumulated + line_bytes > byte_offset || i == (int)lines.size() - 1) {
       U64 col_byte = byte_offset - accumulated;
-      if (col_byte > lines[i].size) col_byte = lines[i].size;
-      int rune_col = (int)Utf8::Length(std::string_view(lines[i].data, col_byte));
+      if (col_byte > lines[i].data.size()) col_byte = lines[i].data.size();
+      int rune_col = (int)Utf8::Length(std::string_view(lines[i].data.c_str(), col_byte));
       return { i, rune_col };
     }
     accumulated += line_bytes;
   }
   // Past end
-  int last = (int)line_count - 1;
+  int last = (int)lines.size() - 1;
   return { last, (int)lines[last].length };
 }

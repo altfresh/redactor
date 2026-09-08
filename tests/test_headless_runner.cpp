@@ -152,7 +152,7 @@ struct HeadlessEditorSession {
       anchor = cursor;
     } else if (cursor.line > 0) {
       int prev_line = cursor.line - 1;
-      int prev_len = (int)buffer.lines[prev_line].size;
+      int prev_len = (int)buffer.lines[prev_line].data.size();
       BufferRange r = {{prev_line, prev_len}, cursor};
       ApplyDo(TxtAction{TxtAction::Type::REMOVE, r, buffer.GetRange(r)});
       cursor = r.from;
@@ -195,7 +195,7 @@ void test_headless_basic_typing_and_navigation()
   HeadlessEditorSession session;
   session.SetText("int main() {\n  return 0;\n}\n");
 
-  assert(session.buffer.line_count == 4);
+  assert(session.buffer.lines.size() == 4);
   assert(session.GetText() == "int main() {\n  return 0;\n}\n");
 
   // Move cursor to end of line 1 (after return 0;)
@@ -278,8 +278,8 @@ void test_multicursor_ctrl_shift_l_and_clipboard()
   // Simulate Ctrl+Shift+L: Find all occurrences of selected "count"
   std::string selected = "count";
   session.extra_cursors.clear();
-  for (int l = 0; l < (int)session.buffer.line_count; l++) {
-    std::string_view line_text(session.buffer.lines[l].data, session.buffer.lines[l].size);
+  for (int l = 0; l < (int)session.buffer.lines.size(); l++) {
+    std::string_view line_text(session.buffer.lines[l].data.c_str(), session.buffer.lines[l].data.size());
     size_t pos = 0;
     while ((pos = line_text.find(selected, pos)) != std::string_view::npos) {
       BufferCurs m_start{l, (int)pos};

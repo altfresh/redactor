@@ -62,8 +62,8 @@ void test_find_and_replace()
   // Helper for case-sensitive and insensitive searches
   auto find_matches = [&](std::string_view query, bool match_case) -> std::vector<BufferRange> {
     std::vector<BufferRange> matches;
-    for (IZ l = 0; l < (IZ)buf.line_count; l++) {
-      std::string_view line_text(buf.lines[l].data, buf.lines[l].size);
+    for (IZ l = 0; l < (IZ)buf.lines.size(); l++) {
+      std::string_view line_text(buf.lines[l].data.c_str(), buf.lines[l].data.size());
       size_t pos = 0;
       if (match_case) {
         while ((pos = line_text.find(query, pos)) != std::string_view::npos) {

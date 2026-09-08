@@ -483,7 +483,7 @@ void PutStatusBar(Redactor &redactor, UiBuilder &ui)
 
             status_bar.Add(TempStringBuf::Fmt("Ln %u/%u, Col %u%s",
               (unsigned)(editor->cursor_a.line + 1),
-              (unsigned)editor->buffer.line_count,
+              (unsigned)editor->buffer.lines.size(),
               (unsigned)(editor->cursor_a.column + 1),
               sel_buf));
           }

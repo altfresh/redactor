@@ -20,12 +20,12 @@ void SearchView::SearchInBuffer(Buffer &buffer)
   std::string lower_query = ToLower(query);
   UZ query_len = query.size();
 
-  for (UZ i = 0; i < buffer.line_count; i++) {
+  for (UZ i = 0; i < buffer.lines.size(); i++) {
     BufferLine &line = buffer.lines[i];
-    UZ haystack_len = line.size;
+    UZ haystack_len = line.data.size();
     if (query_len > haystack_len) continue;
 
-    std::string line_text(line.data, line.size);
+    std::string line_text(line.data, line.data.size());
     std::string lower_line = ToLower(line_text);
 
     size_t pos = lower_line.find(lower_query);

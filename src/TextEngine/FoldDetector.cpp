@@ -67,7 +67,7 @@ static int MdHeadingLevel(const Buffer &buf, I32 line)
 auto DetectFoldRanges(const Buffer &buf) -> std::vector<FoldRange>
 {
   std::vector<FoldRange> ranges;
-  int n = (int)buf.line_count;
+  int n = (int)buf.lines.size();
   if (n < 2) return ranges;
 
   // --- Strategy 1: Brace-matching ({...}) ---

@@ -24,9 +24,9 @@ static std::string ToLowerStr(std::string_view s) {
 }
 
 int FirstNonBlankCol(const Buffer &buf, int line) {
-  if (line < 0 || line >= (int)buf.line_count) return 0;
-  const char *data = buf.lines[line].data;
-  int len = (int)buf.lines[line].size;
+  if (line < 0 || line >= (int)buf.lines.size()) return 0;
+  const char *data = buf.lines[line].data.c_str();
+  int len = (int)buf.lines[line].data.size();
   for (int i = 0; i < len; i++) {
     if (!std::isspace((unsigned char)data[i])) return i;
   }
@@ -39,9 +39,9 @@ BufferCurs MotionNextWord(const Buffer &buf, BufferCurs cur, int count) {
     int col = cur.column;
     int line_len = (int)buf.LineLength(line);
 
-    if (line >= (int)buf.line_count) break;
+    if (line >= (int)buf.lines.size()) break;
 
-    const char *data = buf.lines[line].data;
+    const char *data = buf.lines[line].data.c_str();
     if (col < line_len) {
       char ch = data[col];
       if (IsWordChar(ch)) {
@@ -53,7 +53,7 @@ BufferCurs MotionNextWord(const Buffer &buf, BufferCurs cur, int count) {
     }
 
     if (col >= line_len) {
-      if (line + 1 < (int)buf.line_count) {
+      if (line + 1 < (int)buf.lines.size()) {
         line++;
         col = FirstNonBlankCol(buf, line);
       } else {
@@ -80,7 +80,7 @@ BufferCurs MotionPrevWord(const Buffer &buf, BufferCurs cur, int count) {
       }
     }
 
-    const char *data = buf.lines[line].data;
+    const char *data = buf.lines[line].data.c_str();
     while (col > 0 && (col > (int)buf.LineLength(line) || std::isspace((unsigned char)data[col - 1]))) {
       col--;
     }
@@ -108,7 +108,7 @@ BufferCurs MotionEndWord(const Buffer &buf, BufferCurs cur, int count) {
     if (col + 1 < line_len) {
       col++;
     } else {
-      if (line + 1 < (int)buf.line_count) {
+      if (line + 1 < (int)buf.lines.size()) {
         line++;
         col = 0;
         line_len = (int)buf.LineLength(line);
@@ -117,7 +117,7 @@ BufferCurs MotionEndWord(const Buffer &buf, BufferCurs cur, int count) {
       }
     }
 
-    const char *data = buf.lines[line].data;
+    const char *data = buf.lines[line].data.c_str();
     while (col < line_len && std::isspace((unsigned char)data[col])) {
       col++;
     }
@@ -137,9 +137,9 @@ BufferCurs MotionEndWord(const Buffer &buf, BufferCurs cur, int count) {
 }
 
 int FindCharOnLine(const Buffer &buf, BufferCurs cur, char target, bool forward, bool till) {
-  if (cur.line < 0 || cur.line >= (int)buf.line_count) return -1;
-  const char *data = buf.lines[cur.line].data;
-  int len = (int)buf.lines[cur.line].size;
+  if (cur.line < 0 || cur.line >= (int)buf.lines.size()) return -1;
+  const char *data = buf.lines[cur.line].data.c_str();
+  int len = (int)buf.lines[cur.line].data.size();
 
   if (forward) {
     for (int i = cur.column + 1; i < len; i++) {
@@ -158,7 +158,7 @@ int FindCharOnLine(const Buffer &buf, BufferCurs cur, char target, bool forward,
 }
 
 std::optional<BufferRange> FindTextObject(const Buffer &buf, BufferCurs cur, char modifier, char obj) {
-  if (cur.line < 0 || cur.line >= (int)buf.line_count) return std::nullopt;
+  if (cur.line < 0 || cur.line >= (int)buf.lines.size()) return std::nullopt;
   int line = cur.line;
   int len = (int)buf.LineLength(line);
   if (len == 0 && obj != '(' && obj != ')' && obj != '{' && obj != '}' && obj != '[' && obj != ']') {
@@ -169,7 +169,7 @@ std::optional<BufferRange> FindTextObject(const Buffer &buf, BufferCurs cur, cha
   if (obj == 'w' || obj == 'W') {
     if (len == 0) return std::nullopt;
     int col = std::clamp(cur.column, 0, len - 1);
-    const char *data = buf.lines[line].data;
+    const char *data = buf.lines[line].data.c_str();
     int start_col = col;
     int end_col = col + 1;
 
@@ -209,7 +209,7 @@ std::optional<BufferRange> FindTextObject(const Buffer &buf, BufferCurs cur, cha
   // 2. Quote objects ('"', '\'', '`')
   if (obj == '"' || obj == '\'' || obj == '`') {
     if (len == 0) return std::nullopt;
-    const char *data = buf.lines[line].data;
+    const char *data = buf.lines[line].data.c_str();
     std::vector<int> quotes;
     for (int i = 0; i < len; i++) {
       if (data[i] == obj && (i == 0 || data[i - 1] != '\\')) {
@@ -259,8 +259,8 @@ std::optional<BufferRange> FindTextObject(const Buffer &buf, BufferCurs cur, cha
   int start_c = cur.column;
 
   for (int l = start_l; l >= 0; l--) {
-    const char *data = buf.lines[l].data;
-    int line_sz = (int)buf.lines[l].size;
+    const char *data = buf.lines[l].data.c_str();
+    int line_sz = (int)buf.lines[l].data.size();
     int c = (l == start_l) ? std::min(start_c, line_sz - 1) : line_sz - 1;
     for (; c >= 0; c--) {
       if (data[c] == close_ch && !(l == start_l && c == start_c)) depth++;
@@ -278,9 +278,9 @@ std::optional<BufferRange> FindTextObject(const Buffer &buf, BufferCurs cur, cha
 
   depth = 0;
   std::optional<BufferCurs> close_curs;
-  for (int l = open_curs->line; l < (int)buf.line_count; l++) {
-    const char *data = buf.lines[l].data;
-    int line_sz = (int)buf.lines[l].size;
+  for (int l = open_curs->line; l < (int)buf.lines.size(); l++) {
+    const char *data = buf.lines[l].data.c_str();
+    int line_sz = (int)buf.lines[l].data.size();
     int c = (l == open_curs->line) ? open_curs->column : 0;
     for (; c < line_sz; c++) {
       if (data[c] == open_ch) depth++;
@@ -308,13 +308,13 @@ std::optional<BufferRange> FindTextObject(const Buffer &buf, BufferCurs cur, cha
 }
 
 std::optional<BufferCurs> FindMatchingBracket(const Buffer &buf, BufferCurs cur) {
-  if (cur.line < 0 || cur.line >= (int)buf.line_count) return std::nullopt;
+  if (cur.line < 0 || cur.line >= (int)buf.lines.size()) return std::nullopt;
   const auto &line = buf.lines[cur.line];
-  if (line.size == 0) return std::nullopt;
+  if (line.data.size() == 0) return std::nullopt;
 
   int check_col = -1;
   char ch = 0;
-  int len = (int)line.size;
+  int len = (int)line.data.size();
 
   if (cur.column < len) {
     char c = line.data[cur.column];
@@ -343,10 +343,10 @@ std::optional<BufferCurs> FindMatchingBracket(const Buffer &buf, BufferCurs cur)
 
   int depth = 0;
   if (forward) {
-    for (int l = cur.line; l < (int)buf.line_count; l++) {
+    for (int l = cur.line; l < (int)buf.lines.size(); l++) {
       const auto &cur_line = buf.lines[l];
       int start_c = (l == cur.line) ? check_col : 0;
-      for (int c = start_c; c < (int)cur_line.size; c++) {
+      for (int c = start_c; c < (int)cur_line.data.size(); c++) {
         char k = cur_line.data[c];
         if (k == open_ch) depth++;
         else if (k == close_ch) {
@@ -358,7 +358,7 @@ std::optional<BufferCurs> FindMatchingBracket(const Buffer &buf, BufferCurs cur)
   } else {
     for (int l = cur.line; l >= 0; l--) {
       const auto &cur_line = buf.lines[l];
-      int start_c = (l == cur.line) ? check_col : (int)cur_line.size - 1;
+      int start_c = (l == cur.line) ? check_col : (int)cur_line.data.size() - 1;
       for (int c = start_c; c >= 0; c--) {
         char k = cur_line.data[c];
         if (k == open_ch) depth++;
@@ -373,13 +373,13 @@ std::optional<BufferCurs> FindMatchingBracket(const Buffer &buf, BufferCurs cur)
 }
 
 std::optional<BufferCurs> FindNextMatch(const Buffer &buf, BufferCurs cur, const std::string &query, bool forward) {
-  if (query.empty() || buf.line_count == 0) return std::nullopt;
+  if (query.empty() || buf.lines.size() == 0) return std::nullopt;
   std::string lquery = ToLowerStr(query);
-  int total_lines = (int)buf.line_count;
+  int total_lines = (int)buf.lines.size();
 
   if (forward) {
     for (int l = cur.line; l < total_lines; l++) {
-      std::string line_str(buf.lines[l].data, buf.lines[l].size);
+      std::string line_str(buf.lines[l].data, buf.lines[l].data.size());
       std::string lline = ToLowerStr(line_str);
       size_t start_col = (l == cur.line) ? (cur.column + 1) : 0;
       if (start_col < lline.size()) {
@@ -388,7 +388,7 @@ std::optional<BufferCurs> FindNextMatch(const Buffer &buf, BufferCurs cur, const
       }
     }
     for (int l = 0; l <= cur.line; l++) {
-      std::string line_str(buf.lines[l].data, buf.lines[l].size);
+      std::string line_str(buf.lines[l].data, buf.lines[l].data.size());
       std::string lline = ToLowerStr(line_str);
       size_t pos = lline.find(lquery, 0);
       if (pos != std::string::npos && (l < cur.line || pos <= (size_t)cur.column)) {
@@ -397,7 +397,7 @@ std::optional<BufferCurs> FindNextMatch(const Buffer &buf, BufferCurs cur, const
     }
   } else {
     for (int l = cur.line; l >= 0; l--) {
-      std::string line_str(buf.lines[l].data, buf.lines[l].size);
+      std::string line_str(buf.lines[l].data, buf.lines[l].data.size());
       std::string lline = ToLowerStr(line_str);
       int max_col = (l == cur.line) ? (cur.column - 1) : (int)lline.size() - 1;
       if (max_col >= 0) {
@@ -406,7 +406,7 @@ std::optional<BufferCurs> FindNextMatch(const Buffer &buf, BufferCurs cur, const
       }
     }
     for (int l = total_lines - 1; l >= cur.line; l--) {
-      std::string line_str(buf.lines[l].data, buf.lines[l].size);
+      std::string line_str(buf.lines[l].data, buf.lines[l].data.size());
       std::string lline = ToLowerStr(line_str);
       int max_col = (l == cur.line) ? (int)lline.size() - 1 : (int)lline.size() - 1;
       if (max_col >= 0) {
@@ -434,7 +434,7 @@ static void DeleteRange(Editor &editor, BufferRange range, bool linewise) {
 }
 
 static void IndentLine(Editor &editor, int line, bool indent) {
-  if (line < 0 || line >= (int)editor.buffer.line_count) return;
+  if (line < 0 || line >= (int)editor.buffer.lines.size()) return;
   std::string indent_str = (editor.doc_info.indent_style == DocIndentStyle::SPACES)
     ? std::string(editor.doc_info.indent_size, ' ')
     : "\t";
@@ -444,8 +444,8 @@ static void IndentLine(Editor &editor, int line, bool indent) {
     editor.cursor_b = editor.cursor_a;
     editor.Insert(indent_str);
   } else {
-    const char *data = editor.buffer.lines[line].data;
-    int len = (int)editor.buffer.lines[line].size;
+    const char *data = editor.buffer.lines[line].data.c_str();
+    int len = (int)editor.buffer.lines[line].data.size();
     int spaces_to_remove = 0;
     if (len > 0 && data[0] == '\t') {
       spaces_to_remove = 1;
@@ -500,7 +500,7 @@ static void ExecuteCommand(Editor &editor, const std::string &cmd) {
     editor.vim_state.search_query.clear();
   } else if (!cmd.empty() && std::all_of(cmd.begin(), cmd.end(), ::isdigit)) {
     int line_num = std::stoi(cmd) - 1;
-    line_num = std::clamp(line_num, 0, (int)editor.buffer.line_count - 1);
+    line_num = std::clamp(line_num, 0, (int)editor.buffer.lines.size() - 1);
     editor.cursor_a = { line_num, FirstNonBlankCol(editor.buffer, line_num) };
     editor.cursor_b = editor.cursor_a;
     editor.CenterScrollToCursor();
@@ -524,9 +524,9 @@ static void ExecuteDotRepeat(Editor &editor) {
   }
   case VimState::LastOpKind::DELETE_LINE: {
     int start_l = editor.cursor_a.line;
-    int end_l = std::min(start_l + count - 1, (int)editor.buffer.line_count - 1);
+    int end_l = std::min(start_l + count - 1, (int)editor.buffer.lines.size() - 1);
     BufferRange range = { { start_l, 0 }, { end_l, (int)editor.buffer.LineLength(end_l) } };
-    if (end_l + 1 < (int)editor.buffer.line_count) {
+    if (end_l + 1 < (int)editor.buffer.lines.size()) {
       range.to = { end_l + 1, 0 };
     }
     DeleteRange(editor, range, true);
@@ -619,7 +619,7 @@ static void ExecuteDotRepeat(Editor &editor) {
   }
   case VimState::LastOpKind::JOIN: {
     int line = editor.cursor_a.line;
-    if (line + 1 < (int)editor.buffer.line_count) {
+    if (line + 1 < (int)editor.buffer.lines.size()) {
       int len = (int)editor.buffer.LineLength(line);
       int next_first = FirstNonBlankCol(editor.buffer, line + 1);
       BufferRange join_range = { { line, len }, { line + 1, next_first } };
@@ -679,7 +679,7 @@ static void ExecuteDotRepeat(Editor &editor) {
   case VimState::LastOpKind::REPLACE_CHAR: {
     int line = editor.cursor_a.line;
     int col = editor.cursor_a.column;
-    if (line < (int)editor.buffer.line_count && col < (int)editor.buffer.LineLength(line)) {
+    if (line < (int)editor.buffer.lines.size() && col < (int)editor.buffer.LineLength(line)) {
       editor.cursor_b = { line, col + 1 };
       editor.Insert(std::string(1, state.last_replace_char));
       editor.cursor_a = { line, col };
@@ -814,7 +814,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
           int min_l = std::min(sel.from.line, sel.to.line);
           int max_l = std::max(sel.from.line, sel.to.line);
           sel = { { min_l, 0 }, { max_l, (int)editor.buffer.LineLength(max_l) } };
-          if (max_l + 1 < (int)editor.buffer.line_count) {
+          if (max_l + 1 < (int)editor.buffer.lines.size()) {
             sel.to = { max_l + 1, 0 };
           }
           DeleteRange(editor, sel, true);
@@ -891,7 +891,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
         state.last_replace_char = c;
         int line = editor.cursor_a.line;
         int col = editor.cursor_a.column;
-        if (line < (int)editor.buffer.line_count && col < (int)editor.buffer.LineLength(line)) {
+        if (line < (int)editor.buffer.lines.size() && col < (int)editor.buffer.LineLength(line)) {
           editor.cursor_b = { line, col + 1 };
           editor.Insert(std::string(1, c));
           editor.cursor_a = { line, col };
@@ -968,9 +968,9 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
         if (op == 'd') {
           if (c == 'd') {
             int start_l = editor.cursor_a.line;
-            int end_l = std::min(start_l + count - 1, (int)editor.buffer.line_count - 1);
+            int end_l = std::min(start_l + count - 1, (int)editor.buffer.lines.size() - 1);
             BufferRange range = { { start_l, 0 }, { end_l, (int)editor.buffer.LineLength(end_l) } };
-            if (end_l + 1 < (int)editor.buffer.line_count) {
+            if (end_l + 1 < (int)editor.buffer.lines.size()) {
               range.to = { end_l + 1, 0 };
             }
             DeleteRange(editor, range, true);
@@ -1028,7 +1028,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
         } else if (op == 'y') {
           if (c == 'y') {
             int start_l = editor.cursor_a.line;
-            int end_l = std::min(start_l + count - 1, (int)editor.buffer.line_count - 1);
+            int end_l = std::min(start_l + count - 1, (int)editor.buffer.lines.size() - 1);
             BufferRange range = { { start_l, 0 }, { end_l, (int)editor.buffer.LineLength(end_l) } };
             std::string yanked = editor.buffer.GetRange(range) + "\n";
             state.yank_buffer = yanked;
@@ -1053,7 +1053,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
         } else if (op == 'g') {
           if (c == 'g') {
             int target_l = (count > 1) ? (count - 1) : 0;
-            target_l = std::clamp(target_l, 0, (int)editor.buffer.line_count - 1);
+            target_l = std::clamp(target_l, 0, (int)editor.buffer.lines.size() - 1);
             editor.cursor_a = { target_l, FirstNonBlankCol(editor.buffer, target_l) };
             editor.cursor_b = editor.cursor_a;
             editor.CenterScrollToCursor();
@@ -1272,8 +1272,8 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
         return true;
       case 'G':
         {
-          int target_l = (count > 1) ? (count - 1) : (int)editor.buffer.line_count - 1;
-          target_l = std::clamp(target_l, 0, (int)editor.buffer.line_count - 1);
+          int target_l = (count > 1) ? (count - 1) : (int)editor.buffer.lines.size() - 1;
+          target_l = std::clamp(target_l, 0, (int)editor.buffer.lines.size() - 1);
           editor.cursor_a = { target_l, FirstNonBlankCol(editor.buffer, target_l) };
           editor.cursor_b = editor.cursor_a;
           editor.CenterScrollToCursor();
@@ -1361,7 +1361,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
       case 'J':
         {
           int line = editor.cursor_a.line;
-          if (line + 1 < (int)editor.buffer.line_count) {
+          if (line + 1 < (int)editor.buffer.lines.size()) {
             int len = (int)editor.buffer.LineLength(line);
             int next_first = FirstNonBlankCol(editor.buffer, line + 1);
             BufferRange join_range = { { line, len }, { line + 1, next_first } };

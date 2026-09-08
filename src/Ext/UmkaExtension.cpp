@@ -46,13 +46,13 @@ void UmkaExtension::OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const
 auto UmkaExtension::GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> &
 {
   auto &s = static_cast<UmkaState &>(state);
-  if (!s.dirty && s.lines.size() == doc.buffer.line_count) {
+  if (!s.dirty && s.lines.size() == doc.buffer.lines.size()) {
     return s.lines;
   }
 
   s.dirty = false;
   s.lines.clear();
-  s.lines.resize(doc.buffer.line_count);
+  s.lines.resize(doc.buffer.lines.size());
 
   Rgba default_color = doc.hl.GetOr(doc.hl.Map("ui.text"), {0xCCCCCCFF}).color;
   Rgba kw_color      = doc.hl.GetOr(doc.hl.Map("editor.scope.keyword"), {0xCC7832FF}).color;
@@ -67,9 +67,9 @@ auto UmkaExtension::GetHighlights(ExtensionState &state, DocumentInfo &doc) -> c
   bool in_block_comment = false;
   bool in_raw_string = false;
 
-  for (size_t line_idx = 0; line_idx < doc.buffer.line_count; line_idx++) {
-    std::string_view line_str = (doc.buffer.lines && doc.buffer.lines[line_idx].data)
-      ? std::string_view(doc.buffer.lines[line_idx].data, doc.buffer.lines[line_idx].size)
+  for (size_t line_idx = 0; line_idx < doc.buffer.lines.size(); line_idx++) {
+    std::string_view line_str = (!doc.buffer.lines.empty() && !doc.buffer.lines[line_idx].data.empty())
+      ? std::string_view(doc.buffer.lines[line_idx].data)
       : std::string_view();
     size_t col = 0;
     size_t len = line_str.size();

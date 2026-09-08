@@ -47,7 +47,7 @@ auto SqlExtension::GetHighlights(ExtensionState &state, DocumentInfo &doc) -> co
 
 void SqlExtension::Reparse(SqlState &state, DocumentInfo &doc) {
   state.lines.clear();
-  state.lines.resize(doc.buffer.line_count);
+  state.lines.resize(doc.buffer.lines.size());
 
   Rgba kw_color   = doc.hl.GetOr(doc.hl.Map("keyword"),  {0x569CD6FF}).color;
   Rgba fn_color   = doc.hl.GetOr(doc.hl.Map("function"), {0xDCDCAAFF}).color;
@@ -56,13 +56,13 @@ void SqlExtension::Reparse(SqlState &state, DocumentInfo &doc) {
   Rgba cmt_color  = doc.hl.GetOr(doc.hl.Map("comment"),  {0x6A9955FF}).color;
   Rgba tbl_color  = doc.hl.GetOr(doc.hl.Map("type"),     {0x4EC9B0FF}).color;
 
-  for (size_t l = 0; l < doc.buffer.line_count; l++) {
+  for (size_t l = 0; l < doc.buffer.lines.size(); l++) {
     const BufferLine &line = doc.buffer.lines[l];
-    if (!line.data || line.size == 0) continue;
+    if (line.data.empty() || line.data.size() == 0) continue;
 
     TextLine &tline = state.lines[l];
-    const char *data = line.data;
-    size_t len = line.size;
+    const char *data = line.data.c_str();
+    size_t len = line.data.size();
     size_t i = 0;
 
     while (i < len) {
