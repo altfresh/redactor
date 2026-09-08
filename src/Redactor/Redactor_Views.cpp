@@ -2320,9 +2320,19 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
             }
 
             // Use dock tree's active editor, not global selected_editor
-            switch (tab_view.Put(title, i==active_editor_index, icon_info.icon_id, icon_info.color)) {
+            bool is_selected = (i == active_editor_index);
+            auto action = tab_view.Put(title, is_selected, icon_info.icon_id, icon_info.color);
+
+            if (action != TabView::Action::NONE) {
+              Doctor::LogInfo("Tab action: tab_index=%d, action=%d, active_was=%d",
+                             (int)i, (int)action, active_editor_index);
+            }
+
+            switch (action) {
               case TabView::Action::SELECT:
                 // Update dock tree when tab is clicked
+                Doctor::LogInfo("Tab SELECT: updating dock from %d to %d",
+                               active_editor_index, (int)i);
                 if (active_leaf) {
                   active_leaf->editor_index = i;
                 }

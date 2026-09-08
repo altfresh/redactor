@@ -102,6 +102,11 @@ void FocusManager::EventMouseDown(int clicks)
   clicked_element_hash = hovered_element_hash;
   click_count = clicks;
   mouse_down = true;
+
+#ifdef DEBUG_FOCUS
+  printf("FocusManager::EventMouseDown: clicked_hash=%llu, mouse=(%d,%d), element_count=%zu\n",
+         clicked_element_hash, mouse_x, mouse_y, elements.size());
+#endif
 }
 
 void FocusManager::EventMouseUp()
