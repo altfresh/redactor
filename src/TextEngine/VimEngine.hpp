@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <optional>
+#include <unordered_map>
 
 struct Editor;
 class ResourcePack;
@@ -27,6 +28,17 @@ struct VimState {
   std::string command_buffer = "";
   std::string search_query = "";
   bool search_forward = true;
+  struct MacroEvent {
+    bool is_text;
+    uint32_t type;
+    SDL_Keycode key;
+    SDL_Keymod mod;
+    std::string text;
+  };
+  bool recording_macro = false;
+  char macro_register = 0;
+  std::vector<MacroEvent> current_macro;
+  std::unordered_map<char, std::vector<MacroEvent>> macros;
   std::string yank_buffer = "";
   bool yank_linewise = false;
   BufferCurs visual_anchor = {0, 0};

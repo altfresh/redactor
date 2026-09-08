@@ -695,6 +695,29 @@ static void ExecuteDotRepeat(Editor &editor) {
 bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
   auto &state = editor.vim_state;
 
+  if (state.recording_macro) {
+    bool is_stop = false;
+    if (event.type == SDL_EVENT_TEXT_INPUT && state.mode == VimMode::NORMAL && state.pending_op == 0) {
+      if (event.text.text && event.text.text[0] == 'q') {
+        is_stop = true;
+      }
+    }
+    if (!is_stop && (event.type == SDL_EVENT_TEXT_INPUT || event.type == SDL_EVENT_KEY_DOWN)) {
+      VimState::MacroEvent mev;
+      mev.type = event.type;
+      if (event.type == SDL_EVENT_TEXT_INPUT) {
+        mev.is_text = true;
+        if (event.text.text) mev.text = event.text.text;
+      } else {
+        mev.is_text = false;
+        mev.key = event.key.key;
+        mev.mod = (SDL_Keymod)event.key.mod;
+      }
+      state.current_macro.push_back(mev);
+    }
+  }
+
+
   // Global Escape handling
   if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_ESCAPE || (event.key.key == SDLK_LEFTBRACKET && (event.key.mod & SDL_KMOD_CTRL)))) {
     if (state.mode == VimMode::INSERT) {
@@ -883,6 +906,53 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
   if (state.mode == VimMode::NORMAL) {
     if (event.type == SDL_EVENT_TEXT_INPUT) {
       char c = event.text.text[0];
+
+            if (state.pending_op == 'q') {
+        state.pending_op = 0;
+        state.recording_macro = true;
+        state.macro_register = c;
+        state.current_macro.clear();
+        return true;
+      }
+      if (c == 'q' && state.pending_op == 0) {
+        if (state.recording_macro) {
+           state.recording_macro = false;
+           state.macros[state.macro_register] = state.current_macro;
+           return true;
+        } else {
+           state.pending_op = 'q';
+           return true;
+        }
+      }
+      
+      if (state.pending_op == '@') {
+        state.pending_op = 0;
+        if (state.macros.count(c)) {
+           auto macro = state.macros[c];
+           bool was_recording = state.recording_macro;
+           state.recording_macro = false;
+           int count = state.GetCount();
+           for (int i = 0; i < count; i++) {
+             for (auto &ev : macro) {
+                SDL_Event copy = {};
+                copy.type = ev.type;
+                if (ev.is_text) {
+                   copy.text.text = ev.text.c_str();
+                } else {
+                   copy.key.key = ev.key;
+                   copy.key.mod = ev.mod;
+                }
+                VimEngine::Event(editor, copy, res);
+             }
+           }
+           state.recording_macro = was_recording;
+        }
+        return true;
+      }
+      if (c == '@' && state.pending_op == 0) {
+        state.pending_op = '@';
+        return true;
+      }
 
       // Replace single char handler (r<char>)
       if (state.pending_op == 'r') {

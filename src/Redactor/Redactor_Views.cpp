@@ -1,4 +1,103 @@
 #include "Redactor_Views.hpp"
+#include "md4c.h"
+
+
+struct MdRenderState {
+  UiBuilder *ui;
+  bool in_code_block = false;
+  bool in_inline_code = false;
+  bool in_bold = false;
+  bool in_italic = false;
+  bool first_element_in_row = true;
+};
+
+static int md_enter_block(MD_BLOCKTYPE type, void* detail, void* userdata) {
+  MdRenderState *state = (MdRenderState*)userdata;
+  if (type == MD_BLOCK_CODE) {
+    state->in_code_block = true;
+    state->ui->BeginColumn();
+    state->ui->SetColor(0x333333EE);
+    state->ui->SetPadding(4, 4);
+    state->ui->SetBorder(0x555555EE);
+    state->ui->SetPadding(4, 4);
+  } else if (type == MD_BLOCK_P) {
+    state->ui->BeginRow();
+    state->ui->SetPadding(4, 4);
+    state->first_element_in_row = true;
+  } else if (type == MD_BLOCK_LI) {
+    state->ui->BeginRow();
+    state->ui->SetPadding(8, 4);
+    state->ui->MediaText("font.ui", "- ", 0xCCCCCCFF);
+    state->first_element_in_row = true;
+  }
+  return 0;
+}
+
+static int md_leave_block(MD_BLOCKTYPE type, void* detail, void* userdata) {
+  MdRenderState *state = (MdRenderState*)userdata;
+  if (type == MD_BLOCK_CODE) {
+    state->in_code_block = false;
+    state->ui->End(); // Column
+  } else if (type == MD_BLOCK_P || type == MD_BLOCK_LI) {
+    state->ui->End(); // Row
+  }
+  return 0;
+}
+
+static int md_enter_span(MD_SPANTYPE type, void* detail, void* userdata) {
+  MdRenderState *state = (MdRenderState*)userdata;
+  if (type == MD_SPAN_CODE) state->in_inline_code = true;
+  if (type == MD_SPAN_STRONG) state->in_bold = true;
+  if (type == MD_SPAN_EM) state->in_italic = true;
+  return 0;
+}
+
+static int md_leave_span(MD_SPANTYPE type, void* detail, void* userdata) {
+  MdRenderState *state = (MdRenderState*)userdata;
+  if (type == MD_SPAN_CODE) state->in_inline_code = false;
+  if (type == MD_SPAN_STRONG) state->in_bold = false;
+  if (type == MD_SPAN_EM) state->in_italic = false;
+  return 0;
+}
+
+static int md_text(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, void* userdata) {
+  MdRenderState *state = (MdRenderState*)userdata;
+  std::string chunk(text, size);
+  if (chunk.empty()) return 0;
+  
+  if (state->in_code_block || state->in_inline_code) {
+    state->ui->MediaText("font.code", chunk, 0x88CCFFFF);
+  } else {
+    // Normal text
+    Rgba color = 0xEEEEEEFF;
+    if (state->in_bold) color = 0xFFFFFFFF;
+    if (state->in_italic) color = 0xCCCCCCFF;
+    
+    state->ui->MediaText("font.ui", chunk, color);
+  }
+  state->first_element_in_row = false;
+  return 0;
+}
+
+static void RenderMarkdown(UiBuilder &ui, const std::string &md_text) {
+  MdRenderState state;
+  state.ui = &ui;
+  
+  MD_PARSER parser = {
+    0, // abi_version
+    MD_FLAG_TABLES | MD_FLAG_STRIKETHROUGH, // flags
+    md_enter_block,
+    md_leave_block,
+    md_enter_span,
+    md_leave_span,
+    ::md_text,
+    nullptr, // debug
+    nullptr  // syntax
+  };
+  
+  md_parse(md_text.c_str(), md_text.size(), &parser, &state);
+}
+
 #include "FileIcons.hpp"
 #include "ContextMenu.hpp"
 #include "ActionMenu.hpp"
@@ -581,7 +680,7 @@ void PutCompletions(Redactor &redactor, UiBuilder &ui)
             ui.SetBorder(0x556688FF);
             ui.SetColor(0x1E222AEE);
             ui.SetPadding(8, 6);
-            ui.MediaText("font.code", hover_text, 0xEEEEEEFF);
+            RenderMarkdown(ui, hover_text);
           ui.End();
         ui.End();
       }

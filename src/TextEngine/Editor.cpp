@@ -1189,7 +1189,27 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     if (event.motion.state & SDL_BUTTON_LMASK && this->is_focused && !this->table_view) {
       auto vi = _EdGetViewInfo(*this);
       auto result = vi.Map(res, {event.motion.x, event.motion.y});
-      this->cursor_a = result.cursor;
+      
+      if ((SDL_GetModState() & SDL_KMOD_ALT) && (SDL_GetModState() & SDL_KMOD_SHIFT)) {
+        this->extra_cursors.clear();
+        int min_line = std::min(this->ghost_cursor.line, result.cursor.line);
+        int max_line = std::max(this->ghost_cursor.line, result.cursor.line);
+        int anchor_col = this->ghost_cursor.column;
+        int target_col = result.cursor.column;
+        
+        this->cursor_a = { result.cursor.line, std::min(target_col, (int)this->buffer.LineLength(result.cursor.line)) };
+        this->cursor_b = { result.cursor.line, std::min(anchor_col, (int)this->buffer.LineLength(result.cursor.line)) };
+        
+        for (int l = min_line; l <= max_line; l++) {
+          if (l == result.cursor.line) continue;
+          int start_col = std::min(anchor_col, (int)this->buffer.LineLength(l));
+          int end_col = std::min(target_col, (int)this->buffer.LineLength(l));
+          this->extra_cursors.push_back({{l, end_col}, {l, start_col}});
+        }
+      } else {
+        this->extra_cursors.clear();
+        this->cursor_a = result.cursor;
+      }
       _EdFocusCursor(*this);
     }
 
@@ -1313,6 +1333,10 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       } else if (event.button.clicks == 2) {
         // Double-click: Select word
         _EdSelectWordAt(buffer, result.cursor, cursor_b, cursor_a);
+      } else if ((SDL_GetModState() & SDL_KMOD_ALT) && (SDL_GetModState() & SDL_KMOD_SHIFT)) {
+        if (!extra_cursors.empty()) CollapseToSingleCursor();
+        cursor_a = result.cursor;
+        cursor_b = cursor_a;
       } else if (SDL_GetModState() & SDL_KMOD_ALT) {
         // Alt+Click: add extra cursor at click position
         extra_cursors.push_back({result.cursor, result.cursor});

@@ -173,6 +173,9 @@ target_include_directories(tree-sitter-php PRIVATE
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
+add_library(md4c STATIC
+  vendored/md4c/md4c.c)
+
 find_package(SQLite3 QUIET)
 if(SQLite3_FOUND AND NOT EMSCRIPTEN)
   add_library(sqlite3 ALIAS SQLite::SQLite3)
@@ -220,6 +223,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/tree-sitter/lib/include
   vendored/xdiff
   vendored/sqlite
+  vendored/md4c
 )
 if(ONNXRUNTIME_FOUND)
   target_include_directories(${PROJECT_NAME} PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
@@ -278,7 +282,7 @@ if(EMSCRIPTEN)
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php cJSON xdiff sqlite3 ixwebsocket)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php cJSON xdiff sqlite3 ixwebsocket md4c)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -287,7 +291,7 @@ elseif(WIN32)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php cJSON xdiff sqlite3 ixwebsocket)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php cJSON xdiff sqlite3 ixwebsocket md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 
@@ -387,6 +391,7 @@ target_include_directories(unit_tests PRIVATE
   vendored/tree-sitter/lib/include
   vendored/xdiff
   vendored/sqlite
+  vendored/md4c
   vendored/wasm3/source
 )
 if(ONNXRUNTIME_FOUND)
