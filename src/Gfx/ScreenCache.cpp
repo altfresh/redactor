@@ -14,7 +14,7 @@ U64 GetCellCount(F32 width, F32 height)
   return cells_x * cells_y;
 }
 
-void InitScreenCache(U64 *hashes, U64 cells_x, U64 cells_y)
+void InitScreenCache(std::vector<U64> &hashes, U64 cells_x, U64 cells_y)
 {
   for (U64 cell_y = 0; cell_y < cells_y; cell_y++) {
     for (U64 cell_x = 0; cell_x < cells_x; cell_x++) {
@@ -29,8 +29,8 @@ ScreenCache ScreenCache::Create(F32 width, F32 height)
   ScreenCache cache = {};
   U64 cells = GetCellCount(width, height);
 
-  cache.hashes_prev = (U64*)calloc(cells, sizeof(U64));
-  cache.hashes_curr = (U64*)calloc(cells, sizeof(U64));
+  cache.hashes_prev.assign(cells, 0);
+  cache.hashes_curr.assign(cells, 0);
   cache.cells_x = (U64)(width / CELL_SIZE) + 1;
   cache.cells_y = (U64)(height / CELL_SIZE) + 1;
   InitScreenCache(cache.hashes_curr, cache.cells_x, cache.cells_y);
@@ -41,12 +41,8 @@ void ScreenCache::Resize(F32 width, F32 height)
 {
   U64 cells = GetCellCount(width, height);
 
-  free(hashes_prev);
-  free(hashes_curr);
-
-  // Can't use realloc because we need to invalidate the previous cache
-  hashes_prev = (U64*)calloc(cells, sizeof(U64));
-  hashes_curr = (U64*)calloc(cells, sizeof(U64));
+  hashes_prev.assign(cells, 0);
+  hashes_curr.assign(cells, 0);
   cells_x = (U64)(width / CELL_SIZE) + 1;
   cells_y = (U64)(height / CELL_SIZE) + 1;
   InitScreenCache(hashes_curr, cells_x, cells_y);
@@ -54,8 +50,8 @@ void ScreenCache::Resize(F32 width, F32 height)
 
 void ScreenCache::Destroy()
 {
-  free(hashes_prev);
-  free(hashes_curr);
+  hashes_prev.clear();
+  hashes_curr.clear();
 }
 
 void ScreenCache::AddCommand(U64 hash, Rect rect)
@@ -89,9 +85,7 @@ void ScreenCache::Swap(std::function<void(U64 hash, Rect rect)> callback)
     }
   }
 
-  U64 *temp = hashes_prev;
-  hashes_prev = hashes_curr;
-  hashes_curr = temp;
+  hashes_prev.swap(hashes_curr);
 
   InitScreenCache(hashes_curr, cells_x, cells_y);
 }
