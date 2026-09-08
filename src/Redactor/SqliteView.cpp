@@ -1,5 +1,7 @@
 #include "SqliteView.hpp"
 #include "Redactor.hpp"
+#include "RedactorWindow.hpp"
+#include "RedactorApp.hpp"
 #include "UI/Builder.hpp"
 #include "Button.hpp"
 #include "sqlite3.h"
@@ -1288,4 +1290,11 @@ void SqliteView::Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res) {
   }
   
   ui.End();
+}
+
+void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &res) {
+  // Temporary stub - SQLite view needs additional work for RedactorWindow transition
+  // The main complexity is that the original Draw() function is tightly coupled to Redactor
+  ui.SetPadding(10, 10);
+  ui.MediaText("font.ui", "SQLite View (requires RedactorWindow transition)", 0xFFFFFFFF);
 }

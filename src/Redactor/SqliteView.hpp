@@ -81,6 +81,7 @@ struct SqliteView {
 
   ~SqliteView();
   void Draw(Redactor &redactor, UiBuilder &ui, ResourcePack &res);
+  void Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &res);
   void Connect(const std::string &path);
   void Disconnect();
   void LoadTables();

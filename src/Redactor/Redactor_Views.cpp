@@ -1593,14 +1593,668 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
   ui.End();
 }
 
+// Helper button for sidebar views
+static bool PutTextBtn(UiBuilder &ui, const char *label, const char *id)
+{
+  bool clicked = false;
+  ui.BeginRow();
+    ui.SetID(id);
+    ui.SetPointerCursor();
+    ui.SetPadding(6, 4);
+    if (ui.IsHovered()) {
+      ui.SetColor(0x444444FF);
+    } else {
+      ui.SetColor(0x333333FF);
+    }
+    ui.SetBorder(0x555555FF);
+    if (ui.IsClicked()) {
+      clicked = true;
+    }
+    ui.MediaText("font.ui", label, 0xCCCCCCFF);
+  ui.End();
+  return clicked;
+}
+
 // RedactorWindow overload for PutSidebarView
-// TODO: Implement properly - for now just a stub
 void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 {
-  // Stub implementation during transition
-  // Will need to be properly implemented to match Redactor version
-  ui.SetPadding(10, 10);
-  ui.MediaText("font.ui", "Sidebar view (transition stub)", 0xFFFFFFFF);
+  LspClient *lsp_client;
+  switch (view) {
+  case SidebarViewKind::FILE_TREE:
+    ui.SetPadding(10, 10);
+    if (window.file_tree.has_value()) {
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetID("FileTree");
+        ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+        ui.SetInteractive(false); // scroll container must not steal hover from child rows
+        PutFileTree(window, ui, *window.file_tree, *window.file_tree->GetRoot());
+      ui.End();
+    } else {
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.MediaText("font.ui", "No project is open", 0xFFFFFFFF);
+        ui.Spring(1);
+        if (Button(ui, "Open something")) {
+          OpenFolderDialog(window);
+        }
+      ui.End();
+    }
+    break;
+  case SidebarViewKind::DOCTOR:
+    ui.SetPadding(10, 10);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetID("Doctor");
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+
+      lsp_client = window.GetEditor() ? window.GetEditor()->GetLSP() : nullptr;
+      // print lsp diagnostics
+      if (!lsp_client || lsp_client->diagnostics.empty()) {
+        ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
+      } else {
+        for (const auto & diag : lsp_client->diagnostics) {
+          char diagnostic[1024];
+          snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %s",
+          diag.line_start + 1, diag.line_end + 1, diag.msg.c_str());
+          ui.MediaText("font.ui", diagnostic, 0xFFFFFFFF);
+        }
+      }
+
+      ui.MediaText("font.ui", "Profiling", 0x999999FF);
+      Doctor::IterProfileStats([&](const Doctor::ProfileStat &stat) {
+        char line[256];
+        snprintf(line, sizeof(line), "%s: last %.2fms avg %.2fms max %.2fms (n=%zu)",
+                 stat.name.c_str(), stat.last_us/1000.0, stat.avg_us/1000.0,
+                 stat.max_us/1000.0, stat.count);
+        ui.MediaText("font.ui", line, 0xFFFFFFFF);
+      });
+
+      ui.MediaText("font.ui", "Recent Logs", 0x999999FF);
+      Doctor::IterLogs([&](const Doctor::Log &log) {
+        Uint32 color = 0xFFFFFFFF;
+        switch (log.typ) {
+          case Doctor::Logt::ERROR:
+          case Doctor::Logt::FATAL:   color = 0xFF6666FF; break;
+          case Doctor::Logt::WARNING: color = 0xFFCC66FF; break;
+          case Doctor::Logt::INFO:    color = 0xFFFFFFFF; break;
+        }
+        ui.MediaText("font.ui", log.msg.c_str(), color);
+      });
+    ui.End();
+    break;
+  case SidebarViewKind::EXTENSIONS:
+    if (window.app->ext_host.extensions.size() == 0) {
+      ui.SetPadding(10, 10);
+      ui.MediaText("font.ui", "No extensions found", 0xFFFFFFFF);
+    }
+
+    for (Ext &ext : window.app->ext_host.extensions) {
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(10, 10);
+        ui.BeginColumn();
+          ui.SetPadding(20, 10);
+          ui.MediaImage("img.icons.extensions", 32, 0xFFFFFFFF);
+        ui.End();
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.MediaText("font.ui", ext.name, 0xFFFFFFFF);
+          ui.Spring(1.0f);
+          ui.MediaText("font.ui", ext.path, 0x999999FF);
+        ui.End();
+        ui.SetBorder(0, 0x444444FF, 0, 0);
+      ui.End();
+    }
+    break;
+  case SidebarViewKind::GIT:
+    {
+      ui.SetPadding(10, 10);
+      std::string search_dir = ".";
+      if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
+        search_dir = window.file_tree->GetRoot()->path.string();
+      }
+      auto repo_opt = GitService::DetectRepo(search_dir);
+      if (!repo_opt.has_value()) {
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.MediaText("font.ui", "Not a git repository", 0xAAAAAAFF);
+        ui.End();
+      } else {
+        std::string repo_root = *repo_opt;
+        window.git.info = GitService::GetRepoInfo(repo_root);
+
+        // Branch header and Stage All button
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(4, 4);
+          ui.MediaText("font.ui", TempStringBuf::Fmt("Branch: %s", window.git.info.current_branch.c_str()), 0x88CCFFFF);
+          ui.Spring(1);
+          if (Button(ui, "Stage All")) {
+            GitService::StageAll(repo_root);
+            window.git.info = GitService::GetRepoInfo(repo_root);
+          }
+        ui.End();
+
+        // Commit box
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(4, 4);
+            if (window.git.commit_buf.Render(ui, "Commit message...", true)) {
+              window.git.commit_input_active = true;
+            }
+
+          ui.BeginRow();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetPadding(0, 4);
+            if (Button(ui, "Commit")) {
+              if (!window.git.commit_buf.buf.empty()) {
+                GitService::Commit(repo_root, window.git.commit_buf.buf.c_str());
+                window.git.commit_buf.buf.clear(); window.git.commit_buf.cursor = 0;
+                window.git.commit_input_active = false;
+                window.git.info = GitService::GetRepoInfo(repo_root);
+                for (auto &ed : window.app->editor_controller.editors) {
+                  if (ed) ed->RefreshGitBaseline();
+                }
+              }
+            }
+          ui.End();
+        ui.End();
+
+        // Changed files list
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(0, 6);
+          ui.MediaText("font.ui", "Changes:", 0xFFFFFFFF);
+        ui.End();
+
+        if (window.git.info.status_files.empty()) {
+          ui.BeginRow();
+            ui.SetPadding(4, 2);
+            ui.MediaText("font.ui", "Working tree clean", 0x88FF88FF);
+          ui.End();
+        } else {
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+            ui.SetInteractive(false); // scroll container must not steal hover from child rows
+          for (auto &st : window.git.info.status_files) {
+            ui.BeginRow();
+              ui.SetID(st.path + (st.is_staged ? "_staged" : "_unstaged"));
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              ui.SetPadding(4, 2);
+              if (ui.IsHovered()) ui.SetColor(0x444444FF);
+
+              const char *prefix = st.is_staged ? "[S]" : "[U]";
+              Rgba color = st.is_staged ? 0x88FF88FF : (st.state == GitFileStatus::State::UNTRACKED ? 0xFF8888FF : 0xFFFF88FF);
+              ui.MediaText("font.ui", prefix, color);
+              ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+              ui.MediaText("font.ui", st.path, 0xFFFFFFFF);
+              ui.Spring(1);
+
+              if (Button(ui, st.is_staged ? "-" : "+")) {
+                if (st.is_staged) {
+                  GitService::UnstageFile(repo_root, st.path);
+                } else {
+                  GitService::StageFile(repo_root, st.path);
+                }
+                window.git.info = GitService::GetRepoInfo(repo_root);
+              }
+              if (Button(ui, "Diff")) {
+                std::string file_diff = GitService::GetFileDiff(repo_root, st.path, st.is_staged);
+                if (!file_diff.empty()) {
+                  try {
+                    auto parsed = DiffParse(file_diff);
+                    auto [buf, ds] = DiffVisualize(parsed);
+                    auto diff_ed = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry);
+                    diff_ed->is_diff = true;
+                    diff_ed->buffer = std::move(buf);
+                    diff_ed->diff_segments = ds;
+                    diff_ed->file_target.is_file = true;
+                    diff_ed->file_target.filename = st.path + ".diff";
+                    diff_ed->Focus();
+                    window.app->editor_controller.editors.push_back(std::move(diff_ed));
+                    window.app->editor_controller.selected_editor = window.app->editor_controller.editors.size() - 1;
+                  } catch (const std::exception &e) {
+                    window.error_view.Error("Diff Error", e.what());
+                  }
+                }
+              }
+            ui.End();
+          }
+          ui.End();
+        }
+
+        // Recent commits list
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(0, 8);
+          ui.MediaText("font.ui", "History:", 0xFFFFFFFF);
+        ui.End();
+
+        for (auto &c : window.git.info.recent_commits) {
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetPadding(4, 2);
+            ui.SetBorder(0, 0x444444FF, 0, 0);
+            ui.BeginRow();
+              ui.MediaText("font.ui", c.short_hash, 0xFFAA44FF);
+              ui.Spring(1);
+              ui.MediaText("font.ui", c.date, 0x888888FF);
+            ui.End();
+            ui.MediaText("font.ui", c.summary, 0xCCCCCCFF);
+          ui.End();
+        }
+      }
+    }
+    break;
+  case SidebarViewKind::SHORTCUTS:
+    window.shortcut_view.Display(ui);
+    break;
+  case SidebarViewKind::SEARCH: {
+    ui.SetPadding(10, 10);
+    SearchView &sv = window.search_view;
+
+    // Search Mode Switcher: Text vs AI Semantic
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(2, 2);
+      if (PutTextBtn(ui, "Text", "btn_search_text")) {
+        sv.kind = SearchKind::TEXT;
+        Buffer *buf = window.GetEditor() ? &window.GetEditor()->buffer : nullptr;
+        sv.Execute(buf);
+      }
+      ui.InsertGap(6, 0);
+      if (PutTextBtn(ui, "AI Semantic", "btn_search_semantic")) {
+        sv.kind = SearchKind::SEMANTIC;
+        sv.ExecuteSemantic(window.app->llm_service.retriever);
+      }
+      ui.InsertGap(8, 0);
+      if (sv.kind == SearchKind::SEMANTIC) {
+        std::string stats = std::string(TempStringBuf::Fmt("%zu chunks", window.app->llm_service.retriever.GetChunkCount()).data);
+        ui.MediaText("font.ui", stats, 0x9ECE6AFF);
+      }
+    ui.End();
+
+    ui.InsertGap(0, 6);
+
+    // Search query input row
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetID("search_input");
+      ui.SetColor(sv.input_focused ? 0x555555FF : 0x3A3A3AFF);
+      ui.SetBorder(sv.input_focused ? 0x6688CCFF : 0x444444FF);
+      if (ui.IsHovered()) {
+        ui.SetColor(0x4A4A4AFF);
+      }
+      if (ui.IsClicked()) {
+        sv.input_focused = true;
+        sv.path_focused = false;
+      }
+      ui.SetPadding(8, 4);
+      if (sv.query.empty() && !sv.input_focused) {
+        const char *hint = (sv.kind == SearchKind::SEMANTIC) ? "Describe what to find..." : "Type to search...";
+        ui.MediaText("font.ui", hint, 0x888888FF);
+      } else {
+        TempStringBuf display_text;
+        if (sv.input_focused) {
+          snprintf(display_text.data, sizeof(display_text.data), "%s|", sv.query.c_str());
+        } else {
+          snprintf(display_text.data, sizeof(display_text.data), "%s", sv.query.c_str());
+        }
+        ui.MediaText("font.ui", display_text.data, 0xFFFFFFFF);
+      }
+    ui.End();
+
+    ui.InsertGap(0, 4);
+
+    if (sv.kind == SearchKind::TEXT) {
+    // Path input row — shows project root when set, placeholder when file-only search
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetID("search_path");
+      ui.SetColor(sv.path_focused ? 0x555555FF : 0x3A3A3AFF);
+      ui.SetBorder(sv.path_focused ? 0x6688CCFF : 0x444444FF);
+      if (ui.IsHovered()) {
+        ui.SetColor(0x4A4A4AFF);
+      }
+      if (ui.IsClicked()) {
+        sv.path_focused = true;
+        sv.input_focused = false;
+        // If path is empty and we have a project, fill it with the project root
+        if (sv.path.empty() && window.file_tree.has_value()) {
+          sv.path = window.file_tree->GetRoot()->path.string();
+        }
+      }
+      ui.SetPadding(8, 4);
+      if (sv.path.empty() && !sv.path_focused) {
+        ui.MediaText("font.ui", "Current file (click for project)", 0x888888FF);
+      } else {
+        // Show path relative to project root
+        std::string_view display_path = sv.path;
+        std::string project_root;
+        if (window.file_tree.has_value()) {
+          project_root = window.file_tree->GetRoot()->path.string();
+          if (!project_root.empty() && display_path.substr(0, project_root.size()) == project_root) {
+            display_path.remove_prefix(project_root.size());
+            if (!display_path.empty() && display_path[0] == '/') {
+              display_path.remove_prefix(1);
+            }
+          }
+        }
+        TempStringBuf path_display;
+        if (display_path.empty()) {
+          snprintf(path_display.data, sizeof(path_display.data), "%s", sv.path_focused ? ".|" : ".");
+        } else if (sv.path_focused) {
+          snprintf(path_display.data, sizeof(path_display.data), "%.*s|", (int)display_path.size(), display_path.data());
+        } else {
+          snprintf(path_display.data, sizeof(path_display.data), "%.*s", (int)display_path.size(), display_path.data());
+        }
+        ui.MediaText("font.ui", path_display.data, 0xCCCCCCFF);
+      }
+    ui.End();
+
+    // Clear path button — lets user go back to current-file search
+    if (!sv.path.empty()) {
+      ui.InsertGap(0, 2);
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetID("search_clear_path");
+        ui.SetPointerCursor();
+        ui.SetPadding(8, 2);
+        if (ui.IsHovered()) {
+          ui.SetColor(0x444444FF);
+        }
+        if (ui.IsClicked()) {
+          sv.path.clear();
+          sv.results.clear();
+          sv.selected_result = -1;
+        }
+        ui.MediaText("font.ui", "Clear path (search current file)", 0x888888FF);
+      ui.End();
+    }
+    }
+
+    ui.InsertGap(0, 8);
+
+    // Results count
+    {
+      TempStringBuf count_text;
+      if (sv.results.size() > 100) {
+        snprintf(count_text.data, sizeof(count_text.data), "%zu results (showing 100)", sv.results.size());
+      } else {
+        snprintf(count_text.data, sizeof(count_text.data), "%zu results", sv.results.size());
+      }
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPadding(4, 2);
+        ui.MediaText("font.ui", count_text.data, 0x999999FF);
+      ui.End();
+    }
+
+    ui.InsertGap(0, 4);
+
+    // Results list
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetID("search_results");
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+      ui.SetInteractive(false); // scroll container must not steal hover from child items
+
+      int max_display = Math::Min((int)sv.results.size(), 100);
+      for (int i = 0; i < max_display; i++) {
+        SearchResult &result = sv.results[i];
+        TempStringBuf result_text;
+        if (result.file.empty()) {
+          snprintf(result_text.data, sizeof(result_text.data), "%d: %s", result.line, result.text.c_str());
+        } else {
+          // Show path relative to search root
+          std::string_view display_file = result.file;
+          if (!sv.path.empty() && display_file.substr(0, sv.path.size()) == sv.path) {
+            display_file.remove_prefix(sv.path.size());
+            if (!display_file.empty() && display_file[0] == '/') {
+              display_file.remove_prefix(1);
+            }
+          }
+          snprintf(result_text.data, sizeof(result_text.data), "%.*s:%d: %s",
+                   (int)display_file.size(), display_file.data(), result.line, result.text.c_str());
+        }
+
+        TempStringBuf item_id;
+        snprintf(item_id.data, sizeof(item_id.data), "sr_%d", i);
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetID(item_id.data);
+          ui.SetPointerCursor();
+          ui.SetPadding(4, 2);
+          if (ui.IsHovered() || i == sv.selected_result) {
+            ui.SetColor(0x444444FF);
+          }
+          if (ui.IsClicked()) {
+            sv.selected_result = i;
+            // Unfocus search inputs so editor gets keyboard events
+            sv.input_focused = false;
+            sv.path_focused = false;
+            if (!result.file.empty()) {
+              TryOpenFile(window, result.file);
+            }
+            Editor *editor = window.GetEditor();
+            if (editor) {
+              int line0 = result.line - 1;  // convert to 0-based
+              editor->cursor_a = {line0, result.column};
+              editor->cursor_b = {line0, result.column + (int)sv.query.size()};
+              // Scroll so the match is visible and centered
+              editor->CenterScrollToCursor();
+              editor->Focus();
+            }
+          }
+          ui.MediaText("font.ui", result_text.data, 0xCCCCCCFF);
+        ui.End();
+      }
+    ui.End();
+    break;
+  }
+  case SidebarViewKind::SQLITE: {
+    window.sqlite_view.Draw(window, ui, window.res.pack);
+    break;
+  }
+  case SidebarViewKind::DEBUGGER: {
+    // Debug Controls Toolbar
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(4, 4);
+      ui.SetColor(0x282828FF);
+
+      if (window.app->dap.state == DapSessionState::PAUSED) {
+        if (PutTextBtn(ui, "Continue", "btn_dap_continue")) {
+          window.app->dap.Continue();
+        }
+      } else if (window.app->dap.state == DapSessionState::RUNNING) {
+        if (PutTextBtn(ui, "Pause", "btn_dap_pause")) {
+          window.app->dap.Pause();
+        }
+      } else {
+        if (PutTextBtn(ui, "Start", "btn_dap_start")) {
+          auto *ed = window.GetEditor();
+          if (ed && ed->file_target.is_file) {
+            window.app->dap.StartDebuggingForFile(ed->file_target.filename);
+          }
+        }
+      }
+
+      if (window.app->dap.state == DapSessionState::PAUSED) {
+        if (PutTextBtn(ui, "Next", "btn_dap_next")) {
+          window.app->dap.StepOver();
+        }
+        if (PutTextBtn(ui, "In", "btn_dap_in")) {
+          window.app->dap.StepInto();
+        }
+        if (PutTextBtn(ui, "Out", "btn_dap_out")) {
+          window.app->dap.StepOut();
+        }
+      }
+
+      if (window.app->dap.state == DapSessionState::RUNNING || window.app->dap.state == DapSessionState::PAUSED) {
+        if (PutTextBtn(ui, "Stop", "btn_dap_stop")) {
+          window.app->dap.StopDebugging();
+        }
+      }
+    ui.End();
+
+    // Session State Status Banner
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(6, 4);
+      std::string st_str = "Status: ";
+      U32 st_col = 0x888888FF;
+      switch (window.app->dap.state) {
+        case DapSessionState::IDLE: st_str += "Idle"; st_col = 0x888888FF; break;
+        case DapSessionState::INITIALIZING: st_str += "Starting..."; st_col = 0xE0AF68FF; break;
+        case DapSessionState::RUNNING: st_str += "Running"; st_col = 0x73DACAFF; break;
+        case DapSessionState::PAUSED:
+          st_str += "Paused (" + window.app->dap.stopped_reason + ") Line " + std::to_string(window.app->dap.stopped_line);
+          st_col = 0xFF9E64FF;
+          break;
+        case DapSessionState::STOPPED: st_str += "Stopped"; st_col = 0xF7768EFF; break;
+      }
+      ui.MediaText("font.ui", st_str, st_col);
+    ui.End();
+
+    // Call Stack Section
+    if (!window.app->dap.stack_frames.empty()) {
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(6, 2);
+        ui.MediaText("font.ui", "CALL STACK", 0xAAAAAAFF);
+      ui.End();
+      int f_idx = 0;
+      for (const auto &frame : window.app->dap.stack_frames) {
+        ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("dap_frame_%d", f_idx++));
+          ui.SetInteractive(true);
+          ui.SetPointerCursor();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.SetPadding(8, 2);
+          if (ui.IsHovered()) ui.SetColor(0x334466FF);
+          if (ui.IsClicked()) {
+            window.app->dap.SelectStackFrame(frame.id);
+            if (!frame.file.empty()) {
+              window.app->editor_controller.OpenPath(*window.app->lsp_service, window.app->hl, frame.file);
+              if (auto *ed = window.GetEditor()) {
+                ed->cursor_a = {std::max(0, frame.line - 1), std::max(0, frame.column - 1)};
+                ed->cursor_b = ed->cursor_a;
+                ed->CenterScrollToCursor();
+              }
+            }
+          }
+          std::string f_text = frame.name + " (" + FS::GetFileName(frame.file) + ":" + std::to_string(frame.line) + ")";
+          U32 f_color = (frame.id == window.app->dap.active_frame_id) ? 0x7AA2F7FF : 0xCCCCCCFF;
+          ui.MediaText("font.ui", f_text, f_color);
+        ui.End();
+      }
+    }
+
+    // Variables Section
+    if (!window.app->dap.variables.empty()) {
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(6, 2);
+        ui.MediaText("font.ui", "VARIABLES", 0xAAAAAAFF);
+      ui.End();
+      for (const auto &var : window.app->dap.variables) {
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.SetPadding(8, 2);
+          std::string v_text = var.name + " = " + var.value;
+          if (!var.type.empty()) v_text += " (" + var.type + ")";
+          ui.MediaText("font.ui", v_text, 0x9ECE6AFF);
+        ui.End();
+      }
+    }
+
+    // Breakpoints Section
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(6, 2);
+      ui.MediaText("font.ui", "BREAKPOINTS", 0xAAAAAAFF);
+    ui.End();
+    int bp_idx = 0;
+    for (const auto &[file, bps] : window.app->dap.breakpoints) {
+      for (const auto &bp : bps) {
+        ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("dap_bp_%d", bp_idx++));
+          ui.SetInteractive(true);
+          ui.SetPointerCursor();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.SetPadding(8, 2);
+          if (ui.IsHovered()) ui.SetColor(0x334466FF);
+          if (ui.IsClicked()) {
+            window.app->editor_controller.OpenPath(*window.app->lsp_service, window.app->hl, file);
+            if (auto *ed = window.GetEditor()) {
+              ed->cursor_a = {std::max(0, bp.line - 1), 0};
+              ed->cursor_b = ed->cursor_a;
+              ed->CenterScrollToCursor();
+            }
+          }
+          std::string bp_text = "● " + FS::GetFileName(file) + ":" + std::to_string(bp.line);
+          ui.MediaText("font.ui", bp_text, 0xF7768EFF);
+        ui.End();
+      }
+    }
+
+    // Debug Console / REPL Section
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(6, 4);
+      ui.MediaText("font.ui", "DEBUG CONSOLE / REPL", 0xAAAAAAFF);
+      ui.InsertGap(10, 0);
+      if (PutTextBtn(ui, "Clear", "btn_dap_clear_console")) {
+        window.app->dap.console_output.clear();
+      }
+    ui.End();
+
+    // Output Log Area
+    int out_start = std::max(0, (int)window.app->dap.console_output.size() - 25);
+    for (size_t i = out_start; i < window.app->dap.console_output.size(); i++) {
+      const auto &line = window.app->dap.console_output[i];
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(6, 1);
+        U32 line_col = 0xCCCCCCFF;
+        if (line.rfind(">", 0) == 0) line_col = 0x7AA2F7FF;
+        else if (line.rfind("=", 0) == 0) line_col = 0x9ECE6AFF;
+        else if (line.rfind("[stderr]", 0) == 0 || line.find("Error") != std::string::npos) line_col = 0xF7768EFF;
+        else if (line.rfind("[DAP]", 0) == 0) line_col = 0xE0AF68FF;
+        ui.MediaText("font.code", line, line_col);
+      ui.End();
+    }
+
+    // REPL Expression Input
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(4, 4);
+      ui.SetColor(0x1F232BFF);
+      ui.MediaText("font.code", "> ", 0x7AA2F7FF);
+      window.dap_repl_input.Render(ui, "Evaluate expression (e.g. x + 1)...", true);
+      if (PutTextBtn(ui, "Eval", "btn_dap_eval_btn")) {
+        if (!window.dap_repl_input.buf.empty()) {
+          std::string expr = window.dap_repl_input.buf;
+          window.dap_repl_input.buf.clear();
+          window.dap_repl_input.cursor = 0;
+          window.app->dap.console_output.push_back("> " + expr);
+          if (window.app->dap.state == DapSessionState::PAUSED) {
+            window.app->dap.EvaluateExpression(expr, [&window](const std::string &res) {
+              window.app->dap.console_output.push_back("= " + res);
+            });
+          } else {
+            window.app->dap.console_output.push_back("[DAP] Cannot evaluate: debugger is not paused.");
+          }
+        }
+      }
+    ui.End();
+    break;
+  }
+  }
 }
 
 // Stub implementations for RedactorWindow overloads
@@ -2949,12 +3603,9 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         : (window.dock.root.get() == node ? (int)window.app->editor_controller.selected_editor : -1);
       Editor *editor = window.app->editor_controller.GetEditorAt(ei);
       if (!editor || (editor->is_home)) {
-        // HomeView::Draw needs Redactor& - will create overload later
-        // For now, home editor is created but not visually rendered
-        // window.home_view.Draw(window, ui);
+        window.home_view.Draw(window, ui);
       } else if (editor->is_settings) {
-        // SettingsView::Draw needs Redactor& - will create overload later
-        // window.settings_view.Draw(window, ui);
+        window.settings_view.Draw(window, ui);
       }
     ui.End();
     return;
