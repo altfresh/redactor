@@ -2297,6 +2297,10 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
         {
           TabView tab_view{ui, &window.app->hl};
 
+          // Get active editor index from dock tree (per-window)
+          DockNode *active_leaf = window.dock.GetActiveLeaf();
+          int active_editor_index = active_leaf ? active_leaf->editor_index : -1;
+
           IZ i=0;
           for (auto &editor : window.app->editor_controller.editors) {
             std::string title = "<scratch>";
@@ -2315,9 +2319,13 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
               title += "*";
             }
 
-            switch (tab_view.Put(title, i==window.app->editor_controller.selected_editor, icon_info.icon_id, icon_info.color)) {
+            // Use dock tree's active editor, not global selected_editor
+            switch (tab_view.Put(title, i==active_editor_index, icon_info.icon_id, icon_info.color)) {
               case TabView::Action::SELECT:
-                window.app->editor_controller.selected_editor = i;
+                // Update dock tree when tab is clicked
+                if (active_leaf) {
+                  active_leaf->editor_index = i;
+                }
                 break;
               case TabView::Action::CLOSE:
                 tab_closed=i;
