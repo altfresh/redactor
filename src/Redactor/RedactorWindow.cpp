@@ -832,7 +832,8 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
 
   this->CreateTerminal();
 
-  TryOpenFile(*this, "");
+  // Open home view as initial view
+  this->app->editor_controller.OpenHome(*this->app->lsp_service, this->app->hl);
 
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
 
