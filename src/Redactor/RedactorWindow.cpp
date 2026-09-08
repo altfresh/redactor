@@ -947,7 +947,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
     F32 mx = event.motion.x;
     F32 my = event.motion.y;
-    this->focus.EventMouseMove(mx, my);
+    // Scale mouse coordinates to match UI space (UI is rendered at window_size/scale)
+    this->focus.EventMouseMove(mx / this->scale, my / this->scale);
 
     // Handle active drag
     if (this->layout.dragging_sidebar) {
