@@ -25,9 +25,9 @@ static void AddFileToPack(ResourcePack *pack, ResPackFile& file)
   pack->files.push_back(std::move(file));
 }
 
-static void DisplayLoadErrorAndExit()
+static void DisplayLoadErrorAndExit(const char* filepath)
 {
-  SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to load resource: %s", SDL_GetError());
+  SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to load resource '%s': %s", filepath, SDL_GetError());
 #ifndef __EMSCRIPTEN__
   exit(1);
 #endif
@@ -137,9 +137,33 @@ void ResLoader::Load(SDL_Renderer *renderer)
 
     if ((file->type == ResPackFile::Type::IMAGE && !file->image) ||
         (file->type == ResPackFile::Type::FONT && !file->font)) {
-      DisplayLoadErrorAndExit();
+      std::string path{file->path};
+      DisplayLoadErrorAndExit(path.c_str());
     }
   }
+}
+
+ResourcePack::ResourcePack(ResourcePack &&other) noexcept
+  : str_buf(other.str_buf), files(std::move(other.files))
+{
+  other.str_buf.data = nullptr;
+  other.str_buf.size = 0;
+  other.str_buf.capacity = 0;
+}
+
+ResourcePack &ResourcePack::operator=(ResourcePack &&other) noexcept
+{
+  if (this != &other) {
+    if (str_buf.data) {
+      str_buf.Destroy();
+    }
+    str_buf = other.str_buf;
+    files = std::move(other.files);
+    other.str_buf.data = nullptr;
+    other.str_buf.size = 0;
+    other.str_buf.capacity = 0;
+  }
+  return *this;
 }
 
 ResourcePack::~ResourcePack()

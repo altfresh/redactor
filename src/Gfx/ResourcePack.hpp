@@ -47,8 +47,8 @@ struct ResourcePack
 
   ~ResourcePack();
   ResourcePack() = default;
-  ResourcePack(ResourcePack &&other) = default;
-  ResourcePack &operator=(ResourcePack &&other) = default;
+  ResourcePack(ResourcePack &&other) noexcept;
+  ResourcePack &operator=(ResourcePack &&other) noexcept;
   ResourcePack(const ResourcePack &) = delete;
   ResourcePack &operator=(const ResourcePack &) = delete;
 
