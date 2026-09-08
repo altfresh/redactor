@@ -835,6 +835,11 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
   // Open home view as initial view
   this->app->editor_controller.OpenHome(*this->app->lsp_service, this->app->hl);
 
+  // Connect the dock tree root to the first editor (home view)
+  if (this->dock.root && !this->app->editor_controller.editors.empty()) {
+    this->dock.root->editor_index = 0;
+  }
+
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
 
   this->cursor_default = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
