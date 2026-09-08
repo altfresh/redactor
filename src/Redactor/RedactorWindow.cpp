@@ -113,10 +113,22 @@ static void SaveFile(RedactorWindow &window)
 
 static void TryOpenFile(RedactorWindow &window, std::string_view fname)
 {
+  size_t editor_count_before = window.app->editor_controller.editors.size();
+
   if (fname.empty()) {
     window.app->editor_controller.OpenPath(*window.app->lsp_service, window.app->hl, "");
   } else {
     window.app->editor_controller.OpenPath(*window.app->lsp_service, window.app->hl, std::string(fname));
+  }
+
+  // Update dock tree to point to the newly opened editor
+  size_t editor_count_after = window.app->editor_controller.editors.size();
+  if (editor_count_after > editor_count_before) {
+    // New editor was created at index (size - 1)
+    DockNode *leaf = window.dock.GetActiveLeaf();
+    if (leaf) {
+      leaf->editor_index = (int)(editor_count_after - 1);
+    }
   }
 }
 
