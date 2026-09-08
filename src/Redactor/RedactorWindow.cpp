@@ -834,10 +834,15 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
 
   // Open home view as initial view
   this->app->editor_controller.OpenHome(*this->app->lsp_service, this->app->hl);
+  Doctor::LogInfo("After OpenHome: %zu editors", this->app->editor_controller.editors.size());
 
   // Connect the dock tree root to the first editor (home view)
   if (this->dock.root && !this->app->editor_controller.editors.empty()) {
     this->dock.root->editor_index = 0;
+    Doctor::LogInfo("Connected dock root to editor 0");
+  } else {
+    Doctor::LogError("Failed to connect dock: root=%p, editors=%zu",
+                     (void*)this->dock.root.get(), this->app->editor_controller.editors.size());
   }
 
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
@@ -1902,7 +1907,14 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 auto RedactorWindow::GetEditor() -> Editor*
 {
   DockNode *leaf = this->dock.GetActiveLeaf();
-  if (!leaf || leaf->editor_index < 0) return nullptr;
+  if (!leaf) {
+    Doctor::LogError("GetEditor: no active leaf found");
+    return nullptr;
+  }
+  if (leaf->editor_index < 0) {
+    Doctor::LogError("GetEditor: leaf->editor_index=%d (no editor assigned)", leaf->editor_index);
+    return nullptr;
+  }
   return this->app->editor_controller.GetEditorAt(leaf->editor_index);
 }
 
