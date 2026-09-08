@@ -3141,6 +3141,45 @@ auto Redactor::Frame() -> SDL_AppResult
           }
         }
       }
+      if (lsp->declaration.has_value() && lsp->declaration->available) {
+        auto def = *lsp->declaration;
+        lsp->declaration = std::nullopt;
+        if (!def.path.empty()) {
+          this->PushNavLocation();
+          this->editor_controller.OpenPath(*this->lsp_service, this->hl, def.path);
+          if (auto *new_ed = this->GetEditor()) {
+            new_ed->cursor_a = { (int)def.line, (int)def.column };
+            new_ed->cursor_b = new_ed->cursor_a;
+            new_ed->CenterScrollToCursor();
+          }
+        }
+      }
+      if (lsp->implementation.has_value() && lsp->implementation->available) {
+        auto def = *lsp->implementation;
+        lsp->implementation = std::nullopt;
+        if (!def.path.empty()) {
+          this->PushNavLocation();
+          this->editor_controller.OpenPath(*this->lsp_service, this->hl, def.path);
+          if (auto *new_ed = this->GetEditor()) {
+            new_ed->cursor_a = { (int)def.line, (int)def.column };
+            new_ed->cursor_b = new_ed->cursor_a;
+            new_ed->CenterScrollToCursor();
+          }
+        }
+      }
+      if (lsp->type_definition.has_value() && lsp->type_definition->available) {
+        auto def = *lsp->type_definition;
+        lsp->type_definition = std::nullopt;
+        if (!def.path.empty()) {
+          this->PushNavLocation();
+          this->editor_controller.OpenPath(*this->lsp_service, this->hl, def.path);
+          if (auto *new_ed = this->GetEditor()) {
+            new_ed->cursor_a = { (int)def.line, (int)def.column };
+            new_ed->cursor_b = new_ed->cursor_a;
+            new_ed->CenterScrollToCursor();
+          }
+        }
+      }
 
       if (lsp->references_available) {
         lsp->references_available = false;

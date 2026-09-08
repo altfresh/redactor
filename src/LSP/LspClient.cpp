@@ -895,3 +895,57 @@ auto LspClient::Update() -> void
 LspClient::~LspClient()
 {
 }
+
+auto LspClient::SendReqDeclaration(const LspClientMsgReqDefinition &msg) -> void
+{
+  this->declaration = std::nullopt;
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
+    writer.EndObject();
+    writer.Key("position").BeginObject();
+      writer.Key("line").Number(msg.cursor_line);
+      writer.Key("character").Number(msg.cursor_column);
+    writer.EndObject();
+  writer.EndObject();
+
+  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/declaration", writer);
+}
+
+auto LspClient::SendReqImplementation(const LspClientMsgReqDefinition &msg) -> void
+{
+  this->implementation = std::nullopt;
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
+    writer.EndObject();
+    writer.Key("position").BeginObject();
+      writer.Key("line").Number(msg.cursor_line);
+      writer.Key("character").Number(msg.cursor_column);
+    writer.EndObject();
+  writer.EndObject();
+
+  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/implementation", writer);
+}
+
+auto LspClient::SendReqTypeDefinition(const LspClientMsgReqDefinition &msg) -> void
+{
+  this->type_definition = std::nullopt;
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
+    writer.EndObject();
+    writer.Key("position").BeginObject();
+      writer.Key("line").Number(msg.cursor_line);
+      writer.Key("character").Number(msg.cursor_column);
+    writer.EndObject();
+  writer.EndObject();
+
+  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/typeDefinition", writer);
+}

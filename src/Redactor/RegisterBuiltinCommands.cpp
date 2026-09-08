@@ -498,6 +498,45 @@ void RegisterBuiltinCommands(Redactor &redactor)
       return false;
     }
   });
+  reg.Register({
+    .id = "editor.action.goToDeclaration",
+    .title = "Go to Declaration",
+    .category = "LSP",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.redactor.GetEditor()) {
+        ed->RequestDeclaration();
+        return true;
+      }
+      return false;
+    }
+  });
+  reg.Register({
+    .id = "editor.action.goToImplementation",
+    .title = "Go to Implementation",
+    .category = "LSP",
+    .default_shortcut = "Ctrl+F12",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.redactor.GetEditor()) {
+        ed->RequestImplementation();
+        return true;
+      }
+      return false;
+    }
+  });
+  reg.Register({
+    .id = "editor.action.goToTypeDefinition",
+    .title = "Go to Type Definition",
+    .category = "LSP",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.redactor.GetEditor()) {
+        ed->RequestTypeDefinition();
+        return true;
+      }
+      return false;
+    }
+  });
 
   reg.Register({
     .id = "editor.action.findReferences",

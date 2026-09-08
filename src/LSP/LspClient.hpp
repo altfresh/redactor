@@ -210,6 +210,9 @@ struct LspClient
   std::vector<LspDiagnostic> diagnostics;
   std::vector<LspCompletion> completions;
   std::optional<LspDefinitionResult> definition;
+  std::optional<LspDefinitionResult> declaration;
+  std::optional<LspDefinitionResult> implementation;
+  std::optional<LspDefinitionResult> type_definition;
   std::optional<LspHoverInfo> hover;
   std::vector<LspLocation> references;
   bool references_available = false;
@@ -239,6 +242,9 @@ struct LspClient
   auto SendCloseFile(const LspClientMsgFile &msg) -> void;
   auto SendReqComplete(const LspClientMsgReqComplete &msg) -> void;
   auto SendReqDefinition(const LspClientMsgReqDefinition &msg) -> void;
+  auto SendReqDeclaration(const LspClientMsgReqDefinition &msg) -> void;
+  auto SendReqImplementation(const LspClientMsgReqDefinition &msg) -> void;
+  auto SendReqTypeDefinition(const LspClientMsgReqDefinition &msg) -> void;
   auto SendReqReferences(const LspClientMsgReqReferences &msg) -> void;
   auto SendReqCodeAction(const LspClientMsgReqCodeAction &msg) -> void;
   auto SendReqRename(const LspClientMsgReqRename &msg) -> void;

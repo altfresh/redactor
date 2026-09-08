@@ -145,6 +145,9 @@ struct Editor
   int signature_help_selected = 0;
 
   void RequestDefinition();
+  void RequestDeclaration();
+  void RequestImplementation();
+  void RequestTypeDefinition();
   void RequestHover();
   void RequestReferences();
   void RequestCodeActions();

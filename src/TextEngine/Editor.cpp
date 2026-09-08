@@ -1856,7 +1856,46 @@ void Editor::RequestDefinition()
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
     lsp_client->definition = std::nullopt;
+    lsp_client->declaration = std::nullopt;
+    lsp_client->implementation = std::nullopt;
+    lsp_client->type_definition = std::nullopt;
     lsp_client->SendReqDefinition({
+      .text_document_uri = file_target.filename,
+      .cursor_line = cursor_a.line,
+      .cursor_column = cursor_a.column
+    });
+  }
+}
+
+void Editor::RequestDeclaration()
+{
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    lsp_client->declaration = std::nullopt;
+    lsp_client->SendReqDeclaration({
+      .text_document_uri = file_target.filename,
+      .cursor_line = cursor_a.line,
+      .cursor_column = cursor_a.column
+    });
+  }
+}
+
+void Editor::RequestImplementation()
+{
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    lsp_client->implementation = std::nullopt;
+    lsp_client->SendReqImplementation({
+      .text_document_uri = file_target.filename,
+      .cursor_line = cursor_a.line,
+      .cursor_column = cursor_a.column
+    });
+  }
+}
+
+void Editor::RequestTypeDefinition()
+{
+  if (LspClient *lsp_client = GetLSP(); lsp_client) {
+    lsp_client->type_definition = std::nullopt;
+    lsp_client->SendReqTypeDefinition({
       .text_document_uri = file_target.filename,
       .cursor_line = cursor_a.line,
       .cursor_column = cursor_a.column
