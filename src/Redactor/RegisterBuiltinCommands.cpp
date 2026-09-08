@@ -7,11 +7,8 @@
 #include "Basics/FS.hpp"
 
 // Forward declarations of helpers in Redactor.cpp
-static void OpenFile(RedactorWindow &window, std::string_view file);
-static void SaveFile(RedactorWindow &window);
-static void SaveFileDialog(RedactorWindow &window);
-static void OpenFolderDialog(RedactorWindow &window);
-static void CloseTab(RedactorWindow &window, size_t index);
+// Forward declarations removed - these functions are defined in RedactorWindow.cpp
+// and are in the same amalgam compilation unit
 
 void RegisterBuiltinCommands(RedactorApp &app)
 {

@@ -1629,16 +1629,15 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           ui.End();
         ui.End();
 
-        // Disabled during Redactor -> RedactorWindow transition
-        // if (PutIconButton(ui, "img.icons.open_empty", 21, "new_empty")) {
-        //   OpenEmptyFile(window);
-        // }
+        if (PutIconButton(ui, "img.icons.open_empty", 21, "new_empty")) {
+          OpenEmptyFile(window);
+        }
         if (PutIconButton(ui, "img.icons.open_file", 21, "open_file")) {
           window.OpenFileDialog();
         }
-        // if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir")) {
-        //   OpenFolderDialog(window);
-        // }
+        if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir")) {
+          OpenFolderDialog(window);
+        }
 
         IZ tab_closed=-1;
         {
@@ -1676,10 +1675,9 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           }
         }
 
-        // Disabled during Redactor -> RedactorWindow transition
-        // if (tab_closed != -1) {
-        //   CloseTab(window, tab_closed);
-        // }
+        if (tab_closed != -1) {
+          CloseTab(window, tab_closed);
+        }
 
         const char *SIDEBAR_ICON = window.layout.show_sidebar
           ? "img.icons.sidebar.on"
@@ -2161,16 +2159,18 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
               window.file_ops.create_input.focused = true;
             }
           } else if (window.GetEditor()) {
-            // Disabled during Redactor -> RedactorWindow transition
-            // if (context_menu.AddButton("Save")) {
-            //   SaveFile(window);
-            // }
-            // if (context_menu.AddButton("Save As")) {
-            //   SaveFileDialog(window);
-            // }
-            // if (context_menu.AddButton("Close")) {
-            //   CloseTab(window, window.app->editor_controller.selected_editor);
-            // }
+            if (context_menu.AddButton("Save")) {
+              SaveFile(window);
+            }
+            if (context_menu.AddButton("Save As")) {
+              SaveFileDialog(window);
+            }
+            if (context_menu.AddButton("Close")) {
+              DockNode *leaf = window.dock.GetActiveLeaf();
+              if (leaf && leaf->editor_index >= 0) {
+                CloseTab(window, leaf->editor_index);
+              }
+            }
           }
         }
       ui.End();
@@ -2948,12 +2948,14 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         ? node->editor_index
         : (window.dock.root.get() == node ? (int)window.app->editor_controller.selected_editor : -1);
       Editor *editor = window.app->editor_controller.GetEditorAt(ei);
-      // TODO: HomeView and SettingsView need RedactorWindow overloads
-      // if (!editor || editor->is_home) {
-      //   window.home_view.Draw(window, ui);
-      // } else if (editor->is_settings) {
-      //   window.settings_view.Draw(window, ui);
-      // }
+      if (!editor || (editor->is_home)) {
+        // HomeView::Draw needs Redactor& - will create overload later
+        // For now, home editor is created but not visually rendered
+        // window.home_view.Draw(window, ui);
+      } else if (editor->is_settings) {
+        // SettingsView::Draw needs Redactor& - will create overload later
+        // window.settings_view.Draw(window, ui);
+      }
     ui.End();
     return;
   }
