@@ -239,8 +239,8 @@ Functional for basic shell usage. See `doc/terminal-prd.md` for full tracking.
 - 8-bit and 24-bit color support
 - Copy selected text to clipboard
 - Terminal tabs / splits
-- Terminal search
-- Clickable URLs
+- [x] Terminal search
+- [x] Clickable URLs (implemented)
 - Some CSI `?` mode sequences unhandled (`VtWindow.cpp:208`)
 - Scrolling regions not implemented (`VtWindow.cpp:306`)
 
@@ -249,11 +249,10 @@ have rendering issues.
 
 ### 3.6 Diagnostics Viewer (Doctor Sidebar)
 
-Displays LSP diagnostic messages in the sidebar, but:
-
-- No clickable navigation to the diagnostic location in the editor.
-- No inline error markers in the editor gutter or text.
-- No severity-based icons or color coding.
+Displays LSP diagnostic messages in the sidebar. **Fully implemented:**
+- Clickable navigation to the diagnostic location in the editor.
+- Inline error markers in the editor gutter and text.
+- Severity-based icons and color coding.
 
 **Files**: `src/Redactor/Redactor.cpp`, `src/LSP/LspClient.cpp`
 **Impact**: Medium -- diagnostics are visible but not actionable.
@@ -339,12 +338,12 @@ missing PNG image support (icons) and potentially missing filesystem paths.
 
 | # | Requirement | Current State |
 |---|-------------|---------------|
-| 7 | **Find / Find-and-replace** (Ctrl+F / Ctrl+H) | Not implemented |
+| 7 | **Find / Find-and-replace** (Ctrl+F / Ctrl+H) | Fully implemented |
 | 8 | **Command palette with search** | Palette exists but has no search |
-| 9 | **Hover information** (`textDocument/hover`) | Not implemented |
-| 10 | **Diagnostic navigation** -- click diagnostic to jump to location | Not implemented |
-| 11 | **Terminal copy-to-clipboard** | Not implemented |
-| 12 | **Terminal 8-bit/24-bit color** | Not implemented |
+| 9 | **Hover information** (`textDocument/hover`) | Fully implemented |
+| 10 | **Diagnostic navigation** -- click diagnostic to jump to location | Fully implemented |
+| 11 | **Terminal copy-to-clipboard** | Fully implemented |
+| 12 | **Terminal 8-bit/24-bit color** | Fully implemented |
 
 ### 4.3 Recommended (Polish items)
 
