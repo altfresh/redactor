@@ -23,17 +23,14 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
     std::error_code ec;
     std::filesystem::path abs_target = std::filesystem::absolute(path, ec);
 
-    IZ i=0;
     for (auto& editor : editors) {
       if (editor.get()->file_target.is_file) {
         std::filesystem::path abs_existing = std::filesystem::absolute(editor.get()->file_target.filename, ec);
         if (editor.get()->file_target.filename == path || (!abs_target.empty() && abs_existing == abs_target)) {
-          this->selected_editor = i;
           editor->Focus();
           return;
         }
       }
-      i++;
     }
 
     auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path);
@@ -49,15 +46,12 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
     editor->Focus();
     editors.push_back(std::move(editor));
   }
-
-  this->selected_editor = editors.size() - 1;
 }
 
 void EditorController::OpenHome(LspService &lsp, HighlightScopes &hl)
 {
   for (size_t i = 0; i < editors.size(); i++) {
     if (editors[i]->is_home) {
-      this->selected_editor = i;
       return;
     }
   }
@@ -66,14 +60,12 @@ void EditorController::OpenHome(LspService &lsp, HighlightScopes &hl)
   editor->file_target.is_file = false;
   editor->file_target.filename = "Home";
   editors.push_back(std::move(editor));
-  this->selected_editor = editors.size() - 1;
 }
 
 void EditorController::OpenSettings(LspService &lsp, HighlightScopes &hl)
 {
   for (size_t i = 0; i < editors.size(); i++) {
     if (editors[i]->is_settings) {
-      this->selected_editor = i;
       return;
     }
   }
@@ -82,7 +74,6 @@ void EditorController::OpenSettings(LspService &lsp, HighlightScopes &hl)
   editor->file_target.is_file = false;
   editor->file_target.filename = "Settings";
   editors.push_back(std::move(editor));
-  this->selected_editor = editors.size() - 1;
 }
 
 auto EditorController::IsDirty() const -> bool
@@ -107,12 +98,6 @@ void EditorController::CloseTab(IZ tab_index)
   if (tab_index >= 0 && tab_index < editors.size())
   {
     editors.erase(editors.begin() + tab_index);
-    if (selected_editor >= editors.size()) {
-      selected_editor = editors.size() - 1;
-    }
-    if (selected_editor < 0) {
-      selected_editor = 0;
-    }
   }
 }
 
@@ -136,17 +121,18 @@ void EditorController::SaveAs(IZ tab_index, std::string_view filename)
   }
 }
 
-auto EditorController::GetEditor() -> Editor*
-{
-  if (selected_editor >= 0 && selected_editor < editors.size())
-    return editors[selected_editor].get();
-  return nullptr;
-}
-
 Editor* EditorController::GetEditorAt(int index)
 {
   if (index >= 0 && index < (int)editors.size())
     return editors[index].get();
+  return nullptr;
+}
+
+// Temporary: for old Redactor.cpp compatibility during transition
+auto EditorController::GetEditor() -> Editor*
+{
+  if (selected_editor >= 0 && selected_editor < editors.size())
+    return editors[selected_editor].get();
   return nullptr;
 }
 

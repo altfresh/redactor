@@ -88,11 +88,13 @@ bool Redactor::HandleFilePickerEvent(SDL_Event &event)
             this->file_picker.path_input.buf.clear();
             this->file_picker.path_input.cursor = 0;
           } else {
-            OpenFile(*this, p.string());
+            // Disabled during Redactor -> RedactorWindow transition
+            // OpenFile(*this, p.string());
             this->file_picker.mode = FilePickerMode::NONE;
           }
         } else if (this->file_picker.mode == FilePickerMode::OPEN_FOLDER) {
-          OpenFile(*this, this->file_picker.current_dir);
+          // Disabled during Redactor -> RedactorWindow transition
+          // OpenFile(*this, this->file_picker.current_dir);
           this->file_picker.mode = FilePickerMode::NONE;
         }
         return true;
@@ -237,7 +239,8 @@ bool Redactor::HandleFileCreateEvent(SDL_Event &event)
         if (!this->file_ops.create_input.buf.empty()) {
           std::string new_path = this->file_ops.create_target_dir + "/" + this->file_ops.create_input.buf;
           if (FS::WriteRawFile(new_path, {})) {
-            OpenFile(*this, new_path);
+            // Disabled during Redactor -> RedactorWindow transition
+            // OpenFile(*this, new_path);
           } else {
             this->error_view.Error("File creation failed", "Could not create " + new_path);
           }

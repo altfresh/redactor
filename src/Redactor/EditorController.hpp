@@ -6,10 +6,12 @@
 struct EditorController
 {
   std::vector<std::unique_ptr<Editor>> editors;
-  IZ selected_editor;
   ResourcePack *res;
   ExtensionRegistry *ext_registry = nullptr;
   struct CrashRecovery *crash_recovery = nullptr;
+
+  // Temporary: for old Redactor.cpp compatibility during transition
+  IZ selected_editor = 0;
 
   void SetResources(ResourcePack &res);
   void SetExtensionRegistry(ExtensionRegistry &registry);
@@ -20,7 +22,9 @@ struct EditorController
   bool IsDirty(IZ tab_index);
   void CloseTab(IZ tab_index);
   void SaveAs(IZ tab_index, std::string_view filename);
-  auto GetEditor() -> Editor*;
   Editor* GetEditorAt(int index);
+
+  // Temporary: for old Redactor.cpp compatibility
+  auto GetEditor() -> Editor*;
   I64 GetTabId() const;
 };

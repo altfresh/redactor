@@ -19,21 +19,22 @@ void HomeView::Draw(Redactor &redactor, UiBuilder &ui) {
     ui.InsertGap(0, 10);
     
     ui.BeginRow();
-      if (Button(ui, "New File")) {
-        OpenFile(redactor, "");
-      }
-      ui.InsertGap(10, 0);
-      if (Button(ui, "Open File...")) {
-        redactor.OpenFileDialog();
-      }
-      ui.InsertGap(10, 0);
-      if (Button(ui, "Open Folder...")) {
-        OpenFolderDialog(redactor);
-      }
-      ui.InsertGap(10, 0);
-      if (Button(ui, "Settings")) {
-        redactor.editor_controller.OpenSettings(*redactor.lsp_service, redactor.hl);
-      }
+      // Disabled during Redactor -> RedactorWindow transition
+      // if (Button(ui, "New File")) {
+      //   OpenFile(redactor, "");
+      // }
+      // ui.InsertGap(10, 0);
+      // if (Button(ui, "Open File...")) {
+      //   redactor.OpenFileDialog();
+      // }
+      // ui.InsertGap(10, 0);
+      // if (Button(ui, "Open Folder...")) {
+      //   OpenFolderDialog(redactor);
+      // }
+      // ui.InsertGap(10, 0);
+      // if (Button(ui, "Settings")) {
+      //   redactor.editor_controller.OpenSettings(*redactor.lsp_service, redactor.hl);
+      // }
     ui.End();
 
     ui.InsertGap(0, 30);
@@ -48,9 +49,10 @@ void HomeView::Draw(Redactor &redactor, UiBuilder &ui) {
         if (!child->is_directory) {
           std::string path_str = child->path.string();
           std::string file_name = FS::GetFileName(path_str);
-          if (Button(ui, file_name)) {
-            OpenFile(redactor, path_str);
-          }
+          // Disabled during Redactor -> RedactorWindow transition
+          // if (Button(ui, file_name)) {
+          //   OpenFile(redactor, path_str);
+          // }
           ui.InsertGap(0, 5);
           count++;
         }

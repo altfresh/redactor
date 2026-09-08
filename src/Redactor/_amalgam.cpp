@@ -1,7 +1,10 @@
 #include "CommandRegistry.cpp"
 #include "FileTree.cpp"
 #include "Config.cpp"
-#include "Redactor.cpp"
+// #include "Redactor.cpp"  // Temporarily disabled during transition to RedactorApp/RedactorWindow
+#include "Redactor_Stubs.cpp"  // Stub implementations for disabled Redactor methods
+#include "RedactorApp.cpp"
+#include "RedactorWindow.cpp"
 #include "RegisterBuiltinCommands.cpp"
 #include "Popup.cpp"
 #include "Button.cpp"

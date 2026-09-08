@@ -1,0 +1,2336 @@
+#include "RedactorWindow.hpp"
+#include "RedactorApp.hpp"
+#include "Ext/TreeSitterExtension.hpp"
+#include "Redactor/RegisterBuiltinCommands.hpp"
+#include "Basics/TempStringBuf.hpp"
+#include "Redactor/ActionMenu.hpp"
+#include "Redactor/ContextMenu.hpp"
+#include "Redactor/Popup.hpp"
+#include "Redactor_Views.hpp"
+#include "Redactor/StatusBar.hpp"
+#include "Redactor/TabView.hpp"
+#include "SDL3/SDL_dialog.h"
+#include "Doctor/Doctor.hpp"
+#include "Basics/FS.hpp"
+#include "UI/Builder.hpp"
+#include "UI/Layout.hpp"
+#include "Button.hpp"
+#include "TextEngine/Minimap.hpp"
+#include "TextEngine/Diff.hpp"
+#include "TextEngine/DiffVis.hpp"
+#include <string_view>
+#include <algorithm>
+
+// Use AssertSDL from RedactorApp.cpp (in same amalgam)
+namespace RedactorApp_ns {
+  extern void AssertSDL(bool test, const char *message);
+}
+using RedactorApp_ns::AssertSDL;
+
+namespace {
+  struct SaveFileContext
+  {
+    I64 tab_id;
+    CmdBuf &cmd_buf;
+  };
+}
+
+static void OpenFile(RedactorWindow &window, std::string_view file)
+{
+  window.open_file_que.Send({(U8*)file.data(), file.size()});
+}
+
+static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
+{
+  RedactorWindow *window = (RedactorWindow*)userdata;
+  if (!filelist) {
+    const char *err = SDL_GetError();
+    Doctor::LogWarning("SDL file dialog failed/unavailable: %s. Opening built-in picker fallback.", (err && err[0]) ? err : "None");
+    if (window) {
+      window->OpenFilePicker(window->pending_dialog_mode);
+    }
+    return;
+  }
+
+  for (UZ i = 0; filelist[i]; i++) {
+    OpenFile(*window, filelist[i]);
+  }
+}
+
+static void SaveFileCallback(void *userdata, const char *const *filelist, int filter)
+{
+  SaveFileContext *ctx = (SaveFileContext*)userdata;
+  if (!ctx) return;
+
+  if (!filelist || !filelist[0]) {
+    delete ctx;
+    return;
+  }
+
+  const char *fname = filelist[0];
+  ctx->cmd_buf.PutCmd("editor:save");
+  ctx->cmd_buf.PutInt(ctx->tab_id);
+  ctx->cmd_buf.PutStr(fname);
+  delete ctx;
+}
+
+static void OpenEmptyFile(RedactorWindow &window)
+{
+  window.open_file_que.Send({});
+}
+
+void RedactorWindow::OpenFileDialog()
+{
+  this->pending_dialog_mode = FilePickerMode::OPEN_FILE;
+#ifdef REDACTOR_WEB
+  this->OpenFilePicker(FilePickerMode::OPEN_FILE);
+#else
+  SDL_ShowOpenFileDialog(OpenFileCallback, this, this->sdl_window, NULL, 0, NULL, true);
+#endif
+}
+
+static void SaveFileDialog(RedactorWindow &window)
+{
+#ifndef REDACTOR_WEB
+  DockNode *leaf = window.dock.GetActiveLeaf();
+  IZ tab_id = (leaf && leaf->editor_index >= 0) ? leaf->editor_index : -1;
+  auto ctx = new SaveFileContext{tab_id, window.cmd_buf};
+  SDL_ShowSaveFileDialog(SaveFileCallback, ctx, window.sdl_window, NULL, 0, NULL);
+#endif
+}
+
+static void SaveFile(RedactorWindow &window)
+{
+  if (window.GetEditor()) {
+    if (!window.GetEditor()->Save()) {
+      SaveFileDialog(window);
+    } else {
+      std::string fname = window.GetEditor()->file_target.filename;
+      Doctor::LogInfo("Saved %s", fname.c_str());
+    }
+  }
+}
+
+static void TryOpenFile(RedactorWindow &window, std::string_view fname)
+{
+  if (fname.empty()) {
+    window.app->editor_controller.OpenPath(*window.app->lsp_service, window.app->hl, "");
+  } else {
+    window.app->editor_controller.OpenPath(*window.app->lsp_service, window.app->hl, std::string(fname));
+  }
+}
+
+static void FlushOpenFileQueue(RedactorWindow &window)
+{
+  MsgQue::Packet msg;
+  while (window.open_file_que.Peek(msg)) {
+    std::string_view fname((char*)msg.data(), msg.size());
+    if (FS::IsDir(std::string(fname))) {
+      Doctor::LogInfo("Root dir: %s\n", fname.data());
+      window.file_tree = FileTree(std::string(fname));
+      window.app->crash_recovery.Init(std::string(fname));
+      window.app->editor_controller.crash_recovery = &window.app->crash_recovery;
+      window.layout.show_sidebar = true;
+      window.sidebar_view = SidebarViewKind::FILE_TREE;
+    } else {
+      TryOpenFile(window, fname);
+    }
+  }
+}
+
+static bool CaseInsensitiveFind(std::string_view haystack, std::string_view needle, size_t start_pos, size_t &out_pos)
+{
+  if (needle.empty()) return false;
+  for (size_t i = start_pos; i + needle.size() <= haystack.size(); i++) {
+    bool match = true;
+    for (size_t j = 0; j < needle.size(); j++) {
+      if (std::tolower(haystack[i + j]) != std::tolower(needle[j])) {
+        match = false;
+        break;
+      }
+    }
+    if (match) {
+      out_pos = i;
+      return true;
+    }
+  }
+  return false;
+}
+
+void RedactorWindow::UpdateSearchMatches()
+{
+  this->search.matches.clear();
+  this->search.match_index = 0;
+
+  auto *editor = this->GetEditor();
+  if (!editor || this->search.buf.buf.empty()) return;
+
+  std::string_view query = this->search.buf.buf;
+  if (query.empty()) return;
+
+  for (IZ l = 0; l < (IZ)editor->buffer.line_count; l++) {
+    std::string_view line_text(editor->buffer.lines[l].data, editor->buffer.lines[l].size);
+    size_t pos = 0;
+    if (this->search.match_case) {
+      while ((pos = line_text.find(query, pos)) != std::string_view::npos) {
+        BufferCurs from = { (int)l, (int)pos };
+        BufferCurs to = { (int)l, (int)(pos + query.length()) };
+        this->search.matches.push_back({ from, to });
+        pos += query.length();
+      }
+    } else {
+      size_t found_pos = 0;
+      while (CaseInsensitiveFind(line_text, query, found_pos, pos)) {
+        BufferCurs from = { (int)l, (int)found_pos };
+        BufferCurs to = { (int)l, (int)(found_pos + query.length()) };
+        this->search.matches.push_back({ from, to });
+        pos = found_pos + query.length();
+      }
+    }
+  }
+
+  if (!this->search.matches.empty()) {
+    editor->cursor_b = this->search.matches[0].from;
+    editor->cursor_a = this->search.matches[0].to;
+    editor->CenterScrollToCursor();
+  }
+}
+
+void RedactorWindow::SearchNextMatch()
+{
+  if (this->search.matches.empty()) return;
+  this->search.match_index = (this->search.match_index + 1) % this->search.matches.size();
+  auto *editor = this->GetEditor();
+  if (editor) {
+    auto m = this->search.matches[this->search.match_index];
+    editor->cursor_b = m.from;
+    editor->cursor_a = m.to;
+    editor->CenterScrollToCursor();
+  }
+}
+
+void RedactorWindow::SearchPrevMatch()
+{
+  if (this->search.matches.empty()) return;
+  if (this->search.match_index == 0) {
+    this->search.match_index = this->search.matches.size() - 1;
+  } else {
+    this->search.match_index--;
+  }
+  auto *editor = this->GetEditor();
+  if (editor) {
+    auto m = this->search.matches[this->search.match_index];
+    editor->cursor_b = m.from;
+    editor->cursor_a = m.to;
+    editor->CenterScrollToCursor();
+  }
+}
+
+void RedactorWindow::ReplaceCurrentMatch()
+{
+  auto *editor = this->GetEditor();
+  if (!editor || this->search.matches.empty() || this->search.match_index >= (IZ)this->search.matches.size()) return;
+
+  auto m = this->search.matches[this->search.match_index];
+  editor->cursor_b = m.from;
+  editor->cursor_a = m.to;
+  editor->action_log.NewBatch();
+  editor->Insert(this->search.replace_buf.buf);
+  this->UpdateSearchMatches();
+}
+
+void RedactorWindow::ReplaceAllMatches()
+{
+  auto *editor = this->GetEditor();
+  if (!editor || this->search.matches.empty()) return;
+
+  std::string replacement = this->search.replace_buf.buf;
+  editor->action_log.NewBatch();
+  for (int i = (int)this->search.matches.size() - 1; i >= 0; --i) {
+    auto m = this->search.matches[i];
+    editor->cursor_b = m.from;
+    editor->cursor_a = m.to;
+    editor->Insert(replacement);
+  }
+  this->UpdateSearchMatches();
+}
+
+void RedactorWindow::OpenFilePicker(FilePickerMode mode, std::string initial_dir)
+{
+  this->file_picker.mode = mode;
+  if (!initial_dir.empty() && FS::IsDir(initial_dir)) {
+    this->file_picker.current_dir = initial_dir;
+  } else if (this->file_tree.has_value() && this->file_tree->GetRoot()) {
+    this->file_picker.current_dir = this->file_tree->GetRoot()->path.string();
+  } else {
+    std::error_code ec;
+    auto cur = std::filesystem::current_path(ec);
+    this->file_picker.current_dir = ec ? "." : cur.string();
+  }
+  this->file_picker.path_input.buf.clear(); this->file_picker.path_input.cursor = 0;
+  this->file_picker.path_input.focused = true;
+  this->file_picker.selected_index = 0;
+}
+
+void RedactorWindow::DisplayFilePicker(UiBuilder &ui)
+{
+  if (this->file_picker.mode == FilePickerMode::NONE) return;
+
+  auto PickerButton = [&](UiBuilder &ui, const char *label) -> bool {
+    bool pressed = false;
+    ui.BeginRow();
+      ui.SetID(label);
+      ui.SetColor(0x3A3A3AFF);
+      ui.SetBorder(0x444444FF);
+      if (ui.IsHovered()) {
+        ui.SetColor(0x555555FF);
+      }
+      ui.SetPointerCursor();
+      pressed = ui.IsClicked();
+      ui.SetPadding(10, 5);
+      ui.MediaText("font.ui", label, 0xCCCCCCFF);
+    ui.End();
+    return pressed;
+  };
+
+  ui.BeginScreen();
+    ui.SetID("file_picker_overlay");
+    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+    ui.SetColor(0x000000AA);
+    ui.SetAlign(0.5f, 0.5f);
+
+    ui.BeginColumn();
+      ui.SetID("file_picker_container");
+      ui.SetDims(ui.DimPx(650), ui.DimPx(480));
+      ui.SetBorder(0x555555FF);
+      ui.SetColor(0x222222FF);
+      ui.SetPadding(12, 12);
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        std::string title = (this->file_picker.mode == FilePickerMode::OPEN_FILE) ? "Open File (Built-in Picker)" : "Open Folder (Built-in Picker)";
+        ui.MediaText("font.ui", title, 0xFFFFFFFF);
+        ui.Spring(1.0f);
+        if (PickerButton(ui, " X ")) {
+          this->file_picker.mode = FilePickerMode::NONE;
+        }
+      ui.End();
+
+      ui.InsertGap(8, 8);
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetAlign(0.0f, 0.5f);
+        if (PickerButton(ui, " [.. Up] ")) {
+          std::filesystem::path p(this->file_picker.current_dir);
+          if (p.has_parent_path()) {
+            this->file_picker.current_dir = p.parent_path().string();
+            this->file_picker.path_input.buf.clear(); this->file_picker.path_input.cursor = 0;
+          }
+        }
+        ui.InsertGap(8, 8);
+        std::string dir_display = "Location: " + this->file_picker.current_dir;
+        ui.MediaText("font.ui", dir_display, 0xCCCCCCFF);
+      ui.End();
+
+      ui.InsertGap(8, 8);
+
+      this->file_picker.path_input.Render(ui, "Type path or filter...", true);
+
+      ui.InsertGap(8, 8);
+
+      ui.BeginColumn();
+        ui.SetID("file_picker_list");
+        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+        ui.SetColor(0x1A1A1AFF);
+        ui.SetBorder(0x333333FF);
+        ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+        ui.SetInteractive(false); // scroll container must not steal hover from child rows
+        ui.SetPadding(4, 4);
+
+        std::vector<FS::Entry> entries;
+        try {
+          entries = FS::ListDir(this->file_picker.current_dir);
+        } catch (...) {}
+
+        std::string filter_q = this->file_picker.path_input.buf;
+        std::vector<FS::Entry> filtered;
+        for (auto &e : entries) {
+          std::string name = FS::GetFileName(e.path);
+          if (!filter_q.empty()) {
+            if (name.find(filter_q) == std::string::npos) continue;
+          }
+          filtered.push_back(e);
+        }
+
+        std::sort(filtered.begin(), filtered.end(), [](const FS::Entry &a, const FS::Entry &b) {
+          if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
+          return a.path < b.path;
+        });
+
+        for (auto &entry : filtered) {
+          std::string name = FS::GetFileName(entry.path);
+          ui.BeginRow();
+            ui.SetID(entry.path);
+            ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+            ui.SetPadding(4, 4);
+            if (ui.IsHovered()) {
+              ui.SetColor(0x333333FF);
+            }
+            ui.SetPointerCursor();
+            if (entry.is_dir) {
+              ui.MediaImage("img.icons.expand", 16, 0xFFD700FF);
+              ui.InsertGap(6, 6);
+              ui.MediaText("font.ui", name + "/", 0xFFFFFFFF);
+            } else {
+              ui.MediaImage("img.icons.open_file", 16, 0xAAAAAAFF);
+              ui.InsertGap(6, 6);
+              ui.MediaText("font.ui", name, 0xDDDDDDFF);
+            }
+
+            if (ui.IsClicked()) {
+              if (entry.is_dir) {
+                this->file_picker.current_dir = entry.path;
+                this->file_picker.path_input.buf.clear(); this->file_picker.path_input.cursor = 0;
+              } else {
+                if (this->file_picker.mode == FilePickerMode::OPEN_FILE) {
+                  OpenFile(*this, entry.path);
+                  this->file_picker.mode = FilePickerMode::NONE;
+                }
+              }
+            }
+          ui.End();
+        }
+      ui.End();
+
+      ui.InsertGap(8, 8);
+
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetAlign(1.0f, 0.5f);
+        if (this->file_picker.mode == FilePickerMode::OPEN_FOLDER) {
+          if (PickerButton(ui, "Select This Folder")) {
+            OpenFile(*this, this->file_picker.current_dir);
+            this->file_picker.mode = FilePickerMode::NONE;
+          }
+          ui.InsertGap(8, 8);
+        }
+        if (!this->file_picker.path_input.buf.empty()) {
+          std::string target_path = (std::filesystem::path(this->file_picker.current_dir) / this->file_picker.path_input.buf).string();
+          if (!FS::IsDir(target_path) && FS::IsDir(this->file_picker.path_input.buf)) {
+            target_path = this->file_picker.path_input.buf;
+          }
+          if (PickerButton(ui, "Open Typed Path")) {
+            OpenFile(*this, target_path);
+            this->file_picker.mode = FilePickerMode::NONE;
+          }
+          ui.InsertGap(8, 8);
+        }
+        if (PickerButton(ui, "Cancel")) {
+          this->file_picker.mode = FilePickerMode::NONE;
+        }
+      ui.End();
+
+    ui.End();
+  ui.End();
+}
+
+static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
+{
+  Rect rect = obj->rect;
+
+  if (obj->clipped) {
+    gfx->BeginClip(obj->clip_rect);
+  }
+
+  switch (obj->element->media_type) {
+  case UiMediaType::NONE:
+    if (obj->element->color != 0) {
+      gfx->AddRect(obj->element->color, obj->rect);
+    }
+    if (rect.w > 0 && rect.h > 0) {
+      bool has_top = obj->element->color_top != 0;
+      bool has_bottom = obj->element->color_bottom != 0;
+      bool has_left = obj->element->color_left != 0;
+      bool has_right = obj->element->color_right != 0;
+
+      if (has_top)
+        gfx->AddRect(obj->element->color_top, {rect.x, rect.y, rect.w, 1});
+      if (has_bottom)
+        gfx->AddRect(obj->element->color_bottom, {rect.x, rect.y + rect.h - 1, rect.w, 1});
+
+      F32 left_y = rect.y + (has_top ? 1 : 0);
+      F32 left_h = rect.h - (has_top ? 1 : 0) - (has_bottom ? 1 : 0);
+
+      if (left_h > 0) {
+        if (has_left)
+          gfx->AddRect(obj->element->color_left, {rect.x, left_y, 1, left_h});
+        if (has_right)
+          gfx->AddRect(obj->element->color_right, {rect.x + rect.w - 1, left_y, 1, left_h});
+      }
+    }
+    break;
+  case UiMediaType::IMAGE:
+    gfx->AddImage(obj->element->resource, obj->rect, obj->element->color);
+    break;
+  case UiMediaType::TEXT:
+    gfx->AddText(obj->element->resource, obj->element->text, obj->element->color, obj->rect);
+    break;
+  }
+
+  if (obj->clipped) {
+    gfx->EndClip();
+  }
+}
+
+static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *data)
+{
+  RedactorWindow *window = (RedactorWindow*)data;
+  if (!window) return SDL_HITTEST_NORMAL;
+
+  int window_w, window_h;
+  SDL_GetWindowSize(win, &window_w, &window_h);
+
+  F32 scaled_y = area->y / window->scale;
+  F32 titlebar_height = 40.0f;
+
+  if (scaled_y < titlebar_height) {
+    F32 scaled_x = area->x / window->scale;
+    F32 button_zone_width = 200.0f;
+    if (scaled_x > (window_w / window->scale) - button_zone_width) {
+      return SDL_HITTEST_NORMAL;
+    }
+    return SDL_HITTEST_DRAGGABLE;
+  }
+
+  return SDL_HITTEST_NORMAL;
+}
+
+static void OpenFolderDialog(RedactorWindow &window)
+{
+  window.pending_dialog_mode = FilePickerMode::OPEN_FOLDER;
+#ifdef REDACTOR_WEB
+  window.OpenFilePicker(FilePickerMode::OPEN_FOLDER);
+#else
+  SDL_ShowOpenFolderDialog(OpenFileCallback, &window, window.sdl_window, NULL, false);
+#endif
+}
+
+static void CloseTab(RedactorWindow &window, IZ i)
+{
+  if (window.app->editor_controller.IsDirty(i)) {
+    window.unsaved.changes = true;
+    window.unsaved.file_index = i;
+  } else {
+    window.app->editor_controller.CloseTab(i);
+  }
+}
+
+static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id, bool selected=false)
+{
+  bool pressed = false;
+
+  ui.BeginRow();
+    ui.SetID(id);
+    if (ui.IsHovered() || selected) {
+      ui.SetColor(0x444444FF);
+    }
+    ui.SetPointerCursor();
+    pressed = ui.IsClicked();
+    ui.SetPadding(10, 10);
+    ui.MediaImage(res_id, size, 0xCCCCCCFF);
+  ui.End();
+
+  return pressed;
+}
+
+static void MaximizeOrRestore(SDL_Window *window)
+{
+  if (SDL_GetWindowFlags(window)&SDL_WINDOW_MAXIMIZED) {
+    SDL_RestoreWindow(window);
+  } else {
+    SDL_MaximizeWindow(window);
+  }
+}
+
+static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
+{
+  TTF_SetFontSize(window.res.pack.GetFont("font.ui"), window.scale*20);
+  TTF_SetFontSize(window.res.pack.GetFont("font.code"), window.scale*20*window.font_scale);
+
+  UiBuilderResult ui_result = ui.Leak();
+  LayoutResult layout_result = Layout(&ui_result, &window.focus, window.scale);
+
+  GfxBuilder gfx = GfxBuilder::Begin();
+
+  for (UZ i = 0; i < layout_result.count; i++) {
+    LayoutResultObj *obj = &layout_result.results[i];
+
+    if (obj->element->hash != 0) {
+      window.focus.AddElement(obj->element->hash, obj->rect, obj->clip_rect);
+    }
+
+    AddCommandFromLayoutResult(&gfx, obj);
+
+    if (obj->element->id.starts_with("editor_")) {
+      uint64_t leaf_id = 0;
+      { std::string id_str(obj->element->id.substr(7)); if (!id_str.empty()) leaf_id = std::stoull(id_str); }
+      DockNode *leaf = window.dock.FindNode(leaf_id);
+      if (leaf) leaf->computed_rect = obj->rect;
+      // If unsplit (root is a leaf), follow active leaf's editor; otherwise -1 means empty/home
+      DockNode *active_leaf = window.dock.GetActiveLeaf();
+      int ei = (leaf && leaf->editor_index >= 0)
+        ? leaf->editor_index
+        : (leaf == active_leaf && active_leaf->editor_index >= 0 ? active_leaf->editor_index : -1);
+      Editor *editor = leaf ? window.app->editor_controller.GetEditorAt(ei) : nullptr;
+      if (editor && !editor->is_home && !editor->is_settings) {
+        editor->is_hovered = window.focus.IsHovered(obj->element->hash);
+        editor->SetRect(obj->rect);
+        editor->vim_mode = window.app->config.vim_mode;
+
+        if (editor == window.GetEditor() && window.search_view.pending_nav) {
+          window.search_view.pending_nav = false;
+          int line0 = window.search_view.pending_line;
+          int col   = window.search_view.pending_column;
+          int qlen  = (int)window.search_view.pending_query.size();
+          editor->cursor_a = {line0, col};
+          editor->cursor_b = {line0, col + qlen};
+          editor->CenterScrollToCursor();
+          editor->Focus();
+        }
+
+        if (editor == window.GetEditor() && window.app->config.llm.enabled && !editor->is_diff) {
+          Uint64 now_ticks = SDL_GetTicks();
+          if (editor->ghost_pending && (now_ticks - editor->last_edit_time >= (Uint64)window.app->config.llm.debounce_ms)) {
+            editor->ghost_pending = false;
+            I32 start_line = std::max(0, editor->cursor_a.line - 100);
+            I32 end_line = std::min((I32)editor->buffer.line_count - 1, editor->cursor_a.line + 50);
+
+            std::string prefix = editor->buffer.GetRange({BufferCurs{start_line, 0}, editor->cursor_a});
+            std::string suffix = editor->buffer.GetRange({editor->cursor_a, BufferCurs{end_line, editor->buffer.LineLength(end_line)}});
+
+            editor->ghost_cursor = editor->cursor_a;
+            editor->ghost_text.clear();
+            editor->ghost_request_id = window.app->llm_service.RequestCompletion(prefix, suffix, editor->file_target.filename);
+          }
+
+          // Real-time streaming chunks
+          LlmChunk chunk;
+          while (window.app->llm_service.PollChunk(chunk)) {
+            if (chunk.id == editor->ghost_request_id && chunk.success) {
+              if (editor->cursor_a.line == editor->ghost_cursor.line && editor->cursor_a.column == editor->ghost_cursor.column) {
+                editor->ghost_text += chunk.delta;
+              }
+            } else if (chunk.id == window.ai_edit.request_id && chunk.success) {
+              window.ai_edit.proposed_code += chunk.delta;
+              if (chunk.is_done) {
+                window.ai_edit.is_generating = false;
+                window.ai_edit.show_diff_preview = true;
+              }
+            }
+          }
+
+          LlmResponse llm_resp;
+          while (window.app->llm_service.PollResponse(llm_resp)) {
+            if (llm_resp.id == editor->ghost_request_id && llm_resp.success) {
+              if (editor->cursor_a.line == editor->ghost_cursor.line && editor->cursor_a.column == editor->ghost_cursor.column) {
+                editor->ghost_text = llm_resp.completion;
+              }
+            } else if (llm_resp.id == window.ai_edit.request_id) {
+              window.ai_edit.is_generating = false;
+              if (llm_resp.success) {
+                window.ai_edit.proposed_code = llm_resp.completion;
+                window.ai_edit.show_diff_preview = true;
+              } else {
+                window.error_view.Error("AI Edit Failed", llm_resp.error.empty() ? "Model returned no output" : llm_resp.error);
+              }
+            }
+          }
+        }
+
+        // Sync DAP debugger state (breakpoints and execution pointer)
+        if (editor == window.GetEditor() && editor->file_target.is_file && !editor->file_target.filename.empty()) {
+          editor->breakpoints = window.app->dap.GetBreakpointLines(editor->file_target.filename);
+          if (window.app->dap.state == DapSessionState::PAUSED && window.app->dap.stopped_file == editor->file_target.filename) {
+            editor->execution_line = window.app->dap.stopped_line;
+          } else {
+            editor->execution_line = -1;
+          }
+
+          if (!editor->on_breakpoints_changed) {
+            editor->on_breakpoints_changed = [&window](const std::string &file, const std::vector<int> &lines) {
+              window.app->dap.breakpoints[file].clear();
+              for (int l : lines) {
+                window.app->dap.breakpoints[file].push_back({.line = l, .verified = true});
+              }
+              if (window.app->dap.client && window.app->dap.client->is_alive.load()) {
+                window.app->dap.client->SetBreakpoints(file, lines);
+              }
+            };
+          }
+        }
+
+        editor->Draw(gfx, window.res.pack);
+      }
+      if (window.layout.show_sidebar) {
+        window.layout.sidebar_edge_x = obj->rect.x;
+      }
+    }
+    if (window.GetEditor() && window.minimap.show && obj->element->id == "minimap") {
+      window.minimap.rect = obj->rect;
+      auto editor = window.GetEditor();
+      F32 line_height = TTF_GetFontSize(window.res.pack.GetFont("font.code")) * 1.5f;
+      F32 content_height = line_height * editor->buffer.line_count;
+      static std::vector<TextLine> empty_lines;
+      const auto &segments = [&]() -> const std::vector<TextLine>& {
+        if (!editor->is_diff && editor->extension && editor->ext_state) {
+          DocumentInfo doc{editor->buffer, editor->cursor_a, editor->file_target.filename, {}, editor->hl};
+          return editor->extension->GetHighlights(*editor->ext_state, doc);
+        }
+        if (editor->is_diff) return editor->diff_segments;
+        return empty_lines;
+      }();
+      const auto *diffs = !editor->is_diff ? &editor->gutter_diffs : nullptr;
+      DrawMinimap(gfx, obj->rect, editor->buffer, segments,
+                  editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs);
+    }
+    if (window.layout.show_term && obj->element->id == "term") {
+      auto *term = window.GetActiveTerminal();
+      if (term) {
+        term->is_focused = window.focus.IsFocused(obj->element->hash);
+        term->SetViewport(obj->rect, window.res.pack);
+        term->Draw(window.res.pack, gfx);
+      }
+      window.layout.terminal_edge_y = obj->rect.y;
+      window.layout.terminal_bottom_y = obj->rect.y + obj->rect.h;
+      window.layout.terminal_left_x = obj->rect.x;
+      window.layout.terminal_right_x = obj->rect.x + obj->rect.w;
+    }
+  }
+
+  // Propagate leaf rects up to split nodes for divider hit-testing
+  window.dock.PropagateRects();
+
+  GfxBuffer *gfx_buffer = gfx.End();
+  window.gfx.Render(gfx_buffer, &window.res.pack);
+  gfx.Free();
+  ui.Free();
+  free(layout_result.results);
+
+  if (!window.screenshot_and_exit_path.empty()) {
+    SDL_Surface *surface = SDL_RenderReadPixels(window.sdl_renderer, NULL);
+    if (surface) {
+      SDL_SaveBMP(surface, window.screenshot_and_exit_path.c_str());
+      SDL_DestroySurface(surface);
+    }
+    window.app->quit = true;
+    return;
+  }
+
+  SDL_RenderPresent(window.sdl_renderer);
+
+}
+
+static void ProcessCommands(RedactorWindow &window)
+{
+  CmdBufRead read(window.cmd_buf);
+  while (read.HasCmd()) {
+    auto cmd = read.GetCmd();
+    if (cmd == "editor:save") {
+      auto tab_id = read.GetInt();
+      auto filename = read.GetStr();
+      window.app->editor_controller.SaveAs(tab_id, filename);
+    } else {
+      Doctor::LogError("Unknown command: %.*s", cmd.size(), cmd.data());
+    }
+  }
+
+}
+
+RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h)
+  : app(app)
+{
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+S"), "Save");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+O"), "Open");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+N"), "New");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+W"), "Close");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+A"), "Select All");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+C"), "Copy");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+X"), "Cut");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+V"), "Paste");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+Z"), "Undo");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+Z"), "Redo");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+Y"), "Redo");
+  this->shortcut_view.Register(Shortcut::Parse("alt+UP"), "Move Line Up");
+  this->shortcut_view.Register(Shortcut::Parse("alt+DOWN"), "Move Line Down");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+F"), "Find in Buffer");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+H"), "Find and Replace");
+  this->shortcut_view.Register(Shortcut::Parse("F12"), "Go to Definition");
+  this->shortcut_view.Register(Shortcut::Parse("shift+F12"), "Find All References");
+  this->shortcut_view.Register(Shortcut::Parse("F2"), "Rename Symbol");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+."), "Quick Fix / Code Actions");
+  this->shortcut_view.Register(Shortcut::Parse("shift+alt+F"), "Format Document");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+I"), "Hover Information");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+M"), "Toggle Minimap");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+P"), "Quick Open File");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+P"), "Command Palette");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+C"), "Terminal Copy");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+V"), "Terminal Paste");
+
+  AssertSDL(SDL_CreateWindowAndRenderer(title, w, h, SDL_WINDOW_MOUSE_FOCUS|SDL_WINDOW_RESIZABLE|SDL_WINDOW_BORDERLESS, &this->sdl_window, &this->sdl_renderer), "Couldn't create window/renderer");
+  SDL_SetRenderVSync(this->sdl_renderer, 1);
+  this->sdl_textengine = TTF_CreateRendererTextEngine(this->sdl_renderer);
+  AssertSDL(this->sdl_textengine, "Couldn't create text engine");
+  SDL_SetRenderDrawBlendMode(this->sdl_renderer, SDL_BLENDMODE_BLEND);
+  SDL_StartTextInput(this->sdl_window);
+  SDL_SetWindowMinimumSize(this->sdl_window, 400, 200);
+
+  this->gfx = GfxRenderer::Create(this->sdl_renderer, this->sdl_window, this->sdl_textengine);
+  this->res = ResLoader::Create();
+  this->res.AddFont("font.ui", this->app->config.font_ui, 20);
+  this->res.AddFont("font.code", this->app->config.font_code, 20);
+  this->res.AddImage("img.icons", "assets/icons2.png");
+
+  this->res.AddSubImage("img.icons.close",        "img.icons", {64*2,  0, 64, 64});
+  this->res.AddSubImage("img.icons.maximize",     "img.icons", {64*1,  0, 64, 64});
+  this->res.AddSubImage("img.icons.minimize",     "img.icons", {64*0,  0, 64, 64});
+  this->res.AddSubImage("img.icons.sidebar.on",   "img.icons", {64*3,  0, 64, 64});
+  this->res.AddSubImage("img.icons.sidebar.off",  "img.icons", {64*4,  0, 64, 64});
+  this->res.AddSubImage("img.icons.expand",       "img.icons", {64*5,  0, 64, 64});
+  this->res.AddSubImage("img.icons.doctor",       "img.icons", {64*8,  0, 64, 64});
+  this->res.AddSubImage("img.icons.file_tree",    "img.icons", {64*11, 0, 64, 64});
+  this->res.AddSubImage("img.icons.autocomplete", "img.icons", {64*5,  0, 64, 64});
+  this->res.AddSubImage("img.icons.collapse",     "img.icons", {64*0,  0, 64, 64});
+  this->res.AddSubImage("img.icons.extensions",   "img.icons", {64*6,  0, 64, 64});
+  this->res.AddSubImage("img.icons.term",         "img.icons", {64*7,  0, 64, 64});
+  this->res.AddSubImage("img.icons.open_file",    "img.icons", {64*9,  0, 64, 64});
+  this->res.AddSubImage("img.icons.search",       "img.icons", {64*13, 0, 64, 64});
+  this->res.AddSubImage("img.icons.sqlite",       "img.icons", {64*14, 0, 64, 64});
+  this->res.AddSubImage("img.icons.git",          "img.icons", {64*15, 0, 64, 64});
+  this->res.AddSubImage("img.icons.open_empty",   "img.icons", {64*5,  0, 64, 64});
+  this->res.AddSubImage("img.icons.open_dir",     "img.icons", {64*10, 0, 64, 64});
+  this->res.AddSubImage("img.icons.info",         "img.icons", {64*12, 0, 64, 64});
+  this->res.AddSubImage("img.icons.error",        "img.icons", {64*2, 0, 64, 64});
+  this->res.AddSubImage("img.icons.warning",      "img.icons", {64*8, 0, 64, 64});
+
+  this->res.AddImage("img.logo", "assets/logo.png");
+  this->res.Load(this->sdl_renderer);
+  this->focus = FocusManager::Create();
+  this->app->editor_controller.SetResources(this->res.pack);
+  this->app->editor_controller.SetExtensionRegistry(this->app->ext_registry);
+
+  this->scale = this->app->config.ui_scale;
+  this->font_scale = 1.0;
+
+  TermColorscheme term_colorscheme = {};
+  auto term_colorscheme_result = this->app->config.GetTermColorscheme();
+  if (std::holds_alternative<Config::Error>(term_colorscheme_result)) {
+    Doctor::LogWarning("Error loading colorscheme for terminal: %s", std::get<Config::Error>(term_colorscheme_result).c_str());
+  } else {
+    term_colorscheme = std::get<TermColorscheme>(term_colorscheme_result);
+  }
+
+  this->CreateTerminal();
+
+  TryOpenFile(*this, "");
+
+  SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
+
+  this->cursor_default = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+  this->cursor_ew_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
+  this->cursor_ns_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
+  this->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+  this->cursor_pointer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+}
+
+void RedactorWindow::IndexWorkspaceForAi(const std::string &root_path)
+{
+  Doctor::LogInfo("AI Search: Starting background indexing of %s", root_path.c_str());
+  this->app->job_pool.Enqueue([this, root_path]() {
+    this->app->llm_service.retriever.IndexDirectory(root_path);
+    Doctor::LogInfo("AI Search: Indexing finished: %zu chunks (%zu files) indexed.",
+                    this->app->llm_service.retriever.GetChunkCount(),
+                    this->app->llm_service.retriever.GetIndexedFileCount());
+  });
+}
+
+RedactorWindow::~RedactorWindow()
+{
+  open_file_que.Del();
+  terminals.clear();
+  terminal_ui = nullptr;
+
+  SDL_DestroyCursor(cursor_default);
+  SDL_DestroyCursor(cursor_ew_resize);
+  SDL_DestroyCursor(cursor_ns_resize);
+  SDL_DestroyCursor(cursor_text);
+  SDL_DestroyCursor(cursor_pointer);
+
+  SDL_DestroyRenderer(sdl_renderer);
+  SDL_DestroyWindow(sdl_window);
+}
+
+static std::string BuildShortcutString(const SDL_KeyboardEvent &key)
+{
+  std::string s;
+  if (key.mod & SDL_KMOD_CTRL) s += "Ctrl+";
+  if (key.mod & SDL_KMOD_ALT) s += "Alt+";
+  if (key.mod & SDL_KMOD_SHIFT) s += "Shift+";
+  const char *name = SDL_GetKeyName(key.key);
+  if (name && name[0]) s += name;
+  return s;
+}
+
+auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
+{
+  // Keybinding capture for settings view
+  if (this->settings_view.waiting_for_key && event.type == SDL_EVENT_KEY_DOWN) {
+    if (event.key.key == SDLK_ESCAPE) {
+      this->settings_view.waiting_for_key = false;
+      this->settings_view.editing_command_id.clear();
+    } else {
+      std::string shortcut = BuildShortcutString(event.key);
+      this->app->config.keybindings[this->settings_view.editing_command_id] = shortcut;
+      this->app->config.Save("redactor.toml");
+      this->settings_view.waiting_for_key = false;
+      this->settings_view.editing_command_id.clear();
+    }
+    return SDL_APP_CONTINUE;
+  }
+
+  if (event.type == SDL_EVENT_QUIT) {
+    if (this->app->editor_controller.IsDirty()) {
+      this->unsaved.exit = true;
+      return SDL_APP_CONTINUE;
+    }
+    return SDL_APP_SUCCESS;
+  }
+
+  if (event.type == SDL_EVENT_WINDOW_RESIZED) {
+    this->gfx.Resize();
+  }
+
+  // Drag resize for sidebar and terminal
+  constexpr F32 DRAG_ZONE = 5.0f;
+  constexpr F32 MIN_FRACTION = 0.10f;
+  constexpr F32 MAX_FRACTION = 0.80f;
+
+  if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_TEXT_INPUT) {
+    SDL_HideCursor();
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_MOTION) {
+    SDL_ShowCursor();
+
+    F32 mx = event.motion.x;
+    F32 my = event.motion.y;
+    this->focus.EventMouseMove(mx, my);
+
+    // Handle active drag
+    if (this->layout.dragging_sidebar) {
+      int window_w, window_h;
+      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+      F32 new_width = mx / this->scale;
+      F32 max_width = (window_w / this->scale) * MAX_FRACTION;
+      F32 min_width = (window_w / this->scale) * MIN_FRACTION;
+      if (new_width < min_width * 0.5f) {
+        // Dragged below half of minimum -> will hide on release
+        this->layout.sidebar_width = min_width * 0.5f;
+      } else {
+        this->layout.sidebar_width = Math::Clamp(new_width, min_width, max_width);
+      }
+      SDL_SetCursor(this->cursor_ew_resize);
+    } else if (this->layout.dragging_terminal) {
+      int window_w, window_h;
+      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+      F32 new_height = (window_h - my) / this->scale;
+      F32 max_height = (window_h / this->scale) * MAX_FRACTION;
+      F32 min_height = (window_h / this->scale) * MIN_FRACTION;
+      if (new_height < min_height * 0.5f) {
+        this->layout.terminal_height = min_height * 0.5f;
+      } else {
+        this->layout.terminal_height = Math::Clamp(new_height, min_height, max_height);
+      }
+      SDL_SetCursor(this->cursor_ns_resize);
+    } else if (this->layout.dragging_dock_divider) {
+      DockNode *node = this->dock.FindNode(this->layout.dock_drag_node_id);
+      if (node) {
+        float new_ratio = 0.5f;
+        if (node->split == DockSplitDirection::HORIZONTAL && node->computed_rect.w > 0) {
+          new_ratio = (mx / this->scale - node->computed_rect.x) / node->computed_rect.w;
+          SDL_SetCursor(this->cursor_ew_resize);
+        } else if (node->split == DockSplitDirection::VERTICAL && node->computed_rect.h > 0) {
+          new_ratio = (my / this->scale - node->computed_rect.y) / node->computed_rect.h;
+          SDL_SetCursor(this->cursor_ns_resize);
+        }
+        node->ratio = std::clamp(new_ratio, 0.1f, 0.9f);
+      }
+    } else {
+      // Check hover over drag zones for cursor
+      bool on_sidebar_edge = this->layout.show_sidebar
+        && mx >= this->layout.sidebar_edge_x - DRAG_ZONE
+        && mx <= this->layout.sidebar_edge_x + DRAG_ZONE;
+      bool on_terminal_edge = this->layout.show_term
+        && my >= this->layout.terminal_edge_y - DRAG_ZONE
+        && my <= this->layout.terminal_edge_y + DRAG_ZONE
+        && mx >= this->layout.terminal_left_x
+        && mx <= this->layout.terminal_right_x;
+
+      auto *editor = this->GetEditor();
+      bool on_minimap = editor && this->minimap.show && this->minimap.rect.w > 0
+        && mx >= this->minimap.rect.x && mx <= this->minimap.rect.x + this->minimap.rect.w
+        && my >= this->minimap.rect.y && my <= this->minimap.rect.y + this->minimap.rect.h;
+      bool on_editor = editor
+        && mx >= editor->rect.x && mx <= editor->rect.x + editor->rect.w
+        && my >= editor->rect.y && my <= editor->rect.y + editor->rect.h
+        && !on_minimap;
+      bool on_terminal = this->layout.show_term
+        && mx >= this->layout.terminal_left_x && mx <= this->layout.terminal_right_x
+        && my >= this->layout.terminal_edge_y && my <= this->layout.terminal_bottom_y;
+
+      bool wants_pointer = false;
+      if (this->focus.hovered_element_hash != 0) {
+        FocusElement *hovered = this->focus.Get(this->focus.hovered_element_hash);
+        if (hovered && hovered->pointer_cursor) {
+          wants_pointer = true;
+        }
+      }
+
+      auto dock_hit = this->dock.FindDividerAt(mx / this->scale, my / this->scale, DRAG_ZONE);
+
+      if (wants_pointer || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered)) {
+        SDL_SetCursor(this->cursor_pointer);
+      } else if (dock_hit) {
+        SDL_SetCursor(dock_hit->direction == DockSplitDirection::HORIZONTAL ? this->cursor_ew_resize : this->cursor_ns_resize);
+      } else if (on_sidebar_edge) {
+        SDL_SetCursor(this->cursor_ew_resize);
+      } else if (on_terminal_edge) {
+        SDL_SetCursor(this->cursor_ns_resize);
+      } else if (on_editor || on_terminal) {
+        SDL_SetCursor(this->cursor_text);
+      } else {
+        SDL_SetCursor(this->cursor_default);
+      }
+    }
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+    this->focus.EventMouseWheel(event.wheel.y);
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+    this->search_view.input_focused = false;
+    this->search_view.path_focused = false;
+    this->sqlite_view.db_path_focused = false;
+    this->sqlite_view.query_focused = false;
+    this->sqlite_view.table_filter_focused = false;
+    this->git.commit_input_active = false;
+    this->search.buf.focused = false;
+    this->search.replace_buf.focused = false;
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
+    F32 mx = event.button.x;
+    F32 my = event.button.y;
+
+    bool on_sidebar_edge = this->layout.show_sidebar
+      && mx >= this->layout.sidebar_edge_x - DRAG_ZONE
+      && mx <= this->layout.sidebar_edge_x + DRAG_ZONE;
+    bool on_terminal_edge = this->layout.show_term
+      && my >= this->layout.terminal_edge_y - DRAG_ZONE
+      && my <= this->layout.terminal_edge_y + DRAG_ZONE
+      && mx >= this->layout.terminal_left_x
+      && mx <= this->layout.terminal_right_x;
+
+    auto dock_div = this->dock.FindDividerAt(mx / this->scale, my / this->scale, DRAG_ZONE);
+    if (dock_div) {
+      this->layout.dragging_dock_divider = true;
+      this->layout.dock_drag_node_id = dock_div->node_id;
+    } else if (on_sidebar_edge) {
+      this->layout.dragging_sidebar = true;
+    } else if (on_terminal_edge) {
+      this->layout.dragging_terminal = true;
+    } else {
+      this->focus.EventMouseDown(event.button.clicks);
+    }
+  }
+
+  if (event.type == SDL_EVENT_DROP_FILE) {
+    if (event.drop.data) {
+      OpenFile(*this, event.drop.data);
+    }
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
+    if (this->layout.dragging_sidebar) {
+      int window_w, window_h;
+      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+      F32 min_width = (window_w / this->scale) * MIN_FRACTION;
+      if (this->layout.sidebar_width < min_width) {
+        this->layout.show_sidebar = false;
+        this->layout.sidebar_width = 400;
+      }
+      this->layout.dragging_sidebar = false;
+      SDL_SetCursor(this->cursor_default);
+    } else if (this->layout.dragging_terminal) {
+      int window_w, window_h;
+      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+      F32 min_height = (window_h / this->scale) * MIN_FRACTION;
+      if (this->layout.terminal_height < min_height) {
+        this->layout.show_term = false;
+        this->layout.terminal_height = 300;
+        this->terminal_ui->is_focused = false;
+        if (this->GetEditor()) {
+          this->GetEditor()->is_focused = true;
+        }
+      }
+      this->layout.dragging_terminal = false;
+      SDL_SetCursor(this->cursor_default);
+    } else if (this->layout.dragging_dock_divider) {
+      this->layout.dragging_dock_divider = false;
+      this->layout.dock_drag_node_id = 0;
+      SDL_SetCursor(this->cursor_default);
+    } else {
+      this->focus.EventMouseUp();
+    }
+
+    if (this->file_tree_drag.is_dragging) {
+      if (!this->file_tree_drag.drag_path.empty() && !this->file_tree_drag.drop_target.empty() && this->file_tree.has_value()) {
+        this->file_tree->MovePath(this->file_tree_drag.drag_path, this->file_tree_drag.drop_target);
+      }
+      this->file_tree_drag.is_dragging = false;
+      this->file_tree_drag.drag_path.clear();
+      this->file_tree_drag.drop_target.clear();
+    }
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
+    this->context_menu.open = false;
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT) {
+    this->context_menu.open = true;
+    this->context_menu.pos = Vector2f{event.button.x, event.button.y};
+    this->context_menu.target_hash = this->focus.GetImmediateHoverHash({event.button.x / this->scale, event.button.y / this->scale});
+    this->context_menu.target_path.clear();
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_EQUALS && event.key.mod & SDL_KMOD_CTRL) {
+    this->scale += 0.1;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_MINUS && event.key.mod & SDL_KMOD_CTRL) {
+    this->scale -= 0.1;
+  }
+
+  CommandContext cmd_ctx{*this};
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_S && event.key.mod & SDL_KMOD_CTRL) {
+    this->app->commands.Execute("workbench.action.saveFile", cmd_ctx);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_N && event.key.mod & SDL_KMOD_CTRL) {
+    this->app->commands.Execute("workbench.action.newFile", cmd_ctx);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_O && event.key.mod & SDL_KMOD_CTRL) {
+    this->app->commands.Execute("workbench.action.openFile", cmd_ctx);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_W && event.key.mod & SDL_KMOD_CTRL) {
+    this->app->commands.Execute("workbench.action.closeTab", cmd_ctx);
+  }
+
+  // Debugger Shortcuts
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F5) {
+    if (event.key.mod & SDL_KMOD_CTRL && event.key.mod & SDL_KMOD_SHIFT) {
+      this->app->commands.Execute("workbench.action.debug.restart", cmd_ctx);
+    } else if (event.key.mod & SDL_KMOD_SHIFT) {
+      this->app->commands.Execute("workbench.action.debug.stop", cmd_ctx);
+    } else {
+      this->app->commands.Execute("workbench.action.debug.start", cmd_ctx);
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F9) {
+    this->app->commands.Execute("workbench.action.debug.toggleBreakpoint", cmd_ctx);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F10) {
+    this->app->commands.Execute("workbench.action.debug.stepOver", cmd_ctx);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11) {
+    if (event.key.mod & SDL_KMOD_SHIFT) {
+      this->app->commands.Execute("workbench.action.debug.stepOut", cmd_ctx);
+    } else {
+      this->app->commands.Execute("workbench.action.debug.stepInto", cmd_ctx);
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_D && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
+    this->app->commands.Execute("workbench.action.debug.openSidebar", cmd_ctx);
+  }
+
+  // SQLite Shortcuts
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) && (event.key.mod & SDL_KMOD_CTRL)) {
+    if (this->sqlite_view.IsConnected()) {
+      this->app->commands.Execute("workbench.action.sqlite.executeQuery", cmd_ctx);
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  // AI Shortcuts
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_I && (event.key.mod & SDL_KMOD_CTRL)) {
+    this->app->commands.Execute("editor.action.aiEdit", cmd_ctx);
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_RIGHT && (event.key.mod & SDL_KMOD_ALT)) {
+    this->app->commands.Execute("editor.action.acceptGhostWord", cmd_ctx);
+  }
+
+  if (this->ai_edit.open) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->ai_edit.open = false;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (this->ai_edit.show_diff_preview) {
+          auto *editor = this->GetEditor();
+          if (editor) {
+            editor->buffer.Remove(this->ai_edit.target_range);
+            editor->buffer.Insert(this->ai_edit.target_range.from, this->ai_edit.proposed_code);
+            editor->cursor_a = this->ai_edit.target_range.from;
+            editor->cursor_b = editor->cursor_a;
+          }
+          this->ai_edit.open = false;
+          return SDL_APP_CONTINUE;
+        } else if (!this->ai_edit.is_generating && !this->ai_edit.input.buf.empty()) {
+          auto *editor = this->GetEditor();
+          std::string fn = editor ? editor->file_target.filename : "";
+          std::string lang = "";
+          this->ai_edit.is_generating = true;
+          this->ai_edit.request_id = this->app->llm_service.RequestEdit(
+            this->ai_edit.input.buf, this->ai_edit.original_code, fn, lang);
+          return SDL_APP_CONTINUE;
+        }
+      }
+    }
+    if (this->ai_edit.input.focused) {
+      if (this->ai_edit.input.HandleEvent(event)) {
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Q && event.key.mod & SDL_KMOD_CTRL) {
+    if (this->app->editor_controller.IsDirty()) {
+      this->unsaved.exit = true;
+    } else {
+      return SDL_APP_SUCCESS;
+    }
+  }
+
+  if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
+  if (HandleFileSwitcherEvent(event)) return SDL_APP_CONTINUE;
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_P && (event.key.mod & SDL_KMOD_CTRL)) {
+    if (event.key.mod & SDL_KMOD_SHIFT) {
+      this->action_menu.open = !this->action_menu.open;
+      if (this->action_menu.open) {
+        this->file_switcher.open = false;
+        this->action_menu.selected = 0;
+        this->action_menu.execute = false;
+        this->action_menu.search.buf.clear(); this->action_menu.search.cursor = 0;
+        this->action_menu.search.focused = true;
+      }
+    } else {
+      this->file_switcher.open = !this->file_switcher.open;
+      if (this->file_switcher.open) {
+        this->action_menu.open = false;
+        this->file_switcher.selected = 0;
+        this->file_switcher.execute = false;
+        this->file_switcher.search.buf.clear(); this->file_switcher.search.cursor = 0;
+        this->file_switcher.search.focused = true;
+        this->file_switcher.indexed_files.clear();
+        if (this->file_tree.has_value()) {
+          for (const auto &node : this->file_tree->nodes) {
+            if (!node.is_directory) {
+              this->file_switcher.indexed_files.push_back(node.path.string());
+            }
+          }
+        }
+      }
+    }
+    return SDL_APP_CONTINUE;
+  }
+
+  // Tab navigation - cycle through tabs in the active dock leaf
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_PAGEDOWN || event.key.key == SDLK_TAB) && (event.key.mod & SDL_KMOD_CTRL)) {
+    DockNode *leaf = this->dock.GetActiveLeaf();
+    if (leaf && !this->app->editor_controller.editors.empty()) {
+      IZ num_editors = this->app->editor_controller.editors.size();
+      if (event.key.mod & SDL_KMOD_SHIFT) {
+        leaf->editor_index = (leaf->editor_index > 0)
+          ? leaf->editor_index - 1
+          : num_editors - 1;
+      } else {
+        leaf->editor_index = (leaf->editor_index + 1) % num_editors;
+      }
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_M && event.key.mod & SDL_KMOD_CTRL) {
+    this->minimap.show = !this->minimap.show;
+    return SDL_APP_CONTINUE;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_HOME && (event.key.mod & SDL_KMOD_CTRL)) {
+    auto *editor = this->GetEditor();
+    if (editor) {
+      editor->target_scroll_x = 0;
+      editor->view.scroll_x = 0;
+      editor->target_scroll = 0;
+      editor->view.scroll = 0;
+    }
+    return SDL_APP_CONTINUE;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_ALT)) {
+    if (event.key.key == SDLK_LEFT) {
+      this->NavigateBack();
+      return SDL_APP_CONTINUE;
+    } else if (event.key.key == SDLK_RIGHT) {
+      this->NavigateForward();
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  if (HandleFileRenameEvent(event)) return SDL_APP_CONTINUE;
+
+  if (HandleFileCreateEvent(event)) return SDL_APP_CONTINUE;
+
+  if (HandleFilePickerEvent(event)) return SDL_APP_CONTINUE;
+
+  if (HandleSearchEvent(event)) return SDL_APP_CONTINUE;
+
+  if (HandleGitCommitEvent(event)) return SDL_APP_CONTINUE;
+
+  if (HandleLspRenameEvent(event)) return SDL_APP_CONTINUE;
+
+  if (HandleLspCodeActionsEvent(event)) return SDL_APP_CONTINUE;
+
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && (event.key.mod & SDL_KMOD_SHIFT)) {
+    if (event.key.key == SDLK_T) {
+      this->layout.show_term = true;
+      this->CreateTerminal();
+      if (this->terminal_ui) this->terminal_ui->is_focused = true;
+      if (this->GetEditor()) this->GetEditor()->is_focused = false;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.key.key == SDLK_W && this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused) {
+      this->CloseTerminal(this->active_terminal_idx);
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
+    this->layout.show_sidebar = true;
+    this->sidebar_view = SidebarViewKind::SEARCH;
+    this->search_view.input_focused = true;
+    this->search_view.path_focused = false;
+    if (this->search_view.path.empty() && this->file_tree.has_value() && this->file_tree->GetRoot()) {
+      this->search_view.path = this->file_tree->GetRoot()->path.string();
+    }
+    return SDL_APP_CONTINUE;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL)) {
+    if (event.key.key == SDLK_F && !(event.key.mod & SDL_KMOD_SHIFT)) {
+      this->search.show = !this->search.show;
+      if (this->search.show) {
+        this->search.buf.focused = true;
+        this->search.replace_buf.focused = false;
+        auto *ed = this->GetEditor();
+        if (ed && ed->cursor_a != ed->cursor_b) {
+          BufferRange r = { ed->cursor_b, ed->cursor_a };
+          if (r.from > r.to) std::swap(r.from, r.to);
+          std::string sel = ed->buffer.GetRange(r);
+          if (!sel.empty() && sel.find('\n') == std::string::npos) {
+            this->search.buf.buf = sel;
+            this->search.buf.cursor = sel.size();
+          }
+        }
+        this->UpdateSearchMatches();
+      }
+      return SDL_APP_CONTINUE;
+    }
+    if (event.key.key == SDLK_H) {
+      this->search.show = true;
+      this->search.replace_mode = true;
+      this->search.buf.focused = true;
+      this->search.replace_buf.focused = false;
+      auto *ed = this->GetEditor();
+      if (ed && ed->cursor_a != ed->cursor_b) {
+        BufferRange r = { ed->cursor_b, ed->cursor_a };
+        if (r.from > r.to) std::swap(r.from, r.to);
+        std::string sel = ed->buffer.GetRange(r);
+        if (!sel.empty() && sel.find('\n') == std::string::npos) {
+          this->search.buf.buf = sel;
+          this->search.buf.cursor = sel.size();
+        }
+      }
+      this->UpdateSearchMatches();
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL)) {
+    if (event.key.key == SDLK_Z) {
+      if (event.key.mod & SDL_KMOD_SHIFT) {
+        if (this->GetEditor()) this->GetEditor()->Redo();
+      } else {
+        if (this->GetEditor()) this->GetEditor()->Undo();
+      }
+    } else if (event.key.key == SDLK_Y) {
+      if (this->GetEditor()) this->GetEditor()->Redo();
+    } else if (event.key.key == SDLK_I) {
+      if (auto *ed = this->GetEditor()) {
+        if (ed->show_hover) {
+          ed->show_hover = false;
+        } else {
+          ed->RequestHover();
+        }
+      }
+      return SDL_APP_CONTINUE;
+    } else if (event.key.key == SDLK_PERIOD) {
+      if (auto *ed = this->GetEditor()) {
+        ed->RequestCodeActions();
+      }
+      return SDL_APP_CONTINUE;
+    } else if (event.key.key == SDLK_SPACE && (event.key.mod & SDL_KMOD_SHIFT)) {
+      if (auto *ed = this->GetEditor()) {
+        ed->RequestSignatureHelp();
+      }
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_SHIFT) && (event.key.mod & SDL_KMOD_ALT) && event.key.key == SDLK_F) {
+    if (auto *ed = this->GetEditor()) {
+      ed->RequestFormatting();
+    }
+    return SDL_APP_CONTINUE;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12) {
+    if (auto *ed = this->GetEditor()) {
+      if (event.key.mod & SDL_KMOD_SHIFT) {
+        ed->RequestReferences();
+      } else {
+        ed->RequestDefinition();
+      }
+    }
+    return SDL_APP_CONTINUE;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F2) {
+    if (auto *ed = this->GetEditor()) {
+      this->lsp_rename.open = true;
+      std::string word = ed->GetWordAtCursor();
+      this->lsp_rename.new_name_input.buf = word;
+      this->lsp_rename.new_name_input.cursor = word.size();
+      this->lsp_rename.new_name_input.focused = true;
+    }
+    return SDL_APP_CONTINUE;
+  }
+
+  // Route events to DAP REPL input when focused
+  if (this->dap_repl_input.focused) {
+    if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) {
+      if (!this->dap_repl_input.buf.empty()) {
+        std::string expr = this->dap_repl_input.buf;
+        this->dap_repl_input.buf.clear();
+        this->dap_repl_input.cursor = 0;
+        this->app->dap.console_output.push_back("> " + expr);
+        if (this->app->dap.state == DapSessionState::PAUSED) {
+          this->app->dap.EvaluateExpression(expr, [this](const std::string &res) {
+            this->app->dap.console_output.push_back("= " + res);
+          });
+        } else {
+          this->app->dap.console_output.push_back("[DAP] Cannot evaluate: debugger is not paused.");
+        }
+      }
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->dap_repl_input.focused = false;
+      if (this->GetEditor()) this->GetEditor()->is_focused = true;
+      return SDL_APP_CONTINUE;
+    }
+    if (this->dap_repl_input.HandleEvent(event)) {
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  // Route events to search input when focused
+  if (this->search_view.input_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->search_view.query += event.text.text;
+      if (this->search_view.path.empty()) {
+        Buffer *buf = this->GetEditor() ? &this->GetEditor()->buffer : nullptr;
+        if (buf) this->search_view.SearchInBuffer(*buf);
+      }
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->search_view.query.empty()) {
+          this->search_view.query.pop_back();
+          if (this->search_view.path.empty()) {
+            Buffer *buf = this->GetEditor() ? &this->GetEditor()->buffer : nullptr;
+            if (buf) this->search_view.SearchInBuffer(*buf);
+          }
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_DOWN) {
+        if (!this->search_view.results.empty()) {
+          this->search_view.selected_result = (this->search_view.selected_result + 1) % (int)this->search_view.results.size();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_UP) {
+        if (!this->search_view.results.empty()) {
+          this->search_view.selected_result = (this->search_view.selected_result > 0)
+            ? this->search_view.selected_result - 1
+            : (int)this->search_view.results.size() - 1;
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        if (this->search_view.selected_result >= 0 && this->search_view.selected_result < (int)this->search_view.results.size()) {
+          auto &result = this->search_view.results[this->search_view.selected_result];
+          this->search_view.input_focused = false;
+          if (!result.file.empty()) {
+            TryOpenFile(*this, result.file);
+          }
+          Editor *editor = this->GetEditor();
+          if (editor) {
+            int line0 = result.line - 1;
+            editor->cursor_a = {line0, result.column};
+            editor->cursor_b = {line0, result.column + (int)this->search_view.query.size()};
+            editor->CenterScrollToCursor();
+            editor->Focus();
+          }
+        } else {
+          if (this->search_view.kind == SearchKind::SEMANTIC) {
+            this->search_view.ExecuteSemantic(this->app->llm_service.retriever);
+          } else {
+            Buffer *buf = nullptr;
+            if (this->GetEditor()) {
+              buf = &this->GetEditor()->buffer;
+            }
+            this->search_view.Execute(buf);
+          }
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->search_view.input_focused = false;
+        this->search_view.path_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->search_view.input_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to search path input when focused
+  if (this->search_view.path_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->search_view.path += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->search_view.path.empty()) {
+          this->search_view.path.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        Buffer *buf = nullptr;
+        if (this->GetEditor()) {
+          buf = &this->GetEditor()->buffer;
+        }
+        this->search_view.Execute(buf);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->search_view.path_focused = false;
+        this->search_view.input_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->search_view.path_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to sqlite path input when focused
+  if (this->sqlite_view.db_path_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->sqlite_view.db_path += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->sqlite_view.db_path.empty()) {
+          this->sqlite_view.db_path.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        this->sqlite_view.Connect(this->sqlite_view.db_path);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->sqlite_view.db_path_focused = false;
+        this->sqlite_view.query_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->sqlite_view.db_path_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to sqlite query input when focused
+  if (this->sqlite_view.query_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->sqlite_view.query += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->sqlite_view.query.empty()) {
+          this->sqlite_view.query.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_RETURN) {
+        this->sqlite_view.ExecuteQuery(*this, this->sqlite_view.query);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_TAB) {
+        this->sqlite_view.query_focused = false;
+        this->sqlite_view.db_path_focused = true;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->sqlite_view.query_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to sqlite table filter input when focused
+  if (this->sqlite_view.table_filter_focused) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+      this->sqlite_view.table_filter += event.text.text;
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_BACKSPACE) {
+        if (!this->sqlite_view.table_filter.empty()) {
+          this->sqlite_view.table_filter.pop_back();
+        }
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->sqlite_view.table_filter_focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
+  // Route events to git commit input when focused
+  if (this->git.commit_input_active) {
+    if (this->git.commit_buf.HandleEvent(event)) {
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  // Route to editor if focused
+  Editor *editor = this->GetEditor();
+  if (editor && editor->is_focused) {
+    if (editor->Event(event, this->res.pack)) {
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  // Route to terminal if focused
+  if (this->terminal_ui && this->terminal_ui->is_focused) {
+    if (this->terminal_ui->Event(event)) {
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  return SDL_APP_CONTINUE;
+}
+
+void RedactorWindow::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
+{
+  for (const auto &[path, edits] : ws_edit.changes) {
+    if (edits.empty()) continue;
+
+    bool applied_to_open = false;
+    for (size_t i = 0; i < this->app->editor_controller.editors.size(); i++) {
+      auto *ed = this->app->editor_controller.editors[i].get();
+      if (ed && ed->file_target.filename == path) {
+        ed->ApplyTextEdits(edits);
+        applied_to_open = true;
+        break;
+      }
+    }
+
+    if (!applied_to_open) {
+      auto file_str = FS::ReadRawFileString(path);
+      if (file_str.has_value()) {
+        Buffer temp_buf;
+        temp_buf.Insert({0, 0}, *file_str);
+        auto sorted_edits = edits;
+        std::sort(sorted_edits.begin(), sorted_edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
+          if (a.start_line != b.start_line) return a.start_line > b.start_line;
+          return a.start_col > b.start_col;
+        });
+        for (const auto &edit : sorted_edits) {
+          BufferCurs from = { (int)edit.start_line, (int)edit.start_col };
+          BufferCurs to = { (int)edit.end_line, (int)edit.end_col };
+          if (!temp_buf.CursorsEqual(from, to)) {
+            temp_buf.Remove({ from, to });
+          }
+          if (!edit.new_text.empty()) {
+            temp_buf.Insert(from, edit.new_text);
+          }
+        }
+        std::string new_content = temp_buf.GetRange(temp_buf.GetWholeRange());
+        FS::WriteRawFile(path, {(U8*)new_content.data(), new_content.size()});
+      }
+    }
+  }
+
+  if (this->file_tree.has_value()) {
+    this->file_tree->Refresh();
+  }
+}
+
+auto RedactorWindow::Frame() -> SDL_AppResult
+{
+  Doctor::ProfileScope _profile("Frame");
+  this->app->job_pool.ProcessMainThreadCallbacks();
+  this->app->dap.Update();
+  FlushOpenFileQueue(*this);
+  this->app->lsp_service->Update();
+
+  if (auto *ed = this->GetEditor()) {
+    if (auto *lsp = ed->GetLSP()) {
+      if (lsp->definition.has_value() && lsp->definition->available) {
+        auto def = *lsp->definition;
+        lsp->definition = std::nullopt;
+        if (!def.path.empty()) {
+          this->PushNavLocation();
+          this->app->editor_controller.OpenPath(*this->app->lsp_service, this->app->hl, def.path);
+          if (auto *new_ed = this->GetEditor()) {
+            new_ed->cursor_a = { (int)def.line, (int)def.column };
+            new_ed->cursor_b = new_ed->cursor_a;
+            new_ed->CenterScrollToCursor();
+          }
+        }
+      }
+
+      if (lsp->references_available) {
+        lsp->references_available = false;
+        auto refs = std::move(lsp->references);
+        if (!refs.empty()) {
+          this->search_view.results.clear();
+          this->search_view.query = "References";
+          for (const auto &ref : refs) {
+            std::string line_snippet;
+            if (ref.path == ed->file_target.filename) {
+              if (ref.line >= 0 && ref.line < (I64)ed->buffer.line_count) {
+                line_snippet = ed->buffer.lines[ref.line].data;
+              }
+            } else {
+              auto f = FS::ReadRawFileString(ref.path);
+              if (f.has_value()) {
+                Buffer temp_buf;
+                temp_buf.Insert({0, 0}, *f);
+                if (ref.line >= 0 && ref.line < (I64)temp_buf.line_count) {
+                  line_snippet = temp_buf.lines[ref.line].data;
+                }
+              }
+            }
+            SearchResult res;
+            res.file = ref.path;
+            res.line = (int)ref.line + 1;
+            res.column = (int)ref.column;
+            res.text = line_snippet;
+            this->search_view.results.push_back(res);
+          }
+          this->search_view.selected_result = 0;
+          this->sidebar_view = SidebarViewKind::SEARCH;
+          this->layout.show_sidebar = true;
+        }
+      }
+
+      if (lsp->code_actions_available) {
+        lsp->code_actions_available = false;
+        if (!lsp->code_actions.empty()) {
+          this->lsp_code_actions.actions = std::move(lsp->code_actions);
+          this->lsp_code_actions.selected = 0;
+          this->lsp_code_actions.open = true;
+        }
+      }
+
+      if (lsp->rename_result.has_value() && lsp->rename_result->available) {
+        auto ws = *lsp->rename_result;
+        lsp->rename_result = std::nullopt;
+        this->ApplyWorkspaceEdit(ws);
+      }
+
+      if (lsp->formatting_available) {
+        lsp->formatting_available = false;
+        auto edits = std::move(lsp->formatting_edits);
+        if (!edits.empty()) {
+          ed->ApplyTextEdits(std::move(edits));
+        }
+      }
+    }
+  }
+
+  if (this->app->claude_bridge.running) {
+    ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*this);
+    if (sel.has_file) {
+      this->app->claude_bridge.NotifySelectionChanged(sel.file, sel.start_line, sel.start_col,
+                                                  sel.end_line, sel.end_col, sel.text);
+    }
+  }
+
+  Uint64 now = SDL_GetTicks();
+  if (now - this->app->last_autosave_time > 5000) {
+    this->app->crash_recovery.SaveDirtyBuffers(this->app->editor_controller);
+    this->app->last_autosave_time = now;
+  }
+
+  int window_w, window_h;
+  SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+
+  TTF_SetFontSize(this->res.pack.GetFont("font.ui"), 20);
+  TTF_SetFontSize(this->res.pack.GetFont("font.code"), 20);
+
+  this->focus.Clear();
+
+  UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, window_w/this->scale, window_h/this->scale);
+    ui.BeginScreen();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+    ui.SetPadding(1, 1);
+    ui.SetBorder(0x444444FF);
+    ui.BeginColumn();
+      ui.SetColor(this->app->hl.GetOr(this->app->hl.Map("ui.background"), {0x333333FF}).color);
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+
+      PutTitleBar(*this, ui);
+
+      ui.BeginRow();
+        ui.SetColor(0x222222FF);
+        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+        PutSidebar(*this, ui, this->sidebar_view);
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+          PutEditorArea(*this, ui);
+          PutTerminalArea(*this, ui);
+          PutStatusBar(*this, ui);
+        ui.End();
+      ui.End();
+    ui.End();
+
+    PutCompletions(*this, ui);
+    PutContextMenu(*this, ui);
+    PutPopups(*this, ui);
+    PutActionMenu(*this, ui);
+    PutFileSwitcher(*this, ui);
+    PutLspModals(*this, ui);
+    PutAiEditModal(*this, ui);
+    PutDebugToolbar(*this, ui);
+
+    ui.End();
+  ui.End();
+
+  this->focus.clicked_element_hash = 0;
+  RenderFrame(*this, ui);
+
+  if (this->app->quit) {
+    if (this->app->editor_controller.IsDirty()) {
+      this->unsaved.exit = true;
+      this->app->quit = false;
+    } else {
+      return SDL_APP_SUCCESS;
+    }
+  }
+
+  if (this->GetEditor())
+    this->GetEditor()->AckFocus();
+
+  ProcessCommands(*this);
+
+  return SDL_APP_CONTINUE;
+}
+
+auto RedactorWindow::GetEditor() -> Editor*
+{
+  DockNode *leaf = this->dock.GetActiveLeaf();
+  if (!leaf || leaf->editor_index < 0) return nullptr;
+  return this->app->editor_controller.GetEditorAt(leaf->editor_index);
+}
+
+TerminalUI* RedactorWindow::GetActiveTerminal()
+{
+  if (this->terminals.empty()) {
+    return this->CreateTerminal();
+  }
+  if (this->active_terminal_idx >= this->terminals.size()) {
+    this->active_terminal_idx = this->terminals.size() - 1;
+  }
+  this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+  return this->terminal_ui;
+}
+
+TerminalUI* RedactorWindow::CreateTerminal()
+{
+  TermColorscheme term_colorscheme = {};
+  auto term_colorscheme_result = this->app->config.GetTermColorscheme();
+  if (std::holds_alternative<TermColorscheme>(term_colorscheme_result)) {
+    term_colorscheme = std::get<TermColorscheme>(term_colorscheme_result);
+  }
+  auto term = std::make_unique<TerminalUI>(this->app->config.terminal_cmd, term_colorscheme);
+  term->title = "Terminal " + std::to_string(this->terminals.size() + 1);
+  this->terminals.push_back(std::move(term));
+  this->active_terminal_idx = this->terminals.size() - 1;
+  this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+  return this->terminal_ui;
+}
+
+void RedactorWindow::CloseTerminal(size_t index)
+{
+  if (index >= this->terminals.size()) return;
+  this->terminals.erase(this->terminals.begin() + index);
+  if (this->terminals.empty()) {
+    this->layout.show_term = false;
+    this->terminal_ui = nullptr;
+    this->active_terminal_idx = 0;
+    if (this->GetEditor()) this->GetEditor()->is_focused = true;
+  } else {
+    if (this->active_terminal_idx >= this->terminals.size()) {
+      this->active_terminal_idx = this->terminals.size() - 1;
+    }
+    this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+  }
+}
+
+void RedactorWindow::PushNavLocation()
+{
+  auto *ed = this->GetEditor();
+  if (!ed || ed->is_home || ed->is_settings || ed->file_target.filename.empty()) return;
+  NavLocation loc {
+    .path = ed->file_target.filename,
+    .cursor = ed->cursor_a
+  };
+  if (!nav_back_stack.empty() && nav_back_stack.back().path == loc.path &&
+      nav_back_stack.back().cursor.line == loc.cursor.line &&
+      nav_back_stack.back().cursor.column == loc.cursor.column) {
+    return;
+  }
+  nav_back_stack.push_back(loc);
+  nav_forward_stack.clear();
+}
+
+void RedactorWindow::NavigateBack()
+{
+  if (nav_back_stack.empty()) return;
+  auto *cur_ed = this->GetEditor();
+  if (cur_ed && !cur_ed->is_home && !cur_ed->is_settings && !cur_ed->file_target.filename.empty()) {
+    nav_forward_stack.push_back({
+      .path = cur_ed->file_target.filename,
+      .cursor = cur_ed->cursor_a
+    });
+  }
+  NavLocation target = nav_back_stack.back();
+  nav_back_stack.pop_back();
+
+  this->app->editor_controller.OpenPath(*this->app->lsp_service, this->app->hl, target.path);
+  if (auto *ed = this->GetEditor()) {
+    ed->cursor_a = target.cursor;
+    ed->cursor_b = target.cursor;
+    ed->CenterScrollToCursor();
+  }
+}
+
+void RedactorWindow::NavigateForward()
+{
+  if (nav_forward_stack.empty()) return;
+  auto *cur_ed = this->GetEditor();
+  if (cur_ed && !cur_ed->is_home && !cur_ed->is_settings && !cur_ed->file_target.filename.empty()) {
+    nav_back_stack.push_back({
+      .path = cur_ed->file_target.filename,
+      .cursor = cur_ed->cursor_a
+    });
+  }
+  NavLocation target = nav_forward_stack.back();
+  nav_forward_stack.pop_back();
+
+  this->app->editor_controller.OpenPath(*this->app->lsp_service, this->app->hl, target.path);
+  if (auto *ed = this->GetEditor()) {
+    ed->cursor_a = target.cursor;
+    ed->cursor_b = target.cursor;
+    ed->CenterScrollToCursor();
+  }
+}
+
+bool RedactorWindow::HandleActionMenuEvent(SDL_Event &event)
+{
+  if (this->action_menu.open) {
+    if (this->action_menu.search.HandleEvent(event)) {
+      this->action_menu.selected = 0;
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->action_menu.open = false;
+        return true;
+      } else if (event.key.key == SDLK_DOWN) {
+        if (this->action_menu.selected + 1 < this->action_menu.item_count) {
+          this->action_menu.selected++;
+        }
+        return true;
+      } else if (event.key.key == SDLK_UP) {
+        if (this->action_menu.selected > 0) {
+          this->action_menu.selected--;
+        }
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        this->action_menu.execute = true;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleFileSwitcherEvent(SDL_Event &event)
+{
+  if (this->file_switcher.open) {
+    if (this->file_switcher.search.HandleEvent(event)) {
+      this->file_switcher.selected = 0;
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->file_switcher.open = false;
+        return true;
+      } else if (event.key.key == SDLK_DOWN) {
+        if (this->file_switcher.selected + 1 < this->file_switcher.item_count) {
+          this->file_switcher.selected++;
+        }
+        return true;
+      } else if (event.key.key == SDLK_UP) {
+        if (this->file_switcher.selected > 0) {
+          this->file_switcher.selected--;
+        }
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        this->file_switcher.execute = true;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleFilePickerEvent(SDL_Event &event)
+{
+  if (this->file_picker.mode != FilePickerMode::NONE) {
+    if (this->file_picker.path_input.HandleEvent(event)) {
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->file_picker.mode = FilePickerMode::NONE;
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (!this->file_picker.path_input.buf.empty()) {
+          std::string typed = this->file_picker.path_input.buf;
+          std::filesystem::path p = std::filesystem::path(this->file_picker.current_dir) / typed;
+          if (FS::IsDir(p.string())) {
+            this->file_picker.current_dir = p.string();
+            this->file_picker.path_input.buf.clear();
+            this->file_picker.path_input.cursor = 0;
+          } else if (FS::IsDir(typed)) {
+            this->file_picker.current_dir = typed;
+            this->file_picker.path_input.buf.clear();
+            this->file_picker.path_input.cursor = 0;
+          } else {
+            OpenFile(*this, p.string());
+            this->file_picker.mode = FilePickerMode::NONE;
+          }
+        } else if (this->file_picker.mode == FilePickerMode::OPEN_FOLDER) {
+          OpenFile(*this, this->file_picker.current_dir);
+          this->file_picker.mode = FilePickerMode::NONE;
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleSearchEvent(SDL_Event &event)
+{
+  if (this->search.show) {
+    if (this->search.buf.focused && this->search.buf.HandleEvent(event)) {
+      this->UpdateSearchMatches();
+      return true;
+    }
+    if (this->search.replace_buf.focused && this->search.replace_buf.HandleEvent(event)) {
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->search.show = false;
+        this->search.buf.focused = false;
+        this->search.replace_buf.focused = false;
+        this->search.replace_mode = false;
+        return true;
+      } else if (event.key.key == SDLK_TAB) {
+        if (this->search.replace_mode) {
+          if (this->search.buf.focused) {
+            this->search.buf.focused = false;
+            this->search.replace_buf.focused = true;
+          } else {
+            this->search.replace_buf.focused = false;
+            this->search.buf.focused = true;
+          }
+          return true;
+        }
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (this->search.replace_buf.focused) {
+          if (event.key.mod & SDL_KMOD_ALT) {
+            this->ReplaceAllMatches();
+          } else {
+            this->ReplaceCurrentMatch();
+          }
+        } else {
+          if (event.key.mod & SDL_KMOD_SHIFT) {
+            this->SearchPrevMatch();
+          } else {
+            this->SearchNextMatch();
+          }
+        }
+        return true;
+      } else if (event.key.key == SDLK_F3) {
+        if (event.key.mod & SDL_KMOD_SHIFT) {
+          this->SearchPrevMatch();
+        } else {
+          this->SearchNextMatch();
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleGitCommitEvent(SDL_Event &event)
+{
+  if (this->git.commit_input_active) {
+    if (this->git.commit_buf.HandleEvent(event)) {
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->git.commit_input_active = false;
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (!this->git.commit_buf.buf.empty() && !this->git.info.repo_root.empty()) {
+          bool ok = GitService::Commit(this->git.info.repo_root, this->git.commit_buf.buf.c_str());
+          if (ok) {
+            this->git.commit_buf.buf.clear();
+            this->git.commit_buf.cursor = 0;
+            this->git.commit_input_active = false;
+            for (auto &ed : this->app->editor_controller.editors) {
+              if (ed) ed->RefreshGitBaseline();
+            }
+          } else {
+            this->error_view.Error("Git commit failed", "Could not create commit. Check staged files.");
+          }
+          this->git.info = GitService::GetRepoInfo(this->git.info.repo_root);
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleFileRenameEvent(SDL_Event &event)
+{
+  if (this->file_ops.rename_open) {
+    if (this->file_ops.rename_input.HandleEvent(event)) {
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->file_ops.rename_open = false;
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (!this->file_ops.rename_input.buf.empty()) {
+          std::string dir = std::filesystem::path(this->file_ops.rename_target).parent_path().string();
+          std::string new_path = dir + "/" + this->file_ops.rename_input.buf;
+          std::error_code ec;
+          std::filesystem::rename(this->file_ops.rename_target, new_path, ec);
+          if (ec) {
+            this->error_view.Error("Rename failed", ec.message());
+          }
+          if (this->file_tree.has_value()) this->file_tree->Refresh();
+        }
+        this->file_ops.rename_open = false;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleFileCreateEvent(SDL_Event &event)
+{
+  if (this->file_ops.create_open) {
+    if (this->file_ops.create_input.HandleEvent(event)) {
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->file_ops.create_open = false;
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (!this->file_ops.create_input.buf.empty()) {
+          std::string new_path = this->file_ops.create_target_dir + "/" + this->file_ops.create_input.buf;
+          if (FS::WriteRawFile(new_path, {})) {
+            OpenFile(*this, new_path);
+          } else {
+            this->error_view.Error("File creation failed", "Could not create " + new_path);
+          }
+          if (this->file_tree.has_value()) this->file_tree->Refresh();
+        }
+        this->file_ops.create_open = false;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleLspRenameEvent(SDL_Event &event)
+{
+  if (this->lsp_rename.open) {
+    if (this->lsp_rename.new_name_input.HandleEvent(event)) {
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->lsp_rename.open = false;
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        if (!this->lsp_rename.new_name_input.buf.empty()) {
+          if (auto *ed = this->GetEditor()) {
+            ed->RequestRename(this->lsp_rename.new_name_input.buf);
+          }
+        }
+        this->lsp_rename.open = false;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::HandleLspCodeActionsEvent(SDL_Event &event)
+{
+  if (this->lsp_code_actions.open) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->lsp_code_actions.open = false;
+        return true;
+      }
+      int count = (int)this->lsp_code_actions.actions.size();
+      if (count > 0) {
+        if (event.key.key == SDLK_DOWN) {
+          this->lsp_code_actions.selected = (this->lsp_code_actions.selected + 1) % count;
+          return true;
+        } else if (event.key.key == SDLK_UP) {
+          this->lsp_code_actions.selected = (this->lsp_code_actions.selected - 1 + count) % count;
+          return true;
+        } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+          if (this->lsp_code_actions.selected >= 0 && this->lsp_code_actions.selected < count) {
+            auto &action = this->lsp_code_actions.actions[this->lsp_code_actions.selected];
+            if (action.edit.has_value()) {
+              this->ApplyWorkspaceEdit(*action.edit);
+            }
+          }
+          this->lsp_code_actions.open = false;
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+ClaudeSelectionInfo GetClaudeSelectionInfo(RedactorWindow &window)
+{
+  ClaudeSelectionInfo info;
+  auto *ed = window.GetEditor();
+  if (!ed || ed->is_home || ed->is_settings) return info;
+  if (ed->file_target.filename.empty()) return info;
+
+  info.has_file = true;
+  info.file = ed->file_target.filename;
+
+  BufferCurs from = ed->cursor_b;
+  BufferCurs to = ed->cursor_a;
+  if (from > to) std::swap(from, to);
+
+  info.start_line = from.line;
+  info.start_col = from.column;
+  info.end_line = to.line;
+  info.end_col = to.column;
+
+  if (from != to) {
+    info.text = ed->buffer.GetRange({from, to});
+  }
+
+  return info;
+}

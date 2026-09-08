@@ -1,0 +1,71 @@
+#pragma once
+
+#include "Basics/Types.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "UI/TextInput.hpp"
+#include <string>
+#include <vector>
+
+// Shared enums and structs used by both Redactor and RedactorWindow
+
+enum class SidebarViewKind
+{
+  FILE_TREE,
+  GIT,
+  DOCTOR,
+  EXTENSIONS,
+  SHORTCUTS,
+  SEARCH,
+  SQLITE,
+  DEBUGGER
+};
+
+enum class FilePickerMode
+{
+  NONE,
+  OPEN_FILE,
+  OPEN_FOLDER
+};
+
+struct FilePickerState
+{
+  FilePickerMode mode = FilePickerMode::NONE;
+  std::string current_dir = ".";
+  TextInput path_input;
+  IZ selected_index = 0;
+};
+
+struct ErrorPopup
+{
+  std::string title;
+  std::string msg;
+};
+
+struct ErrorView
+{
+  std::vector<ErrorPopup> errors;
+
+  inline void Error(std::string title, std::string msg) {
+    errors.push_back({title, msg});
+  }
+};
+
+struct AiEditState
+{
+  bool open = false;
+  TextInput input;
+  std::string instruction;
+  std::string original_code;
+  std::string proposed_code;
+  BufferRange target_range;
+  uint64_t request_id = 0;
+  bool is_generating = false;
+  bool show_diff_preview = false;
+};
+
+struct ClaudeSelectionInfo {
+  std::string file;
+  bool has_file = false;
+  int start_line = 0, start_col = 0, end_line = 0, end_col = 0;
+  std::string text;
+};

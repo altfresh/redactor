@@ -184,6 +184,23 @@ void SqliteView::LoadTables() {
   }
 }
 
+void SqliteView::OpenNewQueryTab(RedactorWindow &window, const std::string &initial_sql) {
+  auto names = GetTableNames();
+  std::string default_table = !names.empty() ? names[0] : "sqlite_master";
+  std::string sql = !initial_sql.empty() ? initial_sql :
+    "-- SQLite Query Scratchpad\n"
+    "-- Write SQL queries and press Ctrl+Enter to execute\n\n"
+    "SELECT * FROM " + default_table + " LIMIT 100;\n";
+
+  auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, "query.sql", sql);
+  editor->file_target.filename = "query.sql";
+  editor->file_target.is_file = true;
+  editor->Focus();
+  window.app->editor_controller.editors.push_back(std::move(editor));
+  window.app->editor_controller.selected_editor = window.app->editor_controller.editors.size() - 1;
+}
+
+// Deprecated Redactor version - kept for transition
 void SqliteView::OpenNewQueryTab(Redactor &redactor, const std::string &initial_sql) {
   auto names = GetTableNames();
   std::string default_table = !names.empty() ? names[0] : "sqlite_master";
@@ -314,6 +331,42 @@ void SqliteView::RefreshDiscoveredDatabases(Redactor &redactor) {
   discovered_dbs = std::move(found);
 }
 
+void SqliteView::ExecuteActiveEditorQuery(RedactorWindow &window) {
+  if (!db) {
+    window.layout.show_sidebar = true;
+    window.sidebar_view = SidebarViewKind::SQLITE;
+    error_msg = "No SQLite database connected. Connect or open a database first.";
+    return;
+  }
+
+  Editor *editor = window.GetEditor();
+  std::string sql_to_run;
+
+  if (editor) {
+    if (editor->cursor_a != editor->cursor_b) {
+      BufferRange r = { editor->cursor_b, editor->cursor_a };
+      if (r.from > r.to) std::swap(r.from, r.to);
+      sql_to_run = editor->buffer.GetRange(r);
+    } else {
+      sql_to_run = editor->buffer.GetRange(editor->buffer.GetWholeRange());
+    }
+  }
+
+  // Trim whitespace
+  size_t first = sql_to_run.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) {
+    if (!query.empty()) {
+      sql_to_run = query;
+    } else {
+      error_msg = "No SQL query to execute. Type a query or select text.";
+      return;
+    }
+  }
+
+  ExecuteQuery(window, sql_to_run);
+}
+
+// Deprecated Redactor version - kept for transition
 void SqliteView::ExecuteActiveEditorQuery(Redactor &redactor) {
   if (!db) {
     redactor.layout.show_sidebar = true;
@@ -348,6 +401,7 @@ void SqliteView::ExecuteActiveEditorQuery(Redactor &redactor) {
 
   ExecuteQuery(redactor, sql_to_run);
 }
+
 
 void SqliteView::ExecuteQuery(Redactor &redactor, const std::string &query_text) {
   if (!db) {
@@ -544,6 +598,201 @@ void SqliteView::ExecuteQuery(Redactor &redactor, const std::string &query_text)
   // Record in query_history
   SqliteHistoryEntry hist;
   hist.sql = query;
+  hist.duration_ms = ms;
+  hist.rows = has_select ? last_select_rows : total_rows_affected;
+  hist.success = error_msg.empty();
+
+  auto now_tp = std::chrono::system_clock::now();
+  auto now_c = std::chrono::system_clock::to_time_t(now_tp);
+  char tbuf[32];
+  if (struct tm *tm_info = std::localtime(&now_c)) {
+    std::strftime(tbuf, sizeof(tbuf), "%H:%M:%S", tm_info);
+    hist.timestamp = tbuf;
+  }
+  query_history.insert(query_history.begin(), std::move(hist));
+  if (query_history.size() > 50) {
+    query_history.pop_back();
+  }
+}
+
+// RedactorWindow version of ExecuteQuery
+void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_text) {
+  if (!db) {
+    error_msg = "No database connected.";
+    return;
+  }
+  error_msg.clear();
+  status_msg.clear();
+
+  auto start_time = std::chrono::steady_clock::now();
+
+  const char *tail = query_text.c_str();
+  int statements_executed = 0;
+  int total_rows_affected = 0;
+  int last_select_rows = 0;
+  bool has_select = false;
+  bool has_ddl = false;
+
+  std::string csv_result;
+  std::string json_result = "[\n";
+  std::string latest_table_name;
+
+  while (tail && *tail) {
+    while (*tail && (std::isspace((unsigned char)*tail) || *tail == ';')) {
+      tail++;
+    }
+    if (!*tail) break;
+
+    sqlite3_stmt *stmt = nullptr;
+    const char *next_tail = nullptr;
+    int rc = sqlite3_prepare_v2((sqlite3*)db, tail, -1, &stmt, &next_tail);
+    if (rc != SQLITE_OK) {
+      error_msg = sqlite3_errmsg((sqlite3*)db);
+      if (stmt) sqlite3_finalize(stmt);
+      return;
+    }
+
+    tail = next_tail;
+    if (!stmt) continue;
+
+    statements_executed++;
+    int cols = sqlite3_column_count(stmt);
+
+    if (cols == 0) {
+      int step_rc = sqlite3_step(stmt);
+      sqlite3_finalize(stmt);
+
+      if (step_rc != SQLITE_DONE && step_rc != SQLITE_ROW && step_rc != SQLITE_OK) {
+        error_msg = sqlite3_errmsg((sqlite3*)db);
+        return;
+      }
+
+      int changes = sqlite3_changes((sqlite3*)db);
+      total_rows_affected += changes;
+
+      std::string upper_q = query_text;
+      for (char &c : upper_q) c = (char)std::toupper((unsigned char)c);
+      if (upper_q.find("CREATE ") != std::string::npos ||
+          upper_q.find("DROP ") != std::string::npos ||
+          upper_q.find("ALTER ") != std::string::npos) {
+        has_ddl = true;
+      }
+    } else {
+      has_select = true;
+      last_select_rows = 0;
+      csv_result.clear();
+      json_result = "[\n";
+
+      std::vector<std::string> col_names;
+      for (int i = 0; i < cols; i++) {
+        const char *cname = sqlite3_column_name(stmt, i);
+        col_names.push_back(cname ? cname : "");
+        csv_result += col_names.back();
+        if (i < cols - 1) csv_result += ",";
+      }
+      csv_result += "\n";
+
+      while (sqlite3_step(stmt) == SQLITE_ROW) {
+        if (last_select_rows > 0) json_result += ",\n";
+        json_result += "  {";
+
+        for (int i = 0; i < cols; i++) {
+          const unsigned char *text = sqlite3_column_text(stmt, i);
+          std::string val = text ? (const char*)text : "";
+
+          bool needs_quotes = val.find(',') != std::string::npos || val.find('\n') != std::string::npos || val.find('"') != std::string::npos;
+          if (needs_quotes) {
+            size_t pos = 0;
+            std::string qval = val;
+            while ((pos = qval.find('"', pos)) != std::string::npos) {
+              qval.replace(pos, 1, "\"\"");
+              pos += 2;
+            }
+            csv_result += "\"" + qval + "\"";
+          } else {
+            csv_result += val;
+          }
+          if (i < cols - 1) csv_result += ",";
+
+          json_result += "\"" + col_names[i] + "\": \"" + val + "\"";
+          if (i < cols - 1) json_result += ", ";
+        }
+        csv_result += "\n";
+        json_result += "}";
+        last_select_rows++;
+      }
+      json_result += "\n]\n";
+      sqlite3_finalize(stmt);
+
+      std::string upper_q = query_text;
+      for (char &c : upper_q) c = (char)std::toupper((unsigned char)c);
+      size_t from_pos = upper_q.find("FROM ");
+      if (from_pos != std::string::npos) {
+        size_t name_start = upper_q.find_first_not_of(" \t`\"[", from_pos + 5);
+        if (name_start != std::string::npos) {
+          size_t name_end = upper_q.find_first_of(" \t\r\n;`\"]", name_start);
+          latest_table_name = query_text.substr(name_start, (name_end != std::string::npos) ? (name_end - name_start) : std::string::npos);
+        }
+      }
+    }
+  }
+
+  auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start_time).count();
+  double ms = (double)elapsed / 1000.0;
+  char time_str[32];
+  snprintf(time_str, sizeof(time_str), "%.1f", ms);
+
+  if (has_ddl) {
+    LoadTables();
+  }
+
+  if (has_select) {
+    status_msg = "✓ " + std::to_string(last_select_rows) + " rows returned in " + time_str + " ms";
+    if (statements_executed > 1) {
+      status_msg += " (" + std::to_string(statements_executed) + " statements)";
+    }
+    last_result_csv = csv_result;
+    last_result_json = json_result;
+    last_result_table = latest_table_name.empty() ? "result" : latest_table_name;
+
+    std::string tab_title = latest_table_name.empty() ? "[SQL Result]" : ("[SQL] " + latest_table_name);
+
+    Editor *target_editor = nullptr;
+    if (reuse_result_tab) {
+      for (size_t i = 0; i < window.app->editor_controller.editors.size(); i++) {
+        auto &ed = window.app->editor_controller.editors[i];
+        if (ed->file_target.filename.rfind("[SQL", 0) == 0) {
+          target_editor = ed.get();
+          window.app->editor_controller.selected_editor = i;
+          break;
+        }
+      }
+    }
+
+    if (target_editor) {
+      target_editor->buffer.Remove(target_editor->buffer.GetWholeRange());
+      target_editor->buffer.Insert({0, 0}, last_result_csv);
+      target_editor->file_target.filename = tab_title;
+      target_editor->file_target.is_file = true;
+      if (target_editor->table_view) {
+        delete target_editor->table_view;
+        target_editor->table_view = nullptr;
+      }
+      target_editor->ToggleTableView(window.res.pack);
+      target_editor->Focus();
+    } else {
+      auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, tab_title, last_result_csv);
+      editor->ToggleTableView(window.res.pack);
+      editor->Focus();
+      window.app->editor_controller.editors.push_back(std::move(editor));
+      window.app->editor_controller.selected_editor = window.app->editor_controller.editors.size() - 1;
+    }
+  } else {
+    status_msg = "✓ " + std::to_string(statements_executed) + " statement(s) executed (" + std::to_string(total_rows_affected) + " rows affected in " + time_str + " ms)";
+  }
+
+  SqliteHistoryEntry hist;
+  hist.sql = query_text;
   hist.duration_ms = ms;
   hist.rows = has_select ? last_select_rows : total_rows_affected;
   hist.success = error_msg.empty();

@@ -1,8 +1,10 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <cstdint>
 
 struct Redactor;
+struct RedactorWindow;
 struct UiBuilder;
 struct ResourcePack;
 
@@ -83,7 +85,10 @@ struct SqliteView {
   void Disconnect();
   void LoadTables();
   void ExecuteQuery(Redactor &redactor, const std::string &query);
-  
+
+  // Temporary: RedactorWindow overload during transition
+  void ExecuteQuery(RedactorWindow &window, const std::string &query);
+
   // Table Quick Actions
   void InsertTemplateForTable(Redactor &redactor, const SqliteTable &table);
   void CountRowsForTable(SqliteTable &table);
@@ -95,8 +100,10 @@ struct SqliteView {
   bool ExportLastResultToJson(const std::string &filepath);
 
   // Reusing Redactor Text Engine for SQL
-  void OpenNewQueryTab(Redactor &redactor, const std::string &initial_sql = "");
-  void ExecuteActiveEditorQuery(Redactor &redactor);
+  void OpenNewQueryTab(Redactor &redactor, const std::string &initial_sql = "");  // Old version (deprecated)
+  void OpenNewQueryTab(RedactorWindow &window, const std::string &initial_sql = "");
+  void ExecuteActiveEditorQuery(Redactor &redactor);  // Old version (deprecated)
+  void ExecuteActiveEditorQuery(RedactorWindow &window);
   bool IsConnected() const { return db != nullptr; }
 
   void RefreshDiscoveredDatabases(Redactor &redactor);

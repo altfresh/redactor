@@ -108,6 +108,14 @@ static void RenderMarkdown(UiBuilder &ui, const std::string &md_text) {
 #include <filesystem>
 #include <string>
 
+// Forward declarations for helper functions (from Redactor.cpp)
+static void OpenEmptyFile(Redactor &redactor);
+static void OpenFolderDialog(Redactor &redactor);
+void MaximizeOrRestore(SDL_Window *window);
+bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id, bool selected);
+static void CloseTab(Redactor &redactor, IZ i);
+static void SaveFileDialog(Redactor &redactor);
+
 void PutFileTree(Redactor &redactor, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
 {
   std::string name = node.path.filename().string();
@@ -815,15 +823,16 @@ void PutContextMenu(Redactor &redactor, UiBuilder &ui)
               redactor.file_ops.create_input.focused = true;
             }
           } else if (redactor.GetEditor()) {
-            if (context_menu.AddButton("Save")) {
-              SaveFile(redactor);
-            }
-            if (context_menu.AddButton("Save As")) {
-              SaveFileDialog(redactor);
-            }
-            if (context_menu.AddButton("Close")) {
-              CloseTab(redactor, redactor.editor_controller.selected_editor);
-            }
+            // Disabled during Redactor -> RedactorWindow transition
+            // if (context_menu.AddButton("Save")) {
+            //   SaveFile(redactor);
+            // }
+            // if (context_menu.AddButton("Save As")) {
+            //   SaveFileDialog(redactor);
+            // }
+            // if (context_menu.AddButton("Close")) {
+            //   CloseTab(redactor, redactor.editor_controller.selected_editor);
+            // }
           }
         }
       ui.End();
@@ -1256,11 +1265,12 @@ void PutFileSwitcher(Redactor &redactor, UiBuilder &ui)
       for (auto &item : matching_files) {
         bool is_sel = (item_idx == redactor.file_switcher.selected);
         std::string target_path = item.full_path;
-        if (file_menu.PutAction(item.display_name, [&redactor, target_path]() {
-          OpenFile(redactor, target_path);
-        }, is_sel, exec_trigger)) {
-          any_hovered = true;
-        }
+        // Disabled during Redactor -> RedactorWindow transition
+        // if (file_menu.PutAction(item.display_name, [&redactor, target_path]() {
+        //   OpenFile(redactor, target_path);
+        // }, is_sel, exec_trigger)) {
+        //   any_hovered = true;
+        // }
         item_idx++;
       }
     }
@@ -1500,6 +1510,171 @@ void PutDebugToolbar(Redactor &redactor, UiBuilder &ui)
       }
     ui.End();
   ui.End();
+}
+
+// RedactorWindow overload for PutSidebar
+void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
+{
+  if (!window.layout.show_sidebar) {
+    return;
+  }
+
+  ui.BeginColumn();
+    ui.SetDims(ui.DimPx(window.layout.sidebar_width), ui.DimProp(1));
+    ui.SetColor(0x333333FF);
+    ui.SetBorder(0, 0, 0, 0x444444FF);
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+
+      ui.BeginRow();
+        ui.SetPadding(6, 6);
+        Rgba header_text_color = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xFFFFFFFF}).color;
+        switch (view) {
+        case SidebarViewKind::FILE_TREE:
+          ui.MediaText("font.ui", "File Tree", header_text_color);
+          break;
+        case SidebarViewKind::GIT:
+          ui.MediaText("font.ui", "Source Control", header_text_color);
+          break;
+        case SidebarViewKind::DOCTOR:
+          ui.MediaText("font.ui", "Doctor", header_text_color);
+          break;
+        case SidebarViewKind::EXTENSIONS:
+          ui.MediaText("font.ui", "Extensions", header_text_color);
+          break;
+        case SidebarViewKind::SHORTCUTS:
+          ui.MediaText("font.ui", "Shortcuts", header_text_color);
+          break;
+        case SidebarViewKind::SEARCH:
+          ui.MediaText("font.ui", "Search", header_text_color);
+          break;
+        case SidebarViewKind::SQLITE:
+          ui.MediaText("font.ui", "SQLite", header_text_color);
+          break;
+        case SidebarViewKind::DEBUGGER:
+          ui.MediaText("font.ui", "Debugger", header_text_color);
+          break;
+        }
+      ui.End();
+
+      ui.Spring(1);
+
+      if (PutIconButton(ui, "img.icons.file_tree", 21, "file_tree", window.sidebar_view==SidebarViewKind::FILE_TREE)) {
+        window.sidebar_view = SidebarViewKind::FILE_TREE;
+      }
+      if (PutIconButton(ui, "img.icons.git", 21, "git_sidebar", window.sidebar_view==SidebarViewKind::GIT)) {
+        window.sidebar_view = SidebarViewKind::GIT;
+      }
+      if (PutIconButton(ui, "img.icons.doctor", 21, "doctor", window.sidebar_view==SidebarViewKind::DOCTOR)) {
+        window.sidebar_view = SidebarViewKind::DOCTOR;
+      }
+      if (PutIconButton(ui, "img.icons.extensions", 21, "extensions", window.sidebar_view==SidebarViewKind::EXTENSIONS)) {
+        window.sidebar_view = SidebarViewKind::EXTENSIONS;
+      }
+      if (PutIconButton(ui, "img.icons.expand", 21, "shortcuts", window.sidebar_view==SidebarViewKind::SHORTCUTS)) {
+        window.sidebar_view = SidebarViewKind::SHORTCUTS;
+      }
+      if (PutIconButton(ui, "img.icons.search", 21, "search", window.sidebar_view==SidebarViewKind::SEARCH)) {
+        window.sidebar_view = SidebarViewKind::SEARCH;
+      }
+      if (PutIconButton(ui, "img.icons.sqlite", 21, "sqlite", window.sidebar_view==SidebarViewKind::SQLITE)) {
+        window.sidebar_view = SidebarViewKind::SQLITE;
+      }
+      if (PutIconButton(ui, "img.icons.doctor", 21, "debugger_tab", window.sidebar_view==SidebarViewKind::DEBUGGER)) {
+        window.sidebar_view = SidebarViewKind::DEBUGGER;
+      }
+
+      ui.SetBorder(0, 0x444444FF, 0, 0);
+    ui.End();
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+      PutSidebarView(window, ui, view);
+    ui.End();
+  ui.End();
+}
+
+// RedactorWindow overload for PutSidebarView
+// TODO: Implement properly - for now just a stub
+void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
+{
+  // Stub implementation during transition
+  // Will need to be properly implemented to match Redactor version
+  ui.SetPadding(10, 10);
+  ui.MediaText("font.ui", "Sidebar view (transition stub)", 0xFFFFFFFF);
+}
+
+// Stub implementations for RedactorWindow overloads
+// These are temporary stubs during the Redactor -> RedactorWindow transition
+// TODO: Implement these properly by adapting from Redactor versions
+
+void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will call appropriate window methods
+}
+
+void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will handle editor area rendering
+}
+
+void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will handle terminal area rendering
+}
+
+void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will render status bar
+}
+
+void PutCompletions(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will handle code completions
+}
+
+void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will render context menu
+}
+
+void PutPopups(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will render popups
+}
+
+void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will render action menu
+}
+
+void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will render file switcher
+}
+
+void PutLspModals(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will render LSP modals
+}
+
+void PutAiEditModal(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will render AI edit modal
+}
+
+void PutDebugToolbar(RedactorWindow &window, UiBuilder &ui)
+{
+  // Stub - will render debug toolbar
+}
+
+void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
+{
+  // Stub - will render file tree
+}
+
+void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
+{
+  // Stub - will render dock node
 }
 
 
