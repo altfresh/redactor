@@ -495,27 +495,60 @@ static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
   }
 }
 
+static SDL_HitTestResult WithinHittableArea(const SDL_Point *area, int width, int height, int border_size)
+{
+  int dir_x = 0;
+  int dir_y = 0;
+
+  if (area->x < border_size) {
+    dir_x = -1;
+  } else if (area->x > width - border_size) {
+    dir_x = 1;
+  }
+
+  if (area->y < border_size) {
+    dir_y = -1;
+  } else if (area->y > height - border_size) {
+    dir_y = 1;
+  }
+
+  if (dir_x == -1 && dir_y ==  0) return SDL_HITTEST_RESIZE_LEFT;
+  if (dir_x ==  1 && dir_y ==  0) return SDL_HITTEST_RESIZE_RIGHT;
+  if (dir_x ==  0 && dir_y == -1) return SDL_HITTEST_RESIZE_TOP;
+  if (dir_x ==  0 && dir_y ==  1) return SDL_HITTEST_RESIZE_BOTTOM;
+  if (dir_x == -1 && dir_y == -1) return SDL_HITTEST_RESIZE_TOPLEFT;
+  if (dir_x ==  1 && dir_y == -1) return SDL_HITTEST_RESIZE_TOPRIGHT;
+  if (dir_x ==  1 && dir_y ==  1) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+  if (dir_x == -1 && dir_y ==  1) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
+
+  return SDL_HITTEST_NORMAL;
+}
+
 static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *data)
 {
   RedactorWindow *window = (RedactorWindow*)data;
   if (!window) return SDL_HITTEST_NORMAL;
 
+  SDL_HitTestResult result = SDL_HITTEST_NORMAL;
+
+  if (window->focus.GetImmediateHoverHash({(F32)area->x, (F32)area->y}) == window->titlebar_hash) {
+    result = SDL_HITTEST_DRAGGABLE;
+  }
+
   int window_w, window_h;
   SDL_GetWindowSize(win, &window_w, &window_h);
 
-  F32 scaled_y = area->y / window->scale;
-  F32 titlebar_height = 40.0f;
-
-  if (scaled_y < titlebar_height) {
-    F32 scaled_x = area->x / window->scale;
-    F32 button_zone_width = 200.0f;
-    if (scaled_x > (window_w / window->scale) - button_zone_width) {
-      return SDL_HITTEST_NORMAL;
+  if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED)) {
+    SDL_HitTestResult _result = WithinHittableArea(area, window_w, window_h, 10);
+    // Only apply resize zones when not over an interactive element (e.g. toolbar buttons)
+    U64 hover_hash = window->focus.GetImmediateHoverHash({(F32)area->x, (F32)area->y});
+    bool over_button = hover_hash != 0 && hover_hash != window->titlebar_hash;
+    if (_result != SDL_HITTEST_NORMAL && !over_button) {
+      result = _result;
     }
-    return SDL_HITTEST_DRAGGABLE;
   }
 
-  return SDL_HITTEST_NORMAL;
+  return result;
 }
 
 static void OpenFolderDialog(RedactorWindow &window)
@@ -1690,18 +1723,109 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
-  // Route to editor if focused
-  Editor *editor = this->GetEditor();
-  if (editor && editor->is_focused) {
-    if (editor->Event(event, this->res.pack)) {
-      return SDL_APP_CONTINUE;
+  // Minimap click/drag handling
+  bool minimap_handled = false;
+
+  if (this->GetEditor() && this->minimap.show && this->minimap.rect.w > 0) {
+    auto *mm_editor = this->GetEditor();
+
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+        event.button.button == SDL_BUTTON_LEFT) {
+      SDL_FPoint mp = {event.button.x, event.button.y};
+
+      if (SDL_PointInRectFloat(&mp, &this->minimap.rect)) {
+        this->minimap.dragging = true;
+
+        F32 line_height =
+          TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
+        F32 content_height =
+          line_height * mm_editor->buffer.line_count;
+
+        mm_editor->target_scroll = MinimapMapClick(
+          this->minimap.rect,
+          event.button.y,
+          mm_editor->buffer,
+          content_height,
+          mm_editor->rect.h
+        );
+
+        minimap_handled = true;
+      }
+    }
+
+    if (event.type == SDL_EVENT_MOUSE_MOTION && this->minimap.dragging) {
+      F32 line_height =
+        TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
+      F32 content_height =
+        line_height * mm_editor->buffer.line_count;
+
+      mm_editor->target_scroll = MinimapMapClick(
+        this->minimap.rect,
+        event.motion.y,
+        mm_editor->buffer,
+        content_height,
+        mm_editor->rect.h
+      );
+
+      minimap_handled = true;
+    }
+
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
+        event.button.button == SDL_BUTTON_LEFT) {
+      if (this->minimap.dragging) {
+        this->minimap.dragging = false;
+        minimap_handled = true;
+      }
     }
   }
 
-  // Route to terminal if focused
-  if (this->terminal_ui && this->terminal_ui->is_focused) {
-    if (this->terminal_ui->Event(event)) {
-      return SDL_APP_CONTINUE;
+  // Forward event only if:
+  // - minimap didn't consume it
+  // - not dragging sidebar/terminal/dock divider
+  if (!minimap_handled &&
+      !this->layout.dragging_sidebar &&
+      !this->layout.dragging_terminal &&
+      !this->layout.dragging_dock_divider) {
+
+    // Update editor's is_hovered from current mouse position to prevent stale state
+    // from causing the editor to process clicks on tabs/other UI elements
+    if (this->GetEditor()) {
+      SDL_FPoint mp = {(F32)this->focus.mouse_x, (F32)this->focus.mouse_y};
+      this->GetEditor()->is_hovered = SDL_PointInRectFloat(&mp, &this->GetEditor()->rect);
+    }
+
+    if (this->layout.show_term && this->GetActiveTerminal()) {
+      if (!this->GetActiveTerminal()->Event(event)) {
+        if (this->GetEditor())
+          this->GetEditor()->Event(event, this->res.pack);
+      }
+    } else {
+      if (this->GetEditor())
+        this->GetEditor()->Event(event, this->res.pack);
+    }
+
+    if (this->GetEditor()) {
+      auto *ed = this->GetEditor();
+      if (ed->close_requested) {
+        ed->close_requested = false;
+        DockNode *leaf = this->dock.GetActiveLeaf();
+        int idx = leaf ? leaf->editor_index : -1;
+        if (idx >= 0) CloseTab(*this, idx);
+      } else if (ed->split_requested == 1) {
+        ed->split_requested = 0;
+        auto *leaf = this->dock.FindNode(this->dock.active_leaf_id);
+        if (leaf) leaf->editor_index = (int)this->dock.GetActiveLeaf()->editor_index;
+        this->dock.Split(this->dock.active_leaf_id, DockSplitDirection::HORIZONTAL);
+      } else if (ed->split_requested == 2) {
+        ed->split_requested = 0;
+        auto *leaf = this->dock.FindNode(this->dock.active_leaf_id);
+        if (leaf) leaf->editor_index = (int)this->dock.GetActiveLeaf()->editor_index;
+        this->dock.Split(this->dock.active_leaf_id, DockSplitDirection::VERTICAL);
+      } else if (!ed->open_file_requested.empty()) {
+        std::string path = ed->open_file_requested;
+        ed->open_file_requested.clear();
+        TryOpenFile(*this, path);
+      }
     }
   }
 

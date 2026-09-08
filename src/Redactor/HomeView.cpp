@@ -84,22 +84,21 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
     ui.InsertGap(0, 10);
 
     ui.BeginRow();
-      // TODO: Re-enable when window-based file operations are fully supported
-      // if (Button(ui, "New File")) {
-      //   OpenEmptyFile(window);
-      // }
-      // ui.InsertGap(10, 0);
-      // if (Button(ui, "Open File...")) {
-      //   window.OpenFileDialog();
-      // }
-      // ui.InsertGap(10, 0);
-      // if (Button(ui, "Open Folder...")) {
-      //   OpenFolderDialog(window);
-      // }
-      // ui.InsertGap(10, 0);
-      // if (Button(ui, "Settings")) {
-      //   window.app->editor_controller.OpenSettings(*window.app->lsp_service, window.app->hl);
-      // }
+      if (Button(ui, "New File")) {
+        OpenEmptyFile(window);
+      }
+      ui.InsertGap(10, 0);
+      if (Button(ui, "Open File...")) {
+        window.OpenFileDialog();
+      }
+      ui.InsertGap(10, 0);
+      if (Button(ui, "Open Folder...")) {
+        OpenFolderDialog(window);
+      }
+      ui.InsertGap(10, 0);
+      if (Button(ui, "Settings")) {
+        window.app->editor_controller.OpenSettings(*window.app->lsp_service, window.app->hl);
+      }
     ui.End();
 
     ui.InsertGap(0, 30);
@@ -114,10 +113,9 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
         if (!child->is_directory) {
           std::string path_str = child->path.string();
           std::string file_name = FS::GetFileName(path_str);
-          // TODO: Re-enable when window-based file operations are fully supported
-          // if (Button(ui, file_name)) {
-          //   TryOpenFile(window, path_str);
-          // }
+          if (Button(ui, file_name)) {
+            TryOpenFile(window, path_str);
+          }
           ui.InsertGap(0, 5);
           count++;
         }
