@@ -17,18 +17,12 @@
 static void InitResourcePack(ResourcePack *pack)
 {
   pack->str_buf = StrBuf::Create(1<<16);
-  pack->files = (ResPackFile *)malloc(MAX_FILES * sizeof(ResPackFile));
-  pack->file_count = 0;
 }
 
-static void AddFileToPack(ResourcePack *pack, ResPackFile file)
+static void AddFileToPack(ResourcePack *pack, ResPackFile& file)
 {
-  if (pack->file_count >= MAX_FILES) {
-    return;
-  }
-
   file.hash = Fnv64::HashStr(Fnv64::HashInit(), file.id);
-  pack->files[pack->file_count++] = file;
+  pack->files.push_back(std::move(file));
 }
 
 static void DisplayLoadErrorAndExit()
@@ -39,13 +33,13 @@ static void DisplayLoadErrorAndExit()
 #endif
 }
 
-static void *GetFileFromPack(ResourcePack *pack, std::string_view id, ResPackFile::Type type)
+static ResPackFile *GetFileFromPack(ResourcePack *pack, std::string_view id, ResPackFile::Type type)
 {
   U64 hash = Fnv64::HashStr(Fnv64::HashInit(), id);
-  for (UZ i = 0; i < pack->file_count; i++) {
+  for (UZ i = 0; i < pack->files.size(); i++) {
     ResPackFile *file = &pack->files[i];
     if (file->hash == hash && file->type == type) {
-      return file->data;
+      return file;
     }
   }
   return nullptr;
@@ -97,20 +91,19 @@ void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size)
 
 void ResLoader::Load(SDL_Renderer *renderer)
 {
-  for (UZ i = 0; i < pack.file_count; i++) {
+  for (UZ i = 0; i < pack.files.size(); i++) {
     ResPackFile *file = &pack.files[i];
     switch (file->type) {
     case ResPackFile::Type::NONE:
       break;
     case ResPackFile::Type::IMAGE:
       {
-        ResourceImage *image = (ResourceImage*)malloc(sizeof(ResourceImage));
-        *image = {};
+        Box<ResourceImage> image = Box<ResourceImage>::Make();
         if (file->is_sub_image) {
           image->texture = pack.GetImage(file->ref_id)->texture;
           image->trim = true;
           image->clip_rect = file->clip_rect;
-          file->data = image;
+          file->image = std::move(image);
         } else {
           std::string path{file->path};
 #ifdef REDACTOR_WEB
@@ -124,9 +117,7 @@ void ResLoader::Load(SDL_Renderer *renderer)
 #endif
           if (image->texture)
           {
-            file->data = image;
-          } else {
-            free(image);
+            file->image = std::move(image);
           }
         }
       }
@@ -139,12 +130,13 @@ void ResLoader::Load(SDL_Renderer *renderer)
           TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
           TTF_SetFontScript(font, TTF_StringToTag("Latn"));
         }
-        file->data = font;
+        file->font = font;
       }
       break;
     }
 
-    if (!file->data) {
+    if ((file->type == ResPackFile::Type::IMAGE && !file->image) ||
+        (file->type == ResPackFile::Type::FONT && !file->font)) {
       DisplayLoadErrorAndExit();
     }
   }
@@ -152,73 +144,48 @@ void ResLoader::Load(SDL_Renderer *renderer)
 
 ResourcePack::~ResourcePack()
 {
-  if (files) {
-    for (UZ i = 0; i < file_count; i++) {
-      ResPackFile *file = &files[i];
-      switch (file->type) {
-      case ResPackFile::Type::NONE:
-        break;
-      case ResPackFile::Type::IMAGE:
-        {
-          ResourceImage *image = (ResourceImage*)file->data;
-          if (image) {
-            if (!image->trim) {
-              SDL_DestroyTexture(image->texture);
-            }
-            free(image);
+  for (UZ i = 0; i < files.size(); i++) {
+    ResPackFile *file = &files[i];
+    switch (file->type) {
+    case ResPackFile::Type::NONE:
+      break;
+    case ResPackFile::Type::IMAGE:
+      {
+        if (file->image) {
+          if (!file->image->trim) {
+            SDL_DestroyTexture(file->image->texture);
           }
         }
-        break;
-      case ResPackFile::Type::FONT:
-        if (file->data) TTF_CloseFont((TTF_Font *)file->data);
-        break;
       }
+      break;
+    case ResPackFile::Type::FONT:
+      if (file->font) TTF_CloseFont(file->font);
+      break;
     }
-    free(files);
   }
+  
   if (str_buf.data) {
     str_buf.Destroy();
   }
 }
 
-ResourcePack::ResourcePack(ResourcePack &&other)
-  : str_buf(other.str_buf), files(other.files), file_count(other.file_count)
-{
-  other.files = nullptr;
-  other.file_count = 0;
-  other.str_buf = {};
-}
-
-ResourcePack &ResourcePack::operator=(ResourcePack &&other)
-{
-  if (this != &other) {
-    free(files);
-    str_buf.Destroy();
-    str_buf = other.str_buf;
-    files = other.files;
-    file_count = other.file_count;
-    other.files = nullptr;
-    other.file_count = 0;
-    other.str_buf = {};
-  }
-  return *this;
-}
-
 ResourceImage *ResourcePack::GetImage(std::string_view id)
 {
-  return (ResourceImage *)GetFileFromPack(this, id, ResPackFile::Type::IMAGE);
+  auto* file = GetFileFromPack(this, id, ResPackFile::Type::IMAGE);
+  return file ? file->image.get() : nullptr;
 }
 
 TTF_Font *ResourcePack::GetFont(std::string_view id)
 {
-  return (TTF_Font *)GetFileFromPack(this, id, ResPackFile::Type::FONT);
+  auto* file = GetFileFromPack(this, id, ResPackFile::Type::FONT);
+  return file ? file->font : nullptr;
 }
 
 void ResourcePack::SetLigatures(bool enable)
 {
-  for (UZ i = 0; i < file_count; i++) {
-    if (files[i].type == ResPackFile::Type::FONT && files[i].data) {
-      TTF_Font *font = (TTF_Font *)files[i].data;
+  for (UZ i = 0; i < files.size(); i++) {
+    if (files[i].type == ResPackFile::Type::FONT && files[i].font) {
+      TTF_Font *font = files[i].font;
       if (enable) {
         TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
         TTF_SetFontScript(font, TTF_StringToTag("Latn"));

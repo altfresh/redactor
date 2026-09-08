@@ -3,10 +3,19 @@
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 #include <string_view>
+#include <vector>
 
 #include "Basics/Types.hpp"
 #include "Basics/Math.hpp"
 #include "Basics/StrBuf.hpp"
+#include "Basics/Box.hpp"
+
+struct ResourceImage
+{
+  SDL_Texture *texture;
+  bool trim;
+  Rect clip_rect;
+};
 
 struct ResPackFile 
 {
@@ -25,26 +34,21 @@ struct ResPackFile
   std::string_view path;
   F32 size;
   U64 hash;
-  void *data;
-};
-
-struct ResourceImage
-{
-  SDL_Texture *texture;
-  bool trim;
-  Rect clip_rect;
+  
+  // Use Box for images, bare pointer for fonts
+  Box<ResourceImage> image;
+  TTF_Font *font;
 };
 
 struct ResourcePack
 {
   StrBuf str_buf;
-  ResPackFile *files = nullptr;
-  UZ file_count = 0;
+  std::vector<ResPackFile> files;
 
   ~ResourcePack();
   ResourcePack() = default;
-  ResourcePack(ResourcePack &&other);
-  ResourcePack &operator=(ResourcePack &&other);
+  ResourcePack(ResourcePack &&other) = default;
+  ResourcePack &operator=(ResourcePack &&other) = default;
   ResourcePack(const ResourcePack &) = delete;
   ResourcePack &operator=(const ResourcePack &) = delete;
 
