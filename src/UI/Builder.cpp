@@ -6,23 +6,16 @@
 #include <stdio.h>
 #include <stdexcept>
 
-#define UI_BUILDER_CHUNK_SIZE 1024
 #define UI_BUILDER_STRING_BUFFER_SIZE (1<<16)
 
-struct UiBuilderChunk
-{
-  UiBuilderElement elements[UI_BUILDER_CHUNK_SIZE];
-  UiBuilderChunk *next;
-};
 
 UiBuilderResult AllocResultMalloc()
 {
   UiBuilderResult result = {};
-  result.chunks = (UiBuilderChunk *)malloc(sizeof(UiBuilderChunk));
+  result.chunks = Box<UiBuilderChunk>::Make();
   if (!result.chunks) throw std::runtime_error("UI Builder: malloc failed");
-  result.chunks->next = nullptr;
   result.strbuf = StrBuf::Create(UI_BUILDER_STRING_BUFFER_SIZE);
-  return result;
+  return std::move(result);
 }
 
 UiBuilderElement *AllocElement(UiBuilderResult *result)
@@ -34,14 +27,13 @@ UiBuilderElement *AllocElement(UiBuilderResult *result)
   // but since element_count only ever increases sequentially during Builder usage,
   // we can just traverse to the end or keep a pointer in UiBuilderResult.
   // Wait, traversing is fast enough for typical UI sizes, but let's just do it cleanly.
-  UiBuilderChunk *curr = result->chunks;
+  UiBuilderChunk *curr = result->chunks.get();
   for (UZ i = 0; i < chunk_idx; i++) {
     if (!curr->next) {
-      curr->next = (UiBuilderChunk *)malloc(sizeof(UiBuilderChunk));
+      curr->next = Box<UiBuilderChunk>::Make();
       if (!curr->next) throw std::runtime_error("UI Builder: chunk malloc failed");
-      curr->next->next = nullptr;
     }
-    curr = curr->next;
+    curr = curr->next.get();
   }
 
   UiBuilderElement *element = &curr->elements[elem_idx];
@@ -328,7 +320,7 @@ UiBuilderResult UiBuilder::Leak()
     assert(false && "Unclosed element somewhere");
   }
 
-  return result;
+  return std::move(result);
 }
 
 void PrintElement(UiBuilderElement *element, int indent)
@@ -378,11 +370,5 @@ auto UiBuilder::InsertGap(F32 w, F32 h) -> void
 void UiBuilder::Free()
 {
   result.strbuf.Destroy();
-  UiBuilderChunk *curr = result.chunks;
-  while (curr) {
-    UiBuilderChunk *next = curr->next;
-    free(curr);
-    curr = next;
-  }
-  result.chunks = nullptr;
+  result.chunks = Box<UiBuilderChunk>();
 }

@@ -1,3 +1,4 @@
+#include "Basics/Box.hpp"
 #pragma once
 
 #include "Basics/Math.hpp"
@@ -69,7 +70,7 @@ struct LayoutResultObj
 
 struct LayoutResult
 {
-  LayoutResultObj *results;
+  ArrayBox<LayoutResultObj> results;
   UZ count;
 };
 

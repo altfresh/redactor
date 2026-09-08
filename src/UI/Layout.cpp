@@ -212,7 +212,7 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
 
 void LayoutFitProportions(LayoutResultObj *obj)
 {
-  FlexDimension *dimensions = (FlexDimension *)calloc(ChildCount(obj->element), sizeof(FlexDimension));
+  ArrayBox<FlexDimension> dimensions = ArrayBox<FlexDimension>::Make(ChildCount(obj->element));
   UZ index = 0;
 
   F32 inner_width = obj->size.x.size - obj->element->padding_x * 2;
@@ -225,7 +225,7 @@ void LayoutFitProportions(LayoutResultObj *obj)
       dimensions[index++] = child->size.x;
     }
 
-    FitLayoutDimensions(dimensions, index, inner_width);
+    FitLayoutDimensions(dimensions.get(), index, inner_width);
 
     index = 0;
     for (LayoutResultObj *child = obj->child; child; child = child->next) {
@@ -239,7 +239,7 @@ void LayoutFitProportions(LayoutResultObj *obj)
       dimensions[index++] = child->size.y;
     }
 
-    FitLayoutDimensions(dimensions, index, inner_height);
+    FitLayoutDimensions(dimensions.get(), index, inner_height);
 
     index = 0;
     for (LayoutResultObj *child = obj->child; child; child = child->next) {
@@ -260,7 +260,7 @@ void LayoutFitProportions(LayoutResultObj *obj)
       FitLayoutDimensions(&child->size.x, 1, inner_width);
       dimensions[index++] = child->size.y;
     }
-    FitLayoutDimensions(dimensions, index, inner_height);
+    FitLayoutDimensions(dimensions.get(), index, inner_height);
     index = 0;
     for (LayoutResultObj *child = obj->child; child; child = child->next) {
       child->size.y = dimensions[index++];
@@ -268,7 +268,7 @@ void LayoutFitProportions(LayoutResultObj *obj)
     }
     break;
   }
-  free(dimensions);
+  
 }
 
 void LayoutPosition(LayoutResultObj *obj, FocusManager *focus, Vector2f offset)
@@ -359,7 +359,7 @@ void LayoutClip(LayoutResultObj *obj, Rect clip_rect, bool clipped)
 LayoutResult Layout(UiBuilderResult *builder_result, FocusManager *focus, F32 scale)
 {
   LayoutResult result = {};
-  result.results = (LayoutResultObj *)calloc(builder_result->element_count, sizeof(LayoutResultObj));
+  result.results = ArrayBox<LayoutResultObj>::Make(builder_result->element_count);
   LayoutResultObj *root = LayoutCalcAutoSize(&result, builder_result->root);
   root->size.x.size = root->size.x.min_size;
   root->size.y.size = root->size.y.min_size;

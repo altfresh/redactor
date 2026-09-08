@@ -53,3 +53,45 @@ struct Box {
     return Box<T>(mem);
   }
 };
+
+template <typename T>
+struct ArrayBox {
+  T* ptr;
+
+  ArrayBox() : ptr(nullptr) {}
+  explicit ArrayBox(T* p) : ptr(p) {}
+
+  ArrayBox(ArrayBox&& other) noexcept : ptr(other.ptr) {
+    other.ptr = nullptr;
+  }
+  
+  ArrayBox& operator=(ArrayBox&& other) noexcept {
+    if (this != &other) {
+      if (ptr) {
+        free(ptr);
+      }
+      ptr = other.ptr;
+      other.ptr = nullptr;
+    }
+    return *this;
+  }
+
+  ArrayBox(const ArrayBox&) = delete;
+  ArrayBox& operator=(const ArrayBox&) = delete;
+
+  ~ArrayBox() {
+    if (ptr) {
+      free(ptr);
+    }
+  }
+
+  T* get() const { return ptr; }
+  T& operator[](size_t index) const { return ptr[index]; }
+
+  operator bool() const { return ptr != nullptr; }
+
+  static ArrayBox<T> Make(size_t count) {
+    T* mem = (T*)calloc(count, sizeof(T));
+    return ArrayBox<T>(mem);
+  }
+};

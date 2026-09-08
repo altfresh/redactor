@@ -1,3 +1,4 @@
+#include "Basics/Box.hpp"
 #include "Redactor.hpp"
 #include "Ext/TreeSitterExtension.hpp"
 #include "Ext/UmkaExtension.hpp"
@@ -354,9 +355,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
       cJSON_AddStringToObject(root, "selectedText", "");
     }
 
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -382,9 +383,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
     }
 
     cJSON_AddItemToObject(root, "editors", editors_arr);
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -402,9 +403,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
     cJSON_AddItemToArray(folders_arr, cJSON_CreateString(ws.c_str()));
     cJSON_AddItemToObject(root, "workspaceFolders", folders_arr);
 
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -430,9 +431,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
     }
 
     cJSON_AddItemToObject(root, "diagnostics", diag_arr);
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -454,9 +455,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
       cJSON_AddStringToObject(root, "path", path.c_str());
     }
 
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -499,9 +500,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
       }
     }
 
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -523,9 +524,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
       cJSON_AddStringToObject(root, "path", path.c_str());
     }
 
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -544,9 +545,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
     cJSON_AddBoolToObject(root, "success", true);
     cJSON_AddNumberToObject(root, "closedCount", closed_count);
 
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -568,9 +569,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
 
     cJSON_AddItemToObject(root, "references", refs_arr);
     cJSON_AddBoolToObject(root, "success", true);
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -593,9 +594,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
 
     cJSON_AddItemToObject(root, "codeActions", actions_arr);
     cJSON_AddBoolToObject(root, "success", true);
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -614,9 +615,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
     }
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "success", requested);
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -636,9 +637,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
     }
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "success", requested);
-    char *str = cJSON_PrintUnformatted(root);
-    std::string result = str ? str : "{}";
-    if (str) free(str);
+    Box<char> str(cJSON_PrintUnformatted(root));
+    std::string result = str ? str.get() : "{}";
+    
     cJSON_Delete(root);
     return result;
   };
@@ -673,9 +674,9 @@ static void SetupClaudeBridge(Redactor &redactor) {
             cJSON_AddItemToArray(sigs_arr, s_obj);
           }
           cJSON_AddItemToObject(root, "signatures", sigs_arr);
-          char *str = cJSON_PrintUnformatted(root);
-          std::string result = str ? str : "{}";
-          if (str) free(str);
+          Box<char> str(cJSON_PrintUnformatted(root));
+          std::string result = str ? str.get() : "{}";
+          
           cJSON_Delete(root);
           return result;
         }
@@ -3062,7 +3063,7 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
   redactor.gfx.Render(gfx_buffer, &redactor.res.pack);
   gfx.Free();
   ui.Free();
-  free(layout_result.results);
+  
 
   if (!redactor.screenshot_and_exit_path.empty()) {
     SDL_Surface *surface = SDL_RenderReadPixels(redactor.sdl_renderer, NULL);

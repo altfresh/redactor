@@ -74,9 +74,9 @@ auto MsgQue::Peek(Packet &packet) -> bool
     SDL_UnlockMutex(this->mux);
     return false;
   }
-  Packet msg = this->packets.front();
+  Packet msg = std::move(this->packets.front());
   this->packets.pop();
-  packet = msg;
+  packet = std::move(msg);
   SDL_TryWaitSemaphore(this->sema);
   SDL_UnlockMutex(this->mux);
   return true;

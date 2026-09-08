@@ -1,3 +1,4 @@
+#include "Basics/Box.hpp"
 #pragma once
 
 #include "Basics/StrBuf.hpp"
@@ -72,12 +73,18 @@ struct UiBuilderElement
   U64 hash;
 };
 
-struct UiBuilderChunk;
+constexpr UZ UI_BUILDER_CHUNK_SIZE = 1024;
+
+struct UiBuilderChunk
+{
+  UiBuilderElement elements[UI_BUILDER_CHUNK_SIZE];
+  Box<UiBuilderChunk> next;
+};
 
 struct UiBuilderResult
 {
   UiBuilderElement *root;
-  UiBuilderChunk *chunks;
+  Box<UiBuilderChunk> chunks;
   UZ element_count;
   StrBuf strbuf;
 };
