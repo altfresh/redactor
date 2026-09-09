@@ -302,7 +302,10 @@ void PutDockNode(Redactor &redactor, UiBuilder &ui, DockNode *node)
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
       ui.SetColor(redactor.hl.GetOr(redactor.hl.Map("editor.background"), {0x222222FF}).color);
 
-      // If unsplit (root is a leaf), follow selected_editor; otherwise -1 means empty/home
+      if (redactor.dock.active_leaf_id == node->id) {
+        node->editor_index = (int)redactor.editor_controller.selected_editor;
+      }
+      
       int ei = node->editor_index >= 0
         ? node->editor_index
         : (redactor.dock.root.get() == node ? (int)redactor.editor_controller.selected_editor : -1);

@@ -2951,6 +2951,12 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
       int ei = (leaf && leaf->editor_index >= 0)
         ? leaf->editor_index
         : (leaf == redactor.dock.root.get() ? (int)redactor.editor_controller.selected_editor : -1);
+
+      if (redactor.focus.IsFocused(obj->element->hash)) {
+        redactor.dock.active_leaf_id = leaf_id;
+        if (ei >= 0) redactor.editor_controller.selected_editor = ei;
+      }
+
       Editor *editor = leaf ? redactor.editor_controller.GetEditorAt(ei) : nullptr;
       if (editor && !editor->is_home && !editor->is_settings) {
         editor->is_hovered = redactor.focus.IsHovered(obj->element->hash);
