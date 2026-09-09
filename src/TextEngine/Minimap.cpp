@@ -65,7 +65,17 @@ void DrawMinimap(
       }
     }
 
-    if (i >= (I32)lines.size()) continue;
+    if (i >= (I32)lines.size()) {
+      // No highlight data — draw with default text color
+      I32 len = (I32)buffer.lines[i].length;
+      if (len > 0) {
+        Rgba text_color = hl.GetOr(hl.Map("editor.text"), {0xEEEEEEFF}).color;
+        F32 seg_x = MINIMAP_PADDING;
+        F32 seg_w = Math::Min((F32)len * MINIMAP_CHAR_WIDTH, usable_width - seg_x);
+        gfx.AddRect(WithAlpha(text_color, 180), {minimap_rect.x + seg_x, line_y, seg_w, MINIMAP_LINE_HEIGHT});
+      }
+      continue;
+    }
 
     for (auto &seg : lines[i].segments) {
       I32 col_from = seg.range.from.column;

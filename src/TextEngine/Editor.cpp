@@ -119,7 +119,22 @@ auto _EdGetHighlights(Editor &editor) -> const std::vector<TextLine> &
     auto doc = _EdMakeDocInfo(editor);
     return editor.extension->GetHighlights(*editor.ext_state, doc);
   }
-  return editor.diff_segments;
+  if (editor.is_diff) return editor.diff_segments;
+
+  // Build plain text segments for files without syntax highlighting
+  Rgba text_color = editor.hl.GetOr(editor.hl.Map("editor.text"), {0xEEEEEEFF}).color;
+  editor.plain_segments.resize(editor.buffer.lines.size());
+  for (I32 i = 0; i < (I32)editor.buffer.lines.size(); i++) {
+    auto &tl = editor.plain_segments[i];
+    tl.style = TextLine::Style::DEFAULT;
+    I32 col_end = (I32)editor.buffer.lines[i].length;
+    if (col_end > 0) {
+      tl.segments = {{{{i, 0}, {i, col_end}}, text_color}};
+    } else {
+      tl.segments.clear();
+    }
+  }
+  return editor.plain_segments;
 }
 
 static

@@ -102,6 +102,7 @@ struct Editor
   HighlightScopes &hl;
   Rect cursor_rect;
   std::vector<TextLine> diff_segments;
+  std::vector<TextLine> plain_segments;
   bool is_diff=false;
   bool is_home=false;
   bool is_settings=false;
