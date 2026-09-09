@@ -54,5 +54,6 @@ namespace GitService
   auto Commit(std::string_view repo_root, std::string_view message) -> bool;
   auto SwitchBranch(std::string_view repo_root, std::string_view branch_name) -> bool;
   auto CreateBranch(std::string_view repo_root, std::string_view branch_name) -> bool;
+  auto GetCommitDiff(std::string_view repo_root, std::string_view hash) -> std::string;
   auto GetFileDiff(std::string_view repo_root, std::string_view rel_path, bool staged = false) -> std::string;
 };

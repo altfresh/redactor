@@ -182,6 +182,11 @@ auto GitService::CreateBranch(std::string_view repo_root, std::string_view branc
   return RunGitAction(repo_root, "branch \"" + std::string(branch_name) + "\"");
 }
 
+auto GitService::GetCommitDiff(std::string_view repo_root, std::string_view hash) -> std::string
+{
+  return RunGitCmd(repo_root, "show " + std::string(hash));
+}
+
 auto GitService::GetFileDiff(std::string_view repo_root, std::string_view rel_path, bool staged) -> std::string
 {
   std::string flag = staged ? "--staged " : "";

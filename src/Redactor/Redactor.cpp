@@ -1093,6 +1093,26 @@ void PutSidebarView(Redactor &redactor, UiBuilder &ui, SidebarViewKind view)
             ui.SetBorder(0, 0x444444FF, 0, 0);
             ui.BeginRow();
               ui.MediaText("font.ui", c.short_hash, 0xFFAA44FF);
+              ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+              if (Button(ui, "View")) {
+                std::string commit_diff = GitService::GetCommitDiff(repo_root, c.hash);
+                if (!commit_diff.empty()) {
+                  try {
+                    auto [buf, ds] = DiffVisualizeRaw(commit_diff);
+                    auto diff_ed = std::make_unique<Editor>(*redactor.lsp_service, redactor.hl, redactor.res.pack, redactor.ext_registry);
+                    diff_ed->is_diff = true;
+                    diff_ed->buffer = std::move(buf);
+                    diff_ed->diff_segments = ds;
+                    diff_ed->file_target.is_file = false;
+                    diff_ed->file_target.filename = "Commit " + c.short_hash;
+                    diff_ed->Focus();
+                    redactor.editor_controller.editors.push_back(std::move(diff_ed));
+                    redactor.editor_controller.selected_editor = redactor.editor_controller.editors.size() - 1;
+                  } catch (const std::exception &e) {
+                    redactor.error_view.Error("Commit Error", e.what());
+                  }
+                }
+              }
               ui.Spring(1);
               ui.MediaText("font.ui", c.date, 0x888888FF);
             ui.End();
