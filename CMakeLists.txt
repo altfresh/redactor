@@ -321,6 +321,7 @@ add_executable(unit_tests
   tests/test_raii.cpp
   tests/test_declarative_ui.cpp
   tests/test_vim_engine.cpp
+  tests/test_window_close.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp

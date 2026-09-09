@@ -961,6 +961,12 @@ RedactorWindow::~RedactorWindow()
   terminals.clear();
   terminal_ui = nullptr;
 
+  // Destroy resources that depend on the renderer before destroying it.
+  // ResourcePack frees SDL_Textures and TTF_Fonts, GfxBuffer frees its
+  // command array — all of which must happen while the renderer is alive.
+  res.Destroy();
+  gfx_buffer.Destroy();
+
   SDL_DestroyCursor(cursor_default);
   SDL_DestroyCursor(cursor_ew_resize);
   SDL_DestroyCursor(cursor_ns_resize);
