@@ -82,7 +82,7 @@ void test_extension_host_command_registration()
   assert(registered->category == "Format");
   assert(registered->default_shortcut == "Ctrl+Shift+P");
 
-  CommandContext dummy_ctx{ *(Redactor*)nullptr };
+  CommandContext dummy_ctx{ *(RedactorWindow*)nullptr };
   assert(registry.Execute("formatter.formatPro", dummy_ctx));
 }
 REGISTER_TEST(test_extension_host_command_registration);

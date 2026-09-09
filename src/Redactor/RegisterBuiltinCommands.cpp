@@ -129,7 +129,10 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "Ctrl+W",
     .execute = [](CommandContext &ctx) {
-      CloseTab(*ctx.window, ctx.window->app->editor_controller.selected_editor);
+      auto *leaf = ctx.window->dock.GetActiveLeaf();
+      if (leaf && leaf->editor_index >= 0) {
+        CloseTab(*ctx.window, leaf->editor_index);
+      }
       return true;
     }
   });
@@ -140,10 +143,10 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "File",
     .default_shortcut = "Ctrl+Q",
     .execute = [](CommandContext &ctx) {
-      if (ctx.window->app->editor_controller.IsDirty()) {
+      if (ctx.window->app->windows.size() <= 1 && ctx.window->app->editor_controller.IsDirty()) {
         ctx.window->unsaved.exit = true;
       } else {
-        ctx.window->app->quit = true;
+        ctx.window->pending_close = true;
       }
       return true;
     }
@@ -260,8 +263,6 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "Ctrl+\\",
     .execute = [](CommandContext &ctx) {
       auto &dock = ctx.window->dock;
-      auto *leaf = dock.FindNode(dock.active_leaf_id);
-      if (leaf) leaf->editor_index = (int)ctx.window->app->editor_controller.selected_editor;
       return dock.Split(dock.active_leaf_id, DockSplitDirection::HORIZONTAL);
     }
   });
@@ -273,8 +274,6 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "Ctrl+K Ctrl+\\",
     .execute = [](CommandContext &ctx) {
       auto &dock = ctx.window->dock;
-      auto *leaf = dock.FindNode(dock.active_leaf_id);
-      if (leaf) leaf->editor_index = (int)ctx.window->app->editor_controller.selected_editor;
       return dock.Split(dock.active_leaf_id, DockSplitDirection::VERTICAL);
     }
   });
@@ -404,7 +403,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
               diff_editor->is_dirty = false;
               diff_editor->Focus();
               ctx.window->app->editor_controller.editors.push_back(std::move(diff_editor));
-              ctx.window->app->editor_controller.selected_editor = ctx.window->app->editor_controller.editors.size() - 1;
+              EnsureEditorInTabs(*ctx.window, (int)ctx.window->app->editor_controller.editors.size() - 1);
             } catch (const std::exception &e) {
               ctx.window->error_view.Error("Diff Error", e.what());
             }
@@ -510,7 +509,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.redactor.GetEditor()) {
+      if (auto *ed = ctx.window->GetEditor()) {
         ed->RequestDeclaration();
         return true;
       }
@@ -523,7 +522,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "Ctrl+F12",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.redactor.GetEditor()) {
+      if (auto *ed = ctx.window->GetEditor()) {
         ed->RequestImplementation();
         return true;
       }
@@ -536,7 +535,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "LSP",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (auto *ed = ctx.redactor.GetEditor()) {
+      if (auto *ed = ctx.window->GetEditor()) {
         ed->RequestTypeDefinition();
         return true;
       }

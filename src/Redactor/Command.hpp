@@ -4,19 +4,12 @@
 #include <string>
 #include <string_view>
 
-struct Redactor;
 struct RedactorWindow;
 
-// Temporary compatibility wrapper
 struct CommandContext {
   RedactorWindow *window = nullptr;
 
   CommandContext(RedactorWindow &w) : window(&w) {}
-
-  // Temporary: stub for old Redactor-based code during transition
-  CommandContext(Redactor &) : window(nullptr) {
-    // Old Redactor is deprecated - commands should use RedactorWindow
-  }
 };
 
 struct Command {

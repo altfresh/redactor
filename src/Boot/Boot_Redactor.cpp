@@ -98,6 +98,19 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     }
   }
 
+  // Close windows that were marked for closing during this frame
+  for (auto it = app->windows.begin(); it != app->windows.end(); ) {
+    if ((*it)->pending_close) {
+      it = app->windows.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  if (app->windows.empty()) {
+    return SDL_APP_SUCCESS;
+  }
+
   return SDL_APP_CONTINUE;
 }
 

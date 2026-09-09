@@ -168,6 +168,8 @@ struct RedactorWindow
     bool exit = false;
   } unsaved;
 
+  bool pending_close = false;
+
   // Cursors
   SDL_Cursor *cursor_default = nullptr;
   SDL_Cursor *cursor_ew_resize = nullptr;
@@ -176,6 +178,7 @@ struct RedactorWindow
   SDL_Cursor *cursor_pointer = nullptr;
 
   CmdBuf cmd_buf;
+  GfxBuffer gfx_buffer = {};
 
   bool pending_focus_editor = false;
   std::string screenshot_and_exit_path;

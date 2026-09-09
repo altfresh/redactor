@@ -202,8 +202,8 @@ void RedactorWindow::UpdateSearchMatches()
   std::string_view query = this->search.buf.buf;
   if (query.empty()) return;
 
-  for (IZ l = 0; l < (IZ)editor->buffer.line_count; l++) {
-    std::string_view line_text(editor->buffer.lines[l].data, editor->buffer.lines[l].size);
+  for (IZ l = 0; l < (IZ)editor->buffer.lines.size(); l++) {
+    std::string_view line_text(editor->buffer.lines[l].data);
     size_t pos = 0;
     if (this->search.match_case) {
       while ((pos = line_text.find(query, pos)) != std::string_view::npos) {
@@ -652,7 +652,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   UiBuilderResult ui_result = ui.Leak();
   LayoutResult layout_result = Layout(&ui_result, &window.focus, window.scale);
 
-  GfxBuilder gfx = GfxBuilder::Begin();
+  GfxBuilder gfx = GfxBuilder::Begin(&window.gfx_buffer);
 
   for (UZ i = 0; i < layout_result.count; i++) {
     LayoutResultObj *obj = &layout_result.results[i];
@@ -695,7 +695,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
           if (editor->ghost_pending && (now_ticks - editor->last_edit_time >= (Uint64)window.app->config.llm.debounce_ms)) {
             editor->ghost_pending = false;
             I32 start_line = std::max(0, editor->cursor_a.line - 100);
-            I32 end_line = std::min((I32)editor->buffer.line_count - 1, editor->cursor_a.line + 50);
+            I32 end_line = std::min((I32)editor->buffer.lines.size() - 1, editor->cursor_a.line + 50);
 
             std::string prefix = editor->buffer.GetRange({BufferCurs{start_line, 0}, editor->cursor_a});
             std::string suffix = editor->buffer.GetRange({editor->cursor_a, BufferCurs{end_line, editor->buffer.LineLength(end_line)}});
@@ -771,7 +771,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       window.minimap.rect = obj->rect;
       auto editor = window.GetEditor();
       F32 line_height = TTF_GetFontSize(window.res.pack.GetFont("font.code")) * 1.5f;
-      F32 content_height = line_height * editor->buffer.line_count;
+      F32 content_height = line_height * editor->buffer.lines.size();
       static std::vector<TextLine> empty_lines;
       const auto &segments = [&]() -> const std::vector<TextLine>& {
         if (!editor->is_diff && editor->extension && editor->ext_state) {
@@ -802,11 +802,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   // Propagate leaf rects up to split nodes for divider hit-testing
   window.dock.PropagateRects();
 
-  GfxBuffer *gfx_buffer = gfx.End();
-  window.gfx.Render(gfx_buffer, &window.res.pack);
-  gfx.Free();
+  gfx.End();
+  window.gfx.Render(&window.gfx_buffer, &window.res.pack);
   ui.Free();
-  free(layout_result.results);
 
   if (!window.screenshot_and_exit_path.empty()) {
     SDL_Surface *surface = SDL_RenderReadPixels(window.sdl_renderer, NULL);
@@ -998,6 +996,15 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       this->settings_view.waiting_for_key = false;
       this->settings_view.editing_command_id.clear();
     }
+    return SDL_APP_CONTINUE;
+  }
+
+  if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+    if (this->app->windows.size() <= 1 && this->app->editor_controller.IsDirty()) {
+      this->unsaved.exit = true;
+      return SDL_APP_CONTINUE;
+    }
+    this->pending_close = true;
     return SDL_APP_CONTINUE;
   }
 
@@ -1328,11 +1335,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Q && event.key.mod & SDL_KMOD_CTRL) {
-    if (this->app->editor_controller.IsDirty()) {
+    if (this->app->windows.size() <= 1 && this->app->editor_controller.IsDirty()) {
       this->unsaved.exit = true;
     } else {
-      return SDL_APP_SUCCESS;
+      this->pending_close = true;
     }
+    return SDL_APP_CONTINUE;
   }
 
   if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
@@ -1788,7 +1796,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         F32 line_height =
           TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
         F32 content_height =
-          line_height * mm_editor->buffer.line_count;
+          line_height * mm_editor->buffer.lines.size();
 
         mm_editor->target_scroll = MinimapMapClick(
           this->minimap.rect,
@@ -1806,7 +1814,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       F32 line_height =
         TTF_GetFontSize(this->res.pack.GetFont("font.code")) * 1.5f;
       F32 content_height =
-        line_height * mm_editor->buffer.line_count;
+        line_height * mm_editor->buffer.lines.size();
 
       mm_editor->target_scroll = MinimapMapClick(
         this->minimap.rect,
@@ -1960,7 +1968,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
           for (const auto &ref : refs) {
             std::string line_snippet;
             if (ref.path == ed->file_target.filename) {
-              if (ref.line >= 0 && ref.line < (I64)ed->buffer.line_count) {
+              if (ref.line >= 0 && ref.line < (I64)ed->buffer.lines.size()) {
                 line_snippet = ed->buffer.lines[ref.line].data;
               }
             } else {
@@ -1968,7 +1976,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
               if (f.has_value()) {
                 Buffer temp_buf;
                 temp_buf.Insert({0, 0}, *f);
-                if (ref.line >= 0 && ref.line < (I64)temp_buf.line_count) {
+                if (ref.line >= 0 && ref.line < (I64)temp_buf.lines.size()) {
                   line_snippet = temp_buf.lines[ref.line].data;
                 }
               }

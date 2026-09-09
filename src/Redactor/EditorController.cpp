@@ -127,16 +127,3 @@ Editor* EditorController::GetEditorAt(int index)
     return editors[index].get();
   return nullptr;
 }
-
-// Temporary: for old Redactor.cpp compatibility during transition
-auto EditorController::GetEditor() -> Editor*
-{
-  if (selected_editor >= 0 && selected_editor < editors.size())
-    return editors[selected_editor].get();
-  return nullptr;
-}
-
-I64 EditorController::GetTabId() const
-{
-  return selected_editor;
-}

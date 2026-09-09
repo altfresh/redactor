@@ -154,8 +154,8 @@ void test_fuzzy_file_switcher()
   std::vector<std::string> files = {
     "src/TextEngine/Editor.cpp",
     "src/TextEngine/Editor.hpp",
-    "src/Redactor/Redactor.cpp",
-    "src/Redactor/Redactor.hpp",
+    "src/App/Config.cpp",
+    "src/App/Config.hpp",
     "src/Terminal/TerminalUI.cpp",
     "CMakeLists.txt",
     "README.md"
@@ -182,9 +182,9 @@ void test_fuzzy_file_switcher()
   assert(res_edcpp[0] == "src/TextEngine/Editor.cpp");
 
   // Multi-match
-  auto res_red = search("red");
-  assert(res_red.size() == 2);
-  assert(res_red[0] == "src/Redactor/Redactor.cpp");
-  assert(res_red[1] == "src/Redactor/Redactor.hpp");
+  auto res_conf = search("config");
+  assert(res_conf.size() == 2);
+  assert(res_conf[0] == "src/App/Config.cpp");
+  assert(res_conf[1] == "src/App/Config.hpp");
 }
 REGISTER_TEST(test_fuzzy_file_switcher);

@@ -1,8 +1,6 @@
 #include "CommandRegistry.cpp"
 #include "FileTree.cpp"
 #include "Config.cpp"
-// #include "Redactor.cpp"  // Temporarily disabled during transition to RedactorApp/RedactorWindow
-#include "Redactor_Stubs.cpp"  // Stub implementations for disabled Redactor methods
 #include "RedactorApp.cpp"
 #include "RedactorWindow.cpp"
 #include "RegisterBuiltinCommands.cpp"
@@ -23,7 +21,6 @@
 #include "SqliteView.cpp"
 #include "Redactor_Views.cpp"
 #include "ClaudeBridge.cpp"
-#include "Redactor_Events.cpp"
 #include "LlmService.cpp"
 #include "DockTree.cpp"
 #include "ContextRetriever.cpp"
