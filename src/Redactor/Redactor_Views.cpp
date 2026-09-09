@@ -222,10 +222,55 @@ void PutTitleBar(Redactor &redactor, UiBuilder &ui)
           OpenFolderDialog(redactor);
         }
 
-        ui.BeginRow();
-          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-          ui.SetPadding(10, 10);
-        ui.End();
+        IZ tab_closed=-1;
+        {
+          TabView tab_view{ui, &redactor.hl};
+
+          IZ i=0;
+          for (auto &editor : redactor.editor_controller.editors) {
+            std::string title = "<scratch>";
+            FileIconInfo icon_info = {"img.icons.open_empty", 0xAAAAAAFF};
+            if (editor->is_home) {
+              title = "Home";
+              icon_info = {"img.logo", 0xFFFFFFFF};
+            } else if (editor->is_settings) {
+              title = "Settings";
+              icon_info = {"img.icons.info", 0xFFFFFFFF};
+            } else if (editor->file_target.is_file) {
+              title = FS::GetFileName(editor->file_target.filename);
+              icon_info = GetFileIcon(title, false, false);
+            }
+            if (editor->is_dirty) {
+              title += "*";
+            }
+
+            switch (tab_view.Put(title, i==redactor.editor_controller.selected_editor, icon_info.icon_id, icon_info.color)) {
+              case TabView::Action::SELECT:
+                redactor.editor_controller.selected_editor = i;
+                {
+                  auto leaves = redactor.dock.GetAllLeaves();
+                  for (auto *leaf : leaves) {
+                    if (leaf->editor_index == (int)i) {
+                      redactor.dock.active_leaf_id = leaf->id;
+                      break;
+                    }
+                  }
+                }
+                break;
+              case TabView::Action::CLOSE:
+                tab_closed=i;
+                break;
+              default:
+                break;
+            }
+            i++;
+          }
+        }
+
+        if (tab_closed != -1) {
+          CloseTab(redactor, tab_closed);
+        }
+
         const char *SIDEBAR_ICON = redactor.layout.show_sidebar
           ? "img.icons.sidebar.on"
           : "img.icons.sidebar.off";
@@ -260,61 +305,25 @@ void PutDockNode(Redactor &redactor, UiBuilder &ui, DockNode *node)
   if (!node) return;
 
   if (node->IsLeaf()) {
-    ui.BeginColumn();
+    std::string leaf_id = "editor_" + std::to_string(node->id);
+    ui.BeginRow();
+      ui.SetID(leaf_id);
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
       ui.SetColor(redactor.hl.GetOr(redactor.hl.Map("editor.background"), {0x222222FF}).color);
 
       if (redactor.dock.active_leaf_id == node->id) {
         node->editor_index = (int)redactor.editor_controller.selected_editor;
       }
-
-      // Per-pane Tab Bar
-      ui.BeginRow();
-        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-        ui.SetColor(0x181818FF); // darker background for tab bar
-        TabView tab_view{ui, &redactor.hl};
-        IZ i = 0;
-        IZ tab_closed = -1;
-        for (auto &editor : redactor.editor_controller.editors) {
-          std::string title = "<scratch>";
-          FileIconInfo icon_info = {"img.icons.open_empty", 0xAAAAAAFF};
-          if (editor->is_home) title = "Home";
-          else if (editor->is_settings) title = "Settings";
-          else if (editor->file_target.is_file) {
-            title = FS::GetFileName(editor->file_target.filename);
-            icon_info = GetFileIcon(title, false, false);
-          }
-          if (editor->is_dirty) title += "*";
-
-          switch (tab_view.Put(title, i == node->editor_index, icon_info.icon_id, icon_info.color)) {
-            case TabView::Action::SELECT:
-              node->editor_index = i;
-              redactor.editor_controller.selected_editor = i;
-              redactor.dock.active_leaf_id = node->id;
-              break;
-            case TabView::Action::CLOSE: tab_closed = i; break;
-            default: break;
-          }
-          i++;
-        }
-      ui.End();
-      if (tab_closed >= 0) CloseTab(redactor, tab_closed);
       
       int ei = node->editor_index >= 0
         ? node->editor_index
         : (redactor.dock.root.get() == node ? (int)redactor.editor_controller.selected_editor : -1);
-
-      std::string leaf_id = "editor_" + std::to_string(node->id);
-      ui.BeginRow();
-        ui.SetID(leaf_id);
-        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-        Editor *editor = redactor.editor_controller.GetEditorAt(ei);
-        if (!editor || editor->is_home) {
-          redactor.home_view.Draw(redactor, ui);
-        } else if (editor->is_settings) {
-          redactor.settings_view.Draw(redactor, ui);
-        }
-      ui.End();
+      Editor *editor = redactor.editor_controller.GetEditorAt(ei);
+      if (!editor || editor->is_home) {
+        redactor.home_view.Draw(redactor, ui);
+      } else if (editor->is_settings) {
+        redactor.settings_view.Draw(redactor, ui);
+      }
     ui.End();
     return;
   }
