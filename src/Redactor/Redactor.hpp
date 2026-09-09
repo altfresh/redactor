@@ -107,6 +107,7 @@ struct Redactor
   Uint64 last_autosave_time = 0;
 
   GfxRenderer gfx;
+  GfxBuffer persistent_gfx_buffer = {};
   ResLoader res;
 
   FocusManager focus;

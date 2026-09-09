@@ -8,20 +8,22 @@
 
 #define INITIAL_BUFFER_SIZE (1<<16)
 
-static GfxBuffer CreateGraphicsBuffer()
+void GfxBuffer::Reset()
 {
-  GfxBuffer buffer = {};
-  buffer.commands = (GfxCmd *)calloc(INITIAL_BUFFER_SIZE, sizeof(GfxCmd));
-  buffer.size = 0;
-  buffer.capacity = INITIAL_BUFFER_SIZE;
-  buffer.text_buffer = StrBuf::Create(INITIAL_BUFFER_SIZE);
-  return buffer;
+  if (!commands) {
+    commands = (GfxCmd *)calloc(INITIAL_BUFFER_SIZE, sizeof(GfxCmd));
+    capacity = INITIAL_BUFFER_SIZE;
+    text_buffer = StrBuf::Create(INITIAL_BUFFER_SIZE);
+  }
+  size = 0;
+  text_buffer.Reset();
 }
 
-static void FreeGraphicsBuffer(GfxBuffer *buffer)
+void GfxBuffer::Destroy()
 {
-  free(buffer->commands);
-  buffer->text_buffer.Destroy();
+  free(commands);
+  commands = nullptr;
+  text_buffer.Destroy();
 }
 
 static void AddGraphicsCommand(GfxBuffer *buffer, GfxCmd command)
@@ -35,21 +37,16 @@ static void AddGraphicsCommand(GfxBuffer *buffer, GfxCmd command)
   buffer->commands[buffer->size++] = command;
 }
 
-GfxBuilder GfxBuilder::Begin()
+GfxBuilder GfxBuilder::Begin(GfxBuffer *buffer)
 {
   GfxBuilder builder = {};
-  builder.buffer = CreateGraphicsBuffer();
+  builder.buffer = buffer;
+  builder.buffer->Reset();
   return builder;
 }
 
-GfxBuffer *GfxBuilder::End()
+void GfxBuilder::End()
 {
-  return &buffer;
-}
-
-void GfxBuilder::Free()
-{
-  FreeGraphicsBuffer(&buffer);
 }
 
 void GfxBuilder::AddText(std::string_view font, std::string_view text, Rgba color, Rect rect)
@@ -58,9 +55,9 @@ void GfxBuilder::AddText(std::string_view font, std::string_view text, Rgba colo
   cmd.type = GfxCmd::Type::TEXT;
   cmd.color = color;
   cmd.rect = rect;
-  cmd.text = buffer.text_buffer.AddStr(text);
-  cmd.resource_path = buffer.text_buffer.AddStr(font);
-  AddGraphicsCommand(&buffer, cmd);
+  cmd.text = buffer->text_buffer.AddStr(text);
+  cmd.resource_path = buffer->text_buffer.AddStr(font);
+  AddGraphicsCommand(buffer, cmd);
 }
 
 void GfxBuilder::AddRect(Rgba color, Rect rect)
@@ -69,7 +66,7 @@ void GfxBuilder::AddRect(Rgba color, Rect rect)
   command.type = GfxCmd::Type::RECT;
   command.color = color;
   command.rect = rect;
-  AddGraphicsCommand(&buffer, command);
+  AddGraphicsCommand(buffer, command);
 }
 
 void GfxBuilder::AddRectLine(Rgba color, Rect rect)
@@ -78,7 +75,7 @@ void GfxBuilder::AddRectLine(Rgba color, Rect rect)
   command.type = GfxCmd::Type::RECT_LINE;
   command.color = color;
   command.rect = rect;
-  AddGraphicsCommand(&buffer, command);
+  AddGraphicsCommand(buffer, command);
 }
 
 void GfxBuilder::AddImage(std::string_view resource_path, Rect dest_rect, Rgba color)
@@ -87,8 +84,8 @@ void GfxBuilder::AddImage(std::string_view resource_path, Rect dest_rect, Rgba c
   command.type = GfxCmd::Type::IMAGE;
   command.color = color;
   command.rect = dest_rect;
-  command.resource_path = buffer.text_buffer.AddStr(resource_path);
-  AddGraphicsCommand(&buffer, command);
+  command.resource_path = buffer->text_buffer.AddStr(resource_path);
+  AddGraphicsCommand(buffer, command);
 }
 
 void GfxBuilder::BeginClip(Rect rect)
@@ -96,14 +93,14 @@ void GfxBuilder::BeginClip(Rect rect)
   GfxCmd command = {};
   command.type = GfxCmd::Type::CLIP;
   command.rect = rect;
-  AddGraphicsCommand(&buffer, command);
+  AddGraphicsCommand(buffer, command);
 }
 
 void GfxBuilder::EndClip()
 {
   GfxCmd command = {};
   command.type = GfxCmd::Type::UNCLIP;
-  AddGraphicsCommand(&buffer, command);
+  AddGraphicsCommand(buffer, command);
 }
 
 GfxRenderer GfxRenderer::Create(SDL_Renderer *sdl_renderer, SDL_Window *window, TTF_TextEngine *text_engine)

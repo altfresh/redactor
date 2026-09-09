@@ -1991,6 +1991,7 @@ Redactor::~Redactor()
   SDL_DestroyCursor(cursor_text);
   SDL_DestroyCursor(cursor_pointer);
 
+  this->persistent_gfx_buffer.Destroy();
   SDL_DestroyRenderer(sdl_renderer);
   SDL_DestroyWindow(sdl_window);
 }
@@ -2910,7 +2911,7 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
   UiBuilderResult ui_result = ui.Leak();
   LayoutResult layout_result = Layout(&ui_result, &redactor.focus, redactor.scale);
 
-  GfxBuilder gfx = GfxBuilder::Begin();
+  GfxBuilder gfx = GfxBuilder::Begin(&redactor.persistent_gfx_buffer);
 
   for (UZ i = 0; i < layout_result.count; i++) {
     LayoutResultObj *obj = &layout_result.results[i];
@@ -3059,9 +3060,9 @@ static void RenderFrame(Redactor &redactor, UiBuilder &ui)
   // Propagate leaf rects up to split nodes for divider hit-testing
   redactor.dock.PropagateRects();
 
-  GfxBuffer *gfx_buffer = gfx.End();
-  redactor.gfx.Render(gfx_buffer, &redactor.res.pack);
-  gfx.Free();
+  gfx.End();
+  redactor.gfx.Render(&redactor.persistent_gfx_buffer, &redactor.res.pack);
+  
   ui.Free();
   
 

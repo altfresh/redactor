@@ -31,15 +31,17 @@ struct GfxBuffer
   GfxCmd *commands;
   UZ size;
   UZ capacity;
+
+  void Reset();
+  void Destroy();
 };
 
 struct GfxBuilder
 {
-  GfxBuffer buffer;
+  GfxBuffer *buffer;
 
-  static GfxBuilder Begin();
-  GfxBuffer *End();
-  void Free();
+  static GfxBuilder Begin(GfxBuffer *buffer);
+  void End();
 
   void AddText(std::string_view font, std::string_view text, Rgba color, Rect rect);
   void AddRect(Rgba color, Rect rect);
