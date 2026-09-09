@@ -144,7 +144,7 @@ void ResLoader::Load(SDL_Renderer *renderer)
 }
 
 ResourcePack::ResourcePack(ResourcePack &&other) noexcept
-  : str_buf(other.str_buf), files(std::move(other.files))
+  : str_buf(std::move(other.str_buf)), files(std::move(other.files))
 {
   other.str_buf.data = nullptr;
   other.str_buf.size = 0;
@@ -157,7 +157,7 @@ ResourcePack &ResourcePack::operator=(ResourcePack &&other) noexcept
     if (str_buf.data) {
       str_buf.Destroy();
     }
-    str_buf = other.str_buf;
+    str_buf = std::move(other.str_buf);
     files = std::move(other.files);
     other.str_buf.data = nullptr;
     other.str_buf.size = 0;
