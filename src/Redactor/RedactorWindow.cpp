@@ -35,6 +35,18 @@ namespace {
   };
 }
 
+static void EnsureEditorInTabs(RedactorWindow &window, int editor_index)
+{
+  if (editor_index < 0) return;
+  if (std::find(window.open_tabs.begin(), window.open_tabs.end(), editor_index) == window.open_tabs.end()) {
+    window.open_tabs.push_back(editor_index);
+  }
+  DockNode *leaf = window.dock.GetActiveLeaf();
+  if (leaf) {
+    leaf->editor_index = editor_index;
+  }
+}
+
 static void OpenFile(RedactorWindow &window, std::string_view file)
 {
   window.open_file_que.Send({(U8*)file.data(), file.size()});
@@ -121,14 +133,24 @@ static void TryOpenFile(RedactorWindow &window, std::string_view fname)
     window.app->editor_controller.OpenPath(*window.app->lsp_service, window.app->hl, std::string(fname));
   }
 
-  // Update dock tree to point to the newly opened editor
+  int editor_index = -1;
   size_t editor_count_after = window.app->editor_controller.editors.size();
+
   if (editor_count_after > editor_count_before) {
-    // New editor was created at index (size - 1)
-    DockNode *leaf = window.dock.GetActiveLeaf();
-    if (leaf) {
-      leaf->editor_index = (int)(editor_count_after - 1);
+    // New editor was created at the end
+    editor_index = (int)(editor_count_after - 1);
+  } else {
+    // Existing editor was reused - find the one OpenPath focused
+    for (int i = 0; i < (int)editor_count_after; i++) {
+      if (window.app->editor_controller.editors[i]->is_focus_request) {
+        editor_index = i;
+        break;
+      }
     }
+  }
+
+  if (editor_index >= 0) {
+    EnsureEditorInTabs(window, editor_index);
   }
 }
 
@@ -561,13 +583,37 @@ static void OpenFolderDialog(RedactorWindow &window)
 #endif
 }
 
+// Close editor at index i and adjust all windows' open_tabs and dock trees
+static void ForceCloseTab(RedactorWindow &window, IZ i)
+{
+  window.app->editor_controller.CloseTab(i);
+
+  // Adjust open_tabs and dock trees across all windows after index shift
+  for (auto &win : window.app->windows) {
+    auto &tabs = win->open_tabs;
+    tabs.erase(std::remove(tabs.begin(), tabs.end(), (int)i), tabs.end());
+    for (auto &tab_idx : tabs) {
+      if (tab_idx > (int)i) tab_idx--;
+    }
+
+    auto leaves = win->dock.GetAllLeaves();
+    for (auto *leaf : leaves) {
+      if (leaf->editor_index == (int)i) {
+        leaf->editor_index = tabs.empty() ? -1 : tabs.back();
+      } else if (leaf->editor_index > (int)i) {
+        leaf->editor_index--;
+      }
+    }
+  }
+}
+
 static void CloseTab(RedactorWindow &window, IZ i)
 {
   if (window.app->editor_controller.IsDirty(i)) {
     window.unsaved.changes = true;
     window.unsaved.file_index = i;
   } else {
-    window.app->editor_controller.CloseTab(i);
+    ForceCloseTab(window, i);
   }
 }
 
@@ -879,15 +925,16 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
 
   // Open home view as initial view
   this->app->editor_controller.OpenHome(*this->app->lsp_service, this->app->hl);
-  Doctor::LogInfo("After OpenHome: %zu editors", this->app->editor_controller.editors.size());
 
-  // Connect the dock tree root to the first editor (home view)
-  if (this->dock.root && !this->app->editor_controller.editors.empty()) {
-    this->dock.root->editor_index = 0;
-    Doctor::LogInfo("Connected dock root to editor 0");
-  } else {
-    Doctor::LogError("Failed to connect dock: root=%p, editors=%zu",
-                     (void*)this->dock.root.get(), this->app->editor_controller.editors.size());
+  // Find the home editor and add it to this window's tabs
+  for (int i = 0; i < (int)this->app->editor_controller.editors.size(); i++) {
+    if (this->app->editor_controller.editors[i]->is_home) {
+      this->open_tabs.push_back(i);
+      if (this->dock.root) {
+        this->dock.root->editor_index = i;
+      }
+      break;
+    }
   }
 
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
@@ -1322,18 +1369,20 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     return SDL_APP_CONTINUE;
   }
 
-  // Tab navigation - cycle through tabs in the active dock leaf
+  // Tab navigation - cycle through this window's open tabs
   if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_PAGEDOWN || event.key.key == SDLK_TAB) && (event.key.mod & SDL_KMOD_CTRL)) {
     DockNode *leaf = this->dock.GetActiveLeaf();
-    if (leaf && !this->app->editor_controller.editors.empty()) {
-      IZ num_editors = this->app->editor_controller.editors.size();
+    if (leaf && !this->open_tabs.empty()) {
+      // Find current tab position in open_tabs
+      auto it = std::find(this->open_tabs.begin(), this->open_tabs.end(), leaf->editor_index);
+      int pos = (it != this->open_tabs.end()) ? (int)(it - this->open_tabs.begin()) : 0;
+      int count = (int)this->open_tabs.size();
       if (event.key.mod & SDL_KMOD_SHIFT) {
-        leaf->editor_index = (leaf->editor_index > 0)
-          ? leaf->editor_index - 1
-          : num_editors - 1;
+        pos = (pos > 0) ? pos - 1 : count - 1;
       } else {
-        leaf->editor_index = (leaf->editor_index + 1) % num_editors;
+        pos = (pos + 1) % count;
       }
+      leaf->editor_index = this->open_tabs[pos];
     }
   }
 
@@ -1893,7 +1942,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
         lsp->definition = std::nullopt;
         if (!def.path.empty()) {
           this->PushNavLocation();
-          this->app->editor_controller.OpenPath(*this->app->lsp_service, this->app->hl, def.path);
+          TryOpenFile(*this, def.path);
           if (auto *new_ed = this->GetEditor()) {
             new_ed->cursor_a = { (int)def.line, (int)def.column };
             new_ed->cursor_b = new_ed->cursor_a;
@@ -2128,7 +2177,7 @@ void RedactorWindow::NavigateBack()
   NavLocation target = nav_back_stack.back();
   nav_back_stack.pop_back();
 
-  this->app->editor_controller.OpenPath(*this->app->lsp_service, this->app->hl, target.path);
+  TryOpenFile(*this, target.path);
   if (auto *ed = this->GetEditor()) {
     ed->cursor_a = target.cursor;
     ed->cursor_b = target.cursor;
@@ -2149,7 +2198,7 @@ void RedactorWindow::NavigateForward()
   NavLocation target = nav_forward_stack.back();
   nav_forward_stack.pop_back();
 
-  this->app->editor_controller.OpenPath(*this->app->lsp_service, this->app->hl, target.path);
+  TryOpenFile(*this, target.path);
   if (auto *ed = this->GetEditor()) {
     ed->cursor_a = target.cursor;
     ed->cursor_b = target.cursor;

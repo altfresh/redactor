@@ -50,6 +50,9 @@ struct RedactorWindow
   DockTree dock;
   SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
 
+  // Per-window tab tracking (indices into EditorController::editors)
+  std::vector<int> open_tabs;
+
   // Views
   ShortcutView shortcut_view;
   HomeView home_view;

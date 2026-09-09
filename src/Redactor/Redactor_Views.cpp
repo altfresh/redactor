@@ -2301,8 +2301,10 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           DockNode *active_leaf = window.dock.GetActiveLeaf();
           int active_editor_index = active_leaf ? active_leaf->editor_index : -1;
 
-          IZ i=0;
-          for (auto &editor : window.app->editor_controller.editors) {
+          for (int editor_index : window.open_tabs) {
+            if (editor_index < 0 || editor_index >= (int)window.app->editor_controller.editors.size()) continue;
+            auto &editor = window.app->editor_controller.editors[editor_index];
+
             std::string title = "<scratch>";
             FileIconInfo icon_info = {"img.icons.open_empty", 0xAAAAAAFF};
             if (editor->is_home) {
@@ -2319,23 +2321,21 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
               title += "*";
             }
 
-            // Use dock tree's active editor, not global selected_editor
-            bool is_selected = (i == active_editor_index);
+            bool is_selected = (editor_index == active_editor_index);
             auto action = tab_view.Put(title, is_selected, icon_info.icon_id, icon_info.color);
 
             switch (action) {
               case TabView::Action::SELECT:
                 if (active_leaf) {
-                  active_leaf->editor_index = i;
+                  active_leaf->editor_index = editor_index;
                 }
                 break;
               case TabView::Action::CLOSE:
-                tab_closed=i;
+                tab_closed=editor_index;
                 break;
               default:
                 break;
             }
-            i++;
           }
         }
 
@@ -2856,7 +2856,7 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
           auto &ed = window.app->editor_controller.editors[window.unsaved.file_index];
           window.app->crash_recovery.ClearBuffer(ed->file_target.filename);
         }
-        window.app->editor_controller.CloseTab(window.unsaved.file_index);
+        ForceCloseTab(window, window.unsaved.file_index);
         window.unsaved.file_index=0;
         window.unsaved.changes = false;
         break;

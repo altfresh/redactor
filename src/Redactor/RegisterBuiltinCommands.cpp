@@ -78,6 +78,10 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
       ctx.window->app->editor_controller.OpenHome(*ctx.window->app->lsp_service, ctx.window->app->hl);
+      auto &editors = ctx.window->app->editor_controller.editors;
+      for (int i = 0; i < (int)editors.size(); i++) {
+        if (editors[i]->is_home) { EnsureEditorInTabs(*ctx.window, i); break; }
+      }
       return true;
     }
   });
@@ -89,6 +93,10 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
       ctx.window->app->editor_controller.OpenSettings(*ctx.window->app->lsp_service, ctx.window->app->hl);
+      auto &editors = ctx.window->app->editor_controller.editors;
+      for (int i = 0; i < (int)editors.size(); i++) {
+        if (editors[i]->is_settings) { EnsureEditorInTabs(*ctx.window, i); break; }
+      }
       return true;
     }
   });
