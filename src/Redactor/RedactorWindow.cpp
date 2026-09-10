@@ -2188,14 +2188,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 auto RedactorWindow::GetEditor() -> Editor*
 {
   DockNode *leaf = this->dock.GetActiveLeaf();
-  if (!leaf) {
-    Doctor::LogError("GetEditor: no active leaf found");
-    return nullptr;
-  }
-  if (leaf->editor_index < 0) {
-    Doctor::LogError("GetEditor: leaf->editor_index=%d (no editor assigned)", leaf->editor_index);
-    return nullptr;
-  }
+  if (!leaf) return nullptr;
+  if (leaf->editor_index < 0) return nullptr;
   return this->app->editor_controller.GetEditorAt(leaf->editor_index);
 }
 

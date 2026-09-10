@@ -1018,14 +1018,15 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
 {
   if (!window.tab_drag.dragging) return;
 
-  // Physical pixel coords for drop zone comparison
-  F32 phys_mx = (F32)window.focus.mouse_x;
-  // Logical coords for UI positioning (SetPadding operates in logical space)
-  F32 log_mx = (F32)window.focus.mouse_x / window.scale;
-  F32 log_my = (F32)window.focus.mouse_y / window.scale;
+  int win_w, win_h;
+  SDL_GetWindowSize(window.sdl_window, &win_w, &win_h);
 
-  // Drop indicator line in tab bar
-  if (!window.tab_drag.drop_zones.empty()) {
+  F32 phys_mx = (F32)window.focus.mouse_x;
+  F32 phys_my = (F32)window.focus.mouse_y;
+  bool mouse_in_window = phys_mx >= 0 && phys_mx < win_w && phys_my >= 0 && phys_my < win_h;
+
+  // Drop indicator line — only when mouse is within this window (within-window reorder)
+  if (mouse_in_window && !window.tab_drag.drop_zones.empty()) {
     int insert_pos = (int)window.tab_drag.drop_zones.size();
     for (int z = 0; z < (int)window.tab_drag.drop_zones.size(); z++) {
       if (phys_mx < window.tab_drag.drop_zones[z].center_x) {
@@ -1034,7 +1035,6 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
       }
     }
 
-    // Find indicator x position from drop zone rects (physical pixels)
     F32 indicator_x = 0;
     auto &zones = window.tab_drag.drop_zones;
     if (insert_pos < (int)zones.size()) {
@@ -1061,7 +1061,6 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
       indicator_x = last ? (last->rect.x + last->rect.w) : last_cx;
     }
 
-    // Convert physical indicator_x to logical for SetPadding
     ui.BeginScreen();
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
       ui.SetPadding(indicator_x / window.scale - 1, 2);
@@ -1072,13 +1071,26 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
     ui.End();
   }
 
-  // Floating tooltip near cursor
+  // Floating tooltip — clamp to window edge so it stays visible during cross-window drag
+  F32 log_win_w = (F32)win_w / window.scale;
+  F32 log_win_h = (F32)win_h / window.scale;
+  F32 tip_x = phys_mx / window.scale + 12;
+  F32 tip_y = phys_my / window.scale + 12;
+  // Clamp tooltip to stay within window bounds
+  if (tip_x < 4) tip_x = 4;
+  if (tip_y < 4) tip_y = 4;
+  if (tip_x > log_win_w - 100) tip_x = log_win_w - 100;
+  if (tip_y > log_win_h - 30) tip_y = log_win_h - 30;
+
+  Rgba tooltip_bg = mouse_in_window ? (Rgba)0x333333EE : (Rgba)0x224466EE;
+  Rgba tooltip_border = mouse_in_window ? (Rgba)0x666666FF : (Rgba)0x4488FFFF;
+
   ui.BeginScreen();
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-    ui.SetPadding(log_mx + 12, log_my + 12);
+    ui.SetPadding(tip_x, tip_y);
     ui.BeginRow();
-      ui.SetColor(0x333333EE);
-      ui.SetBorder(0x666666FF);
+      ui.SetColor(tooltip_bg);
+      ui.SetBorder(tooltip_border);
       ui.SetPadding(6, 4);
       Rgba text_c = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
       ui.MediaText("font.ui", window.tab_drag.title, text_c);
