@@ -14,6 +14,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
   setlocale(LC_ALL, "en_US.UTF-8");
   SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "1");
+  SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
   Doctor::Init();
 
   *appstate = new RedactorApp({argv, (UZ)argc});
@@ -63,17 +64,10 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
       }
     }
   } else if (event->type == SDL_EVENT_QUIT) {
-    // On Linux, closing a window can generate both WINDOW_CLOSE_REQUESTED
-    // and QUIT. If a window is already being closed (pending_close), the
-    // QUIT is a platform side-effect — ignore it. The iterate loop handles
-    // app termination when windows.empty().
-    bool any_closing = false;
-    for (auto &w : app->windows) {
-      if (w->pending_close) { any_closing = true; break; }
-    }
-    if (!any_closing) {
-      app->quit = true;
-    }
+    // Genuine quit (SIGTERM, platform quit menu, etc.)
+    // SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE is disabled — we handle
+    // last-window termination ourselves via windows.empty() in iterate.
+    app->quit = true;
   } else if (event->type == SDL_EVENT_DROP_FILE) {
     // Drop file - route to window with mouse focus
     SDL_Window *focused = SDL_GetMouseFocus();
