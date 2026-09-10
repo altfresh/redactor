@@ -9,12 +9,14 @@ struct TabView
   enum class Action {
     NONE,
     SELECT,
-    CLOSE
+    CLOSE,
+    DRAG_BEGIN
   };
 
   UiBuilder &ui;
   const HighlightScopes *hl = nullptr;
   IZ i=0;
+  U64 last_hash = 0;
 
   TabView(UiBuilder &ui, const HighlightScopes *hl = nullptr);
   Action Put(std::string_view title, bool selected);

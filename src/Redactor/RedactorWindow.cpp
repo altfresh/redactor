@@ -47,6 +47,45 @@ static void EnsureEditorInTabs(RedactorWindow &window, int editor_index)
   }
 }
 
+static void ReorderTab(RedactorWindow &window, int from_pos, int to_pos)
+{
+  auto &tabs = window.open_tabs;
+  if (from_pos == to_pos || from_pos < 0 || to_pos < 0 ||
+      from_pos >= (int)tabs.size() || to_pos > (int)tabs.size()) return;
+  int editor_idx = tabs[from_pos];
+  tabs.erase(tabs.begin() + from_pos);
+  if (to_pos > from_pos) to_pos--;
+  tabs.insert(tabs.begin() + to_pos, editor_idx);
+}
+
+static void TransferTab(RedactorWindow &source, RedactorWindow &target, int editor_index)
+{
+  auto &src_tabs = source.open_tabs;
+  src_tabs.erase(std::remove(src_tabs.begin(), src_tabs.end(), editor_index), src_tabs.end());
+
+  auto *src_leaf = source.dock.GetActiveLeaf();
+  if (src_leaf && src_leaf->editor_index == editor_index) {
+    src_leaf->editor_index = src_tabs.empty() ? -1 : src_tabs.back();
+  }
+
+  EnsureEditorInTabs(target, editor_index);
+}
+
+static void TearOffTab(RedactorWindow &source, int editor_index, int global_x, int global_y)
+{
+  auto &src_tabs = source.open_tabs;
+  src_tabs.erase(std::remove(src_tabs.begin(), src_tabs.end(), editor_index), src_tabs.end());
+
+  auto *src_leaf = source.dock.GetActiveLeaf();
+  if (src_leaf && src_leaf->editor_index == editor_index) {
+    src_leaf->editor_index = src_tabs.empty() ? -1 : src_tabs.back();
+  }
+
+  RedactorWindow *new_win = source.app->CreateWindow("Redactor", 1280, 720);
+  SDL_SetWindowPosition(new_win->sdl_window, global_x - 100, global_y - 30);
+  EnsureEditorInTabs(*new_win, editor_index);
+}
+
 static void OpenFile(RedactorWindow &window, std::string_view file)
 {
   window.open_file_que.Send({(U8*)file.data(), file.size()});
@@ -1005,6 +1044,16 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     return SDL_APP_CONTINUE;
   }
 
+  // Cancel tab drag on Escape
+  if ((this->tab_drag.dragging || this->tab_drag.pending) &&
+      event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+    if (this->tab_drag.dragging) {
+      SDL_CaptureMouse(false);
+    }
+    this->tab_drag = {};
+    return SDL_APP_CONTINUE;
+  }
+
   if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
     if (this->app->windows.size() <= 1 && this->app->editor_controller.IsDirty()) {
       this->unsaved.exit = true;
@@ -1178,6 +1227,37 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
+    // Tab drag resolution — must run before EventMouseUp
+    if (this->tab_drag.dragging) {
+      SDL_CaptureMouse(false);
+
+      float gx, gy;
+      SDL_GetGlobalMouseState(&gx, &gy);
+      RedactorWindow *target = this->app->FindWindowAtGlobal(gx, gy);
+
+      if (target == this) {
+        // Within-window reorder: compute drop position from drop zones
+        F32 mx = (F32)this->focus.mouse_x / this->scale;
+        int drop_pos = (int)this->tab_drag.drop_zones.size();
+        for (int z = 0; z < (int)this->tab_drag.drop_zones.size(); z++) {
+          if (mx < this->tab_drag.drop_zones[z].center_x) {
+            drop_pos = z;
+            break;
+          }
+        }
+        ReorderTab(*this, this->tab_drag.source_position, drop_pos);
+      } else if (target != nullptr) {
+        TransferTab(*this, *target, this->tab_drag.editor_index);
+      } else {
+        TearOffTab(*this, this->tab_drag.editor_index, (int)gx, (int)gy);
+      }
+
+      this->tab_drag = {};
+    }
+    if (this->tab_drag.pending) {
+      this->tab_drag = {};
+    }
+
     if (this->layout.dragging_sidebar) {
       int window_w, window_h;
       SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
@@ -2079,6 +2159,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     PutLspModals(*this, ui);
     PutAiEditModal(*this, ui);
     PutDebugToolbar(*this, ui);
+    PutTabDragOverlay(*this, ui);
 
     ui.End();
   ui.End();

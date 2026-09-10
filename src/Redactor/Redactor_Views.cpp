@@ -105,6 +105,7 @@ static void RenderMarkdown(UiBuilder &ui, const std::string &md_text) {
 #include "Terminal/TerminalUI.hpp"
 #include "FileTree.hpp"
 #include "DockTree.hpp"
+#include <cmath>
 #include <filesystem>
 #include <string>
 
@@ -900,7 +901,11 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           DockNode *active_leaf = window.dock.GetActiveLeaf();
           int active_editor_index = active_leaf ? active_leaf->editor_index : -1;
 
-          for (int editor_index : window.open_tabs) {
+          // Collect drop zones for tab drag reordering
+          window.tab_drag.drop_zones.clear();
+
+          for (int tab_pos = 0; tab_pos < (int)window.open_tabs.size(); tab_pos++) {
+            int editor_index = window.open_tabs[tab_pos];
             if (editor_index < 0 || editor_index >= (int)window.app->editor_controller.editors.size()) continue;
             auto &editor = window.app->editor_controller.editors[editor_index];
 
@@ -923,19 +928,52 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
             bool is_selected = (editor_index == active_editor_index);
             auto action = tab_view.Put(title, is_selected, icon_info.icon_id, icon_info.color);
 
+            // Record drop zone from previous frame's layout
+            FocusElement *fe = window.focus.Get(tab_view.last_hash);
+            if (fe) {
+              F32 cx = fe->rect.x + fe->rect.w * 0.5f;
+              window.tab_drag.drop_zones.push_back({editor_index, cx});
+            }
+
             switch (action) {
               case TabView::Action::SELECT:
-                if (active_leaf) {
+                if (active_leaf && !window.tab_drag.dragging) {
                   active_leaf->editor_index = editor_index;
                 }
                 break;
               case TabView::Action::CLOSE:
-                tab_closed=editor_index;
+                if (!window.tab_drag.dragging) {
+                  tab_closed=editor_index;
+                }
+                break;
+              case TabView::Action::DRAG_BEGIN:
+                if (!window.tab_drag.dragging && !window.tab_drag.pending) {
+                  window.tab_drag.pending = true;
+                  window.tab_drag.editor_index = editor_index;
+                  window.tab_drag.source_position = tab_pos;
+                  window.tab_drag.start_x = (F32)window.focus.mouse_x;
+                  window.tab_drag.start_y = (F32)window.focus.mouse_y;
+                  window.tab_drag.title = title;
+                }
                 break;
               default:
                 break;
             }
           }
+        }
+
+        // Tab drag threshold check
+        if (window.tab_drag.pending && window.focus.mouse_down) {
+          F32 dx = (F32)window.focus.mouse_x - window.tab_drag.start_x;
+          F32 dy = (F32)window.focus.mouse_y - window.tab_drag.start_y;
+          if (dx*dx + dy*dy > 25.0f) {
+            window.tab_drag.dragging = true;
+            window.tab_drag.pending = false;
+            SDL_CaptureMouse(true);
+          }
+        }
+        if (window.tab_drag.pending && !window.focus.mouse_down) {
+          window.tab_drag = {};
         }
 
         if (tab_closed != -1) {
@@ -971,6 +1009,76 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           window.app->quit = true;
         }
       ui.End();
+}
+
+void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
+{
+  if (!window.tab_drag.dragging) return;
+
+  F32 mx = (F32)window.focus.mouse_x / window.scale;
+  F32 my = (F32)window.focus.mouse_y / window.scale;
+
+  // Drop indicator line in tab bar
+  if (!window.tab_drag.drop_zones.empty()) {
+    int insert_pos = (int)window.tab_drag.drop_zones.size();
+    for (int z = 0; z < (int)window.tab_drag.drop_zones.size(); z++) {
+      if (mx < window.tab_drag.drop_zones[z].center_x) {
+        insert_pos = z;
+        break;
+      }
+    }
+
+    // Find indicator x position from drop zone rects
+    F32 indicator_x = 0;
+    auto &zones = window.tab_drag.drop_zones;
+    if (insert_pos < (int)zones.size()) {
+      // Left edge of the tab at insert_pos
+      FocusElement *target = nullptr;
+      F32 target_cx = zones[insert_pos].center_x;
+      for (auto &[k, v] : window.focus.elements) {
+        F32 elem_cx = v.rect.x + v.rect.w * 0.5f;
+        if (std::abs(elem_cx - target_cx) < 2.0f && v.rect.h > 5 && v.rect.h < 60) {
+          target = &v;
+          break;
+        }
+      }
+      indicator_x = target ? target->rect.x : target_cx;
+    } else {
+      // After last tab - right edge
+      FocusElement *last = nullptr;
+      F32 last_cx = zones.back().center_x;
+      for (auto &[k, v] : window.focus.elements) {
+        F32 elem_cx = v.rect.x + v.rect.w * 0.5f;
+        if (std::abs(elem_cx - last_cx) < 2.0f && v.rect.h > 5 && v.rect.h < 60) {
+          last = &v;
+          break;
+        }
+      }
+      indicator_x = last ? (last->rect.x + last->rect.w) : last_cx;
+    }
+
+    ui.BeginScreen();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+      ui.SetPadding(indicator_x - 1, 2);
+      ui.BeginColumn();
+        ui.SetDims(ui.DimPx(2), ui.DimPx(30));
+        ui.SetColor(0x4488FFFF);
+      ui.End();
+    ui.End();
+  }
+
+  // Floating tooltip near cursor
+  ui.BeginScreen();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+    ui.SetPadding(mx + 12, my + 12);
+    ui.BeginRow();
+      ui.SetColor(0x333333EE);
+      ui.SetBorder(0x666666FF);
+      ui.SetPadding(6, 4);
+      Rgba text_c = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
+      ui.MediaText("font.ui", window.tab_drag.title, text_c);
+    ui.End();
+  ui.End();
 }
 
 void PutEditorArea(RedactorWindow &window, UiBuilder &ui)

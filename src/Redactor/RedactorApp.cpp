@@ -139,3 +139,16 @@ RedactorWindow* RedactorApp::GetWindowByID(SDL_WindowID window_id)
   }
   return nullptr;
 }
+
+RedactorWindow* RedactorApp::FindWindowAtGlobal(float gx, float gy)
+{
+  for (auto &win : this->windows) {
+    int wx, wy, ww, wh;
+    SDL_GetWindowPosition(win->sdl_window, &wx, &wy);
+    SDL_GetWindowSize(win->sdl_window, &ww, &wh);
+    if (gx >= wx && gx < wx + ww && gy >= wy && gy < wy + wh) {
+      return win.get();
+    }
+  }
+  return nullptr;
+}

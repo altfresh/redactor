@@ -52,4 +52,5 @@ struct RedactorApp
   RedactorWindow* CreateWindow(const char* title, int w, int h);
   void CloseWindow(SDL_WindowID window_id);
   RedactorWindow* GetWindowByID(SDL_WindowID window_id);
+  RedactorWindow* FindWindowAtGlobal(float global_x, float global_y);
 };

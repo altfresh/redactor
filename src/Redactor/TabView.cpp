@@ -37,6 +37,7 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
 
   ui.BeginRow();
     ui.SetID(i++);
+    last_hash = ui.current->hash;
     ui.SetPointerCursor();
     bool is_hovered = ui.IsHovered();
     ui.SetDims(ui.DimAuto(), ui.DimProp(1.0f));
@@ -76,6 +77,9 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
 
     if (ui.IsClicked()) {
       action = Action::SELECT;
+    }
+    if (ui.IsPressed() && action != Action::CLOSE) {
+      action = Action::DRAG_BEGIN;
     }
     ui.SetBorder(0, 0, border_c, 0);
   ui.End();

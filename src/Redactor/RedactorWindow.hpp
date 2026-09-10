@@ -156,6 +156,21 @@ struct RedactorWindow
     bool is_dragging = false;
   } file_tree_drag;
 
+  struct TabDropZone {
+    int editor_index;
+    F32 center_x;
+  };
+
+  struct TabDragState {
+    bool pending = false;
+    bool dragging = false;
+    int editor_index = -1;
+    int source_position = -1;
+    F32 start_x = 0, start_y = 0;
+    std::string title;
+    std::vector<TabDropZone> drop_zones;
+  } tab_drag;
+
   struct GitState {
     GitRepoInfo info;
     TextInput commit_buf;
