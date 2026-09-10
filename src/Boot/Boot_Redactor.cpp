@@ -63,9 +63,17 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
       }
     }
   } else if (event->type == SDL_EVENT_QUIT) {
-    // Global quit — set flag but don't terminate immediately.
-    // The iterate loop handles graceful shutdown (unsaved checks, etc.)
-    app->quit = true;
+    // On Linux, closing a window can generate both WINDOW_CLOSE_REQUESTED
+    // and QUIT. If a window is already being closed (pending_close), the
+    // QUIT is a platform side-effect — ignore it. The iterate loop handles
+    // app termination when windows.empty().
+    bool any_closing = false;
+    for (auto &w : app->windows) {
+      if (w->pending_close) { any_closing = true; break; }
+    }
+    if (!any_closing) {
+      app->quit = true;
+    }
   } else if (event->type == SDL_EVENT_DROP_FILE) {
     // Drop file - route to window with mouse focus
     SDL_Window *focused = SDL_GetMouseFocus();
