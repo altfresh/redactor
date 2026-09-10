@@ -296,18 +296,18 @@ void test_critical_fixes()
   {
     Buffer b1;
     b1.Insert({0, 0}, "Hello World\nLine 2\nLine 3");
-    assert(b1.line_count == 3);
+    assert(b1.lines.size() == 3);
 
     Buffer b2;
     b2.Insert({0, 0}, "Replaced content");
-    assert(b2.line_count == 1);
+    assert(b2.lines.size() == 1);
 
     // Move-assign b2 into b1. Old b1 lines must be freed, not leaked.
     b1 = std::move(b2);
-    assert(b1.line_count == 1);
+    assert(b1.lines.size() == 1);
     assert(b1.GetRange(b1.GetWholeRange()) == "Replaced content");
-    assert(b2.lines == nullptr);
-    assert(b2.line_count == 0);
+    assert(b2.lines.empty());
+    assert(b2.lines.size() == 0);
   }
 
   // 2. UTF-8 malformed continuation bytes produce replacement character
@@ -533,7 +533,7 @@ void test_command_registry()
   assert(reg.Get("unknown.id") == nullptr);
 
   // Verify Execute
-  CommandContext dummy_ctx{ *(Redactor*)nullptr };
+  CommandContext dummy_ctx{ *(RedactorWindow*)nullptr };
   bool res_save = reg.Execute("workbench.action.saveFile", dummy_ctx);
   assert(res_save);
   assert(executed_save);

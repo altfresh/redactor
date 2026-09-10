@@ -12,15 +12,11 @@
 static void VerifyBufferInvariants(const Buffer &buf)
 {
   assert(buf.lines.size() > 0 && "Buffer must always have at least 1 line");
-  assert(buf.lines != nullptr && "Buffer lines array must not be null");
 
   size_t total_bytes = 0;
   for (size_t i = 0; i < buf.lines.size(); i++) {
     const auto &line = buf.lines[i];
-    if (line.data.size() > 0) {
-      assert(line.data != nullptr && "Non-empty line must have valid data pointer");
-      total_bytes += line.data.size();
-    }
+    total_bytes += line.data.size();
   }
 
   // Range and cursor sanitization invariants

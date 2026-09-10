@@ -4,10 +4,12 @@
 #include <string>
 #include <string_view>
 
-struct Redactor;
+struct RedactorWindow;
 
 struct CommandContext {
-  Redactor &redactor;
+  RedactorWindow *window = nullptr;
+
+  CommandContext(RedactorWindow &w) : window(&w) {}
 };
 
 struct Command {

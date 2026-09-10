@@ -1,0 +1,261 @@
+#pragma once
+
+#include "Basics/CmdBuf.hpp"
+#include "Basics/MsgQue.hpp"
+#include "Basics/Types.hpp"
+#include "Gfx/Graphics.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "Redactor/DockTree.hpp"
+#include "Redactor/FileTree.hpp"
+#include "Redactor/GitService.hpp"
+#include "Redactor/HomeView.hpp"
+#include "Redactor/RedactorCommon.hpp"
+#include "Redactor/SearchView.hpp"
+#include "Redactor/SettingsView.hpp"
+#include "Redactor/ShortcutView.hpp"
+#include "Redactor/SqliteView.hpp"
+#include "SDL3/SDL_mouse.h"
+#include "SDL3/SDL_render.h"
+#include "SDL3/SDL_video.h"
+#include "SDL3_ttf/SDL_ttf.h"
+#include "Terminal/TerminalUI.hpp"
+#include "TextEngine/Editor.hpp"
+#include "UI/Focus.hpp"
+#include "UI/TextInput.hpp"
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct RedactorApp;
+struct UiBuilder;
+
+// Per-window state - each window has its own UI, rendering, and layout
+struct RedactorWindow
+{
+  // Back-reference to global app
+  RedactorApp *app;
+
+  // SDL resources (per-window)
+  SDL_Window *sdl_window = nullptr;
+  SDL_Renderer *sdl_renderer = nullptr;
+  TTF_TextEngine *sdl_textengine = nullptr;
+
+  // Rendering (per-window, tied to renderer)
+  GfxRenderer gfx;
+  ResLoader res;
+
+  // UI state
+  FocusManager focus;
+  DockTree dock;
+  SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
+
+  // Per-window tab tracking (indices into EditorController::editors)
+  std::vector<int> open_tabs;
+
+  // Views
+  ShortcutView shortcut_view;
+  HomeView home_view;
+  SettingsView settings_view;
+  SearchView search_view;
+  SqliteView sqlite_view;
+  AiEditState ai_edit;
+  ErrorView error_view;
+
+  // Terminal (per-window)
+  TerminalUI *terminal_ui = nullptr;
+  std::vector<std::unique_ptr<TerminalUI>> terminals;
+  size_t active_terminal_idx = 0;
+
+  // File operations
+  MsgQue open_file_que;
+  std::optional<FileTree> file_tree;
+  TextInput dap_repl_input;
+
+  // Scaling
+  F32 scale = 1.0;
+  F32 font_scale = 1.0;
+
+  // Titlebar
+  U64 titlebar_hash = 0;
+
+  // Modals and menus
+  struct ActionMenuState {
+    bool open = false;
+    IZ selected = 0;
+    IZ item_count = 0;
+    bool execute = false;
+    bool hovered = false;
+    TextInput search;
+  } action_menu;
+
+  struct FileSwitcherState {
+    bool open = false;
+    IZ selected = 0;
+    IZ item_count = 0;
+    bool execute = false;
+    bool hovered = false;
+    TextInput search;
+    std::vector<std::string> indexed_files;
+  } file_switcher;
+
+  struct ContextMenuState {
+    bool open = false;
+    Vector2f pos = Vector2f{0, 0};
+    U64 target_hash = 0;
+    std::string target_path = "";
+  } context_menu;
+
+  struct FileOpsState {
+    std::string clipboard_path;
+    bool rename_open = false;
+    std::string rename_target;
+    TextInput rename_input;
+    bool remove_open = false;
+    std::string remove_target;
+    bool create_open = false;
+    std::string create_target_dir;
+    TextInput create_input;
+  } file_ops;
+
+  struct LayoutState {
+    bool show_sidebar = false;
+    bool show_term = false;
+    F32 sidebar_width = 400;
+    F32 terminal_height = 300;
+    bool dragging_sidebar = false;
+    bool dragging_terminal = false;
+    bool dragging_dock_divider = false;
+    uint64_t dock_drag_node_id = 0;
+    F32 sidebar_edge_x = 0;
+    F32 terminal_edge_y = 0;
+    F32 terminal_bottom_y = 0;
+    F32 terminal_left_x = 0;
+    F32 terminal_right_x = 0;
+  } layout;
+
+  struct MinimapState {
+    Rect rect = {};
+    bool dragging = false;
+    bool show = true;
+  } minimap;
+
+  struct SearchState {
+    bool show = false;
+    bool replace_mode = false;
+    bool match_case = false;
+    TextInput buf;
+    TextInput replace_buf;
+    std::vector<BufferRange> matches;
+    IZ match_index = 0;
+  } search;
+
+  struct FileTreeDragState {
+    std::string drag_path;
+    std::string drop_target;
+    bool is_dragging = false;
+  } file_tree_drag;
+
+  struct GitState {
+    GitRepoInfo info;
+    TextInput commit_buf;
+    bool commit_input_active = false;
+  } git;
+
+  struct UnsavedState {
+    IZ file_index = 0;
+    bool changes = false;
+    bool exit = false;
+  } unsaved;
+
+  bool pending_close = false;
+
+  // Cursors
+  SDL_Cursor *cursor_default = nullptr;
+  SDL_Cursor *cursor_ew_resize = nullptr;
+  SDL_Cursor *cursor_ns_resize = nullptr;
+  SDL_Cursor *cursor_text = nullptr;
+  SDL_Cursor *cursor_pointer = nullptr;
+
+  CmdBuf cmd_buf;
+  GfxBuffer gfx_buffer = {};
+
+  bool pending_focus_editor = false;
+  std::string screenshot_and_exit_path;
+  FilePickerMode pending_dialog_mode = FilePickerMode::OPEN_FILE;
+
+  FilePickerState file_picker;
+
+  // Navigation
+  struct NavLocation {
+    std::string path;
+    BufferCurs cursor;
+  };
+  std::vector<NavLocation> nav_back_stack;
+  std::vector<NavLocation> nav_forward_stack;
+
+  // LSP UI state
+  struct LspSymbolRenameState {
+    bool open = false;
+    TextInput new_name_input;
+  } lsp_rename;
+
+  struct LspCodeActionMenuState {
+    bool open = false;
+    int selected = 0;
+    std::vector<LspCodeAction> actions;
+  } lsp_code_actions;
+
+  // Constructor
+  RedactorWindow(RedactorApp *app, const char *title, int w, int h);
+  ~RedactorWindow();
+
+  // Main loop
+  auto Frame() -> SDL_AppResult;
+  auto Event(SDL_Event &event) -> SDL_AppResult;
+
+  // Get the currently active editor in this window
+  auto GetEditor() -> Editor*;
+
+  // Terminal management
+  TerminalUI* GetActiveTerminal();
+  TerminalUI* CreateTerminal();
+  void CloseTerminal(size_t index);
+
+  // File picker
+  void OpenFilePicker(FilePickerMode mode, std::string initial_dir = "");
+  void DisplayFilePicker(UiBuilder &ui);
+  void OpenFileDialog();
+
+  // Search
+  void UpdateSearchMatches();
+  void SearchNextMatch();
+  void SearchPrevMatch();
+  void ReplaceCurrentMatch();
+  void ReplaceAllMatches();
+
+  // Navigation
+  void PushNavLocation();
+  void NavigateBack();
+  void NavigateForward();
+
+  // LSP
+  void ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit);
+
+  // Event handlers
+  bool HandleActionMenuEvent(SDL_Event &event);
+  bool HandleFileSwitcherEvent(SDL_Event &event);
+  bool HandleFilePickerEvent(SDL_Event &event);
+  bool HandleSearchEvent(SDL_Event &event);
+  bool HandleGitCommitEvent(SDL_Event &event);
+  bool HandleFileRenameEvent(SDL_Event &event);
+  bool HandleFileCreateEvent(SDL_Event &event);
+  bool HandleLspRenameEvent(SDL_Event &event);
+  bool HandleLspCodeActionsEvent(SDL_Event &event);
+
+  // AI index (delegate to app)
+  void IndexWorkspaceForAi(const std::string &root_path);
+};
+
+// Helper for Claude integration
+ClaudeSelectionInfo GetClaudeSelectionInfo(RedactorWindow &window);

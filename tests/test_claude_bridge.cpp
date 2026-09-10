@@ -33,7 +33,7 @@ void test_claude_bridge()
   assert(list_res != nullptr);
   cJSON *tools_arr = cJSON_GetObjectItem(list_res, "tools");
   assert(tools_arr != nullptr && cJSON_IsArray(tools_arr));
-  assert(cJSON_GetArraySize(tools_arr) == 7);
+  assert(cJSON_GetArraySize(tools_arr) == 13);
   cJSON_Delete(list_json);
 
   // 3. Test tools/call: getWorkspaceFolders

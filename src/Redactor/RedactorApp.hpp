@@ -1,0 +1,55 @@
+#pragma once
+
+#include "Basics/AsyncJobPool.hpp"
+#include "Basics/Types.hpp"
+#include "DAP/DapService.hpp"
+#include "Ext/Extension.hpp"
+#include "Ext/ExtensionRegistry.hpp"
+#include "LSP/LspService.hpp"
+#include "Redactor/ClaudeBridge.hpp"
+#include "Redactor/CommandRegistry.hpp"
+#include "Redactor/Config.hpp"
+#include "Redactor/CrashRecovery.hpp"
+#include "Redactor/EditorController.hpp"
+#include "Redactor/LlmService.hpp"
+#include "Ext/HighlightScopes.hpp"
+#include "SDL3/SDL_video.h"
+#include <memory>
+#include <span>
+#include <vector>
+
+struct RedactorWindow;
+
+// Global application state shared across all windows
+struct RedactorApp
+{
+  // Shared services and resources
+  Config config;
+  ExtHost ext_host;
+  ExtensionRegistry ext_registry;
+  CommandRegistry commands;
+  EditorController editor_controller;
+  LspService *lsp_service = nullptr;
+  AsyncJobPool job_pool;
+  ClaudeBridge claude_bridge;
+  LlmService llm_service;
+  DapService dap;
+  HighlightScopes hl;
+  CrashRecovery crash_recovery;
+
+  // Window management
+  std::vector<std::unique_ptr<RedactorWindow>> windows;
+  bool quit = false;
+
+  // Autosave tracking (global)
+  Uint64 last_autosave_time = 0;
+
+  // Constructor
+  RedactorApp(std::span<char*> args);
+  ~RedactorApp();
+
+  // Window management methods
+  RedactorWindow* CreateWindow(const char* title, int w, int h);
+  void CloseWindow(SDL_WindowID window_id);
+  RedactorWindow* GetWindowByID(SDL_WindowID window_id);
+};

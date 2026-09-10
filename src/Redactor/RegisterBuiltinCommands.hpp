@@ -1,5 +1,5 @@
 #pragma once
 
-struct Redactor;
+struct RedactorApp;
 
-void RegisterBuiltinCommands(Redactor &redactor);
+void RegisterBuiltinCommands(RedactorApp &app);
