@@ -1018,24 +1018,26 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
 {
   if (!window.tab_drag.dragging) return;
 
-  F32 mx = (F32)window.focus.mouse_x / window.scale;
-  F32 my = (F32)window.focus.mouse_y / window.scale;
+  // Physical pixel coords for drop zone comparison
+  F32 phys_mx = (F32)window.focus.mouse_x;
+  // Logical coords for UI positioning (SetPadding operates in logical space)
+  F32 log_mx = (F32)window.focus.mouse_x / window.scale;
+  F32 log_my = (F32)window.focus.mouse_y / window.scale;
 
   // Drop indicator line in tab bar
   if (!window.tab_drag.drop_zones.empty()) {
     int insert_pos = (int)window.tab_drag.drop_zones.size();
     for (int z = 0; z < (int)window.tab_drag.drop_zones.size(); z++) {
-      if (mx < window.tab_drag.drop_zones[z].center_x) {
+      if (phys_mx < window.tab_drag.drop_zones[z].center_x) {
         insert_pos = z;
         break;
       }
     }
 
-    // Find indicator x position from drop zone rects
+    // Find indicator x position from drop zone rects (physical pixels)
     F32 indicator_x = 0;
     auto &zones = window.tab_drag.drop_zones;
     if (insert_pos < (int)zones.size()) {
-      // Left edge of the tab at insert_pos
       FocusElement *target = nullptr;
       F32 target_cx = zones[insert_pos].center_x;
       for (auto &[k, v] : window.focus.elements) {
@@ -1047,7 +1049,6 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
       }
       indicator_x = target ? target->rect.x : target_cx;
     } else {
-      // After last tab - right edge
       FocusElement *last = nullptr;
       F32 last_cx = zones.back().center_x;
       for (auto &[k, v] : window.focus.elements) {
@@ -1060,9 +1061,10 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
       indicator_x = last ? (last->rect.x + last->rect.w) : last_cx;
     }
 
+    // Convert physical indicator_x to logical for SetPadding
     ui.BeginScreen();
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-      ui.SetPadding(indicator_x - 1, 2);
+      ui.SetPadding(indicator_x / window.scale - 1, 2);
       ui.BeginColumn();
         ui.SetDims(ui.DimPx(2), ui.DimPx(30));
         ui.SetColor(0x4488FFFF);
@@ -1073,7 +1075,7 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
   // Floating tooltip near cursor
   ui.BeginScreen();
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-    ui.SetPadding(mx + 12, my + 12);
+    ui.SetPadding(log_mx + 12, log_my + 12);
     ui.BeginRow();
       ui.SetColor(0x333333EE);
       ui.SetBorder(0x666666FF);

@@ -1237,7 +1237,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
       if (target == this) {
         // Within-window reorder: compute drop position from drop zones
-        F32 mx = (F32)this->focus.mouse_x / this->scale;
+        // Drop zone center_x values are in physical pixels (from layout), mouse_x too
+        F32 mx = (F32)this->focus.mouse_x;
         int drop_pos = (int)this->tab_drag.drop_zones.size();
         for (int z = 0; z < (int)this->tab_drag.drop_zones.size(); z++) {
           if (mx < this->tab_drag.drop_zones[z].center_x) {

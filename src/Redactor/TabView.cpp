@@ -78,7 +78,7 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
     if (ui.IsClicked()) {
       action = Action::SELECT;
     }
-    if (ui.IsPressed() && action != Action::CLOSE) {
+    if (ui.IsPressed() && action == Action::NONE) {
       action = Action::DRAG_BEGIN;
     }
     ui.SetBorder(0, 0, border_c, 0);
