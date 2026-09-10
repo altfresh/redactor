@@ -63,9 +63,9 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
       }
     }
   } else if (event->type == SDL_EVENT_QUIT) {
-    // Global quit event
+    // Global quit — set flag but don't terminate immediately.
+    // The iterate loop handles graceful shutdown (unsaved checks, etc.)
     app->quit = true;
-    return SDL_APP_SUCCESS;
   } else if (event->type == SDL_EVENT_DROP_FILE) {
     // Drop file - route to window with mouse focus
     SDL_Window *focused = SDL_GetMouseFocus();

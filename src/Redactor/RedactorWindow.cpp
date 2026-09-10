@@ -58,34 +58,6 @@ static void ReorderTab(RedactorWindow &window, int from_pos, int to_pos)
   tabs.insert(tabs.begin() + to_pos, editor_idx);
 }
 
-static void TransferTab(RedactorWindow &source, RedactorWindow &target, int editor_index)
-{
-  auto &src_tabs = source.open_tabs;
-  src_tabs.erase(std::remove(src_tabs.begin(), src_tabs.end(), editor_index), src_tabs.end());
-
-  auto *src_leaf = source.dock.GetActiveLeaf();
-  if (src_leaf && src_leaf->editor_index == editor_index) {
-    src_leaf->editor_index = src_tabs.empty() ? -1 : src_tabs.back();
-  }
-
-  EnsureEditorInTabs(target, editor_index);
-}
-
-static void TearOffTab(RedactorWindow &source, int editor_index, int global_x, int global_y)
-{
-  auto &src_tabs = source.open_tabs;
-  src_tabs.erase(std::remove(src_tabs.begin(), src_tabs.end(), editor_index), src_tabs.end());
-
-  auto *src_leaf = source.dock.GetActiveLeaf();
-  if (src_leaf && src_leaf->editor_index == editor_index) {
-    src_leaf->editor_index = src_tabs.empty() ? -1 : src_tabs.back();
-  }
-
-  RedactorWindow *new_win = source.app->CreateWindow("Redactor", 1280, 720);
-  SDL_SetWindowPosition(new_win->sdl_window, global_x - 100, global_y - 30);
-  EnsureEditorInTabs(*new_win, editor_index);
-}
-
 static void OpenFile(RedactorWindow &window, std::string_view file)
 {
   window.open_file_que.Send({(U8*)file.data(), file.size()});
@@ -1231,14 +1203,13 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     if (this->tab_drag.dragging) {
       SDL_CaptureMouse(false);
 
-      float gx, gy;
-      SDL_GetGlobalMouseState(&gx, &gy);
-      RedactorWindow *target = this->app->FindWindowAtGlobal(gx, gy);
+      // Within-window reorder only; cancel if mouse is outside
+      int win_w, win_h;
+      SDL_GetWindowSize(this->sdl_window, &win_w, &win_h);
+      F32 mx = (F32)this->focus.mouse_x;
+      F32 my = (F32)this->focus.mouse_y;
 
-      if (target == this) {
-        // Within-window reorder: compute drop position from drop zones
-        // Drop zone center_x values are in physical pixels (from layout), mouse_x too
-        F32 mx = (F32)this->focus.mouse_x;
+      if (mx >= 0 && mx < win_w && my >= 0 && my < win_h) {
         int drop_pos = (int)this->tab_drag.drop_zones.size();
         for (int z = 0; z < (int)this->tab_drag.drop_zones.size(); z++) {
           if (mx < this->tab_drag.drop_zones[z].center_x) {
@@ -1247,11 +1218,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
           }
         }
         ReorderTab(*this, this->tab_drag.source_position, drop_pos);
-      } else if (target != nullptr) {
-        TransferTab(*this, *target, this->tab_drag.editor_index);
-      } else {
-        TearOffTab(*this, this->tab_drag.editor_index, (int)gx, (int)gy);
       }
+      // Otherwise: mouse outside window — cancel (tab stays in place)
 
       this->tab_drag = {};
     }

@@ -1025,7 +1025,7 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
   F32 phys_my = (F32)window.focus.mouse_y;
   bool mouse_in_window = phys_mx >= 0 && phys_mx < win_w && phys_my >= 0 && phys_my < win_h;
 
-  // Drop indicator line — only when mouse is within this window (within-window reorder)
+  // Drop indicator line — only when mouse is within this window
   if (mouse_in_window && !window.tab_drag.drop_zones.empty()) {
     int insert_pos = (int)window.tab_drag.drop_zones.size();
     for (int z = 0; z < (int)window.tab_drag.drop_zones.size(); z++) {
@@ -1071,31 +1071,27 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
     ui.End();
   }
 
-  // Floating tooltip — clamp to window edge so it stays visible during cross-window drag
-  F32 log_win_w = (F32)win_w / window.scale;
-  F32 log_win_h = (F32)win_h / window.scale;
-  F32 tip_x = phys_mx / window.scale + 12;
-  F32 tip_y = phys_my / window.scale + 12;
-  // Clamp tooltip to stay within window bounds
-  if (tip_x < 4) tip_x = 4;
-  if (tip_y < 4) tip_y = 4;
-  if (tip_x > log_win_w - 100) tip_x = log_win_w - 100;
-  if (tip_y > log_win_h - 30) tip_y = log_win_h - 30;
+  // Floating tooltip near cursor
+  if (mouse_in_window) {
+    F32 tip_x = phys_mx / window.scale + 12;
+    F32 tip_y = phys_my / window.scale + 12;
+    F32 log_win_w = (F32)win_w / window.scale;
+    F32 log_win_h = (F32)win_h / window.scale;
+    if (tip_x > log_win_w - 100) tip_x = log_win_w - 100;
+    if (tip_y > log_win_h - 30) tip_y = log_win_h - 30;
 
-  Rgba tooltip_bg = mouse_in_window ? (Rgba)0x333333EE : (Rgba)0x224466EE;
-  Rgba tooltip_border = mouse_in_window ? (Rgba)0x666666FF : (Rgba)0x4488FFFF;
-
-  ui.BeginScreen();
-    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-    ui.SetPadding(tip_x, tip_y);
-    ui.BeginRow();
-      ui.SetColor(tooltip_bg);
-      ui.SetBorder(tooltip_border);
-      ui.SetPadding(6, 4);
-      Rgba text_c = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
-      ui.MediaText("font.ui", window.tab_drag.title, text_c);
+    ui.BeginScreen();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+      ui.SetPadding(tip_x, tip_y);
+      ui.BeginRow();
+        ui.SetColor(0x333333EE);
+        ui.SetBorder(0x666666FF);
+        ui.SetPadding(6, 4);
+        Rgba text_c = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
+        ui.MediaText("font.ui", window.tab_drag.title, text_c);
+      ui.End();
     ui.End();
-  ui.End();
+  }
 }
 
 void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
