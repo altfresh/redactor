@@ -962,18 +962,21 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           }
         }
 
-        // Tab drag threshold check
-        if (window.tab_drag.pending && window.focus.mouse_down) {
-          F32 dx = (F32)window.focus.mouse_x - window.tab_drag.start_x;
-          F32 dy = (F32)window.focus.mouse_y - window.tab_drag.start_y;
-          if (dx*dx + dy*dy > 25.0f) {
-            window.tab_drag.dragging = true;
-            window.tab_drag.pending = false;
-            SDL_CaptureMouse(true);
+        // Tab drag threshold check — use SDL state since focus.mouse_down
+        // is cleared every frame by FocusManager::Clear()
+        if (window.tab_drag.pending) {
+          bool mouse_held = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
+          if (mouse_held) {
+            F32 dx = (F32)window.focus.mouse_x - window.tab_drag.start_x;
+            F32 dy = (F32)window.focus.mouse_y - window.tab_drag.start_y;
+            if (dx*dx + dy*dy > 25.0f) {
+              window.tab_drag.dragging = true;
+              window.tab_drag.pending = false;
+              SDL_CaptureMouse(true);
+            }
+          } else {
+            window.tab_drag = {};
           }
-        }
-        if (window.tab_drag.pending && !window.focus.mouse_down) {
-          window.tab_drag = {};
         }
 
         if (tab_closed != -1) {
