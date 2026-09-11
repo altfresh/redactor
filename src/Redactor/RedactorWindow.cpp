@@ -597,22 +597,38 @@ static void OpenFolderDialog(RedactorWindow &window)
 // Close editor at index i and adjust all windows' open_tabs and dock trees
 static void ForceCloseTab(RedactorWindow &window, IZ i)
 {
-  window.app->editor_controller.CloseTab(i);
+  // Remove from this window only
+  auto &tabs = window.open_tabs;
+  tabs.erase(std::remove(tabs.begin(), tabs.end(), (int)i), tabs.end());
 
-  // Adjust open_tabs and dock trees across all windows after index shift
-  for (auto &win : window.app->windows) {
-    auto &tabs = win->open_tabs;
-    tabs.erase(std::remove(tabs.begin(), tabs.end(), (int)i), tabs.end());
-    for (auto &tab_idx : tabs) {
-      if (tab_idx > (int)i) tab_idx--;
+  auto leaves = window.dock.GetAllLeaves();
+  for (auto *leaf : leaves) {
+    if (leaf->editor_index == (int)i) {
+      leaf->editor_index = tabs.empty() ? -1 : tabs.back();
     }
+  }
 
-    auto leaves = win->dock.GetAllLeaves();
-    for (auto *leaf : leaves) {
-      if (leaf->editor_index == (int)i) {
-        leaf->editor_index = tabs.empty() ? -1 : tabs.back();
-      } else if (leaf->editor_index > (int)i) {
-        leaf->editor_index--;
+  // Check if any other window still references this editor
+  bool still_referenced = false;
+  for (auto &win : window.app->windows) {
+    if (std::find(win->open_tabs.begin(), win->open_tabs.end(), (int)i) != win->open_tabs.end()) {
+      still_referenced = true;
+      break;
+    }
+  }
+
+  if (!still_referenced) {
+    // No window has this editor — remove it and shift indices
+    window.app->editor_controller.CloseTab(i);
+    for (auto &win : window.app->windows) {
+      for (auto &tab_idx : win->open_tabs) {
+        if (tab_idx > (int)i) tab_idx--;
+      }
+      auto win_leaves = win->dock.GetAllLeaves();
+      for (auto *leaf : win_leaves) {
+        if (leaf->editor_index > (int)i) {
+          leaf->editor_index--;
+        }
       }
     }
   }
@@ -932,17 +948,17 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
 
   this->CreateTerminal();
 
-  // Open home view as initial view
-  this->app->editor_controller.OpenHome(*this->app->lsp_service, this->app->hl);
-
-  // Find the home editor and add it to this window's tabs
-  for (int i = 0; i < (int)this->app->editor_controller.editors.size(); i++) {
-    if (this->app->editor_controller.editors[i]->is_home) {
-      this->open_tabs.push_back(i);
-      if (this->dock.root) {
-        this->dock.root->editor_index = i;
-      }
-      break;
+  // Create a per-window Home editor (each window gets its own)
+  {
+    auto home = std::make_unique<Editor>(*this->app->lsp_service, this->app->hl, this->res.pack, this->app->ext_registry);
+    home->is_home = true;
+    home->file_target.is_file = false;
+    home->file_target.filename = "Home";
+    int home_idx = (int)this->app->editor_controller.editors.size();
+    this->app->editor_controller.editors.push_back(std::move(home));
+    this->open_tabs.push_back(home_idx);
+    if (this->dock.root) {
+      this->dock.root->editor_index = home_idx;
     }
   }
 
