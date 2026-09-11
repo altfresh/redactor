@@ -30,7 +30,10 @@ GpuRenderer GpuRenderer::Create(SDL_Window *window, const char* font_path) {
 
     // Load shaders
     auto vert_spv = LoadFile("src/Gfx/ui.vert.spv");
+    if (vert_spv.empty()) vert_spv = LoadFile("../../src/Gfx/ui.vert.spv");
+    
     auto frag_spv = LoadFile("src/Gfx/ui.frag.spv");
+    if (frag_spv.empty()) frag_spv = LoadFile("../../src/Gfx/ui.frag.spv");
     
     if (vert_spv.empty() || frag_spv.empty()) {
         Doctor::Fatal("Failed to load SPIR-V shaders");
