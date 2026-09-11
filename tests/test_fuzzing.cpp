@@ -23,7 +23,7 @@ static void VerifyBufferInvariants(const Buffer &buf)
   BufferRange whole = buf.GetWholeRange();
   assert(whole.from.line == 0 && whole.from.column == 0);
   assert(whole.to.line == (int)buf.lines.size() - 1);
-  assert(whole.to.column == (int)buf.lines[buf.lines.size() - 1].data.size());
+  assert(whole.to.column == (int)buf.lines[buf.lines.size() - 1].length);
 
   BufferCurs end_curs = buf.GetEndCursor();
   assert(end_curs.line == whole.to.line && end_curs.column == whole.to.column);
@@ -33,7 +33,7 @@ static void VerifyBufferInvariants(const Buffer &buf)
 
   BufferCurs clamped_overflow = buf.SanitizeCursor({999999, 999999});
   assert(clamped_overflow.line == (int)buf.lines.size() - 1);
-  assert(clamped_overflow.column == (int)buf.lines[buf.lines.size() - 1].data.size());
+  assert(clamped_overflow.column == (int)buf.lines[buf.lines.size() - 1].length);
 }
 
 void test_buffer_property_fuzzing()

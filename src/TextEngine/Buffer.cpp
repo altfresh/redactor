@@ -244,7 +244,7 @@ auto Buffer::GetRange(BufferRange range) const -> std::string
       buf += '\n';
     }
 
-    buf.append(this->lines[range.to.line].data, range.to.column);
+    buf.append(this->lines[range.to.line].data, 0, range.to.column);
   }
 
   if (overline) 
@@ -316,7 +316,7 @@ auto Buffer::GetEndCursor() const -> BufferCurs
     return {0, 0};
   }
 
-  return {(I32)this->lines.size()-1, (I32)this->lines[this->lines.size()-1].data.size()};
+  return {(I32)this->lines.size()-1, (I32)this->lines[this->lines.size()-1].length};
 }
 
 auto Buffer::GetPreRange(BufferCurs cursor) const -> BufferRange 
