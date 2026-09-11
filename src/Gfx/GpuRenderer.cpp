@@ -138,7 +138,7 @@ void GpuRenderer::Resize() {
 
 void GpuRenderer::Render(GfxBuffer *buffer, ResourcePack *res) {
     
-    if (buffer->size == 0) return;
+    
 
     // 1. Generate Vertices
     std::vector<Vertex> vertices;
