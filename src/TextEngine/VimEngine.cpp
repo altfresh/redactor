@@ -379,8 +379,7 @@ std::optional<BufferCurs> FindNextMatch(const Buffer &buf, BufferCurs cur, const
 
   if (forward) {
     for (int l = cur.line; l < total_lines; l++) {
-      std::string line_str(buf.lines[l].data, buf.lines[l].data.size());
-      std::string lline = ToLowerStr(line_str);
+      std::string lline = ToLowerStr(buf.lines[l].data);
       size_t start_col = (l == cur.line) ? (cur.column + 1) : 0;
       if (start_col < lline.size()) {
         size_t pos = lline.find(lquery, start_col);
@@ -388,8 +387,7 @@ std::optional<BufferCurs> FindNextMatch(const Buffer &buf, BufferCurs cur, const
       }
     }
     for (int l = 0; l <= cur.line; l++) {
-      std::string line_str(buf.lines[l].data, buf.lines[l].data.size());
-      std::string lline = ToLowerStr(line_str);
+      std::string lline = ToLowerStr(buf.lines[l].data);
       size_t pos = lline.find(lquery, 0);
       if (pos != std::string::npos && (l < cur.line || pos <= (size_t)cur.column)) {
         return BufferCurs{ l, (int)pos };
@@ -397,8 +395,7 @@ std::optional<BufferCurs> FindNextMatch(const Buffer &buf, BufferCurs cur, const
     }
   } else {
     for (int l = cur.line; l >= 0; l--) {
-      std::string line_str(buf.lines[l].data, buf.lines[l].data.size());
-      std::string lline = ToLowerStr(line_str);
+      std::string lline = ToLowerStr(buf.lines[l].data);
       int max_col = (l == cur.line) ? (cur.column - 1) : (int)lline.size() - 1;
       if (max_col >= 0) {
         size_t pos = lline.rfind(lquery, max_col);
@@ -406,8 +403,7 @@ std::optional<BufferCurs> FindNextMatch(const Buffer &buf, BufferCurs cur, const
       }
     }
     for (int l = total_lines - 1; l >= cur.line; l--) {
-      std::string line_str(buf.lines[l].data, buf.lines[l].data.size());
-      std::string lline = ToLowerStr(line_str);
+      std::string lline = ToLowerStr(buf.lines[l].data);
       int max_col = (l == cur.line) ? (int)lline.size() - 1 : (int)lline.size() - 1;
       if (max_col >= 0) {
         size_t pos = lline.rfind(lquery, max_col);
