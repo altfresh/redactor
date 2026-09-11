@@ -108,12 +108,20 @@ void ResLoader::Load(SDL_Renderer *renderer)
           std::string path{file->path};
 #ifdef REDACTOR_WEB
           SDL_Surface *surface = SDL_LoadBMP(path.c_str());
+          if (!surface) {
+            std::string fallback = std::string("../../") + path;
+            surface = SDL_LoadBMP(fallback.c_str());
+          }
           if (surface) {
             image->texture = SDL_CreateTextureFromSurface(renderer, surface);
             SDL_DestroySurface(surface);
           }
 #else
           image->texture = IMG_LoadTexture(renderer, path.c_str());
+          if (!image->texture) {
+            std::string fallback = std::string("../../") + path;
+            image->texture = IMG_LoadTexture(renderer, fallback.c_str());
+          }
 #endif
           if (image->texture)
           {
