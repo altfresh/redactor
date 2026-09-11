@@ -23,6 +23,7 @@ void StrBuf::Reset()
 void StrBuf::Destroy()
 {
   free(data);
+  data = nullptr;
 }
 
 std::string_view StrBuf::AddStr(std::string_view str)

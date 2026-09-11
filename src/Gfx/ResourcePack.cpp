@@ -188,9 +188,7 @@ ResourcePack::~ResourcePack()
     }
   }
   
-  if (str_buf.data) {
-    str_buf.Destroy();
-  }
+  // str_buf is cleaned up by ~StrBuf() (implicit member destructor)
 }
 
 ResourceImage *ResourcePack::GetImage(std::string_view id)

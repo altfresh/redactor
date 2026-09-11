@@ -98,10 +98,14 @@ RedactorApp::RedactorApp(std::span<char*> args)
 
 RedactorApp::~RedactorApp()
 {
-  // Clean up windows first
+  // Editors hold references to window ResourcePacks and LspService.
+  // Destroy them first while those are still alive.
+  this->editor_controller.editors.clear();
+
+  // Now destroy windows (frees ResourcePacks, renderers, etc.)
   this->windows.clear();
 
-  // Clean up LSP service
+  // Clean up LSP service (safe — no editors reference it anymore)
   delete this->lsp_service;
 
   // Quit SDL subsystems
