@@ -89,6 +89,8 @@ GlyphAtlas* GlyphAtlas::Create(SDL_GPUDevice *device, SDL_Window *window, const 
         uint8_t a = bitmap[i];
         rgba_bitmap[i] = (a << 24) | 0x00FFFFFF; // White with alpha
     }
+    // Set 0,0 to pure white for untextured rectangles
+    rgba_bitmap[0] = 0xFFFFFFFF;
 
     // Create SDL_GPUTexture
     SDL_GPUTextureCreateInfo tex_info = {};
