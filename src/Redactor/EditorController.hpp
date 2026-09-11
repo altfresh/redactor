@@ -3,6 +3,8 @@
 #include "Basics/Types.hpp"
 #include "TextEngine/Editor.hpp"
 
+enum class SpecialEditorKind { HOME, SETTINGS };
+
 struct EditorController
 {
   std::vector<std::unique_ptr<Editor>> editors;
@@ -13,8 +15,7 @@ struct EditorController
   void SetResources(ResourcePack &res);
   void SetExtensionRegistry(ExtensionRegistry &registry);
   void OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path="");
-  void OpenHome(LspService &lsp, HighlightScopes &hl);
-  void OpenSettings(LspService &lsp, HighlightScopes &hl);
+  void OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, SpecialEditorKind kind);
   bool IsDirty() const;
   bool IsDirty(IZ tab_index);
   void CloseTab(IZ tab_index);

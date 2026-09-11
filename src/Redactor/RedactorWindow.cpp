@@ -58,6 +58,31 @@ static void ReorderTab(RedactorWindow &window, int from_pos, int to_pos)
   tabs.insert(tabs.begin() + to_pos, editor_idx);
 }
 
+static std::string GetProjectRoot(RedactorWindow &window)
+{
+  if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
+    return window.file_tree->GetRoot()->path.string();
+  }
+  return ".";
+}
+
+static void OpenDiffEditor(RedactorWindow &window, Buffer buf,
+                           std::vector<TextLine> segments,
+                           const std::string &filename)
+{
+  auto ed = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl,
+                                     window.res.pack, window.app->ext_registry);
+  ed->is_diff = true;
+  ed->buffer = std::move(buf);
+  ed->diff_segments = std::move(segments);
+  ed->file_target.is_file = true;
+  ed->file_target.filename = filename + ".diff";
+  ed->is_dirty = false;
+  ed->Focus();
+  window.app->editor_controller.editors.push_back(std::move(ed));
+  EnsureEditorInTabs(window, (int)window.app->editor_controller.editors.size() - 1);
+}
+
 static void OpenFile(RedactorWindow &window, std::string_view file)
 {
   window.open_file_que.Send({(U8*)file.data(), file.size()});
@@ -226,6 +251,16 @@ static bool CaseInsensitiveFind(std::string_view haystack, std::string_view need
   return false;
 }
 
+void RedactorWindow::SelectMatch(IZ index, bool center_scroll)
+{
+  auto *editor = this->GetEditor();
+  if (!editor || index < 0 || index >= (IZ)this->search.matches.size()) return;
+  auto m = this->search.matches[index];
+  editor->cursor_b = m.from;
+  editor->cursor_a = m.to;
+  if (center_scroll) editor->CenterScrollToCursor();
+}
+
 void RedactorWindow::UpdateSearchMatches()
 {
   this->search.matches.clear();
@@ -259,9 +294,7 @@ void RedactorWindow::UpdateSearchMatches()
   }
 
   if (!this->search.matches.empty()) {
-    editor->cursor_b = this->search.matches[0].from;
-    editor->cursor_a = this->search.matches[0].to;
-    editor->CenterScrollToCursor();
+    this->SelectMatch(0);
   }
 }
 
@@ -269,13 +302,7 @@ void RedactorWindow::SearchNextMatch()
 {
   if (this->search.matches.empty()) return;
   this->search.match_index = (this->search.match_index + 1) % this->search.matches.size();
-  auto *editor = this->GetEditor();
-  if (editor) {
-    auto m = this->search.matches[this->search.match_index];
-    editor->cursor_b = m.from;
-    editor->cursor_a = m.to;
-    editor->CenterScrollToCursor();
-  }
+  this->SelectMatch(this->search.match_index);
 }
 
 void RedactorWindow::SearchPrevMatch()
@@ -286,13 +313,7 @@ void RedactorWindow::SearchPrevMatch()
   } else {
     this->search.match_index--;
   }
-  auto *editor = this->GetEditor();
-  if (editor) {
-    auto m = this->search.matches[this->search.match_index];
-    editor->cursor_b = m.from;
-    editor->cursor_a = m.to;
-    editor->CenterScrollToCursor();
-  }
+  this->SelectMatch(this->search.match_index);
 }
 
 void RedactorWindow::ReplaceCurrentMatch()
@@ -300,9 +321,7 @@ void RedactorWindow::ReplaceCurrentMatch()
   auto *editor = this->GetEditor();
   if (!editor || this->search.matches.empty() || this->search.match_index >= (IZ)this->search.matches.size()) return;
 
-  auto m = this->search.matches[this->search.match_index];
-  editor->cursor_b = m.from;
-  editor->cursor_a = m.to;
+  this->SelectMatch(this->search.match_index);
   editor->action_log.NewBatch();
   editor->Insert(this->search.replace_buf.buf);
   this->UpdateSearchMatches();
@@ -316,9 +335,7 @@ void RedactorWindow::ReplaceAllMatches()
   std::string replacement = this->search.replace_buf.buf;
   editor->action_log.NewBatch();
   for (int i = (int)this->search.matches.size() - 1; i >= 0; --i) {
-    auto m = this->search.matches[i];
-    editor->cursor_b = m.from;
-    editor->cursor_a = m.to;
+    this->SelectMatch(i, false);
     editor->Insert(replacement);
   }
   this->UpdateSearchMatches();
@@ -330,7 +347,7 @@ void RedactorWindow::OpenFilePicker(FilePickerMode mode, std::string initial_dir
   if (!initial_dir.empty() && FS::IsDir(initial_dir)) {
     this->file_picker.current_dir = initial_dir;
   } else if (this->file_tree.has_value() && this->file_tree->GetRoot()) {
-    this->file_picker.current_dir = this->file_tree->GetRoot()->path.string();
+    this->file_picker.current_dir = GetProjectRoot(*this);
   } else {
     std::error_code ec;
     auto cur = std::filesystem::current_path(ec);
@@ -1578,8 +1595,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->sidebar_view = SidebarViewKind::SEARCH;
     this->search_view.input_focused = true;
     this->search_view.path_focused = false;
-    if (this->search_view.path.empty() && this->file_tree.has_value() && this->file_tree->GetRoot()) {
-      this->search_view.path = this->file_tree->GetRoot()->path.string();
+    if (this->search_view.path.empty()) {
+      this->search_view.path = GetProjectRoot(*this);
     }
     return SDL_APP_CONTINUE;
   }

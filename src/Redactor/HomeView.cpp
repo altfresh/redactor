@@ -33,7 +33,7 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
       ui.InsertGap(10, 0);
       if (Button(ui, "Settings")) {
-        window.app->editor_controller.OpenSettings(*window.app->lsp_service, window.app->hl);
+        window.app->editor_controller.OpenSpecialEditor(*window.app->lsp_service, window.app->hl, SpecialEditorKind::SETTINGS);
         for (int i = 0; i < (int)window.app->editor_controller.editors.size(); i++) {
           if (window.app->editor_controller.editors[i]->is_settings) {
             EnsureEditorInTabs(window, i);

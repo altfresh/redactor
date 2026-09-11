@@ -112,6 +112,17 @@ static void RenderMarkdown(UiBuilder &ui, const std::string &md_text) {
 void MaximizeOrRestore(SDL_Window *window);
 bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id, bool selected);
 
+static void RefreshGitInfo(RedactorWindow &window, const std::string &repo_root,
+                           bool refresh_baselines = false)
+{
+  window.git.info = GitService::GetRepoInfo(repo_root);
+  if (refresh_baselines) {
+    for (auto &ed : window.app->editor_controller.editors) {
+      if (ed) ed->RefreshGitBaseline();
+    }
+  }
+}
+
 // RedactorWindow overload for PutSidebar
 void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 {
@@ -159,29 +170,23 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 
       ui.Spring(1);
 
-      if (PutIconButton(ui, "img.icons.file_tree", 21, "file_tree", window.sidebar_view==SidebarViewKind::FILE_TREE)) {
-        window.sidebar_view = SidebarViewKind::FILE_TREE;
-      }
-      if (PutIconButton(ui, "img.icons.git", 21, "git_sidebar", window.sidebar_view==SidebarViewKind::GIT)) {
-        window.sidebar_view = SidebarViewKind::GIT;
-      }
-      if (PutIconButton(ui, "img.icons.doctor", 21, "doctor", window.sidebar_view==SidebarViewKind::DOCTOR)) {
-        window.sidebar_view = SidebarViewKind::DOCTOR;
-      }
-      if (PutIconButton(ui, "img.icons.extensions", 21, "extensions", window.sidebar_view==SidebarViewKind::EXTENSIONS)) {
-        window.sidebar_view = SidebarViewKind::EXTENSIONS;
-      }
-      if (PutIconButton(ui, "img.icons.expand", 21, "shortcuts", window.sidebar_view==SidebarViewKind::SHORTCUTS)) {
-        window.sidebar_view = SidebarViewKind::SHORTCUTS;
-      }
-      if (PutIconButton(ui, "img.icons.search", 21, "search", window.sidebar_view==SidebarViewKind::SEARCH)) {
-        window.sidebar_view = SidebarViewKind::SEARCH;
-      }
-      if (PutIconButton(ui, "img.icons.sqlite", 21, "sqlite", window.sidebar_view==SidebarViewKind::SQLITE)) {
-        window.sidebar_view = SidebarViewKind::SQLITE;
-      }
-      if (PutIconButton(ui, "img.icons.doctor", 21, "debugger_tab", window.sidebar_view==SidebarViewKind::DEBUGGER)) {
-        window.sidebar_view = SidebarViewKind::DEBUGGER;
+      {
+        struct SidebarButton { const char *icon; const char *id; SidebarViewKind kind; };
+        static constexpr SidebarButton sidebar_buttons[] = {
+          {"img.icons.file_tree",   "file_tree",    SidebarViewKind::FILE_TREE},
+          {"img.icons.git",         "git_sidebar",  SidebarViewKind::GIT},
+          {"img.icons.doctor",      "doctor",       SidebarViewKind::DOCTOR},
+          {"img.icons.extensions",  "extensions",   SidebarViewKind::EXTENSIONS},
+          {"img.icons.expand",      "shortcuts",    SidebarViewKind::SHORTCUTS},
+          {"img.icons.search",      "search",       SidebarViewKind::SEARCH},
+          {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE},
+          {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER},
+        };
+        for (auto &btn : sidebar_buttons) {
+          if (PutIconButton(ui, btn.icon, 21, btn.id, window.sidebar_view == btn.kind)) {
+            window.sidebar_view = btn.kind;
+          }
+        }
       }
 
       ui.SetBorder(0, 0x444444FF, 0, 0);
@@ -310,10 +315,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
   case SidebarViewKind::GIT:
     {
       ui.SetPadding(10, 10);
-      std::string search_dir = ".";
-      if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
-        search_dir = window.file_tree->GetRoot()->path.string();
-      }
+      std::string search_dir = GetProjectRoot(window);
       auto repo_opt = GitService::DetectRepo(search_dir);
       if (!repo_opt.has_value()) {
         ui.BeginRow();
@@ -322,7 +324,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.End();
       } else {
         std::string repo_root = *repo_opt;
-        window.git.info = GitService::GetRepoInfo(repo_root);
+        RefreshGitInfo(window, repo_root);
 
         // Branch header and Stage All button
         ui.BeginRow();
@@ -332,7 +334,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           ui.Spring(1);
           if (Button(ui, "Stage All")) {
             GitService::StageAll(repo_root);
-            window.git.info = GitService::GetRepoInfo(repo_root);
+            RefreshGitInfo(window, repo_root);
           }
         ui.End();
 
@@ -352,10 +354,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                 GitService::Commit(repo_root, window.git.commit_buf.buf.c_str());
                 window.git.commit_buf.buf.clear(); window.git.commit_buf.cursor = 0;
                 window.git.commit_input_active = false;
-                window.git.info = GitService::GetRepoInfo(repo_root);
-                for (auto &ed : window.app->editor_controller.editors) {
-                  if (ed) ed->RefreshGitBaseline();
-                }
+                RefreshGitInfo(window, repo_root, true);
               }
             }
           ui.End();
@@ -398,7 +397,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                 } else {
                   GitService::StageFile(repo_root, st.path);
                 }
-                window.git.info = GitService::GetRepoInfo(repo_root);
+                RefreshGitInfo(window, repo_root);
               }
               if (Button(ui, "Diff")) {
                 std::string file_diff = GitService::GetFileDiff(repo_root, st.path, st.is_staged);
@@ -406,15 +405,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                   try {
                     auto parsed = DiffParse(file_diff);
                     auto [buf, ds] = DiffVisualize(parsed);
-                    auto diff_ed = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry);
-                    diff_ed->is_diff = true;
-                    diff_ed->buffer = std::move(buf);
-                    diff_ed->diff_segments = ds;
-                    diff_ed->file_target.is_file = true;
-                    diff_ed->file_target.filename = st.path + ".diff";
-                    diff_ed->Focus();
-                    window.app->editor_controller.editors.push_back(std::move(diff_ed));
-                    EnsureEditorInTabs(window, (int)window.app->editor_controller.editors.size() - 1);
+                    OpenDiffEditor(window, std::move(buf), std::move(ds), st.path);
                   } catch (const std::exception &e) {
                     window.error_view.Error("Diff Error", e.what());
                   }
@@ -1491,12 +1482,7 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
         {
           ContextMenu context_menu(ui);
           if (!window.context_menu.target_path.empty()) {
-            bool is_root = false;
-            if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
-              if (window.context_menu.target_path == window.file_tree->GetRoot()->path.string()) {
-                is_root = true;
-              }
-            }
+            bool is_root = (window.context_menu.target_path == GetProjectRoot(window));
 
             if (!is_root) {
               if (context_menu.AddButton("Copy")) {

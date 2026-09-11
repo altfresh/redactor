@@ -243,6 +243,7 @@ struct RedactorWindow
   void OpenFileDialog();
 
   // Search
+  void SelectMatch(IZ index, bool center_scroll = true);
   void UpdateSearchMatches();
   void SearchNextMatch();
   void SearchPrevMatch();

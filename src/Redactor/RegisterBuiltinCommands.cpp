@@ -77,7 +77,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      ctx.window->app->editor_controller.OpenHome(*ctx.window->app->lsp_service, ctx.window->app->hl);
+      ctx.window->app->editor_controller.OpenSpecialEditor(*ctx.window->app->lsp_service, ctx.window->app->hl, SpecialEditorKind::HOME);
       auto &editors = ctx.window->app->editor_controller.editors;
       for (int i = 0; i < (int)editors.size(); i++) {
         if (editors[i]->is_home) { EnsureEditorInTabs(*ctx.window, i); break; }
@@ -92,7 +92,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "Preferences",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      ctx.window->app->editor_controller.OpenSettings(*ctx.window->app->lsp_service, ctx.window->app->hl);
+      ctx.window->app->editor_controller.OpenSpecialEditor(*ctx.window->app->lsp_service, ctx.window->app->hl, SpecialEditorKind::SETTINGS);
       auto &editors = ctx.window->app->editor_controller.editors;
       for (int i = 0; i < (int)editors.size(); i++) {
         if (editors[i]->is_settings) { EnsureEditorInTabs(*ctx.window, i); break; }
@@ -357,10 +357,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      std::string search_dir = ".";
-      if (ctx.window->file_tree.has_value() && ctx.window->file_tree->GetRoot()) {
-        search_dir = ctx.window->file_tree->GetRoot()->path.string();
-      }
+      std::string search_dir = GetProjectRoot(*ctx.window);
       auto repo = GitService::DetectRepo(search_dir);
       if (repo.has_value()) {
         GitService::StageAll(*repo);
@@ -390,16 +387,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
             try {
               auto diff = DiffParse(diff_str);
               auto [buf, ds] = DiffVisualize(diff);
-              auto diff_editor = std::make_unique<Editor>(*ctx.window->app->lsp_service, ctx.window->app->hl, ctx.window->res.pack, ctx.window->app->ext_registry);
-              diff_editor->is_diff = true;
-              diff_editor->buffer = std::move(buf);
-              diff_editor->diff_segments = ds;
-              diff_editor->file_target.is_file = true;
-              diff_editor->file_target.filename = editor->file_target.filename + ".diff";
-              diff_editor->is_dirty = false;
-              diff_editor->Focus();
-              ctx.window->app->editor_controller.editors.push_back(std::move(diff_editor));
-              EnsureEditorInTabs(*ctx.window, (int)ctx.window->app->editor_controller.editors.size() - 1);
+              OpenDiffEditor(*ctx.window, std::move(buf), std::move(ds), editor->file_target.filename);
             } catch (const std::exception &e) {
               ctx.window->error_view.Error("Diff Error", e.what());
             }
@@ -420,8 +408,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
       ctx.window->sidebar_view = SidebarViewKind::SEARCH;
       ctx.window->search_view.input_focused = true;
       ctx.window->search_view.path_focused = false;
-      if (ctx.window->search_view.path.empty() && ctx.window->file_tree.has_value() && ctx.window->file_tree->GetRoot()) {
-        ctx.window->search_view.path = ctx.window->file_tree->GetRoot()->path.string();
+      if (ctx.window->search_view.path.empty()) {
+        ctx.window->search_view.path = GetProjectRoot(*ctx.window);
       }
       return true;
     }
@@ -593,11 +581,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
       ctx.window->app->claude_bridge.Stop();
-      std::string ws_dir = ".";
-      if (ctx.window->file_tree.has_value() && ctx.window->file_tree->GetRoot()) {
-        ws_dir = ctx.window->file_tree->GetRoot()->path.string();
-      }
-      ctx.window->app->claude_bridge.Start(ws_dir);
+      ctx.window->app->claude_bridge.Start(GetProjectRoot(*ctx.window));
       return true;
     }
   });
@@ -844,8 +828,9 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "AI",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (ctx.window->file_tree.has_value() && ctx.window->file_tree->GetRoot()) {
-        ctx.window->IndexWorkspaceForAi(ctx.window->file_tree->GetRoot()->path.string());
+      std::string root = GetProjectRoot(*ctx.window);
+      if (root != ".") {
+        ctx.window->IndexWorkspaceForAi(root);
         return true;
       }
       return false;
