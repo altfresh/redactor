@@ -1,3 +1,4 @@
+#include <filesystem>
 #include "GpuRenderer.hpp"
 #include "Doctor/Doctor.hpp"
 #include <vector>
@@ -36,7 +37,9 @@ GpuRenderer GpuRenderer::Create(SDL_Window *window, const char* font_path) {
     if (frag_spv.empty()) frag_spv = LoadFile("../../src/Gfx/ui.frag.spv");
     
     if (vert_spv.empty() || frag_spv.empty()) {
-        Doctor::Fatal("Failed to load SPIR-V shaders");
+        std::error_code ec;
+        auto cwd = std::filesystem::current_path(ec);
+        Doctor::Fatal("Failed to load SPIR-V shaders. CWD: %s", cwd.string().c_str());
     }
 
     SDL_GPUShaderCreateInfo vert_info = {};
