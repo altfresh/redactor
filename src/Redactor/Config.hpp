@@ -40,8 +40,8 @@ struct Config
   std::string keymap_preset = "standard"; // "standard", "vim", "emacs", "sublime"
   std::vector<std::string> terminal_cmd;
   std::vector<std::string> enabled_contexts;
-  std::string font_ui = "assets/uifont.ttf";
-  std::string font_code = "assets/d2coding.ttf";
+  std::string font_ui = "assets/fonts/Inter-Regular.ttf";
+  std::string font_code = "assets/fonts/JetBrainsMono-Regular.ttf";
   bool vim_mode = false;
   LlmConfig llm;
   EditorConfig editor;
