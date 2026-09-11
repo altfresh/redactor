@@ -49,16 +49,10 @@ auto DiffVisualizeRaw(std::string_view diff) -> std::pair<Buffer, std::vector<Te
   BufferCurs cursor = {};
   std::vector<TextLine> lines;
 
-  size_t start = 0;
-  UZ line_idx = 0;
-  while(start < diff.size()) {
-    size_t end = diff.find('\n', start);
-    if (end == std::string_view::npos) end = diff.size();
-    std::string_view line_v = diff.substr(start, end - start);
-    
-    cursor = buf.Insert(cursor, line_v);
-    cursor = buf.Insert(cursor, "\n");
-    
+  buf.Insert(cursor, diff);
+
+  for (UZ i = 0; i < buf.lines.size(); i++) {
+    std::string_view line_v = buf.lines[i].data;
     TextLine::Style style = TextLine::Style::DEFAULT;
     if (line_v.rfind("commit ", 0) == 0 || line_v.rfind("diff --git", 0) == 0 || line_v.rfind("+++ ", 0) == 0 || line_v.rfind("--- ", 0) == 0 || line_v.rfind("@@ ", 0) == 0) {
       style = TextLine::Style::FILE;
@@ -68,10 +62,9 @@ auto DiffVisualizeRaw(std::string_view diff) -> std::pair<Buffer, std::vector<Te
       style = TextLine::Style::REMOVED;
     }
     
-    auto lr = buf.GetLineRange(line_idx++);
+    auto lr = buf.GetLineRange(i);
     lines.push_back({.style=style, .segments={TextSeg{.range=lr, .color=0xFFFFFFFF}}});
-    
-    start = end + 1;
   }
+
   return {std::move(buf), lines};
 }
