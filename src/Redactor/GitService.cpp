@@ -15,14 +15,19 @@ struct PcloseDeleter {
 static std::string RunGitCmd(std::string_view repo_root, const std::string &args)
 {
   std::string cmd = "git -C \"" + std::string(repo_root) + "\" " + args + " 2>/dev/null";
-  std::array<char, 256> buffer;
+  std::array<char, 4096> buffer;
   std::string result;
   std::unique_ptr<FILE, PcloseDeleter> pipe(popen(cmd.c_str(), "r"));
   if (!pipe) {
     return "";
   }
-  while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
-    result += buffer.data();
+  while (true) {
+    size_t bytes_read = fread(buffer.data(), 1, buffer.size(), pipe.get());
+    if (bytes_read > 0) {
+      result.append(buffer.data(), bytes_read);
+    } else {
+      break;
+    }
   }
   return result;
 }

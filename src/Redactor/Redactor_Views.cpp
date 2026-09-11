@@ -309,7 +309,12 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     break;
   case SidebarViewKind::GIT:
     {
-      ui.SetPadding(10, 10);
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+        ui.SetInteractive(false);
+        ui.SetID("GitSidebarScroll");
+        ui.SetPadding(10, 10);
       std::string search_dir = ".";
       if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
         search_dir = window.file_tree->GetRoot()->path.string();
@@ -938,7 +943,15 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
             switch (action) {
               case TabView::Action::SELECT:
                 if (active_leaf && !window.tab_drag.dragging) {
-                  active_leaf->editor_index = editor_index;
+                  bool found = false;
+                  for (auto *leaf : window.dock.GetAllLeaves()) {
+                    if (leaf->editor_index == editor_index) {
+                      window.dock.active_leaf_id = leaf->id;
+                      found = true;
+                      break;
+                    }
+                  }
+                  if (!found) active_leaf->editor_index = editor_index;
                 }
                 break;
               case TabView::Action::CLOSE:
