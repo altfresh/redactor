@@ -605,7 +605,10 @@ static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *d
 
   SDL_HitTestResult result = SDL_HITTEST_NORMAL;
 
-  if (window->focus.GetImmediateHoverHash({(F32)area->x, (F32)area->y}) == window->titlebar_hash) {
+  F32 px = (F32)area->x * window->pixel_ratio;
+  F32 py = (F32)area->y * window->pixel_ratio;
+
+  if (window->focus.GetImmediateHoverHash({px, py}) == window->titlebar_hash) {
     result = SDL_HITTEST_DRAGGABLE;
   }
 
@@ -615,7 +618,7 @@ static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *d
   if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED)) {
     SDL_HitTestResult _result = WithinHittableArea(area, window_w, window_h, 10);
     // Only apply resize zones when not over an interactive element (e.g. toolbar buttons)
-    U64 hover_hash = window->focus.GetImmediateHoverHash({(F32)area->x, (F32)area->y});
+    U64 hover_hash = window->focus.GetImmediateHoverHash({px, py});
     bool over_button = hover_hash != 0 && hover_hash != window->titlebar_hash;
     if (_result != SDL_HITTEST_NORMAL && !over_button) {
       result = _result;
@@ -934,7 +937,7 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
   this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+C"), "Terminal Copy");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+V"), "Terminal Paste");
 
-  AssertSDL(SDL_CreateWindowAndRenderer(title, w, h, SDL_WINDOW_MOUSE_FOCUS|SDL_WINDOW_RESIZABLE|SDL_WINDOW_BORDERLESS, &this->sdl_window, &this->sdl_renderer), "Couldn't create window/renderer");
+  AssertSDL(SDL_CreateWindowAndRenderer(title, w, h, SDL_WINDOW_MOUSE_FOCUS|SDL_WINDOW_RESIZABLE|SDL_WINDOW_BORDERLESS|SDL_WINDOW_HIGH_PIXEL_DENSITY, &this->sdl_window, &this->sdl_renderer), "Couldn't create window/renderer");
   SDL_SetRenderVSync(this->sdl_renderer, 1);
   this->sdl_textengine = TTF_CreateRendererTextEngine(this->sdl_renderer);
   AssertSDL(this->sdl_textengine, "Couldn't create text engine");
@@ -976,7 +979,9 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
   this->app->editor_controller.SetResources(this->res.pack);
   this->app->editor_controller.SetExtensionRegistry(this->app->ext_registry);
 
-  this->scale = this->app->config.ui_scale;
+  this->pixel_ratio = SDL_GetWindowPixelDensity(this->sdl_window);
+  if (this->pixel_ratio <= 0.0f) this->pixel_ratio = 1.0f;
+  this->scale = this->app->config.ui_scale * this->pixel_ratio;
   this->font_scale = 1.0;
 
   TermColorscheme term_colorscheme = {};
@@ -1099,6 +1104,17 @@ static std::string BuildShortcutString(const SDL_KeyboardEvent &key)
 
 auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 {
+  // Scale mouse coordinates from window-logical to pixel space for HiDPI
+  if (event.type == SDL_EVENT_MOUSE_MOTION) {
+    event.motion.x *= this->pixel_ratio;
+    event.motion.y *= this->pixel_ratio;
+    event.motion.xrel *= this->pixel_ratio;
+    event.motion.yrel *= this->pixel_ratio;
+  } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+    event.button.x *= this->pixel_ratio;
+    event.button.y *= this->pixel_ratio;
+  }
+
   // Keybinding capture for settings view
   if (this->settings_view.waiting_for_key && event.type == SDL_EVENT_KEY_DOWN) {
     if (event.key.key == SDLK_ESCAPE) {
@@ -1135,6 +1151,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_WINDOW_RESIZED) {
+    this->pixel_ratio = SDL_GetWindowPixelDensity(this->sdl_window);
+    if (this->pixel_ratio <= 0.0f) this->pixel_ratio = 1.0f;
+    this->scale = this->app->config.ui_scale * this->pixel_ratio;
     this->gfx.Resize();
   }
 
@@ -1156,11 +1175,11 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
     // Handle active drag
     if (this->layout.dragging_sidebar) {
-      int window_w, window_h;
-      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+      int output_w, output_h;
+      SDL_GetRenderOutputSize(this->sdl_renderer, &output_w, &output_h);
       F32 new_width = mx / this->scale;
-      F32 max_width = (window_w / this->scale) * MAX_FRACTION;
-      F32 min_width = (window_w / this->scale) * MIN_FRACTION;
+      F32 max_width = (output_w / this->scale) * MAX_FRACTION;
+      F32 min_width = (output_w / this->scale) * MIN_FRACTION;
       if (new_width < min_width * 0.5f) {
         // Dragged below half of minimum -> will hide on release
         this->layout.sidebar_width = min_width * 0.5f;
@@ -1169,11 +1188,11 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       }
       SDL_SetCursor(this->cursor_ew_resize);
     } else if (this->layout.dragging_terminal) {
-      int window_w, window_h;
-      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
-      F32 new_height = (window_h - my) / this->scale;
-      F32 max_height = (window_h / this->scale) * MAX_FRACTION;
-      F32 min_height = (window_h / this->scale) * MIN_FRACTION;
+      int output_w, output_h;
+      SDL_GetRenderOutputSize(this->sdl_renderer, &output_w, &output_h);
+      F32 new_height = (output_h - my) / this->scale;
+      F32 max_height = (output_h / this->scale) * MAX_FRACTION;
+      F32 min_height = (output_h / this->scale) * MIN_FRACTION;
       if (new_height < min_height * 0.5f) {
         this->layout.terminal_height = min_height * 0.5f;
       } else {
@@ -1185,10 +1204,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       if (node) {
         float new_ratio = 0.5f;
         if (node->split == DockSplitDirection::HORIZONTAL && node->computed_rect.w > 0) {
-          new_ratio = (mx / this->scale - node->computed_rect.x) / node->computed_rect.w;
+          new_ratio = (mx - node->computed_rect.x) / node->computed_rect.w;
           SDL_SetCursor(this->cursor_ew_resize);
         } else if (node->split == DockSplitDirection::VERTICAL && node->computed_rect.h > 0) {
-          new_ratio = (my / this->scale - node->computed_rect.y) / node->computed_rect.h;
+          new_ratio = (my - node->computed_rect.y) / node->computed_rect.h;
           SDL_SetCursor(this->cursor_ns_resize);
         }
         node->ratio = std::clamp(new_ratio, 0.1f, 0.9f);
@@ -1224,7 +1243,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         }
       }
 
-      auto dock_hit = this->dock.FindDividerAt(mx / this->scale, my / this->scale, DRAG_ZONE);
+      auto dock_hit = this->dock.FindDividerAt(mx, my, DRAG_ZONE * this->pixel_ratio);
 
       if (wants_pointer || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered)) {
         SDL_SetCursor(this->cursor_pointer);
@@ -1270,7 +1289,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       && mx >= this->layout.terminal_left_x
       && mx <= this->layout.terminal_right_x;
 
-    auto dock_div = this->dock.FindDividerAt(mx / this->scale, my / this->scale, DRAG_ZONE);
+    auto dock_div = this->dock.FindDividerAt(mx, my, DRAG_ZONE * this->pixel_ratio);
     if (dock_div) {
       this->layout.dragging_dock_divider = true;
       this->layout.dock_drag_node_id = dock_div->node_id;
@@ -1295,12 +1314,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       SDL_CaptureMouse(false);
 
       // Within-window reorder only; cancel if mouse is outside
-      int win_w, win_h;
-      SDL_GetWindowSize(this->sdl_window, &win_w, &win_h);
+      int out_w, out_h;
+      SDL_GetRenderOutputSize(this->sdl_renderer, &out_w, &out_h);
       F32 mx = (F32)this->focus.mouse_x;
       F32 my = (F32)this->focus.mouse_y;
 
-      if (mx >= 0 && mx < win_w && my >= 0 && my < win_h) {
+      if (mx >= 0 && mx < out_w && my >= 0 && my < out_h) {
         int drop_pos = (int)this->tab_drag.drop_zones.size();
         for (int z = 0; z < (int)this->tab_drag.drop_zones.size(); z++) {
           if (mx < this->tab_drag.drop_zones[z].center_x) {
@@ -1319,9 +1338,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
 
     if (this->layout.dragging_sidebar) {
-      int window_w, window_h;
-      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
-      F32 min_width = (window_w / this->scale) * MIN_FRACTION;
+      int output_w, output_h;
+      SDL_GetRenderOutputSize(this->sdl_renderer, &output_w, &output_h);
+      F32 min_width = (output_w / this->scale) * MIN_FRACTION;
       if (this->layout.sidebar_width < min_width) {
         this->layout.show_sidebar = false;
         this->layout.sidebar_width = 400;
@@ -1329,9 +1348,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       this->layout.dragging_sidebar = false;
       SDL_SetCursor(this->cursor_default);
     } else if (this->layout.dragging_terminal) {
-      int window_w, window_h;
-      SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
-      F32 min_height = (window_h / this->scale) * MIN_FRACTION;
+      int output_w, output_h;
+      SDL_GetRenderOutputSize(this->sdl_renderer, &output_w, &output_h);
+      F32 min_height = (output_h / this->scale) * MIN_FRACTION;
       if (this->layout.terminal_height < min_height) {
         this->layout.show_term = false;
         this->layout.terminal_height = 300;
@@ -1367,7 +1386,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT) {
     this->context_menu.open = true;
     this->context_menu.pos = Vector2f{event.button.x, event.button.y};
-    this->context_menu.target_hash = this->focus.GetImmediateHoverHash({event.button.x / this->scale, event.button.y / this->scale});
+    this->context_menu.target_hash = this->focus.GetImmediateHoverHash({event.button.x, event.button.y});
     this->context_menu.target_path.clear();
   }
 
@@ -2177,15 +2196,15 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     this->app->last_autosave_time = now;
   }
 
-  int window_w, window_h;
-  SDL_GetWindowSize(this->sdl_window, &window_w, &window_h);
+  int output_w, output_h;
+  SDL_GetRenderOutputSize(this->sdl_renderer, &output_w, &output_h);
 
   TTF_SetFontSize(this->res.pack.GetFont("font.ui"), 20);
   TTF_SetFontSize(this->res.pack.GetFont("font.code"), 20);
 
   this->focus.Clear();
 
-  UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, window_w/this->scale, window_h/this->scale);
+  UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, output_w/this->scale, output_h/this->scale);
     ui.BeginScreen();
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
     ui.SetPadding(1, 1);

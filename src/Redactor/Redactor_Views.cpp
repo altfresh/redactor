@@ -1009,12 +1009,12 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
 {
   if (!window.tab_drag.dragging) return;
 
-  int win_w, win_h;
-  SDL_GetWindowSize(window.sdl_window, &win_w, &win_h);
+  int out_w, out_h;
+  SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
 
   F32 phys_mx = (F32)window.focus.mouse_x;
   F32 phys_my = (F32)window.focus.mouse_y;
-  bool mouse_in_window = phys_mx >= 0 && phys_mx < win_w && phys_my >= 0 && phys_my < win_h;
+  bool mouse_in_window = phys_mx >= 0 && phys_mx < out_w && phys_my >= 0 && phys_my < out_h;
 
   // Drop indicator line — only when mouse is within this window
   if (mouse_in_window && !window.tab_drag.drop_zones.empty()) {
@@ -1066,8 +1066,8 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
   if (mouse_in_window) {
     F32 tip_x = phys_mx / window.scale + 12;
     F32 tip_y = phys_my / window.scale + 12;
-    F32 log_win_w = (F32)win_w / window.scale;
-    F32 log_win_h = (F32)win_h / window.scale;
+    F32 log_win_w = (F32)out_w / window.scale;
+    F32 log_win_h = (F32)out_h / window.scale;
     if (tip_x > log_win_w - 100) tip_x = log_win_w - 100;
     if (tip_y > log_win_h - 30) tip_y = log_win_h - 30;
 
@@ -1381,18 +1381,18 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
       }
       if (!hover_text.empty() && (ed->show_hover || (window.app->dap.state == DapSessionState::PAUSED && ed->is_hovered))) {
         Rect cursor_rect = ed->GetCursorRect(window.res.pack);
-        int win_w = 1280, win_h = 720;
-        SDL_GetWindowSize(window.sdl_window, &win_w, &win_h);
+        int out_w = 1280, out_h = 720;
+        SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
         float pad_x = cursor_rect.x / window.scale;
         float pad_y = (cursor_rect.y + cursor_rect.h + 4) / window.scale;
-        float max_x = ((float)win_w / window.scale) - 320.0f;
+        float max_x = ((float)out_w / window.scale) - 320.0f;
         if (pad_x > max_x && max_x > 10.0f) {
           pad_x = max_x;
         }
         if (pad_x < 10.0f) {
           pad_x = 10.0f;
         }
-        if (pad_y > ((float)win_h / window.scale) - 150.0f) {
+        if (pad_y > ((float)out_h / window.scale) - 150.0f) {
           pad_y = std::max(10.0f, (cursor_rect.y - 120.0f) / window.scale);
         }
         ui.BeginScreen();
@@ -1422,14 +1422,14 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
           }
 
           Rect cursor_rect = ed->GetCursorRect(window.res.pack);
-          int win_w = 1280, win_h = 720;
-          SDL_GetWindowSize(window.sdl_window, &win_w, &win_h);
+          int out_w = 1280, out_h = 720;
+          SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
           float pad_x = cursor_rect.x / window.scale;
           float pad_y = (cursor_rect.y - 45.0f) / window.scale; // Render above cursor line
           if (pad_y < 10.0f) {
             pad_y = (cursor_rect.y + cursor_rect.h + 4) / window.scale; // fallback below
           }
-          float max_x = ((float)win_w / window.scale) - 360.0f;
+          float max_x = ((float)out_w / window.scale) - 360.0f;
           if (pad_x > max_x && max_x > 10.0f) {
             pad_x = max_x;
           }
@@ -1666,12 +1666,12 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
     }
 
     if (window.search.show) {
-      int window_w, window_h;
-      SDL_GetWindowSize(window.sdl_window, &window_w, &window_h);
+      int out_w, out_h;
+      SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
 
       ui.BeginScreen();
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
-        ui.SetPadding((window_w / window.scale) - 480, 10);
+        ui.SetPadding((out_w / window.scale) - 480, 10);
         ui.BeginColumn();
           ui.SetBorder(0x555555FF);
           ui.SetColor(0x222222EE);
@@ -1818,9 +1818,9 @@ void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
     auto matching_cmds = window.app->commands.FindMatching(query, ctx);
 
 
-    int win_w, win_h;
-    SDL_GetWindowSize(window.sdl_window, &win_w, &win_h);
-    F32 viewport_h = (window.scale > 0.0f) ? ((F32)win_h / window.scale) : (F32)win_h;
+    int out_w, out_h;
+    SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
+    F32 viewport_h = (window.scale > 0.0f) ? ((F32)out_h / window.scale) : (F32)out_h;
     F32 max_allowed_h = viewport_h * 0.80f;
 
     const F32 row_h = 38.0f;
@@ -1930,11 +1930,11 @@ void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
       }
     }
 
-    int win_w = 1280, win_h = 720;
-    if (window.sdl_window) {
-      SDL_GetWindowSize(window.sdl_window, &win_w, &win_h);
+    int out_w = 1280, out_h = 720;
+    if (window.sdl_renderer) {
+      SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
     }
-    F32 max_allowed_h = (F32)(win_h / window.scale) * 0.70f;
+    F32 max_allowed_h = (F32)(out_h / window.scale) * 0.70f;
     const F32 row_h = 38.0f;
     size_t row_count = 1 + (matching_files.empty() ? 1 : matching_files.size());
     F32 content_h = (F32)row_count * row_h;
@@ -2008,16 +2008,16 @@ void PutLspModals(RedactorWindow &window, UiBuilder &ui)
   if (window.lsp_code_actions.open && !window.lsp_code_actions.actions.empty()) {
     auto *ed = window.GetEditor();
     Rect cursor_rect = ed ? ed->GetCursorRect(window.res.pack) : Rect{0, 0, 0, 0};
-    int win_w = 1280, win_h = 720;
-    if (window.sdl_window) {
-      SDL_GetWindowSize(window.sdl_window, &win_w, &win_h);
+    int out_w = 1280, out_h = 720;
+    if (window.sdl_renderer) {
+      SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
     }
     float pad_x = cursor_rect.x / window.scale;
     float pad_y = (cursor_rect.y + cursor_rect.h + 4) / window.scale;
-    if (pad_x > ((float)win_w / window.scale) - 340.0f) {
-      pad_x = std::max(10.0f, ((float)win_w / window.scale) - 340.0f);
+    if (pad_x > ((float)out_w / window.scale) - 340.0f) {
+      pad_x = std::max(10.0f, ((float)out_w / window.scale) - 340.0f);
     }
-    if (pad_y > ((float)win_h / window.scale) - 200.0f) {
+    if (pad_y > ((float)out_h / window.scale) - 200.0f) {
       pad_y = std::max(10.0f, (cursor_rect.y - 150.0f) / window.scale);
     }
 
@@ -2063,8 +2063,8 @@ void PutAiEditModal(RedactorWindow &window, UiBuilder &ui)
 {
   if (!window.ai_edit.open) return;
 
-  int win_w, win_h;
-  SDL_GetWindowSize(window.sdl_window, &win_w, &win_h);
+  int out_w, out_h;
+  SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
   F32 menu_w = 540.0f;
   F32 menu_h = window.ai_edit.show_diff_preview ? 280.0f : 110.0f;
 

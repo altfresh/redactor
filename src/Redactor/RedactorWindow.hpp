@@ -75,6 +75,7 @@ struct RedactorWindow
   // Scaling
   F32 scale = 1.0;
   F32 font_scale = 1.0;
+  F32 pixel_ratio = 1.0;
 
   // Titlebar
   U64 titlebar_hash = 0;

@@ -61,14 +61,14 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       if (Button(ui, "-")) {
         config.ui_scale -= 0.05f;
         if (config.ui_scale < 0.5f) config.ui_scale = 0.5f;
-        window.scale = config.ui_scale;
+        window.scale = config.ui_scale * window.pixel_ratio;
         config.Save("redactor.toml");
       }
       ui.InsertGap(5, 0);
       if (Button(ui, "+")) {
         config.ui_scale += 0.05f;
         if (config.ui_scale > 3.0f) config.ui_scale = 3.0f;
-        window.scale = config.ui_scale;
+        window.scale = config.ui_scale * window.pixel_ratio;
         config.Save("redactor.toml");
       }
     ui.End();
