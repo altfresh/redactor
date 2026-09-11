@@ -94,6 +94,14 @@ RedactorApp::RedactorApp(std::span<char*> args)
   extern void RegisterWindowCommands(RedactorApp &app);
   RegisterWindowCommands(*this);
 
+  // Check for GPU flag
+  for (auto* arg : args) {
+      if (std::string(arg) == "--gpu") {
+          this->config.use_gpu = true;
+          break;
+      }
+  }
+
   // Create the initial window
   this->CreateWindow("redactor", 1280, 720);
 }
