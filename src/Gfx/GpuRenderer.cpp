@@ -119,9 +119,76 @@ void GpuRenderer::Resize() {
 }
 
 void GpuRenderer::Render(GfxBuffer *buffer, ResourcePack *res) {
+    if (buffer->size == 0) return;
+
+    // 1. Generate Vertices
+    std::vector<Vertex> vertices;
+    for (size_t i = 0; i < buffer->size; i++) {
+        GfxCmd &cmd = buffer->commands[i];
+        if (cmd.type == GfxCmd::Type::RECT) {
+            uint8_t r = cmd.color >> 24;
+            uint8_t g = cmd.color >> 16;
+            uint8_t b = cmd.color >> 8;
+            uint8_t a = cmd.color;
+
+            float x0 = cmd.rect.x;
+            float y0 = cmd.rect.y;
+            float x1 = cmd.rect.x + cmd.rect.w;
+            float y1 = cmd.rect.y + cmd.rect.h;
+
+            // Two triangles for a quad
+            vertices.push_back({x0, y0, 0, 0, r, g, b, a});
+            vertices.push_back({x1, y0, 0, 0, r, g, b, a});
+            vertices.push_back({x0, y1, 0, 0, r, g, b, a});
+
+            vertices.push_back({x1, y0, 0, 0, r, g, b, a});
+            vertices.push_back({x1, y1, 0, 0, r, g, b, a});
+            vertices.push_back({x0, y1, 0, 0, r, g, b, a});
+        }
+    }
+
+    if (vertices.empty()) return;
+
+    // 2. Upload to GPU
+    uint32_t vertex_data_size = vertices.size() * sizeof(Vertex);
+    if (vertex_capacity < vertex_data_size || vertex_buffer == nullptr) {
+        if (vertex_buffer) SDL_ReleaseGPUBuffer(device, vertex_buffer);
+        if (vertex_transfer_buffer) SDL_ReleaseGPUTransferBuffer(device, vertex_transfer_buffer);
+        
+        vertex_capacity = vertex_data_size * 2; // Grow by 2x
+        
+        SDL_GPUBufferCreateInfo buf_info = {};
+        buf_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+        buf_info.size = vertex_capacity;
+        vertex_buffer = SDL_CreateGPUBuffer(device, &buf_info);
+
+        SDL_GPUTransferBufferCreateInfo tb_info = {};
+        tb_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        tb_info.size = vertex_capacity;
+        vertex_transfer_buffer = SDL_CreateGPUTransferBuffer(device, &tb_info);
+    }
+
+    void *map = SDL_MapGPUTransferBuffer(device, vertex_transfer_buffer, false);
+    memcpy(map, vertices.data(), vertex_data_size);
+    SDL_UnmapGPUTransferBuffer(device, vertex_transfer_buffer);
+
     SDL_GPUCommandBuffer *cmd_buf = SDL_AcquireGPUCommandBuffer(device);
     if (!cmd_buf) return;
 
+    SDL_GPUCopyPass *copy_pass = SDL_BeginGPUCopyPass(cmd_buf);
+    SDL_GPUTransferBufferLocation loc = {};
+    loc.transfer_buffer = vertex_transfer_buffer;
+    loc.offset = 0;
+    
+    SDL_GPUBufferRegion region = {};
+    region.buffer = vertex_buffer;
+    region.offset = 0;
+    region.size = vertex_data_size;
+    
+    SDL_UploadToGPUBuffer(copy_pass, &loc, &region, false);
+    SDL_EndGPUCopyPass(copy_pass);
+
+    // 3. Render Pass
     SDL_GPUTexture *swapchain_tex = nullptr;
     if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd_buf, window, &swapchain_tex, nullptr, nullptr)) {
         SDL_SubmitGPUCommandBuffer(cmd_buf);
@@ -139,11 +206,17 @@ void GpuRenderer::Render(GfxBuffer *buffer, ResourcePack *res) {
         
         SDL_BindGPUGraphicsPipeline(render_pass, pipeline);
         
-        // Push screen size for NDC conversion
+        SDL_GPUBufferBinding vertex_binding = {};
+        vertex_binding.buffer = vertex_buffer;
+        vertex_binding.offset = 0;
+        SDL_BindGPUVertexBuffers(render_pass, 0, &vertex_binding, 1);
+        
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
         float push_data[2] = { (float)w, (float)h };
-        SDL_PushGPUVertexUniformData(cmd_buf, 0, push_data, sizeof(push_data)); // Wait, push constants in SDL_GPU? Let's check SDL3 API
+        SDL_PushGPUVertexUniformData(cmd_buf, 0, push_data, sizeof(push_data));
+
+        SDL_DrawGPUPrimitives(render_pass, vertices.size(), 1, 0, 0);
 
         SDL_EndGPURenderPass(render_pass);
     }

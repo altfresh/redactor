@@ -1,3 +1,5 @@
 #include "Graphics.cpp"
 #include "ScreenCache.cpp"
 #include "ResourcePack.cpp"
+#include "GpuRenderer.cpp"
+#include "GlyphAtlas.cpp"
