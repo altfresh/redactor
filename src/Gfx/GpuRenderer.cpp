@@ -30,11 +30,21 @@ GpuRenderer GpuRenderer::Create(SDL_Window *window, const char* font_path) {
     }
 
     // Load shaders
-    auto vert_spv = LoadFile("src/Gfx/ui.vert.spv");
-    if (vert_spv.empty()) vert_spv = LoadFile("../../src/Gfx/ui.vert.spv");
+    const char* prefixes[] = {"", "../", "../../", "../../../"};
+    std::vector<uint8_t> vert_spv;
+    std::vector<uint8_t> frag_spv;
     
-    auto frag_spv = LoadFile("src/Gfx/ui.frag.spv");
-    if (frag_spv.empty()) frag_spv = LoadFile("../../src/Gfx/ui.frag.spv");
+    for (const char* p : prefixes) {
+        std::string vpath = std::string(p) + "src/Gfx/ui.vert.spv";
+        vert_spv = LoadFile(vpath.c_str());
+        if (!vert_spv.empty()) break;
+    }
+    
+    for (const char* p : prefixes) {
+        std::string fpath = std::string(p) + "src/Gfx/ui.frag.spv";
+        frag_spv = LoadFile(fpath.c_str());
+        if (!frag_spv.empty()) break;
+    }
     
     if (vert_spv.empty() || frag_spv.empty()) {
         std::error_code ec;
