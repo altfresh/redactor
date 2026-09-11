@@ -162,6 +162,7 @@ struct RedactorWindow
   struct TabDropZone {
     int editor_index;
     F32 center_x;
+    U64 hash;
   };
 
   struct TabDragState {

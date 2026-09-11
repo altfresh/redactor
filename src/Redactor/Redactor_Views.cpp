@@ -993,7 +993,7 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
             FocusElement *fe = window.focus.Get(tab_view.last_hash);
             if (fe) {
               F32 cx = fe->rect.x + fe->rect.w * 0.5f;
-              window.tab_drag.drop_zones.push_back({editor_index, cx});
+              window.tab_drag.drop_zones.push_back({editor_index, cx, tab_view.last_hash});
             }
 
             switch (action) {
@@ -1098,27 +1098,11 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
     F32 indicator_x = 0;
     auto &zones = window.tab_drag.drop_zones;
     if (insert_pos < (int)zones.size()) {
-      FocusElement *target = nullptr;
-      F32 target_cx = zones[insert_pos].center_x;
-      for (auto &[k, v] : window.focus.elements) {
-        F32 elem_cx = v.rect.x + v.rect.w * 0.5f;
-        if (std::abs(elem_cx - target_cx) < 2.0f && v.rect.h > 5 && v.rect.h < 60) {
-          target = &v;
-          break;
-        }
-      }
-      indicator_x = target ? target->rect.x : target_cx;
+      FocusElement *target = window.focus.Get(zones[insert_pos].hash);
+      indicator_x = target ? target->rect.x : zones[insert_pos].center_x;
     } else {
-      FocusElement *last = nullptr;
-      F32 last_cx = zones.back().center_x;
-      for (auto &[k, v] : window.focus.elements) {
-        F32 elem_cx = v.rect.x + v.rect.w * 0.5f;
-        if (std::abs(elem_cx - last_cx) < 2.0f && v.rect.h > 5 && v.rect.h < 60) {
-          last = &v;
-          break;
-        }
-      }
-      indicator_x = last ? (last->rect.x + last->rect.w) : last_cx;
+      FocusElement *last = window.focus.Get(zones.back().hash);
+      indicator_x = last ? (last->rect.x + last->rect.w) : zones.back().center_x;
     }
 
     ui.BeginScreen();
