@@ -73,5 +73,9 @@ auto DiffVisualizeRaw(std::string_view diff) -> std::pair<Buffer, std::vector<Te
     
     start = end + 1;
   }
+  while (lines.size() < buf.lines.size()) {
+    auto lr = buf.GetLineRange(line_idx++);
+    lines.push_back({.style=TextLine::Style::DEFAULT, .segments={TextSeg{.range=lr, .color=0xFFFFFFFF}}});
+  }
   return {std::move(buf), lines};
 }

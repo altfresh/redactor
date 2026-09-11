@@ -43,11 +43,14 @@ auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer 
     for (uint32_t i=0; i<match.capture_count; i++) {
       U32 length;
       auto name = ts_query_capture_name_for_id(ts.query, match.captures[i].index, &length);
+      std::string scope = "editor.scope." + std::string(name, length);
+      auto map_id = hl.Map(scope);
+      if (map_id == 0) continue;
 
       seg.Paint(
         ts_node_start_byte(match.captures[i].node),
         ts_node_end_byte(match.captures[i].node),
-        _TS_TypeToColor(ts, hl, {name, length})
+        hl.GetOr(map_id, { default_color }).color
       );
     }
   }

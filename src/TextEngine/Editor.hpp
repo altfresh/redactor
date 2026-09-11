@@ -90,6 +90,7 @@ struct Editor
 
   void RefreshGitBaseline();
   void UpdateGutterDiff();
+  bool ReloadFromFile();
 
   // DAP Breakpoints & Stepping
   std::vector<int>            breakpoints;

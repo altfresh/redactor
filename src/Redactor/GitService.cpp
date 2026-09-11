@@ -190,7 +190,31 @@ auto GitService::GetCommitDiff(std::string_view repo_root, std::string_view hash
 auto GitService::GetFileDiff(std::string_view repo_root, std::string_view rel_path, bool staged) -> std::string
 {
   std::string flag = staged ? "--staged " : "";
-  return RunGitCmd(repo_root, "diff " + flag + "-- \"" + std::string(rel_path) + "\"");
+  std::string out = RunGitCmd(repo_root, "diff " + flag + "-- \"" + std::string(rel_path) + "\"");
+  if (out.empty() && !staged) {
+    out = RunGitCmd(repo_root, "diff --no-index -- /dev/null \"" + std::string(rel_path) + "\"");
+  }
+  return out;
+}
+
+auto GitService::RevertFile(std::string_view repo_root, std::string_view rel_path) -> bool
+{
+  // First attempt: checkout from HEAD (discards both staged and unstaged changes for tracked files)
+  bool ok = RunGitAction(repo_root, "checkout HEAD -- \"" + std::string(rel_path) + "\"");
+  if (!ok) {
+    // Fallback: checkout -- without HEAD (useful if initial commit has not been made yet)
+    ok = RunGitAction(repo_root, "checkout -- \"" + std::string(rel_path) + "\"");
+  }
+  if (!ok) {
+    // Untracked file: clean it
+    ok = RunGitAction(repo_root, "clean -f -- \"" + std::string(rel_path) + "\"");
+  }
+  if (!ok) {
+    std::error_code ec;
+    std::filesystem::path full = std::filesystem::path(repo_root) / rel_path;
+    ok = std::filesystem::remove(full, ec);
+  }
+  return ok;
 }
 
 auto GitService::GetRepoInfo(std::string_view repo_root) -> GitRepoInfo

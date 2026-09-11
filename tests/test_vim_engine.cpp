@@ -70,7 +70,7 @@ void test_vim_text_objects()
   buf.Insert({}, "const char *str = \"hello world\";\nint fn(int a, int b) {\n  return a + b;\n}\n");
 
   // 1. Inner word (iw)
-  auto iw = VimEngine::FindTextObject(buf, {0, 21}, 'i', 'w'); // inside "world"
+  auto iw = VimEngine::FindTextObject(buf, {0, 27}, 'i', 'w'); // inside "world"
   assert(iw.has_value());
   assert(buf.GetRange(*iw) == "world");
 
@@ -115,10 +115,10 @@ void test_vim_bracket_matching()
   // Matching ( on line 0
   auto match_paren = VimEngine::FindMatchingBracket(buf, {0, 9});
   assert(match_paren.has_value());
-  assert(match_paren->line == 0 && match_paren->column == 16); // closes at ')'
+  assert(match_paren->line == 0 && match_paren->column == 15); // closes at ')'
 
   // Matching ) backwards
-  auto match_paren_back = VimEngine::FindMatchingBracket(buf, {0, 16});
+  auto match_paren_back = VimEngine::FindMatchingBracket(buf, {0, 15});
   assert(match_paren_back.has_value());
   assert(match_paren_back->line == 0 && match_paren_back->column == 9);
 

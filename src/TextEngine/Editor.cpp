@@ -1651,6 +1651,32 @@ void Editor::UpdateGutterDiff()
   }
 }
 
+bool Editor::ReloadFromFile()
+{
+  if (!this->file_target.is_file || this->file_target.filename.empty() || this->is_diff) {
+    return false;
+  }
+  auto raw = FS::ReadRawFileString(this->file_target.filename);
+  if (!raw.has_value()) {
+    return false;
+  }
+  this->doc_info = DocDetect(*raw);
+  if (this->doc_info.type == DocType::BINARY) {
+    return false;
+  }
+  _EdNormalizeDocInfo(this->doc_info);
+  std::string conv_str = DocConvToStr(*raw, DocConvDir::READ, this->doc_info);
+  this->buffer = Buffer();
+  this->buffer.Insert({}, conv_str);
+  this->cursor_a = {};
+  this->cursor_b = {};
+  this->is_dirty = false;
+  _EdInvalidateSrc(*this);
+  this->RefreshGitBaseline();
+  this->UpdateGutterDiff();
+  return true;
+}
+
 void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 {
   if (this->table_view) {

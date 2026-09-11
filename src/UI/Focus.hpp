@@ -39,6 +39,7 @@ struct FocusManager
   auto Create() -> FocusManager;
   void Clear();
 
+  auto GetOrCreate(U64 hash) -> FocusElement&;
   void SetScrollDirection(U64 hash, ScrollDirection direction);
   void SetInteractive(U64 hash, bool interactive);
   void SetPointerCursor(U64 hash, bool pointer_cursor);
@@ -46,7 +47,7 @@ struct FocusManager
   void EventMouseMove(int x, int y);
   void EventMouseDown(int clicks);
   void EventMouseUp();
-  void EventMouseWheel(F32 delta);
+  void EventMouseWheel(F32 delta_y, F32 delta_x = 0.0f);
 
   // For hit tests
   auto GetImmediateHoverHash(Vector2f pos) -> U64;

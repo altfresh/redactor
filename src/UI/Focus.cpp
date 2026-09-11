@@ -30,12 +30,26 @@ void FocusManager::Clear()
   }
 }
 
-void FocusManager::SetScrollDirection(U64 hash, ScrollDirection direction)
+auto FocusManager::GetOrCreate(U64 hash) -> FocusElement&
 {
   auto it = elements.find(hash);
   if (it != elements.end()) {
-    it->second.scroll_direction = direction;
+    return it->second;
   }
+
+  FocusElement elem = {};
+  elem.hash = hash;
+  elem.interactive = true;
+  elem.pointer_cursor = false;
+  elem.scroll_direction = ScrollDirection::NONE;
+  elem.life_count = LIFE_NEW;
+  auto [inserted_it, _] = elements.emplace(hash, elem);
+  return inserted_it->second;
+}
+
+void FocusManager::SetScrollDirection(U64 hash, ScrollDirection direction)
+{
+  GetOrCreate(hash).scroll_direction = direction;
 }
 
 void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect)
@@ -43,38 +57,20 @@ void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect)
   Rect actual;
   SDL_GetRectIntersectionFloat(&rect, &clip_rect, &actual);
 
-  auto it = elements.find(hash);
-  if (it != elements.end()) {
-    it->second.rect = actual;
-    it->second.clip_rect = clip_rect;
-    it->second.life_count = LIFE_EXISTING;
-    return;
-  }
-
-  FocusElement elem = {};
-  elem.hash = hash;
+  auto &elem = GetOrCreate(hash);
   elem.rect = actual;
   elem.clip_rect = clip_rect;
-  elem.interactive = true;
-  elem.pointer_cursor = false;
-  elem.life_count = LIFE_NEW;
-  elements[hash] = elem;
+  elem.life_count = LIFE_EXISTING;
 }
 
 void FocusManager::SetInteractive(U64 hash, bool interactive)
 {
-  auto it = elements.find(hash);
-  if (it != elements.end()) {
-    it->second.interactive = interactive;
-  }
+  GetOrCreate(hash).interactive = interactive;
 }
 
 void FocusManager::SetPointerCursor(U64 hash, bool pointer_cursor)
 {
-  auto it = elements.find(hash);
-  if (it != elements.end()) {
-    it->second.pointer_cursor = pointer_cursor;
-  }
+  GetOrCreate(hash).pointer_cursor = pointer_cursor;
 }
 
 void FocusManager::EventMouseMove(I32 x, I32 y)
@@ -114,7 +110,7 @@ void FocusManager::EventMouseUp()
   pressed_element_hash = 0;
 }
 
-void FocusManager::EventMouseWheel(F32 delta)
+void FocusManager::EventMouseWheel(F32 delta_y, F32 delta_x)
 {
   U64 hash = 0;
   F32 best_area = std::numeric_limits<F32>::max();
@@ -132,9 +128,13 @@ void FocusManager::EventMouseWheel(F32 delta)
   auto it = elements.find(hash);
   if (it != elements.end()) {
     if (it->second.scroll_direction == ScrollDirection::VERTICAL) {
-      it->second.scroll.y += delta*20;
+      F32 d = (delta_y != 0.0f) ? delta_y : delta_x;
+      it->second.scroll.y += d * 20.0f;
     } else if (it->second.scroll_direction == ScrollDirection::HORIZONTAL) {
-      it->second.scroll.x += delta*20;
+      // For horizontal elements (such as tab bar), prioritize delta_x if non-zero,
+      // otherwise allow vertical scroll wheel (delta_y) to scroll horizontally.
+      F32 d = (delta_x != 0.0f) ? delta_x : delta_y;
+      it->second.scroll.x += d * 20.0f;
     }
   }
 }

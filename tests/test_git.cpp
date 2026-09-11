@@ -5,6 +5,8 @@
 #include <cassert>
 #include <string>
 #include <vector>
+#include <filesystem>
+#include <fstream>
 
 void test_diff()
 {
@@ -140,5 +142,33 @@ void test_git_service()
   assert(!c.short_hash.empty());
   assert(!c.author.empty());
   assert(!c.summary.empty());
+
+  // 4. Test GetCommitDiff and DiffVisualizeRaw
+  std::string commit_diff = GitService::GetCommitDiff(*repo, c.hash);
+  assert(!commit_diff.empty());
+  auto [commit_buf, commit_lines] = DiffVisualizeRaw(commit_diff);
+  assert(commit_buf.lines.size() > 0);
+  assert(commit_lines.size() == commit_buf.lines.size());
+
+  // 5. Test GetFileDiff on an existing file
+  std::string file_diff = GitService::GetFileDiff(*repo, "src/Redactor/Redactor_Views.cpp", false);
+  // file_diff may or may not be empty depending on working tree, but function executes without error
+  if (!file_diff.empty()) {
+    auto [f_buf, f_lines] = DiffVisualizeRaw(file_diff);
+    assert(f_buf.lines.size() > 0);
+    assert(f_lines.size() == f_buf.lines.size());
+  }
+
+  // 6. Test RevertFile on untracked file
+  std::string test_tmp = "test_revert_tmp.txt";
+  std::filesystem::path full_tmp = std::filesystem::path(*repo) / test_tmp;
+  {
+    std::ofstream ofs(full_tmp);
+    ofs << "temporary content for revert test\n";
+  }
+  assert(std::filesystem::exists(full_tmp));
+  bool rev_ok = GitService::RevertFile(*repo, test_tmp);
+  assert(rev_ok);
+  assert(!std::filesystem::exists(full_tmp));
 }
 REGISTER_TEST(test_git_service);

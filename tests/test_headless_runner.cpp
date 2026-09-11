@@ -140,23 +140,60 @@ struct HeadlessEditorSession {
   void Backspace()
   {
     action_log.NewBatch();
-    if (cursor != anchor) {
-      BufferRange sel = {std::min(cursor, anchor), std::max(cursor, anchor)};
-      ApplyDo(TxtAction{TxtAction::Type::REMOVE, sel, buffer.GetRange(sel)});
-      cursor = std::min(cursor, anchor);
-      anchor = cursor;
-    } else if (cursor.column > 0) {
-      BufferRange r = {{cursor.line, cursor.column - 1}, cursor};
-      ApplyDo(TxtAction{TxtAction::Type::REMOVE, r, buffer.GetRange(r)});
-      cursor = r.from;
-      anchor = cursor;
-    } else if (cursor.line > 0) {
-      int prev_line = cursor.line - 1;
-      int prev_len = (int)buffer.lines[prev_line].data.size();
-      BufferRange r = {{prev_line, prev_len}, cursor};
-      ApplyDo(TxtAction{TxtAction::Type::REMOVE, r, buffer.GetRange(r)});
-      cursor = r.from;
-      anchor = cursor;
+    if (extra_cursors.empty()) {
+      if (cursor != anchor) {
+        BufferRange sel = {std::min(cursor, anchor), std::max(cursor, anchor)};
+        ApplyDo(TxtAction{TxtAction::Type::REMOVE, sel, buffer.GetRange(sel)});
+        cursor = std::min(cursor, anchor);
+        anchor = cursor;
+      } else if (cursor.column > 0) {
+        BufferRange r = {{cursor.line, cursor.column - 1}, cursor};
+        ApplyDo(TxtAction{TxtAction::Type::REMOVE, r, buffer.GetRange(r)});
+        cursor = r.from;
+        anchor = cursor;
+      } else if (cursor.line > 0) {
+        int prev_line = cursor.line - 1;
+        int prev_len = (int)buffer.lines[prev_line].data.size();
+        BufferRange r = {{prev_line, prev_len}, cursor};
+        ApplyDo(TxtAction{TxtAction::Type::REMOVE, r, buffer.GetRange(r)});
+        cursor = r.from;
+        anchor = cursor;
+      }
+    } else {
+      std::vector<CursorPair> all_cursors;
+      all_cursors.push_back({cursor, anchor});
+      all_cursors.insert(all_cursors.end(), extra_cursors.begin(), extra_cursors.end());
+      std::sort(all_cursors.begin(), all_cursors.end(), [](const CursorPair &a, const CursorPair &b) {
+        return a.active > b.active;
+      });
+
+      for (auto &cp : all_cursors) {
+        if (cp.active != cp.anchor) {
+          BufferRange sel = {std::min(cp.active, cp.anchor), std::max(cp.active, cp.anchor)};
+          ApplyDo(TxtAction{TxtAction::Type::REMOVE, sel, buffer.GetRange(sel)});
+          cp.active = std::min(cp.active, cp.anchor);
+          cp.anchor = cp.active;
+        } else if (cp.active.column > 0) {
+          BufferRange r = {{cp.active.line, cp.active.column - 1}, cp.active};
+          ApplyDo(TxtAction{TxtAction::Type::REMOVE, r, buffer.GetRange(r)});
+          cp.active = r.from;
+          cp.anchor = cp.active;
+        } else if (cp.active.line > 0) {
+          int prev_line = cp.active.line - 1;
+          int prev_len = (int)buffer.lines[prev_line].data.size();
+          BufferRange r = {{prev_line, prev_len}, cp.active};
+          ApplyDo(TxtAction{TxtAction::Type::REMOVE, r, buffer.GetRange(r)});
+          cp.active = r.from;
+          cp.anchor = cp.active;
+        }
+      }
+
+      cursor = all_cursors.back().active;
+      anchor = all_cursors.back().anchor;
+      extra_cursors.clear();
+      for (size_t i = 0; i < all_cursors.size() - 1; i++) {
+        extra_cursors.push_back(all_cursors[i]);
+      }
     }
   }
 

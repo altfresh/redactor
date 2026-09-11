@@ -42,26 +42,44 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
              event->type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
              event->type == SDL_EVENT_MOUSE_BUTTON_UP ||
              event->type == SDL_EVENT_MOUSE_WHEEL) {
-    // Mouse events - find window with mouse focus
-    SDL_Window *focused = SDL_GetMouseFocus();
-    if (focused) {
-      SDL_WindowID id = SDL_GetWindowID(focused);
-      RedactorWindow *window = app->GetWindowByID(id);
-      if (window) {
-        return window->Event(*event);
+    // Mouse events - dispatch directly to the event's target windowID, falling back to mouse focus
+    RedactorWindow *window = nullptr;
+    if (event->type == SDL_EVENT_MOUSE_WHEEL && event->wheel.windowID != 0) {
+      window = app->GetWindowByID(event->wheel.windowID);
+    } else if (event->type == SDL_EVENT_MOUSE_MOTION && event->motion.windowID != 0) {
+      window = app->GetWindowByID(event->motion.windowID);
+    } else if ((event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) && event->button.windowID != 0) {
+      window = app->GetWindowByID(event->button.windowID);
+    }
+    if (!window) {
+      SDL_Window *focused = SDL_GetMouseFocus();
+      if (focused) {
+        SDL_WindowID id = SDL_GetWindowID(focused);
+        window = app->GetWindowByID(id);
       }
+    }
+    if (window) {
+      return window->Event(*event);
     }
   } else if (event->type == SDL_EVENT_KEY_DOWN ||
              event->type == SDL_EVENT_KEY_UP ||
              event->type == SDL_EVENT_TEXT_INPUT) {
-    // Keyboard events - find window with keyboard focus
-    SDL_Window *focused = SDL_GetKeyboardFocus();
-    if (focused) {
-      SDL_WindowID id = SDL_GetWindowID(focused);
-      RedactorWindow *window = app->GetWindowByID(id);
-      if (window) {
-        return window->Event(*event);
+    // Keyboard events - dispatch directly to target windowID, falling back to keyboard focus
+    RedactorWindow *window = nullptr;
+    if ((event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP) && event->key.windowID != 0) {
+      window = app->GetWindowByID(event->key.windowID);
+    } else if (event->type == SDL_EVENT_TEXT_INPUT && event->text.windowID != 0) {
+      window = app->GetWindowByID(event->text.windowID);
+    }
+    if (!window) {
+      SDL_Window *focused = SDL_GetKeyboardFocus();
+      if (focused) {
+        SDL_WindowID id = SDL_GetWindowID(focused);
+        window = app->GetWindowByID(id);
       }
+    }
+    if (window) {
+      return window->Event(*event);
     }
   } else if (event->type == SDL_EVENT_QUIT) {
     // Genuine quit (SIGTERM, platform quit menu, etc.)
