@@ -814,7 +814,13 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   window.dock.PropagateRects();
 
   gfx.End();
-  window.gfx.Render(&window.gfx_buffer, &window.res.pack);
+  if (window.use_gpu) {
+    Doctor::ProfileScope p("GpuRenderer::Render");
+    window.gpu_gfx.Render(&window.gfx_buffer, &window.res.pack);
+  } else {
+    Doctor::ProfileScope p("GfxRenderer::Render");
+    window.gfx.Render(&window.gfx_buffer, &window.res.pack);
+  }
   ui.Free();
 
   if (!window.screenshot_and_exit_path.empty()) {
