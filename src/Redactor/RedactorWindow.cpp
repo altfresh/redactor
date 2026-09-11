@@ -885,7 +885,12 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
   SDL_StartTextInput(this->sdl_window);
   SDL_SetWindowMinimumSize(this->sdl_window, 400, 200);
 
-  this->gfx = GfxRenderer::Create(this->sdl_renderer, this->sdl_window, this->sdl_textengine);
+  this->use_gpu = this->app->config.use_gpu;
+  if (this->use_gpu) {
+    this->gpu_gfx = GpuRenderer::Create(this->sdl_window, this->app->config.font_ui.c_str());
+  } else {
+    this->gfx = GfxRenderer::Create(this->sdl_renderer, this->sdl_window, this->sdl_textengine);
+  }
   this->res = ResLoader::Create();
   this->res.AddFont("font.ui", this->app->config.font_ui, 20);
   this->res.AddFont("font.code", this->app->config.font_code, 20);
@@ -968,6 +973,9 @@ void RedactorWindow::IndexWorkspaceForAi(const std::string &root_path)
 
 RedactorWindow::~RedactorWindow()
 {
+  if (use_gpu) {
+    gpu_gfx.Destroy();
+  }
   open_file_que.Del();
   terminals.clear();
   terminal_ui = nullptr;

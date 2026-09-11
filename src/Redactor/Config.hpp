@@ -31,6 +31,7 @@ struct EditorConfig
 
 struct Config
 {
+  bool use_gpu = false;
   using Error = std::string;
 
   F32 ui_scale=1;

@@ -14,7 +14,7 @@ static std::vector<uint8_t> LoadFile(const char* path) {
     return buffer;
 }
 
-GpuRenderer GpuRenderer::Create(SDL_Window *window) {
+GpuRenderer GpuRenderer::Create(SDL_Window *window, const char* font_path) {
     GpuRenderer gfx = {};
     gfx.window = window;
     
@@ -111,6 +111,8 @@ GpuRenderer GpuRenderer::Create(SDL_Window *window) {
     if (!gfx.pipeline) {
         Doctor::Fatal("Failed to create pipeline: %s", SDL_GetError());
     }
+    
+    gfx.atlas = GlyphAtlas::Create(gfx.device, window, font_path, 20.0f);
 
     return gfx;
 }
@@ -144,6 +146,42 @@ void GpuRenderer::Render(GfxBuffer *buffer, ResourcePack *res) {
             vertices.push_back({x1, y0, 0, 0, r, g, b, a});
             vertices.push_back({x1, y1, 0, 0, r, g, b, a});
             vertices.push_back({x0, y1, 0, 0, r, g, b, a});
+        } else if (cmd.type == GfxCmd::Type::TEXT) {
+            uint8_t r = cmd.color >> 24;
+            uint8_t g = cmd.color >> 16;
+            uint8_t b = cmd.color >> 8;
+            uint8_t a = cmd.color;
+            
+            float cursor_x = cmd.rect.x;
+            float cursor_y = cmd.rect.y + (atlas ? atlas->ascent : 0.0f); // Draw from baseline
+
+            for (char c : cmd.text) {
+                if (!atlas) break;
+                auto it = atlas->glyphs.find(c);
+                if (it == atlas->glyphs.end()) continue;
+                
+                GlyphInfo &g_info = it->second;
+                
+                float x0 = cursor_x + g_info.x0;
+                float y0 = cursor_y + g_info.y0;
+                float x1 = cursor_x + g_info.x1;
+                float y1 = cursor_y + g_info.y1;
+                
+                float u0 = g_info.u0;
+                float v0 = g_info.v0;
+                float u1 = g_info.u1;
+                float v1 = g_info.v1;
+                
+                vertices.push_back({x0, y0, u0, v0, r, g, b, a});
+                vertices.push_back({x1, y0, u1, v0, r, g, b, a});
+                vertices.push_back({x0, y1, u0, v1, r, g, b, a});
+
+                vertices.push_back({x1, y0, u1, v0, r, g, b, a});
+                vertices.push_back({x1, y1, u1, v1, r, g, b, a});
+                vertices.push_back({x0, y1, u0, v1, r, g, b, a});
+                
+                cursor_x += g_info.advance;
+            }
         }
     }
 
@@ -215,6 +253,13 @@ void GpuRenderer::Render(GfxBuffer *buffer, ResourcePack *res) {
         SDL_GetWindowSizeInPixels(window, &w, &h);
         float push_data[2] = { (float)w, (float)h };
         SDL_PushGPUVertexUniformData(cmd_buf, 0, push_data, sizeof(push_data));
+
+        if (atlas && atlas->texture && atlas->sampler) {
+            SDL_GPUTextureSamplerBinding sampler_binding = {};
+            sampler_binding.texture = atlas->texture;
+            sampler_binding.sampler = atlas->sampler;
+            SDL_BindGPUFragmentSamplers(render_pass, 0, &sampler_binding, 1);
+        }
 
         SDL_DrawGPUPrimitives(render_pass, vertices.size(), 1, 0, 0);
 

@@ -4,6 +4,7 @@
 #include "Basics/MsgQue.hpp"
 #include "Basics/Types.hpp"
 #include "Gfx/Graphics.hpp"
+#include "Gfx/GpuRenderer.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Redactor/DockTree.hpp"
 #include "Redactor/FileTree.hpp"
@@ -43,6 +44,8 @@ struct RedactorWindow
 
   // Rendering (per-window, tied to renderer)
   GfxRenderer gfx;
+  GpuRenderer gpu_gfx;
+  bool use_gpu = false;
   ResLoader res;
 
   // UI state
