@@ -119,8 +119,12 @@ void ResLoader::Load(SDL_Renderer *renderer)
 #else
           image->texture = IMG_LoadTexture(renderer, path.c_str());
           if (!image->texture) {
-            std::string fallback = std::string("../../") + path;
-            image->texture = IMG_LoadTexture(renderer, fallback.c_str());
+            const char* prefixes[] = {"../", "../../", "../../../"};
+            for (const char* p : prefixes) {
+                std::string fallback = std::string(p) + path;
+                image->texture = IMG_LoadTexture(renderer, fallback.c_str());
+                if (image->texture) break;
+            }
           }
 #endif
           if (image->texture)
@@ -135,8 +139,12 @@ void ResLoader::Load(SDL_Renderer *renderer)
         std::string path{file->path};
         TTF_Font *font = TTF_OpenFont(path.c_str(), (int)file->size);
         if (!font) {
-            path = std::string("../../") + path;
-            font = TTF_OpenFont(path.c_str(), (int)file->size);
+            const char* prefixes[] = {"../", "../../", "../../../"};
+            for (const char* p : prefixes) {
+                std::string fallback = std::string(p) + path;
+                font = TTF_OpenFont(fallback.c_str(), (int)file->size);
+                if (font) break;
+            }
         }
         if (font) {
           TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
