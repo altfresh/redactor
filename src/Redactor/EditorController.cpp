@@ -33,7 +33,14 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
       }
     }
 
-    auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path);
+    std::unique_ptr<Editor> editor;
+    try {
+      editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path);
+    } catch (const std::runtime_error& e) {
+      Doctor::LogWarning("Cannot open file %s: %s", std::string(path).c_str(), e.what());
+      return;
+    }
+    
     if (this->crash_recovery) {
       if (auto unsaved = this->crash_recovery->LoadBuffer(std::string(path))) {
         editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path, unsaved->contents);

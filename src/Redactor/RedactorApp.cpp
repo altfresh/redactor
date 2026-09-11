@@ -37,6 +37,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
     Doctor::LogWarning("Error loading config: %s. Using default config.",
                        std::get<Config::Error>(config_result).c_str());
     this->config = Config{};
+    this->config.SetTheme(this->config.theme);
+    this->config.ApplyKeymapPreset(this->config.keymap_preset);
   } else {
     this->config = std::move(std::get<Config>(config_result));
   }
