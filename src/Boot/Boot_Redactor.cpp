@@ -92,9 +92,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     return SDL_APP_SUCCESS;
   }
 
-  // Iterate through all windows and call Frame() on each
-  for (auto &window : app->windows) {
-    SDL_AppResult result = window->Frame();
+  // Iterate by index — Frame() may call CreateWindow() which push_back's
+  // to the vector, invalidating range-for iterators. Index-based loop is
+  // safe because we re-index into the (possibly reallocated) vector.
+  // Only iterate windows that existed at the start of this frame.
+  size_t window_count = app->windows.size();
+  for (size_t i = 0; i < window_count; i++) {
+    SDL_AppResult result = app->windows[i]->Frame();
     if (result != SDL_APP_CONTINUE) {
       return result;
     }

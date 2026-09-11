@@ -952,10 +952,10 @@ void RegisterWindowCommands(RedactorApp &app)
     .category = "Window",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      // Only close if not the last window
+      // Use pending_close — direct erasure from a command would modify
+      // the windows vector while SDL_AppIterate is iterating it.
       if (ctx.window->app->windows.size() > 1) {
-        SDL_WindowID window_id = SDL_GetWindowID(ctx.window->sdl_window);
-        ctx.window->app->CloseWindow(window_id);
+        ctx.window->pending_close = true;
       }
       return true;
     }
