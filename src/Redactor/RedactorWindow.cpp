@@ -97,6 +97,30 @@ static void SaveFileCallback(void *userdata, const char *const *filelist, int fi
   delete ctx;
 }
 
+// Find the first dirty tab in this window, or -1 if none
+static int FindFirstDirtyTab(RedactorWindow &window)
+{
+  for (int idx : window.open_tabs) {
+    if (window.app->editor_controller.IsDirty(idx)) return idx;
+  }
+  return -1;
+}
+
+// Single entry point for closing a window.
+// If unsaved tabs exist, starts the per-tab unsaved dialog sequence.
+// Otherwise sets pending_close immediately.
+static void RequestCloseWindow(RedactorWindow &window)
+{
+  int dirty = FindFirstDirtyTab(window);
+  if (dirty >= 0) {
+    window.unsaved.closing_window = true;
+    window.unsaved.changes = true;
+    window.unsaved.file_index = dirty;
+  } else {
+    window.pending_close = true;
+  }
+}
+
 static void OpenEmptyFile(RedactorWindow &window)
 {
   window.open_file_que.Send({});
@@ -948,20 +972,6 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
 
   this->CreateTerminal();
 
-  // Create a per-window Home editor (each window gets its own)
-  {
-    auto home = std::make_unique<Editor>(*this->app->lsp_service, this->app->hl, this->res.pack, this->app->ext_registry);
-    home->is_home = true;
-    home->file_target.is_file = false;
-    home->file_target.filename = "Home";
-    int home_idx = (int)this->app->editor_controller.editors.size();
-    this->app->editor_controller.editors.push_back(std::move(home));
-    this->open_tabs.push_back(home_idx);
-    if (this->dock.root) {
-      this->dock.root->editor_index = home_idx;
-    }
-  }
-
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
 
   this->cursor_default = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
@@ -984,6 +994,60 @@ void RedactorWindow::IndexWorkspaceForAi(const std::string &root_path)
 
 RedactorWindow::~RedactorWindow()
 {
+  // Clean up editors that are only referenced by this window.
+  // They hold ResourcePack& references to our res.pack which is about to
+  // be destroyed, so they must be removed first.
+  {
+    // Collect editor indices unique to this window (not in any other window)
+    std::vector<int> orphaned;
+    for (int tab_idx : open_tabs) {
+      bool still_referenced = false;
+      for (auto &win : app->windows) {
+        if (!win || win.get() == this || win->pending_close) continue;
+        if (std::find(win->open_tabs.begin(), win->open_tabs.end(), tab_idx) != win->open_tabs.end()) {
+          still_referenced = true;
+          break;
+        }
+      }
+      if (!still_referenced) {
+        orphaned.push_back(tab_idx);
+      }
+    }
+
+    // Sort descending so we can erase from back to front without invalidating earlier indices
+    std::sort(orphaned.begin(), orphaned.end(), std::greater<int>());
+    for (int idx : orphaned) {
+      if (idx >= 0 && idx < (int)app->editor_controller.editors.size()) {
+        app->editor_controller.editors.erase(app->editor_controller.editors.begin() + idx);
+        // Shift indices in all surviving windows
+        for (auto &win : app->windows) {
+          if (!win || win.get() == this) continue;
+          for (auto &t : win->open_tabs) {
+            if (t > idx) t--;
+          }
+          auto leaves = win->dock.GetAllLeaves();
+          for (auto *leaf : leaves) {
+            if (leaf->editor_index > idx) {
+              leaf->editor_index--;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // If editor_controller.res points to our ResourcePack, redirect it
+  // to a surviving window's ResourcePack (or nullptr if none remain).
+  if (app->editor_controller.res == &this->res.pack) {
+    app->editor_controller.res = nullptr;
+    for (auto &win : app->windows) {
+      if (win && win.get() != this && !win->pending_close) {
+        app->editor_controller.res = &win->res.pack;
+        break;
+      }
+    }
+  }
+
   open_file_que.Del();
   terminals.clear();
   terminal_ui = nullptr;
@@ -1000,6 +1064,7 @@ RedactorWindow::~RedactorWindow()
   SDL_DestroyCursor(cursor_text);
   SDL_DestroyCursor(cursor_pointer);
 
+  TTF_DestroyRendererTextEngine(sdl_textengine);
   SDL_DestroyRenderer(sdl_renderer);
   SDL_DestroyWindow(sdl_window);
 }
@@ -1043,20 +1108,13 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-    if (this->app->windows.size() <= 1 && this->app->editor_controller.IsDirty()) {
-      this->unsaved.exit = true;
-      return SDL_APP_CONTINUE;
-    }
-    this->pending_close = true;
+    RequestCloseWindow(*this);
     return SDL_APP_CONTINUE;
   }
 
   if (event.type == SDL_EVENT_QUIT) {
-    if (this->app->editor_controller.IsDirty()) {
-      this->unsaved.exit = true;
-      return SDL_APP_CONTINUE;
-    }
-    return SDL_APP_SUCCESS;
+    RequestCloseWindow(*this);
+    return SDL_APP_CONTINUE;
   }
 
   if (event.type == SDL_EVENT_WINDOW_RESIZED) {
@@ -1406,11 +1464,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Q && event.key.mod & SDL_KMOD_CTRL) {
-    if (this->app->windows.size() <= 1 && this->app->editor_controller.IsDirty()) {
-      this->unsaved.exit = true;
-    } else {
-      this->pending_close = true;
-    }
+    RequestCloseWindow(*this);
     return SDL_APP_CONTINUE;
   }
 
@@ -2009,6 +2063,8 @@ void RedactorWindow::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
 auto RedactorWindow::Frame() -> SDL_AppResult
 {
   Doctor::ProfileScope _profile("Frame");
+  // Ensure editor creation during this frame uses this window's ResourcePack
+  this->app->editor_controller.SetResources(this->res.pack);
   this->app->job_pool.ProcessMainThreadCallbacks();
   this->app->dap.Update();
   FlushOpenFileQueue(*this);
@@ -2153,12 +2209,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   RenderFrame(*this, ui);
 
   if (this->app->quit) {
-    if (this->app->editor_controller.IsDirty()) {
-      this->unsaved.exit = true;
-      this->app->quit = false;
-    } else {
-      return SDL_APP_SUCCESS;
-    }
+    this->app->quit = false;
+    RequestCloseWindow(*this);
   }
 
   if (this->GetEditor())

@@ -1009,7 +1009,7 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           MaximizeOrRestore(window.sdl_window);
         }
         if (PutIconButton(ui, "img.icons.close", 21, "close")) {
-          window.app->quit = true;
+          RequestCloseWindow(window);
         }
       ui.End();
 }
@@ -1577,36 +1577,25 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
           window.app->crash_recovery.ClearBuffer(ed->file_target.filename);
         }
         ForceCloseTab(window, window.unsaved.file_index);
-        window.unsaved.file_index=0;
+        window.unsaved.file_index = 0;
         window.unsaved.changes = false;
-        break;
-      }
-      case 1:
-        window.unsaved.file_index=0;
-        window.unsaved.changes = false;
-        break;
-      }
-    }
-
-    if (window.unsaved.exit) {
-      switch (Popup{
-        .icon = PopupIcon::WARNING,
-        .title = "Unsaved changes",
-        .msg = "Are you sure you want to exit without saving?",
-        .options = {"Yes", "No"},
-      }.Display(ui, window.res.pack)) {
-      case 0:
-        for (auto &ed : window.app->editor_controller.editors) {
-          if (ed->is_dirty) {
-            window.app->crash_recovery.ClearBuffer(ed->file_target.filename);
+        // If closing the whole window, continue to the next dirty tab
+        if (window.unsaved.closing_window) {
+          int next_dirty = FindFirstDirtyTab(window);
+          if (next_dirty >= 0) {
+            window.unsaved.changes = true;
+            window.unsaved.file_index = next_dirty;
+          } else {
+            window.unsaved.closing_window = false;
+            window.pending_close = true;
           }
         }
-        window.app->editor_controller = {};
-        window.pending_close = true;
-        window.unsaved.exit = false;
         break;
+      }
       case 1:
-        window.unsaved.exit = false;
+        window.unsaved.file_index = 0;
+        window.unsaved.changes = false;
+        window.unsaved.closing_window = false;  // cancel window close
         break;
       }
     }

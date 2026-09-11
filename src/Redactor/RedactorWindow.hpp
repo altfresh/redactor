@@ -180,7 +180,7 @@ struct RedactorWindow
   struct UnsavedState {
     IZ file_index = 0;
     bool changes = false;
-    bool exit = false;
+    bool closing_window = false;  // iterating dirty tabs during window close
   } unsaved;
 
   bool pending_close = false;

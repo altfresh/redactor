@@ -143,11 +143,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "File",
     .default_shortcut = "Ctrl+Q",
     .execute = [](CommandContext &ctx) {
-      if (ctx.window->app->windows.size() <= 1 && ctx.window->app->editor_controller.IsDirty()) {
-        ctx.window->unsaved.exit = true;
-      } else {
-        ctx.window->pending_close = true;
-      }
+      RequestCloseWindow(*ctx.window);
       return true;
     }
   });
@@ -952,10 +948,8 @@ void RegisterWindowCommands(RedactorApp &app)
     .category = "Window",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      // Use pending_close — direct erasure from a command would modify
-      // the windows vector while SDL_AppIterate is iterating it.
       if (ctx.window->app->windows.size() > 1) {
-        ctx.window->pending_close = true;
+        RequestCloseWindow(*ctx.window);
       }
       return true;
     }
