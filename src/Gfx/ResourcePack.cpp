@@ -126,6 +126,10 @@ void ResLoader::Load(SDL_Renderer *renderer)
       {
         std::string path{file->path};
         TTF_Font *font = TTF_OpenFont(path.c_str(), (int)file->size);
+        if (!font) {
+            path = std::string("../../") + path;
+            font = TTF_OpenFont(path.c_str(), (int)file->size);
+        }
         if (font) {
           TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
           TTF_SetFontScript(font, TTF_StringToTag("Latn"));
