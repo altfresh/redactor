@@ -30,6 +30,8 @@
 struct RedactorApp;
 struct UiBuilder;
 
+struct OutputSize { int w, h; };
+
 // Per-window state - each window has its own UI, rendering, and layout
 struct RedactorWindow
 {
@@ -176,6 +178,8 @@ struct RedactorWindow
     GitRepoInfo info;
     TextInput commit_buf;
     bool commit_input_active = false;
+    Uint64 last_refresh_time = 0;
+    std::string last_repo_root;
   } git;
 
   struct UnsavedState {
@@ -232,6 +236,10 @@ struct RedactorWindow
 
   // Get the currently active editor in this window
   auto GetEditor() -> Editor*;
+
+  // Helpers
+  OutputSize GetOutputSize() const;
+  void RefreshGitInfo(const std::string &repo_root, bool force = false, bool refresh_baselines = false);
 
   // Terminal management
   TerminalUI* GetActiveTerminal();

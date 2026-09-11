@@ -361,9 +361,39 @@ void RegisterBuiltinCommands(RedactorApp &app)
       auto repo = GitService::DetectRepo(search_dir);
       if (repo.has_value()) {
         GitService::StageAll(*repo);
-        ctx.window->git.info = GitService::GetRepoInfo(*repo);
+        ctx.window->RefreshGitInfo(*repo, true);
       }
       return true;
+    }
+  });
+
+  reg.Register({
+    .id = "git.revertCurrentFile",
+    .title = "Revert Current File Changes",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      if (!editor || !editor->file_target.is_file || editor->file_target.filename.empty() || editor->is_diff) {
+        return false;
+      }
+      std::string search_dir = GetProjectRoot(*ctx.window);
+      auto repo = GitService::DetectRepo(search_dir);
+      if (!repo.has_value()) {
+        repo = GitService::DetectRepo(std::filesystem::path(editor->file_target.filename).parent_path().string());
+      }
+      if (repo.has_value()) {
+        std::error_code ec;
+        std::filesystem::path file_abs = std::filesystem::absolute(editor->file_target.filename, ec);
+        std::filesystem::path repo_abs = std::filesystem::absolute(*repo, ec);
+        std::filesystem::path rel = std::filesystem::relative(file_abs, repo_abs, ec);
+        if (!rel.empty() && GitService::RevertFile(*repo, rel.string())) {
+          editor->ReloadFromFile();
+          ctx.window->RefreshGitInfo(*repo, true, true);
+          return true;
+        }
+      }
+      return false;
     }
   });
 

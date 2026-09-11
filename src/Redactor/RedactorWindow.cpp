@@ -68,15 +68,28 @@ static std::string GetProjectRoot(RedactorWindow &window)
 
 static void OpenDiffEditor(RedactorWindow &window, Buffer buf,
                            std::vector<TextLine> segments,
-                           const std::string &filename)
+                           const std::string &filename,
+                           bool is_file = true)
 {
+  std::string target_name = filename + (is_file ? ".diff" : "");
+  for (int i = 0; i < (int)window.app->editor_controller.editors.size(); i++) {
+    auto &existing = window.app->editor_controller.editors[i];
+    if (existing && existing->is_diff && existing->file_target.filename == target_name) {
+      existing->buffer = std::move(buf);
+      existing->diff_segments = std::move(segments);
+      existing->Focus();
+      EnsureEditorInTabs(window, i);
+      return;
+    }
+  }
+
   auto ed = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl,
                                      window.res.pack, window.app->ext_registry);
   ed->is_diff = true;
   ed->buffer = std::move(buf);
   ed->diff_segments = std::move(segments);
-  ed->file_target.is_file = true;
-  ed->file_target.filename = filename + ".diff";
+  ed->file_target.is_file = is_file;
+  ed->file_target.filename = target_name;
   ed->is_dirty = false;
   ed->Focus();
   window.app->editor_controller.editors.push_back(std::move(ed));
@@ -1175,8 +1188,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
     // Handle active drag
     if (this->layout.dragging_sidebar) {
-      int output_w, output_h;
-      SDL_GetRenderOutputSize(this->sdl_renderer, &output_w, &output_h);
+      auto [output_w, output_h] = this->GetOutputSize();
       F32 new_width = mx / this->scale;
       F32 max_width = (output_w / this->scale) * MAX_FRACTION;
       F32 min_width = (output_w / this->scale) * MIN_FRACTION;
@@ -1188,8 +1200,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       }
       SDL_SetCursor(this->cursor_ew_resize);
     } else if (this->layout.dragging_terminal) {
-      int output_w, output_h;
-      SDL_GetRenderOutputSize(this->sdl_renderer, &output_w, &output_h);
+      auto [output_w, output_h] = this->GetOutputSize();
       F32 new_height = (output_h - my) / this->scale;
       F32 max_height = (output_h / this->scale) * MAX_FRACTION;
       F32 min_height = (output_h / this->scale) * MIN_FRACTION;
@@ -1262,7 +1273,14 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-    this->focus.EventMouseWheel(event.wheel.y);
+    F32 wx = event.wheel.x;
+    F32 wy = event.wheel.y;
+    if (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
+      wx = -wx;
+      wy = -wy;
+    }
+    this->focus.EventMouseMove((int)event.wheel.mouse_x, (int)event.wheel.mouse_y);
+    this->focus.EventMouseWheel(wy, wx);
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
@@ -1314,8 +1332,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       SDL_CaptureMouse(false);
 
       // Within-window reorder only; cancel if mouse is outside
-      int out_w, out_h;
-      SDL_GetRenderOutputSize(this->sdl_renderer, &out_w, &out_h);
+      auto [out_w, out_h] = this->GetOutputSize();
       F32 mx = (F32)this->focus.mouse_x;
       F32 my = (F32)this->focus.mouse_y;
 
@@ -1338,8 +1355,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
 
     if (this->layout.dragging_sidebar) {
-      int output_w, output_h;
-      SDL_GetRenderOutputSize(this->sdl_renderer, &output_w, &output_h);
+      auto [output_w, output_h] = this->GetOutputSize();
       F32 min_width = (output_w / this->scale) * MIN_FRACTION;
       if (this->layout.sidebar_width < min_width) {
         this->layout.show_sidebar = false;
@@ -1348,8 +1364,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       this->layout.dragging_sidebar = false;
       SDL_SetCursor(this->cursor_default);
     } else if (this->layout.dragging_terminal) {
-      int output_w, output_h;
-      SDL_GetRenderOutputSize(this->sdl_renderer, &output_w, &output_h);
+      auto [output_w, output_h] = this->GetOutputSize();
       F32 min_height = (output_h / this->scale) * MIN_FRACTION;
       if (this->layout.terminal_height < min_height) {
         this->layout.show_term = false;
@@ -2196,8 +2211,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     this->app->last_autosave_time = now;
   }
 
-  int output_w, output_h;
-  SDL_GetRenderOutputSize(this->sdl_renderer, &output_w, &output_h);
+  auto [output_w, output_h] = this->GetOutputSize();
 
   TTF_SetFontSize(this->res.pack.GetFont("font.ui"), 20);
   TTF_SetFontSize(this->res.pack.GetFont("font.code"), 20);
@@ -2263,6 +2277,29 @@ auto RedactorWindow::GetEditor() -> Editor*
   if (!leaf) return nullptr;
   if (leaf->editor_index < 0) return nullptr;
   return this->app->editor_controller.GetEditorAt(leaf->editor_index);
+}
+
+OutputSize RedactorWindow::GetOutputSize() const
+{
+  int w = 0, h = 0;
+  SDL_GetRenderOutputSize(this->sdl_renderer, &w, &h);
+  return {w, h};
+}
+
+void RedactorWindow::RefreshGitInfo(const std::string &repo_root, bool force, bool refresh_baselines)
+{
+  Uint64 now = SDL_GetTicks();
+  if (!force && repo_root == this->git.last_repo_root && (now - this->git.last_refresh_time < 2000)) {
+    return;
+  }
+  this->git.info = GitService::GetRepoInfo(repo_root);
+  this->git.last_refresh_time = now;
+  this->git.last_repo_root = repo_root;
+  if (refresh_baselines) {
+    for (auto &ed : this->app->editor_controller.editors) {
+      if (ed) ed->RefreshGitBaseline();
+    }
+  }
 }
 
 TerminalUI* RedactorWindow::GetActiveTerminal()
@@ -2543,13 +2580,10 @@ bool RedactorWindow::HandleGitCommitEvent(SDL_Event &event)
             this->git.commit_buf.buf.clear();
             this->git.commit_buf.cursor = 0;
             this->git.commit_input_active = false;
-            for (auto &ed : this->app->editor_controller.editors) {
-              if (ed) ed->RefreshGitBaseline();
-            }
           } else {
             this->error_view.Error("Git commit failed", "Could not create commit. Check staged files.");
           }
-          this->git.info = GitService::GetRepoInfo(this->git.info.repo_root);
+          this->RefreshGitInfo(this->git.info.repo_root, true, true);
         }
         return true;
       }

@@ -78,8 +78,8 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       std::string light_label = is_light ? "[Light Mode]" : "Light Mode";
       std::string dark_label  = !is_light ? "[Dark Mode]" : "Dark Mode";
 
-      if (Button(ui, light_label.c_str())) {
-        config.SetTheme("light");
+      auto ApplyTheme = [&](const char *theme) {
+        config.SetTheme(theme);
         window.app->hl = HighlightScopes(config.GetHighlightScopes());
         config.Save("redactor.toml");
         auto term_c = config.GetTermColorscheme();
@@ -91,21 +91,14 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         for (auto &ed : window.app->editor_controller.editors) {
           ed->hl = window.app->hl;
         }
+      };
+
+      if (Button(ui, light_label.c_str())) {
+        ApplyTheme("light");
       }
       ui.InsertGap(10, 0);
       if (Button(ui, dark_label.c_str())) {
-        config.SetTheme("dark");
-        window.app->hl = HighlightScopes(config.GetHighlightScopes());
-        config.Save("redactor.toml");
-        auto term_c = config.GetTermColorscheme();
-        if (std::holds_alternative<TermColorscheme>(term_c)) {
-          for (auto &term : window.terminals) {
-            term->colorscheme = std::get<TermColorscheme>(term_c);
-          }
-        }
-        for (auto &ed : window.app->editor_controller.editors) {
-          ed->hl = window.app->hl;
-        }
+        ApplyTheme("dark");
       }
     ui.End();
 

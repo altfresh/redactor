@@ -112,14 +112,16 @@ static void RenderMarkdown(UiBuilder &ui, const std::string &md_text) {
 void MaximizeOrRestore(SDL_Window *window);
 bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id, bool selected);
 
-static void RefreshGitInfo(RedactorWindow &window, const std::string &repo_root,
-                           bool refresh_baselines = false)
+static void OpenDiffWithFallback(RedactorWindow &window, const std::string &diff_str,
+                                  const std::string &name, bool is_file)
 {
-  window.git.info = GitService::GetRepoInfo(repo_root);
-  if (refresh_baselines) {
-    for (auto &ed : window.app->editor_controller.editors) {
-      if (ed) ed->RefreshGitBaseline();
-    }
+  try {
+    auto parsed = DiffParse(diff_str);
+    auto [buf, ds] = DiffVisualize(parsed);
+    OpenDiffEditor(window, std::move(buf), std::move(ds), name, is_file);
+  } catch (...) {
+    auto [buf, ds] = DiffVisualizeRaw(diff_str);
+    OpenDiffEditor(window, std::move(buf), std::move(ds), name, is_file);
   }
 }
 
@@ -314,128 +316,191 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     break;
   case SidebarViewKind::GIT:
     {
-      ui.SetPadding(10, 10);
       std::string search_dir = GetProjectRoot(window);
       auto repo_opt = GitService::DetectRepo(search_dir);
       if (!repo_opt.has_value()) {
+        ui.SetPadding(10, 10);
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
           ui.MediaText("font.ui", "Not a git repository", 0xAAAAAAFF);
         ui.End();
       } else {
         std::string repo_root = *repo_opt;
-        RefreshGitInfo(window, repo_root);
+        window.RefreshGitInfo(repo_root);
 
-        // Branch header and Stage All button
-        ui.BeginRow();
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.SetPadding(4, 4);
-          ui.MediaText("font.ui", TempStringBuf::Fmt("Branch: %s", window.git.info.current_branch.c_str()), 0x88CCFFFF);
-          ui.Spring(1);
-          if (Button(ui, "Stage All")) {
-            GitService::StageAll(repo_root);
-            RefreshGitInfo(window, repo_root);
-          }
-        ui.End();
-
-        // Commit box
         ui.BeginColumn();
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.SetPadding(4, 4);
-            if (window.git.commit_buf.Render(ui, "Commit message...", true)) {
-              window.git.commit_input_active = true;
-            }
+          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+          ui.SetID("git_sidebar_scroll");
+          ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+          ui.SetInteractive(false);
+          ui.SetPadding(10, 10);
 
+          // Branch header and Stage All button
           ui.BeginRow();
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            ui.SetPadding(0, 4);
-            if (Button(ui, "Commit")) {
-              if (!window.git.commit_buf.buf.empty()) {
-                GitService::Commit(repo_root, window.git.commit_buf.buf.c_str());
-                window.git.commit_buf.buf.clear(); window.git.commit_buf.cursor = 0;
-                window.git.commit_input_active = false;
-                RefreshGitInfo(window, repo_root, true);
-              }
+            ui.SetPadding(4, 4);
+            ui.MediaText("font.ui", TempStringBuf::Fmt("Branch: %s", window.git.info.current_branch.c_str()), 0x88CCFFFF);
+            ui.Spring(1);
+            if (Button(ui, "Stage All")) {
+              GitService::StageAll(repo_root);
+              window.RefreshGitInfo(repo_root, true);
             }
           ui.End();
-        ui.End();
 
-        // Changed files list
-        ui.BeginColumn();
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.SetPadding(0, 6);
-          ui.MediaText("font.ui", "Changes:", 0xFFFFFFFF);
-        ui.End();
-
-        if (window.git.info.status_files.empty()) {
-          ui.BeginRow();
-            ui.SetPadding(4, 2);
-            ui.MediaText("font.ui", "Working tree clean", 0x88FF88FF);
-          ui.End();
-        } else {
+          // Commit box
           ui.BeginColumn();
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
-            ui.SetInteractive(false); // scroll container must not steal hover from child rows
-          for (auto &st : window.git.info.status_files) {
-            ui.BeginRow();
-              ui.SetID(st.path + (st.is_staged ? "_staged" : "_unstaged"));
-              ui.SetDims(ui.DimProp(1), ui.DimAuto());
-              ui.SetPadding(4, 2);
-              if (ui.IsHovered()) ui.SetColor(0x444444FF);
-
-              const char *prefix = st.is_staged ? "[S]" : "[U]";
-              Rgba color = st.is_staged ? 0x88FF88FF : (st.state == GitFileStatus::State::UNTRACKED ? 0xFF8888FF : 0xFFFF88FF);
-              ui.MediaText("font.ui", prefix, color);
-              ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
-              ui.MediaText("font.ui", st.path, 0xFFFFFFFF);
-              ui.Spring(1);
-
-              if (Button(ui, st.is_staged ? "-" : "+")) {
-                if (st.is_staged) {
-                  GitService::UnstageFile(repo_root, st.path);
-                } else {
-                  GitService::StageFile(repo_root, st.path);
-                }
-                RefreshGitInfo(window, repo_root);
+            ui.SetPadding(4, 4);
+              if (window.git.commit_buf.Render(ui, "Commit message...", true)) {
+                window.git.commit_input_active = true;
               }
-              if (Button(ui, "Diff")) {
-                std::string file_diff = GitService::GetFileDiff(repo_root, st.path, st.is_staged);
-                if (!file_diff.empty()) {
-                  try {
-                    auto parsed = DiffParse(file_diff);
-                    auto [buf, ds] = DiffVisualize(parsed);
-                    OpenDiffEditor(window, std::move(buf), std::move(ds), st.path);
-                  } catch (const std::exception &e) {
-                    window.error_view.Error("Diff Error", e.what());
+
+            ui.BeginRow();
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              ui.SetPadding(0, 4);
+              if (Button(ui, "Commit")) {
+                if (!window.git.commit_buf.buf.empty()) {
+                  GitService::Commit(repo_root, window.git.commit_buf.buf.c_str());
+                  window.git.commit_buf.buf.clear(); window.git.commit_buf.cursor = 0;
+                  window.git.commit_input_active = false;
+                  window.RefreshGitInfo(repo_root, true, true);
+                }
+              }
+            ui.End();
+          ui.End();
+
+          // Changed files list
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetPadding(0, 6);
+            ui.MediaText("font.ui", "Changes:", 0xFFFFFFFF);
+          ui.End();
+
+          if (window.git.info.status_files.empty()) {
+            ui.BeginRow();
+              ui.SetPadding(4, 2);
+              ui.MediaText("font.ui", "Working tree clean", 0x88FF88FF);
+            ui.End();
+          } else {
+            ui.BeginColumn();
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              for (auto &st : window.git.info.status_files) {
+                std::string row_id = "git_file_" + st.path + (st.is_staged ? "_staged" : "_unstaged");
+                bool stage_btn_clicked = false;
+                bool diff_btn_clicked = false;
+                bool revert_btn_clicked = false;
+
+                ui.BeginRow();
+                  ui.SetID(row_id);
+                  ui.SetDims(ui.DimProp(1), ui.DimAuto());
+                  ui.SetPadding(4, 2);
+                  if (ui.IsHovered()) ui.SetColor(0x444444FF);
+                  ui.SetPointerCursor();
+                  bool row_clicked = ui.IsClicked();
+
+                  const char *prefix = st.is_staged ? "[S]" : "[U]";
+                  Rgba color = st.is_staged ? 0x88FF88FF : (st.state == GitFileStatus::State::UNTRACKED ? 0xFF8888FF : 0xFFFF88FF);
+                  ui.MediaText("font.ui", prefix, color);
+                  ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+                  ui.MediaText("font.ui", st.path, 0xFFFFFFFF);
+                  ui.Spring(1);
+
+                  if (Button(ui, st.is_staged ? "-" : "+")) {
+                    stage_btn_clicked = true;
+                  }
+                  ui.BeginRow(); ui.SetDims(ui.DimPx(4), ui.DimAuto()); ui.End();
+                  if (Button(ui, "Diff")) {
+                    diff_btn_clicked = true;
+                  }
+                  ui.BeginRow(); ui.SetDims(ui.DimPx(4), ui.DimAuto()); ui.End();
+                  if (Button(ui, "Revert")) {
+                    revert_btn_clicked = true;
+                  }
+                ui.End();
+
+                if (stage_btn_clicked) {
+                  if (st.is_staged) {
+                    GitService::UnstageFile(repo_root, st.path);
+                  } else {
+                    GitService::StageFile(repo_root, st.path);
+                  }
+                  window.RefreshGitInfo(repo_root, true);
+                } else if (revert_btn_clicked) {
+                  if (GitService::RevertFile(repo_root, st.path)) {
+                    std::error_code ec;
+                    std::filesystem::path reverted_abs = std::filesystem::absolute(std::filesystem::path(repo_root) / st.path, ec);
+                    for (auto &ed : window.app->editor_controller.editors) {
+                      if (ed && ed->file_target.is_file && !ed->is_diff) {
+                        std::filesystem::path ed_abs = std::filesystem::absolute(ed->file_target.filename, ec);
+                        if (!reverted_abs.empty() && ed_abs == reverted_abs) {
+                          ed->ReloadFromFile();
+                        }
+                      }
+                    }
+                    window.RefreshGitInfo(repo_root, true, true);
+                  } else {
+                    window.error_view.Error("Git Revert", "Failed to revert " + st.path);
+                  }
+                } else if (row_clicked || diff_btn_clicked) {
+                  std::string file_diff = GitService::GetFileDiff(repo_root, st.path, st.is_staged);
+                  if (!file_diff.empty()) {
+                    try {
+                      OpenDiffWithFallback(window, file_diff, st.path, true);
+                    } catch (const std::exception &e) {
+                      window.error_view.Error("Diff Error", e.what());
+                    }
                   }
                 }
               }
             ui.End();
           }
-          ui.End();
-        }
 
-        // Recent commits list
-        ui.BeginColumn();
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.SetPadding(0, 8);
-          ui.MediaText("font.ui", "History:", 0xFFFFFFFF);
-        ui.End();
-
-        for (auto &c : window.git.info.recent_commits) {
+          // Recent commits list
           ui.BeginColumn();
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            ui.SetPadding(4, 2);
-            ui.SetBorder(0, 0x444444FF, 0, 0);
-            ui.BeginRow();
-              ui.MediaText("font.ui", c.short_hash, 0xFFAA44FF);
-              ui.Spring(1);
-              ui.MediaText("font.ui", c.date, 0x888888FF);
-            ui.End();
-            ui.MediaText("font.ui", c.summary, 0xCCCCCCFF);
+            ui.SetPadding(0, 8);
+            ui.MediaText("font.ui", "History:", 0xFFFFFFFF);
           ui.End();
-        }
+
+          for (auto &c : window.git.info.recent_commits) {
+            std::string commit_id = "git_commit_" + c.hash;
+            bool view_clicked = false;
+
+            ui.BeginColumn();
+              ui.SetID(commit_id);
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              ui.SetPadding(4, 2);
+              ui.SetBorder(0, 0x444444FF, 0, 0);
+              if (ui.IsHovered()) ui.SetColor(0x3A3A3AFF);
+              ui.SetPointerCursor();
+              bool row_clicked = ui.IsClicked();
+
+              ui.BeginRow();
+                ui.MediaText("font.ui", c.short_hash, 0xFFAA44FF);
+                ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+                if (Button(ui, "View")) {
+                  view_clicked = true;
+                }
+                ui.Spring(1);
+                ui.MediaText("font.ui", c.date, 0x888888FF);
+              ui.End();
+              ui.MediaText("font.ui", c.summary, 0xCCCCCCFF);
+            ui.End();
+
+            if (row_clicked || view_clicked) {
+              std::string commit_diff = GitService::GetCommitDiff(repo_root, c.hash);
+              if (!commit_diff.empty()) {
+                try {
+                  auto [buf, ds] = DiffVisualizeRaw(commit_diff);
+                  OpenDiffEditor(window, std::move(buf), std::move(ds), "Commit " + c.short_hash, false);
+                } catch (const std::exception &e) {
+                  window.error_view.Error("Commit Error", e.what());
+                }
+              }
+            }
+          }
+
+        ui.End(); // git_sidebar_scroll
       }
     }
     break;
@@ -908,9 +973,14 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
             } else if (editor->is_settings) {
               title = "Settings";
               icon_info = {"img.icons.info", 0xFFFFFFFF};
+            } else if (editor->is_diff) {
+              title = editor->file_target.filename;
+              icon_info = {"img.icons.git", 0x88CCFFFF};
             } else if (editor->file_target.is_file) {
               title = FS::GetFileName(editor->file_target.filename);
               icon_info = GetFileIcon(title, false, false);
+            } else if (!editor->file_target.filename.empty()) {
+              title = editor->file_target.filename;
             }
             if (editor->is_dirty) {
               title += "*";
@@ -1009,8 +1079,7 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
 {
   if (!window.tab_drag.dragging) return;
 
-  int out_w, out_h;
-  SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
+  auto [out_w, out_h] = window.GetOutputSize();
 
   F32 phys_mx = (F32)window.focus.mouse_x;
   F32 phys_my = (F32)window.focus.mouse_y;
@@ -1381,8 +1450,7 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
       }
       if (!hover_text.empty() && (ed->show_hover || (window.app->dap.state == DapSessionState::PAUSED && ed->is_hovered))) {
         Rect cursor_rect = ed->GetCursorRect(window.res.pack);
-        int out_w = 1280, out_h = 720;
-        SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
+        auto [out_w, out_h] = window.GetOutputSize();
         float pad_x = cursor_rect.x / window.scale;
         float pad_y = (cursor_rect.y + cursor_rect.h + 4) / window.scale;
         float max_x = ((float)out_w / window.scale) - 320.0f;
@@ -1422,8 +1490,7 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
           }
 
           Rect cursor_rect = ed->GetCursorRect(window.res.pack);
-          int out_w = 1280, out_h = 720;
-          SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
+          auto [out_w, out_h] = window.GetOutputSize();
           float pad_x = cursor_rect.x / window.scale;
           float pad_y = (cursor_rect.y - 45.0f) / window.scale; // Render above cursor line
           if (pad_y < 10.0f) {
@@ -1666,8 +1733,7 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
     }
 
     if (window.search.show) {
-      int out_w, out_h;
-      SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
+      auto [out_w, out_h] = window.GetOutputSize();
 
       ui.BeginScreen();
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
@@ -1818,8 +1884,7 @@ void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
     auto matching_cmds = window.app->commands.FindMatching(query, ctx);
 
 
-    int out_w, out_h;
-    SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
+    auto [out_w, out_h] = window.GetOutputSize();
     F32 viewport_h = (window.scale > 0.0f) ? ((F32)out_h / window.scale) : (F32)out_h;
     F32 max_allowed_h = viewport_h * 0.80f;
 
@@ -1930,10 +1995,7 @@ void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
       }
     }
 
-    int out_w = 1280, out_h = 720;
-    if (window.sdl_renderer) {
-      SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
-    }
+    auto [out_w, out_h] = window.sdl_renderer ? window.GetOutputSize() : OutputSize{1280, 720};
     F32 max_allowed_h = (F32)(out_h / window.scale) * 0.70f;
     const F32 row_h = 38.0f;
     size_t row_count = 1 + (matching_files.empty() ? 1 : matching_files.size());
@@ -2008,10 +2070,7 @@ void PutLspModals(RedactorWindow &window, UiBuilder &ui)
   if (window.lsp_code_actions.open && !window.lsp_code_actions.actions.empty()) {
     auto *ed = window.GetEditor();
     Rect cursor_rect = ed ? ed->GetCursorRect(window.res.pack) : Rect{0, 0, 0, 0};
-    int out_w = 1280, out_h = 720;
-    if (window.sdl_renderer) {
-      SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
-    }
+    auto [out_w, out_h] = window.sdl_renderer ? window.GetOutputSize() : OutputSize{1280, 720};
     float pad_x = cursor_rect.x / window.scale;
     float pad_y = (cursor_rect.y + cursor_rect.h + 4) / window.scale;
     if (pad_x > ((float)out_w / window.scale) - 340.0f) {
@@ -2063,8 +2122,7 @@ void PutAiEditModal(RedactorWindow &window, UiBuilder &ui)
 {
   if (!window.ai_edit.open) return;
 
-  int out_w, out_h;
-  SDL_GetRenderOutputSize(window.sdl_renderer, &out_w, &out_h);
+  auto [out_w, out_h] = window.GetOutputSize();
   F32 menu_w = 540.0f;
   F32 menu_h = window.ai_edit.show_diff_preview ? 280.0f : 110.0f;
 
