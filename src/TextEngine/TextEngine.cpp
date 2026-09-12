@@ -9,7 +9,6 @@
 #include <unordered_map>
 
 #define LINE_HEIGHT_SCALE   1.5
-#define LINE_NUMBER_PADDING 10
 
 struct CursorScr
 {
@@ -120,7 +119,7 @@ static DrawInfo GetDrawInfo(TextViewInfo &info, ResourcePack &res)
   char last_number[32] = { 0 };
   snprintf(last_number, 32, "%03d\n", (int)info.buffer.lines.size());
   F32 number_w = GetTextSize(res, info.font_id, last_number).x;
-  F32 lines_start_x = number_w + LINE_NUMBER_PADDING*3;
+  F32 lines_start_x = FOLD_COLUMN_W + number_w + LINE_NUMBER_PADDING*3;
 
   Rect text_view_box = {};
   text_view_box.x = lines_start_x + info.view_box.x;
@@ -598,7 +597,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         if (l != tb.start_line) continue;
       }
 
-      F32 x = this->view_box.x + LINE_NUMBER_PADDING;
+      F32 x = this->view_box.x + FOLD_COLUMN_W + LINE_NUMBER_PADDING;
       F32 y = visual_row * draw_info.line_height + draw_info.offset_y + this->view_box.y;
       F32 w = draw_info.number_w;
       F32 h = draw_info.line_height;
@@ -638,7 +637,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
           else if (max_sev == 2) { icon = "⚠"; color = 0xFFCC66FF; }
           else if (max_sev == 3) { icon = "ℹ"; color = 0x66CCFFFF; }
           else if (max_sev == 4) { icon = "💡"; color = 0xAAAAAAFF; }
-          F32 diag_x = this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING - 12.0f;
+          F32 diag_x = this->view_box.x + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING - 12.0f;
           DrawTextAligned(gfx, res, this->font_id, icon, color, {diag_x, y, 12.0f, h}, 1.0, 0.5);
         }
       }
@@ -646,7 +645,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       // Draw git diff change indicator in gutter
       if (this->gutter_diffs && l >= 0 && l < (I32)this->gutter_diffs->size()) {
         GutterDiffKind kind = (*this->gutter_diffs)[l];
-        F32 strip_x = this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
+        F32 strip_x = this->view_box.x + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
         F32 strip_w = 3.0f;
         if (kind == GutterDiffKind::ADDED) {
           gfx.AddRect(0x28A745FF, {strip_x, y, strip_w, h});
@@ -657,13 +656,14 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         }
       }
 
-      // Draw fold chevron if this line starts a foldable block
+      // Draw fold chevron in its own gutter column, left of the line number
+      // (so it never overlaps the number or the code text next to it).
       if (IsFoldStart(*this, l)) {
         bool is_folded = fold_ranges && folded_lines && folded_lines->count(l);
         const char *chevron = is_folded ? "\xe2\x96\xb8" : "\xe2\x96\xbe"; // ▸ or ▾
         Rgba chevron_color = is_folded ? 0xFFAA44FF : 0x888888FF;
-        F32 cx = x + w + 2;
-        DrawTextAligned(gfx, res, this->font_id, chevron, chevron_color, {cx, y, h, h}, 0.5, 0.5);
+        F32 fold_x = this->view_box.x;
+        DrawTextAligned(gfx, res, this->font_id, chevron, chevron_color, {fold_x, y, FOLD_COLUMN_W, h}, 0.5, 0.5);
       }
 
       visual_row++;
@@ -677,7 +677,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         continue;
       }
       if (row.logical_line != last_drawn_line) {
-        F32 x = this->view_box.x + LINE_NUMBER_PADDING;
+        F32 x = this->view_box.x + FOLD_COLUMN_W + LINE_NUMBER_PADDING;
         F32 w = draw_info.number_w;
         F32 h = draw_info.line_height;
 
@@ -689,7 +689,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         // Draw git diff change indicator in gutter
         if (this->gutter_diffs && row.logical_line >= 0 && row.logical_line < (I32)this->gutter_diffs->size()) {
           GutterDiffKind kind = (*this->gutter_diffs)[row.logical_line];
-          F32 strip_x = this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
+          F32 strip_x = this->view_box.x + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
           F32 strip_w = 3.0f;
           if (kind == GutterDiffKind::ADDED) {
             gfx.AddRect(0x28A745FF, {strip_x, y, strip_w, h});
@@ -705,7 +705,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     }
   }
 
-  gfx.AddRect(style_border.color, {this->view_box.x + draw_info.number_w + LINE_NUMBER_PADDING*2, this->view_box.y, 1, this->view_box.h});
+  gfx.AddRect(style_border.color, {this->view_box.x + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2, this->view_box.y, 1, this->view_box.h});
 
   gfx.EndClip();
 

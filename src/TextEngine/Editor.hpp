@@ -139,6 +139,13 @@ struct Editor
 
   void ToggleTableView(ResourcePack &res);
   auto GetCursorRect(ResourcePack &res) -> Rect;
+
+  // True if window-space point (x, y) falls on the fold chevron column, i.e.
+  // the dedicated gutter strip left of the line numbers. Used both to handle
+  // fold-toggle clicks and to show a pointer cursor on hover. When it returns
+  // true and out_line is non-null, *out_line is the (0-based) line the point
+  // hit, whether or not that line actually starts a fold.
+  bool HitTestFoldColumn(ResourcePack &res, F32 x, F32 y, I32 *out_line = nullptr) const;
   auto GetCompletions() -> std::vector<std::string>;
   std::string GetWordAtCursor() const;
 

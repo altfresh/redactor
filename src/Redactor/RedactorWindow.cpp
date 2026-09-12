@@ -1248,6 +1248,16 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         && mx >= this->layout.terminal_left_x && mx <= this->layout.terminal_right_x
         && my >= this->layout.terminal_edge_y && my <= this->layout.terminal_bottom_y;
 
+      bool on_fold_chevron = false;
+      if (on_editor) {
+        I32 fold_line = 0;
+        if (editor->HitTestFoldColumn(this->res.pack, mx, my, &fold_line)) {
+          for (const auto &fr : editor->fold_ranges) {
+            if (fr.start_line == fold_line) { on_fold_chevron = true; break; }
+          }
+        }
+      }
+
       bool wants_pointer = false;
       if (this->focus.hovered_element_hash != 0) {
         FocusElement *hovered = this->focus.Get(this->focus.hovered_element_hash);
@@ -1258,7 +1268,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
       auto dock_hit = this->dock.FindDividerAt(mx, my, DRAG_ZONE * this->pixel_ratio);
 
-      if (wants_pointer || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered)) {
+      if (wants_pointer || on_fold_chevron || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered)) {
         SDL_SetCursor(this->cursor_pointer);
       } else if (dock_hit) {
         SDL_SetCursor(dock_hit->direction == DockSplitDirection::HORIZONTAL ? this->cursor_ew_resize : this->cursor_ns_resize);

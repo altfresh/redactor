@@ -11,6 +11,12 @@
 #include <set>
 #include <optional>
 
+#define LINE_NUMBER_PADDING 10
+// Width of the gutter strip reserved for the fold/collapse chevron, drawn to
+// the left of the line numbers so it never overlaps code text. Shared with
+// Editor.cpp's click hit-testing, which must stay in sync with this layout.
+#define FOLD_COLUMN_W 16
+
 struct TextView
 {
   F32 scroll;

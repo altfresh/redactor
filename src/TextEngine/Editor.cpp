@@ -1289,7 +1289,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         int number_w_i = 0;
         TTF_MeasureString(font, last_number, strlen(last_number), 0, &number_w_i, nullptr);
         F32 number_w = (F32)number_w_i;
-        F32 gutter_right = rect.x + number_w + 10 * 3; // LINE_NUMBER_PADDING*3
+        F32 gutter_right = rect.x + FOLD_COLUMN_W + number_w + LINE_NUMBER_PADDING * 3;
 
         if (event.button.x < gutter_right && event.button.x >= rect.x) {
           F32 line_height = TTF_GetFontSize(font) * 1.5f;
@@ -1297,15 +1297,16 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.lines.size() - 1);
 
 
-          // Check if click was on the right side of gutter where fold chevron is
+          // Fold chevron lives in its own column, left of the line number
           bool fold_handled = false;
-          if (event.button.x > gutter_right - 18) {
+          I32 fold_line = 0;
+          if (HitTestFoldColumn(res, event.button.x, event.button.y, &fold_line)) {
             for (const auto &fr : fold_ranges) {
-              if (fr.start_line == clicked_line) {
-                if (folded_lines.count(clicked_line)) {
-                  folded_lines.erase(clicked_line);
+              if (fr.start_line == fold_line) {
+                if (folded_lines.count(fold_line)) {
+                  folded_lines.erase(fold_line);
                 } else {
-                  folded_lines.insert(clicked_line);
+                  folded_lines.insert(fold_line);
                   if (cursor_a.line > fr.start_line && cursor_a.line <= fr.end_line) {
                     cursor_a = { fr.start_line, 0 };
                     cursor_b = cursor_a;
@@ -1571,6 +1572,23 @@ void Editor::Remove()
 void Editor::SetRect(Rect rect)
 {
   this->rect = rect;
+}
+
+bool Editor::HitTestFoldColumn(ResourcePack &res, F32 x, F32 y, I32 *out_line) const
+{
+  if (x < rect.x || x >= rect.x + FOLD_COLUMN_W) return false;
+  if (buffer.lines.empty()) return false;
+
+  TTF_Font *font = res.GetFont("font.code");
+  if (!font) return false;
+  F32 line_height = TTF_GetFontSize(font) * 1.5f;
+  if (line_height <= 0.0f) return false;
+
+  I32 line = (I32)std::floor((y - rect.y + view.scroll) / line_height);
+  line = Math::Clamp<I32>(line, 0, (I32)buffer.lines.size() - 1);
+
+  if (out_line) *out_line = line;
+  return true;
 }
 
 void Editor::RefreshGitBaseline()
