@@ -187,6 +187,18 @@ void SqliteView::LoadTables() {
 }
 
 void SqliteView::OpenNewQueryTab(RedactorWindow &window, const std::string &initial_sql) {
+  // Give each simultaneously-open scratch tab its own crash-recovery key so
+  // they don't stomp on each other's autosaved snapshot. The common case —
+  // a single scratchpad — keeps the stable "query.sql" slot, which is the
+  // only one we also try to restore a crashed draft into below.
+  int existing_scratch_tabs = 0;
+  for (auto &ed : window.app->editor_controller.editors) {
+    if (ed->is_sql_scratch) existing_scratch_tabs++;
+  }
+  std::string filename = existing_scratch_tabs == 0
+    ? "query.sql"
+    : ("query-" + std::to_string(existing_scratch_tabs + 1) + ".sql");
+
   auto names = GetTableNames();
   std::string default_table = !names.empty() ? names[0] : "sqlite_master";
   std::string sql = !initial_sql.empty() ? initial_sql :
@@ -194,9 +206,26 @@ void SqliteView::OpenNewQueryTab(RedactorWindow &window, const std::string &init
     "-- Write SQL queries and press Ctrl+Enter to execute\n\n"
     "SELECT * FROM " + default_table + " LIMIT 100;\n";
 
-  auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, "query.sql", sql);
-  editor->file_target.filename = "query.sql";
+  bool restored = false;
+  BufferCurs restored_cursor = {0, 0};
+  if (initial_sql.empty() && filename == "query.sql") {
+    if (auto unsaved = window.app->crash_recovery.LoadBuffer(filename)) {
+      sql = unsaved->contents;
+      restored_cursor = {unsaved->cursor_line, unsaved->cursor_col};
+      restored = true;
+    }
+  }
+
+  auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, filename, sql);
+  editor->file_target.filename = filename;
   editor->file_target.is_file = true;
+  editor->is_sql_scratch = true;
+  if (restored) {
+    editor->cursor_a = restored_cursor;
+    editor->cursor_b = restored_cursor;
+    editor->is_dirty = true;
+    editor->CenterScrollToCursor();
+  }
   editor->Focus();
   window.app->editor_controller.editors.push_back(std::move(editor));
   EnsureEditorInTabs(window, (int)window.app->editor_controller.editors.size() - 1);
@@ -497,7 +526,7 @@ void SqliteView::InsertTemplateForTable(RedactorWindow &window, const SqliteTabl
   std::string sql = "INSERT INTO \"" + table.name + "\" (" + cols + ")\nVALUES (" + vals + ");\n";
 
   Editor *editor = window.GetEditor();
-  if (editor && editor->file_target.filename == "query.sql") {
+  if (editor && editor->is_sql_scratch) {
     editor->buffer.Insert(editor->buffer.GetEndCursor(), "\n" + sql);
     editor->cursor_a = editor->buffer.GetEndCursor();
     editor->cursor_b = editor->cursor_a;
@@ -518,7 +547,7 @@ void SqliteView::CopyTableDdl(RedactorWindow &window, const SqliteTable &table) 
 
   // Also insert or append to query.sql editor
   Editor *editor = window.GetEditor();
-  if (editor && editor->file_target.filename == "query.sql") {
+  if (editor && editor->is_sql_scratch) {
     editor->buffer.Insert(editor->buffer.GetEndCursor(), "\n-- DDL for " + table.name + "\n" + full_ddl);
     editor->cursor_a = editor->buffer.GetEndCursor();
     editor->cursor_b = editor->cursor_a;
@@ -750,7 +779,7 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &res) 
               std::string load_btn_id = "hload_" + std::to_string(h_idx);
               if (Button(ui, load_btn_id.c_str())) {
                 Editor *ed = window.GetEditor();
-                if (ed && ed->file_target.filename == "query.sql") {
+                if (ed && ed->is_sql_scratch) {
                   ed->buffer.Remove(ed->buffer.GetWholeRange());
                   ed->buffer.Insert({0, 0}, h.sql);
                   ed->Focus();

@@ -107,6 +107,7 @@ struct Editor
   bool is_diff=false;
   bool is_home=false;
   bool is_settings=false;
+  bool is_sql_scratch=false; // SqliteView's query editor tab, not a real file on disk
   bool is_focus_request;
   TxtActionLog action_log;
   ResourcePack &res;
