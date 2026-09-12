@@ -193,6 +193,10 @@ static void SaveFile(RedactorWindow &window)
     } else {
       std::string fname = window.GetEditor()->file_target.filename;
       Doctor::LogInfo("Saved %s", fname.c_str());
+      // A successful save means there's no unsaved-draft to recover anymore;
+      // otherwise a stale pre-save snapshot could outlive the save and later
+      // get offered back as if it were still unsaved work.
+      window.app->crash_recovery.ClearBuffer(fname);
     }
   }
 }
