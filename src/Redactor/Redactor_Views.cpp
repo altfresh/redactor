@@ -702,6 +702,9 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       }
 
       if (window.app->dap.state == DapSessionState::RUNNING || window.app->dap.state == DapSessionState::PAUSED) {
+        if (PutTextBtn(ui, "Restart", "btn_dap_restart")) {
+          window.app->dap.RestartDebugging();
+        }
         if (PutTextBtn(ui, "Stop", "btn_dap_stop")) {
           window.app->dap.StopDebugging();
         }
