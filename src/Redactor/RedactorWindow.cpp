@@ -1132,6 +1132,18 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
   // Keybinding capture for settings view
   if (this->settings_view.waiting_for_key && event.type == SDL_EVENT_KEY_DOWN) {
+    // A chord like Ctrl+B delivers a key-down for Ctrl alone first; ignore
+    // bare modifier presses and keep waiting for the actual key.
+    switch (event.key.key) {
+    case SDLK_LCTRL: case SDLK_RCTRL:
+    case SDLK_LSHIFT: case SDLK_RSHIFT:
+    case SDLK_LALT: case SDLK_RALT:
+    case SDLK_LGUI: case SDLK_RGUI:
+      return SDL_APP_CONTINUE;
+    default:
+      break;
+    }
+
     if (event.key.key == SDLK_ESCAPE) {
       this->settings_view.waiting_for_key = false;
       this->settings_view.editing_command_id.clear();
@@ -1972,11 +1984,13 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
   // Forward event only if:
   // - minimap didn't consume it
-  // - not dragging sidebar/terminal/dock divider
+  // - not dragging sidebar/terminal/dock divider/tab
   if (!minimap_handled &&
       !this->layout.dragging_sidebar &&
       !this->layout.dragging_terminal &&
-      !this->layout.dragging_dock_divider) {
+      !this->layout.dragging_dock_divider &&
+      !this->tab_drag.dragging &&
+      !this->tab_drag.pending) {
 
     // Update editor's is_hovered from current mouse position to prevent stale state
     // from causing the editor to process clicks on tabs/other UI elements

@@ -1246,6 +1246,11 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               }
             }
 
+            // Current git branch
+            if (window.git.info.is_repo && !window.git.info.current_branch.empty()) {
+              status_bar.Add(window.git.info.current_branch);
+            }
+
             // Dirty status
             if (editor->is_dirty) {
               status_bar.Add("● Unsaved");
