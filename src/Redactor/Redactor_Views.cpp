@@ -666,6 +666,21 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       ui.SetID("Debugger");
       ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
 
+    // Debug target: path to a compiled binary, used for C/C++/Rust
+    // debugging since lldb-dap can't execute the open source file directly.
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(6, 2);
+      ui.MediaText("font.ui", "Target (compiled langs):", 0x999999FF);
+    ui.End();
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(4, 4);
+      if (window.dap_target_input.Render(ui, "Path to compiled binary (C/C++/Rust)...", true)) {
+        window.dap_repl_input.focused = false;
+      }
+    ui.End();
+
     // Debug Controls Toolbar
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());

@@ -73,6 +73,7 @@ struct RedactorWindow
   MsgQue open_file_que;
   std::optional<FileTree> file_tree;
   TextInput dap_repl_input;
+  TextInput dap_target_input; // path to a compiled binary, for C/C++/Rust debugging
 
   // Scaling
   F32 scale = 1.0;

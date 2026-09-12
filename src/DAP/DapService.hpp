@@ -28,6 +28,11 @@ struct DapService {
   std::string stopped_reason;
   std::string stopped_desc;
 
+  // Path to a compiled executable to launch when debugging a compiled
+  // language (C/C++/Rust via lldb-dap) — for these, the currently open
+  // source file itself isn't something lldb-dap can execute.
+  std::string cpp_debug_target;
+
   DapService();
   ~DapService();
 

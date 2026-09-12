@@ -2,6 +2,36 @@
 #include "Doctor/Doctor.hpp"
 #include "Basics/FS.hpp"
 #include <algorithm>
+#include <filesystem>
+#include <cstdlib>
+
+// Returns the first candidate found on PATH, or the first candidate as a
+// fallback (so the resulting spawn attempt still fails with a sensible
+// "command not found" rather than silently picking nothing). Needed because
+// distros ship lldb-dap under a version-suffixed name (e.g. lldb-dap-18)
+// rather than the plain "lldb-dap" most other platforms provide.
+static std::string FindExecutableOnPath(const std::vector<std::string> &candidates)
+{
+  const char *path_env = std::getenv("PATH");
+  if (path_env) {
+    std::string path_str = path_env;
+    size_t pos = 0;
+    while (pos <= path_str.size()) {
+      size_t next = path_str.find(':', pos);
+      if (next == std::string::npos) next = path_str.size();
+      std::string dir = path_str.substr(pos, next - pos);
+      pos = next + 1;
+
+      for (const auto &name : candidates) {
+        std::error_code ec;
+        if (!dir.empty() && std::filesystem::exists(std::filesystem::path(dir) / name, ec)) {
+          return name;
+        }
+      }
+    }
+  }
+  return candidates.empty() ? "" : candidates.front();
+}
 
 DapService::DapService()
 {
@@ -72,7 +102,7 @@ std::vector<std::string> DapService::DetectAdapter(const std::string &file_path)
   for (char &c : ext) c = std::tolower(c);
 
   if (ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".rs") {
-    return {"lldb-dap"};
+    return {FindExecutableOnPath({"lldb-dap", "lldb-dap-20", "lldb-dap-19", "lldb-dap-18", "lldb-dap-17", "lldb-dap-16", "lldb-dap-15", "lldb-vscode"})};
   } else if (ext == ".py" || ext == ".pyw") {
     return {"python3", "-m", "debugpy.adapter"};
   } else if (ext == ".js" || ext == ".ts" || ext == ".jsx" || ext == ".tsx") {
@@ -83,7 +113,7 @@ std::vector<std::string> DapService::DetectAdapter(const std::string &file_path)
     return {"dlv", "dap"};
   }
 
-  return {"lldb-dap"};
+  return {FindExecutableOnPath({"lldb-dap", "lldb-dap-20", "lldb-dap-19", "lldb-dap-18", "lldb-dap-17", "lldb-dap-16", "lldb-dap-15", "lldb-vscode"})};
 }
 
 bool DapService::StartDebugging(const std::vector<std::string> &adapter_args, const std::string &program, const std::vector<std::string> &program_args, const std::string &cwd)
@@ -194,6 +224,22 @@ bool DapService::StartDebugging(const std::vector<std::string> &adapter_args, co
 bool DapService::StartDebuggingForFile(const std::string &file_path)
 {
   auto adapter = DetectAdapter(file_path);
+
+  std::string ext = std::filesystem::path(file_path).extension().string();
+  for (char &c : ext) c = std::tolower(c);
+  bool is_compiled = (ext == ".c" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".rs");
+
+  if (is_compiled) {
+    // lldb-dap needs a path to an already-built executable — the open
+    // source file itself isn't something it can run.
+    if (cpp_debug_target.empty()) {
+      Doctor::LogError("DAP: No debug target set. Enter the path to a compiled binary in the Debugger sidebar's Target field, then Start again.");
+      return false;
+    }
+    std::string cwd = std::filesystem::path(cpp_debug_target).parent_path().string();
+    return StartDebugging(adapter, cpp_debug_target, {}, cwd);
+  }
+
   std::string cwd = std::filesystem::path(file_path).parent_path().string();
   return StartDebugging(adapter, file_path, {}, cwd);
 }

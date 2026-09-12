@@ -245,6 +245,9 @@ static void FlushOpenFileQueue(RedactorWindow &window)
       window.file_tree = FileTree(std::string(fname));
       window.app->crash_recovery.Init(std::string(fname));
       window.app->editor_controller.crash_recovery = &window.app->crash_recovery;
+      window.app->dap.cpp_debug_target = window.app->crash_recovery.GetSessionState("dap.cpp_target").value_or("");
+      window.dap_target_input.buf = window.app->dap.cpp_debug_target;
+      window.dap_target_input.cursor = window.dap_target_input.buf.size();
       window.layout.show_sidebar = true;
       window.sidebar_view = SidebarViewKind::FILE_TREE;
     } else {
@@ -1790,6 +1793,20 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       return SDL_APP_CONTINUE;
     }
     if (this->dap_repl_input.HandleEvent(event)) {
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  // Route events to DAP debug-target input when focused
+  if (this->dap_target_input.focused) {
+    if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER || event.key.key == SDLK_ESCAPE)) {
+      this->dap_target_input.focused = false;
+      if (this->GetEditor()) this->GetEditor()->is_focused = true;
+      return SDL_APP_CONTINUE;
+    }
+    if (this->dap_target_input.HandleEvent(event)) {
+      this->app->dap.cpp_debug_target = this->dap_target_input.buf;
+      this->app->crash_recovery.SetSessionState("dap.cpp_target", this->dap_target_input.buf);
       return SDL_APP_CONTINUE;
     }
   }
