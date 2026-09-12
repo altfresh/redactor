@@ -1438,6 +1438,16 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->context_menu.target_path.clear();
   }
 
+  // Double-clicking empty titlebar space toggles fullscreen, matching the
+  // native-titlebar convention most window managers already support.
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT && event.button.clicks == 2) {
+    U64 hover_hash = this->focus.GetImmediateHoverHash({event.button.x, event.button.y});
+    if (hover_hash == this->titlebar_hash) {
+      bool is_fullscreen = (SDL_GetWindowFlags(this->sdl_window) & SDL_WINDOW_FULLSCREEN) != 0;
+      SDL_SetWindowFullscreen(this->sdl_window, !is_fullscreen);
+    }
+  }
+
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_EQUALS && event.key.mod & SDL_KMOD_CTRL) {
     this->scale += 0.1;
   }
