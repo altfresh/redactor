@@ -641,11 +641,23 @@ static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *d
 
   if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED)) {
     SDL_HitTestResult _result = WithinHittableArea(area, window_w, window_h, 10);
-    // Only apply resize zones when not over an interactive element (e.g. toolbar buttons)
-    U64 hover_hash = window->focus.GetImmediateHoverHash({px, py});
-    bool over_button = hover_hash != 0 && hover_hash != window->titlebar_hash;
-    if (_result != SDL_HITTEST_NORMAL && !over_button) {
-      result = _result;
+    if (_result != SDL_HITTEST_NORMAL) {
+      // Only the top edge/corners sit under real titlebar buttons (file
+      // menu icons, minimize/maximize/close) — don't let those resize
+      // zones steal clicks from them. Left/right/bottom never have small
+      // buttons flush against the physical edge, but editor/sidebar/
+      // terminal content is interactive and does reach those edges, so
+      // excluding "any interactive element" there blocked edge resize
+      // entirely.
+      bool near_top = (_result == SDL_HITTEST_RESIZE_TOP || _result == SDL_HITTEST_RESIZE_TOPLEFT || _result == SDL_HITTEST_RESIZE_TOPRIGHT);
+      bool over_button = false;
+      if (near_top) {
+        U64 hover_hash = window->focus.GetImmediateHoverHash({px, py});
+        over_button = hover_hash != 0 && hover_hash != window->titlebar_hash;
+      }
+      if (!over_button) {
+        result = _result;
+      }
     }
   }
 
