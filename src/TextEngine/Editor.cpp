@@ -1289,7 +1289,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         int number_w_i = 0;
         TTF_MeasureString(font, last_number, strlen(last_number), 0, &number_w_i, nullptr);
         F32 number_w = (F32)number_w_i;
-        F32 gutter_right = rect.x + FOLD_COLUMN_W + number_w + LINE_NUMBER_PADDING * 3;
+        F32 gutter_right = rect.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + number_w + LINE_NUMBER_PADDING * 3;
 
         if (event.button.x < gutter_right && event.button.x >= rect.x) {
           F32 line_height = TTF_GetFontSize(font) * 1.5f;
@@ -1576,7 +1576,7 @@ void Editor::SetRect(Rect rect)
 
 bool Editor::HitTestFoldColumn(ResourcePack &res, F32 x, F32 y, I32 *out_line) const
 {
-  if (x < rect.x || x >= rect.x + FOLD_COLUMN_W) return false;
+  if (x < rect.x + BREAKPOINT_COLUMN_W || x >= rect.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W) return false;
   if (buffer.lines.empty()) return false;
 
   TTF_Font *font = res.GetFont("font.code");

@@ -12,6 +12,11 @@
 #include <optional>
 
 #define LINE_NUMBER_PADDING 10
+// Width of the gutter strip reserved for the DAP breakpoint dot / execution
+// pointer, drawn at the very left of the gutter — before the fold column —
+// so the two never overlap on a line that is both a breakpoint and a fold
+// start.
+#define BREAKPOINT_COLUMN_W 14
 // Width of the gutter strip reserved for the fold/collapse chevron, drawn to
 // the left of the line numbers so it never overlaps code text. Shared with
 // Editor.cpp's click hit-testing, which must stay in sync with this layout.
