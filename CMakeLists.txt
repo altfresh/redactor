@@ -170,10 +170,30 @@ target_include_directories(tree-sitter-php PRIVATE
   vendored/tree-sitter-php/common
   vendored/tree-sitter/lib/include)
 
+include(FetchContent)
+FetchContent_Declare(
+  tree_sitter_sql_src
+  URL https://github.com/DerekStride/tree-sitter-sql/releases/download/v0.3.11/tree-sitter-sql-v0.3.11.tar.gz
+)
+# Fetch sources only — this grammar's own CMakeLists.txt defines a
+# conflicting "tree-sitter-sql" target, and its parser.c/scanner.c aren't
+# checked into the git repo (only this release tarball ships them
+# pre-generated), so we can't use a plain submodule here like the other
+# grammars.
+FetchContent_GetProperties(tree_sitter_sql_src)
+if(NOT tree_sitter_sql_src_POPULATED)
+  FetchContent_Populate(tree_sitter_sql_src)
+endif()
+add_library(tree-sitter-sql STATIC
+  ${tree_sitter_sql_src_SOURCE_DIR}/src/parser.c
+  ${tree_sitter_sql_src_SOURCE_DIR}/src/scanner.c)
+target_include_directories(tree-sitter-sql PRIVATE
+  ${tree_sitter_sql_src_SOURCE_DIR}/src
+  vendored/tree-sitter/lib/include)
+
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
-include(FetchContent)
 FetchContent_Declare(
   md4c_src
   GIT_REPOSITORY https://github.com/mity/md4c.git
@@ -291,12 +311,12 @@ else()
 endif()
 
 if(EMSCRIPTEN)
-  set(COMMON_LIBRARIES m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php cJSON xdiff sqlite3)
+  set(COMMON_LIBRARIES m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 ixwebsocket md4c)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -305,7 +325,7 @@ elseif(WIN32)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 ixwebsocket md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 

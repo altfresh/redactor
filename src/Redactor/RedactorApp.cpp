@@ -74,6 +74,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
       std::make_unique<TreeSitterExtension>(TreeSitter::Language::PYTHON));
   this->ext_registry.Register({".php", ".phtml", ".php3", ".php4", ".php5", ".php7", ".php8", ".phps"},
       std::make_unique<TreeSitterExtension>(TreeSitter::Language::PHP));
+  this->ext_registry.Register({".sql"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::SQL));
   this->ext_registry.Register({".um"},
       std::make_unique<UmkaExtension>());
   this->ext_registry.Register({".md", ".markdown"},

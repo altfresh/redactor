@@ -165,6 +165,41 @@ void test_php_highlighting()
 }
 REGISTER_TEST(test_php_highlighting);
 
+void test_sql_highlighting()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.keyword", {0xFF7777FF});
+  hl.Register("editor.scope.string", {0xFFFF77FF});
+  hl.Register("editor.scope.comment", {0x888888FF});
+
+  TreeSitter ts(TreeSitter::Language::SQL);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "-- Get active users\nSELECT id, name FROM users WHERE status = 'active';\n");
+
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+
+  auto segments = ts.GetSegments();
+  assert(!segments.empty());
+
+  bool found_keyword = false;
+  bool found_string = false;
+  bool found_comment = false;
+  for (const auto &line : segments) {
+    for (const auto &seg : line.segments) {
+      if (seg.color == 0xFF7777FF) found_keyword = true;
+      if (seg.color == 0xFFFF77FF) found_string = true;
+      if (seg.color == 0x888888FF) found_comment = true;
+    }
+  }
+
+  assert(found_keyword);
+  assert(found_string);
+  assert(found_comment);
+}
+REGISTER_TEST(test_sql_highlighting);
+
 #include "Ext/UmkaExtension.hpp"
 
 void test_umka_extension()
