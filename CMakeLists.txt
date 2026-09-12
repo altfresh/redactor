@@ -173,8 +173,23 @@ target_include_directories(tree-sitter-php PRIVATE
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
+include(FetchContent)
+FetchContent_Declare(
+  md4c_src
+  GIT_REPOSITORY https://github.com/mity/md4c.git
+  GIT_TAG release-0.5.3
+)
+# Fetch sources only — md4c's own CMakeLists.txt defines a conflicting
+# "md4c" target, so we avoid FetchContent_MakeAvailable's add_subdirectory
+# and build the single source file ourselves instead.
+FetchContent_GetProperties(md4c_src)
+if(NOT md4c_src_POPULATED)
+  FetchContent_Populate(md4c_src)
+endif()
 add_library(md4c STATIC
-  vendored/md4c/md4c.c)
+  ${md4c_src_SOURCE_DIR}/src/md4c.c)
+target_include_directories(md4c PUBLIC
+  ${md4c_src_SOURCE_DIR}/src)
 
 find_package(SQLite3 QUIET)
 if(SQLite3_FOUND AND NOT EMSCRIPTEN)
@@ -223,7 +238,6 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/tree-sitter/lib/include
   vendored/xdiff
   vendored/sqlite
-  vendored/md4c
 )
 if(ONNXRUNTIME_FOUND)
   target_include_directories(${PROJECT_NAME} PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
@@ -392,7 +406,6 @@ target_include_directories(unit_tests PRIVATE
   vendored/tree-sitter/lib/include
   vendored/xdiff
   vendored/sqlite
-  vendored/md4c
   vendored/wasm3/source
 )
 if(ONNXRUNTIME_FOUND)
