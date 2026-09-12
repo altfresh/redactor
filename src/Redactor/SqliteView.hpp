@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include "UI/TextInput.hpp"
 
 struct RedactorWindow;
 struct UiBuilder;
@@ -49,19 +50,14 @@ struct SqliteHistoryEntry {
 };
 
 struct SqliteView {
-  std::string db_path = "";
+  TextInput path_input;
   void *db = nullptr;
 
   std::vector<SqliteTable> tables;
   std::string error_msg;
   std::string status_msg;
 
-  std::string query = "";
-  std::string table_filter = "";
-
-  bool db_path_focused = false;
-  bool query_focused = false;
-  bool table_filter_focused = false;
+  TextInput table_filter_input;
 
   // Tab Management & Result Export
   bool reuse_result_tab = true;

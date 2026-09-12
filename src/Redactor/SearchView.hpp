@@ -2,6 +2,7 @@
 
 #include "TextEngine/Buffer.hpp"
 #include "Redactor/ContextRetriever.hpp"
+#include "UI/TextInput.hpp"
 #include <string>
 #include <vector>
 
@@ -19,12 +20,10 @@ struct SearchResult {
 
 struct SearchView {
   SearchKind kind = SearchKind::TEXT;
-  std::string query;
-  std::string path;           // empty = current file, else folder
+  TextInput query_input;
+  TextInput path_input;       // empty buf = current file, else folder
   std::vector<SearchResult> results;
   std::vector<ScoredChunk> semantic_results;
-  bool input_focused = false;
-  bool path_focused = false;
   int selected_result = -1;
 
   // Pending navigation after file opens (cross-file search)

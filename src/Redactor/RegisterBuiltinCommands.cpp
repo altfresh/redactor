@@ -436,10 +436,10 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_sidebar = true;
       ctx.window->sidebar_view = SidebarViewKind::SEARCH;
-      ctx.window->search_view.input_focused = true;
-      ctx.window->search_view.path_focused = false;
-      if (ctx.window->search_view.path.empty()) {
-        ctx.window->search_view.path = GetProjectRoot(*ctx.window);
+      ctx.window->search_view.query_input.focused = true;
+      ctx.window->search_view.path_input.focused = false;
+      if (ctx.window->search_view.path_input.buf.empty()) {
+        ctx.window->search_view.path_input.buf = GetProjectRoot(*ctx.window);
       }
       return true;
     }
@@ -846,8 +846,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
       ctx.window->layout.show_sidebar = true;
       ctx.window->sidebar_view = SidebarViewKind::SEARCH;
       ctx.window->search_view.kind = SearchKind::SEMANTIC;
-      ctx.window->search_view.input_focused = true;
-      ctx.window->search_view.path_focused = false;
+      ctx.window->search_view.query_input.focused = true;
+      ctx.window->search_view.path_input.focused = false;
       return true;
     }
   });

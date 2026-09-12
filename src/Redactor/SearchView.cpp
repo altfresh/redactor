@@ -15,10 +15,10 @@ static std::string ToLower(std::string_view str) {
 void SearchView::SearchInBuffer(Buffer &buffer)
 {
   results.clear();
-  if (query.empty()) return;
+  if (query_input.buf.empty()) return;
 
-  std::string lower_query = ToLower(query);
-  UZ query_len = query.size();
+  std::string lower_query = ToLower(query_input.buf);
+  UZ query_len = query_input.buf.size();
 
   for (UZ i = 0; i < buffer.lines.size(); i++) {
     BufferLine &line = buffer.lines[i];
@@ -43,11 +43,11 @@ void SearchView::SearchInBuffer(Buffer &buffer)
 void SearchView::SearchInPath()
 {
   results.clear();
-  if (query.empty() || path.empty()) return;
+  if (query_input.buf.empty() || path_input.buf.empty()) return;
 
   // Build grep command - escape query for shell
   std::string escaped_query;
-  for (char c : query) {
+  for (char c : query_input.buf) {
     if (c == '\\' || c == '"' || c == '$' || c == '`') {
       escaped_query += '\\';
     }
@@ -56,12 +56,12 @@ void SearchView::SearchInPath()
 
   char cmd[2048];
   snprintf(cmd, sizeof(cmd), "grep -rnIi --exclude-dir='.git' --exclude-dir='build*' \"%s\" \"%s\" 2>/dev/null",
-           escaped_query.c_str(), path.c_str());
+           escaped_query.c_str(), path_input.buf.c_str());
 
   FILE *pipe = popen(cmd, "r");
   if (!pipe) return;
 
-  std::string lower_query = ToLower(query);
+  std::string lower_query = ToLower(query_input.buf);
   char line_buf[4096];
   int count = 0;
   while (fgets(line_buf, sizeof(line_buf), pipe) && count < 500) {
@@ -97,7 +97,7 @@ void SearchView::SearchInPath()
 
 void SearchView::Execute(Buffer *buffer)
 {
-  if (!path.empty()) {
+  if (!path_input.buf.empty()) {
     SearchInPath();
   } else if (buffer) {
     SearchInBuffer(*buffer);
@@ -109,9 +109,9 @@ void SearchView::ExecuteSemantic(const ContextRetriever &retriever)
 {
   results.clear();
   semantic_results.clear();
-  if (query.empty()) return;
+  if (query_input.buf.empty()) return;
 
-  semantic_results = retriever.QueryHybrid(query, 25, 0.6);
+  semantic_results = retriever.QueryHybrid(query_input.buf, 25, 0.6);
   for (const auto &sc : semantic_results) {
     // Extract first meaningful line
     std::string preview = sc.chunk.content;

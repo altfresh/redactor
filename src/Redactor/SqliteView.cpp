@@ -37,7 +37,8 @@ void SqliteView::Connect(const std::string &path) {
     return;
   }
   
-  db_path = path;
+  path_input.buf = path;
+  path_input.cursor = path_input.buf.size();
 
   // Add to recent databases
   auto it = std::find(recent_dbs.begin(), recent_dbs.end(), path);
@@ -240,12 +241,8 @@ void SqliteView::ExecuteActiveEditorQuery(RedactorWindow &window) {
   // Trim whitespace
   size_t first = sql_to_run.find_first_not_of(" \t\r\n");
   if (first == std::string::npos) {
-    if (!query.empty()) {
-      sql_to_run = query;
-    } else {
-      error_msg = "No SQL query to execute. Type a query or select text.";
-      return;
-    }
+    error_msg = "No SQL query to execute. Type a query or select text.";
+    return;
   }
 
   ExecuteQuery(window, sql_to_run);
@@ -535,7 +532,7 @@ void SqliteView::CopyTableDdl(RedactorWindow &window, const SqliteTable &table) 
 
 void SqliteView::ExportTableData(RedactorWindow &window, const SqliteTable &table, bool is_json) {
   ExecuteQuery(window, "SELECT * FROM \"" + table.name + "\";");
-  std::string out_path = (db_path.empty() ? "export" : db_path) + "_" + table.name + (is_json ? ".json" : ".csv");
+  std::string out_path = (path_input.buf.empty() ? "export" : path_input.buf) + "_" + table.name + (is_json ? ".json" : ".csv");
   if (is_json) {
     ExportLastResultToJson(out_path);
   } else {
@@ -584,25 +581,9 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &res) 
 
   // Database Path Input Row
   ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-  ui.BeginRow();
-    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-    ui.SetID("db_path_input");
-    ui.SetColor(db_path_focused ? 0x555555FF : 0x3A3A3AFF);
-    ui.SetBorder(db_path_focused ? 0x6688CCFF : 0x444444FF);
-    if (ui.IsHovered()) ui.SetColor(0x4A4A4AFF);
-    if (ui.IsClicked()) {
-      db_path_focused = true;
-      query_focused = false;
-      table_filter_focused = false;
-    }
-    ui.SetPadding(8, 4);
-    if (db_path.empty() && !db_path_focused) {
-      ui.MediaText("font.ui", "Enter DB path...", 0x888888FF);
-    } else {
-      std::string display_text = db_path + (db_path_focused ? "|" : "");
-      ui.MediaText("font.ui", display_text.c_str(), 0xFFFFFFFF);
-    }
-  ui.End();
+  if (path_input.Render(ui, "Enter DB path...", true)) {
+    table_filter_input.focused = false;
+  }
 
   ui.InsertGap(0, 4);
 
@@ -610,7 +591,7 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &res) 
   ui.BeginRow();
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
     if (Button(ui, "Connect")) {
-      Connect(db_path);
+      Connect(path_input.buf);
     }
     ui.InsertGap(6, 0);
     if (Button(ui, "Browse...")) {
@@ -715,12 +696,12 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &res) 
         ui.MediaText("font.ui", "Export:", 0x888888FF);
         ui.InsertGap(6, 0);
         if (Button(ui, "CSV")) {
-          std::string default_out = (db_path.empty() ? "query_result" : db_path) + "_" + last_result_table + ".csv";
+          std::string default_out = (path_input.buf.empty() ? "query_result" : path_input.buf) + "_" + last_result_table + ".csv";
           ExportLastResultToCsv(default_out);
         }
         ui.InsertGap(6, 0);
         if (Button(ui, "JSON")) {
-          std::string default_out = (db_path.empty() ? "query_result" : db_path) + "_" + last_result_table + ".json";
+          std::string default_out = (path_input.buf.empty() ? "query_result" : path_input.buf) + "_" + last_result_table + ".json";
           ExportLastResultToJson(default_out);
         }
       ui.End();
@@ -797,26 +778,14 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &res) 
     // Filter tables input
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-      ui.SetID("table_filter_input");
-      ui.SetColor(table_filter_focused ? 0x444444FF : 0x2A2A2AFF);
-      ui.SetBorder(table_filter_focused ? 0x6688CCFF : 0x444444FF);
-      if (ui.IsHovered()) ui.SetColor(0x353535FF);
-      if (ui.IsClicked()) {
-        table_filter_focused = true;
-        db_path_focused = false;
-        query_focused = false;
+      if (table_filter_input.Render(ui, "Filter tables & views...", true)) {
+        path_input.focused = false;
       }
-      ui.SetPadding(6, 4);
-      if (table_filter.empty() && !table_filter_focused) {
-        ui.MediaText("font.ui", "Filter tables & views...", 0x888888FF);
-      } else {
-        std::string filter_display = table_filter + (table_filter_focused ? "|" : "");
-        ui.MediaText("font.ui", filter_display.c_str(), 0xFFFFFFFF);
-      }
-      if (!table_filter.empty()) {
-        ui.Spring(1);
+      if (!table_filter_input.buf.empty()) {
+        ui.InsertGap(4, 0);
         if (Button(ui, "x")) {
-          table_filter.clear();
+          table_filter_input.buf.clear();
+          table_filter_input.cursor = 0;
         }
       }
     ui.End();
@@ -834,7 +803,7 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &res) 
     ui.InsertGap(0, 4);
 
     // Scrollable Table & Column Tree Container
-    std::string lower_filter = ToLowerStr(table_filter);
+    std::string lower_filter = ToLowerStr(table_filter_input.buf);
 
     ui.BeginColumn();
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));

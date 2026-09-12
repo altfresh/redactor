@@ -1284,11 +1284,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-    this->search_view.input_focused = false;
-    this->search_view.path_focused = false;
-    this->sqlite_view.db_path_focused = false;
-    this->sqlite_view.query_focused = false;
-    this->sqlite_view.table_filter_focused = false;
+    this->search_view.query_input.focused = false;
+    this->search_view.path_input.focused = false;
+    this->sqlite_view.path_input.focused = false;
+    this->sqlite_view.table_filter_input.focused = false;
     this->git.commit_input_active = false;
     this->search.buf.focused = false;
     this->search.replace_buf.focused = false;
@@ -1627,10 +1626,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
     this->layout.show_sidebar = true;
     this->sidebar_view = SidebarViewKind::SEARCH;
-    this->search_view.input_focused = true;
-    this->search_view.path_focused = false;
-    if (this->search_view.path.empty()) {
-      this->search_view.path = GetProjectRoot(*this);
+    this->search_view.query_input.focused = true;
+    this->search_view.path_input.focused = false;
+    if (this->search_view.path_input.buf.empty()) {
+      this->search_view.path_input.buf = GetProjectRoot(*this);
     }
     return SDL_APP_CONTINUE;
   }
@@ -1764,26 +1763,15 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   // Route events to search input when focused
-  if (this->search_view.input_focused) {
-    if (event.type == SDL_EVENT_TEXT_INPUT) {
-      this->search_view.query += event.text.text;
-      if (this->search_view.path.empty()) {
+  if (this->search_view.query_input.focused) {
+    if (this->search_view.query_input.HandleEvent(event)) {
+      if (this->search_view.path_input.buf.empty()) {
         Buffer *buf = this->GetEditor() ? &this->GetEditor()->buffer : nullptr;
         if (buf) this->search_view.SearchInBuffer(*buf);
       }
       return SDL_APP_CONTINUE;
     }
     if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_BACKSPACE) {
-        if (!this->search_view.query.empty()) {
-          this->search_view.query.pop_back();
-          if (this->search_view.path.empty()) {
-            Buffer *buf = this->GetEditor() ? &this->GetEditor()->buffer : nullptr;
-            if (buf) this->search_view.SearchInBuffer(*buf);
-          }
-        }
-        return SDL_APP_CONTINUE;
-      }
       if (event.key.key == SDLK_DOWN) {
         if (!this->search_view.results.empty()) {
           this->search_view.selected_result = (this->search_view.selected_result + 1) % (int)this->search_view.results.size();
@@ -1801,7 +1789,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       if (event.key.key == SDLK_RETURN) {
         if (this->search_view.selected_result >= 0 && this->search_view.selected_result < (int)this->search_view.results.size()) {
           auto &result = this->search_view.results[this->search_view.selected_result];
-          this->search_view.input_focused = false;
+          this->search_view.query_input.focused = false;
           if (!result.file.empty()) {
             TryOpenFile(*this, result.file);
           }
@@ -1809,7 +1797,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
           if (editor) {
             int line0 = result.line - 1;
             editor->cursor_a = {line0, result.column};
-            editor->cursor_b = {line0, result.column + (int)this->search_view.query.size()};
+            editor->cursor_b = {line0, result.column + (int)this->search_view.query_input.buf.size()};
             editor->CenterScrollToCursor();
             editor->Focus();
           }
@@ -1827,30 +1815,23 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         return SDL_APP_CONTINUE;
       }
       if (event.key.key == SDLK_TAB) {
-        this->search_view.input_focused = false;
-        this->search_view.path_focused = true;
+        this->search_view.query_input.focused = false;
+        this->search_view.path_input.focused = true;
         return SDL_APP_CONTINUE;
       }
       if (event.key.key == SDLK_ESCAPE) {
-        this->search_view.input_focused = false;
+        this->search_view.query_input.focused = false;
         return SDL_APP_CONTINUE;
       }
     }
   }
 
   // Route events to search path input when focused
-  if (this->search_view.path_focused) {
-    if (event.type == SDL_EVENT_TEXT_INPUT) {
-      this->search_view.path += event.text.text;
+  if (this->search_view.path_input.focused) {
+    if (this->search_view.path_input.HandleEvent(event)) {
       return SDL_APP_CONTINUE;
     }
     if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_BACKSPACE) {
-        if (!this->search_view.path.empty()) {
-          this->search_view.path.pop_back();
-        }
-        return SDL_APP_CONTINUE;
-      }
       if (event.key.key == SDLK_RETURN) {
         Buffer *buf = nullptr;
         if (this->GetEditor()) {
@@ -1860,90 +1841,54 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         return SDL_APP_CONTINUE;
       }
       if (event.key.key == SDLK_TAB) {
-        this->search_view.path_focused = false;
-        this->search_view.input_focused = true;
+        this->search_view.path_input.focused = false;
+        this->search_view.query_input.focused = true;
         return SDL_APP_CONTINUE;
       }
       if (event.key.key == SDLK_ESCAPE) {
-        this->search_view.path_focused = false;
+        this->search_view.path_input.focused = false;
         return SDL_APP_CONTINUE;
       }
     }
   }
 
   // Route events to sqlite path input when focused
-  if (this->sqlite_view.db_path_focused) {
-    if (event.type == SDL_EVENT_TEXT_INPUT) {
-      this->sqlite_view.db_path += event.text.text;
+  if (this->sqlite_view.path_input.focused) {
+    if (this->sqlite_view.path_input.HandleEvent(event)) {
       return SDL_APP_CONTINUE;
     }
     if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_BACKSPACE) {
-        if (!this->sqlite_view.db_path.empty()) {
-          this->sqlite_view.db_path.pop_back();
-        }
-        return SDL_APP_CONTINUE;
-      }
       if (event.key.key == SDLK_RETURN) {
-        this->sqlite_view.Connect(this->sqlite_view.db_path);
+        this->sqlite_view.Connect(this->sqlite_view.path_input.buf);
         return SDL_APP_CONTINUE;
       }
       if (event.key.key == SDLK_TAB) {
-        this->sqlite_view.db_path_focused = false;
-        this->sqlite_view.query_focused = true;
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_ESCAPE) {
-        this->sqlite_view.db_path_focused = false;
-        return SDL_APP_CONTINUE;
-      }
-    }
-  }
-
-  // Route events to sqlite query input when focused
-  if (this->sqlite_view.query_focused) {
-    if (event.type == SDL_EVENT_TEXT_INPUT) {
-      this->sqlite_view.query += event.text.text;
-      return SDL_APP_CONTINUE;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_BACKSPACE) {
-        if (!this->sqlite_view.query.empty()) {
-          this->sqlite_view.query.pop_back();
+        this->sqlite_view.path_input.focused = false;
+        if (this->sqlite_view.IsConnected()) {
+          this->sqlite_view.table_filter_input.focused = true;
         }
         return SDL_APP_CONTINUE;
       }
-      if (event.key.key == SDLK_RETURN) {
-        this->sqlite_view.ExecuteQuery(*this, this->sqlite_view.query);
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_TAB) {
-        this->sqlite_view.query_focused = false;
-        this->sqlite_view.db_path_focused = true;
-        return SDL_APP_CONTINUE;
-      }
       if (event.key.key == SDLK_ESCAPE) {
-        this->sqlite_view.query_focused = false;
+        this->sqlite_view.path_input.focused = false;
         return SDL_APP_CONTINUE;
       }
     }
   }
 
   // Route events to sqlite table filter input when focused
-  if (this->sqlite_view.table_filter_focused) {
-    if (event.type == SDL_EVENT_TEXT_INPUT) {
-      this->sqlite_view.table_filter += event.text.text;
+  if (this->sqlite_view.table_filter_input.focused) {
+    if (this->sqlite_view.table_filter_input.HandleEvent(event)) {
       return SDL_APP_CONTINUE;
     }
     if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_BACKSPACE) {
-        if (!this->sqlite_view.table_filter.empty()) {
-          this->sqlite_view.table_filter.pop_back();
-        }
+      if (event.key.key == SDLK_TAB) {
+        this->sqlite_view.table_filter_input.focused = false;
+        this->sqlite_view.path_input.focused = true;
         return SDL_APP_CONTINUE;
       }
       if (event.key.key == SDLK_ESCAPE) {
-        this->sqlite_view.table_filter_focused = false;
+        this->sqlite_view.table_filter_input.focused = false;
         return SDL_APP_CONTINUE;
       }
     }
@@ -2142,7 +2087,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
         auto refs = std::move(lsp->references);
         if (!refs.empty()) {
           this->search_view.results.clear();
-          this->search_view.query = "References";
+          this->search_view.query_input.buf = "References";
+          this->search_view.query_input.cursor = this->search_view.query_input.buf.size();
           for (const auto &ref : refs) {
             std::string line_snippet;
             if (ref.path == ed->file_target.filename) {

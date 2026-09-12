@@ -535,83 +535,28 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     ui.InsertGap(0, 6);
 
     // Search query input row
-    ui.BeginRow();
-      ui.SetDims(ui.DimProp(1), ui.DimAuto());
-      ui.SetID("search_input");
-      ui.SetColor(sv.input_focused ? 0x555555FF : 0x3A3A3AFF);
-      ui.SetBorder(sv.input_focused ? 0x6688CCFF : 0x444444FF);
-      if (ui.IsHovered()) {
-        ui.SetColor(0x4A4A4AFF);
+    {
+      const char *hint = (sv.kind == SearchKind::SEMANTIC) ? "Describe what to find..." : "Type to search...";
+      if (sv.query_input.Render(ui, hint, true)) {
+        sv.path_input.focused = false;
       }
-      if (ui.IsClicked()) {
-        sv.input_focused = true;
-        sv.path_focused = false;
-      }
-      ui.SetPadding(8, 4);
-      if (sv.query.empty() && !sv.input_focused) {
-        const char *hint = (sv.kind == SearchKind::SEMANTIC) ? "Describe what to find..." : "Type to search...";
-        ui.MediaText("font.ui", hint, 0x888888FF);
-      } else {
-        TempStringBuf display_text;
-        if (sv.input_focused) {
-          snprintf(display_text.data, sizeof(display_text.data), "%s|", sv.query.c_str());
-        } else {
-          snprintf(display_text.data, sizeof(display_text.data), "%s", sv.query.c_str());
-        }
-        ui.MediaText("font.ui", display_text.data, 0xFFFFFFFF);
-      }
-    ui.End();
+    }
 
     ui.InsertGap(0, 4);
 
     if (sv.kind == SearchKind::TEXT) {
     // Path input row — shows project root when set, placeholder when file-only search
-    ui.BeginRow();
-      ui.SetDims(ui.DimProp(1), ui.DimAuto());
-      ui.SetID("search_path");
-      ui.SetColor(sv.path_focused ? 0x555555FF : 0x3A3A3AFF);
-      ui.SetBorder(sv.path_focused ? 0x6688CCFF : 0x444444FF);
-      if (ui.IsHovered()) {
-        ui.SetColor(0x4A4A4AFF);
+    if (sv.path_input.Render(ui, "Current file (click for project)", true)) {
+      sv.query_input.focused = false;
+      // If path is empty and we have a project, fill it with the project root
+      if (sv.path_input.buf.empty() && window.file_tree.has_value()) {
+        sv.path_input.buf = window.file_tree->GetRoot()->path.string();
+        sv.path_input.cursor = sv.path_input.buf.size();
       }
-      if (ui.IsClicked()) {
-        sv.path_focused = true;
-        sv.input_focused = false;
-        // If path is empty and we have a project, fill it with the project root
-        if (sv.path.empty() && window.file_tree.has_value()) {
-          sv.path = window.file_tree->GetRoot()->path.string();
-        }
-      }
-      ui.SetPadding(8, 4);
-      if (sv.path.empty() && !sv.path_focused) {
-        ui.MediaText("font.ui", "Current file (click for project)", 0x888888FF);
-      } else {
-        // Show path relative to project root
-        std::string_view display_path = sv.path;
-        std::string project_root;
-        if (window.file_tree.has_value()) {
-          project_root = window.file_tree->GetRoot()->path.string();
-          if (!project_root.empty() && display_path.substr(0, project_root.size()) == project_root) {
-            display_path.remove_prefix(project_root.size());
-            if (!display_path.empty() && display_path[0] == '/') {
-              display_path.remove_prefix(1);
-            }
-          }
-        }
-        TempStringBuf path_display;
-        if (display_path.empty()) {
-          snprintf(path_display.data, sizeof(path_display.data), "%s", sv.path_focused ? ".|" : ".");
-        } else if (sv.path_focused) {
-          snprintf(path_display.data, sizeof(path_display.data), "%.*s|", (int)display_path.size(), display_path.data());
-        } else {
-          snprintf(path_display.data, sizeof(path_display.data), "%.*s", (int)display_path.size(), display_path.data());
-        }
-        ui.MediaText("font.ui", path_display.data, 0xCCCCCCFF);
-      }
-    ui.End();
+    }
 
     // Clear path button — lets user go back to current-file search
-    if (!sv.path.empty()) {
+    if (!sv.path_input.buf.empty()) {
       ui.InsertGap(0, 2);
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -622,7 +567,8 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           ui.SetColor(0x444444FF);
         }
         if (ui.IsClicked()) {
-          sv.path.clear();
+          sv.path_input.buf.clear();
+          sv.path_input.cursor = 0;
           sv.results.clear();
           sv.selected_result = -1;
         }
@@ -666,8 +612,8 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         } else {
           // Show path relative to search root
           std::string_view display_file = result.file;
-          if (!sv.path.empty() && display_file.substr(0, sv.path.size()) == sv.path) {
-            display_file.remove_prefix(sv.path.size());
+          if (!sv.path_input.buf.empty() && display_file.substr(0, sv.path_input.buf.size()) == sv.path_input.buf) {
+            display_file.remove_prefix(sv.path_input.buf.size());
             if (!display_file.empty() && display_file[0] == '/') {
               display_file.remove_prefix(1);
             }
@@ -689,8 +635,8 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           if (ui.IsClicked()) {
             sv.selected_result = i;
             // Unfocus search inputs so editor gets keyboard events
-            sv.input_focused = false;
-            sv.path_focused = false;
+            sv.query_input.focused = false;
+            sv.path_input.focused = false;
             if (!result.file.empty()) {
               TryOpenFile(window, result.file);
             }
@@ -698,7 +644,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             if (editor) {
               int line0 = result.line - 1;  // convert to 0-based
               editor->cursor_a = {line0, result.column};
-              editor->cursor_b = {line0, result.column + (int)sv.query.size()};
+              editor->cursor_b = {line0, result.column + (int)sv.query_input.buf.size()};
               // Scroll so the match is visible and centered
               editor->CenterScrollToCursor();
               editor->Focus();

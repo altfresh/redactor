@@ -310,7 +310,7 @@ void test_semantic_search_view_and_workspace_indexing()
   // 3. Test SearchView in SEMANTIC mode
   SearchView sv;
   sv.kind = SearchKind::SEMANTIC;
-  sv.query = "database connection pool postgres";
+  sv.query_input.buf = "database connection pool postgres";
 
   sv.ExecuteSemantic(retriever);
   assert(!sv.results.empty());

@@ -15,17 +15,17 @@ void test_search_view()
   SearchView sv;
   
   // 1. Empty query should yield no results
-  sv.query = "";
+  sv.query_input.buf = "";
   sv.SearchInBuffer(buf);
   assert(sv.results.empty());
 
   // 2. Query not found
-  sv.query = "nonexistent_string";
+  sv.query_input.buf = "nonexistent_string";
   sv.SearchInBuffer(buf);
   assert(sv.results.empty());
 
   // 3. Case-insensitive search match on line 1, 2, 3
-  sv.query = "search";
+  sv.query_input.buf = "search";
   sv.SearchInBuffer(buf);
   assert(sv.results.size() == 2);
   // Match on line 2 (1-based: line 2, text: "This is a Search Test", column: 10)
@@ -38,15 +38,15 @@ void test_search_view()
   assert(sv.results[1].text == "Case Insensitive search test");
 
   // 4. Exact match at start of line
-  sv.query = "hello";
+  sv.query_input.buf = "hello";
   sv.SearchInBuffer(buf);
   assert(sv.results.size() == 1);
   assert(sv.results[0].line == 1);
   assert(sv.results[0].column == 0);
 
   // 5. Execute with null path calls SearchInBuffer
-  sv.path = "";
-  sv.query = "world";
+  sv.path_input.buf = "";
+  sv.query_input.buf = "world";
   sv.Execute(&buf);
   assert(sv.results.size() == 1);
   assert(sv.results[0].line == 1);
