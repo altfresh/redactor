@@ -19,5 +19,10 @@ struct Popup
   std::string              msg;
   std::vector<std::string> options;
 
-  auto Display(UiBuilder &ui, ResourcePack &res) -> I64;
+  // `focused` is the caller-owned, persisted index of the keyboard-highlighted
+  // option; wraps as Left/Right arrows move it. `confirm`/`cancel` let the
+  // caller resolve Enter (activates `focused`) and Escape (activates the
+  // last option, the conventional Cancel/No slot) without this function
+  // needing to see raw SDL events.
+  auto Display(UiBuilder &ui, ResourcePack &res, IZ &focused, bool confirm = false, bool cancel = false) -> I64;
 };

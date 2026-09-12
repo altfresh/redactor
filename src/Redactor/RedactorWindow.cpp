@@ -154,6 +154,7 @@ static void RequestCloseWindow(RedactorWindow &window)
     window.unsaved.closing_window = true;
     window.unsaved.changes = true;
     window.unsaved.file_index = dirty;
+    window.popup_nav.selected = 1;  // default to "No" so accidental Enter doesn't discard work
   } else {
     window.pending_close = true;
   }
@@ -696,6 +697,7 @@ static void CloseTab(RedactorWindow &window, IZ i)
   if (window.app->editor_controller.IsDirty(i)) {
     window.unsaved.changes = true;
     window.unsaved.file_index = i;
+    window.popup_nav.selected = 1;  // default to "No" so accidental Enter doesn't discard work
   } else {
     ForceCloseTab(window, i);
   }
@@ -1518,6 +1520,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     return SDL_APP_CONTINUE;
   }
 
+  if (HandlePopupEvent(event)) return SDL_APP_CONTINUE;
   if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
   if (HandleFileSwitcherEvent(event)) return SDL_APP_CONTINUE;
 
@@ -2377,6 +2380,36 @@ bool RedactorWindow::HandleActionMenuEvent(SDL_Event &event)
         this->action_menu.execute = true;
         return true;
       }
+    }
+  }
+  return false;
+}
+
+bool RedactorWindow::IsPopupOpen() const
+{
+  return this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open;
+}
+
+bool RedactorWindow::HandlePopupEvent(SDL_Event &event)
+{
+  if (!this->IsPopupOpen()) return false;
+
+  if (event.type == SDL_EVENT_KEY_DOWN) {
+    if (event.key.key == SDLK_LEFT || event.key.key == SDLK_UP) {
+      this->popup_nav.selected--;
+      return true;
+    }
+    if (event.key.key == SDLK_RIGHT || event.key.key == SDLK_DOWN || event.key.key == SDLK_TAB) {
+      this->popup_nav.selected++;
+      return true;
+    }
+    if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+      this->popup_nav.confirm_pressed = true;
+      return true;
+    }
+    if (event.key.key == SDLK_ESCAPE) {
+      this->popup_nav.cancel_pressed = true;
+      return true;
     }
   }
   return false;

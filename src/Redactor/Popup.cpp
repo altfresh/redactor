@@ -1,9 +1,19 @@
 #include "Popup.hpp"
 #include "Button.hpp"
 
-auto Popup::Display(UiBuilder &ui, ResourcePack &res) -> I64
+auto Popup::Display(UiBuilder &ui, ResourcePack &res, IZ &focused, bool confirm, bool cancel) -> I64
 {
   I64 index = -1;
+  IZ count = (IZ)options.size();
+  if (count > 0) {
+    focused = ((focused % count) + count) % count;
+  }
+
+  if (confirm) {
+    index = focused;
+  } else if (cancel) {
+    index = count - 1;
+  }
 
   ui.BeginScreen();
     ui.SetID("popup");
@@ -55,8 +65,9 @@ auto Popup::Display(UiBuilder &ui, ResourcePack &res) -> I64
         for (auto &opt : options) {
           ui.BeginRow();
           ui.SetPadding(5, 5);
-            if (Button(ui, opt)) {
+            if (Button(ui, opt, i == focused)) {
               index = i;
+              focused = i;
             }
             i++;
           ui.End();

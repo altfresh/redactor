@@ -1513,6 +1513,7 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
               if (context_menu.AddButton("Remove")) {
                 window.file_ops.remove_open = true;
                 window.file_ops.remove_target = window.context_menu.target_path;
+                window.popup_nav.selected = 1;  // default to "No" so accidental Enter doesn't delete
               }
             }
             if (context_menu.AddButton("Create File")) {
@@ -1547,13 +1548,19 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
 
 void PutPopups(RedactorWindow &window, UiBuilder &ui)
 {
+    // Consumed by whichever popup is open this frame; harmless no-op if none is.
+    bool confirm = window.popup_nav.confirm_pressed;
+    bool cancel = window.popup_nav.cancel_pressed;
+    window.popup_nav.confirm_pressed = false;
+    window.popup_nav.cancel_pressed = false;
+
     if (window.unsaved.changes) {
       switch (Popup{
         .icon = PopupIcon::WARNING,
         .title = "Unsaved changes",
         .msg = "Are you sure you want to close without saving?",
         .options = {"Yes", "No"},
-      }.Display(ui, window.res.pack)) {
+      }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel)) {
       case 0: {
         if (window.unsaved.file_index >= 0 && window.unsaved.file_index < window.app->editor_controller.editors.size()) {
           auto &ed = window.app->editor_controller.editors[window.unsaved.file_index];
@@ -1562,6 +1569,7 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
         ForceCloseTab(window, window.unsaved.file_index);
         window.unsaved.file_index = 0;
         window.unsaved.changes = false;
+        window.popup_nav.selected = 1;
         // If closing the whole window, continue to the next dirty tab
         if (window.unsaved.closing_window) {
           int next_dirty = FindFirstDirtyTab(window);
@@ -1579,6 +1587,7 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
         window.unsaved.file_index = 0;
         window.unsaved.changes = false;
         window.unsaved.closing_window = false;  // cancel window close
+        window.popup_nav.selected = 1;
         break;
       }
     }
@@ -1590,9 +1599,10 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
         .title = first.title,
         .msg = first.msg,
         .options = {"OK"},
-      }.Display(ui, window.res.pack)) {
+      }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel)) {
       case 0:
         window.error_view.errors.erase(window.error_view.errors.begin());
+        window.popup_nav.selected = 0;
         break;
       }
     }
@@ -1603,17 +1613,19 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
         .title = "Delete File",
         .msg = "Are you sure you want to delete " + FS::GetFileName(window.file_ops.remove_target) + "?",
         .options = {"Yes", "No"},
-      }.Display(ui, window.res.pack)) {
+      }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel)) {
       case 0:
         {
           std::error_code ec;
           std::filesystem::remove_all(window.file_ops.remove_target, ec);
           if (window.file_tree.has_value()) window.file_tree->Refresh();
           window.file_ops.remove_open = false;
+          window.popup_nav.selected = 1;
         }
         break;
       case 1:
         window.file_ops.remove_open = false;
+        window.popup_nav.selected = 1;
         break;
       }
     }

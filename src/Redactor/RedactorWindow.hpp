@@ -189,6 +189,15 @@ struct RedactorWindow
     bool closing_window = false;  // iterating dirty tabs during window close
   } unsaved;
 
+  // Keyboard navigation for the Popup dialogs drawn by PutPopups (unsaved
+  // changes, errors, delete confirmation). Only one such modal is ever open
+  // at a time, so a single shared selection index is enough.
+  struct PopupNavState {
+    IZ selected = 0;
+    bool confirm_pressed = false;
+    bool cancel_pressed = false;
+  } popup_nav;
+
   bool pending_close = false;
 
   // Cursors
@@ -272,6 +281,8 @@ struct RedactorWindow
   bool HandleActionMenuEvent(SDL_Event &event);
   bool HandleFileSwitcherEvent(SDL_Event &event);
   bool HandleFilePickerEvent(SDL_Event &event);
+  bool HandlePopupEvent(SDL_Event &event);
+  bool IsPopupOpen() const;
   bool HandleSearchEvent(SDL_Event &event);
   bool HandleGitCommitEvent(SDL_Event &event);
   bool HandleFileRenameEvent(SDL_Event &event);

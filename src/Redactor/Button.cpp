@@ -1,13 +1,13 @@
 #include "Button.hpp"
 
-bool Button(UiBuilder &ui, std::string_view id)
+bool Button(UiBuilder &ui, std::string_view id, bool highlighted)
 {
   bool pressed = false;
 
   ui.BeginRow();
     ui.SetID(id);
     ui.SetColor(0x3A3A3AFF);
-    ui.SetBorder(0x444444FF);
+    ui.SetBorder(highlighted ? 0x6688CCFF : 0x444444FF);
     if (ui.IsHovered()) {
       ui.SetColor(0x444444FF);
     }
