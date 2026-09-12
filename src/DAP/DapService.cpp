@@ -93,14 +93,21 @@ bool DapService::StartDebugging(const std::vector<std::string> &adapter_args, co
   client = std::make_unique<DapClient>(adapter_args);
 
   // Wire event handlers
-  client->on_initialized = [this, program, program_args, cwd]() {
+  //
+  // Per the DAP spec (and confirmed against a real debugpy adapter, which
+  // rejects the requests otherwise: "setBreakpoints" -> "Server is not
+  // available", "configurationDone" -> "only allowed during handling of a
+  // launch or attach request"), `launch` must be sent right after
+  // `initialize`, not after `configurationDone`. The adapter defers its
+  // `launch` response until `configurationDone` arrives, so this handler
+  // only needs to send breakpoints and configurationDone once `initialized`
+  // fires; `Launch` itself is sent from StartDebugging below.
+  client->on_initialized = [this]() {
     // Send all existing breakpoints
     for (const auto &[file, _] : breakpoints) {
       client->SetBreakpoints(file, GetBreakpointLines(file));
     }
     client->ConfigurationDone();
-    client->Launch(program, program_args, cwd);
-    this->state = DapSessionState::RUNNING;
   };
 
   client->on_stopped = [this](const DapStoppedEvent &ev) {
@@ -177,6 +184,10 @@ bool DapService::StartDebugging(const std::vector<std::string> &adapter_args, co
 
   state = DapSessionState::INITIALIZING;
   client->Initialize("redactor");
+  // Sent immediately, ahead of the 'initialized' event/configurationDone —
+  // see the comment on on_initialized above for why.
+  client->Launch(program, program_args, cwd);
+  state = DapSessionState::RUNNING;
   return true;
 }
 
