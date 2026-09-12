@@ -905,6 +905,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       window.layout.terminal_left_x = obj->rect.x;
       window.layout.terminal_right_x = obj->rect.x + obj->rect.w;
     }
+    if (obj->element->id == "statusbar") {
+      window.layout.status_bar_top_y = obj->rect.y;
+    }
   }
 
   // Propagate leaf rects up to split nodes for divider hit-testing
@@ -1351,6 +1354,13 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       && my <= this->layout.terminal_edge_y + DRAG_ZONE
       && mx >= this->layout.terminal_left_x
       && mx <= this->layout.terminal_right_x;
+    // Dragging up from the status bar (visible whenever the terminal is
+    // hidden) reveals the terminal panel, mirroring on_terminal_edge's
+    // resize gesture for the already-open case.
+    bool on_hidden_terminal_edge = !this->layout.show_term
+      && this->layout.status_bar_top_y > 0
+      && my >= this->layout.status_bar_top_y - DRAG_ZONE
+      && my <= this->layout.status_bar_top_y + DRAG_ZONE;
 
     auto dock_div = this->dock.FindDividerAt(mx, my, DRAG_ZONE * this->pixel_ratio);
     if (dock_div) {
@@ -1359,6 +1369,13 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     } else if (on_sidebar_edge) {
       this->layout.dragging_sidebar = true;
     } else if (on_terminal_edge) {
+      this->layout.dragging_terminal = true;
+    } else if (on_hidden_terminal_edge) {
+      if (this->terminals.empty()) {
+        this->CreateTerminal();
+      }
+      this->layout.show_term = true;
+      this->layout.terminal_height = DRAG_ZONE;
       this->layout.dragging_terminal = true;
     } else {
       this->focus.EventMouseDown(event.button.clicks);

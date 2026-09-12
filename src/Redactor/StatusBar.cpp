@@ -3,6 +3,7 @@
 StatusBar::StatusBar(UiBuilder &ui) : ui(ui)
 {
   ui.BeginRow();
+  ui.SetID("statusbar");
   ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
   ui.SetColor(0x333333FF);
   ui.SetBorder(0x444444FF, 0, 0, 0);

@@ -337,15 +337,76 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 
           // Branch header and Stage All button
           ui.BeginRow();
+            ui.SetID("git_branch_header");
+            ui.SetInteractive(true);
+            ui.SetPointerCursor();
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             ui.SetPadding(4, 4);
-            ui.MediaText("font.ui", TempStringBuf::Fmt("Branch: %s", window.git.info.current_branch.c_str()), 0x88CCFFFF);
+            if (ui.IsHovered()) ui.SetColor(0x333333FF);
+            if (ui.IsClicked()) {
+              window.git.branches_expanded = !window.git.branches_expanded;
+            }
+            std::string branch_chev = window.git.branches_expanded ? "\xe2\x96\xbe " : "\xe2\x96\xb8 ";
+            ui.MediaText("font.ui", branch_chev + "Branch: " + window.git.info.current_branch, 0x88CCFFFF);
             ui.Spring(1);
             if (Button(ui, "Stage All")) {
               GitService::StageAll(repo_root);
               window.RefreshGitInfo(repo_root, true);
             }
           ui.End();
+
+          if (window.git.branches_expanded) {
+            ui.BeginColumn();
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              ui.SetPadding(4, 2);
+
+              for (int b_idx = 0; b_idx < (int)window.git.info.branches.size(); b_idx++) {
+                const std::string &branch_name = window.git.info.branches[b_idx];
+                bool is_current = (branch_name == window.git.info.current_branch);
+                ui.BeginRow();
+                  ui.SetID(TempStringBuf::Fmt("git_branch_%d", b_idx));
+                  ui.SetDims(ui.DimProp(1), ui.DimAuto());
+                  ui.SetPadding(6, 2);
+                  if (!is_current) {
+                    ui.SetInteractive(true);
+                    ui.SetPointerCursor();
+                    if (ui.IsHovered()) ui.SetColor(0x334466FF);
+                    if (ui.IsClicked()) {
+                      if (GitService::SwitchBranch(repo_root, branch_name)) {
+                        for (auto &ed : window.app->editor_controller.editors) {
+                          if (ed && ed->file_target.is_file && !ed->is_diff) {
+                            ed->ReloadFromFile();
+                          }
+                        }
+                        window.git.branches_expanded = false;
+                        window.RefreshGitInfo(repo_root, true, true);
+                      } else {
+                        window.error_view.Error("Git Switch Branch", "Failed to switch to \"" + branch_name + "\" — commit or stash local changes first.");
+                      }
+                    }
+                  }
+                  ui.MediaText("font.ui", (is_current ? "* " : "  ") + branch_name, is_current ? 0x9ECE6AFF : 0xCCCCCCFF);
+                ui.End();
+              }
+
+              ui.BeginRow();
+                ui.SetDims(ui.DimProp(1), ui.DimAuto());
+                ui.SetPadding(6, 4);
+                if (window.git.new_branch_input.Render(ui, "New branch name...", true)) {}
+                if (Button(ui, "Create")) {
+                  if (!window.git.new_branch_input.buf.empty()) {
+                    if (GitService::CreateBranch(repo_root, window.git.new_branch_input.buf)) {
+                      window.git.new_branch_input.buf.clear();
+                      window.git.new_branch_input.cursor = 0;
+                      window.RefreshGitInfo(repo_root, true);
+                    } else {
+                      window.error_view.Error("Git Create Branch", "Failed to create branch \"" + window.git.new_branch_input.buf + "\"");
+                    }
+                  }
+                }
+              ui.End();
+            ui.End();
+          }
 
           // Commit box
           ui.BeginColumn();
