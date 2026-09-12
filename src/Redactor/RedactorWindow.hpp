@@ -185,6 +185,7 @@ struct RedactorWindow
     std::string last_repo_root;
     bool branches_expanded = false;
     TextInput new_branch_input;
+    int commit_display_limit = 15;
   } git;
 
   struct UnsavedState {

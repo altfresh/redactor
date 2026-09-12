@@ -132,14 +132,43 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     return;
   }
 
-  ui.BeginColumn();
-    ui.SetDims(ui.DimPx(window.layout.sidebar_width), ui.DimProp(1));
-    ui.SetColor(0x333333FF);
-    ui.SetBorder(0, 0, 0, 0x444444FF);
-    ui.BeginRow();
-      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+  ui.BeginRow();
+    ui.SetDims(ui.DimAuto(), ui.DimProp(1));
+
+    // Vertical activity bar — one icon per view, stacked top to bottom
+    // instead of squeezed into the header row alongside the title.
+    ui.BeginColumn();
+      ui.SetDims(ui.DimAuto(), ui.DimProp(1));
+      ui.SetColor(0x2A2A2AFF);
+      ui.SetBorder(0, 0, 0, 0x444444FF);
+      ui.SetPadding(4, 6);
+
+      struct SidebarButton { const char *icon; const char *id; SidebarViewKind kind; };
+      static constexpr SidebarButton sidebar_buttons[] = {
+        {"img.icons.file_tree",   "file_tree",    SidebarViewKind::FILE_TREE},
+        {"img.icons.git",         "git_sidebar",  SidebarViewKind::GIT},
+        {"img.icons.doctor",      "doctor",       SidebarViewKind::DOCTOR},
+        {"img.icons.extensions",  "extensions",   SidebarViewKind::EXTENSIONS},
+        {"img.icons.expand",      "shortcuts",    SidebarViewKind::SHORTCUTS},
+        {"img.icons.search",      "search",       SidebarViewKind::SEARCH},
+        {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE},
+        {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER},
+      };
+      for (auto &btn : sidebar_buttons) {
+        if (PutIconButton(ui, btn.icon, 21, btn.id, window.sidebar_view == btn.kind)) {
+          window.sidebar_view = btn.kind;
+        }
+        ui.InsertGap(0, 4);
+      }
+    ui.End();
+
+    ui.BeginColumn();
+      ui.SetDims(ui.DimPx(window.layout.sidebar_width), ui.DimProp(1));
+      ui.SetColor(0x333333FF);
+      ui.SetBorder(0, 0, 0, 0x444444FF);
 
       ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetPadding(6, 6);
         Rgba header_text_color = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xFFFFFFFF}).color;
         switch (view) {
@@ -168,34 +197,13 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           ui.MediaText("font.ui", "Debugger", header_text_color);
           break;
         }
+        ui.SetBorder(0, 0x444444FF, 0, 0);
       ui.End();
 
-      ui.Spring(1);
-
-      {
-        struct SidebarButton { const char *icon; const char *id; SidebarViewKind kind; };
-        static constexpr SidebarButton sidebar_buttons[] = {
-          {"img.icons.file_tree",   "file_tree",    SidebarViewKind::FILE_TREE},
-          {"img.icons.git",         "git_sidebar",  SidebarViewKind::GIT},
-          {"img.icons.doctor",      "doctor",       SidebarViewKind::DOCTOR},
-          {"img.icons.extensions",  "extensions",   SidebarViewKind::EXTENSIONS},
-          {"img.icons.expand",      "shortcuts",    SidebarViewKind::SHORTCUTS},
-          {"img.icons.search",      "search",       SidebarViewKind::SEARCH},
-          {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE},
-          {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER},
-        };
-        for (auto &btn : sidebar_buttons) {
-          if (PutIconButton(ui, btn.icon, 21, btn.id, window.sidebar_view == btn.kind)) {
-            window.sidebar_view = btn.kind;
-          }
-        }
-      }
-
-      ui.SetBorder(0, 0x444444FF, 0, 0);
-    ui.End();
-    ui.BeginColumn();
-      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-      PutSidebarView(window, ui, view);
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+        PutSidebarView(window, ui, view);
+      ui.End();
     ui.End();
   ui.End();
 }
@@ -559,6 +567,19 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                 }
               }
             }
+          }
+
+          // Only offer more if the last fetch actually came back full —
+          // fewer commits than asked for means we've hit the repo's root.
+          if ((int)window.git.info.recent_commits.size() >= window.git.commit_display_limit) {
+            ui.BeginRow();
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              ui.SetPadding(4, 4);
+              if (Button(ui, "Load more")) {
+                window.git.commit_display_limit += 15;
+                window.RefreshGitInfo(repo_root, true);
+              }
+            ui.End();
           }
 
         ui.End(); // git_sidebar_scroll
