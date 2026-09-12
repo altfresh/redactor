@@ -2229,7 +2229,6 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     PutFileSwitcher(*this, ui);
     PutLspModals(*this, ui);
     PutAiEditModal(*this, ui);
-    PutDebugToolbar(*this, ui);
     PutTabDragOverlay(*this, ui);
 
     ui.End();
