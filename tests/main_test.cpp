@@ -9,6 +9,27 @@
 #include <chrono>
 #include <algorithm>
 
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define REDACTOR_HAS_ASAN 1
+#  endif
+#elif defined(__SANITIZE_ADDRESS__)
+#  define REDACTOR_HAS_ASAN 1
+#endif
+
+#ifdef REDACTOR_HAS_ASAN
+// The prebuilt onnxruntime shared library keeps a small amount of internal
+// global state alive for the life of the process (observed: 64 bytes across
+// 2 allocations from inside libonnxruntime.so.1 itself, unrelated to our
+// Ort::Env lifetime, which is already RAII-managed in EmbeddingEngine). We
+// don't control that binary's source, so suppress it rather than treat it
+// as a real leak.
+extern "C" const char *__lsan_default_suppressions()
+{
+  return "leak:libonnxruntime.so\n";
+}
+#endif
+
 static void RunBenchmarks()
 {
   std::cout << "\n==================================================\n";

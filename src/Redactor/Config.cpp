@@ -59,6 +59,7 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
       }
 
       result.terminal_cmd.push_back(arg.u.s);
+      free(arg.u.s);
     }
   }
 
@@ -74,6 +75,7 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
         }
 
         result.enabled_contexts.push_back(context.u.s);
+        free(context.u.s);
       }
     }
   }
@@ -81,6 +83,7 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
   toml_value_t theme_val = toml_table_string(toml, "theme");
   if (theme_val.ok) {
     result.theme = theme_val.u.s;
+    free(theme_val.u.s);
   }
 
   toml_value_t ui_scale = toml_table_double(toml, "ui_scale");
@@ -95,12 +98,14 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     return "invalid value for font_ui";
   }
   result.font_ui = font_ui.u.s;
+  free(font_ui.u.s);
 
   toml_value_t font_code = toml_table_string(toml, "font_code");
   if (!font_code.ok) {
     return "invalid value for font_code";
   }
   result.font_code = font_code.u.s;
+  free(font_code.u.s);
 
   toml_value_t vim_mode_val = toml_table_bool(toml, "vim_mode");
   if (vim_mode_val.ok) {
@@ -182,10 +187,11 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     if (!string.ok) {
       return "invalid color entry "+std::string(key);
     }
+    auto string_guard = Defer([&]{free(string.u.s);});
 
     std::optional<Rgba> color = ParseHex(string.u.s);
     if (!color.has_value()) {
-      return "invalid color value: "+std::string(key)+"="+std::string(string.u.s); 
+      return "invalid color value: "+std::string(key)+"="+std::string(string.u.s);
     }
 
     result.colorscheme[key] = *color;

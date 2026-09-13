@@ -88,11 +88,12 @@ void test_word_wrapping()
   assert(!view_no_wrap.word_wrap);
   assert(view_wrapped.word_wrap);
 
-  GfxBuffer dummy_buffer;
+  GfxBuffer dummy_buffer = {};
   GfxBuilder gfx = GfxBuilder::Begin(&dummy_buffer);
   ResourcePack res;
   view_wrapped.Draw(gfx, res);
   assert(view_wrapped.Height(res) > 0);
+  dummy_buffer.Destroy();
 }
 REGISTER_TEST(test_word_wrapping);
 
