@@ -55,4 +55,24 @@ jobs:
         run: |
           ./build/Debug/unit_tests --benchmark
 
+      - name: Build with coverage instrumentation
+        run: |
+          cmake -DREDACTOR_COVERAGE=ON build
+          cmake --build build -j$(nproc) --target unit_tests
+
+      - name: Run tests for coverage
+        run: |
+          ./build/Debug/unit_tests
+
+      - name: Generate coverage report
+        run: |
+          sudo apt-get install -y gcovr
+          mkdir -p coverage
+          gcovr --root . --filter 'src/' build --print-summary --html --html-details -o coverage/index.html
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
 
