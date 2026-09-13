@@ -105,6 +105,16 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 {
   RedactorApp *app = (RedactorApp*)appstate;
 
+  // --smoke-test: render a fixed number of frames, then exit cleanly —
+  // used by CI to check the real windowed app starts and runs without
+  // crashing, without needing a user to close the window.
+  if (app->smoke_test_frames_remaining == 0) {
+    return SDL_APP_SUCCESS;
+  }
+  if (app->smoke_test_frames_remaining > 0) {
+    app->smoke_test_frames_remaining--;
+  }
+
   // Check if quit was requested
   if (app->quit || app->windows.empty()) {
     return SDL_APP_SUCCESS;

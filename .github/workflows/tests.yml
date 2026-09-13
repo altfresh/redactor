@@ -55,6 +55,15 @@ jobs:
         run: |
           ./build/Debug/unit_tests --benchmark
 
+      - name: GUI smoke test
+        # Only checking that the real windowed app starts and runs a few
+        # frames without crashing here, not auditing leaks — X11/EGL driver
+        # init (outside our code) leaves process-lifetime allocations behind
+        # that unit_tests' ASAN+LSAN run never encounters since it never
+        # opens a real window; leak coverage stays with unit_tests.
+        run: |
+          ASAN_OPTIONS=detect_leaks=0 timeout 60 xvfb-run -a --server-args="-screen 0 1280x800x24" ./build/Debug/redactor --smoke-test
+
       - name: Build with coverage instrumentation
         run: |
           cmake -DREDACTOR_COVERAGE=ON build

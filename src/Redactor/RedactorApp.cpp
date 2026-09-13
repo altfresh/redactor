@@ -7,6 +7,9 @@
 #include "Redactor/SqliteView.hpp"
 #include "SDL3/SDL.h"
 #include "SDL3_ttf/SDL_ttf.h"
+#include <cstdlib>
+#include <string>
+#include <string_view>
 
 // Forward declaration
 void RegisterBuiltinCommands(RedactorApp &app);
@@ -26,6 +29,15 @@ using RedactorApp_ns::AssertSDL;
 
 RedactorApp::RedactorApp(std::span<char*> args)
 {
+  for (char *arg : args) {
+    std::string_view a = arg;
+    if (a == "--smoke-test") {
+      smoke_test_frames_remaining = 30;
+    } else if (a.rfind("--smoke-test=", 0) == 0) {
+      smoke_test_frames_remaining = std::atoi(std::string(a.substr(13)).c_str());
+    }
+  }
+
   // SDL initialization
   SDL_SetAppMetadata("Redactor", "1.0", "com.redactor.redactor");
   AssertSDL(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");

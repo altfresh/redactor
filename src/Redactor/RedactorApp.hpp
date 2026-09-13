@@ -41,6 +41,12 @@ struct RedactorApp
   std::vector<std::unique_ptr<RedactorWindow>> windows;
   bool quit = false;
 
+  // Set by "--smoke-test[=N]" (used by the CI GUI smoke test, which needs
+  // the app to render a handful of frames under Xvfb and then exit cleanly
+  // on its own rather than hang waiting for a real user to close a window).
+  // -1 means disabled; counts down to 0 in SDL_AppIterate, then quits.
+  int smoke_test_frames_remaining = -1;
+
   // Autosave tracking (global)
   Uint64 last_autosave_time = 0;
 
