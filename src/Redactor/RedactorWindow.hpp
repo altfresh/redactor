@@ -186,6 +186,10 @@ struct RedactorWindow
     bool branches_expanded = false;
     TextInput new_branch_input;
     int commit_display_limit = 15;
+    // Per-file history for whichever file is open in the active editor,
+    // recomputed only when that file changes (not every frame).
+    std::vector<GitCommitInfo> file_history;
+    std::string file_history_path;
   } git;
 
   struct UnsavedState {

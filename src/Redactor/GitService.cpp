@@ -89,10 +89,11 @@ auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileSta
   return result;
 }
 
-auto GitService::GetCommits(std::string_view repo_root, int max_count) -> std::vector<GitCommitInfo>
+// Shared by GetCommits/GetFileHistory — both use the same "%H|%h|%an|%ar|%s"
+// --pretty=format, just with a different `git log` filter in front.
+static std::vector<GitCommitInfo> ParseCommitLog(const std::string &raw)
 {
   std::vector<GitCommitInfo> commits;
-  std::string raw = RunGitCmd(repo_root, "log -n " + std::to_string(max_count) + " --pretty=format:\"%H|%h|%an|%ar|%s\"");
   std::istringstream stream(raw);
   std::string line;
 
@@ -122,6 +123,24 @@ auto GitService::GetCommits(std::string_view repo_root, int max_count) -> std::v
   }
 
   return commits;
+}
+
+auto GitService::GetCommits(std::string_view repo_root, int max_count) -> std::vector<GitCommitInfo>
+{
+  std::string raw = RunGitCmd(repo_root, "log -n " + std::to_string(max_count) + " --pretty=format:\"%H|%h|%an|%ar|%s\"");
+  return ParseCommitLog(raw);
+}
+
+auto GitService::GetFileHistory(std::string_view repo_root, std::string_view rel_path, int max_count) -> std::vector<GitCommitInfo>
+{
+  std::string raw = RunGitCmd(repo_root, "log --follow -n " + std::to_string(max_count) +
+    " --pretty=format:\"%H|%h|%an|%ar|%s\" -- \"" + std::string(rel_path) + "\"");
+  return ParseCommitLog(raw);
+}
+
+auto GitService::GetCommitFileDiff(std::string_view repo_root, std::string_view hash, std::string_view rel_path) -> std::string
+{
+  return RunGitCmd(repo_root, "show " + std::string(hash) + " -- \"" + std::string(rel_path) + "\"");
 }
 
 auto GitService::GetBranches(std::string_view repo_root, std::string &current_branch) -> std::vector<std::string>

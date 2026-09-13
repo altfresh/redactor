@@ -159,6 +159,16 @@ void test_git_service()
     assert(f_lines.size() == f_buf.lines.size());
   }
 
+  // 5b. Test GetFileHistory and GetCommitFileDiff on a file with known history
+  auto file_history = GitService::GetFileHistory(*repo, "src/Redactor/GitService.cpp", 5);
+  assert(!file_history.empty());
+  assert(!file_history[0].hash.empty());
+  assert(!file_history[0].summary.empty());
+
+  std::string commit_file_diff = GitService::GetCommitFileDiff(*repo, file_history[0].hash, "src/Redactor/GitService.cpp");
+  assert(!commit_file_diff.empty());
+  assert(commit_file_diff.find("GitService.cpp") != std::string::npos);
+
   // 6. Test RevertFile on untracked file
   std::string test_tmp = "test_revert_tmp.txt";
   std::filesystem::path full_tmp = std::filesystem::path(*repo) / test_tmp;

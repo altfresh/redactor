@@ -582,6 +582,78 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             ui.End();
           }
 
+          // File history — commits that touched whichever file is open in
+          // the active editor. Recomputed only when that file changes.
+          {
+            Editor *active_ed = window.GetEditor();
+            std::string active_abs;
+            if (active_ed && active_ed->file_target.is_file && !active_ed->is_diff) {
+              std::error_code ec;
+              active_abs = std::filesystem::absolute(active_ed->file_target.filename, ec).string();
+            }
+
+            if (!active_abs.empty()) {
+              std::error_code ec;
+              std::string rel_path = std::filesystem::relative(active_abs, repo_root, ec).string();
+
+              if (active_abs != window.git.file_history_path) {
+                window.git.file_history = GitService::GetFileHistory(repo_root, rel_path);
+                window.git.file_history_path = active_abs;
+              }
+
+              ui.BeginColumn();
+                ui.SetDims(ui.DimProp(1), ui.DimAuto());
+                ui.SetPadding(0, 8);
+                ui.MediaText("font.ui", "History for " + FS::GetFileName(active_abs) + ":", 0xFFFFFFFF);
+              ui.End();
+
+              if (window.git.file_history.empty()) {
+                ui.BeginRow();
+                  ui.SetPadding(4, 2);
+                  ui.MediaText("font.ui", "No history found for this file", 0x888888FF);
+                ui.End();
+              } else {
+                for (auto &c : window.git.file_history) {
+                  std::string commit_id = "git_filehist_" + c.hash;
+                  bool view_clicked = false;
+
+                  ui.BeginColumn();
+                    ui.SetID(commit_id);
+                    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+                    ui.SetPadding(4, 2);
+                    ui.SetBorder(0, 0x444444FF, 0, 0);
+                    if (ui.IsHovered()) ui.SetColor(0x3A3A3AFF);
+                    ui.SetPointerCursor();
+                    bool row_clicked = ui.IsClicked();
+
+                    ui.BeginRow();
+                      ui.MediaText("font.ui", c.short_hash, 0xFFAA44FF);
+                      ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
+                      if (Button(ui, "View")) {
+                        view_clicked = true;
+                      }
+                      ui.Spring(1);
+                      ui.MediaText("font.ui", c.date, 0x888888FF);
+                    ui.End();
+                    ui.MediaText("font.ui", c.summary, 0xCCCCCCFF);
+                  ui.End();
+
+                  if (row_clicked || view_clicked) {
+                    std::string file_diff = GitService::GetCommitFileDiff(repo_root, c.hash, rel_path);
+                    if (!file_diff.empty()) {
+                      try {
+                        auto [buf, ds] = DiffVisualizeRaw(file_diff);
+                        OpenDiffEditor(window, std::move(buf), std::move(ds), FS::GetFileName(active_abs) + " @ " + c.short_hash, false);
+                      } catch (const std::exception &e) {
+                        window.error_view.Error("File History Error", e.what());
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
         ui.End(); // git_sidebar_scroll
       }
     }

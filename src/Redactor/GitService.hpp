@@ -57,4 +57,8 @@ namespace GitService
   auto GetCommitDiff(std::string_view repo_root, std::string_view hash) -> std::string;
   auto GetFileDiff(std::string_view repo_root, std::string_view rel_path, bool staged = false) -> std::string;
   auto RevertFile(std::string_view repo_root, std::string_view rel_path) -> bool;
+  // Commits that touched a specific file (git log --follow), newest first.
+  auto GetFileHistory(std::string_view repo_root, std::string_view rel_path, int max_count = 20) -> std::vector<GitCommitInfo>;
+  // Just the given file's changes within one commit, not the whole commit's diff.
+  auto GetCommitFileDiff(std::string_view repo_root, std::string_view hash, std::string_view rel_path) -> std::string;
 };
