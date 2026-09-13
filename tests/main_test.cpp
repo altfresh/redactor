@@ -30,8 +30,10 @@ extern "C" const char *__lsan_default_suppressions()
 }
 #endif
 
-static void RunBenchmarks()
+static void RunBenchmarks(const std::string &json_output_path = "")
 {
+  cJSON *results = cJSON_CreateObject();
+
   std::cout << "\n==================================================\n";
   std::cout << "Running Redactor Performance Benchmarks\n";
   std::cout << "==================================================\n";
@@ -54,6 +56,11 @@ static void RunBenchmarks()
 
     std::cout << "[ BENCH ] Buffer Insertion (10,000 lines): "
               << sec * 1000.0 << " ms (" << throughput << " MB/s)\n";
+
+    cJSON *entry = cJSON_CreateObject();
+    cJSON_AddNumberToObject(entry, "ms", sec * 1000.0);
+    cJSON_AddNumberToObject(entry, "throughput_mb_s", throughput);
+    cJSON_AddItemToObject(results, "buffer_insertion", entry);
   }
 
   // 2. TreeSitter Highlight Tokenization Benchmark
@@ -87,6 +94,11 @@ static void RunBenchmarks()
 
     std::cout << "[ BENCH ] TreeSitter C++ Parse (" << buf.lines.size() << " lines): "
               << sec * 1000.0 << " ms (" << (long)lines_per_sec << " lines/sec)\n";
+
+    cJSON *entry = cJSON_CreateObject();
+    cJSON_AddNumberToObject(entry, "ms", sec * 1000.0);
+    cJSON_AddNumberToObject(entry, "lines_per_sec", lines_per_sec);
+    cJSON_AddItemToObject(results, "treesitter_cpp_parse", entry);
   }
 
   // 3. JSON Serialization Benchmark
@@ -108,8 +120,24 @@ static void RunBenchmarks()
 
     std::cout << "[ BENCH ] JSON-RPC Serialization (50,000 ops): "
               << sec * 1000.0 << " ms (" << (long)ops_sec << " ops/sec)\n";
+
+    cJSON *entry = cJSON_CreateObject();
+    cJSON_AddNumberToObject(entry, "ms", sec * 1000.0);
+    cJSON_AddNumberToObject(entry, "ops_per_sec", ops_sec);
+    cJSON_AddItemToObject(results, "json_serialization", entry);
   }
   std::cout << "==================================================\n";
+
+  if (!json_output_path.empty()) {
+    char *serialized = cJSON_Print(results);
+    FILE *f = fopen(json_output_path.c_str(), "w");
+    if (f) {
+      fputs(serialized, f);
+      fclose(f);
+    }
+    free(serialized);
+  }
+  cJSON_Delete(results);
 }
 
 int main(int argc, char **argv)
@@ -117,6 +145,7 @@ int main(int argc, char **argv)
   std::string filter = "";
   bool list_only = false;
   bool run_benchmarks = false;
+  std::string benchmark_output;
 
   for (int i = 1; i < argc; ++i) {
     std::string_view arg(argv[i]);
@@ -124,15 +153,19 @@ int main(int argc, char **argv)
       std::cout << "Redactor Unit Test Runner\n"
                 << "Usage: " << argv[0] << " [options]\n\n"
                 << "Options:\n"
-                << "  --test=<filter>    Run tests matching substring\n"
-                << "  --list             List all registered test cases\n"
-                << "  --benchmark        Run performance microbenchmarks\n"
-                << "  --help, -h         Show this help message\n";
+                << "  --test=<filter>       Run tests matching substring\n"
+                << "  --list                List all registered test cases\n"
+                << "  --benchmark           Run performance microbenchmarks\n"
+                << "  --benchmark-output=<path>\n"
+                << "                        Also write benchmark results as JSON to <path>\n"
+                << "  --help, -h            Show this help message\n";
       return 0;
     } else if (arg == "--list") {
       list_only = true;
     } else if (arg == "--benchmark") {
       run_benchmarks = true;
+    } else if (arg.rfind("--benchmark-output=", 0) == 0) {
+      benchmark_output = arg.substr(19);
     } else if (arg.rfind("--test=", 0) == 0) {
       filter = arg.substr(7);
     } else if (!arg.empty() && arg[0] != '-') {
@@ -141,7 +174,7 @@ int main(int argc, char **argv)
   }
 
   if (run_benchmarks) {
-    RunBenchmarks();
+    RunBenchmarks(benchmark_output);
     return 0;
   }
 
