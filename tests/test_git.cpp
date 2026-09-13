@@ -169,7 +169,9 @@ void test_git_service()
   assert(!commit_file_diff.empty());
   assert(commit_file_diff.find("GitService.cpp") != std::string::npos);
 
-  // 6. Test RevertFile on untracked file
+  // 6. Test RevertFile on untracked file; also exercises GetBlame's
+  // "uncommitted" flag, since an untracked file has no history at all —
+  // every line should come back as git's synthetic "Not Committed Yet" entry.
   std::string test_tmp = "test_revert_tmp.txt";
   std::filesystem::path full_tmp = std::filesystem::path(*repo) / test_tmp;
   {
@@ -177,6 +179,11 @@ void test_git_service()
     ofs << "temporary content for revert test\n";
   }
   assert(std::filesystem::exists(full_tmp));
+
+  auto tmp_blame = GitService::GetBlame(*repo, test_tmp);
+  assert(!tmp_blame.empty());
+  assert(tmp_blame[0].uncommitted);
+
   bool rev_ok = GitService::RevertFile(*repo, test_tmp);
   assert(rev_ok);
   assert(!std::filesystem::exists(full_tmp));

@@ -1489,6 +1489,40 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               (unsigned)editor->buffer.lines.size(),
               (unsigned)(editor->cursor_a.column + 1),
               sel_buf));
+
+            // Current-line blame. Only meaningful when the buffer matches
+            // what's on disk — line numbers in a dirty buffer don't line up
+            // with `git blame`'s view of the file, so skip it while dirty
+            // (and force a re-blame once it's saved again).
+            if (editor->file_target.is_file && !editor->is_diff) {
+              if (editor->is_dirty) {
+                window.git.blame_was_dirty = true;
+              } else {
+                std::error_code ec;
+                std::string abs_path = std::filesystem::absolute(editor->file_target.filename, ec).string();
+                if (abs_path != window.git.blame_path || window.git.blame_was_dirty) {
+                  window.git.blame.clear();
+                  if (auto repo = GitService::DetectRepo(std::filesystem::path(abs_path).parent_path().string())) {
+                    std::string rel = std::filesystem::relative(abs_path, *repo, ec).string();
+                    window.git.blame = GitService::GetBlame(*repo, rel);
+                  }
+                  window.git.blame_path = abs_path;
+                  window.git.blame_was_dirty = false;
+                }
+
+                int line = editor->cursor_a.line;
+                if (line >= 0 && line < (int)window.git.blame.size()) {
+                  const auto &bl = window.git.blame[line];
+                  if (bl.uncommitted) {
+                    status_bar.Add("Uncommitted change");
+                  } else if (!bl.hash.empty()) {
+                    std::string summary = bl.summary;
+                    if (summary.size() > 50) summary = summary.substr(0, 47) + "...";
+                    status_bar.Add(bl.short_hash + " " + bl.author + ": " + summary);
+                  }
+                }
+              }
+            }
           }
 }
 

@@ -31,6 +31,15 @@ struct GitCommitInfo
   std::string summary;
 };
 
+struct GitBlameLine
+{
+  std::string hash;
+  std::string short_hash;
+  std::string author;
+  std::string summary;
+  bool uncommitted = false; // git's synthetic all-zero "Not Committed Yet" entry
+};
+
 struct GitRepoInfo
 {
   bool is_repo = false;
@@ -61,4 +70,8 @@ namespace GitService
   auto GetFileHistory(std::string_view repo_root, std::string_view rel_path, int max_count = 20) -> std::vector<GitCommitInfo>;
   // Just the given file's changes within one commit, not the whole commit's diff.
   auto GetCommitFileDiff(std::string_view repo_root, std::string_view hash, std::string_view rel_path) -> std::string;
+  // One entry per line of the file (0-indexed, matching BufferCurs::line),
+  // in the file's current line order. Only meaningful for content that
+  // matches what's on disk — callers should skip this for a dirty buffer.
+  auto GetBlame(std::string_view repo_root, std::string_view rel_path) -> std::vector<GitBlameLine>;
 };

@@ -143,6 +143,51 @@ auto GitService::GetCommitFileDiff(std::string_view repo_root, std::string_view 
   return RunGitCmd(repo_root, "show " + std::string(hash) + " -- \"" + std::string(rel_path) + "\"");
 }
 
+auto GitService::GetBlame(std::string_view repo_root, std::string_view rel_path) -> std::vector<GitBlameLine>
+{
+  std::vector<GitBlameLine> result;
+  // --line-porcelain repeats the full commit metadata for every single
+  // line (rather than only on a commit's first appearance, like plain -p),
+  // which is more verbose but means each entry can be parsed independently
+  // without tracking previously-seen commits across the whole file.
+  std::string raw = RunGitCmd(repo_root, "blame --line-porcelain -- \"" + std::string(rel_path) + "\"");
+  std::istringstream stream(raw);
+  std::string line;
+
+  GitBlameLine current;
+  bool have_header = false;
+
+  while (std::getline(stream, line)) {
+    if (!line.empty() && line[0] == '\t') {
+      if (have_header) {
+        result.push_back(current);
+      }
+      current = {};
+      have_header = false;
+      continue;
+    }
+
+    if (!have_header) {
+      // Header: "<40-char hash> <orig-line> <final-line> [<num-lines>]"
+      std::istringstream hs(line);
+      std::string hash_tok;
+      hs >> hash_tok;
+      if (hash_tok.size() == 40) {
+        current.hash = hash_tok;
+        current.short_hash = hash_tok.substr(0, 7);
+        current.uncommitted = (hash_tok.find_first_not_of('0') == std::string::npos);
+        have_header = true;
+      }
+    } else if (line.rfind("author ", 0) == 0) {
+      current.author = line.substr(7);
+    } else if (line.rfind("summary ", 0) == 0) {
+      current.summary = line.substr(8);
+    }
+  }
+
+  return result;
+}
+
 auto GitService::GetBranches(std::string_view repo_root, std::string &current_branch) -> std::vector<std::string>
 {
   std::vector<std::string> branches;

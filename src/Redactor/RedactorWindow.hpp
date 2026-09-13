@@ -190,6 +190,11 @@ struct RedactorWindow
     // recomputed only when that file changes (not every frame).
     std::vector<GitCommitInfo> file_history;
     std::string file_history_path;
+    // Current-line blame cache, same idea: recomputed only when the active
+    // file changes or is saved, not on every cursor move.
+    std::vector<GitBlameLine> blame;
+    std::string blame_path;
+    bool blame_was_dirty = false;
   } git;
 
   struct UnsavedState {
