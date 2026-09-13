@@ -265,6 +265,7 @@ endif()
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
 option(USE_TSAN "Enable ThreadSanitizer" OFF)
+option(REDACTOR_COVERAGE "Instrument unit_tests with gcov/llvm-cov code coverage" OFF)
 
 if (USE_ASAN)
   target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
@@ -437,6 +438,11 @@ if (USE_ASAN)
 elseif (USE_TSAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=thread)
   target_link_options(unit_tests PRIVATE -fsanitize=thread)
+endif()
+
+if (REDACTOR_COVERAGE)
+  target_compile_options(unit_tests PRIVATE --coverage -fno-inline -fno-inline-small-functions -fno-default-inline)
+  target_link_options(unit_tests PRIVATE --coverage)
 endif()
 
 if(WIN32)
