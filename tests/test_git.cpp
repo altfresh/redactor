@@ -169,9 +169,7 @@ void test_git_service()
   assert(!commit_file_diff.empty());
   assert(commit_file_diff.find("GitService.cpp") != std::string::npos);
 
-  // 6. Test RevertFile on untracked file; also exercises GetBlame's
-  // "uncommitted" flag, since an untracked file has no history at all —
-  // every line should come back as git's synthetic "Not Committed Yet" entry.
+  // 6. Test RevertFile on untracked file
   std::string test_tmp = "test_revert_tmp.txt";
   std::filesystem::path full_tmp = std::filesystem::path(*repo) / test_tmp;
   {
@@ -179,13 +177,33 @@ void test_git_service()
     ofs << "temporary content for revert test\n";
   }
   assert(std::filesystem::exists(full_tmp));
-
-  auto tmp_blame = GitService::GetBlame(*repo, test_tmp);
-  assert(!tmp_blame.empty());
-  assert(tmp_blame[0].uncommitted);
-
   bool rev_ok = GitService::RevertFile(*repo, test_tmp);
   assert(rev_ok);
   assert(!std::filesystem::exists(full_tmp));
+
+  // 7. Test GetBlame's "uncommitted" flag. git blame refuses to run at all
+  // on a file with no history ("fatal: no such path in HEAD"), so this
+  // needs a real tracked file with an uncommitted local change — append a
+  // line to one, confirm blame flags exactly that line as git's synthetic
+  // "Not Committed Yet" entry, then restore it via RevertFile (also
+  // exercises RevertFile's primary tracked-file path, unlike step 6 above).
+  std::string blame_target = "CHANGELOG.md";
+  std::filesystem::path blame_target_full = std::filesystem::path(*repo) / blame_target;
+  size_t original_line_count = GitService::GetBlame(*repo, blame_target).size();
+  {
+    std::ofstream ofs(blame_target_full, std::ios::app);
+    ofs << "test_git_service scratch line - reverted at the end of this test\n";
+  }
+
+  auto blame_with_local_edit = GitService::GetBlame(*repo, blame_target);
+  assert(blame_with_local_edit.size() == original_line_count + 1);
+  assert(blame_with_local_edit.back().uncommitted);
+  if (original_line_count > 0) {
+    assert(!blame_with_local_edit.front().uncommitted);
+  }
+
+  bool blame_revert_ok = GitService::RevertFile(*repo, blame_target);
+  assert(blame_revert_ok);
+  assert(GitService::GetBlame(*repo, blame_target).size() == original_line_count);
 }
 REGISTER_TEST(test_git_service);

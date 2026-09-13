@@ -11,8 +11,14 @@
 void test_dap_types_and_adapter_detection()
 {
   // 1. Language adapter detection
-  assert(DapService::DetectAdapter("main.cpp")[0] == "lldb-dap");
-  assert(DapService::DetectAdapter("src/lib.rs")[0] == "lldb-dap");
+  //
+  // C++/Rust route to whichever lldb-family binary FindExecutableOnPath
+  // actually finds on this machine (distros ship version-suffixed names
+  // like lldb-dap-18, not the bare "lldb-dap" — see FindExecutableOnPath's
+  // comment in DapService.cpp), so check the adapter family, not an exact
+  // binary name.
+  assert(DapService::DetectAdapter("main.cpp")[0].find("lldb") != std::string::npos);
+  assert(DapService::DetectAdapter("src/lib.rs")[0].find("lldb") != std::string::npos);
   assert(DapService::DetectAdapter("script.py")[0] == "python3");
   assert(DapService::DetectAdapter("app.js")[0] == "node");
   assert(DapService::DetectAdapter("index.ts")[0] == "node");

@@ -445,6 +445,14 @@ if (REDACTOR_COVERAGE)
   target_link_options(unit_tests PRIVATE --coverage)
 endif()
 
+# The default local build type (RelWithDebInfo, see CMAKE_BUILD_TYPE above)
+# defines NDEBUG, which silently compiles every assert() in the test suite
+# to a no-op — a test can "pass" locally while its assertions never ran at
+# all. CI only catches this because it explicitly builds Debug. Force
+# assertions on for this target regardless of build type so a plain local
+# build is trustworthy too.
+target_compile_options(unit_tests PRIVATE -UNDEBUG)
+
 if(WIN32)
   target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES})
 else()
