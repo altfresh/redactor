@@ -2579,6 +2579,47 @@ void PutAiEditModal(RedactorWindow &window, UiBuilder &ui)
   }
 }
 
+static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window)
+{
+  if (w.kind == WidgetKind::BUTTON) {
+    w.on_click = [&window](const std::string &id, const std::string &label) {
+      auto dispatch = window.plugin_modal.dispatch_result;
+      window.plugin_modal.open = false;
+      if (dispatch) dispatch(id, label);
+    };
+  }
+  for (auto &child : w.children) {
+    WirePluginModalButtons(child, window);
+  }
+}
+
+void PutPluginModal(RedactorWindow &window, UiBuilder &ui)
+{
+  if (!window.plugin_modal.open) return;
+
+  // Render off a copy, not window.plugin_modal.widget directly: a
+  // button's on_click (wired below) can call straight back into the
+  // plugin, and a common pattern — a multi-step dialog — has that
+  // handler call ui::showModal again immediately, which reassigns
+  // window.plugin_modal.widget. Rendering the live member would leave
+  // this function's still-recursing Render() call holding a reference
+  // into a tree that just got replaced out from under it.
+  DeclarativeWidget widget_copy = window.plugin_modal.widget;
+  WirePluginModalButtons(widget_copy, window);
+
+  ui.BeginScreen();
+    ui.SetID("plugin_modal_backdrop");
+    ui.SetAlign(0.5, 0.5);
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.SetColor(0x00000066);
+    if (ui.IsClicked()) {
+      window.plugin_modal.open = false;
+    }
+
+    DeclarativeUiRenderer::Render(ui, widget_copy, nullptr);
+  ui.End();
+}
+
 
 void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
 {

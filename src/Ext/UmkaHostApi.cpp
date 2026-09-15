@@ -1,5 +1,6 @@
 #include "UmkaHostApi.hpp"
 #include "Doctor/Doctor.hpp"
+#include "UI/DeclarativeUi.hpp"
 #include <algorithm>
 
 namespace {
@@ -127,6 +128,105 @@ void Umka_ReplaceSelection(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+// Set by UmkaHostApi::SetActiveWindow / SetActiveRunner, read/called by
+// the ui.* trampolines below. Widgets built by ui::newXxx() live in
+// g_widget_arena for the duration of one command invocation — handles
+// are indices into it, and it's cleared each time SetActiveWindow is
+// called (i.e. once per command), so a handle from a previous command
+// is never valid in a later one.
+std::vector<DeclarativeWidget> g_widget_arena;
+RedactorWindow *g_active_window = nullptr;
+std::function<void(RedactorWindow *, DeclarativeWidget, std::weak_ptr<UmkaRunner>, std::string)> g_show_modal_fn;
+std::function<void(RedactorWindow *)> g_close_modal_fn;
+std::weak_ptr<UmkaRunner> g_active_runner;
+
+bool ValidHandle(int h) { return h >= 0 && h < (int)g_widget_arena.size(); }
+
+int PushWidget(DeclarativeWidget w)
+{
+  g_widget_arena.push_back(std::move(w));
+  return (int)g_widget_arena.size() - 1;
+}
+
+void Umka_NewText(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = PushWidget(DeclarativeWidget::Text(ParamStr(params, 0)));
+}
+
+void Umka_NewButton(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  DeclarativeWidget w = DeclarativeWidget::Button(ParamStr(params, 0), ParamStr(params, 1));
+  umkaGetResult(params, result)->intVal = PushWidget(std::move(w));
+}
+
+void Umka_NewTextInput(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  DeclarativeWidget w = DeclarativeWidget::TextInput(ParamStr(params, 0), ParamStr(params, 1), ParamStr(params, 2));
+  umkaGetResult(params, result)->intVal = PushWidget(std::move(w));
+}
+
+void Umka_NewGap(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  float w = (float)umkaGetParam(params, 0)->realVal;
+  float h = (float)umkaGetParam(params, 1)->realVal;
+  umkaGetResult(params, result)->intVal = PushWidget(DeclarativeWidget::Gap(w, h));
+}
+
+void Umka_NewSpacer(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = PushWidget(DeclarativeWidget::Spacer());
+}
+
+void Umka_NewRow(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = PushWidget(DeclarativeWidget::Row());
+}
+
+void Umka_NewColumn(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = PushWidget(DeclarativeWidget::Column());
+}
+
+void Umka_NewModal(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  WidgetStyle style;
+  style.background_color = 0x2a2e42FF;
+  style.border_color = 0x3b4261FF;
+  style.padding_x = 16.0f;
+  style.padding_y = 16.0f;
+  DeclarativeWidget w = DeclarativeWidget::Modal(ParamStr(params, 0), {}, style);
+  umkaGetResult(params, result)->intVal = PushWidget(std::move(w));
+}
+
+void Umka_AddChild(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  int parent = (int)umkaGetParam(params, 0)->intVal;
+  int child = (int)umkaGetParam(params, 1)->intVal;
+  if (ValidHandle(parent) && ValidHandle(child)) {
+    // Widgets are stored by value (DeclarativeWidget's children vector
+    // isn't reference-based), so this copies the child's whole subtree
+    // into the parent — same as the declarative-literal style the
+    // underlying DeclarativeWidget API already uses elsewhere.
+    g_widget_arena[parent].children.push_back(g_widget_arena[child]);
+  }
+}
+
+void Umka_ShowModal(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  int handle = (int)umkaGetParam(params, 0)->intVal;
+  std::string on_result = ParamStr(params, 1);
+  bool ok = g_active_window && g_show_modal_fn && ValidHandle(handle);
+  if (ok) {
+    g_show_modal_fn(g_active_window, g_widget_arena[handle], g_active_runner, on_result);
+  }
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_CloseModal(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  if (g_active_window && g_close_modal_fn) g_close_modal_fn(g_active_window);
+}
+
 } // namespace
 
 namespace UmkaHostApi {
@@ -182,6 +282,50 @@ void SetActiveEditor(Buffer *buffer,
   g_get_cursor_a = std::move(get_cursor_a);
   g_get_cursor_b = std::move(get_cursor_b);
   g_apply_edits = std::move(apply_edits);
+}
+
+bool RegisterUiModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("ui.um",
+    "fn newText*(content: str): int\n"
+    "fn newButton*(id: str, label: str): int\n"
+    "fn newTextInput*(id: str, placeholder: str, value: str): int\n"
+    "fn newGap*(width: real, height: real): int\n"
+    "fn newSpacer*(): int\n"
+    "fn newRow*(): int\n"
+    "fn newColumn*(): int\n"
+    "fn newModal*(id: str): int\n"
+    "fn addChild*(parent: int, child: int)\n"
+    "fn showModal*(modal: int, onResult: str): bool\n"
+    "fn closeModal*()\n");
+
+  ok = runner.AddFunc("newText", &Umka_NewText) && ok;
+  ok = runner.AddFunc("newButton", &Umka_NewButton) && ok;
+  ok = runner.AddFunc("newTextInput", &Umka_NewTextInput) && ok;
+  ok = runner.AddFunc("newGap", &Umka_NewGap) && ok;
+  ok = runner.AddFunc("newSpacer", &Umka_NewSpacer) && ok;
+  ok = runner.AddFunc("newRow", &Umka_NewRow) && ok;
+  ok = runner.AddFunc("newColumn", &Umka_NewColumn) && ok;
+  ok = runner.AddFunc("newModal", &Umka_NewModal) && ok;
+  ok = runner.AddFunc("addChild", &Umka_AddChild) && ok;
+  ok = runner.AddFunc("showModal", &Umka_ShowModal) && ok;
+  ok = runner.AddFunc("closeModal", &Umka_CloseModal) && ok;
+  return ok;
+}
+
+void SetActiveWindow(RedactorWindow *window,
+    std::function<void(RedactorWindow *, DeclarativeWidget, std::weak_ptr<UmkaRunner>, std::string)> show_modal,
+    std::function<void(RedactorWindow *)> close_modal)
+{
+  g_widget_arena.clear();
+  g_active_window = window;
+  g_show_modal_fn = std::move(show_modal);
+  g_close_modal_fn = std::move(close_modal);
+}
+
+void SetActiveRunner(std::weak_ptr<UmkaRunner> runner)
+{
+  g_active_runner = std::move(runner);
 }
 
 } // namespace UmkaHostApi

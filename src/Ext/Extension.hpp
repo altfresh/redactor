@@ -6,7 +6,11 @@
 #include <unordered_map>
 #include <functional>
 #include <filesystem>
+#include <memory>
 #include "WasmRunner.hpp"
+
+struct UmkaRunner;
+struct DeclarativeWidget;
 
 struct PluginCommand
 {
@@ -56,11 +60,30 @@ struct ExtHost
   // definition.
   std::function<Editor*(RedactorWindow*)> get_active_editor;
 
+  // Actually shows a widget tree as a modal dialog on a window — set by
+  // RedactorApp at startup, invoked by UmkaHostApi's ui::showModal
+  // (via UmkaHostApi::SetActiveWindow) when a plugin command calls it.
+  // Left null in contexts without a real window (e.g. unit tests), in
+  // which case ui::showModal just reports it couldn't show anything.
+  std::function<void(RedactorWindow*, DeclarativeWidget, std::weak_ptr<UmkaRunner>, std::string)> show_plugin_modal;
+  std::function<void(RedactorWindow*)> close_plugin_modal;
+
   void Destroy();
   void LoadDirectory(std::string_view path);
   void LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *reg);
   void PollForChanges();
   bool ExecuteCommand(const std::string &command_id);
   void RegisterScriptFunction(const std::string &command_id, std::function<bool()> fn);
+
+  // Calls `on_result_fn(id, value)` on `runner` with editor.*/ui.* host
+  // context set up as if this were a normal command invocation on
+  // `window` — used when a plugin modal's button is clicked, which
+  // happens on a later frame, well outside the original ExecuteCommand
+  // call that opened it. No-op (logs and returns) if the runner is gone
+  // (e.g. the plugin was hot-reloaded or its window closed while the
+  // modal was open) or the named function isn't found.
+  void DispatchPluginModalResult(RedactorWindow *window, std::weak_ptr<UmkaRunner> runner,
+      const std::string &on_result_fn, const std::string &id, const std::string &value);
+
   static std::optional<PluginManifest> ParseManifest(const std::string &toml_content);
 };

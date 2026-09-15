@@ -18,6 +18,7 @@ void PutActionMenu(RedactorWindow &window, UiBuilder &ui);
 void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui);
 void PutLspModals(RedactorWindow &window, UiBuilder &ui);
 void PutAiEditModal(RedactorWindow &window, UiBuilder &ui);
+void PutPluginModal(RedactorWindow &window, UiBuilder &ui);
 void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui);
 void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view);
 void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view);

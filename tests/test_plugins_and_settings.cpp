@@ -6,6 +6,7 @@
 #include "Redactor/Config.hpp"
 #include "Redactor/CommandRegistry.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "UI/DeclarativeUi.hpp"
 #include <cassert>
 #include <string>
 #include <vector>
@@ -610,6 +611,159 @@ fn run*() {
   assert(g_test_log[1] == "hello world"); // unchanged
 }
 
+void test_umka_runner_call_entry_with_str_args()
+{
+  UmkaRunner runner;
+  std::string script = R"(
+import "report.um"
+
+fn onResult*(id: str, value: str) {
+  report::reportStr(id)
+  report::reportStr(value)
+}
+)";
+  assert(runner.Init("main.um", script));
+  assert(runner.AddModule("report.um", "fn reportStr*(s: str)\n"));
+  assert(runner.AddFunc("reportStr", &TestReportStr));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntryWithStrArgs("onResult", {"btn_ok", "hello"}));
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "btn_ok");
+  assert(g_test_log[1] == "hello");
+}
+
+void test_umka_runner_call_entry_with_str_args_rejects_arity_mismatch()
+{
+  UmkaRunner runner;
+  assert(runner.Init("main.um", "fn onResult*(id: str, value: str) {}\n"));
+  assert(runner.Compile());
+
+  assert(!runner.CallEntryWithStrArgs("onResult", {"only_one"}));
+  assert(!runner.last_error.empty());
+
+  assert(!runner.CallEntryWithStrArgs("onResult", {"a", "b", "c"}));
+  assert(!runner.last_error.empty());
+}
+
+void test_umka_ui_module_builds_and_shows_widget_tree()
+{
+  UmkaRunner runner;
+  std::string script = R"(
+import "ui.um"
+
+fn run*() {
+  modal := ui::newModal("confirm")
+  ui::addChild(modal, ui::newText("Are you sure?"))
+  btn := ui::newButton("yes", "Yes")
+  ui::addChild(modal, btn)
+  ui::showModal(modal, "onConfirmResult")
+}
+)";
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterUiModule(runner));
+  assert(runner.Compile());
+
+  bool shown = false;
+  DeclarativeWidget captured_widget;
+  std::string captured_on_result;
+
+  // Never dereferenced by UmkaHostApi (only forwarded opaquely to the
+  // callback below, which also doesn't touch it) — a real RedactorWindow
+  // isn't needed to exercise this.
+  RedactorWindow *fake_window = reinterpret_cast<RedactorWindow *>(0x1);
+
+  UmkaHostApi::SetActiveWindow(fake_window,
+    [&](RedactorWindow *, DeclarativeWidget w, std::weak_ptr<UmkaRunner>, std::string on_result) {
+      shown = true;
+      captured_widget = std::move(w);
+      captured_on_result = std::move(on_result);
+    },
+    [](RedactorWindow *) {});
+
+  assert(runner.CallEntry("run"));
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {});
+
+  assert(shown);
+  assert(captured_on_result == "onConfirmResult");
+  assert(captured_widget.kind == WidgetKind::MODAL);
+  assert(captured_widget.id == "confirm");
+  assert(captured_widget.children.size() == 2);
+  assert(captured_widget.children[0].kind == WidgetKind::TEXT);
+  assert(captured_widget.children[0].text == "Are you sure?");
+  assert(captured_widget.children[1].kind == WidgetKind::BUTTON);
+  assert(captured_widget.children[1].id == "yes");
+  assert(captured_widget.children[1].text == "Yes");
+}
+
+void test_umka_ui_module_degrades_with_no_active_window()
+{
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}); // explicit: no window focused
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "ui.um"
+  "report.um"
+)
+
+fn run*() {
+  m := ui::newModal("m")
+  report::reportBool(ui::showModal(m, "onResult"))
+}
+)";
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterUiModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+
+  assert(g_test_log.size() == 1);
+  assert(g_test_log[0] == "false");
+}
+
+void test_ext_host_dispatch_plugin_modal_result()
+{
+  auto runner = std::make_shared<UmkaRunner>();
+  std::string script = R"(
+import "report.um"
+
+fn onConfirm*(id: str, value: str) {
+  report::reportStr(id)
+  report::reportStr(value)
+}
+)";
+  assert(runner->Init("main.um", script));
+  assert(runner->AddModule("report.um", "fn reportStr*(s: str)\n"));
+  assert(runner->AddFunc("reportStr", &TestReportStr));
+  assert(runner->Compile());
+
+  ExtHost host;
+  g_test_log.clear();
+  host.DispatchPluginModalResult(nullptr, runner, "onConfirm", "yes_btn", "Yes");
+
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "yes_btn");
+  assert(g_test_log[1] == "Yes");
+}
+
+void test_ext_host_dispatch_plugin_modal_result_expired_runner_is_noop()
+{
+  std::weak_ptr<UmkaRunner> expired;
+  {
+    auto runner = std::make_shared<UmkaRunner>();
+    assert(runner->Init("main.um", "fn f*() {}\n"));
+    expired = runner;
+  } // runner destroyed here — expired.lock() now returns null
+
+  ExtHost host;
+  // Must not crash; there's nothing to assert beyond that.
+  host.DispatchPluginModalResult(nullptr, expired, "onConfirm", "id", "value");
+}
+
 void test_umka_plugin_end_to_end_from_disk()
 {
   // Exercises the real path a plugin author goes through: a plugin.toml +
@@ -784,6 +938,12 @@ REGISTER_TEST(test_umka_editor_module_inserts_and_removes_text);
 REGISTER_TEST(test_umka_editor_module_insert_then_read_cursor_sees_live_position);
 REGISTER_TEST(test_umka_editor_module_replaces_selection);
 REGISTER_TEST(test_umka_editor_module_replace_selection_noop_without_selection);
+REGISTER_TEST(test_umka_runner_call_entry_with_str_args);
+REGISTER_TEST(test_umka_runner_call_entry_with_str_args_rejects_arity_mismatch);
+REGISTER_TEST(test_umka_ui_module_builds_and_shows_widget_tree);
+REGISTER_TEST(test_umka_ui_module_degrades_with_no_active_window);
+REGISTER_TEST(test_ext_host_dispatch_plugin_modal_result);
+REGISTER_TEST(test_ext_host_dispatch_plugin_modal_result_expired_runner_is_noop);
 REGISTER_TEST(test_umka_plugin_end_to_end_from_disk);
 REGISTER_TEST(test_umka_plugin_hot_reload_picks_up_new_code);
 REGISTER_TEST(test_umka_plugin_hot_reload_keeps_old_binding_on_bad_reload);

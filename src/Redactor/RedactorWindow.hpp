@@ -21,6 +21,7 @@
 #include "SDL3_ttf/SDL_ttf.h"
 #include "Terminal/TerminalUI.hpp"
 #include "TextEngine/Editor.hpp"
+#include "UI/DeclarativeUi.hpp"
 #include "UI/Focus.hpp"
 #include "UI/TextInput.hpp"
 #include <memory>
@@ -94,6 +95,18 @@ struct RedactorWindow
     bool hovered = false;
     TextInput search;
   } action_menu;
+
+  // A dialog shown by a plugin command via ui::showModal (see
+  // Ext/UmkaHostApi.hpp). Deliberately doesn't know about UmkaRunner or
+  // any other Ext-layer type — dispatch_result is a fully bound closure
+  // (constructed where the modal is opened, in RedactorApp's
+  // show_plugin_modal callback) so this file doesn't need those
+  // definitions.
+  struct PluginModalState {
+    bool open = false;
+    DeclarativeWidget widget;
+    std::function<void(const std::string &id, const std::string &value)> dispatch_result;
+  } plugin_modal;
 
   struct FileSwitcherState {
     bool open = false;

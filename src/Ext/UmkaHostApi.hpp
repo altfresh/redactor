@@ -2,7 +2,11 @@
 #include "UmkaRunner.hpp"
 #include "TextEngine/Buffer.hpp"
 #include <functional>
+#include <memory>
 #include <vector>
+
+struct RedactorWindow;
+struct DeclarativeWidget;
 
 // Host API exposed to real Umka plugin scripts. Each Register* function
 // declares an external module (a set of body-less `fn name*(...)`
@@ -57,5 +61,51 @@ void SetActiveEditor(Buffer *buffer,
     std::function<BufferCurs()> get_cursor_a,
     std::function<BufferCurs()> get_cursor_b,
     std::function<void(std::vector<BufferEdit>)> apply_edits);
+
+// "ui.um": build a small widget tree (row/column/text/button/...) and
+// show it as a modal dialog. Widgets are built via a handle-based
+// builder API (each newXxx() call returns an int handle; addChild
+// attaches one built widget to a container) rather than passed as a
+// tree literal, since Umka has no convenient way to hand a recursive
+// struct built by the host back to itself — see doc/UMKA_PLUGIN_API.md
+// for a worked example.
+//
+//   import "ui.um"
+//   modal := ui::newModal("confirm")
+//   ui::addChild(modal, ui::newText("Delete this file?"))
+//   ui::addChild(modal, ui::newButton("yes", "Delete"))
+//   ui::addChild(modal, ui::newButton("no", "Cancel"))
+//   ui::showModal(modal, "onConfirmResult")
+//
+// When the user clicks a button, the modal closes and the plugin's
+// exported `fn onConfirmResult*(widgetId: str, label: str)` is called
+// with the clicked button's id and label — see UmkaRunner::
+// CallEntryWithStrArgs. There is currently no way to keep a modal open
+// across a click (e.g. for a live-updating form); call showModal again
+// from the result handler to present a follow-up dialog instead.
+bool RegisterUiModule(UmkaRunner &runner);
+
+// Sets the window ui::showModal/closeModal act on for the duration of
+// the current plugin command call, and how to actually display/dismiss
+// a modal there — both real operations, injected the same way
+// ExtHost::get_active_editor is (see Extension.cpp) so this file
+// doesn't need to know about RedactorWindow's real (SDL-heavy,
+// test-target-excluded) definition. `runner` is who the modal's result
+// (if any) gets dispatched back to — see SetActiveRunner.
+//
+// Also clears the widget arena ui::newXxx() handles index into, so
+// handles don't leak across command invocations — a handle is only
+// valid for the command call that created it.
+void SetActiveWindow(RedactorWindow *window,
+    std::function<void(RedactorWindow *, DeclarativeWidget, std::weak_ptr<UmkaRunner>, std::string)> show_modal,
+    std::function<void(RedactorWindow *)> close_modal);
+
+// The runner ui::showModal hands to SetActiveWindow's show_modal
+// callback as the target for the result dispatch. Set by ExtHost around
+// each CallEntry (see Extension.cpp) — separate from SetActiveWindow
+// because the specific UmkaRunner isn't known at the outer,
+// CommandContext-level call site, only inside ExecuteCommand's bound
+// closure.
+void SetActiveRunner(std::weak_ptr<UmkaRunner> runner);
 
 } // namespace UmkaHostApi

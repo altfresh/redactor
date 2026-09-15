@@ -1,6 +1,7 @@
 #pragma once
 #include "umka_api.h"
 #include <string>
+#include <vector>
 
 // Thin RAII wrapper around the real Umka interpreter (vendored/umka), used
 // to compile and run a single plugin's .um script.
@@ -53,6 +54,15 @@ struct UmkaRunner {
   // Returns false and sets last_error on failure (not found, or a runtime
   // error/panic during execution).
   bool CallEntry(const std::string &fn_name);
+
+  // Calls a top-level function exported from the main script that takes
+  // `args.size()` string parameters and returns nothing — the shape
+  // ui.um's showModal result-callback convention uses (fn(id: str,
+  // value: str)). Fails (false, last_error set) if the function isn't
+  // found or doesn't take exactly that many parameters, so a plugin's
+  // mis-typed callback signature can't write past its real parameter
+  // slots.
+  bool CallEntryWithStrArgs(const std::string &fn_name, const std::vector<std::string> &args);
 
   bool IsAlive() const;
 };

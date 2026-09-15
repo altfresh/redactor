@@ -146,7 +146,103 @@ returns its empty/zero/`false` value rather than failing.
 
 ---
 
-## 4. Complete Example: Word Count Plugin
+## 4. Host API: `ui.um`
+
+Builds a small widget tree and shows it as a modal dialog. Widgets are
+built through a handle-based builder — each `newXxx()` call returns an
+`int` handle, and `addChild` attaches one built widget to a container —
+rather than passed as a tree literal, since Umka has no convenient way
+to hand a recursive struct built by the host back to itself.
+
+```umka
+import "ui.um"
+
+fn newText*(content: str): int
+fn newButton*(id: str, label: str): int
+fn newTextInput*(id: str, placeholder: str, value: str): int
+fn newGap*(width: real, height: real): int
+fn newSpacer*(): int
+fn newRow*(): int
+fn newColumn*(): int
+fn newModal*(id: str): int
+fn addChild*(parent: int, child: int)
+fn showModal*(modal: int, onResult: str): bool
+fn closeModal*()
+```
+
+| Function | Description |
+| :--- | :--- |
+| `ui::newText(content)` | A static text label. |
+| `ui::newButton(id, label)` | A clickable button. |
+| `ui::newTextInput(id, placeholder, value)` | Displays a value/placeholder — **not interactive** (see limitations below). |
+| `ui::newGap(width, height)` | Fixed pixel spacing. |
+| `ui::newSpacer()` | Elastic space that pushes siblings apart. |
+| `ui::newRow()` / `ui::newColumn()` | A container laying its children out horizontally/vertically. |
+| `ui::newModal(id)` | A styled container meant to be the top-level widget passed to `showModal`. |
+| `ui::addChild(parent, child)` | Appends `child` to `parent`'s children. No-op if either handle is invalid or `parent` isn't a container. |
+| `ui::showModal(modal, onResult)` | Displays `modal` over the window that ran this command. Returns `false` (no-op) if there's no window context (e.g. run outside a real editor window, as in a test). |
+| `ui::closeModal()` | Dismisses whichever plugin modal is currently open, if any. |
+
+Handles are only valid for the command invocation that created them —
+don't stash one and reuse it on a later command run.
+
+**Handling the result.** When the user clicks a button, the modal closes
+and Redactor calls the exported function named by `onResult` with the
+clicked button's id and label:
+
+```umka
+fn onResult*(widgetId: str, value: str) { ... }
+```
+
+`onResult` must take exactly two `str` parameters — a mismatched
+signature fails safely (logged, no call made) rather than corrupting
+memory. It runs with the same `editor.um`/`ui.um` context a normal
+command does, so it can read/edit the buffer or call `showModal` again
+(e.g. to present a second step) as long as its own command
+still owns a live window.
+
+**Example** — a delete confirmation dialog,
+`extensions/confirm-delete/main.um`:
+
+```umka
+import (
+  "commands.um"
+  "ui.um"
+)
+
+fn confirmDelete*() {
+  modal := ui::newModal("confirmDelete")
+  ui::addChild(modal, ui::newText("Delete this file? This cannot be undone."))
+  row := ui::newRow()
+  ui::addChild(row, ui::newButton("yes", "Delete"))
+  ui::addChild(row, ui::newGap(8.0, 0.0))
+  ui::addChild(row, ui::newButton("no", "Cancel"))
+  ui::addChild(modal, row)
+  ui::showModal(modal, "onDeleteResult")
+}
+
+fn onDeleteResult*(widgetId: str, label: str) {
+  if widgetId == "yes" {
+    commands::notifyInfo("Confirm Delete", "Deleted (not really — this is a demo)")
+  } else {
+    commands::notifyInfo("Confirm Delete", "Cancelled")
+  }
+}
+```
+
+**Current limitations:**
+- Only one plugin modal can be open at a time (per window).
+- Clicking *any* button closes the modal, then calls `onResult` — there's
+  no way to keep it open across a click. Build a multi-step flow by
+  calling `showModal` again from `onResult`.
+- `newTextInput` is display-only — there's no keyboard/typing support
+  yet, so `on_change`-style callbacks aren't available.
+- Dialogs auto-size to their content; there's no way to set an explicit
+  width/height.
+
+---
+
+## 5. Complete Example: Word Count Plugin
 
 `extensions/word-count/plugin.toml`:
 
@@ -214,7 +310,7 @@ fn uppercaseSelection*() {
 
 ---
 
-## 5. Reloading Changes
+## 6. Reloading Changes
 
 Redactor polls loaded plugins' `.um` files roughly once a second
 (`ExtHost::PollForChanges()`, called from `SDL_AppIterate`) and
@@ -225,7 +321,7 @@ Doctor log panel for the compile error.
 
 ---
 
-## 6. Not Yet Implemented
+## 7. Not Yet Implemented
 
 The following are **not available yet** — do not build a plugin that
 depends on them:
@@ -233,7 +329,8 @@ depends on them:
 - **Moving the cursor / changing the selection.** `editor.um` can read
   and edit text (section 3), but nothing sets the cursor position or
   selection.
-- **`ui` module / declarative dialogs** (`ui.Row`, `ui.Modal`,
-  `ui.Button`, etc.). There is no Umka-facing widget API.
+- **Interactive text input, multi-step dialogs without a round-trip, and
+  sized/styled dialogs.** See the limitations listed under `ui.um`
+  (section 4).
 
-Both are planned; this document will be updated as they land.
+This document will be updated as they land.

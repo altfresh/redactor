@@ -86,6 +86,47 @@ bool UmkaRunner::CallEntry(const std::string &fn_name)
   return true;
 }
 
+bool UmkaRunner::CallEntryWithStrArgs(const std::string &fn_name, const std::vector<std::string> &args)
+{
+  if (!umka || !compiled) {
+    last_error = "script not compiled";
+    return false;
+  }
+
+  UmkaFuncContext ctx = {};
+  if (!umkaGetFunc(umka, nullptr, fn_name.c_str(), &ctx)) {
+    last_error = "function not found: " + fn_name;
+    return false;
+  }
+
+  // Reject an arity mismatch before writing anything: umkaGetParam
+  // bounds-checks against the callee's real signature, so this also
+  // catches a wrong-typed-but-same-count signature landing in the wrong
+  // slot count only incidentally — it's an arity check, not a type
+  // check, but it's enough to stop a plugin's mistyped callback from
+  // corrupting adjacent stack slots.
+  if (umkaGetParam(ctx.params, (int)args.size()) != nullptr) {
+    last_error = "function '" + fn_name + "' takes more than " + std::to_string(args.size()) + " parameter(s)";
+    return false;
+  }
+  if (!args.empty() && umkaGetParam(ctx.params, (int)args.size() - 1) == nullptr) {
+    last_error = "function '" + fn_name + "' takes fewer than " + std::to_string(args.size()) + " parameter(s)";
+    return false;
+  }
+
+  for (size_t i = 0; i < args.size(); i++) {
+    umkaGetParam(ctx.params, (int)i)->ptrVal = umkaMakeStr(umka, args[i].c_str());
+  }
+
+  int rc = umkaCall(umka, &ctx);
+  if (rc != 0) {
+    UmkaError *err = umkaGetError(umka);
+    last_error = (err && err->msg) ? err->msg : "runtime error";
+    return false;
+  }
+  return true;
+}
+
 bool UmkaRunner::IsAlive() const
 {
   return umka && umkaAlive(umka);
