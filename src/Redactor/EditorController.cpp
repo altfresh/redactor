@@ -51,14 +51,26 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
 void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, SpecialEditorKind kind)
 {
   bool is_home = (kind == SpecialEditorKind::HOME);
+  bool is_settings = (kind == SpecialEditorKind::SETTINGS);
+  bool is_keybindings = (kind == SpecialEditorKind::KEYBINDINGS);
+
   for (auto &ed : editors) {
-    if ((is_home && ed->is_home) || (!is_home && ed->is_settings)) return;
+    if (is_home && ed->is_home) return;
+    if (is_settings && ed->is_settings) return;
+    if (is_keybindings && ed->is_keybindings) return;
   }
   auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry);
-  if (is_home) editor->is_home = true;
-  else editor->is_settings = true;
+  if (is_home) {
+    editor->is_home = true;
+    editor->file_target.filename = "Home";
+  } else if (is_settings) {
+    editor->is_settings = true;
+    editor->file_target.filename = "Settings";
+  } else if (is_keybindings) {
+    editor->is_keybindings = true;
+    editor->file_target.filename = "Keybindings";
+  }
   editor->file_target.is_file = false;
-  editor->file_target.filename = is_home ? "Home" : "Settings";
   editors.push_back(std::move(editor));
 }
 

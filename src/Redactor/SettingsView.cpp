@@ -178,8 +178,8 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
 
     ui.InsertGap(0, 25);
 
-    // 5. Keymap Presets & Keybindings
-    ui.MediaText("font.ui", "KEYMAP PRESETS & KEYBINDINGS", heading_color);
+    // 5. Keymap Presets
+    ui.MediaText("font.ui", "KEYMAP PRESETS", heading_color);
     ui.InsertGap(0, 10);
 
     ui.BeginRow();
@@ -202,33 +202,19 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
 
     ui.InsertGap(0, 15);
 
-    const auto &all_cmds = window.app->commands.GetAll();
-    for (const auto &cmd : all_cmds) {
-      ui.BeginRow();
-        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-        ui.SetPadding(4, 2);
-        std::string cat_tag = cmd.category.empty() ? "" : ("[" + cmd.category + "] ");
-        ui.MediaText("font.ui", cat_tag + cmd.title, 0xDDDDDDFF);
-
-        ui.Spring(1);
-
-        if (editing_command_id == cmd.id && waiting_for_key) {
-          ui.MediaText("font.ui", "Press key combo...", 0xFFCC00FF);
-        } else {
-          std::string shortcut = cmd.default_shortcut;
-          auto it = config.keybindings.find(cmd.id);
-          if (it != config.keybindings.end()) shortcut = it->second;
-          ui.MediaText("font.ui", shortcut.empty() ? "\xe2\x80\x94" : shortcut, 0x7AA2F7FF);
+    ui.BeginRow();
+      if (Button(ui, "Open Keyboard Shortcuts")) {
+        window.app->editor_controller.OpenSpecialEditor(*window.app->lsp_service, window.app->hl, SpecialEditorKind::KEYBINDINGS);
+        auto &editors = window.app->editor_controller.editors;
+        for (int i = 0; i < (int)editors.size(); i++) {
+          if (editors[i]->is_keybindings) { EnsureEditorInTabs(window, i); break; }
         }
-        ui.InsertGap(10, 0);
-
-        std::string edit_id = "bind_" + cmd.id;
-        if (Button(ui, edit_id.c_str())) {
-          editing_command_id = cmd.id;
-          waiting_for_key = true;
-        }
-      ui.End();
-    }
+      }
+      ui.InsertGap(10, 0);
+      if (Button(ui, "Edit in redactor.toml")) {
+        TryOpenFile(window, "redactor.toml");
+      }
+    ui.End();
 
   ui.End();
 }

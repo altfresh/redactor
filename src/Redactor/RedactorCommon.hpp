@@ -10,6 +10,7 @@
 
 enum class SidebarViewKind
 {
+  HOME,
   FILE_TREE,
   GIT,
   DOCTOR,
@@ -17,7 +18,8 @@ enum class SidebarViewKind
   SHORTCUTS,
   SEARCH,
   SQLITE,
-  DEBUGGER
+  DEBUGGER,
+  SETTINGS
 };
 
 enum class FilePickerMode

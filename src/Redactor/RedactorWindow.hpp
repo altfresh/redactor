@@ -12,6 +12,7 @@
 #include "Redactor/RedactorCommon.hpp"
 #include "Redactor/SearchView.hpp"
 #include "Redactor/SettingsView.hpp"
+#include "Redactor/KeybindingsView.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "Redactor/SqliteView.hpp"
 #include "SDL3/SDL_mouse.h"
@@ -59,6 +60,7 @@ struct RedactorWindow
   ShortcutView shortcut_view;
   HomeView home_view;
   SettingsView settings_view;
+  KeybindingsView keybindings_view;
   SearchView search_view;
   SqliteView sqlite_view;
   AiEditState ai_edit;

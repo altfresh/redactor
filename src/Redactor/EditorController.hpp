@@ -3,7 +3,7 @@
 #include "Basics/Types.hpp"
 #include "TextEngine/Editor.hpp"
 
-enum class SpecialEditorKind { HOME, SETTINGS };
+enum class SpecialEditorKind { HOME, SETTINGS, KEYBINDINGS };
 
 struct EditorController
 {
