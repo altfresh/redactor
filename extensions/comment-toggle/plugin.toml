@@ -1,0 +1,13 @@
+[plugin]
+name = "comment-toggle"
+version = "1.0.0"
+description = "Toggles a '// ' line comment on the current line"
+author = "Community"
+main = "main.um"
+
+[[commands]]
+id = "commentToggle.toggle"
+title = "Comment Toggle: Toggle Line Comment"
+category = "Comment Toggle"
+shortcut = "Ctrl+/"
+entry = "toggleComment"

@@ -1,0 +1,12 @@
+[plugin]
+name = "sort-lines"
+version = "1.0.0"
+description = "Sorts the selected lines alphabetically"
+author = "Community"
+main = "main.um"
+
+[[commands]]
+id = "sortLines.sortSelection"
+title = "Sort Lines: Sort Selection"
+category = "Sort Lines"
+entry = "sortSelection"

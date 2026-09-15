@@ -764,6 +764,38 @@ void test_ext_host_dispatch_plugin_modal_result_expired_runner_is_noop()
   host.DispatchPluginModalResult(nullptr, expired, "onConfirm", "id", "value");
 }
 
+void test_shipped_example_plugins_load_and_run()
+{
+  // Regression test for the example plugins actually shipped in
+  // extensions/ (not a copy — this loads the real files), so a future
+  // API change that silently breaks them gets caught here instead of by
+  // a community member opening the repo.
+  std::filesystem::path extensions_dir = std::filesystem::path(__FILE__).parent_path().parent_path() / "extensions";
+  assert(std::filesystem::exists(extensions_dir / "sort-lines" / "main.um"));
+  assert(std::filesystem::exists(extensions_dir / "comment-toggle" / "main.um"));
+
+  ExtHost host;
+  host.LoadDirectory(extensions_dir.string());
+
+  // sort-lines: select all three lines, sort ascending.
+  Buffer sort_buf;
+  sort_buf.Insert({0, 0}, "banana\napple\ncherry");
+  TestEditorFixture sort_fx{&sort_buf, {0, 0}, sort_buf.GetEndCursor()};
+  SetActiveTestEditor(sort_fx);
+  assert(host.ExecuteCommand("sortLines.sortSelection"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  assert(sort_buf.GetRange(sort_buf.GetWholeRange()) == "apple\nbanana\ncherry");
+
+  // comment-toggle: cursor on the only line, no selection needed.
+  Buffer comment_buf;
+  comment_buf.Insert({0, 0}, "hello world");
+  TestEditorFixture comment_fx{&comment_buf, {0, 0}, {0, 0}};
+  SetActiveTestEditor(comment_fx);
+  assert(host.ExecuteCommand("commentToggle.toggle"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  assert(comment_buf.GetRange(comment_buf.GetWholeRange()) == "// hello world");
+}
+
 void test_umka_plugin_end_to_end_from_disk()
 {
   // Exercises the real path a plugin author goes through: a plugin.toml +
@@ -944,6 +976,7 @@ REGISTER_TEST(test_umka_ui_module_builds_and_shows_widget_tree);
 REGISTER_TEST(test_umka_ui_module_degrades_with_no_active_window);
 REGISTER_TEST(test_ext_host_dispatch_plugin_modal_result);
 REGISTER_TEST(test_ext_host_dispatch_plugin_modal_result_expired_runner_is_noop);
+REGISTER_TEST(test_shipped_example_plugins_load_and_run);
 REGISTER_TEST(test_umka_plugin_end_to_end_from_disk);
 REGISTER_TEST(test_umka_plugin_hot_reload_picks_up_new_code);
 REGISTER_TEST(test_umka_plugin_hot_reload_keeps_old_binding_on_bad_reload);

@@ -1,0 +1,48 @@
+// Example Redactor plugin. Demonstrates:
+//   - editor::hasSelection() / editor::getSelectionText() / editor::replaceSelection()
+//   - commands::notifyWarning()
+//   - Umka's built-in sort() and append() on dynamic arrays
+//
+// See docs/UMKA_PLUGIN_API.md for the full host API reference.
+
+import (
+  "commands.um"
+  "editor.um"
+)
+
+// editor.um has no split/join helpers — Umka's stdlib doesn't ship
+// string split/join either, so this is the whole implementation.
+fn splitLines(s: str): []str {
+  var lines: []str
+  start := 0
+  for i := 0; i < len(s); i++ {
+    if s[i] == '\n' {
+      lines = append(lines, slice(s, start, i))
+      start = i + 1
+    }
+  }
+  lines = append(lines, slice(s, start))
+  return lines
+}
+
+fn joinLines(lines: []str): str {
+  result := ""
+  for i := 0; i < len(lines); i++ {
+    if i > 0 {
+      result += "\n"
+    }
+    result += lines[i]
+  }
+  return result
+}
+
+fn sortSelection*() {
+  if !editor::hasSelection() {
+    commands::notifyWarning("Sort Lines", "Select some lines first")
+    return
+  }
+
+  lines := splitLines(editor::getSelectionText())
+  sort(lines, true) // ascending; sort(lines, false) for descending
+  editor::replaceSelection(joinLines(lines))
+}

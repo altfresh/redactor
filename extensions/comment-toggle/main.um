@@ -1,0 +1,40 @@
+// Example Redactor plugin. Demonstrates:
+//   - editor::getCursorLine() / editor::getLine()
+//   - editor::remove() + editor::insertText() to rewrite a line
+//     (each command call is one undo step, same as editor::replaceSelection)
+//
+// Only comments the line the cursor is on — see docs/UMKA_PLUGIN_API.md's
+// "Not Yet Implemented" section for why this doesn't extend to a
+// multi-line selection yet (editor.um can't currently tell you where a
+// selection starts/ends line-by-line without walking getSelectionText()
+// yourself, which loses each line's real line number).
+
+import "editor.um"
+
+fn leadingWhitespaceLen(s: str): int {
+  n := 0
+  for n < len(s) && (s[n] == ' ' || s[n] == '\t') {
+    n++
+  }
+  return n
+}
+
+fn toggleComment*() {
+  line := editor::getCursorLine()
+  text := editor::getLine(line)
+  indentLen := leadingWhitespaceLen(text)
+  indent := slice(text, 0, indentLen)
+  rest := slice(text, indentLen)
+
+  var newRest: str
+  if len(rest) >= 3 && slice(rest, 0, 3) == "// " {
+    newRest = slice(rest, 3)
+  } else if len(rest) >= 2 && slice(rest, 0, 2) == "//" {
+    newRest = slice(rest, 2)
+  } else {
+    newRest = "// " + rest
+  }
+
+  editor::remove(line, 0, line, len(text))
+  editor::insertText(line, 0, indent + newRest)
+}
