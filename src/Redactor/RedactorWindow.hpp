@@ -178,6 +178,11 @@ struct RedactorWindow
     F32 start_x = 0, start_y = 0;
     std::string title;
     std::vector<TabDropZone> drop_zones;
+    
+    // Dock splitting state
+    uint64_t drop_leaf_id = 0;
+    DockSplitDirection drop_split_dir = DockSplitDirection::NONE;
+    bool drop_split_first = false;
   } tab_drag;
 
   struct GitState {

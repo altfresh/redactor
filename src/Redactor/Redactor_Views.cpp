@@ -1365,34 +1365,95 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
   F32 phys_my = (F32)window.focus.mouse_y;
   bool mouse_in_window = phys_mx >= 0 && phys_mx < out_w && phys_my >= 0 && phys_my < out_h;
 
-  // Drop indicator line — only when mouse is within this window
-  if (mouse_in_window && !window.tab_drag.drop_zones.empty()) {
-    int insert_pos = (int)window.tab_drag.drop_zones.size();
-    for (int z = 0; z < (int)window.tab_drag.drop_zones.size(); z++) {
-      if (phys_mx < window.tab_drag.drop_zones[z].center_x) {
-        insert_pos = z;
-        break;
+  window.tab_drag.drop_leaf_id = 0;
+  window.tab_drag.drop_split_dir = DockSplitDirection::NONE;
+
+  // Drop indicator line or dock split preview — only when mouse is within this window
+  if (mouse_in_window) {
+    bool over_tabs = false;
+    if (!window.tab_drag.drop_zones.empty()) {
+      FocusElement *first_tab = window.focus.Get(window.tab_drag.drop_zones[0].hash);
+      if (first_tab && phys_my >= first_tab->rect.y && phys_my <= first_tab->rect.y + first_tab->rect.h) {
+        over_tabs = true;
+      } else if (phys_my < 50 * window.scale) {
+        over_tabs = true;
       }
     }
 
-    F32 indicator_x = 0;
-    auto &zones = window.tab_drag.drop_zones;
-    if (insert_pos < (int)zones.size()) {
-      FocusElement *target = window.focus.Get(zones[insert_pos].hash);
-      indicator_x = target ? target->rect.x : zones[insert_pos].center_x;
-    } else {
-      FocusElement *last = window.focus.Get(zones.back().hash);
-      indicator_x = last ? (last->rect.x + last->rect.w) : zones.back().center_x;
-    }
+    if (over_tabs && !window.tab_drag.drop_zones.empty()) {
+      int insert_pos = (int)window.tab_drag.drop_zones.size();
+      for (int z = 0; z < (int)window.tab_drag.drop_zones.size(); z++) {
+        if (phys_mx < window.tab_drag.drop_zones[z].center_x) {
+          insert_pos = z;
+          break;
+        }
+      }
 
-    ui.BeginScreen();
-      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-      ui.SetPadding(indicator_x / window.scale - 1, 2);
-      ui.BeginColumn();
-        ui.SetDims(ui.DimPx(2), ui.DimPx(30));
-        ui.SetColor(0x4488FFFF);
+      F32 indicator_x = 0;
+      auto &zones = window.tab_drag.drop_zones;
+      if (insert_pos < (int)zones.size()) {
+        FocusElement *target = window.focus.Get(zones[insert_pos].hash);
+        indicator_x = target ? target->rect.x : zones[insert_pos].center_x;
+      } else {
+        FocusElement *last = window.focus.Get(zones.back().hash);
+        indicator_x = last ? (last->rect.x + last->rect.w) : zones.back().center_x;
+      }
+
+      ui.BeginScreen();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+        ui.SetPadding(indicator_x / window.scale - 1, 2);
+        ui.BeginColumn();
+          ui.SetDims(ui.DimPx(2), ui.DimPx(30));
+          ui.SetColor(0x4488FFFF);
+        ui.End();
       ui.End();
-    ui.End();
+    } else {
+      // Split drop zones
+      DockNode *leaf = window.dock.FindLeafAt(phys_mx, phys_my);
+      if (leaf) {
+        Rect r = leaf->computed_rect;
+        float edge_w = r.w * 0.2f;
+        float edge_h = r.h * 0.2f;
+        
+        bool is_left = phys_mx < r.x + edge_w;
+        bool is_right = phys_mx > r.x + r.w - edge_w;
+        bool is_top = phys_my < r.y + edge_h;
+        bool is_bottom = phys_my > r.y + r.h - edge_h;
+        
+        if (is_left || is_right || is_top || is_bottom) {
+          window.tab_drag.drop_leaf_id = leaf->id;
+          Rect preview = r;
+          if (is_left) {
+             window.tab_drag.drop_split_dir = DockSplitDirection::HORIZONTAL;
+             window.tab_drag.drop_split_first = true;
+             preview.w /= 2;
+          } else if (is_right) {
+             window.tab_drag.drop_split_dir = DockSplitDirection::HORIZONTAL;
+             window.tab_drag.drop_split_first = false;
+             preview.x += preview.w / 2;
+             preview.w /= 2;
+          } else if (is_top) {
+             window.tab_drag.drop_split_dir = DockSplitDirection::VERTICAL;
+             window.tab_drag.drop_split_first = true;
+             preview.h /= 2;
+          } else if (is_bottom) {
+             window.tab_drag.drop_split_dir = DockSplitDirection::VERTICAL;
+             window.tab_drag.drop_split_first = false;
+             preview.y += preview.h / 2;
+             preview.h /= 2;
+          }
+          
+          ui.BeginScreen();
+            ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+            ui.SetPadding(preview.x / window.scale, preview.y / window.scale);
+            ui.BeginColumn();
+              ui.SetDims(ui.DimPx(preview.w / window.scale), ui.DimPx(preview.h / window.scale));
+              ui.SetColor(0x4488FF66);
+            ui.End();
+          ui.End();
+        }
+      }
+    }
   }
 
   // Floating tooltip near cursor

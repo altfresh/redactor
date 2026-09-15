@@ -1474,14 +1474,25 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       F32 my = (F32)this->focus.mouse_y;
 
       if (mx >= 0 && mx < out_w && my >= 0 && my < out_h) {
-        int drop_pos = (int)this->tab_drag.drop_zones.size();
-        for (int z = 0; z < (int)this->tab_drag.drop_zones.size(); z++) {
-          if (mx < this->tab_drag.drop_zones[z].center_x) {
-            drop_pos = z;
-            break;
+        if (this->tab_drag.drop_leaf_id != 0 && this->tab_drag.drop_split_dir != DockSplitDirection::NONE) {
+          // split leaf
+          this->dock.Split(this->tab_drag.drop_leaf_id, this->tab_drag.drop_split_dir, 0.5f, this->tab_drag.drop_split_first);
+          
+          // Set the dragged tab as the active editor in the new active leaf
+          DockNode *new_leaf = this->dock.GetActiveLeaf();
+          if (new_leaf) {
+            new_leaf->editor_index = this->tab_drag.editor_index;
           }
+        } else {
+          int drop_pos = (int)this->tab_drag.drop_zones.size();
+          for (int z = 0; z < (int)this->tab_drag.drop_zones.size(); z++) {
+            if (mx < this->tab_drag.drop_zones[z].center_x) {
+              drop_pos = z;
+              break;
+            }
+          }
+          ReorderTab(*this, this->tab_drag.source_position, drop_pos);
         }
-        ReorderTab(*this, this->tab_drag.source_position, drop_pos);
       }
       // Otherwise: mouse outside window — cancel (tab stays in place)
 
