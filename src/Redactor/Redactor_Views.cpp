@@ -146,11 +146,12 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 
       struct SidebarButton { const char *icon; const char *id; SidebarViewKind kind; const char *tooltip; };
       static constexpr SidebarButton sidebar_buttons[] = {
+        {"img.icons.home",        "home",         SidebarViewKind::HOME,        "Home"},
         {"img.icons.file_tree",   "file_tree",    SidebarViewKind::FILE_TREE,   "File Tree"},
         {"img.icons.git",         "git_sidebar",  SidebarViewKind::GIT,         "Source Control"},
         {"img.icons.doctor",      "doctor",       SidebarViewKind::DOCTOR,      "Diagnostics"},
         {"img.icons.extensions",  "extensions",   SidebarViewKind::EXTENSIONS,  "Extensions"},
-        {"img.icons.expand",      "shortcuts",    SidebarViewKind::SHORTCUTS,   "Shortcuts"},
+        {"img.icons.expand",      "shortcuts",    SidebarViewKind::SHORTCUTS,   "Keybindings"},
         {"img.icons.search",      "search",       SidebarViewKind::SEARCH,      "Search"},
         {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE,      "SQLite"},
         {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER,    "Debugger"},
@@ -169,10 +170,23 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.InsertGap(0, 4);
       }
 
-      // Push terminal toggle to the bottom of the activity bar
+      // Push settings and terminal to the bottom of the activity bar
       ui.BeginColumn();
         ui.SetDims(ui.DimAuto(), ui.DimProp(1));
       ui.End();
+      {
+        bool is_settings_active = (window.sidebar_view == SidebarViewKind::SETTINGS);
+        if (PutIconButton(ui, "img.icons.settings", 21, "settings",
+                          is_settings_active && window.layout.show_sidebar_panel, "Settings")) {
+          if (is_settings_active) {
+            window.layout.show_sidebar_panel = !window.layout.show_sidebar_panel;
+          } else {
+            window.sidebar_view = SidebarViewKind::SETTINGS;
+            window.layout.show_sidebar_panel = true;
+          }
+        }
+        ui.InsertGap(0, 4);
+      }
       if (PutIconButton(ui, "img.icons.term", 21, "termbtn", window.layout.show_term, "Toggle Terminal")) {
         window.layout.show_term = !window.layout.show_term;
         if (window.terminal_ui) {
@@ -195,6 +209,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           ui.SetPadding(6, 6);
           Rgba header_text_color = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xFFFFFFFF}).color;
           switch (view) {
+          case SidebarViewKind::HOME:
+            ui.MediaText("font.ui", "Home", header_text_color);
+            break;
           case SidebarViewKind::FILE_TREE:
             ui.MediaText("font.ui", "File Tree", header_text_color);
             break;
@@ -208,7 +225,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             ui.MediaText("font.ui", "Extensions", header_text_color);
             break;
           case SidebarViewKind::SHORTCUTS:
-            ui.MediaText("font.ui", "Shortcuts", header_text_color);
+            ui.MediaText("font.ui", "Keybindings", header_text_color);
             break;
           case SidebarViewKind::SEARCH:
             ui.MediaText("font.ui", "Search", header_text_color);
@@ -218,6 +235,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             break;
           case SidebarViewKind::DEBUGGER:
             ui.MediaText("font.ui", "Debugger", header_text_color);
+            break;
+          case SidebarViewKind::SETTINGS:
+            ui.MediaText("font.ui", "Settings", header_text_color);
             break;
           }
           ui.SetBorder(0, 0x444444FF, 0, 0);
@@ -259,6 +279,66 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 {
   LspClient *lsp_client;
   switch (view) {
+  case SidebarViewKind::HOME: {
+    Rgba home_heading = window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color;
+    ui.SetPadding(10, 10);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetID("home_sidebar_scroll");
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+      ui.SetInteractive(false);
+
+      ui.MediaText("font.ui", "Quick Actions", home_heading);
+      ui.InsertGap(0, 8);
+      if (Button(ui, "New File")) {
+        OpenEmptyFile(window);
+      }
+      ui.InsertGap(0, 4);
+      if (Button(ui, "Open File...")) {
+        window.OpenFileDialog();
+      }
+      ui.InsertGap(0, 4);
+      if (Button(ui, "Open Folder...")) {
+        OpenFolderDialog(window);
+      }
+
+      ui.InsertGap(0, 16);
+      ui.MediaText("font.ui", "Recent Files", home_heading);
+      ui.InsertGap(0, 8);
+
+      if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
+        int count = 0;
+        auto *child = window.file_tree->GetChild(*window.file_tree->GetRoot());
+        while (child && count < 15) {
+          if (!child->is_directory) {
+            std::string path_str = child->path.string();
+            std::string file_name = FS::GetFileName(path_str);
+            ui.BeginRow();
+              ui.SetID(TempStringBuf::Fmt("home_file_%d", count));
+              ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+              ui.SetPadding(6, 3);
+              ui.SetPointerCursor();
+              if (ui.IsHovered()) ui.SetColor(0x444444FF);
+              if (ui.IsClicked()) {
+                TryOpenFile(window, path_str);
+              }
+              ui.MediaImage("img.icons.open_file", 14, 0xAAAAAAFF);
+              ui.InsertGap(6, 0);
+              ui.MediaText("font.ui", file_name, 0xCCCCCCFF);
+            ui.End();
+            count++;
+          }
+          child = window.file_tree->GetSibling(*child);
+        }
+        if (count == 0) {
+          ui.MediaText("font.ui", "No files found.", 0xAAAAAAFF);
+        }
+      } else {
+        ui.MediaText("font.ui", "No project open.", 0xAAAAAAFF);
+      }
+    ui.End();
+    break;
+  }
   case SidebarViewKind::FILE_TREE:
     ui.SetPadding(10, 10);
     if (window.file_tree.has_value()) {
@@ -745,7 +825,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     }
     break;
   case SidebarViewKind::SHORTCUTS:
-    window.shortcut_view.Display(ui);
+    window.keybindings_view.Draw(window, ui);
     break;
   case SidebarViewKind::SEARCH: {
     ui.SetPadding(10, 10);
@@ -1120,6 +1200,9 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     ui.End();
     break;
   }
+  case SidebarViewKind::SETTINGS:
+    window.settings_view.Draw(window, ui);
+    break;
   }
 }
 
@@ -1182,7 +1265,10 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
               icon_info = {"img.logo", 0xFFFFFFFF};
             } else if (editor->is_settings) {
               title = "Settings";
-              icon_info = {"img.icons.info", 0xFFFFFFFF};
+              icon_info = {"img.icons.settings", 0xFFFFFFFF};
+            } else if (editor->is_keybindings) {
+              title = "Keybindings";
+              icon_info = {"img.icons.expand", 0xFFFFFFFF};
             } else if (editor->is_diff) {
               title = editor->file_target.filename;
               icon_info = {"img.icons.git", 0x88CCFFFF};
@@ -1339,7 +1425,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
             ui.BeginRow();
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
               PutDockNode(window, ui, window.dock.root.get());
-              if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && window.minimap.show) {
+              if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings && window.minimap.show) {
                 ui.BeginColumn();
                   ui.SetID("minimap");
                   ui.SetDims(ui.DimPx(80), ui.DimProp(1.0f));
@@ -1347,7 +1433,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                 ui.End();
               }
             ui.End();
-            if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings) {
+            if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings) {
               ui.BeginRow();
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
                 ui.SetPadding(10, 10);
@@ -1481,7 +1567,7 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
 
 void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
 {
-          if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings) {
+          if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings) {
             auto *editor = window.GetEditor();
             StatusBar status_bar(ui);
 
@@ -2535,6 +2621,8 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         window.home_view.Draw(window, ui);
       } else if (editor->is_settings) {
         window.settings_view.Draw(window, ui);
+      } else if (editor->is_keybindings) {
+        window.keybindings_view.Draw(window, ui);
       }
     ui.End();
     return;

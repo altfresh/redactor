@@ -41,6 +41,16 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
           }
         }
       }
+      ui.InsertGap(10, 0);
+      if (Button(ui, "Shortcuts")) {
+        window.app->editor_controller.OpenSpecialEditor(*window.app->lsp_service, window.app->hl, SpecialEditorKind::KEYBINDINGS);
+        for (int i = 0; i < (int)window.app->editor_controller.editors.size(); i++) {
+          if (window.app->editor_controller.editors[i]->is_keybindings) {
+            EnsureEditorInTabs(window, i);
+            break;
+          }
+        }
+      }
     ui.End();
 
     ui.InsertGap(0, 30);

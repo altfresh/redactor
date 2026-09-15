@@ -17,6 +17,7 @@
 #include "GitService.cpp"
 #include "HomeView.cpp"
 #include "SettingsView.cpp"
+#include "KeybindingsView.cpp"
 #include "CrashRecovery.cpp"
 #include "SqliteView.cpp"
 #include "Redactor_Views.cpp"

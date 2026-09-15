@@ -102,6 +102,21 @@ void RegisterBuiltinCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "workbench.action.openKeybindings",
+    .title = "Open Keyboard Shortcuts",
+    .category = "Preferences",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->app->editor_controller.OpenSpecialEditor(*ctx.window->app->lsp_service, ctx.window->app->hl, SpecialEditorKind::KEYBINDINGS);
+      auto &editors = ctx.window->app->editor_controller.editors;
+      for (int i = 0; i < (int)editors.size(); i++) {
+        if (editors[i]->is_keybindings) { EnsureEditorInTabs(*ctx.window, i); break; }
+      }
+      return true;
+    }
+  });
+
+  reg.Register({
     .id = "workbench.action.saveFile",
     .title = "Save File",
     .category = "File",

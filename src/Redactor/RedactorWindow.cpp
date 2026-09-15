@@ -844,7 +844,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         ? leaf->editor_index
         : (leaf == active_leaf && active_leaf->editor_index >= 0 ? active_leaf->editor_index : -1);
       Editor *editor = leaf ? window.app->editor_controller.GetEditorAt(ei) : nullptr;
-      if (editor && !editor->is_home && !editor->is_settings) {
+      if (editor && !editor->is_home && !editor->is_settings && !editor->is_keybindings) {
         editor->is_hovered = window.focus.IsHovered(obj->element->hash);
         editor->SetRect(obj->rect);
         editor->vim_mode = window.app->config.vim_mode;
@@ -1074,6 +1074,8 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
   this->res.AddSubImage("img.icons.info",         "img.icons", {64*12, 0, 64, 64});
   this->res.AddSubImage("img.icons.error",        "img.icons", {64*2, 0, 64, 64});
   this->res.AddSubImage("img.icons.warning",      "img.icons", {64*8, 0, 64, 64});
+  this->res.AddSubImage("img.icons.home",         "img.icons", {64*16, 0, 64, 64});
+  this->res.AddSubImage("img.icons.settings",     "img.icons", {64*17, 0, 64, 64});
 
   this->res.AddImage("img.logo", "assets/logo.png");
   this->res.Load(this->sdl_renderer);
@@ -1217,8 +1219,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     event.button.y *= this->pixel_ratio;
   }
 
-  // Keybinding capture for settings view
-  if (this->settings_view.waiting_for_key && event.type == SDL_EVENT_KEY_DOWN) {
+  // Keybinding capture for settings or keybindings view
+  bool waiting = this->settings_view.waiting_for_key || this->keybindings_view.waiting_for_key;
+  if (waiting && event.type == SDL_EVENT_KEY_DOWN) {
     // A chord like Ctrl+B delivers a key-down for Ctrl alone first; ignore
     // bare modifier presses and keep waiting for the actual key.
     switch (event.key.key) {
@@ -1231,15 +1234,25 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       break;
     }
 
+    std::string cmd_id = this->keybindings_view.waiting_for_key 
+      ? this->keybindings_view.editing_command_id 
+      : this->settings_view.editing_command_id;
+
     if (event.key.key == SDLK_ESCAPE) {
       this->settings_view.waiting_for_key = false;
       this->settings_view.editing_command_id.clear();
+      this->keybindings_view.waiting_for_key = false;
+      this->keybindings_view.editing_command_id.clear();
     } else {
       std::string shortcut = BuildShortcutString(event.key);
-      this->app->config.keybindings[this->settings_view.editing_command_id] = shortcut;
-      this->app->config.Save("redactor.toml");
+      if (!cmd_id.empty()) {
+        this->app->config.keybindings[cmd_id] = shortcut;
+        this->app->config.Save("redactor.toml");
+      }
       this->settings_view.waiting_for_key = false;
       this->settings_view.editing_command_id.clear();
+      this->keybindings_view.waiting_for_key = false;
+      this->keybindings_view.editing_command_id.clear();
     }
     return SDL_APP_CONTINUE;
   }
@@ -2457,7 +2470,7 @@ void RedactorWindow::CloseTerminal(size_t index)
 void RedactorWindow::PushNavLocation()
 {
   auto *ed = this->GetEditor();
-  if (!ed || ed->is_home || ed->is_settings || ed->file_target.filename.empty()) return;
+  if (!ed || ed->is_home || ed->is_settings || ed->is_keybindings || ed->file_target.filename.empty()) return;
   NavLocation loc {
     .path = ed->file_target.filename,
     .cursor = ed->cursor_a
@@ -2475,7 +2488,7 @@ void RedactorWindow::NavigateBack()
 {
   if (nav_back_stack.empty()) return;
   auto *cur_ed = this->GetEditor();
-  if (cur_ed && !cur_ed->is_home && !cur_ed->is_settings && !cur_ed->file_target.filename.empty()) {
+  if (cur_ed && !cur_ed->is_home && !cur_ed->is_settings && !cur_ed->is_keybindings && !cur_ed->file_target.filename.empty()) {
     nav_forward_stack.push_back({
       .path = cur_ed->file_target.filename,
       .cursor = cur_ed->cursor_a
@@ -2496,7 +2509,7 @@ void RedactorWindow::NavigateForward()
 {
   if (nav_forward_stack.empty()) return;
   auto *cur_ed = this->GetEditor();
-  if (cur_ed && !cur_ed->is_home && !cur_ed->is_settings && !cur_ed->file_target.filename.empty()) {
+  if (cur_ed && !cur_ed->is_home && !cur_ed->is_settings && !cur_ed->is_keybindings && !cur_ed->file_target.filename.empty()) {
     nav_back_stack.push_back({
       .path = cur_ed->file_target.filename,
       .cursor = cur_ed->cursor_a
@@ -2850,7 +2863,7 @@ ClaudeSelectionInfo GetClaudeSelectionInfo(RedactorWindow &window)
 {
   ClaudeSelectionInfo info;
   auto *ed = window.GetEditor();
-  if (!ed || ed->is_home || ed->is_settings) return info;
+  if (!ed || ed->is_home || ed->is_settings || ed->is_keybindings) return info;
   if (ed->file_target.filename.empty()) return info;
 
   info.has_file = true;

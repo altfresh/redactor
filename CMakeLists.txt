@@ -1,6 +1,5 @@
-cmake_minimum_required(VERSION 3.29.2)
+cmake_minimum_required(VERSION 3.30)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.10 CACHE STRING "Minimum policy version for subprojects")
-set(CMAKE_POLICY_DEFAULT_CMP0169 OLD)
 set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "" FORCE)
 project(redactor VERSION 1.0.0)
 
@@ -87,11 +86,9 @@ if(NOT EMSCRIPTEN)
         onnxruntime_prebuilt
         URL ${ONNX_URL}
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        SOURCE_SUBDIR ""
       )
-      FetchContent_GetProperties(onnxruntime_prebuilt)
-      if(NOT onnxruntime_prebuilt_POPULATED)
-        FetchContent_Populate(onnxruntime_prebuilt)
-      endif()
+      FetchContent_MakeAvailable(onnxruntime_prebuilt)
 
       if(EXISTS "${onnxruntime_prebuilt_SOURCE_DIR}/include")
         set(ONNXRUNTIME_INCLUDE_DIR "${onnxruntime_prebuilt_SOURCE_DIR}/include")
@@ -201,46 +198,41 @@ target_include_directories(tree-sitter-php PRIVATE
   vendored/tree-sitter-php/common
   vendored/tree-sitter/lib/include)
 
-include(FetchContent)
-FetchContent_Declare(
-  tree_sitter_sql_src
-  URL https://github.com/DerekStride/tree-sitter-sql/releases/download/v0.3.11/tree-sitter-sql-v0.3.11.tar.gz
-)
-# Fetch sources only — this grammar's own CMakeLists.txt defines a
+# Download sources only — this grammar's own CMakeLists.txt defines a
 # conflicting "tree-sitter-sql" target, and its parser.c/scanner.c aren't
 # checked into the git repo (only this release tarball ships them
 # pre-generated), so we can't use a plain submodule here like the other
 # grammars.
-FetchContent_GetProperties(tree_sitter_sql_src)
-if(NOT tree_sitter_sql_src_POPULATED)
-  FetchContent_Populate(tree_sitter_sql_src)
+set(_ts_sql_ver "0.3.11")
+set(_ts_sql_dir "${CMAKE_BINARY_DIR}/_deps/tree-sitter-sql")
+if(NOT EXISTS "${_ts_sql_dir}/src/parser.c")
+  set(_ts_sql_archive "${CMAKE_BINARY_DIR}/_deps/tree-sitter-sql.tar.gz")
+  file(DOWNLOAD
+    "https://github.com/DerekStride/tree-sitter-sql/releases/download/v${_ts_sql_ver}/tree-sitter-sql-v${_ts_sql_ver}.tar.gz"
+    "${_ts_sql_archive}"
+    STATUS _ts_sql_status
+  )
+  list(GET _ts_sql_status 0 _ts_sql_err)
+  if(_ts_sql_err)
+    message(FATAL_ERROR "Failed to download tree-sitter-sql: ${_ts_sql_status}")
+  endif()
+  file(ARCHIVE_EXTRACT INPUT "${_ts_sql_archive}" DESTINATION "${_ts_sql_dir}")
+  file(REMOVE "${_ts_sql_archive}")
 endif()
 add_library(tree-sitter-sql STATIC
-  ${tree_sitter_sql_src_SOURCE_DIR}/src/parser.c
-  ${tree_sitter_sql_src_SOURCE_DIR}/src/scanner.c)
+  ${_ts_sql_dir}/src/parser.c
+  ${_ts_sql_dir}/src/scanner.c)
 target_include_directories(tree-sitter-sql PRIVATE
-  ${tree_sitter_sql_src_SOURCE_DIR}/src
+  ${_ts_sql_dir}/src
   vendored/tree-sitter/lib/include)
 
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
-FetchContent_Declare(
-  md4c_src
-  GIT_REPOSITORY https://github.com/mity/md4c.git
-  GIT_TAG release-0.5.3
-)
-# Fetch sources only — md4c's own CMakeLists.txt defines a conflicting
-# "md4c" target, so we avoid FetchContent_MakeAvailable's add_subdirectory
-# and build the single source file ourselves instead.
-FetchContent_GetProperties(md4c_src)
-if(NOT md4c_src_POPULATED)
-  FetchContent_Populate(md4c_src)
-endif()
 add_library(md4c STATIC
-  ${md4c_src_SOURCE_DIR}/src/md4c.c)
+  vendored/md4c/src/md4c.c)
 target_include_directories(md4c PUBLIC
-  ${md4c_src_SOURCE_DIR}/src)
+  vendored/md4c/src)
 
 find_package(SQLite3 QUIET)
 if(SQLite3_FOUND AND NOT EMSCRIPTEN)
