@@ -346,6 +346,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "Ctrl+Shift+G",
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_sidebar = true;
+      ctx.window->layout.show_sidebar_panel = true;
       ctx.window->sidebar_view = SidebarViewKind::GIT;
       return true;
     }
@@ -435,6 +436,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "Ctrl+Shift+F",
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_sidebar = true;
+      ctx.window->layout.show_sidebar_panel = true;
       ctx.window->sidebar_view = SidebarViewKind::SEARCH;
       ctx.window->search_view.query_input.focused = true;
       ctx.window->search_view.path_input.focused = false;
@@ -732,6 +734,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
         if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
           ctx.window->app->dap.StartDebuggingForFile(editor->file_target.filename);
           ctx.window->layout.show_sidebar = true;
+          ctx.window->layout.show_sidebar_panel = true;
           ctx.window->sidebar_view = SidebarViewKind::DEBUGGER;
         }
       }
@@ -831,6 +834,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "Ctrl+Shift+D",
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_sidebar = true;
+      ctx.window->layout.show_sidebar_panel = true;
       ctx.window->sidebar_view = SidebarViewKind::DEBUGGER;
       return true;
     }
@@ -844,6 +848,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "Ctrl+Shift+A",
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_sidebar = true;
+      ctx.window->layout.show_sidebar_panel = true;
       ctx.window->sidebar_view = SidebarViewKind::SEARCH;
       ctx.window->search_view.kind = SearchKind::SEMANTIC;
       ctx.window->search_view.query_input.focused = true;
@@ -875,6 +880,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_sidebar = true;
+      ctx.window->layout.show_sidebar_panel = true;
       ctx.window->sidebar_view = SidebarViewKind::SQLITE;
       return true;
     }
@@ -933,6 +939,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_sidebar = true;
+      ctx.window->layout.show_sidebar_panel = true;
       ctx.window->sidebar_view = SidebarViewKind::SQLITE;
       ctx.window->sqlite_view.history_expanded = !ctx.window->sqlite_view.history_expanded;
       return true;

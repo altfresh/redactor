@@ -156,56 +156,79 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER,    "Debugger"},
       };
       for (auto &btn : sidebar_buttons) {
-        if (PutIconButton(ui, btn.icon, 21, btn.id, window.sidebar_view == btn.kind, btn.tooltip)) {
-          window.sidebar_view = btn.kind;
+        bool is_active = (window.sidebar_view == btn.kind);
+        if (PutIconButton(ui, btn.icon, 21, btn.id,
+                          is_active && window.layout.show_sidebar_panel, btn.tooltip)) {
+          if (is_active) {
+            window.layout.show_sidebar_panel = !window.layout.show_sidebar_panel;
+          } else {
+            window.sidebar_view = btn.kind;
+            window.layout.show_sidebar_panel = true;
+          }
         }
         ui.InsertGap(0, 4);
       }
-    ui.End();
 
-    ui.BeginColumn();
-      ui.SetDims(ui.DimPx(window.layout.sidebar_width), ui.DimProp(1));
-      ui.SetColor(0x333333FF);
-      ui.SetBorder(0, 0, 0, 0x444444FF);
-
-      ui.BeginRow();
-        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-        ui.SetPadding(6, 6);
-        Rgba header_text_color = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xFFFFFFFF}).color;
-        switch (view) {
-        case SidebarViewKind::FILE_TREE:
-          ui.MediaText("font.ui", "File Tree", header_text_color);
-          break;
-        case SidebarViewKind::GIT:
-          ui.MediaText("font.ui", "Source Control", header_text_color);
-          break;
-        case SidebarViewKind::DOCTOR:
-          ui.MediaText("font.ui", "Doctor", header_text_color);
-          break;
-        case SidebarViewKind::EXTENSIONS:
-          ui.MediaText("font.ui", "Extensions", header_text_color);
-          break;
-        case SidebarViewKind::SHORTCUTS:
-          ui.MediaText("font.ui", "Shortcuts", header_text_color);
-          break;
-        case SidebarViewKind::SEARCH:
-          ui.MediaText("font.ui", "Search", header_text_color);
-          break;
-        case SidebarViewKind::SQLITE:
-          ui.MediaText("font.ui", "SQLite", header_text_color);
-          break;
-        case SidebarViewKind::DEBUGGER:
-          ui.MediaText("font.ui", "Debugger", header_text_color);
-          break;
-        }
-        ui.SetBorder(0, 0x444444FF, 0, 0);
-      ui.End();
-
+      // Push terminal toggle to the bottom of the activity bar
       ui.BeginColumn();
-        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-        PutSidebarView(window, ui, view);
+        ui.SetDims(ui.DimAuto(), ui.DimProp(1));
       ui.End();
+      if (PutIconButton(ui, "img.icons.term", 21, "termbtn", window.layout.show_term, "Toggle Terminal")) {
+        window.layout.show_term = !window.layout.show_term;
+        if (window.terminal_ui) {
+          window.terminal_ui->is_focused = window.layout.show_term;
+        }
+        if (window.GetEditor()) {
+          window.GetEditor()->is_focused = !window.layout.show_term;
+        }
+      }
     ui.End();
+
+    if (window.layout.show_sidebar_panel) {
+      ui.BeginColumn();
+        ui.SetDims(ui.DimPx(window.layout.sidebar_width), ui.DimProp(1));
+        ui.SetColor(0x333333FF);
+        ui.SetBorder(0, 0, 0, 0x444444FF);
+
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.SetPadding(6, 6);
+          Rgba header_text_color = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xFFFFFFFF}).color;
+          switch (view) {
+          case SidebarViewKind::FILE_TREE:
+            ui.MediaText("font.ui", "File Tree", header_text_color);
+            break;
+          case SidebarViewKind::GIT:
+            ui.MediaText("font.ui", "Source Control", header_text_color);
+            break;
+          case SidebarViewKind::DOCTOR:
+            ui.MediaText("font.ui", "Doctor", header_text_color);
+            break;
+          case SidebarViewKind::EXTENSIONS:
+            ui.MediaText("font.ui", "Extensions", header_text_color);
+            break;
+          case SidebarViewKind::SHORTCUTS:
+            ui.MediaText("font.ui", "Shortcuts", header_text_color);
+            break;
+          case SidebarViewKind::SEARCH:
+            ui.MediaText("font.ui", "Search", header_text_color);
+            break;
+          case SidebarViewKind::SQLITE:
+            ui.MediaText("font.ui", "SQLite", header_text_color);
+            break;
+          case SidebarViewKind::DEBUGGER:
+            ui.MediaText("font.ui", "Debugger", header_text_color);
+            break;
+          }
+          ui.SetBorder(0, 0x444444FF, 0, 0);
+        ui.End();
+
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+          PutSidebarView(window, ui, view);
+        ui.End();
+      ui.End();
+    }
   ui.End();
 }
 
@@ -1167,22 +1190,6 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
 
         if (tab_closed != -1) {
           CloseTab(window, tab_closed);
-        }
-
-        const char *SIDEBAR_ICON = window.layout.show_sidebar
-          ? "img.icons.sidebar.on"
-          : "img.icons.sidebar.off";
-        if (PutIconButton(ui, SIDEBAR_ICON, 21, "sidebar", false, "Toggle Sidebar")) {
-          window.layout.show_sidebar = !window.layout.show_sidebar;
-        }
-        if (PutIconButton(ui, "img.icons.term", 21, "termbtn", false, "Toggle Terminal")) {
-          window.layout.show_term = !window.layout.show_term;
-          if (window.terminal_ui) {
-            window.terminal_ui->is_focused = window.layout.show_term;
-          }
-          if (window.GetEditor()) {
-            window.GetEditor()->is_focused = !window.layout.show_term;
-          }
         }
 
         ui.BeginRow();

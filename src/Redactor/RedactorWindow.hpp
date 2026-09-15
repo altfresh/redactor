@@ -123,7 +123,8 @@ struct RedactorWindow
   } file_ops;
 
   struct LayoutState {
-    bool show_sidebar = false;
+    bool show_sidebar = true;
+    bool show_sidebar_panel = true;
     bool show_term = false;
     F32 sidebar_width = 400;
     F32 terminal_height = 300;

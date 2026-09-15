@@ -249,6 +249,7 @@ void SqliteView::CountRowsForTable(SqliteTable &table) {
 void SqliteView::ExecuteActiveEditorQuery(RedactorWindow &window) {
   if (!db) {
     window.layout.show_sidebar = true;
+    window.layout.show_sidebar_panel = true;
     window.sidebar_view = SidebarViewKind::SQLITE;
     error_msg = "No SQLite database connected. Connect or open a database first.";
     return;

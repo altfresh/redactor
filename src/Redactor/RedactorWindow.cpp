@@ -252,6 +252,7 @@ static void FlushOpenFileQueue(RedactorWindow &window)
       window.dap_target_input.buf = window.app->dap.cpp_debug_target;
       window.dap_target_input.cursor = window.dap_target_input.buf.size();
       window.layout.show_sidebar = true;
+      window.layout.show_sidebar_panel = true;
       window.sidebar_view = SidebarViewKind::FILE_TREE;
     } else {
       TryOpenFile(window, fname);
@@ -1481,7 +1482,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       auto [output_w, output_h] = this->GetOutputSize();
       F32 min_width = (output_w / this->scale) * MIN_FRACTION;
       if (this->layout.sidebar_width < min_width) {
-        this->layout.show_sidebar = false;
+        this->layout.show_sidebar_panel = false;
         this->layout.sidebar_width = 400;
       }
       this->layout.dragging_sidebar = false;
@@ -1760,6 +1761,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
     this->layout.show_sidebar = true;
+    this->layout.show_sidebar_panel = true;
     this->sidebar_view = SidebarViewKind::SEARCH;
     this->search_view.query_input.focused = true;
     this->search_view.path_input.focused = false;
@@ -2267,6 +2269,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
           this->search_view.selected_result = 0;
           this->sidebar_view = SidebarViewKind::SEARCH;
           this->layout.show_sidebar = true;
+          this->layout.show_sidebar_panel = true;
         }
       }
 
