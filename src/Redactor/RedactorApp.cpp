@@ -97,6 +97,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->editor_controller.SetExtensionRegistry(this->ext_registry);
 
   // Load extensions
+  this->ext_host.get_active_editor = [](RedactorWindow *w) { return w ? w->GetEditor() : nullptr; };
   this->ext_host.LoadDirectoryWithRegistry("extensions", &this->commands);
 
   // Register built-in commands

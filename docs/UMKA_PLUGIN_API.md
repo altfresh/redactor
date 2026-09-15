@@ -56,12 +56,24 @@ entry = "sayHello"
 
 If `entry` is omitted, the command's `id` is used as the function name.
 
+Umka only allows **one `import` clause per module**. To import more than
+one host module, use the parenthesized form:
+
+```umka
+import (
+  "commands.um"
+  "editor.um"
+)
+```
+
+(`import "commands.um"` followed by a second, separate `import "editor.um"`
+line is a compile error, not two imports.)
+
 ---
 
 ## 2. Host API: `commands.um`
 
-The only host module currently available to plugin scripts is
-`commands.um`, for logging and simple user-facing notifications:
+For logging and simple user-facing notifications:
 
 ```umka
 import "commands.um"
@@ -84,43 +96,79 @@ these surface in the Doctor log panel.
 
 ---
 
-## 3. Complete Example: Hello World Plugin
+## 3. Host API: `editor.um`
 
-`extensions/hello-world/plugin.toml`:
+Read-only access to whichever buffer was focused in whichever window
+triggered the command:
+
+```umka
+import "editor.um"
+
+fn getText*(): str
+fn getLineCount*(): int
+fn getLine*(line: int): str
+fn getCursorLine*(): int
+fn getCursorCol*(): int
+fn hasSelection*(): bool
+fn getSelectionText*(): str
+```
+
+| Function | Description |
+| :--- | :--- |
+| `editor::getText()` | The whole buffer's text. |
+| `editor::getLineCount()` | Number of lines. |
+| `editor::getLine(line)` | One line's text (0-based); out-of-range returns `""`. |
+| `editor::getCursorLine()` / `getCursorCol()` | The primary cursor position (0-based). |
+| `editor::hasSelection()` | Whether there's a non-empty selection. |
+| `editor::getSelectionText()` | The selected text, or `""` if none. |
+
+If no editor was focused when the command ran (or the command wasn't
+triggered from a window at all — e.g. run in a test), every function
+returns its empty/zero value rather than failing.
+
+There is no write access yet (`insert`/`remove`/etc.) — see "Not Yet
+Implemented" below.
+
+---
+
+## 4. Complete Example: Word Count Plugin
+
+`extensions/word-count/plugin.toml`:
 
 ```toml
 [plugin]
-name = "hello-world"
+name = "word-count"
 version = "1.0.0"
-description = "Minimal working example"
+description = "Reports the focused buffer's line and character count"
 author = "Community"
 main = "main.um"
 
 [[commands]]
-id = "helloWorld.sayHello"
-title = "Hello World: Say Hello"
-category = "Hello World"
-entry = "sayHello"
+id = "wordCount.report"
+title = "Word Count: Report"
+category = "Word Count"
+entry = "report"
 ```
 
-`extensions/hello-world/main.um`:
+`extensions/word-count/main.um`:
 
 ```umka
-import "commands.um"
+import (
+  "commands.um"
+  "editor.um"
+)
 
-fn shout(s: str): str {
-  return s + "!!!"
-}
-
-fn sayHello*() {
-  commands::logMessage(shout("hello from a real Umka plugin"))
-  commands::notifyInfo("Hello World", "Command ran successfully")
+fn report*() {
+  lines := editor::getLineCount()
+  chars := len(editor::getText())
+  commands::notifyInfo("Word Count",
+    sprintf("%d lines, %d characters", lines, chars))
 }
 ```
 
 ---
 
-## 4. Reloading Changes
+## 5. Reloading Changes
 
 Redactor polls loaded plugins' `.um` files roughly once a second
 (`ExtHost::PollForChanges()`, called from `SDL_AppIterate`) and
@@ -131,14 +179,13 @@ Doctor log panel for the compile error.
 
 ---
 
-## 5. Not Yet Implemented
+## 6. Not Yet Implemented
 
 The following are **not available yet** — do not build a plugin that
 depends on them:
 
-- **`editor` module** (reading/writing the open buffer, cursor,
-  selection). No plugin API currently has access to the active editor at
-  all.
+- **Editor mutation** (`editor::insert`, `editor::remove`, moving the
+  cursor, etc.). `editor.um` is read-only for now — see section 3.
 - **`ui` module / declarative dialogs** (`ui.Row`, `ui.Modal`,
   `ui.Button`, etc.). There is no Umka-facing widget API.
 

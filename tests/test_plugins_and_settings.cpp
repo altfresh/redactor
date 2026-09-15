@@ -5,6 +5,7 @@
 #include "Ext/UmkaHostApi.hpp"
 #include "Redactor/Config.hpp"
 #include "Redactor/CommandRegistry.hpp"
+#include "TextEngine/Buffer.hpp"
 #include <cassert>
 #include <string>
 #include <vector>
@@ -284,6 +285,150 @@ fn run*() {
   assert(runner.CallEntry("run"));
 }
 
+namespace {
+std::vector<std::string> g_test_log;
+
+void TestReportStr(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *s = (const char *)umkaGetParam(params, 0)->ptrVal;
+  g_test_log.push_back(s ? s : "");
+}
+
+void TestReportInt(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  g_test_log.push_back(std::to_string(umkaGetParam(params, 0)->intVal));
+}
+
+void TestReportBool(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  g_test_log.push_back(umkaGetParam(params, 0)->intVal ? "true" : "false");
+}
+
+bool RegisterTestReportModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("report.um",
+    "fn reportStr*(s: str)\n"
+    "fn reportInt*(n: int)\n"
+    "fn reportBool*(b: bool)\n");
+  ok = runner.AddFunc("reportStr", &TestReportStr) && ok;
+  ok = runner.AddFunc("reportInt", &TestReportInt) && ok;
+  ok = runner.AddFunc("reportBool", &TestReportBool) && ok;
+  return ok;
+}
+} // namespace
+
+void test_umka_editor_module_reads_buffer()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "hello world\nsecond line\nthird");
+  UmkaHostApi::SetActiveBuffer(&buf, {0, 5}, {0, 5}); // cursor on line 0, col 5, no selection
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "editor.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportStr(editor::getText())
+  report::reportInt(editor::getLineCount())
+  report::reportStr(editor::getLine(1))
+  report::reportInt(editor::getCursorLine())
+  report::reportInt(editor::getCursorCol())
+  report::reportBool(editor::hasSelection())
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterEditorModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+  UmkaHostApi::SetActiveBuffer(nullptr, {}, {}); // don't leak state into other tests
+
+  assert(g_test_log.size() == 6);
+  assert(g_test_log[0] == "hello world\nsecond line\nthird");
+  assert(g_test_log[1] == "3");
+  assert(g_test_log[2] == "second line");
+  assert(g_test_log[3] == "0");
+  assert(g_test_log[4] == "5");
+  assert(g_test_log[5] == "false");
+}
+
+void test_umka_editor_module_reads_selection()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "hello world");
+  // Selection from col 6 to col 11 ("world"), anchor after the moving end
+  // to also prove getSelectionText() normalizes ordering.
+  UmkaHostApi::SetActiveBuffer(&buf, BufferCurs{0, 11}, BufferCurs{0, 6});
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "editor.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportBool(editor::hasSelection())
+  report::reportStr(editor::getSelectionText())
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterEditorModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+  UmkaHostApi::SetActiveBuffer(nullptr, {}, {});
+
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "true");
+  assert(g_test_log[1] == "world");
+}
+
+void test_umka_editor_module_degrades_with_no_active_buffer()
+{
+  UmkaHostApi::SetActiveBuffer(nullptr, {}, {}); // explicit: no editor focused
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "editor.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportStr(editor::getText())
+  report::reportInt(editor::getLineCount())
+  report::reportStr(editor::getLine(0))
+  report::reportBool(editor::hasSelection())
+  report::reportStr(editor::getSelectionText())
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterEditorModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+
+  assert(g_test_log.size() == 5);
+  assert(g_test_log[0] == "");
+  assert(g_test_log[1] == "0");
+  assert(g_test_log[2] == "");
+  assert(g_test_log[3] == "false");
+  assert(g_test_log[4] == "");
+}
+
 void test_umka_plugin_end_to_end_from_disk()
 {
   // Exercises the real path a plugin author goes through: a plugin.toml +
@@ -310,12 +455,20 @@ void test_umka_plugin_end_to_end_from_disk()
   {
     std::ofstream script(plugin_dir / "main.um");
     script <<
-      "import \"commands.um\"\n\n"
+      "import (\n"
+      "  \"commands.um\"\n"
+      "  \"editor.um\"\n"
+      ")\n\n"
       "fn shout(s: str): str {\n"
       "  return s + \"!!!\"\n"
       "}\n\n"
       "fn sayHello*() {\n"
       "  commands::logMessage(shout(\"hello from disk\"))\n"
+      // No get_active_editor callback is wired in this test, so this
+      // proves the whole load path (LoadDirectory -> real compile of a
+      // script that imports editor.um -> ExecuteCommand) degrades to an
+      // empty buffer rather than crashing when nothing sets one.
+      "  commands::logMessage(\"buffer text was: [\" + editor::getText() + \"]\")\n"
       "}\n";
   }
 
@@ -443,6 +596,9 @@ REGISTER_TEST(test_umka_runner_compiles_and_runs_real_code);
 REGISTER_TEST(test_umka_runner_reports_compile_errors);
 REGISTER_TEST(test_umka_runner_reports_missing_entry);
 REGISTER_TEST(test_umka_host_api_commands_module);
+REGISTER_TEST(test_umka_editor_module_reads_buffer);
+REGISTER_TEST(test_umka_editor_module_reads_selection);
+REGISTER_TEST(test_umka_editor_module_degrades_with_no_active_buffer);
 REGISTER_TEST(test_umka_plugin_end_to_end_from_disk);
 REGISTER_TEST(test_umka_plugin_hot_reload_picks_up_new_code);
 REGISTER_TEST(test_umka_plugin_hot_reload_keeps_old_binding_on_bad_reload);

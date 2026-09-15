@@ -4,6 +4,7 @@
 #include "Basics/FS.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Redactor/CommandRegistry.hpp"
+#include "TextEngine/Editor.hpp"
 #include "toml.h"
 #include <cstring>
 
@@ -125,8 +126,13 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
           .title = cmd.title,
           .category = cmd.category,
           .default_shortcut = cmd.shortcut,
-          .execute = [this, cid](CommandContext &) {
-            return this->ExecuteCommand(cid);
+          .execute = [this, cid](CommandContext &ctx) {
+            Editor *ed = this->get_active_editor ? this->get_active_editor(ctx.window) : nullptr;
+            UmkaHostApi::SetActiveBuffer(ed ? &ed->buffer : nullptr,
+                ed ? ed->cursor_a : BufferCurs{}, ed ? ed->cursor_b : BufferCurs{});
+            bool ok = this->ExecuteCommand(cid);
+            UmkaHostApi::SetActiveBuffer(nullptr, {}, {});
+            return ok;
           }
         });
       }
@@ -162,6 +168,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
         auto runner = std::make_shared<UmkaRunner>();
         if (runner->Init(manifest->main_script, *script_content) &&
             UmkaHostApi::RegisterCommandsModule(*runner) &&
+            UmkaHostApi::RegisterEditorModule(*runner) &&
             runner->Compile()) {
           for (const auto &cmd : manifest->commands) {
             std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
@@ -218,6 +225,7 @@ void ExtHost::PollForChanges()
           auto runner = std::make_shared<UmkaRunner>();
           if (runner->Init(ext.manifest.main_script, *script_content) &&
               UmkaHostApi::RegisterCommandsModule(*runner) &&
+              UmkaHostApi::RegisterEditorModule(*runner) &&
               runner->Compile()) {
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;

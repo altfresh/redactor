@@ -37,12 +37,24 @@ struct Ext
 };
 
 struct CommandRegistry;
+struct RedactorWindow;
+struct Editor;
 
 struct ExtHost
 {
   std::vector<Ext> extensions;
   std::unordered_map<std::string, std::function<bool()>> script_bindings;
   WasmRunner wasm_runner;
+
+  // Resolves the active editor for a command invocation, so plugin
+  // commands' editor.* host API calls (see UmkaHostApi) see the right
+  // buffer. Set by RedactorApp at startup — left null in contexts (e.g.
+  // unit tests) that never construct a real RedactorWindow, in which
+  // case editor.* calls just see no active buffer. Not called directly
+  // from Extension.cpp so this file — which unit_tests does link —
+  // doesn't need RedactorWindow's full (SDL-heavy, test-target-excluded)
+  // definition.
+  std::function<Editor*(RedactorWindow*)> get_active_editor;
 
   void Destroy();
   void LoadDirectory(std::string_view path);
