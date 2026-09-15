@@ -60,8 +60,8 @@ void test_dock_tree_nested_splits_and_tabs()
   assert(tree.LeafCount() == 3);
 
   // Add tabs to left pane
-  tree.AddTab(left_id, {.id = "tab1", .title = "main.cpp", .file_path = "src/main.cpp"});
-  tree.AddTab(left_id, {.id = "tab2", .title = "app.h", .file_path = "src/app.h"});
+  tree.AddTab(left_id, 0);
+  tree.AddTab(left_id, 1);
 
   DockNode *left_node = tree.FindNode(left_id);
   assert(left_node != nullptr);
@@ -73,7 +73,7 @@ void test_dock_tree_nested_splits_and_tabs()
 
   tree.CloseTab(left_id, 0);
   assert(left_node->tabs.size() == 1);
-  assert(left_node->tabs[0].title == "app.h");
+  assert(left_node->tabs[0] == 1);
 }
 REGISTER_TEST(test_dock_tree_nested_splits_and_tabs);
 

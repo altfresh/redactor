@@ -54,8 +54,7 @@ struct RedactorWindow
   DockTree dock;
   SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
 
-  // Per-window tab tracking (indices into EditorController::editors)
-  std::vector<int> open_tabs;
+  // Per-window tab tracking relies entirely on DockTree::tabs now
 
   // Views
   ShortcutView shortcut_view;
@@ -181,6 +180,7 @@ struct RedactorWindow
     int editor_index;
     F32 center_x;
     U64 hash;
+    uint64_t leaf_id; // Which leaf this drop zone belongs to
   };
 
   struct TabDragState {
@@ -188,6 +188,7 @@ struct RedactorWindow
     bool dragging = false;
     int editor_index = -1;
     int source_position = -1;
+    uint64_t source_leaf_id = 0;
     F32 start_x = 0, start_y = 0;
     std::string title;
     std::vector<TabDropZone> drop_zones;
