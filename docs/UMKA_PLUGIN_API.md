@@ -98,8 +98,10 @@ these surface in the Doctor log panel.
 
 ## 3. Host API: `editor.um`
 
-Read-only access to whichever buffer was focused in whichever window
-triggered the command:
+Access to whichever buffer was focused in whichever window triggered the
+command — reading it, and editing it through the same edit pipeline
+Redactor's LSP formatting/code actions use (so mutations are undoable
+with Ctrl+Z, like any other edit):
 
 ```umka
 import "editor.um"
@@ -111,6 +113,9 @@ fn getCursorLine*(): int
 fn getCursorCol*(): int
 fn hasSelection*(): bool
 fn getSelectionText*(): str
+fn insertText*(line: int, col: int, text: str): bool
+fn remove*(fromLine: int, fromCol: int, toLine: int, toCol: int): bool
+fn replaceSelection*(text: str): bool
 ```
 
 | Function | Description |
@@ -121,13 +126,23 @@ fn getSelectionText*(): str
 | `editor::getCursorLine()` / `getCursorCol()` | The primary cursor position (0-based). |
 | `editor::hasSelection()` | Whether there's a non-empty selection. |
 | `editor::getSelectionText()` | The selected text, or `""` if none. |
+| `editor::insertText(line, col, text)` | Inserts `text` at a position. One undo step. |
+| `editor::remove(fromLine, fromCol, toLine, toCol)` | Deletes a range. One undo step. |
+| `editor::replaceSelection(text)` | Replaces the current selection with `text`; no-op (returns `false`) if there's no selection. |
+
+`insertText`/`remove`/`replaceSelection` return `true` if the edit was
+applied, `false` if it was a no-op (no active editor, or —
+`replaceSelection` only — no selection). Out-of-range line/column values
+are clamped to the buffer rather than failing.
+
+Cursor and selection reads are live: calling `insertText` and then
+`getCursorLine()`/`getCursorCol()` in the same command sees the
+post-edit cursor position, not the position from when the command
+started.
 
 If no editor was focused when the command ran (or the command wasn't
 triggered from a window at all — e.g. run in a test), every function
-returns its empty/zero value rather than failing.
-
-There is no write access yet (`insert`/`remove`/etc.) — see "Not Yet
-Implemented" below.
+returns its empty/zero/`false` value rather than failing.
 
 ---
 
@@ -166,6 +181,37 @@ fn report*() {
 }
 ```
 
+A mutation example, `extensions/uppercase-selection/main.um` (manifest
+follows the same shape, with `entry = "uppercaseSelection"`):
+
+```umka
+import (
+  "commands.um"
+  "editor.um"
+)
+
+fn upper(s: str): str {
+  result := ""
+  for i := 0; i < len(s); i++ {
+    c := s[i]
+    if c >= 'a' && c <= 'z' {
+      c = char(int(c) - 32)
+    }
+    result += c
+  }
+  return result
+}
+
+fn uppercaseSelection*() {
+  if !editor::hasSelection() {
+    commands::notifyWarning("Uppercase Selection", "Select some text first")
+    return
+  }
+  text := editor::getSelectionText()
+  editor::replaceSelection(upper(text))
+}
+```
+
 ---
 
 ## 5. Reloading Changes
@@ -184,8 +230,9 @@ Doctor log panel for the compile error.
 The following are **not available yet** — do not build a plugin that
 depends on them:
 
-- **Editor mutation** (`editor::insert`, `editor::remove`, moving the
-  cursor, etc.). `editor.um` is read-only for now — see section 3.
+- **Moving the cursor / changing the selection.** `editor.um` can read
+  and edit text (section 3), but nothing sets the cursor position or
+  selection.
 - **`ui` module / declarative dialogs** (`ui.Row`, `ui.Modal`,
   `ui.Button`, etc.). There is no Umka-facing widget API.
 

@@ -315,13 +315,41 @@ bool RegisterTestReportModule(UmkaRunner &runner)
   ok = runner.AddFunc("reportBool", &TestReportBool) && ok;
   return ok;
 }
+
+// Wires UmkaHostApi::SetActiveEditor's callback-based context to a plain
+// Buffer for tests, without needing a full Editor (LspService,
+// ResourcePack, etc.). apply_edits mimics Editor's real
+// _EdPerformEdit — Buffer::Remove then Buffer::Insert, moving the
+// cursor to the edit's end — closely enough to exercise the same
+// contract real plugin scripts rely on (e.g. reading the cursor right
+// after a mutation sees the new position).
+struct TestEditorFixture {
+  Buffer *buf;
+  BufferCurs cursor_a;
+  BufferCurs cursor_b;
+};
+
+void SetActiveTestEditor(TestEditorFixture &fx)
+{
+  UmkaHostApi::SetActiveEditor(fx.buf,
+    [&fx] { return fx.cursor_a; },
+    [&fx] { return fx.cursor_b; },
+    [&fx](std::vector<UmkaHostApi::BufferEdit> edits) {
+      for (auto &e : edits) {
+        BufferCurs cur = Buffer::CursorsEqual(e.from, e.to) ? e.from : fx.buf->Remove({e.from, e.to});
+        if (!e.new_text.empty()) cur = fx.buf->Insert(cur, e.new_text);
+        fx.cursor_a = fx.cursor_b = cur;
+      }
+    });
+}
 } // namespace
 
 void test_umka_editor_module_reads_buffer()
 {
   Buffer buf;
   buf.Insert({0, 0}, "hello world\nsecond line\nthird");
-  UmkaHostApi::SetActiveBuffer(&buf, {0, 5}, {0, 5}); // cursor on line 0, col 5, no selection
+  TestEditorFixture fx{&buf, {0, 5}, {0, 5}}; // cursor on line 0, col 5, no selection
+  SetActiveTestEditor(fx);
 
   UmkaRunner runner;
   std::string script = R"(
@@ -347,7 +375,7 @@ fn run*() {
 
   g_test_log.clear();
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveBuffer(nullptr, {}, {}); // don't leak state into other tests
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {}); // don't leak state into other tests
 
   assert(g_test_log.size() == 6);
   assert(g_test_log[0] == "hello world\nsecond line\nthird");
@@ -364,7 +392,8 @@ void test_umka_editor_module_reads_selection()
   buf.Insert({0, 0}, "hello world");
   // Selection from col 6 to col 11 ("world"), anchor after the moving end
   // to also prove getSelectionText() normalizes ordering.
-  UmkaHostApi::SetActiveBuffer(&buf, BufferCurs{0, 11}, BufferCurs{0, 6});
+  TestEditorFixture fx{&buf, BufferCurs{0, 11}, BufferCurs{0, 6}};
+  SetActiveTestEditor(fx);
 
   UmkaRunner runner;
   std::string script = R"(
@@ -386,7 +415,7 @@ fn run*() {
 
   g_test_log.clear();
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveBuffer(nullptr, {}, {});
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
 
   assert(g_test_log.size() == 2);
   assert(g_test_log[0] == "true");
@@ -395,7 +424,7 @@ fn run*() {
 
 void test_umka_editor_module_degrades_with_no_active_buffer()
 {
-  UmkaHostApi::SetActiveBuffer(nullptr, {}, {}); // explicit: no editor focused
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {}); // explicit: no editor focused
 
   UmkaRunner runner;
   std::string script = R"(
@@ -410,6 +439,9 @@ fn run*() {
   report::reportStr(editor::getLine(0))
   report::reportBool(editor::hasSelection())
   report::reportStr(editor::getSelectionText())
+  report::reportBool(editor::insertText(0, 0, "x"))
+  report::reportBool(editor::remove(0, 0, 0, 1))
+  report::reportBool(editor::replaceSelection("y"))
 }
 )";
 
@@ -421,12 +453,161 @@ fn run*() {
   g_test_log.clear();
   assert(runner.CallEntry("run"));
 
-  assert(g_test_log.size() == 5);
+  assert(g_test_log.size() == 8);
   assert(g_test_log[0] == "");
   assert(g_test_log[1] == "0");
   assert(g_test_log[2] == "");
   assert(g_test_log[3] == "false");
   assert(g_test_log[4] == "");
+  assert(g_test_log[5] == "false"); // insertText: no-op, no active editor
+  assert(g_test_log[6] == "false"); // remove: no-op
+  assert(g_test_log[7] == "false"); // replaceSelection: no-op
+}
+
+void test_umka_editor_module_inserts_and_removes_text()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "hello world");
+  TestEditorFixture fx{&buf, {0, 0}, {0, 0}};
+  SetActiveTestEditor(fx);
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "editor.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportBool(editor::insertText(0, 5, ","))
+  report::reportStr(editor::getText())
+  report::reportBool(editor::remove(0, 0, 0, 6))
+  report::reportStr(editor::getText())
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterEditorModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+
+  assert(g_test_log.size() == 4);
+  assert(g_test_log[0] == "true");
+  assert(g_test_log[1] == "hello, world");
+  assert(g_test_log[2] == "true");
+  assert(g_test_log[3] == " world"); // removed "hello," (cols 0..6), leaving the space before "world"
+}
+
+void test_umka_editor_module_insert_then_read_cursor_sees_live_position()
+{
+  // Proves cursor/selection reads are live (re-fetched from the real
+  // editor state each call), not a stale snapshot taken once per
+  // command: after insertText moves the cursor, getCursorLine/Col must
+  // reflect that new position within the same script invocation.
+  Buffer buf;
+  buf.Insert({0, 0}, "");
+  TestEditorFixture fx{&buf, {0, 0}, {0, 0}};
+  SetActiveTestEditor(fx);
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "editor.um"
+  "report.um"
+)
+
+fn run*() {
+  editor::insertText(0, 0, "hello")
+  report::reportInt(editor::getCursorLine())
+  report::reportInt(editor::getCursorCol())
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterEditorModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "0");
+  assert(g_test_log[1] == "5"); // cursor moved to just after "hello"
+}
+
+void test_umka_editor_module_replaces_selection()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "hello world");
+  // Selection covering "world" (cols 6..11).
+  TestEditorFixture fx{&buf, {0, 6}, {0, 11}};
+  SetActiveTestEditor(fx);
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "editor.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportBool(editor::replaceSelection("umka"))
+  report::reportStr(editor::getText())
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterEditorModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "true");
+  assert(g_test_log[1] == "hello umka");
+}
+
+void test_umka_editor_module_replace_selection_noop_without_selection()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "hello world");
+  TestEditorFixture fx{&buf, {0, 3}, {0, 3}}; // no selection (cursor_a == cursor_b)
+  SetActiveTestEditor(fx);
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "editor.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportBool(editor::replaceSelection("umka"))
+  report::reportStr(editor::getText())
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterEditorModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "false");
+  assert(g_test_log[1] == "hello world"); // unchanged
 }
 
 void test_umka_plugin_end_to_end_from_disk()
@@ -599,6 +780,10 @@ REGISTER_TEST(test_umka_host_api_commands_module);
 REGISTER_TEST(test_umka_editor_module_reads_buffer);
 REGISTER_TEST(test_umka_editor_module_reads_selection);
 REGISTER_TEST(test_umka_editor_module_degrades_with_no_active_buffer);
+REGISTER_TEST(test_umka_editor_module_inserts_and_removes_text);
+REGISTER_TEST(test_umka_editor_module_insert_then_read_cursor_sees_live_position);
+REGISTER_TEST(test_umka_editor_module_replaces_selection);
+REGISTER_TEST(test_umka_editor_module_replace_selection_noop_without_selection);
 REGISTER_TEST(test_umka_plugin_end_to_end_from_disk);
 REGISTER_TEST(test_umka_plugin_hot_reload_picks_up_new_code);
 REGISTER_TEST(test_umka_plugin_hot_reload_keeps_old_binding_on_bad_reload);

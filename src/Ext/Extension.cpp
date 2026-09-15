@@ -128,10 +128,23 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
           .default_shortcut = cmd.shortcut,
           .execute = [this, cid](CommandContext &ctx) {
             Editor *ed = this->get_active_editor ? this->get_active_editor(ctx.window) : nullptr;
-            UmkaHostApi::SetActiveBuffer(ed ? &ed->buffer : nullptr,
-                ed ? ed->cursor_a : BufferCurs{}, ed ? ed->cursor_b : BufferCurs{});
+            if (ed) {
+              UmkaHostApi::SetActiveEditor(&ed->buffer,
+                  [ed] { return ed->cursor_a; },
+                  [ed] { return ed->cursor_b; },
+                  [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
+                    std::vector<LspTextEdit> lsp_edits;
+                    lsp_edits.reserve(edits.size());
+                    for (auto &e : edits) {
+                      lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
+                    }
+                    ed->ApplyTextEdits(std::move(lsp_edits));
+                  });
+            } else {
+              UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+            }
             bool ok = this->ExecuteCommand(cid);
-            UmkaHostApi::SetActiveBuffer(nullptr, {}, {});
+            UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
             return ok;
           }
         });
