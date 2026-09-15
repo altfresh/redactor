@@ -1,88 +1,92 @@
 #include "UmkaRunner.hpp"
-#include <sstream>
 
-void UmkaRunner::RegisterAPI(const std::string &name, std::function<bool()> fn)
+UmkaRunner::~UmkaRunner()
 {
-  api_bindings[name] = std::move(fn);
+  if (umka) {
+    // umkaFree() segfaults if umkaCompile() was never called at all (a
+    // failed compile is fine — only *skipping* it is not), so guarantee
+    // it ran at least once, discarding the result, for any runner that
+    // was abandoned after Init() without ever reaching Compile().
+    if (!compile_attempted) umkaCompile(umka);
+    umkaFree(umka);
+  }
 }
 
-bool UmkaRunner::LoadScript(const std::string &source)
+bool UmkaRunner::Init(const std::string &file_name, const std::string &source)
 {
-  // Simple parser: finds `fn <name>() { ... }` blocks and extracts
-  // function-call-like lines (identifier followed by `()`) from the body.
-  std::istringstream stream(source);
-  std::string line;
-  std::string current_fn;
-  bool in_body = false;
-  int brace_depth = 0;
+  umka = umkaAlloc();
+  if (!umka) {
+    last_error = "umkaAlloc failed";
+    return false;
+  }
 
-  while (std::getline(stream, line)) {
-    // Trim leading whitespace
-    size_t start = line.find_first_not_of(" \t");
-    if (start == std::string::npos) continue;
-    std::string trimmed = line.substr(start);
+  bool ok = umkaInit(
+    umka, file_name.c_str(), source.c_str(),
+    /*stackSize=*/1024 * 1024, /*reserved=*/nullptr,
+    /*argc=*/0, /*argv=*/nullptr,
+    // Plugins run sandboxed: no real filesystem access and no loading of
+    // native "UMI" libraries. The only way a script can reach the outside
+    // world is through functions we explicitly bind with AddFunc.
+    /*fileSystemEnabled=*/false, /*implLibsEnabled=*/false,
+    /*warningCallback=*/nullptr);
 
-    if (!in_body) {
-      // Look for `fn <name>(`
-      if (trimmed.rfind("fn ", 0) == 0) {
-        size_t paren = trimmed.find('(');
-        if (paren != std::string::npos && paren > 3) {
-          current_fn = trimmed.substr(3, paren - 3);
-          // Trim trailing spaces from name
-          while (!current_fn.empty() && current_fn.back() == ' ')
-            current_fn.pop_back();
+  if (!ok) last_error = "umkaInit failed";
+  return ok;
+}
 
-          functions[current_fn] = {};
+bool UmkaRunner::AddModule(const std::string &module_file_name, const std::string &module_source)
+{
+  if (!umka) return false;
+  return umkaAddModule(umka, module_file_name.c_str(), module_source.c_str());
+}
 
-          // Check if opening brace is on this line
-          if (trimmed.find('{') != std::string::npos) {
-            in_body = true;
-            brace_depth = 1;
-          }
-        }
-      }
+bool UmkaRunner::AddFunc(const std::string &name, UmkaExternFunc fn)
+{
+  if (!umka) return false;
+  return umkaAddFunc(umka, name.c_str(), fn);
+}
+
+bool UmkaRunner::Compile()
+{
+  if (!umka) return false;
+
+  compile_attempted = true;
+  compiled = umkaCompile(umka);
+  if (!compiled) {
+    UmkaError *err = umkaGetError(umka);
+    if (err && err->msg) {
+      last_error = std::string(err->fileName ? err->fileName : "") +
+                   " (" + std::to_string(err->line) + "): " + err->msg;
     } else {
-      // Count braces
-      for (char c : trimmed) {
-        if (c == '{') brace_depth++;
-        else if (c == '}') brace_depth--;
-      }
-
-      if (brace_depth <= 0) {
-        in_body = false;
-        current_fn.clear();
-        continue;
-      }
-
-      // Extract function calls: lines that look like `identifier()`
-      size_t call_paren = trimmed.find("()");
-      if (call_paren != std::string::npos && call_paren > 0) {
-        // Extract identifier before ()
-        size_t id_start = call_paren;
-        while (id_start > 0 && (std::isalnum(trimmed[id_start - 1]) || trimmed[id_start - 1] == '_' || trimmed[id_start - 1] == '.'))
-          id_start--;
-        std::string call_name = trimmed.substr(id_start, call_paren - id_start);
-        if (!call_name.empty()) {
-          functions[current_fn].push_back(call_name);
-        }
-      }
+      last_error = "compile error";
     }
   }
+  return compiled;
+}
 
+bool UmkaRunner::CallEntry(const std::string &fn_name)
+{
+  if (!umka || !compiled) {
+    last_error = "script not compiled";
+    return false;
+  }
+
+  UmkaFuncContext ctx = {};
+  if (!umkaGetFunc(umka, nullptr, fn_name.c_str(), &ctx)) {
+    last_error = "function not found: " + fn_name;
+    return false;
+  }
+
+  int rc = umkaCall(umka, &ctx);
+  if (rc != 0) {
+    UmkaError *err = umkaGetError(umka);
+    last_error = (err && err->msg) ? err->msg : "runtime error";
+    return false;
+  }
   return true;
 }
 
-bool UmkaRunner::CallFunction(const std::string &name)
+bool UmkaRunner::IsAlive() const
 {
-  auto it = functions.find(name);
-  if (it == functions.end()) return false;
-
-  for (const auto &call : it->second) {
-    auto api_it = api_bindings.find(call);
-    if (api_it != api_bindings.end() && api_it->second) {
-      if (!api_it->second()) return false;
-    }
-    // Unknown API calls are silently ignored
-  }
-  return true;
+  return umka && umkaAlive(umka);
 }

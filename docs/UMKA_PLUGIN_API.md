@@ -1,221 +1,145 @@
-# Redactor IDE: Umka Plugin & Declarative UI API Reference
+# Redactor IDE: Umka Plugin API Reference
 
-Redactor provides an embedded **Umka** runtime for authoring type-safe, lightweight, and hot-reloadable plugins, custom commands, and interactive UI extensions.
+Redactor embeds a real **Umka** (https://github.com/vtereshkov/umka-lang)
+compiler and VM for authoring plugins and custom commands. A plugin's
+`.um` script is compiled and run by the actual Umka interpreter — full
+language support (variables, control flow, functions, structs, etc.), not
+a restricted subset.
+
+Each plugin script runs **sandboxed**: it cannot touch the real
+filesystem or load native libraries. The only way a script can affect
+Redactor or the outside world is through the host functions documented
+below.
 
 ---
 
-## 📁 1. Plugin Directory Structure
+## 1. Plugin Directory Structure
 
 Plugins are loaded automatically from:
 - **Global**: `~/.config/redactor/plugins/<plugin-name>/`
 - **Workspace**: `<workspace-root>/extensions/<plugin-name>/`
 
-### Minimal Plugin Layout:
+### Minimal Plugin Layout
+
 ```text
 my-awesome-plugin/
 ├── plugin.toml         # Plugin manifest and command declarations
-└── main.umka           # Main script entry point
+└── main.um             # Main script entry point (real Umka source — the
+                         # ".um" extension is required, it's what Redactor's
+                         # loader and syntax highlighting both key off)
 ```
 
-### Manifest Schema (`plugin.toml`):
+### Manifest Schema (`plugin.toml`)
+
 ```toml
 [plugin]
 name = "my-awesome-plugin"
 version = "1.0.0"
-description = "Adds custom code actions and interactive dialogs"
+description = "Adds a custom command"
 author = "Community"
-main = "main.umka"
+main = "main.um"
 
 [[commands]]
-id = "myplugin.openDialog"
-title = "My Plugin: Open Interactive Dialog"
+id = "myplugin.sayHello"
+title = "My Plugin: Say Hello"
 category = "My Plugin"
 shortcut = "Ctrl+Shift+U"
-entry = "open_dialog"
+entry = "sayHello"
+```
+
+`entry` names the Umka function this command calls. That function:
+- Must take **no parameters** and return **nothing** — this is the only
+  shape Redactor currently calls.
+- Must be **exported**, i.e. declared with a trailing `*` on its name
+  (`fn sayHello*() { ... }`) — Umka's convention for a publicly visible
+  top-level identifier.
+
+If `entry` is omitted, the command's `id` is used as the function name.
+
+---
+
+## 2. Host API: `commands.um`
+
+The only host module currently available to plugin scripts is
+`commands.um`, for logging and simple user-facing notifications:
+
+```umka
+import "commands.um"
+
+fn logMessage*(message: str)
+fn notifyInfo*(title: str, message: str)
+fn notifyWarning*(title: str, message: str)
+fn notifyError*(title: str, message: str)
+```
+
+| Function | Description |
+| :--- | :--- |
+| `commands::logMessage(message)` | Writes a line to Redactor's Doctor log panel. |
+| `commands::notifyInfo(title, message)` | Logs an info-level entry. |
+| `commands::notifyWarning(title, message)` | Logs a warning-level entry. |
+| `commands::notifyError(title, message)` | Logs an error-level entry. |
+
+There is currently no dedicated toast/popup UI for plugin notifications —
+these surface in the Doctor log panel.
+
+---
+
+## 3. Complete Example: Hello World Plugin
+
+`extensions/hello-world/plugin.toml`:
+
+```toml
+[plugin]
+name = "hello-world"
+version = "1.0.0"
+description = "Minimal working example"
+author = "Community"
+main = "main.um"
 
 [[commands]]
-id = "myplugin.sortLines"
-title = "My Plugin: Sort Selected Lines"
-category = "My Plugin"
-shortcut = "Alt+S"
-entry = "sort_selection"
+id = "helloWorld.sayHello"
+title = "Hello World: Say Hello"
+category = "Hello World"
+entry = "sayHello"
 ```
 
----
-
-## 🎨 2. Declarative UI Module (`import "ui"`)
-
-The `ui` module provides type-safe constructors for building immediate-mode layouts without writing low-level drawing code.
-
-### 2.1 Container Widgets
-
-#### `ui.Row(children: []ui.Widget, opts: ui.Style = {}): ui.Widget`
-Arranges child widgets horizontally from left to right.
-```umka
-ui.Row({
-    padding_x: 8,
-    padding_y: 4,
-    align_y: ui.AlignCenter,
-    background: 0x1f2335FF,
-    children: [
-        ui.Icon("sparkle", 0x7aa2f7FF, 16),
-        ui.Gap(8, 0),
-        ui.Text("AI Code Assistant", 0xc0caf5FF)
-    ]
-})
-```
-
-#### `ui.Column(children: []ui.Widget, opts: ui.Style = {}): ui.Widget`
-Arranges child widgets vertically from top to bottom.
-
-#### `ui.Modal(id: str, children: []ui.Widget, opts: ui.Style = {}): ui.Widget`
-Creates a floating centered modal dialog card with shadow elevation.
-
----
-
-### 2.2 Interactive & Leaf Widgets
-
-| Function | Description | Example |
-| :--- | :--- | :--- |
-| `ui.Button(id, label, on_click, opts)` | Clickable button with hover states | `ui.Button("btn_run", "Run", fn(id: str, val: str) { ... })` |
-| `ui.Text(content, color, font)` | Static formatted text label | `ui.Text("Status: OK", 0x73dacaFF, "font.ui")` |
-| `ui.TextInput(id, placeholder, value, on_change)` | Text input field with placeholder | `ui.TextInput("query", "Search symbol...", "", on_search)` |
-| `ui.Icon(name, color, size)` | Vector icon from Redactor icon pack | `ui.Icon("activity_git", 0x7aa2f7FF, 18)` |
-| `ui.Gap(width, height)` | Fixed pixel spacing spacer | `ui.Gap(0, 16)` (Vertical gap of 16px) |
-| `ui.Spacer(flex = 1.0)` | Elastic spring taking remaining space | `ui.Spacer(1.0)` (Pushes following elements to the right) |
-
----
-
-### 2.3 Style Properties (`ui.Style`)
+`extensions/hello-world/main.um`:
 
 ```umka
-type Style = struct {
-    width:            ui.Dimension      // ui.Auto(), ui.Px(100), ui.Percent(1.0)
-    height:           ui.Dimension      // ui.Auto(), ui.Px(32),  ui.Percent(1.0)
-    padding_x:        real32            // Horizontal padding in pixels
-    padding_y:        real32            // Vertical padding in pixels
-    align_x:          real32            // Alignment: 0.0 (Left), 0.5 (Center), 1.0 (Right)
-    align_y:          real32            // Alignment: 0.0 (Top),  0.5 (Center), 1.0 (Bottom)
-    background:       uint32            // RGBA hex color (e.g. 0x24283bFF)
-    border:           uint32            // RGBA hex color (e.g. 0x7aa2f7FF)
-    text_color:       uint32            // Text color (default: 0xFFFFFFFF)
-    font:             str               // "font.ui" or "font.code"
-    font_size:        real32            // Font size in points
+import "commands.um"
+
+fn shout(s: str): str {
+  return s + "!!!"
+}
+
+fn sayHello*() {
+  commands::logMessage(shout("hello from a real Umka plugin"))
+  commands::notifyInfo("Hello World", "Command ran successfully")
 }
 ```
 
 ---
 
-## 💻 3. Editor API Module (`import "editor"`)
+## 4. Reloading Changes
 
-The `editor` module allows plugins to inspect and manipulate text buffers, selections, and cursors.
-
-```umka
-// Read & Write
-fn get_text(): str
-fn get_line(line_index: int): str
-fn insert(line: int, col: int, text: str)
-fn remove(from_line: int, from_col: int, to_line: int, to_col: int)
-
-// Cursors & Selections
-type Position = struct { line: int, col: int }
-type Selection = struct { start: Position, end: Position }
-
-fn get_cursor(): Position
-fn set_cursor(pos: Position)
-fn get_selection(): Selection
-fn has_selection(): bool
-
-// Diffs & Formatting
-fn apply_diff(diff_text: str)
-fn format_document()
-```
+Redactor polls loaded plugins' `.um` files roughly once a second
+(`ExtHost::PollForChanges()`, called from `SDL_AppIterate`) and
+recompiles and rebinds a plugin's commands when its file's mtime changes
+— no restart needed. If the edited script fails to compile, the reload
+is skipped and the previously working version keeps running; check the
+Doctor log panel for the compile error.
 
 ---
 
-## ⚡ 4. Command & Notification Module (`import "commands"`)
+## 5. Not Yet Implemented
 
-```umka
-// Dynamic Command Registration
-fn register(id: str, title: str, category: str, shortcut: str, callback: fn())
-fn execute(id: str): bool
+The following are **not available yet** — do not build a plugin that
+depends on them:
 
-// UI Notifications
-fn notify_info(title: str, message: str)
-fn notify_warning(title: str, message: str)
-fn notify_error(title: str, message: str)
-```
+- **`editor` module** (reading/writing the open buffer, cursor,
+  selection). No plugin API currently has access to the active editor at
+  all.
+- **`ui` module / declarative dialogs** (`ui.Row`, `ui.Modal`,
+  `ui.Button`, etc.). There is no Umka-facing widget API.
 
----
-
-## 🚀 5. Complete Example: Interactive Line Sorter Plugin
-
-`extensions/line-sorter/main.umka`:
-```umka
-import (
-    "ui"
-    "editor"
-    "commands"
-)
-
-// Command entry point declared in plugin.toml
-fn sort_selection() {
-    if !editor.has_selection() {
-        commands.notify_warning("Line Sorter", "Please select lines to sort.")
-        return
-    }
-
-    sel := editor.get_selection()
-    lines := editor.get_text_range(sel.start, sel.end)
-    
-    // Sort lines alphabetically
-    sorted := sort_string_lines(lines)
-    
-    // Replace selected range
-    editor.remove(sel.start.line, sel.start.col, sel.end.line, sel.end.col)
-    editor.insert(sel.start.line, sel.start.col, sorted)
-    
-    commands.notify_info("Line Sorter", "Lines sorted successfully!")
-}
-
-// Interactive Dialog Example
-fn open_sort_dialog(): ui.Widget {
-    return ui.Modal("sort_dialog", {
-        width: ui.Px(400),
-        background: 0x24283bFF,
-        border: 0x7aa2f7FF,
-        children: [
-            ui.Row({
-                padding_x: 12, padding_y: 8,
-                children: [
-                    ui.Icon("sparkle", 0x7aa2f7FF, 16),
-                    ui.Gap(8, 0),
-                    ui.Text("Sort Options", 0xc0caf5FF)
-                ]
-            }),
-            ui.Gap(0, 12),
-            ui.Row({
-                padding_x: 12,
-                children: [
-                    ui.Button("btn_asc", "A -> Z (Ascending)", fn(id: str, val: str) {
-                        sort_selection_asc()
-                    }),
-                    ui.Gap(8, 0),
-                    ui.Button("btn_desc", "Z -> A (Descending)", fn(id: str, val: str) {
-                        sort_selection_desc()
-                    })
-                ]
-            })
-        ]
-    })
-}
-```
-
----
-
-## 🔄 6. Hot-Reloading Workflow
-
-During plugin development:
-1. Edit your `.umka` script in Redactor.
-2. Save the file (<kbd>Ctrl+S</kbd>).
-3. Redactor automatically reloads and re-binds your plugin within **5 milliseconds** without restarting the editor or losing open tabs.
+Both are planned; this document will be updated as they land.

@@ -50,6 +50,9 @@ struct RedactorApp
   // Autosave tracking (global)
   Uint64 last_autosave_time = 0;
 
+  // Plugin hot-reload polling (global) — see ExtHost::PollForChanges
+  Uint64 last_plugin_poll_time = 0;
+
   // Constructor
   RedactorApp(std::span<char*> args);
   ~RedactorApp();

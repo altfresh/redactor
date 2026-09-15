@@ -1,5 +1,6 @@
 #include "Extension.hpp"
 #include "UmkaRunner.hpp"
+#include "UmkaHostApi.hpp"
 #include "Basics/FS.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Redactor/CommandRegistry.hpp"
@@ -159,16 +160,22 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       auto script_content = FS::ReadRawFileString(script_path);
       if (script_content) {
         auto runner = std::make_shared<UmkaRunner>();
-        runner->RegisterAPI("log", []() {
-          Doctor::LogInfo("[UmkaPlugin] called log");
-          return true;
-        });
-        runner->LoadScript(*script_content);
-        for (const auto &cmd : manifest->commands) {
-          std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
-          this->script_bindings[cmd.id] = [runner, entry_fn]() {
-            return runner->CallFunction(entry_fn);
-          };
+        if (runner->Init(manifest->main_script, *script_content) &&
+            UmkaHostApi::RegisterCommandsModule(*runner) &&
+            runner->Compile()) {
+          for (const auto &cmd : manifest->commands) {
+            std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
+            std::string pname = manifest->name;
+            this->script_bindings[cmd.id] = [runner, entry_fn, pname]() {
+              bool ok = runner->CallEntry(entry_fn);
+              if (!ok) Doctor::LogError("Umka plugin '%s' entry '%s' failed: %s",
+                  pname.c_str(), entry_fn.c_str(), runner->last_error.c_str());
+              return ok;
+            };
+          }
+        } else {
+          Doctor::LogError("Failed to load Umka plugin '%s': %s",
+              manifest->name.c_str(), runner->last_error.c_str());
         }
       }
     }
@@ -209,19 +216,22 @@ void ExtHost::PollForChanges()
         auto script_content = FS::ReadRawFileString(script_path);
         if (script_content) {
           auto runner = std::make_shared<UmkaRunner>();
-          runner->RegisterAPI("log", []() {
-            Doctor::LogInfo("[UmkaPlugin] called log");
-            return true;
-          });
-          if (runner->LoadScript(*script_content)) {
+          if (runner->Init(ext.manifest.main_script, *script_content) &&
+              UmkaHostApi::RegisterCommandsModule(*runner) &&
+              runner->Compile()) {
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
-              this->script_bindings[cmd.id] = [runner, entry_fn]() {
-                return runner->CallFunction(entry_fn);
+              std::string pname = ext.manifest.name;
+              this->script_bindings[cmd.id] = [runner, entry_fn, pname]() {
+                bool ok = runner->CallEntry(entry_fn);
+                if (!ok) Doctor::LogError("Umka plugin '%s' entry '%s' failed: %s",
+                    pname.c_str(), entry_fn.c_str(), runner->last_error.c_str());
+                return ok;
               };
             }
           } else {
-             Doctor::LogError("Failed to parse updated Umka plugin: %s", ext.manifest.name.c_str());
+             Doctor::LogError("Failed to reload Umka plugin '%s': %s",
+                 ext.manifest.name.c_str(), runner->last_error.c_str());
           }
         }
       }

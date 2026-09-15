@@ -34,3 +34,6 @@
 [submodule "vendored/md4c"]
 	path = vendored/md4c
 	url = https://github.com/mity/md4c.git
+[submodule "vendored/umka"]
+	path = vendored/umka
+	url = https://github.com/vtereshkov/umka-lang.git

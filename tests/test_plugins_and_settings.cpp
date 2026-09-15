@@ -2,11 +2,14 @@
 #include "Ext/Extension.hpp"
 #include "Ext/WasmRunner.hpp"
 #include "Ext/UmkaRunner.hpp"
+#include "Ext/UmkaHostApi.hpp"
 #include "Redactor/Config.hpp"
 #include "Redactor/CommandRegistry.hpp"
 #include <cassert>
 #include <string>
 #include <vector>
+#include <fstream>
+#include <filesystem>
 
 void test_plugin_manifest_parsing()
 {
@@ -194,50 +197,256 @@ void test_wasm_runner_lifecycle()
 }
 REGISTER_TEST(test_wasm_runner_lifecycle);
 
-void test_umka_runner_script_execution()
+// UmkaRunner wraps the real, vendored Umka compiler/VM (vendored/umka) —
+// these tests compile and run genuine Umka source (variables, control
+// flow, string building), not a text-matching stub.
+
+namespace {
+int g_test_last_report = -1;
+void TestReport(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  g_test_last_report = (int)umkaGetParam(params, 0)->intVal;
+}
+} // namespace
+
+void test_umka_runner_compiles_and_runs_real_code()
 {
   UmkaRunner runner;
 
-  bool log_called = false;
-  bool save_called = false;
-
-  runner.RegisterAPI("log", [&log_called]() {
-    log_called = true;
-    return true;
-  });
-  runner.RegisterAPI("save", [&save_called]() {
-    save_called = true;
-    return true;
-  });
-
+  // Sums 1..10 via a real loop and reports the result through a bound
+  // host function — a plain string-matching stub (the old implementation)
+  // could not have produced the correct value 55 here.
   std::string script = R"(
-fn greet() {
-  log()
+import "report.um"
+
+fn sum(n: int): int {
+  total := 0
+  for i := 1; i <= n; i++ {
+    total += i
+  }
+  return total
 }
 
-fn do_save() {
-  log()
-  save()
+fn compute*() {
+  report::report(sum(10))
 }
 )";
 
-  assert(runner.LoadScript(script));
+  assert(runner.Init("main.um", script));
+  assert(runner.AddModule("report.um", "fn report*(n: int)\n"));
+  assert(runner.AddFunc("report", &TestReport));
+  assert(runner.Compile());
 
-  // Call greet — should invoke log
-  assert(runner.CallFunction("greet"));
-  assert(log_called);
-  assert(!save_called);
-
-  // Call do_save — should invoke log and save
-  log_called = false;
-  assert(runner.CallFunction("do_save"));
-  assert(log_called);
-  assert(save_called);
-
-  // Call non-existent function should return false
-  assert(!runner.CallFunction("nonexistent"));
+  g_test_last_report = -1;
+  assert(runner.CallEntry("compute"));
+  assert(g_test_last_report == 55);
 }
-REGISTER_TEST(test_umka_runner_script_execution);
+
+void test_umka_runner_reports_compile_errors()
+{
+  UmkaRunner runner;
+  // Deliberately invalid: undeclared identifier.
+  std::string script = "fn broken*() { doesNotExist() }\n";
+
+  assert(runner.Init("main.um", script));
+  assert(!runner.Compile());
+  assert(!runner.last_error.empty());
+}
+
+void test_umka_runner_reports_missing_entry()
+{
+  UmkaRunner runner;
+  std::string script = "fn actualEntry*() {}\n";
+
+  assert(runner.Init("main.um", script));
+  assert(runner.Compile());
+  assert(!runner.CallEntry("doesNotExist"));
+  assert(!runner.last_error.empty());
+}
+
+void test_umka_host_api_commands_module()
+{
+  UmkaRunner runner;
+  std::string script = R"(
+import "commands.um"
+
+fn run*() {
+  commands::logMessage("hello from a real Umka plugin")
+  commands::notifyInfo("Test", "info message")
+  commands::notifyWarning("Test", "warning message")
+  commands::notifyError("Test", "error message")
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterCommandsModule(runner));
+  assert(runner.Compile());
+  assert(runner.CallEntry("run"));
+}
+
+void test_umka_plugin_end_to_end_from_disk()
+{
+  // Exercises the real path a plugin author goes through: a plugin.toml +
+  // .um file on disk, discovered by ExtHost::LoadDirectory, compiled by
+  // the real Umka interpreter, and invoked through ExtHost::ExecuteCommand
+  // — not just UmkaRunner in isolation.
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_umka_plugin";
+  std::filesystem::path plugin_dir = root / "line-sorter";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(plugin_dir);
+
+  {
+    std::ofstream toml(plugin_dir / "plugin.toml");
+    toml <<
+      "[plugin]\n"
+      "name = \"line-sorter\"\n"
+      "version = \"1.0.0\"\n"
+      "main = \"main.um\"\n\n"
+      "[[commands]]\n"
+      "id = \"linesorter.sayHello\"\n"
+      "title = \"Say Hello\"\n"
+      "entry = \"sayHello\"\n";
+  }
+  {
+    std::ofstream script(plugin_dir / "main.um");
+    script <<
+      "import \"commands.um\"\n\n"
+      "fn shout(s: str): str {\n"
+      "  return s + \"!!!\"\n"
+      "}\n\n"
+      "fn sayHello*() {\n"
+      "  commands::logMessage(shout(\"hello from disk\"))\n"
+      "}\n";
+  }
+
+  ExtHost host;
+  host.LoadDirectory(root.string());
+
+  assert(host.extensions.size() == 1);
+  assert(host.extensions[0].name == "line-sorter");
+  assert(host.ExecuteCommand("linesorter.sayHello"));
+
+  std::filesystem::remove_all(root);
+}
+
+void test_umka_plugin_hot_reload_picks_up_new_code()
+{
+  // Proves ExtHost::PollForChanges() (now wired into the app's main loop
+  // in SDL_AppIterate) actually recompiles and rebinds a changed .um file
+  // rather than just detecting the change. v1's entry trivially succeeds;
+  // v2's entry deliberately panics (out-of-bounds array write) — a real
+  // Umka runtime error, so ExecuteCommand's return value only flips to
+  // false if the interpreter genuinely re-ran the new source.
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_umka_hot_reload";
+  std::filesystem::path plugin_dir = root / "reload-me";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(plugin_dir);
+
+  auto write_manifest = [&] {
+    std::ofstream toml(plugin_dir / "plugin.toml");
+    toml <<
+      "[plugin]\n"
+      "name = \"reload-me\"\n"
+      "version = \"1.0.0\"\n"
+      "main = \"main.um\"\n\n"
+      "[[commands]]\n"
+      "id = \"reloadMe.run\"\n"
+      "title = \"Run\"\n"
+      "entry = \"run\"\n";
+  };
+  auto write_script = [&](const char *body, int future_seconds) {
+    std::filesystem::path script_path = plugin_dir / "main.um";
+    { std::ofstream script(script_path); script << body; }
+    // Force a later mtime regardless of filesystem timestamp resolution,
+    // so PollForChanges (which compares mtimes) reliably sees the change
+    // even if this test runs faster than the clock's granularity.
+    std::filesystem::last_write_time(script_path,
+      std::filesystem::file_time_type::clock::now() + std::chrono::seconds(future_seconds));
+  };
+
+  write_manifest();
+  write_script("fn run*() {}\n", /*future_seconds=*/0);
+
+  ExtHost host;
+  host.LoadDirectory(root.string());
+  assert(host.ExecuteCommand("reloadMe.run"));
+
+  write_script(
+    "fn run*() {\n"
+    "  var arr: [3]int\n"
+    "  i := 10\n"
+    "  arr[i] = 1\n"
+    "}\n",
+    /*future_seconds=*/2);
+
+  host.PollForChanges();
+  assert(!host.ExecuteCommand("reloadMe.run"));
+
+  std::filesystem::remove_all(root);
+}
+
+void test_umka_plugin_hot_reload_keeps_old_binding_on_bad_reload()
+{
+  // A reload that fails to compile must not break the still-working
+  // previously-loaded command — ExtHost::PollForChanges only replaces
+  // script_bindings on success (see Extension.cpp), so the old closure
+  // (and the Umka instance it captured) should keep serving calls.
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_umka_hot_reload_bad";
+  std::filesystem::path plugin_dir = root / "reload-me";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(plugin_dir);
+
+  {
+    std::ofstream toml(plugin_dir / "plugin.toml");
+    toml <<
+      "[plugin]\n"
+      "name = \"reload-me\"\n"
+      "version = \"1.0.0\"\n"
+      "main = \"main.um\"\n\n"
+      "[[commands]]\n"
+      "id = \"reloadMe.run\"\n"
+      "title = \"Run\"\n"
+      "entry = \"run\"\n";
+  }
+  std::filesystem::path script_path = plugin_dir / "main.um";
+  {
+    std::ofstream script(script_path);
+    script << "fn run*() {}\n";
+  }
+
+  ExtHost host;
+  host.LoadDirectory(root.string());
+  assert(host.ExecuteCommand("reloadMe.run"));
+
+  {
+    std::ofstream script(script_path);
+    script << "fn run*() { thisIdentifierDoesNotExist() }\n";
+  }
+  std::filesystem::last_write_time(script_path,
+    std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
+
+  host.PollForChanges();
+  // Still bound to the old, working version.
+  assert(host.ExecuteCommand("reloadMe.run"));
+
+  std::filesystem::remove_all(root);
+}
+
+void test_umka_runner_call_before_compile_fails()
+{
+  UmkaRunner runner;
+  assert(runner.Init("main.um", "fn f*() {}\n"));
+  // Compile() was never called.
+  assert(!runner.CallEntry("f"));
+}
+REGISTER_TEST(test_umka_runner_compiles_and_runs_real_code);
+REGISTER_TEST(test_umka_runner_reports_compile_errors);
+REGISTER_TEST(test_umka_runner_reports_missing_entry);
+REGISTER_TEST(test_umka_host_api_commands_module);
+REGISTER_TEST(test_umka_plugin_end_to_end_from_disk);
+REGISTER_TEST(test_umka_plugin_hot_reload_picks_up_new_code);
+REGISTER_TEST(test_umka_plugin_hot_reload_keeps_old_binding_on_bad_reload);
+REGISTER_TEST(test_umka_runner_call_before_compile_fails);
 
 void test_keybinding_override_persistence()
 {

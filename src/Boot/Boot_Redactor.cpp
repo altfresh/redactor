@@ -120,6 +120,15 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     return SDL_APP_SUCCESS;
   }
 
+  // Reload plugin scripts whose files changed on disk. Throttled — this
+  // runs once per frame otherwise, and a plugin's mtime doesn't need
+  // checking that often.
+  Uint64 now = SDL_GetTicks();
+  if (now - app->last_plugin_poll_time > 1000) {
+    app->ext_host.PollForChanges();
+    app->last_plugin_poll_time = now;
+  }
+
   // Iterate by index — Frame() may call CreateWindow() which push_back's
   // to the vector, invalidating range-for iterators. Index-based loop is
   // safe because we re-index into the (possibly reallocated) vector.

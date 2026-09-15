@@ -148,6 +148,37 @@ target_include_directories(tree-sitter PRIVATE
   vendored/tree-sitter/lib/include
   vendored/tree-sitter/lib/src)
 
+# Umka (https://github.com/vtereshkov/umka-lang) ships no CMake build of
+# its own, so — like the tree-sitter grammars below — its sources are
+# built directly here. src/umka.c (the standalone CLI's main()) is
+# intentionally excluded: Redactor embeds the interpreter/compiler itself
+# via umka_api.h (see src/Ext/UmkaRunner.cpp and src/Ext/UmkaHostApi.cpp).
+add_library(umka STATIC
+  vendored/umka/src/umka_api.c
+  vendored/umka/src/umka_common.c
+  vendored/umka/src/umka_compiler.c
+  vendored/umka/src/umka_const.c
+  vendored/umka/src/umka_decl.c
+  vendored/umka/src/umka_expr.c
+  vendored/umka/src/umka_gen.c
+  vendored/umka/src/umka_ident.c
+  vendored/umka/src/umka_lexer.c
+  vendored/umka/src/umka_runtime.c
+  vendored/umka/src/umka_stmt.c
+  vendored/umka/src/umka_types.c
+  vendored/umka/src/umka_vm.c)
+target_include_directories(umka PRIVATE vendored/umka/src)
+# Avoids dllexport/dllimport decorations — the interpreter is linked
+# straight into Redactor rather than built as a shared library. PUBLIC so
+# it also applies when Ext/UmkaRunner.hpp includes umka_api.h elsewhere.
+target_compile_definitions(umka PUBLIC UMKA_STATIC)
+if(UNIX)
+  target_link_libraries(umka PRIVATE m)
+endif()
+if(UNIX AND NOT APPLE)
+  target_link_libraries(umka PRIVATE dl)
+endif()
+
 add_library(tree-sitter-html STATIC
   vendored/tree-sitter-html/src/parser.c
   vendored/tree-sitter-html/src/scanner.c)
@@ -258,6 +289,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/tree-sitter/lib/include
   vendored/xdiff
   vendored/sqlite
+  vendored/umka/src
 )
 if(ONNXRUNTIME_FOUND)
   target_include_directories(${PROJECT_NAME} PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
@@ -312,12 +344,12 @@ else()
 endif()
 
 if(EMSCRIPTEN)
-  set(COMMON_LIBRARIES m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3)
+  set(COMMON_LIBRARIES m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 ixwebsocket md4c)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -326,7 +358,7 @@ elseif(WIN32)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 ixwebsocket md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 
@@ -376,6 +408,7 @@ add_executable(unit_tests
   src/Ext/UmkaExtension.cpp
   src/Ext/WasmRunner.cpp
   src/Ext/UmkaRunner.cpp
+  src/Ext/UmkaHostApi.cpp
   src/Ext/SqlExtension.cpp
   src/Gfx/Graphics.cpp
   src/Gfx/ResourcePack.cpp
@@ -428,6 +461,7 @@ target_include_directories(unit_tests PRIVATE
   vendored/xdiff
   vendored/sqlite
   vendored/wasm3/source
+  vendored/umka/src
 )
 if(ONNXRUNTIME_FOUND)
   target_include_directories(unit_tests PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
