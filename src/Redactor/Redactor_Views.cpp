@@ -1242,103 +1242,28 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           OpenFolderDialog(window);
         }
 
-        IZ tab_closed=-1;
-        {
-          TabView tab_view{ui, &window.app->hl};
+        window.tab_drag.drop_zones.clear();
 
-          // Get active editor index from dock tree (per-window)
-          DockNode *active_leaf = window.dock.GetActiveLeaf();
-          int active_editor_index = active_leaf ? active_leaf->editor_index : -1;
-
-          // Collect drop zones for tab drag reordering
-          window.tab_drag.drop_zones.clear();
-
-          for (int tab_pos = 0; tab_pos < (int)window.open_tabs.size(); tab_pos++) {
-            int editor_index = window.open_tabs[tab_pos];
-            if (editor_index < 0 || editor_index >= (int)window.app->editor_controller.editors.size()) continue;
-            auto &editor = window.app->editor_controller.editors[editor_index];
-
-            std::string title = "<scratch>";
-            FileIconInfo icon_info = {"img.icons.open_empty", 0xAAAAAAFF};
-            if (editor->is_home) {
-              title = "Home";
-              icon_info = {"img.logo", 0xFFFFFFFF};
-            } else if (editor->is_settings) {
-              title = "Settings";
-              icon_info = {"img.icons.settings", 0xFFFFFFFF};
-            } else if (editor->is_keybindings) {
-              title = "Keybindings";
-              icon_info = {"img.icons.expand", 0xFFFFFFFF};
-            } else if (editor->is_diff) {
-              title = editor->file_target.filename;
-              icon_info = {"img.icons.git", 0x88CCFFFF};
-            } else if (editor->file_target.is_file) {
-              title = FS::GetFileName(editor->file_target.filename);
-              icon_info = GetFileIcon(title, false, false);
-            } else if (!editor->file_target.filename.empty()) {
-              title = editor->file_target.filename;
-            }
-            if (editor->is_dirty) {
-              title += "*";
-            }
-
-            bool is_selected = (editor_index == active_editor_index);
-            auto action = tab_view.Put(title, is_selected, icon_info.icon_id, icon_info.color);
-
-            // Record drop zone from previous frame's layout
-            FocusElement *fe = window.focus.Get(tab_view.last_hash);
-            if (fe) {
-              F32 cx = fe->rect.x + fe->rect.w * 0.5f;
-              window.tab_drag.drop_zones.push_back({editor_index, cx, tab_view.last_hash});
-            }
-
-            switch (action) {
-              case TabView::Action::SELECT:
-                if (active_leaf && !window.tab_drag.dragging) {
-                  active_leaf->editor_index = editor_index;
-                }
-                break;
-              case TabView::Action::CLOSE:
-                if (!window.tab_drag.dragging) {
-                  tab_closed=editor_index;
-                }
-                break;
-              case TabView::Action::DRAG_BEGIN:
-                if (!window.tab_drag.dragging && !window.tab_drag.pending) {
-                  window.tab_drag.pending = true;
-                  window.tab_drag.editor_index = editor_index;
-                  window.tab_drag.source_position = tab_pos;
-                  window.tab_drag.start_x = (F32)window.focus.mouse_x;
-                  window.tab_drag.start_y = (F32)window.focus.mouse_y;
-                  window.tab_drag.title = title;
-                }
-                break;
-              default:
-                break;
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+          
+          // Tab drag threshold check — use SDL state since focus.mouse_down
+          // is cleared every frame by FocusManager::Clear()
+          if (window.tab_drag.pending) {
+            bool mouse_held = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
+            if (mouse_held) {
+              F32 dx = (F32)window.focus.mouse_x - window.tab_drag.start_x;
+              F32 dy = (F32)window.focus.mouse_y - window.tab_drag.start_y;
+              if (dx*dx + dy*dy > 25.0f) {
+                window.tab_drag.dragging = true;
+                window.tab_drag.pending = false;
+                SDL_CaptureMouse(true);
+              }
+            } else {
+              window.tab_drag = {};
             }
           }
-        }
-
-        // Tab drag threshold check — use SDL state since focus.mouse_down
-        // is cleared every frame by FocusManager::Clear()
-        if (window.tab_drag.pending) {
-          bool mouse_held = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
-          if (mouse_held) {
-            F32 dx = (F32)window.focus.mouse_x - window.tab_drag.start_x;
-            F32 dy = (F32)window.focus.mouse_y - window.tab_drag.start_y;
-            if (dx*dx + dy*dy > 25.0f) {
-              window.tab_drag.dragging = true;
-              window.tab_drag.pending = false;
-              SDL_CaptureMouse(true);
-            }
-          } else {
-            window.tab_drag = {};
-          }
-        }
-
-        if (tab_closed != -1) {
-          CloseTab(window, tab_closed);
-        }
+        ui.End();
 
         ui.BeginRow();
           ui.SetPadding(10, 10);
@@ -2703,29 +2628,120 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
   ui.End();
 }
 
+static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
+{
+  if (!leaf) return;
+
+  ui.BeginRow();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetAlign(0.0f, 0.5f);
+    
+    Rgba border_c = window.app->hl.GetOr(window.app->hl.Map("editor.gutter.border"), {0x444444FF}).color;
+    ui.SetBorder(0, border_c, 0, border_c);
+
+    TabView tab_view{ui, &window.app->hl};
+
+    int active_editor_index = leaf->editor_index;
+    IZ tab_closed = -1;
+
+    for (int tab_pos = 0; tab_pos < (int)leaf->tabs.size(); tab_pos++) {
+      int editor_index = leaf->tabs[tab_pos];
+      if (editor_index < 0 || editor_index >= (int)window.app->editor_controller.editors.size()) continue;
+      auto &editor = window.app->editor_controller.editors[editor_index];
+
+      std::string title = "<scratch>";
+      FileIconInfo icon_info = {"img.icons.open_empty", 0xAAAAAAFF};
+      if (editor->is_home) {
+        title = "Home";
+        icon_info = {"img.logo", 0xFFFFFFFF};
+      } else if (editor->is_settings) {
+        title = "Settings";
+        icon_info = {"img.icons.settings", 0xFFFFFFFF};
+      } else if (editor->is_keybindings) {
+        title = "Keybindings";
+        icon_info = {"img.icons.expand", 0xFFFFFFFF};
+      } else if (editor->is_diff) {
+        title = editor->file_target.filename;
+        icon_info = {"img.icons.git", 0x88CCFFFF};
+      } else if (editor->file_target.is_file) {
+        title = FS::GetFileName(editor->file_target.filename);
+        icon_info = GetFileIcon(title, false, false);
+      } else if (!editor->file_target.filename.empty()) {
+        title = editor->file_target.filename;
+      }
+      if (editor->is_dirty) {
+        title += "*";
+      }
+
+      bool is_selected = (editor_index == active_editor_index);
+      auto action = tab_view.Put(title, is_selected, icon_info.icon_id, icon_info.color);
+
+      // Record drop zone for drag reordering
+      FocusElement *fe = window.focus.Get(tab_view.last_hash);
+      if (fe) {
+        F32 cx = fe->rect.x + fe->rect.w * 0.5f;
+        window.tab_drag.drop_zones.push_back({editor_index, cx, tab_view.last_hash, leaf->id});
+      }
+
+      switch (action) {
+        case TabView::Action::SELECT:
+          if (!window.tab_drag.dragging) {
+            window.dock.SelectTab(leaf->id, tab_pos);
+          }
+          break;
+        case TabView::Action::CLOSE:
+          if (!window.tab_drag.dragging) {
+            tab_closed = tab_pos;
+          }
+          break;
+        case TabView::Action::DRAG_BEGIN:
+          if (!window.tab_drag.dragging && !window.tab_drag.pending) {
+            window.tab_drag.pending = true;
+            window.tab_drag.editor_index = editor_index;
+            window.tab_drag.source_position = tab_pos;
+            window.tab_drag.source_leaf_id = leaf->id;
+            window.tab_drag.start_x = (F32)window.focus.mouse_x;
+            window.tab_drag.start_y = (F32)window.focus.mouse_y;
+            window.tab_drag.title = title;
+          }
+          break;
+        default:
+          break;
+      }
+    }
+
+    if (tab_closed != -1) {
+      window.dock.CloseTab(leaf->id, tab_closed);
+    }
+  ui.End();
+}
+
 void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
 {
   if (!node) return;
 
   if (node->IsLeaf()) {
-    std::string leaf_id = "editor_" + std::to_string(node->id);
-    ui.BeginRow();
-      ui.SetID(leaf_id);
+    ui.BeginColumn();
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-      ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
+      
+      PutPaneTabBar(window, ui, node);
+      
+      std::string leaf_id = "editor_" + std::to_string(node->id);
+      ui.BeginRow();
+        ui.SetID(leaf_id);
+        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+        ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
 
-      // If unsplit (root is a leaf), use open_tabs front; otherwise -1 means empty/home
-      int ei = node->editor_index >= 0
-        ? node->editor_index
-        : (window.dock.root.get() == node && !window.open_tabs.empty() ? window.open_tabs.front() : -1);
-      Editor *editor = window.app->editor_controller.GetEditorAt(ei);
-      if (!editor || (editor->is_home)) {
-        window.home_view.Draw(window, ui);
-      } else if (editor->is_settings) {
-        window.settings_view.Draw(window, ui);
-      } else if (editor->is_keybindings) {
-        window.keybindings_view.Draw(window, ui);
-      }
+        int ei = node->editor_index;
+        Editor *editor = window.app->editor_controller.GetEditorAt(ei);
+        if (!editor || (editor->is_home)) {
+          window.home_view.Draw(window, ui);
+        } else if (editor->is_settings) {
+          window.settings_view.Draw(window, ui);
+        } else if (editor->is_keybindings) {
+          window.keybindings_view.Draw(window, ui);
+        }
+      ui.End();
     ui.End();
     return;
   }

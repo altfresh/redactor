@@ -1004,9 +1004,10 @@ void RegisterWindowCommands(RedactorApp &app)
       int editor_index = leaf->editor_index;
 
       // Remove from source
-      auto &tabs = window->open_tabs;
-      tabs.erase(std::remove(tabs.begin(), tabs.end(), editor_index), tabs.end());
-      leaf->editor_index = tabs.empty() ? -1 : tabs.back();
+      window->dock.CloseTab(leaf->id, leaf->active_tab_index);
+      if (leaf->tabs.empty() && window->dock.LeafCount() > 1) {
+        window->dock.CloseLeaf(leaf->id);
+      }
 
       // Create new window and add tab
       int wx, wy, ww, wh;
@@ -1014,7 +1015,14 @@ void RegisterWindowCommands(RedactorApp &app)
       SDL_GetWindowSize(window->sdl_window, &ww, &wh);
       RedactorWindow *new_win = window->app->CreateWindow("redactor", ww, wh);
       SDL_SetWindowPosition(new_win->sdl_window, wx + 50, wy + 50);
-      EnsureEditorInTabs(*new_win, editor_index);
+      
+      DockNode *new_leaf = new_win->dock.GetActiveLeaf();
+      if (!new_leaf) new_leaf = new_win->dock.root.get();
+      if (new_leaf) {
+        new_leaf->tabs.push_back(editor_index);
+        new_leaf->active_tab_index = new_leaf->tabs.size() - 1;
+        new_leaf->editor_index = editor_index;
+      }
       return true;
     },
     .is_enabled = [](const CommandContext &ctx) {
@@ -1048,12 +1056,23 @@ void RegisterWindowCommands(RedactorApp &app)
       if (!target || target == window) return false;
 
       // Remove from source
-      auto &tabs = window->open_tabs;
-      tabs.erase(std::remove(tabs.begin(), tabs.end(), editor_index), tabs.end());
-      leaf->editor_index = tabs.empty() ? -1 : tabs.back();
+      window->dock.CloseTab(leaf->id, leaf->active_tab_index);
+      if (leaf->tabs.empty() && window->dock.LeafCount() > 1) {
+        window->dock.CloseLeaf(leaf->id);
+      }
 
       // Add to target
-      EnsureEditorInTabs(*target, editor_index);
+      // Note: EnsureEditorInTabs logic is inside RedactorWindow.cpp, we don't have access to it here!
+      // But we can just use target->dock.AddTab(target->dock.GetActiveLeaf()->id, editor_index) 
+      // Actually EnsureEditorInTabs is static in RedactorWindow.cpp. 
+      // Let me just manually push the tab.
+      DockNode *target_leaf = target->dock.GetActiveLeaf();
+      if (!target_leaf) target_leaf = target->dock.root.get();
+      if (target_leaf) {
+        target_leaf->tabs.push_back(editor_index);
+        target_leaf->active_tab_index = target_leaf->tabs.size() - 1;
+        target_leaf->editor_index = editor_index;
+      }
       return true;
     },
     .is_enabled = [](const CommandContext &ctx) {

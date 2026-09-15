@@ -19,6 +19,7 @@
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
 #include <string_view>
+#include <set>
 #include <algorithm>
 
 // Use AssertSDL from RedactorApp.cpp (in same amalgam)
@@ -41,24 +42,54 @@ static std::vector<TooltipReg> s_tooltip_regs;
 static void EnsureEditorInTabs(RedactorWindow &window, int editor_index)
 {
   if (editor_index < 0) return;
-  if (std::find(window.open_tabs.begin(), window.open_tabs.end(), editor_index) == window.open_tabs.end()) {
-    window.open_tabs.push_back(editor_index);
-  }
   DockNode *leaf = window.dock.GetActiveLeaf();
-  if (leaf) {
-    leaf->editor_index = editor_index;
+  if (!leaf) leaf = window.dock.root.get();
+  if (!leaf) return;
+
+  auto it = std::find(leaf->tabs.begin(), leaf->tabs.end(), editor_index);
+  if (it == leaf->tabs.end()) {
+    leaf->tabs.push_back(editor_index);
+    leaf->active_tab_index = leaf->tabs.size() - 1;
+  } else {
+    leaf->active_tab_index = std::distance(leaf->tabs.begin(), it);
   }
+  leaf->editor_index = editor_index;
 }
 
-static void ReorderTab(RedactorWindow &window, int from_pos, int to_pos)
+static void ReorderTab(RedactorWindow &window, uint64_t from_leaf_id, int from_pos, uint64_t to_leaf_id, int to_pos)
 {
-  auto &tabs = window.open_tabs;
-  if (from_pos == to_pos || from_pos < 0 || to_pos < 0 ||
-      from_pos >= (int)tabs.size() || to_pos > (int)tabs.size()) return;
-  int editor_idx = tabs[from_pos];
-  tabs.erase(tabs.begin() + from_pos);
-  if (to_pos > from_pos) to_pos--;
-  tabs.insert(tabs.begin() + to_pos, editor_idx);
+  DockNode *from_leaf = window.dock.FindNode(from_leaf_id);
+  DockNode *to_leaf = window.dock.FindNode(to_leaf_id);
+  if (!from_leaf || !to_leaf || !from_leaf->IsLeaf() || !to_leaf->IsLeaf()) return;
+
+  auto &from_tabs = from_leaf->tabs;
+  auto &to_tabs = to_leaf->tabs;
+
+  if (from_pos < 0 || from_pos >= (int)from_tabs.size()) return;
+  
+  int editor_idx = from_tabs[from_pos];
+  
+  if (from_leaf == to_leaf) {
+    if (from_pos == to_pos) return;
+    from_tabs.erase(from_tabs.begin() + from_pos);
+    if (to_pos > from_pos) to_pos--;
+    to_tabs.insert(to_tabs.begin() + to_pos, editor_idx);
+  } else {
+    from_tabs.erase(from_tabs.begin() + from_pos);
+    if (to_pos < 0 || to_pos > (int)to_tabs.size()) to_pos = (int)to_tabs.size();
+    to_tabs.insert(to_tabs.begin() + to_pos, editor_idx);
+  }
+  
+  from_leaf->active_tab_index = std::min(from_leaf->active_tab_index, from_leaf->tabs.size() == 0 ? 0 : from_leaf->tabs.size() - 1);
+  from_leaf->editor_index = from_leaf->tabs.empty() ? -1 : from_leaf->tabs[from_leaf->active_tab_index];
+  
+  if (from_leaf != to_leaf) {
+    to_leaf->active_tab_index = to_pos;
+    to_leaf->editor_index = editor_idx;
+  } else {
+    auto it = std::find(to_leaf->tabs.begin(), to_leaf->tabs.end(), editor_idx);
+    if (it != to_leaf->tabs.end()) to_leaf->active_tab_index = std::distance(to_leaf->tabs.begin(), it);
+  }
 }
 
 static std::string GetProjectRoot(RedactorWindow &window)
@@ -141,8 +172,10 @@ static void SaveFileCallback(void *userdata, const char *const *filelist, int fi
 // Find the first dirty tab in this window, or -1 if none
 static int FindFirstDirtyTab(RedactorWindow &window)
 {
-  for (int idx : window.open_tabs) {
-    if (window.app->editor_controller.IsDirty(idx)) return idx;
+  for (DockNode *leaf : window.dock.GetAllLeaves()) {
+    for (int idx : leaf->tabs) {
+      if (window.app->editor_controller.IsDirty(idx)) return idx;
+    }
   }
   return -1;
 }
@@ -678,38 +711,51 @@ static void OpenFolderDialog(RedactorWindow &window)
 #endif
 }
 
-// Close editor at index i and adjust all windows' open_tabs and dock trees
+// Close editor at index i and adjust all windows' dock trees
 static void ForceCloseTab(RedactorWindow &window, IZ i)
 {
   // Remove from this window only
-  auto &tabs = window.open_tabs;
-  tabs.erase(std::remove(tabs.begin(), tabs.end(), (int)i), tabs.end());
-
+  std::vector<uint64_t> leaves_to_close;
   auto leaves = window.dock.GetAllLeaves();
   for (auto *leaf : leaves) {
-    if (leaf->editor_index == (int)i) {
-      leaf->editor_index = tabs.empty() ? -1 : tabs.back();
+    auto it = std::remove(leaf->tabs.begin(), leaf->tabs.end(), (int)i);
+    if (it != leaf->tabs.end()) {
+      leaf->tabs.erase(it, leaf->tabs.end());
     }
+    if (leaf->active_tab_index >= leaf->tabs.size() && !leaf->tabs.empty()) {
+      leaf->active_tab_index = leaf->tabs.size() - 1;
+    }
+    if (leaf->editor_index == (int)i) {
+      leaf->editor_index = leaf->tabs.empty() ? -1 : leaf->tabs[leaf->active_tab_index];
+    }
+    if (leaf->tabs.empty() && window.dock.LeafCount() > 1) {
+      leaves_to_close.push_back(leaf->id);
+    }
+  }
+  for (uint64_t lid : leaves_to_close) {
+    window.dock.CloseLeaf(lid);
   }
 
   // Check if any other window still references this editor
   bool still_referenced = false;
   for (auto &win : window.app->windows) {
-    if (std::find(win->open_tabs.begin(), win->open_tabs.end(), (int)i) != win->open_tabs.end()) {
-      still_referenced = true;
-      break;
+    for (auto *leaf : win->dock.GetAllLeaves()) {
+      if (std::find(leaf->tabs.begin(), leaf->tabs.end(), (int)i) != leaf->tabs.end()) {
+        still_referenced = true;
+        break;
+      }
     }
+    if (still_referenced) break;
   }
 
   if (!still_referenced) {
     // No window has this editor — remove it and shift indices
     window.app->editor_controller.CloseTab(i);
     for (auto &win : window.app->windows) {
-      for (auto &tab_idx : win->open_tabs) {
-        if (tab_idx > (int)i) tab_idx--;
-      }
-      auto win_leaves = win->dock.GetAllLeaves();
-      for (auto *leaf : win_leaves) {
+      for (auto *leaf : win->dock.GetAllLeaves()) {
+        for (auto &tab_idx : leaf->tabs) {
+          if (tab_idx > (int)i) tab_idx--;
+        }
         if (leaf->editor_index > (int)i) {
           leaf->editor_index--;
         }
@@ -1125,15 +1171,23 @@ RedactorWindow::~RedactorWindow()
   // be destroyed, so they must be removed first.
   {
     // Collect editor indices unique to this window (not in any other window)
+    std::set<int> my_tabs;
+    for (auto *leaf : dock.GetAllLeaves()) {
+      for (int tab_idx : leaf->tabs) my_tabs.insert(tab_idx);
+    }
+    
     std::vector<int> orphaned;
-    for (int tab_idx : open_tabs) {
+    for (int tab_idx : my_tabs) {
       bool still_referenced = false;
       for (auto &win : app->windows) {
         if (!win || win.get() == this || win->pending_close) continue;
-        if (std::find(win->open_tabs.begin(), win->open_tabs.end(), tab_idx) != win->open_tabs.end()) {
-          still_referenced = true;
-          break;
+        for (auto *leaf : win->dock.GetAllLeaves()) {
+          if (std::find(leaf->tabs.begin(), leaf->tabs.end(), tab_idx) != leaf->tabs.end()) {
+            still_referenced = true;
+            break;
+          }
         }
+        if (still_referenced) break;
       }
       if (!still_referenced) {
         orphaned.push_back(tab_idx);
@@ -1148,11 +1202,11 @@ RedactorWindow::~RedactorWindow()
         // Shift indices in all surviving windows
         for (auto &win : app->windows) {
           if (!win || win.get() == this) continue;
-          for (auto &t : win->open_tabs) {
-            if (t > idx) t--;
-          }
           auto leaves = win->dock.GetAllLeaves();
           for (auto *leaf : leaves) {
+            for (auto &t : leaf->tabs) {
+              if (t > idx) t--;
+            }
             if (leaf->editor_index > idx) {
               leaf->editor_index--;
             }
@@ -1481,17 +1535,36 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
           // Set the dragged tab as the active editor in the new active leaf
           DockNode *new_leaf = this->dock.GetActiveLeaf();
           if (new_leaf) {
+            new_leaf->tabs.push_back(this->tab_drag.editor_index);
+            new_leaf->active_tab_index = new_leaf->tabs.size() - 1;
             new_leaf->editor_index = this->tab_drag.editor_index;
+            
+            // Remove from old leaf
+            DockNode *old_leaf = this->dock.FindNode(this->tab_drag.source_leaf_id);
+            if (old_leaf && this->tab_drag.source_position >= 0 && this->tab_drag.source_position < (int)old_leaf->tabs.size()) {
+              old_leaf->tabs.erase(old_leaf->tabs.begin() + this->tab_drag.source_position);
+              if (old_leaf->tabs.empty()) old_leaf->editor_index = -1;
+              else {
+                old_leaf->active_tab_index = std::min(old_leaf->active_tab_index, old_leaf->tabs.size() - 1);
+                old_leaf->editor_index = old_leaf->tabs[old_leaf->active_tab_index];
+              }
+            }
           }
         } else {
           int drop_pos = (int)this->tab_drag.drop_zones.size();
+          uint64_t target_leaf_id = this->tab_drag.source_leaf_id;
+          
           for (int z = 0; z < (int)this->tab_drag.drop_zones.size(); z++) {
             if (mx < this->tab_drag.drop_zones[z].center_x) {
               drop_pos = z;
+              target_leaf_id = this->tab_drag.drop_zones[z].leaf_id;
               break;
             }
           }
-          ReorderTab(*this, this->tab_drag.source_position, drop_pos);
+          if (drop_pos == (int)this->tab_drag.drop_zones.size() && !this->tab_drag.drop_zones.empty()) {
+            target_leaf_id = this->tab_drag.drop_zones.back().leaf_id;
+          }
+          ReorderTab(*this, this->tab_drag.source_leaf_id, this->tab_drag.source_position, target_leaf_id, drop_pos);
         }
       }
       // Otherwise: mouse outside window — cancel (tab stays in place)
@@ -1715,17 +1788,15 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   // Tab navigation - cycle through this window's open tabs
   if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_PAGEDOWN || event.key.key == SDLK_TAB) && (event.key.mod & SDL_KMOD_CTRL)) {
     DockNode *leaf = this->dock.GetActiveLeaf();
-    if (leaf && !this->open_tabs.empty()) {
-      // Find current tab position in open_tabs
-      auto it = std::find(this->open_tabs.begin(), this->open_tabs.end(), leaf->editor_index);
-      int pos = (it != this->open_tabs.end()) ? (int)(it - this->open_tabs.begin()) : 0;
-      int count = (int)this->open_tabs.size();
+    if (leaf && !leaf->tabs.empty()) {
+      int pos = leaf->active_tab_index;
+      int count = (int)leaf->tabs.size();
       if (event.key.mod & SDL_KMOD_SHIFT) {
         pos = (pos > 0) ? pos - 1 : count - 1;
       } else {
         pos = (pos + 1) % count;
       }
-      leaf->editor_index = this->open_tabs[pos];
+      this->dock.SelectTab(leaf->id, pos);
     }
   }
 

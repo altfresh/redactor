@@ -136,14 +136,14 @@ bool DockTree::RemoveLeafRecursive(std::unique_ptr<DockNode> &node, uint64_t lea
   return false;
 }
 
-bool DockTree::AddTab(uint64_t leaf_id, const DockTab &tab)
+bool DockTree::AddTab(uint64_t leaf_id, int editor_index)
 {
   DockNode *leaf = FindNode(leaf_id);
   if (!leaf || !leaf->IsLeaf()) return false;
 
-  leaf->tabs.push_back(tab);
+  leaf->tabs.push_back(editor_index);
   leaf->active_tab_index = leaf->tabs.size() - 1;
-  active_leaf_id = leaf_id;
+  leaf->editor_index = editor_index;
   return true;
 }
 
@@ -156,6 +156,12 @@ bool DockTree::CloseTab(uint64_t leaf_id, size_t tab_index)
   if (leaf->active_tab_index >= leaf->tabs.size() && !leaf->tabs.empty()) {
     leaf->active_tab_index = leaf->tabs.size() - 1;
   }
+  
+  if (leaf->tabs.empty()) {
+    leaf->editor_index = -1;
+  } else {
+    leaf->editor_index = leaf->tabs[leaf->active_tab_index];
+  }
   return true;
 }
 
@@ -165,6 +171,7 @@ bool DockTree::SelectTab(uint64_t leaf_id, size_t tab_index)
   if (!leaf || !leaf->IsLeaf() || tab_index >= leaf->tabs.size()) return false;
 
   leaf->active_tab_index = tab_index;
+  leaf->editor_index = leaf->tabs[tab_index];
   active_leaf_id = leaf_id;
   return true;
 }

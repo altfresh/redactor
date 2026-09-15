@@ -14,14 +14,6 @@ enum class DockSplitDirection {
   VERTICAL    // Top / Bottom
 };
 
-struct DockTab {
-  std::string id;
-  std::string title;
-  std::string file_path;
-  bool is_active = false;
-  bool is_dirty = false;
-};
-
 struct DockNode {
   uint64_t id = 0;
   DockSplitDirection split = DockSplitDirection::NONE;
@@ -30,9 +22,9 @@ struct DockNode {
   std::unique_ptr<DockNode> first;
   std::unique_ptr<DockNode> second;
 
-  int editor_index = -1; // Index into EditorController::editors (-1 = empty/home)
+  int editor_index = -1; // Currently active editor index in this leaf (-1 = empty/home)
 
-  std::vector<DockTab> tabs;
+  std::vector<int> tabs; // Editor indices belonging to this leaf
   size_t active_tab_index = 0;
   Rect computed_rect{0, 0, 0, 0};
 
@@ -57,7 +49,7 @@ public:
   bool CloseLeaf(uint64_t leaf_id);
 
   // Tab management
-  bool AddTab(uint64_t leaf_id, const DockTab &tab);
+  bool AddTab(uint64_t leaf_id, int editor_index);
   bool CloseTab(uint64_t leaf_id, size_t tab_index);
   bool SelectTab(uint64_t leaf_id, size_t tab_index);
 
