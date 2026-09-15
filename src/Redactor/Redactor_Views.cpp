@@ -395,6 +395,10 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
               for (int b_idx = 0; b_idx < (int)window.git.info.branches.size(); b_idx++) {
                 const std::string &branch_name = window.git.info.branches[b_idx];
                 bool is_current = (branch_name == window.git.info.current_branch);
+                bool is_history_target = (!window.git.history_ref.empty() ? (branch_name == window.git.history_ref) : is_current);
+                bool log_clicked = false;
+                bool switch_clicked = false;
+
                 ui.BeginRow();
                   ui.SetID(TempStringBuf::Fmt("git_branch_%d", b_idx));
                   ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -404,21 +408,40 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                     ui.SetPointerCursor();
                     if (ui.IsHovered()) ui.SetColor(0x334466FF);
                     if (ui.IsClicked()) {
-                      if (GitService::SwitchBranch(repo_root, branch_name)) {
-                        for (auto &ed : window.app->editor_controller.editors) {
-                          if (ed && ed->file_target.is_file && !ed->is_diff) {
-                            ed->ReloadFromFile();
-                          }
-                        }
-                        window.git.branches_expanded = false;
-                        window.RefreshGitInfo(repo_root, true, true);
-                      } else {
-                        window.error_view.Error("Git Switch Branch", "Failed to switch to \"" + branch_name + "\" — commit or stash local changes first.");
-                      }
+                      switch_clicked = true;
                     }
                   }
-                  ui.MediaText("font.ui", (is_current ? "* " : "  ") + branch_name, is_current ? 0x9ECE6AFF : 0xCCCCCCFF);
+                  std::string prefix = is_current ? "* " : "  ";
+                  uint32_t text_color = is_current ? 0x9ECE6AFF : (is_history_target ? 0xFFAA44FF : 0xCCCCCCFF);
+                  ui.MediaText("font.ui", prefix + branch_name, text_color);
+                  ui.Spring(1);
+                  if (Button(ui, is_history_target ? "Viewing" : "Log")) {
+                    log_clicked = true;
+                  }
                 ui.End();
+
+                if (log_clicked) {
+                  if (is_history_target && !window.git.history_ref.empty()) {
+                    window.git.history_ref.clear();
+                  } else {
+                    window.git.history_ref = branch_name;
+                  }
+                  window.git.commit_display_limit = 15;
+                  window.RefreshGitInfo(repo_root, true);
+                } else if (switch_clicked) {
+                  if (GitService::SwitchBranch(repo_root, branch_name)) {
+                    for (auto &ed : window.app->editor_controller.editors) {
+                      if (ed && ed->file_target.is_file && !ed->is_diff) {
+                        ed->ReloadFromFile();
+                      }
+                    }
+                    window.git.branches_expanded = false;
+                    window.git.history_ref.clear();
+                    window.RefreshGitInfo(repo_root, true, true);
+                  } else {
+                    window.error_view.Error("Git Switch Branch", "Failed to switch to \"" + branch_name + "\" — commit or stash local changes first.");
+                  }
+                }
               }
 
               ui.BeginRow();
@@ -549,11 +572,50 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           }
 
           // Recent commits list
-          ui.BeginColumn();
+          std::string active_history_ref = window.git.history_ref.empty() ? window.git.info.current_branch : window.git.history_ref;
+          bool is_custom_history_ref = (!window.git.history_ref.empty() && window.git.history_ref != window.git.info.current_branch);
+
+          ui.BeginRow();
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             ui.SetPadding(0, 8);
-            ui.MediaText("font.ui", "History:", 0xFFFFFFFF);
+            std::string history_title = "History (" + (active_history_ref.empty() ? "HEAD" : active_history_ref) + "):";
+            ui.MediaText("font.ui", history_title, is_custom_history_ref ? 0xFFAA44FF : 0xFFFFFFFF);
+            ui.Spring(1);
+            if (is_custom_history_ref) {
+              if (Button(ui, "Reset")) {
+                window.git.history_ref.clear();
+                window.git.commit_display_limit = 15;
+                window.RefreshGitInfo(repo_root, true);
+              }
+              ui.InsertGap(4, 0);
+            }
+            if (Button(ui, window.git.show_ref_input ? "Close" : "Ref...")) {
+              window.git.show_ref_input = !window.git.show_ref_input;
+            }
           ui.End();
+
+          if (window.git.show_ref_input) {
+            ui.BeginRow();
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              ui.SetPadding(2, 4);
+              bool submitted = window.git.history_ref_input.Render(ui, "Branch, tag, or ref...", true);
+              if (Button(ui, "Go") || submitted) {
+                if (!window.git.history_ref_input.buf.empty()) {
+                  window.git.history_ref = window.git.history_ref_input.buf;
+                  window.git.commit_display_limit = 15;
+                  window.git.show_ref_input = false;
+                  window.RefreshGitInfo(repo_root, true);
+                }
+              }
+            ui.End();
+          }
+
+          if (window.git.info.recent_commits.empty()) {
+            ui.BeginRow();
+              ui.SetPadding(4, 2);
+              ui.MediaText("font.ui", "No commits found for " + (active_history_ref.empty() ? "HEAD" : active_history_ref), 0x888888FF);
+            ui.End();
+          }
 
           for (auto &c : window.git.info.recent_commits) {
             std::string commit_id = "git_commit_" + c.hash;

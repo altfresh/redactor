@@ -196,6 +196,10 @@ struct RedactorWindow
     std::vector<GitBlameLine> blame;
     std::string blame_path;
     bool blame_was_dirty = false;
+    // Browsing commit history for a specific branch or ref (empty = HEAD)
+    std::string history_ref;
+    TextInput history_ref_input;
+    bool show_ref_input = false;
   } git;
 
   struct UnsavedState {

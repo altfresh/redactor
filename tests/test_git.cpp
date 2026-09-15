@@ -169,6 +169,21 @@ void test_git_service()
   assert(!commit_file_diff.empty());
   assert(commit_file_diff.find("GitService.cpp") != std::string::npos);
 
+  // 5c. Test GetCommits and GetRepoInfo with a specific branch/ref (e.g. current_branch, HEAD~1)
+  auto current_branch_commits = GitService::GetCommits(*repo, 5, info.current_branch);
+  assert(!current_branch_commits.empty());
+  assert(current_branch_commits[0].hash == info.recent_commits[0].hash);
+
+  if (info.recent_commits.size() >= 2) {
+    auto parent_ref_commits = GitService::GetCommits(*repo, 5, "HEAD~1");
+    assert(!parent_ref_commits.empty());
+    assert(parent_ref_commits[0].hash == info.recent_commits[1].hash);
+
+    GitRepoInfo parent_ref_info = GitService::GetRepoInfo(*repo, "HEAD~1");
+    assert(!parent_ref_info.recent_commits.empty());
+    assert(parent_ref_info.recent_commits[0].hash == info.recent_commits[1].hash);
+  }
+
   // 6. Test RevertFile on untracked file
   std::string test_tmp = "test_revert_tmp.txt";
   std::filesystem::path full_tmp = std::filesystem::path(*repo) / test_tmp;

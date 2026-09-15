@@ -125,9 +125,18 @@ static std::vector<GitCommitInfo> ParseCommitLog(const std::string &raw)
   return commits;
 }
 
-auto GitService::GetCommits(std::string_view repo_root, int max_count) -> std::vector<GitCommitInfo>
+auto GitService::GetCommits(std::string_view repo_root, int max_count, std::string_view ref) -> std::vector<GitCommitInfo>
 {
-  std::string raw = RunGitCmd(repo_root, "log -n " + std::to_string(max_count) + " --pretty=format:\"%H|%h|%an|%ar|%s\"");
+  std::string cmd = "log -n " + std::to_string(max_count) + " --pretty=format:\"%H|%h|%an|%ar|%s\"";
+  std::string escaped_ref;
+  for (char c : ref) {
+    if (c == '"' || c == '\\' || c == '$' || c == '`') continue;
+    escaped_ref += c;
+  }
+  if (!escaped_ref.empty()) {
+    cmd += " \"" + escaped_ref + "\" --";
+  }
+  std::string raw = RunGitCmd(repo_root, cmd);
   return ParseCommitLog(raw);
 }
 
@@ -281,13 +290,13 @@ auto GitService::RevertFile(std::string_view repo_root, std::string_view rel_pat
   return ok;
 }
 
-auto GitService::GetRepoInfo(std::string_view repo_root) -> GitRepoInfo
+auto GitService::GetRepoInfo(std::string_view repo_root, std::string_view ref) -> GitRepoInfo
 {
   GitRepoInfo info;
   info.is_repo = true;
   info.repo_root = std::string(repo_root);
   info.branches = GetBranches(repo_root, info.current_branch);
   info.status_files = GetStatus(repo_root);
-  info.recent_commits = GetCommits(repo_root, 15);
+  info.recent_commits = GetCommits(repo_root, 15, ref);
   return info;
 }

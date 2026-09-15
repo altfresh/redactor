@@ -2395,10 +2395,11 @@ void RedactorWindow::RefreshGitInfo(const std::string &repo_root, bool force, bo
   }
   if (repo_root != this->git.last_repo_root) {
     this->git.commit_display_limit = 15;
+    this->git.history_ref.clear();
   }
-  this->git.info = GitService::GetRepoInfo(repo_root);
-  if (this->git.commit_display_limit > 15) {
-    this->git.info.recent_commits = GitService::GetCommits(repo_root, this->git.commit_display_limit);
+  this->git.info = GitService::GetRepoInfo(repo_root, this->git.history_ref);
+  if (!this->git.history_ref.empty() || this->git.commit_display_limit > 15) {
+    this->git.info.recent_commits = GitService::GetCommits(repo_root, this->git.commit_display_limit, this->git.history_ref);
   }
   this->git.last_refresh_time = now;
   this->git.last_repo_root = repo_root;

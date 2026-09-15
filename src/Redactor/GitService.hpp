@@ -53,9 +53,9 @@ struct GitRepoInfo
 namespace GitService
 {
   auto DetectRepo(std::string_view search_path) -> std::optional<std::string>;
-  auto GetRepoInfo(std::string_view repo_root) -> GitRepoInfo;
+  auto GetRepoInfo(std::string_view repo_root, std::string_view ref = "") -> GitRepoInfo;
   auto GetStatus(std::string_view repo_root) -> std::vector<GitFileStatus>;
-  auto GetCommits(std::string_view repo_root, int max_count = 20) -> std::vector<GitCommitInfo>;
+  auto GetCommits(std::string_view repo_root, int max_count = 20, std::string_view ref = "") -> std::vector<GitCommitInfo>;
   auto GetBranches(std::string_view repo_root, std::string &current_branch) -> std::vector<std::string>;
   auto StageFile(std::string_view repo_root, std::string_view rel_path) -> bool;
   auto UnstageFile(std::string_view repo_root, std::string_view rel_path) -> bool;
