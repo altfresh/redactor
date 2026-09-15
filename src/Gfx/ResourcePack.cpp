@@ -89,6 +89,30 @@ void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size)
   AddFileToPack(&pack, file);
 }
 
+void ResLoader::AddRawTexture(std::string_view id, SDL_Texture *texture, int w, int h)
+{
+  ResPackFile file = {};
+  file.type = ResPackFile::Type::IMAGE;
+  file.id = pack.str_buf.AddStr(id);
+  AddFileToPack(&pack, file);
+
+  // Create the image entry immediately (no Load() pass needed)
+  Box<ResourceImage> image = Box<ResourceImage>::Make();
+  image->texture = texture;
+  image->trim = true;  // Prevents ~ResourcePack from destroying this texture
+  image->clip_rect = {0, 0, (F32)w, (F32)h};
+  pack.files.back().image = std::move(image);
+}
+
+void ResLoader::UpdateRawTexture(std::string_view id, SDL_Texture *texture, int w, int h)
+{
+  ResourceImage *img = pack.GetImage(id);
+  if (img) {
+    img->texture = texture;
+    img->clip_rect = {0, 0, (F32)w, (F32)h};
+  }
+}
+
 void ResLoader::Load(SDL_Renderer *renderer)
 {
   for (UZ i = 0; i < pack.files.size(); i++) {

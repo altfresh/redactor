@@ -234,6 +234,8 @@ set(SOURCES
   src/LSP/_amalgam.cpp
   src/DAP/_amalgam.cpp
   src/Terminal/_amalgam.cpp
+  src/GameEngine/_amalgam.cpp
+  src/GameEngine/SokolImpl.cpp
 )
 
 if(EMSCRIPTEN)
@@ -250,6 +252,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/tree-sitter/lib/include
   vendored/xdiff
   vendored/sqlite
+  vendored        # For sokol/, cgltf/, stb/ includes
 )
 if(ONNXRUNTIME_FOUND)
   target_include_directories(${PROJECT_NAME} PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
@@ -317,8 +320,9 @@ elseif(WIN32)
   x_copy_file($<TARGET_FILE:tree-sitter-markdown> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
+  find_package(OpenGL REQUIRED)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 ixwebsocket md4c OpenGL::GL)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 

@@ -19,7 +19,8 @@ enum class SidebarViewKind
   SEARCH,
   SQLITE,
   DEBUGGER,
-  SETTINGS
+  SETTINGS,
+  GAME_VIEWPORT
 };
 
 enum class FilePickerMode

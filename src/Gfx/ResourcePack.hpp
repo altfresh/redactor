@@ -68,5 +68,12 @@ struct ResLoader
   void AddSubImage(std::string_view id, std::string_view ref_id, Rect clip_rect);
   void AddFont(std::string_view id, std::string_view path, F32 size);
 
+  // Register an externally-managed SDL_Texture. The caller retains ownership
+  // and must keep the texture alive while the pack references it.
+  // w,h specify the texture dimensions (used as the source clip rect).
+  void AddRawTexture(std::string_view id, SDL_Texture *texture, int w, int h);
+  // Update the texture pointer for an existing raw texture entry.
+  void UpdateRawTexture(std::string_view id, SDL_Texture *texture, int w, int h);
+
   void Load(SDL_Renderer *renderer);
 };

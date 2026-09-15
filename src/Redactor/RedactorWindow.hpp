@@ -15,6 +15,7 @@
 #include "Redactor/KeybindingsView.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "Redactor/SqliteView.hpp"
+#include "GameEngine/GameViewport.hpp"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
@@ -55,6 +56,9 @@ struct RedactorWindow
 
   // Per-window tab tracking (indices into EditorController::editors)
   std::vector<int> open_tabs;
+
+  // Game viewport (3D world panel)
+  GameViewport game_viewport;
 
   // Views
   ShortcutView shortcut_view;

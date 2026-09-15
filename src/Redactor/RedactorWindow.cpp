@@ -1178,6 +1178,10 @@ RedactorWindow::~RedactorWindow()
   terminals.clear();
   terminal_ui = nullptr;
 
+  // Destroy the game viewport before the resource pack (it owns an SDL_Texture
+  // referenced by the pack as a raw texture entry).
+  game_viewport.Destroy();
+
   // Destroy resources that depend on the renderer before destroying it.
   // ResourcePack frees SDL_Textures and TTF_Fonts, GfxBuffer frees its
   // command array — all of which must happen while the renderer is alive.
@@ -1405,6 +1409,22 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
     this->focus.EventMouseMove((int)event.wheel.mouse_x, (int)event.wheel.mouse_y);
     this->focus.EventMouseWheel(wy, wx);
+    // Forward scroll to game viewport when it's the active sidebar
+    if (this->sidebar_view == SidebarViewKind::GAME_VIEWPORT && this->game_viewport.initialized) {
+      this->game_viewport.OnMouseWheel(wy);
+    }
+  }
+
+  // Forward mouse motion to game viewport for camera controls
+  if (event.type == SDL_EVENT_MOUSE_MOTION
+      && this->sidebar_view == SidebarViewKind::GAME_VIEWPORT
+      && this->game_viewport.initialized) {
+    bool middle = (event.motion.state & SDL_BUTTON_MMASK) != 0;
+    bool right  = (event.motion.state & SDL_BUTTON_RMASK) != 0;
+    if (middle) {
+      this->game_viewport.OnMouseMotion(
+          event.motion.xrel, event.motion.yrel, middle, right);
+    }
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {

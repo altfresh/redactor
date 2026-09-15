@@ -155,6 +155,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.search",      "search",       SidebarViewKind::SEARCH,      "Search"},
         {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE,      "SQLite"},
         {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER,    "Debugger"},
+        {"img.icons.expand",      "game_view",    SidebarViewKind::GAME_VIEWPORT, "Game Viewport"},
       };
       for (auto &btn : sidebar_buttons) {
         bool is_active = (window.sidebar_view == btn.kind);
@@ -238,6 +239,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             break;
           case SidebarViewKind::SETTINGS:
             ui.MediaText("font.ui", "Settings", header_text_color);
+            break;
+          case SidebarViewKind::GAME_VIEWPORT:
+            ui.MediaText("font.ui", "Game Viewport", header_text_color);
             break;
           }
           ui.SetBorder(0, 0x444444FF, 0, 0);
@@ -1203,6 +1207,36 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
   case SidebarViewKind::SETTINGS:
     window.settings_view.Draw(window, ui);
     break;
+  case SidebarViewKind::GAME_VIEWPORT: {
+    // Initialize the viewport on first access
+    if (!window.game_viewport.initialized) {
+      window.game_viewport = GameViewport::Init(window.sdl_renderer, 800, 600);
+      if (window.game_viewport.initialized) {
+        window.res.AddRawTexture("img.game_viewport",
+          window.game_viewport.display_texture,
+          window.game_viewport.viewport_w,
+          window.game_viewport.viewport_h);
+      }
+    }
+    if (window.game_viewport.initialized) {
+      window.game_viewport.Render();
+      window.res.UpdateRawTexture("img.game_viewport",
+        window.game_viewport.display_texture,
+        window.game_viewport.viewport_w,
+        window.game_viewport.viewport_h);
+
+      // Display the viewport texture filling the sidebar content area
+      ui.BeginColumn();
+        ui.SetID("game_viewport_panel");
+        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+        ui.MediaImage("img.game_viewport",
+          (F32)window.game_viewport.viewport_w, 0xFFFFFFFF);
+      ui.End();
+    } else {
+      ui.MediaText("font.ui", "Failed to initialize game viewport", 0xFF4444FF);
+    }
+    break;
+  }
   }
 }
 
