@@ -15,9 +15,12 @@ below.
 
 ## 1. Plugin Directory Structure
 
-Plugins are loaded automatically from:
-- **Global**: `~/.config/redactor/plugins/<plugin-name>/`
-- **Workspace**: `<workspace-root>/extensions/<plugin-name>/`
+Plugins are loaded automatically from an `extensions/` directory next
+to wherever Redactor was launched (i.e. `extensions/<plugin-name>/`
+relative to the process's working directory at startup — typically the
+project folder you ran `redactor` from). There's currently no separate
+global plugin directory (e.g. under `~/.config/`) — every plugin has to
+live in that one `extensions/` folder.
 
 ### Minimal Plugin Layout
 
