@@ -245,6 +245,7 @@ struct RedactorWindow
   } tooltip;
 
   bool pending_close = false;
+  std::vector<uint64_t> pending_close_leaves;
 
   // Cursors
   SDL_Cursor *cursor_default = nullptr;

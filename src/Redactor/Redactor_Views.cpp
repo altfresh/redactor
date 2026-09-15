@@ -1411,13 +1411,6 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
             ui.BeginRow();
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
               PutDockNode(window, ui, window.dock.root.get());
-              if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings && window.minimap.show) {
-                ui.BeginColumn();
-                  ui.SetID("minimap");
-                  ui.SetDims(ui.DimPx(80), ui.DimProp(1.0f));
-                  ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
-                ui.End();
-              }
             ui.End();
             if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings) {
               ui.BeginRow();
@@ -2712,6 +2705,9 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
 
     if (tab_closed != -1) {
       window.dock.CloseTab(leaf->id, tab_closed);
+      if (leaf->tabs.empty() && window.dock.LeafCount() > 1) {
+        window.pending_close_leaves.push_back(leaf->id);
+      }
     }
   ui.End();
 }
@@ -2721,25 +2717,40 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
   if (!node) return;
 
   if (node->IsLeaf()) {
+    std::string full_leaf_id = "leaf_" + std::to_string(node->id);
     ui.BeginColumn();
+      ui.SetID(full_leaf_id);
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
       
       PutPaneTabBar(window, ui, node);
       
       std::string leaf_id = "editor_" + std::to_string(node->id);
       ui.BeginRow();
-        ui.SetID(leaf_id);
         ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-        ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
+        
+        ui.BeginColumn();
+          ui.SetID(leaf_id);
+          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+          ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
 
-        int ei = node->editor_index;
-        Editor *editor = window.app->editor_controller.GetEditorAt(ei);
-        if (!editor || (editor->is_home)) {
-          window.home_view.Draw(window, ui);
-        } else if (editor->is_settings) {
-          window.settings_view.Draw(window, ui);
-        } else if (editor->is_keybindings) {
-          window.keybindings_view.Draw(window, ui);
+          int ei = node->editor_index;
+          Editor *editor = window.app->editor_controller.GetEditorAt(ei);
+          if (!editor || (editor->is_home)) {
+            window.home_view.Draw(window, ui);
+          } else if (editor->is_settings) {
+            window.settings_view.Draw(window, ui);
+          } else if (editor->is_keybindings) {
+            window.keybindings_view.Draw(window, ui);
+          }
+        ui.End();
+
+        if (editor && !editor->is_home && !editor->is_settings && !editor->is_keybindings && window.minimap.show) {
+          std::string minimap_id = "minimap_" + std::to_string(node->id);
+          ui.BeginColumn();
+            ui.SetID(minimap_id);
+            ui.SetDims(ui.DimPx(80), ui.DimProp(1.0f));
+            ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
+          ui.End();
         }
       ui.End();
     ui.End();

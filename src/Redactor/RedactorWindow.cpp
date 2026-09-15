@@ -879,11 +879,17 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 
     AddCommandFromLayoutResult(&gfx, obj);
 
+    if (obj->element->id.starts_with("leaf_")) {
+      uint64_t leaf_id = 0;
+      { std::string id_str(obj->element->id.substr(5)); if (!id_str.empty()) leaf_id = std::stoull(id_str); }
+      DockNode *leaf = window.dock.FindNode(leaf_id);
+      if (leaf) leaf->computed_rect = obj->rect;
+    }
+    
     if (obj->element->id.starts_with("editor_")) {
       uint64_t leaf_id = 0;
       { std::string id_str(obj->element->id.substr(7)); if (!id_str.empty()) leaf_id = std::stoull(id_str); }
       DockNode *leaf = window.dock.FindNode(leaf_id);
-      if (leaf) leaf->computed_rect = obj->rect;
       // If unsplit (root is a leaf), follow active leaf's editor; otherwise -1 means empty/home
       DockNode *active_leaf = window.dock.GetActiveLeaf();
       int ei = (leaf && leaf->editor_index >= 0)
@@ -983,9 +989,17 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         window.layout.sidebar_edge_x = obj->rect.x;
       }
     }
-    if (window.GetEditor() && window.minimap.show && obj->element->id == "minimap") {
-      window.minimap.rect = obj->rect;
-      auto editor = window.GetEditor();
+    if (window.minimap.show && obj->element->id.starts_with("minimap_")) {
+      uint64_t leaf_id = 0;
+      { std::string id_str(obj->element->id.substr(8)); if (!id_str.empty()) leaf_id = std::stoull(id_str); }
+      DockNode *leaf = window.dock.FindNode(leaf_id);
+      int ei = leaf ? leaf->editor_index : -1;
+      auto editor = window.app->editor_controller.GetEditorAt(ei);
+      
+      if (editor) {
+        if (leaf == window.dock.GetActiveLeaf()) {
+          window.minimap.rect = obj->rect;
+        }
       F32 line_height = TTF_GetFontSize(window.res.pack.GetFont("font.code")) * 1.5f;
       F32 content_height = line_height * editor->buffer.lines.size();
       static std::vector<TextLine> empty_lines;
@@ -1000,6 +1014,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       const auto *diffs = !editor->is_diff ? &editor->gutter_diffs : nullptr;
       DrawMinimap(gfx, obj->rect, editor->buffer, segments,
                   editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs);
+      }
     }
     if (window.layout.show_term && obj->element->id == "term") {
       auto *term = window.GetActiveTerminal();
@@ -2307,6 +2322,14 @@ void RedactorWindow::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
 auto RedactorWindow::Frame() -> SDL_AppResult
 {
   Doctor::ProfileScope _profile("Frame");
+  
+  if (!this->pending_close_leaves.empty()) {
+    for (uint64_t leaf_id : this->pending_close_leaves) {
+      this->dock.CloseLeaf(leaf_id);
+    }
+    this->pending_close_leaves.clear();
+  }
+
   s_tooltip_regs.clear();
   // Ensure editor creation during this frame uses this window's ResourcePack
   this->app->editor_controller.SetResources(this->res.pack);
