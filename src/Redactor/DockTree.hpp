@@ -51,7 +51,7 @@ public:
   void Layout(Rect bounds);
 
   // Split specified leaf node into two
-  bool Split(uint64_t leaf_id, DockSplitDirection direction, float ratio = 0.5f);
+  bool Split(uint64_t leaf_id, DockSplitDirection direction, float ratio = 0.5f, bool insert_first = false);
 
   // Close / remove a leaf node and merge sibling back to parent
   bool CloseLeaf(uint64_t leaf_id);
@@ -69,6 +69,8 @@ public:
 
   // Recompute split node rects from leaf rects (call after leaf computed_rects are set)
   void PropagateRects();
+
+  DockNode *FindLeafAt(float x, float y) const;
 
   struct DividerHit { uint64_t node_id; DockSplitDirection direction; };
   std::optional<DividerHit> FindDividerAt(float x, float y, float tolerance) const;

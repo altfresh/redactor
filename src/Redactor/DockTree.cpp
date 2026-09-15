@@ -61,7 +61,7 @@ void DockTree::LayoutRecursive(DockNode *node, Rect rect)
   }
 }
 
-bool DockTree::Split(uint64_t leaf_id, DockSplitDirection direction, float ratio)
+bool DockTree::Split(uint64_t leaf_id, DockSplitDirection direction, float ratio, bool insert_first)
 {
   if (direction == DockSplitDirection::NONE) return false;
 
@@ -74,20 +74,31 @@ bool DockTree::Split(uint64_t leaf_id, DockSplitDirection direction, float ratio
   auto child1 = std::make_unique<DockNode>();
   child1->id = next_id++;
   child1->split = DockSplitDirection::NONE;
-  child1->tabs = std::move(target->tabs);
-  child1->active_tab_index = target->active_tab_index;
-  child1->editor_index = target->editor_index;
-
+  
   auto child2 = std::make_unique<DockNode>();
   child2->id = next_id++;
   child2->split = DockSplitDirection::NONE;
-  child2->editor_index = -1;
+  
+  if (insert_first) {
+    child1->editor_index = -1;
+    
+    child2->tabs = std::move(target->tabs);
+    child2->active_tab_index = target->active_tab_index;
+    child2->editor_index = target->editor_index;
+    active_leaf_id = child1->id;
+  } else {
+    child1->tabs = std::move(target->tabs);
+    child1->active_tab_index = target->active_tab_index;
+    child1->editor_index = target->editor_index;
+    
+    child2->editor_index = -1;
+    active_leaf_id = child2->id;
+  }
 
   target->tabs.clear();
   target->first = std::move(child1);
   target->second = std::move(child2);
 
-  active_leaf_id = target->second->id;
   return true;
 }
 
@@ -247,4 +258,24 @@ void DockTree::FindDividerRecursive(const DockNode *node, float x, float y, floa
 
   FindDividerRecursive(node->first.get(), x, y, tol, out);
   if (!out) FindDividerRecursive(node->second.get(), x, y, tol, out);
+}
+
+DockNode *DockTree::FindLeafAt(float x, float y) const
+{
+  std::vector<DockNode*> leaves;
+  // Use a hacky recursive lambda since we don't have a const version of CollectLeavesRecursive
+  auto rec = [&](auto& self, DockNode* node) -> DockNode* {
+    if (!node) return nullptr;
+    if (node->IsLeaf()) {
+      if (x >= node->computed_rect.x && x <= node->computed_rect.x + node->computed_rect.w &&
+          y >= node->computed_rect.y && y <= node->computed_rect.y + node->computed_rect.h) {
+        return node;
+      }
+      return nullptr;
+    }
+    DockNode* found = self(self, node->first.get());
+    if (found) return found;
+    return self(self, node->second.get());
+  };
+  return rec(rec, root.get());
 }
