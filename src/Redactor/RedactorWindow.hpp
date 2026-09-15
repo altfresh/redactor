@@ -212,6 +212,12 @@ struct RedactorWindow
     bool cancel_pressed = false;
   } popup_nav;
 
+  struct TooltipState {
+    U64 hover_hash = 0;
+    Uint64 hover_start_ticks = 0;
+    static constexpr Uint64 DELAY_MS = 500;
+  } tooltip;
+
   bool pending_close = false;
 
   // Cursors

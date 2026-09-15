@@ -35,6 +35,9 @@ namespace {
   };
 }
 
+struct TooltipReg { U64 hash; ConstCStr text; };
+static std::vector<TooltipReg> s_tooltip_regs;
+
 static void EnsureEditorInTabs(RedactorWindow &window, int editor_index)
 {
   if (editor_index < 0) return;
@@ -725,12 +728,14 @@ static void CloseTab(RedactorWindow &window, IZ i)
   }
 }
 
-static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id, bool selected=false)
+static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id,
+                          bool selected=false, ConstCStr tooltip=nullptr)
 {
   bool pressed = false;
 
   ui.BeginRow();
     ui.SetID(id);
+    if (tooltip) s_tooltip_regs.push_back({ui.current->hash, tooltip});
     if (ui.IsHovered() || selected) {
       ui.SetColor(0x444444FF);
     }
@@ -741,6 +746,62 @@ static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr i
   ui.End();
 
   return pressed;
+}
+
+static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
+{
+  // Find tooltip text for the currently hovered element
+  ConstCStr tip_text = nullptr;
+  U64 hovered = window.focus.hovered_element_hash;
+  for (auto &reg : s_tooltip_regs) {
+    if (reg.hash == hovered) {
+      tip_text = reg.text;
+      break;
+    }
+  }
+  s_tooltip_regs.clear();
+
+  if (!tip_text) {
+    window.tooltip.hover_hash = 0;
+    return;
+  }
+
+  // Reset timer when hovering a new element
+  if (hovered != window.tooltip.hover_hash) {
+    window.tooltip.hover_hash = hovered;
+    window.tooltip.hover_start_ticks = SDL_GetTicks();
+  }
+
+  // Wait for delay
+  Uint64 elapsed = SDL_GetTicks() - window.tooltip.hover_start_ticks;
+  if (elapsed < RedactorWindow::TooltipState::DELAY_MS) return;
+
+  // Suppress during modals
+  if (window.action_menu.open || window.file_switcher.open ||
+      window.context_menu.open || window.tab_drag.dragging) return;
+
+  // Render floating tooltip near cursor
+  auto [out_w, out_h] = window.GetOutputSize();
+  F32 tip_x = (F32)window.focus.mouse_x / window.scale + 12;
+  F32 tip_y = (F32)window.focus.mouse_y / window.scale + 12;
+  F32 log_win_w = (F32)out_w / window.scale;
+  F32 log_win_h = (F32)out_h / window.scale;
+  if (tip_x > log_win_w - 100) tip_x = log_win_w - 100;
+  if (tip_y > log_win_h - 30) tip_y = log_win_h - 30;
+
+  ui.BeginScreen();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+    ui.SetInteractive(false);
+    ui.SetPadding(tip_x, tip_y);
+    ui.BeginRow();
+      ui.SetInteractive(false);
+      ui.SetColor(0x333333EE);
+      ui.SetBorder(0x666666FF);
+      ui.SetPadding(6, 4);
+      Rgba text_c = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
+      ui.MediaText("font.ui", tip_text, text_c);
+    ui.End();
+  ui.End();
 }
 
 static void MaximizeOrRestore(SDL_Window *window)
@@ -2149,6 +2210,7 @@ void RedactorWindow::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
 auto RedactorWindow::Frame() -> SDL_AppResult
 {
   Doctor::ProfileScope _profile("Frame");
+  s_tooltip_regs.clear();
   // Ensure editor creation during this frame uses this window's ResourcePack
   this->app->editor_controller.SetResources(this->res.pack);
   this->app->job_pool.ProcessMainThreadCallbacks();
@@ -2286,6 +2348,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     PutLspModals(*this, ui);
     PutAiEditModal(*this, ui);
     PutTabDragOverlay(*this, ui);
+    PutTooltips(*this, ui);
 
     ui.End();
   ui.End();

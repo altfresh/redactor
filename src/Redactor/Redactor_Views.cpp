@@ -110,7 +110,8 @@ static void RenderMarkdown(UiBuilder &ui, const std::string &md_text) {
 #include <string>
 
 void MaximizeOrRestore(SDL_Window *window);
-bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id, bool selected);
+bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id,
+                   bool selected, ConstCStr tooltip);
 
 static void OpenDiffWithFallback(RedactorWindow &window, const std::string &diff_str,
                                   const std::string &name, bool is_file)
@@ -143,19 +144,19 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       ui.SetBorder(0, 0, 0, 0x444444FF);
       ui.SetPadding(4, 6);
 
-      struct SidebarButton { const char *icon; const char *id; SidebarViewKind kind; };
+      struct SidebarButton { const char *icon; const char *id; SidebarViewKind kind; const char *tooltip; };
       static constexpr SidebarButton sidebar_buttons[] = {
-        {"img.icons.file_tree",   "file_tree",    SidebarViewKind::FILE_TREE},
-        {"img.icons.git",         "git_sidebar",  SidebarViewKind::GIT},
-        {"img.icons.doctor",      "doctor",       SidebarViewKind::DOCTOR},
-        {"img.icons.extensions",  "extensions",   SidebarViewKind::EXTENSIONS},
-        {"img.icons.expand",      "shortcuts",    SidebarViewKind::SHORTCUTS},
-        {"img.icons.search",      "search",       SidebarViewKind::SEARCH},
-        {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE},
-        {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER},
+        {"img.icons.file_tree",   "file_tree",    SidebarViewKind::FILE_TREE,   "File Tree"},
+        {"img.icons.git",         "git_sidebar",  SidebarViewKind::GIT,         "Source Control"},
+        {"img.icons.doctor",      "doctor",       SidebarViewKind::DOCTOR,      "Diagnostics"},
+        {"img.icons.extensions",  "extensions",   SidebarViewKind::EXTENSIONS,  "Extensions"},
+        {"img.icons.expand",      "shortcuts",    SidebarViewKind::SHORTCUTS,   "Shortcuts"},
+        {"img.icons.search",      "search",       SidebarViewKind::SEARCH,      "Search"},
+        {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE,      "SQLite"},
+        {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER,    "Debugger"},
       };
       for (auto &btn : sidebar_buttons) {
-        if (PutIconButton(ui, btn.icon, 21, btn.id, window.sidebar_view == btn.kind)) {
+        if (PutIconButton(ui, btn.icon, 21, btn.id, window.sidebar_view == btn.kind, btn.tooltip)) {
           window.sidebar_view = btn.kind;
         }
         ui.InsertGap(0, 4);
@@ -1063,13 +1064,13 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           ui.End();
         ui.End();
 
-        if (PutIconButton(ui, "img.icons.open_empty", 21, "new_empty")) {
+        if (PutIconButton(ui, "img.icons.open_empty", 21, "new_empty", false, "New File")) {
           OpenEmptyFile(window);
         }
-        if (PutIconButton(ui, "img.icons.open_file", 21, "open_file")) {
+        if (PutIconButton(ui, "img.icons.open_file", 21, "open_file", false, "Open File")) {
           window.OpenFileDialog();
         }
-        if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir")) {
+        if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir", false, "Open Folder")) {
           OpenFolderDialog(window);
         }
 
@@ -1171,10 +1172,10 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
         const char *SIDEBAR_ICON = window.layout.show_sidebar
           ? "img.icons.sidebar.on"
           : "img.icons.sidebar.off";
-        if (PutIconButton(ui, SIDEBAR_ICON, 21, "sidebar")) {
+        if (PutIconButton(ui, SIDEBAR_ICON, 21, "sidebar", false, "Toggle Sidebar")) {
           window.layout.show_sidebar = !window.layout.show_sidebar;
         }
-        if (PutIconButton(ui, "img.icons.term", 21, "termbtn")) {
+        if (PutIconButton(ui, "img.icons.term", 21, "termbtn", false, "Toggle Terminal")) {
           window.layout.show_term = !window.layout.show_term;
           if (window.terminal_ui) {
             window.terminal_ui->is_focused = window.layout.show_term;
@@ -1187,13 +1188,13 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
         ui.BeginRow();
           ui.SetPadding(10, 10);
         ui.End();
-        if (PutIconButton(ui, "img.icons.minimize", 21, "minimize")) {
+        if (PutIconButton(ui, "img.icons.minimize", 21, "minimize", false, "Minimize")) {
           SDL_MinimizeWindow(window.sdl_window);
         }
-        if (PutIconButton(ui, "img.icons.maximize", 21, "maximize")) {
+        if (PutIconButton(ui, "img.icons.maximize", 21, "maximize", false, "Maximize")) {
           MaximizeOrRestore(window.sdl_window);
         }
-        if (PutIconButton(ui, "img.icons.close", 21, "close")) {
+        if (PutIconButton(ui, "img.icons.close", 21, "close", false, "Close")) {
           RequestCloseWindow(window);
         }
       ui.End();
@@ -1290,10 +1291,10 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                       window.GetEditor()->ToggleTableView(window.res.pack);
                     }
                   }
-                  if (PutIconButton(ui, "img.icons.expand", 21, "expand")) {
+                  if (PutIconButton(ui, "img.icons.expand", 21, "expand", false, "Zoom In")) {
                     window.font_scale += 0.1;
                   }
-                  if (PutIconButton(ui, "img.icons.collapse", 21, "collapse")) {
+                  if (PutIconButton(ui, "img.icons.collapse", 21, "collapse", false, "Zoom Out")) {
                     window.font_scale -= 0.1;
                   }
                   window.font_scale = Math::Clamp(window.font_scale, 0.25f, 4.0f);
