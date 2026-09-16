@@ -216,18 +216,22 @@ void SqliteView::OpenNewQueryTab(RedactorWindow &window, const std::string &init
     }
   }
 
-  auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, filename, sql);
-  editor->file_target.filename = filename;
-  editor->file_target.is_file = true;
-  editor->is_sql_scratch = true;
-  if (restored) {
-    editor->cursor_a = restored_cursor;
-    editor->cursor_b = restored_cursor;
-    editor->is_dirty = true;
-    editor->CenterScrollToCursor();
+  try {
+    auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, filename, sql);
+    editor->file_target.filename = filename;
+    editor->file_target.is_file = true;
+    editor->is_sql_scratch = true;
+    if (restored) {
+      editor->cursor_a = restored_cursor;
+      editor->cursor_b = restored_cursor;
+      editor->is_dirty = true;
+      editor->CenterScrollToCursor();
+    }
+    editor->Focus();
+    window.app->editor_controller.editors.push_back(std::move(editor));
+  } catch(const std::exception &e) {
+    Doctor::LogError("Failed to open SQL editor for %s: %s", filename.data(), e.what());
   }
-  editor->Focus();
-  window.app->editor_controller.editors.push_back(std::move(editor));
   EnsureEditorInTabs(window, (int)window.app->editor_controller.editors.size() - 1);
 }
 
@@ -444,11 +448,15 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
       target_editor->ToggleTableView(window.res.pack);
       target_editor->Focus();
     } else {
-      auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, tab_title, last_result_csv);
-      editor->ToggleTableView(window.res.pack);
-      editor->Focus();
-      window.app->editor_controller.editors.push_back(std::move(editor));
-      EnsureEditorInTabs(window, (int)window.app->editor_controller.editors.size() - 1);
+      try {
+        auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, tab_title, last_result_csv);
+        editor->ToggleTableView(window.res.pack);
+        editor->Focus();
+        window.app->editor_controller.editors.push_back(std::move(editor));
+        EnsureEditorInTabs(window, (int)window.app->editor_controller.editors.size() - 1);
+      } catch(const std::exception &e) {
+        Doctor::LogError("Failed to open query result editor: %s", e.what());
+      }
     }
   } else {
     status_msg = "✓ " + std::to_string(statements_executed) + " statement(s) executed (" + std::to_string(total_rows_affected) + " rows affected in " + time_str + " ms)";

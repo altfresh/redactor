@@ -33,18 +33,22 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
       }
     }
 
-    auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path);
-    if (this->crash_recovery) {
-      if (auto unsaved = this->crash_recovery->LoadBuffer(std::string(path))) {
-        editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path, unsaved->contents);
-        editor->cursor_a = {unsaved->cursor_line, unsaved->cursor_col};
-        editor->cursor_b = editor->cursor_a;
-        editor->is_dirty = true;
-        editor->CenterScrollToCursor();
+    try {
+      auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path);
+      if (this->crash_recovery) {
+        if (auto unsaved = this->crash_recovery->LoadBuffer(std::string(path))) {
+          editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path, unsaved->contents);
+          editor->cursor_a = {unsaved->cursor_line, unsaved->cursor_col};
+          editor->cursor_b = editor->cursor_a;
+          editor->is_dirty = true;
+          editor->CenterScrollToCursor();
+        }
       }
+      editor->Focus();
+      editors.push_back(std::move(editor));
+    } catch(const std::exception &e) {
+      Doctor::LogError("Failed to open %s: %s", std::string(path).c_str(), e.what());
     }
-    editor->Focus();
-    editors.push_back(std::move(editor));
   }
 }
 
