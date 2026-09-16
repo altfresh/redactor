@@ -9,10 +9,10 @@
 #include "Teletype_Unix.cpp"
 #endif
 
-Teletype::Teletype(const std::vector<std::string> &args, I16 w, I16 h)
+Teletype::Teletype(const std::vector<std::string> &args, const std::string &cwd, I16 w, I16 h)
 {
   this->size = {w, h};
-  this->impl = std::make_unique<TeletypeImpl>(args, w, h);
+  this->impl = std::make_unique<TeletypeImpl>(args, cwd, w, h);
 }
 
 auto Teletype::Resize(I16 w, I16 h) -> void

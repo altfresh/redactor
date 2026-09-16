@@ -260,7 +260,7 @@ static void FlushOpenFileQueue(RedactorWindow &window)
     std::string_view fname((char*)msg.data(), msg.size());
     if (FS::IsDir(std::string(fname))) {
       Doctor::LogInfo("Root dir: %s\n", fname.data());
-      window.file_tree = FileTree(std::string(fname));
+      window.file_tree = FileTree(std::string(fname), window.app->config.editor.file_exclude);
       window.app->crash_recovery.Init(std::string(fname));
       window.app->editor_controller.crash_recovery = &window.app->crash_recovery;
       window.app->dap.cpp_debug_target = window.app->crash_recovery.GetSessionState("dap.cpp_target").value_or("");
@@ -1052,6 +1052,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
                   editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs);
       }
     }
+    if (window.layout.show_term && obj->element->id == "terminal_wrapper") {
+      window.layout.terminal_edge_y = obj->rect.y;
+    }
     if (window.layout.show_term && obj->element->id == "term") {
       auto *term = window.GetActiveTerminal();
       if (term) {
@@ -1059,7 +1062,6 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         term->SetViewport(obj->rect, window.res.pack);
         term->Draw(window.res.pack, gfx);
       }
-      window.layout.terminal_edge_y = obj->rect.y;
       window.layout.terminal_bottom_y = obj->rect.y + obj->rect.h;
       window.layout.terminal_left_x = obj->rect.x;
       window.layout.terminal_right_x = obj->rect.x + obj->rect.w;
@@ -2307,21 +2309,37 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       !this->tab_drag.dragging &&
       !this->tab_drag.pending) {
 
-    // Update editor's is_hovered from current mouse position to prevent stale state
-    // from causing the editor to process clicks on tabs/other UI elements
-    if (this->GetEditor()) {
-      SDL_FPoint mp = {(F32)this->focus.mouse_x, (F32)this->focus.mouse_y};
-      this->GetEditor()->is_hovered = SDL_PointInRectFloat(&mp, &this->GetEditor()->rect);
+    bool term_consumed = false;
+    if (this->layout.show_term && this->GetActiveTerminal()) {
+      term_consumed = this->GetActiveTerminal()->Event(event);
     }
 
-    if (this->layout.show_term && this->GetActiveTerminal()) {
-      if (!this->GetActiveTerminal()->Event(event)) {
-        if (this->GetEditor())
+    if (!term_consumed) {
+      bool is_mouse_event = (event.type == SDL_EVENT_MOUSE_MOTION || 
+                             event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || 
+                             event.type == SDL_EVENT_MOUSE_BUTTON_UP || 
+                             event.type == SDL_EVENT_MOUSE_WHEEL);
+      if (is_mouse_event) {
+        SDL_FPoint mp = {(F32)this->focus.mouse_x, (F32)this->focus.mouse_y};
+        for (auto *leaf : this->dock.GetAllLeaves()) {
+          if (leaf->editor_index >= 0) {
+            auto *ed = this->app->editor_controller.GetEditorAt(leaf->editor_index);
+            if (ed) {
+              ed->is_hovered = SDL_PointInRectFloat(&mp, &ed->rect);
+              if (ed->Event(event, this->res.pack)) {
+                if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                  this->dock.active_leaf_id = leaf->id;
+                }
+                break;
+              }
+            }
+          }
+        }
+      } else {
+        if (this->GetEditor()) {
           this->GetEditor()->Event(event, this->res.pack);
+        }
       }
-    } else {
-      if (this->GetEditor())
-        this->GetEditor()->Event(event, this->res.pack);
     }
 
     if (this->GetEditor()) {
@@ -2640,7 +2658,7 @@ TerminalUI* RedactorWindow::CreateTerminal()
   if (std::holds_alternative<TermColorscheme>(term_colorscheme_result)) {
     term_colorscheme = std::get<TermColorscheme>(term_colorscheme_result);
   }
-  auto term = std::make_unique<TerminalUI>(this->app->config.terminal_cmd, term_colorscheme);
+  auto term = std::make_unique<TerminalUI>(this->app->config.terminal_cmd, term_colorscheme, GetProjectRoot(*this));
   term->title = "Terminal " + std::to_string(this->terminals.size() + 1);
   this->terminals.push_back(std::move(term));
   this->active_terminal_idx = this->terminals.size() - 1;

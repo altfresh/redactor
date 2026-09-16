@@ -3,7 +3,7 @@
 
 struct TeletypeImpl
 {
-  TeletypeImpl(const std::vector<std::string> &args, I16 w, I16 h)
+  TeletypeImpl(const std::vector<std::string> &args, const std::string &cwd, I16 w, I16 h)
   {
     Doctor::LogInfo("TeletypeImpl[Wasm]: Initialized dummy terminal size=%d,%d", w, h);
   }

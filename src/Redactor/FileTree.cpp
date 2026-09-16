@@ -60,6 +60,16 @@ auto _OpenDir(FileTree &tree, FileTree::ID parent_id, std::string_view path) -> 
   try {
     std::vector<FS::Entry> list = FS::ListDir(path);
     for (auto &entry : list) {
+      bool excluded = false;
+      std::string filename = std::filesystem::path(entry.path).filename().string();
+      for (const auto &ex : tree.exclude_dirs) {
+        if (filename == ex) {
+          excluded = true;
+          break;
+        }
+      }
+      if (excluded) continue;
+
       if (entry.is_dir) {
         _OpenDir(tree, my_id, std::move(entry.path));
       } else {
@@ -73,9 +83,10 @@ auto _OpenDir(FileTree &tree, FileTree::ID parent_id, std::string_view path) -> 
   return my_id;
 }
 
-FileTree::FileTree(std::string_view path)
+FileTree::FileTree(std::string_view path, std::vector<std::string> excludes)
 {
   this->root_path = std::string(path);
+  this->exclude_dirs = std::move(excludes);
   root = _OpenDir(*this, 0, path);
   if (auto *r = GetRoot()) {
     r->is_open = true;

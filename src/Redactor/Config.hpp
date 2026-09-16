@@ -27,6 +27,7 @@ struct EditorConfig
   bool minimap = true;
   bool font_ligatures = true;
   int tab_size = 2;
+  std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
 };
 
 struct Config

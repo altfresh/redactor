@@ -54,7 +54,7 @@ struct TeletypeImpl
   
   std::unique_ptr<BYTE[]> attr_list;
 
-  TeletypeImpl(const std::vector<std::string> &args, I16 w, I16 h)
+  TeletypeImpl(const std::vector<std::string> &args, const std::string &cwd, I16 w, I16 h)
   {
     if (!CreatePipe(&in_pty, &in_my, NULL, 0)) {
       Doctor::Fatal("TeletypeImpl[Win32]: Failed to open IN pipe");

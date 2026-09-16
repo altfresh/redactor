@@ -37,7 +37,10 @@ struct TerminalUI
   std::vector<TermSearchMatch> search_matches;
   int search_selected_match = -1;
 
-  TerminalUI(const std::vector<std::string> &cmd, TermColorscheme colorscheme);
+  float last_mouse_x = 0;
+  float last_mouse_y = 0;
+
+  TerminalUI(const std::vector<std::string> &cmd, TermColorscheme colorscheme, const std::string &cwd = "");
 
   auto SetViewport(Rect rect, ResourcePack &res) -> void;
   auto Event(SDL_Event &event) -> bool;

@@ -23,6 +23,7 @@ struct TeletypeImpl
   int slave_fd = -1;
   pid_t child_pid = -1;
   std::vector<std::string> saved_args;
+  std::string saved_cwd;
   I16 saved_w = 80;
   I16 saved_h = 25;
   bool process_exited = false;
@@ -63,6 +64,10 @@ struct TeletypeImpl
       dup2(slave_fd, 2);
       close(slave_fd);
 
+      if (!saved_cwd.empty()) {
+        chdir(saved_cwd.c_str());
+      }
+
       execve(args_[0], args_, environ);
       Doctor::Fatal("TeletypeImpl[Unix] execve failed");
     }
@@ -75,8 +80,8 @@ struct TeletypeImpl
     free(args_);
   }
 
-  TeletypeImpl(const std::vector<std::string> &args__, I16 w, I16 h)
-    : saved_args(args__), saved_w(w), saved_h(h)
+  TeletypeImpl(const std::vector<std::string> &args__, const std::string &cwd, I16 w, I16 h)
+    : saved_args(args__), saved_cwd(cwd), saved_w(w), saved_h(h)
   {
     Spawn();
   }

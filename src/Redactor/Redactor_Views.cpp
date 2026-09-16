@@ -146,7 +146,6 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 
       struct SidebarButton { const char *icon; const char *id; SidebarViewKind kind; const char *tooltip; };
       static constexpr SidebarButton sidebar_buttons[] = {
-        {"img.icons.home",        "home",         SidebarViewKind::HOME,        "Home"},
         {"img.icons.file_tree",   "file_tree",    SidebarViewKind::FILE_TREE,   "File Tree"},
         {"img.icons.git",         "git_sidebar",  SidebarViewKind::GIT,         "Source Control"},
         {"img.icons.doctor",      "doctor",       SidebarViewKind::DOCTOR,      "Diagnostics"},
@@ -1458,6 +1457,7 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
 {
   if (window.layout.show_term) {
     ui.BeginColumn();
+      ui.SetID("terminal_wrapper");
       ui.SetBorder(0x444444FF, 0, 0, 0);
       ui.SetDims(ui.DimProp(1.0f), ui.DimPx(window.layout.terminal_height));
 
@@ -2627,10 +2627,26 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
       window.file_tree_drag.drop_target.clear();
     }
 
-    if (node.is_directory) {
+    bool is_ignored = false;
+    if (!window.git.last_repo_root.empty() && path.starts_with(window.git.last_repo_root)) {
+      std::string rel_path = path.substr(window.git.last_repo_root.size());
+      if (!rel_path.empty() && (rel_path[0] == '/' || rel_path[0] == '\\')) rel_path = rel_path.substr(1);
+      for (const auto &st : window.git.info.status_files) {
+        if (st.state == GitFileStatus::State::IGNORED) {
+          if (rel_path == st.path || rel_path.starts_with(st.path + "/") || rel_path.starts_with(st.path + "\\")) {
+            is_ignored = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (is_ignored) {
+      ui.MediaText("font.ui", name, 0x666666FF);
+    } else if (node.is_directory) {
       ui.MediaText("font.ui", name, 0xFFFFFFFF);
     } else {
-      ui.MediaText("font.ui", name, 0xBBBBBBFF);
+      ui.MediaText("font.ui", name, 0xDDDDDDFF);
     }
   ui.End();
   ui.BeginColumn();

@@ -6,7 +6,7 @@
 
 struct TeletypeImpl
 {
-  TeletypeImpl(const std::vector<std::string> &, I16, I16)
+  TeletypeImpl(const std::vector<std::string> &, const std::string &, I16, I16)
   {
     Doctor::LogInfo("TeletypeImpl[Web]: Terminal not available on web");
   }

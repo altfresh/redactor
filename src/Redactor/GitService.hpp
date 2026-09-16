@@ -15,6 +15,7 @@ struct GitFileStatus
     DELETED,
     RENAMED,
     CONFLICTED,
+    IGNORED,
   };
 
   std::string path;

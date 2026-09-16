@@ -25,7 +25,7 @@ auto TerminalUI::TranslateKey(const SDL_KeyboardEvent &key) -> std::string
   return TerminalKey::Translate(key);
 }
 
-TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c) : colorscheme(c), m_tty(cmd, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y)
+TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c, const std::string &cwd) : colorscheme(c), m_tty(cmd, cwd, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y)
 {
 }
 
@@ -353,6 +353,8 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
     }
     break;
   case SDL_EVENT_MOUSE_MOTION:
+    last_mouse_x = event.motion.x;
+    last_mouse_y = event.motion.y;
     if (!m_vt.mouse_reporting && selecting) {
       float mx = event.motion.x;
       float my = event.motion.y;
@@ -636,6 +638,20 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           }
         }
 
+        bool is_url_hovered = false;
+        for (const auto &u : urls) {
+          if (x >= u.start && x < u.end) {
+            if ((SDL_GetModState() & SDL_KMOD_CTRL) &&
+                last_mouse_x >= m_viewport.x + u.start * chr_dims.x &&
+                last_mouse_x < m_viewport.x + u.end * chr_dims.x &&
+                last_mouse_y >= m_viewport.y + y * chr_dims.y &&
+                last_mouse_y < m_viewport.y + (y + 1) * chr_dims.y) {
+              is_url_hovered = true;
+            }
+            break;
+          }
+        }
+
         if (in_selected_search_match) {
           gfx.AddRect(0xFF8800EE, r);
           gfx.AddText("font.code", buf, 0x000000FF, r);
@@ -646,10 +662,17 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           gfx.AddRect(colorscheme.default_text, r);
           gfx.AddText("font.code", buf, colorscheme.background, r);
         } else {
-          if (cell.bg.kind != TermColor::Kind::TEXT) {
+          if (is_url_hovered) {
+             gfx.AddRect(0x444444FF, r);
+          } else if (cell.bg.kind != TermColor::Kind::TEXT) {
             gfx.AddRect(colorscheme.Get(cell.bg), r);
           }
           gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
+          
+          if (is_url_hovered) {
+             Rect underline = {r.x, r.y + r.h - 1.0f, r.w, 1.0f};
+             gfx.AddRect(colorscheme.Get(cell.fg), underline);
+          }
         }
       }
     }

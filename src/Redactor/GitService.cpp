@@ -50,7 +50,7 @@ auto GitService::DetectRepo(std::string_view search_path) -> std::optional<std::
 auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileStatus>
 {
   std::vector<GitFileStatus> result;
-  std::string raw = RunGitCmd(repo_root, "status --porcelain");
+  std::string raw = RunGitCmd(repo_root, "status --porcelain --ignored");
   std::istringstream stream(raw);
   std::string line;
 
@@ -60,8 +60,19 @@ auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileSta
     char unstaged_code = line[1];
     std::string path = line.substr(3);
 
+    if (staged_code == '!' && unstaged_code == '!') {
+      GitFileStatus st;
+      st.path = path;
+      if (!st.path.empty() && st.path.back() == '/') {
+        st.path.pop_back(); // Remove trailing slash for directories
+      }
+      st.state = GitFileStatus::State::IGNORED;
+      result.push_back(st);
+      continue;
+    }
+
     // Staged status
-    if (staged_code != ' ' && staged_code != '?') {
+    if (staged_code != ' ' && staged_code != '?' && staged_code != '!') {
       GitFileStatus st;
       st.path = path;
       st.is_staged = true;

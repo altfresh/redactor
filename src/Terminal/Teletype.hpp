@@ -16,9 +16,9 @@ public:
   Teletype &operator=(Teletype &&other) = default;
   Teletype(const Teletype &other) = delete;
   Teletype &operator=(const Teletype &other) = delete;
-  Teletype(const std::vector<std::string> &cmd, I16 w, I16 h);
+  Teletype(const std::vector<std::string> &cmd, const std::string &cwd, I16 w, I16 h);
   inline
-  Teletype() : Teletype({}, 80, 25) {}
+  Teletype() : Teletype({}, "", 80, 25) {}
   ~Teletype();
 
   constexpr inline
