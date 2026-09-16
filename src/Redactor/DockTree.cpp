@@ -165,6 +165,43 @@ bool DockTree::CloseTab(uint64_t leaf_id, size_t tab_index)
   return true;
 }
 
+bool DockTree::ReorderTab(uint64_t from_leaf_id, int from_pos, uint64_t to_leaf_id, int to_pos,
+    bool *out_from_leaf_emptied)
+{
+  if (out_from_leaf_emptied) *out_from_leaf_emptied = false;
+
+  DockNode *from_leaf = FindNode(from_leaf_id);
+  DockNode *to_leaf = FindNode(to_leaf_id);
+  if (!from_leaf || !to_leaf || !from_leaf->IsLeaf() || !to_leaf->IsLeaf()) return false;
+  if (from_pos < 0 || from_pos >= (int)from_leaf->tabs.size()) return false;
+
+  int editor_idx = from_leaf->tabs[from_pos];
+
+  if (from_leaf == to_leaf) {
+    if (from_pos == to_pos) return true;
+    from_leaf->tabs.erase(from_leaf->tabs.begin() + from_pos);
+    if (to_pos > from_pos) to_pos--;
+    from_leaf->tabs.insert(from_leaf->tabs.begin() + to_pos, editor_idx);
+
+    from_leaf->active_tab_index = to_pos;
+    from_leaf->editor_index = editor_idx;
+    return true;
+  }
+
+  from_leaf->tabs.erase(from_leaf->tabs.begin() + from_pos);
+  if (to_pos < 0 || to_pos > (int)to_leaf->tabs.size()) to_pos = (int)to_leaf->tabs.size();
+  to_leaf->tabs.insert(to_leaf->tabs.begin() + to_pos, editor_idx);
+
+  from_leaf->active_tab_index = std::min(from_leaf->active_tab_index, from_leaf->tabs.empty() ? (size_t)0 : from_leaf->tabs.size() - 1);
+  from_leaf->editor_index = from_leaf->tabs.empty() ? -1 : from_leaf->tabs[from_leaf->active_tab_index];
+
+  to_leaf->active_tab_index = to_pos;
+  to_leaf->editor_index = editor_idx;
+
+  if (out_from_leaf_emptied) *out_from_leaf_emptied = from_leaf->tabs.empty();
+  return true;
+}
+
 bool DockTree::SelectTab(uint64_t leaf_id, size_t tab_index)
 {
   DockNode *leaf = FindNode(leaf_id);

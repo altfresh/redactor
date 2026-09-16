@@ -93,6 +93,88 @@ void test_dock_tree_close_and_merge()
 }
 REGISTER_TEST(test_dock_tree_close_and_merge);
 
+void test_dock_tree_reorder_tab_same_leaf_keeps_dragged_tab_active()
+{
+  // Regression test: reordering tabs within one leaf used to move the
+  // right tab but activate the wrong one — it reused the old
+  // active_tab_index as a raw array index after the reorder had already
+  // shifted everything else's position, so it silently pointed at
+  // whatever tab landed there instead of the one actually dragged.
+  DockTree tree;
+  uint64_t leaf_id = tree.active_leaf_id;
+  tree.AddTab(leaf_id, 0); // A
+  tree.AddTab(leaf_id, 1); // B — AddTab makes the newest tab active
+
+  DockNode *leaf = tree.FindNode(leaf_id);
+  assert(leaf->tabs.size() == 2);
+  assert(leaf->active_tab_index == 1);
+  assert(leaf->editor_index == 1); // B
+
+  // Drag B (position 1) to before A (position 0).
+  assert(tree.ReorderTab(leaf_id, 1, leaf_id, 0));
+
+  assert(leaf->tabs.size() == 2);
+  assert(leaf->tabs[0] == 1); // B
+  assert(leaf->tabs[1] == 0); // A
+  assert(leaf->active_tab_index == 0);
+  assert(leaf->editor_index == 1); // still B, not A
+}
+REGISTER_TEST(test_dock_tree_reorder_tab_same_leaf_keeps_dragged_tab_active);
+
+void test_dock_tree_reorder_tab_cross_leaf_moves_and_activates()
+{
+  DockTree tree;
+  tree.Split(tree.active_leaf_id, DockSplitDirection::HORIZONTAL, 0.5f);
+  auto leaves = tree.GetAllLeaves();
+  uint64_t left_id = leaves[0]->id;
+  uint64_t right_id = leaves[1]->id;
+
+  tree.AddTab(left_id, 0);
+  tree.AddTab(left_id, 1);
+  tree.AddTab(right_id, 2);
+
+  DockNode *left = tree.FindNode(left_id);
+  DockNode *right = tree.FindNode(right_id);
+
+  bool from_emptied = true; // sentinel — must come back false
+  assert(tree.ReorderTab(left_id, 0, right_id, (int)right->tabs.size(), &from_emptied));
+  assert(!from_emptied);
+
+  assert(left->tabs.size() == 1);
+  assert(left->tabs[0] == 1);
+  assert(right->tabs.size() == 2);
+  assert(right->tabs[1] == 0);
+  assert(right->active_tab_index == 1);
+  assert(right->editor_index == 0);
+}
+REGISTER_TEST(test_dock_tree_reorder_tab_cross_leaf_moves_and_activates);
+
+void test_dock_tree_reorder_tab_reports_source_leaf_emptied()
+{
+  // Dragging a leaf's last tab elsewhere leaves it an empty leaf, which
+  // DockTree itself won't auto-close (it can't tell "the last leaf" from
+  // "one of several" without seeing the rest of the tree) — but it does
+  // report the emptying so a caller who can see the whole tree/window
+  // knows to clean it up.
+  DockTree tree;
+  tree.Split(tree.active_leaf_id, DockSplitDirection::HORIZONTAL, 0.5f);
+  auto leaves = tree.GetAllLeaves();
+  uint64_t left_id = leaves[0]->id;
+  uint64_t right_id = leaves[1]->id;
+
+  tree.AddTab(left_id, 0); // left's only tab
+  tree.AddTab(right_id, 1);
+
+  bool from_emptied = false;
+  assert(tree.ReorderTab(left_id, 0, right_id, 0, &from_emptied));
+  assert(from_emptied);
+
+  DockNode *left = tree.FindNode(left_id);
+  assert(left->tabs.empty());
+  assert(left->editor_index == -1);
+}
+REGISTER_TEST(test_dock_tree_reorder_tab_reports_source_leaf_emptied);
+
 void test_cursor_pulse_animation_invariants()
 {
   // Test sinusoidal pulse alpha for various ticks

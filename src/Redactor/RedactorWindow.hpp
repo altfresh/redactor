@@ -227,6 +227,13 @@ struct RedactorWindow
     IZ file_index = 0;
     bool changes = false;
     bool closing_window = false;  // iterating dirty tabs during window close
+    // Which single tab instance to actually remove once the user confirms
+    // discarding changes — set by CloseTab(window, leaf_id, tab_position)
+    // when it defers to this dialog. Unused (left at 0) during
+    // closing_window, which discards the editor from every leaf in this
+    // window rather than one specific tab.
+    uint64_t pending_leaf_id = 0;
+    size_t pending_tab_position = 0;
   } unsaved;
 
   // Keyboard navigation for the Popup dialogs drawn by PutPopups (unsaved

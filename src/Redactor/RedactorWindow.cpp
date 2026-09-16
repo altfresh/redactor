@@ -58,37 +58,19 @@ static void EnsureEditorInTabs(RedactorWindow &window, int editor_index)
 
 static void ReorderTab(RedactorWindow &window, uint64_t from_leaf_id, int from_pos, uint64_t to_leaf_id, int to_pos)
 {
-  DockNode *from_leaf = window.dock.FindNode(from_leaf_id);
-  DockNode *to_leaf = window.dock.FindNode(to_leaf_id);
-  if (!from_leaf || !to_leaf || !from_leaf->IsLeaf() || !to_leaf->IsLeaf()) return;
+  bool from_leaf_emptied = false;
+  window.dock.ReorderTab(from_leaf_id, from_pos, to_leaf_id, to_pos, &from_leaf_emptied);
 
-  auto &from_tabs = from_leaf->tabs;
-  auto &to_tabs = to_leaf->tabs;
-
-  if (from_pos < 0 || from_pos >= (int)from_tabs.size()) return;
-  
-  int editor_idx = from_tabs[from_pos];
-  
-  if (from_leaf == to_leaf) {
-    if (from_pos == to_pos) return;
-    from_tabs.erase(from_tabs.begin() + from_pos);
-    if (to_pos > from_pos) to_pos--;
-    to_tabs.insert(to_tabs.begin() + to_pos, editor_idx);
-  } else {
-    from_tabs.erase(from_tabs.begin() + from_pos);
-    if (to_pos < 0 || to_pos > (int)to_tabs.size()) to_pos = (int)to_tabs.size();
-    to_tabs.insert(to_tabs.begin() + to_pos, editor_idx);
-  }
-  
-  from_leaf->active_tab_index = std::min(from_leaf->active_tab_index, from_leaf->tabs.size() == 0 ? 0 : from_leaf->tabs.size() - 1);
-  from_leaf->editor_index = from_leaf->tabs.empty() ? -1 : from_leaf->tabs[from_leaf->active_tab_index];
-  
-  if (from_leaf != to_leaf) {
-    to_leaf->active_tab_index = to_pos;
-    to_leaf->editor_index = editor_idx;
-  } else {
-    auto it = std::find(to_leaf->tabs.begin(), to_leaf->tabs.end(), editor_idx);
-    if (it != to_leaf->tabs.end()) to_leaf->active_tab_index = std::distance(to_leaf->tabs.begin(), it);
+  // Dragging the last tab out of a pane into another one emptied it —
+  // close it (merging its sibling back up) instead of leaving an empty
+  // leaf behind. Left unhandled, an empty leaf isn't invalid, just
+  // pointless: it renders with editor_index == -1, which the per-leaf
+  // editor-area fallback (PutDockNode) draws as the Home screen — so a
+  // split pane you dragged your only tab out of would sit there showing
+  // Home instead of disappearing in favor of whatever's left, which is
+  // what this was reported as.
+  if (from_leaf_emptied && window.dock.LeafCount() > 1) {
+    window.pending_close_leaves.push_back(from_leaf_id);
   }
 }
 
@@ -764,14 +746,68 @@ static void ForceCloseTab(RedactorWindow &window, IZ i)
   }
 }
 
-static void CloseTab(RedactorWindow &window, IZ i)
+// Closes one specific tab (leaf_id + position) without touching any other
+// leaf that happens to have the same document open — unlike ForceCloseTab,
+// which discards the editor from every leaf in the window (only right for
+// "close this whole window", not "I clicked the X on this one tab").
+// Only actually destroys the underlying Editor, and shifts every other
+// tab's index down, once no leaf in any window references it anymore.
+static void ForceCloseTabInstance(RedactorWindow &window, uint64_t leaf_id, size_t tab_position)
 {
-  if (window.app->editor_controller.IsDirty(i)) {
+  DockNode *leaf = window.dock.FindNode(leaf_id);
+  if (!leaf || !leaf->IsLeaf() || tab_position >= leaf->tabs.size()) return;
+  int editor_index = leaf->tabs[tab_position];
+
+  window.dock.CloseTab(leaf_id, tab_position);
+  if (leaf->tabs.empty() && window.dock.LeafCount() > 1) {
+    // Deferred: this can run mid-render (the tab bar's X button), where
+    // freeing the leaf immediately would invalidate pointers the caller
+    // still holds this frame. Drained once per frame — see
+    // pending_close_leaves's other use site.
+    window.pending_close_leaves.push_back(leaf_id);
+  }
+
+  bool still_referenced = false;
+  for (auto &win : window.app->windows) {
+    for (auto *l : win->dock.GetAllLeaves()) {
+      if (std::find(l->tabs.begin(), l->tabs.end(), editor_index) != l->tabs.end()) {
+        still_referenced = true;
+        break;
+      }
+    }
+    if (still_referenced) break;
+  }
+
+  if (!still_referenced) {
+    window.app->editor_controller.CloseTab(editor_index);
+    for (auto &win : window.app->windows) {
+      for (auto *l : win->dock.GetAllLeaves()) {
+        for (auto &tab_idx : l->tabs) {
+          if (tab_idx > editor_index) tab_idx--;
+        }
+        if (l->editor_index > editor_index) l->editor_index--;
+      }
+    }
+  }
+}
+
+// Single entry point for closing one tab instance (the tab bar's X button,
+// Ctrl+W, the "Close" context menu item). Prompts via the unsaved-changes
+// dialog first if the file is dirty, rather than closing immediately.
+static void CloseTab(RedactorWindow &window, uint64_t leaf_id, size_t tab_position)
+{
+  DockNode *leaf = window.dock.FindNode(leaf_id);
+  if (!leaf || !leaf->IsLeaf() || tab_position >= leaf->tabs.size()) return;
+  int editor_index = leaf->tabs[tab_position];
+
+  if (window.app->editor_controller.IsDirty(editor_index)) {
     window.unsaved.changes = true;
-    window.unsaved.file_index = i;
+    window.unsaved.file_index = editor_index;
+    window.unsaved.pending_leaf_id = leaf_id;
+    window.unsaved.pending_tab_position = tab_position;
     window.popup_nav.selected = 1;  // default to "No" so accidental Enter doesn't discard work
   } else {
-    ForceCloseTab(window, i);
+    ForceCloseTabInstance(window, leaf_id, tab_position);
   }
 }
 
@@ -1421,9 +1457,15 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       bool on_minimap = editor && this->minimap.show && this->minimap.rect.w > 0
         && mx >= this->minimap.rect.x && mx <= this->minimap.rect.x + this->minimap.rect.w
         && my >= this->minimap.rect.y && my <= this->minimap.rect.y + this->minimap.rect.h;
-      bool on_editor = editor
-        && mx >= editor->rect.x && mx <= editor->rect.x + editor->rect.w
-        && my >= editor->rect.y && my <= editor->rect.y + editor->rect.h
+      // Checking only the *active* pane's editor->rect meant the I-beam
+      // cursor only ever showed up over whichever pane was last clicked
+      // — hovering text in any other visible split just showed the
+      // default arrow. Use whichever pane is actually under the mouse.
+      DockNode *hover_leaf = this->dock.FindLeafAt(mx, my);
+      Editor *hover_editor = hover_leaf ? this->app->editor_controller.GetEditorAt(hover_leaf->editor_index) : nullptr;
+      bool on_editor = hover_editor
+        && mx >= hover_editor->rect.x && mx <= hover_editor->rect.x + hover_editor->rect.w
+        && my >= hover_editor->rect.y && my <= hover_editor->rect.y + hover_editor->rect.h
         && !on_minimap;
       bool on_terminal = this->layout.show_term
         && mx >= this->layout.terminal_left_x && mx <= this->layout.terminal_right_x
@@ -1432,8 +1474,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       bool on_fold_chevron = false;
       if (on_editor) {
         I32 fold_line = 0;
-        if (editor->HitTestFoldColumn(this->res.pack, mx, my, &fold_line)) {
-          for (const auto &fr : editor->fold_ranges) {
+        if (hover_editor->HitTestFoldColumn(this->res.pack, mx, my, &fold_line)) {
+          for (const auto &fr : hover_editor->fold_ranges) {
             if (fr.start_line == fold_line) { on_fold_chevron = true; break; }
           }
         }
@@ -1522,6 +1564,16 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       this->layout.terminal_height = DRAG_ZONE;
       this->layout.dragging_terminal = true;
     } else {
+      // Clicking anywhere in a pane — its content, not just its tab bar
+      // (tab clicks already activate their leaf via DockTree::SelectTab)
+      // — makes it the active pane. Previously nothing did this: only
+      // clicking a tab, splitting, closing a leaf, or the pane-nav
+      // keyboard shortcuts ever changed active_leaf_id, so clicking
+      // straight into an unfocused split's editor never gave it focus.
+      DockNode *clicked_leaf = this->dock.FindLeafAt(mx, my);
+      if (clicked_leaf && clicked_leaf->id != this->dock.active_leaf_id) {
+        this->dock.active_leaf_id = clicked_leaf->id;
+      }
       this->focus.EventMouseDown(event.button.clicks);
     }
   }
@@ -1544,40 +1596,67 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
       if (mx >= 0 && mx < out_w && my >= 0 && my < out_h) {
         if (this->tab_drag.drop_leaf_id != 0 && this->tab_drag.drop_split_dir != DockSplitDirection::NONE) {
-          // split leaf
+          // Remove the dragged tab from its source leaf BEFORE splitting.
+          // Split() moves the drop target leaf's *entire* current tabs
+          // vector into one of its two new children — when the drop
+          // target is the same leaf the tab is being dragged from (the
+          // common gesture: dragging one of a pane's own tabs to that
+          // same pane's edge), removing it afterward instead operated on
+          // a node that Split() had already turned into a non-leaf split
+          // container with its tabs cleared, so the erase silently
+          // no-op'd and the dragged tab ended up in both the
+          // already-relocated group and the freshly created leaf —
+          // visibly duplicated.
+          DockNode *old_leaf = this->dock.FindNode(this->tab_drag.source_leaf_id);
+          if (old_leaf && this->tab_drag.source_position >= 0 && this->tab_drag.source_position < (int)old_leaf->tabs.size()) {
+            old_leaf->tabs.erase(old_leaf->tabs.begin() + this->tab_drag.source_position);
+            if (old_leaf->tabs.empty()) old_leaf->editor_index = -1;
+            else {
+              old_leaf->active_tab_index = std::min(old_leaf->active_tab_index, old_leaf->tabs.size() - 1);
+              old_leaf->editor_index = old_leaf->tabs[old_leaf->active_tab_index];
+            }
+          }
+
           this->dock.Split(this->tab_drag.drop_leaf_id, this->tab_drag.drop_split_dir, 0.5f, this->tab_drag.drop_split_first);
-          
+
           // Set the dragged tab as the active editor in the new active leaf
           DockNode *new_leaf = this->dock.GetActiveLeaf();
           if (new_leaf) {
             new_leaf->tabs.push_back(this->tab_drag.editor_index);
             new_leaf->active_tab_index = new_leaf->tabs.size() - 1;
             new_leaf->editor_index = this->tab_drag.editor_index;
-            
-            // Remove from old leaf
-            DockNode *old_leaf = this->dock.FindNode(this->tab_drag.source_leaf_id);
-            if (old_leaf && this->tab_drag.source_position >= 0 && this->tab_drag.source_position < (int)old_leaf->tabs.size()) {
-              old_leaf->tabs.erase(old_leaf->tabs.begin() + this->tab_drag.source_position);
-              if (old_leaf->tabs.empty()) old_leaf->editor_index = -1;
-              else {
-                old_leaf->active_tab_index = std::min(old_leaf->active_tab_index, old_leaf->tabs.size() - 1);
-                old_leaf->editor_index = old_leaf->tabs[old_leaf->active_tab_index];
-              }
-            }
+          }
+
+          // If the drag was cross-pane (old_leaf != the leaf just split)
+          // and that was old_leaf's last tab, it's still a leaf — just an
+          // empty one — and needs closing, same as ReorderTab's cross-leaf
+          // case. IsLeaf() naturally excludes the same-pane-split case,
+          // where old_leaf became the split container itself.
+          if (old_leaf && old_leaf->IsLeaf() && old_leaf->tabs.empty() && this->dock.LeafCount() > 1) {
+            this->pending_close_leaves.push_back(old_leaf->id);
           }
         } else {
-          int drop_pos = (int)this->tab_drag.drop_zones.size();
-          uint64_t target_leaf_id = this->tab_drag.source_leaf_id;
-          
+          // drop_zones holds every pane's tab-bar zones mixed into one
+          // vector (each PutPaneTabBar call appends to it). Scoping to
+          // the leaf actually under the cursor first — instead of
+          // scanning the whole mixed list by x-coordinate alone — is
+          // what makes dropping onto a specific pane's tab bar actually
+          // land there instead of wherever an unrelated pane's zone
+          // happened to have a bigger center_x.
+          DockNode *drop_leaf = this->dock.FindLeafAt(mx, my);
+          uint64_t target_leaf_id = drop_leaf ? drop_leaf->id : this->tab_drag.source_leaf_id;
+
+          std::vector<int> zone_idx_here;
           for (int z = 0; z < (int)this->tab_drag.drop_zones.size(); z++) {
-            if (mx < this->tab_drag.drop_zones[z].center_x) {
-              drop_pos = z;
-              target_leaf_id = this->tab_drag.drop_zones[z].leaf_id;
+            if (this->tab_drag.drop_zones[z].leaf_id == target_leaf_id) zone_idx_here.push_back(z);
+          }
+
+          int drop_pos = (int)zone_idx_here.size();
+          for (int zi = 0; zi < (int)zone_idx_here.size(); zi++) {
+            if (mx < this->tab_drag.drop_zones[zone_idx_here[zi]].center_x) {
+              drop_pos = zi;
               break;
             }
-          }
-          if (drop_pos == (int)this->tab_drag.drop_zones.size() && !this->tab_drag.drop_zones.empty()) {
-            target_leaf_id = this->tab_drag.drop_zones.back().leaf_id;
           }
           ReorderTab(*this, this->tab_drag.source_leaf_id, this->tab_drag.source_position, target_leaf_id, drop_pos);
         }
@@ -2250,8 +2329,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       if (ed->close_requested) {
         ed->close_requested = false;
         DockNode *leaf = this->dock.GetActiveLeaf();
-        int idx = leaf ? leaf->editor_index : -1;
-        if (idx >= 0) CloseTab(*this, idx);
+        if (leaf && leaf->editor_index >= 0) CloseTab(*this, leaf->id, leaf->active_tab_index);
       } else if (ed->split_requested == 1) {
         ed->split_requested = 0;
         auto *leaf = this->dock.FindNode(this->dock.active_leaf_id);
@@ -2483,8 +2561,22 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     RequestCloseWindow(*this);
   }
 
-  if (this->GetEditor())
+  if (this->GetEditor()) {
+    // is_focused only ever gets set true (via AckFocus, once a focus
+    // request lands) — nothing clears it on an editor that stops being
+    // the active one, so it stuck at true forever once an editor had
+    // been focused at all. Invisible with a single pane on screen at a
+    // time; with splits, it meant every pane you'd ever visited kept
+    // showing a live blinking cursor even after switching away.
+    DockNode *active_leaf = this->dock.GetActiveLeaf();
+    for (DockNode *leaf : this->dock.GetAllLeaves()) {
+      if (leaf == active_leaf) continue;
+      if (Editor *other = this->app->editor_controller.GetEditorAt(leaf->editor_index)) {
+        other->is_focused = false;
+      }
+    }
     this->GetEditor()->AckFocus();
+  }
 
   ProcessCommands(*this);
 

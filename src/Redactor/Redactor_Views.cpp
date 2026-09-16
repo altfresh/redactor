@@ -1295,38 +1295,59 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
 
   // Drop indicator line or dock split preview — only when mouse is within this window
   if (mouse_in_window) {
-    bool over_tabs = false;
-    if (!window.tab_drag.drop_zones.empty()) {
-      FocusElement *first_tab = window.focus.Get(window.tab_drag.drop_zones[0].hash);
-      if (first_tab && phys_my >= first_tab->rect.y && phys_my <= first_tab->rect.y + first_tab->rect.h) {
-        over_tabs = true;
-      } else if (phys_my < 50 * window.scale) {
-        over_tabs = true;
+    // drop_zones accumulates entries from every pane's tab bar this frame
+    // (each PutPaneTabBar call appends to the same vector), tagged with
+    // which leaf they belong to. Scope to the pane actually under the
+    // cursor before using them for anything — otherwise, e.g., reordering
+    // tabs within a lower/right split pane computed its insertion
+    // indicator from zone[0], which is whichever pane happened to be
+    // rendered first (usually the top-left one), making the indicator
+    // appear in the wrong pane's tab bar entirely.
+    DockNode *hovered_leaf = window.dock.FindLeafAt(phys_mx, phys_my);
+    std::vector<RedactorWindow::TabDropZone> zones_here;
+    if (hovered_leaf) {
+      for (auto &z : window.tab_drag.drop_zones) {
+        if (z.leaf_id == hovered_leaf->id) zones_here.push_back(z);
       }
     }
 
-    if (over_tabs && !window.tab_drag.drop_zones.empty()) {
-      int insert_pos = (int)window.tab_drag.drop_zones.size();
-      for (int z = 0; z < (int)window.tab_drag.drop_zones.size(); z++) {
-        if (phys_mx < window.tab_drag.drop_zones[z].center_x) {
+    bool over_tabs = false;
+    F32 tab_bar_y = 0;
+    if (!zones_here.empty()) {
+      FocusElement *first_tab = window.focus.Get(zones_here[0].hash);
+      if (first_tab && phys_my >= first_tab->rect.y && phys_my <= first_tab->rect.y + first_tab->rect.h) {
+        over_tabs = true;
+        tab_bar_y = first_tab->rect.y;
+      }
+    }
+
+    if (over_tabs) {
+      int insert_pos = (int)zones_here.size();
+      for (int z = 0; z < (int)zones_here.size(); z++) {
+        if (phys_mx < zones_here[z].center_x) {
           insert_pos = z;
           break;
         }
       }
 
       F32 indicator_x = 0;
-      auto &zones = window.tab_drag.drop_zones;
-      if (insert_pos < (int)zones.size()) {
-        FocusElement *target = window.focus.Get(zones[insert_pos].hash);
-        indicator_x = target ? target->rect.x : zones[insert_pos].center_x;
+      if (insert_pos < (int)zones_here.size()) {
+        FocusElement *target = window.focus.Get(zones_here[insert_pos].hash);
+        indicator_x = target ? target->rect.x : zones_here[insert_pos].center_x;
       } else {
-        FocusElement *last = window.focus.Get(zones.back().hash);
-        indicator_x = last ? (last->rect.x + last->rect.w) : zones.back().center_x;
+        FocusElement *last = window.focus.Get(zones_here.back().hash);
+        indicator_x = last ? (last->rect.x + last->rect.w) : zones_here.back().center_x;
       }
 
       ui.BeginScreen();
         ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-        ui.SetPadding(indicator_x / window.scale - 1, 2);
+        // The Y padding used to be a hardcoded "2" (top of the whole
+        // window) regardless of which pane's tab bar this indicator was
+        // for — harmless for the single top-left pane, but for any other
+        // pane the indicator rendered at the top of the window instead
+        // of over that pane's own tab row. Use the hovered pane's actual
+        // tab bar position instead.
+        ui.SetPadding(indicator_x / window.scale - 1, tab_bar_y / window.scale + 2);
         ui.BeginColumn();
           ui.SetDims(ui.DimPx(2), ui.DimPx(30));
           ui.SetColor(0x4488FFFF);
@@ -1334,33 +1355,28 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
       ui.End();
     } else {
       // Split drop zones
-      DockNode *leaf = window.dock.FindLeafAt(phys_mx, phys_my);
+      DockNode *leaf = hovered_leaf;
       if (leaf) {
         Rect r = leaf->computed_rect;
         float edge_w = r.w * 0.2f;
         float edge_h = r.h * 0.2f;
-        
-        bool is_left = phys_mx < r.x + edge_w;
+
+        // Only the right and bottom edges create a split (the new pane
+        // always appears to the right of / below the one you dragged
+        // onto) — dragging near the left or top edge intentionally does
+        // nothing here, rather than creating a split that pushes the
+        // existing pane's content to the right/bottom.
         bool is_right = phys_mx > r.x + r.w - edge_w;
-        bool is_top = phys_my < r.y + edge_h;
         bool is_bottom = phys_my > r.y + r.h - edge_h;
-        
-        if (is_left || is_right || is_top || is_bottom) {
+
+        if (is_right || is_bottom) {
           window.tab_drag.drop_leaf_id = leaf->id;
           Rect preview = r;
-          if (is_left) {
-             window.tab_drag.drop_split_dir = DockSplitDirection::HORIZONTAL;
-             window.tab_drag.drop_split_first = true;
-             preview.w /= 2;
-          } else if (is_right) {
+          if (is_right) {
              window.tab_drag.drop_split_dir = DockSplitDirection::HORIZONTAL;
              window.tab_drag.drop_split_first = false;
              preview.x += preview.w / 2;
              preview.w /= 2;
-          } else if (is_top) {
-             window.tab_drag.drop_split_dir = DockSplitDirection::VERTICAL;
-             window.tab_drag.drop_split_first = true;
-             preview.h /= 2;
           } else if (is_bottom) {
              window.tab_drag.drop_split_dir = DockSplitDirection::VERTICAL;
              window.tab_drag.drop_split_first = false;
@@ -1888,7 +1904,7 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
             if (context_menu.AddButton("Close")) {
               DockNode *leaf = window.dock.GetActiveLeaf();
               if (leaf && leaf->editor_index >= 0) {
-                CloseTab(window, leaf->editor_index);
+                CloseTab(window, leaf->id, leaf->active_tab_index);
               }
             }
           }
@@ -1918,8 +1934,16 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
           auto &ed = window.app->editor_controller.editors[window.unsaved.file_index];
           window.app->crash_recovery.ClearBuffer(ed->file_target.filename);
         }
-        ForceCloseTab(window, window.unsaved.file_index);
+        if (window.unsaved.closing_window) {
+          // Discard this document from every leaf in the window — we're
+          // tearing the whole window down, not closing one tab.
+          ForceCloseTab(window, window.unsaved.file_index);
+        } else {
+          ForceCloseTabInstance(window, window.unsaved.pending_leaf_id, window.unsaved.pending_tab_position);
+        }
         window.unsaved.file_index = 0;
+        window.unsaved.pending_leaf_id = 0;
+        window.unsaved.pending_tab_position = 0;
         window.unsaved.changes = false;
         window.popup_nav.selected = 1;
         // If closing the whole window, continue to the next dirty tab
@@ -2626,9 +2650,22 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
   if (!leaf) return;
 
   ui.BeginRow();
+    // This row never had its own ID: UiBuilder::SetID resets the hash
+    // chain to the global seed when a parent's hash is 0 (its "no ID set
+    // here" sentinel), which this row's is, since nothing called SetID
+    // on it. TabView's own SetID("tab_view") right below inherits that
+    // reset — meaning every pane's tab bar hashed identically regardless
+    // of which leaf it belonged to, so every tab's select/close/drag
+    // FocusElements from every pane collided in the same map slots.
+    // Whichever pane rendered last each frame silently won: its rect
+    // was what any of the colliding hashes actually pointed at, so only
+    // that one pane's tabs (typically the last split created) were ever
+    // truly clickable — closing, reordering, and dragging in any other
+    // pane looked like it wasn't working, or acted on the wrong pane.
+    ui.SetID("pane_tab_bar_" + std::to_string(leaf->id));
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
     ui.SetAlign(0.0f, 0.5f);
-    
+
     Rgba border_c = window.app->hl.GetOr(window.app->hl.Map("editor.gutter.border"), {0x444444FF}).color;
     ui.SetBorder(0, border_c, 0, border_c);
 
@@ -2704,10 +2741,12 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
     }
 
     if (tab_closed != -1) {
-      window.dock.CloseTab(leaf->id, tab_closed);
-      if (leaf->tabs.empty() && window.dock.LeafCount() > 1) {
-        window.pending_close_leaves.push_back(leaf->id);
-      }
+      // Goes through the same dirty-check + cross-leaf-reference-aware
+      // path as Ctrl+W and the context menu's "Close" — calling
+      // window.dock.CloseTab directly here (as before) silently discarded
+      // unsaved changes and leaked the Editor forever if this was the
+      // last tab open on it.
+      CloseTab(window, leaf->id, (size_t)tab_closed);
     }
   ui.End();
 }

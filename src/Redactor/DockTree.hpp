@@ -53,6 +53,22 @@ public:
   bool CloseTab(uint64_t leaf_id, size_t tab_index);
   bool SelectTab(uint64_t leaf_id, size_t tab_index);
 
+  // Moves the tab at from_leaf's from_pos to to_leaf's to_pos (same leaf
+  // for a plain reorder, different leaves for a cross-pane drag). The
+  // moved tab always becomes the active tab of its new leaf — this is
+  // deliberately not derived from either leaf's prior active_tab_index,
+  // which is exactly what an earlier version of this got wrong: reusing
+  // a stale index into an array whose order had just changed moved the
+  // right tab but silently activated whatever else ended up at that
+  // position. If out_from_leaf_emptied is non-null, it's set to whether
+  // from_leaf ended up with zero tabs (a caller with access to other
+  // leaves, e.g. RedactorWindow's pending_close_leaves, should probably
+  // close it in that case — DockTree alone won't, since "the last
+  // remaining leaf" is a valid, non-collapsible state it can't tell
+  // apart from "one of several").
+  bool ReorderTab(uint64_t from_leaf_id, int from_pos, uint64_t to_leaf_id, int to_pos,
+      bool *out_from_leaf_emptied = nullptr);
+
   // Navigation & Queries
   DockNode *FindNode(uint64_t node_id);
   DockNode *GetActiveLeaf();

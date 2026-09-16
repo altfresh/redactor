@@ -146,7 +146,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       auto *leaf = ctx.window->dock.GetActiveLeaf();
       if (leaf && leaf->editor_index >= 0) {
-        CloseTab(*ctx.window, leaf->editor_index);
+        CloseTab(*ctx.window, leaf->id, leaf->active_tab_index);
       }
       return true;
     }

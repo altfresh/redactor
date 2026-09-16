@@ -75,7 +75,7 @@ auto TabView::Put(std::string_view title, bool selected, std::string_view icon_i
       ui.SetColor(hover_bg);
     }
 
-    if (ui.IsClicked()) {
+    if (ui.IsClicked() && action == Action::NONE) {
       action = Action::SELECT;
     }
     if (ui.IsPressed() && action == Action::NONE) {
