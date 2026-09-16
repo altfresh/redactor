@@ -160,6 +160,18 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     if (ts.ok) result.editor.tab_size = (int)ts.u.i;
   }
 
+  toml_table_t *ge_tab = toml_table_table(toml, "game_engine");
+  if (ge_tab) {
+    toml_value_t ge_path = toml_table_string(ge_tab, "path");
+    if (ge_path.ok) { result.game_engine.path = ge_path.u.s; free(ge_path.u.s); }
+
+    toml_value_t ge_w = toml_table_int(ge_tab, "initial_width");
+    if (ge_w.ok) result.game_engine.initial_width = (int)ge_w.u.i;
+
+    toml_value_t ge_h = toml_table_int(ge_tab, "initial_height");
+    if (ge_h.ok) result.game_engine.initial_height = (int)ge_h.u.i;
+  }
+
   toml_table_t *kb_tab = toml_table_table(toml, "keybindings");
   if (kb_tab) {
     for (I64 i = 0; i < kb_tab->nkval; i++) {

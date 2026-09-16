@@ -67,6 +67,8 @@ struct ResLoader
   void AddImage(std::string_view id, std::string_view path);
   void AddSubImage(std::string_view id, std::string_view ref_id, Rect clip_rect);
   void AddFont(std::string_view id, std::string_view path, F32 size);
+  void AddRawTexture(std::string_view id, SDL_Texture *texture);
+  void UpdateRawTexture(std::string_view id, SDL_Texture *texture);
 
   void Load(SDL_Renderer *renderer);
 };

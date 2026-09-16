@@ -1243,6 +1243,9 @@ RedactorWindow::~RedactorWindow()
     }
   }
 
+  // Stop viewport process before destroying renderer
+  viewport_client.reset();
+
   open_file_que.Del();
   terminals.clear();
   terminal_ui = nullptr;
@@ -1472,6 +1475,16 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       wx = -wx;
       wy = -wy;
     }
+
+    // Forward scroll to viewport client when sidebar is showing the 3D viewport
+    // and the mouse is over the sidebar area
+    if (this->sidebar_view == SidebarViewKind::GAME_VIEWPORT &&
+        this->viewport_client &&
+        this->viewport_client->state == ViewportState::RUNNING &&
+        event.wheel.mouse_x < this->layout.sidebar_edge_x) {
+      this->viewport_client->SendMouseWheel(wy);
+    }
+
     this->focus.EventMouseMove((int)event.wheel.mouse_x, (int)event.wheel.mouse_y);
     this->focus.EventMouseWheel(wy, wx);
   }

@@ -15,6 +15,7 @@
 #include "Redactor/KeybindingsView.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "Redactor/SqliteView.hpp"
+#include "GameViewport/ViewportClient.hpp"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
@@ -65,6 +66,7 @@ struct RedactorWindow
   SqliteView sqlite_view;
   AiEditState ai_edit;
   ErrorView error_view;
+  std::unique_ptr<ViewportClient> viewport_client;
 
   // Terminal (per-window)
   TerminalUI *terminal_ui = nullptr;

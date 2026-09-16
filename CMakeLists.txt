@@ -265,6 +265,7 @@ set(SOURCES
   src/LSP/_amalgam.cpp
   src/DAP/_amalgam.cpp
   src/Terminal/_amalgam.cpp
+  src/GameViewport/_amalgam.cpp
 )
 
 if(EMSCRIPTEN)
