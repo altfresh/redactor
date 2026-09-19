@@ -8,11 +8,13 @@ bool TextInput::HandleEvent(SDL_Event &event)
   if (!focused) return false;
 
   if (event.type == SDL_EVENT_TEXT_INPUT) {
-    if (sel_start != (size_t)-1 && sel_start != cursor) {
-      size_t a = std::min(sel_start, cursor);
-      size_t b = std::max(sel_start, cursor);
-      buf.erase(a, b - a);
-      cursor = a;
+    if (sel_start != (size_t)-1) {
+      if (sel_start != cursor) {
+        size_t a = std::min(sel_start, cursor);
+        size_t b = std::max(sel_start, cursor);
+        buf.erase(a, b - a);
+        cursor = a;
+      }
       sel_start = (size_t)-1;
     }
     buf.insert(cursor, event.text.text);
@@ -178,6 +180,15 @@ bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand)
 
     // Scrollable inner row
     ui.SetOverflow(UiOverflow::SCROLL, UiOverflow::CLIP);
+    if (this->focused && ui.current) {
+        if (auto *elem = ui.focus->Get(ui.current->hash)) {
+            // approximate cursor tracking
+            float cx = this->cursor * 12.0f; // rough estimate
+            float viewport = elem->rect.w > 0 ? elem->rect.w : 200;
+            if (-elem->scroll.x > cx) elem->scroll.x = -cx;
+            else if (-elem->scroll.x + viewport < cx + 20) elem->scroll.x = -(cx + 20 - viewport);
+        }
+    }
     ui.BeginRow();
       ui.SetDims(ui.DimAuto(), ui.DimAuto());
       

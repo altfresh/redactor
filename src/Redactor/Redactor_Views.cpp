@@ -926,6 +926,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       int max_display = Math::Min((int)sv.results.size(), 100);
       for (int i = 0; i < max_display; i++) {
         SearchResult &result = sv.results[i];
+        
         TempStringBuf result_text;
         if (result.file.empty()) {
           snprintf(result_text.data, sizeof(result_text.data), "%d: %s", result.line, result.text.c_str());
@@ -944,6 +945,15 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 
         TempStringBuf item_id;
         snprintf(item_id.data, sizeof(item_id.data), "sr_%d", i);
+        if (i == sv.selected_result) {
+            if (auto *elem = window.focus.Get(ui.current->hash)) {
+                // approximate scroll to make it visible
+                float target_y = i * 28.0f;
+                float viewport = elem->rect.h > 0 ? elem->rect.h : 800;
+                if (-elem->scroll.y > target_y) elem->scroll.y = -target_y;
+                else if (-elem->scroll.y + viewport < target_y + 30) elem->scroll.y = -(target_y + 30 - viewport);
+            }
+        }
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
           ui.SetID(item_id.data);
