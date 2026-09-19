@@ -15,7 +15,6 @@ enum class SidebarViewKind
   GIT,
   DOCTOR,
   EXTENSIONS,
-  SHORTCUTS,
   SEARCH,
   SQLITE,
   DEBUGGER,

@@ -150,7 +150,6 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.git",         "git_sidebar",  SidebarViewKind::GIT,         "Source Control"},
         {"img.icons.doctor",      "doctor",       SidebarViewKind::DOCTOR,      "Diagnostics"},
         {"img.icons.extensions",  "extensions",   SidebarViewKind::EXTENSIONS,  "Extensions"},
-        {"img.icons.expand",      "shortcuts",    SidebarViewKind::SHORTCUTS,   "Keybindings"},
         {"img.icons.search",      "search",       SidebarViewKind::SEARCH,      "Search"},
         {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE,      "SQLite"},
         {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER,    "Debugger"},
@@ -222,9 +221,6 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             break;
           case SidebarViewKind::EXTENSIONS:
             ui.MediaText("font.ui", "Extensions", header_text_color);
-            break;
-          case SidebarViewKind::SHORTCUTS:
-            ui.MediaText("font.ui", "Keybindings", header_text_color);
             break;
           case SidebarViewKind::SEARCH:
             ui.MediaText("font.ui", "Search", header_text_color);
@@ -830,9 +826,6 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.End(); // git_sidebar_scroll
       }
     }
-    break;
-  case SidebarViewKind::SHORTCUTS:
-    window.keybindings_view.Draw(window, ui);
     break;
   case SidebarViewKind::SEARCH: {
     ui.SetPadding(10, 10);
