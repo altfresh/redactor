@@ -1410,6 +1410,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     // Handle active drag
     if (this->layout.dragging_sidebar) {
       auto [output_w, output_h] = this->GetOutputSize();
+  if (this->gfx.target_w != output_w || this->gfx.target_h != output_h) {
+    this->gfx.Resize();
+  }
       F32 new_width = mx / this->scale;
       F32 max_width = (output_w / this->scale) * MAX_FRACTION;
       F32 min_width = (output_w / this->scale) * MIN_FRACTION;
@@ -1422,6 +1425,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       SDL_SetCursor(this->cursor_ew_resize);
     } else if (this->layout.dragging_terminal) {
       auto [output_w, output_h] = this->GetOutputSize();
+  if (this->gfx.target_w != output_w || this->gfx.target_h != output_h) {
+    this->gfx.Resize();
+  }
       F32 new_height = (output_h - my) / this->scale;
       F32 max_height = (output_h / this->scale) * MAX_FRACTION;
       F32 min_height = (output_h / this->scale) * MIN_FRACTION;
@@ -1673,6 +1679,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
     if (this->layout.dragging_sidebar) {
       auto [output_w, output_h] = this->GetOutputSize();
+  if (this->gfx.target_w != output_w || this->gfx.target_h != output_h) {
+    this->gfx.Resize();
+  }
       F32 min_width = (output_w / this->scale) * MIN_FRACTION;
       if (this->layout.sidebar_width < min_width) {
         this->layout.show_sidebar_panel = false;
@@ -1682,6 +1691,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       SDL_SetCursor(this->cursor_default);
     } else if (this->layout.dragging_terminal) {
       auto [output_w, output_h] = this->GetOutputSize();
+  if (this->gfx.target_w != output_w || this->gfx.target_h != output_h) {
+    this->gfx.Resize();
+  }
       F32 min_height = (output_h / this->scale) * MIN_FRACTION;
       if (this->layout.terminal_height < min_height) {
         this->layout.show_term = false;
@@ -2527,6 +2539,9 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   }
 
   auto [output_w, output_h] = this->GetOutputSize();
+  if (this->gfx.target_w != output_w || this->gfx.target_h != output_h) {
+    this->gfx.Resize();
+  }
 
   TTF_SetFontSize(this->res.pack.GetFont("font.ui"), 20);
   TTF_SetFontSize(this->res.pack.GetFont("font.code"), 20);

@@ -58,6 +58,7 @@ struct GfxRenderer
   TTF_TextEngine *text_engine;
   ScreenCache cache;
   SDL_Texture *target;
+  int target_w = 0, target_h = 0;
 
   static GfxRenderer Create(SDL_Renderer *renderer, SDL_Window *window, TTF_TextEngine *text_engine);
   void Resize();

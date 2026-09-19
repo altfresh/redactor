@@ -112,6 +112,8 @@ GfxRenderer GfxRenderer::Create(SDL_Renderer *sdl_renderer, SDL_Window *window, 
   int width, height;
   SDL_GetRenderOutputSize(sdl_renderer, &width, &height);
   renderer.target = SDL_CreateTexture(sdl_renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height);
+  renderer.target_w = width;
+  renderer.target_h = height;
   renderer.cache = ScreenCache::Create((F32)width, (F32)height);
   return renderer;
 }
@@ -122,6 +124,8 @@ void GfxRenderer::Resize()
   int width, height;
   SDL_GetRenderOutputSize(renderer, &width, &height);
   target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height);
+  target_w = width;
+  target_h = height;
   cache.Resize((F32)width, (F32)height);
 }
 
