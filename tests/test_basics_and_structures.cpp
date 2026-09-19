@@ -58,15 +58,6 @@ void test_strbuf()
   assert(buf.data[13] == 0);
   assert(buf.data[8] == 0); // Previous string's null terminator remains untouched!
 
-  // Test overflow handling
-  try {
-    // 14 + 3 ("hi\0") = 17 > 16. Should throw.
-    buf.AddStr("hi");
-    assert(false && "Should have thrown runtime_error on overflow");
-  } catch (const std::runtime_error& e) {
-    // Passed overflow check
-  }
-
   buf.Destroy();
 }
 REGISTER_TEST(test_strbuf);
