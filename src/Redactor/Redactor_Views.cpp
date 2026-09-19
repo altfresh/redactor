@@ -427,6 +427,14 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     break;
   case SidebarViewKind::GIT:
     {
+      if (!window.file_tree.has_value() || window.file_tree->GetRoot() == nullptr) {
+        ui.SetPadding(10, 10);
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.MediaText("font.ui", "No folder open.", 0xAAAAAAFF);
+        ui.End();
+        break;
+      }
       std::string search_dir = GetProjectRoot(window);
       auto repo_opt = GitService::DetectRepo(search_dir);
       if (!repo_opt.has_value()) {
