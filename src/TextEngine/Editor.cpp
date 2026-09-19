@@ -1181,20 +1181,24 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
 
       // 3. Quotes
       if (ch == '"' || ch == '\'' || ch == '`') {
-        _EdStage(*this);
-        if (has_selection) {
-          BufferRange sel = { cursor_b, cursor_a };
-          if (sel.from > sel.to) std::swap(sel.from, sel.to);
-          std::string sel_text = buffer.GetRange(sel);
-          std::string wrapped = std::string(1, ch) + sel_text + ch;
-          Insert(wrapped);
+        if (ch == '\'' && (!this->extension || this->is_markdown)) {
+          // Do not auto-close apostrophes in text files
         } else {
-          std::string pair = std::string(2, ch);
-          Insert(pair);
-          MoveCursor(-1, 0);
-          cursor_b = cursor_a;
+          _EdStage(*this);
+          if (has_selection) {
+            BufferRange sel = { cursor_b, cursor_a };
+            if (sel.from > sel.to) std::swap(sel.from, sel.to);
+            std::string sel_text = buffer.GetRange(sel);
+            std::string wrapped = std::string(1, ch) + sel_text + ch;
+            Insert(wrapped);
+          } else {
+            std::string pair = std::string(2, ch);
+            Insert(pair);
+            MoveCursor(-1, 0);
+            cursor_b = cursor_a;
+          }
+          return true;
         }
-        return true;
       }
     }
 
