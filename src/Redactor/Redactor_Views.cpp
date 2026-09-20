@@ -2814,7 +2814,8 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
           }
         ui.End();
 
-        if (editor && !editor->is_home && !editor->is_settings && !editor->is_keybindings && window.minimap.show) {
+        // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there
+        if (editor && !editor->is_home && !editor->is_settings && !editor->is_keybindings && !editor->is_table && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);

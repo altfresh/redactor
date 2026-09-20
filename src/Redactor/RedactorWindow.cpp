@@ -909,6 +909,10 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 
   GfxBuilder gfx = GfxBuilder::Begin(&window.gfx_buffer);
 
+  // Set again below only if the active editor actually has a minimap this frame.
+  // Otherwise the previous editor's rectangle stayed behind and swallowed clicks.
+  window.minimap.rect = {};
+
   for (UZ i = 0; i < layout_result.count; i++) {
     LayoutResultObj *obj = &layout_result.results[i];
 
@@ -1035,7 +1039,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       int ei = leaf ? leaf->editor_index : -1;
       auto editor = window.app->editor_controller.GetEditorAt(ei);
       
-      if (editor) {
+      if (editor && !editor->is_table) {
         if (leaf == window.dock.GetActiveLeaf()) {
           window.minimap.rect = obj->rect;
         }
