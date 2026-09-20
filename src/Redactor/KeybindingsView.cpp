@@ -1,4 +1,5 @@
 #include "KeybindingsView.hpp"
+#include "Basics/Paths.hpp"
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
 #include "Button.hpp"
@@ -24,7 +25,7 @@ void KeybindingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
       ui.SetAlign(0, 0.5f);
       if (Button(ui, "Edit in redactor.toml")) {
-        TryOpenFile(window, "redactor.toml");
+        TryOpenFile(window, Paths::ConfigFile());
       }
       ui.InsertGap(12, 0);
 
@@ -34,7 +35,7 @@ void KeybindingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         std::string btn_text = active ? ("[" + std::string(label) + "]") : label;
         if (Button(ui, btn_text.c_str())) {
           config.ApplyKeymapPreset(name);
-          config.Save("redactor.toml");
+          config.Save(Paths::ConfigFile());
         }
         ui.InsertGap(6, 0);
       };
@@ -117,7 +118,7 @@ void KeybindingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
           std::string reset_id = "reset_" + cmd.id;
           if (Button(ui, reset_id.c_str())) {
             config.keybindings.erase(cmd.id);
-            config.Save("redactor.toml");
+            config.Save(Paths::ConfigFile());
           }
         }
       ui.End();

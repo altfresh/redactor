@@ -1,4 +1,5 @@
 #include "RegisterBuiltinCommands.hpp"
+#include "Basics/Paths.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
 #include "TextEngine/Diff.hpp"
@@ -309,7 +310,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
       for (auto &ed : ctx.window->app->editor_controller.editors) {
         ed->vim_mode = ctx.window->app->config.vim_mode;
       }
-      ctx.window->app->config.Save("redactor.toml");
+      ctx.window->app->config.Save(Paths::ConfigFile());
       return true;
     }
   });

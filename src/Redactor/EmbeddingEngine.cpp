@@ -1,5 +1,6 @@
 #include "EmbeddingEngine.hpp"
 #include "Doctor/Doctor.hpp"
+#include "Basics/Paths.hpp"
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -85,8 +86,9 @@ bool EmbeddingEngine::Init(const std::string &model_path, const std::string &voc
       "../models/all-MiniLM-L6-v2/model_quantized.onnx"
     };
     for (const auto &cand : model_candidates) {
-      if (std::filesystem::exists(cand)) {
-        resolved_model = cand;
+      std::string path = Paths::Resource(cand);
+      if (std::filesystem::exists(path)) {
+        resolved_model = path;
         break;
       }
     }
@@ -100,8 +102,9 @@ bool EmbeddingEngine::Init(const std::string &model_path, const std::string &voc
       "../models/all-MiniLM-L6-v2/vocab.txt"
     };
     for (const auto &cand : vocab_candidates) {
-      if (std::filesystem::exists(cand)) {
-        resolved_vocab = cand;
+      std::string path = Paths::Resource(cand);
+      if (std::filesystem::exists(path)) {
+        resolved_vocab = path;
         break;
       }
     }

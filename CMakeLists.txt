@@ -385,6 +385,7 @@ add_executable(unit_tests
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
   src/Basics/FS.cpp
+  src/Basics/Paths.cpp
   src/Basics/CmdBuf.cpp
   src/Basics/MsgQue.cpp
   src/Basics/AsyncJobPool.cpp

@@ -1,6 +1,7 @@
 #include "ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/Fnv64.hpp"
+#include "Basics/Paths.hpp"
 #ifndef REDACTOR_WEB
 #if __has_include(<SDL3_image/SDL_image.h>)
 #include <SDL3_image/SDL_image.h>
@@ -63,7 +64,7 @@ void ResLoader::AddImage(std::string_view id, std::string_view path)
   ResPackFile file = {};
   file.type = ResPackFile::Type::IMAGE;
   file.id = pack.str_buf.AddStr(id);
-  file.path = pack.str_buf.AddStr(path);
+  file.path = pack.str_buf.AddStr(Paths::Resource(path));
   AddFileToPack(&pack, file);
 }
 
@@ -81,10 +82,11 @@ void ResLoader::AddSubImage(std::string_view id, std::string_view ref_id, Rect c
 void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size)
 {
   ResPackFile file = {};
-  Doctor::LogInfo("loading: %.*s from %.*s\n", (int)id.size(), id.data(), (int)path.size(), path.data());
+  std::string resolved = Paths::Resource(path);
+  Doctor::LogInfo("loading: %.*s from %s\n", (int)id.size(), id.data(), resolved.c_str());
   file.type = ResPackFile::Type::FONT;
   file.id = pack.str_buf.AddStr(id);
-  file.path = pack.str_buf.AddStr(path);
+  file.path = pack.str_buf.AddStr(resolved);
   file.size = size;
   AddFileToPack(&pack, file);
 }

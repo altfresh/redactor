@@ -1,4 +1,5 @@
 #include "Redactor/RedactorApp.hpp"
+#include "Basics/Paths.hpp"
 #include "Redactor/RedactorWindow.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Ext/TreeSitterExtension.hpp"
@@ -44,7 +45,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   AssertSDL(TTF_Init(), "Couldn't initialize SDL_ttf");
 
   // Load config
-  auto config_result = Config::Load("redactor.toml");
+  auto config_result = Config::Load(Paths::ConfigFile());
   if (std::holds_alternative<Config::Error>(config_result)) {
     Doctor::LogWarning("Error loading config: %s. Using default config.",
                        std::get<Config::Error>(config_result).c_str());
@@ -52,6 +53,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
   } else {
     this->config = std::move(std::get<Config>(config_result));
   }
+
+  Doctor::LogInfo("Resources: %s", Paths::ResourceRoot().empty() ? "(working directory)" : Paths::ResourceRoot().c_str());
 
   // Enable doctor contexts
   for (const auto &context : this->config.enabled_contexts) {
@@ -110,7 +113,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->ext_host.close_plugin_modal = [](RedactorWindow *w) {
     if (w) w->plugin_modal.open = false;
   };
-  this->ext_host.LoadDirectoryWithRegistry("extensions", &this->commands);
+  this->ext_host.LoadDirectoryWithRegistry(Paths::Resource("extensions"), &this->commands);
 
   // Register built-in commands
   RegisterBuiltinCommands(*this);

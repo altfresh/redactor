@@ -1,4 +1,5 @@
 #include "test_common.hpp"
+#include "Basics/Paths.hpp"
 #include "Basics/StrBuf.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/Config.hpp"
@@ -950,3 +951,55 @@ void test_embedding_engine()
 }
 REGISTER_TEST(test_embedding_engine);
 
+void test_resource_root()
+{
+  namespace fs = std::filesystem;
+  fs::path base = fs::temp_directory_path() / "redactor resource root test";
+  fs::remove_all(base);
+
+  auto make_root = [&](const fs::path &dir) {
+    fs::create_directories(dir / "assets");
+    std::ofstream(dir / "assets" / "icons2.png") << "x";
+  };
+  fs::path install = base / "install";
+  fs::path build = base / "build";
+  fs::path elsewhere = base / "elsewhere";
+  make_root(install);
+  make_root(build);
+  fs::create_directories(build / "Release");
+  fs::create_directories(elsewhere);
+
+  // 1. The working directory wins, and stays relative ("" = no prefix), so
+  //    running from the build directory behaves exactly as it always did.
+  assert(Paths::FindResourceRoot(build.string(), install.string() + "/") == "");
+
+  // 2. Launched from an unrelated directory: fall back to the executable's
+  //    own directory, whether or not SDL's trailing separator is present.
+  assert(Paths::FindResourceRoot(elsewhere.string(), install.string() + "/") == install.string());
+  assert(Paths::FindResourceRoot(elsewhere.string(), install.string()) == install.string());
+
+  // 3. build/Release/redactor: the executable's directory has no assets but
+  //    its parent does.
+  assert(Paths::FindResourceRoot(elsewhere.string(), (build / "Release").string() + "/") == build.string());
+
+  // 4. Nothing matches -> "" (old behaviour), and an unrelated project that
+  //    merely has an assets/ folder isn't mistaken for a resource root.
+  fs::path project = base / "project";
+  fs::create_directories(project / "assets");
+  std::ofstream(project / "assets" / "logo.svg") << "x";
+  assert(Paths::FindResourceRoot(project.string(), elsewhere.string() + "/") == "");
+  assert(Paths::FindResourceRoot("", "").empty());
+
+  // 5. Absolute paths pass through untouched
+  std::string abs = (base / "some file.ttf").string();
+  assert(Paths::Resource(abs) == abs);
+  assert(Paths::Resource("").empty());
+
+  // 6. In this process (launched from the build directory, or from anywhere
+  //    else), the bundled assets are actually reachable.
+  assert(fs::exists(Paths::Resource("assets/icons2.png")));
+  assert(fs::exists(Paths::ConfigFile()));
+
+  fs::remove_all(base);
+}
+REGISTER_TEST(test_resource_root);

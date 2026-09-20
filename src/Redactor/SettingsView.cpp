@@ -1,4 +1,5 @@
 #include "SettingsView.hpp"
+#include "Basics/Paths.hpp"
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
 #include "Button.hpp"
@@ -62,14 +63,14 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         config.ui_scale -= 0.05f;
         if (config.ui_scale < 0.5f) config.ui_scale = 0.5f;
         window.scale = config.ui_scale * window.pixel_ratio;
-        config.Save("redactor.toml");
+        config.Save(Paths::ConfigFile());
       }
       ui.InsertGap(5, 0);
       if (Button(ui, "+")) {
         config.ui_scale += 0.05f;
         if (config.ui_scale > 3.0f) config.ui_scale = 3.0f;
         window.scale = config.ui_scale * window.pixel_ratio;
-        config.Save("redactor.toml");
+        config.Save(Paths::ConfigFile());
       }
     ui.End();
 
@@ -81,7 +82,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       auto ApplyTheme = [&](const char *theme) {
         config.SetTheme(theme);
         window.app->hl = HighlightScopes(config.GetHighlightScopes());
-        config.Save("redactor.toml");
+        config.Save(Paths::ConfigFile());
         auto term_c = config.GetTermColorscheme();
         if (std::holds_alternative<TermColorscheme>(term_c)) {
           for (auto &term : window.terminals) {
@@ -114,7 +115,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         for (auto &ed : window.app->editor_controller.editors) {
           ed->word_wrap = config.editor.word_wrap;
         }
-        config.Save("redactor.toml");
+        config.Save(Paths::ConfigFile());
       }
     ui.End();
 
@@ -124,7 +125,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         for (auto &ed : window.app->editor_controller.editors) {
           ed->auto_close_pairs = config.editor.auto_close_pairs;
         }
-        config.Save("redactor.toml");
+        config.Save(Paths::ConfigFile());
       }
     ui.End();
 
@@ -132,7 +133,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       if (PutToggle(ui, "toggle_minimap", config.editor.minimap)) {
         config.editor.minimap = !config.editor.minimap;
         window.minimap.show = config.editor.minimap;
-        config.Save("redactor.toml");
+        config.Save(Paths::ConfigFile());
       }
     ui.End();
 
@@ -140,7 +141,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       if (PutToggle(ui, "toggle_ligatures", config.editor.font_ligatures)) {
         config.editor.font_ligatures = !config.editor.font_ligatures;
         window.res.pack.SetLigatures(config.editor.font_ligatures);
-        config.Save("redactor.toml");
+        config.Save(Paths::ConfigFile());
       }
     ui.End();
 
@@ -154,7 +155,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       if (PutToggle(ui, "toggle_ai", config.llm.enabled)) {
         config.llm.enabled = !config.llm.enabled;
         window.app->llm_service.Init(config.llm);
-        config.Save("redactor.toml");
+        config.Save(Paths::ConfigFile());
       }
     ui.End();
 
@@ -169,7 +170,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
     PutSettingsRow(ui, "Vim Mode", text_color);
       if (PutToggle(ui, "toggle_vim", config.vim_mode)) {
         config.vim_mode = !config.vim_mode;
-        config.Save("redactor.toml");
+        config.Save(Paths::ConfigFile());
         for (auto &ed : window.app->editor_controller.editors) {
           ed->vim_mode = config.vim_mode;
         }
@@ -189,7 +190,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         std::string btn_text = active ? ("[" + std::string(label) + "]") : label;
         if (Button(ui, btn_text.c_str())) {
           config.ApplyKeymapPreset(name);
-          config.Save("redactor.toml");
+          config.Save(Paths::ConfigFile());
         }
         ui.InsertGap(8, 0);
       };
@@ -212,7 +213,7 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
       ui.InsertGap(10, 0);
       if (Button(ui, "Edit in redactor.toml")) {
-        TryOpenFile(window, "redactor.toml");
+        TryOpenFile(window, Paths::ConfigFile());
       }
     ui.End();
 
