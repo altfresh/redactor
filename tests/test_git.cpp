@@ -3,6 +3,8 @@
 #include "TextEngine/DiffVis.hpp"
 #include "Redactor/GitService.hpp"
 #include <cassert>
+#include <cstdlib>
+#include <iterator>
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -222,3 +224,107 @@ void test_git_service()
   assert(GitService::GetBlame(*repo, blame_target).size() == original_line_count);
 }
 REGISTER_TEST(test_git_service);
+
+// GitService used to build `git ...` command lines for popen/system with
+// paths and messages wrapped in double quotes, which the shell still expands
+// ($(...) and backticks). This drives every operation with input that would
+// have been executed or mangled by that.
+void test_git_service_hostile_input()
+{
+  namespace fs = std::filesystem;
+  fs::path repo = fs::temp_directory_path() / "redactor git test";
+  fs::remove_all(repo);
+  fs::create_directories(repo);
+  auto sh = [&](const std::string &args) {
+    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + " >/dev/null 2>&1").c_str());
+    assert(rc == 0);
+  };
+  auto write = [&](const fs::path &rel, const std::string &content) {
+    fs::create_directories((repo / rel).parent_path());
+    std::ofstream(repo / rel, std::ios::binary) << content;
+  };
+  auto read = [&](const fs::path &rel) {
+    std::ifstream in(repo / rel, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+
+  sh("init -q");
+  sh("config user.email test@example.com");
+  sh("config user.name Test");
+  sh("config commit.gpgsign false");
+
+  // A repo root containing a space
+  auto detected = GitService::DetectRepo(repo.string());
+  assert(detected.has_value());
+  assert(fs::equivalent(*detected, repo));
+  std::string root = *detected;
+
+  const std::string evil = "x$(touch INJECTED).txt";
+  const std::string nested = "sub dir/nested file.txt";
+  write("plain.txt", "plain\n");
+  write(evil, "one\n");
+  write(nested, "deep\n");
+
+  // 1. Staging and committing, with a message the shell would have expanded
+  assert(GitService::StageFile(root, "plain.txt"));
+  assert(GitService::StageFile(root, evil));
+  assert(GitService::StageFile(root, nested));
+  const std::string message = "fix `foo` and $(touch INJECTED2) \"quoted\" \\ done";
+  assert(GitService::Commit(root, message));
+  assert(!fs::exists(repo / "INJECTED") && !fs::exists(repo / "INJECTED2"));
+  assert(!fs::exists("INJECTED") && !fs::exists("INJECTED2"));
+
+  auto commits = GitService::GetCommits(root, 5);
+  assert(commits.size() == 1);
+  assert(commits[0].summary == message);
+
+  // 2. Reading back tracked files by path
+  assert(GitService::GetFileAtHead(root, evil) == "one\n");
+  assert(GitService::GetFileAtHead(root, nested) == "deep\n");
+  assert(GitService::GetFileAtHead(root, "missing.txt").empty());
+
+  auto history = GitService::GetFileHistory(root, evil);
+  assert(history.size() == 1);
+  assert(GitService::GetCommitFileDiff(root, history[0].hash, evil).find("+one") != std::string::npos);
+  assert(GitService::GetBlame(root, evil).size() == 1);
+
+  // 3. Diff, unstage/stage and revert on the awkward name
+  write(evil, "one\ntwo\n");
+  assert(GitService::GetFileDiff(root, evil, false).find("+two") != std::string::npos);
+  assert(GitService::StageFile(root, evil));
+  assert(GitService::GetFileDiff(root, evil, true).find("+two") != std::string::npos);
+  assert(GitService::UnstageFile(root, evil));
+  assert(GitService::GetFileDiff(root, evil, true).empty());
+  assert(GitService::RevertFile(root, evil));
+  assert(read(evil) == "one\n");
+
+  // An untracked file diffs against /dev/null (git exits 1 for that; the
+  // output must still come back)
+  write("untracked.txt", "fresh\n");
+  assert(GitService::GetFileDiff(root, "untracked.txt", false).find("+fresh") != std::string::npos);
+
+  // 4. Branches
+  assert(GitService::CreateBranch(root, "feature/one"));
+  assert(GitService::SwitchBranch(root, "feature/one"));
+  std::string current;
+  auto branches = GitService::GetBranches(root, current);
+  assert(current == "feature/one");
+  assert(branches.size() == 2);
+
+  // 5. Names that git would parse as options are rejected, not run
+  assert(!GitService::CreateBranch(root, "--orphan"));
+  assert(!GitService::SwitchBranch(root, "-c"));
+  assert(GitService::GetCommits(root, 5, "--all").empty());
+  assert(GitService::GetCommitDiff(root, "--stat").empty());
+  assert(GitService::GetCommitFileDiff(root, "--stat", "plain.txt").empty());
+
+  // 6. Not a repo / not a directory
+  fs::path plain_dir = fs::temp_directory_path() / "redactor git test no repo";
+  fs::remove_all(plain_dir);
+  fs::create_directories(plain_dir);
+  assert(!GitService::DetectRepo((plain_dir / "does-not-exist").string()).has_value());
+  fs::remove_all(plain_dir);
+
+  fs::remove_all(repo);
+}
+REGISTER_TEST(test_git_service_hostile_input);

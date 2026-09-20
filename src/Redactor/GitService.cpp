@@ -1,43 +1,136 @@
 #include "GitService.hpp"
 #include "Doctor/Doctor.hpp"
-#include <cstdio>
-#include <memory>
-#include <array>
 #include <sstream>
 #include <filesystem>
 
-struct PcloseDeleter {
-  void operator()(FILE *f) const {
-    if (f) pclose(f);
-  }
-};
+#if defined(_WIN32)
+#include <SDL3/SDL.h>
+#elif !defined(__EMSCRIPTEN__)
+#include <cerrno>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char **environ;
+#endif
 
-static std::string RunGitCmd(std::string_view repo_root, const std::string &args)
+// Runs `git -C <repo_root> <args...>` directly, with no shell in between, so
+// paths, refs and commit messages are plain arguments: nothing gets expanded,
+// split or unquoted on the way. Returns true when git exited with status 0;
+// `out`, if given, receives stdout whatever the exit status (`git diff
+// --no-index` exits 1 when the files differ, with the diff on stdout).
+static bool RunGit(std::string_view repo_root, const std::vector<std::string> &args, std::string *out)
 {
-  std::string cmd = "git -C \"" + std::string(repo_root) + "\" " + args + " 2>/dev/null";
-  std::array<char, 256> buffer;
-  std::string result;
-  std::unique_ptr<FILE, PcloseDeleter> pipe(popen(cmd.c_str(), "r"));
-  if (!pipe) {
-    return "";
+#if defined(__EMSCRIPTEN__)
+  (void)repo_root; (void)args; (void)out;
+  return false;
+#else
+  std::vector<std::string> full = {"git", "-C", std::string(repo_root)};
+  full.insert(full.end(), args.begin(), args.end());
+
+  std::vector<char *> argv;
+  for (std::string &arg : full) argv.push_back(arg.data());
+  argv.push_back(nullptr);
+
+#if defined(_WIN32)
+  SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, out ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_Process *proc = SDL_CreateProcessWithProperties(props);
+  SDL_DestroyProperties(props);
+  if (!proc) return false;
+
+  if (out) {
+    size_t size = 0;
+    void *data = SDL_ReadProcess(proc, &size, nullptr);
+    if (data) {
+      out->assign((const char *)data, size);
+      SDL_free(data);
+    }
   }
-  while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
-    result += buffer.data();
+  int exit_code = -1;
+  SDL_WaitProcess(proc, true, &exit_code);
+  SDL_DestroyProcess(proc);
+  return exit_code == 0;
+#else
+  // posix_spawnp rather than SDL_CreateProcess: SDL's POSIX backend walks
+  // every fd up to the open-file limit to close them in the child, and on
+  // macOS (no /proc/self/fd to enumerate) that costs ~230 ms per spawn with
+  // a 1M limit — far too slow for calls made on the UI thread.
+  int pipe_fds[2] = {-1, -1};
+  if (out && pipe(pipe_fds) != 0) return false;
+
+  posix_spawn_file_actions_t actions;
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+  posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+  if (out) {
+    posix_spawn_file_actions_adddup2(&actions, pipe_fds[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclose(&actions, pipe_fds[0]);
+    posix_spawn_file_actions_addclose(&actions, pipe_fds[1]);
+  } else {
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
   }
-  return result;
+
+  pid_t pid = -1;
+  int spawn_result = posix_spawnp(&pid, "git", &actions, nullptr, argv.data(), environ);
+  posix_spawn_file_actions_destroy(&actions);
+
+  if (out) close(pipe_fds[1]);
+  if (spawn_result != 0) {
+    if (out) close(pipe_fds[0]);
+    return false;
+  }
+
+  if (out) {
+    char buffer[4096];
+    while (true) {
+      ssize_t n = read(pipe_fds[0], buffer, sizeof(buffer));
+      if (n > 0) {
+        out->append(buffer, (size_t)n);
+      } else if (n < 0 && errno == EINTR) {
+        continue;
+      } else {
+        break;
+      }
+    }
+    close(pipe_fds[0]);
+  }
+
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR) return false;
+  }
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#endif
+#endif
 }
 
-static bool RunGitAction(std::string_view repo_root, const std::string &args)
+static std::string RunGitCmd(std::string_view repo_root, const std::vector<std::string> &args)
 {
-  std::string cmd = "git -C \"" + std::string(repo_root) + "\" " + args + " >/dev/null 2>&1";
-  int ret = system(cmd.c_str());
-  return (ret == 0);
+  std::string out;
+  RunGit(repo_root, args, &out);
+  return out;
+}
+
+static bool RunGitAction(std::string_view repo_root, const std::vector<std::string> &args)
+{
+  return RunGit(repo_root, args, nullptr);
+}
+
+// Refs, hashes and branch names are passed before any `--`, so one starting
+// with '-' would be parsed by git as an option instead of a name.
+static bool IsPlainRevArg(std::string_view arg)
+{
+  return !arg.empty() && arg[0] != '-';
 }
 
 auto GitService::DetectRepo(std::string_view search_path) -> std::optional<std::string>
 {
   if (search_path.empty()) return std::nullopt;
-  std::string out = RunGitCmd(search_path, "rev-parse --show-toplevel");
+  std::string out = RunGitCmd(search_path, {"rev-parse", "--show-toplevel"});
   while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) {
     out.pop_back();
   }
@@ -50,7 +143,7 @@ auto GitService::DetectRepo(std::string_view search_path) -> std::optional<std::
 auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileStatus>
 {
   std::vector<GitFileStatus> result;
-  std::string raw = RunGitCmd(repo_root, "status --porcelain --ignored");
+  std::string raw = RunGitCmd(repo_root, {"status", "--porcelain", "--ignored"});
   std::istringstream stream(raw);
   std::string line;
 
@@ -138,29 +231,26 @@ static std::vector<GitCommitInfo> ParseCommitLog(const std::string &raw)
 
 auto GitService::GetCommits(std::string_view repo_root, int max_count, std::string_view ref) -> std::vector<GitCommitInfo>
 {
-  std::string cmd = "log -n " + std::to_string(max_count) + " --pretty=format:\"%H|%h|%an|%ar|%s\"";
-  std::string escaped_ref;
-  for (char c : ref) {
-    if (c == '"' || c == '\\' || c == '$' || c == '`') continue;
-    escaped_ref += c;
+  std::vector<std::string> args = {"log", "-n", std::to_string(max_count), "--pretty=format:%H|%h|%an|%ar|%s"};
+  if (!ref.empty()) {
+    if (!IsPlainRevArg(ref)) return {};
+    args.push_back(std::string(ref));
+    args.push_back("--");
   }
-  if (!escaped_ref.empty()) {
-    cmd += " \"" + escaped_ref + "\" --";
-  }
-  std::string raw = RunGitCmd(repo_root, cmd);
-  return ParseCommitLog(raw);
+  return ParseCommitLog(RunGitCmd(repo_root, args));
 }
 
 auto GitService::GetFileHistory(std::string_view repo_root, std::string_view rel_path, int max_count) -> std::vector<GitCommitInfo>
 {
-  std::string raw = RunGitCmd(repo_root, "log --follow -n " + std::to_string(max_count) +
-    " --pretty=format:\"%H|%h|%an|%ar|%s\" -- \"" + std::string(rel_path) + "\"");
+  std::string raw = RunGitCmd(repo_root, {"log", "--follow", "-n", std::to_string(max_count),
+    "--pretty=format:%H|%h|%an|%ar|%s", "--", std::string(rel_path)});
   return ParseCommitLog(raw);
 }
 
 auto GitService::GetCommitFileDiff(std::string_view repo_root, std::string_view hash, std::string_view rel_path) -> std::string
 {
-  return RunGitCmd(repo_root, "show " + std::string(hash) + " -- \"" + std::string(rel_path) + "\"");
+  if (!IsPlainRevArg(hash)) return "";
+  return RunGitCmd(repo_root, {"show", std::string(hash), "--", std::string(rel_path)});
 }
 
 auto GitService::GetBlame(std::string_view repo_root, std::string_view rel_path) -> std::vector<GitBlameLine>
@@ -170,7 +260,7 @@ auto GitService::GetBlame(std::string_view repo_root, std::string_view rel_path)
   // line (rather than only on a commit's first appearance, like plain -p),
   // which is more verbose but means each entry can be parsed independently
   // without tracking previously-seen commits across the whole file.
-  std::string raw = RunGitCmd(repo_root, "blame --line-porcelain -- \"" + std::string(rel_path) + "\"");
+  std::string raw = RunGitCmd(repo_root, {"blame", "--line-porcelain", "--", std::string(rel_path)});
   std::istringstream stream(raw);
   std::string line;
 
@@ -211,7 +301,7 @@ auto GitService::GetBlame(std::string_view repo_root, std::string_view rel_path)
 auto GitService::GetBranches(std::string_view repo_root, std::string &current_branch) -> std::vector<std::string>
 {
   std::vector<std::string> branches;
-  std::string raw = RunGitCmd(repo_root, "branch --no-color");
+  std::string raw = RunGitCmd(repo_root, {"branch", "--no-color"});
   std::istringstream stream(raw);
   std::string line;
 
@@ -233,50 +323,51 @@ auto GitService::GetBranches(std::string_view repo_root, std::string &current_br
 
 auto GitService::StageFile(std::string_view repo_root, std::string_view rel_path) -> bool
 {
-  return RunGitAction(repo_root, "add \"" + std::string(rel_path) + "\"");
+  return RunGitAction(repo_root, {"add", "--", std::string(rel_path)});
 }
 
 auto GitService::UnstageFile(std::string_view repo_root, std::string_view rel_path) -> bool
 {
-  return RunGitAction(repo_root, "restore --staged \"" + std::string(rel_path) + "\"");
+  return RunGitAction(repo_root, {"restore", "--staged", "--", std::string(rel_path)});
 }
 
 auto GitService::StageAll(std::string_view repo_root) -> bool
 {
-  return RunGitAction(repo_root, "add -A");
+  return RunGitAction(repo_root, {"add", "-A"});
 }
 
 auto GitService::Commit(std::string_view repo_root, std::string_view message) -> bool
 {
-  std::string escaped_msg;
-  for (char c : message) {
-    if (c == '"' || c == '\\') escaped_msg += '\\';
-    escaped_msg += c;
-  }
-  return RunGitAction(repo_root, "commit -m \"" + escaped_msg + "\"");
+  return RunGitAction(repo_root, {"commit", "-m", std::string(message)});
 }
 
 auto GitService::SwitchBranch(std::string_view repo_root, std::string_view branch_name) -> bool
 {
-  return RunGitAction(repo_root, "switch \"" + std::string(branch_name) + "\"");
+  if (!IsPlainRevArg(branch_name)) return false;
+  return RunGitAction(repo_root, {"switch", std::string(branch_name)});
 }
 
 auto GitService::CreateBranch(std::string_view repo_root, std::string_view branch_name) -> bool
 {
-  return RunGitAction(repo_root, "branch \"" + std::string(branch_name) + "\"");
+  if (!IsPlainRevArg(branch_name)) return false;
+  return RunGitAction(repo_root, {"branch", std::string(branch_name)});
 }
 
 auto GitService::GetCommitDiff(std::string_view repo_root, std::string_view hash) -> std::string
 {
-  return RunGitCmd(repo_root, "show " + std::string(hash));
+  if (!IsPlainRevArg(hash)) return "";
+  return RunGitCmd(repo_root, {"show", std::string(hash)});
 }
 
 auto GitService::GetFileDiff(std::string_view repo_root, std::string_view rel_path, bool staged) -> std::string
 {
-  std::string flag = staged ? "--staged " : "";
-  std::string out = RunGitCmd(repo_root, "diff " + flag + "-- \"" + std::string(rel_path) + "\"");
+  std::vector<std::string> args = {"diff"};
+  if (staged) args.push_back("--staged");
+  args.push_back("--");
+  args.push_back(std::string(rel_path));
+  std::string out = RunGitCmd(repo_root, args);
   if (out.empty() && !staged) {
-    out = RunGitCmd(repo_root, "diff --no-index -- /dev/null \"" + std::string(rel_path) + "\"");
+    out = RunGitCmd(repo_root, {"diff", "--no-index", "--", "/dev/null", std::string(rel_path)});
   }
   return out;
 }
@@ -284,14 +375,14 @@ auto GitService::GetFileDiff(std::string_view repo_root, std::string_view rel_pa
 auto GitService::RevertFile(std::string_view repo_root, std::string_view rel_path) -> bool
 {
   // First attempt: checkout from HEAD (discards both staged and unstaged changes for tracked files)
-  bool ok = RunGitAction(repo_root, "checkout HEAD -- \"" + std::string(rel_path) + "\"");
+  bool ok = RunGitAction(repo_root, {"checkout", "HEAD", "--", std::string(rel_path)});
   if (!ok) {
     // Fallback: checkout -- without HEAD (useful if initial commit has not been made yet)
-    ok = RunGitAction(repo_root, "checkout -- \"" + std::string(rel_path) + "\"");
+    ok = RunGitAction(repo_root, {"checkout", "--", std::string(rel_path)});
   }
   if (!ok) {
     // Untracked file: clean it
-    ok = RunGitAction(repo_root, "clean -f -- \"" + std::string(rel_path) + "\"");
+    ok = RunGitAction(repo_root, {"clean", "-f", "--", std::string(rel_path)});
   }
   if (!ok) {
     std::error_code ec;
@@ -299,6 +390,13 @@ auto GitService::RevertFile(std::string_view repo_root, std::string_view rel_pat
     ok = std::filesystem::remove(full, ec);
   }
   return ok;
+}
+
+auto GitService::GetFileAtHead(std::string_view repo_root, std::string_view rel_path) -> std::string
+{
+  // "<rev>:<path>" is git's own syntax and always uses '/', even on Windows.
+  std::string spec = "HEAD:" + std::filesystem::path(rel_path).generic_string();
+  return RunGitCmd(repo_root, {"show", spec});
 }
 
 auto GitService::GetRepoInfo(std::string_view repo_root, std::string_view ref) -> GitRepoInfo

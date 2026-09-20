@@ -1616,15 +1616,7 @@ void Editor::RefreshGitBaseline()
     std::error_code ec;
     std::string rel_p = std::filesystem::relative(file_p, this->git_repo_root, ec).string();
     if (!ec && !rel_p.empty()) {
-      std::string cmd = "git -C \"" + this->git_repo_root + "\" show HEAD:\"" + rel_p + "\" 2>/dev/null";
-      std::array<char, 256> pipe_buf;
-      std::string head_content;
-      std::unique_ptr<FILE, int(*)(FILE*)> pipe(popen(cmd.c_str(), "r"), pclose);
-      if (pipe) {
-        while (fgets(pipe_buf.data(), pipe_buf.size(), pipe.get()) != nullptr) {
-          head_content += pipe_buf.data();
-        }
-      }
+      std::string head_content = GitService::GetFileAtHead(this->git_repo_root, rel_p);
       if (!head_content.empty()) {
         this->git_baseline_text = std::move(head_content);
         this->has_git_baseline = true;
