@@ -381,7 +381,7 @@ else()
 endif()
 
 if(EMSCRIPTEN)
-  set(COMMON_LIBRARIES m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3)
+  set(COMMON_LIBRARIES m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
