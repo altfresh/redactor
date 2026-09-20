@@ -66,6 +66,7 @@ struct Editor
 
 
   // Code folding
+  MaxLineWidthCache max_line_width_cache;  // kept across frames, see TextViewInfo
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
   std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
 

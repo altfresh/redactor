@@ -1,4 +1,5 @@
 #include <cstring>
+#include <atomic>
 #include <cstdlib>
 #include <string>
 #include <cassert>
@@ -192,8 +193,15 @@ auto Buffer::NormalizeRange(BufferRange range) const -> BufferRange
   return _BufSwapRanges(range);
 }
 
+static std::atomic<U64> g_next_buffer_revision{1};
+static U64 NewBufferRevision()
+{
+  return g_next_buffer_revision.fetch_add(1, std::memory_order_relaxed);
+}
+
 auto Buffer::Remove(BufferRange range) -> BufferCurs 
 {
+  revision = NewBufferRevision();
   if (Buffer::CursorsEqual(range.from, range.to)) {
     range.from = Buffer::MoveCursor(range.from, -1, 0);
   }
@@ -216,6 +224,7 @@ auto Buffer::Remove(BufferRange range) -> BufferCurs
 
 auto Buffer::Insert(BufferCurs cursor, std::string_view str) -> BufferCurs 
 {
+  revision = NewBufferRevision();
   if (str.empty()) return cursor;
   std::string copy{str};
 
@@ -406,6 +415,7 @@ bool Buffer::RangeEmpty(BufferRange range)
 
 Buffer::Buffer() 
 {
+  revision = NewBufferRevision();
   _BufInsertLine(*this, 0);
 }
 

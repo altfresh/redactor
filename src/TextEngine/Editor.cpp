@@ -170,7 +170,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .breakpoints = &editor.breakpoints,
     .execution_line = editor.execution_line,
     .is_block_cursor = editor.vim_mode && editor.vim_state.mode != VimMode::INSERT,
-
+    .max_line_width_cache = &editor.max_line_width_cache,
   };
 
   return view;

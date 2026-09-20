@@ -46,6 +46,11 @@ struct Buffer
   bool dirty=false;
   std::vector<BufferLine> lines;
 
+  // Identifies the buffer's current text. Every Insert/Remove (and construction)
+  // gives it a value never used before by any buffer, so it can key caches of
+  // things derived from the text without comparing the text itself.
+  U64 revision;
+
   Buffer();
   ~Buffer();
 

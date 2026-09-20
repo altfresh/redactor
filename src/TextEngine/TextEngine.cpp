@@ -1039,13 +1039,25 @@ auto TextViewInfo::GetWrapRows(ResourcePack &res, F32 max_w, F32 line_height) co
 auto TextViewInfo::GetMaxLineWidth(ResourcePack &res) -> F32
 {
   if (!_max_line_width_cache.has_value()) {
+    TTF_Font *font = res.GetFont(font_id);
+    F32 font_size = font ? TTF_GetFontSize(font) : 0.0f;
+    MaxLineWidthCache *shared = max_line_width_cache;
+
+    if (shared && shared->valid && shared->buffer_revision == buffer.revision &&
+        shared->font == font && shared->font_size == font_size) {
+      _max_line_width_cache = shared->width;
+      return shared->width;
+    }
+
     F32 max_w = 0;
     for (IZ l = 0; l < (IZ)buffer.lines.size(); l++) {
-      std::string line_text = buffer.GetRange({BufferCurs{(int)l, 0}, BufferCurs{(int)l, (int)buffer.lines[l].length}});
-      F32 w = GetTextSize(res, font_id, line_text).x;
+      F32 w = GetTextSize(res, font_id, buffer.lines[l].data).x;
       if (w > max_w) max_w = w;
     }
     _max_line_width_cache = max_w;
+    if (shared) {
+      *shared = MaxLineWidthCache{true, buffer.revision, font, font_size, max_w};
+    }
   }
   return *_max_line_width_cache;
 }

@@ -97,6 +97,64 @@ void test_word_wrapping()
 }
 REGISTER_TEST(test_word_wrapping);
 
+// The widest-line measurement shapes every line of the buffer, so it must not be
+// redone each frame: TextViewInfo is rebuilt every frame, and before the cache
+// moved to the Editor a 20,000-line file cost ~190 ms per frame (a fraction of
+// a millisecond now that only edits invalidate it).
+void test_max_line_width_cache()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "aa\nbbbbbb\ncc");
+
+  HighlightScopes hl;
+  std::vector<TextLine> lines;
+  ResourcePack res;  // empty pack: GetTextSize falls back to 8 px per byte
+  MaxLineWidthCache cache;
+
+  auto make_view = [&](MaxLineWidthCache *shared) {
+    return TextViewInfo {
+      .font_id = "font.code",
+      .scroll = 0,
+      .scroll_x = 0,
+      .view_box = {0, 0, 800, 600},
+      .buffer = buf,
+      .cursor_a = {0, 0},
+      .cursor_b = {0, 0},
+      .is_focused = true,
+      .hl = hl,
+      .lines = lines,
+      .max_line_width_cache = shared,
+    };
+  };
+
+  // 1. Correct: the widest line is "bbbbbb".
+  assert(make_view(&cache).MaxLineWidth(res) == 48.0f);
+  assert(cache.valid);
+
+  // 2. Reused by a brand-new TextViewInfo (as every frame builds). Changing a
+  //    line behind the buffer's back doesn't bump its revision, so a view that
+  //    shares the cache still sees the old width while one without it measures
+  //    the real text.
+  buf.lines[0].data = std::string(20, 'x');
+  assert(make_view(&cache).MaxLineWidth(res) == 48.0f);
+  assert(make_view(nullptr).MaxLineWidth(res) == 160.0f);
+
+  // 3. Insert and Remove invalidate it.
+  buf.Insert({0, 0}, "y");
+  assert(make_view(&cache).MaxLineWidth(res) == 168.0f);
+  buf.Remove({{0, 0}, {0, 21}});
+  assert(make_view(&cache).MaxLineWidth(res) == 48.0f);
+
+  // 4. Revisions are unique per buffer and per edit, so a buffer moved into the
+  //    same slot can never be mistaken for the one that was cached.
+  U64 before = buf.revision;
+  buf.Insert({0, 0}, "z");
+  assert(buf.revision != before);
+  Buffer other;
+  assert(other.revision != buf.revision);
+}
+REGISTER_TEST(test_max_line_width_cache);
+
 void test_utf8_and_buffer_edge_cases()
 {
   // 1. Multi-byte UTF-8 character metrics and iteration

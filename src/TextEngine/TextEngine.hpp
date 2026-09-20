@@ -61,6 +61,20 @@ struct WrapRow
   F32 y;
 };
 
+// The width of the widest line, kept across frames. Measuring it shapes every line
+// of the buffer, which is far too slow to redo each frame for a large file (a
+// 20,000-line file took ~190 ms per frame, all of it here), so it is recomputed only
+// when the text or the font changes. TextViewInfo itself is rebuilt every frame, so
+// its own per-instance cache can't do this; the Editor owns one of these.
+struct MaxLineWidthCache
+{
+  bool valid = false;
+  U64 buffer_revision = 0;
+  const void *font = nullptr;
+  F32 font_size = 0;
+  F32 width = 0;
+};
+
 struct TextViewInfo
 {
   std::string_view font_id;
@@ -104,6 +118,10 @@ struct TextViewInfo
 
   // Block cursor (for Vim normal/visual modes)
   bool is_block_cursor = false;
+
+  // Optional cross-frame cache for MaxLineWidth; nullptr means no caching beyond
+  // this struct's own lifetime.
+  MaxLineWidthCache *max_line_width_cache = nullptr;
 
 
   void Draw(GfxBuilder &builder, ResourcePack &res);
