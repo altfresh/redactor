@@ -5,14 +5,15 @@ name: macOS and Windows
 # to support, so platform-specific code (Teletype_Win32, the _WIN32 branches,
 # the macOS paths) can't rot unnoticed.
 
-# Not every push to every branch: private-repo minutes are billed at roughly
-# 10x (macOS) and 1.7x (Windows) the Linux rate. workflow_dispatch allows a
-# manual run on any branch.
+# Manual runs only for now: private-repo minutes are billed at $0.062/min on
+# macOS and $0.010/min on Windows (Linux: $0.006), which adds up quickly.
+# Start one with `gh workflow run platforms.yml --ref <branch>`, or restore
+# the push/pull_request triggers below to run it automatically.
 on:
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
+  # push:
+  #   branches: [ main ]
+  # pull_request:
+  #   branches: [ main ]
   workflow_dispatch:
 
 concurrency:
