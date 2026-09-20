@@ -1,5 +1,6 @@
 #include "LlmService.hpp"
 #include "Doctor/Doctor.hpp"
+#include "Basics/Threads.hpp"
 #include "cJSON.h"
 
 #include <algorithm>
@@ -22,6 +23,11 @@ void LlmService::Init(const LlmConfig &cfg) {
   Stop();
   this->config = cfg;
   if (!config.enabled) return;
+
+#ifdef REDACTOR_NO_THREADS
+  Doctor::LogWarning("LlmService: not available in this build (it needs a worker thread)");
+  return;
+#endif
 
   running = true;
   worker_thread = std::thread(&LlmService::WorkerLoop, this);

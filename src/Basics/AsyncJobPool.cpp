@@ -1,8 +1,15 @@
 #include "AsyncJobPool.hpp"
+#include "Threads.hpp"
 #include <algorithm>
 
 AsyncJobPool::AsyncJobPool(size_t thread_count)
 {
+#ifdef REDACTOR_NO_THREADS
+  // No workers: Enqueue runs tasks inline.
+  (void)thread_count;
+  return;
+#endif
+
   if (thread_count == 0) {
     unsigned int hw = std::thread::hardware_concurrency();
     thread_count = hw > 1 ? (hw > 4 ? 4 : hw - 1) : 1;
@@ -52,6 +59,18 @@ AsyncJobPool::~AsyncJobPool()
 void AsyncJobPool::Enqueue(Task task, std::function<void()> on_complete_main_thread)
 {
   if (!task) return;
+
+#ifdef REDACTOR_NO_THREADS
+  // Run the task right here. The completion callback still goes through
+  // ProcessMainThreadCallbacks, so it fires at the same point in the frame
+  // as it does when a worker thread finishes the task.
+  task();
+  if (on_complete_main_thread) {
+    std::lock_guard<std::mutex> lock(main_thread_mutex);
+    main_thread_callbacks.push(std::move(on_complete_main_thread));
+  }
+  return;
+#endif
 
   {
     std::unique_lock<std::mutex> lock(queue_mutex);
