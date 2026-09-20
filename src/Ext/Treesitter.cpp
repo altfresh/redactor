@@ -1,4 +1,5 @@
 #include "Treesitter.hpp"
+#include "Basics/Paths.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/FS.hpp"
@@ -129,7 +130,13 @@ TreeSitter::TreeSitter(Language lang) {
       break;
   }
 
-  auto file = FS::ReadRawFileString(path);
+  // Look for it in the resource root first, like every other bundled file, so this
+  // works wherever the app was launched from and in the web build's virtual
+  // filesystem; the cwd-relative guesses below stay as fallbacks.
+  auto file = FS::ReadRawFileString(Paths::Resource(path.starts_with("../") ? path.substr(3) : path));
+  if (!file.has_value()) {
+    file = FS::ReadRawFileString(path);
+  }
   if (!file.has_value() && path.starts_with("../")) {
     file = FS::ReadRawFileString(path.substr(3));
   }

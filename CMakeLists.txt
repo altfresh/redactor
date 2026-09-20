@@ -356,6 +356,10 @@ if(EMSCRIPTEN)
   # "Aborted(OOM)" that kills the page (opening a 315 KB CSV was enough). Let it grow.
   target_link_options(${PROJECT_NAME} PRIVATE "-sALLOW_MEMORY_GROWTH=1")
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/assets@/assets")
+  # The tree-sitter highlight queries (and the bundled plugins) live here; without
+  # them opening any C++/Markdown/Python/... file was a fatal "Failed to open
+  # highlighter scheme" in the browser.
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/extensions@/extensions")
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/redactor.toml@/redactor.toml")
 else()
   execute_process(
