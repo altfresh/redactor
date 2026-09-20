@@ -5,7 +5,15 @@ name: macOS and Windows
 # to support, so platform-specific code (Teletype_Win32, the _WIN32 branches,
 # the macOS paths) can't rot unnoticed.
 
-on: [push, pull_request, workflow_dispatch]
+# Not every push to every branch: private-repo minutes are billed at roughly
+# 10x (macOS) and 1.7x (Windows) the Linux rate. workflow_dispatch allows a
+# manual run on any branch.
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
 
 concurrency:
   group: platforms-${{ github.ref }}
