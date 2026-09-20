@@ -1,0 +1,98 @@
+name: macOS and Windows
+
+# The Linux workflows (build.yml, tests.yml, visual-test.yml) cover Linux;
+# this builds and tests the other two desktop platforms the README claims
+# to support, so platform-specific code (Teletype_Win32, the _WIN32 branches,
+# the macOS paths) can't rot unnoticed.
+
+on: [push, pull_request, workflow_dispatch]
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install SDL
+        run: brew install sdl3 sdl3_ttf sdl3_image
+
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(sysctl -n hw.ncpu)"
+
+      - name: Run Unit Tests
+        working-directory: build
+        run: ./Release/unit_tests
+
+      - name: GUI smoke test
+        timeout-minutes: 2
+        working-directory: build
+        run: ./Release/redactor --smoke-test
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    env:
+      # Same versions Homebrew ships, so both jobs build against the same SDL.
+      SDL_VERSION: 3.4.16
+      SDL_TTF_VERSION: 3.2.2
+      SDL_IMAGE_VERSION: 3.4.6
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      # Prebuilt MSVC packages: no compiling SDL, and nothing on the runner
+      # image to depend on. Each zip unpacks to <Name>-<version>/cmake/...
+      - name: Download SDL
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $deps = Join-Path $env:RUNNER_TEMP 'sdl'
+          New-Item -ItemType Directory -Force $deps | Out-Null
+          $urls = @(
+            "https://github.com/libsdl-org/SDL/releases/download/release-$env:SDL_VERSION/SDL3-devel-$env:SDL_VERSION-VC.zip",
+            "https://github.com/libsdl-org/SDL_ttf/releases/download/release-$env:SDL_TTF_VERSION/SDL3_ttf-devel-$env:SDL_TTF_VERSION-VC.zip",
+            "https://github.com/libsdl-org/SDL_image/releases/download/release-$env:SDL_IMAGE_VERSION/SDL3_image-devel-$env:SDL_IMAGE_VERSION-VC.zip"
+          )
+          foreach ($url in $urls) {
+            $zip = Join-Path $env:RUNNER_TEMP (Split-Path $url -Leaf)
+            Invoke-WebRequest $url -OutFile $zip
+            Expand-Archive $zip -DestinationPath $deps -Force
+          }
+          $prefixes = (Get-ChildItem $deps -Directory | ForEach-Object FullName) -join ';'
+          "SDL_PREFIX_PATH=$prefixes" >> $env:GITHUB_ENV
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -B build "-DCMAKE_PREFIX_PATH=$env:SDL_PREFIX_PATH"
+          cmake --build build --config Release --parallel
+
+      # onnxruntime.dll has to sit next to the executables to load.
+      - name: Copy ONNX Runtime DLL
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem build/_deps -Recurse -Filter onnxruntime.dll | Select-Object -First 1
+          if ($dll) { Copy-Item $dll.FullName build/Release/ } else { Write-Host 'ONNX Runtime not enabled' }
+
+      - name: Run Unit Tests
+        shell: pwsh
+        working-directory: build
+        run: .\Release\unit_tests.exe
+
+      - name: GUI smoke test
+        shell: pwsh
+        timeout-minutes: 2
+        working-directory: build
+        run: .\Release\redactor.exe --smoke-test

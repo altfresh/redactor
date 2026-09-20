@@ -235,8 +235,13 @@ void test_git_service_hostile_input()
   fs::path repo = fs::temp_directory_path() / "redactor git test";
   fs::remove_all(repo);
   fs::create_directories(repo);
+#ifdef _WIN32
+  const char *discard_output = " >nul 2>&1";
+#else
+  const char *discard_output = " >/dev/null 2>&1";
+#endif
   auto sh = [&](const std::string &args) {
-    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + " >/dev/null 2>&1").c_str());
+    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
     assert(rc == 0);
   };
   auto write = [&](const fs::path &rel, const std::string &content) {
