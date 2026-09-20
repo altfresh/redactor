@@ -441,6 +441,7 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
       target_editor->buffer.Insert({0, 0}, last_result_csv);
       target_editor->file_target.filename = tab_title;
       target_editor->file_target.is_file = true;
+      target_editor->is_table = true;  // a result set is tabular data, though its name has no .csv
       if (target_editor->table_view) {
         delete target_editor->table_view;
         target_editor->table_view = nullptr;
@@ -450,6 +451,7 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
     } else {
       try {
         auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, tab_title, last_result_csv);
+        editor->is_table = true;  // ToggleTableView does nothing unless this is set, and "[SQL] name" has no .csv extension
         editor->ToggleTableView(window.res.pack);
         editor->Focus();
         window.app->editor_controller.editors.push_back(std::move(editor));
