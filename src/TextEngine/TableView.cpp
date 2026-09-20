@@ -1,4 +1,5 @@
 #include "TableView.hpp"
+#include <algorithm>
 #include "Gfx/ResourcePack.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "UI/Layout.hpp"
@@ -8,7 +9,14 @@ auto TableView::Update(const StringTable &table, ResourcePack &res) -> void
 {
   const F32 padding = 10;
 
+  // Cells are drawn with the render font, so they have to be measured with it. Update
+  // is often called while the UI is being built (font phase LAYOUT, base size 20), and
+  // measuring there made every column narrower than its text: by the UI scale, so 2.5x
+  // too narrow on a 2x display, with neighbouring columns printing over each other.
+  ScopedFontPhase render_phase(res, FontPhase::RENDER);
+
   this->layout = {};
+  this->content_size = {};
 
   LayoutTable table_layout(table.cols, table.rows);
   std::unordered_map<U64, std::string> values;
@@ -34,6 +42,8 @@ auto TableView::Update(const StringTable &table, ResourcePack &res) -> void
     cell.padding = {padding, padding};
     cell.outer_rect = rect.value;
 
+    this->content_size.x = std::max(this->content_size.x, rect.value.x + rect.value.w);
+    this->content_size.y = std::max(this->content_size.y, rect.value.y + rect.value.h);
     this->layout.push_back(cell);
   }
 }
@@ -41,6 +51,10 @@ auto TableView::Update(const StringTable &table, ResourcePack &res) -> void
 auto TableView::Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void
 {
   F32 padding = 10;
+
+  // Keep the table on screen: no panning past its edges, however it was moved.
+  this->panning.x = std::clamp(this->panning.x, std::min(0.0f, viewport.w - this->content_size.x), 0.0f);
+  this->panning.y = std::clamp(this->panning.y, std::min(0.0f, viewport.h - this->content_size.y), 0.0f);
 
   gfx.BeginClip(viewport);
   for (const auto &cell : this->layout) {

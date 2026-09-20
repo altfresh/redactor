@@ -78,6 +78,18 @@ struct ResourcePack
   void SetLigatures(bool enable);
 };
 
+// Switches the pack to a font phase for a scope and puts the previous one back.
+struct ScopedFontPhase
+{
+  ResourcePack &pack;
+  FontPhase saved;
+
+  ScopedFontPhase(ResourcePack &p, FontPhase phase) : pack(p), saved(p.font_phase) { p.SetFontPhase(phase); }
+  ~ScopedFontPhase() { pack.SetFontPhase(saved); }
+  ScopedFontPhase(const ScopedFontPhase &) = delete;
+  ScopedFontPhase &operator=(const ScopedFontPhase &) = delete;
+};
+
 struct ResLoader
 {
   ResourcePack pack;

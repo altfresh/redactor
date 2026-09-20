@@ -1243,6 +1243,17 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
     if (!is_hovered)
       return false;
 
+    if (this->table_view) {
+      // Same direction as the text view; TableView::Draw keeps the result on screen.
+      F32 dx = event.wheel.x * 100, dy = event.wheel.y * 100;
+      if (event.wheel.y != 0 && (SDL_GetModState() & SDL_KMOD_SHIFT)) {
+        dx = event.wheel.y * 100;
+        dy = 0;
+      }
+      this->table_view->Drag({dx, dy});
+      return true;
+    }
+
     {
       F32 hscroll = event.wheel.x;
       if (event.wheel.y != 0 && (SDL_GetModState() & SDL_KMOD_SHIFT)) {

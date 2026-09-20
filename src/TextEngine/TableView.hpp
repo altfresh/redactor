@@ -18,6 +18,7 @@ struct TableView
   I64 rows=0;
   I64 cols=0;
   Vector2f panning;
+  Vector2f content_size;   // extent of all cells, set by Update
   std::vector<Cell> layout;
 
   auto Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void;

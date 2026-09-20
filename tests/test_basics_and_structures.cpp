@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "Basics/Paths.hpp"
 #include "Gfx/ResourcePack.hpp"
+#include "TextEngine/TableView.hpp"
 #include "Basics/StrBuf.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/Config.hpp"
@@ -1068,3 +1069,63 @@ void test_font_phases_use_separate_handles()
   loader.Destroy();
 }
 REGISTER_TEST(test_font_phases_use_separate_handles);
+
+// Cells are drawn with the render font, but TableView::Update is often called while
+// the UI is being built (font phase LAYOUT, base size 20). It used to measure with
+// whatever the current phase gave it, so every column came out narrower than its text,
+// by the UI scale (2.5x on a 2x display) with columns printing over each other.
+void test_table_view_measures_with_the_render_font()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  loader.AddFont("font.ui", "assets/uifont.ttf", 20);
+  loader.Load(nullptr);
+  ResourcePack &pack = loader.pack;
+  pack.SetRenderFontSize("font.ui", 25.0f);
+
+  StringTable table = ParseCsv("id,email\n1,someone@example.com\n2,x\n");
+  const F32 padding = 10;
+
+  // The width a cell needs when drawn: measured with the render font, plus padding.
+  auto needed = [&](const std::string &text) {
+    int w = 0;
+    pack.SetFontPhase(FontPhase::RENDER);
+    TTF_MeasureString(pack.GetFont("font.ui"), text.data(), text.size(), 0, &w, nullptr);
+    return (F32)w + padding * 2;
+  };
+  auto layout_measure = [&](const std::string &text) {
+    int w = 0;
+    pack.SetFontPhase(FontPhase::LAYOUT);
+    TTF_MeasureString(pack.GetFont("font.ui"), text.data(), text.size(), 0, &w, nullptr);
+    return (F32)w + padding * 2;
+  };
+  const std::string widest = "someone@example.com";
+  assert(needed(widest) > layout_measure(widest) + 1.0f);   // the two really differ
+
+  // Called during the layout phase, as the SQL and Table View buttons do.
+  pack.SetFontPhase(FontPhase::LAYOUT);
+  TableView tv;
+  tv.Update(table, pack);
+
+  assert(pack.font_phase == FontPhase::LAYOUT);              // and the caller's phase is put back
+  F32 cell_w = 0;
+  for (const auto &cell : tv.layout) if (cell.value == widest) cell_w = cell.outer_rect.w;
+  assert(cell_w >= needed(widest) - 0.5f);                   // wide enough for the drawn text
+  assert(tv.content_size.x > 0 && tv.content_size.y > 0);
+
+  // Panning can't leave the table: dragged far past every edge it is pulled back.
+  GfxBuffer dummy = {};
+  GfxBuilder gfx = GfxBuilder::Begin(&dummy);
+  Rect viewport = {0, 0, 200, 100};
+  tv.Drag({5000, 5000});
+  tv.Draw(viewport, gfx, pack);
+  assert(tv.panning.x == 0 && tv.panning.y == 0);
+  tv.Drag({-99999, -99999});
+  tv.Draw(viewport, gfx, pack);
+  assert(tv.panning.x == std::min(0.0f, viewport.w - tv.content_size.x));
+  assert(tv.panning.y == std::min(0.0f, viewport.h - tv.content_size.y));
+  dummy.Destroy();
+
+  loader.Destroy();
+}
+REGISTER_TEST(test_table_view_measures_with_the_render_font);
