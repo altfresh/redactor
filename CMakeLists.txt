@@ -350,6 +350,8 @@ if(EMSCRIPTEN)
   if(REDACTOR_FULLSCREEN_WEB)
     target_link_options(${PROJECT_NAME} PRIVATE "--shell-file" "${CMAKE_SOURCE_DIR}/misc/shell_web.html")
   endif()
+  # Lets the browser decode the preloaded PNGs (see ResLoader::Load).
+  target_link_options(${PROJECT_NAME} PRIVATE "--use-preload-plugins")
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/assets@/assets")
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/redactor.toml@/redactor.toml")
 else()

@@ -2,7 +2,9 @@
 #include "Doctor/Doctor.hpp"
 #include "Basics/Fnv64.hpp"
 #include "Basics/Paths.hpp"
-#ifndef REDACTOR_WEB
+#ifdef REDACTOR_WEB
+#include <emscripten.h>
+#else
 #if __has_include(<SDL3_image/SDL_image.h>)
 #include <SDL3_image/SDL_image.h>
 #elif __has_include(<SDL3/SDL_image.h>)
@@ -109,10 +111,25 @@ void ResLoader::Load(SDL_Renderer *renderer)
         } else {
           std::string path{file->path};
 #ifdef REDACTOR_WEB
-          SDL_Surface *surface = SDL_LoadBMP(path.c_str());
-          if (surface) {
-            image->texture = SDL_CreateTextureFromSurface(renderer, surface);
-            SDL_DestroySurface(surface);
+          // The web build has no SDL_image and SDL3 itself only decodes BMP,
+          // so PNGs are decoded by the browser at preload time
+          // (--use-preload-plugins) and fetched here as raw RGBA.
+          int width = 0, height = 0;
+          char *pixels = emscripten_get_preloaded_image_data(path.c_str(), &width, &height);
+          if (pixels) {
+            SDL_Surface *surface = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32, pixels, width * 4);
+            if (surface) {
+              image->texture = SDL_CreateTextureFromSurface(renderer, surface);
+              SDL_DestroySurface(surface);
+            }
+            free(pixels);
+          }
+          if (!image->texture) {
+            SDL_Surface *surface = SDL_LoadBMP(path.c_str());
+            if (surface) {
+              image->texture = SDL_CreateTextureFromSurface(renderer, surface);
+              SDL_DestroySurface(surface);
+            }
           }
 #else
           image->texture = IMG_LoadTexture(renderer, path.c_str());
