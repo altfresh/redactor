@@ -30,12 +30,19 @@ using RedactorApp_ns::AssertSDL;
 
 RedactorApp::RedactorApp(std::span<char*> args)
 {
-  for (char *arg : args) {
-    std::string_view a = arg;
+  // --screenshot-and-exit <path> (or =<path>): render the first frame, save it as
+  // a BMP and quit; used by the visual-regression workflow.
+  std::string screenshot_path;
+  for (UZ i = 0; i < args.size(); i++) {
+    std::string_view a = args[i];
     if (a == "--smoke-test") {
       smoke_test_frames_remaining = 30;
     } else if (a.rfind("--smoke-test=", 0) == 0) {
       smoke_test_frames_remaining = std::atoi(std::string(a.substr(13)).c_str());
+    } else if (a == "--screenshot-and-exit" && i + 1 < args.size()) {
+      screenshot_path = args[++i];
+    } else if (a.rfind("--screenshot-and-exit=", 0) == 0) {
+      screenshot_path = std::string(a.substr(22));
     }
   }
 
@@ -123,7 +130,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
   RegisterWindowCommands(*this);
 
   // Create the initial window
-  this->CreateWindow("redactor", 1280, 720);
+  RedactorWindow *first_window = this->CreateWindow("redactor", 1280, 720);
+  first_window->screenshot_and_exit_path = screenshot_path;
 }
 
 RedactorApp::~RedactorApp()
