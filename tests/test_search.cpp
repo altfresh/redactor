@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 
 void test_search_view()
 {
@@ -53,6 +55,108 @@ void test_search_view()
   assert(sv.results[0].column == 6);
 }
 REGISTER_TEST(test_search_view);
+
+static void WriteTestFile(const std::filesystem::path &path, const std::string &content)
+{
+  std::filesystem::create_directories(path.parent_path());
+  std::ofstream out(path, std::ios::binary);
+  out << content;
+}
+
+void test_search_in_path()
+{
+  namespace fs = std::filesystem;
+  // Space and '$' in the path are deliberate: the old implementation passed
+  // the path through a shell.
+  fs::path root = fs::temp_directory_path() / "redactor search $test";
+  fs::remove_all(root);
+
+  WriteTestFile(root / "a.txt", "first line\nNeedle here\nlast line\n");
+  WriteTestFile(root / "sub" / "b.txt", "no match\nsecond NEEDLE\n");
+  WriteTestFile(root / "sub" / "deeper" / "c.txt", "needle at the start");
+  WriteTestFile(root / ".git" / "config", "needle in git");
+  WriteTestFile(root / "build" / "out.txt", "needle in build");
+  WriteTestFile(root / "build-web" / "out.txt", "needle in build-web");
+  WriteTestFile(root / "notbuild" / "x.txt", "needle in a dir merely containing 'build'");
+  WriteTestFile(root / "bin.dat", std::string("needle\0binary", 13));
+  WriteTestFile(root / "crlf.txt", "needle\r\nother\r\n");
+  WriteTestFile(root / "long.txt", std::string(20000, 'x') + "needle" + std::string(20000, 'y') + "\nshort\n");
+  WriteTestFile(root / "regex.txt", "axb\na.b\na*b\n[x\n");
+
+  SearchView sv;
+  sv.path_input.buf = root.string();
+
+  // 1. Case-insensitive, recursive, sorted by path; .git/build* pruned; binary skipped
+  sv.query_input.buf = "needle";
+  sv.SearchInPath();
+  std::vector<std::string> found;
+  for (const SearchResult &r : sv.results) {
+    found.push_back(fs::path(r.file).lexically_relative(root).generic_string() + ":" + std::to_string(r.line) + ":" + std::to_string(r.column));
+  }
+  std::vector<std::string> expected = {
+    "a.txt:2:0",
+    "crlf.txt:1:0",
+    "long.txt:1:20000",
+    "notbuild/x.txt:1:0",
+    "sub/b.txt:2:7",
+    "sub/deeper/c.txt:1:0",
+  };
+  assert(found == expected);
+
+  // 2. Result text is the whole line, CR stripped, and a long line isn't split
+  for (const SearchResult &r : sv.results) {
+    if (fs::path(r.file).filename() == "a.txt") assert(r.text == "Needle here");
+    if (fs::path(r.file).filename() == "crlf.txt") assert(r.text == "needle");
+    if (fs::path(r.file).filename() == "long.txt") assert(r.text.size() == 40006);
+  }
+
+  // 3. The query is a literal string, not a regex
+  sv.query_input.buf = "a.b";
+  sv.SearchInPath();
+  assert(sv.results.size() == 1);
+  assert(sv.results[0].text == "a.b");
+  sv.query_input.buf = "[x";
+  sv.SearchInPath();
+  assert(sv.results.size() == 1);
+  assert(sv.results[0].text == "[x");
+
+  // 4. A query with shell metacharacters is just text
+  sv.query_input.buf = "\"$(touch pwned)`";
+  sv.SearchInPath();
+  assert(sv.results.empty());
+  assert(!fs::exists(root / "pwned"));
+
+  // 5. A path to a single file searches just that file
+  sv.path_input.buf = (root / "sub" / "b.txt").string();
+  sv.query_input.buf = "needle";
+  sv.SearchInPath();
+  assert(sv.results.size() == 1);
+  assert(sv.results[0].line == 2);
+
+  // 6. Missing path and empty query yield nothing
+  sv.path_input.buf = (root / "does-not-exist").string();
+  sv.SearchInPath();
+  assert(sv.results.empty());
+  sv.path_input.buf = root.string();
+  sv.query_input.buf = "";
+  sv.SearchInPath();
+  assert(sv.results.empty());
+
+  // 7. Results are capped, and stop mid-file
+  std::string many;
+  for (int i = 0; i < 700; i++) many += "needle\n";
+  WriteTestFile(root / "many.txt", many);
+  sv.query_input.buf = "needle";
+  sv.SearchInPath();
+  assert(sv.results.size() == 500);
+
+  // 8. Execute() with a path routes to the path search
+  sv.Execute(nullptr);
+  assert(sv.results.size() == 500);
+
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_search_in_path);
 
 void test_find_and_replace()
 {

@@ -1,8 +1,10 @@
 #include "SearchView.hpp"
+#include "Basics/FS.hpp"
 #include <cstring>
 #include <cstdio>
 #include <cctype>
 #include <algorithm>
+#include <filesystem>
 
 static std::string ToLower(std::string_view str) {
   std::string result(str);
@@ -40,59 +42,119 @@ void SearchView::SearchInBuffer(Buffer &buffer)
   }
 }
 
+static constexpr size_t kMaxPathSearchResults = 500;
+
+// ASCII case-insensitive substring search. `lower_needle` must already be
+// lowercase, so the haystack never has to be copied and lowercased.
+static size_t FindCaseInsensitive(std::string_view haystack, std::string_view lower_needle)
+{
+  if (lower_needle.size() > haystack.size()) return std::string_view::npos;
+
+  size_t last_start = haystack.size() - lower_needle.size();
+  for (size_t i = 0; i <= last_start; i++) {
+    size_t j = 0;
+    while (j < lower_needle.size() &&
+           std::tolower((unsigned char)haystack[i + j]) == (unsigned char)lower_needle[j]) {
+      j++;
+    }
+    if (j == lower_needle.size()) return i;
+  }
+  return std::string_view::npos;
+}
+
+// Appends one SearchResult per line of `path` containing the query, stopping
+// once `results` holds kMaxPathSearchResults. Skips anything that isn't a
+// regular file (a FIFO would block forever in fopen) and binary files.
+static void SearchFileForQuery(const std::string &path, std::string_view lower_query, std::vector<SearchResult> &results)
+{
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path, ec)) return;
+
+  FILE *file = fopen(path.c_str(), "rb");
+  if (!file) return;
+
+  // Same heuristic as `grep -I` and git: a NUL byte in the leading block
+  // means the file is binary.
+  char probe[8192];
+  size_t probe_len = fread(probe, 1, sizeof(probe), file);
+  if (memchr(probe, 0, probe_len)) {
+    fclose(file);
+    return;
+  }
+  rewind(file);
+
+  int line_num = 0;
+  auto match_line = [&](std::string &line) {
+    line_num++;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+
+    size_t pos = FindCaseInsensitive(line, lower_query);
+    if (pos != std::string_view::npos) {
+      results.push_back(SearchResult{path, line_num, (int)pos, line});
+    }
+  };
+
+  // Lines are assembled across chunk boundaries, so a line of any length
+  // (minified JS, say) is matched whole instead of being split.
+  std::string line;
+  char chunk[16384];
+  size_t n;
+  while (results.size() < kMaxPathSearchResults && (n = fread(chunk, 1, sizeof(chunk), file)) > 0) {
+    size_t start = 0;
+    while (start < n && results.size() < kMaxPathSearchResults) {
+      char *newline = (char *)memchr(chunk + start, '\n', n - start);
+      if (!newline) {
+        line.append(chunk + start, n - start);
+        break;
+      }
+      size_t end = (size_t)(newline - chunk);
+      line.append(chunk + start, end - start);
+      match_line(line);
+      line.clear();
+      start = end + 1;
+    }
+  }
+  if (!line.empty() && results.size() < kMaxPathSearchResults) {
+    match_line(line);
+  }
+
+  fclose(file);
+}
+
+// Depth-first walk in sorted order, so results are stable between runs.
+// Like `grep -r`, symlinks are not followed (FS::ListDir skips them), and
+// `.git` and `build*` directories are pruned.
+static void SearchTreeForQuery(const std::string &dir, std::string_view lower_query, std::vector<SearchResult> &results)
+{
+  std::vector<FS::Entry> entries = FS::ListDir(dir);
+  std::sort(entries.begin(), entries.end(), [](const FS::Entry &a, const FS::Entry &b) {
+    return a.path < b.path;
+  });
+
+  for (const FS::Entry &entry : entries) {
+    if (results.size() >= kMaxPathSearchResults) return;
+
+    if (entry.is_dir) {
+      std::string name = FS::GetFileName(entry.path);
+      if (name == ".git" || name.starts_with("build")) continue;
+      SearchTreeForQuery(entry.path, lower_query, results);
+    } else {
+      SearchFileForQuery(entry.path, lower_query, results);
+    }
+  }
+}
+
 void SearchView::SearchInPath()
 {
   results.clear();
   if (query_input.buf.empty() || path_input.buf.empty()) return;
 
-  // Build grep command - escape query for shell
-  std::string escaped_query;
-  for (char c : query_input.buf) {
-    if (c == '\\' || c == '"' || c == '$' || c == '`') {
-      escaped_query += '\\';
-    }
-    escaped_query += c;
-  }
-
-  char cmd[2048];
-  snprintf(cmd, sizeof(cmd), "grep -rnIi --exclude-dir='.git' --exclude-dir='build*' \"%s\" \"%s\" 2>/dev/null",
-           escaped_query.c_str(), path_input.buf.c_str());
-
-  FILE *pipe = popen(cmd, "r");
-  if (!pipe) return;
-
   std::string lower_query = ToLower(query_input.buf);
-  char line_buf[4096];
-  int count = 0;
-  while (fgets(line_buf, sizeof(line_buf), pipe) && count < 500) {
-    // Format: file:line:text
-    char *first_colon = strchr(line_buf, ':');
-    if (!first_colon) continue;
-
-    char *second_colon = strchr(first_colon + 1, ':');
-    if (!second_colon) continue;
-
-    std::string file(line_buf, first_colon - line_buf);
-    std::string line_num_str(first_colon + 1, second_colon - first_colon - 1);
-    int line_num = atoi(line_num_str.c_str());
-
-    // Remove trailing newline
-    char *text_start = second_colon + 1;
-    UZ text_len = strlen(text_start);
-    if (text_len > 0 && text_start[text_len - 1] == '\n') {
-      text_len--;
-    }
-    std::string text(text_start, text_len);
-
-    std::string lower_text = ToLower(text);
-    size_t pos = lower_text.find(lower_query);
-    int col = (pos != std::string::npos) ? (int)pos : 0;
-
-    results.push_back(SearchResult{file, line_num, col, text});
-    count++;
+  if (FS::IsDir(path_input.buf)) {
+    SearchTreeForQuery(path_input.buf, lower_query, results);
+  } else {
+    SearchFileForQuery(path_input.buf, lower_query, results);
   }
-
-  pclose(pipe);
 }
 
 void SearchView::Execute(Buffer *buffer)
