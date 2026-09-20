@@ -42,10 +42,55 @@ if(REDACTOR_USE_ASAN)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
+# The Emscripten build needs small fixes to wasm3 and xdiff (misc/*.patch).
+# Editing the submodules would leave them permanently dirty and only work on
+# the machine that did it, so patch a copy under the build tree instead and
+# add that. Sets ${name_upper}_DIR to wherever the sources ended up.
+function(redactor_add_patched_subdirectory name patch_file)
+  string(TOUPPER "${name}" name_upper)
+  set(src "${CMAKE_SOURCE_DIR}/vendored/${name}")
+  set(copy_root "${CMAKE_BINARY_DIR}/_deps/patched")
+  set(dst "${copy_root}/${name}")
+
+  # Re-copy only when the submodule commit or the patch changed, so ordinary
+  # reconfigures don't touch file timestamps and force a rebuild.
+  execute_process(COMMAND git -C "${src}" rev-parse HEAD
+    OUTPUT_VARIABLE src_rev OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  file(SHA256 "${patch_file}" patch_hash)
+  set(want "${src_rev} ${patch_hash}")
+  set(stamp "${dst}/.redactor-patch-stamp")
+  set(have "")
+  if(EXISTS "${stamp}")
+    file(READ "${stamp}" have)
+  endif()
+
+  if(NOT have STREQUAL want)
+    file(REMOVE_RECURSE "${dst}")
+    file(COPY "${src}" DESTINATION "${copy_root}" PATTERN ".git" EXCLUDE)
+    execute_process(COMMAND git apply --whitespace=nowarn "${patch_file}"
+      WORKING_DIRECTORY "${dst}" RESULT_VARIABLE rc ERROR_VARIABLE err)
+    if(NOT rc EQUAL 0)
+      message(FATAL_ERROR "Applying ${patch_file} to a copy of vendored/${name} failed "
+        "(is the submodule modified, or at a different commit?):\n${err}")
+    endif()
+    file(WRITE "${stamp}" "${want}")
+  endif()
+
+  add_subdirectory("${dst}" "${CMAKE_BINARY_DIR}/vendored/${name}" EXCLUDE_FROM_ALL)
+  set(${name_upper}_DIR "${dst}" PARENT_SCOPE)
+endfunction()
+
+set(WASM3_DIR "${CMAKE_SOURCE_DIR}/vendored/wasm3")
+set(XDIFF_DIR "${CMAKE_SOURCE_DIR}/vendored/xdiff")
+if(EMSCRIPTEN)
+  redactor_add_patched_subdirectory(wasm3 "${CMAKE_SOURCE_DIR}/misc/wasm3_emscripten_fix.patch")
+  redactor_add_patched_subdirectory(xdiff "${CMAKE_SOURCE_DIR}/misc/xdiff_reg_startend_fallback.patch")
+else()
+  add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
+  add_subdirectory(vendored/xdiff EXCLUDE_FROM_ALL)
+endif()
 add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
-add_subdirectory(vendored/xdiff EXCLUDE_FROM_ALL)
 
 if(NOT EMSCRIPTEN)
   include(FetchContent)
@@ -279,7 +324,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
-  vendored/xdiff
+  ${XDIFF_DIR}
   vendored/sqlite
   vendored/umka/src
 )
@@ -451,9 +496,9 @@ target_include_directories(unit_tests PRIVATE
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
-  vendored/xdiff
+  ${XDIFF_DIR}
   vendored/sqlite
-  vendored/wasm3/source
+  ${WASM3_DIR}/source
   vendored/umka/src
 )
 if(ONNXRUNTIME_FOUND)
