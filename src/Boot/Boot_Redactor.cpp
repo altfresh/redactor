@@ -5,6 +5,9 @@
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#ifdef REDACTOR_WEB
+#include <emscripten.h>
+#endif
 
 #include "Redactor/RedactorApp.hpp"
 #include "Redactor/RedactorWindow.hpp"
@@ -104,6 +107,20 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 SDL_AppResult SDL_AppIterate(void *appstate)
 {
   RedactorApp *app = (RedactorApp*)appstate;
+
+#ifdef REDACTOR_WEB
+  // Pace the loop with requestAnimationFrame directly. SDL's own handling of
+  // renderer vsync on Emscripten is a trap: vsync on can't be confirmed, so SDL
+  // emulates it by busy-waiting inside SDL_RenderPresent (87% of each frame's CPU
+  // in a profile), and vsync off moves the loop onto setTimeout. So the renderer's
+  // vsync is left alone (see RedactorWindow) and the loop timing is set here, once
+  // the main loop exists.
+  static bool loop_timing_set = false;
+  if (!loop_timing_set) {
+    emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
+    loop_timing_set = true;
+  }
+#endif
 
   // --smoke-test: render a fixed number of frames, then exit cleanly —
   // used by CI to check the real windowed app starts and runs without

@@ -1142,7 +1142,15 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
   this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+V"), "Terminal Paste");
 
   AssertSDL(SDL_CreateWindowAndRenderer(title, w, h, SDL_WINDOW_MOUSE_FOCUS|SDL_WINDOW_RESIZABLE|SDL_WINDOW_BORDERLESS|SDL_WINDOW_HIGH_PIXEL_DENSITY, &this->sdl_window, &this->sdl_renderer), "Couldn't create window/renderer");
+#ifndef REDACTOR_WEB
   SDL_SetRenderVSync(this->sdl_renderer, 1);
+#else
+  // Deliberately not set on the web. SDL can't confirm a swap interval there, so it
+  // falls back to emulating vsync by busy-waiting inside SDL_RenderPresent until 16.7 ms
+  // have passed (87% of each frame's CPU in a profile), and setting vsync to 0 instead
+  // moves the loop onto setTimeout. Leaving it alone keeps the browser's
+  // requestAnimationFrame pacing and none of the busy-wait.
+#endif
   this->sdl_textengine = TTF_CreateRendererTextEngine(this->sdl_renderer);
   AssertSDL(this->sdl_textengine, "Couldn't create text engine");
   SDL_SetRenderDrawBlendMode(this->sdl_renderer, SDL_BLENDMODE_BLEND);
