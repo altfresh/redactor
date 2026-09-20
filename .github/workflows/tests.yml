@@ -1,6 +1,11 @@
 name: Tests
 
-on: [pull_request, push]
+# Manual runs only for now, to save runner minutes on a private repo. Start
+# one with `gh workflow run tests.yml --ref <branch>`, or restore the trigger
+# below to run it automatically again.
+on:
+  # [pull_request, push]
+  workflow_dispatch:
 
 jobs:
   unit-tests:

@@ -1,6 +1,11 @@
 name: Visual Regression Test
 
-on: [pull_request]
+# Manual runs only for now, to save runner minutes on a private repo. Start
+# one with `gh workflow run visual-test.yml --ref <branch>`, or restore the trigger
+# below to run it automatically again.
+on:
+  # [pull_request]
+  workflow_dispatch:
 
 jobs:
   screenshot:

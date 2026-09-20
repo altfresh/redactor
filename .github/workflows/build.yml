@@ -1,10 +1,14 @@
 name: Build on Linux
 
+# Manual runs only for now, to save runner minutes on a private repo. Start
+# one with `gh workflow run build.yml --ref <branch>`, or restore the trigger
+# below to run it automatically again.
 on:
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
+  # push:
+  #   branches: [ main ]
+  # pull_request:
+  #   branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
