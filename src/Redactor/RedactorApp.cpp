@@ -125,9 +125,12 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Register built-in commands
   RegisterBuiltinCommands(*this);
 
-  // Forward declaration
+#ifndef REDACTOR_WEB
+  // New/close/move-to-window commands. The web build has one canvas, so a second
+  // window can't exist, and closing the only window would leave a dead page.
   extern void RegisterWindowCommands(RedactorApp &app);
   RegisterWindowCommands(*this);
+#endif
 
   // Create the initial window
   RedactorWindow *first_window = this->CreateWindow("redactor", 1280, 720);

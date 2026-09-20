@@ -153,6 +153,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     }
   });
 
+#ifndef REDACTOR_WEB  // quitting would leave a dead page in a browser
   reg.Register({
     .id = "workbench.action.exit",
     .title = "Exit Redactor",
@@ -163,6 +164,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
       return true;
     }
   });
+#endif
 
   // 2. Layout & UI Commands
   reg.Register({

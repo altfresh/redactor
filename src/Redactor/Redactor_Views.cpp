@@ -1275,6 +1275,9 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           }
         ui.End();
 
+#ifndef REDACTOR_WEB
+        // Window controls: the page is the window in a browser, so there is
+        // nothing to minimize, maximize or close.
         ui.BeginRow();
           ui.SetPadding(10, 10);
         ui.End();
@@ -1287,6 +1290,7 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
         if (PutIconButton(ui, "img.icons.close", 21, "close", false, "Close")) {
           RequestCloseWindow(window);
         }
+#endif
       ui.End();
 }
 

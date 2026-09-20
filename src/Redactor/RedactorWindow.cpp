@@ -1848,10 +1848,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
+#ifndef REDACTOR_WEB
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Q && event.key.mod & SDL_KMOD_CTRL) {
     RequestCloseWindow(*this);
     return SDL_APP_CONTINUE;
   }
+#endif
 
   if (HandlePopupEvent(event)) return SDL_APP_CONTINUE;
   if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
