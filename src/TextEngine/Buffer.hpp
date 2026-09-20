@@ -31,6 +31,13 @@ struct BufferLine
   std::string data;
   // UTF8 Length
   UZ length = 0;
+
+  // Cached pixel width of `data` in one font at one size, for the editor's
+  // widest-line scan (see MaxLineWidthCache). Buffer resets `width` to -1 whenever
+  // it changes the line, so an edit re-measures only the lines it touched.
+  F32 width = -1;
+  const void *width_font = nullptr;
+  F32 width_font_size = 0;
 };
 
 struct BufferByteIter

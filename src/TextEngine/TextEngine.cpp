@@ -1049,10 +1049,17 @@ auto TextViewInfo::GetMaxLineWidth(ResourcePack &res) -> F32
       return shared->width;
     }
 
+    // Each line remembers its own width, so after an edit only the lines Buffer
+    // touched are shaped again; the rest is a scan over cached floats.
     F32 max_w = 0;
     for (IZ l = 0; l < (IZ)buffer.lines.size(); l++) {
-      F32 w = GetTextSize(res, font_id, buffer.lines[l].data).x;
-      if (w > max_w) max_w = w;
+      BufferLine &line = buffer.lines[l];
+      if (line.width < 0 || line.width_font != font || line.width_font_size != font_size) {
+        line.width = GetTextSize(res, font_id, line.data).x;
+        line.width_font = font;
+        line.width_font_size = font_size;
+      }
+      if (line.width > max_w) max_w = line.width;
     }
     _max_line_width_cache = max_w;
     if (shared) {

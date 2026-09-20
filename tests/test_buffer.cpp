@@ -131,11 +131,12 @@ void test_max_line_width_cache()
   assert(make_view(&cache).MaxLineWidth(res) == 48.0f);
   assert(cache.valid);
 
-  // 2. Reused by a brand-new TextViewInfo (as every frame builds). Changing a
-  //    line behind the buffer's back doesn't bump its revision, so a view that
-  //    shares the cache still sees the old width while one without it measures
-  //    the real text.
+  // 2. Reused by a brand-new TextViewInfo (as every frame builds). Change a line
+  //    without bumping the buffer's revision (resetting its cached width, as Buffer
+  //    does when it edits a line): a view that shares the cache still gets the
+  //    old widest width, while one without it measures the real text.
   buf.lines[0].data = std::string(20, 'x');
+  buf.lines[0].width = -1;
   assert(make_view(&cache).MaxLineWidth(res) == 48.0f);
   assert(make_view(nullptr).MaxLineWidth(res) == 160.0f);
 
@@ -145,7 +146,27 @@ void test_max_line_width_cache()
   buf.Remove({{0, 0}, {0, 21}});
   assert(make_view(&cache).MaxLineWidth(res) == 48.0f);
 
-  // 4. Revisions are unique per buffer and per edit, so a buffer moved into the
+  // 4. After an edit only the lines Buffer touched are measured again. Shorten
+  //    line 1 behind the buffer's back: its cached width (48) survives an edit to
+  //    line 0, because a full re-measure would have made the widest line "xaa" (24).
+  Buffer per_line;
+  per_line.Insert({0, 0}, "aa\nbbbbbb\ncc");
+  MaxLineWidthCache c2;
+  auto view_of = [&](Buffer &b, MaxLineWidthCache *shared) {
+    return TextViewInfo {
+      .font_id = "font.code", .scroll = 0, .scroll_x = 0, .view_box = {0, 0, 800, 600},
+      .buffer = b, .cursor_a = {0, 0}, .cursor_b = {0, 0}, .is_focused = true,
+      .hl = hl, .lines = lines, .max_line_width_cache = shared,
+    };
+  };
+  assert(view_of(per_line, &c2).MaxLineWidth(res) == 48.0f);
+  per_line.lines[1].data = "b";
+  per_line.Insert({0, 0}, "x");
+  assert(view_of(per_line, &c2).MaxLineWidth(res) == 48.0f);   // line 1 was not re-measured
+  per_line.Remove({{1, 0}, {1, 1}});                           // now Buffer touches line 1
+  assert(view_of(per_line, &c2).MaxLineWidth(res) == 24.0f);   // "xaa"
+
+  // 5. Revisions are unique per buffer and per edit, so a buffer moved into the
   //    same slot can never be mistaken for the one that was cached.
   U64 before = buf.revision;
   buf.Insert({0, 0}, "z");
@@ -154,6 +175,57 @@ void test_max_line_width_cache()
   assert(other.revision != buf.revision);
 }
 REGISTER_TEST(test_max_line_width_cache);
+
+// The cached widest-line value has to stay right through any sequence of edits,
+// including the ones that split and join lines: apply thousands of random inserts
+// and removes and compare against measuring every line from scratch each time. A
+// missed cache reset anywhere in Buffer shows up as a stale width here.
+void test_max_line_width_survives_random_edits()
+{
+  Buffer buf;
+  HighlightScopes hl;
+  std::vector<TextLine> lines;
+  ResourcePack res;  // empty pack: a line is 8 px per byte
+  MaxLineWidthCache cache;
+
+  auto widest = [&]() {
+    TextViewInfo view {
+      .font_id = "font.code", .scroll = 0, .scroll_x = 0, .view_box = {0, 0, 800, 600},
+      .buffer = buf, .cursor_a = {0, 0}, .cursor_b = {0, 0}, .is_focused = true,
+      .hl = hl, .lines = lines, .max_line_width_cache = &cache,
+    };
+    return view.MaxLineWidth(res);
+  };
+  auto brute_force = [&]() {
+    F32 w = 0;
+    for (const BufferLine &l : buf.lines) w = std::max(w, (F32)l.data.size() * 8.0f);
+    return w;
+  };
+
+  U32 seed = 12345;
+  auto rnd = [&](U32 n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+  auto random_cursor = [&]() {
+    int line = (int)rnd((U32)buf.lines.size());
+    int col = (int)rnd((U32)buf.lines[line].length + 1);
+    return BufferCurs{line, col};
+  };
+  const char *pieces[] = {"a", "xyz", "\n", "one\ntwo", "  ", "long text here", "\n\n", "q", "\t", "a\tb\nc"};
+
+  buf.Insert({0, 0}, "seed line\nsecond\nthird one is longer");
+  assert(widest() == brute_force());
+
+  for (int step = 0; step < 4000; step++) {
+    if (rnd(3) != 0) {
+      buf.Insert(random_cursor(), pieces[rnd(10)]);
+    } else {
+      BufferCurs a = random_cursor(), b = random_cursor();
+      if (Buffer::CursorCmp(a, b) > 0) std::swap(a, b);
+      buf.Remove({a, b});
+    }
+    assert(widest() == brute_force());
+  }
+}
+REGISTER_TEST(test_max_line_width_survives_random_edits);
 
 void test_utf8_and_buffer_edge_cases()
 {

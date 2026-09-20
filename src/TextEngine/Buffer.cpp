@@ -24,7 +24,7 @@ static
 void _BufLineWriteAt(BufferLine &line, int at, const char *s) 
 {
   line.data.insert(at, s);
-  line.length = Utf8::LengthCStr(line.data.c_str());
+  line.length = Utf8::LengthCStr(line.data.c_str()); line.width = -1;
 }
 
 static
@@ -97,7 +97,7 @@ static
 void _BufEraseFromLine(BufferLine &line, int from, int to)
 {
   line.data.erase(from, to - from);
-  line.length = Utf8::LengthCStr(line.data.c_str());
+  line.length = Utf8::LengthCStr(line.data.c_str()); line.width = -1;
 }
 
 static
@@ -117,9 +117,9 @@ auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text, int alignm
       std::string tail = buffer.lines[cursor.line].data.substr(cursor.column);
       _BufInsertLine(buffer, ++cursor.line);
       buffer.lines[cursor.line].data = tail;
-      buffer.lines[cursor.line].length = Utf8::LengthCStr(tail.c_str());
+      buffer.lines[cursor.line].length = Utf8::LengthCStr(tail.c_str()); buffer.lines[cursor.line].width = -1;
       buffer.lines[pl].data.erase(cursor.column);
-      buffer.lines[pl].length = Utf8::LengthCStr(buffer.lines[pl].data.c_str());
+      buffer.lines[pl].length = Utf8::LengthCStr(buffer.lines[pl].data.c_str()); buffer.lines[pl].width = -1;
       cursor.column = 0;
     } else if (c == '\t') {
       text++;
@@ -136,7 +136,7 @@ auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text, int alignm
       if (chunk_len > 0) {
         BufferLine &line = buffer.lines[cursor.line];
         line.data.insert(cursor.column, start, chunk_len);
-        line.length = Utf8::LengthCStr(line.data.c_str());
+        line.length = Utf8::LengthCStr(line.data.c_str()); line.width = -1;
         cursor.column += chunk_len;
       }
     }
@@ -215,7 +215,7 @@ auto Buffer::Remove(BufferRange range) -> BufferCurs
     std::string tail = this->lines[range.to.line].data.substr(range.to.column);
     this->lines[range.from.line].data.erase(range.from.column);
     this->lines[range.from.line].data.append(tail);
-    this->lines[range.from.line].length = Utf8::LengthCStr(this->lines[range.from.line].data.c_str());
+    this->lines[range.from.line].length = Utf8::LengthCStr(this->lines[range.from.line].data.c_str()); this->lines[range.from.line].width = -1;
 
     this->lines.erase(this->lines.begin() + range.from.line + 1, this->lines.begin() + range.to.line + 1);
   }
