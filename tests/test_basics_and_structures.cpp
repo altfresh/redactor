@@ -1,5 +1,6 @@
 #include "test_common.hpp"
 #include "Basics/Paths.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include "Basics/StrBuf.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/Config.hpp"
@@ -1003,3 +1004,67 @@ void test_resource_root()
   fs::remove_all(base);
 }
 REGISTER_TEST(test_resource_root);
+
+// The UI is measured at a fixed base font size and drawn at the display-scaled
+// size. Those used to be one TTF_Font that Frame() resized back and forth every
+// frame, which flushed SDL_ttf's glyph cache each time and made every glyph on
+// screen get re-rasterized and re-uploaded twice per frame (16-22x slower in the
+// web build). Each phase now has its own handle, and no handle is ever resized
+// by switching phases.
+void test_font_phases_use_separate_handles()
+{
+  assert(TTF_Init());
+
+  ResLoader loader = ResLoader::Create();
+  loader.AddFont("font.test", "assets/uifont.ttf", 20);
+  loader.Load(nullptr);  // fonts only, so no renderer is needed
+  ResourcePack &pack = loader.pack;
+
+  // Starts in the RENDER phase at the size given to AddFont.
+  TTF_Font *render_font = pack.GetFont("font.test");
+  assert(render_font && TTF_GetFontSize(render_font) == 20.0f);
+
+  pack.SetFontPhase(FontPhase::LAYOUT);
+  TTF_Font *layout_font = pack.GetFont("font.test");
+  assert(layout_font && layout_font != render_font);
+  pack.SetFontPhase(FontPhase::RENDER);
+  assert(pack.GetFont("font.test") == render_font);
+
+  // Scaling the display resizes only the render handle.
+  pack.SetRenderFontSize("font.test", 25.0f);
+  assert(TTF_GetFontSize(render_font) == 25.0f);
+  assert(TTF_GetFontSize(layout_font) == 20.0f);
+
+  // Flipping phases every "frame" never changes either handle's size, which is
+  // what used to invalidate the glyph cache.
+  for (int frame = 0; frame < 5; frame++) {
+    pack.SetFontPhase(FontPhase::LAYOUT);
+    assert(pack.GetFont("font.test") == layout_font);
+    assert(TTF_GetFontSize(pack.GetFont("font.test")) == 20.0f);
+    pack.SetFontPhase(FontPhase::RENDER);
+    pack.SetRenderFontSize("font.test", 25.0f);  // what RenderFrame does each frame
+    assert(pack.GetFont("font.test") == render_font);
+    assert(TTF_GetFontSize(pack.GetFont("font.test")) == 25.0f);
+    assert(TTF_GetFontSize(layout_font) == 20.0f);
+  }
+
+  // Each phase reports its own metrics.
+  int w_layout = 0, w_render = 0;
+  TTF_MeasureString(layout_font, "Redactor", 0, 0, &w_layout, nullptr);
+  TTF_MeasureString(render_font, "Redactor", 0, 0, &w_render, nullptr);
+  assert(w_layout > 0 && w_render > w_layout);
+
+  // Ligature settings apply to both handles.
+  pack.SetLigatures(false);
+  assert(TTF_GetFontDirection(layout_font) == TTF_DIRECTION_INVALID);
+  assert(TTF_GetFontDirection(render_font) == TTF_DIRECTION_INVALID);
+  pack.SetLigatures(true);
+  assert(TTF_GetFontDirection(layout_font) == TTF_DIRECTION_LTR);
+  assert(TTF_GetFontDirection(render_font) == TTF_DIRECTION_LTR);
+
+  // An unknown id is still just null.
+  assert(pack.GetFont("font.missing") == nullptr);
+
+  loader.Destroy();
+}
+REGISTER_TEST(test_font_phases_use_separate_handles);

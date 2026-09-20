@@ -17,6 +17,14 @@ struct ResourceImage
   Rect clip_rect;
 };
 
+// Which size fonts report: UI layout is built in fixed base units (size 20),
+// drawing happens in display pixels (size scaled by the UI scale and DPI).
+enum class FontPhase
+{
+  LAYOUT,
+  RENDER,
+};
+
 struct ResPackFile 
 {
   enum class Type
@@ -37,13 +45,21 @@ struct ResPackFile
   
   // Use Box for images, bare pointer for fonts
   Box<ResourceImage> image;
+
+  // Fonts come in two handles onto the same file: `font` is the RENDER handle,
+  // resized for the display scale, and `layout_font` is fixed at the size given
+  // to AddFont. They are separate because resizing a TTF_Font flushes its glyph
+  // cache, and a single handle flipped between the two sizes every frame made
+  // SDL_ttf re-rasterize and re-upload every glyph on screen, twice per frame.
   TTF_Font *font;
+  TTF_Font *layout_font;
 };
 
 struct ResourcePack
 {
   StrBuf str_buf;
   std::vector<ResPackFile> files;
+  FontPhase font_phase = FontPhase::RENDER;
 
   ~ResourcePack();
   ResourcePack() = default;
@@ -52,7 +68,12 @@ struct ResourcePack
   ResourcePack(const ResourcePack &) = delete;
   ResourcePack &operator=(const ResourcePack &) = delete;
 
+  // The handle for the current phase; layout and render code both call this and
+  // get the metrics they expect without any size ever changing.
   TTF_Font *GetFont(std::string_view id);
+  void SetFontPhase(FontPhase phase);
+  // Resizes the RENDER handle. A no-op when the size is unchanged.
+  void SetRenderFontSize(std::string_view id, F32 size);
   ResourceImage *GetImage(std::string_view id);
   void SetLigatures(bool enable);
 };

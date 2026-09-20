@@ -900,8 +900,9 @@ static void MaximizeOrRestore(SDL_Window *window)
 
 static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 {
-  TTF_SetFontSize(window.res.pack.GetFont("font.ui"), window.scale*20);
-  TTF_SetFontSize(window.res.pack.GetFont("font.code"), window.scale*20*window.font_scale);
+  window.res.pack.SetRenderFontSize("font.ui", window.scale*20);
+  window.res.pack.SetRenderFontSize("font.code", window.scale*20*window.font_scale);
+  window.res.pack.SetFontPhase(FontPhase::RENDER);
 
   UiBuilderResult ui_result = ui.Leak();
   LayoutResult layout_result = Layout(&ui_result, &window.focus, window.scale);
@@ -2537,8 +2538,10 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     this->gfx.Resize();
   }
 
-  TTF_SetFontSize(this->res.pack.GetFont("font.ui"), 20);
-  TTF_SetFontSize(this->res.pack.GetFont("font.code"), 20);
+  // The UI is built in fixed base units, so measure with the layout fonts (size
+  // 20). Switching phases, rather than resizing one font back and forth, keeps
+  // each font's glyph cache intact from frame to frame.
+  this->res.pack.SetFontPhase(FontPhase::LAYOUT);
 
   this->focus.Clear();
 

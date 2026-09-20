@@ -148,6 +148,16 @@ void ResLoader::Load(SDL_Renderer *renderer)
         if (font) {
           TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
           TTF_SetFontScript(font, TTF_StringToTag("Latn"));
+
+          // The layout handle shares the font file and starts at the same size,
+          // but has its own glyph cache and is never resized (see ResPackFile).
+          file->layout_font = TTF_CopyFont(font);
+          if (file->layout_font) {
+            TTF_SetFontDirection(file->layout_font, TTF_DIRECTION_LTR);
+            TTF_SetFontScript(file->layout_font, TTF_StringToTag("Latn"));
+          } else {
+            Doctor::LogWarning("Couldn't create a layout handle for a font (%s); layout will use the render handle", SDL_GetError());
+          }
         }
         file->font = font;
       }
@@ -163,7 +173,7 @@ void ResLoader::Load(SDL_Renderer *renderer)
 }
 
 ResourcePack::ResourcePack(ResourcePack &&other) noexcept
-  : str_buf(std::move(other.str_buf)), files(std::move(other.files))
+  : str_buf(std::move(other.str_buf)), files(std::move(other.files)), font_phase(other.font_phase)
 {
   other.str_buf.data = nullptr;
   other.str_buf.size = 0;
@@ -178,6 +188,7 @@ ResourcePack &ResourcePack::operator=(ResourcePack &&other) noexcept
     }
     str_buf = std::move(other.str_buf);
     files = std::move(other.files);
+    font_phase = other.font_phase;
     other.str_buf.data = nullptr;
     other.str_buf.size = 0;
     other.str_buf.capacity = 0;
@@ -202,6 +213,7 @@ ResourcePack::~ResourcePack()
       }
       break;
     case ResPackFile::Type::FONT:
+      if (file->layout_font) TTF_CloseFont(file->layout_font);
       if (file->font) TTF_CloseFont(file->font);
       break;
     }
@@ -219,14 +231,28 @@ ResourceImage *ResourcePack::GetImage(std::string_view id)
 TTF_Font *ResourcePack::GetFont(std::string_view id)
 {
   auto* file = GetFileFromPack(this, id, ResPackFile::Type::FONT);
-  return file ? file->font : nullptr;
+  if (!file) return nullptr;
+  if (font_phase == FontPhase::LAYOUT && file->layout_font) return file->layout_font;
+  return file->font;
+}
+
+void ResourcePack::SetFontPhase(FontPhase phase)
+{
+  font_phase = phase;
+}
+
+void ResourcePack::SetRenderFontSize(std::string_view id, F32 size)
+{
+  auto* file = GetFileFromPack(this, id, ResPackFile::Type::FONT);
+  if (file && file->font) TTF_SetFontSize(file->font, size);
 }
 
 void ResourcePack::SetLigatures(bool enable)
 {
   for (UZ i = 0; i < files.size(); i++) {
-    if (files[i].type == ResPackFile::Type::FONT && files[i].font) {
-      TTF_Font *font = files[i].font;
+    if (files[i].type != ResPackFile::Type::FONT) continue;
+    for (TTF_Font *font : {files[i].font, files[i].layout_font}) {
+      if (!font) continue;
       if (enable) {
         TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
         TTF_SetFontScript(font, TTF_StringToTag("Latn"));
