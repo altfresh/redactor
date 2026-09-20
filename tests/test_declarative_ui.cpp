@@ -1,4 +1,5 @@
 #include "test_common.hpp"
+#include "UI/PixelScale.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include <cassert>
 #include <string>
@@ -69,3 +70,44 @@ void test_declarative_dsl_parsing()
   assert(ast.children[3].text == "Quick Start");
 }
 REGISTER_TEST(test_declarative_dsl_parsing);
+
+void test_mouse_events_scale_to_pixels()
+{
+  const float ratio = 2.0f;
+
+  SDL_Event motion = {};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  motion.motion.x = 100; motion.motion.y = 50; motion.motion.xrel = 3; motion.motion.yrel = -4;
+  ScaleMouseEventToPixels(motion, ratio);
+  assert(motion.motion.x == 200 && motion.motion.y == 100);
+  assert(motion.motion.xrel == 6 && motion.motion.yrel == -8);
+
+  for (Uint32 type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
+    SDL_Event button = {};
+    button.type = type;
+    button.button.x = 30; button.button.y = 70;
+    ScaleMouseEventToPixels(button, ratio);
+    assert(button.button.x == 60 && button.button.y == 140);
+  }
+
+  // The wheel's position must be scaled like every other mouse event's, or a
+  // wheel over the editor is hit-tested at half its real position and lands on
+  // the sidebar tree instead. Its deltas are amounts, not positions.
+  SDL_Event wheel = {};
+  wheel.type = SDL_EVENT_MOUSE_WHEEL;
+  wheel.wheel.mouse_x = 450; wheel.wheel.mouse_y = 200;
+  wheel.wheel.x = 1; wheel.wheel.y = -3;
+  ScaleMouseEventToPixels(wheel, ratio);
+  assert(wheel.wheel.mouse_x == 900 && wheel.wheel.mouse_y == 400);
+  assert(wheel.wheel.x == 1 && wheel.wheel.y == -3);
+
+  // Events without a position, and a ratio of 1, are left alone.
+  SDL_Event key = {};
+  key.type = SDL_EVENT_KEY_DOWN;
+  ScaleMouseEventToPixels(key, ratio);
+  assert(key.type == SDL_EVENT_KEY_DOWN);
+  SDL_Event same = wheel;
+  ScaleMouseEventToPixels(same, 1.0f);
+  assert(same.wheel.mouse_x == 900 && same.wheel.mouse_y == 400);
+}
+REGISTER_TEST(test_mouse_events_scale_to_pixels);

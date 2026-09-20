@@ -1,4 +1,5 @@
 #include "RedactorWindow.hpp"
+#include "UI/PixelScale.hpp"
 #include "Basics/Paths.hpp"
 #include "RedactorApp.hpp"
 #include "Ext/TreeSitterExtension.hpp"
@@ -1317,15 +1318,7 @@ static std::string BuildShortcutString(const SDL_KeyboardEvent &key)
 auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 {
   // Scale mouse coordinates from window-logical to pixel space for HiDPI
-  if (event.type == SDL_EVENT_MOUSE_MOTION) {
-    event.motion.x *= this->pixel_ratio;
-    event.motion.y *= this->pixel_ratio;
-    event.motion.xrel *= this->pixel_ratio;
-    event.motion.yrel *= this->pixel_ratio;
-  } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-    event.button.x *= this->pixel_ratio;
-    event.button.y *= this->pixel_ratio;
-  }
+  ScaleMouseEventToPixels(event, this->pixel_ratio);
 
   // Keybinding capture for settings or keybindings view
   bool waiting = this->settings_view.waiting_for_key || this->keybindings_view.waiting_for_key;
