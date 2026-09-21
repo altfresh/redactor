@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Basics/Box.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TextEdit.hpp"
@@ -17,6 +18,11 @@ struct TreeSitter
     PYTHON,
     PHP,
     SQL,
+    JSON,
+    TOML,
+    ASTRO,
+    CSS,
+    SCSS,
     MARKDOWN,
     MARKDOWN_INLINE
   };
@@ -25,6 +31,13 @@ struct TreeSitter
   TSQuery *query;
   TSTree *tree = nullptr;
   std::vector<TextLine> lines;
+
+  // Highlight code embedded in this language (Astro files: TypeScript in the
+  // frontmatter and <script> tags, CSS or SCSS in <style> tags). Null for every
+  // other language.
+  Box<TreeSitter> injected;
+  Box<TreeSitter> injected_style;
+  Box<TreeSitter> injected_scss;
 
   TreeSitter(const TreeSitter &other) = delete;
 

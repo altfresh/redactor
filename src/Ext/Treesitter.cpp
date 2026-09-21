@@ -23,6 +23,16 @@ extern "C"
 const TSLanguage *tree_sitter_php(void);
 extern "C"
 const TSLanguage *tree_sitter_sql(void);
+extern "C"
+const TSLanguage *tree_sitter_json(void);
+extern "C"
+const TSLanguage *tree_sitter_toml(void);
+extern "C"
+const TSLanguage *tree_sitter_astro(void);
+extern "C"
+const TSLanguage *tree_sitter_css(void);
+extern "C"
+const TSLanguage *tree_sitter_scss(void);
 
 
 static
@@ -34,30 +44,134 @@ auto _TS_TypeToColor(const TreeSitter &ts, const HighlightScopes &hl, std::strin
   return hl.GetOr(hl.Map(scope), { default_color }).color;
 }
 
-auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf, U64 size, std::vector<TextLine> &lines, TSTree *tree) -> void
+// Paints every capture of `query` over `root` into `seg`, shifted by `offset` bytes
+// (non-zero when `root` is a slice of the document).
+static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba default_color, Segmenter &seg, TSNode root, U32 offset)
 {
-  Segmenter seg(size);
-  Rgba default_color = hl.GetOr(hl.Map("ui.text"), { 0xCCCCCCFF }).color;
-
   TSQueryCursor *query_cursor = ts_query_cursor_new();
-  ts_query_cursor_exec(query_cursor, ts.query, ts_tree_root_node(tree));
+  ts_query_cursor_exec(query_cursor, query, root);
   TSQueryMatch match;
   while (ts_query_cursor_next_match(query_cursor, &match)) {
     for (uint32_t i=0; i<match.capture_count; i++) {
       U32 length;
-      auto name = ts_query_capture_name_for_id(ts.query, match.captures[i].index, &length);
+      auto name = ts_query_capture_name_for_id(query, match.captures[i].index, &length);
       std::string scope = "editor.scope." + std::string(name, length);
       auto map_id = hl.Map(scope);
       if (map_id == 0) continue;
 
       seg.Paint(
-        ts_node_start_byte(match.captures[i].node),
-        ts_node_end_byte(match.captures[i].node),
+        offset + ts_node_start_byte(match.captures[i].node),
+        offset + ts_node_end_byte(match.captures[i].node),
         hl.GetOr(map_id, { default_color }).color
       );
     }
   }
   ts_query_cursor_delete(query_cursor);
+}
+
+// A range of the document that another language highlights.
+struct _TS_Injection
+{
+  TSNode node;
+  TreeSitter *inner;
+};
+
+static std::string_view _TS_NodeText(TSNode node, std::string_view data)
+{
+  U32 start = ts_node_start_byte(node);
+  U32 end   = ts_node_end_byte(node);
+  if (start >= end || end > data.size()) return {};
+  return data.substr(start, end - start);
+}
+
+static TSNode _TS_ChildOfType(TSNode node, const char *type)
+{
+  uint32_t count = ts_node_child_count(node);
+  for (uint32_t i = 0; i < count; i++) {
+    TSNode child = ts_node_child(node, i);
+    if (strcmp(ts_node_type(child), type) == 0) return child;
+  }
+  return {};
+}
+
+// Whether a <style> element says lang="scss".
+static bool _TS_StyleIsScss(TSNode style, std::string_view data)
+{
+  TSNode start_tag = _TS_ChildOfType(style, "start_tag");
+  if (ts_node_is_null(start_tag)) return false;
+
+  uint32_t count = ts_node_child_count(start_tag);
+  for (uint32_t i = 0; i < count; i++) {
+    TSNode attr = ts_node_child(start_tag, i);
+    if (strcmp(ts_node_type(attr), "attribute") != 0) continue;
+
+    TSNode name = _TS_ChildOfType(attr, "attribute_name");
+    if (ts_node_is_null(name) || _TS_NodeText(name, data) != "lang") continue;
+
+    // lang="scss" (quoted) or lang=scss
+    TSNode value_parent = _TS_ChildOfType(attr, "quoted_attribute_value");
+    TSNode value = _TS_ChildOfType(ts_node_is_null(value_parent) ? attr : value_parent, "attribute_value");
+    return !ts_node_is_null(value) && _TS_NodeText(value, data) == "scss";
+  }
+  return false;
+}
+
+// Finds the code embedded in the document: the TypeScript between Astro's
+// frontmatter fences and inside <script> tags, and the CSS (or SCSS) inside <style> tags.
+static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, TSNode node, std::vector<_TS_Injection> &out)
+{
+  const char *type = ts_node_type(node);
+  if (strcmp(type, "frontmatter_js_block") == 0) {
+    out.push_back({node, ts.injected.get()});
+    return;
+  }
+  if (strcmp(type, "raw_text") == 0) {
+    TSNode parent = ts_node_parent(node);
+    if (!ts_node_is_null(parent)) {
+      const char *parent_type = ts_node_type(parent);
+      if (strcmp(parent_type, "script_element") == 0) {
+        out.push_back({node, ts.injected.get()});
+      } else if (strcmp(parent_type, "style_element") == 0) {
+        out.push_back({node, _TS_StyleIsScss(parent, data) ? ts.injected_scss.get() : ts.injected_style.get()});
+      }
+    }
+    return;
+  }
+  uint32_t count = ts_node_child_count(node);
+  for (uint32_t i = 0; i < count; i++) {
+    _TS_CollectInjections(ts, data, ts_node_child(node, i), out);
+  }
+}
+
+// Parses each injected range with its own language and paints the captures over
+// the outer ones, so the two share one Segmenter and no line has to be split.
+static void _TS_PaintInjections(const TreeSitter &ts, const HighlightScopes &hl, Rgba default_color, std::string_view data, Segmenter &seg, TSTree *tree)
+{
+  if (!ts.injected && !ts.injected_style) return;
+
+  std::vector<_TS_Injection> injections;
+  _TS_CollectInjections(ts, data, ts_tree_root_node(tree), injections);
+
+  for (const _TS_Injection &injection : injections) {
+    if (!injection.inner) continue;
+    U32 start = ts_node_start_byte(injection.node);
+    U32 end   = ts_node_end_byte(injection.node);
+    if (start >= end || end > data.size()) continue;
+
+    TSTree *inner_tree = ts_parser_parse_string(injection.inner->parser, nullptr, data.data() + start, end - start);
+    if (!inner_tree) continue;
+    _TS_PaintCaptures(injection.inner->query, hl, default_color, seg, ts_tree_root_node(inner_tree), start);
+    ts_tree_delete(inner_tree);
+  }
+}
+
+auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf, std::string_view data, std::vector<TextLine> &lines, TSTree *tree) -> void
+{
+  Segmenter seg(data.size());
+  Rgba default_color = hl.GetOr(hl.Map("ui.text"), { 0xCCCCCCFF }).color;
+
+  _TS_PaintCaptures(ts.query, hl, default_color, seg, ts_tree_root_node(tree), 0);
+  _TS_PaintInjections(ts, hl, default_color, data, seg, tree);
 
   lines.clear();
   std::vector<Segmenter::Segment> segmenter_segments = seg.GetSegments();
@@ -124,6 +238,26 @@ TreeSitter::TreeSitter(Language lang) {
       path = "../extensions/treesitter/sql/highlights.scm";
       ts_parser_set_language(parser, tree_sitter_sql());
       break;
+    case Language::JSON:
+      path = "../extensions/treesitter/json/highlights.scm";
+      ts_parser_set_language(parser, tree_sitter_json());
+      break;
+    case Language::TOML:
+      path = "../extensions/treesitter/toml/highlights.scm";
+      ts_parser_set_language(parser, tree_sitter_toml());
+      break;
+    case Language::ASTRO:
+      path = "../extensions/treesitter/astro/highlights.scm";
+      ts_parser_set_language(parser, tree_sitter_astro());
+      break;
+    case Language::CSS:
+      path = "../extensions/treesitter/css/highlights.scm";
+      ts_parser_set_language(parser, tree_sitter_css());
+      break;
+    case Language::SCSS:
+      path = "../extensions/treesitter/scss/highlights.scm";
+      ts_parser_set_language(parser, tree_sitter_scss());
+      break;
     default:
       path = "../extensions/treesitter/markdown/highlights.scm";  
       ts_parser_set_language(parser, tree_sitter_markdown());
@@ -145,6 +279,12 @@ TreeSitter::TreeSitter(Language lang) {
   }
   if (!file.has_value()) {
     Doctor::Fatal("Failed to open highlighter scheme");
+  }
+
+  if (lang == Language::ASTRO) {
+    injected = Box<TreeSitter>::Make(Language::JSTS);
+    injected_style = Box<TreeSitter>::Make(Language::CSS);
+    injected_scss = Box<TreeSitter>::Make(Language::SCSS);
   }
 
   U32 query_error_offset;
@@ -176,7 +316,7 @@ auto TreeSitter::Reparse(const HighlightScopes &hl, const Buffer &buf) -> void
 
   tree = ts_parser_parse_string(parser, NULL, buf_data.data(), buf_data.size());
   if (tree) {
-    _TS_Tokenize(*this, hl, buf, buf_data.size(), lines, tree);
+    _TS_Tokenize(*this, hl, buf, buf_data, lines, tree);
   }
 }
 
@@ -221,7 +361,7 @@ auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEd
   if (new_tree) {
     ts_tree_delete(tree);
     tree = new_tree;
-    _TS_Tokenize(*this, hl, buf, buf_data.size(), lines, tree);
+    _TS_Tokenize(*this, hl, buf, buf_data, lines, tree);
   } else {
     Reparse(hl, buf);
   }

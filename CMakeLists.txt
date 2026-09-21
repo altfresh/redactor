@@ -271,6 +271,40 @@ target_include_directories(tree-sitter-sql PRIVATE
   ${_ts_sql_dir}/src
   vendored/tree-sitter/lib/include)
 
+add_library(tree-sitter-json STATIC
+  vendored/tree-sitter-json/src/parser.c)
+target_include_directories(tree-sitter-json PRIVATE
+  vendored/tree-sitter-json/src
+  vendored/tree-sitter/lib/include)
+
+add_library(tree-sitter-toml STATIC
+  vendored/tree-sitter-toml/src/parser.c
+  vendored/tree-sitter-toml/src/scanner.c)
+target_include_directories(tree-sitter-toml PRIVATE
+  vendored/tree-sitter-toml/src
+  vendored/tree-sitter/lib/include)
+
+add_library(tree-sitter-astro STATIC
+  vendored/tree-sitter-astro/src/parser.c
+  vendored/tree-sitter-astro/src/scanner.c)
+target_include_directories(tree-sitter-astro PRIVATE
+  vendored/tree-sitter-astro/src
+  vendored/tree-sitter/lib/include)
+
+add_library(tree-sitter-css STATIC
+  vendored/tree-sitter-css/src/parser.c
+  vendored/tree-sitter-css/src/scanner.c)
+target_include_directories(tree-sitter-css PRIVATE
+  vendored/tree-sitter-css/src
+  vendored/tree-sitter/lib/include)
+
+add_library(tree-sitter-scss STATIC
+  vendored/tree-sitter-scss/src/parser.c
+  vendored/tree-sitter-scss/src/scanner.c)
+target_include_directories(tree-sitter-scss PRIVATE
+  vendored/tree-sitter-scss/src
+  vendored/tree-sitter/lib/include)
+
 add_library(toml STATIC
   vendored/toml-c/toml.c)
 
@@ -390,12 +424,12 @@ else()
 endif()
 
 if(EMSCRIPTEN)
-  set(COMMON_LIBRARIES m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 md4c)
+  set(COMMON_LIBRARIES m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql tree-sitter-json tree-sitter-toml tree-sitter-astro tree-sitter-css tree-sitter-scss cJSON xdiff sqlite3 md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql tree-sitter-json tree-sitter-toml tree-sitter-astro tree-sitter-css tree-sitter-scss cJSON xdiff sqlite3 ixwebsocket md4c)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -404,7 +438,7 @@ elseif(WIN32)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql tree-sitter-json tree-sitter-toml tree-sitter-astro tree-sitter-css tree-sitter-scss cJSON xdiff sqlite3 ixwebsocket md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 

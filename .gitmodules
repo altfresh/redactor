@@ -37,3 +37,18 @@
 [submodule "vendored/umka"]
 	path = vendored/umka
 	url = https://github.com/vtereshkov/umka-lang.git
+[submodule "vendored/tree-sitter-json"]
+	path = vendored/tree-sitter-json
+	url = https://github.com/tree-sitter/tree-sitter-json
+[submodule "vendored/tree-sitter-toml"]
+	path = vendored/tree-sitter-toml
+	url = https://github.com/tree-sitter-grammars/tree-sitter-toml
+[submodule "vendored/tree-sitter-astro"]
+	path = vendored/tree-sitter-astro
+	url = https://github.com/virchau13/tree-sitter-astro
+[submodule "vendored/tree-sitter-css"]
+	path = vendored/tree-sitter-css
+	url = https://github.com/tree-sitter/tree-sitter-css
+[submodule "vendored/tree-sitter-scss"]
+	path = vendored/tree-sitter-scss
+	url = https://github.com/tree-sitter-grammars/tree-sitter-scss

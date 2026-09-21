@@ -98,6 +98,16 @@ RedactorApp::RedactorApp(std::span<char*> args)
       std::make_unique<TreeSitterExtension>(TreeSitter::Language::PHP));
   this->ext_registry.Register({".sql"},
       std::make_unique<TreeSitterExtension>(TreeSitter::Language::SQL));
+  this->ext_registry.Register({".json", ".jsonc"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::JSON));
+  this->ext_registry.Register({".toml"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::TOML));
+  this->ext_registry.Register({".astro"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::ASTRO));
+  this->ext_registry.Register({".css"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::CSS));
+  this->ext_registry.Register({".scss"},
+      std::make_unique<TreeSitterExtension>(TreeSitter::Language::SCSS));
   this->ext_registry.Register({".um"},
       std::make_unique<UmkaExtension>());
   this->ext_registry.Register({".md", ".markdown"},
