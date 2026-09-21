@@ -699,6 +699,53 @@ void test_extension_registry()
 }
 REGISTER_TEST(test_extension_registry);
 
+// Every row of the language table has to be usable: a grammar the runtime
+// accepts, a query that compiles against it, and file extensions that route to it.
+void test_language_table()
+{
+  HighlightScopes hl;
+
+  ExtensionRegistry registry;
+  RegisterTreeSitterExtensions(registry);
+
+  std::set<int> languages_seen;
+  std::set<std::string_view> names_seen;
+  std::set<std::string_view> extensions_seen;
+
+  const auto &table = TreeSitter::Languages();
+  assert(!table.empty());
+
+  for (const TreeSitter::LanguageInfo &info : table) {
+    assert(info.grammar != nullptr);
+    assert(languages_seen.insert((int)info.language).second); // one row per language
+    assert(names_seen.insert(info.name).second);
+    assert(TreeSitter::FindLanguage(info.language) == &info);
+
+    uint32_t abi = ts_language_abi_version(info.grammar());
+    assert(abi >= TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION && abi <= TREE_SITTER_LANGUAGE_VERSION);
+
+    // The constructor aborts if the query doesn't compile against the grammar.
+    TreeSitter ts(info.language);
+    Buffer buf;
+    buf.Insert({0, 0}, "x");
+    ts.Reparse(hl, buf);
+    assert(ts.tree != nullptr);
+
+    for (std::string_view ext : info.extensions) {
+      assert(ext.starts_with('.'));
+      assert(extensions_seen.insert(ext).second); // an extension can only belong to one language
+
+      auto *found = dynamic_cast<TreeSitterExtension *>(registry.FindByPath("file" + std::string(ext)));
+      assert(found != nullptr);
+      assert(found->lang == info.language);
+    }
+  }
+
+  // No fallback is registered here, so an unknown extension matches nothing.
+  assert(registry.FindByPath("file.unknown") == nullptr);
+}
+REGISTER_TEST(test_language_table);
+
 void test_custom_extension_api()
 {
   struct MockExtState : ExtensionState {

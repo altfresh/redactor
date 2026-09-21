@@ -86,32 +86,9 @@ RedactorApp::RedactorApp(std::span<char*> args)
   });
 
   // Register built-in language extensions
-  this->ext_registry.Register({".cpp", ".c", ".h", ".hpp", ".cxx", ".cc"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::CPP));
-  this->ext_registry.Register({".ts", ".js", ".tsx", ".jsx", ".mts", ".mjs"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::JSTS));
-  this->ext_registry.Register({".html", ".htm"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::HTML));
-  this->ext_registry.Register({".py", ".pyw", ".pyi"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::PYTHON));
-  this->ext_registry.Register({".php", ".phtml", ".php3", ".php4", ".php5", ".php7", ".php8", ".phps"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::PHP));
-  this->ext_registry.Register({".sql"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::SQL));
-  this->ext_registry.Register({".json", ".jsonc"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::JSON));
-  this->ext_registry.Register({".toml"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::TOML));
-  this->ext_registry.Register({".astro"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::ASTRO));
-  this->ext_registry.Register({".css"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::CSS));
-  this->ext_registry.Register({".scss"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::SCSS));
+  RegisterTreeSitterExtensions(this->ext_registry);
   this->ext_registry.Register({".um"},
       std::make_unique<UmkaExtension>());
-  this->ext_registry.Register({".md", ".markdown"},
-      std::make_unique<TreeSitterExtension>(TreeSitter::Language::MARKDOWN, true));
 
   // Set extension registry on editor controller
   this->editor_controller.SetExtensionRegistry(this->ext_registry);

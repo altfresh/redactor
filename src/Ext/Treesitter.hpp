@@ -6,6 +6,8 @@
 #include "TextEngine/TextEdit.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
+#include <string_view>
+#include <vector>
 
 struct TreeSitter
 {
@@ -26,6 +28,21 @@ struct TreeSitter
     MARKDOWN,
     MARKDOWN_INLINE
   };
+
+  // What the app knows about one language: how to parse it, how to highlight it,
+  // and which files it is for. The table itself is in Treesitter.cpp; see the
+  // comment in CMakeLists.txt for everything a new language needs.
+  struct LanguageInfo
+  {
+    Language language;
+    std::string_view name;
+    const TSLanguage *(*grammar)(void);
+    std::string_view query_dir;                  // extensions/treesitter/<query_dir>/highlights.scm
+    std::vector<std::string_view> extensions;    // empty: never picked by file name
+  };
+
+  static auto Languages() -> const std::vector<LanguageInfo> &;
+  static auto FindLanguage(Language lang) -> const LanguageInfo *;
 
   TSParser *parser;
   TSQuery *query;

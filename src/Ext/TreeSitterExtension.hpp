@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Ext/ExtensionAPI.hpp"
+#include "Ext/ExtensionRegistry.hpp"
 #include "Ext/Treesitter.hpp"
 
 struct TreeSitterState : ExtensionState {
@@ -23,6 +24,10 @@ struct TreeSitterExtension : ExtensionAPI {
   void OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &edit) override;
   auto GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> & override;
 };
+
+// Registers a highlighter for every language in the table (TreeSitter::Languages())
+// that has file extensions.
+void RegisterTreeSitterExtensions(ExtensionRegistry &registry);
 
 // Minimal fallback for files with no syntax highlighting
 struct PlainTextState : ExtensionState {

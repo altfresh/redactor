@@ -203,66 +203,49 @@ auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer 
   }
 }
 
+// One row per language. JS/TS reuse the C++ grammar and query (there is no
+// TypeScript grammar yet), and MARKDOWN_INLINE is only ever used inside a
+// markdown document, so it has no file extensions.
+auto TreeSitter::Languages() -> const std::vector<LanguageInfo> &
+{
+  static const std::vector<LanguageInfo> languages = {
+    {Language::CPP,             "cpp",             tree_sitter_cpp,             "cpp",             {".cpp", ".c", ".h", ".hpp", ".cxx", ".cc"}},
+    {Language::JSTS,            "typescript",      tree_sitter_cpp,             "cpp",             {".ts", ".js", ".tsx", ".jsx", ".mts", ".mjs"}},
+    {Language::HTML,            "html",            tree_sitter_html,            "html",            {".html", ".htm"}},
+    {Language::PYTHON,          "python",          tree_sitter_python,          "python",          {".py", ".pyw", ".pyi"}},
+    {Language::PHP,             "php",             tree_sitter_php,             "php",             {".php", ".phtml", ".php3", ".php4", ".php5", ".php7", ".php8", ".phps"}},
+    {Language::SQL,             "sql",             tree_sitter_sql,             "sql",             {".sql"}},
+    {Language::JSON,            "json",            tree_sitter_json,            "json",            {".json", ".jsonc"}},
+    {Language::TOML,            "toml",            tree_sitter_toml,            "toml",            {".toml"}},
+    {Language::ASTRO,           "astro",           tree_sitter_astro,           "astro",           {".astro"}},
+    {Language::CSS,             "css",             tree_sitter_css,             "css",             {".css"}},
+    {Language::SCSS,            "scss",            tree_sitter_scss,            "scss",            {".scss"}},
+    {Language::MARKDOWN,        "markdown",        tree_sitter_markdown,        "markdown",        {".md", ".markdown"}},
+    {Language::MARKDOWN_INLINE, "markdown-inline", tree_sitter_markdown_inline, "markdown-inline", {}},
+  };
+  return languages;
+}
+
+auto TreeSitter::FindLanguage(Language lang) -> const LanguageInfo *
+{
+  for (const LanguageInfo &info : Languages()) {
+    if (info.language == lang) return &info;
+  }
+  return nullptr;
+}
+
 TreeSitter::TreeSitter(Language lang) {
   trace_log("Init treesitter");
-  std::string_view path;
+
+  // Anything without a row (Language::NONE) is treated as markdown.
+  const LanguageInfo *info = FindLanguage(lang);
+  if (!info) info = FindLanguage(Language::MARKDOWN);
 
   parser = ts_parser_new();
-  switch (lang) {
-    case Language::CPP:
-    case Language::JSTS:
-      path = "../extensions/treesitter/cpp/highlights.scm";
-      ts_parser_set_language(parser, tree_sitter_cpp());
-      break;
-    case Language::MARKDOWN:
-      path = "../extensions/treesitter/markdown/highlights.scm";  
-      ts_parser_set_language(parser, tree_sitter_markdown());
-      break;
-    case Language::MARKDOWN_INLINE:
-      path = "../extensions/treesitter/markdown-inline/highlights.scm";
-      ts_parser_set_language(parser, tree_sitter_markdown_inline());
-      break;
-    case Language::HTML:
-      path = "../extensions/treesitter/html/highlights.scm";  
-      ts_parser_set_language(parser, tree_sitter_html());
-      break;
-    case Language::PYTHON:
-      path = "../extensions/treesitter/python/highlights.scm";
-      ts_parser_set_language(parser, tree_sitter_python());
-      break;
-    case Language::PHP:
-      path = "../extensions/treesitter/php/highlights.scm";
-      ts_parser_set_language(parser, tree_sitter_php());
-      break;
-    case Language::SQL:
-      path = "../extensions/treesitter/sql/highlights.scm";
-      ts_parser_set_language(parser, tree_sitter_sql());
-      break;
-    case Language::JSON:
-      path = "../extensions/treesitter/json/highlights.scm";
-      ts_parser_set_language(parser, tree_sitter_json());
-      break;
-    case Language::TOML:
-      path = "../extensions/treesitter/toml/highlights.scm";
-      ts_parser_set_language(parser, tree_sitter_toml());
-      break;
-    case Language::ASTRO:
-      path = "../extensions/treesitter/astro/highlights.scm";
-      ts_parser_set_language(parser, tree_sitter_astro());
-      break;
-    case Language::CSS:
-      path = "../extensions/treesitter/css/highlights.scm";
-      ts_parser_set_language(parser, tree_sitter_css());
-      break;
-    case Language::SCSS:
-      path = "../extensions/treesitter/scss/highlights.scm";
-      ts_parser_set_language(parser, tree_sitter_scss());
-      break;
-    default:
-      path = "../extensions/treesitter/markdown/highlights.scm";  
-      ts_parser_set_language(parser, tree_sitter_markdown());
-      break;
-  }
+  ts_parser_set_language(parser, info->grammar());
+
+  std::string path_storage = "../extensions/treesitter/" + std::string(info->query_dir) + "/highlights.scm";
+  std::string_view path = path_storage;
 
   // Look for it in the resource root first, like every other bundled file, so this
   // works wherever the app was launched from and in the web build's virtual

@@ -49,6 +49,15 @@ auto TreeSitterExtension::GetHighlights(ExtensionState &state, DocumentInfo &doc
   return s.ts.GetSegments();
 }
 
+void RegisterTreeSitterExtensions(ExtensionRegistry &registry)
+{
+  for (const TreeSitter::LanguageInfo &info : TreeSitter::Languages()) {
+    if (info.extensions.empty()) continue;
+    registry.Register(info.extensions,
+        std::make_unique<TreeSitterExtension>(info.language, info.language == TreeSitter::Language::MARKDOWN));
+  }
+}
+
 // --- PlainTextExtension ---
 
 auto PlainTextExtension::CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState>

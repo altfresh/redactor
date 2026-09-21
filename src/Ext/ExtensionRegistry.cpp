@@ -3,10 +3,15 @@
 
 void ExtensionRegistry::Register(std::initializer_list<std::string_view> exts, std::unique_ptr<ExtensionAPI> ext)
 {
+  Register(std::vector<std::string_view>(exts), std::move(ext));
+}
+
+void ExtensionRegistry::Register(const std::vector<std::string_view> &exts, std::unique_ptr<ExtensionAPI> ext)
+{
   ExtensionAPI *raw = ext.get();
   owned.push_back(std::move(ext));
 
-  if (exts.size() == 0) {
+  if (exts.empty()) {
     fallback = raw;
     return;
   }

@@ -13,5 +13,6 @@ struct ExtensionRegistry {
   ExtensionAPI *fallback = nullptr;
 
   void Register(std::initializer_list<std::string_view> exts, std::unique_ptr<ExtensionAPI> ext);
+  void Register(const std::vector<std::string_view> &exts, std::unique_ptr<ExtensionAPI> ext);
   auto FindByPath(std::string_view filename) -> ExtensionAPI *;
 };

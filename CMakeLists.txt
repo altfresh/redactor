@@ -221,27 +221,27 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(umka PRIVATE dl)
 endif()
 
-add_library(tree-sitter-html STATIC
-  vendored/tree-sitter-html/src/parser.c
-  vendored/tree-sitter-html/src/scanner.c)
-target_include_directories(tree-sitter-html PRIVATE
-  vendored/tree-sitter-html/src
-  vendored/tree-sitter/lib/include)
+# Compiles a grammar's generated parser (plus its scanner, if it has one) into a
+# static library. Extra arguments are additional include directories.
+#
+# To add a language: vendor the grammar, add an add_tree_sitter_grammar() call and
+# an entry in TREE_SITTER_GRAMMARS below, then add a row to the language table in
+# src/Ext/Treesitter.cpp and a highlights.scm under extensions/treesitter/.
+function(add_tree_sitter_grammar name src_dir)
+  set(sources ${src_dir}/parser.c)
+  if(EXISTS ${src_dir}/scanner.c)
+    list(APPEND sources ${src_dir}/scanner.c)
+  endif()
+  add_library(${name} STATIC ${sources})
+  target_include_directories(${name} PRIVATE
+    ${src_dir} ${ARGN}
+    ${CMAKE_SOURCE_DIR}/vendored/tree-sitter/lib/include)
+endfunction()
 
-add_library(tree-sitter-python STATIC
-  vendored/tree-sitter-python/src/parser.c
-  vendored/tree-sitter-python/src/scanner.c)
-target_include_directories(tree-sitter-python PRIVATE
-  vendored/tree-sitter-python/src
-  vendored/tree-sitter/lib/include)
-
-add_library(tree-sitter-php STATIC
-  vendored/tree-sitter-php/php/src/parser.c
-  vendored/tree-sitter-php/php/src/scanner.c)
-target_include_directories(tree-sitter-php PRIVATE
-  vendored/tree-sitter-php/php/src
-  vendored/tree-sitter-php/common
-  vendored/tree-sitter/lib/include)
+add_tree_sitter_grammar(tree-sitter-html   ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-html/src)
+add_tree_sitter_grammar(tree-sitter-python ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-python/src)
+add_tree_sitter_grammar(tree-sitter-php    ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-php/php/src
+  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-php/common)
 
 # Download sources only — this grammar's own CMakeLists.txt defines a
 # conflicting "tree-sitter-sql" target, and its parser.c/scanner.c aren't
@@ -264,46 +264,29 @@ if(NOT EXISTS "${_ts_sql_dir}/src/parser.c")
   file(ARCHIVE_EXTRACT INPUT "${_ts_sql_archive}" DESTINATION "${_ts_sql_dir}")
   file(REMOVE "${_ts_sql_archive}")
 endif()
-add_library(tree-sitter-sql STATIC
-  ${_ts_sql_dir}/src/parser.c
-  ${_ts_sql_dir}/src/scanner.c)
-target_include_directories(tree-sitter-sql PRIVATE
-  ${_ts_sql_dir}/src
-  vendored/tree-sitter/lib/include)
+add_tree_sitter_grammar(tree-sitter-sql ${_ts_sql_dir}/src)
 
-add_library(tree-sitter-json STATIC
-  vendored/tree-sitter-json/src/parser.c)
-target_include_directories(tree-sitter-json PRIVATE
-  vendored/tree-sitter-json/src
-  vendored/tree-sitter/lib/include)
+add_tree_sitter_grammar(tree-sitter-json  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-json/src)
+add_tree_sitter_grammar(tree-sitter-toml  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-toml/src)
+add_tree_sitter_grammar(tree-sitter-astro ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-astro/src)
+add_tree_sitter_grammar(tree-sitter-css   ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-css/src)
+add_tree_sitter_grammar(tree-sitter-scss  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-scss/src)
 
-add_library(tree-sitter-toml STATIC
-  vendored/tree-sitter-toml/src/parser.c
-  vendored/tree-sitter-toml/src/scanner.c)
-target_include_directories(tree-sitter-toml PRIVATE
-  vendored/tree-sitter-toml/src
-  vendored/tree-sitter/lib/include)
-
-add_library(tree-sitter-astro STATIC
-  vendored/tree-sitter-astro/src/parser.c
-  vendored/tree-sitter-astro/src/scanner.c)
-target_include_directories(tree-sitter-astro PRIVATE
-  vendored/tree-sitter-astro/src
-  vendored/tree-sitter/lib/include)
-
-add_library(tree-sitter-css STATIC
-  vendored/tree-sitter-css/src/parser.c
-  vendored/tree-sitter-css/src/scanner.c)
-target_include_directories(tree-sitter-css PRIVATE
-  vendored/tree-sitter-css/src
-  vendored/tree-sitter/lib/include)
-
-add_library(tree-sitter-scss STATIC
-  vendored/tree-sitter-scss/src/parser.c
-  vendored/tree-sitter-scss/src/scanner.c)
-target_include_directories(tree-sitter-scss PRIVATE
-  vendored/tree-sitter-scss/src
-  vendored/tree-sitter/lib/include)
+# Every grammar the app links (tree-sitter-cpp and the markdown ones come from
+# their own CMakeLists via add_subdirectory above).
+set(TREE_SITTER_GRAMMARS
+  tree-sitter-cpp
+  tree-sitter-markdown
+  tree-sitter-markdown-inline
+  tree-sitter-html
+  tree-sitter-python
+  tree-sitter-php
+  tree-sitter-sql
+  tree-sitter-json
+  tree-sitter-toml
+  tree-sitter-astro
+  tree-sitter-css
+  tree-sitter-scss)
 
 add_library(toml STATIC
   vendored/toml-c/toml.c)
@@ -424,12 +407,12 @@ else()
 endif()
 
 if(EMSCRIPTEN)
-  set(COMMON_LIBRARIES m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql tree-sitter-json tree-sitter-toml tree-sitter-astro tree-sitter-css tree-sitter-scss cJSON xdiff sqlite3 md4c)
+  set(COMMON_LIBRARIES m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON xdiff sqlite3 md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql tree-sitter-json tree-sitter-toml tree-sitter-astro tree-sitter-css tree-sitter-scss cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON xdiff sqlite3 ixwebsocket md4c)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
@@ -438,7 +421,7 @@ elseif(WIN32)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter tree-sitter-cpp tree-sitter-markdown tree-sitter-markdown-inline tree-sitter-html tree-sitter-python tree-sitter-php tree-sitter-sql tree-sitter-json tree-sitter-toml tree-sitter-astro tree-sitter-css tree-sitter-scss cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON xdiff sqlite3 ixwebsocket md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 
