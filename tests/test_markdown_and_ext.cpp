@@ -200,6 +200,198 @@ void test_sql_highlighting()
 }
 REGISTER_TEST(test_sql_highlighting);
 
+// Color of the segment covering (line, column); 0 if nothing paints it.
+static Rgba HighlightColorAt(const std::vector<TextLine> &lines, int line, int column)
+{
+  if (line < 0 || line >= (int)lines.size()) return 0;
+  for (const auto &seg : lines[line].segments) {
+    if (seg.range.from.column <= column && column < seg.range.to.column) return seg.color;
+  }
+  return 0;
+}
+
+void test_json_highlighting()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.attribute", {0x11111111});
+  hl.Register("editor.scope.string", {0x22222222});
+  hl.Register("editor.scope.constant", {0x33333333});
+  hl.Register("editor.scope.keyword", {0x44444444});
+  hl.Register("editor.scope.comment", {0x55555555});
+  hl.Register("editor.scope.punctuation.bracket", {0x66666666});
+
+  TreeSitter ts(TreeSitter::Language::JSON);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "{\n  \"name\": \"redactor\",\n  \"n\": 42,\n  \"ok\": true // note\n}\n");
+
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+  const auto &lines = ts.GetSegments();
+
+  assert(HighlightColorAt(lines, 0, 0) == 0x66666666); // {
+  assert(HighlightColorAt(lines, 1, 3) == 0x11111111); // key "name"
+  assert(HighlightColorAt(lines, 1, 12) == 0x22222222); // value "redactor"
+  assert(HighlightColorAt(lines, 2, 8) == 0x33333333); // 42
+  assert(HighlightColorAt(lines, 3, 9) == 0x44444444); // true
+  assert(HighlightColorAt(lines, 3, 17) == 0x55555555); // // note
+}
+REGISTER_TEST(test_json_highlighting);
+
+void test_css_highlighting()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.tag", {0x11111111});
+  hl.Register("editor.scope.function", {0x22222222});
+  hl.Register("editor.scope.keyword", {0x33333333});
+  hl.Register("editor.scope.attribute", {0x44444444});
+  hl.Register("editor.scope.constant", {0x55555555});
+  hl.Register("editor.scope.string", {0x66666666});
+  hl.Register("editor.scope.type", {0x77777777});
+  hl.Register("editor.scope.comment", {0x88888888});
+  hl.Register("editor.scope.punctuation.bracket", {0x99999999});
+
+  TreeSitter ts(TreeSitter::Language::CSS);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "/* card */\na.link:hover {\n  color: #fff;\n  margin: 10px;\n  content: \"x\";\n}\n");
+
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+  const auto &lines = ts.GetSegments();
+
+  assert(HighlightColorAt(lines, 0, 4) == 0x88888888);  // comment
+  assert(HighlightColorAt(lines, 1, 0) == 0x11111111);  // a (tag)
+  assert(HighlightColorAt(lines, 1, 3) == 0x22222222);  // link (class)
+  assert(HighlightColorAt(lines, 1, 8) == 0x33333333);  // hover (pseudo-class)
+  assert(HighlightColorAt(lines, 1, 13) == 0x99999999); // {
+  assert(HighlightColorAt(lines, 2, 3) == 0x44444444);  // color (property)
+  assert(HighlightColorAt(lines, 2, 10) == 0x55555555); // #fff
+  assert(HighlightColorAt(lines, 3, 10) == 0x55555555); // 10
+  assert(HighlightColorAt(lines, 3, 12) == 0x77777777); // px
+  assert(HighlightColorAt(lines, 4, 12) == 0x66666666); // "x"
+}
+REGISTER_TEST(test_css_highlighting);
+
+void test_scss_highlighting()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.tag", {0x11111111});
+  hl.Register("editor.scope.function", {0x22222222});
+  hl.Register("editor.scope.keyword", {0x33333333});
+  hl.Register("editor.scope.attribute", {0x44444444});
+  hl.Register("editor.scope.constant", {0x55555555});
+  hl.Register("editor.scope.type", {0x77777777});
+  hl.Register("editor.scope.comment", {0x88888888});
+  hl.Register("editor.scope.variable", {0x99999999});
+  hl.Register("editor.scope.punctuation.special", {0xAAAAAAAA});
+
+  TreeSitter ts(TreeSitter::Language::SCSS);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "// vars\n$primary: #333;\n@mixin box($n) { width: $n; }\n.card {\n  @include box(10px);\n  &:hover { color: $primary; }\n  #{$sel} { margin: 2px; }\n  %ph { color: red; }\n}\n");
+
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+  const auto &lines = ts.GetSegments();
+
+  assert(HighlightColorAt(lines, 0, 3) == 0x88888888);  // // comment
+  assert(HighlightColorAt(lines, 1, 1) == 0x99999999);  // $primary (declaration)
+  assert(HighlightColorAt(lines, 1, 11) == 0x55555555); // #333
+  assert(HighlightColorAt(lines, 2, 1) == 0x33333333);  // @mixin
+  assert(HighlightColorAt(lines, 2, 8) == 0x22222222);  // box (mixin name)
+  assert(HighlightColorAt(lines, 2, 11) == 0x99999999); // $n (parameter)
+  assert(HighlightColorAt(lines, 3, 2) == 0x22222222);  // card (class)
+  assert(HighlightColorAt(lines, 4, 3) == 0x33333333);  // @include
+  assert(HighlightColorAt(lines, 4, 12) == 0x22222222); // box (included mixin)
+  assert(HighlightColorAt(lines, 4, 15) == 0x55555555); // 10
+  assert(HighlightColorAt(lines, 4, 17) == 0x77777777); // px
+  assert(HighlightColorAt(lines, 5, 2) == 0x11111111);  // &
+  assert(HighlightColorAt(lines, 5, 6) == 0x33333333);  // hover (pseudo-class)
+  assert(HighlightColorAt(lines, 5, 22) == 0x99999999); // $primary (use)
+  assert(HighlightColorAt(lines, 6, 2) == 0xAAAAAAAA);  // #{
+  assert(HighlightColorAt(lines, 6, 4) == 0x99999999);  // $sel
+  assert(HighlightColorAt(lines, 7, 3) == 0x22222222);  // %ph (placeholder)
+  assert(HighlightColorAt(lines, 7, 8) == 0x44444444);  // color (property)
+}
+REGISTER_TEST(test_scss_highlighting);
+
+void test_toml_highlighting()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.attribute", {0x11111111});
+  hl.Register("editor.scope.string", {0x22222222});
+  hl.Register("editor.scope.constant", {0x33333333});
+  hl.Register("editor.scope.keyword", {0x44444444});
+  hl.Register("editor.scope.comment", {0x55555555});
+  hl.Register("editor.scope.type", {0x66666666});
+
+  TreeSitter ts(TreeSitter::Language::TOML);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "# settings\ntitle = \"redactor\"\n[server.http]\nport = 8080\nenabled = true\n");
+
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+  const auto &lines = ts.GetSegments();
+
+  assert(HighlightColorAt(lines, 0, 2) == 0x55555555); // # settings
+  assert(HighlightColorAt(lines, 1, 1) == 0x11111111); // key title
+  assert(HighlightColorAt(lines, 1, 10) == 0x22222222); // "redactor"
+  assert(HighlightColorAt(lines, 2, 2) == 0x66666666); // table header server
+  assert(HighlightColorAt(lines, 3, 8) == 0x33333333); // 8080
+  assert(HighlightColorAt(lines, 4, 11) == 0x44444444); // true
+}
+REGISTER_TEST(test_toml_highlighting);
+
+void test_astro_highlighting()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.tag", {0x11111111});
+  hl.Register("editor.scope.attribute", {0x22222222});
+  hl.Register("editor.scope.string", {0x33333333});
+  hl.Register("editor.scope.punctuation.special", {0x44444444});
+  hl.Register("editor.scope.punctuation.bracket", {0x55555555});
+  hl.Register("editor.scope.keyword", {0x66666666});
+  hl.Register("editor.scope.function", {0x77777777});
+  hl.Register("editor.scope.constant", {0x88888888});
+  hl.Register("editor.scope.variable", {0x99999999});
+
+  TreeSitter ts(TreeSitter::Language::ASTRO);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "---\nconst title = \"x\";\n---\n<div class=\"a\">{title}</div>\n<script>\n  const n = \"y\";\n</script>\n<style>\n  .box { color: #fff; }\n</style>\n<style lang=\"scss\">\n  .a { width: $v; }\n</style>\n<style lang=scss>\n  .a { width: $v; }\n</style>\n<style>\n  .a { width: $v; }\n</style>\n");
+
+  ts.Reparse(hl, buf);
+  assert(ts.tree != nullptr);
+  const auto &lines = ts.GetSegments();
+
+  assert(HighlightColorAt(lines, 0, 0) == 0x44444444);  // --- fence
+  assert(HighlightColorAt(lines, 3, 0) == 0x55555555);  // <
+  assert(HighlightColorAt(lines, 3, 2) == 0x11111111);  // div
+  assert(HighlightColorAt(lines, 3, 6) == 0x22222222);  // class
+  assert(HighlightColorAt(lines, 3, 12) == 0x33333333); // a
+  assert(HighlightColorAt(lines, 3, 15) == 0x44444444); // {
+
+  // The frontmatter and <script> are highlighted as TypeScript
+  assert(HighlightColorAt(lines, 1, 0) == 0x66666666);  // const
+  assert(HighlightColorAt(lines, 1, 15) == 0x33333333); // "x"
+  assert(HighlightColorAt(lines, 5, 13) == 0x33333333); // "y" inside <script>
+
+  // <style> is highlighted as CSS
+  assert(HighlightColorAt(lines, 8, 4) == 0x77777777);  // box (class name)
+  assert(HighlightColorAt(lines, 8, 17) == 0x88888888); // #fff
+
+  // lang="scss" (quoted or not) switches the <style> to SCSS; a plain <style> stays CSS
+  assert(HighlightColorAt(lines, 11, 14) == 0x99999999); // $v in <style lang="scss">
+  assert(HighlightColorAt(lines, 14, 14) == 0x99999999); // $v in <style lang=scss>
+  assert(HighlightColorAt(lines, 17, 14) != 0x99999999); // $v in a plain <style>
+
+  // Nothing outside the injected ranges picks up TypeScript colors
+  assert(HighlightColorAt(lines, 3, 8) != 0x66666666);
+}
+REGISTER_TEST(test_astro_highlighting);
+
 #include "Ext/UmkaExtension.hpp"
 
 void test_umka_extension()
