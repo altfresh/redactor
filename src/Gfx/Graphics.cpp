@@ -137,6 +137,9 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
   SDL_Rect region_clip_rect = {(int)region.x, (int)region.y, (int)region.w, (int)region.h};
   SDL_SetRenderClipRect(renderer, &region_clip_rect);
 
+  // True while inside a clip that doesn't overlap this region at all.
+  bool clipped_out = false;
+
   for (UZ i = 0; i < buffer->size; i++) {
     GfxCmd *command = &buffer->commands[i];
     U8 r = command->color>>24;
@@ -147,6 +150,14 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
     bool is_intersect = !SDL_HasRectIntersectionFloat(&command->rect, &region);
 
     if (is_intersect && !(command->type == GfxCmd::Type::CLIP || command->type == GfxCmd::Type::UNCLIP)) {
+      continue;
+    }
+
+    // An empty SDL clip rect doesn't clip anything: the draw goes through unclipped.
+    // So when a clip misses this region entirely, draw nothing until it ends. Text
+    // that starts outside a view but whose rect reaches into this region (a long
+    // line scrolled sideways, say) would otherwise paint over the neighbouring panel.
+    if (clipped_out && !(command->type == GfxCmd::Type::CLIP || command->type == GfxCmd::Type::UNCLIP)) {
       continue;
     }
     
@@ -198,15 +209,17 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
         SDL_Rect intersection;
         if (SDL_GetRectIntersection(&clip_rect, &region_clip_rect, &intersection)) {
           SDL_SetRenderClipRect(renderer, &intersection);
+          clipped_out = false;
         } else {
-          SDL_Rect empty_rect = {0, 0, 0, 0};
-          SDL_SetRenderClipRect(renderer, &empty_rect);
+          SDL_SetRenderClipRect(renderer, &region_clip_rect);
+          clipped_out = true;
         }
       }
       break;
     case GfxCmd::Type::UNCLIP:
       {
         SDL_SetRenderClipRect(renderer, &region_clip_rect);
+        clipped_out = false;
       }
       break;
     }
