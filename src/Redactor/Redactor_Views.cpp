@@ -2592,7 +2592,7 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
     ui.SetID(path);
     ui.SetPointerCursor();
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-    ui.SetPadding(5, 2);
+    ui.SetPadding(4, 1.5f);
     ui.SetAlign(0.0f, 0.5f);
 
     if (window.context_menu.open && window.context_menu.target_hash == ui.current->hash) {
@@ -2617,14 +2617,14 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
 
     const char *icon = node.is_open ? "img.icons.collapse" : "img.icons.expand";
     if (node.is_directory) {
-      ui.MediaImage(icon, 16, 0xAAAAAAFF);
+      ui.MediaImage(icon, 12, 0xAAAAAAFF);
     }
 
     FileIconInfo file_icon = GetFileIcon(name, node.is_directory, node.is_open);
-    ui.MediaImage(file_icon.icon_id, 16, file_icon.color);
+    ui.MediaImage(file_icon.icon_id, 12, file_icon.color);
 
     ui.BeginRow();
-      ui.SetDims(ui.DimPx(6), ui.DimAuto());
+      ui.SetDims(ui.DimPx(4.5f), ui.DimAuto());
     ui.End();
 
     if (ui.IsClicked()) {
@@ -2657,16 +2657,16 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
     }
 
     if (is_ignored) {
-      ui.MediaText("font.ui", name, 0x666666FF);
+      ui.MediaText("font.ui.small", name, 0x666666FF);
     } else if (node.is_directory) {
-      ui.MediaText("font.ui", name, 0xFFFFFFFF);
+      ui.MediaText("font.ui.small", name, 0xFFFFFFFF);
     } else {
-      ui.MediaText("font.ui", name, 0xDDDDDDFF);
+      ui.MediaText("font.ui.small", name, 0xDDDDDDFF);
     }
   ui.End();
   ui.BeginColumn();
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-    ui.SetPadding(15, 0);
+    ui.SetPadding(11, 0);
     if (node.is_open) {
       for (auto *child = tree.GetChild(node); child; child = tree.GetSibling(*child)) {
         PutFileTree(window, ui, tree, *child);

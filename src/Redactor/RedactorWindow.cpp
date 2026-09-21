@@ -901,6 +901,7 @@ static void MaximizeOrRestore(SDL_Window *window)
 static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 {
   window.res.pack.SetRenderFontSize("font.ui", window.scale*20);
+  window.res.pack.SetRenderFontSize("font.ui.small", window.scale*15);
   window.res.pack.SetRenderFontSize("font.code", window.scale*20*window.font_scale);
   window.res.pack.SetFontPhase(FontPhase::RENDER);
 
@@ -1164,6 +1165,7 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
   this->gfx = GfxRenderer::Create(this->sdl_renderer, this->sdl_window, this->sdl_textengine);
   this->res = ResLoader::Create();
   this->res.AddFont("font.ui", this->app->config.font_ui, 20);
+  this->res.AddFont("font.ui.small", this->app->config.font_ui, 15);
   this->res.AddFont("font.code", this->app->config.font_code, 20);
   this->res.AddImage("img.icons", "assets/icons2.png");
 
