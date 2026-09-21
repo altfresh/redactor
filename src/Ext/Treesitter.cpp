@@ -8,6 +8,9 @@
 #include "TextEngine/Segmenter.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
+#include <cstdint>
+#include <optional>
+#include <tuple>
 
 extern "C" 
 const TSLanguage *tree_sitter_cpp(void);
@@ -72,8 +75,11 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
 // A range of the document that another language highlights.
 struct _TS_Injection
 {
-  TSNode node;
-  TreeSitter *inner;
+  U32 start;
+  U32 end;
+  const TreeSitter::LanguageInfo *language;
+  bool from_capture;  // the language came from an @injection.language capture, not a #set!
+  U32 pattern;
 };
 
 static std::string_view _TS_NodeText(TSNode node, std::string_view data)
@@ -84,83 +90,160 @@ static std::string_view _TS_NodeText(TSNode node, std::string_view data)
   return data.substr(start, end - start);
 }
 
-static TSNode _TS_ChildOfType(TSNode node, const char *type)
+static std::string_view _TS_StringValue(const TSQuery *query, U32 id)
 {
-  uint32_t count = ts_node_child_count(node);
-  for (uint32_t i = 0; i < count; i++) {
-    TSNode child = ts_node_child(node, i);
-    if (strcmp(ts_node_type(child), type) == 0) return child;
-  }
-  return {};
+  U32 length;
+  const char *str = ts_query_string_value_for_id(query, id, &length);
+  return std::string_view(str, length);
 }
 
-// Whether a <style> element says lang="scss".
-static bool _TS_StyleIsScss(TSNode style, std::string_view data)
+// Evaluates the predicates of the pattern behind `match`. Injection queries use:
+//   (#eq? @capture "text") and (#not-eq? ...)   a capture against a string or another capture
+//   (#set! injection.language "name")           the language, when it is fixed
+// Anything else is ignored, as tree-sitter itself does. Returns false if the match
+// has to be dropped.
+static bool _TS_EvalPredicates(const TSQuery *query, const TSQueryMatch &match, std::string_view data, std::string_view *fixed_language)
 {
-  TSNode start_tag = _TS_ChildOfType(style, "start_tag");
-  if (ts_node_is_null(start_tag)) return false;
+  U32 step_count;
+  const TSQueryPredicateStep *steps = ts_query_predicates_for_pattern(query, match.pattern_index, &step_count);
 
-  uint32_t count = ts_node_child_count(start_tag);
-  for (uint32_t i = 0; i < count; i++) {
-    TSNode attr = ts_node_child(start_tag, i);
-    if (strcmp(ts_node_type(attr), "attribute") != 0) continue;
-
-    TSNode name = _TS_ChildOfType(attr, "attribute_name");
-    if (ts_node_is_null(name) || _TS_NodeText(name, data) != "lang") continue;
-
-    // lang="scss" (quoted) or lang=scss
-    TSNode value_parent = _TS_ChildOfType(attr, "quoted_attribute_value");
-    TSNode value = _TS_ChildOfType(ts_node_is_null(value_parent) ? attr : value_parent, "attribute_value");
-    return !ts_node_is_null(value) && _TS_NodeText(value, data) == "scss";
-  }
-  return false;
-}
-
-// Finds the code embedded in the document: the TypeScript between Astro's
-// frontmatter fences and inside <script> tags, and the CSS (or SCSS) inside <style> tags.
-static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, TSNode node, std::vector<_TS_Injection> &out)
-{
-  const char *type = ts_node_type(node);
-  if (strcmp(type, "frontmatter_js_block") == 0) {
-    out.push_back({node, ts.injected.get()});
-    return;
-  }
-  if (strcmp(type, "raw_text") == 0) {
-    TSNode parent = ts_node_parent(node);
-    if (!ts_node_is_null(parent)) {
-      const char *parent_type = ts_node_type(parent);
-      if (strcmp(parent_type, "script_element") == 0) {
-        out.push_back({node, ts.injected.get()});
-      } else if (strcmp(parent_type, "style_element") == 0) {
-        out.push_back({node, _TS_StyleIsScss(parent, data) ? ts.injected_scss.get() : ts.injected_style.get()});
+  // The text an argument stands for; false if it names a capture this match doesn't have.
+  auto arg_text = [&](const TSQueryPredicateStep &step, std::string_view &out) {
+    if (step.type == TSQueryPredicateStepTypeString) {
+      out = _TS_StringValue(query, step.value_id);
+      return true;
+    }
+    for (U32 i = 0; i < match.capture_count; i++) {
+      if (match.captures[i].index == step.value_id) {
+        out = _TS_NodeText(match.captures[i].node, data);
+        return true;
       }
     }
-    return;
+    return false;
+  };
+
+  for (U32 i = 0; i < step_count;) {
+    U32 end = i;
+    while (end < step_count && steps[end].type != TSQueryPredicateStepTypeDone) end++;
+
+    // steps[i] is the predicate's name, steps[i+1 .. end) its arguments
+    std::string_view name = _TS_StringValue(query, steps[i].value_id);
+    U32 argc = end - i - 1;
+
+    if ((name == "eq?" || name == "not-eq?") && argc == 2) {
+      std::string_view a, b;
+      bool equal = arg_text(steps[i + 1], a) && arg_text(steps[i + 2], b) && a == b;
+      if ((name == "eq?") != equal) return false;
+    } else if (name == "set!" && argc == 2 && steps[i + 1].type == TSQueryPredicateStepTypeString &&
+               steps[i + 2].type == TSQueryPredicateStepTypeString &&
+               _TS_StringValue(query, steps[i + 1].value_id) == "injection.language") {
+      *fixed_language = _TS_StringValue(query, steps[i + 2].value_id);
+    }
+    i = end + 1;
   }
-  uint32_t count = ts_node_child_count(node);
-  for (uint32_t i = 0; i < count; i++) {
-    _TS_CollectInjections(ts, data, ts_node_child(node, i), out);
+  return true;
+}
+
+// Logs the predicates in an injections.scm that _TS_EvalPredicates doesn't know, so a
+// query written against another editor's conventions doesn't fail silently.
+static void _TS_WarnAboutPredicates(const TSQuery *query, std::string_view where)
+{
+  for (U32 pattern = 0; pattern < ts_query_pattern_count(query); pattern++) {
+    U32 step_count;
+    const TSQueryPredicateStep *steps = ts_query_predicates_for_pattern(query, pattern, &step_count);
+    for (U32 i = 0; i < step_count;) {
+      U32 end = i;
+      while (end < step_count && steps[end].type != TSQueryPredicateStepTypeDone) end++;
+      std::string_view name = _TS_StringValue(query, steps[i].value_id);
+      if (name != "eq?" && name != "not-eq?" && name != "set!") {
+        Doctor::LogWarning("%.*s: predicate #%.*s isn't supported and is ignored", (int)where.size(), where.data(), (int)name.size(), name.data());
+      }
+      i = end + 1;
+    }
   }
 }
 
-// Parses each injected range with its own language and paints the captures over
-// the outer ones, so the two share one Segmenter and no line has to be split.
-static void _TS_PaintInjections(const TreeSitter &ts, const HighlightScopes &hl, Rgba default_color, std::string_view data, Segmenter &seg, TSTree *tree)
+// Finds what the injection query says another language highlights: every match with an
+// @injection.content capture, in the language named by an @injection.language capture
+// or by (#set! injection.language "..."). Two patterns can claim the same range (a plain
+// <style> and one with lang="scss"): a language named by a capture wins over a fixed one,
+// and between equals the later pattern wins. A name that isn't in the language table
+// drops that match.
+static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, TSNode root, std::vector<_TS_Injection> &out)
 {
-  if (!ts.injected && !ts.injected_style) return;
+  const TSQuery *query = ts.injection_query;
+
+  U32 content_id = UINT32_MAX;
+  U32 language_id = UINT32_MAX;
+  for (U32 i = 0; i < ts_query_capture_count(query); i++) {
+    U32 length;
+    std::string_view name(ts_query_capture_name_for_id(query, i, &length), length);
+    if (name == "injection.content") content_id = i;
+    else if (name == "injection.language") language_id = i;
+  }
+  if (content_id == UINT32_MAX) return;
+
+  TSQueryCursor *cursor = ts_query_cursor_new();
+  ts_query_cursor_exec(cursor, query, root);
+  TSQueryMatch match;
+  while (ts_query_cursor_next_match(cursor, &match)) {
+    std::string_view language_name;
+    if (!_TS_EvalPredicates(query, match, data, &language_name)) continue;
+
+    TSNode content = {};
+    bool has_content = false;
+    bool from_capture = false;
+    for (U32 i = 0; i < match.capture_count; i++) {
+      if (match.captures[i].index == content_id) {
+        content = match.captures[i].node;
+        has_content = true;
+      } else if (match.captures[i].index == language_id) {
+        language_name = _TS_NodeText(match.captures[i].node, data);
+        from_capture = true;
+      }
+    }
+    if (!has_content) continue;
+
+    const TreeSitter::LanguageInfo *language = TreeSitter::FindLanguageByName(language_name);
+    if (!language) continue;
+
+    U32 start = ts_node_start_byte(content);
+    U32 end   = ts_node_end_byte(content);
+    if (start >= end || end > data.size()) continue;
+
+    _TS_Injection candidate = {start, end, language, from_capture, match.pattern_index};
+    bool claimed = false;
+    for (_TS_Injection &existing : out) {
+      if (existing.start != start || existing.end != end) continue;
+      if (std::tie(candidate.from_capture, candidate.pattern) > std::tie(existing.from_capture, existing.pattern)) {
+        existing = candidate;
+      }
+      claimed = true;
+      break;
+    }
+    if (!claimed) out.push_back(candidate);
+  }
+  ts_query_cursor_delete(cursor);
+}
+
+// Parses each injected range with its own language and paints the captures over the
+// outer ones, so the two share one Segmenter and no line has to be split. `data` is the
+// text `tree` was parsed from, which starts `offset` bytes into the document.
+static void _TS_PaintInjections(const TreeSitter &ts, const HighlightScopes &hl, Rgba default_color, std::string_view data, Segmenter &seg, TSTree *tree, U32 offset)
+{
+  if (!ts.injection_query) return;
 
   std::vector<_TS_Injection> injections;
   _TS_CollectInjections(ts, data, ts_tree_root_node(tree), injections);
 
   for (const _TS_Injection &injection : injections) {
-    if (!injection.inner) continue;
-    U32 start = ts_node_start_byte(injection.node);
-    U32 end   = ts_node_end_byte(injection.node);
-    if (start >= end || end > data.size()) continue;
+    TreeSitter *inner = ts.GetInjected(injection.language->language);
+    std::string_view text = data.substr(injection.start, injection.end - injection.start);
 
-    TSTree *inner_tree = ts_parser_parse_string(injection.inner->parser, nullptr, data.data() + start, end - start);
+    TSTree *inner_tree = ts_parser_parse_string(inner->parser, nullptr, text.data(), (U32)text.size());
     if (!inner_tree) continue;
-    _TS_PaintCaptures(injection.inner->query, hl, default_color, seg, ts_tree_root_node(inner_tree), start);
+    _TS_PaintCaptures(inner->query, hl, default_color, seg, ts_tree_root_node(inner_tree), offset + injection.start);
+    _TS_PaintInjections(*inner, hl, default_color, text, seg, inner_tree, offset + injection.start);
     ts_tree_delete(inner_tree);
   }
 }
@@ -171,7 +254,7 @@ auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer 
   Rgba default_color = hl.GetOr(hl.Map("ui.text"), { 0xCCCCCCFF }).color;
 
   _TS_PaintCaptures(ts.query, hl, default_color, seg, ts_tree_root_node(tree), 0);
-  _TS_PaintInjections(ts, hl, default_color, data, seg, tree);
+  _TS_PaintInjections(ts, hl, default_color, data, seg, tree, 0);
 
   lines.clear();
   std::vector<Segmenter::Segment> segmenter_segments = seg.GetSegments();
@@ -234,22 +317,19 @@ auto TreeSitter::FindLanguage(Language lang) -> const LanguageInfo *
   return nullptr;
 }
 
-TreeSitter::TreeSitter(Language lang) {
-  trace_log("Init treesitter");
+auto TreeSitter::FindLanguageByName(std::string_view name) -> const LanguageInfo *
+{
+  for (const LanguageInfo &info : Languages()) {
+    if (info.name == name) return &info;
+  }
+  return nullptr;
+}
 
-  // Anything without a row (Language::NONE) is treated as markdown.
-  const LanguageInfo *info = FindLanguage(lang);
-  if (!info) info = FindLanguage(Language::MARKDOWN);
-
-  parser = ts_parser_new();
-  ts_parser_set_language(parser, info->grammar());
-
-  std::string path_storage = "../extensions/treesitter/" + std::string(info->query_dir) + "/highlights.scm";
-  std::string_view path = path_storage;
-
-  // Look for it in the resource root first, like every other bundled file, so this
-  // works wherever the app was launched from and in the web build's virtual
-  // filesystem; the cwd-relative guesses below stay as fallbacks.
+// Reads a bundled file. Looks in the resource root first, like every other bundled
+// file, so this works wherever the app was launched from and in the web build's
+// virtual filesystem; the cwd-relative guesses stay as fallbacks.
+static std::optional<std::string> _TS_ReadBundledFile(std::string_view path)
+{
   auto file = FS::ReadRawFileString(Paths::Resource(path.starts_with("../") ? path.substr(3) : path));
   if (!file.has_value()) {
     file = FS::ReadRawFileString(path);
@@ -260,14 +340,30 @@ TreeSitter::TreeSitter(Language lang) {
   if (!file.has_value() && !path.starts_with("../")) {
     file = FS::ReadRawFileString("../" + std::string(path));
   }
+  return file;
+}
+
+// Injections can nest (an injected language with an injections.scm of its own), but
+// not without limit.
+static constexpr int MAX_INJECTION_DEPTH = 2;
+
+TreeSitter::TreeSitter(Language lang, int injection_depth)
+  : injection_depth(injection_depth)
+{
+  trace_log("Init treesitter");
+
+  // Anything without a row (Language::NONE) is treated as markdown.
+  const LanguageInfo *info = FindLanguage(lang);
+  if (!info) info = FindLanguage(Language::MARKDOWN);
+
+  parser = ts_parser_new();
+  ts_parser_set_language(parser, info->grammar());
+
+  std::string dir = "../extensions/treesitter/" + std::string(info->query_dir);
+
+  auto file = _TS_ReadBundledFile(dir + "/highlights.scm");
   if (!file.has_value()) {
     Doctor::Fatal("Failed to open highlighter scheme");
-  }
-
-  if (lang == Language::ASTRO) {
-    injected = Box<TreeSitter>::Make(Language::JSTS);
-    injected_style = Box<TreeSitter>::Make(Language::CSS);
-    injected_scss = Box<TreeSitter>::Make(Language::SCSS);
   }
 
   U32 query_error_offset;
@@ -276,6 +372,29 @@ TreeSitter::TreeSitter(Language lang) {
   if (this->query == nullptr) {
     Doctor::Fatal("Query parsing error: %s %d:%d\n", file->c_str()+query_error_offset, query_error_offset, query_error);
   }
+
+  // Optional: which parts of a document another language highlights. A broken one
+  // is logged rather than fatal, so it can't stop a file from opening.
+  if (injection_depth < MAX_INJECTION_DEPTH) {
+    auto injections = _TS_ReadBundledFile(dir + "/injections.scm");
+    if (injections.has_value()) {
+      this->injection_query = ts_query_new(ts_parser_language(parser), injections->c_str(), injections->size(), &query_error_offset, &query_error);
+      if (this->injection_query == nullptr) {
+        Doctor::LogError("%.*s injections.scm: query error %d at offset %d", (int)info->name.size(), info->name.data(), (int)query_error, (int)query_error_offset);
+      } else {
+        _TS_WarnAboutPredicates(this->injection_query, std::string(info->name) + " injections.scm");
+      }
+    }
+  }
+}
+
+auto TreeSitter::GetInjected(Language lang) const -> TreeSitter *
+{
+  auto it = injected.find(lang);
+  if (it == injected.end()) {
+    it = injected.emplace(lang, Box<TreeSitter>::Make(lang, injection_depth + 1)).first;
+  }
+  return it->second.get();
 }
 
 TreeSitter::~TreeSitter()
@@ -284,6 +403,7 @@ TreeSitter::~TreeSitter()
     ts_tree_delete(tree);
     tree = nullptr;
   }
+  if (injection_query) ts_query_delete(injection_query);
   ts_query_delete(query);
   ts_parser_delete(parser);
 }

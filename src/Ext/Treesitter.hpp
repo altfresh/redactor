@@ -7,6 +7,7 @@
 #include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 struct TreeSitter
@@ -43,22 +44,25 @@ struct TreeSitter
 
   static auto Languages() -> const std::vector<LanguageInfo> &;
   static auto FindLanguage(Language lang) -> const LanguageInfo *;
+  static auto FindLanguageByName(std::string_view name) -> const LanguageInfo *;
 
   TSParser *parser;
   TSQuery *query;
   TSTree *tree = nullptr;
   std::vector<TextLine> lines;
 
-  // Highlight code embedded in this language (Astro files: TypeScript in the
-  // frontmatter and <script> tags, CSS or SCSS in <style> tags). Null for every
-  // other language.
-  Box<TreeSitter> injected;
-  Box<TreeSitter> injected_style;
-  Box<TreeSitter> injected_scss;
+  // extensions/treesitter/<language>/injections.scm says which parts of a document
+  // another language highlights (the TypeScript in an Astro file's frontmatter, say).
+  // Null when the language has no such file. Each injected language gets a parser of
+  // its own, created the first time a document needs it.
+  TSQuery *injection_query = nullptr;
+  int injection_depth;
+  mutable std::unordered_map<Language, Box<TreeSitter>> injected;
+  auto GetInjected(Language lang) const -> TreeSitter *;
 
   TreeSitter(const TreeSitter &other) = delete;
 
-  TreeSitter(Language lang);
+  TreeSitter(Language lang, int injection_depth = 0);
   ~TreeSitter();
   auto Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void;
   auto Reparse(const HighlightScopes &hl, const Buffer &buf) -> void;

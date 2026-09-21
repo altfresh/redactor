@@ -226,7 +226,8 @@ endif()
 #
 # To add a language: vendor the grammar, add an add_tree_sitter_grammar() call and
 # an entry in TREE_SITTER_GRAMMARS below, then add a row to the language table in
-# src/Ext/Treesitter.cpp and a highlights.scm under extensions/treesitter/.
+# src/Ext/Treesitter.cpp and a highlights.scm under extensions/treesitter/ (plus an
+# injections.scm next to it if the language embeds others).
 function(add_tree_sitter_grammar name src_dir)
   set(sources ${src_dir}/parser.c)
   if(EXISTS ${src_dir}/scanner.c)

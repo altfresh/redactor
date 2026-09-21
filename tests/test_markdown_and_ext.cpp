@@ -360,7 +360,7 @@ void test_astro_highlighting()
   TreeSitter ts(TreeSitter::Language::ASTRO);
 
   Buffer buf;
-  buf.Insert({0, 0}, "---\nconst title = \"x\";\n---\n<div class=\"a\">{title}</div>\n<script>\n  const n = \"y\";\n</script>\n<style>\n  .box { color: #fff; }\n</style>\n<style lang=\"scss\">\n  .a { width: $v; }\n</style>\n<style lang=scss>\n  .a { width: $v; }\n</style>\n<style>\n  .a { width: $v; }\n</style>\n");
+  buf.Insert({0, 0}, "---\nconst title = \"x\";\n---\n<div class=\"a\">{title}</div>\n<script>\n  const n = \"y\";\n</script>\n<style>\n  .box { color: #fff; }\n</style>\n<style lang=\"scss\">\n  .a { width: $v; }\n</style>\n<style lang=scss>\n  .a { width: $v; }\n</style>\n<style>\n  .a { width: $v; }\n</style>\n<style media=\"scss\">\n  .a { width: $v; }\n</style>\n<style lang=\"stylus\">\n  .box { color: #fff; }\n</style>\n");
 
   ts.Reparse(hl, buf);
   assert(ts.tree != nullptr);
@@ -387,10 +387,77 @@ void test_astro_highlighting()
   assert(HighlightColorAt(lines, 14, 14) == 0x99999999); // $v in <style lang=scss>
   assert(HighlightColorAt(lines, 17, 14) != 0x99999999); // $v in a plain <style>
 
+  // #eq? @_attribute "lang": another attribute's value is not a language name...
+  assert(HighlightColorAt(lines, 20, 14) != 0x99999999); // $v in <style media="scss">
+  // ...and a language that isn't in the table leaves the CSS default
+  assert(HighlightColorAt(lines, 23, 4) == 0x77777777);  // box in <style lang="stylus">
+
   // Nothing outside the injected ranges picks up TypeScript colors
   assert(HighlightColorAt(lines, 3, 8) != 0x66666666);
 }
 REGISTER_TEST(test_astro_highlighting);
+
+// Injections come from extensions/treesitter/<language>/injections.scm, and an inner
+// parser is only created once a document actually embeds that language.
+void test_injections_are_data_driven_and_lazy()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.keyword", {0x66666666});
+  hl.Register("editor.scope.string", {0x33333333});
+
+  {
+    TreeSitter ts(TreeSitter::Language::ASTRO);
+    assert(ts.injection_query != nullptr);
+
+    Buffer buf;
+    buf.Insert({0, 0}, "<p>no embedded code</p>\n");
+    ts.Reparse(hl, buf);
+    assert(ts.injected.empty());
+  }
+
+  {
+    TreeSitter ts(TreeSitter::Language::ASTRO);
+    Buffer buf;
+    buf.Insert({0, 0}, "---\nconst a = 1;\n---\n<p/>\n");
+    ts.Reparse(hl, buf);
+    assert(ts.injected.size() == 1);
+    assert(ts.injected.count(TreeSitter::Language::JSTS) == 1);
+  }
+
+  // Languages without an injections.scm have no injection query at all
+  {
+    TreeSitter ts(TreeSitter::Language::CSS);
+    assert(ts.injection_query == nullptr);
+  }
+}
+REGISTER_TEST(test_injections_are_data_driven_and_lazy);
+
+// Editing inside an injected range re-highlights it through the incremental path.
+void test_injection_survives_edits()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.string", {0x33333333});
+
+  TreeSitter ts(TreeSitter::Language::ASTRO);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "---\nconst a = 1;\n---\n<p/>\n");
+  ts.Reparse(hl, buf);
+  assert(HighlightColorAt(ts.GetSegments(), 1, 12) != 0x33333333);
+
+  // Turn `1` into "x": insert a quote on each side
+  BufferCurs from = {1, 10};
+  BufferCurs to = buf.Insert(from, "\"x\" + ");
+  TextEdit edit = {
+    .kind = TextEdit::Kind::INSERT,
+    .range = {from, to},
+    .value = "\"x\" + "
+  };
+  ts.Edit(hl, buf, edit);
+
+  assert(HighlightColorAt(ts.GetSegments(), 1, 11) == 0x33333333); // the x in "x"
+}
+REGISTER_TEST(test_injection_survives_edits);
 
 #include "Ext/UmkaExtension.hpp"
 
@@ -726,6 +793,11 @@ void test_language_table()
 
     // The constructor aborts if the query doesn't compile against the grammar.
     TreeSitter ts(info.language);
+    // A language with an injections.scm must get a query out of it (a broken one is
+    // only logged at runtime).
+    if (info.language == TreeSitter::Language::ASTRO) {
+      assert(ts.injection_query != nullptr);
+    }
     Buffer buf;
     buf.Insert({0, 0}, "x");
     ts.Reparse(hl, buf);
