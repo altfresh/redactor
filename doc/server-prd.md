@@ -2,7 +2,9 @@
 
 ## Status
 
-**M1 and M2 implemented.** M3 (`dap.*`/`term.*`) not started.
+**M1, M2 and M3 all implemented** — the whole original scope from this
+doc's §8 milestones is done. Remaining open items are listed at the end
+of this section, not deferred milestones.
 
 **M1** (`redactor --serve`, `fs.*` + `git.*`, token auth + lockfile
 discovery): `Redactor/RedactorServer.{hpp,cpp}`, wired into
@@ -55,6 +57,60 @@ string URI match silently miss everything. Existing bug in shared
 LSP code, predates this server, not introduced by it — worth its own fix,
 deliberately not folded into this change (found via a test that happened
 to use a temp dir with a space; the test now avoids one).
+
+**M3** (`dap.*`, `term.*`): also in `RedactorServer`.
+
+`dap.*` — unlike LSP (one shared `LspClient` per language, the source of
+M2's completion/hover limitation), `DapService` already models exactly one
+debug session, so each `dap.start` owns a private `Box<DapService>`
+outright; no sharing, no cross-session race to design around.
+`dap.start`/`toggleBreakpoint`/`breakpoints`/`continue`/`stepOver`/
+`stepInto`/`stepOut`/`pause`/`evaluate`/`state`/`stop`/`attach`, same
+grace-period model as `lsp.*`. `dap.evaluate` uses the synchronous-wait-
+with-timeout shape M2 flagged as unsafe for LSP's *shared* client — safe
+here specifically because a debug session is private to one connection at
+a time, so holding the session lock for the wait only serializes that one
+session's own requests against each other, not different callers.
+
+Found while building `dap.start`, same shape as M2's LspClient finding:
+`DapClient::Start()` only confirms its I/O thread spawned (see
+`DapClient.cpp`) — the actual adapter-process launch happens
+asynchronously on that thread, so a missing adapter binary is *not* a
+synchronous `dap.start` failure the way a missing LSP extension mapping
+is; it only surfaces later, by polling `dap.state`. `DapStart`'s -32007
+error path is real but narrower than first assumed (it fires for
+`StartDebugging`'s own synchronous precondition, not "adapter not
+installed") — confirmed with lldb-dap genuinely absent from the dev
+machine this was built on: `dap.start` returned a session id, and the
+async failure (`"DAP: Failed to start debug adapter process: lldb-dap"`)
+only showed up in the log afterward, exactly as this predicts.
+
+`term.*` — `term.start`/`write`/`resize`/`stop`/`attach`, wrapping
+`Teletype` (already a clean byte-in/byte-out PTY abstraction — no VT100
+parsing needed server-side, that stays client-side same as a real
+terminal emulator). The one genuinely new mechanism here: terminal output
+has no pull-friendly accumulated state the way diagnostics or DAP fields
+do, so it's delivered via **server-initiated push** (`term.output`,
+`term.exit` notifications) — the only place this server pushes rather
+than waits to be asked. That needed a new `connections` registry (live
+`ix::WebSocket` by connection id) and `PushNotification`, both new in this
+milestone. §3's binary-frame proposal for this was NOT built — output
+rides as base64 inside an ordinary JSON-RPC notification instead, which
+is simpler but wastes ~33% of bandwidth on binary-heavy output (e.g.
+`cat`-ing a large file down a real terminal); worth revisiting if that
+proves too slow in practice, not built preemptively.
+
+Verified beyond unit tests, over real sockets: `term.*` end-to-end
+(`term.start` → `term.write` an `echo` → the marker arrives as a real
+`term.output` push notification → disconnect without `term.stop` →
+reattach from a *new* connection → another write's output pushes to the
+new connection). `dap.*` was **not** verified end-to-end with a real
+debug adapter — lldb-dap and debugpy are both absent from the sandbox
+this was built in, so only the "no adapter" failure path was exercised
+for real; the happy path (breakpoint hit → stack/scopes/variables
+populate → evaluate) rests on unit tests plus reading `DapService.cpp`
+closely, not a live debugger run. Worth doing before relying on `dap.*`
+for anything real.
 
 - **Naming vs. this doc**: no separate discovery-path decision was needed
   beyond what §3/§8 already proposed — lockfile lives at
@@ -308,8 +364,9 @@ per-user isolation. What v1 should do so v2 isn't a rewrite:
   show git status, polling for changes.
 - **M2** (done): `lsp.*` — spawn and expose language servers (open/change/
   close/diagnostics; see Status), with grace-period session keep-alive.
-- **M3**: `dap.*` + `term.*` — the two subsystems needing pty/process
-  control end-to-end, same grace-period model.
+- **M3** (done): `dap.*` + `term.*` — the two subsystems needing pty/
+  process control end-to-end, same grace-period model. `dap.*`'s happy
+  path (an actual breakpoint hit) is unverified — see Status.
 - **M4**: per-user sandboxing (§6) — separate process/container/chroot per
   root, revisit auth model for non-loopback connections — only once M1-M3
   are proven.

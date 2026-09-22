@@ -2,15 +2,19 @@
 
 #include "Basics/Box.hpp"
 #include "LSP/LspService.hpp"
+#include "DAP/DapService.hpp"
+#include "Terminal/Teletype.hpp"
 #include <string>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <chrono>
+#include <memory>
 
 #if !defined(REDACTOR_WEB)
 namespace ix {
   class WebSocketServer;
+  class WebSocket;
 }
 #endif
 
@@ -29,6 +33,34 @@ struct LspSession
   std::string path;          // resolved, workspace-validated path
   std::string uri;           // NormalizePath(path) — how diagnostics come tagged
   LspClient *client = nullptr; // owned by lsp_service, not by this session
+  bool orphaned = false;
+  std::chrono::steady_clock::time_point orphaned_at;
+};
+
+// One debug session. Unlike LspSession (client is shared across sessions
+// via LspService, keyed by language), a debug session is inherently 1:1 —
+// DapService already models exactly one running debuggee — so each
+// dap.start owns a private DapService outright instead of sharing one.
+struct DapSession
+{
+  std::string connection_id; // "" while orphaned and unclaimed
+  Box<DapService> service;
+  bool orphaned = false;
+  std::chrono::steady_clock::time_point orphaned_at;
+};
+
+// One PTY session. Like DapSession (not LspSession): a shell is inherently
+// 1:1 with whoever's typing into it, so each term.start owns a private
+// Teletype outright. Output has no pull-friendly "accumulated state" the
+// way diagnostics or DAP fields do (it's a raw byte stream, and replaying
+// the whole scrollback on every poll doesn't scale), so it's delivered via
+// server-initiated term.output push notifications instead (see
+// RedactorServer::connections / PushNotification) — the one place this
+// server pushes rather than waits to be asked.
+struct TermSession
+{
+  std::string connection_id;
+  Box<Teletype> tty;
   bool orphaned = false;
   std::chrono::steady_clock::time_point orphaned_at;
 };
@@ -65,6 +97,24 @@ struct RedactorServer
   Box<LspService> lsp_service;
   std::unordered_map<std::string, Box<LspSession>> lsp_sessions;
   static constexpr int kLspSessionGraceSeconds = 45;
+
+  // M3: dap.* and term.*. Same grace-period shape as lsp_sessions, own
+  // Box<DapSession>/Box<TermSession> rather than sharing anything, all
+  // guarded by mtx.
+  std::unordered_map<std::string, Box<DapSession>> dap_sessions;
+  std::unordered_map<std::string, Box<TermSession>> term_sessions;
+  static constexpr int kDapSessionGraceSeconds = 45;
+  static constexpr int kTermSessionGraceSeconds = 45;
+
+#if !defined(REDACTOR_WEB)
+  // Live sockets by connection id, so PumpSessions can push term.output/
+  // term.exit to the one connection that owns a given terminal session —
+  // the only server-initiated traffic in this protocol (everything else
+  // is request/response). Entries come and go with Open/Close, same as
+  // the connection_id itself; a dead weak_ptr just means "nobody to push
+  // to right now" (e.g. mid-grace-period), not an error.
+  std::unordered_map<std::string, std::weak_ptr<ix::WebSocket>> connections;
+#endif
 
   RedactorServer();
   ~RedactorServer();
@@ -131,4 +181,28 @@ private:
   cJSON *LspClose(cJSON *params, cJSON *&error_out);
   cJSON *LspDiagnostics(cJSON *params, cJSON *&error_out);
   cJSON *LspAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out);
+
+  // dap.*
+  cJSON *DapStart(cJSON *params, const std::string &connection_id, cJSON *&error_out);
+  cJSON *DapToggleBreakpoint(cJSON *params, cJSON *&error_out);
+  cJSON *DapBreakpoints(cJSON *params, cJSON *&error_out);
+  cJSON *DapControl(cJSON *params, cJSON *&error_out, void (DapService::*action)());
+  cJSON *DapEvaluate(cJSON *params, cJSON *&error_out);
+  cJSON *DapState(cJSON *params, cJSON *&error_out);
+  cJSON *DapStop(cJSON *params, cJSON *&error_out);
+  cJSON *DapAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out);
+
+  // term.*
+  cJSON *TermStart(cJSON *params, const std::string &connection_id, cJSON *&error_out);
+  cJSON *TermWrite(cJSON *params, cJSON *&error_out);
+  cJSON *TermResize(cJSON *params, cJSON *&error_out);
+  cJSON *TermStop(cJSON *params, cJSON *&error_out);
+  cJSON *TermAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out);
+
+  // Sends a JSON-RPC notification (no id, no response expected) to
+  // whichever live connection connection_id currently maps to, if any.
+  // Takes ownership of params (may be nullptr), same convention as
+  // ClaudeBridge::SendNotification. Caller must already hold mtx (its
+  // only caller today, PumpSessions, does) — it does not lock internally.
+  void PushNotification(const std::string &connection_id, const std::string &method, cJSON *params);
 };

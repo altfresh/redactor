@@ -489,6 +489,7 @@ add_executable(unit_tests
   src/Terminal/TermColor.cpp
   src/Terminal/TerminalKey.cpp
   src/Terminal/VtWindow.cpp
+  src/Terminal/Teletype.cpp
   src/TextEngine/Buffer.cpp
   src/TextEngine/Diff.cpp
   src/TextEngine/DiffVis.cpp

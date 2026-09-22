@@ -3,6 +3,7 @@
 #include "Basics/Base64.hpp"
 #include "Redactor/GitService.hpp"
 #include "LSP/LspClient.hpp"
+#include "DAP/DapClient.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
 
@@ -11,6 +12,7 @@
 #include <random>
 #include <sstream>
 #include <iomanip>
+#include <thread>
 
 #ifdef _WIN32
 #include <process.h>
@@ -54,6 +56,18 @@ static I64 FileTimeToEpochMillis(fs::file_time_type ft)
 {
   auto sys = std::chrono::file_clock::to_sys(ft);
   return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
+}
+
+static const char *DapSessionStateToString(DapSessionState s)
+{
+  switch (s) {
+    case DapSessionState::IDLE:         return "idle";
+    case DapSessionState::INITIALIZING: return "initializing";
+    case DapSessionState::RUNNING:      return "running";
+    case DapSessionState::PAUSED:       return "paused";
+    case DapSessionState::STOPPED:      return "stopped";
+  }
+  return "unknown";
 }
 
 static const char *GitStateToString(GitFileStatus::State s)
@@ -211,6 +225,10 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
           return;
         }
         Doctor::LogInfo("RedactorServer: connection accepted");
+        {
+          std::lock_guard<std::mutex> lock(this->mtx);
+          this->connections[connection_id] = weak_ws;
+        }
       } else if (msg->type == ix::WebSocketMessageType::Message) {
         std::string response = this->HandleJsonRpc(msg->str, connection_id);
         if (!response.empty()) {
@@ -219,6 +237,10 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
       } else if (msg->type == ix::WebSocketMessageType::Close) {
         Doctor::LogInfo("RedactorServer: connection closed, code=%d reason=%s",
                          (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
+        {
+          std::lock_guard<std::mutex> lock(this->mtx);
+          this->connections.erase(connection_id);
+        }
         this->OnConnectionClosed(connection_id);
       } else if (msg->type == ix::WebSocketMessageType::Error) {
         Doctor::LogError("RedactorServer: connection error: %s", msg->errorInfo.reason.c_str());
@@ -253,6 +275,14 @@ void RedactorServer::Stop()
   // didClose needed first; the whole server is going away.
   lsp_sessions.clear();
   lsp_service = Box<LspService>();
+  // ~DapSession's Box<DapService> calls StopDebugging() (kills the
+  // debuggee + adapter); ~TermSession's Box<Teletype> kills the shell
+  // (SIGHUP/SIGTERM/SIGKILL escalation, see Teletype_Unix.cpp).
+  dap_sessions.clear();
+  term_sessions.clear();
+#if !defined(REDACTOR_WEB)
+  connections.clear();
+#endif
 
   if (!lockfile_path.empty()) {
     std::remove(lockfile_path.c_str());
@@ -605,32 +635,511 @@ cJSON *RedactorServer::LspAttach(cJSON *params, const std::string &connection_id
   return result;
 }
 
+// ---- dap.* ----
+
+cJSON *RedactorServer::DapStart(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path");
+  std::string program = GetStringParam(params, "program");
+  if (req_path.empty() && program.empty()) {
+    error_out = MakeError(-32602, "Provide either 'path' (debug this file) or 'program' (an explicit launch target)");
+    return nullptr;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+
+  Box<DapSession> session = Box<DapSession>::Make();
+  session->connection_id = connection_id;
+  session->service = Box<DapService>::Make();
+
+  bool started = false;
+  if (!program.empty()) {
+    auto resolved_program = ResolveWorkspacePath(program);
+    if (!resolved_program) { error_out = MakeError(-32001, "'program' escapes workspace root"); return nullptr; }
+
+    std::vector<std::string> program_args;
+    cJSON *args_arr = cJSON_GetObjectItem(params, "programArgs");
+    if (args_arr && cJSON_IsArray(args_arr)) {
+      for (cJSON *a = args_arr->child; a; a = a->next) {
+        if (cJSON_IsString(a)) program_args.push_back(a->valuestring);
+      }
+    }
+
+    std::string resolved_cwd;
+    std::string req_cwd = GetStringParam(params, "cwd");
+    if (!req_cwd.empty()) {
+      auto rc = ResolveWorkspacePath(req_cwd);
+      if (!rc) { error_out = MakeError(-32001, "'cwd' escapes workspace root"); return nullptr; }
+      resolved_cwd = *rc;
+    } else {
+      resolved_cwd = fs::path(*resolved_program).parent_path().string();
+    }
+
+    started = session->service->StartDebugging(
+      DapService::DetectAdapter(*resolved_program), *resolved_program, program_args, resolved_cwd);
+  } else {
+    auto resolved_path = ResolveWorkspacePath(req_path);
+    if (!resolved_path) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+    std::string cpp_debug_target = GetStringParam(params, "cppDebugTarget");
+    if (!cpp_debug_target.empty()) {
+      auto resolved_target = ResolveWorkspacePath(cpp_debug_target);
+      if (!resolved_target) { error_out = MakeError(-32001, "'cppDebugTarget' escapes workspace root"); return nullptr; }
+      session->service->cpp_debug_target = *resolved_target;
+    }
+
+    started = session->service->StartDebuggingForFile(*resolved_path);
+  }
+
+  if (!started) {
+    error_out = MakeError(-32007,
+      "Failed to start debug session — often a missing adapter binary (lldb-dap/debugpy/...), "
+      "or a compiled-language file needing 'cppDebugTarget'");
+    return nullptr;
+  }
+
+  std::string session_id = GenerateServerToken();
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "sessionId", session_id.c_str());
+  dap_sessions.emplace(std::move(session_id), std::move(session));
+  return result;
+}
+
+cJSON *RedactorServer::DapToggleBreakpoint(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  std::string req_path = GetStringParam(params, "path");
+  int line = GetIntParam(params, "line", -1);
+  if (session_id.empty() || req_path.empty() || line < 0) {
+    error_out = MakeError(-32602, "Requires 'sessionId', 'path' and 'line'");
+    return nullptr;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  auto resolved = ResolveWorkspacePath(req_path);
+  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+  it->second->service->ToggleBreakpoint(*resolved, line);
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  cJSON_AddBoolToObject(result, "hasBreakpoint", it->second->service->HasBreakpoint(*resolved, line));
+  return result;
+}
+
+cJSON *RedactorServer::DapBreakpoints(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  std::string req_path = GetStringParam(params, "path");
+  if (session_id.empty() || req_path.empty()) {
+    error_out = MakeError(-32602, "Requires 'sessionId' and 'path'");
+    return nullptr;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  auto resolved = ResolveWorkspacePath(req_path);
+  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON *lines = cJSON_CreateArray();
+  for (int line : it->second->service->GetBreakpointLines(*resolved)) {
+    cJSON_AddItemToArray(lines, cJSON_CreateNumber(line));
+  }
+  cJSON_AddItemToObject(result, "lines", lines);
+  return result;
+}
+
+cJSON *RedactorServer::DapControl(cJSON *params, cJSON *&error_out, void (DapService::*action)())
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  (it->second->service.get()->*action)();
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::DapEvaluate(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  std::string expr = GetStringParam(params, "expression");
+  if (session_id.empty() || expr.empty()) {
+    error_out = MakeError(-32602, "Requires 'sessionId' and 'expression'");
+    return nullptr;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  DapService *service = it->second->service.get();
+  bool done = false;
+  std::string eval_result;
+  service->EvaluateExpression(expr, [&](const std::string &r) {
+    eval_result = r;
+    done = true;
+  });
+
+  // DapClient::on_evaluate_response is a single mutable slot (same shape as
+  // LspClient's per-kind result fields — see doc's M2 note on why
+  // completion/hover aren't exposed yet), so this holds mtx for the whole
+  // wait: enough to be safe, since a session belongs to one connection at
+  // a time, but it does mean every other request blocks on this session's
+  // mutex until the adapter answers or this call times out.
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!done && std::chrono::steady_clock::now() < deadline) {
+    service->Update();
+    if (done) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+
+  if (!done) { error_out = MakeError(-32008, "Evaluate timed out"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "result", eval_result.c_str());
+  return result;
+}
+
+cJSON *RedactorServer::DapState(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  DapService *s = it->second->service.get();
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "state", DapSessionStateToString(s->state));
+  cJSON_AddStringToObject(result, "stoppedFile", s->stopped_file.c_str());
+  cJSON_AddNumberToObject(result, "stoppedLine", s->stopped_line);
+  cJSON_AddStringToObject(result, "stoppedReason", s->stopped_reason.c_str());
+  cJSON_AddStringToObject(result, "stoppedDesc", s->stopped_desc.c_str());
+  cJSON_AddNumberToObject(result, "activeThreadId", s->active_thread_id);
+  cJSON_AddNumberToObject(result, "activeFrameId", s->active_frame_id);
+
+  cJSON *threads = cJSON_CreateArray();
+  for (const DapThread &t : s->threads) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddNumberToObject(item, "id", t.id);
+    cJSON_AddStringToObject(item, "name", t.name.c_str());
+    cJSON_AddItemToArray(threads, item);
+  }
+  cJSON_AddItemToObject(result, "threads", threads);
+
+  cJSON *frames = cJSON_CreateArray();
+  for (const DapStackFrame &f : s->stack_frames) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddNumberToObject(item, "id", f.id);
+    cJSON_AddStringToObject(item, "name", f.name.c_str());
+    cJSON_AddStringToObject(item, "file", f.file.c_str());
+    cJSON_AddNumberToObject(item, "line", f.line);
+    cJSON_AddNumberToObject(item, "column", f.column);
+    cJSON_AddItemToArray(frames, item);
+  }
+  cJSON_AddItemToObject(result, "stackFrames", frames);
+
+  cJSON *scopes = cJSON_CreateArray();
+  for (const DapScope &sc : s->scopes) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "name", sc.name.c_str());
+    cJSON_AddNumberToObject(item, "variablesReference", sc.variables_reference);
+    cJSON_AddBoolToObject(item, "expensive", sc.expensive);
+    cJSON_AddItemToArray(scopes, item);
+  }
+  cJSON_AddItemToObject(result, "scopes", scopes);
+
+  cJSON *vars = cJSON_CreateArray();
+  for (const DapVariable &v : s->variables) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "name", v.name.c_str());
+    cJSON_AddStringToObject(item, "value", v.value.c_str());
+    cJSON_AddStringToObject(item, "type", v.type.c_str());
+    cJSON_AddNumberToObject(item, "variablesReference", v.variables_reference);
+    cJSON_AddItemToArray(vars, item);
+  }
+  cJSON_AddItemToObject(result, "variables", vars);
+
+  // Capped, not the full (already-capped-at-1000-by-DapService) buffer:
+  // keeps one poll's payload bounded even right after a chatty program's
+  // burst of output.
+  cJSON *console = cJSON_CreateArray();
+  UZ start = s->console_output.size() > 200 ? s->console_output.size() - 200 : 0;
+  for (UZ i = start; i < s->console_output.size(); i++) {
+    cJSON_AddItemToArray(console, cJSON_CreateString(s->console_output[i].c_str()));
+  }
+  cJSON_AddItemToObject(result, "consoleOutput", console);
+
+  return result;
+}
+
+cJSON *RedactorServer::DapStop(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  dap_sessions.erase(it); // ~DapSession's Box<DapService> calls StopDebugging()
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::DapAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) {
+    error_out = MakeError(-32006, "Unknown session (never existed, or its grace period expired)");
+    return nullptr;
+  }
+
+  it->second->connection_id = connection_id;
+  it->second->orphaned = false;
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  cJSON_AddStringToObject(result, "state", DapSessionStateToString(it->second->service->state));
+  return result;
+}
+
+// ---- term.* ----
+
+cJSON *RedactorServer::TermStart(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  int cols = GetIntParam(params, "cols", 80);
+  int rows = GetIntParam(params, "rows", 25);
+  std::string req_cwd = GetStringParam(params, "cwd");
+
+  std::string cwd = workspace_dir;
+  if (!req_cwd.empty()) {
+    auto resolved = ResolveWorkspacePath(req_cwd);
+    if (!resolved) { error_out = MakeError(-32001, "'cwd' escapes workspace root"); return nullptr; }
+    cwd = *resolved;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  Box<TermSession> session = Box<TermSession>::Make();
+  session->connection_id = connection_id;
+  session->tty = Box<Teletype>::Make(std::vector<std::string>{}, cwd, (I16)cols, (I16)rows);
+
+  std::string session_id = GenerateServerToken();
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "sessionId", session_id.c_str());
+  term_sessions.emplace(std::move(session_id), std::move(session));
+  return result;
+}
+
+cJSON *RedactorServer::TermWrite(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  std::string data_b64 = GetStringParam(params, "dataBase64");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = term_sessions.find(session_id);
+  if (it == term_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  auto data = Base64::Decode(data_b64);
+  if (!data) { error_out = MakeError(-32602, "'dataBase64' is not valid base64"); return nullptr; }
+
+  if (!data->empty()) {
+    it->second->tty->Write(data->size(), data->data());
+  }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::TermResize(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  int cols = GetIntParam(params, "cols", -1);
+  int rows = GetIntParam(params, "rows", -1);
+  if (session_id.empty() || cols <= 0 || rows <= 0) {
+    error_out = MakeError(-32602, "Requires 'sessionId', positive 'cols' and 'rows'");
+    return nullptr;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = term_sessions.find(session_id);
+  if (it == term_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  it->second->tty->Resize((I16)cols, (I16)rows);
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::TermStop(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = term_sessions.find(session_id);
+  if (it == term_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  term_sessions.erase(it); // ~TermSession's Box<Teletype> kills the shell
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::TermAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = term_sessions.find(session_id);
+  if (it == term_sessions.end()) {
+    error_out = MakeError(-32006, "Unknown session (never existed, or its grace period expired)");
+    return nullptr;
+  }
+
+  it->second->connection_id = connection_id;
+  it->second->orphaned = false;
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
 void RedactorServer::OnConnectionClosed(const std::string &connection_id)
 {
   if (connection_id.empty()) return;
   std::lock_guard<std::mutex> lock(mtx);
   auto now = std::chrono::steady_clock::now();
-  for (auto &pair : lsp_sessions) {
-    if (pair.second->connection_id == connection_id) {
-      pair.second->orphaned = true;
-      pair.second->orphaned_at = now;
-      pair.second->connection_id.clear();
+  auto orphan = [&](auto &sessions) {
+    for (auto &pair : sessions) {
+      if (pair.second->connection_id == connection_id) {
+        pair.second->orphaned = true;
+        pair.second->orphaned_at = now;
+        pair.second->connection_id.clear();
+      }
     }
+  };
+  orphan(lsp_sessions);
+  orphan(dap_sessions);
+  orphan(term_sessions);
+}
+
+void RedactorServer::PushNotification(const std::string &connection_id, const std::string &method, cJSON *params)
+{
+#if !defined(REDACTOR_WEB)
+  std::shared_ptr<ix::WebSocket> client;
+  {
+    auto it = connections.find(connection_id); // called with mtx already held
+    if (it != connections.end()) client = it->second.lock();
   }
+  if (client) {
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "jsonrpc", "2.0");
+    cJSON_AddStringToObject(root, "method", method.c_str());
+    cJSON_AddItemToObject(root, "params", params ? params : cJSON_CreateObject());
+    char *rendered = cJSON_PrintUnformatted(root);
+    if (rendered) {
+      client->sendText(rendered);
+      free(rendered);
+    }
+    cJSON_Delete(root);
+    return;
+  }
+#else
+  (void)connection_id; (void)method;
+#endif
+  if (params) cJSON_Delete(params);
 }
 
 void RedactorServer::PumpSessions()
 {
   std::lock_guard<std::mutex> lock(mtx);
   if (lsp_service) lsp_service->Update();
+  for (auto &pair : dap_sessions) pair.second->service->Update();
 
   auto now = std::chrono::steady_clock::now();
+
   for (auto it = lsp_sessions.begin(); it != lsp_sessions.end(); ) {
     auto grace_elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - it->second->orphaned_at).count();
     if (it->second->orphaned && grace_elapsed >= kLspSessionGraceSeconds) {
       Doctor::LogInfo("RedactorServer: lsp session %s past its grace period, closing", it->first.c_str());
       it->second->client->SendCloseFile({it->second->path, ""});
       it = lsp_sessions.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  for (auto it = dap_sessions.begin(); it != dap_sessions.end(); ) {
+    auto grace_elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - it->second->orphaned_at).count();
+    if (it->second->orphaned && grace_elapsed >= kDapSessionGraceSeconds) {
+      Doctor::LogInfo("RedactorServer: dap session %s past its grace period, stopping", it->first.c_str());
+      it = dap_sessions.erase(it); // ~DapSession's Box<DapService> calls StopDebugging()
+    } else {
+      ++it;
+    }
+  }
+
+  // Terminal output has no pull-friendly accumulated state (§ design doc):
+  // drain whatever's available and push it, bounded per tick so one noisy
+  // shell can't starve everything else PumpSessions does.
+  static constexpr UZ kMaxBytesPerSessionPerTick = 1 << 16;
+  U8 buf[4096];
+  for (auto it = term_sessions.begin(); it != term_sessions.end(); ) {
+    TermSession *session = it->second.get();
+    UZ total_read = 0;
+    while (total_read < kMaxBytesPerSessionPerTick) {
+      auto [ok, n] = session->tty->Read(sizeof(buf), buf);
+      if (!ok || n == 0) break;
+      if (!session->connection_id.empty()) {
+        cJSON *params = cJSON_CreateObject();
+        cJSON_AddStringToObject(params, "sessionId", it->first.c_str());
+        cJSON_AddStringToObject(params, "dataBase64", Base64::Encode(std::span<const U8>(buf, n)).c_str());
+        PushNotification(session->connection_id, "term.output", params);
+      }
+      total_read += n;
+    }
+
+    int exit_code = 0;
+    if (session->tty->HasExited(&exit_code)) {
+      if (!session->connection_id.empty()) {
+        cJSON *params = cJSON_CreateObject();
+        cJSON_AddStringToObject(params, "sessionId", it->first.c_str());
+        cJSON_AddNumberToObject(params, "exitCode", exit_code);
+        PushNotification(session->connection_id, "term.exit", params);
+      }
+      it = term_sessions.erase(it); // nothing left to reconnect to
+      continue;
+    }
+
+    auto grace_elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - session->orphaned_at).count();
+    if (session->orphaned && grace_elapsed >= kTermSessionGraceSeconds) {
+      Doctor::LogInfo("RedactorServer: term session %s past its grace period, stopping", it->first.c_str());
+      it = term_sessions.erase(it);
     } else {
       ++it;
     }
@@ -681,6 +1190,23 @@ std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std
   else if (method == "lsp.close") result = LspClose(params_item, error);
   else if (method == "lsp.diagnostics") result = LspDiagnostics(params_item, error);
   else if (method == "lsp.attach") result = LspAttach(params_item, connection_id, error);
+  else if (method == "dap.start") result = DapStart(params_item, connection_id, error);
+  else if (method == "dap.toggleBreakpoint") result = DapToggleBreakpoint(params_item, error);
+  else if (method == "dap.breakpoints") result = DapBreakpoints(params_item, error);
+  else if (method == "dap.continue") result = DapControl(params_item, error, &DapService::Continue);
+  else if (method == "dap.stepOver") result = DapControl(params_item, error, &DapService::StepOver);
+  else if (method == "dap.stepInto") result = DapControl(params_item, error, &DapService::StepInto);
+  else if (method == "dap.stepOut") result = DapControl(params_item, error, &DapService::StepOut);
+  else if (method == "dap.pause") result = DapControl(params_item, error, &DapService::Pause);
+  else if (method == "dap.evaluate") result = DapEvaluate(params_item, error);
+  else if (method == "dap.state") result = DapState(params_item, error);
+  else if (method == "dap.stop") result = DapStop(params_item, error);
+  else if (method == "dap.attach") result = DapAttach(params_item, connection_id, error);
+  else if (method == "term.start") result = TermStart(params_item, connection_id, error);
+  else if (method == "term.write") result = TermWrite(params_item, error);
+  else if (method == "term.resize") result = TermResize(params_item, error);
+  else if (method == "term.stop") result = TermStop(params_item, error);
+  else if (method == "term.attach") result = TermAttach(params_item, connection_id, error);
   else error = MakeError(-32601, "Method not found");
 
   if (error) cJSON_AddItemToObject(resp, "error", error);
