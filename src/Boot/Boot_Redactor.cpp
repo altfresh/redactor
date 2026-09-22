@@ -11,23 +11,80 @@
 
 #include "Redactor/RedactorApp.hpp"
 #include "Redactor/RedactorWindow.hpp"
+#include "Redactor/RedactorServer.hpp"
 #include "Doctor/Doctor.hpp"
+#include <string>
+#include <string_view>
+#include <cstdlib>
+
+// SDL_AppInit only gets one void* to carry forward, and --serve mode runs
+// a wholly different loop (no windows, no rendering) from the normal one —
+// see doc/server-prd.md. Both branches are threaded through every callback
+// below rather than only Init, since RedactorApp's constructor unconditionally
+// calls SDL_Init(SDL_INIT_VIDEO) and opens a window; --serve must never reach
+// that (real headless environments have no display to open).
+struct BootState
+{
+  bool serve_mode = false;
+  RedactorApp *app = nullptr;      // normal mode
+  Box<RedactorServer> server;      // --serve mode
+};
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
   setlocale(LC_ALL, "en_US.UTF-8");
-  SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "1");
-  SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
   Doctor::Init();
 
-  *appstate = new RedactorApp({argv, (UZ)argc});
+  bool serve_mode = false;
+  int serve_port = 0;
+  std::string serve_workspace;
+  for (int i = 1; i < argc; i++) {
+    std::string_view a = argv[i];
+    if (a == "--serve") {
+      serve_mode = true;
+    } else if (a.rfind("--serve=", 0) == 0) {
+      serve_mode = true;
+      serve_port = std::atoi(std::string(a.substr(8)).c_str());
+    } else if (a.rfind("--workspace=", 0) == 0) {
+      serve_workspace = std::string(a.substr(12));
+    }
+  }
+
+  BootState *state = new BootState();
+  *appstate = state;
+
+  if (serve_mode) {
+    state->serve_mode = true;
+    // No SDL_INIT_VIDEO here on purpose: --serve opens no window and must
+    // work on a machine with no display server at all. SDL_INIT_EVENTS is
+    // enough to keep SDL_main's callback loop (and SDL_Delay) running.
+    SDL_Init(SDL_INIT_EVENTS);
+
+    state->server = Box<RedactorServer>::Make();
+    if (!state->server->Start(serve_workspace, serve_port)) {
+      Doctor::LogError("redactor --serve: failed to start");
+      return SDL_APP_FAILURE;
+    }
+    Doctor::LogInfo("redactor --serve: listening on 127.0.0.1:%d, workspace=%s",
+                     state->server->port, state->server->workspace_dir.c_str());
+    return SDL_APP_CONTINUE;
+  }
+
+  SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "1");
+  SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+  state->app = new RedactorApp({argv, (UZ)argc});
 
   return SDL_APP_CONTINUE;
 }
 
 SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 {
-  RedactorApp *app = (RedactorApp*)appstate;
+  BootState *state = (BootState*)appstate;
+  if (state->serve_mode) {
+    if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
+    return SDL_APP_CONTINUE;
+  }
+  RedactorApp *app = state->app;
 
   // Route event to the appropriate window
   if (event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
@@ -106,7 +163,14 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 
 SDL_AppResult SDL_AppIterate(void *appstate)
 {
-  RedactorApp *app = (RedactorApp*)appstate;
+  BootState *state = (BootState*)appstate;
+  if (state->serve_mode) {
+    // The WebSocket server runs on ixwebsocket's own thread(s) (see
+    // RedactorServer::Start); this loop just idles and watches for Stop().
+    SDL_Delay(50);
+    return state->server->running ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
+  }
+  RedactorApp *app = state->app;
 
 #ifdef REDACTOR_WEB
   // Pace the loop with requestAnimationFrame directly. SDL's own handling of
@@ -176,7 +240,14 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
 void SDL_AppQuit(void *appstate, SDL_AppResult result)
 {
-  delete ((RedactorApp*)appstate);
+  BootState *state = (BootState*)appstate;
+  if (state->serve_mode) {
+    state->server->Stop();
+    SDL_Quit();
+  } else {
+    delete state->app;
+  }
+  delete state;
 
   Doctor::Deinit();
 }

@@ -1,0 +1,269 @@
+# Redactor Server - Design Notes
+
+## Status
+
+**M1 implemented** (`redactor --serve`, `fs.*` + `git.*`, token auth +
+lockfile discovery): `Redactor/RedactorServer.{hpp,cpp}`, wired into
+`Boot/Boot_Redactor.cpp`. Covered by `tests/test_redactor_server.cpp`
+(dispatch-level, mirroring `test_claude_bridge.cpp`'s approach) and
+verified end-to-end over a real WebSocket connection by hand. Not yet
+verified against the Emscripten/web build — see the note at the bottom of
+this section. M2 (`lsp.*`) and M3 (`dap.*`/`term.*`) are not started.
+
+- **Naming vs. this doc**: no separate discovery-path decision was needed
+  beyond what §3/§8 already proposed — lockfile lives at
+  `~/.redactor/server/<port>.lock`, shaped like ClaudeBridge's but with a
+  `workspaceDir` field instead of ClaudeBridge's MCP-specific fields
+  (`ideName`, `workspaceFolders` array, `runningInWindows`), since this
+  server has one client protocol, not a general "IDE" fields.
+- **Auth transport detail resolved during implementation**: a WS opening
+  handshake always completes the HTTP 101 upgrade before app code runs, so
+  a bad token can't fail the handshake itself — rejection is a close frame
+  (code 4001) sent immediately after Open, same as ClaudeBridge. Confirmed
+  this actually round-trips correctly with a real client (not just unit
+  tests against `HandleJsonRpc` directly).
+- **Multi-client confirmed working**: unlike ClaudeBridge's single
+  `active_client`, every connection that passes the token check is served
+  independently — no eviction.
+- **Not yet verified**: a full `cmake --build` of the Emscripten/web
+  target didn't run in the sandbox this was implemented in — `emcmake
+  cmake .` itself fails inside a vendored dependency's own `project()`
+  call, before reaching anything this change touches, so it looks like a
+  pre-existing environment issue rather than something introduced here.
+  `RedactorServer.cpp`'s `REDACTOR_WEB` branch is structurally identical to
+  `ClaudeBridge.cpp`'s already-proven one (same guard, same "no socket,
+  just running=true" fallback) but worth an explicit build-web pass before
+  trusting that.
+
+
+## 1. Problem
+
+The WASM/browser build (`build-web/redactor.wasm`) can't touch the real
+filesystem, spawn processes, or open ptys/sockets the way the native build
+can. Today that's handled by disabling the affected subsystems outright:
+
+- `LSP/JsonRpc.cpp` — `JsonRpcThreadHandler` logs `"JsonRpc: Disabled in
+  WebAssembly environment"` and returns immediately under `__EMSCRIPTEN__`.
+- `Redactor/GitService.cpp` — `RunGit` is a no-op stub under
+  `__EMSCRIPTEN__` (no `spawn`/`SDL_Process` available).
+- `Terminal/Teletype.cpp` — PTY backend is conditionally compiled out.
+- `DAP/DapClient.cpp` — same pattern as LSP (spawns a debug adapter process).
+- `Basics/Paths.cpp` — `ResourceRoot()` returns `""` under `__EMSCRIPTEN__`
+  because there's no real base path; files come from the preloaded virtual
+  FS instead of disk.
+
+So "let the browser build touch the local filesystem" is really "give the
+browser build a network-reachable proxy for everything that currently
+requires a real OS process." Filesystem, Git, LSP, and DAP+Terminal are all
+in scope, per your answer, and they share one shape: a native process that
+already does these things correctly today (unmodified) exposed over a
+socket, with the WASM frontend as a thin RPC client instead of calling
+`FS.cpp`/`GitService`/`LspService`/`DapService`/`Teletype` in-process.
+
+This isn't a new pattern for Redactor, either. `Redactor/ClaudeBridge.*`
+already embeds an `ix::WebSocketServer` in the native `redactor` binary
+(`#if !defined(REDACTOR_WEB)`) so the Claude Code CLI can talk to a running
+editor instance: random free port, random auth token, a discovery lockfile
+at `~/.claude/ide/<port>.lock` (port + token + workspace dir), token
+checked against a connection header, single active client tracked by
+`weak_ptr`. That's the same transport/discovery/auth shape this server
+needs, just serving a different API and (per §4) allowing session state to
+outlive one connection. §2-§3 below build on it directly rather than
+inventing a second WS server pattern.
+
+## 2. Shape
+
+```
+ Browser (WASM)                     Local machine
+┌─────────────────────┐            ┌──────────────────────────────┐
+│ Redactor UI          │  WS/JSON  │ redactor --serve (native)      │
+│  - FS calls  ────────┼──────────►│  - FS.cpp            (as-is)  │
+│  - Git calls ────────┼──────────►│  - GitService         (as-is) │
+│  - LSP session ──────┼──────────►│  - LspService/LspClient (as-is)│
+│  - DAP session ──────┼──────────►│  - DapService/DapClient (as-is)│
+│  - Terminal session ─┼──────────►│  - Teletype            (as-is)│
+│                       │           │  (WS transport: ClaudeBridge's │
+│                       │           │   ix::WebSocketServer pattern) │
+└─────────────────────┘            └──────────────────────────────┘
+```
+
+v1 is the "local companion process" model: the user starts the existing
+`redactor` binary in a new `--serve` mode on their own machine (think
+`code-server`/VS Code Server, not a hosted multi-tenant service), the WASM
+build in the browser connects to `ws://127.0.0.1:<port>`. Trust boundary is
+the OS user account, same as running the native app directly — no
+auth/sandboxing required for this to be safe, because nothing crosses a
+machine boundary. This also means M1-M3 below need zero new sandbox code;
+every subsystem's *existing* native implementation is reused verbatim,
+just called from a socket handler instead of the main thread.
+
+**No new build target.** `--serve` runs the same `redactor` executable
+already built by `CMakeLists.txt`'s single `add_executable(${PROJECT_NAME}
+...)`, reusing `Redactor/ClaudeBridge.*`'s transport plumbing (`ix::
+WebSocketServer`, lockfile discovery, token-on-connect) instead of standing
+up a second target. The binary still links Gfx/UI/SDL_video in `--serve`
+mode — accepted cost, since it means the server transport is a small
+addition next to ClaudeBridge rather than a parallel build to keep in sync.
+It just never creates a window: `--serve` short-circuits `Boot_Redactor.cpp`
+before the SDL window/render-loop setup, the same way headless test code
+already exercises `Buffer`/`Editor` without a window today.
+
+## 3. Transport & protocol
+
+Reuse what's already in the tree rather than inventing a second RPC
+stack:
+
+- **Server + discovery**: `ix::WebSocketServer`, same as `ClaudeBridge::
+  Start()` — random free port (`ix::getFreePort()`) unless one's given
+  explicitly, random token, discovery lockfile written via `FS::
+  WriteRawFile`. Separate lockfile directory/name from ClaudeBridge's
+  `~/.claude/ide/<port>.lock` (different consumer, different protocol) —
+  e.g. `~/.redactor/server/<port>.lock` with `{port, token, workspace_dir}`,
+  same shape.
+- **Auth**: same as ClaudeBridge — token passed on connect (custom header
+  or a WS subprotocol/query-param, since a browser `WebSocket` can't set
+  arbitrary headers the way `ClaudeBridge`'s native client did; the token
+  can ride in the URL, e.g. `ws://127.0.0.1:<port>/?token=...`, sourced from
+  the lockfile so a browser tab and the daemon can find each other without
+  the user copy-pasting anything), mismatch closes the connection the same
+  way (`close(4001, "Unauthorized token")`).
+- **Framing/encoding**: JSON-RPC 2.0 over `cJSON`, matching `LSP/JsonRpc.*`
+  and `LSP/JsonWriter.*` conventions already used for the LSP client.
+- **Payload ownership**: keep following `JsonRpcMsg`'s existing pattern —
+  `RefCnt<JsonDocument> doc` — for anything handed across a thread/queue
+  boundary (per AGENTS.md #6), rather than deep-copying `cJSON` trees.
+- **Binary streams** (terminal output, large file reads): a JSON-RPC
+  envelope doesn't fit raw bytes well. Proposal: a small binary frame type
+  alongside JSON frames on the same WS connection (2-byte type prefix:
+  `0x01` = JSON-RPC message, `0x02` = binary chunk tagged with a session
+  id), rather than base64-in-JSON for terminal/file-read hot paths.
+- **Multi-client, unlike ClaudeBridge**: ClaudeBridge tracks one
+  `active_client` (last connection wins) because it's serving one CLI
+  talking to one live editor UI. This server is the opposite direction —
+  it *is* the backend for a UI — and needs multiple independent browser
+  tabs/windows to connect concurrently without evicting each other, so no
+  single-active-client shortcut here; every connection gets its own
+  session table (§4).
+
+## 4. Session model
+
+One WS connection per editor window, multiplexing independent
+"subsystem sessions" identified by a small id, mirroring how
+`LspService`/`DapService` already key clients by language/session today:
+
+- `fs.*` — stateless request/response (`ListDir`, `ReadRawFile`,
+  `WriteRawFile`, `GetFileModTime`), directly mirroring `Basics/FS.hpp`.
+- `git.*` — stateless request/response wrapping `GitService`'s existing
+  `RunGit`-based calls.
+- `lsp.<session>` — one session per language server the client starts;
+  server-side spawns via the existing `LspService`/`LspClient` and forwards
+  the LSP JSON-RPC traffic through, largely unchanged, just tunneled.
+- `dap.<session>` — same pattern via `DapService`/`DapClient`.
+- `term.<session>` — PTY session via `Teletype`; input/resize as JSON
+  control messages, output as binary frames.
+
+`fs.*`/`git.*` are stateless, so a dropped connection loses nothing beyond
+the in-flight request — the client just retries after reconnecting. `lsp.*`/
+`dap.*`/`term.*` wrap real subprocesses (a language server, a debug
+adapter, a shell), which are expensive and disruptive to lose on a tab
+reload or a flaky-wifi blip, so those sessions get a **grace period**: on
+WS disconnect, the daemon keeps a session's process alive (not just
+evicting it as ClaudeBridge does), scoped by a session id the client held
+from creation. A reconnecting client presents that id to resume; if
+nothing reclaims it within the grace window (exact duration TBD — start
+around 30-60s and tune), the daemon tears the process down. `fs`/`git`
+never need this because they have no server-side process to preserve.
+
+Every request carries a **workspace root** the daemon was launched with (or
+one bound per connection later). All paths are resolved and validated
+against that root even in v1, and the daemon rejects anything that escapes
+it (`..` traversal, symlink escape, absolute paths outside the root). Not
+because v1 is multi-user — it isn't — but so the *API shape* never has to
+change when sandboxing is added; only the enforcement gets stricter (see
+§6).
+
+## 5. Memory management (per AGENTS.md #112)
+
+New code for this server should follow the constraints already in force,
+and there's a working example to copy: `JsonRpcMsg` already wraps its
+`cJSON` payload in `RefCnt<JsonDocument>` instead of deep-copying — do the
+same for request/response payloads passed between the WS I/O thread and
+subsystem worker threads.
+
+One thing to flag: `LspService::_clients` and `DapService::client` are
+existing code using `std::unique_ptr` today. That's pre-existing, out of
+scope to change here — but the *new* per-connection session table the
+server adds (owning `LspService`/`DapService`/`Teletype` instances per
+client) should use `Box<T>` rather than copying the `unique_ptr` pattern
+into new code, since #112 asks new/refactored code to avoid the standard
+smart pointers going forward.
+
+Suggested new types (names to bikeshed, shapes to match #112's list):
+- `Box<Session>` — one per connected client, owns its `fs`/`git`/lsp/dap/
+  term sub-state; destroyed on disconnect. No dtor parameters needed —
+  `Session` can hold the `Arena`/workspace-root context it needs directly.
+- `RefCnt<JsonDocument>` — request/response payloads (already exists).
+- `Arena` — per-request scratch for building responses (e.g. `ListDir`
+  results), freed when the request completes; avoids `malloc`-per-entry
+  for directory listings.
+
+## 6. Sandbox roadmap (explicitly deferred, not designed yet)
+
+You flagged this as a *later* requirement, so v1 does not implement
+per-user isolation. What v1 should do so v2 isn't a rewrite:
+
+- Every FS/Git/LSP/DAP/terminal entry point takes a workspace root and
+  validates paths against it (§4) — this becomes the enforcement seam.
+- The daemon process itself should be structured as "one workspace root
+  per running instance" rather than a global mutable cwd, so that "one
+  daemon per sandboxed user" (separate OS process, container, or chroot,
+  each bound to one root) is a deployment change, not a code change.
+- Auth (today: none, localhost-only) becomes a per-connection token the
+  moment the daemon accepts non-loopback connections — needed before any
+  multi-tenant step, independent of the sandbox mechanism chosen later
+  (container vs. chroot vs. OS user namespace is an open question to
+  revisit then, not now).
+
+## 7. Resolved decisions
+
+1. **Build target**: `--serve <port>` mode on the existing `redactor`
+   binary, not a separate target — reuses `ClaudeBridge`'s WS transport
+   directly (§2-§3) rather than standing up a parallel build to keep in
+   sync. Accepted cost: the binary still links Gfx/UI/SDL_video even when
+   just serving.
+2. **Reconnect behavior**: grace-period keep-alive for `lsp`/`dap`/`term`
+   sessions (§4); `fs`/`git` are stateless and need nothing special.
+3. **File watching**: v1 is pull-only — client polls `fs.GetFileModTime`/
+   `git.Status`, same pattern `Ext/Extension.cpp` already uses for config/
+   extension live-reload. No watcher subsystem, no inotify/FSEvents/kqueue
+   code in M1. Revisit push-based notifications as a later milestone if
+   polling proves too laggy for external-edit/git-status use cases.
+
+## 8. Open questions
+
+1. Exact grace-period duration for `lsp`/`dap`/`term` sessions (§4) —
+   needs a real number before M3, not blocking for M1/M2.
+2. Lockfile location/name for this server's discovery file — proposed
+   `~/.redactor/server/<port>.lock` (§3), distinct from ClaudeBridge's
+   `~/.claude/ide/`, since they're unrelated protocols/consumers. Confirm
+   the path convention.
+3. One `--serve` process bound to one workspace root, or can it serve
+   multiple roots (multiple browser tabs, different folders) from a single
+   running daemon? §3's multi-client decision assumes multiple *sessions*
+   from one client are one root; multiple *roots* from one daemon instance
+   is still open and affects the session-table keying in §4.
+
+## 9. Milestones
+
+- **M1**: `redactor --serve`, `fs.*` + `git.*` over WS, token auth +
+  lockfile discovery (reusing ClaudeBridge's pattern from day one, not
+  deferred — it's already built and this needs it as much as ClaudeBridge
+  does). Enough for the browser build to open/edit/save real files and
+  show git status, polling for changes.
+- **M2**: `lsp.*` — spawn and proxy language servers, with grace-period
+  session keep-alive.
+- **M3**: `dap.*` + `term.*` — the two subsystems needing pty/process
+  control end-to-end, same grace-period model.
+- **M4**: per-user sandboxing (§6) — separate process/container/chroot per
+  root, revisit auth model for non-loopback connections — only once M1-M3
+  are proven.

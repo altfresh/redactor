@@ -441,6 +441,7 @@ add_executable(unit_tests
   tests/test_search.cpp
   tests/test_crash_recovery.cpp
   tests/test_claude_bridge.cpp
+  tests/test_redactor_server.cpp
   tests/test_llm_service.cpp
   tests/test_markdown_and_ext.cpp
   tests/test_basics_and_structures.cpp
@@ -458,6 +459,7 @@ add_executable(unit_tests
   src/Basics/ScratchArena.cpp
   src/Basics/FS.cpp
   src/Basics/Paths.cpp
+  src/Basics/Base64.cpp
   src/Basics/CmdBuf.cpp
   src/Basics/MsgQue.cpp
   src/Basics/AsyncJobPool.cpp
@@ -514,6 +516,7 @@ add_executable(unit_tests
   src/Redactor/CrashRecovery.cpp
   src/Redactor/SearchView.cpp
   src/Redactor/ClaudeBridge.cpp
+  src/Redactor/RedactorServer.cpp
   src/Redactor/LlmService.cpp
   src/Redactor/WordPieceTokenizer.cpp
   src/Redactor/EmbeddingEngine.cpp

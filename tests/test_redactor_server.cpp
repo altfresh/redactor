@@ -1,0 +1,353 @@
+#include "test_common.hpp"
+#include "Redactor/RedactorServer.hpp"
+#include "Redactor/GitService.hpp"
+#include "Basics/Base64.hpp"
+#include "Basics/FS.hpp"
+#include "cJSON.h"
+#include <cassert>
+#include <cstdlib>
+#include <string>
+#include <fstream>
+#include <filesystem>
+
+static std::string JsonRpc(int id, const std::string &method, const std::string &params_json = "")
+{
+  std::string req = "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) +
+    ",\"method\":\"" + method + "\"";
+  if (!params_json.empty()) req += ",\"params\":" + params_json;
+  req += "}";
+  return req;
+}
+
+// Returns the parsed "result" object on success (caller owns it via the
+// returned root), or nullptr if the response carried an "error". Sets
+// error_code when it did.
+static cJSON *ParseResultOrError(const std::string &response, cJSON **root_out, int *error_code = nullptr)
+{
+  cJSON *root = cJSON_Parse(response.c_str());
+  assert(root != nullptr);
+  *root_out = root;
+  cJSON *err = cJSON_GetObjectItem(root, "error");
+  if (err) {
+    if (error_code) *error_code = cJSON_GetObjectItem(err, "code")->valueint;
+    return nullptr;
+  }
+  return cJSON_GetObjectItem(root, "result");
+}
+
+void test_base64()
+{
+  // 1. Round-trip every byte value, so no byte (including embedded NUL) is lost.
+  std::vector<U8> all_bytes;
+  for (int i = 0; i < 256; i++) all_bytes.push_back((U8)i);
+  std::string encoded = Base64::Encode(all_bytes);
+  auto decoded = Base64::Decode(encoded);
+  assert(decoded.has_value());
+  assert(*decoded == all_bytes);
+
+  // 2. Empty input
+  assert(Base64::Encode({}).empty());
+  auto empty_decoded = Base64::Decode("");
+  assert(empty_decoded.has_value() && empty_decoded->empty());
+
+  // 3. Known vector
+  std::string text = "hello world";
+  std::vector<U8> text_bytes(text.begin(), text.end());
+  assert(Base64::Encode(text_bytes) == "aGVsbG8gd29ybGQ=");
+  auto text_decoded = Base64::Decode("aGVsbG8gd29ybGQ=");
+  assert(text_decoded.has_value());
+  assert(std::string(text_decoded->begin(), text_decoded->end()) == text);
+
+  // 4. Invalid characters are rejected, not silently skipped
+  assert(!Base64::Decode("not!!valid@@").has_value());
+}
+REGISTER_TEST(test_base64);
+
+void test_redactor_server_fs()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test fs";
+  fs::remove_all(root);
+  fs::create_directories(root / "subdir");
+  std::ofstream(root / "top.txt", std::ios::binary) << "top level\n";
+  std::ofstream(root / "subdir" / "nested.txt", std::ios::binary) << "nested\n";
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(root).string();
+
+  // 1. ResolveWorkspacePath: inside root (relative and absolute) is accepted...
+  assert(srv.ResolveWorkspacePath("top.txt").has_value());
+  assert(srv.ResolveWorkspacePath((root / "subdir" / "nested.txt").string()).has_value());
+  assert(srv.ResolveWorkspacePath(".").has_value());
+  // ...escapes are rejected, including ones that only escape via ".." segments
+  // or an absolute path pointing outside the root entirely.
+  assert(!srv.ResolveWorkspacePath("../outside.txt").has_value());
+  assert(!srv.ResolveWorkspacePath("subdir/../../outside.txt").has_value());
+  assert(!srv.ResolveWorkspacePath("/etc/passwd").has_value());
+
+  // 2. fs.listDir on the root
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "fs.listDir", "{\"path\":\".\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    cJSON *entries = cJSON_GetObjectItem(result, "entries");
+    assert(entries != nullptr && cJSON_GetArraySize(entries) == 2);
+    bool saw_top = false, saw_subdir = false;
+    for (int i = 0; i < cJSON_GetArraySize(entries); i++) {
+      cJSON *e = cJSON_GetArrayItem(entries, i);
+      std::string p = cJSON_GetObjectItem(e, "path")->valuestring;
+      bool is_dir = cJSON_IsTrue(cJSON_GetObjectItem(e, "isDir"));
+      if (p == "top.txt") { saw_top = true; assert(!is_dir); }
+      if (p == "subdir") { saw_subdir = true; assert(is_dir); }
+    }
+    assert(saw_top && saw_subdir);
+    cJSON_Delete(root_json);
+  }
+
+  // 3. fs.readFile on a tracked file
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "fs.readFile", "{\"path\":\"top.txt\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    std::string b64 = cJSON_GetObjectItem(result, "content")->valuestring;
+    auto decoded = Base64::Decode(b64);
+    assert(decoded.has_value());
+    assert(std::string(decoded->begin(), decoded->end()) == "top level\n");
+    cJSON_Delete(root_json);
+  }
+
+  // 4. fs.writeFile with binary content (embedded NUL), then read it back —
+  // proves the base64 round-trip is binary-safe, not just for text.
+  {
+    std::vector<U8> binary_content = {'a', 'b', 0x00, 'c', 0xFF, 0x01};
+    std::string b64_in = Base64::Encode(binary_content);
+    std::string write_params = "{\"path\":\"subdir/binary.dat\",\"content\":\"" + b64_in + "\"}";
+
+    cJSON *root_json = nullptr;
+    std::string write_resp = srv.HandleJsonRpc(JsonRpc(3, "fs.writeFile", write_params));
+    cJSON *write_result = ParseResultOrError(write_resp, &root_json);
+    assert(write_result != nullptr);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(write_result, "success")));
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    std::string read_resp = srv.HandleJsonRpc(JsonRpc(4, "fs.readFile", "{\"path\":\"subdir/binary.dat\"}"));
+    cJSON *read_result = ParseResultOrError(read_resp, &root_json);
+    assert(read_result != nullptr);
+    std::string b64_out = cJSON_GetObjectItem(read_result, "content")->valuestring;
+    auto decoded = Base64::Decode(b64_out);
+    assert(decoded.has_value());
+    assert(*decoded == binary_content);
+    cJSON_Delete(root_json);
+  }
+
+  // 5. fs.writeFile rejects a path that escapes the workspace root
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "fs.writeFile",
+      "{\"path\":\"../escaped.txt\",\"content\":\"AAAA\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32001);
+    cJSON_Delete(root_json);
+    assert(!fs::exists(root.parent_path() / "escaped.txt"));
+  }
+
+  // 6. fs.stat: existing file vs missing file
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(6, "fs.stat", "{\"path\":\"top.txt\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(result, "exists")));
+    assert(!cJSON_IsTrue(cJSON_GetObjectItem(result, "isDir")));
+    assert(cJSON_IsNumber(cJSON_GetObjectItem(result, "mtimeMs")));
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    resp = srv.HandleJsonRpc(JsonRpc(7, "fs.stat", "{\"path\":\"does-not-exist.txt\"}"));
+    result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(!cJSON_IsTrue(cJSON_GetObjectItem(result, "exists")));
+    cJSON_Delete(root_json);
+  }
+
+  // 7. Protocol edge cases: unknown method, parse error, notification (no id)
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(8, "fs.bogusMethod"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32601);
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    resp = srv.HandleJsonRpc("not json at all");
+    result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32700);
+    cJSON_Delete(root_json);
+
+    assert(srv.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"method\":\"fs.stat\",\"params\":{\"path\":\".\"}}").empty());
+  }
+}
+REGISTER_TEST(test_redactor_server_fs);
+
+void test_redactor_server_git()
+{
+  namespace fs = std::filesystem;
+  fs::path repo = fs::temp_directory_path() / "redactor server test git";
+  fs::remove_all(repo);
+  fs::create_directories(repo);
+#ifdef _WIN32
+  const char *discard_output = " >nul 2>&1";
+#else
+  const char *discard_output = " >/dev/null 2>&1";
+#endif
+  auto sh = [&](const std::string &args) {
+    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
+    assert(rc == 0);
+  };
+  sh("init -q");
+  sh("config user.email test@example.com");
+  sh("config user.name Test");
+  sh("config commit.gpgsign false");
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(repo).string();
+
+  std::ofstream(repo / "tracked.txt", std::ios::binary) << "one\n";
+
+  // 1. git.status shows the new file as untracked
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "git.status"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    cJSON *files = cJSON_GetObjectItem(result, "files");
+    assert(files != nullptr && cJSON_GetArraySize(files) == 1);
+    cJSON *f = cJSON_GetArrayItem(files, 0);
+    assert(std::string(cJSON_GetObjectItem(f, "path")->valuestring) == "tracked.txt");
+    assert(std::string(cJSON_GetObjectItem(f, "state")->valuestring) == "untracked");
+    cJSON_Delete(root_json);
+  }
+
+  // 2. git.stage, then commit
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "git.stage", "{\"path\":\"tracked.txt\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    resp = srv.HandleJsonRpc(JsonRpc(3, "git.commit", "{\"message\":\"first commit\"}"));
+    result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+
+  // 3. git.commits reflects the commit just made
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(4, "git.commits", "{\"maxCount\":5}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    cJSON *commits = cJSON_GetObjectItem(result, "commits");
+    assert(commits != nullptr && cJSON_GetArraySize(commits) == 1);
+    assert(std::string(cJSON_GetObjectItem(cJSON_GetArrayItem(commits, 0), "summary")->valuestring) == "first commit");
+    cJSON_Delete(root_json);
+  }
+
+  // 4. Modify the file and check git.diff picks it up unstaged
+  std::ofstream(repo / "tracked.txt", std::ios::binary) << "one\ntwo\n";
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "git.diff", "{\"path\":\"tracked.txt\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    std::string diff = cJSON_GetObjectItem(result, "diff")->valuestring;
+    assert(diff.find("+two") != std::string::npos);
+    cJSON_Delete(root_json);
+  }
+
+  // 5. git.stage then git.unstage round-trips cleanly
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(6, "git.stage", "{\"path\":\"tracked.txt\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    resp = srv.HandleJsonRpc(JsonRpc(7, "git.unstage", "{\"path\":\"tracked.txt\"}"));
+    result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+
+  // 6. git.status on a non-repo workspace reports the expected error
+  {
+    fs::path plain = fs::temp_directory_path() / "redactor server test git no repo";
+    fs::remove_all(plain);
+    fs::create_directories(plain);
+    RedactorServer plain_srv;
+    plain_srv.workspace_dir = fs::weakly_canonical(plain).string();
+
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = plain_srv.HandleJsonRpc(JsonRpc(8, "git.status"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32003);
+    cJSON_Delete(root_json);
+  }
+}
+REGISTER_TEST(test_redactor_server_git);
+
+void test_redactor_server_lifecycle()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test lifecycle";
+  fs::remove_all(root);
+  fs::create_directories(root);
+
+  RedactorServer srv;
+  bool started = srv.Start(root.string());
+  assert(started);
+  assert(srv.running);
+  assert(srv.port > 0);
+  assert(!srv.token.empty());
+  assert(srv.workspace_dir == fs::weakly_canonical(root).string());
+
+  if (!srv.lockfile_path.empty()) {
+    assert(fs::exists(srv.lockfile_path));
+    auto content = FS::ReadRawFileString(srv.lockfile_path);
+    assert(content.has_value());
+    cJSON *lf = cJSON_Parse(content->c_str());
+    assert(lf != nullptr);
+    assert(cJSON_GetObjectItem(lf, "port")->valueint == srv.port);
+    assert(std::string(cJSON_GetObjectItem(lf, "transport")->valuestring) == "ws");
+    assert(cJSON_GetObjectItem(lf, "pid")->valueint > 0);
+    assert(std::string(cJSON_GetObjectItem(lf, "authToken")->valuestring) == srv.token);
+    assert(std::string(cJSON_GetObjectItem(lf, "workspaceDir")->valuestring) == srv.workspace_dir);
+    cJSON_Delete(lf);
+  }
+
+  // Starting twice is a no-op success, not a rebind.
+  int first_port = srv.port;
+  assert(srv.Start(root.string()));
+  assert(srv.port == first_port);
+
+  std::string saved_lockfile = srv.lockfile_path;
+  srv.Stop();
+  assert(!srv.running);
+  if (!saved_lockfile.empty()) {
+    assert(!fs::exists(saved_lockfile));
+  }
+}
+REGISTER_TEST(test_redactor_server_lifecycle);
