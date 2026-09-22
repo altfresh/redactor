@@ -5,6 +5,14 @@
 #include <optional>
 #include <SDL3/SDL_process.h>
 
+// file:// URI <-> filesystem path, matching how LspClient tags every
+// request/notification and how servers tag diagnostics back. Exported so
+// callers outside LspClient (RedactorServer's diagnostics filtering) build
+// the exact same URI form rather than reimplementing the platform quirks
+// (Windows' file:///, percent-decoding) a second time.
+auto NormalizePath(std::string_view path) -> std::string;
+auto UriToPath(std::string_view uri) -> std::string;
+
 enum class LspState
 {
   INIT_WAIT,

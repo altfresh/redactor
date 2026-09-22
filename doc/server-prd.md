@@ -2,13 +2,59 @@
 
 ## Status
 
-**M1 implemented** (`redactor --serve`, `fs.*` + `git.*`, token auth +
-lockfile discovery): `Redactor/RedactorServer.{hpp,cpp}`, wired into
+**M1 and M2 implemented.** M3 (`dap.*`/`term.*`) not started.
+
+**M1** (`redactor --serve`, `fs.*` + `git.*`, token auth + lockfile
+discovery): `Redactor/RedactorServer.{hpp,cpp}`, wired into
 `Boot/Boot_Redactor.cpp`. Covered by `tests/test_redactor_server.cpp`
 (dispatch-level, mirroring `test_claude_bridge.cpp`'s approach) and
 verified end-to-end over a real WebSocket connection by hand. Not yet
 verified against the Emscripten/web build — see the note at the bottom of
-this section. M2 (`lsp.*`) and M3 (`dap.*`/`term.*`) are not started.
+this section.
+
+**M2** (`lsp.*`): also in `RedactorServer`. Turned out LspClient isn't a
+raw JSON-RPC pass-through the way §3's original "just tunneled" language
+assumed — it's a typed wrapper (SendReqComplete/hover/definition/etc.,
+polled via typed result fields after `Update()`), so M2 instead exposes
+the operations LspClient already has, the same way M1 wraps FS/GitService
+rather than reinventing them. Scoped down to what fits that shape safely:
+`lsp.open`/`lsp.change`/`lsp.close` (didOpen/didChange/didClose, whole-
+document replace not incremental edits) and `lsp.diagnostics` (pull the
+latest published set, filtered by URI) — diagnostics are naturally a pull
+of accumulated push state, so no request/response correlation was needed.
+Completion/hover/definition/references/rename/etc. are NOT exposed yet:
+LspClient's single mutable result field per kind (e.g. one `completions`
+vector, overwritten by whatever response arrives next) is fine for one
+UI thread following one cursor, but would need real per-request
+correlation before it's safe against two browser tabs racing a request on
+a shared language-server client — a bigger change, deferred rather than
+built unsafely under time pressure.
+
+`lsp.*` sessions get the grace-period keep-alive §4 called for:
+`RedactorServer::PumpSessions()` (called every boot-loop tick, see
+`Boot_Redactor.cpp`) drains `LspService::Update()` and sweeps sessions
+orphaned past `kLspSessionGraceSeconds` (45s); `OnConnectionClosed`
+(wired to the WS Close event, keyed by `ix::ConnectionState::getId()`)
+orphans a dropped connection's sessions instead of dropping them; `lsp.
+attach` reclaims one. `fs.*`/`git.*` still need none of this (stateless).
+
+Small shared-code cleanups along the way, not scoped to serve-mode alone:
+- `LspService::DefaultLspLaunches()` — the clangd/vtsls launch table was
+  inlined in `RedactorApp`'s constructor; extracted so the windowed app
+  and `--serve` can't drift into two different sets of configured language
+  servers. `RedactorApp.cpp` now calls it too.
+- `NormalizePath`/`UriToPath` (file:// URI <-> path) were `static` inside
+  `LspClient.cpp`; exported via `LspClient.hpp` so `RedactorServer`'s
+  diagnostics-URI filtering reuses the same platform-specific logic
+  (Windows' `file:///`) instead of a second copy.
+
+**Discovered, not fixed**: `NormalizePath` doesn't percent-encode (spaces,
+etc.), but clangd's own diagnostic URIs are properly percent-encoded, so a
+workspace path containing a space would make `lsp.diagnostics`'s exact-
+string URI match silently miss everything. Existing bug in shared
+LSP code, predates this server, not introduced by it — worth its own fix,
+deliberately not folded into this change (found via a test that happened
+to use a temp dir with a space; the test now avoids one).
 
 - **Naming vs. this doc**: no separate discovery-path decision was needed
   beyond what §3/§8 already proposed — lockfile lives at
@@ -255,13 +301,13 @@ per-user isolation. What v1 should do so v2 isn't a rewrite:
 
 ## 9. Milestones
 
-- **M1**: `redactor --serve`, `fs.*` + `git.*` over WS, token auth +
+- **M1** (done): `redactor --serve`, `fs.*` + `git.*` over WS, token auth +
   lockfile discovery (reusing ClaudeBridge's pattern from day one, not
   deferred — it's already built and this needs it as much as ClaudeBridge
   does). Enough for the browser build to open/edit/save real files and
   show git status, polling for changes.
-- **M2**: `lsp.*` — spawn and proxy language servers, with grace-period
-  session keep-alive.
+- **M2** (done): `lsp.*` — spawn and expose language servers (open/change/
+  close/diagnostics; see Status), with grace-period session keep-alive.
 - **M3**: `dap.*` + `term.*` — the two subsystems needing pty/process
   control end-to-end, same grace-period model.
 - **M4**: per-user sandboxing (§6) — separate process/container/chroot per

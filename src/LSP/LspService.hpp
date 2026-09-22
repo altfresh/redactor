@@ -27,3 +27,9 @@ struct LspService
     }
   }
 };
+
+// The one language-server launch table the app knows about, shared by
+// every LspService instance (the windowed app's and RedactorServer's
+// --serve one) so they can't drift apart into two different sets of
+// configured language servers.
+auto DefaultLspLaunches() -> std::vector<LspLaunch>;

@@ -2,6 +2,7 @@
 #include "Basics/FS.hpp"
 #include "Basics/Base64.hpp"
 #include "Redactor/GitService.hpp"
+#include "LSP/LspClient.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
 
@@ -182,10 +183,14 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
   // the UI: every connected browser tab/window needs to keep working
   // independently, so all connections that pass the token check stay live.
   server->setOnConnectionCallback([this](std::weak_ptr<ix::WebSocket> weak_ws,
-                                         std::shared_ptr<ix::ConnectionState>) {
+                                         std::shared_ptr<ix::ConnectionState> connection_state) {
     auto ws = weak_ws.lock();
     if (!ws) return;
-    ws->setOnMessageCallback([this, weak_ws](const ix::WebSocketMessagePtr &msg) {
+    // Identifies this connection for lsp.* session ownership (LspSession::
+    // connection_id) — unrelated to auth, just which sessions get orphaned
+    // (not torn down) when this specific connection goes away.
+    std::string connection_id = connection_state->getId();
+    ws->setOnMessageCallback([this, weak_ws, connection_id](const ix::WebSocketMessagePtr &msg) {
       auto ws_conn = weak_ws.lock();
       if (!ws_conn) return;
       if (msg->type == ix::WebSocketMessageType::Open) {
@@ -207,10 +212,14 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
         }
         Doctor::LogInfo("RedactorServer: connection accepted");
       } else if (msg->type == ix::WebSocketMessageType::Message) {
-        std::string response = this->HandleJsonRpc(msg->str);
+        std::string response = this->HandleJsonRpc(msg->str, connection_id);
         if (!response.empty()) {
           ws_conn->sendText(response);
         }
+      } else if (msg->type == ix::WebSocketMessageType::Close) {
+        Doctor::LogInfo("RedactorServer: connection closed, code=%d reason=%s",
+                         (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
+        this->OnConnectionClosed(connection_id);
       } else if (msg->type == ix::WebSocketMessageType::Error) {
         Doctor::LogError("RedactorServer: connection error: %s", msg->errorInfo.reason.c_str());
       }
@@ -236,6 +245,14 @@ void RedactorServer::Stop()
     server = Box<ix::WebSocketServer>();
   }
 #endif
+
+  // Destroying lsp_service tears down every spawned language-server
+  // process (~LspClient's JsonRpc member detaches its I/O thread, which
+  // exits and kills the child once it sees the queue go away) — the same
+  // path RedactorApp's own shutdown already relies on. No per-session
+  // didClose needed first; the whole server is going away.
+  lsp_sessions.clear();
+  lsp_service = Box<LspService>();
 
   if (!lockfile_path.empty()) {
     std::remove(lockfile_path.c_str());
@@ -462,9 +479,167 @@ cJSON *RedactorServer::GitCommit(cJSON *params, cJSON *&error_out)
   return result;
 }
 
+// ---- lsp.* ----
+
+cJSON *RedactorServer::LspOpen(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path");
+  if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
+  std::string content = GetStringParam(params, "content");
+
+  auto resolved = ResolveWorkspacePath(req_path);
+  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  if (!lsp_service) lsp_service = Box<LspService>::Make(DefaultLspLaunches());
+
+  LspClient *client = lsp_service->GetClient(*resolved);
+  if (!client) {
+    error_out = MakeError(-32005, "No language server configured for this file type");
+    return nullptr;
+  }
+
+  client->SendOpenFile({*resolved, content});
+
+  std::string session_id = GenerateServerToken();
+  Box<LspSession> session = Box<LspSession>::Make();
+  session->connection_id = connection_id;
+  session->path = *resolved;
+  session->uri = NormalizePath(*resolved);
+  session->client = client;
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "sessionId", session_id.c_str());
+  cJSON_AddStringToObject(result, "languageId", client->language_id.c_str());
+  lsp_sessions.emplace(std::move(session_id), std::move(session));
+  return result;
+}
+
+cJSON *RedactorServer::LspChange(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+  std::string content = GetStringParam(params, "content");
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = lsp_sessions.find(session_id);
+  if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  // Whole-document replace (LspClient::SendChangeFile), not incremental
+  // ranges (SendEditFile) — simpler to get right over a network protocol,
+  // at the cost of resending the full buffer on every keystroke-driven
+  // change. Fine for v1; worth revisiting if that proves too chatty.
+  it->second->client->SendChangeFile({it->second->path, content});
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::LspClose(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = lsp_sessions.find(session_id);
+  if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  it->second->client->SendCloseFile({it->second->path, ""});
+  lsp_sessions.erase(it);
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::LspDiagnostics(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = lsp_sessions.find(session_id);
+  if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  // Pull, not push (matches doc §3's v1 file-watching decision): diagnostics
+  // are published asynchronously by the language server and just accumulate
+  // in client->diagnostics as LspService::Update() drains them (see
+  // PumpSessions); reading the current set here needs no wait/round trip.
+  cJSON *result = cJSON_CreateObject();
+  cJSON *diags = cJSON_CreateArray();
+  for (const LspDiagnostic &d : it->second->client->diagnostics) {
+    if (d.uri != it->second->uri) continue;
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "message", d.msg.c_str());
+    cJSON_AddNumberToObject(item, "lineStart", (double)d.line_start);
+    cJSON_AddNumberToObject(item, "lineEnd", (double)d.line_end);
+    cJSON_AddNumberToObject(item, "colStart", (double)d.col_start);
+    cJSON_AddNumberToObject(item, "colEnd", (double)d.col_end);
+    cJSON_AddNumberToObject(item, "severity", d.severity);
+    cJSON_AddItemToArray(diags, item);
+  }
+  cJSON_AddItemToObject(result, "diagnostics", diags);
+  return result;
+}
+
+cJSON *RedactorServer::LspAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = lsp_sessions.find(session_id);
+  if (it == lsp_sessions.end()) {
+    error_out = MakeError(-32006, "Unknown session (never existed, or its grace period expired)");
+    return nullptr;
+  }
+
+  it->second->connection_id = connection_id;
+  it->second->orphaned = false;
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  cJSON_AddStringToObject(result, "path", it->second->path.c_str());
+  cJSON_AddStringToObject(result, "languageId", it->second->client->language_id.c_str());
+  return result;
+}
+
+void RedactorServer::OnConnectionClosed(const std::string &connection_id)
+{
+  if (connection_id.empty()) return;
+  std::lock_guard<std::mutex> lock(mtx);
+  auto now = std::chrono::steady_clock::now();
+  for (auto &pair : lsp_sessions) {
+    if (pair.second->connection_id == connection_id) {
+      pair.second->orphaned = true;
+      pair.second->orphaned_at = now;
+      pair.second->connection_id.clear();
+    }
+  }
+}
+
+void RedactorServer::PumpSessions()
+{
+  std::lock_guard<std::mutex> lock(mtx);
+  if (lsp_service) lsp_service->Update();
+
+  auto now = std::chrono::steady_clock::now();
+  for (auto it = lsp_sessions.begin(); it != lsp_sessions.end(); ) {
+    auto grace_elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - it->second->orphaned_at).count();
+    if (it->second->orphaned && grace_elapsed >= kLspSessionGraceSeconds) {
+      Doctor::LogInfo("RedactorServer: lsp session %s past its grace period, closing", it->first.c_str());
+      it->second->client->SendCloseFile({it->second->path, ""});
+      it = lsp_sessions.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
 // ---- dispatch ----
 
-std::string RedactorServer::HandleJsonRpc(const std::string &raw_json)
+std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std::string &connection_id)
 {
   cJSON *req = cJSON_Parse(raw_json.c_str());
   if (!req) {
@@ -501,6 +676,11 @@ std::string RedactorServer::HandleJsonRpc(const std::string &raw_json)
   else if (method == "git.stage") result = GitStage(params_item, error);
   else if (method == "git.unstage") result = GitUnstage(params_item, error);
   else if (method == "git.commit") result = GitCommit(params_item, error);
+  else if (method == "lsp.open") result = LspOpen(params_item, connection_id, error);
+  else if (method == "lsp.change") result = LspChange(params_item, error);
+  else if (method == "lsp.close") result = LspClose(params_item, error);
+  else if (method == "lsp.diagnostics") result = LspDiagnostics(params_item, error);
+  else if (method == "lsp.attach") result = LspAttach(params_item, connection_id, error);
   else error = MakeError(-32601, "Method not found");
 
   if (error) cJSON_AddItemToObject(resp, "error", error);

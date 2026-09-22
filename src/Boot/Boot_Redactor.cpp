@@ -165,8 +165,11 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 {
   BootState *state = (BootState*)appstate;
   if (state->serve_mode) {
-    // The WebSocket server runs on ixwebsocket's own thread(s) (see
-    // RedactorServer::Start); this loop just idles and watches for Stop().
+    // The WebSocket server itself runs on ixwebsocket's own thread(s) (see
+    // RedactorServer::Start); this loop drains LSP responses/diagnostics
+    // and sweeps timed-out lsp.* sessions (RedactorServer::PumpSessions),
+    // then idles until the next tick.
+    state->server->PumpSessions();
     SDL_Delay(50);
     return state->server->running ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
   }

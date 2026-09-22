@@ -24,7 +24,9 @@ static const char *_COMPLETION_KINDS[] = {
   "Constant", "Struct", "Event", "Operator", "TypeParameter", NULL
 };
 
-static inline
+// Declared in LspClient.hpp (not static): RedactorServer reuses this to
+// build the same file:// URI form LSP diagnostics come back tagged with,
+// rather than re-deriving the Windows file:/// quirk a second time.
 std::string NormalizePath(std::string_view path)
 {
   std::string path_str = FS::ResolveVirtualPath(path);
@@ -68,7 +70,6 @@ std::string _DecodePercent(const std::string &input)
   return result;
 }
 
-static inline
 std::string UriToPath(std::string_view uri)
 {
   if (uri.rfind("file://", 0) == 0) {

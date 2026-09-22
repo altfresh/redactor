@@ -32,3 +32,19 @@ auto LspService::GetClient(const std::string &path) -> LspClient*
 
   return nullptr;
 }
+
+auto DefaultLspLaunches() -> std::vector<LspLaunch>
+{
+  return {
+    {"clangd",
+      {{".c", "c"}, {".cpp", "cpp"}, {".h", "cpp"}, {".hpp", "cpp"}, {".cxx", "cpp"}, {".cc", "cpp"}},
+      {"clangd"}},
+    {"vtsls",
+      {{".ts", "typescript"}, {".tsx", "typescriptreact"}, {".js", "javascript"}, {".jsx", "javascriptreact"}},
+#ifdef _WIN32
+      {"cmd", "/C", "vtsls", "--stdio"}},
+#else
+      {"vtsls", "--stdio"}},
+#endif
+  };
+}

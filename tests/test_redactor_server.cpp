@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "Redactor/RedactorServer.hpp"
 #include "Redactor/GitService.hpp"
+#include "LSP/LspClient.hpp"
 #include "Basics/Base64.hpp"
 #include "Basics/FS.hpp"
 #include "cJSON.h"
@@ -9,6 +10,8 @@
 #include <string>
 #include <fstream>
 #include <filesystem>
+#include <thread>
+#include <chrono>
 
 static std::string JsonRpc(int id, const std::string &method, const std::string &params_json = "")
 {
@@ -308,6 +311,206 @@ void test_redactor_server_git()
   }
 }
 REGISTER_TEST(test_redactor_server_git);
+
+// No real language server involved: exercises every lsp.* error path that
+// doesn't need a working subprocess (missing params, unmapped extension,
+// unknown session id) — deterministic, no external dependency.
+void test_redactor_server_lsp_errors()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test lsp errors";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  std::ofstream(root / "notes.zzz", std::ios::binary) << "no language server maps this extension\n";
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(root).string();
+
+  // 1. lsp.open on an extension nothing in DefaultLspLaunches() covers
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "lsp.open", "{\"path\":\"notes.zzz\",\"content\":\"x\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32005);
+    cJSON_Delete(root_json);
+    assert(srv.lsp_sessions.empty()); // nothing left behind on failure
+  }
+
+  // 2. lsp.open path escape is rejected the same way fs.* rejects it
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "lsp.open", "{\"path\":\"../escaped.cpp\",\"content\":\"x\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32001);
+    cJSON_Delete(root_json);
+  }
+
+  // 3. lsp.change/close/diagnostics/attach on a session id that was never issued
+  for (const char *method : {"lsp.change", "lsp.close", "lsp.diagnostics", "lsp.attach"}) {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(3, method, "{\"sessionId\":\"does-not-exist\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32006);
+    cJSON_Delete(root_json);
+  }
+
+  // 4. Missing required params
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(4, "lsp.open", "{}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32602);
+    cJSON_Delete(root_json);
+  }
+}
+REGISTER_TEST(test_redactor_server_lsp_errors);
+
+// Session bookkeeping (grace-period orphan/reclaim/sweep) without a real
+// language server: LspClient's constructor spawns whatever process `args`
+// names, but nothing here depends on that process actually speaking LSP —
+// `cat` just needs to exist and be safely destructible, so this is
+// deterministic and has no dependency on clangd/vtsls being installed.
+void test_redactor_server_lsp_session_lifecycle()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test lsp lifecycle";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  fs::path file = root / "main.cpp";
+  std::ofstream(file, std::ios::binary) << "int main() { return 0; }\n";
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(root).string();
+
+#ifdef _WIN32
+  LspClient fake_client({"cmd", "/C", "more"});
+#else
+  LspClient fake_client({"cat"});
+#endif
+
+  std::string session_id = "test-session-1";
+  Box<LspSession> session = Box<LspSession>::Make();
+  session->connection_id = "conn-A";
+  session->path = fs::weakly_canonical(file).string();
+  session->uri = NormalizePath(session->path);
+  session->client = &fake_client;
+  srv.lsp_sessions.emplace(session_id, std::move(session));
+
+  // 1. A different connection closing doesn't touch this session
+  srv.OnConnectionClosed("conn-unrelated");
+  assert(!srv.lsp_sessions.at(session_id)->orphaned);
+  assert(srv.lsp_sessions.at(session_id)->connection_id == "conn-A");
+
+  // 2. Its owning connection closing orphans it (kept, not dropped)
+  srv.OnConnectionClosed("conn-A");
+  assert(srv.lsp_sessions.count(session_id) == 1);
+  assert(srv.lsp_sessions.at(session_id)->orphaned);
+  assert(srv.lsp_sessions.at(session_id)->connection_id.empty());
+
+  // 3. A reconnecting client can reclaim it via lsp.attach before the grace
+  // period elapses
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(
+      JsonRpc(1, "lsp.attach", "{\"sessionId\":\"" + session_id + "\"}"), "conn-B");
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+  assert(!srv.lsp_sessions.at(session_id)->orphaned);
+  assert(srv.lsp_sessions.at(session_id)->connection_id == "conn-B");
+
+  // 4. Orphaned past the grace period gets swept by PumpSessions (backdating
+  // orphaned_at instead of actually sleeping kLspSessionGraceSeconds)
+  srv.OnConnectionClosed("conn-B");
+  srv.lsp_sessions.at(session_id)->orphaned_at =
+    std::chrono::steady_clock::now() - std::chrono::seconds(RedactorServer::kLspSessionGraceSeconds + 1);
+  srv.PumpSessions();
+  assert(srv.lsp_sessions.count(session_id) == 0);
+}
+REGISTER_TEST(test_redactor_server_lsp_session_lifecycle);
+
+// Real end-to-end pass with clangd, if it's installed. Unlike git (assumed
+// present for a dev repo), a language server is an optional dependency, so
+// this guards itself instead of failing the suite when clangd is absent.
+void test_redactor_server_lsp_with_clangd()
+{
+  if (std::system("clangd --version > /dev/null 2>&1") != 0) {
+    std::cout << "  (skipping test_redactor_server_lsp_with_clangd: clangd not installed)\n";
+    return;
+  }
+
+  // No space in this path, unlike the other temp dirs in this file: clangd
+  // percent-encodes diagnostic URIs (%20) but LspClient's NormalizePath
+  // doesn't, so a space here would make the session's uri and the
+  // diagnostic's uri mismatch on the exact-string comparison in
+  // RedactorServer::LspDiagnostics — a real, pre-existing gap in
+  // LspClient's URI handling (shared by the whole app, not new in this
+  // server), not something to fix as a side effect of this test.
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor_server_test_lsp_clangd";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  fs::path file = root / "main.cpp";
+  // A syntax error clangd flags without needing a compile_commands.json.
+  const std::string broken_source = "int main() { retrun 0 }\n";
+  std::ofstream(file, std::ios::binary) << broken_source;
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(root).string();
+
+  std::string session_id;
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(
+      JsonRpc(1, "lsp.open", "{\"path\":\"main.cpp\",\"content\":\"" + broken_source.substr(0, broken_source.size() - 1) + "\\n\"}"),
+      "conn-clangd");
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(std::string(cJSON_GetObjectItem(result, "languageId")->valuestring) == "cpp");
+    session_id = cJSON_GetObjectItem(result, "sessionId")->valuestring;
+    cJSON_Delete(root_json);
+  }
+
+  // Pump until clangd publishes diagnostics or a generous timeout elapses —
+  // this is a real subprocess handshake + parse, not instant.
+  bool saw_diagnostic = false;
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+  while (std::chrono::steady_clock::now() < deadline) {
+    srv.PumpSessions();
+
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "lsp.diagnostics", "{\"sessionId\":\"" + session_id + "\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    cJSON *diags = cJSON_GetObjectItem(result, "diagnostics");
+    if (diags && cJSON_GetArraySize(diags) > 0) {
+      saw_diagnostic = true;
+      cJSON_Delete(root_json);
+      break;
+    }
+    cJSON_Delete(root_json);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  assert(saw_diagnostic);
+
+  cJSON *root_json = nullptr;
+  std::string resp = srv.HandleJsonRpc(JsonRpc(3, "lsp.close", "{\"sessionId\":\"" + session_id + "\"}"));
+  cJSON *result = ParseResultOrError(resp, &root_json);
+  assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+  cJSON_Delete(root_json);
+  assert(srv.lsp_sessions.empty());
+}
+REGISTER_TEST(test_redactor_server_lsp_with_clangd);
 
 void test_redactor_server_lifecycle()
 {

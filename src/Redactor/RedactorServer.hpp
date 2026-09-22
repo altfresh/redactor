@@ -1,9 +1,12 @@
 #pragma once
 
 #include "Basics/Box.hpp"
+#include "LSP/LspService.hpp"
 #include <string>
 #include <mutex>
 #include <optional>
+#include <unordered_map>
+#include <chrono>
 
 #if !defined(REDACTOR_WEB)
 namespace ix {
@@ -12,6 +15,23 @@ namespace ix {
 #endif
 
 struct cJSON;
+
+// One textDocument this connection has open on a language server. Unlike
+// fs.*/git.* (stateless, doc §4), lsp.* sessions wrap a real subprocess
+// (via LspService, shared across sessions by language) and get the
+// grace-period keep-alive the design doc calls for: a session outlives its
+// owning connection for kLspSessionGraceSeconds so a tab reload doesn't
+// force a full re-open (and re-index, for something like clangd) — see
+// RedactorServer::PumpSessions.
+struct LspSession
+{
+  std::string connection_id; // "" while orphaned and unclaimed
+  std::string path;          // resolved, workspace-validated path
+  std::string uri;           // NormalizePath(path) — how diagnostics come tagged
+  LspClient *client = nullptr; // owned by lsp_service, not by this session
+  bool orphaned = false;
+  std::chrono::steady_clock::time_point orphaned_at;
+};
 
 // See doc/server-prd.md. Lets the WASM/browser build reach the real
 // filesystem and git on the machine `redactor --serve` runs on: a
@@ -39,6 +59,13 @@ struct RedactorServer
 #endif
   mutable std::mutex mtx;
 
+  // M2: lsp.*. lsp_service is created lazily on first lsp.open (a serve
+  // instance that only ever gets fs.*/git.* traffic shouldn't pay to spawn
+  // anything). Guarded by mtx, same as lsp_sessions.
+  Box<LspService> lsp_service;
+  std::unordered_map<std::string, Box<LspSession>> lsp_sessions;
+  static constexpr int kLspSessionGraceSeconds = 45;
+
   RedactorServer();
   ~RedactorServer();
 
@@ -54,7 +81,19 @@ struct RedactorServer
   // response ("" for a notification, which per spec gets no response).
   // Exposed directly (not just via the socket) so it's unit-testable
   // without a real connection, same as ClaudeBridge::HandleJsonRpc.
-  std::string HandleJsonRpc(const std::string &raw_json);
+  // connection_id scopes lsp.* session ownership (see LspSession); fs.*/
+  // git.* ignore it entirely, so tests that don't care can omit it.
+  std::string HandleJsonRpc(const std::string &raw_json, const std::string &connection_id = "");
+
+  // Call regularly (e.g. once per boot-loop tick) regardless of socket
+  // traffic: drains LspClient's response/diagnostics queues (LspService::
+  // Update) and sweeps lsp.* sessions that have sat orphaned past the
+  // grace period (SendCloseFile + erase).
+  void PumpSessions();
+
+  // A WS connection dropped: its lsp.* sessions start their grace-period
+  // countdown instead of closing immediately (see LspSession).
+  void OnConnectionClosed(const std::string &connection_id);
 
   // Resolves a client-supplied path against workspace_dir and confirms the
   // result doesn't escape it (.. traversal, symlink escape, or an absolute
@@ -85,4 +124,11 @@ private:
   cJSON *GitStage(cJSON *params, cJSON *&error_out);
   cJSON *GitUnstage(cJSON *params, cJSON *&error_out);
   cJSON *GitCommit(cJSON *params, cJSON *&error_out);
+
+  // lsp.*
+  cJSON *LspOpen(cJSON *params, const std::string &connection_id, cJSON *&error_out);
+  cJSON *LspChange(cJSON *params, cJSON *&error_out);
+  cJSON *LspClose(cJSON *params, cJSON *&error_out);
+  cJSON *LspDiagnostics(cJSON *params, cJSON *&error_out);
+  cJSON *LspAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out);
 };

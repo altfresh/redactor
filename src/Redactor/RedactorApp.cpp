@@ -72,18 +72,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
 
   // Initialize LSP service
-  this->lsp_service = new LspService({
-    {"clangd",
-      {{".c", "c"}, {".cpp", "cpp"}, {".h", "cpp"}, {".hpp", "cpp"}, {".cxx", "cpp"}, {".cc", "cpp"}},
-      {"clangd"}},
-    {"vtsls",
-      {{".ts", "typescript"}, {".tsx", "typescriptreact"}, {".js", "javascript"}, {".jsx", "javascriptreact"}},
-  #ifdef _WIN32
-      {"cmd", "/C", "vtsls", "--stdio"}},
-  #else
-      {"vtsls", "--stdio"}},
-  #endif
-  });
+  this->lsp_service = new LspService(DefaultLspLaunches());
 
   // Register built-in language extensions
   RegisterTreeSitterExtensions(this->ext_registry);
