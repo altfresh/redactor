@@ -24,6 +24,37 @@ static const char *_COMPLETION_KINDS[] = {
   "Constant", "Struct", "Event", "Operator", "TypeParameter", NULL
 };
 
+// Percent-encodes everything outside RFC 3986's unreserved set, except '/'
+// (kept as the path separator) and ':' (kept literal for a Windows drive
+// letter, e.g. "C:") — matching what real LSP servers send back in
+// publishDiagnostics URIs. Without this, a path containing a space (or
+// any other character needing escaping) round-tripped as literal bytes,
+// so NormalizePath's own output never matched a server's own URIs for
+// that file — a real, previously-unnoticed bug: nothing compared a
+// request URI against a *response* URI byte-for-byte until RedactorServer
+// (LspClient's own request/response matching goes by id, not by URI
+// equality — see JsonRpc.hpp's pending-id table).
+static inline
+std::string _EncodePercent(const std::string &input)
+{
+  static const char *hex = "0123456789ABCDEF";
+  std::string result;
+  result.reserve(input.size());
+  for (unsigned char c : input) {
+    bool is_safe =
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+      c == '-' || c == '.' || c == '_' || c == '~' || c == '/' || c == ':';
+    if (is_safe) {
+      result += (char)c;
+    } else {
+      result += '%';
+      result += hex[(c >> 4) & 0xF];
+      result += hex[c & 0xF];
+    }
+  }
+  return result;
+}
+
 // Declared in LspClient.hpp (not static): RedactorServer reuses this to
 // build the same file:// URI form LSP diagnostics come back tagged with,
 // rather than re-deriving the Windows file:/// quirk a second time.
@@ -36,6 +67,7 @@ std::string NormalizePath(std::string_view path)
       c = '/';
     }
   }
+  path_str = _EncodePercent(path_str);
 #ifdef _WIN32
   /* ugh, this stupid shit */
   return "file:///"+path_str;

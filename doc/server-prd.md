@@ -50,13 +50,16 @@ Small shared-code cleanups along the way, not scoped to serve-mode alone:
   diagnostics-URI filtering reuses the same platform-specific logic
   (Windows' `file:///`) instead of a second copy.
 
-**Discovered, not fixed**: `NormalizePath` doesn't percent-encode (spaces,
-etc.), but clangd's own diagnostic URIs are properly percent-encoded, so a
-workspace path containing a space would make `lsp.diagnostics`'s exact-
-string URI match silently miss everything. Existing bug in shared
-LSP code, predates this server, not introduced by it — worth its own fix,
-deliberately not folded into this change (found via a test that happened
-to use a temp dir with a space; the test now avoids one).
+**Fixed**: `NormalizePath` now percent-encodes (`LspClient.cpp`'s
+`_EncodePercent`, RFC 3986 unreserved set plus `/` and `:` kept literal),
+matching what clangd's own diagnostic URIs already came back as. Shared
+LSP code, not server-specific, so every caller benefits, not just
+`lsp.diagnostics`. Regression-tested two ways: `tests/test_lsp.cpp`'s
+`test_lsp_normalize_path_percent_encoding` checks the encode/decode round
+trip directly (no external dependency), and
+`test_redactor_server_lsp_with_clangd`'s temp dir now deliberately has a
+space again — the exact shape that exposed the bug — instead of avoiding
+one.
 
 **M3** (`dap.*`, `term.*`): also in `RedactorServer`.
 

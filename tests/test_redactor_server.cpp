@@ -449,15 +449,14 @@ void test_redactor_server_lsp_with_clangd()
     return;
   }
 
-  // No space in this path, unlike the other temp dirs in this file: clangd
-  // percent-encodes diagnostic URIs (%20) but LspClient's NormalizePath
-  // doesn't, so a space here would make the session's uri and the
-  // diagnostic's uri mismatch on the exact-string comparison in
-  // RedactorServer::LspDiagnostics — a real, pre-existing gap in
-  // LspClient's URI handling (shared by the whole app, not new in this
-  // server), not something to fix as a side effect of this test.
+  // Deliberately has a space: clangd percent-encodes diagnostic URIs
+  // (%20) and, since NormalizePath now does too (see LspClient.cpp's
+  // _EncodePercent), the session's uri and the diagnostic's uri should
+  // match byte-for-byte on RedactorServer::LspDiagnostics's exact-string
+  // comparison. This is the exact path shape that exposed the bug before
+  // the fix — kept this way on purpose so a regression here fails loudly.
   namespace fs = std::filesystem;
-  fs::path root = fs::temp_directory_path() / "redactor_server_test_lsp_clangd";
+  fs::path root = fs::temp_directory_path() / "redactor server test lsp clangd";
   fs::remove_all(root);
   fs::create_directories(root);
   fs::path file = root / "main.cpp";
