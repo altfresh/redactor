@@ -77,6 +77,38 @@ void test_diff()
   assert(text_lines.size() == diff_buf.lines.size());
   assert(text_lines[0].style == TextLine::Style::FILE);
 
+  // 5a. Every non-empty line's segment must be a same-line span covering the
+  // whole line. Minimap.cpp (and any other segment consumer that reads
+  // .column without checking .line, which is most of them — Buffer::GetRange
+  // via TxtDrawSeg is the one exception) reads seg.range.{from,to}.column
+  // directly; a range built from Buffer::GetLineRange (whose "to" cursor is
+  // column 0 of the *next* line) silently collapses to an empty, skipped
+  // span everywhere but that one multi-line-aware caller — which is exactly
+  // how the minimap went blank for .diff tabs while the editor's own text
+  // still rendered fine.
+  auto AssertSegmentsCoverLines = [](Buffer &buf, const std::vector<TextLine> &lns) {
+    for (I32 l = 0; l < (I32)lns.size(); l++) {
+      I32 line_len = buf.LineLength(l);
+      for (auto &seg : lns[l].segments) {
+        assert(seg.range.from.line == l);
+        assert(seg.range.to.line == l);
+        if (line_len > 0) {
+          assert(seg.range.from.column == 0);
+          assert(seg.range.to.column == line_len);
+        }
+      }
+    }
+  };
+  AssertSegmentsCoverLines(diff_buf, text_lines);
+
+  // 5b. Same check for DiffVisualizeRaw (used for commit/file diffs, not
+  // just DiffVisualize's parsed-hunk path) — it built its segments the same
+  // now-fixed way.
+  auto [raw_buf, raw_lines] = DiffVisualizeRaw(git_patch);
+  assert(raw_buf.lines.size() > 0);
+  assert(raw_lines.size() == raw_buf.lines.size());
+  AssertSegmentsCoverLines(raw_buf, raw_lines);
+
   // 6. Test identical inputs produce empty diff
   std::string same = "line1\nline2\n";
   std::string empty_unified = DiffComputeUnified(same, same);

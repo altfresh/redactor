@@ -17,7 +17,13 @@ auto DiffVisualize(DiffParsed &diff) -> std::pair<Buffer, std::vector<TextLine>>
 
   UZ line=0;
   auto put = [&](TextLine::Style s){
-    auto lr = buf.GetLineRange(line++);
+    // GetLineRangeInside, not GetLineRange: a TextSeg is read as a same-line
+    // column span (by callers like Minimap.cpp, which only look at
+    // .column), and GetLineRange's "to" cursor is column 0 of the *next*
+    // line — that reads as an empty span and gets skipped everywhere but
+    // TxtDrawSeg (which calls Buffer::GetRange, multi-line-aware, so the
+    // main editor view never showed this).
+    auto lr = buf.GetLineRangeInside(line++);
     lines.push_back({.style=s, .segments={TextSeg{.range=lr, .color=0xFFFFFFFF}}});
   };
 
@@ -37,7 +43,7 @@ auto DiffVisualize(DiffParsed &diff) -> std::pair<Buffer, std::vector<TextLine>>
   }
 
   while (lines.size() < buf.lines.size()) {
-    auto lr = buf.GetLineRange(line++);
+    auto lr = buf.GetLineRangeInside(line++);
     lines.push_back({.style=TextLine::Style::DEFAULT, .segments={TextSeg{.range=lr, .color=0xFFFFFFFF}}});
   }
 
@@ -68,13 +74,13 @@ auto DiffVisualizeRaw(std::string_view diff) -> std::pair<Buffer, std::vector<Te
       style = TextLine::Style::REMOVED;
     }
     
-    auto lr = buf.GetLineRange(line_idx++);
+    auto lr = buf.GetLineRangeInside(line_idx++);
     lines.push_back({.style=style, .segments={TextSeg{.range=lr, .color=0xFFFFFFFF}}});
-    
+
     start = end + 1;
   }
   while (lines.size() < buf.lines.size()) {
-    auto lr = buf.GetLineRange(line_idx++);
+    auto lr = buf.GetLineRangeInside(line_idx++);
     lines.push_back({.style=TextLine::Style::DEFAULT, .segments={TextSeg{.range=lr, .color=0xFFFFFFFF}}});
   }
   return {std::move(buf), lines};
