@@ -453,7 +453,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .id = "merge.acceptCurrent",
     .title = "Merge: Accept Current Change",
     .category = "Git",
-    .default_shortcut = "",
+    .default_shortcut = "Ctrl+Alt+1",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && editor->ResolveConflictAtCursor(Editor::ConflictResolution::OURS);
@@ -468,7 +468,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .id = "merge.acceptIncoming",
     .title = "Merge: Accept Incoming Change",
     .category = "Git",
-    .default_shortcut = "",
+    .default_shortcut = "Ctrl+Alt+2",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && editor->ResolveConflictAtCursor(Editor::ConflictResolution::THEIRS);
@@ -483,7 +483,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .id = "merge.acceptBoth",
     .title = "Merge: Accept Both Changes",
     .category = "Git",
-    .default_shortcut = "",
+    .default_shortcut = "Ctrl+Alt+3",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && editor->ResolveConflictAtCursor(Editor::ConflictResolution::BOTH);
@@ -498,7 +498,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .id = "merge.nextConflict",
     .title = "Merge: Next Conflict",
     .category = "Git",
-    .default_shortcut = "",
+    .default_shortcut = "F7",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && editor->JumpToConflict(true);
@@ -513,7 +513,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .id = "merge.previousConflict",
     .title = "Merge: Previous Conflict",
     .category = "Git",
-    .default_shortcut = "",
+    .default_shortcut = "Shift+F7",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && editor->JumpToConflict(false);
