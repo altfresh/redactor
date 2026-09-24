@@ -1883,7 +1883,10 @@ bool Editor::ResolveConflictAtCursor(ConflictResolution resolution)
 
   std::string replacement;
   if (resolution == ConflictResolution::OURS || resolution == ConflictResolution::BOTH) {
-    BufferRange ours = buffer.SanitizeRange({ {blk->start_line + 1, 0}, {blk->sep_line, 0} });
+    // OursEnd() stops before the "|||||||" base section on a diff3-styled
+    // block, instead of pulling the common-ancestor text in as if it were
+    // ours.
+    BufferRange ours = buffer.SanitizeRange({ {blk->start_line + 1, 0}, {blk->OursEnd(), 0} });
     replacement += buffer.GetRange(ours);
   }
   if (resolution == ConflictResolution::THEIRS || resolution == ConflictResolution::BOTH) {

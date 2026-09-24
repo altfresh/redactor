@@ -331,10 +331,12 @@ void test_merge_conflict_detection()
   auto blocks = DetectConflictBlocks(buf);
   assert(blocks.size() == 1);
   assert(blocks[0].start_line == 1);
+  assert(blocks[0].base_marker_line == -1); // not a diff3 block
   assert(blocks[0].sep_line == 3);
   assert(blocks[0].end_line == 5);
   assert(blocks[0].ours_label == "HEAD");
   assert(blocks[0].theirs_label == "feature");
+  assert(blocks[0].OursEnd() == blocks[0].sep_line);
   assert(blocks[0].Contains(1));
   assert(blocks[0].Contains(3));
   assert(blocks[0].Contains(5));
@@ -368,5 +370,26 @@ void test_merge_conflict_detection()
   assert(nested_blocks.size() == 1);
   assert(nested_blocks[0].start_line == 2);
   assert(nested_blocks[0].ours_label == "second");
+
+  // 6. diff3-style block ("|||||||" introduces the common-ancestor section
+  // between "ours" and "======="); OursEnd() stops before it rather than
+  // at sep_line.
+  Buffer diff3;
+  diff3.Insert({}, "before\n<<<<<<< HEAD\nours line\n||||||| merged common ancestors\nbase line\n=======\ntheirs line\n>>>>>>> feature\nafter\n");
+  auto diff3_blocks = DetectConflictBlocks(diff3);
+  assert(diff3_blocks.size() == 1);
+  assert(diff3_blocks[0].start_line == 1);
+  assert(diff3_blocks[0].base_marker_line == 3);
+  assert(diff3_blocks[0].sep_line == 5);
+  assert(diff3_blocks[0].end_line == 7);
+  assert(diff3_blocks[0].OursEnd() == 3);
+  assert(diff3_blocks[0].ours_label == "HEAD");
+  assert(diff3_blocks[0].theirs_label == "feature");
+
+  // 7. A "|||||||" line seen before any "<<<<<<<" has opened a block is
+  // just ordinary text, not a base marker.
+  Buffer stray_base;
+  stray_base.Insert({}, "||||||| not a conflict\njust text\n");
+  assert(DetectConflictBlocks(stray_base).empty());
 }
 REGISTER_TEST(test_merge_conflict_detection);

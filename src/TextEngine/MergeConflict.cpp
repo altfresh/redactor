@@ -1,6 +1,7 @@
 #include "MergeConflict.hpp"
 
 static const std::string_view kOursMarker   = "<<<<<<< ";
+static const std::string_view kBaseMarker   = "||||||| ";
 static const std::string_view kSepMarker    = "=======";
 static const std::string_view kTheirsMarker = ">>>>>>> ";
 
@@ -40,6 +41,15 @@ auto DetectConflictBlocks(const Buffer &buf) -> std::vector<ConflictBlock>
       cur.start_line = l;
       cur.ours_label = LabelAfter(text, kOursMarker);
       state = State::SEEK_SEP;
+      continue;
+    }
+
+    // diff3 style (merge.conflictStyle=diff3) inserts the common ancestor's
+    // text between "ours" and "=======", introduced by its own "|||||||"
+    // marker. Only the first one counts — a stray look-alike line inside
+    // the base content itself shouldn't be mistaken for it.
+    if (state == State::SEEK_SEP && cur.base_marker_line < 0 && StartsWithMarker(text, kBaseMarker)) {
+      cur.base_marker_line = l;
       continue;
     }
 
