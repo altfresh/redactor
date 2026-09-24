@@ -1056,8 +1056,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         return empty_lines;
       }();
       const auto *diffs = !editor->is_diff ? &editor->gutter_diffs : nullptr;
+      const auto *conflicts = !editor->is_diff ? &editor->conflict_blocks : nullptr;
       DrawMinimap(gfx, obj->rect, editor->buffer, segments,
-                  editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs);
+                  editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs, conflicts);
       }
     }
     if (window.layout.show_term && obj->element->id == "terminal_wrapper") {
@@ -1808,6 +1809,25 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_D && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
     this->app->commands.Execute("workbench.action.debug.openSidebar", cmd_ctx);
+  }
+
+  // Merge Conflict Shortcuts
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F7) {
+    if (event.key.mod & SDL_KMOD_SHIFT) {
+      this->app->commands.Execute("merge.previousConflict", cmd_ctx);
+    } else {
+      this->app->commands.Execute("merge.nextConflict", cmd_ctx);
+    }
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_ALT)) {
+    if (event.key.key == SDLK_1) {
+      this->app->commands.Execute("merge.acceptCurrent", cmd_ctx);
+    } else if (event.key.key == SDLK_2) {
+      this->app->commands.Execute("merge.acceptIncoming", cmd_ctx);
+    } else if (event.key.key == SDLK_3) {
+      this->app->commands.Execute("merge.acceptBoth", cmd_ctx);
+    }
   }
 
   // SQLite Shortcuts

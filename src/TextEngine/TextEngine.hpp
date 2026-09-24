@@ -95,6 +95,9 @@ struct TextViewInfo
   const std::vector<FoldRange> *fold_ranges  = nullptr;
   const std::set<I32>          *folded_lines = nullptr;
 
+  // Merge conflict markers — nullptr when not used
+  const std::vector<struct ConflictBlock> *conflict_blocks = nullptr;
+
   // LLM Ghost Text Completion
   std::string_view ghost_text = "";
   BufferCurs       ghost_cursor = {0, 0};

@@ -1,5 +1,6 @@
 #include "Minimap.hpp"
 #include "Basics/Math.hpp"
+#include "TextEngine/MergeConflict.hpp"
 #include <cmath>
 
 #define MINIMAP_LINE_HEIGHT 2.0f
@@ -11,6 +12,17 @@ static Rgba WithAlpha(Rgba color, U8 alpha)
   return (color & 0xFFFFFF00) | alpha;
 }
 
+// Mirrors TextEngine.cpp's IsConflictLine: true if `line` falls inside a
+// merge conflict marker block, markers included.
+static bool IsConflictLine(const std::vector<ConflictBlock> *conflict_blocks, I32 line)
+{
+  if (!conflict_blocks) return false;
+  for (const auto &blk : *conflict_blocks) {
+    if (blk.Contains(line)) return true;
+  }
+  return false;
+}
+
 void DrawMinimap(
   GfxBuilder &gfx,
   Rect minimap_rect,
@@ -20,7 +32,8 @@ void DrawMinimap(
   F32 content_height,
   F32 viewport_height,
   const HighlightScopes &hl,
-  const std::vector<GutterDiffKind> *gutter_diffs)
+  const std::vector<GutterDiffKind> *gutter_diffs,
+  const std::vector<ConflictBlock> *conflict_blocks)
 {
   Rgba bg_color = hl.GetOr(hl.Map("editor.background"), {0x222222FF}).color;
   gfx.AddRect(bg_color, minimap_rect);
@@ -53,8 +66,11 @@ void DrawMinimap(
   for (I32 i = first_line; i <= last_line; i++) {
     F32 line_y = minimap_rect.y + (i - first_line) * MINIMAP_LINE_HEIGHT + offset_y;
 
-    // Draw git diff marker on minimap left edge
-    if (gutter_diffs && i >= 0 && i < (I32)gutter_diffs->size()) {
+    // Draw git diff marker on minimap left edge (conflict markers take
+    // priority — see TextEngine.cpp's gutter rendering for why).
+    if (IsConflictLine(conflict_blocks, i)) {
+      gfx.AddRect(0xFFA500FF, {minimap_rect.x, line_y, 2.0f, MINIMAP_LINE_HEIGHT});
+    } else if (gutter_diffs && i >= 0 && i < (I32)gutter_diffs->size()) {
       GutterDiffKind kind = (*gutter_diffs)[i];
       if (kind == GutterDiffKind::ADDED) {
         gfx.AddRect(0x28A745FF, {minimap_rect.x, line_y, 2.0f, MINIMAP_LINE_HEIGHT});

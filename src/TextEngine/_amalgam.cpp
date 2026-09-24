@@ -13,4 +13,5 @@
 #include "TxtActionLog.cpp"
 #include "Minimap.cpp"
 #include "FoldDetector.cpp"
+#include "MergeConflict.cpp"
 #include "VimEngine.cpp"

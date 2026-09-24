@@ -1,5 +1,6 @@
 #include "TextEngine.hpp"
 #include "TextEngine/MdTableParser.hpp"
+#include "TextEngine/MergeConflict.hpp"
 #include "LSP/LspClient.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
@@ -74,6 +75,19 @@ static bool IsFoldStart(const TextViewInfo &info, I32 line)
   if (!info.fold_ranges) return false;
   for (const auto &fr : *info.fold_ranges) {
     if (fr.start_line == line) return true;
+  }
+  return false;
+}
+
+// Returns true if `line` falls inside a merge conflict marker block (markers
+// included), so the gutter can flag it regardless of the git-diff-vs-HEAD
+// gutter_diffs strip, which a conflicted file's contents would otherwise
+// just paint as one big MODIFIED block.
+static bool IsConflictLine(const TextViewInfo &info, I32 line)
+{
+  if (!info.conflict_blocks) return false;
+  for (const auto &blk : *info.conflict_blocks) {
+    if (blk.Contains(line)) return true;
   }
   return false;
 }
@@ -643,8 +657,13 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         }
       }
 
-      // Draw git diff change indicator in gutter
-      if (this->gutter_diffs && l >= 0 && l < (I32)this->gutter_diffs->size()) {
+      // Draw git diff change indicator in gutter (conflict markers take
+      // priority — a conflicted file reads as solidly MODIFIED against
+      // HEAD, so that strip alone wouldn't help find the actual blocks).
+      if (IsConflictLine(*this, l)) {
+        F32 strip_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
+        gfx.AddRect(0xFFA500FF, {strip_x, y, 3.0f, h});
+      } else if (this->gutter_diffs && l >= 0 && l < (I32)this->gutter_diffs->size()) {
         GutterDiffKind kind = (*this->gutter_diffs)[l];
         F32 strip_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
         F32 strip_w = 3.0f;
@@ -687,8 +706,12 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
         DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
 
-        // Draw git diff change indicator in gutter
-        if (this->gutter_diffs && row.logical_line >= 0 && row.logical_line < (I32)this->gutter_diffs->size()) {
+        // Draw git diff change indicator in gutter (conflict markers take
+        // priority, see the non-wrapped branch above for why).
+        if (IsConflictLine(*this, row.logical_line)) {
+          F32 strip_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
+          gfx.AddRect(0xFFA500FF, {strip_x, y, 3.0f, h});
+        } else if (this->gutter_diffs && row.logical_line >= 0 && row.logical_line < (I32)this->gutter_diffs->size()) {
           GutterDiffKind kind = (*this->gutter_diffs)[row.logical_line];
           F32 strip_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
           F32 strip_w = 3.0f;
