@@ -1,6 +1,8 @@
 #include "test_common.hpp"
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "TextEngine/MergeConflict.hpp"
 #include "Redactor/GitService.hpp"
 #include <cassert>
 #include <cstdlib>
@@ -333,3 +335,81 @@ void test_git_service_hostile_input()
   fs::remove_all(repo);
 }
 REGISTER_TEST(test_git_service_hostile_input);
+
+// git status --porcelain's unmerged codes (UU/AA/DD/AU/UA/DU/UD) used to fall
+// through to plain MODIFIED. GetStatus must report CONFLICTED instead, and
+// the markers git actually leaves in the working tree must be exactly what
+// MergeConflict.hpp's parser expects.
+void test_git_conflict_status()
+{
+  namespace fs = std::filesystem;
+  fs::path repo = fs::temp_directory_path() / "redactor git test conflict";
+  fs::remove_all(repo);
+  fs::create_directories(repo);
+#ifdef _WIN32
+  const char *discard_output = " >nul 2>&1";
+#else
+  const char *discard_output = " >/dev/null 2>&1";
+#endif
+  auto sh = [&](const std::string &args) {
+    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
+    assert(rc == 0);
+  };
+  auto sh_allow_fail = [&](const std::string &args) {
+    return std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
+  };
+  auto write = [&](const std::string &rel, const std::string &content) {
+    std::ofstream(repo / rel, std::ios::binary) << content;
+  };
+  auto read = [&](const std::string &rel) {
+    std::ifstream in(repo / rel, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+
+  sh("init -q -b main");
+  sh("config user.email test@example.com");
+  sh("config user.name Test");
+  sh("config commit.gpgsign false");
+
+  // A textbook "both modified" (UU) conflict: same line changed differently
+  // on two branches.
+  write("shared.txt", "one\ntwo\nthree\n");
+  sh("add shared.txt");
+  sh("commit -q -m base");
+
+  sh("checkout -q -b feature");
+  write("shared.txt", "one\nTWO-FROM-FEATURE\nthree\n");
+  sh("add shared.txt");
+  sh("commit -q -m feature-change");
+
+  sh("checkout -q main");
+  write("shared.txt", "one\nTWO-FROM-MAIN\nthree\n");
+  sh("add shared.txt");
+  sh("commit -q -m main-change");
+
+  int merge_rc = sh_allow_fail("merge -q feature");
+  assert(merge_rc != 0); // conflicting merge, so `git merge` exits non-zero
+
+  std::string root = repo.string();
+  auto status = GitService::GetStatus(root);
+
+  const GitFileStatus *conflicted = nullptr;
+  for (auto &st : status) {
+    if (st.path == "shared.txt") { conflicted = &st; break; }
+  }
+  assert(conflicted != nullptr);
+  assert(conflicted->state == GitFileStatus::State::CONFLICTED);
+
+  // The markers git actually wrote to the working tree are exactly what
+  // MergeConflict.hpp's DetectConflictBlocks expects.
+  std::string on_disk = read("shared.txt");
+  Buffer buf;
+  buf.Insert({}, on_disk);
+  auto blocks = DetectConflictBlocks(buf);
+  assert(blocks.size() == 1);
+  assert(blocks[0].theirs_label == "feature");
+
+  sh("merge --abort");
+  fs::remove_all(repo);
+}
+REGISTER_TEST(test_git_conflict_status);

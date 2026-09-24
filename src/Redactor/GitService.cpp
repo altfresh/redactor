@@ -164,6 +164,28 @@ auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileSta
       continue;
     }
 
+    // Unmerged (conflicted) entries: both columns come from the "us"/"them"
+    // alphabet (U/A/D) rather than the usual index/worktree split, e.g. "UU"
+    // (both modified), "AA" (both added), "DD" (both deleted), or one side
+    // unchanged ("AU", "UA", "DU", "UD"). Report these as a single
+    // CONFLICTED entry instead of running them through the staged/unstaged
+    // split below, which would otherwise read them as a plain modification.
+    static const std::pair<char, char> conflict_codes[] = {
+      {'U', 'U'}, {'A', 'A'}, {'D', 'D'}, {'A', 'U'}, {'U', 'A'}, {'D', 'U'}, {'U', 'D'}
+    };
+    bool is_conflict = false;
+    for (auto &[a, b] : conflict_codes) {
+      if (staged_code == a && unstaged_code == b) { is_conflict = true; break; }
+    }
+    if (is_conflict) {
+      GitFileStatus st;
+      st.path = path;
+      st.is_staged = false;
+      st.state = GitFileStatus::State::CONFLICTED;
+      result.push_back(st);
+      continue;
+    }
+
     // Staged status
     if (staged_code != ' ' && staged_code != '?' && staged_code != '!') {
       GitFileStatus st;

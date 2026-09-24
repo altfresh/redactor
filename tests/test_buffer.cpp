@@ -2,6 +2,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "TextEngine/DocDetect.hpp"
+#include "TextEngine/MergeConflict.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Basics/Utf8.hpp"
 #include <cassert>
@@ -321,3 +322,51 @@ void test_buffer_multiline_ops_and_perf()
   assert(buf.GetRange(buf.GetWholeRange()) == "");
 }
 REGISTER_TEST(test_buffer_multiline_ops_and_perf);
+
+void test_merge_conflict_detection()
+{
+  // 1. A single well-formed conflict block
+  Buffer buf;
+  buf.Insert({}, "line1\n<<<<<<< HEAD\nours line\n=======\ntheirs line\n>>>>>>> feature\nline2\n");
+  auto blocks = DetectConflictBlocks(buf);
+  assert(blocks.size() == 1);
+  assert(blocks[0].start_line == 1);
+  assert(blocks[0].sep_line == 3);
+  assert(blocks[0].end_line == 5);
+  assert(blocks[0].ours_label == "HEAD");
+  assert(blocks[0].theirs_label == "feature");
+  assert(blocks[0].Contains(1));
+  assert(blocks[0].Contains(3));
+  assert(blocks[0].Contains(5));
+  assert(!blocks[0].Contains(0));
+  assert(!blocks[0].Contains(6));
+
+  // 2. No markers at all
+  Buffer clean;
+  clean.Insert({}, "just\nsome\ntext\n");
+  assert(DetectConflictBlocks(clean).empty());
+
+  // 3. Two separate blocks in one file
+  Buffer two;
+  two.Insert({}, "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> br1\nmiddle\n<<<<<<< HEAD\nc\n=======\nd\n>>>>>>> br2\n");
+  auto two_blocks = DetectConflictBlocks(two);
+  assert(two_blocks.size() == 2);
+  assert(two_blocks[0].theirs_label == "br1");
+  assert(two_blocks[1].theirs_label == "br2");
+
+  // 4. Malformed: "<<<<<<<" with no matching "=======" / ">>>>>>>" before
+  // EOF is simply not reported, rather than producing a bogus block.
+  Buffer malformed;
+  malformed.Insert({}, "<<<<<<< HEAD\nours only, no end\n");
+  assert(DetectConflictBlocks(malformed).empty());
+
+  // 5. A stray "<<<<<<<" (re)starts scanning at the newest marker instead
+  // of nesting or getting confused.
+  Buffer nested;
+  nested.Insert({}, "<<<<<<< first\nstuff\n<<<<<<< second\nours\n=======\ntheirs\n>>>>>>> br\n");
+  auto nested_blocks = DetectConflictBlocks(nested);
+  assert(nested_blocks.size() == 1);
+  assert(nested_blocks[0].start_line == 2);
+  assert(nested_blocks[0].ours_label == "second");
+}
+REGISTER_TEST(test_merge_conflict_detection);

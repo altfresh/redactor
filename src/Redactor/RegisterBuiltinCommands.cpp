@@ -447,6 +447,83 @@ void RegisterBuiltinCommands(RedactorApp &app)
     }
   });
 
+  // Merge conflict resolution — operates on the conflict block containing
+  // the cursor in the active editor (see Editor::ResolveConflictAtCursor).
+  reg.Register({
+    .id = "merge.acceptCurrent",
+    .title = "Merge: Accept Current Change",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->ResolveConflictAtCursor(Editor::ConflictResolution::OURS);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && !editor->conflict_blocks.empty();
+    }
+  });
+
+  reg.Register({
+    .id = "merge.acceptIncoming",
+    .title = "Merge: Accept Incoming Change",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->ResolveConflictAtCursor(Editor::ConflictResolution::THEIRS);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && !editor->conflict_blocks.empty();
+    }
+  });
+
+  reg.Register({
+    .id = "merge.acceptBoth",
+    .title = "Merge: Accept Both Changes",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->ResolveConflictAtCursor(Editor::ConflictResolution::BOTH);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && !editor->conflict_blocks.empty();
+    }
+  });
+
+  reg.Register({
+    .id = "merge.nextConflict",
+    .title = "Merge: Next Conflict",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->JumpToConflict(true);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && !editor->conflict_blocks.empty();
+    }
+  });
+
+  reg.Register({
+    .id = "merge.previousConflict",
+    .title = "Merge: Previous Conflict",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->JumpToConflict(false);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && !editor->conflict_blocks.empty();
+    }
+  });
+
   reg.Register({
     .id = "workbench.action.searchInFiles",
     .title = "Search in Files",

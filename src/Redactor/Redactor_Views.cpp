@@ -584,10 +584,12 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             ui.BeginColumn();
               ui.SetDims(ui.DimProp(1), ui.DimAuto());
               for (auto &st : window.git.info.status_files) {
+                bool is_conflicted = st.state == GitFileStatus::State::CONFLICTED;
                 std::string row_id = "git_file_" + st.path + (st.is_staged ? "_staged" : "_unstaged");
                 bool stage_btn_clicked = false;
                 bool diff_btn_clicked = false;
                 bool revert_btn_clicked = false;
+                bool resolve_btn_clicked = false;
 
                 ui.BeginRow();
                   ui.SetID(row_id);
@@ -597,8 +599,9 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                   ui.SetPointerCursor();
                   bool row_clicked = ui.IsClicked();
 
-                  const char *prefix = st.is_staged ? "[S]" : "[U]";
-                  Rgba color = st.is_staged ? 0x88FF88FF : (st.state == GitFileStatus::State::UNTRACKED ? 0xFF8888FF : 0xFFFF88FF);
+                  const char *prefix = is_conflicted ? "[C]" : (st.is_staged ? "[S]" : "[U]");
+                  Rgba color = is_conflicted ? 0xFFA500FF :
+                    (st.is_staged ? 0x88FF88FF : (st.state == GitFileStatus::State::UNTRACKED ? 0xFF8888FF : 0xFFFF88FF));
                   ui.MediaText("font.ui", prefix, color);
                   ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
                   ui.MediaText("font.ui", st.path, 0xFFFFFFFF);
@@ -608,8 +611,14 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                     stage_btn_clicked = true;
                   }
                   ui.BeginRow(); ui.SetDims(ui.DimPx(4), ui.DimAuto()); ui.End();
-                  if (Button(ui, "Diff")) {
-                    diff_btn_clicked = true;
+                  if (is_conflicted) {
+                    if (Button(ui, "Resolve")) {
+                      resolve_btn_clicked = true;
+                    }
+                  } else {
+                    if (Button(ui, "Diff")) {
+                      diff_btn_clicked = true;
+                    }
                   }
                   ui.BeginRow(); ui.SetDims(ui.DimPx(4), ui.DimAuto()); ui.End();
                   if (Button(ui, "Revert")) {
@@ -639,6 +648,20 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                     window.RefreshGitInfo(repo_root, true, true);
                   } else {
                     window.error_view.Error("Git Revert", "Failed to revert " + st.path);
+                  }
+                } else if ((row_clicked && is_conflicted) || resolve_btn_clicked) {
+                  // Conflicted files open as plain text (git already wrote the
+                  // <<<<<<< / ======= / >>>>>>> markers into the working-tree
+                  // copy), not a diff — the gutter marks conflict blocks and
+                  // Merge: Next/Previous Conflict + Accept * commands do the
+                  // rest.
+                  std::error_code ec;
+                  std::filesystem::path abs = std::filesystem::absolute(std::filesystem::path(repo_root) / st.path, ec);
+                  if (!ec) {
+                    TryOpenFile(window, abs.string());
+                    if (Editor *editor = window.GetEditor(); editor) {
+                      editor->JumpToConflict(true);
+                    }
                   }
                 } else if (row_clicked || diff_btn_clicked) {
                   std::string file_diff = GitService::GetFileDiff(repo_root, st.path, st.is_staged);

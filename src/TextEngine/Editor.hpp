@@ -14,6 +14,7 @@
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/MdTableParser.hpp"
+#include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/VimEngine.hpp"
 #include <chrono>
 #include <set>
@@ -69,6 +70,17 @@ struct Editor
   MaxLineWidthCache max_line_width_cache;  // kept across frames, see TextViewInfo
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
   std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
+
+  // Merge conflict markers (refreshed on edit, same cadence as fold_ranges)
+  std::vector<ConflictBlock> conflict_blocks;
+  enum class ConflictResolution { OURS, THEIRS, BOTH };
+  // Resolves the conflict block containing `cursor_a`, if any: strips the
+  // markers and keeps the chosen side(s). Returns false (no-op) when the
+  // cursor isn't inside a conflict block.
+  bool ResolveConflictAtCursor(ConflictResolution resolution);
+  // Moves the cursor to the start of the next/previous conflict block
+  // relative to cursor_a, wrapping around. Returns false if there are none.
+  bool JumpToConflict(bool forward);
 
   // LLM Ghost Text Completion
   std::string ghost_text = "";

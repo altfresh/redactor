@@ -160,6 +160,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .md_tables = editor.is_markdown ? &editor.md_tables : nullptr,
     .fold_ranges = &editor.fold_ranges,
     .folded_lines = &editor.folded_lines,
+    .conflict_blocks = &editor.conflict_blocks,
     .ghost_text = editor.ghost_text,
     .ghost_cursor = editor.ghost_cursor,
     .matching_bracket_a = mb_a,
@@ -221,6 +222,8 @@ auto _EdInvalidateSrc(Editor &editor) -> void
     }
   }
   editor.folded_lines = std::move(valid_folded);
+
+  editor.conflict_blocks = DetectConflictBlocks(editor.buffer);
 
   if (editor.is_markdown) {
     editor.md_tables = ParseMdTables(editor.buffer);
@@ -1862,6 +1865,74 @@ void Editor::MoveLineDown() {
   cursor_a.line = cur_line + 1;
   cursor_a.column = cur_col > new_line_len ? new_line_len : cur_col;
   cursor_b = cursor_a;
+}
+
+bool Editor::ResolveConflictAtCursor(ConflictResolution resolution)
+{
+  if (is_diff) return false;
+
+  const ConflictBlock *blk = nullptr;
+  for (auto &b : conflict_blocks) {
+    if (b.Contains(cursor_a.line)) { blk = &b; break; }
+  }
+  if (!blk) return false;
+
+  // Whole block, markers included: from the "<<<<<<<" line through the end
+  // of the ">>>>>>>" line's own newline.
+  BufferRange whole = buffer.SanitizeRange({ {blk->start_line, 0}, {blk->end_line + 1, 0} });
+
+  std::string replacement;
+  if (resolution == ConflictResolution::OURS || resolution == ConflictResolution::BOTH) {
+    BufferRange ours = buffer.SanitizeRange({ {blk->start_line + 1, 0}, {blk->sep_line, 0} });
+    replacement += buffer.GetRange(ours);
+  }
+  if (resolution == ConflictResolution::THEIRS || resolution == ConflictResolution::BOTH) {
+    BufferRange theirs = buffer.SanitizeRange({ {blk->sep_line + 1, 0}, {blk->end_line, 0} });
+    replacement += buffer.GetRange(theirs);
+  }
+
+  _EdStage(*this);
+  _EdDo(*this, TxtAction{
+    .type = TxtAction::Type::REMOVE,
+    .range = whole,
+    .txt = buffer.GetRange(whole)
+  });
+  if (!replacement.empty()) {
+    _EdDo(*this, TxtAction{
+      .type = TxtAction::Type::INSERT,
+      .range = { whole.from, whole.from },
+      .txt = replacement
+    });
+  }
+  cursor_a = cursor_b = whole.from;
+
+  _EdInvalidateSrc(*this);
+  _EdFocusCursor(*this);
+  return true;
+}
+
+bool Editor::JumpToConflict(bool forward)
+{
+  if (conflict_blocks.empty()) return false;
+
+  I32 cur = cursor_a.line;
+  const ConflictBlock *target = nullptr;
+
+  if (forward) {
+    for (auto &b : conflict_blocks) {
+      if (b.start_line > cur) { target = &b; break; }
+    }
+    if (!target) target = &conflict_blocks.front(); // wrap to the first one
+  } else {
+    for (auto it = conflict_blocks.rbegin(); it != conflict_blocks.rend(); ++it) {
+      if (it->start_line < cur) { target = &(*it); break; }
+    }
+    if (!target) target = &conflict_blocks.back(); // wrap to the last one
+  }
+
+  cursor_a = cursor_b = { target->start_line, 0 };
+  _EdFocusCursor(*this);
+  return true;
 }
 
 void Editor::AcceptCompletion(int index)

@@ -509,6 +509,7 @@ add_executable(unit_tests
   src/TextEngine/Editor.cpp
   src/TextEngine/FoldDetector.cpp
   src/TextEngine/MdTableParser.cpp
+  src/TextEngine/MergeConflict.cpp
   src/TextEngine/TxtActionLog.cpp
   src/TextEngine/VimEngine.cpp
   src/Structures/StringTable.cpp
