@@ -5,6 +5,14 @@
 #include <optional>
 #include <SDL3/SDL_process.h>
 
+// file:// URI <-> filesystem path, matching how LspClient tags every
+// request/notification and how servers tag diagnostics back. Exported so
+// callers outside LspClient (RedactorServer's diagnostics filtering) build
+// the exact same URI form rather than reimplementing the platform quirks
+// (Windows' file:///, percent-decoding) a second time.
+auto NormalizePath(std::string_view path) -> std::string;
+auto UriToPath(std::string_view uri) -> std::string;
+
 enum class LspState
 {
   INIT_WAIT,
@@ -209,16 +217,20 @@ struct LspClient
   JsonRpc json_rpc;
   std::vector<LspDiagnostic> diagnostics;
   std::vector<LspCompletion> completions;
+  bool completions_available = false;
   std::optional<LspDefinitionResult> definition;
+  bool definition_available = false;
   std::optional<LspDefinitionResult> declaration;
   std::optional<LspDefinitionResult> implementation;
   std::optional<LspDefinitionResult> type_definition;
   std::optional<LspHoverInfo> hover;
+  bool hover_available = false;
   std::vector<LspLocation> references;
   bool references_available = false;
   std::vector<LspCodeAction> code_actions;
   bool code_actions_available = false;
   std::optional<LspWorkspaceEdit> rename_result;
+  bool rename_available = false;
   std::vector<LspTextEdit> formatting_edits;
   bool formatting_available = false;
   std::optional<LspSignatureHelp> signature_help;

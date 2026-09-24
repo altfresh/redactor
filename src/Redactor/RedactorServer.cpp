@@ -1,0 +1,1465 @@
+#include "RedactorServer.hpp"
+#include "Basics/FS.hpp"
+#include "Basics/Base64.hpp"
+#include "Redactor/GitService.hpp"
+#include "LSP/LspClient.hpp"
+#include "DAP/DapClient.hpp"
+#include "Doctor/Doctor.hpp"
+#include "cJSON.h"
+
+#include <chrono>
+#include <filesystem>
+#include <random>
+#include <sstream>
+#include <iomanip>
+#include <thread>
+
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
+#if !defined(REDACTOR_WEB)
+#include <ixwebsocket/IXWebSocketServer.h>
+#include <ixwebsocket/IXWebSocket.h>
+#include <ixwebsocket/IXGetFreePort.h>
+#endif
+
+namespace fs = std::filesystem;
+
+// Named distinctly from ClaudeBridge.cpp's identical helper — both files
+// land in the same translation unit via Redactor/_amalgam.cpp, where two
+// same-named static functions is a redefinition error, not just a shadow.
+static std::string GenerateServerToken()
+{
+  std::random_device rd;
+  std::mt19937_64 gen(rd());
+  std::uniform_int_distribution<uint64_t> dis;
+  uint64_t part1 = dis(gen);
+  uint64_t part2 = dis(gen);
+
+  std::ostringstream ss;
+  ss << std::hex << std::setfill('0') << std::setw(16) << part1 << std::setw(16) << part2;
+  return ss.str();
+}
+
+static cJSON *MakeError(int code, const std::string &message)
+{
+  cJSON *err = cJSON_CreateObject();
+  cJSON_AddNumberToObject(err, "code", code);
+  cJSON_AddStringToObject(err, "message", message.c_str());
+  return err;
+}
+
+static I64 FileTimeToEpochMillis(fs::file_time_type ft)
+{
+  auto sys = std::chrono::file_clock::to_sys(ft);
+  return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
+}
+
+static const char *DapSessionStateToString(DapSessionState s)
+{
+  switch (s) {
+    case DapSessionState::IDLE:         return "idle";
+    case DapSessionState::INITIALIZING: return "initializing";
+    case DapSessionState::RUNNING:      return "running";
+    case DapSessionState::PAUSED:       return "paused";
+    case DapSessionState::STOPPED:      return "stopped";
+  }
+  return "unknown";
+}
+
+static const char *GitStateToString(GitFileStatus::State s)
+{
+  switch (s) {
+    case GitFileStatus::State::UNMODIFIED: return "unmodified";
+    case GitFileStatus::State::MODIFIED:   return "modified";
+    case GitFileStatus::State::STAGED:     return "staged";
+    case GitFileStatus::State::UNTRACKED:  return "untracked";
+    case GitFileStatus::State::DELETED:    return "deleted";
+    case GitFileStatus::State::RENAMED:    return "renamed";
+    case GitFileStatus::State::CONFLICTED: return "conflicted";
+    case GitFileStatus::State::IGNORED:    return "ignored";
+  }
+  return "unknown";
+}
+
+// requested_path as a string, defaulting to "" (missing -> workspace root
+// for fs.listDir/fs.stat; handlers that require a real path check for empty).
+static std::string GetStringParam(cJSON *params, const char *key, const std::string &def = "")
+{
+  if (!params) return def;
+  cJSON *item = cJSON_GetObjectItem(params, key);
+  if (item && cJSON_IsString(item)) return item->valuestring;
+  return def;
+}
+
+static bool GetBoolParam(cJSON *params, const char *key, bool def)
+{
+  if (!params) return def;
+  cJSON *item = cJSON_GetObjectItem(params, key);
+  if (item && cJSON_IsBool(item)) return cJSON_IsTrue(item);
+  return def;
+}
+
+static int GetIntParam(cJSON *params, const char *key, int def)
+{
+  if (!params) return def;
+  cJSON *item = cJSON_GetObjectItem(params, key);
+  if (item && cJSON_IsNumber(item)) return (int)item->valuedouble;
+  return def;
+}
+
+// ---- lsp.complete/hover/definition/rename: send/ready/build triples for
+// RedactorServer::LspRequestAndWait. Each *_available flag was added to
+// LspClient specifically so "ready" can be told apart from "still empty
+// because nothing has come back yet" — see LspClient.hpp/.cpp.
+
+static void LspSendCompleteReq(LspClient *client, const std::string &path, cJSON *params)
+{
+  client->SendReqComplete({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
+}
+static bool LspCompleteReady(LspClient *client) { return client->completions_available; }
+static cJSON *LspBuildCompleteResult(LspClient *client)
+{
+  cJSON *result = cJSON_CreateObject();
+  cJSON *items = cJSON_CreateArray();
+  for (const LspCompletion &c : client->completions) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "label", c.label.c_str());
+    cJSON_AddStringToObject(item, "insertText", c.insert_text.c_str());
+    if (c.has_text_edit) {
+      cJSON *edit = cJSON_CreateObject();
+      cJSON_AddNumberToObject(edit, "startLine", c.edit_start_line);
+      cJSON_AddNumberToObject(edit, "startCol", c.edit_start_col);
+      cJSON_AddNumberToObject(edit, "endLine", c.edit_end_line);
+      cJSON_AddNumberToObject(edit, "endCol", c.edit_end_col);
+      cJSON_AddStringToObject(edit, "newText", c.edit_new_text.c_str());
+      cJSON_AddItemToObject(item, "textEdit", edit);
+    }
+    cJSON_AddItemToArray(items, item);
+  }
+  cJSON_AddItemToObject(result, "items", items);
+  return result;
+}
+
+static void LspSendHoverReq(LspClient *client, const std::string &path, cJSON *params)
+{
+  client->SendReqHover({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
+}
+static bool LspHoverReady(LspClient *client) { return client->hover_available; }
+static cJSON *LspBuildHoverResult(LspClient *client)
+{
+  cJSON *result = cJSON_CreateObject();
+  if (client->hover) {
+    cJSON_AddStringToObject(result, "text", client->hover->text.c_str());
+    cJSON_AddNumberToObject(result, "line", client->hover->line);
+    cJSON_AddNumberToObject(result, "column", client->hover->column);
+  } else {
+    cJSON_AddNullToObject(result, "text");
+  }
+  return result;
+}
+
+static void LspSendDefinitionReq(LspClient *client, const std::string &path, cJSON *params)
+{
+  client->SendReqDefinition({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
+}
+static bool LspDefinitionReady(LspClient *client) { return client->definition_available; }
+static cJSON *LspBuildDefinitionResult(LspClient *client)
+{
+  cJSON *result = cJSON_CreateObject();
+  if (client->definition) {
+    cJSON_AddStringToObject(result, "path", client->definition->path.c_str());
+    cJSON_AddNumberToObject(result, "line", client->definition->line);
+    cJSON_AddNumberToObject(result, "column", client->definition->column);
+  } else {
+    cJSON_AddNullToObject(result, "path");
+  }
+  return result;
+}
+
+static void LspSendRenameReq(LspClient *client, const std::string &path, cJSON *params)
+{
+  // new_name outlives this call (still in scope on the caller's stack),
+  // so binding LspClientMsgReqRename::new_name (a string_view) to it is
+  // safe — SendReqRename consumes it synchronously, before returning.
+  std::string new_name = GetStringParam(params, "newName");
+  client->SendReqRename({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0), new_name});
+}
+static bool LspRenameReady(LspClient *client) { return client->rename_available; }
+static cJSON *LspBuildRenameResult(LspClient *client)
+{
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "available", client->rename_result.has_value());
+  cJSON *changes = cJSON_CreateArray();
+  if (client->rename_result) {
+    for (auto &[file_path, edits] : client->rename_result->changes) {
+      cJSON *file_item = cJSON_CreateObject();
+      cJSON_AddStringToObject(file_item, "path", file_path.c_str());
+      cJSON *edits_arr = cJSON_CreateArray();
+      for (const LspTextEdit &e : edits) {
+        cJSON *edit = cJSON_CreateObject();
+        cJSON_AddNumberToObject(edit, "startLine", e.start_line);
+        cJSON_AddNumberToObject(edit, "startCol", e.start_col);
+        cJSON_AddNumberToObject(edit, "endLine", e.end_line);
+        cJSON_AddNumberToObject(edit, "endCol", e.end_col);
+        cJSON_AddStringToObject(edit, "newText", e.new_text.c_str());
+        cJSON_AddItemToArray(edits_arr, edit);
+      }
+      cJSON_AddItemToObject(file_item, "edits", edits_arr);
+      cJSON_AddItemToArray(changes, file_item);
+    }
+  }
+  cJSON_AddItemToObject(result, "changes", changes);
+  return result;
+}
+
+RedactorServer::RedactorServer() = default;
+
+RedactorServer::~RedactorServer()
+{
+  Stop();
+}
+
+bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
+{
+  std::lock_guard<std::mutex> lock(mtx);
+  if (running) return true;
+
+  // Canonicalized (symlink-resolved), not just made absolute: unlike
+  // ClaudeBridge (which only ever uses workspace_dir informationally),
+  // this server enforces it as a real path boundary (ResolveWorkspacePath),
+  // so it must match exactly what that boundary check resolves against —
+  // otherwise a symlink in the workspace path itself (e.g. macOS's
+  // /tmp -> /private/tmp) would make the stored root and the enforced
+  // root silently disagree.
+  {
+    std::error_code ec;
+    fs::path base = ws_dir.empty() ? fs::current_path(ec) : fs::path(ws_dir);
+    fs::path canon = fs::weakly_canonical(base, ec);
+    this->workspace_dir = ec ? base.lexically_normal().string() : canon.string();
+  }
+
+  this->token = GenerateServerToken();
+
+#if !defined(REDACTOR_WEB)
+  int listen_port = (explicit_port > 0) ? explicit_port : ix::getFreePort();
+  server = Box<ix::WebSocketServer>::Make(listen_port, "127.0.0.1");
+  auto res = server->listen();
+  if (!res.first) {
+    Doctor::LogError("RedactorServer: Failed to listen on 127.0.0.1:%d: %s", listen_port, res.second.c_str());
+    server = Box<ix::WebSocketServer>();
+    return false;
+  }
+
+  this->port = listen_port;
+
+  // Discovery lockfile at ~/.redactor/server/<port>.lock — same shape as
+  // ClaudeBridge's ~/.claude/ide/<port>.lock, but a separate directory: an
+  // unrelated protocol/consumer (a browser tab, not the Claude Code CLI).
+  std::string home_dir;
+  const char *h = getenv("HOME");
+  if (h) home_dir = h;
+#ifdef _WIN32
+  const char *userprofile = getenv("USERPROFILE");
+  if (userprofile) home_dir = userprofile;
+#endif
+
+  if (!home_dir.empty()) {
+    std::string dir = home_dir + "/.redactor/server";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (!ec) {
+      lockfile_path = dir + "/" + std::to_string(port) + ".lock";
+
+      cJSON *root = cJSON_CreateObject();
+      cJSON_AddNumberToObject(root, "port", port);
+      cJSON_AddStringToObject(root, "workspaceDir", this->workspace_dir.c_str());
+      cJSON_AddStringToObject(root, "transport", "ws");
+      cJSON_AddNumberToObject(root, "pid", (double)
+#ifdef _WIN32
+        _getpid()
+#else
+        getpid()
+#endif
+      );
+      cJSON_AddStringToObject(root, "authToken", this->token.c_str());
+
+      char *rendered = cJSON_PrintUnformatted(root);
+      if (rendered) {
+        std::string s(rendered);
+        FS::WriteRawFile(lockfile_path, {(U8*)s.data(), s.size()});
+        free(rendered);
+      }
+      cJSON_Delete(root);
+    }
+  }
+
+  // Unlike ClaudeBridge (one active_client, last connection wins — it's a
+  // side-channel into one running editor), this server IS the backend for
+  // the UI: every connected browser tab/window needs to keep working
+  // independently, so all connections that pass the token check stay live.
+  server->setOnConnectionCallback([this](std::weak_ptr<ix::WebSocket> weak_ws,
+                                         std::shared_ptr<ix::ConnectionState> connection_state) {
+    auto ws = weak_ws.lock();
+    if (!ws) return;
+    // Identifies this connection for lsp.* session ownership (LspSession::
+    // connection_id) — unrelated to auth, just which sessions get orphaned
+    // (not torn down) when this specific connection goes away.
+    std::string connection_id = connection_state->getId();
+    ws->setOnMessageCallback([this, weak_ws, connection_id](const ix::WebSocketMessagePtr &msg) {
+      auto ws_conn = weak_ws.lock();
+      if (!ws_conn) return;
+      if (msg->type == ix::WebSocketMessageType::Open) {
+        // A browser WebSocket can't set arbitrary request headers, so the
+        // token rides in the URL instead (sourced from the lockfile by the
+        // client, e.g. ws://127.0.0.1:<port>/?token=...).
+        std::string uri = msg->openInfo.uri;
+        std::string supplied_token;
+        UZ q = uri.find("token=");
+        if (q != std::string::npos) {
+          UZ start = q + 6;
+          UZ end = uri.find('&', start);
+          supplied_token = uri.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        }
+        if (supplied_token != this->token) {
+          Doctor::LogError("RedactorServer: rejecting connection, token mismatch");
+          ws_conn->close(4001, "Unauthorized token");
+          return;
+        }
+        Doctor::LogInfo("RedactorServer: connection accepted");
+        {
+          std::lock_guard<std::mutex> lock(this->mtx);
+          this->connections[connection_id] = weak_ws;
+        }
+      } else if (msg->type == ix::WebSocketMessageType::Message) {
+        std::string response = this->HandleJsonRpc(msg->str, connection_id);
+        if (!response.empty()) {
+          ws_conn->sendText(response);
+        }
+      } else if (msg->type == ix::WebSocketMessageType::Close) {
+        Doctor::LogInfo("RedactorServer: connection closed, code=%d reason=%s",
+                         (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
+        {
+          std::lock_guard<std::mutex> lock(this->mtx);
+          this->connections.erase(connection_id);
+        }
+        this->OnConnectionClosed(connection_id);
+      } else if (msg->type == ix::WebSocketMessageType::Error) {
+        Doctor::LogError("RedactorServer: connection error: %s", msg->errorInfo.reason.c_str());
+      }
+    });
+  });
+
+  server->start();
+#endif
+
+  this->running = true;
+  Doctor::LogInfo("RedactorServer: Started on port %d, workspace=%s", this->port, this->workspace_dir.c_str());
+  return true;
+}
+
+void RedactorServer::Stop()
+{
+  std::lock_guard<std::mutex> lock(mtx);
+  if (!running) return;
+
+#if !defined(REDACTOR_WEB)
+  if (server) {
+    server->stop();
+    server = Box<ix::WebSocketServer>();
+  }
+#endif
+
+  // Destroying every entry in lsp_services tears down every spawned
+  // language-server process (~LspClient's JsonRpc member detaches its I/O
+  // thread, which exits and kills the child once it sees the queue go
+  // away) — the same path RedactorApp's own shutdown already relies on.
+  // No per-session didClose needed first; the whole server is going away.
+  lsp_sessions.clear();
+  lsp_services.clear();
+  // ~DapSession's Box<DapService> calls StopDebugging() (kills the
+  // debuggee + adapter); ~TermSession's Box<Teletype> kills the shell
+  // (SIGHUP/SIGTERM/SIGKILL escalation, see Teletype_Unix.cpp).
+  dap_sessions.clear();
+  term_sessions.clear();
+#if !defined(REDACTOR_WEB)
+  connections.clear();
+#endif
+
+  if (!lockfile_path.empty()) {
+    std::remove(lockfile_path.c_str());
+    lockfile_path.clear();
+  }
+
+  this->running = false;
+  Doctor::LogInfo("RedactorServer: Stopped");
+}
+
+auto RedactorServer::ResolveWorkspacePath(const std::string &requested_path) const -> std::optional<std::string>
+{
+  if (workspace_dir.empty()) return std::nullopt;
+
+  std::error_code ec;
+  fs::path canon_root = fs::weakly_canonical(fs::path(workspace_dir), ec);
+  if (ec) return std::nullopt;
+
+  fs::path req(requested_path);
+  fs::path candidate = req.is_absolute() ? req : (fs::path(workspace_dir) / req);
+
+  fs::path resolved = fs::weakly_canonical(candidate, ec);
+  if (ec) return std::nullopt;
+
+  std::string rel = resolved.lexically_relative(canon_root).generic_string();
+  // "." means the root itself (allowed). Anything starting with ".." escaped it.
+  if (rel.empty() || rel == ".." || rel.rfind("../", 0) == 0) return std::nullopt;
+
+  return resolved.string();
+}
+
+auto RedactorServer::DetectRepoRoot() const -> std::optional<std::string>
+{
+  return GitService::DetectRepo(workspace_dir);
+}
+
+auto RedactorServer::ResolveGitPath(const std::string &requested_path) const -> std::optional<GitTarget>
+{
+  auto abs = ResolveWorkspacePath(requested_path);
+  if (!abs) return std::nullopt;
+  auto repo_root = DetectRepoRoot();
+  if (!repo_root) return std::nullopt;
+
+  fs::path rel = fs::path(*abs).lexically_relative(fs::path(*repo_root));
+  return GitTarget{*repo_root, rel.generic_string()};
+}
+
+// ---- fs.* ----
+
+cJSON *RedactorServer::FsListDir(cJSON *params, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path", ".");
+  auto resolved = ResolveWorkspacePath(req_path);
+  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+  if (!FS::IsDir(*resolved)) { error_out = MakeError(-32002, "Not a directory"); return nullptr; }
+
+  fs::path canon_root = fs::weakly_canonical(fs::path(workspace_dir));
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON *entries = cJSON_CreateArray();
+  for (const FS::Entry &e : FS::ListDir(*resolved)) {
+    cJSON *entry = cJSON_CreateObject();
+    std::string rel = fs::path(e.path).lexically_relative(canon_root).generic_string();
+    cJSON_AddStringToObject(entry, "path", rel.c_str());
+    cJSON_AddBoolToObject(entry, "isDir", e.is_dir);
+    cJSON_AddItemToArray(entries, entry);
+  }
+  cJSON_AddItemToObject(result, "entries", entries);
+  return result;
+}
+
+cJSON *RedactorServer::FsReadFile(cJSON *params, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path");
+  if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
+  auto resolved = ResolveWorkspacePath(req_path);
+  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+  auto data = FS::ReadRawFile(*resolved);
+  if (!data) { error_out = MakeError(-32002, "File not found"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "path", req_path.c_str());
+  cJSON_AddStringToObject(result, "content", Base64::Encode(*data).c_str());
+  return result;
+}
+
+cJSON *RedactorServer::FsWriteFile(cJSON *params, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path");
+  if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
+  std::string content_b64 = GetStringParam(params, "content");
+
+  auto resolved = ResolveWorkspacePath(req_path);
+  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+  auto data = Base64::Decode(content_b64);
+  if (!data) { error_out = MakeError(-32602, "'content' is not valid base64"); return nullptr; }
+
+  if (!FS::WriteRawFile(*resolved, std::span<U8>(*data))) {
+    error_out = MakeError(-32603, "Write failed");
+    return nullptr;
+  }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  cJSON_AddStringToObject(result, "path", req_path.c_str());
+  return result;
+}
+
+cJSON *RedactorServer::FsStat(cJSON *params, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path", ".");
+  auto resolved = ResolveWorkspacePath(req_path);
+  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  std::error_code ec;
+  bool exists = fs::exists(*resolved, ec) && !ec;
+  cJSON_AddBoolToObject(result, "exists", exists);
+  if (exists) {
+    cJSON_AddBoolToObject(result, "isDir", FS::IsDir(*resolved));
+    if (auto mtime = FS::GetFileModTime(*resolved)) {
+      cJSON_AddNumberToObject(result, "mtimeMs", (double)FileTimeToEpochMillis(*mtime));
+    } else {
+      cJSON_AddNullToObject(result, "mtimeMs");
+    }
+  }
+  return result;
+}
+
+// ---- git.* ----
+
+cJSON *RedactorServer::GitStatus(cJSON *, cJSON *&error_out)
+{
+  auto repo_root = DetectRepoRoot();
+  if (!repo_root) { error_out = MakeError(-32003, "Not a git repository"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "repoRoot", repo_root->c_str());
+  cJSON *files = cJSON_CreateArray();
+  for (const GitFileStatus &f : GitService::GetStatus(*repo_root)) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "path", f.path.c_str());
+    cJSON_AddStringToObject(item, "state", GitStateToString(f.state));
+    cJSON_AddBoolToObject(item, "staged", f.is_staged);
+    cJSON_AddItemToArray(files, item);
+  }
+  cJSON_AddItemToObject(result, "files", files);
+  return result;
+}
+
+cJSON *RedactorServer::GitDiff(cJSON *params, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path");
+  if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
+  bool staged = GetBoolParam(params, "staged", false);
+
+  auto target = ResolveGitPath(req_path);
+  if (!target) { error_out = MakeError(-32003, "Not a git repository, or path escapes workspace root"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "diff", GitService::GetFileDiff(target->repo_root, target->rel_path, staged).c_str());
+  return result;
+}
+
+cJSON *RedactorServer::GitCommits(cJSON *params, cJSON *&error_out)
+{
+  auto repo_root = DetectRepoRoot();
+  if (!repo_root) { error_out = MakeError(-32003, "Not a git repository"); return nullptr; }
+  int max_count = GetIntParam(params, "maxCount", 20);
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON *commits = cJSON_CreateArray();
+  for (const GitCommitInfo &c : GitService::GetCommits(*repo_root, max_count)) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "hash", c.hash.c_str());
+    cJSON_AddStringToObject(item, "shortHash", c.short_hash.c_str());
+    cJSON_AddStringToObject(item, "author", c.author.c_str());
+    cJSON_AddStringToObject(item, "date", c.date.c_str());
+    cJSON_AddStringToObject(item, "summary", c.summary.c_str());
+    cJSON_AddItemToArray(commits, item);
+  }
+  cJSON_AddItemToObject(result, "commits", commits);
+  return result;
+}
+
+cJSON *RedactorServer::GitStage(cJSON *params, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path");
+  if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
+
+  auto target = ResolveGitPath(req_path);
+  if (!target) { error_out = MakeError(-32003, "Not a git repository, or path escapes workspace root"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", GitService::StageFile(target->repo_root, target->rel_path));
+  return result;
+}
+
+cJSON *RedactorServer::GitUnstage(cJSON *params, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path");
+  if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
+
+  auto target = ResolveGitPath(req_path);
+  if (!target) { error_out = MakeError(-32003, "Not a git repository, or path escapes workspace root"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", GitService::UnstageFile(target->repo_root, target->rel_path));
+  return result;
+}
+
+cJSON *RedactorServer::GitCommit(cJSON *params, cJSON *&error_out)
+{
+  std::string message = GetStringParam(params, "message");
+  if (message.empty()) { error_out = MakeError(-32602, "Missing required param 'message'"); return nullptr; }
+
+  auto repo_root = DetectRepoRoot();
+  if (!repo_root) { error_out = MakeError(-32003, "Not a git repository"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", GitService::Commit(*repo_root, message));
+  return result;
+}
+
+// ---- lsp.* ----
+
+cJSON *RedactorServer::LspOpen(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path");
+  if (req_path.empty()) { error_out = MakeError(-32602, "Missing required param 'path'"); return nullptr; }
+  std::string content = GetStringParam(params, "content");
+
+  auto resolved = ResolveWorkspacePath(req_path);
+  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  Box<LspService> &service = lsp_services[connection_id]; // default-constructs an empty Box the first time
+  if (!service) service = Box<LspService>::Make(DefaultLspLaunches());
+
+  LspClient *client = service->GetClient(*resolved);
+  if (!client) {
+    error_out = MakeError(-32005, "No language server configured for this file type");
+    return nullptr;
+  }
+
+  client->SendOpenFile({*resolved, content});
+
+  std::string session_id = GenerateServerToken();
+  Box<LspSession> session = Box<LspSession>::Make();
+  session->connection_id = connection_id;
+  session->service_connection_id = connection_id;
+  session->path = *resolved;
+  session->uri = NormalizePath(*resolved);
+  session->client = client;
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "sessionId", session_id.c_str());
+  cJSON_AddStringToObject(result, "languageId", client->language_id.c_str());
+  lsp_sessions.emplace(std::move(session_id), std::move(session));
+  return result;
+}
+
+cJSON *RedactorServer::LspChange(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+  std::string content = GetStringParam(params, "content");
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = lsp_sessions.find(session_id);
+  if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  // Whole-document replace (LspClient::SendChangeFile), not incremental
+  // ranges (SendEditFile) — simpler to get right over a network protocol,
+  // at the cost of resending the full buffer on every keystroke-driven
+  // change. Fine for v1; worth revisiting if that proves too chatty.
+  it->second->client->SendChangeFile({it->second->path, content});
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::LspClose(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = lsp_sessions.find(session_id);
+  if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  it->second->client->SendCloseFile({it->second->path, ""});
+  lsp_sessions.erase(it);
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::LspDiagnostics(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = lsp_sessions.find(session_id);
+  if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  // Pull, not push (matches doc §3's v1 file-watching decision): diagnostics
+  // are published asynchronously by the language server and just accumulate
+  // in client->diagnostics as LspService::Update() drains them (see
+  // PumpSessions); reading the current set here needs no wait/round trip.
+  cJSON *result = cJSON_CreateObject();
+  cJSON *diags = cJSON_CreateArray();
+  for (const LspDiagnostic &d : it->second->client->diagnostics) {
+    if (d.uri != it->second->uri) continue;
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "message", d.msg.c_str());
+    cJSON_AddNumberToObject(item, "lineStart", (double)d.line_start);
+    cJSON_AddNumberToObject(item, "lineEnd", (double)d.line_end);
+    cJSON_AddNumberToObject(item, "colStart", (double)d.col_start);
+    cJSON_AddNumberToObject(item, "colEnd", (double)d.col_end);
+    cJSON_AddNumberToObject(item, "severity", d.severity);
+    cJSON_AddItemToArray(diags, item);
+  }
+  cJSON_AddItemToObject(result, "diagnostics", diags);
+  return result;
+}
+
+cJSON *RedactorServer::LspAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = lsp_sessions.find(session_id);
+  if (it == lsp_sessions.end()) {
+    error_out = MakeError(-32006, "Unknown session (never existed, or its grace period expired)");
+    return nullptr;
+  }
+
+  it->second->connection_id = connection_id;
+  it->second->orphaned = false;
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  cJSON_AddStringToObject(result, "path", it->second->path.c_str());
+  cJSON_AddStringToObject(result, "languageId", it->second->client->language_id.c_str());
+  return result;
+}
+
+cJSON *RedactorServer::LspRequestAndWait(cJSON *params, cJSON *&error_out,
+  void (*send_request)(LspClient *, const std::string &, cJSON *),
+  bool (*is_ready)(LspClient *),
+  cJSON *(*build_result)(LspClient *))
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = lsp_sessions.find(session_id);
+    if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+    send_request(it->second->client, it->second->path, params);
+  }
+
+  // Lock released *between* poll iterations (not held for the whole wait):
+  // other connections' requests can still make progress while this one is
+  // waiting — unlike holding it continuously, which for a high-frequency
+  // call like completion/hover would be a real throughput problem, not
+  // just a theoretical one. Each iteration also calls the session's own
+  // client->Update() to drain a response as soon as it arrives, rather
+  // than only relying on PumpSessions' own ~50ms boot-loop tick to get to
+  // it eventually — both call sites serialize via mtx, so this isn't a
+  // race against PumpSessions, just occasionally-redundant extra draining.
+  //
+  // Every iteration re-looks-up the session (rather than trusting a raw
+  // LspClient* captured before the loop) so a concurrent lsp.close on this
+  // exact session — which only erases the LspSession, never the
+  // LspService/LspClient it points into — can't leave this loop holding a
+  // pointer into a service PumpSessions has since swept as unreferenced
+  // (see PumpSessions' service-sweep and LspSession's comment on why that
+  // sweep exists at all).
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(kRequestTimeoutSeconds);
+  while (std::chrono::steady_clock::now() < deadline) {
+    {
+      std::lock_guard<std::mutex> lock(mtx);
+      auto it = lsp_sessions.find(session_id);
+      if (it == lsp_sessions.end()) {
+        error_out = MakeError(-32006, "Session closed while waiting for a response");
+        return nullptr;
+      }
+      it->second->client->Update();
+      if (is_ready(it->second->client)) {
+        return build_result(it->second->client);
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+
+  error_out = MakeError(-32008, "Request timed out");
+  return nullptr;
+}
+
+cJSON *RedactorServer::LspComplete(cJSON *params, cJSON *&error_out)
+{
+  return LspRequestAndWait(params, error_out, LspSendCompleteReq, LspCompleteReady, LspBuildCompleteResult);
+}
+
+cJSON *RedactorServer::LspHover(cJSON *params, cJSON *&error_out)
+{
+  return LspRequestAndWait(params, error_out, LspSendHoverReq, LspHoverReady, LspBuildHoverResult);
+}
+
+cJSON *RedactorServer::LspDefinition(cJSON *params, cJSON *&error_out)
+{
+  return LspRequestAndWait(params, error_out, LspSendDefinitionReq, LspDefinitionReady, LspBuildDefinitionResult);
+}
+
+cJSON *RedactorServer::LspRename(cJSON *params, cJSON *&error_out)
+{
+  return LspRequestAndWait(params, error_out, LspSendRenameReq, LspRenameReady, LspBuildRenameResult);
+}
+
+// ---- dap.* ----
+
+cJSON *RedactorServer::DapStart(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  std::string req_path = GetStringParam(params, "path");
+  std::string program = GetStringParam(params, "program");
+  if (req_path.empty() && program.empty()) {
+    error_out = MakeError(-32602, "Provide either 'path' (debug this file) or 'program' (an explicit launch target)");
+    return nullptr;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+
+  Box<DapSession> session = Box<DapSession>::Make();
+  session->connection_id = connection_id;
+  session->service = Box<DapService>::Make();
+
+  bool started = false;
+  if (!program.empty()) {
+    auto resolved_program = ResolveWorkspacePath(program);
+    if (!resolved_program) { error_out = MakeError(-32001, "'program' escapes workspace root"); return nullptr; }
+
+    std::vector<std::string> program_args;
+    cJSON *args_arr = cJSON_GetObjectItem(params, "programArgs");
+    if (args_arr && cJSON_IsArray(args_arr)) {
+      for (cJSON *a = args_arr->child; a; a = a->next) {
+        if (cJSON_IsString(a)) program_args.push_back(a->valuestring);
+      }
+    }
+
+    std::string resolved_cwd;
+    std::string req_cwd = GetStringParam(params, "cwd");
+    if (!req_cwd.empty()) {
+      auto rc = ResolveWorkspacePath(req_cwd);
+      if (!rc) { error_out = MakeError(-32001, "'cwd' escapes workspace root"); return nullptr; }
+      resolved_cwd = *rc;
+    } else {
+      resolved_cwd = fs::path(*resolved_program).parent_path().string();
+    }
+
+    started = session->service->StartDebugging(
+      DapService::DetectAdapter(*resolved_program), *resolved_program, program_args, resolved_cwd);
+  } else {
+    auto resolved_path = ResolveWorkspacePath(req_path);
+    if (!resolved_path) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+    std::string cpp_debug_target = GetStringParam(params, "cppDebugTarget");
+    if (!cpp_debug_target.empty()) {
+      auto resolved_target = ResolveWorkspacePath(cpp_debug_target);
+      if (!resolved_target) { error_out = MakeError(-32001, "'cppDebugTarget' escapes workspace root"); return nullptr; }
+      session->service->cpp_debug_target = *resolved_target;
+    }
+
+    started = session->service->StartDebuggingForFile(*resolved_path);
+  }
+
+  if (!started) {
+    error_out = MakeError(-32007,
+      "Failed to start debug session — often a missing adapter binary (lldb-dap/debugpy/...), "
+      "or a compiled-language file needing 'cppDebugTarget'");
+    return nullptr;
+  }
+
+  std::string session_id = GenerateServerToken();
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "sessionId", session_id.c_str());
+  dap_sessions.emplace(std::move(session_id), std::move(session));
+  return result;
+}
+
+cJSON *RedactorServer::DapToggleBreakpoint(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  std::string req_path = GetStringParam(params, "path");
+  int line = GetIntParam(params, "line", -1);
+  if (session_id.empty() || req_path.empty() || line < 0) {
+    error_out = MakeError(-32602, "Requires 'sessionId', 'path' and 'line'");
+    return nullptr;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  auto resolved = ResolveWorkspacePath(req_path);
+  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+  it->second->service->ToggleBreakpoint(*resolved, line);
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  cJSON_AddBoolToObject(result, "hasBreakpoint", it->second->service->HasBreakpoint(*resolved, line));
+  return result;
+}
+
+cJSON *RedactorServer::DapBreakpoints(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  std::string req_path = GetStringParam(params, "path");
+  if (session_id.empty() || req_path.empty()) {
+    error_out = MakeError(-32602, "Requires 'sessionId' and 'path'");
+    return nullptr;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  auto resolved = ResolveWorkspacePath(req_path);
+  if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON *lines = cJSON_CreateArray();
+  for (int line : it->second->service->GetBreakpointLines(*resolved)) {
+    cJSON_AddItemToArray(lines, cJSON_CreateNumber(line));
+  }
+  cJSON_AddItemToObject(result, "lines", lines);
+  return result;
+}
+
+cJSON *RedactorServer::DapControl(cJSON *params, cJSON *&error_out, void (DapService::*action)())
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  (it->second->service.get()->*action)();
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::DapEvaluate(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  std::string expr = GetStringParam(params, "expression");
+  if (session_id.empty() || expr.empty()) {
+    error_out = MakeError(-32602, "Requires 'sessionId' and 'expression'");
+    return nullptr;
+  }
+
+  // shared_ptr, not stack references: on_evaluate_response is invoked
+  // later from PumpSessions' thread (inside service->Update()), possibly
+  // after this call has already timed out and returned. A by-reference
+  // capture into this stack frame would be a use-after-return the moment
+  // that happens; shared ownership keeps done/eval_result alive for as
+  // long as the callback (which holds its own copy) might still fire.
+  // Every access to *done/*eval_result, on either thread, happens under
+  // mtx (PumpSessions holds it for the Update() call that invokes the
+  // callback; the poll loop below re-acquires it each check) — that's
+  // what makes plain bool/string safe here instead of atomics.
+  auto done = std::make_shared<bool>(false);
+  auto eval_result = std::make_shared<std::string>();
+
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = dap_sessions.find(session_id);
+    if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+    if (it->second->service->state != DapSessionState::PAUSED) {
+      // EvaluateExpression is a silent no-op outside PAUSED (see
+      // DapService.cpp) — this call would otherwise just poll to its full
+      // timeout for a callback that was never actually registered.
+      error_out = MakeError(-32009, "Can only evaluate while paused");
+      return nullptr;
+    }
+    it->second->service->EvaluateExpression(expr, [done, eval_result](const std::string &r) {
+      *eval_result = r;
+      *done = true;
+    });
+  }
+
+  // Lock released between poll iterations, same reasoning and re-lookup-
+  // every-iteration safety pattern as LspRequestAndWait — including
+  // calling Update() itself each iteration rather than only relying on
+  // PumpSessions' own tick (see that function's comment on why). A
+  // concurrent dap.stop on this session destroys its DapService/DapClient
+  // outright (unlike an LspSession, whose client outlives the session),
+  // so the re-lookup below matters here too, not just as a formality.
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(kRequestTimeoutSeconds);
+  while (std::chrono::steady_clock::now() < deadline) {
+    {
+      std::lock_guard<std::mutex> lock(mtx);
+      auto it = dap_sessions.find(session_id);
+      if (it == dap_sessions.end()) {
+        error_out = MakeError(-32006, "Session closed while waiting for a response");
+        return nullptr;
+      }
+      it->second->service->Update();
+      if (*done) {
+        cJSON *result = cJSON_CreateObject();
+        cJSON_AddStringToObject(result, "result", eval_result->c_str());
+        return result;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+
+  // Timed out: clear the callback so a response arriving after we've given
+  // up doesn't write into done/eval_result on the assumption anyone's
+  // still waiting on them — harmless either way (shared_ptr keeps them
+  // alive), but there's no one left to hand the result to.
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = dap_sessions.find(session_id);
+    if (it != dap_sessions.end() && it->second->service->client) {
+      it->second->service->client->on_evaluate_response = nullptr;
+    }
+  }
+  error_out = MakeError(-32008, "Evaluate timed out");
+  return nullptr;
+}
+
+cJSON *RedactorServer::DapState(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  DapService *s = it->second->service.get();
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "state", DapSessionStateToString(s->state));
+  cJSON_AddStringToObject(result, "stoppedFile", s->stopped_file.c_str());
+  cJSON_AddNumberToObject(result, "stoppedLine", s->stopped_line);
+  cJSON_AddStringToObject(result, "stoppedReason", s->stopped_reason.c_str());
+  cJSON_AddStringToObject(result, "stoppedDesc", s->stopped_desc.c_str());
+  cJSON_AddNumberToObject(result, "activeThreadId", s->active_thread_id);
+  cJSON_AddNumberToObject(result, "activeFrameId", s->active_frame_id);
+
+  cJSON *threads = cJSON_CreateArray();
+  for (const DapThread &t : s->threads) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddNumberToObject(item, "id", t.id);
+    cJSON_AddStringToObject(item, "name", t.name.c_str());
+    cJSON_AddItemToArray(threads, item);
+  }
+  cJSON_AddItemToObject(result, "threads", threads);
+
+  cJSON *frames = cJSON_CreateArray();
+  for (const DapStackFrame &f : s->stack_frames) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddNumberToObject(item, "id", f.id);
+    cJSON_AddStringToObject(item, "name", f.name.c_str());
+    cJSON_AddStringToObject(item, "file", f.file.c_str());
+    cJSON_AddNumberToObject(item, "line", f.line);
+    cJSON_AddNumberToObject(item, "column", f.column);
+    cJSON_AddItemToArray(frames, item);
+  }
+  cJSON_AddItemToObject(result, "stackFrames", frames);
+
+  cJSON *scopes = cJSON_CreateArray();
+  for (const DapScope &sc : s->scopes) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "name", sc.name.c_str());
+    cJSON_AddNumberToObject(item, "variablesReference", sc.variables_reference);
+    cJSON_AddBoolToObject(item, "expensive", sc.expensive);
+    cJSON_AddItemToArray(scopes, item);
+  }
+  cJSON_AddItemToObject(result, "scopes", scopes);
+
+  cJSON *vars = cJSON_CreateArray();
+  for (const DapVariable &v : s->variables) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "name", v.name.c_str());
+    cJSON_AddStringToObject(item, "value", v.value.c_str());
+    cJSON_AddStringToObject(item, "type", v.type.c_str());
+    cJSON_AddNumberToObject(item, "variablesReference", v.variables_reference);
+    cJSON_AddItemToArray(vars, item);
+  }
+  cJSON_AddItemToObject(result, "variables", vars);
+
+  // Capped, not the full (already-capped-at-1000-by-DapService) buffer:
+  // keeps one poll's payload bounded even right after a chatty program's
+  // burst of output.
+  cJSON *console = cJSON_CreateArray();
+  UZ start = s->console_output.size() > 200 ? s->console_output.size() - 200 : 0;
+  for (UZ i = start; i < s->console_output.size(); i++) {
+    cJSON_AddItemToArray(console, cJSON_CreateString(s->console_output[i].c_str()));
+  }
+  cJSON_AddItemToObject(result, "consoleOutput", console);
+
+  return result;
+}
+
+cJSON *RedactorServer::DapStop(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  dap_sessions.erase(it); // ~DapSession's Box<DapService> calls StopDebugging()
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::DapAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = dap_sessions.find(session_id);
+  if (it == dap_sessions.end()) {
+    error_out = MakeError(-32006, "Unknown session (never existed, or its grace period expired)");
+    return nullptr;
+  }
+
+  it->second->connection_id = connection_id;
+  it->second->orphaned = false;
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  cJSON_AddStringToObject(result, "state", DapSessionStateToString(it->second->service->state));
+  return result;
+}
+
+// ---- term.* ----
+
+cJSON *RedactorServer::TermStart(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  int cols = GetIntParam(params, "cols", 80);
+  int rows = GetIntParam(params, "rows", 25);
+  std::string req_cwd = GetStringParam(params, "cwd");
+
+  std::string cwd = workspace_dir;
+  if (!req_cwd.empty()) {
+    auto resolved = ResolveWorkspacePath(req_cwd);
+    if (!resolved) { error_out = MakeError(-32001, "'cwd' escapes workspace root"); return nullptr; }
+    cwd = *resolved;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  Box<TermSession> session = Box<TermSession>::Make();
+  session->connection_id = connection_id;
+  session->tty = Box<Teletype>::Make(std::vector<std::string>{}, cwd, (I16)cols, (I16)rows);
+
+  std::string session_id = GenerateServerToken();
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddStringToObject(result, "sessionId", session_id.c_str());
+  term_sessions.emplace(std::move(session_id), std::move(session));
+  return result;
+}
+
+cJSON *RedactorServer::TermWrite(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  std::string data_b64 = GetStringParam(params, "dataBase64");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = term_sessions.find(session_id);
+  if (it == term_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  auto data = Base64::Decode(data_b64);
+  if (!data) { error_out = MakeError(-32602, "'dataBase64' is not valid base64"); return nullptr; }
+
+  if (!data->empty()) {
+    it->second->tty->Write(data->size(), data->data());
+  }
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::TermResize(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  int cols = GetIntParam(params, "cols", -1);
+  int rows = GetIntParam(params, "rows", -1);
+  if (session_id.empty() || cols <= 0 || rows <= 0) {
+    error_out = MakeError(-32602, "Requires 'sessionId', positive 'cols' and 'rows'");
+    return nullptr;
+  }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = term_sessions.find(session_id);
+  if (it == term_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  it->second->tty->Resize((I16)cols, (I16)rows);
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::TermStop(cJSON *params, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = term_sessions.find(session_id);
+  if (it == term_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+
+  term_sessions.erase(it); // ~TermSession's Box<Teletype> kills the shell
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+cJSON *RedactorServer::TermAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out)
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = term_sessions.find(session_id);
+  if (it == term_sessions.end()) {
+    error_out = MakeError(-32006, "Unknown session (never existed, or its grace period expired)");
+    return nullptr;
+  }
+
+  it->second->connection_id = connection_id;
+  it->second->orphaned = false;
+
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "success", true);
+  return result;
+}
+
+void RedactorServer::OnConnectionClosed(const std::string &connection_id)
+{
+  if (connection_id.empty()) return;
+  std::lock_guard<std::mutex> lock(mtx);
+  auto now = std::chrono::steady_clock::now();
+  auto orphan = [&](auto &sessions) {
+    for (auto &pair : sessions) {
+      if (pair.second->connection_id == connection_id) {
+        pair.second->orphaned = true;
+        pair.second->orphaned_at = now;
+        pair.second->connection_id.clear();
+      }
+    }
+  };
+  orphan(lsp_sessions);
+  orphan(dap_sessions);
+  orphan(term_sessions);
+}
+
+void RedactorServer::PushNotification(const std::string &connection_id, const std::string &method, cJSON *params)
+{
+#if !defined(REDACTOR_WEB)
+  std::shared_ptr<ix::WebSocket> client;
+  {
+    auto it = connections.find(connection_id); // called with mtx already held
+    if (it != connections.end()) client = it->second.lock();
+  }
+  if (client) {
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "jsonrpc", "2.0");
+    cJSON_AddStringToObject(root, "method", method.c_str());
+    cJSON_AddItemToObject(root, "params", params ? params : cJSON_CreateObject());
+    char *rendered = cJSON_PrintUnformatted(root);
+    if (rendered) {
+      client->sendText(rendered);
+      free(rendered);
+    }
+    cJSON_Delete(root);
+    return;
+  }
+#else
+  (void)connection_id; (void)method;
+#endif
+  if (params) cJSON_Delete(params);
+}
+
+void RedactorServer::PumpSessions()
+{
+  std::lock_guard<std::mutex> lock(mtx);
+  for (auto &pair : lsp_services) pair.second->Update();
+  for (auto &pair : dap_sessions) pair.second->service->Update();
+
+  auto now = std::chrono::steady_clock::now();
+
+  for (auto it = lsp_sessions.begin(); it != lsp_sessions.end(); ) {
+    auto grace_elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - it->second->orphaned_at).count();
+    if (it->second->orphaned && grace_elapsed >= kLspSessionGraceSeconds) {
+      Doctor::LogInfo("RedactorServer: lsp session %s past its grace period, closing", it->first.c_str());
+      it->second->client->SendCloseFile({it->second->path, ""});
+      it = lsp_sessions.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  // A per-connection LspService (and its language-server processes) whose
+  // last referencing session just got erased above (reattached elsewhere,
+  // or expired) is now unreachable — no future lsp.open can route to it,
+  // since that only ever looks up the *current* connection_id. Sweep it
+  // here rather than leaving it running forever; see LspSession's comment
+  // on why this can happen (a session that outlives the connection that
+  // created its LspService).
+  for (auto it = lsp_services.begin(); it != lsp_services.end(); ) {
+    bool still_referenced = false;
+    for (auto &session_pair : lsp_sessions) {
+      if (session_pair.second->service_connection_id == it->first) { still_referenced = true; break; }
+    }
+    if (!still_referenced) {
+      Doctor::LogInfo("RedactorServer: lsp service for connection %s has no sessions left, closing", it->first.c_str());
+      it = lsp_services.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  for (auto it = dap_sessions.begin(); it != dap_sessions.end(); ) {
+    auto grace_elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - it->second->orphaned_at).count();
+    if (it->second->orphaned && grace_elapsed >= kDapSessionGraceSeconds) {
+      Doctor::LogInfo("RedactorServer: dap session %s past its grace period, stopping", it->first.c_str());
+      it = dap_sessions.erase(it); // ~DapSession's Box<DapService> calls StopDebugging()
+    } else {
+      ++it;
+    }
+  }
+
+  // Terminal output has no pull-friendly accumulated state (§ design doc):
+  // drain whatever's available and push it, bounded per tick so one noisy
+  // shell can't starve everything else PumpSessions does.
+  static constexpr UZ kMaxBytesPerSessionPerTick = 1 << 16;
+  U8 buf[4096];
+  for (auto it = term_sessions.begin(); it != term_sessions.end(); ) {
+    TermSession *session = it->second.get();
+    UZ total_read = 0;
+    while (total_read < kMaxBytesPerSessionPerTick) {
+      auto [ok, n] = session->tty->Read(sizeof(buf), buf);
+      if (!ok || n == 0) break;
+      if (!session->connection_id.empty()) {
+        cJSON *params = cJSON_CreateObject();
+        cJSON_AddStringToObject(params, "sessionId", it->first.c_str());
+        cJSON_AddStringToObject(params, "dataBase64", Base64::Encode(std::span<const U8>(buf, n)).c_str());
+        PushNotification(session->connection_id, "term.output", params);
+      }
+      total_read += n;
+    }
+
+    int exit_code = 0;
+    if (session->tty->HasExited(&exit_code)) {
+      if (!session->connection_id.empty()) {
+        cJSON *params = cJSON_CreateObject();
+        cJSON_AddStringToObject(params, "sessionId", it->first.c_str());
+        cJSON_AddNumberToObject(params, "exitCode", exit_code);
+        PushNotification(session->connection_id, "term.exit", params);
+      }
+      it = term_sessions.erase(it); // nothing left to reconnect to
+      continue;
+    }
+
+    auto grace_elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - session->orphaned_at).count();
+    if (session->orphaned && grace_elapsed >= kTermSessionGraceSeconds) {
+      Doctor::LogInfo("RedactorServer: term session %s past its grace period, stopping", it->first.c_str());
+      it = term_sessions.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+// ---- dispatch ----
+
+std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std::string &connection_id)
+{
+  cJSON *req = cJSON_Parse(raw_json.c_str());
+  if (!req) {
+    return "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}";
+  }
+
+  cJSON *id_item = cJSON_GetObjectItem(req, "id");
+  cJSON *method_item = cJSON_GetObjectItem(req, "method");
+  cJSON *params_item = cJSON_GetObjectItem(req, "params");
+  std::string method = (method_item && cJSON_IsString(method_item)) ? method_item->valuestring : "";
+
+  // JSON-RPC 2.0: a request with no "id" is a notification, never answered.
+  if (!id_item) {
+    cJSON_Delete(req);
+    return "";
+  }
+
+  cJSON *resp = cJSON_CreateObject();
+  cJSON_AddStringToObject(resp, "jsonrpc", "2.0");
+  if (cJSON_IsNumber(id_item)) cJSON_AddNumberToObject(resp, "id", id_item->valuedouble);
+  else if (cJSON_IsString(id_item)) cJSON_AddStringToObject(resp, "id", id_item->valuestring);
+  else cJSON_AddNullToObject(resp, "id");
+
+  cJSON *error = nullptr;
+  cJSON *result = nullptr;
+
+  if (method == "fs.listDir") result = FsListDir(params_item, error);
+  else if (method == "fs.readFile") result = FsReadFile(params_item, error);
+  else if (method == "fs.writeFile") result = FsWriteFile(params_item, error);
+  else if (method == "fs.stat") result = FsStat(params_item, error);
+  else if (method == "git.status") result = GitStatus(params_item, error);
+  else if (method == "git.diff") result = GitDiff(params_item, error);
+  else if (method == "git.commits") result = GitCommits(params_item, error);
+  else if (method == "git.stage") result = GitStage(params_item, error);
+  else if (method == "git.unstage") result = GitUnstage(params_item, error);
+  else if (method == "git.commit") result = GitCommit(params_item, error);
+  else if (method == "lsp.open") result = LspOpen(params_item, connection_id, error);
+  else if (method == "lsp.change") result = LspChange(params_item, error);
+  else if (method == "lsp.close") result = LspClose(params_item, error);
+  else if (method == "lsp.diagnostics") result = LspDiagnostics(params_item, error);
+  else if (method == "lsp.attach") result = LspAttach(params_item, connection_id, error);
+  else if (method == "lsp.complete") result = LspComplete(params_item, error);
+  else if (method == "lsp.hover") result = LspHover(params_item, error);
+  else if (method == "lsp.definition") result = LspDefinition(params_item, error);
+  else if (method == "lsp.rename") result = LspRename(params_item, error);
+  else if (method == "dap.start") result = DapStart(params_item, connection_id, error);
+  else if (method == "dap.toggleBreakpoint") result = DapToggleBreakpoint(params_item, error);
+  else if (method == "dap.breakpoints") result = DapBreakpoints(params_item, error);
+  else if (method == "dap.continue") result = DapControl(params_item, error, &DapService::Continue);
+  else if (method == "dap.stepOver") result = DapControl(params_item, error, &DapService::StepOver);
+  else if (method == "dap.stepInto") result = DapControl(params_item, error, &DapService::StepInto);
+  else if (method == "dap.stepOut") result = DapControl(params_item, error, &DapService::StepOut);
+  else if (method == "dap.pause") result = DapControl(params_item, error, &DapService::Pause);
+  else if (method == "dap.evaluate") result = DapEvaluate(params_item, error);
+  else if (method == "dap.state") result = DapState(params_item, error);
+  else if (method == "dap.stop") result = DapStop(params_item, error);
+  else if (method == "dap.attach") result = DapAttach(params_item, connection_id, error);
+  else if (method == "term.start") result = TermStart(params_item, connection_id, error);
+  else if (method == "term.write") result = TermWrite(params_item, error);
+  else if (method == "term.resize") result = TermResize(params_item, error);
+  else if (method == "term.stop") result = TermStop(params_item, error);
+  else if (method == "term.attach") result = TermAttach(params_item, connection_id, error);
+  else error = MakeError(-32601, "Method not found");
+
+  if (error) cJSON_AddItemToObject(resp, "error", error);
+  else cJSON_AddItemToObject(resp, "result", result ? result : cJSON_CreateObject());
+
+  char *output_str = cJSON_PrintUnformatted(resp);
+  std::string response_payload = output_str ? output_str : "{}";
+  if (output_str) free(output_str);
+
+  cJSON_Delete(req);
+  cJSON_Delete(resp);
+  return response_payload;
+}

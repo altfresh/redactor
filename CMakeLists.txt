@@ -67,8 +67,16 @@ function(redactor_add_patched_subdirectory name patch_file)
   if(NOT have STREQUAL want)
     file(REMOVE_RECURSE "${dst}")
     file(COPY "${src}" DESTINATION "${copy_root}" PATTERN ".git" EXCLUDE)
+    # dst has no .git of its own (excluded above), so without this, `git
+    # apply` walks up and finds the *outer* redactor repo as its context —
+    # and since dst's path there doesn't line up with the patch's a/b
+    # headers, it silently "Skipped patch" (exit 0, file untouched) rather
+    # than erroring, which the rc-check below can't catch. A throwaway
+    # local repo makes dst its own unambiguous apply target.
+    execute_process(COMMAND git init -q WORKING_DIRECTORY "${dst}")
     execute_process(COMMAND git apply --whitespace=nowarn "${patch_file}"
       WORKING_DIRECTORY "${dst}" RESULT_VARIABLE rc ERROR_VARIABLE err)
+    file(REMOVE_RECURSE "${dst}/.git")
     if(NOT rc EQUAL 0)
       message(FATAL_ERROR "Applying ${patch_file} to a copy of vendored/${name} failed "
         "(is the submodule modified, or at a different commit?):\n${err}")
@@ -441,6 +449,7 @@ add_executable(unit_tests
   tests/test_search.cpp
   tests/test_crash_recovery.cpp
   tests/test_claude_bridge.cpp
+  tests/test_redactor_server.cpp
   tests/test_llm_service.cpp
   tests/test_markdown_and_ext.cpp
   tests/test_basics_and_structures.cpp
@@ -458,6 +467,7 @@ add_executable(unit_tests
   src/Basics/ScratchArena.cpp
   src/Basics/FS.cpp
   src/Basics/Paths.cpp
+  src/Basics/Base64.cpp
   src/Basics/CmdBuf.cpp
   src/Basics/MsgQue.cpp
   src/Basics/AsyncJobPool.cpp
@@ -487,6 +497,7 @@ add_executable(unit_tests
   src/Terminal/TermColor.cpp
   src/Terminal/TerminalKey.cpp
   src/Terminal/VtWindow.cpp
+  src/Terminal/Teletype.cpp
   src/TextEngine/Buffer.cpp
   src/TextEngine/Diff.cpp
   src/TextEngine/DiffVis.cpp
@@ -514,6 +525,7 @@ add_executable(unit_tests
   src/Redactor/CrashRecovery.cpp
   src/Redactor/SearchView.cpp
   src/Redactor/ClaudeBridge.cpp
+  src/Redactor/RedactorServer.cpp
   src/Redactor/LlmService.cpp
   src/Redactor/WordPieceTokenizer.cpp
   src/Redactor/EmbeddingEngine.cpp

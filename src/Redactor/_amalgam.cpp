@@ -22,6 +22,7 @@
 #include "SqliteView.cpp"
 #include "Redactor_Views.cpp"
 #include "ClaudeBridge.cpp"
+#include "RedactorServer.cpp"
 #include "LlmService.cpp"
 #include "DockTree.cpp"
 #include "ContextRetriever.cpp"

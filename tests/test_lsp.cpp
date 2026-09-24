@@ -10,6 +10,8 @@
 #include <vector>
 #include <algorithm>
 #include <optional>
+#include <filesystem>
+#include <fstream>
 
 void test_lsp_json_rpc_formatting()
 {
@@ -592,3 +594,48 @@ void test_lsp_diagnostics_overlay_and_counts()
   assert(get_hover_diag(99).empty());
 }
 REGISTER_TEST(test_lsp_diagnostics_overlay_and_counts);
+
+// NormalizePath used to emit path characters needing escaping (spaces,
+// etc.) literally, so its own output never matched what a real language
+// server echoes back in publishDiagnostics URIs (those come properly
+// percent-encoded) — found via RedactorServer's exact-string URI
+// filtering, which was the first thing to actually compare the two.
+// UriToPath already decoded percent-encoding (unrelated bug, so this
+// wasn't caught by anything exercising just that direction); the fix
+// adds encoding to NormalizePath so the pair round-trips.
+//
+// NormalizePath canonicalizes via std::filesystem::canonical (through
+// FS::ResolveVirtualPath), which requires the path to exist — these are
+// real temp files, not just string literals.
+void test_lsp_normalize_path_percent_encoding()
+{
+  namespace fs = std::filesystem;
+
+  // 1. A space, the character that exposed the bug
+  {
+    fs::path dir = fs::temp_directory_path() / "redactor lsp normalize test";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    fs::path file = dir / "main.cpp";
+    std::ofstream(file) << "int main() {}\n";
+
+    std::string uri = NormalizePath(file.string());
+    assert(uri.find(' ') == std::string::npos); // must not appear literally
+    assert(uri.find("%20") != std::string::npos);
+    assert(UriToPath(uri) == fs::canonical(file).string());
+  }
+
+  // 2. Round-trips a plain path unchanged (no spurious encoding)
+  {
+    fs::path dir = fs::temp_directory_path() / "redactor_lsp_normalize_test_plain";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    fs::path file = dir / "main.cpp";
+    std::ofstream(file) << "int main() {}\n";
+
+    std::string uri = NormalizePath(file.string());
+    assert(uri.find('%') == std::string::npos);
+    assert(UriToPath(uri) == fs::canonical(file).string());
+  }
+}
+REGISTER_TEST(test_lsp_normalize_path_percent_encoding);

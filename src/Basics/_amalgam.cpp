@@ -4,5 +4,6 @@
 #include "MsgQue.cpp"
 #include "FS.cpp"
 #include "Paths.cpp"
+#include "Base64.cpp"
 #include "CmdBuf.cpp"
 #include "AsyncJobPool.cpp"

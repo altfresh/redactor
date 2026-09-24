@@ -1,0 +1,856 @@
+#include "test_common.hpp"
+#include "Redactor/RedactorServer.hpp"
+#include "Redactor/GitService.hpp"
+#include "LSP/LspClient.hpp"
+#include "Basics/Base64.hpp"
+#include "Basics/FS.hpp"
+#include "cJSON.h"
+#include <cassert>
+#include <cstdlib>
+#include <string>
+#include <fstream>
+#include <filesystem>
+#include <thread>
+#include <chrono>
+
+static std::string JsonRpc(int id, const std::string &method, const std::string &params_json = "")
+{
+  std::string req = "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) +
+    ",\"method\":\"" + method + "\"";
+  if (!params_json.empty()) req += ",\"params\":" + params_json;
+  req += "}";
+  return req;
+}
+
+// Returns the parsed "result" object on success (caller owns it via the
+// returned root), or nullptr if the response carried an "error". Sets
+// error_code when it did.
+static cJSON *ParseResultOrError(const std::string &response, cJSON **root_out, int *error_code = nullptr)
+{
+  cJSON *root = cJSON_Parse(response.c_str());
+  assert(root != nullptr);
+  *root_out = root;
+  cJSON *err = cJSON_GetObjectItem(root, "error");
+  if (err) {
+    if (error_code) *error_code = cJSON_GetObjectItem(err, "code")->valueint;
+    return nullptr;
+  }
+  return cJSON_GetObjectItem(root, "result");
+}
+
+void test_base64()
+{
+  // 1. Round-trip every byte value, so no byte (including embedded NUL) is lost.
+  std::vector<U8> all_bytes;
+  for (int i = 0; i < 256; i++) all_bytes.push_back((U8)i);
+  std::string encoded = Base64::Encode(all_bytes);
+  auto decoded = Base64::Decode(encoded);
+  assert(decoded.has_value());
+  assert(*decoded == all_bytes);
+
+  // 2. Empty input
+  assert(Base64::Encode({}).empty());
+  auto empty_decoded = Base64::Decode("");
+  assert(empty_decoded.has_value() && empty_decoded->empty());
+
+  // 3. Known vector
+  std::string text = "hello world";
+  std::vector<U8> text_bytes(text.begin(), text.end());
+  assert(Base64::Encode(text_bytes) == "aGVsbG8gd29ybGQ=");
+  auto text_decoded = Base64::Decode("aGVsbG8gd29ybGQ=");
+  assert(text_decoded.has_value());
+  assert(std::string(text_decoded->begin(), text_decoded->end()) == text);
+
+  // 4. Invalid characters are rejected, not silently skipped
+  assert(!Base64::Decode("not!!valid@@").has_value());
+}
+REGISTER_TEST(test_base64);
+
+void test_redactor_server_fs()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test fs";
+  fs::remove_all(root);
+  fs::create_directories(root / "subdir");
+  std::ofstream(root / "top.txt", std::ios::binary) << "top level\n";
+  std::ofstream(root / "subdir" / "nested.txt", std::ios::binary) << "nested\n";
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(root).string();
+
+  // 1. ResolveWorkspacePath: inside root (relative and absolute) is accepted...
+  assert(srv.ResolveWorkspacePath("top.txt").has_value());
+  assert(srv.ResolveWorkspacePath((root / "subdir" / "nested.txt").string()).has_value());
+  assert(srv.ResolveWorkspacePath(".").has_value());
+  // ...escapes are rejected, including ones that only escape via ".." segments
+  // or an absolute path pointing outside the root entirely.
+  assert(!srv.ResolveWorkspacePath("../outside.txt").has_value());
+  assert(!srv.ResolveWorkspacePath("subdir/../../outside.txt").has_value());
+  assert(!srv.ResolveWorkspacePath("/etc/passwd").has_value());
+
+  // 2. fs.listDir on the root
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "fs.listDir", "{\"path\":\".\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    cJSON *entries = cJSON_GetObjectItem(result, "entries");
+    assert(entries != nullptr && cJSON_GetArraySize(entries) == 2);
+    bool saw_top = false, saw_subdir = false;
+    for (int i = 0; i < cJSON_GetArraySize(entries); i++) {
+      cJSON *e = cJSON_GetArrayItem(entries, i);
+      std::string p = cJSON_GetObjectItem(e, "path")->valuestring;
+      bool is_dir = cJSON_IsTrue(cJSON_GetObjectItem(e, "isDir"));
+      if (p == "top.txt") { saw_top = true; assert(!is_dir); }
+      if (p == "subdir") { saw_subdir = true; assert(is_dir); }
+    }
+    assert(saw_top && saw_subdir);
+    cJSON_Delete(root_json);
+  }
+
+  // 3. fs.readFile on a tracked file
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "fs.readFile", "{\"path\":\"top.txt\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    std::string b64 = cJSON_GetObjectItem(result, "content")->valuestring;
+    auto decoded = Base64::Decode(b64);
+    assert(decoded.has_value());
+    assert(std::string(decoded->begin(), decoded->end()) == "top level\n");
+    cJSON_Delete(root_json);
+  }
+
+  // 4. fs.writeFile with binary content (embedded NUL), then read it back —
+  // proves the base64 round-trip is binary-safe, not just for text.
+  {
+    std::vector<U8> binary_content = {'a', 'b', 0x00, 'c', 0xFF, 0x01};
+    std::string b64_in = Base64::Encode(binary_content);
+    std::string write_params = "{\"path\":\"subdir/binary.dat\",\"content\":\"" + b64_in + "\"}";
+
+    cJSON *root_json = nullptr;
+    std::string write_resp = srv.HandleJsonRpc(JsonRpc(3, "fs.writeFile", write_params));
+    cJSON *write_result = ParseResultOrError(write_resp, &root_json);
+    assert(write_result != nullptr);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(write_result, "success")));
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    std::string read_resp = srv.HandleJsonRpc(JsonRpc(4, "fs.readFile", "{\"path\":\"subdir/binary.dat\"}"));
+    cJSON *read_result = ParseResultOrError(read_resp, &root_json);
+    assert(read_result != nullptr);
+    std::string b64_out = cJSON_GetObjectItem(read_result, "content")->valuestring;
+    auto decoded = Base64::Decode(b64_out);
+    assert(decoded.has_value());
+    assert(*decoded == binary_content);
+    cJSON_Delete(root_json);
+  }
+
+  // 5. fs.writeFile rejects a path that escapes the workspace root
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "fs.writeFile",
+      "{\"path\":\"../escaped.txt\",\"content\":\"AAAA\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32001);
+    cJSON_Delete(root_json);
+    assert(!fs::exists(root.parent_path() / "escaped.txt"));
+  }
+
+  // 6. fs.stat: existing file vs missing file
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(6, "fs.stat", "{\"path\":\"top.txt\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(result, "exists")));
+    assert(!cJSON_IsTrue(cJSON_GetObjectItem(result, "isDir")));
+    assert(cJSON_IsNumber(cJSON_GetObjectItem(result, "mtimeMs")));
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    resp = srv.HandleJsonRpc(JsonRpc(7, "fs.stat", "{\"path\":\"does-not-exist.txt\"}"));
+    result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(!cJSON_IsTrue(cJSON_GetObjectItem(result, "exists")));
+    cJSON_Delete(root_json);
+  }
+
+  // 7. Protocol edge cases: unknown method, parse error, notification (no id)
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(8, "fs.bogusMethod"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32601);
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    resp = srv.HandleJsonRpc("not json at all");
+    result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32700);
+    cJSON_Delete(root_json);
+
+    assert(srv.HandleJsonRpc("{\"jsonrpc\":\"2.0\",\"method\":\"fs.stat\",\"params\":{\"path\":\".\"}}").empty());
+  }
+}
+REGISTER_TEST(test_redactor_server_fs);
+
+void test_redactor_server_git()
+{
+  namespace fs = std::filesystem;
+  fs::path repo = fs::temp_directory_path() / "redactor server test git";
+  fs::remove_all(repo);
+  fs::create_directories(repo);
+#ifdef _WIN32
+  const char *discard_output = " >nul 2>&1";
+#else
+  const char *discard_output = " >/dev/null 2>&1";
+#endif
+  auto sh = [&](const std::string &args) {
+    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
+    assert(rc == 0);
+  };
+  sh("init -q");
+  sh("config user.email test@example.com");
+  sh("config user.name Test");
+  sh("config commit.gpgsign false");
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(repo).string();
+
+  std::ofstream(repo / "tracked.txt", std::ios::binary) << "one\n";
+
+  // 1. git.status shows the new file as untracked
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "git.status"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    cJSON *files = cJSON_GetObjectItem(result, "files");
+    assert(files != nullptr && cJSON_GetArraySize(files) == 1);
+    cJSON *f = cJSON_GetArrayItem(files, 0);
+    assert(std::string(cJSON_GetObjectItem(f, "path")->valuestring) == "tracked.txt");
+    assert(std::string(cJSON_GetObjectItem(f, "state")->valuestring) == "untracked");
+    cJSON_Delete(root_json);
+  }
+
+  // 2. git.stage, then commit
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "git.stage", "{\"path\":\"tracked.txt\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    resp = srv.HandleJsonRpc(JsonRpc(3, "git.commit", "{\"message\":\"first commit\"}"));
+    result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+
+  // 3. git.commits reflects the commit just made
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(4, "git.commits", "{\"maxCount\":5}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    cJSON *commits = cJSON_GetObjectItem(result, "commits");
+    assert(commits != nullptr && cJSON_GetArraySize(commits) == 1);
+    assert(std::string(cJSON_GetObjectItem(cJSON_GetArrayItem(commits, 0), "summary")->valuestring) == "first commit");
+    cJSON_Delete(root_json);
+  }
+
+  // 4. Modify the file and check git.diff picks it up unstaged
+  std::ofstream(repo / "tracked.txt", std::ios::binary) << "one\ntwo\n";
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "git.diff", "{\"path\":\"tracked.txt\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    std::string diff = cJSON_GetObjectItem(result, "diff")->valuestring;
+    assert(diff.find("+two") != std::string::npos);
+    cJSON_Delete(root_json);
+  }
+
+  // 5. git.stage then git.unstage round-trips cleanly
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(6, "git.stage", "{\"path\":\"tracked.txt\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    resp = srv.HandleJsonRpc(JsonRpc(7, "git.unstage", "{\"path\":\"tracked.txt\"}"));
+    result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+
+  // 6. git.status on a non-repo workspace reports the expected error
+  {
+    fs::path plain = fs::temp_directory_path() / "redactor server test git no repo";
+    fs::remove_all(plain);
+    fs::create_directories(plain);
+    RedactorServer plain_srv;
+    plain_srv.workspace_dir = fs::weakly_canonical(plain).string();
+
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = plain_srv.HandleJsonRpc(JsonRpc(8, "git.status"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32003);
+    cJSON_Delete(root_json);
+  }
+}
+REGISTER_TEST(test_redactor_server_git);
+
+// No real language server involved: exercises every lsp.* error path that
+// doesn't need a working subprocess (missing params, unmapped extension,
+// unknown session id) — deterministic, no external dependency.
+void test_redactor_server_lsp_errors()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test lsp errors";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  std::ofstream(root / "notes.zzz", std::ios::binary) << "no language server maps this extension\n";
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(root).string();
+
+  // 1. lsp.open on an extension nothing in DefaultLspLaunches() covers
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "lsp.open", "{\"path\":\"notes.zzz\",\"content\":\"x\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32005);
+    cJSON_Delete(root_json);
+    assert(srv.lsp_sessions.empty()); // nothing left behind on failure
+  }
+
+  // 2. lsp.open path escape is rejected the same way fs.* rejects it
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "lsp.open", "{\"path\":\"../escaped.cpp\",\"content\":\"x\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32001);
+    cJSON_Delete(root_json);
+  }
+
+  // 3. lsp.change/close/diagnostics/attach/complete/hover/definition/rename
+  // on a session id that was never issued
+  for (const char *method : {"lsp.change", "lsp.close", "lsp.diagnostics", "lsp.attach",
+                             "lsp.complete", "lsp.hover", "lsp.definition", "lsp.rename"}) {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(3, method,
+      "{\"sessionId\":\"does-not-exist\",\"line\":0,\"column\":0,\"newName\":\"x\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32006);
+    cJSON_Delete(root_json);
+  }
+
+  // 4. Missing required params
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(4, "lsp.open", "{}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32602);
+    cJSON_Delete(root_json);
+  }
+}
+REGISTER_TEST(test_redactor_server_lsp_errors);
+
+// Session bookkeeping (grace-period orphan/reclaim/sweep) without a real
+// language server: LspClient's constructor spawns whatever process `args`
+// names, but nothing here depends on that process actually speaking LSP —
+// `cat` just needs to exist and be safely destructible, so this is
+// deterministic and has no dependency on clangd/vtsls being installed.
+void test_redactor_server_lsp_session_lifecycle()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test lsp lifecycle";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  fs::path file = root / "main.cpp";
+  std::ofstream(file, std::ios::binary) << "int main() { return 0; }\n";
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(root).string();
+
+#ifdef _WIN32
+  LspClient fake_client({"cmd", "/C", "more"});
+#else
+  LspClient fake_client({"cat"});
+#endif
+
+  std::string session_id = "test-session-1";
+  Box<LspSession> session = Box<LspSession>::Make();
+  session->connection_id = "conn-A";
+  session->service_connection_id = "conn-A";
+  session->path = fs::weakly_canonical(file).string();
+  session->uri = NormalizePath(session->path);
+  session->client = &fake_client;
+  srv.lsp_sessions.emplace(session_id, std::move(session));
+
+  // A fake (never-GetClient()'d, so nothing spawned) LspService bucket,
+  // as if lsp.open had created it for "conn-A" — needed to check
+  // PumpSessions' service-sweep (see LspSession's comment on why an
+  // LspService can outlive the connection that created it).
+  srv.lsp_services.emplace("conn-A", Box<LspService>::Make(std::vector<LspLaunch>{}));
+
+  // 1. A different connection closing doesn't touch this session
+  srv.OnConnectionClosed("conn-unrelated");
+  assert(!srv.lsp_sessions.at(session_id)->orphaned);
+  assert(srv.lsp_sessions.at(session_id)->connection_id == "conn-A");
+
+  // 2. Its owning connection closing orphans it (kept, not dropped)
+  srv.OnConnectionClosed("conn-A");
+  assert(srv.lsp_sessions.count(session_id) == 1);
+  assert(srv.lsp_sessions.at(session_id)->orphaned);
+  assert(srv.lsp_sessions.at(session_id)->connection_id.empty());
+
+  // 3. A reconnecting client can reclaim it via lsp.attach before the grace
+  // period elapses
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(
+      JsonRpc(1, "lsp.attach", "{\"sessionId\":\"" + session_id + "\"}"), "conn-B");
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+  assert(!srv.lsp_sessions.at(session_id)->orphaned);
+  assert(srv.lsp_sessions.at(session_id)->connection_id == "conn-B");
+
+  // 4. A second session sharing the same service_connection_id ("conn-A",
+  // the service's stable creation-time key — session_id here is now
+  // reattached to conn-B, but its *service* is still the "conn-A" bucket,
+  // exactly the drift LspSession's comment describes) keeps the service
+  // bucket alive even after the first session expires.
+  std::string session_id_2 = "test-session-2";
+  Box<LspSession> session2 = Box<LspSession>::Make();
+  session2->connection_id = "conn-A";
+  session2->service_connection_id = "conn-A";
+  session2->path = fs::weakly_canonical(file).string();
+  session2->uri = NormalizePath(session2->path);
+  session2->client = &fake_client;
+  srv.lsp_sessions.emplace(session_id_2, std::move(session2));
+
+  srv.OnConnectionClosed("conn-B"); // orphans session_id (still on conn-B from step 3)
+  srv.lsp_sessions.at(session_id)->orphaned_at =
+    std::chrono::steady_clock::now() - std::chrono::seconds(RedactorServer::kLspSessionGraceSeconds + 1);
+  srv.PumpSessions();
+  assert(srv.lsp_sessions.count(session_id) == 0);       // expired and swept
+  assert(srv.lsp_sessions.count(session_id_2) == 1);     // untouched, different session
+  assert(srv.lsp_services.count("conn-A") == 1);         // bucket survives: session_id_2 still references it
+
+  // 5. Once the last referencing session is also gone, the bucket follows
+  srv.OnConnectionClosed("conn-A");
+  srv.lsp_sessions.at(session_id_2)->orphaned_at =
+    std::chrono::steady_clock::now() - std::chrono::seconds(RedactorServer::kLspSessionGraceSeconds + 1);
+  srv.PumpSessions();
+  assert(srv.lsp_sessions.count(session_id_2) == 0);
+  assert(srv.lsp_services.count("conn-A") == 0);
+}
+REGISTER_TEST(test_redactor_server_lsp_session_lifecycle);
+
+// Real end-to-end pass with clangd, if it's installed. Unlike git (assumed
+// present for a dev repo), a language server is an optional dependency, so
+// this guards itself instead of failing the suite when clangd is absent.
+void test_redactor_server_lsp_with_clangd()
+{
+  if (std::system("clangd --version > /dev/null 2>&1") != 0) {
+    std::cout << "  (skipping test_redactor_server_lsp_with_clangd: clangd not installed)\n";
+    return;
+  }
+
+  // Deliberately has a space: clangd percent-encodes diagnostic URIs
+  // (%20) and, since NormalizePath now does too (see LspClient.cpp's
+  // _EncodePercent), the session's uri and the diagnostic's uri should
+  // match byte-for-byte on RedactorServer::LspDiagnostics's exact-string
+  // comparison. This is the exact path shape that exposed the bug before
+  // the fix — kept this way on purpose so a regression here fails loudly.
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test lsp clangd";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  fs::path file = root / "main.cpp";
+  // A syntax error clangd flags without needing a compile_commands.json.
+  const std::string broken_source = "int main() { retrun 0 }\n";
+  std::ofstream(file, std::ios::binary) << broken_source;
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(root).string();
+
+  std::string session_id;
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(
+      JsonRpc(1, "lsp.open", "{\"path\":\"main.cpp\",\"content\":\"" + broken_source.substr(0, broken_source.size() - 1) + "\\n\"}"),
+      "conn-clangd");
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(std::string(cJSON_GetObjectItem(result, "languageId")->valuestring) == "cpp");
+    session_id = cJSON_GetObjectItem(result, "sessionId")->valuestring;
+    cJSON_Delete(root_json);
+  }
+
+  // Pump until clangd publishes diagnostics or a generous timeout elapses —
+  // this is a real subprocess handshake + parse, not instant.
+  bool saw_diagnostic = false;
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+  while (std::chrono::steady_clock::now() < deadline) {
+    srv.PumpSessions();
+
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "lsp.diagnostics", "{\"sessionId\":\"" + session_id + "\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    cJSON *diags = cJSON_GetObjectItem(result, "diagnostics");
+    if (diags && cJSON_GetArraySize(diags) > 0) {
+      saw_diagnostic = true;
+      cJSON_Delete(root_json);
+      break;
+    }
+    cJSON_Delete(root_json);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  assert(saw_diagnostic);
+
+  // lsp.hover / lsp.complete / lsp.definition: real round trips against
+  // clangd. Not asserting on specific content (fragile across clangd
+  // versions without a compile_commands.json) — just that each completes
+  // and comes back in the expected shape, proving the _available-flag
+  // wiring (LspClient.hpp/.cpp) actually unblocks on a real response
+  // rather than hanging to the timeout.
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(4, "lsp.hover", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":0}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(cJSON_HasObjectItem(result, "text"));
+    cJSON_Delete(root_json);
+  }
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "lsp.complete", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":4}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    cJSON *items = cJSON_GetObjectItem(result, "items");
+    assert(items != nullptr && cJSON_IsArray(items));
+    cJSON_Delete(root_json);
+  }
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(6, "lsp.definition", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":4}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr); // available:false/null "path" is a fine outcome here; a timeout error is not
+    cJSON_Delete(root_json);
+  }
+
+  // Per-connection isolation: a second connection opening the SAME file
+  // gets its OWN LspService (and clangd process) — this is the fix for
+  // the race M2 flagged as the reason completion/hover/definition/rename
+  // weren't exposed. Not waiting for the second clangd to finish starting
+  // (not needed — GetClient() constructs the LspClient object, and thus
+  // assigns it a distinct address, synchronously; only the process spawn
+  // itself is asynchronous).
+  std::string session_id_2;
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(
+      JsonRpc(7, "lsp.open", "{\"path\":\"main.cpp\",\"content\":\"" + broken_source.substr(0, broken_source.size() - 1) + "\\n\"}"),
+      "conn-clangd-2");
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    session_id_2 = cJSON_GetObjectItem(result, "sessionId")->valuestring;
+    cJSON_Delete(root_json);
+  }
+  assert(srv.lsp_services.size() == 2);
+  assert(srv.lsp_services.count("conn-clangd") == 1);
+  assert(srv.lsp_services.count("conn-clangd-2") == 1);
+  assert(srv.lsp_sessions.at(session_id)->client != srv.lsp_sessions.at(session_id_2)->client);
+
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(8, "lsp.close", "{\"sessionId\":\"" + session_id_2 + "\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+
+  cJSON *root_json = nullptr;
+  std::string resp = srv.HandleJsonRpc(JsonRpc(9, "lsp.close", "{\"sessionId\":\"" + session_id + "\"}"));
+  cJSON *result = ParseResultOrError(resp, &root_json);
+  assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+  cJSON_Delete(root_json);
+  assert(srv.lsp_sessions.empty());
+
+  // Both sessions closed explicitly (not expired), so PumpSessions' service
+  // sweep needs one tick to notice neither lsp_services bucket is
+  // referenced any more.
+  srv.PumpSessions();
+  assert(srv.lsp_services.empty());
+}
+REGISTER_TEST(test_redactor_server_lsp_with_clangd);
+
+// Deterministic dap.* error paths — no adapter dependency for most of
+// them. The "no adapter installed" case is only meaningful (and only
+// asserted) when lldb-dap genuinely isn't on PATH, same guard style as
+// the clangd test below: a debugger is an optional dependency, not
+// something to assume present the way git is.
+void test_redactor_server_dap_errors()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor_server_test_dap_errors";
+  fs::remove_all(root);
+  fs::create_directories(root);
+  std::ofstream(root / "main.cpp", std::ios::binary) << "int main() { return 0; }\n";
+
+  RedactorServer srv;
+  srv.workspace_dir = fs::weakly_canonical(root).string();
+
+  // 1. Neither 'path' nor 'program' given
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "dap.start", "{}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32602);
+    cJSON_Delete(root_json);
+  }
+
+  // 2. path escapes the workspace root
+  {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "dap.start", "{\"path\":\"../escaped.cpp\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32001);
+    cJSON_Delete(root_json);
+  }
+
+  // 3. dap.start succeeds even with no adapter installed at all: DapClient::
+  // Start() only confirms its I/O thread spawned (see DapClient.cpp) — the
+  // actual adapter process launch happens asynchronously on that thread,
+  // so DapStart's -32007 path only fires for the narrow synchronous
+  // precondition DapService::StartDebugging itself checks (empty adapter
+  // args, which DetectAdapter's fallback never actually produces), not
+  // "adapter binary doesn't exist". A real launch failure only surfaces
+  // later, by polling dap.state. Confirmed by asserting success here
+  // rather than assuming (wrongly, on an earlier version of this test)
+  // that it fails synchronously.
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(3, "dap.start", "{\"path\":\"main.cpp\",\"cppDebugTarget\":\"main.cpp\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    std::string session_id = cJSON_GetObjectItem(result, "sessionId")->valuestring;
+    cJSON_Delete(root_json);
+
+    root_json = nullptr;
+    resp = srv.HandleJsonRpc(JsonRpc(3, "dap.stop", "{\"sessionId\":\"" + session_id + "\"}"));
+    result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+  assert(srv.dap_sessions.empty());
+
+  // 4. Every other dap.* call on a session id that was never issued
+  for (const char *method : {"dap.toggleBreakpoint", "dap.continue", "dap.stepOver",
+                             "dap.stepInto", "dap.stepOut", "dap.pause", "dap.evaluate",
+                             "dap.state", "dap.stop", "dap.attach"}) {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string params = std::string("{\"sessionId\":\"does-not-exist\",\"path\":\"main.cpp\",\"line\":1,")
+      + "\"expression\":\"1\"}";
+    std::string resp = srv.HandleJsonRpc(JsonRpc(4, method, params));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32006);
+    cJSON_Delete(root_json);
+  }
+}
+REGISTER_TEST(test_redactor_server_dap_errors);
+
+// Session bookkeeping (grace-period orphan/reclaim/sweep) with a never-
+// started DapService — its destructor (StopDebugging) is a safe no-op
+// when nothing was ever launched, so this needs no adapter at all.
+void test_redactor_server_dap_session_lifecycle()
+{
+  RedactorServer srv;
+  srv.workspace_dir = std::filesystem::temp_directory_path().string();
+
+  std::string session_id = "test-dap-session-1";
+  Box<DapSession> session = Box<DapSession>::Make();
+  session->connection_id = "conn-A";
+  session->service = Box<DapService>::Make();
+  srv.dap_sessions.emplace(session_id, std::move(session));
+
+  srv.OnConnectionClosed("conn-unrelated");
+  assert(!srv.dap_sessions.at(session_id)->orphaned);
+
+  srv.OnConnectionClosed("conn-A");
+  assert(srv.dap_sessions.count(session_id) == 1);
+  assert(srv.dap_sessions.at(session_id)->orphaned);
+
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(
+      JsonRpc(1, "dap.attach", "{\"sessionId\":\"" + session_id + "\"}"), "conn-B");
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    assert(std::string(cJSON_GetObjectItem(result, "state")->valuestring) == "idle");
+    cJSON_Delete(root_json);
+  }
+  assert(!srv.dap_sessions.at(session_id)->orphaned);
+  assert(srv.dap_sessions.at(session_id)->connection_id == "conn-B");
+
+  srv.OnConnectionClosed("conn-B");
+  srv.dap_sessions.at(session_id)->orphaned_at =
+    std::chrono::steady_clock::now() - std::chrono::seconds(RedactorServer::kDapSessionGraceSeconds + 1);
+  srv.PumpSessions();
+  assert(srv.dap_sessions.count(session_id) == 0);
+}
+REGISTER_TEST(test_redactor_server_dap_session_lifecycle);
+
+// Real shell, no external dependency ($SHELL/sh is always present): a
+// white-box check of term.start/write/resize/stop reading straight off
+// the session's Teletype rather than through PushNotification, which
+// needs a live WS connection (checked separately, over a real socket).
+void test_redactor_server_term_dispatch()
+{
+  RedactorServer srv;
+  srv.workspace_dir = std::filesystem::temp_directory_path().string();
+
+  std::string session_id;
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "term.start", "{\"cols\":80,\"rows\":24}"), "conn-A");
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    session_id = cJSON_GetObjectItem(result, "sessionId")->valuestring;
+    cJSON_Delete(root_json);
+  }
+  assert(srv.term_sessions.count(session_id) == 1);
+
+  // Send a command with a distinctive marker and read it back directly off
+  // the pty (bypassing PushNotification's WS delivery, tested separately).
+  const std::string marker = "REDACTOR_TERM_TEST_MARKER_42";
+  std::string command = "echo " + marker + "\n";
+  std::vector<U8> command_bytes(command.begin(), command.end());
+  std::string b64 = Base64::Encode(command_bytes);
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(
+      JsonRpc(2, "term.write", "{\"sessionId\":\"" + session_id + "\",\"dataBase64\":\"" + b64 + "\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+
+  std::string collected;
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  Teletype *tty = srv.term_sessions.at(session_id)->tty.get();
+  U8 buf[4096];
+  while (collected.find(marker) == std::string::npos && std::chrono::steady_clock::now() < deadline) {
+    auto [ok, n] = tty->Read(sizeof(buf), buf);
+    assert(ok);
+    if (n > 0) collected.append((char*)buf, n);
+    else std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  assert(collected.find(marker) != std::string::npos);
+
+  // Resize and unknown-session error paths
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(
+      JsonRpc(3, "term.resize", "{\"sessionId\":\"" + session_id + "\",\"cols\":100,\"rows\":30}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+  for (const char *method : {"term.write", "term.resize", "term.stop", "term.attach"}) {
+    cJSON *root_json = nullptr;
+    int code = 0;
+    std::string resp = srv.HandleJsonRpc(
+      JsonRpc(4, method, "{\"sessionId\":\"does-not-exist\",\"cols\":10,\"rows\":10}"));
+    cJSON *result = ParseResultOrError(resp, &root_json, &code);
+    assert(result == nullptr);
+    assert(code == -32006);
+    cJSON_Delete(root_json);
+  }
+
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "term.stop", "{\"sessionId\":\"" + session_id + "\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+  assert(srv.term_sessions.empty());
+}
+REGISTER_TEST(test_redactor_server_term_dispatch);
+
+void test_redactor_server_lifecycle()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor server test lifecycle";
+  fs::remove_all(root);
+  fs::create_directories(root);
+
+  RedactorServer srv;
+  bool started = srv.Start(root.string());
+  assert(started);
+  assert(srv.running);
+  assert(srv.port > 0);
+  assert(!srv.token.empty());
+  assert(srv.workspace_dir == fs::weakly_canonical(root).string());
+
+  if (!srv.lockfile_path.empty()) {
+    assert(fs::exists(srv.lockfile_path));
+    auto content = FS::ReadRawFileString(srv.lockfile_path);
+    assert(content.has_value());
+    cJSON *lf = cJSON_Parse(content->c_str());
+    assert(lf != nullptr);
+    assert(cJSON_GetObjectItem(lf, "port")->valueint == srv.port);
+    assert(std::string(cJSON_GetObjectItem(lf, "transport")->valuestring) == "ws");
+    assert(cJSON_GetObjectItem(lf, "pid")->valueint > 0);
+    assert(std::string(cJSON_GetObjectItem(lf, "authToken")->valuestring) == srv.token);
+    assert(std::string(cJSON_GetObjectItem(lf, "workspaceDir")->valuestring) == srv.workspace_dir);
+    cJSON_Delete(lf);
+  }
+
+  // Starting twice is a no-op success, not a rebind.
+  int first_port = srv.port;
+  assert(srv.Start(root.string()));
+  assert(srv.port == first_port);
+
+  std::string saved_lockfile = srv.lockfile_path;
+  srv.Stop();
+  assert(!srv.running);
+  if (!saved_lockfile.empty()) {
+    assert(!fs::exists(saved_lockfile));
+  }
+}
+REGISTER_TEST(test_redactor_server_lifecycle);

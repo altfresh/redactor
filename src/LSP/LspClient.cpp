@@ -24,7 +24,40 @@ static const char *_COMPLETION_KINDS[] = {
   "Constant", "Struct", "Event", "Operator", "TypeParameter", NULL
 };
 
+// Percent-encodes everything outside RFC 3986's unreserved set, except '/'
+// (kept as the path separator) and ':' (kept literal for a Windows drive
+// letter, e.g. "C:") — matching what real LSP servers send back in
+// publishDiagnostics URIs. Without this, a path containing a space (or
+// any other character needing escaping) round-tripped as literal bytes,
+// so NormalizePath's own output never matched a server's own URIs for
+// that file — a real, previously-unnoticed bug: nothing compared a
+// request URI against a *response* URI byte-for-byte until RedactorServer
+// (LspClient's own request/response matching goes by id, not by URI
+// equality — see JsonRpc.hpp's pending-id table).
 static inline
+std::string _EncodePercent(const std::string &input)
+{
+  static const char *hex = "0123456789ABCDEF";
+  std::string result;
+  result.reserve(input.size());
+  for (unsigned char c : input) {
+    bool is_safe =
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+      c == '-' || c == '.' || c == '_' || c == '~' || c == '/' || c == ':';
+    if (is_safe) {
+      result += (char)c;
+    } else {
+      result += '%';
+      result += hex[(c >> 4) & 0xF];
+      result += hex[c & 0xF];
+    }
+  }
+  return result;
+}
+
+// Declared in LspClient.hpp (not static): RedactorServer reuses this to
+// build the same file:// URI form LSP diagnostics come back tagged with,
+// rather than re-deriving the Windows file:/// quirk a second time.
 std::string NormalizePath(std::string_view path)
 {
   std::string path_str = FS::ResolveVirtualPath(path);
@@ -34,6 +67,7 @@ std::string NormalizePath(std::string_view path)
       c = '/';
     }
   }
+  path_str = _EncodePercent(path_str);
 #ifdef _WIN32
   /* ugh, this stupid shit */
   return "file:///"+path_str;
@@ -68,7 +102,6 @@ std::string _DecodePercent(const std::string &input)
   return result;
 }
 
-static inline
 std::string UriToPath(std::string_view uri)
 {
   if (uri.rfind("file://", 0) == 0) {
@@ -210,6 +243,12 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     }
   } else if (rpc_msg.method == "textDocument/completion") {
     _LSPAt().Info("Got completion");
+    // Set unconditionally, before any of the branches below (including the
+    // early return for a malformed/null result) — this must be true for
+    // every response of this kind regardless of what it contained, or a
+    // caller polling "has a fresh response arrived yet" can't tell a
+    // genuinely-empty completion list from "still waiting".
+    client.completions_available = true;
     cJSON *item = nullptr;
     if (cJSON_IsArray(rpc_msg.params)) {
       item = rpc_msg.params->child;
@@ -283,6 +322,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     } 
   } else if (rpc_msg.method == "textDocument/definition") {
     _LSPAt().Info("Got definition response");
+    client.definition_available = true; // see the completion branch's comment on why this is unconditional
     cJSON *target = nullptr;
     if (cJSON_IsArray(rpc_msg.params) && cJSON_GetArraySize(rpc_msg.params) > 0) {
       target = cJSON_GetArrayItem(rpc_msg.params, 0);
@@ -383,6 +423,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     _LSPAt().Info("LSP code actions count: %zu", client.code_actions.size());
   } else if (rpc_msg.method == "textDocument/rename") {
     _LSPAt().Info("Got rename response");
+    client.rename_available = true; // see the completion branch's comment on why this is unconditional
     if (cJSON_IsObject(rpc_msg.params)) {
       LspWorkspaceEdit ws = _ParseWorkspaceEdit(rpc_msg.params);
       if (ws.available) {
@@ -407,6 +448,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     _LSPAt().Info("LSP formatting edits count: %zu", client.formatting_edits.size());
   } else if (rpc_msg.method == "textDocument/hover") {
     _LSPAt().Info("Got hover response");
+    client.hover_available = true; // see the completion branch's comment on why this is unconditional
     if (cJSON_IsObject(rpc_msg.params)) {
       cJSON *contents = cJSON_GetObjectItem(rpc_msg.params, "contents");
       std::string hover_str;
@@ -554,6 +596,9 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 
 auto LspClient::SendReqComplete(const LspClientMsgReqComplete &msg) -> void
 {
+  this->completions.clear();
+  this->completions_available = false;
+
   JsonWriter writer;
   writer.BeginObject();
     writer.Key("context").BeginObject();
@@ -652,6 +697,9 @@ auto LspClient::SendCloseFile(const LspClientMsgFile &msg) -> void
 
 auto LspClient::SendReqDefinition(const LspClientMsgReqDefinition &msg) -> void
 {
+  this->definition = std::nullopt;
+  this->definition_available = false;
+
   JsonWriter writer;
   writer.BeginObject();
     writer.Key("textDocument").BeginObject();
@@ -668,6 +716,9 @@ auto LspClient::SendReqDefinition(const LspClientMsgReqDefinition &msg) -> void
 
 auto LspClient::SendReqHover(const LspClientMsgReqHover &msg) -> void
 {
+  this->hover = std::nullopt;
+  this->hover_available = false;
+
   JsonWriter writer;
   writer.BeginObject();
     writer.Key("textDocument").BeginObject();
@@ -736,6 +787,7 @@ auto LspClient::SendReqCodeAction(const LspClientMsgReqCodeAction &msg) -> void
 auto LspClient::SendReqRename(const LspClientMsgReqRename &msg) -> void
 {
   this->rename_result = std::nullopt;
+  this->rename_available = false;
 
   JsonWriter writer;
   writer.BeginObject();
