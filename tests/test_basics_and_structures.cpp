@@ -3,6 +3,7 @@
 #include "Gfx/ResourcePack.hpp"
 #include "TextEngine/TableView.hpp"
 #include "Basics/StrBuf.hpp"
+#include "Basics/StringSearch.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/Config.hpp"
 #include "Redactor/FileIcons.hpp"
@@ -1129,3 +1130,65 @@ void test_table_view_measures_with_the_render_font()
   loader.Destroy();
 }
 REGISTER_TEST(test_table_view_measures_with_the_render_font);
+
+void test_find_all_matches()
+{
+  // 1. Empty query: no matches, no hang.
+  assert(FindAllMatches("hello world", "", true).empty());
+  assert(FindAllMatches("hello world", "", false).empty());
+
+  // 2. No occurrence at all.
+  assert(FindAllMatches("hello world", "xyz", true).empty());
+
+  // 3. Case-sensitive: exact matches only, correct offsets/lengths.
+  {
+    auto m = FindAllMatches("Cat cat CAT cat", "cat", true);
+    assert(m.size() == 2);
+    assert(m[0] == std::make_pair((size_t)4, (size_t)3));
+    assert(m[1] == std::make_pair((size_t)12, (size_t)3));
+  }
+
+  // 4. Case-insensitive: matches regardless of case.
+  {
+    auto m = FindAllMatches("Cat cat CAT cat", "cat", false);
+    assert(m.size() == 4);
+    assert(m[0].first == 0);
+    assert(m[1].first == 4);
+    assert(m[2].first == 8);
+    assert(m[3].first == 12);
+  }
+
+  // 5. Regression for the case-insensitive search freeze (RedactorWindow's
+  // UpdateSearchMatches, default match_case=false): a single-character
+  // query with many occurrences must find each one exactly once and
+  // terminate — a naive implementation that never advances its search
+  // cursor loops forever here, pushing unbounded matches until the process
+  // runs out of memory (confirmed live: default search on any file,
+  // any typed letter). A bounded run of this assertion is itself part of
+  // the regression guard.
+  {
+    auto m = FindAllMatches("aaaaa", "a", false);
+    assert(m.size() == 5);
+    for (size_t i = 0; i < m.size(); i++) {
+      assert(m[i] == std::make_pair(i, (size_t)1));
+    }
+  }
+
+  // 6. Overlapping potential matches consume non-overlapping: "aaaa" with
+  // query "aa" must yield matches at 0 and 2, not 0/1/2 (which would
+  // overlap) and not just one.
+  {
+    auto m = FindAllMatches("aaaa", "aa", true);
+    assert(m.size() == 2);
+    assert(m[0] == std::make_pair((size_t)0, (size_t)2));
+    assert(m[1] == std::make_pair((size_t)2, (size_t)2));
+  }
+
+  // 7. A match ending exactly at the end of the text (boundary condition).
+  {
+    auto m = FindAllMatches("prefix-tail", "tail", false);
+    assert(m.size() == 1);
+    assert(m[0] == std::make_pair((size_t)7, (size_t)4));
+  }
+}
+REGISTER_TEST(test_find_all_matches);

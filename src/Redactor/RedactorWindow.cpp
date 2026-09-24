@@ -18,6 +18,7 @@
 #include "UI/Layout.hpp"
 #include "Button.hpp"
 #include "TextEngine/Minimap.hpp"
+#include "Basics/StringSearch.hpp"
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
 #include <string_view>
@@ -277,25 +278,6 @@ static void FlushOpenFileQueue(RedactorWindow &window)
   }
 }
 
-static bool CaseInsensitiveFind(std::string_view haystack, std::string_view needle, size_t start_pos, size_t &out_pos)
-{
-  if (needle.empty()) return false;
-  for (size_t i = start_pos; i + needle.size() <= haystack.size(); i++) {
-    bool match = true;
-    for (size_t j = 0; j < needle.size(); j++) {
-      if (std::tolower(haystack[i + j]) != std::tolower(needle[j])) {
-        match = false;
-        break;
-      }
-    }
-    if (match) {
-      out_pos = i;
-      return true;
-    }
-  }
-  return false;
-}
-
 void RedactorWindow::SelectMatch(IZ index, bool center_scroll)
 {
   auto *editor = this->GetEditor();
@@ -319,22 +301,10 @@ void RedactorWindow::UpdateSearchMatches()
 
   for (IZ l = 0; l < (IZ)editor->buffer.lines.size(); l++) {
     std::string_view line_text(editor->buffer.lines[l].data);
-    size_t pos = 0;
-    if (this->search.match_case) {
-      while ((pos = line_text.find(query, pos)) != std::string_view::npos) {
-        BufferCurs from = { (int)l, (int)pos };
-        BufferCurs to = { (int)l, (int)(pos + query.length()) };
-        this->search.matches.push_back({ from, to });
-        pos += query.length();
-      }
-    } else {
-      size_t found_pos = 0;
-      while (CaseInsensitiveFind(line_text, query, found_pos, pos)) {
-        BufferCurs from = { (int)l, (int)found_pos };
-        BufferCurs to = { (int)l, (int)(found_pos + query.length()) };
-        this->search.matches.push_back({ from, to });
-        pos = found_pos + query.length();
-      }
+    for (auto &[pos, len] : FindAllMatches(line_text, query, this->search.match_case)) {
+      BufferCurs from = { (int)l, (int)pos };
+      BufferCurs to = { (int)l, (int)(pos + len) };
+      this->search.matches.push_back({ from, to });
     }
   }
 
