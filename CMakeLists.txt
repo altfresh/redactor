@@ -67,8 +67,16 @@ function(redactor_add_patched_subdirectory name patch_file)
   if(NOT have STREQUAL want)
     file(REMOVE_RECURSE "${dst}")
     file(COPY "${src}" DESTINATION "${copy_root}" PATTERN ".git" EXCLUDE)
+    # dst has no .git of its own (excluded above), so without this, `git
+    # apply` walks up and finds the *outer* redactor repo as its context —
+    # and since dst's path there doesn't line up with the patch's a/b
+    # headers, it silently "Skipped patch" (exit 0, file untouched) rather
+    # than erroring, which the rc-check below can't catch. A throwaway
+    # local repo makes dst its own unambiguous apply target.
+    execute_process(COMMAND git init -q WORKING_DIRECTORY "${dst}")
     execute_process(COMMAND git apply --whitespace=nowarn "${patch_file}"
       WORKING_DIRECTORY "${dst}" RESULT_VARIABLE rc ERROR_VARIABLE err)
+    file(REMOVE_RECURSE "${dst}/.git")
     if(NOT rc EQUAL 0)
       message(FATAL_ERROR "Applying ${patch_file} to a copy of vendored/${name} failed "
         "(is the submodule modified, or at a different commit?):\n${err}")

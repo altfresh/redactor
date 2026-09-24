@@ -195,15 +195,39 @@ for anything real.
 - **Multi-client confirmed working**: unlike ClaudeBridge's single
   `active_client`, every connection that passes the token check is served
   independently — no eviction.
-- **Not yet verified**: a full `cmake --build` of the Emscripten/web
-  target didn't run in the sandbox this was implemented in — `emcmake
-  cmake .` itself fails inside a vendored dependency's own `project()`
-  call, before reaching anything this change touches, so it looks like a
-  pre-existing environment issue rather than something introduced here.
-  `RedactorServer.cpp`'s `REDACTOR_WEB` branch is structurally identical to
-  `ClaudeBridge.cpp`'s already-proven one (same guard, same "no socket,
-  just running=true" fallback) but worth an explicit build-web pass before
-  trusting that.
+- **Web build: now verified, and a real pre-existing bug found and fixed
+  along the way.** `emcmake cmake .` was failing inside a vendored
+  dependency's own `project()` call before reaching anything server-
+  related — traced to `redactor_add_patched_subdirectory` (the function
+  that copies and patches `vendored/wasm3` for Emscripten builds):
+  `git apply`, run against a copy with no `.git` of its own, walks up and
+  finds the *outer* redactor repo as its context, and — since the copy's
+  path doesn't line up with the patch's `a/`/`b/` headers relative to that
+  root — silently prints `"Skipped patch"` and exits 0 without changing
+  anything, which the function's `rc EQUAL 0` check couldn't catch. Net
+  effect: the Emscripten-only compiler-detection patch
+  (`misc/wasm3_emscripten_fix.patch`) was never actually applied, so
+  wasm3's `CMakeLists.txt` unconditionally overwrote `CMAKE_C_COMPILER` to
+  the bare string `"emcc"` right before its own `project(wasm3)` call,
+  which is what failed. Fixed by giving the copy a throwaway local `git
+  init` before applying the patch, removed again right after — makes it
+  an unambiguous target regardless of the outer repo's state. Unrelated to
+  this server's own code, predates it, silent (exit 0) rather than loud,
+  so worth flagging on its own: anyone else hitting `emcmake` failures
+  inside `vendored/wasm3`'s `project()` call had this same bug, not a
+  local environment problem.
+
+  With that fixed, `redactor --serve`'s code compiles and links cleanly
+  under `REDACTOR_WEB` (confirmed via a full `cmake --build . --target
+  redactor` on the Emscripten target, not just configure) — expected,
+  since the `#if !defined(REDACTOR_WEB)` guard structure throughout
+  mirrors `ClaudeBridge.cpp`'s already-proven one, but now actually
+  checked rather than inferred. Not yet checked: an interactive load of
+  the built page in a real browser (no Chrome automation available in the
+  sandbox this was done in) — low risk, since none of this server's new
+  code executes at runtime in the browser build at all (browsers can't
+  open listening sockets; the guarded branches are dead code there), but
+  worth doing once a browser is available rather than assuming.
 
 
 ## 1. Problem
