@@ -153,6 +153,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.search",      "search",       SidebarViewKind::SEARCH,      "Search"},
         {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE,      "SQLite"},
         {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER,    "Debugger"},
+        {"img.icons.expand",      "game_viewport",SidebarViewKind::GAME_VIEWPORT,"3D Viewport"},
       };
       for (auto &btn : sidebar_buttons) {
         bool is_active = (window.sidebar_view == btn.kind);
@@ -230,6 +231,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             break;
           case SidebarViewKind::DEBUGGER:
             ui.MediaText("font.ui", "Debugger", header_text_color);
+            break;
+          case SidebarViewKind::GAME_VIEWPORT:
+            ui.MediaText("font.ui", "3D Viewport", header_text_color);
             break;
           case SidebarViewKind::SETTINGS:
             ui.MediaText("font.ui", "Settings", header_text_color);
@@ -1208,6 +1212,88 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       }
     ui.End();
     ui.End();
+    break;
+  }
+  case SidebarViewKind::GAME_VIEWPORT: {
+    auto &ge_cfg = window.app->config.game_engine;
+    if (ge_cfg.path.empty()) {
+      ui.SetPadding(10, 10);
+      ui.MediaText("font.ui", "Set [game_engine] path in redactor.toml", 0xFFAAAAFF);
+      break;
+    }
+
+    // Lazy-init viewport client
+    if (!window.viewport_client) {
+      window.viewport_client = std::make_unique<ViewportClient>();
+    }
+
+    auto &vc = *window.viewport_client;
+
+    if (vc.state == ViewportState::IDLE) {
+      vc.Start(window.sdl_renderer, ge_cfg.path,
+               ge_cfg.initial_width, ge_cfg.initial_height);
+    }
+
+    if (vc.state == ViewportState::DEAD) {
+      ui.SetPadding(10, 10);
+      ui.MediaText("font.ui", "Viewport process exited.", 0xFF6666FF);
+      ui.InsertGap(0, 8);
+      if (PutTextBtn(ui, "Restart", "btn_viewport_restart")) {
+        vc.Stop();
+        vc.Start(window.sdl_renderer, ge_cfg.path,
+                 ge_cfg.initial_width, ge_cfg.initial_height);
+      }
+      break;
+    }
+
+    // Poll for new frames
+    bool got_frame = vc.PollFrame(window.sdl_renderer);
+
+    // Check if sidebar width changed → send resize
+    {
+      int target_w = (int)window.layout.sidebar_width;
+      int target_h = target_w * 3 / 4; // maintain 4:3 aspect
+      if (target_w > 0 && target_h > 0 &&
+          (target_w != vc.viewport_w || target_h != vc.viewport_h)) {
+        vc.SendResize(target_w, target_h);
+      }
+    }
+
+    // Register/update the viewport texture in the resource pack
+    if (vc.texture) {
+      auto *existing = window.res.pack.GetImage("viewport.frame");
+      if (!existing) {
+        window.res.AddRawTexture("viewport.frame", vc.texture);
+      } else if (got_frame) {
+        window.res.UpdateRawTexture("viewport.frame", vc.texture);
+      }
+    }
+
+    // Display the texture
+    if (vc.texture && window.res.pack.GetImage("viewport.frame")) {
+      F32 display_h = vc.tex_w > 0 ? (F32)vc.tex_h / (F32)vc.tex_w * window.layout.sidebar_width : 300;
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1.0f), ui.DimPx(display_h));
+        ui.SetID("viewport_display");
+
+        // Handle mouse input on the viewport area
+        if (ui.IsHovered()) {
+          // Middle-mouse drag for pan/orbit
+          bool middle = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_MMASK) != 0;
+          bool right = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) != 0;
+          if (middle) {
+            float dx, dy;
+            SDL_GetRelativeMouseState(&dx, &dy);
+            vc.SendMouseMotion(dx, dy, middle, right);
+          }
+        }
+
+        ui.MediaImage("viewport.frame", window.layout.sidebar_width);
+      ui.End();
+    } else {
+      ui.SetPadding(10, 10);
+      ui.MediaText("font.ui", "Waiting for first frame...", 0x888888FF);
+    }
     break;
   }
   case SidebarViewKind::SETTINGS:

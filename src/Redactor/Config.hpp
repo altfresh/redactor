@@ -19,6 +19,13 @@ struct LlmConfig
   float temperature = 0.2f;
 };
 
+struct GameEngineConfig
+{
+  std::string path;
+  int initial_width = 400;
+  int initial_height = 300;
+};
+
 struct EditorConfig
 {
   bool word_wrap = false;
@@ -45,6 +52,7 @@ struct Config
   bool vim_mode = false;
   LlmConfig llm;
   EditorConfig editor;
+  GameEngineConfig game_engine;
   std::unordered_map<std::string, std::string> keybindings;
 
   std::unordered_map<std::string, Rgba> colorscheme;

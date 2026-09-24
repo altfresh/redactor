@@ -93,6 +93,33 @@ void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size)
   AddFileToPack(&pack, file);
 }
 
+void ResLoader::AddRawTexture(std::string_view id, SDL_Texture *texture)
+{
+  ResPackFile file = {};
+  file.type = ResPackFile::Type::IMAGE;
+  file.id = pack.str_buf.AddStr(id);
+  file.image = Box<ResourceImage>::Make();
+  file.image->texture = texture;
+  // trim=true prevents ResourcePack from destroying the externally-owned texture.
+  // We set clip_rect to the full texture size so MediaImage can compute aspect ratio.
+  file.image->trim = true;
+  F32 tw = 0, th = 0;
+  if (texture) SDL_GetTextureSize(texture, &tw, &th);
+  file.image->clip_rect = {0, 0, tw, th};
+  AddFileToPack(&pack, file);
+}
+
+void ResLoader::UpdateRawTexture(std::string_view id, SDL_Texture *texture)
+{
+  auto *file = GetFileFromPack(&pack, id, ResPackFile::Type::IMAGE);
+  if (file && file->image) {
+    file->image->texture = texture;
+    F32 tw = 0, th = 0;
+    if (texture) SDL_GetTextureSize(texture, &tw, &th);
+    file->image->clip_rect = {0, 0, tw, th};
+  }
+}
+
 void ResLoader::Load(SDL_Renderer *renderer)
 {
   for (UZ i = 0; i < pack.files.size(); i++) {
