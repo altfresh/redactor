@@ -30,7 +30,7 @@ void ShortcutView::Display(UiBuilder &ui)
         ui.SetPadding(5, 2);
         ui.MediaText("font.ui", token, 0xFFFFFFFF);
         ui.End();
-        if (i < shortcut.ToTokens().size() - 1) {
+        if (i < (I64)shortcut.ToTokens().size() - 1) {
           ui.MediaImage("img.icons.expand", 20, 0x888888FF);
         }
         i++;

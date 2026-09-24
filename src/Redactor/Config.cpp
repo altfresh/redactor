@@ -51,7 +51,7 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
   
   toml_array_t *terminal_cmd = toml_table_array(toml, "terminal_cmd");
   if (terminal_cmd) {
-    size_t terminal_cmd_len = toml_array_len(terminal_cmd);
+    I64 terminal_cmd_len = toml_array_len(terminal_cmd);
     for (I64 i=0; i<terminal_cmd_len; i++) {
       toml_value_t arg = toml_array_string(terminal_cmd, i);
       if (!arg.ok) {
@@ -67,7 +67,7 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
   if (debug_table != nullptr) {
     toml_array_t *enabled_contexts = toml_table_array(debug_table, "enabled_contexts");
     if (enabled_contexts) {
-      size_t enabled_contexts_len = toml_array_len(enabled_contexts);
+      I64 enabled_contexts_len = toml_array_len(enabled_contexts);
       for (I64 i=0; i<enabled_contexts_len; i++) {
         toml_value_t context = toml_array_string(enabled_contexts, i);
         if (!context.ok) {
@@ -178,7 +178,6 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     return "expected a [colors] table";
   }
 
-  auto colors_table_len = toml_table_len(colors_table);
   for (I64 i=0; i<colors_table->nkval; i++) {
     int keylen;
     const char *key = toml_table_key(colors_table, i, &keylen);

@@ -66,8 +66,8 @@ void ScreenCache::AddCommand(U64 hash, Rect rect)
   cell_y0 = Math::Clamp(cell_y0, (I64)0, (I64)cells_y-1);
   cell_y1 = Math::Clamp(cell_y1, (I64)0, (I64)cells_y-1);
 
-  for (U64 cell_y = cell_y0; cell_y <= cell_y1; cell_y++) {
-    for (U64 cell_x = cell_x0; cell_x <= cell_x1; cell_x++) {
+  for (I64 cell_y = cell_y0; cell_y <= cell_y1; cell_y++) {
+    for (I64 cell_x = cell_x0; cell_x <= cell_x1; cell_x++) {
       U64 cell_index = cell_y * cells_x + cell_x;
       hashes_curr[cell_index] = Fnv64::HashU64(hashes_curr[cell_index], hash);
     }
@@ -76,8 +76,8 @@ void ScreenCache::AddCommand(U64 hash, Rect rect)
 
 void ScreenCache::Swap(std::function<void(U64 hash, Rect rect)> callback)
 {
-  for (U64 cell_y = 0; cell_y < cells_y; cell_y++) {
-    for (U64 cell_x = 0; cell_x < cells_x; cell_x++) {
+  for (I64 cell_y = 0; cell_y < cells_y; cell_y++) {
+    for (I64 cell_x = 0; cell_x < cells_x; cell_x++) {
       U64 cell_index = cell_y * cells_x + cell_x;
       if (hashes_curr[cell_index] != hashes_prev[cell_index]) {
         callback(hashes_curr[cell_index], {(F32)cell_x * CELL_SIZE, (F32)cell_y * CELL_SIZE, CELL_SIZE, CELL_SIZE});

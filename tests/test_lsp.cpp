@@ -263,7 +263,7 @@ void test_lsp_navigation_and_hover()
     called_refs = true;
     return "{\"references\":[{\"file\":\"" + path + "\",\"line\":" + std::to_string(line) + ",\"column\":" + std::to_string(col) + "}]}";
   };
-  bridge.delegates.getCodeActions = [&](const std::string &path, int sl, int sc, int el, int ec) -> std::string {
+  bridge.delegates.getCodeActions = [&](const std::string &/*path*/, int /*sl*/, int /*sc*/, int /*el*/, int /*ec*/) -> std::string {
     called_actions = true;
     return "{\"codeActions\":[{\"title\":\"QuickFix\"}]}";
   };
@@ -271,7 +271,7 @@ void test_lsp_navigation_and_hover()
     called_format = true;
     return "{\"success\":true,\"formatted\":\"" + path + "\"}";
   };
-  bridge.delegates.renameSymbol = [&](const std::string &path, int line, int col, const std::string &new_name) -> std::string {
+  bridge.delegates.renameSymbol = [&](const std::string &/*path*/, int /*line*/, int /*col*/, const std::string &new_name) -> std::string {
     called_rename = true;
     return "{\"success\":true,\"renamedTo\":\"" + new_name + "\"}";
   };
@@ -296,7 +296,7 @@ void test_lsp_navigation_and_hover()
 
   // 13. ClaudeBridge MCP getSignatureHelp tool
   bool called_sig = false;
-  bridge.delegates.getSignatureHelp = [&](const std::string &path, int line, int col) -> std::string {
+  bridge.delegates.getSignatureHelp = [&](const std::string &/*path*/, int /*line*/, int /*col*/) -> std::string {
     called_sig = true;
     return "{\"activeSignature\":0,\"activeParameter\":1,\"signatures\":[{\"label\":\"void foo(int a, int b)\"}]}";
   };

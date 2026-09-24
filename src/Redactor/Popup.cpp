@@ -1,7 +1,7 @@
 #include "Popup.hpp"
 #include "Button.hpp"
 
-auto Popup::Display(UiBuilder &ui, ResourcePack &res, IZ &focused, bool confirm, bool cancel) -> I64
+auto Popup::Display(UiBuilder &ui, ResourcePack &/*res*/, IZ &focused, bool confirm, bool cancel) -> I64
 {
   I64 index = -1;
   IZ count = (IZ)options.size();

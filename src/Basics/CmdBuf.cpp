@@ -73,7 +73,7 @@ CmdBufRead::CmdBufRead(CmdBuf& buf)
 
 auto CmdBufRead::HasCmd() -> bool
 {
-  return offset < data.size();
+  return offset < (I64)data.size();
 }
 
 auto CmdBufRead::GetCmd() -> std::string_view

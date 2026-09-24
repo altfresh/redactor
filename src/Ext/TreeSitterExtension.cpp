@@ -20,7 +20,7 @@ TreeSitterState::~TreeSitterState()
 TreeSitterExtension::TreeSitterExtension(TreeSitter::Language lang, bool markdown)
   : lang(lang), markdown(markdown) {}
 
-auto TreeSitterExtension::CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState>
+auto TreeSitterExtension::CreateState(DocumentInfo &/*doc*/) -> std::unique_ptr<ExtensionState>
 {
   return std::make_unique<TreeSitterState>(lang, markdown);
 }
@@ -43,7 +43,7 @@ void TreeSitterExtension::OnBufferEdit(ExtensionState &state, DocumentInfo &doc,
   }
 }
 
-auto TreeSitterExtension::GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> &
+auto TreeSitterExtension::GetHighlights(ExtensionState &state, DocumentInfo &/*doc*/) -> const std::vector<TextLine> &
 {
   auto &s = static_cast<TreeSitterState &>(state);
   return s.ts.GetSegments();
@@ -60,7 +60,7 @@ void RegisterTreeSitterExtensions(ExtensionRegistry &registry)
 
 // --- PlainTextExtension ---
 
-auto PlainTextExtension::CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState>
+auto PlainTextExtension::CreateState(DocumentInfo &/*doc*/) -> std::unique_ptr<ExtensionState>
 {
   return std::make_unique<PlainTextState>();
 }

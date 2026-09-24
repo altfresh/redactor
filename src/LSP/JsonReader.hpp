@@ -16,7 +16,7 @@ struct JsonReader
   Errors &errors;
   TempStringBuf temp_;
 
-  JsonReader(cJSON *root, Errors &errors) : temp_(""), root(root), errors(errors) {}
+  JsonReader(cJSON *root, Errors &errors) : root(root), errors(errors), temp_("") {}
 
   inline auto DumpErrors() -> bool
   {

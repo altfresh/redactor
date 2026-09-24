@@ -1,18 +1,5 @@
 #include "TextEngine/TxtActionLog.hpp"
 #include "Basics/Utf8.hpp"
-#include "Doctor/Doctor.hpp"
-
-static
-void LogTxtAction(const TxtAction &action) 
-{
-  if (action.type == TxtAction::Type::REMOVE) {
-    Doctor::LogInfo("REM: %d:%d,%d:%d",
-      action.range.from.line, action.range.from.column, action.range.to.line, action.range.to.column);
-  } else {
-    Doctor::LogInfo("INS: %d:%d,%d:%d %s",
-      action.range.from.line, action.range.from.column, action.range.to.line, action.range.to.column, action.txt.c_str());
-  }
-};
 
 static
 BufferCurs TextEnd(BufferCurs cursor, std::string_view txt)

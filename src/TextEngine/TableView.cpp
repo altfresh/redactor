@@ -48,7 +48,7 @@ auto TableView::Update(const StringTable &table, ResourcePack &res) -> void
   }
 }
   
-auto TableView::Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void
+auto TableView::Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &/*res*/) -> void
 {
   F32 padding = 10;
 
@@ -70,7 +70,7 @@ auto TableView::Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void
       continue;
     }
 
-    Rect text_rect = {cell_rect.x+padding, cell_rect.y+padding};
+    Rect text_rect = {cell_rect.x+padding, cell_rect.y+padding, 0, 0};
 
     gfx.AddRectLine(0x888888FF, cell_rect);
     gfx.AddText("font.ui", value, 0xEEEEEEFF, text_rect);

@@ -10,6 +10,7 @@ WasmPlugin::~WasmPlugin()
 
 static m3ApiRawFunction(wasm_env_log)
 {
+  (void)_ctx;
   m3ApiReturnType(int32_t);
   m3ApiGetArgMem(const uint8_t *, ptr);
   m3ApiGetArg(uint32_t, len);

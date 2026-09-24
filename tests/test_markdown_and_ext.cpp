@@ -836,19 +836,19 @@ void test_custom_extension_api()
       return s;
     }
 
-    void OnBufferOpen(ExtensionState &state, DocumentInfo &doc) override {
+    void OnBufferOpen(ExtensionState &state, DocumentInfo &/*doc*/) override {
       static_cast<MockExtState &>(state).open_count++;
     }
 
-    void OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &edit) override {
+    void OnBufferEdit(ExtensionState &state, DocumentInfo &/*doc*/, const TextEdit &/*edit*/) override {
       static_cast<MockExtState &>(state).edit_count++;
     }
 
-    void OnBufferSave(ExtensionState &state, DocumentInfo &doc) override {
+    void OnBufferSave(ExtensionState &state, DocumentInfo &/*doc*/) override {
       static_cast<MockExtState &>(state).save_count++;
     }
 
-    void OnBufferClose(ExtensionState &state, DocumentInfo &doc) override {
+    void OnBufferClose(ExtensionState &state, DocumentInfo &/*doc*/) override {
       static_cast<MockExtState &>(state).close_count++;
     }
 
@@ -858,19 +858,19 @@ void test_custom_extension_api()
       return s.lines;
     }
 
-    auto GetCompletions(ExtensionState &state, DocumentInfo &doc) -> std::vector<std::string> override {
+    auto GetCompletions(ExtensionState &/*state*/, DocumentInfo &/*doc*/) -> std::vector<std::string> override {
       return {"custom_keyword_a", "custom_keyword_b"};
     }
 
-    auto GetDiagnostics(ExtensionState &state, DocumentInfo &doc) -> std::vector<LspDiagnostic> override {
+    auto GetDiagnostics(ExtensionState &/*state*/, DocumentInfo &/*doc*/) -> std::vector<LspDiagnostic> override {
       return { LspDiagnostic{ .msg = "custom lint warning", .line_start = 0, .line_end = 0, .severity = 2 } };
     }
 
-    auto Format(ExtensionState &state, DocumentInfo &doc) -> std::vector<LspTextEdit> override {
+    auto Format(ExtensionState &/*state*/, DocumentInfo &/*doc*/) -> std::vector<LspTextEdit> override {
       return { LspTextEdit{ .start_line = 0, .start_col = 0, .end_line = 0, .end_col = 0, .new_text = "// formatted\n" } };
     }
 
-    auto ExecuteCommand(ExtensionState &state, DocumentInfo &doc, std::string_view cmd) -> bool override {
+    auto ExecuteCommand(ExtensionState &state, DocumentInfo &/*doc*/, std::string_view cmd) -> bool override {
       static_cast<MockExtState &>(state).last_cmd = cmd;
       return cmd == "run_custom_action";
     }

@@ -17,14 +17,14 @@ auto HighlightScopes::Map(std::string_view scope) const -> Id
 
 auto HighlightScopes::Get(Id id) const -> std::optional<HighlightStyle>
 {
-  if (id==0 || id>this->styles.size())
+  if (id==0 || id>(Id)this->styles.size())
     return std::nullopt;
   return this->styles.at(id-1);
 }
 
 auto HighlightScopes::GetOr(Id id, HighlightStyle alt) const -> HighlightStyle
 {
-  if (id==0 || id>this->styles.size())
+  if (id==0 || id>(Id)this->styles.size())
     return alt;
   return this->styles.at(id-1);
 }

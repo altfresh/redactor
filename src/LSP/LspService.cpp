@@ -10,7 +10,7 @@ auto _LspServiceLaunchOrGet(LspService &service, const LspLaunch &launch) -> Lsp
   }
 
   // Create a new client if it doesn't exist
-  service._clients.emplace(launch.name, std::make_unique<LspClient>(std::move(LspClient(launch.args))));
+  service._clients.emplace(launch.name, std::make_unique<LspClient>(launch.args));
   return service._clients.at(launch.name).get();
 }
 

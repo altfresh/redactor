@@ -39,7 +39,7 @@ const TSLanguage *tree_sitter_scss(void);
 
 
 static
-auto _TS_TypeToColor(const TreeSitter &ts, const HighlightScopes &hl, std::string_view node_type) -> Rgba
+auto _TS_TypeToColor(const TreeSitter &/*ts*/, const HighlightScopes &hl, std::string_view node_type) -> Rgba
 {
   std::string scope = "editor.scope."+std::string(node_type);
   Rgba default_color = hl.GetOr(hl.Map("ui.text"), { 0xCCCCCCFF }).color;

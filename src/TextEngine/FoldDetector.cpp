@@ -41,12 +41,6 @@ static int LineFirstChar(const Buffer &buf, I32 line)
   return 0;
 }
 
-// Returns true if the line is a markdown heading (starts with '#')
-static bool IsMdHeading(const Buffer &buf, I32 line)
-{
-  return LineFirstChar(buf, line) == '#';
-}
-
 // Returns markdown heading level (1-6), or 0 if not a heading
 static int MdHeadingLevel(const Buffer &buf, I32 line)
 {

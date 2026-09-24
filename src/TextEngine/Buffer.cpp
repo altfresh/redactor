@@ -15,12 +15,6 @@ void _BufInsertLine(Buffer &buffer, int at)
 }
 
 static
-void _BufRemoveLIne(Buffer &buffer, int at)
-{
-  buffer.lines.erase(buffer.lines.begin() + at);
-}
-
-static
 void _BufLineWriteAt(BufferLine &line, int at, const char *s) 
 {
   line.data.insert(at, s);
@@ -32,7 +26,7 @@ auto _BufSanitizeCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
 {
   if (cursor.line < 0) {
     cursor.line = 0;
-  } else if (cursor.line >= buffer.lines.size()) {
+  } else if (cursor.line >= (int)buffer.lines.size()) {
     cursor.line = (int)(buffer.lines.size()-1);
     cursor.column = (int)Utf8::LengthCStr(buffer.lines[cursor.line].data.c_str());
   }
@@ -41,7 +35,7 @@ auto _BufSanitizeCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
 
   if (cursor.column < 0)
     cursor.column = 0;
-  else if (cursor.column > ulen)
+  else if (cursor.column > (int)ulen)
     cursor.column = (int)ulen;
   return cursor;
 }
@@ -167,7 +161,7 @@ auto _BufMoveCursor(const Buffer &buffer, BufferCurs cursor, I32 hor, I32 ver) -
     cursor.line--;
     cursor.column = (int)buffer.lines[cursor.line].length;
     return _BufMoveCursor(buffer, cursor, hor+1, 0);
-  } else if (cursor.line < buffer.lines.size()-1 && cursor.column >= buffer.lines[cursor.line].length && hor > 0) {
+  } else if (cursor.line < (int)buffer.lines.size()-1 && cursor.column >= (int)buffer.lines[cursor.line].length && hor > 0) {
     cursor.line++;
     cursor.column = 0;
     return _BufMoveCursor(buffer, cursor, hor-1, 0);
@@ -235,7 +229,7 @@ auto Buffer::GetRange(BufferRange range) const -> std::string
 {
   std::string buf;
 
-  int overline = _BufSwapRanges(range).to.line > this->lines.size();
+  int overline = _BufSwapRanges(range).to.line > (int)this->lines.size();
   range = _BufUtifyRange(*this, this->SanitizeRange(range));
 
   UZ range_len = _BufRangeLength(*this, range);
@@ -266,19 +260,19 @@ auto Buffer::GetChar(BufferCurs at) const -> int
 {
   if (at.line < 0)
     return 0;
-  else if (at.line >= this->lines.size())
+  else if (at.line >= (int)this->lines.size())
     return 0;
   else if (at.column < 0)
     return 0;
-  else if (at.column == this->lines[at.line].data.size())
+  else if (at.column == (int)this->lines[at.line].data.size())
   {
     // NOTE: We shouldn't report a newline on the last line.
-    if (at.line == this->lines.size()-1)
+    if (at.line == (int)this->lines.size()-1)
       return 0;
     else
       return '\n';
   }
-  else if (at.column > this->lines[at.line].data.size())
+  else if (at.column > (int)this->lines[at.line].data.size())
     return 0;
   at = _BufUtifyCursor(*this, at);
   UZ max = this->lines[at.line].data.size()-at.column;
@@ -298,10 +292,10 @@ auto Buffer::NextByteIter(BufferByteIter &iter) const -> void
     iter.remaining_for_column = Utf8::GlyphLength(lines[iter.cursor.line].data.c_str()+iter.index_for_line);
   }
 
-  if (iter.index_for_line < lines[iter.cursor.line].data.size()) {
+  if (iter.index_for_line < (IZ)lines[iter.cursor.line].data.size()) {
     iter.index_for_line += 1;
   } else {
-    if (iter.cursor.line+1 < lines.size()) {
+    if (iter.cursor.line+1 < (IZ)lines.size()) {
       iter.index_for_line = 0;
       iter.cursor.line++;
       iter.cursor.column = 0;
@@ -350,7 +344,7 @@ auto Buffer::GetPostRange(BufferCurs cursor) const -> BufferRange
 
 auto Buffer::GetLineRangeInside(I32 line) const -> BufferRange
 {
-  if (line < 0 || line >= this->lines.size()) {
+  if (line < 0 || line >= (I32)this->lines.size()) {
     Doctor::Fatal("Buffer: Out of bounds line %d\n", line);
   }
 
@@ -382,7 +376,7 @@ bool Buffer::IsValid() const
 
 auto Buffer::LineLength(int line) const -> int 
 {
-  if (line >= 0 && line < this->lines.size())
+  if (line >= 0 && line < (int)this->lines.size())
     return (int)Utf8::LengthCStr(this->lines[line].data.c_str());
   else
     return 0;

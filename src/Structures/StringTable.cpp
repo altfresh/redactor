@@ -4,11 +4,11 @@
 
 auto StringTable::Get(int col, int row) const -> std::string
 {
-  if (row < 0 || row >= this->table.size()) {
+  if (row < 0 || row >= (int)this->table.size()) {
     return "";
   }
 
-  if (col < 0 || col >= this->table[row].size()) {
+  if (col < 0 || col >= (int)this->table[row].size()) {
     return "";
   }
 
@@ -25,7 +25,7 @@ auto ParseCsv(const std::string &source) -> StringTable
   table.push_back({});
 
   int col = 0;
-  for (int i=0; i<source.size(); i++) {
+  for (int i=0; i<(int)source.size(); i++) {
     if (source[i] == ',') {
       table.back().push_back(source.substr(last_i, i-last_i));
       last_i = i+1;

@@ -9,6 +9,10 @@ struct RedactorWindow;
 struct CommandContext {
   RedactorWindow *window = nullptr;
 
+  // Headless/test contexts construct with no window rather than binding a
+  // reference to a dereferenced null pointer, which is undefined behavior
+  // even when the reference is never actually read through.
+  CommandContext() = default;
   CommandContext(RedactorWindow &w) : window(&w) {}
 };
 

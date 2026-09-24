@@ -37,5 +37,5 @@ auto Segmenter::GetSegments() const -> std::vector<Segment>
     segments.push_back({i-rle_start, 0});
   }
 
-  return std::move(segments);
+  return segments;
 }

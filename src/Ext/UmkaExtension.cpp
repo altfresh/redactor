@@ -26,19 +26,19 @@ static const std::unordered_set<std::string_view> UMKA_BUILTINS = {
   "exit", "fiberspawn", "fiberfree", "fibercall", "fiberalive"
 };
 
-auto UmkaExtension::CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState>
+auto UmkaExtension::CreateState(DocumentInfo &/*doc*/) -> std::unique_ptr<ExtensionState>
 {
   auto state = std::make_unique<UmkaState>();
   state->dirty = true;
   return state;
 }
 
-void UmkaExtension::OnBufferOpen(ExtensionState &state, DocumentInfo &doc)
+void UmkaExtension::OnBufferOpen(ExtensionState &state, DocumentInfo &/*doc*/)
 {
   static_cast<UmkaState &>(state).dirty = true;
 }
 
-void UmkaExtension::OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &edit)
+void UmkaExtension::OnBufferEdit(ExtensionState &state, DocumentInfo &/*doc*/, const TextEdit &/*edit*/)
 {
   static_cast<UmkaState &>(state).dirty = true;
 }
@@ -258,7 +258,7 @@ auto UmkaExtension::GetHighlights(ExtensionState &state, DocumentInfo &doc) -> c
   return s.lines;
 }
 
-auto UmkaExtension::GetCompletions(ExtensionState &state, DocumentInfo &doc) -> std::vector<std::string>
+auto UmkaExtension::GetCompletions(ExtensionState &/*state*/, DocumentInfo &/*doc*/) -> std::vector<std::string>
 {
   std::vector<std::string> completions;
 

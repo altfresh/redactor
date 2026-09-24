@@ -30,15 +30,15 @@ struct ExtensionAPI {
   virtual auto CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState> = 0;
 
   // Highlighting
-  virtual void OnBufferOpen(ExtensionState &state, DocumentInfo &doc) {}
-  virtual void OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &edit) {}
-  virtual void OnBufferSave(ExtensionState &state, DocumentInfo &doc) {}
-  virtual void OnBufferClose(ExtensionState &state, DocumentInfo &doc) {}
+  virtual void OnBufferOpen(ExtensionState &/*state*/, DocumentInfo &/*doc*/) {}
+  virtual void OnBufferEdit(ExtensionState &/*state*/, DocumentInfo &/*doc*/, const TextEdit &/*edit*/) {}
+  virtual void OnBufferSave(ExtensionState &/*state*/, DocumentInfo &/*doc*/) {}
+  virtual void OnBufferClose(ExtensionState &/*state*/, DocumentInfo &/*doc*/) {}
   virtual auto GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> & = 0;
 
   // Optional capabilities
-  virtual auto GetCompletions(ExtensionState &state, DocumentInfo &doc) -> std::vector<std::string> { return {}; }
-  virtual auto GetDiagnostics(ExtensionState &state, DocumentInfo &doc) -> std::vector<LspDiagnostic> { return {}; }
-  virtual auto Format(ExtensionState &state, DocumentInfo &doc) -> std::vector<LspTextEdit> { return {}; }
-  virtual auto ExecuteCommand(ExtensionState &state, DocumentInfo &doc, std::string_view cmd) -> bool { return false; }
+  virtual auto GetCompletions(ExtensionState &/*state*/, DocumentInfo &/*doc*/) -> std::vector<std::string> { return {}; }
+  virtual auto GetDiagnostics(ExtensionState &/*state*/, DocumentInfo &/*doc*/) -> std::vector<LspDiagnostic> { return {}; }
+  virtual auto Format(ExtensionState &/*state*/, DocumentInfo &/*doc*/) -> std::vector<LspTextEdit> { return {}; }
+  virtual auto ExecuteCommand(ExtensionState &/*state*/, DocumentInfo &/*doc*/, std::string_view /*cmd*/) -> bool { return false; }
 };

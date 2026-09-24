@@ -276,7 +276,7 @@ void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
   }
 
   SDL_SetRenderTarget(renderer, target);
-  cache.Swap([&](U64 hash, Rect rect){
+  cache.Swap([&](U64 /*hash*/, Rect rect){
     _DrawRegion(this, buffer, Res, rect);
   });
   SDL_SetRenderTarget(renderer, NULL);
