@@ -12,7 +12,7 @@ struct EditorController
   ExtensionRegistry *ext_registry = nullptr;
   struct CrashRecovery *crash_recovery = nullptr;
 
-  void SetResources(ResourcePack &res);
+  void SetResources(ResourcePack &resources);
   void SetExtensionRegistry(ExtensionRegistry &registry);
   void OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path="");
   void OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, SpecialEditorKind kind);

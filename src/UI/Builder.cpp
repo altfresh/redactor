@@ -15,7 +15,7 @@ UiBuilderResult AllocResultMalloc()
   result.chunks = Box<UiBuilderChunk>::Make();
   if (!result.chunks) throw std::runtime_error("UI Builder: malloc failed");
   result.strbuf = StrBuf::Create(UI_BUILDER_STRING_BUFFER_SIZE);
-  return std::move(result);
+  return result;
 }
 
 UiBuilderElement *AllocElement(UiBuilderResult *result)

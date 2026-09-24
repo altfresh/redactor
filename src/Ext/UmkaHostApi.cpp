@@ -11,22 +11,22 @@ const char *ParamStr(UmkaStackSlot *params, int index)
   return s ? s : "";
 }
 
-void Umka_Log(UmkaStackSlot *params, UmkaStackSlot *result)
+void Umka_Log(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   Doctor::LogInfo("[UmkaPlugin] %s", ParamStr(params, 0));
 }
 
-void Umka_NotifyInfo(UmkaStackSlot *params, UmkaStackSlot *result)
+void Umka_NotifyInfo(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   Doctor::LogInfo("[UmkaPlugin] %s: %s", ParamStr(params, 0), ParamStr(params, 1));
 }
 
-void Umka_NotifyWarning(UmkaStackSlot *params, UmkaStackSlot *result)
+void Umka_NotifyWarning(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   Doctor::LogWarning("[UmkaPlugin] %s: %s", ParamStr(params, 0), ParamStr(params, 1));
 }
 
-void Umka_NotifyError(UmkaStackSlot *params, UmkaStackSlot *result)
+void Umka_NotifyError(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   Doctor::LogError("[UmkaPlugin] %s: %s", ParamStr(params, 0), ParamStr(params, 1));
 }
@@ -198,7 +198,7 @@ void Umka_NewModal(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = PushWidget(std::move(w));
 }
 
-void Umka_AddChild(UmkaStackSlot *params, UmkaStackSlot *result)
+void Umka_AddChild(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   int parent = (int)umkaGetParam(params, 0)->intVal;
   int child = (int)umkaGetParam(params, 1)->intVal;
@@ -222,7 +222,7 @@ void Umka_ShowModal(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
-void Umka_CloseModal(UmkaStackSlot *params, UmkaStackSlot *result)
+void Umka_CloseModal(UmkaStackSlot */*params*/, UmkaStackSlot */*result*/)
 {
   if (g_active_window && g_close_modal_fn) g_close_modal_fn(g_active_window);
 }

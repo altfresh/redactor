@@ -31,6 +31,17 @@ endfunction()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_EXPORT_COMPILE_COMMANDS 1)
 
+# Applied only to redactor's own targets (below), not the vendored
+# third-party sources built via add_subdirectory/FetchContent above and
+# below this point — we don't control those and don't want their warning
+# noise. MSVC doesn't understand GCC/Clang spellings, so skip it there
+# rather than have it silently ignore each flag with a D9002 warning.
+if(NOT MSVC)
+  set(REDACTOR_WARNING_FLAGS -Wall -Wextra -Wpedantic -Wshadow)
+else()
+  set(REDACTOR_WARNING_FLAGS)
+endif()
+
 if(EMSCRIPTEN)
   set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries for Emscripten" FORCE)
 endif()
@@ -357,6 +368,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 if(ONNXRUNTIME_FOUND)
   target_include_directories(${PROJECT_NAME} PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
 endif()
+target_compile_options(${PROJECT_NAME} PRIVATE ${REDACTOR_WARNING_FLAGS})
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
 option(USE_TSAN "Enable ThreadSanitizer" OFF)
@@ -545,6 +557,7 @@ target_include_directories(unit_tests PRIVATE
 if(ONNXRUNTIME_FOUND)
   target_include_directories(unit_tests PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
 endif()
+target_compile_options(unit_tests PRIVATE ${REDACTOR_WARNING_FLAGS})
 if (USE_ASAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)
   target_link_options(unit_tests PRIVATE -fsanitize=address)

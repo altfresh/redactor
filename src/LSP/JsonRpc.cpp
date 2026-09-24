@@ -271,10 +271,10 @@ static auto JsonRpcThreadHandler(void *data) -> int
       }
     }
 
-    std::vector<U8> data;
+    std::vector<U8> packet_data;
     JsonRpcHdr hdr;
-    while (JsonRpcReadPacket(out_stream, hdr, data)) {
-      rpc->msg_out.Send({data.data(), hdr.content_length});
+    while (JsonRpcReadPacket(out_stream, hdr, packet_data)) {
+      rpc->msg_out.Send({packet_data.data(), hdr.content_length});
     }
 
     SDL_Delay(1);

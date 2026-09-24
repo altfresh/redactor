@@ -222,7 +222,7 @@ struct HeadlessEditorSession {
 
   bool Execute(std::string_view command_id)
   {
-    CommandContext dummy_ctx{ *(RedactorWindow*)nullptr };
+    CommandContext dummy_ctx{};
     return commands.Execute(command_id, dummy_ctx);
   }
 };

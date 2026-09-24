@@ -87,7 +87,7 @@ void test_extension_host_command_registration()
   assert(registered->category == "Format");
   assert(registered->default_shortcut == "Ctrl+Shift+P");
 
-  CommandContext dummy_ctx{ *(RedactorWindow*)nullptr };
+  CommandContext dummy_ctx{};
   assert(registry.Execute("formatter.formatPro", dummy_ctx));
 }
 REGISTER_TEST(test_extension_host_command_registration);
@@ -205,7 +205,7 @@ REGISTER_TEST(test_wasm_runner_lifecycle);
 
 namespace {
 int g_test_last_report = -1;
-void TestReport(UmkaStackSlot *params, UmkaStackSlot *result)
+void TestReport(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   g_test_last_report = (int)umkaGetParam(params, 0)->intVal;
 }
@@ -289,18 +289,18 @@ fn run*() {
 namespace {
 std::vector<std::string> g_test_log;
 
-void TestReportStr(UmkaStackSlot *params, UmkaStackSlot *result)
+void TestReportStr(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   const char *s = (const char *)umkaGetParam(params, 0)->ptrVal;
   g_test_log.push_back(s ? s : "");
 }
 
-void TestReportInt(UmkaStackSlot *params, UmkaStackSlot *result)
+void TestReportInt(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   g_test_log.push_back(std::to_string(umkaGetParam(params, 0)->intVal));
 }
 
-void TestReportBool(UmkaStackSlot *params, UmkaStackSlot *result)
+void TestReportBool(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   g_test_log.push_back(umkaGetParam(params, 0)->intVal ? "true" : "false");
 }

@@ -681,7 +681,7 @@ void VtWindow::Resize(I16 width, I16 height)
 
 std::vector<U8> VtWindow::Flush()
 {
-  auto response = this->response;
+  auto out = this->response;
   this->response.clear();
-  return response;
+  return out;
 }

@@ -452,7 +452,7 @@ static
 void _EdSkipParagraph(Buffer &buffer, BufferCurs &cursor, I32 dir)
 {
   // Locate empty line
-  while (cursor.line >= 0 && cursor.line < buffer.lines.size()) {
+  while (cursor.line >= 0 && cursor.line < (IZ)buffer.lines.size()) {
     cursor.line += dir;
     if (cursor.line < 0 || cursor.line >= (IZ)buffer.lines.size())
       break;
@@ -701,10 +701,10 @@ Editor::~Editor()
   }
 }
 
-bool Editor::Event(SDL_Event &event, ResourcePack &res)
+bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 {
   if (this->vim_mode && this->is_focused) {
-    if (VimEngine::Event(*this, event, res)) {
+    if (VimEngine::Event(*this, event, resources)) {
       _EdFocusCursor(*this);
       return true;
     }
@@ -1056,7 +1056,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       }
       case SDLK_PAGEUP: {
         _EdStage(*this);
-        TTF_Font *font = res.GetFont("font.code");
+        TTF_Font *font = resources.GetFont("font.code");
         F32 line_height = TTF_GetFontSize(font) * 1.5f;
         int page_lines = (int)(rect.h / line_height);
         if (page_lines < 1) page_lines = 1;
@@ -1065,7 +1065,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       }
       case SDLK_PAGEDOWN: {
         _EdStage(*this);
-        TTF_Font *font = res.GetFont("font.code");
+        TTF_Font *font = resources.GetFont("font.code");
         F32 line_height = TTF_GetFontSize(font) * 1.5f;
         int page_lines = (int)(rect.h / line_height);
         if (page_lines < 1) page_lines = 1;
@@ -1210,7 +1210,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
   case SDL_EVENT_MOUSE_MOTION:
     if (event.motion.state & SDL_BUTTON_LMASK && this->is_focused && !this->table_view) {
       auto vi = _EdGetViewInfo(*this);
-      auto result = vi.Map(res, {event.motion.x, event.motion.y});
+      auto result = vi.Map(resources, {event.motion.x, event.motion.y});
       
       if ((SDL_GetModState() & SDL_KMOD_ALT) && (SDL_GetModState() & SDL_KMOD_SHIFT)) {
         this->extra_cursors.clear();
@@ -1266,7 +1266,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         target_scroll_x -= hscroll * 100;
         if (target_scroll_x < 0) target_scroll_x = 0;
         auto vi = _EdGetViewInfo(*this);
-        F32 max_sx = vi.MaxScrollX(res);
+        F32 max_sx = vi.MaxScrollX(resources);
         if (target_scroll_x > max_sx) target_scroll_x = max_sx;
       }
 
@@ -1276,8 +1276,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           target_scroll = 0;
         }
         auto vi = _EdGetViewInfo(*this);
-        if (target_scroll > vi.Height(res)-vi.view_box.y) {
-          target_scroll = vi.Height(res)-vi.view_box.y;
+        if (target_scroll > vi.Height(resources)-vi.view_box.y) {
+          target_scroll = vi.Height(resources)-vi.view_box.y;
         }
       }
     }
@@ -1298,12 +1298,12 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
       auto vi = _EdGetViewInfo(*this);
 
       // Check if click is in the gutter area (left of the border line)
-      // GetDrawInfo needs ResourcePack, use the res member
+      // GetDrawInfo needs ResourcePack, use the resources parameter
       {
         // Compute gutter boundary from font metrics
         char last_number[32] = { 0 };
         snprintf(last_number, 32, "%03d\n", (int)buffer.lines.size());
-        TTF_Font *font = res.GetFont("font.code");
+        TTF_Font *font = resources.GetFont("font.code");
         int number_w_i = 0;
         TTF_MeasureString(font, last_number, strlen(last_number), 0, &number_w_i, nullptr);
         F32 number_w = (F32)number_w_i;
@@ -1318,7 +1318,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
           // Fold chevron lives in its own column, left of the line number
           bool fold_handled = false;
           I32 fold_line = 0;
-          if (HitTestFoldColumn(res, event.button.x, event.button.y, &fold_line)) {
+          if (HitTestFoldColumn(resources, event.button.x, event.button.y, &fold_line)) {
             for (const auto &fr : fold_ranges) {
               if (fr.start_line == fold_line) {
                 if (folded_lines.count(fold_line)) {
@@ -1354,7 +1354,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &res)
         }
       }
 
-      auto result = vi.Map(res, {event.button.x, event.button.y});
+      auto result = vi.Map(resources, {event.button.x, event.button.y});
 
       if (event.button.clicks >= 3) {
         // Triple-click: Select line
@@ -1587,17 +1587,17 @@ void Editor::Remove()
   }
 }
 
-void Editor::SetRect(Rect rect)
+void Editor::SetRect(Rect new_rect)
 {
-  this->rect = rect;
+  this->rect = new_rect;
 }
 
-bool Editor::HitTestFoldColumn(ResourcePack &res, F32 x, F32 y, I32 *out_line) const
+bool Editor::HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_line) const
 {
   if (x < rect.x + BREAKPOINT_COLUMN_W || x >= rect.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W) return false;
   if (buffer.lines.empty()) return false;
 
-  TTF_Font *font = res.GetFont("font.code");
+  TTF_Font *font = resources.GetFont("font.code");
   if (!font) return false;
   F32 line_height = TTF_GetFontSize(font) * 1.5f;
   if (line_height <= 0.0f) return false;
@@ -1719,7 +1719,7 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
   }
 }
 
-void Editor::ToggleTableView(ResourcePack &res)
+void Editor::ToggleTableView(ResourcePack &resources)
 {
   if (!this->is_table) {
     return;
@@ -1731,11 +1731,11 @@ void Editor::ToggleTableView(ResourcePack &res)
   } else {
     std::string buf = buffer.GetRange(buffer.GetWholeRange());
     this->table_view = new TableView();
-    this->table_view->Update(ParseCsv(buf), res);
+    this->table_view->Update(ParseCsv(buf), resources);
   }
 }
 
-auto Editor::GetCursorRect(ResourcePack &res) -> Rect
+auto Editor::GetCursorRect(ResourcePack &/*res*/) -> Rect
 {
   return this->cursor_rect;
 }
@@ -1822,14 +1822,14 @@ void Editor::AckFocus()
 void Editor::CenterScrollToCursor()
 {
   auto text_view = _EdGetViewInfo(*this);
-  auto rect = text_view.CursorRect(this->res, this->cursor_a);
+  auto caret_rect = text_view.CursorRect(this->res, this->cursor_a);
   // Calculate exact absolute Y position of cursor and center it
-  F32 absolute_y = rect.y - text_view.view_box.y + text_view.scroll;
+  F32 absolute_y = caret_rect.y - text_view.view_box.y + text_view.scroll;
   this->target_scroll = absolute_y - (text_view.view_box.h / 2.0f);
   if (this->target_scroll < 0) this->target_scroll = 0;
-  
+
   if (!this->word_wrap) {
-    F32 absolute_x = rect.x - text_view.view_box.x + text_view.scroll_x;
+    F32 absolute_x = caret_rect.x - text_view.view_box.x + text_view.scroll_x;
     this->target_scroll_x = absolute_x - (text_view.view_box.w / 2.0f);
     if (this->target_scroll_x < 0) this->target_scroll_x = 0;
   }

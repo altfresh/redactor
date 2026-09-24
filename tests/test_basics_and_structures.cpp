@@ -497,7 +497,7 @@ void test_command_registry()
     .title = "Save File",
     .category = "File",
     .default_shortcut = "Ctrl+S",
-    .execute = [&](CommandContext &ctx) {
+    .execute = [&](CommandContext &/*ctx*/) {
       executed_save = true;
       return true;
     }
@@ -508,11 +508,11 @@ void test_command_registry()
     .title = "Format Document",
     .category = "LSP",
     .default_shortcut = "Ctrl+Shift+I",
-    .execute = [&](CommandContext &ctx) {
+    .execute = [&](CommandContext &/*ctx*/) {
       executed_format = true;
       return true;
     },
-    .is_enabled = [](const CommandContext &ctx) {
+    .is_enabled = [](const CommandContext &/*ctx*/) {
       return true;
     }
   });
@@ -528,7 +528,7 @@ void test_command_registry()
   assert(reg.Get("unknown.id") == nullptr);
 
   // Verify Execute
-  CommandContext dummy_ctx{ *(RedactorWindow*)nullptr };
+  CommandContext dummy_ctx{};
   bool res_save = reg.Execute("workbench.action.saveFile", dummy_ctx);
   assert(res_save);
   assert(executed_save);
@@ -556,7 +556,7 @@ void test_command_registry()
     .title = "SQLite: Open Database Explorer",
     .category = "Database",
     .default_shortcut = "",
-    .execute = [&](CommandContext &ctx) {
+    .execute = [&](CommandContext &/*ctx*/) {
       executed_sqlite_open = true;
       return true;
     }
@@ -567,7 +567,7 @@ void test_command_registry()
     .title = "SQLite: New SQL Query Editor",
     .category = "Database",
     .default_shortcut = "",
-    .execute = [&](CommandContext &ctx) {
+    .execute = [&](CommandContext &/*ctx*/) {
       executed_sqlite_new = true;
       return true;
     }
@@ -578,7 +578,7 @@ void test_command_registry()
     .title = "SQLite: Execute SQL Query",
     .category = "Database",
     .default_shortcut = "Ctrl+Enter",
-    .execute = [&](CommandContext &ctx) {
+    .execute = [&](CommandContext &/*ctx*/) {
       executed_sqlite_exec = true;
       return true;
     }

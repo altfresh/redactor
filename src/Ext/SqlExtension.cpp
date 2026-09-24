@@ -37,11 +37,11 @@ void SqlExtension::OnBufferOpen(ExtensionState &state, DocumentInfo &doc) {
   Reparse(static_cast<SqlState &>(state), doc);
 }
 
-void SqlExtension::OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &edit) {
+void SqlExtension::OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &/*edit*/) {
   Reparse(static_cast<SqlState &>(state), doc);
 }
 
-auto SqlExtension::GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> & {
+auto SqlExtension::GetHighlights(ExtensionState &state, DocumentInfo &/*doc*/) -> const std::vector<TextLine> & {
   return static_cast<SqlState &>(state).lines;
 }
 
@@ -154,7 +154,7 @@ void SqlExtension::Reparse(SqlState &state, DocumentInfo &doc) {
   }
 }
 
-auto SqlExtension::GetCompletions(ExtensionState &state, DocumentInfo &doc) -> std::vector<std::string> {
+auto SqlExtension::GetCompletions(ExtensionState &/*state*/, DocumentInfo &/*doc*/) -> std::vector<std::string> {
   std::vector<std::string> completions = {
     "SELECT", "FROM", "WHERE", "INSERT INTO", "VALUES", "UPDATE", "SET", "DELETE FROM",
     "JOIN", "LEFT JOIN", "INNER JOIN", "CROSS JOIN", "ON",

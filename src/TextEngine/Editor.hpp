@@ -152,7 +152,7 @@ struct Editor
   void SetRect(Rect rect);
   void Draw(GfxBuilder &gfx, ResourcePack &resources);
 
-  void ToggleTableView(ResourcePack &res);
+  void ToggleTableView(ResourcePack &resources);
   auto GetCursorRect(ResourcePack &res) -> Rect;
 
   // True if window-space point (x, y) falls on the fold chevron column, i.e.
@@ -160,7 +160,7 @@ struct Editor
   // fold-toggle clicks and to show a pointer cursor on hover. When it returns
   // true and out_line is non-null, *out_line is the (0-based) line the point
   // hit, whether or not that line actually starts a fold.
-  bool HitTestFoldColumn(ResourcePack &res, F32 x, F32 y, I32 *out_line = nullptr) const;
+  bool HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_line = nullptr) const;
   auto GetCompletions() -> std::vector<std::string>;
   std::string GetWordAtCursor() const;
 

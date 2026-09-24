@@ -120,7 +120,7 @@ static void OpenFile(RedactorWindow &window, std::string_view file)
   window.open_file_que.Send({(U8*)file.data(), file.size()});
 }
 
-static void OpenFileCallback(void *userdata, const char *const *filelist, int filter)
+static void OpenFileCallback(void *userdata, const char *const *filelist, int /*filter*/)
 {
   RedactorWindow *window = (RedactorWindow*)userdata;
   if (!filelist) {
@@ -137,7 +137,7 @@ static void OpenFileCallback(void *userdata, const char *const *filelist, int fi
   }
 }
 
-static void SaveFileCallback(void *userdata, const char *const *filelist, int filter)
+static void SaveFileCallback(void *userdata, const char *const *filelist, int /*filter*/)
 {
   SaveFileContext *ctx = (SaveFileContext*)userdata;
   if (!ctx) return;
@@ -2084,8 +2084,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         this->dap_repl_input.cursor = 0;
         this->app->dap.console_output.push_back("> " + expr);
         if (this->app->dap.state == DapSessionState::PAUSED) {
-          this->app->dap.EvaluateExpression(expr, [this](const std::string &res) {
-            this->app->dap.console_output.push_back("= " + res);
+          this->app->dap.EvaluateExpression(expr, [this](const std::string &result) {
+            this->app->dap.console_output.push_back("= " + result);
           });
         } else {
           this->app->dap.console_output.push_back("[DAP] Cannot evaluate: debugger is not paused.");
@@ -2486,12 +2486,12 @@ auto RedactorWindow::Frame() -> SDL_AppResult
                 }
               }
             }
-            SearchResult res;
-            res.file = ref.path;
-            res.line = (int)ref.line + 1;
-            res.column = (int)ref.column;
-            res.text = line_snippet;
-            this->search_view.results.push_back(res);
+            SearchResult search_result;
+            search_result.file = ref.path;
+            search_result.line = (int)ref.line + 1;
+            search_result.column = (int)ref.column;
+            search_result.text = line_snippet;
+            this->search_view.results.push_back(search_result);
           }
           this->search_view.selected_result = 0;
           this->sidebar_view = SidebarViewKind::SEARCH;

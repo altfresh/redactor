@@ -8,7 +8,7 @@
 #include <unordered_map>
 
 struct Editor;
-class ResourcePack;
+struct ResourcePack;
 
 enum class VimMode {
   NORMAL,

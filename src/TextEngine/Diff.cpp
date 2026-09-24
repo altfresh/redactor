@@ -29,7 +29,7 @@ struct Lexer
 
   auto Get(IZ p) -> char
   {
-    if ((i+p)>=src.size()) {
+    if ((i+p)>=(IZ)src.size()) {
       return 0;
     }
     return src.data()[i+p];
@@ -44,7 +44,7 @@ struct Lexer
         line++;
         column = 0;
       }
-      if (i<src.size()) {
+      if (i<(IZ)src.size()) {
         i++;
       }
     }

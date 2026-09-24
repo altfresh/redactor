@@ -25,7 +25,7 @@ auto TerminalUI::TranslateKey(const SDL_KeyboardEvent &key) -> std::string
   return TerminalKey::Translate(key);
 }
 
-TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c, const std::string &cwd) : colorscheme(c), m_tty(cmd, cwd, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y)
+TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c, const std::string &cwd) : m_tty(cmd, cwd, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y), colorscheme(c)
 {
 }
 

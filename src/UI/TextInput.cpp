@@ -134,7 +134,6 @@ bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand)
       this->focused = true;
       
       float mx = ui.focus->mouse_x;
-      float scroll_x = 0;
       // We are currently building the outer row, so we don't have the inner row's hash yet.
       // But we can approximate it.
       float local_x = mx - 8;

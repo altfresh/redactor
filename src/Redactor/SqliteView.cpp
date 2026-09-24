@@ -614,7 +614,7 @@ void SqliteView::RefreshDiscoveredDatabases(RedactorWindow &window) {
   discovered_dbs = std::move(found);
 }
 
-void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &res) {
+void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res*/) {
   ui.SetPadding(10, 10);
   ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
   ui.BeginColumn();

@@ -78,9 +78,9 @@ LayoutTable::LayoutTable(UZ width, UZ height)
 
 UZ LayoutTable::Put(Tracked<Vector2f> size)
 {
-  UZ index = this->index++;
-  this->table[index] = size;
-  return index;
+  UZ slot = this->index++;
+  this->table[slot] = size;
+  return slot;
 }
 
 auto LayoutTable::GetRects() -> std::vector<Tracked<Rect>>
@@ -115,9 +115,9 @@ auto LayoutTable::GetRects() -> std::vector<Tracked<Rect>>
   for (UZ i = 0; i < this->width; i++) {
     F32 y = 0;
     for (UZ j = 0; j < this->height; j++) {
-      UZ index = j * this->width + i;
+      UZ cell_index = j * this->width + i;
 
-      rects[index] = table.at(index).Derive<Rect>({x, y, dimensions_x[i].size, dimensions_y[j].size});
+      rects[cell_index] = table.at(cell_index).Derive<Rect>({x, y, dimensions_x[i].size, dimensions_y[j].size});
       y += dimensions_y[j].size;
     }
     x += dimensions_x[i].size;
@@ -143,7 +143,7 @@ void PrintFlexDimension(FlexDimension *dimension)
 
 LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *element)
 {
-  FlexDimension2d my_dimensions = { 0 };
+  FlexDimension2d my_dimensions = {};
   my_dimensions.x.max_size = LAYOUT_DIMENSION_MAX;
   my_dimensions.y.max_size = LAYOUT_DIMENSION_MAX;
 

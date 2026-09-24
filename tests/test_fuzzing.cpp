@@ -13,12 +13,6 @@ static void VerifyBufferInvariants(const Buffer &buf)
 {
   assert(buf.lines.size() > 0 && "Buffer must always have at least 1 line");
 
-  size_t total_bytes = 0;
-  for (size_t i = 0; i < buf.lines.size(); i++) {
-    const auto &line = buf.lines[i];
-    total_bytes += line.data.size();
-  }
-
   // Range and cursor sanitization invariants
   BufferRange whole = buf.GetWholeRange();
   assert(whole.from.line == 0 && whole.from.column == 0);

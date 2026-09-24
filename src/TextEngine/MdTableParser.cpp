@@ -96,7 +96,6 @@ auto ParseMdTables(const Buffer &buf) -> std::vector<MdTableBlock>
 
     // Valid table start — collect data rows
     int start_line = l;
-    int sep_line   = l + 1;
     int data_start = l + 2;
     int data_end   = data_start;
 

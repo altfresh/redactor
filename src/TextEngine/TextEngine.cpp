@@ -92,23 +92,6 @@ static bool IsConflictLine(const TextViewInfo &info, I32 line)
   return false;
 }
 
-// Returns the number of lines hidden above `line` due to active folds.
-// Used to compute correct visual Y offsets.
-static I32 HiddenLinesBefore(const TextViewInfo &info, I32 line)
-{
-  if (!info.fold_ranges || !info.folded_lines) return 0;
-  I32 hidden = 0;
-  for (const auto &fr : *info.fold_ranges) {
-    if (!info.folded_lines->count(fr.start_line)) continue;
-    if (fr.end_line < line)
-      hidden += fr.end_line - fr.start_line; // lines fr.start+1 to fr.end are hidden
-    else if (fr.start_line < line)
-      hidden += line - fr.start_line - 1;
-  }
-  return hidden;
-}
-
-
 static void GetVisibleLines(
   ResourcePack &res,
   TextViewInfo &info,
@@ -190,7 +173,6 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
     I32 start_col = 0;
     while (start_col < len) {
       I32 end_col = start_col;
-      F32 current_w = 0;
       I32 last_break_col = -1;
 
       TTF_Font *wrap_font = res.GetFont(info.font_id);
@@ -198,15 +180,15 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
         F32 char_w = 8.0f;
         int max_chars = std::max(1, (int)(max_w / char_w));
         while (start_col < len) {
-          I32 end_col = std::min((I32)len, start_col + max_chars);
+          I32 wrapped_end_col = std::min((I32)len, start_col + max_chars);
           rows.push_back(WrapRow{
             .logical_line = l,
             .start_col = start_col,
-            .end_col = end_col,
+            .end_col = wrapped_end_col,
             .y = current_y,
           });
           current_y += line_height;
-          start_col = end_col;
+          start_col = wrapped_end_col;
         }
         break;
       }
@@ -325,7 +307,6 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
   point.y -= draw_info.text_view_box.y;
 
   F32 view_y = point.y - draw_info.offset_y + draw_info.line_from * draw_info.line_height;
-  F32 view_x = 0;
   I32 line_y = view_y / draw_info.line_height;
   I32 line_x = 0;
 

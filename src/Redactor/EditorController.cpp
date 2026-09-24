@@ -5,9 +5,9 @@
 #include "CrashRecovery.hpp"
 #include <filesystem>
 
-void EditorController::SetResources(ResourcePack &res)
+void EditorController::SetResources(ResourcePack &resources)
 {
-  this->res = &res;
+  this->res = &resources;
 }
 
 void EditorController::SetExtensionRegistry(ExtensionRegistry &registry)
@@ -90,14 +90,14 @@ auto EditorController::IsDirty() const -> bool
 
 auto EditorController::IsDirty(IZ tab_index) -> bool
 {
-  if (tab_index >= 0 && tab_index < editors.size())
+  if (tab_index >= 0 && tab_index < (IZ)editors.size())
     return editors[tab_index]->is_dirty;
   return false;
 }
 
 void EditorController::CloseTab(IZ tab_index)
 {
-  if (tab_index >= 0 && tab_index < editors.size())
+  if (tab_index >= 0 && tab_index < (IZ)editors.size())
   {
     editors.erase(editors.begin() + tab_index);
   }
@@ -105,7 +105,7 @@ void EditorController::CloseTab(IZ tab_index)
 
 void EditorController::SaveAs(IZ tab_index, std::string_view filename)
 {
-  if (tab_index >= 0 && tab_index < editors.size())
+  if (tab_index >= 0 && tab_index < (IZ)editors.size())
   {
     LspService &lsp = editors[tab_index]->lsp_service;
     HighlightScopes &hl = editors[tab_index]->hl;

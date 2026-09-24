@@ -6,7 +6,7 @@
 static
 auto _GetNode(FileTree &tree, FileTree::ID id) -> FileTree::Node*
 {
-  if (id == 0 || id > tree.nodes.size())
+  if (id == 0 || id > (FileTree::ID)tree.nodes.size())
     return nullptr;
   return &tree.nodes[id-1];
 }
