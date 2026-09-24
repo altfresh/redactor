@@ -22,17 +22,36 @@ struct cJSON;
 
 // One textDocument this connection has open on a language server. Unlike
 // fs.*/git.* (stateless, doc §4), lsp.* sessions wrap a real subprocess
-// (via LspService, shared across sessions by language) and get the
-// grace-period keep-alive the design doc calls for: a session outlives its
-// owning connection for kLspSessionGraceSeconds so a tab reload doesn't
-// force a full re-open (and re-index, for something like clangd) — see
-// RedactorServer::PumpSessions.
+// and get the grace-period keep-alive the design doc calls for: a session
+// outlives its owning connection for kLspSessionGraceSeconds so a tab
+// reload doesn't force a full re-open (and re-index, for something like
+// clangd) — see RedactorServer::PumpSessions.
+//
+// client points into RedactorServer::lsp_services[service_connection_id]
+// — one LspService (and its language-server processes) per *connection*,
+// not one shared across the whole server. Sharing globally was the
+// original M2 design, but LspClient keeps exactly one mutable result slot
+// per request kind (completions, hover, ...), so two browser tabs racing
+// a request on the same client would corrupt each other's read. Per-
+// connection sharing removes that race while still letting multiple files
+// opened in the *same* tab share one process, same as the native app's
+// single shared LspService already does across its own windows today.
+//
+// service_connection_id is fixed at creation and does NOT follow
+// connection_id when lsp.attach moves this session to a new connection
+// (reattaching resumes the session, not the whole per-connection LspService
+// — a brand-new lsp.open on the new connection gets ITS OWN bucket, which
+// PumpSessions eventually reclaims once nothing still references the old
+// one). See doc/server-prd.md for why this is an accepted minor
+// inefficiency (a second process for that tab until the old session's
+// grace period elapses) rather than something solved here.
 struct LspSession
 {
-  std::string connection_id; // "" while orphaned and unclaimed
-  std::string path;          // resolved, workspace-validated path
-  std::string uri;           // NormalizePath(path) — how diagnostics come tagged
-  LspClient *client = nullptr; // owned by lsp_service, not by this session
+  std::string connection_id;         // "" while orphaned and unclaimed
+  std::string service_connection_id; // stable key into lsp_services; never changes
+  std::string path;                  // resolved, workspace-validated path
+  std::string uri;                   // NormalizePath(path) — how diagnostics come tagged
+  LspClient *client = nullptr;       // owned by lsp_services[service_connection_id], not by this session
   bool orphaned = false;
   std::chrono::steady_clock::time_point orphaned_at;
 };
@@ -91,12 +110,16 @@ struct RedactorServer
 #endif
   mutable std::mutex mtx;
 
-  // M2: lsp.*. lsp_service is created lazily on first lsp.open (a serve
-  // instance that only ever gets fs.*/git.* traffic shouldn't pay to spawn
-  // anything). Guarded by mtx, same as lsp_sessions.
-  Box<LspService> lsp_service;
+  // M2: lsp.*. One LspService per connection (see LspSession's comment),
+  // keyed by the connection id that created it, created lazily on that
+  // connection's first lsp.open. Guarded by mtx, same as lsp_sessions.
+  std::unordered_map<std::string, Box<LspService>> lsp_services;
   std::unordered_map<std::string, Box<LspSession>> lsp_sessions;
   static constexpr int kLspSessionGraceSeconds = 45;
+  // How long a request/response call (lsp.complete, dap.evaluate, ...)
+  // polls before giving up. Response draining happens on PumpSessions'
+  // boot-loop tick (~50ms), not inside the wait itself — see LspComplete.
+  static constexpr int kRequestTimeoutSeconds = 5;
 
   // M3: dap.* and term.*. Same grace-period shape as lsp_sessions, own
   // Box<DapSession>/Box<TermSession> rather than sharing anything, all
@@ -181,6 +204,24 @@ private:
   cJSON *LspClose(cJSON *params, cJSON *&error_out);
   cJSON *LspDiagnostics(cJSON *params, cJSON *&error_out);
   cJSON *LspAttach(cJSON *params, const std::string &connection_id, cJSON *&error_out);
+  cJSON *LspComplete(cJSON *params, cJSON *&error_out);
+  cJSON *LspHover(cJSON *params, cJSON *&error_out);
+  cJSON *LspDefinition(cJSON *params, cJSON *&error_out);
+  cJSON *LspRename(cJSON *params, cJSON *&error_out);
+
+  // Shared shape for lsp.complete/hover/definition/rename: looks up the
+  // session, calls send_request(client) once under mtx, then polls
+  // is_ready(client) with mtx released between checks (so other
+  // connections' requests aren't blocked for the whole wait — unlike
+  // dap.evaluate below, this one matters: completion/hover fire far more
+  // often than a debugger evaluate). Response draining itself happens on
+  // PumpSessions' own tick, not here — this never calls Update() itself,
+  // so it's safe to have many of these waiting concurrently on different
+  // sessions/services.
+  cJSON *LspRequestAndWait(cJSON *params, cJSON *&error_out,
+    void (*send_request)(LspClient *, const std::string &path, cJSON *params),
+    bool (*is_ready)(LspClient *),
+    cJSON *(*build_result)(LspClient *));
 
   // dap.*
   cJSON *DapStart(cJSON *params, const std::string &connection_id, cJSON *&error_out);

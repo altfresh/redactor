@@ -24,13 +24,78 @@ rather than reinventing them. Scoped down to what fits that shape safely:
 document replace not incremental edits) and `lsp.diagnostics` (pull the
 latest published set, filtered by URI) — diagnostics are naturally a pull
 of accumulated push state, so no request/response correlation was needed.
-Completion/hover/definition/references/rename/etc. are NOT exposed yet:
-LspClient's single mutable result field per kind (e.g. one `completions`
-vector, overwritten by whatever response arrives next) is fine for one
-UI thread following one cursor, but would need real per-request
-correlation before it's safe against two browser tabs racing a request on
-a shared language-server client — a bigger change, deferred rather than
-built unsafely under time pressure.
+Completion/hover/definition/rename were deferred at first for the same
+reason: LspClient's single mutable result field per kind (e.g. one
+`completions` vector, overwritten by whatever response arrives next) is
+unsafe against two browser tabs racing a request on a *shared*
+language-server client. Resolved afterward, not by adding real per-request
+correlation (`JsonRpc::ids` tracks outstanding requests by id, but only
+enough to route a *response* to the right method name, not to a specific
+caller — real multiplexing would mean extending `LspClient`'s public API
+to be callback/future-based instead of "send + poll a field," a bigger
+change than fit safely in this pass) but by **isolating instead of
+correlating**: `RedactorServer` now gives each *connection* — not each
+server, not each session — its own `LspService` (`lsp_services`, keyed by
+the connection id that created it), so two tabs never touch the same
+mutable client at all. Multiple files opened in the *same* tab still
+share one process per language, same as the native app's own single
+shared `LspService` already does across its windows — this isn't a new
+safety bar, just brings the server in line with what the desktop app
+already tolerates. `references`/`codeActions`/`formatting`/
+`signatureHelp` remain unexposed (same shape, not yet wired up, no
+remaining architectural blocker).
+
+`lsp.complete`/`lsp.hover`/`lsp.definition`/`lsp.rename` are now exposed,
+each a request/response round trip via `LspRequestAndWait`: send once
+under `mtx`, then poll with the lock *released between* iterations
+(calling the session's own `client->Update()` each time, not only relying
+on `PumpSessions()`'s tick — needed since nothing else drains the response
+otherwise, e.g. in a test with no boot loop running) so one tab's
+completion wait can't stall another connection's unrelated request. Each
+poll re-looks-up the session by id rather than trusting a pointer captured
+before the loop, so a concurrent `lsp.close` can't leave it holding a
+pointer into an `LspService` bucket `PumpSessions` has since swept (see
+below). Needed four new `LspClient` fields — `completions_available`,
+`definition_available`, `hover_available`, `rename_available` — matching
+the `references_available`/`codeActions_available`/etc. pattern the file
+already used, because none of these three could otherwise tell "genuinely
+resolved to nothing" apart from "no response yet" (e.g. `textDocument/
+definition` returning an empty array left `client.definition` untouched,
+not cleared — a real, separate latent bug this also fixed).
+
+An `LspService` bucket can now legitimately outlive the connection_id
+that created it — a session that's `lsp.attach`ed to a *new* connection
+after a reconnect keeps pointing at the *old* connection's service
+(`LspSession::service_connection_id`, fixed at creation, tracked
+separately from the live-delivery `connection_id`, which does move on
+attach). `PumpSessions()` sweeps a bucket once no session references it
+any more. Accepted, documented edge case: opening a *new* file right
+after a reconnect (before reattaching anything) spins up a second
+service/process for that tab, since a brand-new `lsp.open` only ever
+looks up the *current* connection id — not a leak (the old bucket is
+swept once its sessions are gone), just a missed sharing opportunity
+across that specific window.
+
+`dap.evaluate`'s wait was fixed the same way while this was being worked
+on — it originally held `mtx` for its whole wait (safe, since a debug
+session is private to one connection, but blocking every other request on
+the server for up to 5s each time). Switched to the same release-between-
+polls pattern, plus a real bug fix: the original by-reference lambda
+capture (`[&]`) into `DapEvaluate`'s stack frame was a use-after-return
+waiting to happen if a response arrived after a timeout had already
+returned — replaced with `shared_ptr`-held state the callback owns a copy
+of, and the callback is explicitly cleared on timeout so a very late
+response has nothing left to write into.
+
+Verified beyond unit tests: `test_redactor_server_lsp_with_clangd` opens
+the same file from two connection ids and asserts two separate
+`lsp_services` entries and two distinct `LspClient*` pointers (real
+isolation, not just structurally plausible — two actual clangd processes),
+plus real `lsp.hover`/`lsp.complete`/`lsp.definition` round trips. Also
+checked over an actual WebSocket connection by hand: `lsp.complete` at a
+real cursor position returned real clangd suggestions (`const`,
+`operator`, `volatile`) down the wire, and `lsp.hover`/session-reattach
+kept working alongside it.
 
 `lsp.*` sessions get the grace-period keep-alive §4 called for:
 `RedactorServer::PumpSessions()` (called every boot-loop tick, see

@@ -349,11 +349,14 @@ void test_redactor_server_lsp_errors()
     cJSON_Delete(root_json);
   }
 
-  // 3. lsp.change/close/diagnostics/attach on a session id that was never issued
-  for (const char *method : {"lsp.change", "lsp.close", "lsp.diagnostics", "lsp.attach"}) {
+  // 3. lsp.change/close/diagnostics/attach/complete/hover/definition/rename
+  // on a session id that was never issued
+  for (const char *method : {"lsp.change", "lsp.close", "lsp.diagnostics", "lsp.attach",
+                             "lsp.complete", "lsp.hover", "lsp.definition", "lsp.rename"}) {
     cJSON *root_json = nullptr;
     int code = 0;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(3, method, "{\"sessionId\":\"does-not-exist\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpc(3, method,
+      "{\"sessionId\":\"does-not-exist\",\"line\":0,\"column\":0,\"newName\":\"x\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
     assert(code == -32006);
@@ -399,10 +402,17 @@ void test_redactor_server_lsp_session_lifecycle()
   std::string session_id = "test-session-1";
   Box<LspSession> session = Box<LspSession>::Make();
   session->connection_id = "conn-A";
+  session->service_connection_id = "conn-A";
   session->path = fs::weakly_canonical(file).string();
   session->uri = NormalizePath(session->path);
   session->client = &fake_client;
   srv.lsp_sessions.emplace(session_id, std::move(session));
+
+  // A fake (never-GetClient()'d, so nothing spawned) LspService bucket,
+  // as if lsp.open had created it for "conn-A" — needed to check
+  // PumpSessions' service-sweep (see LspSession's comment on why an
+  // LspService can outlive the connection that created it).
+  srv.lsp_services.emplace("conn-A", Box<LspService>::Make(std::vector<LspLaunch>{}));
 
   // 1. A different connection closing doesn't touch this session
   srv.OnConnectionClosed("conn-unrelated");
@@ -429,13 +439,35 @@ void test_redactor_server_lsp_session_lifecycle()
   assert(!srv.lsp_sessions.at(session_id)->orphaned);
   assert(srv.lsp_sessions.at(session_id)->connection_id == "conn-B");
 
-  // 4. Orphaned past the grace period gets swept by PumpSessions (backdating
-  // orphaned_at instead of actually sleeping kLspSessionGraceSeconds)
-  srv.OnConnectionClosed("conn-B");
+  // 4. A second session sharing the same service_connection_id ("conn-A",
+  // the service's stable creation-time key — session_id here is now
+  // reattached to conn-B, but its *service* is still the "conn-A" bucket,
+  // exactly the drift LspSession's comment describes) keeps the service
+  // bucket alive even after the first session expires.
+  std::string session_id_2 = "test-session-2";
+  Box<LspSession> session2 = Box<LspSession>::Make();
+  session2->connection_id = "conn-A";
+  session2->service_connection_id = "conn-A";
+  session2->path = fs::weakly_canonical(file).string();
+  session2->uri = NormalizePath(session2->path);
+  session2->client = &fake_client;
+  srv.lsp_sessions.emplace(session_id_2, std::move(session2));
+
+  srv.OnConnectionClosed("conn-B"); // orphans session_id (still on conn-B from step 3)
   srv.lsp_sessions.at(session_id)->orphaned_at =
     std::chrono::steady_clock::now() - std::chrono::seconds(RedactorServer::kLspSessionGraceSeconds + 1);
   srv.PumpSessions();
-  assert(srv.lsp_sessions.count(session_id) == 0);
+  assert(srv.lsp_sessions.count(session_id) == 0);       // expired and swept
+  assert(srv.lsp_sessions.count(session_id_2) == 1);     // untouched, different session
+  assert(srv.lsp_services.count("conn-A") == 1);         // bucket survives: session_id_2 still references it
+
+  // 5. Once the last referencing session is also gone, the bucket follows
+  srv.OnConnectionClosed("conn-A");
+  srv.lsp_sessions.at(session_id_2)->orphaned_at =
+    std::chrono::steady_clock::now() - std::chrono::seconds(RedactorServer::kLspSessionGraceSeconds + 1);
+  srv.PumpSessions();
+  assert(srv.lsp_sessions.count(session_id_2) == 0);
+  assert(srv.lsp_services.count("conn-A") == 0);
 }
 REGISTER_TEST(test_redactor_server_lsp_session_lifecycle);
 
@@ -502,12 +534,80 @@ void test_redactor_server_lsp_with_clangd()
   }
   assert(saw_diagnostic);
 
+  // lsp.hover / lsp.complete / lsp.definition: real round trips against
+  // clangd. Not asserting on specific content (fragile across clangd
+  // versions without a compile_commands.json) — just that each completes
+  // and comes back in the expected shape, proving the _available-flag
+  // wiring (LspClient.hpp/.cpp) actually unblocks on a real response
+  // rather than hanging to the timeout.
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(4, "lsp.hover", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":0}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    assert(cJSON_HasObjectItem(result, "text"));
+    cJSON_Delete(root_json);
+  }
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "lsp.complete", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":4}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    cJSON *items = cJSON_GetObjectItem(result, "items");
+    assert(items != nullptr && cJSON_IsArray(items));
+    cJSON_Delete(root_json);
+  }
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(6, "lsp.definition", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":4}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr); // available:false/null "path" is a fine outcome here; a timeout error is not
+    cJSON_Delete(root_json);
+  }
+
+  // Per-connection isolation: a second connection opening the SAME file
+  // gets its OWN LspService (and clangd process) — this is the fix for
+  // the race M2 flagged as the reason completion/hover/definition/rename
+  // weren't exposed. Not waiting for the second clangd to finish starting
+  // (not needed — GetClient() constructs the LspClient object, and thus
+  // assigns it a distinct address, synchronously; only the process spawn
+  // itself is asynchronous).
+  std::string session_id_2;
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(
+      JsonRpc(7, "lsp.open", "{\"path\":\"main.cpp\",\"content\":\"" + broken_source.substr(0, broken_source.size() - 1) + "\\n\"}"),
+      "conn-clangd-2");
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr);
+    session_id_2 = cJSON_GetObjectItem(result, "sessionId")->valuestring;
+    cJSON_Delete(root_json);
+  }
+  assert(srv.lsp_services.size() == 2);
+  assert(srv.lsp_services.count("conn-clangd") == 1);
+  assert(srv.lsp_services.count("conn-clangd-2") == 1);
+  assert(srv.lsp_sessions.at(session_id)->client != srv.lsp_sessions.at(session_id_2)->client);
+
+  {
+    cJSON *root_json = nullptr;
+    std::string resp = srv.HandleJsonRpc(JsonRpc(8, "lsp.close", "{\"sessionId\":\"" + session_id_2 + "\"}"));
+    cJSON *result = ParseResultOrError(resp, &root_json);
+    assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
+    cJSON_Delete(root_json);
+  }
+
   cJSON *root_json = nullptr;
-  std::string resp = srv.HandleJsonRpc(JsonRpc(3, "lsp.close", "{\"sessionId\":\"" + session_id + "\"}"));
+  std::string resp = srv.HandleJsonRpc(JsonRpc(9, "lsp.close", "{\"sessionId\":\"" + session_id + "\"}"));
   cJSON *result = ParseResultOrError(resp, &root_json);
   assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
   cJSON_Delete(root_json);
   assert(srv.lsp_sessions.empty());
+
+  // Both sessions closed explicitly (not expired), so PumpSessions' service
+  // sweep needs one tick to notice neither lsp_services bucket is
+  // referenced any more.
+  srv.PumpSessions();
+  assert(srv.lsp_services.empty());
 }
 REGISTER_TEST(test_redactor_server_lsp_with_clangd);
 

@@ -111,6 +111,111 @@ static int GetIntParam(cJSON *params, const char *key, int def)
   return def;
 }
 
+// ---- lsp.complete/hover/definition/rename: send/ready/build triples for
+// RedactorServer::LspRequestAndWait. Each *_available flag was added to
+// LspClient specifically so "ready" can be told apart from "still empty
+// because nothing has come back yet" — see LspClient.hpp/.cpp.
+
+static void LspSendCompleteReq(LspClient *client, const std::string &path, cJSON *params)
+{
+  client->SendReqComplete({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
+}
+static bool LspCompleteReady(LspClient *client) { return client->completions_available; }
+static cJSON *LspBuildCompleteResult(LspClient *client)
+{
+  cJSON *result = cJSON_CreateObject();
+  cJSON *items = cJSON_CreateArray();
+  for (const LspCompletion &c : client->completions) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "label", c.label.c_str());
+    cJSON_AddStringToObject(item, "insertText", c.insert_text.c_str());
+    if (c.has_text_edit) {
+      cJSON *edit = cJSON_CreateObject();
+      cJSON_AddNumberToObject(edit, "startLine", c.edit_start_line);
+      cJSON_AddNumberToObject(edit, "startCol", c.edit_start_col);
+      cJSON_AddNumberToObject(edit, "endLine", c.edit_end_line);
+      cJSON_AddNumberToObject(edit, "endCol", c.edit_end_col);
+      cJSON_AddStringToObject(edit, "newText", c.edit_new_text.c_str());
+      cJSON_AddItemToObject(item, "textEdit", edit);
+    }
+    cJSON_AddItemToArray(items, item);
+  }
+  cJSON_AddItemToObject(result, "items", items);
+  return result;
+}
+
+static void LspSendHoverReq(LspClient *client, const std::string &path, cJSON *params)
+{
+  client->SendReqHover({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
+}
+static bool LspHoverReady(LspClient *client) { return client->hover_available; }
+static cJSON *LspBuildHoverResult(LspClient *client)
+{
+  cJSON *result = cJSON_CreateObject();
+  if (client->hover) {
+    cJSON_AddStringToObject(result, "text", client->hover->text.c_str());
+    cJSON_AddNumberToObject(result, "line", client->hover->line);
+    cJSON_AddNumberToObject(result, "column", client->hover->column);
+  } else {
+    cJSON_AddNullToObject(result, "text");
+  }
+  return result;
+}
+
+static void LspSendDefinitionReq(LspClient *client, const std::string &path, cJSON *params)
+{
+  client->SendReqDefinition({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
+}
+static bool LspDefinitionReady(LspClient *client) { return client->definition_available; }
+static cJSON *LspBuildDefinitionResult(LspClient *client)
+{
+  cJSON *result = cJSON_CreateObject();
+  if (client->definition) {
+    cJSON_AddStringToObject(result, "path", client->definition->path.c_str());
+    cJSON_AddNumberToObject(result, "line", client->definition->line);
+    cJSON_AddNumberToObject(result, "column", client->definition->column);
+  } else {
+    cJSON_AddNullToObject(result, "path");
+  }
+  return result;
+}
+
+static void LspSendRenameReq(LspClient *client, const std::string &path, cJSON *params)
+{
+  // new_name outlives this call (still in scope on the caller's stack),
+  // so binding LspClientMsgReqRename::new_name (a string_view) to it is
+  // safe — SendReqRename consumes it synchronously, before returning.
+  std::string new_name = GetStringParam(params, "newName");
+  client->SendReqRename({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0), new_name});
+}
+static bool LspRenameReady(LspClient *client) { return client->rename_available; }
+static cJSON *LspBuildRenameResult(LspClient *client)
+{
+  cJSON *result = cJSON_CreateObject();
+  cJSON_AddBoolToObject(result, "available", client->rename_result.has_value());
+  cJSON *changes = cJSON_CreateArray();
+  if (client->rename_result) {
+    for (auto &[file_path, edits] : client->rename_result->changes) {
+      cJSON *file_item = cJSON_CreateObject();
+      cJSON_AddStringToObject(file_item, "path", file_path.c_str());
+      cJSON *edits_arr = cJSON_CreateArray();
+      for (const LspTextEdit &e : edits) {
+        cJSON *edit = cJSON_CreateObject();
+        cJSON_AddNumberToObject(edit, "startLine", e.start_line);
+        cJSON_AddNumberToObject(edit, "startCol", e.start_col);
+        cJSON_AddNumberToObject(edit, "endLine", e.end_line);
+        cJSON_AddNumberToObject(edit, "endCol", e.end_col);
+        cJSON_AddStringToObject(edit, "newText", e.new_text.c_str());
+        cJSON_AddItemToArray(edits_arr, edit);
+      }
+      cJSON_AddItemToObject(file_item, "edits", edits_arr);
+      cJSON_AddItemToArray(changes, file_item);
+    }
+  }
+  cJSON_AddItemToObject(result, "changes", changes);
+  return result;
+}
+
 RedactorServer::RedactorServer() = default;
 
 RedactorServer::~RedactorServer()
@@ -268,13 +373,13 @@ void RedactorServer::Stop()
   }
 #endif
 
-  // Destroying lsp_service tears down every spawned language-server
-  // process (~LspClient's JsonRpc member detaches its I/O thread, which
-  // exits and kills the child once it sees the queue go away) — the same
-  // path RedactorApp's own shutdown already relies on. No per-session
-  // didClose needed first; the whole server is going away.
+  // Destroying every entry in lsp_services tears down every spawned
+  // language-server process (~LspClient's JsonRpc member detaches its I/O
+  // thread, which exits and kills the child once it sees the queue go
+  // away) — the same path RedactorApp's own shutdown already relies on.
+  // No per-session didClose needed first; the whole server is going away.
   lsp_sessions.clear();
-  lsp_service = Box<LspService>();
+  lsp_services.clear();
   // ~DapSession's Box<DapService> calls StopDebugging() (kills the
   // debuggee + adapter); ~TermSession's Box<Teletype> kills the shell
   // (SIGHUP/SIGTERM/SIGKILL escalation, see Teletype_Unix.cpp).
@@ -521,9 +626,10 @@ cJSON *RedactorServer::LspOpen(cJSON *params, const std::string &connection_id, 
   if (!resolved) { error_out = MakeError(-32001, "Path escapes workspace root"); return nullptr; }
 
   std::lock_guard<std::mutex> lock(mtx);
-  if (!lsp_service) lsp_service = Box<LspService>::Make(DefaultLspLaunches());
+  Box<LspService> &service = lsp_services[connection_id]; // default-constructs an empty Box the first time
+  if (!service) service = Box<LspService>::Make(DefaultLspLaunches());
 
-  LspClient *client = lsp_service->GetClient(*resolved);
+  LspClient *client = service->GetClient(*resolved);
   if (!client) {
     error_out = MakeError(-32005, "No language server configured for this file type");
     return nullptr;
@@ -534,6 +640,7 @@ cJSON *RedactorServer::LspOpen(cJSON *params, const std::string &connection_id, 
   std::string session_id = GenerateServerToken();
   Box<LspSession> session = Box<LspSession>::Make();
   session->connection_id = connection_id;
+  session->service_connection_id = connection_id;
   session->path = *resolved;
   session->uri = NormalizePath(*resolved);
   session->client = client;
@@ -633,6 +740,79 @@ cJSON *RedactorServer::LspAttach(cJSON *params, const std::string &connection_id
   cJSON_AddStringToObject(result, "path", it->second->path.c_str());
   cJSON_AddStringToObject(result, "languageId", it->second->client->language_id.c_str());
   return result;
+}
+
+cJSON *RedactorServer::LspRequestAndWait(cJSON *params, cJSON *&error_out,
+  void (*send_request)(LspClient *, const std::string &, cJSON *),
+  bool (*is_ready)(LspClient *),
+  cJSON *(*build_result)(LspClient *))
+{
+  std::string session_id = GetStringParam(params, "sessionId");
+  if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
+
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = lsp_sessions.find(session_id);
+    if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+    send_request(it->second->client, it->second->path, params);
+  }
+
+  // Lock released *between* poll iterations (not held for the whole wait):
+  // other connections' requests can still make progress while this one is
+  // waiting — unlike holding it continuously, which for a high-frequency
+  // call like completion/hover would be a real throughput problem, not
+  // just a theoretical one. Each iteration also calls the session's own
+  // client->Update() to drain a response as soon as it arrives, rather
+  // than only relying on PumpSessions' own ~50ms boot-loop tick to get to
+  // it eventually — both call sites serialize via mtx, so this isn't a
+  // race against PumpSessions, just occasionally-redundant extra draining.
+  //
+  // Every iteration re-looks-up the session (rather than trusting a raw
+  // LspClient* captured before the loop) so a concurrent lsp.close on this
+  // exact session — which only erases the LspSession, never the
+  // LspService/LspClient it points into — can't leave this loop holding a
+  // pointer into a service PumpSessions has since swept as unreferenced
+  // (see PumpSessions' service-sweep and LspSession's comment on why that
+  // sweep exists at all).
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(kRequestTimeoutSeconds);
+  while (std::chrono::steady_clock::now() < deadline) {
+    {
+      std::lock_guard<std::mutex> lock(mtx);
+      auto it = lsp_sessions.find(session_id);
+      if (it == lsp_sessions.end()) {
+        error_out = MakeError(-32006, "Session closed while waiting for a response");
+        return nullptr;
+      }
+      it->second->client->Update();
+      if (is_ready(it->second->client)) {
+        return build_result(it->second->client);
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+
+  error_out = MakeError(-32008, "Request timed out");
+  return nullptr;
+}
+
+cJSON *RedactorServer::LspComplete(cJSON *params, cJSON *&error_out)
+{
+  return LspRequestAndWait(params, error_out, LspSendCompleteReq, LspCompleteReady, LspBuildCompleteResult);
+}
+
+cJSON *RedactorServer::LspHover(cJSON *params, cJSON *&error_out)
+{
+  return LspRequestAndWait(params, error_out, LspSendHoverReq, LspHoverReady, LspBuildHoverResult);
+}
+
+cJSON *RedactorServer::LspDefinition(cJSON *params, cJSON *&error_out)
+{
+  return LspRequestAndWait(params, error_out, LspSendDefinitionReq, LspDefinitionReady, LspBuildDefinitionResult);
+}
+
+cJSON *RedactorServer::LspRename(cJSON *params, cJSON *&error_out)
+{
+  return LspRequestAndWait(params, error_out, LspSendRenameReq, LspRenameReady, LspBuildRenameResult);
 }
 
 // ---- dap.* ----
@@ -780,36 +960,75 @@ cJSON *RedactorServer::DapEvaluate(cJSON *params, cJSON *&error_out)
     return nullptr;
   }
 
-  std::lock_guard<std::mutex> lock(mtx);
-  auto it = dap_sessions.find(session_id);
-  if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+  // shared_ptr, not stack references: on_evaluate_response is invoked
+  // later from PumpSessions' thread (inside service->Update()), possibly
+  // after this call has already timed out and returned. A by-reference
+  // capture into this stack frame would be a use-after-return the moment
+  // that happens; shared ownership keeps done/eval_result alive for as
+  // long as the callback (which holds its own copy) might still fire.
+  // Every access to *done/*eval_result, on either thread, happens under
+  // mtx (PumpSessions holds it for the Update() call that invokes the
+  // callback; the poll loop below re-acquires it each check) — that's
+  // what makes plain bool/string safe here instead of atomics.
+  auto done = std::make_shared<bool>(false);
+  auto eval_result = std::make_shared<std::string>();
 
-  DapService *service = it->second->service.get();
-  bool done = false;
-  std::string eval_result;
-  service->EvaluateExpression(expr, [&](const std::string &r) {
-    eval_result = r;
-    done = true;
-  });
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = dap_sessions.find(session_id);
+    if (it == dap_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
+    if (it->second->service->state != DapSessionState::PAUSED) {
+      // EvaluateExpression is a silent no-op outside PAUSED (see
+      // DapService.cpp) — this call would otherwise just poll to its full
+      // timeout for a callback that was never actually registered.
+      error_out = MakeError(-32009, "Can only evaluate while paused");
+      return nullptr;
+    }
+    it->second->service->EvaluateExpression(expr, [done, eval_result](const std::string &r) {
+      *eval_result = r;
+      *done = true;
+    });
+  }
 
-  // DapClient::on_evaluate_response is a single mutable slot (same shape as
-  // LspClient's per-kind result fields — see doc's M2 note on why
-  // completion/hover aren't exposed yet), so this holds mtx for the whole
-  // wait: enough to be safe, since a session belongs to one connection at
-  // a time, but it does mean every other request blocks on this session's
-  // mutex until the adapter answers or this call times out.
-  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!done && std::chrono::steady_clock::now() < deadline) {
-    service->Update();
-    if (done) break;
+  // Lock released between poll iterations, same reasoning and re-lookup-
+  // every-iteration safety pattern as LspRequestAndWait — including
+  // calling Update() itself each iteration rather than only relying on
+  // PumpSessions' own tick (see that function's comment on why). A
+  // concurrent dap.stop on this session destroys its DapService/DapClient
+  // outright (unlike an LspSession, whose client outlives the session),
+  // so the re-lookup below matters here too, not just as a formality.
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(kRequestTimeoutSeconds);
+  while (std::chrono::steady_clock::now() < deadline) {
+    {
+      std::lock_guard<std::mutex> lock(mtx);
+      auto it = dap_sessions.find(session_id);
+      if (it == dap_sessions.end()) {
+        error_out = MakeError(-32006, "Session closed while waiting for a response");
+        return nullptr;
+      }
+      it->second->service->Update();
+      if (*done) {
+        cJSON *result = cJSON_CreateObject();
+        cJSON_AddStringToObject(result, "result", eval_result->c_str());
+        return result;
+      }
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
 
-  if (!done) { error_out = MakeError(-32008, "Evaluate timed out"); return nullptr; }
-
-  cJSON *result = cJSON_CreateObject();
-  cJSON_AddStringToObject(result, "result", eval_result.c_str());
-  return result;
+  // Timed out: clear the callback so a response arriving after we've given
+  // up doesn't write into done/eval_result on the assumption anyone's
+  // still waiting on them — harmless either way (shared_ptr keeps them
+  // alive), but there's no one left to hand the result to.
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = dap_sessions.find(session_id);
+    if (it != dap_sessions.end() && it->second->service->client) {
+      it->second->service->client->on_evaluate_response = nullptr;
+    }
+  }
+  error_out = MakeError(-32008, "Evaluate timed out");
+  return nullptr;
 }
 
 cJSON *RedactorServer::DapState(cJSON *params, cJSON *&error_out)
@@ -1078,7 +1297,7 @@ void RedactorServer::PushNotification(const std::string &connection_id, const st
 void RedactorServer::PumpSessions()
 {
   std::lock_guard<std::mutex> lock(mtx);
-  if (lsp_service) lsp_service->Update();
+  for (auto &pair : lsp_services) pair.second->Update();
   for (auto &pair : dap_sessions) pair.second->service->Update();
 
   auto now = std::chrono::steady_clock::now();
@@ -1089,6 +1308,26 @@ void RedactorServer::PumpSessions()
       Doctor::LogInfo("RedactorServer: lsp session %s past its grace period, closing", it->first.c_str());
       it->second->client->SendCloseFile({it->second->path, ""});
       it = lsp_sessions.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  // A per-connection LspService (and its language-server processes) whose
+  // last referencing session just got erased above (reattached elsewhere,
+  // or expired) is now unreachable — no future lsp.open can route to it,
+  // since that only ever looks up the *current* connection_id. Sweep it
+  // here rather than leaving it running forever; see LspSession's comment
+  // on why this can happen (a session that outlives the connection that
+  // created its LspService).
+  for (auto it = lsp_services.begin(); it != lsp_services.end(); ) {
+    bool still_referenced = false;
+    for (auto &session_pair : lsp_sessions) {
+      if (session_pair.second->service_connection_id == it->first) { still_referenced = true; break; }
+    }
+    if (!still_referenced) {
+      Doctor::LogInfo("RedactorServer: lsp service for connection %s has no sessions left, closing", it->first.c_str());
+      it = lsp_services.erase(it);
     } else {
       ++it;
     }
@@ -1190,6 +1429,10 @@ std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std
   else if (method == "lsp.close") result = LspClose(params_item, error);
   else if (method == "lsp.diagnostics") result = LspDiagnostics(params_item, error);
   else if (method == "lsp.attach") result = LspAttach(params_item, connection_id, error);
+  else if (method == "lsp.complete") result = LspComplete(params_item, error);
+  else if (method == "lsp.hover") result = LspHover(params_item, error);
+  else if (method == "lsp.definition") result = LspDefinition(params_item, error);
+  else if (method == "lsp.rename") result = LspRename(params_item, error);
   else if (method == "dap.start") result = DapStart(params_item, connection_id, error);
   else if (method == "dap.toggleBreakpoint") result = DapToggleBreakpoint(params_item, error);
   else if (method == "dap.breakpoints") result = DapBreakpoints(params_item, error);
