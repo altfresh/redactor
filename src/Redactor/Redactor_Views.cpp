@@ -1,3 +1,4 @@
+#include "Button.hpp"
 #include "Redactor_Views.hpp"
 
 #include "FileIcons.hpp"
@@ -307,15 +308,24 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 
     for (Ext &ext : window.app->ext_host.extensions) {
       ui.BeginRow();
+        ui.SetID("ext_" + ext.name);
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetPadding(10, 10);
+        ui.SetInteractive(true);
+        if (ui.IsHovered()) {
+          ui.SetColor(0x333333FF);
+        }
+        if (ui.IsClicked()) {
+          window.app->editor_controller.OpenSpecialEditor(*window.app->lsp_service, window.app->hl, SpecialEditorKind::EXTENSION_DETAIL, ext.name);
+        }
+        
         ui.BeginColumn();
           ui.SetPadding(20, 10);
-          ui.MediaImage("img.icons.extensions", 32, 0xFFFFFFFF);
+          ui.MediaImage("img.icons.extensions", 32, ext.is_enabled ? 0xFFFFFFFF : 0x777777FF);
         ui.End();
         ui.BeginColumn();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-          ui.MediaText("font.ui", ext.name, 0xFFFFFFFF);
+          ui.MediaText("font.ui", ext.name, ext.is_enabled ? 0xFFFFFFFF : 0x777777FF);
           ui.Spring(1.0f);
           ui.MediaText("font.ui", ext.path, 0x999999FF);
         ui.End();
@@ -2723,10 +2733,6 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
         
         ui.BeginColumn();
-          ui.SetID(leaf_id);
-          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-          ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
-
           int ei = node->editor_index;
           Editor *editor = window.app->editor_controller.GetEditorAt(ei);
           if (!editor || (editor->is_home)) {
@@ -2735,6 +2741,41 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
             window.settings_view.Draw(window, ui);
           } else if (editor->is_keybindings) {
             window.keybindings_view.Draw(window, ui);
+          } else if (editor->is_extension_detail) {
+            // Draw header then let the rest of the editor rect be allocated
+            ui.BeginColumn();
+              ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+              ui.SetPadding(20, 20);
+              ui.BeginRow();
+                ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+                ui.MediaText("font.ui", "Extension: " + editor->extension_name, 0xFFFFFFFF);
+                ui.Spring(1.0f);
+                Ext* ext = nullptr;
+                for (auto& e : window.app->ext_host.extensions) {
+                  if (e.name == editor->extension_name) { ext = &e; break; }
+                }
+                if (ext) {
+                  if (Button(ui, ext->is_enabled ? "Deactivate" : "Activate")) {
+                    ext->is_enabled = !ext->is_enabled;
+                  }
+                }
+              ui.End();
+              ui.SetBorder(0, 0, 0, 0x444444FF);
+            ui.End();
+            
+            // Allocate remaining space for the editor text view
+            ui.BeginColumn();
+              ui.SetID(leaf_id);
+              ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+              ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
+            ui.End();
+          } else {
+            // Normal editor
+            ui.BeginColumn();
+              ui.SetID(leaf_id);
+              ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+              ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
+            ui.End();
           }
         ui.End();
 

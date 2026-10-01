@@ -52,16 +52,21 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
   }
 }
 
-void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, SpecialEditorKind kind)
+void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, SpecialEditorKind kind, std::string_view arg)
 {
   bool is_home = (kind == SpecialEditorKind::HOME);
   bool is_settings = (kind == SpecialEditorKind::SETTINGS);
   bool is_keybindings = (kind == SpecialEditorKind::KEYBINDINGS);
+  bool is_ext = (kind == SpecialEditorKind::EXTENSION_DETAIL);
 
   for (auto &ed : editors) {
     if (is_home && ed->is_home) return;
     if (is_settings && ed->is_settings) return;
     if (is_keybindings && ed->is_keybindings) return;
+    if (is_ext && ed->is_extension_detail && ed->extension_name == arg) {
+      ed->Focus();
+      return;
+    }
   }
   auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry);
   if (is_home) {
@@ -73,8 +78,29 @@ void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, S
   } else if (is_keybindings) {
     editor->is_keybindings = true;
     editor->file_target.filename = "Keybindings";
+  } else if (is_ext) {
+    editor->is_extension_detail = true;
+    editor->extension_name = std::string(arg);
+    editor->file_target.filename = "Extension: " + editor->extension_name;
+    
+    Ext* ext = nullptr;
+    if (ext_host) {
+      for (auto& e : ext_host->extensions) {
+        if (e.name == arg) { ext = &e; break; }
+      }
+    }
+    if (ext) {
+      std::string readme_path = ext->path + "/README.md";
+      editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, readme_path);
+      editor->is_extension_detail = true;
+      editor->extension_name = std::string(arg);
+      editor->file_target.filename = "Extension: " + editor->extension_name;
+      editor->file_target.is_file = false;
+      editor->is_markdown = true;
+    }
   }
   editor->file_target.is_file = false;
+  editor->Focus();
   editors.push_back(std::move(editor));
 }
 

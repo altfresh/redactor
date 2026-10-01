@@ -1,0 +1,566 @@
+<title>Redactor</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@400;500;600&display=swap">
+<style>
+:root {
+  --bg: #FAFAF8;
+  --bg-raised: #F0EFED;
+  --fg: #1A1918;
+  --fg-muted: #6B6966;
+  --accent: #1A6AFF;
+  --accent-hover: #0050E0;
+  --accent-fg: #fff;
+  --border: #DEDCD8;
+  --code-bg: #16161A;
+  --code-fg: #D4D4D8;
+  --code-comment: #6B7280;
+  --code-keyword: #7DD3FC;
+  --code-string: #A5D6A7;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111110;
+    --bg-raised: #1C1B1A;
+    --fg: #E8E6E3;
+    --fg-muted: #8C8985;
+    --accent: #4D8EFF;
+    --accent-hover: #6DA3FF;
+    --accent-fg: #fff;
+    --border: #2A2927;
+    --code-bg: #0A0A0C;
+    --code-fg: #D4D4D8;
+    --code-comment: #6B7280;
+    --code-keyword: #7DD3FC;
+    --code-string: #A5D6A7;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #111110;
+  --bg-raised: #1C1B1A;
+  --fg: #E8E6E3;
+  --fg-muted: #8C8985;
+  --accent: #4D8EFF;
+  --accent-hover: #6DA3FF;
+  --accent-fg: #fff;
+  --border: #2A2927;
+  --code-bg: #0A0A0C;
+  --code-fg: #D4D4D8;
+  --code-comment: #6B7280;
+  --code-keyword: #7DD3FC;
+  --code-string: #A5D6A7;
+  color-scheme: dark;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+  padding-inline: 20px;
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { color: var(--accent-hover); }
+
+.wrap {
+  max-width: 920px;
+  margin: 0 auto;
+}
+
+/* ---- Nav ---- */
+
+.nav {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  padding: 14px 0;
+  margin-inline: -20px;
+  padding-inline: 20px;
+  z-index: 10;
+}
+
+.nav .wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nav-logo {
+  font-family: "Space Mono", monospace;
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--fg);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  letter-spacing: -0.5px;
+}
+
+.nav-logo img {
+  width: 20px;
+  height: 20px;
+  image-rendering: pixelated;
+}
+
+.nav-links {
+  display: flex;
+  gap: 24px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.nav-links a {
+  color: var(--fg-muted);
+  transition: color 0.15s;
+}
+.nav-links a:hover { color: var(--fg); }
+
+/* ---- Hero ---- */
+
+.hero {
+  padding: 72px 0 56px;
+  text-align: center;
+}
+
+.hero h1 {
+  font-family: "Space Mono", monospace;
+  font-size: clamp(28px, 5vw, 42px);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -1px;
+  margin-bottom: 16px;
+  text-wrap: balance;
+}
+
+.hero-sub {
+  font-size: 17px;
+  color: var(--fg-muted);
+  max-width: 480px;
+  margin: 0 auto 36px;
+  line-height: 1.6;
+}
+
+.hero-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 22px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: "DM Sans", system-ui, sans-serif;
+  cursor: pointer;
+  border: none;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.btn-primary:hover { background: var(--accent-hover); color: var(--accent-fg); }
+
+.btn-outline {
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--border);
+}
+.btn-outline:hover { border-color: var(--fg-muted); }
+
+.hero-screen {
+  margin-top: 48px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  aspect-ratio: 16 / 9;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.hero-screen-placeholder {
+  color: var(--code-comment);
+  font-family: "Space Mono", monospace;
+  font-size: 13px;
+  text-align: center;
+  line-height: 1.8;
+}
+
+.hero-screen-placeholder .cursor {
+  display: inline-block;
+  width: 8px;
+  height: 16px;
+  background: var(--accent);
+  vertical-align: text-bottom;
+  animation: blink 1s step-end infinite;
+}
+
+@keyframes blink {
+  50% { opacity: 0; }
+}
+
+/* Fake editor chrome inside the hero */
+.editor-chrome {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  background: #0E0E11;
+  border-bottom: 1px solid #27272A;
+  flex-shrink: 0;
+}
+
+.editor-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #3F3F46;
+}
+
+.editor-tab {
+  margin-left: 12px;
+  font-family: "Space Mono", monospace;
+  font-size: 11px;
+  color: #A1A1AA;
+  background: #18181B;
+  padding: 4px 12px;
+  border-radius: 4px 4px 0 0;
+}
+
+.editor-body {
+  flex: 1;
+  padding: 16px 20px;
+  font-family: "Space Mono", monospace;
+  font-size: 12px;
+  line-height: 1.8;
+  overflow: hidden;
+}
+
+.editor-body .ln {
+  color: #4B5563;
+  user-select: none;
+  display: inline-block;
+  width: 28px;
+  text-align: right;
+  margin-right: 16px;
+}
+
+.editor-body .kw { color: var(--code-keyword); }
+.editor-body .str { color: var(--code-string); }
+.editor-body .cm { color: var(--code-comment); }
+.editor-body .fg { color: var(--code-fg); }
+.editor-body .fn { color: #C4B5FD; }
+.editor-body .num { color: #FDBA74; }
+
+/* ---- Section shared ---- */
+
+.section {
+  padding: 56px 0;
+  border-top: 1px solid var(--border);
+}
+
+.section h2 {
+  font-family: "Space Mono", monospace;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  margin-bottom: 8px;
+}
+
+.section-sub {
+  font-size: 14px;
+  color: var(--fg-muted);
+  margin-bottom: 28px;
+}
+
+/* ---- Features ---- */
+
+.features-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.fcard {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 20px;
+}
+
+.fcard h3 {
+  font-family: "Space Mono", monospace;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 6px;
+  letter-spacing: -0.3px;
+}
+
+.fcard p {
+  font-size: 13px;
+  color: var(--fg-muted);
+  line-height: 1.55;
+}
+
+/* ---- Demo ---- */
+
+.demo-frame {
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  height: 420px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--code-comment);
+  font-family: "Space Mono", monospace;
+  font-size: 13px;
+}
+
+/* ---- Download ---- */
+
+.dl-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 28px;
+}
+
+.dl-card {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 24px 20px;
+  text-align: center;
+}
+
+.dl-card .os-label {
+  font-family: "Space Mono", monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.dl-card .os-detail {
+  font-size: 13px;
+  color: var(--fg-muted);
+  margin-bottom: 16px;
+}
+
+.dl-card .btn { width: 100%; justify-content: center; }
+
+.build-block {
+  background: var(--code-bg);
+  color: var(--code-fg);
+  border-radius: 6px;
+  padding: 20px 24px;
+  font-family: "Space Mono", monospace;
+  font-size: 12px;
+  line-height: 1.9;
+  overflow-x: auto;
+}
+
+.build-block .cm { color: var(--code-comment); }
+
+/* ---- Footer ---- */
+
+.foot {
+  border-top: 1px solid var(--border);
+  padding: 20px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: var(--fg-muted);
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.foot-links {
+  display: flex;
+  gap: 20px;
+}
+
+.foot a { color: var(--fg-muted); }
+.foot a:hover { color: var(--fg); }
+
+/* ---- Responsive ---- */
+
+@media (max-width: 640px) {
+  .features-grid,
+  .dl-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hero { padding: 48px 0 40px; }
+  .demo-frame { height: 280px; }
+
+  .nav-links { gap: 16px; font-size: 13px; }
+
+  .editor-body { font-size: 10px; padding: 10px 12px; }
+  .editor-body .ln { width: 20px; margin-right: 10px; }
+
+  .foot { flex-direction: column; text-align: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editor-body .cursor, .hero-screen-placeholder .cursor {
+    animation: none;
+  }
+}
+</style>
+
+<div class="nav">
+  <div class="wrap">
+    <div class="nav-logo">
+      redactor
+    </div>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#demo">Demo</a>
+      <a href="#download">Download</a>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+
+  <section class="hero">
+    <h1>A fast, lightweight<br>code editor.</h1>
+    <p class="hero-sub">
+      Built from scratch in C++ with SDL3. Cross-platform, extensible, and runs in the browser.
+    </p>
+    <div class="hero-actions">
+      <a href="#download" class="btn btn-primary">Download</a>
+      <a href="#demo" class="btn btn-outline">Try in browser</a>
+    </div>
+    <div class="hero-screen">
+      <div class="editor-chrome">
+        <div class="editor-titlebar">
+          <span class="editor-dot"></span>
+          <span class="editor-dot"></span>
+          <span class="editor-dot"></span>
+          <span class="editor-tab">main.cpp</span>
+        </div>
+        <div class="editor-body">
+          <div><span class="ln">1</span><span class="cm">// redactor &mdash; a lightweight code editor</span></div>
+          <div><span class="ln">2</span><span class="kw">#include</span> <span class="str">&lt;SDL3/SDL.h&gt;</span></div>
+          <div><span class="ln">3</span><span class="kw">#include</span> <span class="str">"Editor.h"</span></div>
+          <div><span class="ln">4</span></div>
+          <div><span class="ln">5</span><span class="kw">int</span> <span class="fn">main</span><span class="fg">(</span><span class="kw">int</span> <span class="fg">argc,</span> <span class="kw">char</span><span class="fg">* argv[]) {</span></div>
+          <div><span class="ln">6</span><span class="fg">    Editor editor;</span></div>
+          <div><span class="ln">7</span><span class="fg">    editor.</span><span class="fn">init</span><span class="fg">(argc, argv);</span></div>
+          <div><span class="ln">8</span></div>
+          <div><span class="ln">9</span><span class="fg">    </span><span class="kw">while</span><span class="fg"> (editor.</span><span class="fn">running</span><span class="fg">()) {</span></div>
+          <div><span class="ln">10</span><span class="fg">        editor.</span><span class="fn">processEvents</span><span class="fg">();</span></div>
+          <div><span class="ln">11</span><span class="fg">        editor.</span><span class="fn">render</span><span class="fg">();</span></div>
+          <div><span class="ln">12</span><span class="fg">    }</span></div>
+          <div><span class="ln">13</span></div>
+          <div><span class="ln">14</span><span class="fg">    </span><span class="kw">return</span> <span class="num">0</span><span class="fg">;</span></div>
+          <div><span class="ln">15</span><span class="fg">}<span class="cursor"></span></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="features">
+    <h2>Features</h2>
+    <p class="section-sub">Everything you need. Nothing you don't.</p>
+    <div class="features-grid">
+      <div class="fcard">
+        <h3>Syntax highlighting</h3>
+        <p>Tree-sitter parsing for C/C++, Python, Markdown, HTML, CSS, JSON, and more.</p>
+      </div>
+      <div class="fcard">
+        <h3>Integrated terminal</h3>
+        <p>Full PTY-backed terminal emulator. Run commands without switching windows.</p>
+      </div>
+      <div class="fcard">
+        <h3>Git</h3>
+        <p>Clone, diff, log, and resolve merge conflicts directly from the editor.</p>
+      </div>
+      <div class="fcard">
+        <h3>Language servers</h3>
+        <p>Completion, diagnostics, go-to-definition, hover, and rename via LSP.</p>
+      </div>
+      <div class="fcard">
+        <h3>Extensible</h3>
+        <p>Plugin system with an embedded Umka scripting language and sandboxed execution.</p>
+      </div>
+      <div class="fcard">
+        <h3>Cross-platform</h3>
+        <p>Linux, macOS, Windows, and experimentally in the browser via WebAssembly.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="demo">
+    <h2>Try it in the browser</h2>
+    <p class="section-sub">Experimental &mdash; terminal and LSP are desktop-only.</p>
+    <div class="demo-frame">
+      WebAssembly build loads here
+    </div>
+  </section>
+
+  <section class="section" id="download">
+    <h2>Download</h2>
+    <p class="section-sub">Pre-release. Packaged builds coming soon.</p>
+    <div class="dl-grid">
+      <div class="dl-card">
+        <div class="os-label">Linux</div>
+        <p class="os-detail">x86_64 &middot; .tar.gz</p>
+        <span class="btn btn-outline">Coming soon</span>
+      </div>
+      <div class="dl-card">
+        <div class="os-label">macOS</div>
+        <p class="os-detail">Universal &middot; .dmg</p>
+        <span class="btn btn-outline">Coming soon</span>
+      </div>
+      <div class="dl-card">
+        <div class="os-label">Windows</div>
+        <p class="os-detail">x86_64 &middot; .zip</p>
+        <span class="btn btn-outline">Coming soon</span>
+      </div>
+    </div>
+    <div class="build-block">
+      <span class="cm"># build from source</span><br>
+      git clone https://github.com/ske2004/redactor.git<br>
+      cd redactor<br>
+      mkdir build && cd build<br>
+      cmake .. && make
+    </div>
+  </section>
+
+  <footer class="foot">
+    <span>redactor</span>
+    <div class="foot-links">
+      <a href="https://github.com/ske2004/redactor">Source</a>
+      <a href="https://github.com/ske2004/redactor/blob/main/README.md">Docs</a>
+    </div>
+  </footer>
+
+</div>

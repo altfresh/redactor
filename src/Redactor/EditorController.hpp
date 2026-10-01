@@ -3,19 +3,20 @@
 #include "Basics/Types.hpp"
 #include "TextEngine/Editor.hpp"
 
-enum class SpecialEditorKind { HOME, SETTINGS, KEYBINDINGS };
+enum class SpecialEditorKind { HOME, SETTINGS, KEYBINDINGS, EXTENSION_DETAIL };
 
 struct EditorController
 {
   std::vector<std::unique_ptr<Editor>> editors;
   ResourcePack *res;
   ExtensionRegistry *ext_registry = nullptr;
+  ExtHost *ext_host = nullptr;
   struct CrashRecovery *crash_recovery = nullptr;
 
   void SetResources(ResourcePack &resources);
   void SetExtensionRegistry(ExtensionRegistry &registry);
   void OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path="");
-  void OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, SpecialEditorKind kind);
+  void OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, SpecialEditorKind kind, std::string_view arg="");
   bool IsDirty() const;
   bool IsDirty(IZ tab_index);
   void CloseTab(IZ tab_index);
