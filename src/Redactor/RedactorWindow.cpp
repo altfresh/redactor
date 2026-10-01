@@ -225,7 +225,7 @@ static void SaveFile(RedactorWindow &window)
   }
 }
 
-static void TryOpenFile(RedactorWindow &window, std::string_view fname)
+void TryOpenFile(RedactorWindow &window, std::string_view fname)
 {
   size_t editor_count_before = window.app->editor_controller.editors.size();
 

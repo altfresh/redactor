@@ -1,0 +1,28 @@
+version: '3.8'
+
+services:
+  # Example instance for User 1
+  user1-ide:
+    build:
+      context: ..
+      dockerfile: cloud/Dockerfile
+    ports:
+      - "9001:9000"
+    volumes:
+      - user1-data:/workspace
+    restart: unless-stopped
+
+  # Example instance for User 2
+  user2-ide:
+    build:
+      context: ..
+      dockerfile: cloud/Dockerfile
+    ports:
+      - "9002:9000"
+    volumes:
+      - user2-data:/workspace
+    restart: unless-stopped
+
+volumes:
+  user1-data:
+  user2-data:

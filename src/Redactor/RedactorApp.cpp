@@ -33,7 +33,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // --screenshot-and-exit <path> (or =<path>): render the first frame, save it as
   // a BMP and quit; used by the visual-regression workflow.
   std::string screenshot_path;
-  for (UZ i = 0; i < args.size(); i++) {
+  std::string target_path;
+  for (UZ i = 1; i < args.size(); i++) {
     std::string_view a = args[i];
     if (a == "--smoke-test") {
       smoke_test_frames_remaining = 30;
@@ -43,6 +44,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
       screenshot_path = args[++i];
     } else if (a.rfind("--screenshot-and-exit=", 0) == 0) {
       screenshot_path = std::string(a.substr(22));
+    } else if (!a.empty() && a[0] != '-') {
+      target_path = a;
     }
   }
 
@@ -101,6 +104,10 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Register built-in commands
   RegisterBuiltinCommands(*this);
 
+  extern void WireClaudeBridge(RedactorApp &app);
+  WireClaudeBridge(*this);
+  this->claude_bridge.Start(Paths::ResourceRoot().empty() ? "." : Paths::ResourceRoot());
+
 #ifndef REDACTOR_WEB
   // New/close/move-to-window commands. The web build has one canvas, so a second
   // window can't exist, and closing the only window would leave a dead page.
@@ -111,6 +118,10 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Create the initial window
   RedactorWindow *first_window = this->CreateWindow("redactor", 1280, 720);
   first_window->screenshot_and_exit_path = screenshot_path;
+  
+  if (!target_path.empty()) {
+    first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});
+  }
 }
 
 RedactorApp::~RedactorApp()

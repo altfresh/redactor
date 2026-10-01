@@ -259,6 +259,7 @@ function(add_tree_sitter_grammar name src_dir)
 endfunction()
 
 add_tree_sitter_grammar(tree-sitter-html   ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-html/src)
+add_tree_sitter_grammar(tree-sitter-typescript ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-typescript/typescript/src)
 add_tree_sitter_grammar(tree-sitter-python ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-python/src)
 add_tree_sitter_grammar(tree-sitter-php    ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-php/php/src
   ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-php/common)
@@ -299,6 +300,7 @@ set(TREE_SITTER_GRAMMARS
   tree-sitter-markdown
   tree-sitter-markdown-inline
   tree-sitter-html
+  tree-sitter-typescript
   tree-sitter-python
   tree-sitter-php
   tree-sitter-sql

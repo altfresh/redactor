@@ -30,3 +30,4 @@
 #include "EmbeddingEngine.cpp"
 
 
+#include "ClaudeWiring.cpp"

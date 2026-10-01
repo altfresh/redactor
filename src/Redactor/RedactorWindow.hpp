@@ -350,3 +350,4 @@ struct RedactorWindow
 
 // Helper for Claude integration
 ClaudeSelectionInfo GetClaudeSelectionInfo(RedactorWindow &window);
+void TryOpenFile(RedactorWindow &window, std::string_view fname);

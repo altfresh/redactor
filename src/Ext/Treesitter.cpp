@@ -21,6 +21,8 @@ const TSLanguage *tree_sitter_markdown_inline(void);
 extern "C"
 const TSLanguage *tree_sitter_html(void);
 extern "C"
+const TSLanguage *tree_sitter_typescript(void);
+extern "C"
 const TSLanguage *tree_sitter_python(void);
 extern "C"
 const TSLanguage *tree_sitter_php(void);
@@ -293,7 +295,7 @@ auto TreeSitter::Languages() -> const std::vector<LanguageInfo> &
 {
   static const std::vector<LanguageInfo> languages = {
     {Language::CPP,             "cpp",             tree_sitter_cpp,             "cpp",             {".cpp", ".c", ".h", ".hpp", ".cxx", ".cc"}},
-    {Language::JSTS,            "typescript",      tree_sitter_cpp,             "cpp",             {".ts", ".js", ".tsx", ".jsx", ".mts", ".mjs"}},
+    {Language::JSTS,            "typescript",      tree_sitter_typescript,      "typescript",      {".ts", ".js", ".tsx", ".jsx", ".mts", ".mjs"}},
     {Language::HTML,            "html",            tree_sitter_html,            "html",            {".html", ".htm"}},
     {Language::PYTHON,          "python",          tree_sitter_python,          "python",          {".py", ".pyw", ".pyi"}},
     {Language::PHP,             "php",             tree_sitter_php,             "php",             {".php", ".phtml", ".php3", ".php4", ".php5", ".php7", ".php8", ".phps"}},

@@ -1,8 +1,8 @@
 # Redactor -- Features & Release Readiness
 
-> **Version**: Pre-release (latest: v0.12.0)
-> **Last updated**: March 2026
-> **Target**: IDE Demo Release (originally Q4 2025)
+> **Version**: Pre-release (v1.0.0-rc1)
+> **Last updated**: October 2026
+> **Target**: IDE Demo Release (Q4 2026)
 
 ---
 
@@ -327,11 +327,11 @@ missing PNG image support (icons) and potentially missing filesystem paths.
 
 | # | Requirement | Current State |
 |---|-------------|---------------|
-| 1 | **Autocomplete must be functional** -- accept completions via keyboard/click | Display-only, not functional |
-| 2 | **Go-to-definition** (`textDocument/definition`) | Not implemented |
-| 3 | **Redo** (Ctrl+Shift+Z / Ctrl+Y) | Not implemented |
-| 4 | **Fix JS/TS/HTML syntax highlighting** -- use correct parsers | Wrong parsers mapped |
-| 5 | **Inline diagnostics** -- show errors in the editor, not just sidebar | Not implemented |
+| 1 | **Autocomplete must be functional** -- accept completions via keyboard/click | Fully implemented |
+| 2 | **Go-to-definition** (`textDocument/definition`) | Fully implemented (F12) |
+| 3 | **Redo** (Ctrl+Shift+Z / Ctrl+Y) | Fully implemented |
+| 4 | **Fix JS/TS/HTML syntax highlighting** -- use correct parsers | Fully implemented |
+| 5 | **Inline diagnostics** -- show errors in the editor, not just sidebar | Fully implemented |
 | 6 | **Tree-sitter incremental parsing** | Completed (Issue #111) |
 
 ### 4.2 Important (Expected for a credible demo)
@@ -339,7 +339,7 @@ missing PNG image support (icons) and potentially missing filesystem paths.
 | # | Requirement | Current State |
 |---|-------------|---------------|
 | 7 | **Find / Find-and-replace** (Ctrl+F / Ctrl+H) | Fully implemented |
-| 8 | **Command palette with search** | Palette exists but has no search |
+| 8 | **Command palette with search** | Fully implemented (Ctrl+Shift+P) |
 | 9 | **Hover information** (`textDocument/hover`) | Fully implemented |
 | 10 | **Diagnostic navigation** -- click diagnostic to jump to location | Fully implemented |
 | 11 | **Terminal copy-to-clipboard** | Fully implemented |

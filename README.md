@@ -2,7 +2,7 @@
 
 ![Redactor](misc/screenshot.png)
 
-Redactor is text-editor written in C using SDL3. It's fast, lightweight, extensible, cross platform.
+Redactor is a blazingly fast, lightweight text editor written in C++20 using SDL3. It features a custom immediate-mode UI, custom RAII memory primitives, embedded Umka scripting, and a built-in terminal. It is designed to be highly extensible, cross-platform, and an excellent codebase for learning systems programming and editor architecture.
 
 ## Building & Running
 
