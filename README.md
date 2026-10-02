@@ -31,6 +31,11 @@ cmake --build .
 For a debug build (no optimizations, useful when stepping in a debugger), pass
 `-DCMAKE_BUILD_TYPE=Debug` to the `cmake ..` step.
 
+To use Redactor's terminal on its own, without the editor, run
+`./redactor --terminal [dir]`. Ctrl+Shift+T opens a tab, Ctrl+Shift+W closes
+one, Ctrl+PageUp/PageDown switch between them, and every other key goes to the
+shell. The window closes when its last shell exits.
+
 ## Building for Web
 
 ```bash

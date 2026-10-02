@@ -1419,13 +1419,20 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
 void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
 {
   if (window.layout.show_term) {
+    // Terminal mode (--terminal): the panel is the whole window, and its tab
+    // bar is the title bar (dragging, window buttons).
+    bool standalone = window.app->terminal_only;
     ui.BeginColumn();
       ui.SetID("terminal_wrapper");
-      ui.SetBorder(0x444444FF, 0, 0, 0);
-      ui.SetDims(ui.DimProp(1.0f), ui.DimPx(window.layout.terminal_height));
+      if (!standalone) ui.SetBorder(0x444444FF, 0, 0, 0);
+      ui.SetDims(ui.DimProp(1.0f), standalone ? ui.DimProp(1.0f) : ui.DimPx(window.layout.terminal_height));
 
       // Terminal Tab Bar
       ui.BeginRow();
+        if (standalone) {
+          ui.SetID("terminal_titlebar");
+          window.titlebar_hash = ui.current->hash;
+        }
         ui.SetDims(ui.DimProp(1.0f), ui.DimPx(26));
         ui.SetColor(0x1E1E1EFF);
         ui.SetBorder(0, 0, 0x333333FF, 0);
@@ -1519,19 +1526,28 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.End();
 
-        // Close dock button
-        ui.BeginRow();
-          ui.SetID("close_term_dock");
-          ui.SetPointerCursor();
-          ui.SetPadding(6, 4);
-          ui.SetAlign(0.5f, 0.5f);
-          if (ui.IsHovered()) ui.SetColor(0x333333FF);
-          ui.MediaImage("img.icons.close", 12, 0x888888FF);
-          if (ui.IsClicked()) {
-            window.layout.show_term = false;
-            if (window.GetEditor()) window.GetEditor()->is_focused = true;
-          }
-        ui.End();
+        auto BarButton = [&](ConstCStr id, ConstCStr icon) -> bool {
+          bool clicked = false;
+          ui.BeginRow();
+            ui.SetID(id);
+            ui.SetPointerCursor();
+            ui.SetPadding(6, 4);
+            ui.SetAlign(0.5f, 0.5f);
+            if (ui.IsHovered()) ui.SetColor(0x333333FF);
+            ui.MediaImage(icon, 12, 0x888888FF);
+            clicked = ui.IsClicked();
+          ui.End();
+          return clicked;
+        };
+
+        if (standalone) {
+          if (BarButton("term_minimize", "img.icons.minimize")) SDL_MinimizeWindow(window.sdl_window);
+          if (BarButton("term_maximize", "img.icons.maximize")) MaximizeOrRestore(window.sdl_window);
+          if (BarButton("term_close_window", "img.icons.close")) RequestCloseWindow(window);
+        } else if (BarButton("close_term_dock", "img.icons.close")) {
+          window.layout.show_term = false;
+          if (window.GetEditor()) window.GetEditor()->is_focused = true;
+        }
       ui.End();
 
       // Terminal Body

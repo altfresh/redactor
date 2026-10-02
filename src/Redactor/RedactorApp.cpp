@@ -38,6 +38,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
     std::string_view a = args[i];
     if (a == "--embed") {
       embed = true;
+    } else if (a == "--terminal") {
+      terminal_only = true;
     } else if (a == "--smoke-test") {
       smoke_test_frames_remaining = 30;
     } else if (a.rfind("--smoke-test=", 0) == 0) {
@@ -124,6 +126,9 @@ RedactorApp::RedactorApp(std::span<char*> args)
   RegisterWindowCommands(*this);
 #endif
 
+  // Before the window exists: it starts its first terminal as it's created.
+  if (this->terminal_only) this->terminal_dir = target_path;
+
   // Create the initial window
   RedactorWindow *first_window = this->CreateWindow("redactor", 1280, 720);
   first_window->screenshot_and_exit_path = screenshot_path;
@@ -134,7 +139,11 @@ RedactorApp::RedactorApp(std::span<char*> args)
     first_window->font_scale = 0.75f;
   }
   
-  if (!target_path.empty()) {
+  if (this->terminal_only) {
+    SDL_SetWindowTitle(first_window->sdl_window, "Redactor Terminal");
+    first_window->layout.show_term = true;
+    first_window->GetActiveTerminal()->is_focused = true;
+  } else if (!target_path.empty()) {
     first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});
   }
 }

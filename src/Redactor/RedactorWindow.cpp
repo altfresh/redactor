@@ -1453,6 +1453,38 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   // Scale mouse coordinates from window-logical to pixel space for HiDPI
   ScaleMouseEventToPixels(event, this->pixel_ratio);
 
+  // Terminal mode: keys go to the shell, not to the editor's shortcuts
+  // (Ctrl+W, Ctrl+S, F5... mean something to the programs running there).
+  // Only the tab shortcuts are kept. Mouse events take the usual path.
+  if (this->app->terminal_only &&
+      (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT)) {
+    if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL)) {
+      bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
+      size_t count = this->terminals.size();
+      if (shift && event.key.key == SDLK_T) {
+        this->CreateTerminal();
+        return SDL_APP_CONTINUE;
+      }
+      if (shift && event.key.key == SDLK_W) {
+        this->CloseTerminal(this->active_terminal_idx);  // Frame closes the window after the last one
+        return SDL_APP_CONTINUE;
+      }
+      if (count > 0 && (event.key.key == SDLK_PAGEUP || event.key.key == SDLK_PAGEDOWN)) {
+        size_t step = (event.key.key == SDLK_PAGEDOWN) ? 1 : count - 1;
+        this->active_terminal_idx = (this->active_terminal_idx + step) % count;
+        this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+        return SDL_APP_CONTINUE;
+      }
+    }
+    // Not GetActiveTerminal(): with the last tab just closed it would open a new one.
+    if (!this->terminals.empty()) {
+      TerminalUI *term = this->GetActiveTerminal();
+      term->is_focused = true;
+      term->Event(event);
+    }
+    return SDL_APP_CONTINUE;
+  }
+
   // Keybinding capture for settings or keybindings view
   bool waiting = this->settings_view.waiting_for_key || this->keybindings_view.waiting_for_key;
   if (waiting && event.type == SDL_EVENT_KEY_DOWN) {
@@ -2618,6 +2650,20 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     this->pending_close_leaves.clear();
   }
 
+  // Terminal mode closes a tab when its shell exits (instead of offering a
+  // restart), and the window with the last one.
+  if (this->app->terminal_only) {
+    for (size_t i = this->terminals.size(); i-- > 0;) {
+      if (this->terminals[i]->m_tty.HasExited(nullptr)) this->CloseTerminal(i);
+    }
+    if (this->terminals.empty()) {
+      RequestCloseWindow(*this);
+    } else {
+      this->layout.show_term = true;
+      this->terminal_ui->is_focused = true;
+    }
+  }
+
   s_tooltip_regs.clear();
   // Ensure editor creation during this frame uses this window's ResourcePack
   this->app->editor_controller.SetResources(this->res.pack);
@@ -2745,6 +2791,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 
       if (this->app->embed) {
         PutEditorArea(*this, ui);
+      } else if (this->app->terminal_only) {
+        PutTerminalArea(*this, ui);
       } else {
         PutTitleBar(*this, ui);
 
@@ -2863,7 +2911,8 @@ TerminalUI* RedactorWindow::CreateTerminal()
   if (std::holds_alternative<TermColorscheme>(term_colorscheme_result)) {
     term_colorscheme = std::get<TermColorscheme>(term_colorscheme_result);
   }
-  auto term = std::make_unique<TerminalUI>(this->app->config.terminal_cmd, term_colorscheme, GetProjectRoot(*this));
+  std::string cwd = this->app->terminal_dir.empty() ? GetProjectRoot(*this) : this->app->terminal_dir;
+  auto term = std::make_unique<TerminalUI>(this->app->config.terminal_cmd, term_colorscheme, cwd);
   term->title = "Terminal " + std::to_string(this->terminals.size() + 1);
   this->terminals.push_back(std::move(term));
   this->active_terminal_idx = this->terminals.size() - 1;

@@ -52,6 +52,12 @@ struct RedactorApp
   // single live file in a page (see misc/shell_web.html).
   bool embed = false;
 
+  // Set by "--terminal [dir]": the window is only the terminal, its tab bar
+  // doubling as the title bar. Shells start in `terminal_dir` (else the
+  // working directory), and the window closes with its last shell.
+  bool terminal_only = false;
+  std::string terminal_dir;
+
   // Autosave tracking (global)
   Uint64 last_autosave_time = 0;
 
