@@ -17,7 +17,7 @@ static void _Apply(Buffer &buf, std::vector<ReviewHunk> &hunks, TxtAction action
 }
 
 // Resolves every hunk, last first, keeping `keep`; returns the final text.
-static std::string _ResolveAll(Buffer &buf, std::vector<ReviewHunk> hunks, HunkSideKind keep)
+static std::string _ResolveAll(Buffer &buf, std::vector<ReviewHunk> hunks, HunkKeep keep)
 {
   while (!hunks.empty()) {
     ReviewHunk h = hunks.back();
@@ -37,13 +37,13 @@ static void _CheckRoundTrip(const std::string &original, const std::string &prop
     ReviewLayout layout = BuildReviewLayout(original, proposed);
     Buffer buf;
     buf.Insert({}, layout.text);
-    assert(_ResolveAll(buf, layout.hunks, HunkSideKind::PROPOSED) == proposed);
+    assert(_ResolveAll(buf, layout.hunks, KeepSide(HunkSideKind::PROPOSED)) == proposed);
   }
   {
     ReviewLayout layout = BuildReviewLayout(original, proposed);
     Buffer buf;
     buf.Insert({}, layout.text);
-    assert(_ResolveAll(buf, layout.hunks, HunkSideKind::ORIGINAL) == original);
+    assert(_ResolveAll(buf, layout.hunks, KeepSide(HunkSideKind::ORIGINAL)) == original);
   }
 }
 
@@ -91,14 +91,14 @@ void test_review_hunks()
 
     ReviewHunk first = hunks[0];
     hunks.erase(hunks.begin());
-    HunkResolution r = ResolveReviewHunk(buf, first, HunkSideKind::PROPOSED);
+    HunkResolution r = ResolveReviewHunk(buf, first, KeepSide(HunkSideKind::PROPOSED));
     _Apply(buf, hunks, {TxtAction::Type::REMOVE, r.range, buf.GetRange(r.range)});
     _Apply(buf, hunks, {TxtAction::Type::INSERT, {r.range.from, r.range.from}, r.replacement});
 
     // The remaining hunk followed the edit above it
     assert(hunks.size() == 1);
     assert(buf.lines[hunks[0].Start()].data == "5");
-    assert(_ResolveAll(buf, hunks, HunkSideKind::ORIGINAL) == "1\nTWO\n3\n4\n5\n");
+    assert(_ResolveAll(buf, hunks, KeepSide(HunkSideKind::ORIGINAL)) == "1\nTWO\n3\n4\n5\n");
   }
 
   // 5. Typing inside a hunk: new lines join the side they were typed in and
@@ -110,7 +110,7 @@ void test_review_hunks()
     std::vector<ReviewHunk> hunks = layout.hunks;
     _Apply(buf, hunks, {TxtAction::Type::INSERT, {{2, 1}, {2, 1}}, "\nextra"});
     assert(hunks[0].bounds == std::vector<I32>({1, 2, 4}));
-    assert(_ResolveAll(buf, hunks, HunkSideKind::PROPOSED) == "a\nB\nextra\nc\n");
+    assert(_ResolveAll(buf, hunks, KeepSide(HunkSideKind::PROPOSED)) == "a\nB\nextra\nc\n");
   }
 
   // 6. Enter at column 0 of the first proposed line adds a proposed line
@@ -138,3 +138,72 @@ void test_review_hunks()
   }
 }
 REGISTER_TEST(test_review_hunks);
+
+// Resolves the one conflict in `text` with `choice`, the way Editor does.
+static std::string _ResolveConflict(const std::string &text, HunkChoice choice)
+{
+  Buffer buf;
+  buf.Insert({}, text);
+  auto hunks = HunksFromConflictBlocks(DetectConflictBlocks(buf));
+  assert(hunks.size() == 1);
+  HunkResolution r = ResolveReviewHunk(buf, hunks[0], hunks[0].KeepFor(choice));
+  buf.Remove(r.range);
+  buf.Insert(r.range.from, r.replacement);
+  return buf.GetRange(buf.GetWholeRange());
+}
+
+void test_conflict_hunks()
+{
+  // 1. A two-way block becomes marker / ours / marker / theirs / marker
+  {
+    Buffer buf;
+    buf.Insert({}, "top\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\nbottom\n");
+    auto hunks = HunksFromConflictBlocks(DetectConflictBlocks(buf));
+    assert(hunks.size() == 1);
+    const ReviewHunk &h = hunks[0];
+    assert(h.bounds == std::vector<I32>({1, 2, 3, 4, 5, 6}));
+    assert(h.sides.size() == 5);
+    assert(h.sides[0].kind == HunkSideKind::MARKER);
+    assert(h.sides[1].kind == HunkSideKind::OURS);
+    assert(h.sides[2].kind == HunkSideKind::MARKER);
+    assert(h.sides[3].kind == HunkSideKind::THEIRS);
+    assert(h.sides[4].kind == HunkSideKind::MARKER);
+    assert(h.IsConflict());
+    assert(h.Contains(1) && h.Contains(5) && !h.Contains(6));
+  }
+
+  // 2. Same results as the old marker-based resolver: markers go, the chosen
+  // side(s) stay, in order
+  std::string two_way = "top\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\nbottom\n";
+  assert(_ResolveConflict(two_way, HunkChoice::CURRENT) == "top\nours\nbottom\n");
+  assert(_ResolveConflict(two_way, HunkChoice::INCOMING) == "top\ntheirs\nbottom\n");
+  assert(_ResolveConflict(two_way, HunkChoice::BOTH) == "top\nours\ntheirs\nbottom\n");
+
+  // 3. diff3: the base section is its own side and never kept by a choice
+  {
+    std::string diff3 = "<<<<<<< HEAD\nours\n||||||| base\nbase\n=======\ntheirs\n>>>>>>> feature\n";
+    Buffer buf;
+    buf.Insert({}, diff3);
+    auto hunks = HunksFromConflictBlocks(DetectConflictBlocks(buf));
+    assert(hunks.size() == 1);
+    assert(hunks[0].sides.size() == 7);
+    assert(hunks[0].sides[3].kind == HunkSideKind::BASE);
+    assert(_ResolveConflict(diff3, HunkChoice::CURRENT) == "ours\n");
+    assert(_ResolveConflict(diff3, HunkChoice::INCOMING) == "theirs\n");
+    assert(_ResolveConflict(diff3, HunkChoice::BOTH) == "ours\ntheirs\n");
+  }
+
+  // 4. Empty sides resolve to nothing
+  assert(_ResolveConflict("<<<<<<< HEAD\n=======\ntheirs\n>>>>>>> x\n", HunkChoice::CURRENT) == "");
+
+  // 5. For a proposed edit, current = original and incoming = proposal
+  {
+    ReviewLayout layout = BuildReviewLayout("a\n", "b\n");
+    const ReviewHunk &h = layout.hunks[0];
+    assert(!h.IsConflict());
+    assert(h.KeepFor(HunkChoice::CURRENT) == KeepSide(HunkSideKind::ORIGINAL));
+    assert(h.KeepFor(HunkChoice::INCOMING) == KeepSide(HunkSideKind::PROPOSED));
+    assert(h.KeepFor(HunkChoice::BOTH) == (KeepSide(HunkSideKind::ORIGINAL) | KeepSide(HunkSideKind::PROPOSED)));
+  }
+}
+REGISTER_TEST(test_conflict_hunks);

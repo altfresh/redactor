@@ -11,6 +11,50 @@ int ReviewHunk::SideAt(I32 line) const
   return -1;
 }
 
+bool ReviewHunk::IsConflict() const
+{
+  for (const auto &side : sides) {
+    if (side.kind == HunkSideKind::OURS || side.kind == HunkSideKind::THEIRS) return true;
+  }
+  return false;
+}
+
+HunkKeep ReviewHunk::KeepFor(HunkChoice choice) const
+{
+  HunkKeep current = KeepSide(IsConflict() ? HunkSideKind::OURS : HunkSideKind::ORIGINAL);
+  HunkKeep incoming = KeepSide(IsConflict() ? HunkSideKind::THEIRS : HunkSideKind::PROPOSED);
+  switch (choice) {
+  case HunkChoice::CURRENT:  return current;
+  case HunkChoice::INCOMING: return incoming;
+  case HunkChoice::BOTH:     return current | incoming;
+  }
+  return 0;
+}
+
+auto HunksFromConflictBlocks(const std::vector<ConflictBlock> &blocks) -> std::vector<ReviewHunk>
+{
+  std::vector<ReviewHunk> hunks;
+  for (const ConflictBlock &blk : blocks) {
+    ReviewHunk h;
+    auto add = [&](I32 begin, HunkSideKind kind) {
+      h.bounds.push_back(begin);
+      h.sides.push_back({kind});
+    };
+    add(blk.start_line, HunkSideKind::MARKER);
+    add(blk.start_line + 1, HunkSideKind::OURS);
+    if (blk.base_marker_line >= 0) {
+      add(blk.base_marker_line, HunkSideKind::MARKER);
+      add(blk.base_marker_line + 1, HunkSideKind::BASE);
+    }
+    add(blk.sep_line, HunkSideKind::MARKER);
+    add(blk.sep_line + 1, HunkSideKind::THEIRS);
+    add(blk.end_line, HunkSideKind::MARKER);
+    h.bounds.push_back(blk.end_line + 1);
+    hunks.push_back(std::move(h));
+  }
+  return hunks;
+}
+
 // Splits into lines that each keep their '\n'; only the last one may lack it.
 static std::vector<std::string_view> _RvSplitLines(std::string_view s)
 {
@@ -146,14 +190,14 @@ void ShiftReviewHunks(std::vector<ReviewHunk> &hunks, const TxtAction &action)
               hunks.end());
 }
 
-auto ResolveReviewHunk(const Buffer &buf, const ReviewHunk &hunk, HunkSideKind keep) -> HunkResolution
+auto ResolveReviewHunk(const Buffer &buf, const ReviewHunk &hunk, HunkKeep keep) -> HunkResolution
 {
   HunkResolution res;
   res.range = buf.SanitizeRange({{hunk.Start(), 0}, {hunk.End(), 0}});
 
   bool strip_final_newline = false;
   for (size_t i = 0; i < hunk.sides.size(); i++) {
-    if (hunk.sides[i].kind != keep) continue;
+    if (!(keep & KeepSide(hunk.sides[i].kind))) continue;
     res.replacement += buf.GetRange(buf.SanitizeRange({{hunk.bounds[i], 0}, {hunk.bounds[i + 1], 0}}));
     strip_final_newline = hunk.sides[i].missing_final_newline;
   }
