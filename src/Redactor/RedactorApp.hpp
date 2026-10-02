@@ -47,6 +47,11 @@ struct RedactorApp
   // -1 means disabled; counts down to 0 in SDL_AppIterate, then quits.
   int smoke_test_frames_remaining = -1;
 
+  // Set by "--embed": show only the text editor, without the title bar,
+  // sidebar, tabs, status bar or minimap. Used by the web build to embed a
+  // single live file in a page (see misc/shell_web.html).
+  bool embed = false;
+
   // Autosave tracking (global)
   Uint64 last_autosave_time = 0;
 

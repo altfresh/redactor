@@ -85,6 +85,31 @@ static std::string GetProjectRoot(RedactorWindow &window)
   return ".";
 }
 
+#ifdef REDACTOR_WEB
+// Copies a dropped file into `dir` (picking a free "name (n).ext" if taken)
+// and returns its new path, or the original path if the copy fails.
+static std::string ImportDroppedFile(const std::string &dir, const std::string &src)
+{
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::path from(src);
+  if (fs::absolute(from, ec).parent_path() == fs::absolute(dir, ec)) return src;
+
+  std::string stem = from.stem().string(), ext = from.extension().string();
+  fs::path to = fs::path(dir) / from.filename();
+  for (int n = 2; fs::exists(to, ec); n++) {
+    to = fs::path(dir) / (stem + " (" + std::to_string(n) + ")" + ext);
+  }
+  // A copy, not a rename: the source is on a different mount (EXDEV).
+  if (!fs::copy_file(from, to, ec)) {
+    Doctor::LogWarning("Couldn't import dropped file %s: %s", src.c_str(), ec.message().c_str());
+    return src;
+  }
+  fs::remove(from, ec);
+  return to.string();
+}
+#endif
+
 static void OpenDiffEditor(RedactorWindow &window, Buffer buf,
                            std::vector<TextLine> segments,
                            const std::string &filename,
@@ -1626,7 +1651,16 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_DROP_FILE) {
     if (event.drop.data) {
+#ifdef REDACTOR_WEB
+      // SDL writes dropped files to a scratch dir in MEMFS, which isn't
+      // persisted. Copy the file into the open project (the IndexedDB-backed
+      // /workspace, see misc/shell_web.html) so edits survive a reload.
+      std::string dropped = ImportDroppedFile(GetProjectRoot(*this), event.drop.data);
+      if (this->file_tree.has_value()) this->file_tree->Refresh();
+      OpenFile(*this, dropped);
+#else
       OpenFile(*this, event.drop.data);
+#endif
     }
   }
 
@@ -2614,25 +2648,31 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, output_w/this->scale, output_h/this->scale);
     ui.BeginScreen();
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-    ui.SetPadding(1, 1);
-    ui.SetBorder(0x444444FF);
+    if (!this->app->embed) {
+      ui.SetPadding(1, 1);
+      ui.SetBorder(0x444444FF);
+    }
     ui.BeginColumn();
       ui.SetColor(this->app->hl.GetOr(this->app->hl.Map("ui.background"), {0x333333FF}).color);
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
 
-      PutTitleBar(*this, ui);
+      if (this->app->embed) {
+        PutEditorArea(*this, ui);
+      } else {
+        PutTitleBar(*this, ui);
 
-      ui.BeginRow();
-        ui.SetColor(0x222222FF);
-        ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-        PutSidebar(*this, ui, this->sidebar_view);
-        ui.BeginColumn();
+        ui.BeginRow();
+          ui.SetColor(0x222222FF);
           ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-          PutEditorArea(*this, ui);
-          PutTerminalArea(*this, ui);
-          PutStatusBar(*this, ui);
+          PutSidebar(*this, ui, this->sidebar_view);
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+            PutEditorArea(*this, ui);
+            PutTerminalArea(*this, ui);
+            PutStatusBar(*this, ui);
+          ui.End();
         ui.End();
-      ui.End();
+      }
     ui.End();
 
     PutCompletions(*this, ui);

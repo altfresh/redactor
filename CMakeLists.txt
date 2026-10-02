@@ -389,6 +389,8 @@ option(REDACTOR_FULLSCREEN_WEB "Render full application filling browser viewport
 if(EMSCRIPTEN)
   if(REDACTOR_FULLSCREEN_WEB)
     target_link_options(${PROJECT_NAME} PRIVATE "--shell-file" "${CMAKE_SOURCE_DIR}/misc/shell_web.html")
+    # Relink when only the shell changes (it's an input to the link, not a source).
+    set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/misc/shell_web.html")
   endif()
   # Lets the browser decode the preloaded PNGs (see ResLoader::Load).
   target_link_options(${PROJECT_NAME} PRIVATE "--use-preload-plugins")
@@ -401,6 +403,13 @@ if(EMSCRIPTEN)
   # highlighter scheme" in the browser.
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/extensions@/extensions")
   target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/redactor.toml@/redactor.toml")
+  # Virtual file system: the shell mounts an IndexedDB-backed /workspace (so
+  # edits survive reloads) and fills it from /seed on a visitor's first load.
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/misc/web_workspace@/seed")
+  # Files that redactor.html?embed=<name> shows on their own, editor only
+  # (the landing page's hero). They are opened in place, not persisted.
+  target_link_libraries(${PROJECT_NAME} PRIVATE "--preload-file ${CMAKE_SOURCE_DIR}/misc/web_embed@/embed")
+  target_link_options(${PROJECT_NAME} PRIVATE "-lidbfs.js" "-sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency")
 else()
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink

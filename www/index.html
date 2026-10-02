@@ -247,30 +247,13 @@ a:hover { color: var(--accent-hover); }
   border-radius: 4px 4px 0 0;
 }
 
-.editor-body {
+.editor-embed {
   flex: 1;
-  padding: 16px 20px;
-  font-family: "Space Mono", monospace;
-  font-size: 12px;
-  line-height: 1.8;
-  overflow: hidden;
+  width: 100%;
+  border: 0;
+  display: block;
+  background: #1e1e1e;
 }
-
-.editor-body .ln {
-  color: #4B5563;
-  user-select: none;
-  display: inline-block;
-  width: 28px;
-  text-align: right;
-  margin-right: 16px;
-}
-
-.editor-body .kw { color: var(--code-keyword); }
-.editor-body .str { color: var(--code-string); }
-.editor-body .cm { color: var(--code-comment); }
-.editor-body .fg { color: var(--code-fg); }
-.editor-body .fn { color: #C4B5FD; }
-.editor-body .num { color: #FDBA74; }
 
 /* ---- Section shared ---- */
 
@@ -337,6 +320,21 @@ a:hover { color: var(--accent-hover); }
   color: var(--code-comment);
   font-family: "Space Mono", monospace;
   font-size: 13px;
+}
+
+.demo-frame { overflow: hidden; height: 640px; }
+
+.demo-frame iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.demo-open {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: 14px;
 }
 
 /* ---- Download ---- */
@@ -417,18 +415,15 @@ a:hover { color: var(--accent-hover); }
   }
 
   .hero { padding: 48px 0 40px; }
-  .demo-frame { height: 280px; }
+  .demo-frame { height: 480px; }
 
   .nav-links { gap: 16px; font-size: 13px; }
-
-  .editor-body { font-size: 10px; padding: 10px 12px; }
-  .editor-body .ln { width: 20px; margin-right: 10px; }
 
   .foot { flex-direction: column; text-align: center; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .editor-body .cursor, .hero-screen-placeholder .cursor {
+  .hero-screen-placeholder .cursor {
     animation: none;
   }
 }
@@ -456,7 +451,7 @@ a:hover { color: var(--accent-hover); }
     </p>
     <div class="hero-actions">
       <a href="#download" class="btn btn-primary">Download</a>
-      <a href="#demo" class="btn btn-outline">Try in browser</a>
+      <a href="redactor.html" class="btn btn-outline">Try in browser</a>
     </div>
     <div class="hero-screen">
       <div class="editor-chrome">
@@ -466,23 +461,7 @@ a:hover { color: var(--accent-hover); }
           <span class="editor-dot"></span>
           <span class="editor-tab">main.cpp</span>
         </div>
-        <div class="editor-body">
-          <div><span class="ln">1</span><span class="cm">// redactor &mdash; a lightweight code editor</span></div>
-          <div><span class="ln">2</span><span class="kw">#include</span> <span class="str">&lt;SDL3/SDL.h&gt;</span></div>
-          <div><span class="ln">3</span><span class="kw">#include</span> <span class="str">"Editor.h"</span></div>
-          <div><span class="ln">4</span></div>
-          <div><span class="ln">5</span><span class="kw">int</span> <span class="fn">main</span><span class="fg">(</span><span class="kw">int</span> <span class="fg">argc,</span> <span class="kw">char</span><span class="fg">* argv[]) {</span></div>
-          <div><span class="ln">6</span><span class="fg">    Editor editor;</span></div>
-          <div><span class="ln">7</span><span class="fg">    editor.</span><span class="fn">init</span><span class="fg">(argc, argv);</span></div>
-          <div><span class="ln">8</span></div>
-          <div><span class="ln">9</span><span class="fg">    </span><span class="kw">while</span><span class="fg"> (editor.</span><span class="fn">running</span><span class="fg">()) {</span></div>
-          <div><span class="ln">10</span><span class="fg">        editor.</span><span class="fn">processEvents</span><span class="fg">();</span></div>
-          <div><span class="ln">11</span><span class="fg">        editor.</span><span class="fn">render</span><span class="fg">();</span></div>
-          <div><span class="ln">12</span><span class="fg">    }</span></div>
-          <div><span class="ln">13</span></div>
-          <div><span class="ln">14</span><span class="fg">    </span><span class="kw">return</span> <span class="num">0</span><span class="fg">;</span></div>
-          <div><span class="ln">15</span><span class="fg">}<span class="cursor"></span></span></div>
-        </div>
+        <iframe class="editor-embed" src="redactor.html?embed=main.cpp" title="Redactor editor showing main.cpp"></iframe>
       </div>
     </div>
   </section>
@@ -520,10 +499,11 @@ a:hover { color: var(--accent-hover); }
 
   <section class="section" id="demo">
     <h2>Try it in the browser</h2>
-    <p class="section-sub">Experimental &mdash; terminal and LSP are desktop-only.</p>
+    <p class="section-sub">Experimental &mdash; terminal and LSP are desktop-only. Your files live in a virtual file system in your browser and persist across reloads.</p>
     <div class="demo-frame">
-      WebAssembly build loads here
+      <iframe src="redactor.html" title="Redactor in the browser" loading="lazy"></iframe>
     </div>
+    <a class="demo-open" href="redactor.html">Open full screen &rarr;</a>
   </section>
 
   <section class="section" id="download">

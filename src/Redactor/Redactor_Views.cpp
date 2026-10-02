@@ -1377,7 +1377,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
               PutDockNode(window, ui, window.dock.root.get());
             ui.End();
-            if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings) {
+            if (!window.app->embed && window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings) {
               ui.BeginRow();
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
                 ui.SetPadding(10, 10);
@@ -2729,7 +2729,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
       ui.SetID(full_leaf_id);
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
       
-      PutPaneTabBar(window, ui, node);
+      if (!window.app->embed) PutPaneTabBar(window, ui, node);
       
       std::string leaf_id = "editor_" + std::to_string(node->id);
       ui.BeginRow();

@@ -59,12 +59,89 @@
   <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
 
   <script type="text/javascript">
+    // Virtual file system: /workspace is an IDBFS mount, so the files a
+    // visitor creates or saves are kept in this browser's IndexedDB across
+    // reloads. On the first visit (an empty workspace) it is filled from the
+    // sample files preloaded at /seed (misc/web_workspace). The app opens
+    // /workspace as its project folder.
+    //
+    // redactor.html?embed=<name> instead shows just the editor (--embed) with
+    // the file /embed/<name> (misc/web_embed), for embedding in a page. That
+    // mode doesn't mount the workspace: it's a throwaway demo, and leaving
+    // IndexedDB alone keeps it from racing a full editor open in another frame.
+    var WORKSPACE = '/workspace';
+    var SEEDED_KEY = 'redactor.workspace.seeded';
+    var EMBED_FILE = (function() {
+      var name = new URLSearchParams(location.search).get('embed');
+      return name ? '/embed/' + name.split('/').pop() : null;
+    })();
+
+    function copyTree(FS, from, to) {
+      FS.readdir(from).forEach(function(name) {
+        if (name === '.' || name === '..') return;
+        var src = from + '/' + name, dst = to + '/' + name;
+        if (FS.isDir(FS.stat(src).mode)) {
+          FS.mkdir(dst);
+          copyTree(FS, src, dst);
+        } else {
+          FS.writeFile(dst, FS.readFile(src));
+        }
+      });
+    }
+
+    function isEmptyDir(FS, dir) {
+      return FS.readdir(dir).every(function(n) { return n === '.' || n === '..'; });
+    }
+
+    function storageGet(key) {
+      try { return localStorage.getItem(key); } catch (e) { return null; }
+    }
+    function storageSet(key, value) {
+      try { localStorage.setItem(key, value); } catch (e) {}
+    }
+
+    var syncing = false, syncQueued = false;
+    function persist() {
+      if (EMBED_FILE) return;
+      if (syncing) { syncQueued = true; return; }
+      syncing = true;
+      Module.FS.syncfs(false, function(err) {
+        syncing = false;
+        if (err) console.warn('Redactor: saving the workspace to IndexedDB failed', err);
+        if (syncQueued) { syncQueued = false; persist(); }
+      });
+    }
+
     var Module = {
       canvas: (function() {
         var canvas = document.getElementById('canvas');
         return canvas;
       })(),
+      arguments: EMBED_FILE ? ['--embed', EMBED_FILE] : [WORKSPACE],
+      preRun: [function() {
+        if (EMBED_FILE) return;
+        var FS = Module.FS;
+        FS.mkdir(WORKSPACE);
+        // autoPersist syncs to IndexedDB after every write, rename or delete.
+        FS.mount(FS.filesystems.IDBFS, { autoPersist: true }, WORKSPACE);
+        Module.addRunDependency('idbfs-load');
+        FS.syncfs(true, function(err) {
+          if (err) console.warn('Redactor: loading the workspace from IndexedDB failed', err);
+          Module.removeRunDependency('idbfs-load');
+        });
+      }],
       onRuntimeInitialized: function() {
+        var FS = Module.FS;
+        // Seed only once per browser, so a visitor who deletes every file
+        // doesn't get the samples back on the next load.
+        if (!EMBED_FILE) {
+          if (!storageGet(SEEDED_KEY) && isEmptyDir(FS, WORKSPACE)) {
+            copyTree(FS, '/seed', WORKSPACE);
+            persist();
+          }
+          storageSet(SEEDED_KEY, '1');
+        }
+
         var loading = document.getElementById('loading');
         if (loading) {
           loading.style.opacity = '0';
@@ -72,6 +149,23 @@
         }
       }
     };
+
+    // While typing, SDL leaves these keys' default actions alone (it needs the
+    // keypress for text input), so the browser also scrolls the page with them,
+    // and in an iframe that scroll carries over to the embedding page. Cancel
+    // just the scroll: SDL's own listeners still see the events.
+    window.addEventListener('keypress', function(e) {
+      if (e.key === ' ' && e.target === Module.canvas) e.preventDefault();
+    });
+    window.addEventListener('keydown', function(e) {
+      if (e.target === Module.canvas && /^(PageUp|PageDown|Home|End)$/.test(e.key)) e.preventDefault();
+    });
+
+    // Belt and braces for autoPersist: flush when the tab is hidden or closed.
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'hidden' && Module.FS) persist();
+    });
+    window.addEventListener('pagehide', function() { if (Module.FS) persist(); });
   </script>
   {{{ SCRIPT }}}
 </body>

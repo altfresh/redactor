@@ -36,7 +36,9 @@ RedactorApp::RedactorApp(std::span<char*> args)
   std::string target_path;
   for (UZ i = 1; i < args.size(); i++) {
     std::string_view a = args[i];
-    if (a == "--smoke-test") {
+    if (a == "--embed") {
+      embed = true;
+    } else if (a == "--smoke-test") {
       smoke_test_frames_remaining = 30;
     } else if (a.rfind("--smoke-test=", 0) == 0) {
       smoke_test_frames_remaining = std::atoi(std::string(a.substr(13)).c_str());
@@ -125,6 +127,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Create the initial window
   RedactorWindow *first_window = this->CreateWindow("redactor", 1280, 720);
   first_window->screenshot_and_exit_path = screenshot_path;
+  if (this->embed) first_window->minimap.show = false;
   
   if (!target_path.empty()) {
     first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});

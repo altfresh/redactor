@@ -1,0 +1,5 @@
+{
+  "theme": "dark",
+  "tabSize": 2,
+  "files": ["README.md", "src/main.cpp", "src/fizzbuzz.py"]
+}
