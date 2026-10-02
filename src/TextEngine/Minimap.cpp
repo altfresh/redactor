@@ -33,7 +33,8 @@ void DrawMinimap(
   F32 viewport_height,
   const HighlightScopes &hl,
   const std::vector<GutterDiffKind> *gutter_diffs,
-  const std::vector<ConflictBlock> *conflict_blocks)
+  const std::vector<ConflictBlock> *conflict_blocks,
+  const std::vector<BufferRange> *selections)
 {
   Rgba bg_color = hl.GetOr(hl.Map("editor.background"), {0x222222FF}).color;
   gfx.AddRect(bg_color, minimap_rect);
@@ -78,6 +79,31 @@ void DrawMinimap(
         gfx.AddRect(0x007ACCFF, {minimap_rect.x, line_y, 2.0f, MINIMAP_LINE_HEIGHT});
       } else if (kind == GutterDiffKind::DELETED) {
         gfx.AddRect(0xE5534BFF, {minimap_rect.x, line_y, 2.0f, MINIMAP_LINE_HEIGHT});
+      }
+    }
+
+    if (selections) {
+      Rgba sel_color = hl.GetOr(hl.Map("editor.selection"), hl.GetOr(hl.Map("editor.line_highlight"), {0x555555FF})).color;
+      for (const auto &sel : *selections) {
+        if (i >= sel.from.line && i <= sel.to.line) {
+          I32 col_from = (i == sel.from.line) ? sel.from.column : 0;
+          F32 sel_x = MINIMAP_PADDING + col_from * MINIMAP_CHAR_WIDTH;
+          F32 sel_w;
+
+          if (i < sel.to.line) {
+            sel_w = usable_width - sel_x;
+          } else {
+            I32 col_to = sel.to.column;
+            sel_w = (col_to - col_from) * MINIMAP_CHAR_WIDTH;
+            if (sel_x + sel_w > usable_width) {
+              sel_w = usable_width - sel_x;
+            }
+          }
+
+          if (sel_w > 0 && sel_x < usable_width) {
+            gfx.AddRect(sel_color, {minimap_rect.x + sel_x, line_y, sel_w, MINIMAP_LINE_HEIGHT});
+          }
+        }
       }
     }
 

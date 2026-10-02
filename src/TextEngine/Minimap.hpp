@@ -15,7 +15,8 @@ void DrawMinimap(
   F32 viewport_height,
   const HighlightScopes &hl,
   const std::vector<GutterDiffKind> *gutter_diffs = nullptr,
-  const std::vector<struct ConflictBlock> *conflict_blocks = nullptr);
+  const std::vector<struct ConflictBlock> *conflict_blocks = nullptr,
+  const std::vector<BufferRange> *selections = nullptr);
 
 F32 MinimapMapClick(
   Rect minimap_rect,

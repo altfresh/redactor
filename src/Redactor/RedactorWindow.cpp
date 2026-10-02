@@ -1081,8 +1081,12 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       }();
       const auto *diffs = !editor->is_diff ? &editor->gutter_diffs : nullptr;
       const auto *conflicts = !editor->is_diff ? &editor->conflict_blocks : nullptr;
+      std::vector<BufferRange> selections;
+      for (const auto &c : editor->GetAllCursors()) {
+        selections.push_back(editor->buffer.SanitizeRange({std::min(c.active, c.anchor), std::max(c.active, c.anchor)}));
+      }
       DrawMinimap(gfx, obj->rect, editor->buffer, segments,
-                  editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs, conflicts);
+                  editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs, conflicts, &selections);
       }
     }
     if (window.layout.show_term && obj->element->id == "terminal_wrapper") {
