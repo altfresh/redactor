@@ -2811,6 +2811,23 @@ void RedactorWindow::CloseTerminal(size_t index)
   }
 }
 
+// Moves the terminal tab at `from` to position `to`, shifting the tabs in
+// between; the active terminal stays active wherever it ends up.
+void RedactorWindow::MoveTerminal(size_t from, size_t to)
+{
+  if (from >= this->terminals.size() || to >= this->terminals.size() || from == to) return;
+  TerminalUI *active = this->terminals[this->active_terminal_idx].get();
+  auto first = this->terminals.begin();
+  if (from < to) {
+    std::rotate(first + from, first + from + 1, first + to + 1);
+  } else {
+    std::rotate(first + to, first + from, first + from + 1);
+  }
+  for (size_t i = 0; i < this->terminals.size(); i++) {
+    if (this->terminals[i].get() == active) this->active_terminal_idx = i;
+  }
+}
+
 void RedactorWindow::PushNavLocation()
 {
   auto *ed = this->GetEditor();

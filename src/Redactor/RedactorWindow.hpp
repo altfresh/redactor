@@ -199,6 +199,10 @@ struct RedactorWindow
     bool drop_split_first = false;
   } tab_drag;
 
+  // Drag-to-reorder for the terminal panel's tabs (see PutTerminalArea):
+  // the tab held under the mouse button, -1 when none.
+  int term_tab_drag = -1;
+
   struct GitState {
     GitRepoInfo info;
     TextInput commit_buf;
@@ -309,6 +313,7 @@ struct RedactorWindow
   TerminalUI* GetActiveTerminal();
   TerminalUI* CreateTerminal();
   void CloseTerminal(size_t index);
+  void MoveTerminal(size_t from, size_t to);
 
   // File picker
   void OpenFilePicker(FilePickerMode mode, std::string initial_dir = "");

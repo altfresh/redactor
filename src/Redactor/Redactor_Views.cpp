@@ -1417,6 +1417,15 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
         ui.SetColor(0x1E1E1EFF);
         ui.SetBorder(0, 0, 0x333333FF, 0);
 
+        // Drag-to-reorder: while a tab is held, crossing a neighbouring tab's
+        // midpoint swaps the two, so the tab follows the cursor (and a click
+        // never moves anything). The button state comes from SDL, as for
+        // editor tabs, because focus.mouse_down is cleared every frame.
+        int &dragged = window.term_tab_drag;
+        bool mouse_held = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
+        if (!mouse_held || dragged >= (int)window.terminals.size()) dragged = -1;
+        std::vector<F32> tab_centers(window.terminals.size(), -1.0f);  // -1: not laid out yet
+
         int tab_to_close = -1;
         for (size_t i = 0; i < window.terminals.size(); i++) {
           auto &term = window.terminals[i];
@@ -1425,6 +1434,9 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
 
           ui.BeginRow();
             ui.SetID((UZ)(0x7E80 + i));
+            if (FocusElement *fe = window.focus.Get(ui.current->hash)) {
+              tab_centers[i] = fe->rect.x + fe->rect.w * 0.5f;
+            }
             ui.SetPointerCursor();
             ui.SetPadding(8, 4);
             ui.SetAlign(0, 0.5f);
@@ -1456,12 +1468,24 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
               window.active_terminal_idx = i;
               window.terminal_ui = window.terminals[i].get();
               window.terminal_ui->is_focused = true;
+              dragged = (int)i;
             }
           ui.End();
         }
 
         if (tab_to_close != -1) {
+          dragged = -1;
           window.CloseTerminal(tab_to_close);
+        } else if (dragged >= 0) {
+          F32 mx = (F32)window.focus.mouse_x;
+          size_t from = (size_t)dragged;
+          if (from + 1 < tab_centers.size() && tab_centers[from + 1] >= 0 && mx > tab_centers[from + 1]) {
+            window.MoveTerminal(from, from + 1);
+            dragged++;
+          } else if (from > 0 && tab_centers[from - 1] >= 0 && mx < tab_centers[from - 1]) {
+            window.MoveTerminal(from, from - 1);
+            dragged--;
+          }
         }
 
         // '+' button to add new terminal tab
