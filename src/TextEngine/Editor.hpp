@@ -194,6 +194,15 @@ struct Editor
   void Remove();
   void Undo();
   void Redo();
+  // Clipboard and selection, as the keyboard shortcuts do them (Copy and
+  // Cut take the whole line when nothing is selected).
+  void Copy();
+  void Cut();
+  void Paste();
+  void SelectAll();
+  void SelectLine();
+  // The text position under a point in window pixels, as a click would place it.
+  auto CursorAt(ResourcePack &resources, F32 x, F32 y) -> BufferCurs;
   bool Event(SDL_Event &event, ResourcePack &resources);
   void MoveCursor(I32 by_x, I32 by_y);
   void SetRect(Rect rect);

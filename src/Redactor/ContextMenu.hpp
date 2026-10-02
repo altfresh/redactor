@@ -9,5 +9,6 @@ struct ContextMenu
   ContextMenu(UiBuilder& ui);
   ~ContextMenu();
 
-  auto AddButton(std::string_view label) -> bool;
+  // A disabled button is shown greyed out and never reports a click.
+  auto AddButton(std::string_view label, bool enabled = true) -> bool;
 };

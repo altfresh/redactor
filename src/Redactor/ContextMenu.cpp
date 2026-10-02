@@ -14,7 +14,7 @@ ContextMenu::~ContextMenu()
   ui.End();
 }
 
-auto ContextMenu::AddButton(std::string_view label) -> bool
+auto ContextMenu::AddButton(std::string_view label, bool enabled) -> bool
 {
   bool result = false;
 
@@ -24,12 +24,13 @@ auto ContextMenu::AddButton(std::string_view label) -> bool
     ui.SetBorder(0x444444FF, 0, 0, 0);
     ui.SetPadding(10, 2);
     ui.SetAlign(0, 0.5);
-    ui.MediaText("font.ui", label, 0xCCCCCCFF);
-    ui.SetPointerCursor();
-    if (ui.IsHovered())
-      ui.SetColor(0x444444FF);
-
-    result = ui.IsClicked();
+    ui.MediaText("font.ui", label, enabled ? 0xCCCCCCFF : 0x777777FF);
+    if (enabled) {
+      ui.SetPointerCursor();
+      if (ui.IsHovered())
+        ui.SetColor(0x444444FF);
+      result = ui.IsClicked();
+    }
   ui.End();
 
   return result;

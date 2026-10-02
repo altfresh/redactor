@@ -1394,26 +1394,57 @@ static std::string BuildShortcutString(const SDL_KeyboardEvent &key)
   return s;
 }
 
-// Moves a file or folder into dst_dir, then points any open editor on it (or
-// on a file inside a moved folder) at the new location, so saving doesn't
-// recreate the file where it used to be.
-static void MoveFileTreeItem(RedactorWindow &window, const std::string &src, const std::string &dst_dir)
+// After a file or folder moved from `from` to `to` (a move or a rename),
+// points any open editor on it, or on a file inside a moved folder, at the
+// new location, so saving doesn't recreate the file where it used to be.
+static void RetargetEditors(RedactorApp &app, const std::string &from, const std::string &to)
 {
   namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::path old_path = fs::absolute(from, ec).lexically_normal();
+  for (auto &ed : app.editor_controller.editors) {
+    if (!ed->file_target.is_file) continue;
+    fs::path rel = fs::absolute(ed->file_target.filename, ec).lexically_normal().lexically_relative(old_path);
+    if (rel.empty() || *rel.begin() == "..") continue;
+    ed->file_target.filename = (rel == ".") ? to : (fs::path(to) / rel).string();
+  }
+}
+
+// Moves a file or folder into dst_dir (a file tree drag and drop).
+static void MoveFileTreeItem(RedactorWindow &window, const std::string &src, const std::string &dst_dir)
+{
   if (!window.file_tree.has_value()) return;
   if (!window.file_tree->MovePath(src, dst_dir)) {
     window.error_view.Error("Move failed", "Couldn't move " + FS::GetFileName(src) + " to " + dst_dir);
     return;
   }
-
   std::error_code ec;
-  fs::path from = fs::absolute(src, ec).lexically_normal();
-  fs::path to = fs::path(dst_dir) / from.filename();
-  for (auto &ed : window.app->editor_controller.editors) {
-    if (!ed->file_target.is_file) continue;
-    fs::path rel = fs::absolute(ed->file_target.filename, ec).lexically_normal().lexically_relative(from);
-    if (rel.empty() || *rel.begin() == "..") continue;
-    ed->file_target.filename = (rel == ".") ? to.string() : (to / rel).string();
+  std::string name = std::filesystem::absolute(src, ec).lexically_normal().filename().string();
+  RetargetEditors(*window.app, src, (std::filesystem::path(dst_dir) / name).string());
+}
+
+// A right-click in a pane's text area: that pane becomes the active one, and
+// the cursor moves to the click unless it landed inside the selection, so
+// Copy still copies the selection and the line actions apply to the clicked
+// line.
+static void TargetEditorAt(RedactorWindow &window, F32 x, F32 y)
+{
+  SDL_FPoint p = {x, y};
+  for (DockNode *leaf : window.dock.GetAllLeaves()) {
+    Editor *ed = window.app->editor_controller.GetEditorAt(leaf->editor_index);
+    if (!ed || ed->is_home || ed->is_settings || ed->is_keybindings || ed->is_extension_detail || ed->table_view) continue;
+    if (!SDL_PointInRectFloat(&p, &ed->rect)) continue;
+
+    window.dock.active_leaf_id = leaf->id;
+    BufferCurs at = ed->CursorAt(window.res.pack, x, y);
+    BufferCurs lo = std::min(ed->cursor_a, ed->cursor_b), hi = std::max(ed->cursor_a, ed->cursor_b);
+    if (!ed->extra_cursors.empty() || at < lo || at > hi) {
+      ed->extra_cursors.clear();
+      ed->cursor_a = ed->cursor_b = at;
+    }
+    window.context_menu.zone = RedactorWindow::ContextZone::EDITOR;
+    window.context_menu.leaf_id = leaf->id;
+    return;
   }
 }
 
@@ -1839,15 +1870,21 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
+  // Closed once the next frame has handled the click (PutContextMenu): a
+  // quick click's release can arrive before the frame that runs the item.
   if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
-    this->context_menu.open = false;
+    this->context_menu.closing = this->context_menu.open;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT) {
+    // The text area is found by position here; file tree rows and tabs match
+    // target_hash while the UI is built (PutFileTree, PutPaneTabBar). If
+    // nothing claims the click, PutContextMenu shows no menu.
+    this->context_menu = {};
     this->context_menu.open = true;
     this->context_menu.pos = Vector2f{event.button.x, event.button.y};
     this->context_menu.target_hash = this->focus.GetImmediateHoverHash({event.button.x, event.button.y});
-    this->context_menu.target_path.clear();
+    TargetEditorAt(*this, event.button.x, event.button.y);
   }
 
   // Double-clicking empty titlebar space toggles fullscreen, matching the
@@ -2459,7 +2496,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       !this->tab_drag.pending &&
       // A press in the file tree: otherwise the focused editor treats the
       // drag as a text selection.
-      this->file_tree_drag.drag_path.empty()) {
+      this->file_tree_drag.drag_path.empty() &&
+      // Clicking a context menu item over the text would move the cursor
+      // there before the item acts on it.
+      !(this->context_menu.open && (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_MOTION))) {
 
     bool term_consumed = false;
     if (this->layout.show_term && this->GetActiveTerminal()) {
@@ -3157,9 +3197,18 @@ bool RedactorWindow::HandleFileRenameEvent(SDL_Event &event)
           std::string dir = std::filesystem::path(this->file_ops.rename_target).parent_path().string();
           std::string new_path = dir + "/" + this->file_ops.rename_input.buf;
           std::error_code ec;
-          std::filesystem::rename(this->file_ops.rename_target, new_path, ec);
-          if (ec) {
-            this->error_view.Error("Rename failed", ec.message());
+          if (new_path == this->file_ops.rename_target) {
+            // unchanged
+          } else if (std::filesystem::exists(new_path, ec)) {
+            // rename() would silently replace it
+            this->error_view.Error("Rename failed", this->file_ops.rename_input.buf + " already exists");
+          } else {
+            std::filesystem::rename(this->file_ops.rename_target, new_path, ec);
+            if (ec) {
+              this->error_view.Error("Rename failed", ec.message());
+            } else {
+              RetargetEditors(*this->app, this->file_ops.rename_target, new_path);
+            }
           }
           if (this->file_tree.has_value()) this->file_tree->Refresh();
         }

@@ -117,11 +117,19 @@ struct RedactorWindow
     std::vector<std::string> indexed_files;
   } file_switcher;
 
+  // What was right-clicked decides the menu; anywhere else (minimap, title
+  // bar, status bar, terminal...) gets none.
+  enum class ContextZone { NONE, FILE_TREE, TAB, EDITOR };
+
   struct ContextMenuState {
     bool open = false;
     Vector2f pos = Vector2f{0, 0};
     U64 target_hash = 0;
-    std::string target_path = "";
+    ContextZone zone = ContextZone::NONE;
+    std::string target_path = "";  // FILE_TREE: the row's path
+    uint64_t leaf_id = 0;           // TAB, EDITOR: the pane
+    int tab_pos = -1;               // TAB: position in the pane's tab bar
+    bool closing = false;           // left button released: close after this frame
   } context_menu;
 
   struct FileOpsState {

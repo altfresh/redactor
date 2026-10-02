@@ -1825,80 +1825,150 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
 
 }
 
+static void PutTabContextMenu(RedactorWindow &window, ContextMenu &menu)
+{
+  DockNode *leaf = window.dock.FindNode(window.context_menu.leaf_id);
+  int pos = window.context_menu.tab_pos;
+  if (!leaf || pos < 0 || pos >= (int)leaf->tabs.size()) return;
+  int count = (int)leaf->tabs.size();
+  Editor *editor = window.app->editor_controller.GetEditorAt(leaf->tabs[pos]);
+
+  // ReorderTab takes the insertion point before the tab is taken out.
+  if (menu.AddButton("Move Left", pos > 0)) {
+    ReorderTab(window, leaf->id, pos, leaf->id, pos - 1);
+  }
+  if (menu.AddButton("Move Right", pos + 1 < count)) {
+    ReorderTab(window, leaf->id, pos, leaf->id, pos + 2);
+  }
+#ifndef REDACTOR_WEB
+  // The window commands act on the active tab, so make it this one first.
+  auto run_on_tab = [&](const char *command_id) {
+    window.dock.active_leaf_id = leaf->id;
+    window.dock.SelectTab(leaf->id, pos);
+    CommandContext ctx(window);
+    window.app->commands.Execute(command_id, ctx);
+  };
+  if (menu.AddButton("Move to New Window")) {
+    run_on_tab("workbench.action.moveTabToNewWindow");
+  }
+  if (window.app->windows.size() > 1 && menu.AddButton("Move to Next Window")) {
+    run_on_tab("workbench.action.moveTabToNextWindow");
+  }
+#endif
+  if (editor && editor->file_target.is_file && !editor->review && menu.AddButton("Rename...")) {
+    window.file_ops.rename_open = true;
+    window.file_ops.rename_target = editor->file_target.filename;
+    window.file_ops.rename_input.buf = FS::GetFileName(editor->file_target.filename);
+    window.file_ops.rename_input.cursor = window.file_ops.rename_input.buf.size();
+    window.file_ops.rename_input.focused = true;
+  }
+  if (menu.AddButton("Close")) {
+    CloseTab(window, leaf->id, (size_t)pos);
+  }
+}
+
+static void PutEditorContextMenu(RedactorWindow &window, ContextMenu &menu)
+{
+  DockNode *leaf = window.dock.FindNode(window.context_menu.leaf_id);
+  Editor *editor = leaf ? window.app->editor_controller.GetEditorAt(leaf->editor_index) : nullptr;
+  if (!editor) return;
+
+  bool editable = !editor->read_only;
+  if (menu.AddButton("Cut", editable)) editor->Cut();
+  if (menu.AddButton("Copy")) editor->Copy();
+  if (menu.AddButton("Paste", editable && SDL_HasClipboardText())) editor->Paste();
+  if (menu.AddButton("Select All")) editor->SelectAll();
+  if (menu.AddButton("Select Line")) editor->SelectLine();
+
+  if (editor->file_target.is_file && !editor->file_target.filename.empty()) {
+    const std::string &file = editor->file_target.filename;
+    int line = editor->cursor_a.line + 1;  // breakpoints are 1-based
+    auto lines = window.app->dap.GetBreakpointLines(file);
+    bool has_breakpoint = std::find(lines.begin(), lines.end(), line) != lines.end();
+    if (menu.AddButton(has_breakpoint ? "Remove Breakpoint" : "Add Breakpoint")) {
+      window.app->dap.ToggleBreakpoint(file, line);
+    }
+  }
+}
+
 void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
 {
-    if (window.context_menu.open) {
-      ui.BeginScreen();
-        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
-        ui.SetPadding(window.context_menu.pos.x/window.scale, window.context_menu.pos.y/window.scale);
-        {
-          ContextMenu context_menu(ui);
-          if (!window.context_menu.target_path.empty()) {
-            bool is_root = (window.context_menu.target_path == GetProjectRoot(window));
+    if (!window.context_menu.open) return;
+    // Nothing that has a menu was right-clicked (minimap, title bar, ...).
+    if (window.context_menu.zone == RedactorWindow::ContextZone::NONE) {
+      window.context_menu.open = false;
+      return;
+    }
 
-            if (!is_root) {
-              if (context_menu.AddButton("Copy")) {
-                window.file_ops.clipboard_path = window.context_menu.target_path;
-              }
+    ui.BeginScreen();
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetPadding(window.context_menu.pos.x/window.scale, window.context_menu.pos.y/window.scale);
+      {
+        ContextMenu context_menu(ui);
+        switch (window.context_menu.zone) {
+        case RedactorWindow::ContextZone::FILE_TREE: {
+          bool is_root = (window.context_menu.target_path == GetProjectRoot(window));
+
+          if (!is_root) {
+            if (context_menu.AddButton("Copy")) {
+              window.file_ops.clipboard_path = window.context_menu.target_path;
             }
-            if (!window.file_ops.clipboard_path.empty()) {
-              if (context_menu.AddButton("Paste")) {
-                std::string target_dir = window.context_menu.target_path;
-                if (!FS::IsDir(target_dir)) {
-                  target_dir = std::filesystem::path(target_dir).parent_path().string();
-                }
-                std::string filename = FS::GetFileName(window.file_ops.clipboard_path);
-                std::string dest = target_dir + "/" + filename;
-                if (!std::filesystem::exists(dest)) {
-                  std::error_code ec;
-                  std::filesystem::copy(window.file_ops.clipboard_path, dest, ec);
-                  if (window.file_tree.has_value()) {
-                    window.file_tree->Refresh();
-                  }
-                }
-              }
-            }
-            if (!is_root) {
-              if (context_menu.AddButton("Rename")) {
-                window.file_ops.rename_open = true;
-                window.file_ops.rename_target = window.context_menu.target_path;
-                window.file_ops.rename_input.buf = FS::GetFileName(window.file_ops.rename_target); window.file_ops.rename_input.cursor = window.file_ops.rename_input.buf.size();
-                window.file_ops.rename_input.focused = true;
-              }
-              if (context_menu.AddButton("Remove")) {
-                window.file_ops.remove_open = true;
-                window.file_ops.remove_target = window.context_menu.target_path;
-                window.popup_nav.selected = 1;  // default to "No" so accidental Enter doesn't delete
-              }
-            }
-            if (context_menu.AddButton("Create File")) {
-              window.file_ops.create_open = true;
+          }
+          if (!window.file_ops.clipboard_path.empty()) {
+            if (context_menu.AddButton("Paste")) {
               std::string target_dir = window.context_menu.target_path;
               if (!FS::IsDir(target_dir)) {
                 target_dir = std::filesystem::path(target_dir).parent_path().string();
               }
-              window.file_ops.create_target_dir = target_dir;
-              window.file_ops.create_input.buf.clear(); window.file_ops.create_input.cursor = 0;
-              window.file_ops.create_input.focused = true;
-            }
-          } else if (window.GetEditor()) {
-            if (context_menu.AddButton("Save")) {
-              SaveFile(window);
-            }
-            if (context_menu.AddButton("Save As")) {
-              SaveFileDialog(window);
-            }
-            if (context_menu.AddButton("Close")) {
-              DockNode *leaf = window.dock.GetActiveLeaf();
-              if (leaf && leaf->editor_index >= 0) {
-                CloseTab(window, leaf->id, leaf->active_tab_index);
+              std::string filename = FS::GetFileName(window.file_ops.clipboard_path);
+              std::string dest = target_dir + "/" + filename;
+              if (!std::filesystem::exists(dest)) {
+                std::error_code ec;
+                std::filesystem::copy(window.file_ops.clipboard_path, dest, ec);
+                if (window.file_tree.has_value()) {
+                  window.file_tree->Refresh();
+                }
               }
             }
           }
+          if (!is_root) {
+            if (context_menu.AddButton("Rename")) {
+              window.file_ops.rename_open = true;
+              window.file_ops.rename_target = window.context_menu.target_path;
+              window.file_ops.rename_input.buf = FS::GetFileName(window.file_ops.rename_target); window.file_ops.rename_input.cursor = window.file_ops.rename_input.buf.size();
+              window.file_ops.rename_input.focused = true;
+            }
+            if (context_menu.AddButton("Remove")) {
+              window.file_ops.remove_open = true;
+              window.file_ops.remove_target = window.context_menu.target_path;
+              window.popup_nav.selected = 1;  // default to "No" so accidental Enter doesn't delete
+            }
+          }
+          if (context_menu.AddButton("Create File")) {
+            window.file_ops.create_open = true;
+            std::string target_dir = window.context_menu.target_path;
+            if (!FS::IsDir(target_dir)) {
+              target_dir = std::filesystem::path(target_dir).parent_path().string();
+            }
+            window.file_ops.create_target_dir = target_dir;
+            window.file_ops.create_input.buf.clear(); window.file_ops.create_input.cursor = 0;
+            window.file_ops.create_input.focused = true;
+          }
+          break;
         }
-      ui.End();
-    }
+        case RedactorWindow::ContextZone::TAB:
+          PutTabContextMenu(window, context_menu);
+          break;
+        case RedactorWindow::ContextZone::EDITOR:
+          PutEditorContextMenu(window, context_menu);
+          break;
+        case RedactorWindow::ContextZone::NONE:
+          break;
+        }
+      }
+    ui.End();
 
+    if (window.context_menu.closing) window.context_menu = {};
 }
 
 void PutPopups(RedactorWindow &window, UiBuilder &ui)
@@ -2583,6 +2653,7 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
     ui.SetAlign(0.0f, 0.5f);
 
     if (window.context_menu.open && window.context_menu.target_hash == ui.current->hash) {
+      window.context_menu.zone = RedactorWindow::ContextZone::FILE_TREE;
       window.context_menu.target_path = path;
     }
 
@@ -2730,6 +2801,13 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
 
       bool is_selected = (editor_index == active_editor_index);
       auto action = tab_view.Put(title, is_selected, icon_info.icon_id, icon_info.color);
+
+      if (window.context_menu.open && window.context_menu.zone == RedactorWindow::ContextZone::NONE &&
+          window.context_menu.target_hash == tab_view.last_hash) {
+        window.context_menu.zone = RedactorWindow::ContextZone::TAB;
+        window.context_menu.leaf_id = leaf->id;
+        window.context_menu.tab_pos = tab_pos;
+      }
 
       // Record drop zone for drag reordering
       FocusElement *fe = window.focus.Get(tab_view.last_hash);

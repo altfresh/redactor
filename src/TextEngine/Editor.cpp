@@ -808,8 +808,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         last_edit_time = 0; // Trigger immediately
         return true;
       } else if (event.key.key == SDLK_V) {
-        _EdStage(*this);
-        _EdPaste(*this);
+        Paste();
         return true;
       } else if (event.key.key == SDLK_LEFT) {
         _EdStage(*this);
@@ -888,17 +887,13 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         _EdFocusCursor(*this);
         return true;
       } else if (event.key.key == SDLK_C) {
-        _EdStage(*this);
-        _EdCopy(*this);
+        Copy();
         return true;
       } else if (event.key.key == SDLK_X) {
-        _EdStage(*this);
-        _EdCut(*this);
+        Cut();
         return true;
       } else if (event.key.key == SDLK_A) {
-        _EdStage(*this);
-        _EdSelectAll(*this);
-        _EdFocusCursor(*this);
+        SelectAll();
         return true;
       } else if (event.key.key == SDLK_HOME) {
         _EdStage(*this);
@@ -1492,6 +1487,47 @@ void Editor::Redo()
   Doctor::LogInfo("Redo");
   _EdRedo(*this);
   _EdAfterNonTypingEdit(*this);
+}
+
+void Editor::Copy()
+{
+  _EdStage(*this);
+  _EdCopy(*this);
+}
+
+void Editor::Cut()
+{
+  _EdStage(*this);
+  _EdCut(*this);
+}
+
+void Editor::Paste()
+{
+  _EdStage(*this);
+  _EdPaste(*this);
+}
+
+void Editor::SelectAll()
+{
+  _EdStage(*this);
+  _EdSelectAll(*this);
+  _EdFocusCursor(*this);
+}
+
+void Editor::SelectLine()
+{
+  _EdStage(*this);
+  extra_cursors.clear();
+  int line = cursor_a.line;
+  cursor_b = {line, 0};
+  cursor_a = (line + 1 < (int)buffer.lines.size()) ? BufferCurs{line + 1, 0}
+                                                   : BufferCurs{line, (int)buffer.LineLength(line)};
+  _EdFocusCursor(*this);
+}
+
+auto Editor::CursorAt(ResourcePack &resources, F32 x, F32 y) -> BufferCurs
+{
+  return _EdGetViewInfo(*this).Map(resources, {x, y}).cursor;
 }
 
 void Editor::ClearGhostText()
