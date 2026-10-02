@@ -1,0 +1,53 @@
+import (
+  "commands.um"
+  "editor.um"
+)
+
+fn startTutorial*() {
+  tutorialText := "===============================================================================\n" +
+"=    W E L C O M E   T O   T H E   V I M   T U T O R I A L                    =\n" +
+"===============================================================================\n\n" +
+"Vim is a very powerful editor that has many commands, too many to\n" +
+"explain in a tutor such as this. This tutor is designed to describe\n" +
+"enough of the commands that you will be able to easily use Vim as\n" +
+"an all-purpose editor.\n\n" +
+"Lesson 1: MOVING THE CURSOR\n\n" +
+"  To move the cursor, press the h,j,k,l keys as indicated.\n" +
+"             ^\n" +
+"             k              Hint:  The h key is at the left and moves left.\n" +
+"       < h       l >               The l key is at the right and moves right.\n" +
+"             j                     The j key looks like a drop arrow.\n" +
+"             v\n\n" +
+"  1. Move the cursor around the screen until you are comfortable.\n\n" +
+"Lesson 2: DELETING CHARACTERS\n\n" +
+"  1. Move the cursor to the line below marked --->.\n" +
+"  2. To fix the errors, move the cursor until it is on top of the\n" +
+"     character to be deleted.\n" +
+"  3. Press the  x  key to delete the unwanted character.\n\n" +
+"---> The ccow jumpedd overr the mooon.\n\n" +
+"Lesson 3: TEXT EDITING - DELETION\n\n" +
+"  1. Move the cursor to the line below marked --->.\n" +
+"  2. Move the cursor to the first word that needs to be deleted.\n" +
+"  3. Press  dw  to make the word disappear.\n\n" +
+"---> There are a some words fun that don't belong paper in this sentence.\n\n" +
+"Lesson 4: TEXT EDITING - INSERTION\n\n" +
+"  1. Move the cursor to the first line below marked --->.\n" +
+"  2. To make the first line the same as the second, move the cursor on top\n" +
+"     of the first character AFTER where the text is to be inserted.\n" +
+"  3. Press  i  and type in the necessary additions.\n" +
+"  4. As each error is fixed press <ESC> to return to Normal mode.\n\n" +
+"---> There is text mis this .\n" +
+"---> There is some text missing from this line.\n\n" +
+"Lesson 5: TEXT EDITING - APPENDING\n\n" +
+"  1. Move the cursor to the first line below marked --->.\n" +
+"  2. Move the cursor to the end of the line.\n" +
+"  3. Press  a  and type in the necessary additions.\n" +
+"  4. Press <ESC> to return to Normal mode.\n\n" +
+"---> This line is not complete\n" +
+"---> This line is not complete. Please append this text.\n\n" +
+"===============================================================================\n" +
+"This concludes the brief tutorial. Enjoy using Vim!\n"
+
+  editor::newBuffer(tutorialText)
+  commands::notifyInfo("Vim Tutorial", "Tutorial opened! Practice the lessons below.")
+}

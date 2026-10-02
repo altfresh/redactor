@@ -256,6 +256,20 @@ void TryOpenFile(RedactorWindow &window, std::string_view fname)
   }
 }
 
+void TryOpenNewBuffer(RedactorWindow &window, std::string_view initial_content)
+{
+  TryOpenFile(window, "");
+  auto *ed = window.GetEditor();
+  if (ed && !initial_content.empty()) {
+    // Through the editor's edit path, not the buffer directly: one undo step,
+    // extensions see the edit, and the buffer counts as unsaved, so closing
+    // the tab asks before dropping the content.
+    ed->Insert(initial_content);
+    ed->cursor_a = {0, 0};
+    ed->cursor_b = {0, 0};
+  }
+}
+
 static void FlushOpenFileQueue(RedactorWindow &window)
 {
   MsgQue::Packet msg;

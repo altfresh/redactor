@@ -98,7 +98,9 @@ bool RegisterUiModule(UmkaRunner &runner);
 // valid for the command call that created it.
 void SetActiveWindow(RedactorWindow *window,
     std::function<void(RedactorWindow *, DeclarativeWidget, std::weak_ptr<UmkaRunner>, std::string)> show_modal,
-    std::function<void(RedactorWindow *)> close_modal);
+    std::function<void(RedactorWindow *)> close_modal,
+    std::function<void(RedactorWindow *, std::string)> open_file,
+    std::function<void(RedactorWindow *, std::string)> new_buffer);
 
 // The runner ui::showModal hands to SetActiveWindow's show_modal
 // callback as the target for the result dispatch. Set by ExtHost around

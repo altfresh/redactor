@@ -119,6 +119,8 @@ fn getSelectionText*(): str
 fn insertText*(line: int, col: int, text: str): bool
 fn remove*(fromLine: int, fromCol: int, toLine: int, toCol: int): bool
 fn replaceSelection*(text: str): bool
+fn openFile*(path: str)
+fn newBuffer*(content: str)
 ```
 
 | Function | Description |
@@ -132,6 +134,8 @@ fn replaceSelection*(text: str): bool
 | `editor::insertText(line, col, text)` | Inserts `text` at a position. One undo step. |
 | `editor::remove(fromLine, fromCol, toLine, toCol)` | Deletes a range. One undo step. |
 | `editor::replaceSelection(text)` | Replaces the current selection with `text`; no-op (returns `false`) if there's no selection. |
+| `editor::openFile(path)` | Opens a file at the given absolute path in a new editor tab. |
+| `editor::newBuffer(content)` | Opens a new scratch buffer initialized with `content`. |
 
 `insertText`/`remove`/`replaceSelection` return `true` if the edit was
 applied, `false` if it was a no-op (no active editor, or —

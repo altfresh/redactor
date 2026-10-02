@@ -143,9 +143,9 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
             } else {
               UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
             }
-            UmkaHostApi::SetActiveWindow(ctx.window, this->show_plugin_modal, this->close_plugin_modal);
+            UmkaHostApi::SetActiveWindow(ctx.window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn);
             bool ok = this->ExecuteCommand(cid);
-            UmkaHostApi::SetActiveWindow(nullptr, {}, {});
+            UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
             UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
             return ok;
           }
@@ -315,7 +315,7 @@ void ExtHost::DispatchPluginModalResult(RedactorWindow *window, std::weak_ptr<Um
   } else {
     UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
   }
-  UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal);
+  UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn);
   UmkaHostApi::SetActiveRunner(runner);
 
   if (!r->CallEntryWithStrArgs(on_result_fn, {id, value})) {
@@ -323,6 +323,6 @@ void ExtHost::DispatchPluginModalResult(RedactorWindow *window, std::weak_ptr<Um
   }
 
   UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
   UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
 }

@@ -680,10 +680,11 @@ fn run*() {
       captured_widget = std::move(w);
       captured_on_result = std::move(on_result);
     },
-    [](RedactorWindow *) {});
+    [](RedactorWindow *) {},
+    {}, {});
 
   assert(runner.CallEntry("run"));
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
 
   assert(shown);
   assert(captured_on_result == "onConfirmResult");
@@ -699,7 +700,7 @@ fn run*() {
 
 void test_umka_ui_module_degrades_with_no_active_window()
 {
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}); // explicit: no window focused
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {}); // explicit: no window focused
 
   UmkaRunner runner;
   std::string script = R"(

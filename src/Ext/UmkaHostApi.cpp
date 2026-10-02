@@ -138,6 +138,8 @@ std::vector<DeclarativeWidget> g_widget_arena;
 RedactorWindow *g_active_window = nullptr;
 std::function<void(RedactorWindow *, DeclarativeWidget, std::weak_ptr<UmkaRunner>, std::string)> g_show_modal_fn;
 std::function<void(RedactorWindow *)> g_close_modal_fn;
+std::function<void(RedactorWindow *, std::string)> g_open_file_fn;
+std::function<void(RedactorWindow *, std::string)> g_new_buffer_fn;
 std::weak_ptr<UmkaRunner> g_active_runner;
 
 bool ValidHandle(int h) { return h >= 0 && h < (int)g_widget_arena.size(); }
@@ -246,6 +248,20 @@ bool RegisterCommandsModule(UmkaRunner &runner)
   return ok;
 }
 
+void Umka_OpenFile(UmkaStackSlot *params, UmkaStackSlot */*result*/)
+{
+  if (g_active_window && g_open_file_fn) {
+    g_open_file_fn(g_active_window, ParamStr(params, 0));
+  }
+}
+
+void Umka_NewBuffer(UmkaStackSlot *params, UmkaStackSlot */*result*/)
+{
+  if (g_active_window && g_new_buffer_fn) {
+    g_new_buffer_fn(g_active_window, ParamStr(params, 0));
+  }
+}
+
 bool RegisterEditorModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("editor.um",
@@ -258,7 +274,9 @@ bool RegisterEditorModule(UmkaRunner &runner)
     "fn getSelectionText*(): str\n"
     "fn insertText*(line: int, col: int, text: str): bool\n"
     "fn remove*(fromLine: int, fromCol: int, toLine: int, toCol: int): bool\n"
-    "fn replaceSelection*(text: str): bool\n");
+    "fn replaceSelection*(text: str): bool\n"
+    "fn openFile*(path: str)\n"
+    "fn newBuffer*(content: str)\n");
 
   ok = runner.AddFunc("getText", &Umka_GetText) && ok;
   ok = runner.AddFunc("getLineCount", &Umka_GetLineCount) && ok;
@@ -270,6 +288,8 @@ bool RegisterEditorModule(UmkaRunner &runner)
   ok = runner.AddFunc("insertText", &Umka_InsertText) && ok;
   ok = runner.AddFunc("remove", &Umka_Remove) && ok;
   ok = runner.AddFunc("replaceSelection", &Umka_ReplaceSelection) && ok;
+  ok = runner.AddFunc("openFile", &Umka_OpenFile) && ok;
+  ok = runner.AddFunc("newBuffer", &Umka_NewBuffer) && ok;
   return ok;
 }
 
@@ -315,12 +335,16 @@ bool RegisterUiModule(UmkaRunner &runner)
 
 void SetActiveWindow(RedactorWindow *window,
     std::function<void(RedactorWindow *, DeclarativeWidget, std::weak_ptr<UmkaRunner>, std::string)> show_modal,
-    std::function<void(RedactorWindow *)> close_modal)
+    std::function<void(RedactorWindow *)> close_modal,
+    std::function<void(RedactorWindow *, std::string)> open_file,
+    std::function<void(RedactorWindow *, std::string)> new_buffer)
 {
   g_widget_arena.clear();
   g_active_window = window;
   g_show_modal_fn = std::move(show_modal);
   g_close_modal_fn = std::move(close_modal);
+  g_open_file_fn = std::move(open_file);
+  g_new_buffer_fn = std::move(new_buffer);
 }
 
 void SetActiveRunner(std::weak_ptr<UmkaRunner> runner)

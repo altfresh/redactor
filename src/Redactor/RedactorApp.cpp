@@ -100,6 +100,12 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->ext_host.close_plugin_modal = [](RedactorWindow *w) {
     if (w) w->plugin_modal.open = false;
   };
+  this->ext_host.open_file_fn = [](RedactorWindow *w, std::string path) {
+    if (w) TryOpenFile(*w, path);
+  };
+  this->ext_host.new_buffer_fn = [](RedactorWindow *w, std::string content) {
+    if (w) TryOpenNewBuffer(*w, content);
+  };
   this->ext_host.LoadDirectoryWithRegistry(Paths::Resource("extensions"), &this->commands);
 
   // Register built-in commands

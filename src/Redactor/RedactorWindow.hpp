@@ -357,3 +357,4 @@ void OpenEditorTab(RedactorWindow &window, std::unique_ptr<Editor> editor);
 void CloseEditorEverywhere(RedactorApp &app, Editor *editor);
 // Closes review tabs whose review was saved or rejected (once per frame).
 void CloseFinishedReviews(RedactorApp &app);
+void TryOpenNewBuffer(RedactorWindow &window, std::string_view initial_content);

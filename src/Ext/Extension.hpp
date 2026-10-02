@@ -67,6 +67,8 @@ struct ExtHost
   // which case ui::showModal just reports it couldn't show anything.
   std::function<void(RedactorWindow*, DeclarativeWidget, std::weak_ptr<UmkaRunner>, std::string)> show_plugin_modal;
   std::function<void(RedactorWindow*)> close_plugin_modal;
+  std::function<void(RedactorWindow*, std::string)> open_file_fn;
+  std::function<void(RedactorWindow*, std::string)> new_buffer_fn;
 
   void Destroy();
   void LoadDirectory(std::string_view path);
