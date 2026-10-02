@@ -152,11 +152,8 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
         this->active_client = weak_ws;
       } else if (msg->type == ix::WebSocketMessageType::Message) {
         Doctor::LogInfo("ClaudeBridge: message in: %s", msg->str.c_str());
-        std::string response = this->HandleJsonRpc(msg->str);
-        Doctor::LogInfo("ClaudeBridge: message out: %s", response.c_str());
-        if (!response.empty()) {
-          ws_conn->sendText(response);
-        }
+        std::lock_guard<std::mutex> lock(this->inbox_mtx);
+        this->inbox.push_back({weak_ws, msg->str});
       } else if (msg->type == ix::WebSocketMessageType::Close) {
         Doctor::LogInfo("ClaudeBridge: connection closed, code=%d reason=%s",
                          (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
@@ -190,6 +187,10 @@ void ClaudeBridge::Stop() {
   }
 #endif
   has_last_selection = false;
+  {
+    std::lock_guard<std::mutex> inbox_lock(inbox_mtx);
+    inbox.clear();
+  }
 
   if (!lockfile_path.empty()) {
     std::remove(lockfile_path.c_str());
@@ -200,7 +201,65 @@ void ClaudeBridge::Stop() {
   Doctor::LogInfo("ClaudeBridge: Stopped Claude IDE server");
 }
 
-std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
+void ClaudeBridge::Update() {
+  std::vector<InboxMessage> pending;
+  {
+    std::lock_guard<std::mutex> lock(inbox_mtx);
+    pending.swap(inbox);
+  }
+  for (auto &m : pending) {
+    std::function<void(const std::string &)> send_later;
+#if !defined(REDACTOR_WEB)
+    send_later = [client = m.client](const std::string &response) {
+      Doctor::LogInfo("ClaudeBridge: deferred message out: %s", response.c_str());
+      if (auto c = client.lock()) c->sendText(response);
+    };
+#endif
+    std::string response = HandleJsonRpc(m.raw, send_later);
+    if (response.empty()) continue;
+    Doctor::LogInfo("ClaudeBridge: message out: %s", response.c_str());
+#if !defined(REDACTOR_WEB)
+    if (auto client = m.client.lock()) {
+      client->sendText(response);
+    }
+#endif
+  }
+}
+
+static std::string _CbStrArg(cJSON *args, const char *key) {
+  cJSON *item = args ? cJSON_GetObjectItem(args, key) : nullptr;
+  return (item && cJSON_IsString(item)) ? item->valuestring : "";
+}
+
+// MCP tools/call result: one text content item per string.
+static cJSON *_CbToolResult(const std::vector<std::string> &texts) {
+  cJSON *result = cJSON_CreateObject();
+  cJSON *content_arr = cJSON_CreateArray();
+  for (const auto &text : texts) {
+    cJSON *content_item = cJSON_CreateObject();
+    cJSON_AddStringToObject(content_item, "type", "text");
+    cJSON_AddStringToObject(content_item, "text", text.c_str());
+    cJSON_AddItemToArray(content_arr, content_item);
+  }
+  cJSON_AddItemToObject(result, "content", content_arr);
+  return result;
+}
+
+static std::string _CbDeferredResponse(const std::string &id_json, const std::vector<std::string> &texts) {
+  cJSON *resp = cJSON_CreateObject();
+  cJSON_AddStringToObject(resp, "jsonrpc", "2.0");
+  cJSON *id = cJSON_Parse(id_json.c_str());
+  cJSON_AddItemToObject(resp, "id", id ? id : cJSON_CreateNull());
+  cJSON_AddItemToObject(resp, "result", _CbToolResult(texts));
+  char *str = cJSON_PrintUnformatted(resp);
+  std::string out = str ? str : "{}";
+  if (str) free(str);
+  cJSON_Delete(resp);
+  return out;
+}
+
+std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
+                                        std::function<void(const std::string &)> send_later) {
   cJSON *req = cJSON_Parse(raw_json.c_str());
   if (!req) {
     return "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}";
@@ -219,6 +278,7 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
     return "";
   }
 
+  bool deferred = false;
   cJSON *resp = cJSON_CreateObject();
   cJSON_AddStringToObject(resp, "jsonrpc", "2.0");
 
@@ -278,7 +338,7 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
       cJSON *props = cJSON_CreateObject();
       cJSON *uri_prop = cJSON_CreateObject();
       cJSON_AddStringToObject(uri_prop, "type", "string");
-      cJSON_AddStringToObject(uri_prop, "description", "Optional file path to filter diagnostics");
+      cJSON_AddStringToObject(uri_prop, "description", "Optional file URI (file://...) or path to get diagnostics for; omit for all files");
       cJSON_AddItemToObject(props, "uri", uri_prop);
       add_tool("getDiagnostics", "Get language server diagnostics (errors, warnings) in Redactor", props, nullptr);
     }
@@ -301,20 +361,18 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
       add_tool("openFile", "Open a file tab in Redactor and focus it, optionally navigating to a line and column", props, req_arr);
     }
 
-    // 6. openDiff
+    // 6. openDiff (blocks until the user saves or rejects the proposal)
     {
       cJSON *props = cJSON_CreateObject();
-      cJSON *path_prop = cJSON_CreateObject();
-      cJSON_AddStringToObject(path_prop, "type", "string");
-      cJSON_AddItemToObject(props, "path", path_prop);
-      cJSON *new_prop = cJSON_CreateObject();
-      cJSON_AddStringToObject(new_prop, "type", "string");
-      cJSON_AddItemToObject(props, "newContent", new_prop);
-
+      const char *string_args[] = {"old_file_path", "new_file_path", "new_file_contents", "tab_name"};
       cJSON *req_arr = cJSON_CreateArray();
-      cJSON_AddItemToArray(req_arr, cJSON_CreateString("path"));
-      cJSON_AddItemToArray(req_arr, cJSON_CreateString("newContent"));
-      add_tool("openDiff", "Open a visual diff tab in Redactor showing proposed changes against disk", props, req_arr);
+      for (const char *arg : string_args) {
+        cJSON *prop = cJSON_CreateObject();
+        cJSON_AddStringToObject(prop, "type", "string");
+        cJSON_AddItemToObject(props, arg, prop);
+        cJSON_AddItemToArray(req_arr, cJSON_CreateString(arg));
+      }
+      add_tool("openDiff", "Show proposed file contents in a Redactor review tab and wait for the user to save or reject them", props, req_arr);
     }
 
     // 7. saveDocument
@@ -331,6 +389,17 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
 
     // 8. closeAllDiffTabs
     add_tool("closeAllDiffTabs", "Close all open diff tabs in Redactor", nullptr, nullptr);
+
+    // 8b. close_tab
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *tab_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(tab_prop, "type", "string");
+      cJSON_AddItemToObject(props, "tab_name", tab_prop);
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("tab_name"));
+      add_tool("close_tab", "Close the Redactor review tab opened by openDiff with this tab_name", props, req_arr);
+    }
 
     // 9. findReferences
     {
@@ -467,14 +536,29 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
       }
       text_output = ToolOpenFile(path, line, col);
     } else if (tool_name == "openDiff") {
-      std::string path, new_content;
-      if (args_item) {
-        cJSON *p = cJSON_GetObjectItem(args_item, "path");
-        if (p && cJSON_IsString(p)) path = p->valuestring;
-        cJSON *n = cJSON_GetObjectItem(args_item, "newContent");
-        if (n && cJSON_IsString(n)) new_content = n->valuestring;
+      std::string old_path = _CbStrArg(args_item, "old_file_path");
+      std::string new_path = _CbStrArg(args_item, "new_file_path");
+      std::string contents = _CbStrArg(args_item, "new_file_contents");
+      std::string tab_name = _CbStrArg(args_item, "tab_name");
+      // Older Redactor clients send {path, newContent}.
+      if (new_path.empty()) new_path = _CbStrArg(args_item, "path");
+      if (contents.empty()) contents = _CbStrArg(args_item, "newContent");
+      if (old_path.empty()) old_path = new_path;
+      if (tab_name.empty()) tab_name = new_path;
+
+      if (delegates.openDiff && send_later && !new_path.empty()) {
+        char *id_str = cJSON_PrintUnformatted(id_item);
+        std::string id_json = id_str ? id_str : "null";
+        if (id_str) free(id_str);
+        delegates.openDiff(old_path, new_path, contents, tab_name,
+                           [id_json, send_later](const std::vector<std::string> &texts) {
+                             send_later(_CbDeferredResponse(id_json, texts));
+                           });
+        deferred = true;
+        goto finish_response;
       }
-      text_output = ToolOpenDiff(path, new_content);
+      // Nowhere to show it (no UI, or no way to answer later).
+      text_output = "DIFF_REJECTED";
     } else if (tool_name == "saveDocument") {
       std::string path;
       if (args_item) {
@@ -482,6 +566,8 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
         if (p && cJSON_IsString(p)) path = p->valuestring;
       }
       text_output = ToolSaveDocument(path);
+    } else if (tool_name == "close_tab") {
+      text_output = ToolCloseTab(_CbStrArg(args_item, "tab_name"));
     } else if (tool_name == "closeAllDiffTabs") {
       text_output = ToolCloseAllDiffTabs();
     } else if (tool_name == "findReferences") {
@@ -553,14 +639,7 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
       goto finish_response;
     }
 
-    cJSON *result = cJSON_CreateObject();
-    cJSON *content_arr = cJSON_CreateArray();
-    cJSON *content_item = cJSON_CreateObject();
-    cJSON_AddStringToObject(content_item, "type", "text");
-    cJSON_AddStringToObject(content_item, "text", text_output.c_str());
-    cJSON_AddItemToArray(content_arr, content_item);
-    cJSON_AddItemToObject(result, "content", content_arr);
-    cJSON_AddItemToObject(resp, "result", result);
+    cJSON_AddItemToObject(resp, "result", _CbToolResult({text_output}));
   } else {
     cJSON *err = cJSON_CreateObject();
     cJSON_AddNumberToObject(err, "code", -32601);
@@ -569,6 +648,11 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json) {
   }
 
 finish_response:
+  if (deferred) {
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+    return "";
+  }
   char *output_str = cJSON_PrintUnformatted(resp);
   std::string response_payload = output_str ? output_str : "{}";
   if (output_str) free(output_str);
@@ -582,7 +666,7 @@ std::string ClaudeBridge::ToolGetCurrentSelection() {
   if (delegates.getCurrentSelection) {
     return delegates.getCurrentSelection();
   }
-  return "{\"file\":\"\",\"selection\":null,\"selectedText\":\"\"}";
+  return "{\"success\":false,\"message\":\"No active editor found\"}";
 }
 
 std::string ClaudeBridge::ToolGetOpenEditors() {
@@ -613,29 +697,12 @@ std::string ClaudeBridge::ToolGetDiagnostics(const std::string &uri_filter) {
   if (delegates.getDiagnostics) {
     return delegates.getDiagnostics(uri_filter);
   }
-  return "{\"diagnostics\":[]}";
+  return "[]";
 }
 
 std::string ClaudeBridge::ToolOpenFile(const std::string &path, int line, int col) {
   if (delegates.openFile) {
     return delegates.openFile(path, line, col);
-  }
-  if (path.empty()) {
-    return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
-  }
-  cJSON *r = cJSON_CreateObject();
-  cJSON_AddBoolToObject(r, "success", true);
-  cJSON_AddStringToObject(r, "path", path.c_str());
-  char *s = cJSON_PrintUnformatted(r);
-  std::string result = s ? s : "{}";
-  if (s) free(s);
-  cJSON_Delete(r);
-  return result;
-}
-
-std::string ClaudeBridge::ToolOpenDiff(const std::string &path, const std::string &new_content) {
-  if (delegates.openDiff) {
-    return delegates.openDiff(path, new_content);
   }
   if (path.empty()) {
     return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
@@ -667,11 +734,18 @@ std::string ClaudeBridge::ToolSaveDocument(const std::string &path) {
   return result;
 }
 
+std::string ClaudeBridge::ToolCloseTab(const std::string &tab_name) {
+  if (delegates.closeTab) {
+    return delegates.closeTab(tab_name);
+  }
+  return "TAB_CLOSED";
+}
+
 std::string ClaudeBridge::ToolCloseAllDiffTabs() {
   if (delegates.closeAllDiffTabs) {
     return delegates.closeAllDiffTabs();
   }
-  return "{\"success\":true,\"closedCount\":0}";
+  return "CLOSED_0_DIFF_TABS";
 }
 
 std::string ClaudeBridge::ToolFindReferences(const std::string &path, int line, int column) {
@@ -752,33 +826,47 @@ void ClaudeBridge::NotifySelectionChanged(const std::string &file, int start_lin
     last_selection_end_col = end_col;
   }
 
-  cJSON *params = cJSON_CreateObject();
-  cJSON_AddStringToObject(params, "file", file.c_str());
+  cJSON *params = SelectionToJson(file, start_line, start_col, end_line, end_col, selected_text);
+  SendNotification("selection_changed", params);
+}
+
+static std::string AbsolutePath(const std::string &file) {
+  if (file.empty()) return file;
+  std::error_code ec;
+  std::filesystem::path abs = std::filesystem::absolute(file, ec);
+  return ec ? file : abs.lexically_normal().string();
+}
+
+cJSON *ClaudeBridge::SelectionToJson(const std::string &file, int start_line, int start_col,
+                                     int end_line, int end_col, const std::string &selected_text) {
+  std::string path = AbsolutePath(file);
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddStringToObject(root, "text", selected_text.c_str());
+  cJSON_AddStringToObject(root, "filePath", path.c_str());
+  cJSON_AddStringToObject(root, "fileUrl", ("file://" + path).c_str());
 
   cJSON *sel = cJSON_CreateObject();
   cJSON *start_obj = cJSON_CreateObject();
   cJSON_AddNumberToObject(start_obj, "line", start_line);
-  cJSON_AddNumberToObject(start_obj, "column", start_col);
+  cJSON_AddNumberToObject(start_obj, "character", start_col);
   cJSON_AddItemToObject(sel, "start", start_obj);
   cJSON *end_obj = cJSON_CreateObject();
   cJSON_AddNumberToObject(end_obj, "line", end_line);
-  cJSON_AddNumberToObject(end_obj, "column", end_col);
+  cJSON_AddNumberToObject(end_obj, "character", end_col);
   cJSON_AddItemToObject(sel, "end", end_obj);
   cJSON_AddBoolToObject(sel, "isEmpty", start_line == end_line && start_col == end_col);
-  cJSON_AddItemToObject(params, "selection", sel);
-
-  cJSON_AddStringToObject(params, "selectedText", selected_text.c_str());
-
-  SendNotification("selection_changed", params);
+  cJSON_AddItemToObject(root, "selection", sel);
+  return root;
 }
 
 void ClaudeBridge::NotifyAtMentioned(const std::string &file, int start_line, int end_line,
                                       const std::string &selected_text) {
   cJSON *params = cJSON_CreateObject();
-  cJSON_AddStringToObject(params, "file", file.c_str());
+  // The CLI only reads filePath/lineStart/lineEnd (0-based; it adds 1 itself).
+  (void)selected_text;
+  cJSON_AddStringToObject(params, "filePath", AbsolutePath(file).c_str());
   cJSON_AddNumberToObject(params, "lineStart", start_line);
   cJSON_AddNumberToObject(params, "lineEnd", end_line);
-  cJSON_AddStringToObject(params, "selectedText", selected_text.c_str());
 
   SendNotification("at_mentioned", params);
 }

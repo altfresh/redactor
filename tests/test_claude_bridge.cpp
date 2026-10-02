@@ -33,7 +33,7 @@ void test_claude_bridge()
   assert(list_res != nullptr);
   cJSON *tools_arr = cJSON_GetObjectItem(list_res, "tools");
   assert(tools_arr != nullptr && cJSON_IsArray(tools_arr));
-  assert(cJSON_GetArraySize(tools_arr) == 13);
+  assert(cJSON_GetArraySize(tools_arr) == 14);
   cJSON_Delete(list_json);
 
   // 3. Test tools/call: getWorkspaceFolders
@@ -62,6 +62,70 @@ void test_claude_bridge()
   cJSON *sel_res = cJSON_GetObjectItem(sel_json, "result");
   assert(sel_res != nullptr);
   cJSON_Delete(sel_json);
+
+  // 4b. getDiagnostics with no delegate must still be the array shape the CLI parses
+  std::string diag_req = "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"getDiagnostics\",\"arguments\":{\"uri\":\"file:///tmp/x.cpp\"}}}";
+  cJSON *diag_json = cJSON_Parse(bridge.HandleJsonRpc(diag_req).c_str());
+  assert(diag_json != nullptr);
+  cJSON *diag_content = cJSON_GetObjectItem(cJSON_GetObjectItem(diag_json, "result"), "content");
+  cJSON *diag_payload = cJSON_Parse(cJSON_GetObjectItem(cJSON_GetArrayItem(diag_content, 0), "text")->valuestring);
+  assert(diag_payload != nullptr && cJSON_IsArray(diag_payload));
+  cJSON_Delete(diag_payload);
+  cJSON_Delete(diag_json);
+
+  // 4c. Selection payload uses the field names the CLI's selection_changed schema reads
+  cJSON *sel_payload = ClaudeBridge::SelectionToJson("/tmp/foo.cpp", 2, 3, 4, 5, "abc");
+  assert(std::string(cJSON_GetObjectItem(sel_payload, "filePath")->valuestring) == "/tmp/foo.cpp");
+  assert(std::string(cJSON_GetObjectItem(sel_payload, "text")->valuestring) == "abc");
+  cJSON *sel_obj = cJSON_GetObjectItem(sel_payload, "selection");
+  assert(cJSON_GetObjectItem(cJSON_GetObjectItem(sel_obj, "start"), "character")->valueint == 3);
+  assert(cJSON_GetObjectItem(cJSON_GetObjectItem(sel_obj, "end"), "line")->valueint == 4);
+  assert(cJSON_IsFalse(cJSON_GetObjectItem(sel_obj, "isEmpty")));
+  cJSON_Delete(sel_payload);
+
+  // 4d. openDiff answers later, through send_later, once the delegate replies
+  {
+    std::string got_old, got_new, got_contents, got_tab;
+    ClaudeToolReply pending_reply;
+    bridge.delegates.openDiff = [&](const std::string &old_path, const std::string &new_path,
+                                    const std::string &contents, const std::string &tab_name,
+                                    ClaudeToolReply reply) {
+      got_old = old_path; got_new = new_path; got_contents = contents; got_tab = tab_name;
+      pending_reply = reply;
+    };
+    std::vector<std::string> sent;
+    auto send_later = [&](const std::string &msg) { sent.push_back(msg); };
+
+    std::string diff_req = "{\"jsonrpc\":\"2.0\",\"id\":\"d1\",\"method\":\"tools/call\",\"params\":{\"name\":\"openDiff\",\"arguments\":"
+                           "{\"old_file_path\":\"/tmp/a.txt\",\"new_file_path\":\"/tmp/a.txt\",\"new_file_contents\":\"hi\\n\",\"tab_name\":\"tab-1\"}}}";
+    assert(bridge.HandleJsonRpc(diff_req, send_later).empty()); // nothing until the user decides
+    assert(got_old == "/tmp/a.txt" && got_new == "/tmp/a.txt" && got_contents == "hi\n" && got_tab == "tab-1");
+    assert(sent.empty() && pending_reply);
+
+    pending_reply({"FILE_SAVED", "hi\n"});
+    assert(sent.size() == 1);
+    cJSON *reply_json = cJSON_Parse(sent[0].c_str());
+    assert(reply_json != nullptr);
+    assert(std::string(cJSON_GetObjectItem(reply_json, "id")->valuestring) == "d1");
+    cJSON *reply_content = cJSON_GetObjectItem(cJSON_GetObjectItem(reply_json, "result"), "content");
+    assert(cJSON_GetArraySize(reply_content) == 2);
+    assert(std::string(cJSON_GetObjectItem(cJSON_GetArrayItem(reply_content, 0), "text")->valuestring) == "FILE_SAVED");
+    assert(std::string(cJSON_GetObjectItem(cJSON_GetArrayItem(reply_content, 1), "text")->valuestring) == "hi\n");
+    cJSON_Delete(reply_json);
+
+    // Without a way to answer later it is rejected right away
+    cJSON *now_json = cJSON_Parse(bridge.HandleJsonRpc(diff_req).c_str());
+    cJSON *now_content = cJSON_GetObjectItem(cJSON_GetObjectItem(now_json, "result"), "content");
+    assert(std::string(cJSON_GetObjectItem(cJSON_GetArrayItem(now_content, 0), "text")->valuestring) == "DIFF_REJECTED");
+    cJSON_Delete(now_json);
+    bridge.delegates.openDiff = nullptr;
+
+    std::string close_req = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"close_tab\",\"arguments\":{\"tab_name\":\"tab-1\"}}}";
+    cJSON *close_json = cJSON_Parse(bridge.HandleJsonRpc(close_req).c_str());
+    cJSON *close_content = cJSON_GetObjectItem(cJSON_GetObjectItem(close_json, "result"), "content");
+    assert(std::string(cJSON_GetObjectItem(cJSON_GetArrayItem(close_content, 0), "text")->valuestring) == "TAB_CLOSED");
+    cJSON_Delete(close_json);
+  }
 
   // 5. Test error handling on unknown method and bad JSON
   std::string unknown_req = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"nonexistent/method\"}";

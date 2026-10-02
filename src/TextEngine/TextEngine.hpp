@@ -98,6 +98,11 @@ struct TextViewInfo
   // Merge conflict markers — nullptr when not used
   const std::vector<struct ConflictBlock> *conflict_blocks = nullptr;
 
+  // Review hunks (proposed changes) — nullptr when not reviewing. Draw()
+  // fills review_hits with the controls it drew, for click handling.
+  const std::vector<struct ReviewHunk> *review_hunks = nullptr;
+  std::vector<struct ReviewHit> *review_hits = nullptr;
+
   // LLM Ghost Text Completion
   std::string_view ghost_text = "";
   BufferCurs       ghost_cursor = {0, 0};

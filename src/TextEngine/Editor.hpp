@@ -15,6 +15,7 @@
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
+#include "TextEngine/ReviewHunks.hpp"
 #include "TextEngine/VimEngine.hpp"
 #include <chrono>
 #include <set>
@@ -81,6 +82,22 @@ struct Editor
   // Moves the cursor to the start of the next/previous conflict block
   // relative to cursor_a, wrapping around. Returns false if there are none.
   bool JumpToConflict(bool forward);
+
+  // Review of proposed changes (Claude's openDiff): the buffer holds every
+  // hunk's original and proposed lines; resolving a hunk keeps one of them.
+  // Not a file editor (file_target.is_file is false); Save writes the result
+  // to review->target_path instead.
+  std::optional<ReviewSession> review;
+  std::vector<ReviewHit> review_hits; // controls drawn last frame
+  void StartReview(std::string target_path, std::string tab_name, ExtensionAPI *ext,
+                   std::string_view original, std::string_view proposed);
+  bool ResolveReviewHunkAt(int index, bool accept);
+  bool ResolveReviewHunkAtCursor(bool accept);
+  bool JumpToReviewHunk(bool forward);
+  // save: accepts the remaining hunks and writes the file. Either way the
+  // review's on_finish is told and it is marked finished (the app then closes
+  // the tab, see CloseFinishedReviews).
+  bool FinishReview(bool save);
 
   // LLM Ghost Text Completion
   std::string ghost_text = "";

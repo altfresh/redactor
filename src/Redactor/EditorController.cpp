@@ -107,7 +107,8 @@ void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, S
 auto EditorController::IsDirty() const -> bool
 {
   for (auto &editor : editors) {
-    if (editor->is_dirty) {
+    // A review tab's edits only matter if it is saved; closing it rejects.
+    if (editor->is_dirty && !editor->review) {
       return true;
     }
   }
@@ -117,7 +118,7 @@ auto EditorController::IsDirty() const -> bool
 auto EditorController::IsDirty(IZ tab_index) -> bool
 {
   if (tab_index >= 0 && tab_index < (IZ)editors.size())
-    return editors[tab_index]->is_dirty;
+    return editors[tab_index]->is_dirty && !editors[tab_index]->review;
   return false;
 }
 

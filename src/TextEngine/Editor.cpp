@@ -161,6 +161,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .fold_ranges = &editor.fold_ranges,
     .folded_lines = &editor.folded_lines,
     .conflict_blocks = &editor.conflict_blocks,
+    .review_hunks = editor.review ? &editor.review->hunks : nullptr,
+    .review_hits = &editor.review_hits,
     .ghost_text = editor.ghost_text,
     .ghost_cursor = editor.ghost_cursor,
     .matching_bracket_a = mb_a,
@@ -253,6 +255,10 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
 
     editor.cursor_a = editor.buffer.Remove(edit.range);
     editor.cursor_b = editor.cursor_a;
+  }
+
+  if (editor.review) {
+    ShiftReviewHunks(editor.review->hunks, edit);
   }
 
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
@@ -686,6 +692,11 @@ bool Editor::Save()
 
 Editor::~Editor()
 {
+  if (this->review && !this->review->finished && this->review->on_finish) {
+    this->review->finished = true;
+    this->review->on_finish(ReviewOutcome::CLOSED, "");
+  }
+
   if (this->file_target.is_file) {
     LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
     if (lsp_client) {
@@ -1295,6 +1306,21 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     this->is_dragging = true;
     this->is_focused = true;
     if (event.button.button == SDL_BUTTON_LEFT) {
+      for (const ReviewHit &hit : this->review_hits) {
+        const Rect &r = hit.rect;
+        F32 mx = event.button.x, my = event.button.y;
+        if (mx < r.x || mx >= r.x + r.w || my < r.y || my >= r.y + r.h) continue;
+        this->is_dragging = false;
+        ReviewHit clicked = hit; // resolving redraws review_hits next frame
+        switch (clicked.action) {
+        case ReviewAction::ACCEPT_HUNK: ResolveReviewHunkAt(clicked.hunk, true); break;
+        case ReviewAction::REJECT_HUNK: ResolveReviewHunkAt(clicked.hunk, false); break;
+        case ReviewAction::SAVE:        FinishReview(true); break;
+        case ReviewAction::DISCARD:     FinishReview(false); break;
+        }
+        return true;
+      }
+
       auto vi = _EdGetViewInfo(*this);
 
       // Check if click is in the gutter area (left of the border line)
@@ -1911,6 +1937,139 @@ bool Editor::ResolveConflictAtCursor(ConflictResolution resolution)
 
   _EdInvalidateSrc(*this);
   _EdFocusCursor(*this);
+  return true;
+}
+
+void Editor::StartReview(std::string target_path, std::string tab_name, ExtensionAPI *ext,
+                         std::string_view original, std::string_view proposed)
+{
+  this->doc_info = DocDetect(original.empty() ? proposed : original);
+  _EdNormalizeDocInfo(this->doc_info);
+  std::string orig = DocConvToStr(original, DocConvDir::READ, this->doc_info);
+  std::string prop = DocConvToStr(proposed, DocConvDir::READ, this->doc_info);
+  ReviewLayout layout = BuildReviewLayout(orig, prop);
+
+  // filename is the real path so extensions highlight by its type, but not
+  // is_file: nothing should save, LSP-sync or crash-snapshot the mixed text.
+  this->file_target.is_file = false;
+  this->file_target.filename = target_path;
+  if (ext) {
+    this->extension = ext;
+    auto doc = _EdMakeDocInfo(*this);
+    this->ext_state = ext->CreateState(doc);
+  }
+
+  this->buffer = Buffer();
+  this->buffer.Insert({}, layout.text);
+  this->action_log = TxtActionLog();
+  this->review = ReviewSession{
+    .target_path = std::move(target_path),
+    .tab_name = std::move(tab_name),
+    .hunks = std::move(layout.hunks),
+  };
+  _EdInvalidateSrc(*this);
+  this->is_dirty = false;
+  this->enable_completions = false;
+
+  BufferCurs first = {};
+  if (!this->review->hunks.empty()) first = {this->review->hunks.front().Start(), 0};
+  this->cursor_a = this->cursor_b = first;
+  this->CenterScrollToCursor();
+}
+
+// Replaces hunk `index` with its `keep` side(s). Caller stages the batch and
+// refreshes derived state.
+static void _EdResolveHunk(Editor &editor, int index, HunkSideKind keep)
+{
+  auto &hunks = editor.review->hunks;
+  ReviewHunk hunk = hunks[index];
+  hunks.erase(hunks.begin() + index);
+
+  HunkResolution r = ResolveReviewHunk(editor.buffer, hunk, keep);
+  _EdDo(editor, TxtAction{
+    .type = TxtAction::Type::REMOVE,
+    .range = r.range,
+    .txt = editor.buffer.GetRange(r.range)
+  });
+  if (!r.replacement.empty()) {
+    _EdDo(editor, TxtAction{
+      .type = TxtAction::Type::INSERT,
+      .range = {r.range.from, r.range.from},
+      .txt = r.replacement
+    });
+  }
+  editor.cursor_a = editor.cursor_b = r.range.from;
+}
+
+bool Editor::ResolveReviewHunkAt(int index, bool accept)
+{
+  if (!review || review->finished || index < 0 || index >= (int)review->hunks.size()) return false;
+  _EdStage(*this);
+  _EdResolveHunk(*this, index, accept ? HunkSideKind::PROPOSED : HunkSideKind::ORIGINAL);
+  _EdInvalidateSrc(*this);
+  _EdFocusCursor(*this);
+  return true;
+}
+
+bool Editor::ResolveReviewHunkAtCursor(bool accept)
+{
+  if (!review) return false;
+  for (int i = 0; i < (int)review->hunks.size(); i++) {
+    if (review->hunks[i].Contains(cursor_a.line)) return ResolveReviewHunkAt(i, accept);
+  }
+  return false;
+}
+
+bool Editor::JumpToReviewHunk(bool forward)
+{
+  if (!review || review->hunks.empty()) return false;
+  const auto &hunks = review->hunks;
+  I32 cur = cursor_a.line;
+  const ReviewHunk *target = nullptr;
+  if (forward) {
+    for (auto &h : hunks) {
+      if (h.Start() > cur) { target = &h; break; }
+    }
+    if (!target) target = &hunks.front();
+  } else {
+    for (auto it = hunks.rbegin(); it != hunks.rend(); ++it) {
+      if (it->Start() < cur) { target = &(*it); break; }
+    }
+    if (!target) target = &hunks.back();
+  }
+  cursor_a = cursor_b = {target->Start(), 0};
+  CenterScrollToCursor();
+  return true;
+}
+
+bool Editor::FinishReview(bool save)
+{
+  if (!review || review->finished) return false;
+
+  std::string written; // exactly what went to disk (line endings converted back)
+  if (save) {
+    _EdStage(*this);
+    // Last first, so resolving one never moves the ones still to go.
+    while (!review->hunks.empty()) {
+      _EdResolveHunk(*this, (int)review->hunks.size() - 1, HunkSideKind::PROPOSED);
+    }
+    _EdInvalidateSrc(*this);
+
+    written = DocConvToStr(buffer.GetRange(buffer.GetWholeRange()), DocConvDir::WRITE, this->doc_info);
+    std::error_code ec;
+    std::filesystem::path parent = std::filesystem::path(review->target_path).parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+    if (!FS::WriteRawFile(review->target_path, {(U8*)written.data(), written.size()})) {
+      Doctor::LogError("Review: failed to write %s", review->target_path.c_str());
+      return false;
+    }
+  }
+
+  review->finished = true;
+  is_dirty = false;
+  if (review->on_finish) {
+    review->on_finish(save ? ReviewOutcome::SAVED : ReviewOutcome::REJECTED, written);
+  }
   return true;
 }
 

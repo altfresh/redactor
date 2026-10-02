@@ -88,7 +88,7 @@ void CrashRecovery::SaveDirtyBuffers(EditorController &controller) {
 
   for (size_t i = 0; i < controller.editors.size(); i++) {
     auto &ed = controller.editors[i];
-    if (ed->is_dirty && !ed->file_target.filename.empty() && !ed->is_home && !ed->is_settings && !ed->is_keybindings && !ed->is_diff) {
+    if (ed->is_dirty && !ed->file_target.filename.empty() && !ed->is_home && !ed->is_settings && !ed->is_keybindings && !ed->is_diff && !ed->review) {
       std::string content = ed->buffer.GetRange(ed->buffer.GetWholeRange());
       SaveBufferSnapshot(ed->file_target.filename, content, ed->cursor_a.line, ed->cursor_a.column);
     }
