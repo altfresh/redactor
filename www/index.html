@@ -508,30 +508,32 @@ a:hover { color: var(--accent-hover); }
 
   <section class="section" id="download">
     <h2>Download</h2>
-    <p class="section-sub">Pre-release. Packaged builds coming soon.</p>
+    <p class="section-sub">Pre-release. A ready-to-run build for Linux; on macOS and Windows, build it from source.</p>
     <div class="dl-grid">
       <div class="dl-card">
         <div class="os-label">Linux</div>
-        <p class="os-detail">x86_64 &middot; .tar.gz</p>
-        <span class="btn btn-outline">Coming soon</span>
+        <p class="os-detail">x86_64 &middot; .tar.gz<br>glibc 2.38+ (Ubuntu 24.04, Debian 13, Fedora 39 or newer)</p>
+        <a href="downloads/redactor-linux-x86_64.tar.gz" class="btn btn-primary" download>Download</a>
       </div>
       <div class="dl-card">
         <div class="os-label">macOS</div>
-        <p class="os-detail">Universal &middot; .dmg</p>
-        <span class="btn btn-outline">Coming soon</span>
+        <p class="os-detail">Source &middot; .zip<br>Needs CMake, a C++20 compiler and SDL3</p>
+        <a href="downloads/redactor-source.zip" class="btn btn-outline" download>Download source</a>
       </div>
       <div class="dl-card">
         <div class="os-label">Windows</div>
-        <p class="os-detail">x86_64 &middot; .zip</p>
-        <span class="btn btn-outline">Coming soon</span>
+        <p class="os-detail">Source &middot; .zip<br>Needs CMake, Visual Studio 2022 and SDL3</p>
+        <a href="downloads/redactor-source.zip" class="btn btn-outline" download>Download source</a>
       </div>
     </div>
     <div class="build-block">
-      <span class="cm"># build from source</span><br>
-      git clone https://github.com/ske2004/redactor.git<br>
-      cd redactor<br>
-      mkdir build && cd build<br>
-      cmake .. && make
+      <span class="cm"># linux: extract and run</span><br>
+      tar xzf redactor-linux-x86_64.tar.gz<br>
+      ./redactor-linux-x86_64/redactor<br>
+      <br>
+      <span class="cm"># macOS / windows: build from source</span><br>
+      unzip redactor-source.zip &amp;&amp; cd redactor<br>
+      cmake -B build &amp;&amp; cmake --build build --config Release
     </div>
   </section>
 
