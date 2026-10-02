@@ -19,6 +19,7 @@
 #include "Doctor/Doctor.hpp"
 #include "TextEngine/TxtActionLog.hpp"
 #include "TextEngine/FoldDetector.hpp"
+#include "TextEngine/MergeView.hpp"
 #include "Redactor/GitService.hpp"
 #include <cctype>
 #include <chrono>
@@ -161,9 +162,10 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .fold_ranges = &editor.fold_ranges,
     .folded_lines = &editor.folded_lines,
     .conflict_blocks = &editor.conflict_blocks,
-    .review_hunks = editor.is_diff ? nullptr : &editor.Hunks(),
+    .review_hunks = editor.is_diff ? nullptr : (editor.read_only ? &editor.display_hunks : &editor.Hunks()),
     .review_hits = &editor.review_hits,
     .is_review = editor.review.has_value(),
+    .show_hunk_controls = !editor.read_only,
     .ghost_text = editor.ghost_text,
     .ghost_cursor = editor.ghost_cursor,
     .matching_bracket_a = mb_a,
@@ -239,7 +241,7 @@ auto _EdInvalidateSrc(Editor &editor) -> void
 static
 auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
 {
-  if (editor.is_diff) {
+  if (editor.is_diff || editor.read_only) {
     return;
   }
 
@@ -718,6 +720,15 @@ Editor::~Editor()
 
 bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 {
+  if (this->merge_view) {
+    MergeView::Input input = this->merge_view->Event(*this, event);
+    if (input == MergeView::Input::CLOSE) {
+      this->CloseMergeView();
+      return true;
+    }
+    if (input == MergeView::Input::HANDLED) return true;
+  }
+
   if (this->vim_mode && this->is_focused) {
     if (VimEngine::Event(*this, event, resources)) {
       _EdFocusCursor(*this);
@@ -1315,7 +1326,11 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         F32 mx = event.button.x, my = event.button.y;
         if (mx < r.x || mx >= r.x + r.w || my < r.y || my >= r.y + r.h) continue;
         this->is_dragging = false;
-        ReviewHit clicked = hit; // resolving redraws review_hits next frame
+        // Resolving shifts the hunks, so every hit is stale until the next
+        // Draw; a second click in the same frame must not resolve whatever
+        // moved into the same index.
+        ReviewHit clicked = hit;
+        this->review_hits.clear();
         switch (clicked.action) {
         case ReviewAction::RESOLVE_HUNK: ResolveHunkAt(clicked.hunk, clicked.choice); break;
         case ReviewAction::SAVE:         FinishReview(true); break;
@@ -1618,7 +1633,11 @@ void Editor::Remove()
 
 void Editor::SetRect(Rect new_rect)
 {
-  this->rect = new_rect;
+  if (this->merge_view) {
+    this->merge_view->Layout(*this, new_rect); // sets rect to the middle pane
+  } else {
+    this->rect = new_rect;
+  }
 }
 
 bool Editor::HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_line) const
@@ -1735,6 +1754,15 @@ bool Editor::ReloadFromFile()
 }
 
 void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
+{
+  if (this->merge_view) {
+    this->merge_view->Draw(*this, gfx, resources);
+  } else {
+    this->DrawContent(gfx, resources);
+  }
+}
+
+void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
   if (this->table_view) {
     this->table_view->Draw(this->rect, gfx, resources);
@@ -1922,6 +1950,7 @@ void Editor::StartReview(std::string target_path, std::string tab_name, Extensio
     .target_path = std::move(target_path),
     .tab_name = std::move(tab_name),
     .hunks = std::move(layout.hunks),
+    .on_finish = nullptr, // set by whoever opened the review
   };
   _EdInvalidateSrc(*this);
   this->is_dirty = false;
@@ -1999,6 +2028,91 @@ bool Editor::JumpToHunk(bool forward)
   cursor_a = cursor_b = {target->Start(), 0};
   _EdFocusCursor(*this);
   return true;
+}
+
+bool Editor::ResolveAllHunks(HunkChoice choice)
+{
+  if (is_diff || read_only || (review && review->finished)) return false;
+  auto &hunks = Hunks();
+  if (hunks.empty()) return false;
+  _EdStage(*this);
+  // Last first, so resolving one never moves the ones still to go.
+  while (!hunks.empty()) {
+    int last = (int)hunks.size() - 1;
+    _EdResolveHunk(*this, last, hunks[last].KeepFor(choice));
+  }
+  _EdInvalidateSrc(*this);
+  _EdFocusCursor(*this);
+  return true;
+}
+
+void Editor::ReplaceLines(I32 from, I32 to, std::string_view text)
+{
+  if (is_diff || read_only) return;
+  BufferRange range = buffer.SanitizeRange({{from, 0}, {to, 0}});
+  _EdStage(*this);
+  if (range.from != range.to) {
+    _EdDo(*this, TxtAction{
+      .type = TxtAction::Type::REMOVE,
+      .range = range,
+      .txt = buffer.GetRange(range)
+    });
+  }
+  if (!text.empty()) {
+    _EdDo(*this, TxtAction{
+      .type = TxtAction::Type::INSERT,
+      .range = {range.from, range.from},
+      .txt = std::string(text)
+    });
+  }
+  cursor_a = cursor_b = range.from;
+  _EdInvalidateSrc(*this);
+  _EdFocusCursor(*this);
+}
+
+void Editor::LoadReadOnly(ExtensionAPI *ext, std::string_view display_name, std::string_view text)
+{
+  this->file_target.is_file = false;
+  this->file_target.filename = display_name;
+  if (ext) {
+    this->extension = ext;
+    auto doc = _EdMakeDocInfo(*this);
+    this->ext_state = ext->CreateState(doc);
+  }
+  this->buffer = Buffer();
+  this->buffer.Insert({}, text);
+  this->action_log = TxtActionLog();
+  _EdInvalidateSrc(*this);
+  this->read_only = true;
+  this->is_dirty = false;
+  this->enable_completions = false;
+  this->cursor_a = this->cursor_b = {};
+}
+
+bool Editor::OpenMergeView(ExtensionRegistry &ext_registry)
+{
+  if (merge_view || is_diff || read_only || Hunks().empty()) return false;
+  Rect full = rect;
+  merge_view = Box<MergeView>::Make(*this, ext_registry);
+  if (!merge_view) return false;
+  merge_view->Layout(*this, full);
+  return true;
+}
+
+void Editor::CloseMergeView()
+{
+  if (!merge_view) return;
+  rect = merge_view->full;
+  merge_view = Box<MergeView>();
+}
+
+auto Editor::LineRect(ResourcePack &resources, I32 line) -> Rect
+{
+  auto vi = _EdGetViewInfo(*this);
+  I32 last = std::max<I32>(0, (I32)buffer.lines.size() - 1);
+  Rect r = vi.CursorRect(resources, {std::clamp<I32>(line, 0, last), 0});
+  if (line > last) r.y += r.h * (F32)(line - last);
+  return r;
 }
 
 bool Editor::FinishReview(bool save)

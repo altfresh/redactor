@@ -477,6 +477,7 @@ add_executable(unit_tests
   tests/test_vim_engine.cpp
   tests/test_window_close.cpp
   tests/test_review_hunks.cpp
+  tests/test_merge_align.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -527,6 +528,8 @@ add_executable(unit_tests
   src/TextEngine/MdTableParser.cpp
   src/TextEngine/MergeConflict.cpp
   src/TextEngine/ReviewHunks.cpp
+  src/TextEngine/MergeAlign.cpp
+  src/TextEngine/MergeView.cpp
   src/TextEngine/TxtActionLog.cpp
   src/TextEngine/VimEngine.cpp
   src/Structures/StringTable.cpp

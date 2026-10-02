@@ -15,4 +15,6 @@
 #include "FoldDetector.cpp"
 #include "MergeConflict.cpp"
 #include "ReviewHunks.cpp"
+#include "MergeAlign.cpp"
+#include "MergeView.cpp"
 #include "VimEngine.cpp"

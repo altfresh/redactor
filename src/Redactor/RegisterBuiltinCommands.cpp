@@ -526,6 +526,56 @@ void RegisterBuiltinCommands(RedactorApp &app)
     }
   });
 
+  reg.Register({
+    .id = "merge.openMergeEditor",
+    .title = "Toggle 3-Pane Merge Editor",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      if (!editor) return false;
+      if (editor->merge_view) {
+        editor->CloseMergeView();
+        return true;
+      }
+      return editor->OpenMergeView(ctx.window->app->ext_registry);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && (editor->merge_view || !editor->Hunks().empty());
+    }
+  });
+
+  reg.Register({
+    .id = "merge.acceptAllCurrent",
+    .title = "Accept All Current Changes",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->ResolveAllHunks(HunkChoice::CURRENT);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && !editor->Hunks().empty();
+    }
+  });
+
+  reg.Register({
+    .id = "merge.acceptAllIncoming",
+    .title = "Accept All Incoming Changes",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->ResolveAllHunks(HunkChoice::INCOMING);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && !editor->Hunks().empty();
+    }
+  });
+
   // Finishing a review tab (Claude's openDiff) — see Editor::StartReview.
   reg.Register({
     .id = "review.save",
