@@ -4,9 +4,13 @@
 
 #include <algorithm>
 
-static constexpr F32 kHeaderH = 26.0f;
-static constexpr F32 kBarH = 34.0f;
 static constexpr F32 kGapW = 34.0f;
+
+// Header and bar fit the UI font (which scales with ui_scale) plus padding.
+static F32 _MvUiTextH(ResourcePack &res)
+{
+  return GetTextSize(res, "font.ui", "Ag").y;
+}
 
 static constexpr Rgba kBackground = 0x1E1E1EFF;
 static constexpr Rgba kChrome = 0x262626FF;
@@ -69,11 +73,14 @@ MergeView::MergeView(Editor &result, ExtensionRegistry &ext_registry)
 
 void MergeView::Layout(Editor &result, Rect bounds)
 {
+  F32 text_h = _MvUiTextH(result.res);
+  F32 header_h = text_h + 8.0f;
+  F32 bar_h = text_h + 16.0f;
   full = bounds;
-  header = {bounds.x, bounds.y, bounds.w, kHeaderH};
-  bar = {bounds.x, bounds.y + bounds.h - kBarH, bounds.w, kBarH};
-  F32 body_y = bounds.y + kHeaderH;
-  F32 body_h = std::max(0.0f, bounds.h - kHeaderH - kBarH);
+  header = {bounds.x, bounds.y, bounds.w, header_h};
+  bar = {bounds.x, bounds.y + bounds.h - bar_h, bounds.w, bar_h};
+  F32 body_y = bounds.y + header_h;
+  F32 body_h = std::max(0.0f, bounds.h - header_h - bar_h);
   F32 pane_w = std::max(0.0f, (bounds.w - kGapW * 2) / 3.0f);
 
   left      = {bounds.x, body_y, pane_w, body_h};
@@ -164,9 +171,6 @@ void MergeView::Draw(Editor &result, GfxBuilder &gfx, ResourcePack &res)
   _MvText(gfx, res, current_label, _MvSideColor(is_review, true), {left.x + 8, header.y, left.w - 16, header.h}, 0.0f);
   _MvText(gfx, res, "Result", kLabel, {mid.x + 8, header.y, mid.w - 16, header.h}, 0.0f);
   _MvText(gfx, res, incoming_label, _MvSideColor(is_review, false), {right.x + 8, header.y, right.w - 16, header.h}, 0.0f);
-  F32 close_w = GetTextSize(res, "font.ui", "Close").x + 16.0f;
-  Rect close = _MvButton(gfx, res, "Close", 0x444444FF, header.x + header.w - close_w - 4, header.y + 2, header.h - 4);
-  hits.push_back({close, HitKind::CLOSE});
 
   // Result first: it settles its own scroll this frame, the sides follow it.
   result.DrawContent(gfx, res);
@@ -178,9 +182,9 @@ void MergeView::Draw(Editor &result, GfxBuilder &gfx, ResourcePack &res)
   DrawConnectors(result, current, left_chunks, gap_left, true, gfx, res, line_height);
   DrawConnectors(result, incoming, right_chunks, gap_right, false, gfx, res, line_height);
 
-  // Bar: take one side everywhere, and how much is left.
+  // Bar: take one side everywhere, how much is left, and a way out.
   size_t left_count = result.Hunks().size();
-  F32 by = bar.y + 5.0f, bh = bar.h - 10.0f;
+  F32 by = bar.y + 4.0f, bh = bar.h - 8.0f;
   F32 x = bar.x + 8.0f;
   if (left_count > 0) {
     Rect all_current = _MvButton(gfx, res, is_review ? "Reject All" : "Accept All Current",
@@ -190,8 +194,22 @@ void MergeView::Draw(Editor &result, GfxBuilder &gfx, ResourcePack &res)
     Rect all_incoming = _MvButton(gfx, res, is_review ? "Accept All" : "Accept All Incoming",
                                   0x2F6FCCFF, x, by, bh);
     hits.push_back({all_incoming, HitKind::ALL_INCOMING});
-    x += all_incoming.w + 12.0f;
+    x += all_incoming.w + 6.0f;
   }
+  // A review is finished from here too (its own bar would not fit the pane).
+  if (is_review) {
+    Rect save = _MvButton(gfx, res, "Save", 0x2D8A46FF, x, by, bh);
+    hits.push_back({save, HitKind::SAVE});
+    x += save.w + 6.0f;
+    Rect discard = _MvButton(gfx, res, "Discard", 0xB0413EFF, x, by, bh);
+    hits.push_back({discard, HitKind::DISCARD});
+    x += discard.w + 6.0f;
+  }
+  // Left, with the other buttons: the window's zoom controls float over the
+  // bottom-right corner.
+  Rect close = _MvButton(gfx, res, "Close", 0x444444FF, x, by, bh);
+  hits.push_back({close, HitKind::CLOSE});
+  x += close.w + 12.0f;
   std::string status;
   if (left_count == 0) {
     status = is_review ? "All changes reviewed" : "All conflicts resolved \xe2\x80\x94 save to finish";
@@ -199,7 +217,7 @@ void MergeView::Draw(Editor &result, GfxBuilder &gfx, ResourcePack &res)
     status = std::to_string(left_count) + (is_review ? (left_count == 1 ? " change" : " changes")
                                                      : (left_count == 1 ? " conflict" : " conflicts")) + " left";
   }
-  _MvText(gfx, res, status, kLabel, {x, bar.y, bar.x + bar.w - x - 8, bar.h}, 0.0f);
+  _MvText(gfx, res, status, kLabel, {x, bar.y, std::max(0.0f, bar.x + bar.w - x - 8), bar.h}, 0.0f);
 }
 
 void MergeView::Take(Editor &result, HitKind kind, int chunk_index)
@@ -257,6 +275,10 @@ auto MergeView::Event(Editor &result, SDL_Event &event) -> Input
     result.review_hits.clear();
     switch (clicked.kind) {
     case HitKind::CLOSE:         return Input::CLOSE;
+    // FinishReview marks the review done; the app closes the whole tab
+    // (merge view and all) after this frame.
+    case HitKind::SAVE:          result.FinishReview(true); break;
+    case HitKind::DISCARD:       result.FinishReview(false); break;
     case HitKind::ALL_CURRENT:   result.ResolveAllHunks(HunkChoice::CURRENT); break;
     case HitKind::ALL_INCOMING:  result.ResolveAllHunks(HunkChoice::INCOMING); break;
     case HitKind::TAKE_CURRENT:

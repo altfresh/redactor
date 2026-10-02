@@ -610,7 +610,15 @@ static void DrawReviewControls(TextViewInfo &info, GfxBuilder &gfx, ResourcePack
     const ReviewHunk &hunk = (*info.review_hunks)[i];
     Rect line = info.CursorRect(res, {hunk.Start(), 0});
     if (line.y + line.h < box.y || line.y > box.y + box.h) continue;
-    if (hunk.IsConflict()) {
+    if (info.compact_hunk_controls) {
+      // The merge view's » / « take a side; keeping both is the one choice
+      // they don't cover.
+      if (hunk.IsConflict()) {
+        DrawReviewButtons(info, gfx, res, right, line.y + 1.0f, h, i, {
+          {"Both", 0x555555FF, ReviewAction::RESOLVE_HUNK, HunkChoice::BOTH},
+        });
+      }
+    } else if (hunk.IsConflict()) {
       DrawReviewButtons(info, gfx, res, right, line.y + 1.0f, h, i, {
         {"Accept Current", 0x2D8A46FF, ReviewAction::RESOLVE_HUNK, HunkChoice::CURRENT},
         {"Accept Incoming", 0x2F6FCCFF, ReviewAction::RESOLVE_HUNK, HunkChoice::INCOMING},
@@ -623,20 +631,25 @@ static void DrawReviewControls(TextViewInfo &info, GfxBuilder &gfx, ResourcePack
       });
     }
   }
-  if (!info.is_review) return;
+  // In a merge view, its own bar carries Save / Discard.
+  if (!info.is_review || info.compact_hunk_controls) return;
 
+  // Bottom-left: the window's zoom controls float over the bottom-right. An
+  // opaque strip under it, so the text line beneath doesn't show through.
   F32 bar_y = box.y + box.h - draw_info.line_height - 16.0f;
-  F32 left = DrawReviewButtons(info, gfx, res, right, bar_y, draw_info.line_height, -1, {
-    {"Save", 0x2D8A46FF, ReviewAction::SAVE},
-    {"Discard", 0xB0413EFF, ReviewAction::DISCARD},
-  });
+  gfx.AddRect(0x262626FF, {box.x, bar_y - 6.0f, box.w, box.y + box.h - (bar_y - 6.0f)});
   size_t n = info.review_hunks->size();
   std::string status = n == 0 ? "All changes reviewed"
                               : std::to_string(n) + (n == 1 ? " change to review" : " changes to review");
   F32 status_w = GetTextSize(res, "font.ui", status).x + 16.0f;
-  Rect status_rect = {left - status_w, bar_y, status_w, draw_info.line_height};
+  Rect status_rect = {box.x + 12.0f, bar_y, status_w, draw_info.line_height};
   gfx.AddRect(0x2A2A2AF0, status_rect);
   DrawTextAligned(gfx, res, "font.ui", status, 0xDDDDDDFF, status_rect, 0.5, 0.5);
+  F32 buttons_w = GetTextSize(res, "font.ui", "Save").x + GetTextSize(res, "font.ui", "Discard").x + 16.0f * 2 + 4.0f;
+  DrawReviewButtons(info, gfx, res, status_rect.x + status_w + 4.0f + buttons_w, bar_y, draw_info.line_height, -1, {
+    {"Save", 0x2D8A46FF, ReviewAction::SAVE},
+    {"Discard", 0xB0413EFF, ReviewAction::DISCARD},
+  });
 }
 
 void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)

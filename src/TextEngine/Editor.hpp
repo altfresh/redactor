@@ -188,6 +188,7 @@ struct Editor
   void Focus();
   void AckFocus();
   void CenterScrollToCursor();
+  bool center_on_layout = false; // CenterScrollToCursor asked before the first SetRect
 
   void Insert(std::string_view text);
   void Remove();

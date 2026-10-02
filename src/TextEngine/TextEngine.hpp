@@ -105,6 +105,7 @@ struct TextViewInfo
   std::vector<struct ReviewHit> *review_hits = nullptr;
   bool is_review = false;
   bool show_hunk_controls = true; // false: tint hunk lines only
+  bool compact_hunk_controls = false; // in a merge view: only what » / « don't cover
 
   // LLM Ghost Text Completion
   std::string_view ghost_text = "";

@@ -166,6 +166,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .review_hits = &editor.review_hits,
     .is_review = editor.review.has_value(),
     .show_hunk_controls = !editor.read_only,
+    .compact_hunk_controls = (bool)editor.merge_view,
     .ghost_text = editor.ghost_text,
     .ghost_cursor = editor.ghost_cursor,
     .matching_bracket_a = mb_a,
@@ -1470,16 +1471,27 @@ void Editor::MoveCursor(I32 by_x, I32 by_y)
   _EdFocusCursor(*this);
 }
 
+// After an edit that isn't typing (undo/redo, resolving a hunk): refresh
+// everything derived from the text (folds, conflict hunks, markdown tables),
+// and don't pop up completions for it.
+static void _EdAfterNonTypingEdit(Editor &editor)
+{
+  _EdInvalidateSrc(editor);
+  editor.enable_completions = false;
+}
+
 void Editor::Undo()
 {
   Doctor::LogInfo("Undo");
   _EdUndo(*this);
+  _EdAfterNonTypingEdit(*this);
 }
 
 void Editor::Redo()
 {
   Doctor::LogInfo("Redo");
   _EdRedo(*this);
+  _EdAfterNonTypingEdit(*this);
 }
 
 void Editor::ClearGhostText()
@@ -1638,6 +1650,10 @@ void Editor::SetRect(Rect new_rect)
   } else {
     this->rect = new_rect;
   }
+  if (this->center_on_layout && this->rect.w > 0 && this->rect.h > 0) {
+    this->center_on_layout = false;
+    this->CenterScrollToCursor();
+  }
 }
 
 bool Editor::HitTestFoldColumn(ResourcePack &resources, F32 x, F32 y, I32 *out_line) const
@@ -1746,8 +1762,13 @@ bool Editor::ReloadFromFile()
   this->buffer.Insert({}, conv_str);
   this->cursor_a = {};
   this->cursor_b = {};
-  this->is_dirty = false;
+  // The old history describes edits to the old text; replaying it onto the
+  // reloaded one would corrupt it.
+  this->action_log = TxtActionLog();
   _EdInvalidateSrc(*this);
+  // After the refresh, which marks the buffer dirty: it matches the disk now.
+  this->is_dirty = false;
+  this->enable_completions = false;
   this->RefreshGitBaseline();
   this->UpdateGutterDiff();
   return true;
@@ -1878,6 +1899,12 @@ void Editor::AckFocus()
 
 void Editor::CenterScrollToCursor()
 {
+  // Not laid out yet (a tab opened this frame): centering against a 0x0 view
+  // would scroll sideways by the gutter width. Do it once there is a rect.
+  if (this->rect.w <= 0 || this->rect.h <= 0) {
+    this->center_on_layout = true;
+    return;
+  }
   auto text_view = _EdGetViewInfo(*this);
   auto caret_rect = text_view.CursorRect(this->res, this->cursor_a);
   // Calculate exact absolute Y position of cursor and center it
@@ -1994,7 +2021,7 @@ bool Editor::ResolveHunkAt(int index, HunkChoice choice)
   HunkKeep keep = hunks[index].KeepFor(choice);
   _EdStage(*this);
   _EdResolveHunk(*this, index, keep);
-  _EdInvalidateSrc(*this);
+  _EdAfterNonTypingEdit(*this);
   _EdFocusCursor(*this);
   return true;
 }
@@ -2041,7 +2068,7 @@ bool Editor::ResolveAllHunks(HunkChoice choice)
     int last = (int)hunks.size() - 1;
     _EdResolveHunk(*this, last, hunks[last].KeepFor(choice));
   }
-  _EdInvalidateSrc(*this);
+  _EdAfterNonTypingEdit(*this);
   _EdFocusCursor(*this);
   return true;
 }
@@ -2066,7 +2093,7 @@ void Editor::ReplaceLines(I32 from, I32 to, std::string_view text)
     });
   }
   cursor_a = cursor_b = range.from;
-  _EdInvalidateSrc(*this);
+  _EdAfterNonTypingEdit(*this);
   _EdFocusCursor(*this);
 }
 
@@ -2126,7 +2153,7 @@ bool Editor::FinishReview(bool save)
     while (!review->hunks.empty()) {
       _EdResolveHunk(*this, (int)review->hunks.size() - 1, KeepSide(HunkSideKind::PROPOSED));
     }
-    _EdInvalidateSrc(*this);
+    _EdAfterNonTypingEdit(*this);
 
     written = DocConvToStr(buffer.GetRange(buffer.GetWholeRange()), DocConvDir::WRITE, this->doc_info);
     std::error_code ec;

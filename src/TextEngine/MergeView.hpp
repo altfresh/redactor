@@ -31,7 +31,7 @@ struct MergeView
   std::vector<AlignChunk> left_chunks;
   std::vector<AlignChunk> right_chunks;
 
-  enum class HitKind { TAKE_CURRENT, TAKE_INCOMING, ALL_CURRENT, ALL_INCOMING, CLOSE };
+  enum class HitKind { TAKE_CURRENT, TAKE_INCOMING, ALL_CURRENT, ALL_INCOMING, CLOSE, SAVE, DISCARD };
   struct Hit
   {
     Rect rect;

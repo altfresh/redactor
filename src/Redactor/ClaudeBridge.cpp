@@ -150,6 +150,9 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
         Doctor::LogInfo("ClaudeBridge: connection accepted");
         std::lock_guard<std::mutex> lock(this->mtx);
         this->active_client = weak_ws;
+        // A new client hasn't seen any selection yet: let the next
+        // NotifySelectionChanged through even if it matches the last one.
+        this->has_last_selection = false;
       } else if (msg->type == ix::WebSocketMessageType::Message) {
         Doctor::LogInfo("ClaudeBridge: message in: %s", msg->str.c_str());
         std::lock_guard<std::mutex> lock(this->inbox_mtx);
