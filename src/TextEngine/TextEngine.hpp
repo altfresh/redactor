@@ -98,10 +98,12 @@ struct TextViewInfo
   // Merge conflict markers — nullptr when not used
   const std::vector<struct ConflictBlock> *conflict_blocks = nullptr;
 
-  // Review hunks (proposed changes) — nullptr when not reviewing. Draw()
-  // fills review_hits with the controls it drew, for click handling.
+  // Resolvable hunks (merge conflicts, or a review's proposed changes) —
+  // nullptr when not used. Draw() fills review_hits with the controls it
+  // drew, for click handling; is_review adds the Save/Discard bar.
   const std::vector<struct ReviewHunk> *review_hunks = nullptr;
   std::vector<struct ReviewHit> *review_hits = nullptr;
+  bool is_review = false;
 
   // LLM Ghost Text Completion
   std::string_view ghost_text = "";

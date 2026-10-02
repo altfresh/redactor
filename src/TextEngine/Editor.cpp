@@ -161,8 +161,9 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .fold_ranges = &editor.fold_ranges,
     .folded_lines = &editor.folded_lines,
     .conflict_blocks = &editor.conflict_blocks,
-    .review_hunks = editor.review ? &editor.review->hunks : nullptr,
+    .review_hunks = editor.is_diff ? nullptr : &editor.Hunks(),
     .review_hits = &editor.review_hits,
+    .is_review = editor.review.has_value(),
     .ghost_text = editor.ghost_text,
     .ghost_cursor = editor.ghost_cursor,
     .matching_bracket_a = mb_a,
@@ -225,7 +226,10 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   }
   editor.folded_lines = std::move(valid_folded);
 
-  editor.conflict_blocks = DetectConflictBlocks(editor.buffer);
+  // A review's buffer is Claude's proposal, not a merge result: markers in it
+  // are just text.
+  editor.conflict_blocks = editor.review ? std::vector<ConflictBlock>{} : DetectConflictBlocks(editor.buffer);
+  editor.conflict_hunks = HunksFromConflictBlocks(editor.conflict_blocks);
 
   if (editor.is_markdown) {
     editor.md_tables = ParseMdTables(editor.buffer);
@@ -1313,10 +1317,9 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         this->is_dragging = false;
         ReviewHit clicked = hit; // resolving redraws review_hits next frame
         switch (clicked.action) {
-        case ReviewAction::ACCEPT_HUNK: ResolveReviewHunkAt(clicked.hunk, true); break;
-        case ReviewAction::REJECT_HUNK: ResolveReviewHunkAt(clicked.hunk, false); break;
-        case ReviewAction::SAVE:        FinishReview(true); break;
-        case ReviewAction::DISCARD:     FinishReview(false); break;
+        case ReviewAction::RESOLVE_HUNK: ResolveHunkAt(clicked.hunk, clicked.choice); break;
+        case ReviewAction::SAVE:         FinishReview(true); break;
+        case ReviewAction::DISCARD:      FinishReview(false); break;
         }
         return true;
       }
@@ -1893,53 +1896,6 @@ void Editor::MoveLineDown() {
   cursor_b = cursor_a;
 }
 
-bool Editor::ResolveConflictAtCursor(ConflictResolution resolution)
-{
-  if (is_diff) return false;
-
-  const ConflictBlock *blk = nullptr;
-  for (auto &b : conflict_blocks) {
-    if (b.Contains(cursor_a.line)) { blk = &b; break; }
-  }
-  if (!blk) return false;
-
-  // Whole block, markers included: from the "<<<<<<<" line through the end
-  // of the ">>>>>>>" line's own newline.
-  BufferRange whole = buffer.SanitizeRange({ {blk->start_line, 0}, {blk->end_line + 1, 0} });
-
-  std::string replacement;
-  if (resolution == ConflictResolution::OURS || resolution == ConflictResolution::BOTH) {
-    // OursEnd() stops before the "|||||||" base section on a diff3-styled
-    // block, instead of pulling the common-ancestor text in as if it were
-    // ours.
-    BufferRange ours = buffer.SanitizeRange({ {blk->start_line + 1, 0}, {blk->OursEnd(), 0} });
-    replacement += buffer.GetRange(ours);
-  }
-  if (resolution == ConflictResolution::THEIRS || resolution == ConflictResolution::BOTH) {
-    BufferRange theirs = buffer.SanitizeRange({ {blk->sep_line + 1, 0}, {blk->end_line, 0} });
-    replacement += buffer.GetRange(theirs);
-  }
-
-  _EdStage(*this);
-  _EdDo(*this, TxtAction{
-    .type = TxtAction::Type::REMOVE,
-    .range = whole,
-    .txt = buffer.GetRange(whole)
-  });
-  if (!replacement.empty()) {
-    _EdDo(*this, TxtAction{
-      .type = TxtAction::Type::INSERT,
-      .range = { whole.from, whole.from },
-      .txt = replacement
-    });
-  }
-  cursor_a = cursor_b = whole.from;
-
-  _EdInvalidateSrc(*this);
-  _EdFocusCursor(*this);
-  return true;
-}
-
 void Editor::StartReview(std::string target_path, std::string tab_name, ExtensionAPI *ext,
                          std::string_view original, std::string_view proposed)
 {
@@ -1977,11 +1933,11 @@ void Editor::StartReview(std::string target_path, std::string tab_name, Extensio
   this->CenterScrollToCursor();
 }
 
-// Replaces hunk `index` with its `keep` side(s). Caller stages the batch and
+// Replaces hunk `index` with the sides in `keep`. Caller stages the batch and
 // refreshes derived state.
-static void _EdResolveHunk(Editor &editor, int index, HunkSideKind keep)
+static void _EdResolveHunk(Editor &editor, int index, HunkKeep keep)
 {
-  auto &hunks = editor.review->hunks;
+  auto &hunks = editor.Hunks();
   ReviewHunk hunk = hunks[index];
   hunks.erase(hunks.begin() + index);
 
@@ -2001,44 +1957,47 @@ static void _EdResolveHunk(Editor &editor, int index, HunkSideKind keep)
   editor.cursor_a = editor.cursor_b = r.range.from;
 }
 
-bool Editor::ResolveReviewHunkAt(int index, bool accept)
+bool Editor::ResolveHunkAt(int index, HunkChoice choice)
 {
-  if (!review || review->finished || index < 0 || index >= (int)review->hunks.size()) return false;
+  if (is_diff || (review && review->finished)) return false;
+  auto &hunks = Hunks();
+  if (index < 0 || index >= (int)hunks.size()) return false;
+  HunkKeep keep = hunks[index].KeepFor(choice);
   _EdStage(*this);
-  _EdResolveHunk(*this, index, accept ? HunkSideKind::PROPOSED : HunkSideKind::ORIGINAL);
+  _EdResolveHunk(*this, index, keep);
   _EdInvalidateSrc(*this);
   _EdFocusCursor(*this);
   return true;
 }
 
-bool Editor::ResolveReviewHunkAtCursor(bool accept)
+bool Editor::ResolveHunkAtCursor(HunkChoice choice)
 {
-  if (!review) return false;
-  for (int i = 0; i < (int)review->hunks.size(); i++) {
-    if (review->hunks[i].Contains(cursor_a.line)) return ResolveReviewHunkAt(i, accept);
+  const auto &hunks = Hunks();
+  for (int i = 0; i < (int)hunks.size(); i++) {
+    if (hunks[i].Contains(cursor_a.line)) return ResolveHunkAt(i, choice);
   }
   return false;
 }
 
-bool Editor::JumpToReviewHunk(bool forward)
+bool Editor::JumpToHunk(bool forward)
 {
-  if (!review || review->hunks.empty()) return false;
-  const auto &hunks = review->hunks;
+  const auto &hunks = Hunks();
+  if (hunks.empty()) return false;
   I32 cur = cursor_a.line;
   const ReviewHunk *target = nullptr;
   if (forward) {
     for (auto &h : hunks) {
       if (h.Start() > cur) { target = &h; break; }
     }
-    if (!target) target = &hunks.front();
+    if (!target) target = &hunks.front(); // wrap to the first one
   } else {
     for (auto it = hunks.rbegin(); it != hunks.rend(); ++it) {
       if (it->Start() < cur) { target = &(*it); break; }
     }
-    if (!target) target = &hunks.back();
+    if (!target) target = &hunks.back(); // wrap to the last one
   }
   cursor_a = cursor_b = {target->Start(), 0};
-  CenterScrollToCursor();
+  _EdFocusCursor(*this);
   return true;
 }
 
@@ -2051,7 +2010,7 @@ bool Editor::FinishReview(bool save)
     _EdStage(*this);
     // Last first, so resolving one never moves the ones still to go.
     while (!review->hunks.empty()) {
-      _EdResolveHunk(*this, (int)review->hunks.size() - 1, HunkSideKind::PROPOSED);
+      _EdResolveHunk(*this, (int)review->hunks.size() - 1, KeepSide(HunkSideKind::PROPOSED));
     }
     _EdInvalidateSrc(*this);
 
@@ -2070,30 +2029,6 @@ bool Editor::FinishReview(bool save)
   if (review->on_finish) {
     review->on_finish(save ? ReviewOutcome::SAVED : ReviewOutcome::REJECTED, written);
   }
-  return true;
-}
-
-bool Editor::JumpToConflict(bool forward)
-{
-  if (conflict_blocks.empty()) return false;
-
-  I32 cur = cursor_a.line;
-  const ConflictBlock *target = nullptr;
-
-  if (forward) {
-    for (auto &b : conflict_blocks) {
-      if (b.start_line > cur) { target = &b; break; }
-    }
-    if (!target) target = &conflict_blocks.front(); // wrap to the first one
-  } else {
-    for (auto it = conflict_blocks.rbegin(); it != conflict_blocks.rend(); ++it) {
-      if (it->start_line < cur) { target = &(*it); break; }
-    }
-    if (!target) target = &conflict_blocks.back(); // wrap to the last one
-  }
-
-  cursor_a = cursor_b = { target->start_line, 0 };
-  _EdFocusCursor(*this);
   return true;
 }
 

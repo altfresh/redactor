@@ -72,16 +72,10 @@ struct Editor
   std::vector<FoldRange> fold_ranges;  // all detected foldable blocks (refreshed on edit)
   std::set<I32>          folded_lines; // set of start_lines that are currently collapsed
 
-  // Merge conflict markers (refreshed on edit, same cadence as fold_ranges)
+  // Merge conflict markers (refreshed on edit, same cadence as fold_ranges),
+  // and the same blocks as hunks (see HunksFromConflictBlocks).
   std::vector<ConflictBlock> conflict_blocks;
-  enum class ConflictResolution { OURS, THEIRS, BOTH };
-  // Resolves the conflict block containing `cursor_a`, if any: strips the
-  // markers and keeps the chosen side(s). Returns false (no-op) when the
-  // cursor isn't inside a conflict block.
-  bool ResolveConflictAtCursor(ConflictResolution resolution);
-  // Moves the cursor to the start of the next/previous conflict block
-  // relative to cursor_a, wrapping around. Returns false if there are none.
-  bool JumpToConflict(bool forward);
+  std::vector<ReviewHunk>    conflict_hunks;
 
   // Review of proposed changes (Claude's openDiff): the buffer holds every
   // hunk's original and proposed lines; resolving a hunk keeps one of them.
@@ -91,13 +85,23 @@ struct Editor
   std::vector<ReviewHit> review_hits; // controls drawn last frame
   void StartReview(std::string target_path, std::string tab_name, ExtensionAPI *ext,
                    std::string_view original, std::string_view proposed);
-  bool ResolveReviewHunkAt(int index, bool accept);
-  bool ResolveReviewHunkAtCursor(bool accept);
-  bool JumpToReviewHunk(bool forward);
   // save: accepts the remaining hunks and writes the file. Either way the
   // review's on_finish is told and it is marked finished (the app then closes
   // the tab, see CloseFinishedReviews).
   bool FinishReview(bool save);
+
+  // The hunks the user can resolve here: the review's while reviewing,
+  // otherwise this file's merge conflicts.
+  std::vector<ReviewHunk> &Hunks() { return review ? review->hunks : conflict_hunks; }
+  const std::vector<ReviewHunk> &Hunks() const { return review ? review->hunks : conflict_hunks; }
+  // Replaces the hunk with the side(s) `choice` picks. The cursor variant
+  // acts on the hunk containing cursor_a; both return false (no-op) when
+  // there is no such hunk.
+  bool ResolveHunkAt(int index, HunkChoice choice);
+  bool ResolveHunkAtCursor(HunkChoice choice);
+  // Moves the cursor to the start of the next/previous hunk relative to
+  // cursor_a, wrapping around. Returns false if there are none.
+  bool JumpToHunk(bool forward);
 
   // LLM Ghost Text Completion
   std::string ghost_text = "";

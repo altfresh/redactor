@@ -564,15 +564,15 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                 } else if ((row_clicked && is_conflicted) || resolve_btn_clicked) {
                   // Conflicted files open as plain text (git already wrote the
                   // <<<<<<< / ======= / >>>>>>> markers into the working-tree
-                  // copy), not a diff — the gutter marks conflict blocks and
-                  // Merge: Next/Previous Conflict + Accept * commands do the
-                  // rest.
+                  // copy), not a diff — each conflict block shows as a hunk
+                  // with Accept Current / Incoming / Both, and the
+                  // Next/Previous Change commands do the rest.
                   std::error_code ec;
                   std::filesystem::path abs = std::filesystem::absolute(std::filesystem::path(repo_root) / st.path, ec);
                   if (!ec) {
                     TryOpenFile(window, abs.string());
                     if (Editor *editor = window.GetEditor(); editor) {
-                      editor->JumpToConflict(true);
+                      editor->JumpToHunk(true);
                     }
                   }
                 } else if (row_clicked || diff_btn_clicked) {

@@ -447,146 +447,86 @@ void RegisterBuiltinCommands(RedactorApp &app)
     }
   });
 
-  // Merge conflict resolution — operates on the conflict block containing
-  // the cursor in the active editor (see Editor::ResolveConflictAtCursor).
+  // Resolving hunks — merge conflicts, or the changes in a review tab — at
+  // the cursor in the active editor (see Editor::ResolveHunkAtCursor). For a
+  // review, "current" is the original and "incoming" Claude's proposal. The
+  // ids keep their merge.* names so existing keybindings still apply.
   reg.Register({
     .id = "merge.acceptCurrent",
-    .title = "Merge: Accept Current Change",
+    .title = "Accept Current Change",
     .category = "Git",
     .default_shortcut = "Ctrl+Alt+1",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && editor->ResolveConflictAtCursor(Editor::ConflictResolution::OURS);
+      return editor && editor->ResolveHunkAtCursor(HunkChoice::CURRENT);
     },
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && !editor->conflict_blocks.empty();
+      return editor && !editor->Hunks().empty();
     }
   });
 
   reg.Register({
     .id = "merge.acceptIncoming",
-    .title = "Merge: Accept Incoming Change",
+    .title = "Accept Incoming Change",
     .category = "Git",
     .default_shortcut = "Ctrl+Alt+2",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && editor->ResolveConflictAtCursor(Editor::ConflictResolution::THEIRS);
+      return editor && editor->ResolveHunkAtCursor(HunkChoice::INCOMING);
     },
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && !editor->conflict_blocks.empty();
+      return editor && !editor->Hunks().empty();
     }
   });
 
   reg.Register({
     .id = "merge.acceptBoth",
-    .title = "Merge: Accept Both Changes",
+    .title = "Accept Both Changes",
     .category = "Git",
     .default_shortcut = "Ctrl+Alt+3",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && editor->ResolveConflictAtCursor(Editor::ConflictResolution::BOTH);
+      return editor && editor->ResolveHunkAtCursor(HunkChoice::BOTH);
     },
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && !editor->conflict_blocks.empty();
+      return editor && !editor->Hunks().empty();
     }
   });
 
   reg.Register({
     .id = "merge.nextConflict",
-    .title = "Merge: Next Conflict",
+    .title = "Next Change",
     .category = "Git",
     .default_shortcut = "F7",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && editor->JumpToConflict(true);
+      return editor && editor->JumpToHunk(true);
     },
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && !editor->conflict_blocks.empty();
+      return editor && !editor->Hunks().empty();
     }
   });
 
   reg.Register({
     .id = "merge.previousConflict",
-    .title = "Merge: Previous Conflict",
+    .title = "Previous Change",
     .category = "Git",
     .default_shortcut = "Shift+F7",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && editor->JumpToConflict(false);
+      return editor && editor->JumpToHunk(false);
     },
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      return editor && !editor->conflict_blocks.empty();
+      return editor && !editor->Hunks().empty();
     }
   });
 
-  // Reviewing proposed changes (Claude's openDiff) in a review tab — see
-  // Editor::StartReview. No default shortcuts yet: these are meant to share
-  // the merge.* keys once conflicts move onto review hunks too.
-  reg.Register({
-    .id = "review.acceptChange",
-    .title = "Review: Accept Change",
-    .category = "Claude",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
-      return editor && editor->review && editor->ResolveReviewHunkAtCursor(true);
-    },
-    .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
-      return editor && editor->review && !editor->review->hunks.empty();
-    }
-  });
-
-  reg.Register({
-    .id = "review.rejectChange",
-    .title = "Review: Reject Change",
-    .category = "Claude",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
-      return editor && editor->review && editor->ResolveReviewHunkAtCursor(false);
-    },
-    .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
-      return editor && editor->review && !editor->review->hunks.empty();
-    }
-  });
-
-  reg.Register({
-    .id = "review.nextChange",
-    .title = "Review: Next Change",
-    .category = "Claude",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
-      return editor && editor->review && editor->JumpToReviewHunk(true);
-    },
-    .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
-      return editor && editor->review && !editor->review->hunks.empty();
-    }
-  });
-
-  reg.Register({
-    .id = "review.previousChange",
-    .title = "Review: Previous Change",
-    .category = "Claude",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
-      return editor && editor->review && editor->JumpToReviewHunk(false);
-    },
-    .is_enabled = [](const CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
-      return editor && editor->review && !editor->review->hunks.empty();
-    }
-  });
-
+  // Finishing a review tab (Claude's openDiff) — see Editor::StartReview.
   reg.Register({
     .id = "review.save",
     .title = "Review: Accept Remaining and Save",

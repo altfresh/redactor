@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/TxtActionLog.hpp"
 #include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
@@ -11,15 +12,24 @@
 
 // Review hunks: regions of a buffer where several alternative versions of
 // the same lines are laid out one after another, and the user picks which
-// to keep. Used for reviewing Claude's proposed edits (original vs proposed),
-// and shaped so merge conflict blocks (ours / base / theirs, with the marker
-// lines as their own sides) can become another source of hunks.
+// to keep. Two sources: Claude's proposed edits (original vs proposed), and
+// merge conflict blocks (ours / base / theirs, with the marker lines as their
+// own sides).
 //
 // A hunk is a contiguous partition of its lines: side i spans buffer lines
 // [bounds[i], bounds[i+1]). Keeping it gapless means any line typed inside a
 // hunk always belongs to some side, so resolving can never silently drop it.
 
-enum class HunkSideKind { ORIGINAL, PROPOSED };
+enum class HunkSideKind { ORIGINAL, PROPOSED, OURS, BASE, THEIRS, MARKER };
+
+// Which sides to keep when resolving a hunk: one bit per HunkSideKind.
+using HunkKeep = U32;
+constexpr HunkKeep KeepSide(HunkSideKind kind) { return 1u << (U32)kind; }
+
+// What a button or command asks for, whatever the hunk's source. CURRENT
+// keeps what is there now (ours / the original), INCOMING the change being
+// brought in (theirs / Claude's proposal), BOTH keeps the two in order.
+enum class HunkChoice { CURRENT, INCOMING, BOTH };
 
 struct HunkSide
 {
@@ -40,6 +50,9 @@ struct ReviewHunk
   bool Contains(I32 line) const { return line >= Start() && line < End(); }
   // Index of the side containing `line`, or -1.
   int SideAt(I32 line) const;
+  // From merge conflict markers, as opposed to a proposed edit.
+  bool IsConflict() const;
+  HunkKeep KeepFor(HunkChoice choice) const;
 };
 
 struct ReviewLayout
@@ -53,6 +66,10 @@ struct ReviewLayout
 // (the added lines). Identical inputs produce no hunks.
 auto BuildReviewLayout(std::string_view original, std::string_view proposed) -> ReviewLayout;
 
+// One hunk per conflict block: a MARKER side for each marker line, then the
+// ours / base / theirs lines between them.
+auto HunksFromConflictBlocks(const std::vector<ConflictBlock> &blocks) -> std::vector<ReviewHunk>;
+
 // Keeps hunk line ranges in step with an edit already applied to the buffer.
 // Hunks left with no lines at all are dropped.
 void ShiftReviewHunks(std::vector<ReviewHunk> &hunks, const TxtAction &action);
@@ -63,8 +80,8 @@ struct HunkResolution
   std::string replacement; // inserted at range.from
 };
 
-// What resolving `hunk` to the sides of `keep` kind turns the buffer into.
-auto ResolveReviewHunk(const Buffer &buf, const ReviewHunk &hunk, HunkSideKind keep) -> HunkResolution;
+// What resolving `hunk` to the sides of the kinds in `keep` turns the buffer into.
+auto ResolveReviewHunk(const Buffer &buf, const ReviewHunk &hunk, HunkKeep keep) -> HunkResolution;
 
 enum class ReviewOutcome { SAVED, REJECTED, CLOSED };
 
@@ -80,7 +97,7 @@ struct ReviewSession
   bool finished = false;
 };
 
-enum class ReviewAction { ACCEPT_HUNK, REJECT_HUNK, SAVE, DISCARD };
+enum class ReviewAction { RESOLVE_HUNK, SAVE, DISCARD };
 
 // A clickable review control as drawn this frame (window coordinates).
 struct ReviewHit
@@ -88,4 +105,5 @@ struct ReviewHit
   Rect rect;
   ReviewAction action;
   int hunk = -1;
+  HunkChoice choice = HunkChoice::INCOMING; // for RESOLVE_HUNK
 };

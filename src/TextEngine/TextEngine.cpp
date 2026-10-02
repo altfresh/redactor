@@ -6,7 +6,6 @@
 #include "Gfx/ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
 #include <optional>
-#include <tuple>
 #include <cassert>
 #include <cmath>
 #include <unordered_map>
@@ -94,8 +93,6 @@ static bool IsConflictLine(const TextViewInfo &info, I32 line)
   return false;
 }
 
-static constexpr Rgba kReviewOriginalColor = 0xE5534BFF;
-static constexpr Rgba kReviewProposedColor  = 0x28A745FF;
 
 // Kind of the review hunk side `line` is in, or -1 outside any hunk.
 static int ReviewSideKindAt(const TextViewInfo &info, I32 line)
@@ -110,7 +107,15 @@ static int ReviewSideKindAt(const TextViewInfo &info, I32 line)
 
 static Rgba ReviewSideColor(int kind)
 {
-  return kind == (int)HunkSideKind::ORIGINAL ? kReviewOriginalColor : kReviewProposedColor;
+  switch ((HunkSideKind)kind) {
+  case HunkSideKind::ORIGINAL: return 0xE5534BFF;
+  case HunkSideKind::PROPOSED: return 0x28A745FF;
+  case HunkSideKind::OURS:     return 0x28A745FF;
+  case HunkSideKind::THEIRS:   return 0x388BFDFF;
+  case HunkSideKind::BASE:     return 0x8B949EFF;
+  case HunkSideKind::MARKER:   return 0xFFA500FF; // same orange as before hunks
+  }
+  return 0x888888FF;
 }
 
 static void GetVisibleLines(
@@ -565,27 +570,35 @@ static auto DrawMdLineDecor(
 
 // Draws a right-aligned row of buttons ending at `right`, recording each as a
 // ReviewHit. Returns the row's left edge.
+struct ReviewButton
+{
+  const char *label;
+  Rgba bg;
+  ReviewAction action;
+  HunkChoice choice = HunkChoice::INCOMING;
+};
+
 static F32 DrawReviewButtons(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res,
                              F32 right, F32 y, F32 h, int hunk,
-                             std::initializer_list<std::tuple<const char *, Rgba, ReviewAction>> buttons)
+                             std::initializer_list<ReviewButton> buttons)
 {
   const F32 pad = 8.0f, gap = 4.0f;
   F32 x = right;
   for (auto it = std::rbegin(buttons); it != std::rend(buttons); ++it) {
-    auto [label, bg, action] = *it;
+    auto [label, bg, action, choice] = *it;
     F32 w = GetTextSize(res, "font.ui", label).x + pad * 2;
     x -= w;
     Rect r = {x, y, w, h};
     gfx.AddRect(bg, r);
     DrawTextAligned(gfx, res, "font.ui", label, 0xFFFFFFFF, r, 0.5, 0.5);
-    if (info.review_hits) info.review_hits->push_back({r, action, hunk});
+    if (info.review_hits) info.review_hits->push_back({r, action, hunk, choice});
     x -= gap;
   }
   return x;
 }
 
-// Per-hunk Accept/Reject on each hunk's first line, and the file-level
-// Save/Discard bar in the bottom-right corner.
+// Resolve buttons on each hunk's first line, and (when reviewing) the
+// file-level Save/Discard bar in the bottom-right corner.
 static void DrawReviewControls(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, const DrawInfo &draw_info)
 {
   if (!info.review_hunks) return;
@@ -597,11 +610,20 @@ static void DrawReviewControls(TextViewInfo &info, GfxBuilder &gfx, ResourcePack
     const ReviewHunk &hunk = (*info.review_hunks)[i];
     Rect line = info.CursorRect(res, {hunk.Start(), 0});
     if (line.y + line.h < box.y || line.y > box.y + box.h) continue;
-    DrawReviewButtons(info, gfx, res, right, line.y + 1.0f, h, i, {
-      {"Accept", 0x2D8A46FF, ReviewAction::ACCEPT_HUNK},
-      {"Reject", 0x555555FF, ReviewAction::REJECT_HUNK},
-    });
+    if (hunk.IsConflict()) {
+      DrawReviewButtons(info, gfx, res, right, line.y + 1.0f, h, i, {
+        {"Accept Current", 0x2D8A46FF, ReviewAction::RESOLVE_HUNK, HunkChoice::CURRENT},
+        {"Accept Incoming", 0x2F6FCCFF, ReviewAction::RESOLVE_HUNK, HunkChoice::INCOMING},
+        {"Accept Both", 0x555555FF, ReviewAction::RESOLVE_HUNK, HunkChoice::BOTH},
+      });
+    } else {
+      DrawReviewButtons(info, gfx, res, right, line.y + 1.0f, h, i, {
+        {"Accept", 0x2D8A46FF, ReviewAction::RESOLVE_HUNK, HunkChoice::INCOMING},
+        {"Reject", 0x555555FF, ReviewAction::RESOLVE_HUNK, HunkChoice::CURRENT},
+      });
+    }
   }
+  if (!info.is_review) return;
 
   F32 bar_y = box.y + box.h - draw_info.line_height - 16.0f;
   F32 left = DrawReviewButtons(info, gfx, res, right, bar_y, draw_info.line_height, -1, {
