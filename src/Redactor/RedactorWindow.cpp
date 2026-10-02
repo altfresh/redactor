@@ -1394,6 +1394,29 @@ static std::string BuildShortcutString(const SDL_KeyboardEvent &key)
   return s;
 }
 
+// Moves a file or folder into dst_dir, then points any open editor on it (or
+// on a file inside a moved folder) at the new location, so saving doesn't
+// recreate the file where it used to be.
+static void MoveFileTreeItem(RedactorWindow &window, const std::string &src, const std::string &dst_dir)
+{
+  namespace fs = std::filesystem;
+  if (!window.file_tree.has_value()) return;
+  if (!window.file_tree->MovePath(src, dst_dir)) {
+    window.error_view.Error("Move failed", "Couldn't move " + FS::GetFileName(src) + " to " + dst_dir);
+    return;
+  }
+
+  std::error_code ec;
+  fs::path from = fs::absolute(src, ec).lexically_normal();
+  fs::path to = fs::path(dst_dir) / from.filename();
+  for (auto &ed : window.app->editor_controller.editors) {
+    if (!ed->file_target.is_file) continue;
+    fs::path rel = fs::absolute(ed->file_target.filename, ec).lexically_normal().lexically_relative(from);
+    if (rel.empty() || *rel.begin() == "..") continue;
+    ed->file_target.filename = (rel == ".") ? to.string() : (to / rel).string();
+  }
+}
+
 auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 {
   // Scale mouse coordinates from window-logical to pixel space for HiDPI
@@ -1479,6 +1502,16 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     F32 mx = event.motion.x;
     F32 my = event.motion.y;
     this->focus.EventMouseMove(mx, my);
+
+    auto &tree_drag = this->file_tree_drag;
+    if (!tree_drag.drag_path.empty()) {
+      if (!(event.motion.state & SDL_BUTTON_LMASK)) {
+        tree_drag = {};  // released outside the window, where we got no button-up
+      } else if (!tree_drag.is_dragging) {
+        F32 dx = mx - tree_drag.start_x, dy = my - tree_drag.start_y;
+        if (dx*dx + dy*dy > 25.0f) tree_drag.is_dragging = true;
+      }
+    }
 
     // Handle active drag
     if (this->layout.dragging_sidebar) {
@@ -1795,13 +1828,14 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       this->focus.EventMouseUp();
     }
 
-    if (this->file_tree_drag.is_dragging) {
-      if (!this->file_tree_drag.drag_path.empty() && !this->file_tree_drag.drop_target.empty() && this->file_tree.has_value()) {
-        this->file_tree->MovePath(this->file_tree_drag.drag_path, this->file_tree_drag.drop_target);
+    if (!this->file_tree_drag.drag_path.empty()) {
+      FileTreeDragState drag = std::move(this->file_tree_drag);
+      this->file_tree_drag = {};
+      if (!drag.is_dragging) {
+        ClickFileTreeItem(*this, drag.drag_path);
+      } else if (!drag.drop_target.empty()) {
+        MoveFileTreeItem(*this, drag.drag_path, drag.drop_target);
       }
-      this->file_tree_drag.is_dragging = false;
-      this->file_tree_drag.drag_path.clear();
-      this->file_tree_drag.drop_target.clear();
     }
   }
 
@@ -2422,7 +2456,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       !this->layout.dragging_terminal &&
       !this->layout.dragging_dock_divider &&
       !this->tab_drag.dragging &&
-      !this->tab_drag.pending) {
+      !this->tab_drag.pending &&
+      // A press in the file tree: otherwise the focused editor treats the
+      // drag as a text selection.
+      this->file_tree_drag.drag_path.empty()) {
 
     bool term_consumed = false;
     if (this->layout.show_term && this->GetActiveTerminal()) {

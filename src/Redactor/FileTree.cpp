@@ -134,26 +134,42 @@ auto FileTree::Refresh() -> void
   }
 }
 
+// Absolute, normalized, and without a trailing separator, so parent_path()
+// and filename() mean the same thing for "dir" and "dir/".
+static auto _Normalize(std::string_view path) -> std::filesystem::path
+{
+  std::error_code ec;
+  std::filesystem::path p = std::filesystem::absolute(path, ec).lexically_normal();
+  if (!p.has_filename()) p = p.parent_path();
+  return p;
+}
+
+auto FileTree::CanMove(std::string_view src, std::string_view dst_dir) -> bool
+{
+  std::error_code ec;
+  std::filesystem::path from = _Normalize(src);
+  std::filesystem::path to_dir = _Normalize(dst_dir);
+  if (!std::filesystem::exists(from, ec) || !std::filesystem::is_directory(to_dir, ec)) return false;
+  if (to_dir == from.parent_path()) return false;
+
+  std::filesystem::path rel = to_dir.lexically_relative(from);
+  if (!rel.empty() && *rel.begin() != "..") return false;  // into itself or one of its subfolders
+
+  // rename() would silently replace an existing file of the same name.
+  return !std::filesystem::exists(to_dir / from.filename(), ec);
+}
+
 auto FileTree::MovePath(std::string_view src, std::string_view dst_dir) -> bool
 {
-  try {
-    std::filesystem::path src_path(src);
-    std::filesystem::path dst_dir_path(dst_dir);
+  if (!CanMove(src, dst_dir)) return false;
 
-    if (!std::filesystem::exists(src_path) || !std::filesystem::exists(dst_dir_path)) {
-      return false;
-    }
-
-    std::filesystem::path target_path = dst_dir_path / src_path.filename();
-    if (target_path == src_path) {
-      return false;
-    }
-
-    std::filesystem::rename(src_path, target_path);
-    Refresh();
-    return true;
-  } catch (const std::exception &e) {
-    Doctor::LogInfo("MovePath error: %s", e.what());
+  std::filesystem::path from = _Normalize(src);
+  std::error_code ec;
+  std::filesystem::rename(from, _Normalize(dst_dir) / from.filename(), ec);
+  if (ec) {
+    Doctor::LogInfo("MovePath error: %s", ec.message().c_str());
     return false;
   }
+  Refresh();
+  return true;
 }

@@ -183,6 +183,35 @@ void test_treeview_drag_and_drop()
   assert(std::filesystem::exists(temp_dir / "folder_b" / "item.txt"));
   assert(!std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
 
+  // Out of a folder to the project root, and back in
+  std::string root = temp_dir.string();
+  assert(tree.MovePath((temp_dir / "folder_b" / "item.txt").string(), root));
+  assert(std::filesystem::exists(temp_dir / "item.txt"));
+  assert(tree.MovePath((temp_dir / "item.txt").string(), (temp_dir / "folder_a").string()));
+  assert(std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
+
+  // A folder moves with its contents
+  std::filesystem::create_directories(temp_dir / "folder_a" / "sub");
+  std::ofstream(temp_dir / "folder_a" / "sub" / "deep.txt") << "deep";
+  assert(tree.MovePath((temp_dir / "folder_a" / "sub").string(), (temp_dir / "folder_b").string()));
+  assert(std::filesystem::exists(temp_dir / "folder_b" / "sub" / "deep.txt"));
+
+  // Refused: already there, a folder into itself or its own subfolder,
+  // replacing a file of the same name, a destination that isn't a folder
+  std::string item = (temp_dir / "folder_a" / "item.txt").string();
+  assert(!FileTree::CanMove(item, (temp_dir / "folder_a").string()));
+  assert(!FileTree::CanMove(item, (temp_dir / "folder_a" / "").string()));
+  assert(!FileTree::CanMove((temp_dir / "folder_b").string(), (temp_dir / "folder_b").string()));
+  assert(!FileTree::CanMove((temp_dir / "folder_b").string(), (temp_dir / "folder_b" / "sub").string()));
+  std::ofstream(temp_dir / "folder_b" / "item.txt") << "other";
+  assert(!tree.MovePath(item, (temp_dir / "folder_b").string()));
+  assert(std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
+  assert(FS::ReadRawFileString((temp_dir / "folder_b" / "item.txt").string()) == "other");
+  assert(!FileTree::CanMove(item, (temp_dir / "folder_b" / "item.txt").string()));
+  assert(!FileTree::CanMove((temp_dir / "missing.txt").string(), root));
+  // A folder may still go up and out of a sibling's way
+  assert(FileTree::CanMove((temp_dir / "folder_b" / "sub").string(), root));
+
   std::filesystem::remove_all(temp_dir);
 }
 REGISTER_TEST(test_treeview_drag_and_drop);

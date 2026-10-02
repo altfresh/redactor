@@ -245,7 +245,20 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.SetID("FileTree");
         ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
         ui.SetInteractive(false); // scroll container must not steal hover from child rows
+        window.file_tree_drag.shown_target = std::move(window.file_tree_drag.drop_target);
+        window.file_tree_drag.drop_target.clear();
+        window.file_tree_drag.over_row = false;
         PutFileTree(window, ui, *window.file_tree, *window.file_tree->GetRoot());
+        // Empty space below the rows is the project root: how things get
+        // moved out of folders without hunting for the root row.
+        if (window.file_tree_drag.is_dragging && !window.file_tree_drag.over_row) {
+          FocusElement *fe = window.focus.Get(ui.current->hash);
+          SDL_FPoint mp = {(F32)window.focus.mouse_x, (F32)window.focus.mouse_y};
+          std::string root = window.file_tree->GetRoot()->path.string();
+          if (fe && SDL_PointInRectFloat(&mp, &fe->rect) && FileTree::CanMove(window.file_tree_drag.drag_path, root)) {
+            window.file_tree_drag.drop_target = root;
+          }
+        }
       ui.End();
     } else {
       ui.BeginRow();
@@ -2536,13 +2549,29 @@ void PutPluginModal(RedactorWindow &window, UiBuilder &ui)
 }
 
 
+// A file tree row was pressed and released without dragging: open the file
+// or toggle the folder.
+void ClickFileTreeItem(RedactorWindow &window, const std::string &path)
+{
+  if (!window.file_tree.has_value()) return;
+  for (auto &node : window.file_tree->nodes) {
+    if (node.path.string() != path) continue;
+    if (node.is_directory) {
+      node.is_open = !node.is_open;
+    } else {
+      window.open_file_que.Send({(U8*)path.data(), path.size()});
+    }
+    return;
+  }
+}
+
 void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
 {
   std::string name = node.path.filename().string();
   std::string path = node.path.string();
 
   bool is_dragged = (window.file_tree_drag.is_dragging && window.file_tree_drag.drag_path == path);
-  bool is_drop_target = (window.file_tree_drag.is_dragging && window.file_tree_drag.drop_target == path);
+  bool is_drop_target = (window.file_tree_drag.is_dragging && window.file_tree_drag.shown_target == path);
 
   ui.BeginColumn();
   ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
@@ -2565,11 +2594,12 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
       ui.SetColor(0x444444FF);
     }
 
-    if (ui.IsHovered() && window.file_tree_drag.is_dragging && window.file_tree_drag.drag_path != path) {
-      if (node.is_directory) {
-        window.file_tree_drag.drop_target = path;
-      } else {
-        window.file_tree_drag.drop_target = node.path.parent_path().string();
+    // Dropping on a folder moves into it; dropping on a file moves next to it.
+    if (ui.IsHovered() && window.file_tree_drag.is_dragging) {
+      window.file_tree_drag.over_row = true;
+      std::string target = node.is_directory ? path : node.path.parent_path().string();
+      if (FileTree::CanMove(window.file_tree_drag.drag_path, target)) {
+        window.file_tree_drag.drop_target = target;
       }
     }
 
@@ -2585,19 +2615,22 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
       ui.SetDims(ui.DimPx(4.5f), ui.DimAuto());
     ui.End();
 
-    if (ui.IsClicked()) {
-      if (node.is_directory) {
-        node.is_open = !node.is_open;
-      } else {
-        window.open_file_que.Send({(U8*)path.data(), path.size()});
-      }
-    }
-
-    // Drag start detection
-    if (ui.IsPressed() && !window.file_tree_drag.is_dragging) {
-      window.file_tree_drag.is_dragging = true;
-      window.file_tree_drag.drag_path = path;
-      window.file_tree_drag.drop_target.clear();
+    // Only note the press here: RedactorWindow::Event decides on release
+    // whether it was a click or a drag (see FileTreeDragState). A quick click
+    // can be released before this frame is built, so it can't be a drag.
+    bool still_held = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
+    if (ui.IsClicked() && !still_held) {
+      ClickFileTreeItem(window, path);
+    } else if (ui.IsClicked()) {
+      window.file_tree_drag = {
+        .drag_path = path,
+        .drop_target = "",
+        .shown_target = "",
+        .is_dragging = false,
+        .over_row = false,
+        .start_x = (F32)window.focus.mouse_x,
+        .start_y = (F32)window.focus.mouse_y,
+      };
     }
 
     bool is_ignored = false;

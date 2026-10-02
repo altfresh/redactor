@@ -170,10 +170,16 @@ struct RedactorWindow
     IZ match_index = 0;
   } search;
 
+  // A press on a file tree row, until the mouse button is released. Moving
+  // the mouse turns it into a drag (move the item); releasing without moving
+  // is a click (open the file or toggle the folder).
   struct FileTreeDragState {
-    std::string drag_path;
-    std::string drop_target;
-    bool is_dragging = false;
+    std::string drag_path;     // the pressed row; empty when no press
+    std::string drop_target;   // folder it would move into, recomputed every frame; empty: nowhere valid
+    std::string shown_target;  // last frame's drop_target, which rows highlight (the root's is only known after they're built)
+    bool is_dragging = false;  // moved past the threshold
+    bool over_row = false;     // a row is under the mouse this frame
+    F32 start_x = 0, start_y = 0;
   } file_tree_drag;
 
   struct TabDropZone {

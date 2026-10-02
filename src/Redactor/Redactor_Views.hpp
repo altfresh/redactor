@@ -22,3 +22,4 @@ void PutPluginModal(RedactorWindow &window, UiBuilder &ui);
 void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui);
 void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view);
 void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view);
+void ClickFileTreeItem(RedactorWindow &window, const std::string &path);
