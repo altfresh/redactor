@@ -127,7 +127,12 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Create the initial window
   RedactorWindow *first_window = this->CreateWindow("redactor", 1280, 720);
   first_window->screenshot_and_exit_path = screenshot_path;
-  if (this->embed) first_window->minimap.show = false;
+  if (this->embed) {
+    first_window->minimap.show = false;
+    // Embeds are small (the landing page hero is ~470 CSS px tall); a smaller
+    // code font lets a whole short file fit without scrolling.
+    first_window->font_scale = 0.75f;
+  }
   
   if (!target_path.empty()) {
     first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});

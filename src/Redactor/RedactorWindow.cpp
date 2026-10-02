@@ -1201,6 +1201,16 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
   this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+V"), "Terminal Paste");
 
   AssertSDL(SDL_CreateWindowAndRenderer(title, w, h, SDL_WINDOW_MOUSE_FOCUS|SDL_WINDOW_RESIZABLE|SDL_WINDOW_BORDERLESS|SDL_WINDOW_HIGH_PIXEL_DENSITY, &this->sdl_window, &this->sdl_renderer), "Couldn't create window/renderer");
+#ifdef REDACTOR_WEB
+  // Size the canvas to the page (or the iframe it's embedded in) and follow
+  // the browser's resizes. Otherwise the canvas keeps the w x h drawing buffer
+  // asked for above, stretched to whatever CSS gives it, until the first resize.
+  // SDL ignores this when CSS sizes the canvas, so misc/shell_web.html doesn't.
+  // Set after the renderer, not as a creation flag: creating the renderer
+  // recreates the window, and SDL 3.4's fill-document teardown throws in the
+  // browser when the first window is destroyed, leaving the canvas blank.
+  SDL_SetWindowFillDocument(this->sdl_window, true);
+#endif
 #ifndef REDACTOR_WEB
   SDL_SetRenderVSync(this->sdl_renderer, 1);
 #else
