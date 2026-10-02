@@ -8,9 +8,12 @@
 #include "TextEngine/Segmenter.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
+#include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <regex>
 #include <tuple>
+#include <unordered_map>
 
 extern "C" 
 const TSLanguage *tree_sitter_cpp(void);
@@ -49,14 +52,35 @@ auto _TS_TypeToColor(const TreeSitter &/*ts*/, const HighlightScopes &hl, std::s
   return hl.GetOr(hl.Map(scope), { default_color }).color;
 }
 
+static bool _TS_EvalPredicates(const TSQuery *query, const TSQueryMatch &match, std::string_view data, std::string_view *fixed_language);
+
 // Paints every capture of `query` over `root` into `seg`, shifted by `offset` bytes
-// (non-zero when `root` is a slice of the document).
-static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba default_color, Segmenter &seg, TSNode root, U32 offset)
+// (non-zero when `root` is a slice of the document). `data` is the text `root` was
+// parsed from, for predicates like (#match? @type "^[A-Z]") that look at it.
+//
+// Where captures overlap, the later pattern in the query wins: highlights.scm files
+// put a general pattern like (identifier) @variable first and more specific ones
+// (function names, calls) after it. Matches come back ordered by where they start,
+// so painting them as they come let the general match, starting at the name,
+// override a specific one starting earlier (at `def`/`function`).
+static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba default_color, Segmenter &seg, TSNode root, U32 offset, std::string_view data)
 {
+  struct CapturePaint
+  {
+    U32 start, end;
+    Rgba color;
+    U32 pattern;
+  };
+  std::vector<CapturePaint> paints;
+
   TSQueryCursor *query_cursor = ts_query_cursor_new();
   ts_query_cursor_exec(query_cursor, query, root);
   TSQueryMatch match;
   while (ts_query_cursor_next_match(query_cursor, &match)) {
+    // Without this, a pattern like ((identifier) @constant (#match? ...)) would
+    // paint every identifier.
+    std::string_view unused_language;
+    if (!_TS_EvalPredicates(query, match, data, &unused_language)) continue;
     for (uint32_t i=0; i<match.capture_count; i++) {
       U32 length;
       auto name = ts_query_capture_name_for_id(query, match.captures[i].index, &length);
@@ -64,14 +88,22 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
       auto map_id = hl.Map(scope);
       if (map_id == 0) continue;
 
-      seg.Paint(
+      paints.push_back({
         offset + ts_node_start_byte(match.captures[i].node),
         offset + ts_node_end_byte(match.captures[i].node),
-        hl.GetOr(map_id, { default_color }).color
-      );
+        hl.GetOr(map_id, { default_color }).color,
+        match.pattern_index
+      });
     }
   }
   ts_query_cursor_delete(query_cursor);
+
+  // Stable: within one pattern, matches keep their document order.
+  std::stable_sort(paints.begin(), paints.end(),
+                   [](const CapturePaint &a, const CapturePaint &b) { return a.pattern < b.pattern; });
+  for (const CapturePaint &p : paints) {
+    seg.Paint(p.start, p.end, p.color);
+  }
 }
 
 // A range of the document that another language highlights.
@@ -99,9 +131,27 @@ static std::string_view _TS_StringValue(const TSQuery *query, U32 id)
   return std::string_view(str, length);
 }
 
-// Evaluates the predicates of the pattern behind `match`. Injection queries use:
-//   (#eq? @capture "text") and (#not-eq? ...)   a capture against a string or another capture
-//   (#set! injection.language "name")           the language, when it is fixed
+// A #match? pattern, compiled once per distinct pattern (per thread, as highlighting
+// can run off the main thread). nullptr if it isn't a regex std::regex accepts.
+static const std::regex *_TS_Regex(std::string_view pattern)
+{
+  thread_local std::unordered_map<std::string, std::optional<std::regex>> cache;
+  auto [it, inserted] = cache.try_emplace(std::string(pattern));
+  if (inserted) {
+    try {
+      it->second.emplace(it->first, std::regex::ECMAScript | std::regex::optimize);
+    } catch (const std::regex_error &) {
+      Doctor::LogWarning("tree-sitter query: can't compile #match? pattern \"%s\"", it->first.c_str());
+    }
+  }
+  return it->second ? &*it->second : nullptr;
+}
+
+// Evaluates the predicates of the pattern behind `match`:
+//   (#eq? @capture "text") and (#not-eq? ...)          a capture against a string or another capture
+//   (#match? @capture "regex") and (#not-match? ...)   a regex found anywhere in the capture's text
+//   (#any-of? @capture "a" "b" ...) and (#not-any-of? ...)
+//   (#set! injection.language "name")                  the language, when it is fixed
 // Anything else is ignored, as tree-sitter itself does. Returns false if the match
 // has to be dropped.
 static bool _TS_EvalPredicates(const TSQuery *query, const TSQueryMatch &match, std::string_view data, std::string_view *fixed_language)
@@ -136,6 +186,21 @@ static bool _TS_EvalPredicates(const TSQuery *query, const TSQueryMatch &match, 
       std::string_view a, b;
       bool equal = arg_text(steps[i + 1], a) && arg_text(steps[i + 2], b) && a == b;
       if ((name == "eq?") != equal) return false;
+    } else if ((name == "match?" || name == "not-match?") && argc == 2 &&
+               steps[i + 2].type == TSQueryPredicateStepTypeString) {
+      std::string_view text;
+      const std::regex *regex = _TS_Regex(_TS_StringValue(query, steps[i + 2].value_id));
+      bool found = arg_text(steps[i + 1], text) && regex && std::regex_search(text.begin(), text.end(), *regex);
+      if ((name == "match?") != found) return false;
+    } else if ((name == "any-of?" || name == "not-any-of?") && argc >= 2) {
+      std::string_view text;
+      bool any = false;
+      if (arg_text(steps[i + 1], text)) {
+        for (U32 j = i + 2; j < end && !any; j++) {
+          any = steps[j].type == TSQueryPredicateStepTypeString && _TS_StringValue(query, steps[j].value_id) == text;
+        }
+      }
+      if ((name == "any-of?") != any) return false;
     } else if (name == "set!" && argc == 2 && steps[i + 1].type == TSQueryPredicateStepTypeString &&
                steps[i + 2].type == TSQueryPredicateStepTypeString &&
                _TS_StringValue(query, steps[i + 1].value_id) == "injection.language") {
@@ -157,7 +222,8 @@ static void _TS_WarnAboutPredicates(const TSQuery *query, std::string_view where
       U32 end = i;
       while (end < step_count && steps[end].type != TSQueryPredicateStepTypeDone) end++;
       std::string_view name = _TS_StringValue(query, steps[i].value_id);
-      if (name != "eq?" && name != "not-eq?" && name != "set!") {
+      if (name != "eq?" && name != "not-eq?" && name != "match?" && name != "not-match?" &&
+          name != "any-of?" && name != "not-any-of?" && name != "set!") {
         Doctor::LogWarning("%.*s: predicate #%.*s isn't supported and is ignored", (int)where.size(), where.data(), (int)name.size(), name.data());
       }
       i = end + 1;
@@ -178,8 +244,11 @@ static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, T
   U32 content_id = UINT32_MAX;
   U32 language_id = UINT32_MAX;
   for (U32 i = 0; i < ts_query_capture_count(query); i++) {
+    // Two statements: function arguments are unsequenced, so reading `length`
+    // in the same call that fills it in may read it uninitialized.
     U32 length;
-    std::string_view name(ts_query_capture_name_for_id(query, i, &length), length);
+    const char *chars = ts_query_capture_name_for_id(query, i, &length);
+    std::string_view name(chars, length);
     if (name == "injection.content") content_id = i;
     else if (name == "injection.language") language_id = i;
   }
@@ -244,7 +313,7 @@ static void _TS_PaintInjections(const TreeSitter &ts, const HighlightScopes &hl,
 
     TSTree *inner_tree = ts_parser_parse_string(inner->parser, nullptr, text.data(), (U32)text.size());
     if (!inner_tree) continue;
-    _TS_PaintCaptures(inner->query, hl, default_color, seg, ts_tree_root_node(inner_tree), offset + injection.start);
+    _TS_PaintCaptures(inner->query, hl, default_color, seg, ts_tree_root_node(inner_tree), offset + injection.start, text);
     _TS_PaintInjections(*inner, hl, default_color, text, seg, inner_tree, offset + injection.start);
     ts_tree_delete(inner_tree);
   }
@@ -255,7 +324,7 @@ auto _TS_Tokenize(const TreeSitter &ts, const HighlightScopes &hl, const Buffer 
   Segmenter seg(data.size());
   Rgba default_color = hl.GetOr(hl.Map("ui.text"), { 0xCCCCCCFF }).color;
 
-  _TS_PaintCaptures(ts.query, hl, default_color, seg, ts_tree_root_node(tree), 0);
+  _TS_PaintCaptures(ts.query, hl, default_color, seg, ts_tree_root_node(tree), 0, data);
   _TS_PaintInjections(ts, hl, default_color, data, seg, tree, 0);
 
   lines.clear();

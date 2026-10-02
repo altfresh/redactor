@@ -459,6 +459,32 @@ void test_injection_survives_edits()
 }
 REGISTER_TEST(test_injection_survives_edits);
 
+// Highlight queries put a general pattern first and specific ones after it, and
+// filter some with predicates: the later pattern wins where captures overlap, and
+// a pattern whose #match? fails paints nothing.
+void test_highlight_pattern_order_and_predicates()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.variable", {0x11111111});
+  hl.Register("editor.scope.function", {0x22222222});
+  hl.Register("editor.scope.constant", {0x33333333});
+
+  TreeSitter ts(TreeSitter::Language::PYTHON);
+  Buffer buf;
+  buf.Insert({0, 0}, "def greet(name):\n    MAX = name\n");
+  ts.Reparse(hl, buf);
+  const auto &lines = ts.GetSegments();
+
+  // (function_definition name: (identifier) @function) comes after (identifier)
+  // @variable, though its match starts earlier (at `def`)
+  assert(HighlightColorAt(lines, 0, 4) == 0x22222222);  // greet
+  // ((identifier) @constant (#match? @constant "^[A-Z][A-Z_0-9]*$")) only for MAX
+  assert(HighlightColorAt(lines, 0, 10) == 0x11111111); // name
+  assert(HighlightColorAt(lines, 1, 4) == 0x33333333);  // MAX
+  assert(HighlightColorAt(lines, 1, 10) == 0x11111111); // name
+}
+REGISTER_TEST(test_highlight_pattern_order_and_predicates);
+
 #include "Ext/UmkaExtension.hpp"
 
 void test_umka_extension()
