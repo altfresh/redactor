@@ -601,7 +601,7 @@ static F32 DrawReviewButtons(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &
 // file-level Save/Discard bar in the bottom-right corner.
 static void DrawReviewControls(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, const DrawInfo &draw_info)
 {
-  if (!info.review_hunks) return;
+  if (!info.review_hunks || !info.show_hunk_controls) return;
   const Rect &box = draw_info.text_view_box;
   F32 right = box.x + box.w - 12.0f;
   F32 h = draw_info.line_height - 2.0f;

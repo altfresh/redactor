@@ -16,10 +16,13 @@
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
+#include "Basics/Box.hpp"
 #include "TextEngine/VimEngine.hpp"
 #include <chrono>
 #include <set>
 #include <vector>
+
+struct MergeView; // TextEngine/MergeView.hpp
 
 struct EditorFileTarget
 {
@@ -102,6 +105,26 @@ struct Editor
   // Moves the cursor to the start of the next/previous hunk relative to
   // cursor_a, wrapping around. Returns false if there are none.
   bool JumpToHunk(bool forward);
+  bool ResolveAllHunks(HunkChoice choice);
+  // Replaces lines [from, to) with `text` (whole lines, '\n'-terminated).
+  void ReplaceLines(I32 from, I32 to, std::string_view text);
+
+  // Read-only panes (the sides of a merge view): no edits and no hunk
+  // controls; display_hunks only tints lines.
+  bool read_only = false;
+  std::vector<ReviewHunk> display_hunks;
+  void LoadReadOnly(ExtensionAPI *ext, std::string_view display_name, std::string_view text);
+
+  // 3-pane merge view (current | result | incoming) around this editor,
+  // which is the result in the middle; see MergeView. While open, `rect` is
+  // the middle pane and the view draws and handles input for the rest.
+  Box<MergeView> merge_view;
+  bool OpenMergeView(ExtensionRegistry &ext_registry);
+  void CloseMergeView();
+  // Draws just this editor's text (Draw minus any merge view around it).
+  void DrawContent(GfxBuilder &gfx, ResourcePack &resources);
+  // Window rect of `line` (beyond the last line: as if the lines continued).
+  auto LineRect(ResourcePack &resources, I32 line) -> Rect;
 
   // LLM Ghost Text Completion
   std::string ghost_text = "";
