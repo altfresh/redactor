@@ -2736,6 +2736,9 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
         
         ui.BeginColumn();
+          // Fills the row; the editor (or view) column inside sizes itself
+          // as a fraction of this, so an auto-sized wrapper collapses it to 0x0.
+          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
           int ei = node->editor_index;
           Editor *editor = window.app->editor_controller.GetEditorAt(ei);
           if (!editor || (editor->is_home)) {
