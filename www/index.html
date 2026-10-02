@@ -352,6 +352,8 @@ a:hover { color: var(--accent-hover); }
   border-radius: 6px;
   padding: 24px 20px;
   text-align: center;
+  display: flex;
+  flex-direction: column;
 }
 
 .dl-card .os-label {
@@ -369,7 +371,7 @@ a:hover { color: var(--accent-hover); }
   margin-bottom: 16px;
 }
 
-.dl-card .btn { width: 100%; justify-content: center; }
+.dl-card .btn { width: 100%; box-sizing: border-box; justify-content: center; margin-top: auto; }
 
 .build-block {
   background: var(--code-bg);
