@@ -524,6 +524,99 @@ void RegisterBuiltinCommands(RedactorApp &app)
     }
   });
 
+  // Reviewing proposed changes (Claude's openDiff) in a review tab — see
+  // Editor::StartReview. No default shortcuts yet: these are meant to share
+  // the merge.* keys once conflicts move onto review hunks too.
+  reg.Register({
+    .id = "review.acceptChange",
+    .title = "Review: Accept Change",
+    .category = "Claude",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && editor->ResolveReviewHunkAtCursor(true);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && !editor->review->hunks.empty();
+    }
+  });
+
+  reg.Register({
+    .id = "review.rejectChange",
+    .title = "Review: Reject Change",
+    .category = "Claude",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && editor->ResolveReviewHunkAtCursor(false);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && !editor->review->hunks.empty();
+    }
+  });
+
+  reg.Register({
+    .id = "review.nextChange",
+    .title = "Review: Next Change",
+    .category = "Claude",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && editor->JumpToReviewHunk(true);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && !editor->review->hunks.empty();
+    }
+  });
+
+  reg.Register({
+    .id = "review.previousChange",
+    .title = "Review: Previous Change",
+    .category = "Claude",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && editor->JumpToReviewHunk(false);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && !editor->review->hunks.empty();
+    }
+  });
+
+  reg.Register({
+    .id = "review.save",
+    .title = "Review: Accept Remaining and Save",
+    .category = "Claude",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && editor->FinishReview(true);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && true;
+    }
+  });
+
+  reg.Register({
+    .id = "review.discard",
+    .title = "Review: Discard Proposed Changes",
+    .category = "Claude",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && editor->FinishReview(false);
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && editor->review && true;
+    }
+  });
+
   reg.Register({
     .id = "workbench.action.searchInFiles",
     .title = "Search in Files",

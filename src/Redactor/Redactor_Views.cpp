@@ -2655,6 +2655,9 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
       } else if (editor->is_keybindings) {
         title = "Keybindings";
         icon_info = {"img.icons.expand", 0xFFFFFFFF};
+      } else if (editor->review) {
+        title = FS::GetFileName(editor->review->target_path) + " (review)";
+        icon_info = {"img.icons.git", 0x28A745FF};
       } else if (editor->is_diff) {
         title = editor->file_target.filename;
         icon_info = {"img.icons.git", 0x88CCFFFF};

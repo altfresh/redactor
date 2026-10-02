@@ -3,6 +3,7 @@
 #include "LSP/ErrCtx.hpp"
 #include "LSP/JsonRpc.hpp"
 #include <optional>
+#include <unordered_map>
 #include <SDL3/SDL_process.h>
 
 // file:// URI <-> filesystem path, matching how LspClient tags every
@@ -216,6 +217,7 @@ struct LspClient
   ErrCtx errors;
   JsonRpc json_rpc;
   std::vector<LspDiagnostic> diagnostics;
+  std::unordered_map<std::string, std::vector<LspDiagnostic>> diagnostics_by_uri;
   std::vector<LspCompletion> completions;
   bool completions_available = false;
   std::optional<LspDefinitionResult> definition;

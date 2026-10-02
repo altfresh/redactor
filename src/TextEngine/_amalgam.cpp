@@ -14,4 +14,5 @@
 #include "Minimap.cpp"
 #include "FoldDetector.cpp"
 #include "MergeConflict.cpp"
+#include "ReviewHunks.cpp"
 #include "VimEngine.cpp"

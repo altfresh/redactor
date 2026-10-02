@@ -1,10 +1,12 @@
 #include "TextEngine.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
+#include "TextEngine/ReviewHunks.hpp"
 #include "LSP/LspClient.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
 #include <optional>
+#include <tuple>
 #include <cassert>
 #include <cmath>
 #include <unordered_map>
@@ -90,6 +92,25 @@ static bool IsConflictLine(const TextViewInfo &info, I32 line)
     if (blk.Contains(line)) return true;
   }
   return false;
+}
+
+static constexpr Rgba kReviewOriginalColor = 0xE5534BFF;
+static constexpr Rgba kReviewProposedColor  = 0x28A745FF;
+
+// Kind of the review hunk side `line` is in, or -1 outside any hunk.
+static int ReviewSideKindAt(const TextViewInfo &info, I32 line)
+{
+  if (!info.review_hunks) return -1;
+  for (const auto &h : *info.review_hunks) {
+    int side = h.SideAt(line);
+    if (side >= 0) return (int)h.sides[side].kind;
+  }
+  return -1;
+}
+
+static Rgba ReviewSideColor(int kind)
+{
+  return kind == (int)HunkSideKind::ORIGINAL ? kReviewOriginalColor : kReviewProposedColor;
 }
 
 static void GetVisibleLines(
@@ -542,8 +563,64 @@ static auto DrawMdLineDecor(
   }
 }
 
+// Draws a right-aligned row of buttons ending at `right`, recording each as a
+// ReviewHit. Returns the row's left edge.
+static F32 DrawReviewButtons(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res,
+                             F32 right, F32 y, F32 h, int hunk,
+                             std::initializer_list<std::tuple<const char *, Rgba, ReviewAction>> buttons)
+{
+  const F32 pad = 8.0f, gap = 4.0f;
+  F32 x = right;
+  for (auto it = std::rbegin(buttons); it != std::rend(buttons); ++it) {
+    auto [label, bg, action] = *it;
+    F32 w = GetTextSize(res, "font.ui", label).x + pad * 2;
+    x -= w;
+    Rect r = {x, y, w, h};
+    gfx.AddRect(bg, r);
+    DrawTextAligned(gfx, res, "font.ui", label, 0xFFFFFFFF, r, 0.5, 0.5);
+    if (info.review_hits) info.review_hits->push_back({r, action, hunk});
+    x -= gap;
+  }
+  return x;
+}
+
+// Per-hunk Accept/Reject on each hunk's first line, and the file-level
+// Save/Discard bar in the bottom-right corner.
+static void DrawReviewControls(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, const DrawInfo &draw_info)
+{
+  if (!info.review_hunks) return;
+  const Rect &box = draw_info.text_view_box;
+  F32 right = box.x + box.w - 12.0f;
+  F32 h = draw_info.line_height - 2.0f;
+
+  for (int i = 0; i < (int)info.review_hunks->size(); i++) {
+    const ReviewHunk &hunk = (*info.review_hunks)[i];
+    Rect line = info.CursorRect(res, {hunk.Start(), 0});
+    if (line.y + line.h < box.y || line.y > box.y + box.h) continue;
+    DrawReviewButtons(info, gfx, res, right, line.y + 1.0f, h, i, {
+      {"Accept", 0x2D8A46FF, ReviewAction::ACCEPT_HUNK},
+      {"Reject", 0x555555FF, ReviewAction::REJECT_HUNK},
+    });
+  }
+
+  F32 bar_y = box.y + box.h - draw_info.line_height - 16.0f;
+  F32 left = DrawReviewButtons(info, gfx, res, right, bar_y, draw_info.line_height, -1, {
+    {"Save", 0x2D8A46FF, ReviewAction::SAVE},
+    {"Discard", 0xB0413EFF, ReviewAction::DISCARD},
+  });
+  size_t n = info.review_hunks->size();
+  std::string status = n == 0 ? "All changes reviewed"
+                              : std::to_string(n) + (n == 1 ? " change to review" : " changes to review");
+  F32 status_w = GetTextSize(res, "font.ui", status).x + 16.0f;
+  Rect status_rect = {left - status_w, bar_y, status_w, draw_info.line_height};
+  gfx.AddRect(0x2A2A2AF0, status_rect);
+  DrawTextAligned(gfx, res, "font.ui", status, 0xDDDDDDFF, status_rect, 0.5, 0.5);
+}
+
 void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 {
+  if (this->review_hits) this->review_hits->clear();
+
   auto orig_cursor_a = cursor_a;
 
   BufferRange range = buffer.SanitizeRange({cursor_a, cursor_b});
@@ -641,7 +718,10 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       // Draw git diff change indicator in gutter (conflict markers take
       // priority — a conflicted file reads as solidly MODIFIED against
       // HEAD, so that strip alone wouldn't help find the actual blocks).
-      if (IsConflictLine(*this, l)) {
+      if (int review_kind = ReviewSideKindAt(*this, l); review_kind >= 0) {
+        F32 strip_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
+        gfx.AddRect(ReviewSideColor(review_kind), {strip_x, y, 3.0f, h});
+      } else if (IsConflictLine(*this, l)) {
         F32 strip_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
         gfx.AddRect(0xFFA500FF, {strip_x, y, 3.0f, h});
       } else if (this->gutter_diffs && l >= 0 && l < (I32)this->gutter_diffs->size()) {
@@ -689,7 +769,10 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
         // Draw git diff change indicator in gutter (conflict markers take
         // priority, see the non-wrapped branch above for why).
-        if (IsConflictLine(*this, row.logical_line)) {
+        if (int review_kind = ReviewSideKindAt(*this, row.logical_line); review_kind >= 0) {
+          F32 strip_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
+          gfx.AddRect(ReviewSideColor(review_kind), {strip_x, y, 3.0f, h});
+        } else if (IsConflictLine(*this, row.logical_line)) {
           F32 strip_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING*2 - 3;
           gfx.AddRect(0xFFA500FF, {strip_x, y, 3.0f, h});
         } else if (this->gutter_diffs && row.logical_line >= 0 && row.logical_line < (I32)this->gutter_diffs->size()) {
@@ -739,6 +822,11 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       // Draw DAP paused execution line highlight
       if (this->execution_line == l + 1) {
         gfx.AddRect(0xE0AF682A, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
+      }
+
+      if (int review_kind = ReviewSideKindAt(*this, l); review_kind >= 0) {
+        Rgba tint = (ReviewSideColor(review_kind) & 0xFFFFFF00) | 0x30;
+        gfx.AddRect(tint, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
       }
 
       // Check if this line belongs to a table block
@@ -992,6 +1080,8 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     DrawTextAligned(gfx, res, this->font_id, first_line.c_str(), 0x888888AA,
                     {cur_r.x + cur_r.w, cur_r.y, ghost_size.x, cur_r.h}, 0.0, 0.5);
   }
+
+  DrawReviewControls(*this, gfx, res, draw_info);
 
   // -- Horizontal scrollbar (only when not wrapping) --
   if (!word_wrap) {

@@ -3,6 +3,8 @@
 #include "Basics/Types.hpp"
 #include "TextEngine/Editor.hpp"
 
+struct ExtHost;
+
 enum class SpecialEditorKind { HOME, SETTINGS, KEYBINDINGS, EXTENSION_DETAIL };
 
 struct EditorController

@@ -718,6 +718,46 @@ static void ForceCloseTab(RedactorWindow &window, IZ i)
   }
 }
 
+void OpenEditorTab(RedactorWindow &window, std::unique_ptr<Editor> editor)
+{
+  editor->Focus();
+  window.app->editor_controller.editors.push_back(std::move(editor));
+  EnsureEditorInTabs(window, (int)window.app->editor_controller.editors.size() - 1);
+}
+
+void CloseEditorEverywhere(RedactorApp &app, Editor *editor)
+{
+  auto index_of = [&]() -> IZ {
+    auto &editors = app.editor_controller.editors;
+    for (IZ i = 0; i < (IZ)editors.size(); i++) {
+      if (editors[i].get() == editor) return i;
+    }
+    return -1;
+  };
+  // ForceCloseTab drops it from one window's docks, and destroys it once no
+  // window shows it any more.
+  for (auto &win : app.windows) {
+    IZ i = index_of();
+    if (i < 0) return;
+    ForceCloseTab(*win, i);
+  }
+  if (IZ i = index_of(); i >= 0 && app.windows.empty()) {
+    app.editor_controller.CloseTab(i);
+  }
+}
+
+void CloseFinishedReviews(RedactorApp &app)
+{
+  for (;;) {
+    Editor *done = nullptr;
+    for (auto &ed : app.editor_controller.editors) {
+      if (ed->review && ed->review->finished) { done = ed.get(); break; }
+    }
+    if (!done) return;
+    CloseEditorEverywhere(app, done);
+  }
+}
+
 // Closes one specific tab (leaf_id + position) without touching any other
 // leaf that happens to have the same document open — unlike ForceCloseTab,
 // which discards the editor from every leaf in the window (only right for
@@ -2525,7 +2565,9 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     }
   }
 
+  CloseFinishedReviews(*this->app);
   if (this->app->claude_bridge.running) {
+    this->app->claude_bridge.Update();
     ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*this);
     if (sel.has_file) {
       this->app->claude_bridge.NotifySelectionChanged(sel.file, sel.start_line, sel.start_col,
@@ -3097,7 +3139,7 @@ ClaudeSelectionInfo GetClaudeSelectionInfo(RedactorWindow &window)
 {
   ClaudeSelectionInfo info;
   auto *ed = window.GetEditor();
-  if (!ed || ed->is_home || ed->is_settings || ed->is_keybindings) return info;
+  if (!ed || ed->is_home || ed->is_settings || ed->is_keybindings || ed->review) return info;
   if (ed->file_target.filename.empty()) return info;
 
   info.has_file = true;
