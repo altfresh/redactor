@@ -117,6 +117,29 @@ struct RedactorWindow
     std::vector<std::string> indexed_files;
   } file_switcher;
 
+  // Go to Symbol in Editor (documentSymbol, fetched once and filtered
+  // locally) or in Workspace (workspace/symbol, re-queried as the user
+  // types). source_path is the file whose language server is asked.
+  struct SymbolPickerState {
+    bool open = false;
+    bool workspace = false;
+    IZ selected = 0;
+    IZ item_count = 0;
+    bool execute = false;
+    bool hovered = false;
+    TextInput search;
+    std::string source_path;
+    bool has_server = false;
+    bool loading = false;
+    std::vector<LspSymbol> symbols;
+    std::string sent_query;         // workspace: query of the last request
+    Uint64 query_changed_ticks = 0; // workspace: debounce re-queries
+    static constexpr Uint64 QUERY_DEBOUNCE_MS = 150;
+    // Chosen while the UI is built; jumped to at the start of the next
+    // Frame, like Go to Definition, not halfway through drawing.
+    std::optional<LspSymbol> pending_jump;
+  } symbol_picker;
+
   // What was right-clicked decides the menu; anywhere else (minimap, title
   // bar, status bar, terminal...) gets none.
   enum class ContextZone { NONE, FILE_TREE, TAB, EDITOR };
@@ -349,10 +372,14 @@ struct RedactorWindow
 
   // LSP
   void ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit);
+  void OpenSymbolPicker(bool workspace);
+  void UpdateSymbolPicker();
+  void GoToSymbol(const LspSymbol &symbol);
 
   // Event handlers
   bool HandleActionMenuEvent(SDL_Event &event);
   bool HandleFileSwitcherEvent(SDL_Event &event);
+  bool HandleSymbolPickerEvent(SDL_Event &event);
   bool HandleFilePickerEvent(SDL_Event &event);
   bool HandlePopupEvent(SDL_Event &event);
   bool IsPopupOpen() const;

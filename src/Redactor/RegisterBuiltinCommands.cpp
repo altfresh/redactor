@@ -243,6 +243,28 @@ void RegisterBuiltinCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "workbench.action.gotoSymbol",
+    .title = "Go to Symbol in Editor",
+    .category = "Navigation",
+    .default_shortcut = "Ctrl+Shift+O",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->OpenSymbolPicker(false);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.showAllSymbols",
+    .title = "Go to Symbol in Workspace",
+    .category = "Navigation",
+    .default_shortcut = "Ctrl+T",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->OpenSymbolPicker(true);
+      return true;
+    }
+  });
+
+  reg.Register({
     .id = "workbench.action.toggleMinimap",
     .title = "Toggle Editor Minimap",
     .category = "View",

@@ -911,7 +911,7 @@ static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
   if (elapsed < RedactorWindow::TooltipState::DELAY_MS) return;
 
   // Suppress during modals
-  if (window.action_menu.open || window.file_switcher.open ||
+  if (window.action_menu.open || window.file_switcher.open || window.symbol_picker.open ||
       window.context_menu.open || window.tab_drag.dragging) return;
 
   // Render floating tooltip near cursor
@@ -1197,6 +1197,8 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
   this->shortcut_view.Register(Shortcut::Parse("ctrl+M"), "Toggle Minimap");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+P"), "Quick Open File");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+P"), "Command Palette");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+O"), "Go to Symbol in Editor");
+  this->shortcut_view.Register(Shortcut::Parse("ctrl+T"), "Go to Symbol in Workspace");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+C"), "Terminal Copy");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+shift+V"), "Terminal Paste");
 
@@ -1668,7 +1670,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
       auto dock_hit = this->dock.FindDividerAt(mx, my, DRAG_ZONE * this->pixel_ratio);
 
-      if (wants_pointer || on_fold_chevron || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered)) {
+      if (wants_pointer || on_fold_chevron || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered) || (this->symbol_picker.open && this->symbol_picker.hovered)) {
         SDL_SetCursor(this->cursor_pointer);
       } else if (dock_hit) {
         SDL_SetCursor(dock_hit->direction == DockSplitDirection::HORIZONTAL ? this->cursor_ew_resize : this->cursor_ns_resize);
@@ -1947,7 +1949,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->app->commands.Execute("workbench.action.newFile", cmd_ctx);
   }
 
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_O && event.key.mod & SDL_KMOD_CTRL) {
+  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_O && event.key.mod & SDL_KMOD_CTRL && !(event.key.mod & SDL_KMOD_SHIFT)) {
     this->app->commands.Execute("workbench.action.openFile", cmd_ctx);
   }
 
@@ -2067,12 +2069,14 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (HandlePopupEvent(event)) return SDL_APP_CONTINUE;
   if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
   if (HandleFileSwitcherEvent(event)) return SDL_APP_CONTINUE;
+  if (HandleSymbolPickerEvent(event)) return SDL_APP_CONTINUE;
 
   if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_P && (event.key.mod & SDL_KMOD_CTRL)) {
     if (event.key.mod & SDL_KMOD_SHIFT) {
       this->action_menu.open = !this->action_menu.open;
       if (this->action_menu.open) {
         this->file_switcher.open = false;
+        this->symbol_picker.open = false;
         this->action_menu.selected = 0;
         this->action_menu.execute = false;
         this->action_menu.search.buf.clear(); this->action_menu.search.cursor = 0;
@@ -2082,6 +2086,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       this->file_switcher.open = !this->file_switcher.open;
       if (this->file_switcher.open) {
         this->action_menu.open = false;
+        this->symbol_picker.open = false;
         this->file_switcher.selected = 0;
         this->file_switcher.execute = false;
         this->file_switcher.search.buf.clear(); this->file_switcher.search.cursor = 0;
@@ -2097,6 +2102,23 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       }
     }
     return SDL_APP_CONTINUE;
+  }
+
+  // Ctrl+Shift+O / Ctrl+T (Cmd on macOS): Go to Symbol in Editor / Workspace.
+  // Left to the terminal while it has focus, where Ctrl+T is the shell's
+  // transpose-chars.
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) &&
+      !(event.key.mod & SDL_KMOD_ALT) &&
+      !(this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused)) {
+    bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
+    const char *cmd_id = nullptr;
+    if (shift && event.key.key == SDLK_O) cmd_id = "workbench.action.gotoSymbol";
+    if (!shift && event.key.key == SDLK_T) cmd_id = "workbench.action.showAllSymbols";
+    if (cmd_id) {
+      CommandContext ctx{*this};
+      this->app->commands.Execute(cmd_id, ctx);
+      return SDL_APP_CONTINUE;
+    }
   }
 
   // Tab navigation - cycle through this window's open tabs
@@ -2671,6 +2693,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->dap.Update();
   FlushOpenFileQueue(*this);
   this->app->lsp_service->Update();
+  this->UpdateSymbolPicker();
 
   if (auto *ed = this->GetEditor()) {
     if (auto *lsp = ed->GetLSP()) {
@@ -2815,6 +2838,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     PutPopups(*this, ui);
     PutActionMenu(*this, ui);
     PutFileSwitcher(*this, ui);
+    PutSymbolPicker(*this, ui);
     PutLspModals(*this, ui);
     PutAiEditModal(*this, ui);
     PutPluginModal(*this, ui);
@@ -3103,6 +3127,142 @@ bool RedactorWindow::HandleFileSwitcherEvent(SDL_Event &event)
     }
   }
   return false;
+}
+
+bool RedactorWindow::HandleSymbolPickerEvent(SDL_Event &event)
+{
+  auto &picker = this->symbol_picker;
+  if (picker.open) {
+    if (picker.search.HandleEvent(event)) {
+      picker.selected = 0;
+      picker.query_changed_ticks = SDL_GetTicks();
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        picker.open = false;
+        return true;
+      } else if (event.key.key == SDLK_DOWN) {
+        if (picker.selected + 1 < picker.item_count) {
+          picker.selected++;
+        }
+        return true;
+      } else if (event.key.key == SDLK_UP) {
+        if (picker.selected > 0) {
+          picker.selected--;
+        }
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        picker.execute = true;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// The language server the symbol picker asks: the one for the file it was
+// opened on. Workspace search without such a file falls back to any server
+// already running, since workspace/symbol isn't about one file.
+static LspClient *SymbolPickerClient(RedactorWindow &window)
+{
+  auto &picker = window.symbol_picker;
+  if (!picker.source_path.empty()) {
+    if (LspClient *lsp = window.app->lsp_service->GetClient(picker.source_path)) return lsp;
+  }
+  if (picker.workspace && !window.app->lsp_service->_clients.empty()) {
+    return window.app->lsp_service->_clients.begin()->second.get();
+  }
+  return nullptr;
+}
+
+void RedactorWindow::OpenSymbolPicker(bool workspace)
+{
+  auto &picker = this->symbol_picker;
+  this->action_menu.open = false;
+  this->file_switcher.open = false;
+
+  picker.open = true;
+  picker.workspace = workspace;
+  picker.selected = 0;
+  picker.execute = false;
+  picker.search.buf.clear();
+  picker.search.cursor = 0;
+  picker.search.focused = true;
+  picker.symbols.clear();
+  picker.sent_query.clear();
+  picker.loading = false;
+
+  auto *ed = this->GetEditor();
+  picker.source_path = (ed && ed->file_target.is_file) ? ed->file_target.filename : "";
+
+  LspClient *lsp = SymbolPickerClient(*this);
+  picker.has_server = lsp != nullptr;
+  if (!lsp) return;
+
+  if (workspace) {
+    lsp->SendReqWorkspaceSymbol({.query = ""});
+  } else {
+    lsp->SendReqDocumentSymbol({.text_document_uri = picker.source_path});
+  }
+  picker.loading = true;
+}
+
+// Called each frame after the LSP service has pumped its messages: takes
+// the picker's results and, for workspace search, re-queries once the
+// user has stopped typing for QUERY_DEBOUNCE_MS.
+void RedactorWindow::UpdateSymbolPicker()
+{
+  auto &picker = this->symbol_picker;
+  if (picker.pending_jump) {
+    LspSymbol symbol = std::move(*picker.pending_jump);
+    picker.pending_jump.reset();
+    this->GoToSymbol(symbol);
+  }
+  if (!picker.open || !picker.has_server) return;
+  LspClient *lsp = SymbolPickerClient(*this);
+  if (!lsp) return;
+
+  if (picker.workspace) {
+    if (lsp->workspace_symbols_available) {
+      lsp->workspace_symbols_available = false;
+      picker.symbols = std::move(lsp->workspace_symbols);
+      lsp->workspace_symbols.clear();
+      picker.loading = false;
+    }
+    if (picker.search.buf != picker.sent_query &&
+        SDL_GetTicks() - picker.query_changed_ticks >= SymbolPickerState::QUERY_DEBOUNCE_MS) {
+      picker.sent_query = picker.search.buf;
+      lsp->SendReqWorkspaceSymbol({.query = picker.sent_query});
+      picker.loading = true;
+    }
+  } else if (lsp->document_symbols_available && lsp->document_symbols_path == picker.source_path) {
+    lsp->document_symbols_available = false;
+    picker.symbols = std::move(lsp->document_symbols);
+    lsp->document_symbols.clear();
+    picker.loading = false;
+  }
+}
+
+void RedactorWindow::GoToSymbol(const LspSymbol &symbol)
+{
+  if (symbol.path.empty()) return;
+  this->PushNavLocation();
+  auto *ed = this->GetEditor();
+  if (!ed || ed->file_target.filename != symbol.path) {
+    TryOpenFile(*this, symbol.path);
+    ed = this->GetEditor();
+  }
+  if (!ed) return;
+
+  int line = (int)symbol.line;
+  int last_line = (int)ed->buffer.lines.size() - 1;
+  if (line > last_line) line = last_line;
+  if (line < 0) line = 0;
+  ed->cursor_a = { line, (int)symbol.column };
+  ed->cursor_b = ed->cursor_a;
+  ed->CenterScrollToCursor();
 }
 
 bool RedactorWindow::HandleFilePickerEvent(SDL_Event &event)

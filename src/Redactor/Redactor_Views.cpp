@@ -2434,6 +2434,130 @@ void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
   }
 }
 
+void PutSymbolPicker(RedactorWindow &window, UiBuilder &ui)
+{
+  auto &picker = window.symbol_picker;
+  if (!picker.open) return;
+
+  // Document symbols are fetched once and filtered here; workspace symbols
+  // are already filtered by the server for the query (UpdateSymbolPicker).
+  std::string query = picker.search.buf;
+  for (auto &c : query) c = std::tolower(c);
+  auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
+    if (query.empty()) return true;
+    size_t i = 0;
+    for (char c : text) {
+      if (std::tolower(c) == query[i]) {
+        i++;
+        if (i == query.size()) return true;
+      }
+    }
+    return false;
+  };
+
+  const size_t MAX_ROWS = 200;
+  std::vector<size_t> matching;
+  for (size_t i = 0; i < picker.symbols.size() && matching.size() < MAX_ROWS; i++) {
+    if (picker.workspace || fuzzy_match(query, picker.symbols[i].name)) {
+      matching.push_back(i);
+    }
+  }
+
+  std::string root_prefix = "";
+  if (window.file_tree.has_value()) {
+    root_prefix = window.file_tree->root_path;
+    if (!root_prefix.empty() && root_prefix.back() != '/' && root_prefix.back() != '\\') {
+      root_prefix += "/";
+    }
+  }
+
+  std::string status;
+  if (!picker.has_server) {
+    status = picker.workspace ? "No language server running" : "No language server for this file";
+  } else if (matching.empty()) {
+    status = picker.loading ? "Loading symbols..." : "No matching symbols";
+  }
+
+  auto [out_w, out_h] = window.sdl_renderer ? window.GetOutputSize() : OutputSize{1280, 720};
+  F32 max_allowed_h = (F32)(out_h / window.scale) * 0.70f;
+  const F32 row_h = 38.0f;
+  size_t row_count = 1 + (matching.empty() ? 1 : matching.size());
+  F32 menu_h = Math::Min((F32)row_count * row_h, max_allowed_h);
+  if (menu_h < row_h) menu_h = row_h;
+
+  ActionMenu menu(ui, 600.0f, menu_h);
+  bool exec_trigger = picker.execute;
+  picker.execute = false;
+  bool any_hovered = false;
+  std::optional<LspSymbol> chosen;
+
+  picker.search.Render(ui, picker.workspace ? "# Search symbols in workspace..." : "@ Search symbols in file...", true);
+
+  if (!status.empty()) {
+    ui.BeginRow();
+    ui.SetID("symbol_picker_status");
+    ui.SetPadding(10, 10);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.MediaText("font.ui", status, 0x888888FF);
+    ui.End();
+  }
+
+  for (IZ row = 0; row < (IZ)matching.size(); row++) {
+    const LspSymbol &sym = picker.symbols[matching[row]];
+    bool is_sel = (row == picker.selected);
+
+    std::string name = (picker.workspace || !query.empty()) ? sym.name : std::string(sym.depth * 2, ' ') + sym.name;
+    std::string info = LspSymbolKindName(sym.kind);
+    if (picker.workspace) {
+      if (!sym.container.empty()) info += "  " + sym.container;
+      // Relative to the open folder when inside it; otherwise (system
+      // headers, no folder open) just the file name, so the long absolute
+      // path doesn't push the useful part out of the row.
+      std::string rel_path;
+      if (!root_prefix.empty() && sym.path.rfind(root_prefix, 0) == 0) {
+        rel_path = sym.path.substr(root_prefix.size());
+      } else {
+        rel_path = FS::GetFileName(sym.path);
+      }
+      info += "  " + rel_path + ":" + std::to_string(sym.line + 1);
+    } else {
+      const std::string &extra = !sym.detail.empty() ? sym.detail : sym.container;
+      if (!extra.empty()) info += "  " + extra;
+      info += "  :" + std::to_string(sym.line + 1);
+    }
+
+    ui.BeginRow();
+    ui.SetID(row);
+    ui.SetPadding(10, 10);
+    ui.SetBorder(0, 0x444444FF, 0, 0);
+    ui.SetAlign(0.0, 0.5);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    bool hovered = ui.IsHovered();
+    ui.SetPointerCursor();
+    ui.SetColor((is_sel || hovered) ? 0x555555FF : 0x333333FF);
+    ui.MediaText("font.ui", name, 0xFFFFFFFF);
+    ui.InsertGap(12, 12);
+    ui.MediaText("font.ui.small", info, 0x999999FF);
+    if (ui.IsClicked() || (is_sel && exec_trigger)) {
+      chosen = sym;
+    }
+    ui.End();
+    if (hovered) any_hovered = true;
+  }
+
+  IZ count = (IZ)matching.size();
+  if (picker.selected >= count) {
+    picker.selected = count > 0 ? count - 1 : 0;
+  }
+
+  picker.open = menu.open && !chosen.has_value();
+  picker.hovered = any_hovered;
+  picker.item_count = count;
+  if (chosen) {
+    picker.pending_jump = std::move(chosen);
+  }
+}
+
 void PutLspModals(RedactorWindow &window, UiBuilder &ui)
 {
   if (window.lsp_rename.open) {
