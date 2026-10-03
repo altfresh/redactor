@@ -337,3 +337,37 @@ void test_terminal_in_buffer_search_and_exit()
   assert(std::string(banner).find("exit code 127") != std::string::npos);
 }
 REGISTER_TEST(test_terminal_in_buffer_search_and_exit);
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include "Terminal/Teletype.hpp"
+#include <chrono>
+#include <future>
+#include <thread>
+
+// Destroying a terminal whose child has output nobody read used to hang
+// forever on macOS: the child blocks in exit until the output drains, and
+// the master was only closed after waiting for it (#155). Destroy on a
+// worker thread so a regression fails the deadline instead of hanging the run.
+void test_teletype_teardown_with_unread_output()
+{
+  const char *scripts[] = {
+    "echo unread; sleep 100",                   // exits on SIGHUP
+    "trap '' HUP TERM; echo unread; sleep 100", // needs SIGKILL
+  };
+  for (const char *script : scripts) {
+    auto tty = std::make_unique<Teletype>(std::vector<std::string>{"/bin/sh", "-c", script}, "", 80, 25);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // let it write; never Read()
+
+    auto start = std::chrono::steady_clock::now();
+    auto done = std::async(std::launch::async, [&tty] { tty.reset(); });
+    bool finished = done.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    if (!finished) {
+      fprintf(stderr, "Teletype teardown hung with unread output: %s\n", script);
+      std::abort();  // the worker is stuck; there's no clean way to join it
+    }
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    assert(ms < 2000);
+  }
+}
+REGISTER_TEST(test_teletype_teardown_with_unread_output);
+#endif

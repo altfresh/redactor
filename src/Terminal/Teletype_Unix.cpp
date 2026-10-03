@@ -86,28 +86,38 @@ struct TeletypeImpl
     Spawn();
   }
 
+  // Polls for the child to exit for up to tries * 2ms.
+  auto Reap(int tries) -> bool
+  {
+    int status = 0;
+    for (int i = 0; i < tries; i++) {
+      if (waitpid(child_pid, &status, WNOHANG) == child_pid) {
+        child_pid = -1;
+        return true;
+      }
+      usleep(2000);
+    }
+    return false;
+  }
+
   ~TeletypeImpl()
   {
-    if (child_pid > 0) {
-      kill(-child_pid, SIGHUP);
-      kill(-child_pid, SIGTERM);
-      int status = 0;
-      for (int i = 0; i < 10; i++) {
-        if (waitpid(child_pid, &status, WNOHANG) == child_pid) {
-          child_pid = -1;
-          break;
-        }
-        usleep(2000);
-      }
-      if (child_pid > 0) {
-        kill(-child_pid, SIGKILL);
-        waitpid(child_pid, &status, 0);
-        child_pid = -1;
-      }
-    }
+    // Close the master before waiting: on macOS a child with output nobody
+    // has read yet blocks in exit until it drains, even after SIGKILL, so
+    // waiting with the master open could hang forever (#155).
     if (master_fd >= 0) {
       close(master_fd);
       master_fd = -1;
+    }
+    if (child_pid > 0) {
+      kill(-child_pid, SIGHUP);
+      kill(-child_pid, SIGTERM);
+      if (!Reap(10)) {
+        kill(-child_pid, SIGKILL);
+        kill(child_pid, SIGKILL);
+        // Bounded: leaving a zombie behind beats hanging the editor.
+        Reap(250);
+      }
     }
   }
 
@@ -136,6 +146,7 @@ struct TeletypeImpl
       pid_t res = waitpid(child_pid, &status, WNOHANG);
       if (res > 0) {
         process_exited = true;
+        child_pid = -1;  // reaped: the pid may be reused, so never signal it again
         if (WIFEXITED(status)) {
           exit_code = WEXITSTATUS(status);
         } else if (WIFSIGNALED(status)) {
