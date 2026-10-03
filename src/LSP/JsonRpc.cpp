@@ -434,6 +434,20 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
 
     if (obj.HasKey("error")) {
       req.error = cJSON_GetObjectItemCaseSensitive(obj.root, "error");
+      // An error answers a request too: resolve its id like a result so the
+      // caller knows which request failed (and the id doesn't stay pending
+      // forever). id can be null, e.g. for a parse error.
+      cJSON *id_item = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
+      if (id_item && cJSON_IsNumber(id_item)) {
+        UZ id = (UZ)id_item->valuedouble;
+        auto removed = std::find_if(this->ids.begin(), this->ids.end(),
+          [id](const JsonRpcId &rpc_id) { return rpc_id.id == id; });
+        if (removed != this->ids.end()) {
+          req.kind = JsonRpcMsg::Kind::RESPONSE;
+          req.method = removed->method;
+          this->ids.erase(removed);
+        }
+      }
     } else if (obj.HasKey("method")) {
       req.kind = JsonRpcMsg::Kind::NOTIFICATION;
       obj.Key("method").GetString(req.method);

@@ -639,3 +639,83 @@ void test_lsp_normalize_path_percent_encoding()
   }
 }
 REGISTER_TEST(test_lsp_normalize_path_percent_encoding);
+
+void test_lsp_document_symbols()
+{
+  // 1. Hierarchical DocumentSymbol[]: flattened pre-order, selectionRange
+  //    wins over range, the parent's name becomes the container.
+  const char *hier_json = "["
+    "{\"name\":\"Foo\",\"kind\":5,\"detail\":\"class Foo\","
+     "\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":9,\"character\":1}},"
+     "\"selectionRange\":{\"start\":{\"line\":2,\"character\":6},\"end\":{\"line\":2,\"character\":9}},"
+     "\"children\":["
+       "{\"name\":\"bar\",\"kind\":6,"
+        "\"range\":{\"start\":{\"line\":4,\"character\":2},\"end\":{\"line\":4,\"character\":20}},"
+        "\"selectionRange\":{\"start\":{\"line\":4,\"character\":7},\"end\":{\"line\":4,\"character\":10}}}"
+     "]},"
+    "{\"name\":\"main\",\"kind\":12,"
+     "\"range\":{\"start\":{\"line\":11,\"character\":0},\"end\":{\"line\":13,\"character\":1}},"
+     "\"selectionRange\":{\"start\":{\"line\":11,\"character\":4},\"end\":{\"line\":11,\"character\":8}}}"
+  "]";
+  cJSON *hier = cJSON_Parse(hier_json);
+  assert(hier);
+  auto syms = LspParseDocumentSymbols(hier, "/proj/a.cpp");
+  cJSON_Delete(hier);
+  assert(syms.size() == 3);
+  assert(syms[0].name == "Foo" && syms[0].kind == 5 && syms[0].detail == "class Foo");
+  assert(syms[0].line == 2 && syms[0].column == 6 && syms[0].depth == 0);
+  assert(syms[0].container.empty() && syms[0].path == "/proj/a.cpp");
+  assert(syms[1].name == "bar" && syms[1].container == "Foo" && syms[1].depth == 1);
+  assert(syms[1].line == 4 && syms[1].column == 7);
+  assert(syms[2].name == "main" && syms[2].depth == 0 && syms[2].container.empty());
+  assert(std::string(LspSymbolKindName(syms[2].kind)) == "Function");
+
+  // 2. Flat SymbolInformation[]: location.uri / range.start, containerName.
+  const char *flat_json = "["
+    "{\"name\":\"helper\",\"kind\":12,\"containerName\":\"util\","
+     "\"location\":{\"uri\":\"file:///proj/b.cpp\",\"range\":{\"start\":{\"line\":7,\"character\":3},\"end\":{\"line\":7,\"character\":9}}}},"
+    "{\"name\":\"\",\"kind\":13,\"location\":{\"uri\":\"file:///proj/b.cpp\"}}"
+  "]";
+  cJSON *flat = cJSON_Parse(flat_json);
+  auto flat_syms = LspParseDocumentSymbols(flat, "/proj/b.cpp");
+  cJSON_Delete(flat);
+  assert(flat_syms.size() == 1); // nameless entry skipped
+  assert(flat_syms[0].name == "helper" && flat_syms[0].container == "util");
+  assert(flat_syms[0].path == "/proj/b.cpp" && flat_syms[0].line == 7 && flat_syms[0].column == 3);
+
+  // 3. null / non-array results (e.g. an error response) give no symbols.
+  assert(LspParseDocumentSymbols(nullptr, "/proj/a.cpp").empty());
+  cJSON *null_item = cJSON_CreateNull();
+  assert(LspParseDocumentSymbols(null_item, "/proj/a.cpp").empty());
+  cJSON_Delete(null_item);
+
+  // 4. Kind names: 1-based, out of range is "".
+  assert(std::string(LspSymbolKindName(1)) == "File");
+  assert(std::string(LspSymbolKindName(26)) == "TypeParameter");
+  assert(std::string(LspSymbolKindName(0)).empty());
+  assert(std::string(LspSymbolKindName(27)).empty());
+}
+REGISTER_TEST(test_lsp_document_symbols);
+
+void test_lsp_workspace_symbols()
+{
+  const char *json = "["
+    "{\"name\":\"Editor\",\"kind\":23,\"containerName\":\"\","
+     "\"location\":{\"uri\":\"file:///proj/src/Editor%20Core.hpp\",\"range\":{\"start\":{\"line\":20,\"character\":7},\"end\":{\"line\":20,\"character\":13}}}},"
+    // WorkspaceSymbol (LSP 3.17) whose location has no range: line 0.
+    "{\"name\":\"Run\",\"kind\":12,\"location\":{\"uri\":\"file:///proj/main.cpp\"}},"
+    // No location at all: unusable, dropped.
+    "{\"name\":\"Ghost\",\"kind\":12}"
+  "]";
+  cJSON *parsed = cJSON_Parse(json);
+  auto syms = LspParseWorkspaceSymbols(parsed);
+  cJSON_Delete(parsed);
+  assert(syms.size() == 2);
+  assert(syms[0].name == "Editor" && syms[0].kind == 23);
+  assert(syms[0].path == "/proj/src/Editor Core.hpp"); // percent-decoded
+  assert(syms[0].line == 20 && syms[0].column == 7);
+  assert(syms[1].name == "Run" && syms[1].path == "/proj/main.cpp" && syms[1].line == 0);
+
+  assert(LspParseWorkspaceSymbols(nullptr).empty());
+}
+REGISTER_TEST(test_lsp_workspace_symbols);

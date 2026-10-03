@@ -196,6 +196,40 @@ struct LspClientMsgReqSignatureHelp
   bool is_retrigger = false;
 };
 
+struct LspClientMsgReqDocumentSymbol
+{
+  std::string_view text_document_uri;
+};
+
+struct LspClientMsgReqWorkspaceSymbol
+{
+  std::string_view query;
+};
+
+// One entry of a textDocument/documentSymbol or workspace/symbol response,
+// flattened: a hierarchical DocumentSymbol tree becomes a pre-order list
+// with depth and the parent's name as container.
+struct LspSymbol
+{
+  std::string name;
+  std::string detail;    // DocumentSymbol.detail (e.g. a signature); may be empty
+  std::string container; // parent symbol's name, or SymbolInformation.containerName
+  int kind = 0;          // LSP SymbolKind, 1-based
+  std::string path;
+  I64 line = 0;          // selectionRange start (DocumentSymbol) or location.range start
+  I64 column = 0;
+  int depth = 0;
+};
+
+// "Class", "Function", ... for an LSP SymbolKind; "" if out of range.
+auto LspSymbolKindName(int kind) -> const char*;
+// Parse a documentSymbol result: DocumentSymbol[] (hierarchical) or
+// SymbolInformation[] (flat). path is used for DocumentSymbols, which carry
+// no uri of their own.
+auto LspParseDocumentSymbols(cJSON *result, std::string_view path) -> std::vector<LspSymbol>;
+// Parse a workspace/symbol result: SymbolInformation[] or WorkspaceSymbol[].
+auto LspParseWorkspaceSymbols(cJSON *result) -> std::vector<LspSymbol>;
+
 struct LspDefinitionResult
 {
   std::string path;
@@ -237,6 +271,11 @@ struct LspClient
   bool formatting_available = false;
   std::optional<LspSignatureHelp> signature_help;
   bool signature_help_available = false;
+  std::vector<LspSymbol> document_symbols;
+  bool document_symbols_available = false;
+  std::string document_symbols_path; // the file document_symbols belong to
+  std::vector<LspSymbol> workspace_symbols;
+  bool workspace_symbols_available = false;
 
   std::string language_id;
   UZ file_version = 0;
@@ -265,4 +304,6 @@ struct LspClient
   auto SendReqFormatting(const LspClientMsgReqFormatting &msg) -> void;
   auto SendReqHover(const LspClientMsgReqHover &msg) -> void;
   auto SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg) -> void;
+  auto SendReqDocumentSymbol(const LspClientMsgReqDocumentSymbol &msg) -> void;
+  auto SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg) -> void;
 };

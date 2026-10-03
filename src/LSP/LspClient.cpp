@@ -190,6 +190,122 @@ static inline LspWorkspaceEdit _ParseWorkspaceEdit(cJSON *ws_obj)
   return ws_edit;
 }
 
+static const char *_SYMBOL_KINDS[] = {
+  "File", "Module", "Namespace", "Package", "Class", "Method", "Property",
+  "Field", "Constructor", "Enum", "Interface", "Function", "Variable",
+  "Constant", "String", "Number", "Boolean", "Array", "Object", "Key", "Null",
+  "EnumMember", "Struct", "Event", "Operator", "TypeParameter", NULL
+};
+static constexpr int _SYMBOL_KIND_COUNT = (int)(sizeof(_SYMBOL_KINDS) / sizeof(_SYMBOL_KINDS[0])) - 1;
+
+auto LspSymbolKindName(int kind) -> const char*
+{
+  if (kind < 1 || kind > _SYMBOL_KIND_COUNT) return "";
+  return _SYMBOL_KINDS[kind - 1];
+}
+
+// Reads range.start into line/column; leaves them untouched if absent.
+static inline void _ParseRangeStart(cJSON *range, I64 &line, I64 &column)
+{
+  if (!range || !cJSON_IsObject(range)) return;
+  cJSON *start = cJSON_GetObjectItem(range, "start");
+  if (!start || !cJSON_IsObject(start)) return;
+  cJSON *l = cJSON_GetObjectItem(start, "line");
+  cJSON *c = cJSON_GetObjectItem(start, "character");
+  if (l && cJSON_IsNumber(l)) line = l->valueint;
+  if (c && cJSON_IsNumber(c)) column = c->valueint;
+}
+
+static inline std::string _GetString(cJSON *obj, const char *key)
+{
+  cJSON *item = cJSON_GetObjectItem(obj, key);
+  if (item && cJSON_IsString(item)) return cJSON_GetStringValue(item);
+  return "";
+}
+
+// SymbolInformation / WorkspaceSymbol: { name, kind, containerName?, location: { uri, range? } }
+static inline bool _ParseSymbolInformation(cJSON *item, LspSymbol &sym)
+{
+  sym.name = _GetString(item, "name");
+  if (sym.name.empty()) return false;
+  cJSON *kind = cJSON_GetObjectItem(item, "kind");
+  if (kind && cJSON_IsNumber(kind)) sym.kind = kind->valueint;
+  sym.container = _GetString(item, "containerName");
+  cJSON *location = cJSON_GetObjectItem(item, "location");
+  if (location && cJSON_IsObject(location)) {
+    std::string uri = _GetString(location, "uri");
+    if (!uri.empty()) sym.path = UriToPath(uri);
+    _ParseRangeStart(cJSON_GetObjectItem(location, "range"), sym.line, sym.column);
+  }
+  return true;
+}
+
+static void _FlattenDocumentSymbols(cJSON *arr, std::string_view path, const std::string &container,
+                                    int depth, std::vector<LspSymbol> &out)
+{
+  for (cJSON *it = arr->child; it; it = it->next) {
+    if (!cJSON_IsObject(it)) continue;
+    LspSymbol sym;
+    sym.name = _GetString(it, "name");
+    if (sym.name.empty()) continue;
+    sym.detail = _GetString(it, "detail");
+    cJSON *kind = cJSON_GetObjectItem(it, "kind");
+    if (kind && cJSON_IsNumber(kind)) sym.kind = kind->valueint;
+    sym.container = container;
+    sym.path = std::string(path);
+    sym.depth = depth;
+    // selectionRange is the name itself; range covers the whole body
+    // (including leading comments), so it's only the fallback.
+    _ParseRangeStart(cJSON_GetObjectItem(it, "range"), sym.line, sym.column);
+    _ParseRangeStart(cJSON_GetObjectItem(it, "selectionRange"), sym.line, sym.column);
+    std::string name = sym.name;
+    out.push_back(std::move(sym));
+
+    cJSON *children = cJSON_GetObjectItem(it, "children");
+    if (children && cJSON_IsArray(children)) {
+      _FlattenDocumentSymbols(children, path, name, depth + 1, out);
+    }
+  }
+}
+
+auto LspParseDocumentSymbols(cJSON *result, std::string_view path) -> std::vector<LspSymbol>
+{
+  std::vector<LspSymbol> symbols;
+  if (!result || !cJSON_IsArray(result)) return symbols;
+
+  // The two shapes can't be mixed within one response, so the first
+  // element decides: SymbolInformation has a location, DocumentSymbol a
+  // selectionRange.
+  cJSON *first = result->child;
+  if (first && cJSON_IsObject(first) && cJSON_GetObjectItem(first, "location")) {
+    for (cJSON *it = result->child; it; it = it->next) {
+      if (!cJSON_IsObject(it)) continue;
+      LspSymbol sym;
+      if (_ParseSymbolInformation(it, sym)) {
+        if (sym.path.empty()) sym.path = std::string(path);
+        symbols.push_back(std::move(sym));
+      }
+    }
+  } else {
+    _FlattenDocumentSymbols(result, path, "", 0, symbols);
+  }
+  return symbols;
+}
+
+auto LspParseWorkspaceSymbols(cJSON *result) -> std::vector<LspSymbol>
+{
+  std::vector<LspSymbol> symbols;
+  if (!result || !cJSON_IsArray(result)) return symbols;
+  for (cJSON *it = result->child; it; it = it->next) {
+    if (!cJSON_IsObject(it)) continue;
+    LspSymbol sym;
+    if (_ParseSymbolInformation(it, sym) && !sym.path.empty()) {
+      symbols.push_back(std::move(sym));
+    }
+  }
+  return symbols;
+}
+
 static inline
 void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 {
@@ -599,6 +715,14 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
       }
     }
     _LSPAt().Info("LSP signatureHelp count: %zu", client.signature_help.has_value() ? client.signature_help->signatures.size() : 0);
+  } else if (rpc_msg.method == "textDocument/documentSymbol") {
+    client.document_symbols = LspParseDocumentSymbols(rpc_msg.params, client.document_symbols_path);
+    client.document_symbols_available = true;
+    _LSPAt().Info("LSP document symbols count: %zu", client.document_symbols.size());
+  } else if (rpc_msg.method == "workspace/symbol") {
+    client.workspace_symbols = LspParseWorkspaceSymbols(rpc_msg.params);
+    client.workspace_symbols_available = true;
+    _LSPAt().Info("LSP workspace symbols count: %zu", client.workspace_symbols.size());
   }
 }
 
@@ -857,6 +981,35 @@ auto LspClient::SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg) ->
   this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/signatureHelp", writer);
 }
 
+auto LspClient::SendReqDocumentSymbol(const LspClientMsgReqDocumentSymbol &msg) -> void
+{
+  this->document_symbols.clear();
+  this->document_symbols_available = false;
+  this->document_symbols_path = std::string(msg.text_document_uri);
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
+    writer.EndObject();
+  writer.EndObject();
+
+  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/documentSymbol", writer);
+}
+
+auto LspClient::SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg) -> void
+{
+  this->workspace_symbols.clear();
+  this->workspace_symbols_available = false;
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("query").String(msg.query);
+  writer.EndObject();
+
+  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "workspace/symbol", writer);
+}
+
 LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
 {
   _LSPAt().Info("LSP: Initializing LSP client");
@@ -922,6 +1075,29 @@ LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
         writer.Key("formatting").BeginObject();
           writer.Key("dynamicRegistration").Bool(false);
         writer.EndObject();
+        writer.Key("documentSymbol").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+          writer.Key("hierarchicalDocumentSymbolSupport").Bool(true);
+          writer.Key("symbolKind").BeginObject();
+            writer.Key("valueSet").BeginArray();
+              for (int i = 1; i <= _SYMBOL_KIND_COUNT; i++) {
+                writer.Number(i);
+              }
+            writer.EndArray();
+          writer.EndObject();
+        writer.EndObject();
+      writer.EndObject();
+      writer.Key("workspace").BeginObject();
+        writer.Key("symbol").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+          writer.Key("symbolKind").BeginObject();
+            writer.Key("valueSet").BeginArray();
+              for (int i = 1; i <= _SYMBOL_KIND_COUNT; i++) {
+                writer.Number(i);
+              }
+            writer.EndArray();
+          writer.EndObject();
+        writer.EndObject();
       writer.EndObject();
     writer.EndObject();
   writer.EndObject();
@@ -945,7 +1121,13 @@ auto LspClient::Update() -> void
 
     if (rpc_msg.error != nullptr) {
       cJSON *msg = cJSON_GetObjectItem(rpc_msg.error, "message");
-      _LSPAt().Error("LSP: Received error: %s", cJSON_GetStringValue(msg));
+      _LSPAt().Error("LSP: Received error for %s: %s", rpc_msg.method.c_str(), cJSON_GetStringValue(msg));
+      // The symbol pickers wait on these; answer with an empty list rather
+      // than leave them loading forever (e.g. a server without the feature).
+      if (rpc_msg.method == "textDocument/documentSymbol" || rpc_msg.method == "workspace/symbol") {
+        rpc_msg.params = nullptr;
+        HandleMethod(*this, rpc_msg);
+      }
     } else {
       HandleMethod(*this, rpc_msg);
     }
