@@ -1,8 +1,11 @@
 # Redactor -- Features & Release Readiness
 
-> **Version**: Pre-release (v1.0.0-rc1)
-> **Last updated**: October 2026
-> **Target**: IDE Demo Release (Q4 2026)
+> **Version**: 0.12.0 in `doc/Changelog.MD` (CMake project version 1.0.0)
+> **Last audited against the code**: October 2026
+
+This document describes what the code does today. Each entry was checked
+against the source, not against older docs. When something here disagrees
+with the code, the code wins -- please fix the doc.
 
 ---
 
@@ -10,9 +13,9 @@
 
 1. [Project Overview](#1-project-overview)
 2. [Implemented Features](#2-implemented-features)
-3. [Partial / Work-in-Progress Features](#3-partial--work-in-progress-features)
-4. [Requirements Before Release](#4-requirements-before-release)
-5. [Uncertainties & Open Questions](#5-uncertainties--open-questions)
+3. [Partial Features & Known Gaps](#3-partial-features--known-gaps)
+4. [Release Readiness](#4-release-readiness)
+5. [Open Questions](#5-open-questions)
 6. [Technical Debt](#6-technical-debt)
 
 ---
@@ -20,14 +23,19 @@
 ## 1. Project Overview
 
 Redactor is a cross-platform text editor written in C++20 using SDL3. It targets
-macOS, Linux, Windows, and WebAssembly (Emscripten). The project uses a custom
-immediate-mode UI framework, Tree-sitter for syntax highlighting, a built-in LSP
-client, and an integrated terminal emulator.
+macOS, Linux, Windows, and WebAssembly (Emscripten). It has a custom
+immediate-mode UI, Tree-sitter highlighting, an LSP client, a DAP debugger
+client, an integrated terminal emulator, git integration, and plugins written
+in Umka (or compiled to WebAssembly).
 
-**Tech stack**: C++20, CMake 3.29+, SDL3/SDL3_ttf/SDL3_image, Tree-sitter,
-wasm3, cJSON, toml-c, xdiff.
+**Tech stack**: C++20, CMake 3.30+, SDL3/SDL3_ttf/SDL3_image, Tree-sitter,
+Umka, wasm3, cJSON, toml-c, xdiff, md4c, SQLite, IXWebSocket, and optionally
+ONNX Runtime (`REDACTOR_ENABLE_ONNX`).
 
-**Codebase size**: ~121 source files, ~10,500 lines of C++ in `src/`.
+**Codebase size**: ~220 source files, ~40,000 lines of C++ in `src/`
+(excluding `vendored/`).
+
+For how the pieces fit together, see `doc/architecture.md`.
 
 ---
 
@@ -35,369 +43,290 @@ wasm3, cJSON, toml-c, xdiff.
 
 ### 2.1 Core Text Editing
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| Line-based text buffer (insert, remove, cursor nav) | Complete | `src/TextEngine/Buffer.cpp` |
-| Full UTF-8 support | Complete | `src/Basics/Utf8.hpp` |
-| Text selection (shift+arrow, mouse drag) | Complete | `src/TextEngine/Editor.cpp` |
-| Clipboard copy/cut/paste (SDL3 clipboard) | Complete | `src/TextEngine/Editor.cpp` |
-| Word/paragraph navigation (Ctrl+Arrow, Ctrl+Up/Down) | Complete | `src/TextEngine/Editor.cpp` |
-| Line move up/down (Alt+Up/Down) | Complete | `src/TextEngine/Editor.cpp` |
-| Undo (Ctrl+Z) with batch grouping | Complete | `src/TextEngine/TxtActionLog.cpp` |
-| Tab handling (auto-detects spaces vs tabs) | Complete | `src/TextEngine/Editor.cpp` |
-| Binary file detection and rejection | Complete | `src/TextEngine/DocDetect.cpp` |
-| Document type detection (line endings, indent style) | Complete | `src/TextEngine/DocDetect.cpp` |
-| Line ending normalization on read/write | Complete | `src/TextEngine/DocDetect.cpp` |
+| Feature | Key files |
+|---------|-----------|
+| Line-based text buffer, full UTF-8 | `src/TextEngine/Buffer.cpp`, `src/Basics/Utf8.hpp` |
+| Selection, clipboard, word/paragraph navigation, line move | `src/TextEngine/Editor.cpp` |
+| Undo **and redo** with batch grouping | `src/TextEngine/TxtActionLog.cpp` |
+| Multiple cursors | `src/TextEngine/Editor.cpp` |
+| Code folding | `src/TextEngine/FoldDetector.cpp` |
+| Word wrap (toggle + `word_wrap` setting) | `src/TextEngine/TextEngine.cpp` |
+| Auto-closing brackets/quotes (`auto_close_pairs`) | `src/TextEngine/Editor.cpp` |
+| Find and replace in the current file (Ctrl+F) | `src/Redactor/RedactorWindow.cpp` |
+| Vim mode | `src/TextEngine/VimEngine.cpp` |
+| Tab/space detection, line-ending detection and normalization, binary file rejection | `src/TextEngine/DocDetect.cpp` |
 
-### 2.2 File Management
+### 2.2 Files, Tabs & Windows
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| Multi-tab editor | Complete | `src/Redactor/TabView.cpp` |
-| Open file dialog (Ctrl+O, multi-select) | Complete | `src/Redactor/Redactor.cpp` |
-| New empty file (Ctrl+N) | Complete | `src/Redactor/Redactor.cpp` |
-| Save / Save As (Ctrl+S) | Complete | `src/Redactor/EditorController.cpp` |
-| Close tab with dirty-check popup (Ctrl+W) | Complete | `src/Redactor/Redactor.cpp` |
-| Duplicate file detection (focus existing tab) | Complete | `src/Redactor/Redactor.cpp` |
-| CLI argument for opening file or directory | Complete | `src/Boot/Boot_Redactor.cpp` |
+| Feature | Key files |
+|---------|-----------|
+| Tabs, open/save/save as, dirty-check on close | `src/Redactor/TabView.cpp`, `src/Redactor/EditorController.cpp` |
+| Native and built-in file/folder pickers | `src/Redactor/RegisterBuiltinCommands.cpp` |
+| Fuzzy file switcher (Ctrl+P) | `src/Redactor/RegisterBuiltinCommands.cpp` |
+| Command palette with filtering (Ctrl+Shift+P) | `src/Redactor/CommandRegistry.cpp` |
+| Split panes (right/down), drag tabs to reorder or split | `src/Redactor/DockTree.cpp`, `src/Redactor/RedactorWindow.cpp` |
+| Multiple windows; move a tab to a new/next window via commands | `src/Redactor/RedactorApp.cpp`, `src/Redactor/RedactorWindow.cpp` |
+| File tree: open, drag-and-drop move of files/folders | `src/Redactor/FileTree.cpp` |
+| Drop files onto the window to open them | `src/Redactor/RedactorWindow.cpp` |
+| Per-zone right-click context menus | `src/Redactor/ContextMenu.cpp` |
+| Crash recovery of unsaved buffers, session state | `src/Redactor/CrashRecovery.cpp` |
+| Home view, Settings view, Keybindings view | `src/Redactor/HomeView.cpp`, `src/Redactor/SettingsView.cpp`, `src/Redactor/KeybindingsView.cpp` |
 
-### 2.3 File Tree / Sidebar
+Dragging a tab *out of* its window (onto another window, or onto the desktop
+to spawn one) is not implemented -- see #118.
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| Recursive directory indexing | Complete | `src/Redactor/FileTree.cpp` |
-| Expand/collapse tree nodes | Complete | `src/Redactor/FileTree.cpp` |
-| Click-to-open files from tree | Complete | `src/Redactor/FileTree.cpp` |
-| Four sidebar views (File Tree, Doctor, Extensions, Shortcuts) | Complete | `src/Redactor/Redactor.cpp` |
-| Scrollable sidebar with clip overflow | Complete | `src/Redactor/Redactor.cpp` |
-| Open folder dialog when no project loaded | Complete | `src/Redactor/Redactor.cpp` |
+### 2.3 Rendering & Layout
 
-### 2.4 Text Rendering & Layout
+| Feature | Key files |
+|---------|-----------|
+| Gutter: line numbers, breakpoints, fold chevrons, diagnostics | `src/TextEngine/TextEngine.cpp` |
+| Minimap (with selections and conflict markers) | `src/TextEngine/Minimap.cpp` |
+| Smooth scrolling | `src/TextEngine/Editor.cpp` |
+| Editor font ligatures (toggle in Settings) | `src/Gfx/ResourcePack.cpp` |
+| Markdown tables drawn as aligned tables in the editor | `src/TextEngine/MdTableParser.cpp`, `src/TextEngine/TextEngine.cpp` |
+| CSV table view | `src/TextEngine/TableView.cpp` |
+| Status bar: save state, line ending, indent style, Ln/Col, vim mode | `src/Redactor/Redactor_Views.cpp` |
+| Borderless window, custom titlebar, hit-test drag/resize, UI zoom (Ctrl+= / Ctrl+-) | `src/Redactor/RedactorWindow.cpp` |
+| Custom immediate-mode UI, plus a declarative UI layer for plugins | `src/UI/Builder.cpp`, `src/UI/DeclarativeUi.cpp` |
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| Line number gutter | Complete | `src/TextEngine/TextEngine.cpp` |
-| Current-line highlighting | Complete | `src/TextEngine/TextEngine.cpp` |
-| Selection highlighting (single/multi-line) | Complete | `src/TextEngine/TextEngine.cpp` |
-| Smooth scroll animation | Complete | `src/TextEngine/TextEngine.cpp` |
-| Cursor-follows-viewport | Complete | `src/TextEngine/TextEngine.cpp` |
-| Diff-line styling (green/red/blue backgrounds) | Complete | `src/TextEngine/TextEngine.cpp` |
+### 2.4 Syntax Highlighting (Tree-sitter)
 
-### 2.5 Diff Viewer
+Grammars for C/C++, JavaScript/TypeScript, HTML, CSS, SCSS, Python, PHP, SQL,
+JSON, TOML, Astro, and Markdown (block and inline), with injections (e.g. CSS
+and JS inside HTML). Queries live under `extensions/treesitter/<lang>/`; the
+language table is in `src/Ext/Treesitter.cpp`. Edits are applied
+incrementally with `ts_tree_edit`; see §3.2 for the remaining cost.
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| Unified diff parsing | Complete | `src/TextEngine/Diff.cpp` |
-| Color-coded diff rendering (added/removed/context) | Complete | `src/TextEngine/DiffVis.cpp` |
-| Read-only mode for diff files | Complete | `src/TextEngine/Editor.cpp` |
-| Error reporting with line/column context | Complete | `src/TextEngine/Diff.cpp` |
+### 2.5 Language Server Protocol
 
-### 2.6 CSV Table View
+Servers are launched per file extension from a built-in table
+(`DefaultLspLaunches` in `src/LSP/LspService.cpp`): **clangd** for C/C++ and
+**vtsls** for JS/TS.
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| CSV parsing into grid | Complete | `src/TextEngine/TableView.cpp` |
-| Auto-sizing columns | Complete | `src/TextEngine/TableView.cpp` |
-| Drag-to-pan navigation | Complete | `src/TextEngine/TableView.cpp` |
-| Toggle between text and table view | Complete | `src/TextEngine/TableView.cpp` |
+Implemented requests: `didOpen`/`didChange`/`didClose`, `publishDiagnostics`,
+`completion` (popup with keyboard navigation and accept), `hover`,
+`signatureHelp`, `definition`, `declaration`, `implementation`,
+`typeDefinition`, `references`, `rename`, `codeAction`, `formatting`.
 
-### 2.7 Configuration System
+Diagnostics are underlined in the text and marked by severity in the gutter.
+The Doctor sidebar lists them as plain text (see §3.3), together with
+profiling stats and recent log messages.
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| TOML-based config (`redactor.toml`) | Complete | `src/Redactor/Config.cpp` |
-| UI scale, custom fonts | Complete | `src/Redactor/Config.cpp` |
-| Terminal command & colorscheme (16 ANSI colors) | Complete | `src/Redactor/Config.cpp` |
-| Editor colorscheme (syntax scopes, cursor, gutter, background) | Complete | `src/Redactor/Config.cpp` |
-| Debug log context filtering | Complete | `src/Redactor/Config.cpp` |
-| Validation with error reporting | Complete | `src/Redactor/Config.cpp` |
-| Live config reload on save | Complete | `src/Redactor/Redactor.cpp` |
+### 2.6 Debugger (DAP)
 
-### 2.8 UI System & Window Management
+Start/continue (F5), stop, restart, step over/into/out, pause, line
+breakpoints (F9), and a debugger sidebar. Adapters looked for: `lldb-dap`
+(and versioned/`lldb-vscode` names), `debugpy`, `dlv`, and `node`.
+Files: `src/DAP/DapClient.cpp`, `src/DAP/DapService.cpp`.
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| Custom immediate-mode UI framework | Complete | `src/UI/Builder.cpp`, `src/UI/Layout.cpp` |
-| Borderless window with custom titlebar | Complete | `src/Redactor/Redactor.cpp` |
-| Hit-test window dragging and edge resize | Complete | `src/Redactor/Redactor.cpp` |
-| Minimize/maximize/restore/close buttons | Complete | `src/Redactor/Redactor.cpp` |
-| UI zoom (Ctrl+= / Ctrl+-) | Complete | `src/Redactor/Redactor.cpp` |
-| Popup/dialog system (info, warning, error) | Complete | `src/Redactor/Popup.cpp` |
-| Status bar (line ending, indent style, cursor pos) | Complete | `src/Redactor/StatusBar.cpp` |
+### 2.7 Git
 
-### 2.9 Graphics & Rendering
+Source control sidebar: status, stage/unstage file, stage all, commit, revert
+file, create/switch branch, commit log, commit and file diffs, file history,
+blame. Implemented by shelling out to `git` (`src/Redactor/GitService.cpp`).
+Push, pull, fetch and stash are missing -- see #145.
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| SDL3 command-buffer renderer | Complete | `src/Gfx/Graphics.cpp` |
-| Resource pack (fonts, icon atlas) | Complete | `src/Gfx/ResourcePack.cpp` |
-| Screen cache / dirty-region detection | Complete | `src/Gfx/ScreenCache.cpp` |
-| VSync | Complete | `src/Gfx/Graphics.cpp` |
+### 2.8 Diffs, Merge Conflicts & Review
 
-### 2.10 Logging / Diagnostics
+| Feature | Key files |
+|---------|-----------|
+| Unified diff viewer (`.diff` files, file vs. disk, commit diffs) | `src/TextEngine/Diff.cpp`, `src/TextEngine/DiffVis.cpp` |
+| Merge conflict detection with gutter/minimap markers; accept current/incoming/both; next/previous change | `src/TextEngine/MergeConflict.cpp`, `src/TextEngine/ReviewHunks.cpp` |
+| 3-pane merge editor (Current \| Result \| Incoming) with per-hunk and accept-all actions | `src/TextEngine/MergeView.cpp`, `src/TextEngine/MergeAlign.cpp` |
+| Review Claude's proposed edits in a tab (same hunk model) | `src/TextEngine/ReviewHunks.cpp`, `src/Redactor/ClaudeBridge.cpp` |
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| Thread-safe logging (Info/Error/Warning/Fatal) | Complete | `src/Doctor/Doctor.cpp` |
-| Context-based log filtering | Complete | `src/Doctor/Doctor.cpp` |
-| Profiling helpers | Complete | `src/Doctor/Doctor.cpp` |
+### 2.9 Search
 
-### 2.11 Build System & CI
+- **Search in files** (Ctrl+Shift+F): native recursive search (no `grep`
+  subprocess), case-insensitive, skips binary files and symlinks
+  (`src/Redactor/SearchView.cpp`). No regex and no replace-in-files.
+- **Semantic code search** (from the command palette): SQLite FTS5 (BM25) combined with
+  vector similarity. Embeddings come from ONNX Runtime with
+  all-MiniLM-L6-v2 when the model is present under `models/`, otherwise from a
+  hashing fallback (`src/Redactor/EmbeddingEngine.cpp`,
+  `src/Redactor/ContextRetriever.cpp`). Embeddings are not persisted and
+  search is brute force -- see #110.
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| CMake cross-platform build | Complete | `CMakeLists.txt` |
-| Amalgam (unity) compilation units | Complete | `src/*/\_amalgam.cpp` |
-| GitHub Actions CI (Linux build) | Complete | `.github/workflows/build.yml` |
-| Git submodule dependency management | Complete | `.gitmodules` |
-| Linux dependency install script | Complete | `misc/get_deps.sh` |
+### 2.10 AI
 
-### 2.12 Internal Utilities
+- **Inline completions** (ghost text, accept whole or word by word) and
+  **edit selection with an instruction**, via `src/Redactor/LlmService.cpp`.
+  Providers: `ollama`, `anthropic`, and OpenAI-compatible chat endpoints,
+  configured under `[llm]` in `redactor.toml`.
+- **Claude Code IDE bridge**: send selection to Claude, receive and review
+  its edits (`src/Redactor/ClaudeBridge.cpp`).
 
-| Feature | Status | Key files |
-|---------|--------|-----------|
-| Arena/scratch allocator | Complete | `src/Basics/ScratchArena.cpp` |
-| String buffer / string builder | Complete | `src/Basics/StrBuf.cpp`, `src/Basics/StrBuilder.cpp` |
-| Thread-safe message queue | Complete | `src/Basics/MsgQue.cpp` |
-| Binary command buffer | Complete | `src/Basics/CmdBuf.cpp` |
-| FNV-64 hashing | Complete | `src/Basics/Fnv64.hpp` |
-| Filesystem utilities | Complete | `src/Basics/FS.cpp` |
+### 2.11 Integrated Terminal
+
+| Feature | Key files |
+|---------|-----------|
+| PTY on Unix (`openpty`), ConPTY on Windows | `src/Terminal/Teletype_Unix.cpp`, `src/Terminal/Teletype_Win32.cpp` |
+| VT parsing: cursor movement, erase, insert/delete lines and chars, scroll regions, alternate screen, cursor styles | `src/Terminal/VtWindow.cpp` |
+| Colors: 16, 256 and 24-bit RGB | `src/Terminal/VtWindow.cpp` |
+| Keys: arrows, F1-F12, Home/End/PgUp/PgDn, Ctrl/Alt/Shift combinations | `src/Terminal/TerminalKey.cpp` |
+| Mouse reporting (modes 1000/1002, SGR 1006), bracketed paste | `src/Terminal/TerminalUI.cpp` |
+| Scrollback (5,000 lines), selection, copy to clipboard, search, clickable URLs | `src/Terminal/TerminalUI.cpp` |
+| Terminal tabs with drag-to-reorder | `src/Redactor/RedactorWindow.cpp` |
+| Standalone mode: `redactor --terminal [dir]` | `src/Redactor/RedactorApp.cpp` |
+
+Configurable shell (`terminal_cmd`) and 16-color scheme in `redactor.toml`.
+
+### 2.12 SQLite Explorer
+
+Open a database, browse it, write and run queries in a SQL editor, query
+history, export results to CSV or JSON (`src/Redactor/SqliteView.cpp`).
+
+### 2.13 Extensions & Plugins
+
+- **Umka plugins** (`plugin.toml` + `.um` script) can register commands and
+  use `editor` and `ui` host modules (`src/Ext/UmkaHostApi.cpp`). Examples:
+  `extensions/comment-toggle`, `extensions/sort-lines`,
+  `extensions/vim-tutorial`. API reference: `docs/UMKA_PLUGIN_API.md`.
+- **WebAssembly plugins**: a plugin whose main script is a `.wasm` file runs
+  under wasm3 (`src/Ext/WasmRunner.cpp`). No example plugin ships yet.
+- Tree-sitter grammars and highlight queries are packaged as the
+  `extensions/treesitter` extension.
+- Extensions sidebar with a detail page that shows the extension's
+  `README.md` and an Activate/Deactivate button.
+
+### 2.14 Configuration
+
+`redactor.toml`, editable in the Settings view and reloaded live: UI scale,
+fonts, ligatures, theme (including light), editor and terminal color schemes,
+tab size, line numbers, minimap, word wrap, auto-close pairs, vim mode,
+keybinding preset (standard, sublime, emacs, vim), custom keybindings, LLM
+settings, and debug log filtering (`src/Redactor/Config.cpp`). See §3.1 for a
+gap in how keybindings are applied.
+
+### 2.15 Web Build & Server
+
+- **Web (Emscripten)**: runs in the browser with a preloaded virtual file
+  system seeded from `misc/web_workspace`, PNG assets decoded by the browser,
+  and an editor-only embed mode (`redactor.html?embed=<name>`). It powers the
+  live landing page. Terminal, LSP, DAP, git and AI requests are disabled in
+  the browser build.
+- **`redactor --serve`**: a WebSocket server exposing file system, git, LSP
+  and DAP to a client, with token auth (`src/Redactor/RedactorServer.cpp`,
+  design in `doc/server-prd.md`).
+
+### 2.16 Build, CI & Testing
+
+| Feature | Location |
+|---------|----------|
+| CMake build, unity (`_amalgam.cpp`) compilation units | `CMakeLists.txt` |
+| ~160 registered unit tests, including property-based fuzzing and a headless runner | `tests/` |
+| CI on Linux: build, tests under ASan/UBSan, GUI smoke test under xvfb, coverage report, benchmarks | `.github/workflows/tests.yml`, `.github/workflows/build.yml` |
+| Visual screenshot test | `.github/workflows/visual-test.yml` |
+| macOS and Windows build and test (manual trigger only) | `.github/workflows/platforms.yml` |
+| Linux dependency script | `misc/get_deps.sh` |
 
 ---
 
-## 3. Partial / Work-in-Progress Features
+## 3. Partial Features & Known Gaps
 
-### 3.1 Redo (NOT IMPLEMENTED)
+### 3.1 Custom keybindings are not used for key dispatch
 
-Undo exists (Ctrl+Z) but there is no redo. `TxtActionLog::Undo()` pops actions
-from the stack and they are discarded -- there is no redo stack. The README
-lists "Undo/Redo" as a feature, but only undo works.
+The Keybindings view lists every command with its default shortcut, and
+lets you record a custom one (saved to `[keybindings]` in `redactor.toml`).
+Keybinding presets are stored the same way. However, key handling in
+`RedactorWindow::Event` (`src/Redactor/RedactorWindow.cpp`) checks hard-coded
+key combinations and never consults `config.keybindings`, so custom bindings
+and presets have no effect on what a key press does. It also means a
+default shortcut shown in the view only works if the event handler happens
+to check for it -- for example, Semantic Code Search lists Ctrl+Shift+A, but
+nothing handles that key. The older
+`Shortcut`/`ShortcutView` registry is display-only as well. Tracked in #152.
 
-- **Files**: `src/TextEngine/TxtActionLog.cpp`
-- **Impact**: High -- redo is a basic editor expectation.
+### 3.2 Tree-sitter re-highlights the whole document on every edit
 
-### 3.2 Tree-Sitter Syntax Highlighting
+Incremental parsing is wired (`ts_tree_edit` then reparse with the old tree)
+and is cheap, but after it the highlight query runs over the whole tree and
+every line's highlight data is rebuilt. That accounts for most of the
+~17 ms per keystroke measured by the `treesitter_cpp_edit` benchmark on a
+4,000-line file. Highlighting only the changed ranges is tracked in #146.
+Edit points also pass character columns where tree-sitter expects bytes
+(#153).
 
-Working for C/C++ and Markdown. Other languages have incorrect mappings:
+### 3.3 LSP
 
-- **JS/TS**: Declared as `Language::JSTS` but uses the C++ parser and C++
-  highlight queries (`src/Ext/Treesitter.cpp:83-86`). Highlighting will be
-  wrong for JS/TS-specific syntax.
-- **HTML**: Uses the Markdown parser (`src/Ext/Treesitter.cpp:93`), which is
-  incorrect.
-- **Incremental parsing**: The `Edit` method has a `{/*TODO*/}` body
-  (`src/Ext/Treesitter.cpp`). Every edit triggers a full reparse of the buffer.
+- Only clangd and vtsls are configured, in a hard-coded table; there is no
+  setting to add other servers (Python, Go, Rust, ...).
+- Not implemented: `documentSymbol` / `workspace/symbol` (outline, go to
+  symbol -- in progress in #143), inlay hints and semantic tokens (#144).
+- The Doctor sidebar lists diagnostics as plain text: entries can't be
+  clicked to jump to the location and have no severity icons or colors.
+- Formatting exists as a command only; there is no format on save (#141).
+- The client keeps one result slot per request kind instead of matching
+  responses to requests by id, so a slow response can overwrite a newer one
+  (#147).
 
-**Impact**: Medium -- C/C++ users get correct highlighting, others do not.
+### 3.4 Search
 
-### 3.3 LSP Integration
+Search in files has no regex, case-sensitivity or whole-word options, no
+include/exclude globs, and no replace across files.
 
-Working for `clangd` (C/C++) and `vtsls` (TypeScript). Supports document
-lifecycle, incremental edits, diagnostics, and completion requests.
+### 3.5 Git
 
-**Implemented**:
-- `initialize`, `textDocument/didOpen`, `textDocument/didChange`,
-  `textDocument/didClose`, `textDocument/completion`,
-  `textDocument/publishDiagnostics`
+No push, pull, fetch, or stash, and no ahead/behind indicator (#145).
 
-**NOT implemented** (standard LSP capabilities):
-- `textDocument/hover`
-- `textDocument/definition` (go-to-definition)
-- `textDocument/references` (find references)
-- `textDocument/formatting`
-- `textDocument/rename`
-- `textDocument/signatureHelp`
-- `textDocument/codeAction`
+### 3.6 Terminal
 
-**Impact**: High -- go-to-definition alone is critical for an IDE demo.
+- No split terminals and no ligatures: cells are drawn one by one (#142).
+- Not handled: CSI `S`/`T` (scroll up/down) and DECCKM (`CSI ? 1 h`,
+  application cursor keys). Unhandled sequences are logged as warnings by
+  `src/Terminal/VtWindow.cpp`.
+- Mouse mode 1003 (any-motion tracking) is not handled; 1000/1002 are.
 
-### 3.4 Autocomplete Popup
+### 3.7 AI search
 
-LSP completions are fetched and displayed in a popup, but:
+Embeddings are recomputed on every startup and searched by brute force.
+Next steps (persisting embeddings in SQLite, then approximate nearest-neighbor
+search) are tracked in #110.
 
-- No keyboard navigation of suggestions.
-- No insertion on Tab/Enter/click.
-- No filtering as you type.
-- Display-only -- the popup shows labels but the user cannot accept a completion.
+### 3.8 Multi-window
 
-**Files**: `src/TextEngine/Editor.cpp`, `src/Redactor/Redactor.cpp`
-**Impact**: High -- autocomplete that cannot be accepted is non-functional.
+Moving a tab between windows works only through commands; dragging a tab out
+of a window does not (#118). Each window loads its own copy of fonts and
+icons (#121).
 
-### 3.5 Integrated Terminal
+### 3.9 Web build
 
-Functional for basic shell usage. See `doc/terminal-prd.md` for full tracking.
-
-**Working**:
-- PTY on Unix, ConPTY on Windows
-- VT100/ANSI escape parsing (cursor movement, erase, colors, cursor show/hide)
-- Extended key support (arrows, F1-F12, Home/End, Ctrl+key, Alt+key)
-- Mouse tracking, bracketed paste
-- Scrollback buffer (10,000 lines), mouse wheel scrolling
-- Configurable colorscheme, live config reload
-
-**Missing / incomplete**:
-- 8-bit and 24-bit color support
-- Copy selected text to clipboard
-- Terminal tabs / splits
-- [x] Terminal search
-- [x] Clickable URLs (implemented)
-- Some CSI `?` mode sequences unhandled (`VtWindow.cpp:208`)
-- Scrolling regions not implemented (`VtWindow.cpp:306`)
-
-**Impact**: Medium -- basic usage works; advanced terminal apps (tmux, vim) may
-have rendering issues.
-
-### 3.6 Diagnostics Viewer (Doctor Sidebar)
-
-Displays LSP diagnostic messages in the sidebar. **Fully implemented:**
-- Clickable navigation to the diagnostic location in the editor.
-- Inline error markers in the editor gutter and text.
-- Severity-based icons and color coding.
-
-**Files**: `src/Redactor/Redactor.cpp`, `src/LSP/LspClient.cpp`
-**Impact**: Medium -- diagnostics are visible but not actionable.
-
-### 3.7 Context Menu
-
-Right-click shows a menu with three actions: Save, Save As, Close. Noted as
-"work in progress" in the v0.10.0 changelog.
-
-**Files**: `src/Redactor/ContextMenu.cpp`
-**Impact**: Low -- functional but minimal.
-
-### 3.8 Action Menu (Command Palette)
-
-Ctrl+P opens a modal with Save, Save As, and Close. No search/filter input.
-Noted as "work in progress Ctrl+P like in vscode" in v0.10.0 changelog.
-
-**Files**: `src/Redactor/ActionMenu.cpp`
-**Impact**: Medium -- a command palette without search has limited value.
-
-### 3.9 Keyboard Shortcuts System
-
-Shortcuts are parsed and displayed in a sidebar view, but the system is
-**not used for actual key dispatch**. All key handling is done via direct SDL
-event checks in `Redactor::Event()`. The shortcut registry is informational only.
-
-**Files**: `src/Redactor/Shortcut.cpp`, `src/Redactor/ShortcutView.cpp`
-**Impact**: Low for users, medium for maintainability.
-
-### 3.10 Extension System
-
-A scaffold exists that discovers `extensions/` directories and parses
-`extension.toml` for the extension name. However:
-
-- No extension code is executed.
-- The WASM3 runtime is linked but never called from any source file.
-- No extension API is exposed.
-- The `extensions/treesitter/Main.cpp` file is empty.
-
-**Files**: `src/Ext/Extension.cpp`
-**Impact**: Low for release -- this is future work, not a current feature.
-
-### 3.11 WebAssembly (Emscripten) Build
-
-The web build now compiles successfully (as of March 2026) with Emscripten 5.0.4
-after fixes to CMakeLists.txt and platform guards. It produces `redactor.html`,
-`.js`, `.wasm`, and `.data` files.
-
-**What works**: All core text editing, rendering, UI, and tree-sitter code
-compiles and links. SDL3 and SDL3_ttf are provided via Emscripten ports.
-
-**What is disabled / stubbed**:
-- **Terminal**: Stubbed out (`Teletype_Web.cpp`). PTY/subprocess not available.
-- **LSP**: Process-based JSON-RPC thread is no-op. No language server support.
-- **File dialogs**: `SDL_ShowOpenFileDialog`, `SDL_ShowSaveFileDialog`,
-  `SDL_ShowOpenFolderDialog` are guarded out (not available in browser SDL3).
-- **SDL3_image**: No Emscripten port. Image loading falls back to `SDL_LoadBMP`,
-  so PNG icons will not load (assets are `.png`).
-
-**Runtime status**: Not tested in a browser. Compilation and linking succeed, but
-the application likely crashes or shows a blank screen at runtime due to
-missing PNG image support (icons) and potentially missing filesystem paths.
-
-**Files**: `CMakeLists.txt`, `src/Terminal/Teletype_Web.cpp`
-**Impact**: Low for desktop release, relevant for web strategy.
+The browser build has no terminal, LSP, DAP, git, or AI. `redactor --serve`
+exists to provide those over WebSocket, but connecting the web build to it has
+not been verified (see `doc/server-prd.md`).
 
 ---
 
-## 4. Requirements Before Release
+## 4. Release Readiness
 
-### 4.1 Critical (Must-have for IDE demo)
+The items the previous version of this doc listed as release blockers --
+redo, accepting completions, go-to-definition, JS/TS/HTML highlighting,
+diagnostics in the editor, find/replace, command palette search, hover, terminal
+copy and 24-bit color -- are all implemented.
 
-| # | Requirement | Current State |
-|---|-------------|---------------|
-| 1 | **Autocomplete must be functional** -- accept completions via keyboard/click | Fully implemented |
-| 2 | **Go-to-definition** (`textDocument/definition`) | Fully implemented (F12) |
-| 3 | **Redo** (Ctrl+Shift+Z / Ctrl+Y) | Fully implemented |
-| 4 | **Fix JS/TS/HTML syntax highlighting** -- use correct parsers | Fully implemented |
-| 5 | **Inline diagnostics** -- show errors in the editor, not just sidebar | Fully implemented |
-| 6 | **Tree-sitter incremental parsing** | Completed (Issue #111) |
+Remaining before a public release:
 
-### 4.2 Important (Expected for a credible demo)
-
-| # | Requirement | Current State |
-|---|-------------|---------------|
-| 7 | **Find / Find-and-replace** (Ctrl+F / Ctrl+H) | Fully implemented |
-| 8 | **Command palette with search** | Fully implemented (Ctrl+Shift+P) |
-| 9 | **Hover information** (`textDocument/hover`) | Fully implemented |
-| 10 | **Diagnostic navigation** -- click diagnostic to jump to location | Fully implemented |
-| 11 | **Terminal copy-to-clipboard** | Fully implemented |
-| 12 | **Terminal 8-bit/24-bit color** | Fully implemented |
-
-### 4.3 Recommended (Polish items)
-
-| # | Requirement | Current State |
-|---|-------------|---------------|
-| 13 | Fix `Buffer::GetRange` implementation | Self-described as "atrocious" |
-| 14 | CI on macOS and Windows (currently Linux only) | Only Ubuntu in GitHub Actions |
-| 15 | Automated testing | Over 90 tests implemented via custom runner |
-| 16 | Shortcut system used for actual dispatch | Currently decorative |
+| Item | Status |
+|------|--------|
+| Custom keybindings and presets actually applied (§3.1) | Not started (#152) |
+| macOS/Windows CI running automatically | Manual only (#149) |
+| Symbol navigation (§3.3) | In progress (#143) |
+| More language servers, or a setting to add them (§3.3) | Not started |
 
 ---
 
-## 5. Uncertainties & Open Questions
+## 5. Open Questions
 
-### Build & Platform
-
-- **[RESOLVED/PARTIAL] The Emscripten/web build compiles and links successfully**
-  after fixes (March 2026). However, it has NOT been tested in a browser.
-  PNG image loading is broken (SDL3_image has no Emscripten port; BMP fallback
-  is used but assets are PNG). Terminal, LSP, and file dialogs are stubbed out.
-  No CI validates the web build.
-
-- **[UNCERTAIN] Does the Windows build work end-to-end?**
-  ConPTY terminal code exists, Windows batch scripts exist, but CI only
-  tests Linux. The README requires "developer mode" on Windows for symlinks,
-  suggesting it has been tested, but there is no automated verification.
-
-- **[UNCERTAIN] Does the macOS build work reliably?**
-  The changelog mentions a macOS build fix by @Matoo125 (v0.6.0), but CI
-  does not test macOS. The current state is unknown.
-
-### Features
-
-- **[UNCERTAIN] Is the LSP auto-restart reliable?**
-  The code restarts the LSP thread on crash, but the conditions under which
-  this triggers and whether it causes data loss are unclear.
-
-- **[UNCERTAIN] What happens with large files?**
-  Tree-sitter incremental parsing is fully functional, benchmarking at ~42k lines/sec.
-
-- **[UNCERTAIN] Is the AI feature planned for the demo release?**
-  The README vision lists "Redactor AI: implement AI features @Matoo125" as a
-  current workstream. No AI code exists in the codebase. It is unclear whether
-  this is expected for the IDE demo or is a separate future milestone.
-
-- **[RESOLVED] What is the state of memory safety?**
-  The codebase has completed its transition from manual memory management (`malloc`/`realloc`/`free`) to custom RAII primitives (`RefCnt<T>` and `Box<T>`) as well as standard C++ containers. There are no remaining systemic manual allocations in hot paths.
-
-- **[UNCERTAIN] The README timeline targets Q4 2025 for the IDE demo.**
-  It is now Q1 2026. The timeline may need updating, or the demo scope may
-  need to be narrowed.
-
-- **[UNCERTAIN] The README describes the language as "C using SDL3"** but the
-  codebase is C++20. The README should be updated for accuracy.
+- **Do the Windows and macOS builds work end to end?** `platforms.yml` builds
+  and tests both, but only when someone starts it by hand, so breakage can go
+  unnoticed between runs.
+- **How do very large files behave?** With word wrap on, mapping between
+  cursor and screen positions walks every wrap row (§6), and tree-sitter
+  copies the buffer on every edit (§3.2). Neither has been profiled on
+  large files.
+- **Should the web build talk to `redactor --serve`?** That would bring git,
+  LSP and the terminal to the browser, and overlaps with remote development
+  (#129).
 
 ---
 
@@ -405,16 +334,10 @@ missing PNG image support (icons) and potentially missing filesystem paths.
 
 | Area | Issue | Location |
 |------|-------|----------|
-
-
-| Focus system | Linear scan of up to 4096 elements per frame | `UI/Focus.cpp` |
-| LSP I/O | Byte-by-byte reading acknowledged as inefficient | `JsonRpc.cpp` |
-| LSP header | `sscanf`-based Content-Length parsing noted as fragile | `JsonRpc.cpp` |
-| Filesystem | Symlinks skipped with "hack" comment | `FS.cpp:27` |
-| Text engine | Linear scan for cursor-to-screen mapping, should be binary search | `TextEngine.cpp:148` |
-| Tree-sitter | Fully supports incremental parsing | `Treesitter.cpp` |
-| Tree-sitter | JS/TS uses C++ parser, HTML uses Markdown parser | `Treesitter.cpp:83-93` |
-| Shortcuts | Registry not used for dispatch, purely decorative | `Shortcut.cpp` |
-| Doctor | `IterLogs()` does nothing -- "not storing logs" | `Doctor.cpp` |
-| Testing | 92+ unit tests implemented with full fuzzing suite | `tests/` |
-| CI | Linux-only, no macOS or Windows CI | `.github/workflows/build.yml` |
+| Keybindings | Hard-coded key checks in the event handler; config bindings ignored | `src/Redactor/RedactorWindow.cpp` |
+| Tree-sitter | Whole-document re-highlight per edit | `src/Ext/Treesitter.cpp` (#146) |
+| LSP client | One result slot per request kind, no request-id matching | `src/LSP/LspClient.cpp` (#147) |
+| LSP I/O | Message headers are read one byte at a time, polling with `SDL_Delay(1)` | `src/LSP/JsonRpc.cpp` |
+| Text engine | Cursor/point to screen mapping scans all wrap rows linearly; rows are ordered, so binary search would do | `src/TextEngine/TextEngine.cpp` |
+| Large files | `RedactorWindow.cpp` (~3.4k lines), `Redactor_Views.cpp` (~3.0k), `Editor.cpp` (~2.5k) | #148 |
+| Shortcuts | `Shortcut`/`ShortcutView` registry is display-only and duplicates the command registry's `default_shortcut` | `src/Redactor/Shortcut.cpp` |
