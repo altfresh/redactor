@@ -73,6 +73,16 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
   };
   std::vector<CapturePaint> paints;
 
+  // The color of each capture name, looked up once per name rather than once per
+  // capture, which built and hashed a scope string for every token in the document.
+  std::vector<std::optional<Rgba>> capture_colors(ts_query_capture_count(query));
+  for (U32 i = 0; i < capture_colors.size(); i++) {
+    U32 length;
+    auto name = ts_query_capture_name_for_id(query, i, &length);
+    auto map_id = hl.Map("editor.scope." + std::string(name, length));
+    if (map_id != 0) capture_colors[i] = hl.GetOr(map_id, { default_color }).color;
+  }
+
   TSQueryCursor *query_cursor = ts_query_cursor_new();
   ts_query_cursor_exec(query_cursor, query, root);
   TSQueryMatch match;
@@ -82,16 +92,13 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
     std::string_view unused_language;
     if (!_TS_EvalPredicates(query, match, data, &unused_language)) continue;
     for (uint32_t i=0; i<match.capture_count; i++) {
-      U32 length;
-      auto name = ts_query_capture_name_for_id(query, match.captures[i].index, &length);
-      std::string scope = "editor.scope." + std::string(name, length);
-      auto map_id = hl.Map(scope);
-      if (map_id == 0) continue;
+      const std::optional<Rgba> &color = capture_colors[match.captures[i].index];
+      if (!color) continue;
 
       paints.push_back({
         offset + ts_node_start_byte(match.captures[i].node),
         offset + ts_node_end_byte(match.captures[i].node),
-        hl.GetOr(map_id, { default_color }).color,
+        *color,
         match.pattern_index
       });
     }

@@ -2,6 +2,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Ext/Treesitter.hpp"
+#include "TextEngine/TextEdit.hpp"
 #include "cJSON.h"
 #include <iostream>
 #include <string>
@@ -99,6 +100,26 @@ static void RunBenchmarks(const std::string &json_output_path = "")
     cJSON_AddNumberToObject(entry, "ms", sec * 1000.0);
     cJSON_AddNumberToObject(entry, "lines_per_sec", lines_per_sec);
     cJSON_AddItemToObject(results, "treesitter_cpp_parse", entry);
+
+    // Typing into the middle of the same file: each keystroke is one Edit,
+    // which re-parses incrementally and re-tokenizes.
+    const int keystrokes = 200;
+    BufferCurs at = {(int)buf.lines.size() / 2, 0};
+    auto t2 = std::chrono::high_resolution_clock::now();
+    for (int i = 0; i < keystrokes; i++) {
+      BufferCurs end = buf.Insert(at, "x");
+      ts.Edit(hl, buf, TextEdit{.kind = TextEdit::Kind::INSERT, .range = {at, end}, .value = "x"});
+      at = end;
+    }
+    auto t3 = std::chrono::high_resolution_clock::now();
+    double edit_ms = std::chrono::duration<double>(t3 - t2).count() * 1000.0 / keystrokes;
+
+    std::cout << "[ BENCH ] TreeSitter C++ Edit (" << buf.lines.size() << " lines): "
+              << edit_ms << " ms per keystroke\n";
+
+    cJSON *edit_entry = cJSON_CreateObject();
+    cJSON_AddNumberToObject(edit_entry, "ms_per_edit", edit_ms);
+    cJSON_AddItemToObject(results, "treesitter_cpp_edit", edit_entry);
   }
 
   // 3. JSON Serialization Benchmark
