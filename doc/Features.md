@@ -235,14 +235,17 @@ and presets have no effect on what a key press does. It also means a
 default shortcut shown in the view only works if the event handler happens
 to check for it -- for example, Semantic Code Search lists Ctrl+Shift+A, but
 nothing handles that key. The older
-`Shortcut`/`ShortcutView` registry is display-only as well.
+`Shortcut`/`ShortcutView` registry is display-only as well. Tracked in #152.
 
-### 3.2 Tree-sitter reparses from a full copy of the buffer
+### 3.2 Tree-sitter re-highlights the whole document on every edit
 
-Incremental parsing is wired (`ts_tree_edit` then reparse with the old tree),
-but every edit first copies the whole buffer into a string for
-`ts_parser_parse_string`. Reading the buffer through a `TSInput` callback
-would avoid that -- see #146.
+Incremental parsing is wired (`ts_tree_edit` then reparse with the old tree)
+and is cheap, but after it the highlight query runs over the whole tree and
+every line's highlight data is rebuilt. That accounts for most of the
+~17 ms per keystroke measured by the `treesitter_cpp_edit` benchmark on a
+4,000-line file. Highlighting only the changed ranges is tracked in #146.
+Edit points also pass character columns where tree-sitter expects bytes
+(#153).
 
 ### 3.3 LSP
 
@@ -305,7 +308,7 @@ Remaining before a public release:
 
 | Item | Status |
 |------|--------|
-| Custom keybindings and presets actually applied (§3.1) | Not started |
+| Custom keybindings and presets actually applied (§3.1) | Not started (#152) |
 | macOS/Windows CI running automatically | Manual only (#149) |
 | Symbol navigation (§3.3) | In progress (#143) |
 | More language servers, or a setting to add them (§3.3) | Not started |
@@ -332,7 +335,7 @@ Remaining before a public release:
 | Area | Issue | Location |
 |------|-------|----------|
 | Keybindings | Hard-coded key checks in the event handler; config bindings ignored | `src/Redactor/RedactorWindow.cpp` |
-| Tree-sitter | Full buffer copy per edit | `src/Ext/Treesitter.cpp` (#146) |
+| Tree-sitter | Whole-document re-highlight per edit | `src/Ext/Treesitter.cpp` (#146) |
 | LSP client | One result slot per request kind, no request-id matching | `src/LSP/LspClient.cpp` (#147) |
 | LSP I/O | Message headers are read one byte at a time, polling with `SDL_Delay(1)` | `src/LSP/JsonRpc.cpp` |
 | Text engine | Cursor/point to screen mapping scans all wrap rows linearly; rows are ordered, so binary search would do | `src/TextEngine/TextEngine.cpp` |
