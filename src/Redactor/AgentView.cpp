@@ -897,13 +897,63 @@ static void _AgentPutCommandPopup(AgentView &view, RedactorWindow &window, UiBui
   }
 }
 
+// Above this, a file goes as a link the agent reads itself.
+static constexpr size_t MAX_EMBEDDED_FILE = 200 * 1024;
+
+static std::string _AgentAbsolute(const std::string &path)
+{
+  std::error_code ec;
+  std::filesystem::path abs = std::filesystem::absolute(path, ec);
+  return ec ? path : abs.lexically_normal().string();
+}
+
+static void _AgentAttach(AgentView &view, AcpAttachment attachment)
+{
+  for (const auto &existing : view.attachments) {
+    if (existing.path == attachment.path && existing.first_line == attachment.first_line &&
+        existing.last_line == attachment.last_line) {
+      return; // already there
+    }
+  }
+  view.attachments.push_back(std::move(attachment));
+}
+
+bool AgentView::AddCurrentFile(RedactorWindow &window)
+{
+  ClaudeSelectionInfo info = GetClaudeSelectionInfo(window);
+  Editor *ed = window.GetEditor();
+  if (!info.has_file || !ed || !ed->file_target.is_file) return false;
+  AcpAttachment attachment;
+  attachment.path = _AgentAbsolute(info.file);
+  std::string text = ed->buffer.GetRange(ed->buffer.GetWholeRange());
+  if (text.size() <= MAX_EMBEDDED_FILE) attachment.text = std::move(text);
+  _AgentAttach(*this, std::move(attachment));
+  return true;
+}
+
+bool AgentView::AddSelection(RedactorWindow &window)
+{
+  ClaudeSelectionInfo info = GetClaudeSelectionInfo(window);
+  if (!info.has_file || info.text.empty()) return false;
+  AcpAttachment attachment;
+  attachment.path = _AgentAbsolute(info.file);
+  attachment.first_line = info.start_line + 1;
+  // A selection ending at the start of a line doesn't include that line.
+  int last = info.end_col == 0 && info.end_line > info.start_line ? info.end_line : info.end_line + 1;
+  attachment.last_line = Math::Max(last, attachment.first_line);
+  attachment.text = std::move(info.text);
+  _AgentAttach(*this, std::move(attachment));
+  return true;
+}
+
 bool AgentView::Submit(RedactorWindow &window)
 {
   RedactorApp &app = *window.app;
   if (!app.agent) StartAgent(window);
   const std::string &text = this->prompt_input.buf;
-  if (text.find_first_not_of(" \t\n") == std::string::npos) return false;
-  if (!app.agent->SendPrompt(text)) return false;
+  if (text.find_first_not_of(" \t\n") == std::string::npos && this->attachments.empty()) return false;
+  if (!app.agent->SendPrompt(text, this->attachments)) return false;
+  this->attachments.clear();
   if (this->history.empty() || this->history.back() != text) this->history.push_back(text);
   this->history_pos = -1;
   this->history_draft.clear();
@@ -1335,6 +1385,47 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       ui.MediaText("font.ui.bold", "/" + typed->name + "  ", AGENT_DIM);
       ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", typed->hint, width - 30 -
                    _AgentElementWidth(*this, ui, MD_BOLD, "/" + typed->name + "  ")), AGENT_DIM);
+    ui.End();
+  }
+
+  // What goes with the prompt: attached files and selections, and buttons to add them.
+  ui.InsertGap(0, 6);
+  int remove = -1;
+  for (size_t i = 0; i < this->attachments.size(); i++) {
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(6, 1);
+      ui.SetColor(AGENT_CARD_BG);
+      std::string label = this->attachments[i].Label(agent.cwd);
+      if (this->attachments[i].text.empty()) label += "  (link)";
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", label, width - 40), AGENT_LINK);
+      ui.End();
+      ui.BeginRow();
+        ui.SetID(TempStringBuf::Fmt("agent_detach_%zu", i).data);
+        ui.SetPointerCursor();
+        ui.SetPadding(6, 0);
+        if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+        if (ui.IsClicked()) remove = (int)i;
+        ui.MediaText("font.ui", "x", AGENT_DIM);
+      ui.End();
+    ui.End();
+    ui.InsertGap(0, 2);
+  }
+  if (remove >= 0) this->attachments.erase(this->attachments.begin() + remove);
+  {
+    ClaudeSelectionInfo selection = GetClaudeSelectionInfo(window);
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      if (_AgentButton(ui, "Add file", "agent_add_file", selection.has_file ? AGENT_TEXT : AGENT_DIM)) {
+        this->AddCurrentFile(window);
+      }
+      ui.InsertGap(6, 0);
+      bool has_selection = selection.has_file && !selection.text.empty();
+      if (_AgentButton(ui, "Add selection", "agent_add_selection", has_selection ? AGENT_TEXT : AGENT_DIM)) {
+        this->AddSelection(window);
+      }
     ui.End();
   }
 

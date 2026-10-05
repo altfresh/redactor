@@ -661,6 +661,26 @@ void RegisterBuiltinCommands(RedactorApp &app)
     }
   });
 
+  // From the editor: put the file or selection in the Agent panel's next prompt.
+  for (bool selection : {false, true}) {
+    reg.Register({
+      .id = selection ? "agent.addSelection" : "agent.addFile",
+      .title = selection ? "Add Selection to Prompt" : "Add File to Prompt",
+      .category = "Agent",
+      .execute = [selection](CommandContext &ctx) {
+        RedactorWindow &window = *ctx.window;
+        bool added = selection ? window.agent_view.AddSelection(window) : window.agent_view.AddCurrentFile(window);
+        if (!added) return false;
+        window.layout.show_sidebar = true;
+        window.layout.show_sidebar_panel = true;
+        window.sidebar_view = SidebarViewKind::AGENT;
+        window.agent_view.prompt_input.focused = true;
+        if (Editor *ed = window.GetEditor()) ed->is_focused = false;
+        return true;
+      }
+    });
+  }
+
   reg.Register({
     .id = "agent.newSession",
     .title = "New Session",

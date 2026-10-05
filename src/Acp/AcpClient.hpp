@@ -125,6 +125,18 @@ struct AcpConfigOption
   auto ValueName() const -> std::string;
 };
 
+// A file, or lines of one, sent along with a prompt.
+struct AcpAttachment
+{
+  std::string path;   // absolute
+  int first_line = 0; // 1-based; 0: the whole file
+  int last_line = 0;
+  std::string text;   // the content to embed (the editor's, unsaved changes included); empty: send a link
+
+  // "main.cpp:10-20", relative to `cwd` when inside it.
+  auto Label(const std::string &cwd) const -> std::string;
+};
+
 // A command the agent offers, run by sending a prompt that starts with
 // "/name" (the agent parses it; there's no separate request).
 struct AcpSlashCommand
@@ -167,6 +179,7 @@ struct AcpClient
   // (the agent replays the conversation into the transcript).
   bool can_list_sessions = false;
   bool can_load_sessions = false;
+  bool can_embed_context = false; // promptCapabilities.embeddedContext: file contents can go in the prompt
   std::vector<AcpSessionInfo> sessions;
   bool sessions_loading = false; // session/list in flight
 
@@ -179,6 +192,7 @@ struct AcpClient
 
   // Typed before the session was ready; sent as soon as it is.
   std::string queued_prompt;
+  std::vector<AcpAttachment> queued_attachments;
 
   // Things the agent should know that happened outside its view (the user
   // changed its edit), sent with the next prompt.
@@ -220,7 +234,7 @@ struct AcpClient
 
   // Returns false when the agent can't take a prompt now (one is in flight,
   // or the agent is gone).
-  auto SendPrompt(const std::string &text) -> bool;
+  auto SendPrompt(const std::string &text, std::vector<AcpAttachment> attachments = {}) -> bool;
   // Stops the current turn; pending permission requests are answered cancelled.
   auto Cancel() -> void;
   // option_id empty: cancelled.
@@ -262,7 +276,7 @@ private:
   auto ParseConfigOptions(cJSON *result) -> void;
   auto ClearPermissions() -> void;
   auto ApplyEditOverrides(const std::string &tool_call_id) -> void; // empty: all
-  auto StartPrompt(const std::string &text) -> void;
+  auto StartPrompt(const std::string &text, const std::vector<AcpAttachment> &attachments) -> void;
 };
 
 // Text of an ACP content block: the text itself, or a short placeholder for
