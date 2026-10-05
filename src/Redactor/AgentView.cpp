@@ -1,0 +1,660 @@
+#include "AgentView.hpp"
+#include "Acp/AcpClient.hpp"
+#include "Basics/FS.hpp"
+#include "Basics/TempStringBuf.hpp"
+#include "RedactorApp.hpp"
+#include "RedactorWindow.hpp"
+#include "TextEngine/Editor.hpp"
+#include "SDL3_ttf/SDL_ttf.h"
+#include <filesystem>
+
+static constexpr Rgba AGENT_TEXT       = 0xDDDDDDFF;
+static constexpr Rgba AGENT_DIM        = 0x8A8A8AFF;
+static constexpr Rgba AGENT_NOTICE     = 0xE0AF68FF;
+static constexpr Rgba AGENT_ERROR      = 0xF7768EFF;
+static constexpr Rgba AGENT_LINK       = 0x7AA2F7FF;
+static constexpr Rgba AGENT_USER_BG    = 0x3B4252FF;
+static constexpr Rgba AGENT_CARD_BG    = 0x2B2B2BFF;
+static constexpr Rgba AGENT_BORDER     = 0x444444FF;
+static constexpr Rgba AGENT_HOVER      = 0x444444FF;
+static constexpr Rgba AGENT_RUNNING    = 0xE0AF68FF;
+static constexpr Rgba AGENT_DONE       = 0x9ECE6AFF;
+static constexpr Rgba AGENT_FAILED     = 0xF7768EFF;
+
+static constexpr int COLLAPSED_LINES = 4;
+
+static bool _AgentSamePath(const std::string &a, const std::string &b)
+{
+  std::error_code ec;
+  auto norm = [&](const std::string &p) { return std::filesystem::absolute(p, ec).lexically_normal(); };
+  return a == b || norm(a) == norm(b);
+}
+
+// The editor showing `path` as a file, if one is open (not a review tab).
+static Editor *_AgentFindEditor(RedactorApp &app, const std::string &path)
+{
+  for (auto &ed : app.editor_controller.editors) {
+    if (ed->file_target.is_file && !ed->review && _AgentSamePath(ed->file_target.filename, path)) {
+      return ed.get();
+    }
+  }
+  return nullptr;
+}
+
+std::vector<AgentChoice> AgentChoices(const Config &config)
+{
+  std::vector<AgentChoice> choices = {
+    // Claude Code through its ACP adapter, which uses the `claude` login.
+    {"Claude Code", {"npx", "-y", "@agentclientprotocol/claude-agent-acp"}},
+    {"OpenCode", {"opencode", "acp"}},
+  };
+  if (!config.agent_cmd.empty()) {
+    choices.insert(choices.begin(), {"Custom", config.agent_cmd});
+  }
+  return choices;
+}
+
+void StartAgent(RedactorWindow &window, const std::string &choice)
+{
+  RedactorApp &app = *window.app;
+
+  std::vector<AgentChoice> choices = AgentChoices(app.config);
+  if (!choice.empty()) {
+    app.agent_choice = choice;
+    app.crash_recovery.SetSessionState("agent.choice", choice);
+  } else if (app.agent_choice.empty()) {
+    app.agent_choice = app.crash_recovery.GetSessionState("agent.choice").value_or("");
+  }
+  const AgentChoice *chosen = &choices[0];
+  for (const auto &candidate : choices) {
+    if (candidate.name == app.agent_choice) chosen = &candidate;
+  }
+  app.agent_choice = chosen->name;
+
+  // The open folder; without one, the active file's folder (not Redactor's
+  // own working directory, which may be anywhere).
+  std::string root = ".";
+  if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
+    root = window.file_tree->GetRoot()->path.string();
+  } else if (Editor *ed = window.GetEditor(); ed && ed->file_target.is_file) {
+    root = std::filesystem::path(ed->file_target.filename).parent_path().string();
+    if (root.empty()) root = ".";
+  }
+  std::error_code ec;
+  std::string cwd = std::filesystem::absolute(root, ec).lexically_normal().string();
+  // ACP wants an absolute path without a trailing separator.
+  while (cwd.size() > 1 && (cwd.back() == '/' || cwd.back() == '\\')) cwd.pop_back();
+
+  app.agent = Box<AcpClient>::Make(chosen->cmd, cwd);
+
+  // Agents that read and write through the client go through open editors:
+  // they see unsaved changes, and their edits land in the buffer (with undo)
+  // as well as on disk.
+  app.agent->delegates.readTextFile = [&app](const std::string &path) -> std::optional<std::string> {
+    if (Editor *ed = _AgentFindEditor(app, path)) {
+      return ed->buffer.GetRange(ed->buffer.GetWholeRange());
+    }
+    return FS::ReadRawFileString(path);
+  };
+  app.agent->delegates.writeTextFile = [&app](const std::string &path, const std::string &content) -> std::string {
+    if (Editor *ed = _AgentFindEditor(app, path)) {
+      BufferCurs end = ed->buffer.GetEndCursor();
+      ed->ApplyTextEdits({LspTextEdit{0, 0, end.line, end.column, content}});
+      if (!ed->Save()) {
+        return "Couldn't save " + path;
+      }
+      return "";
+    }
+    std::error_code dir_ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), dir_ec);
+    std::string data = content;
+    if (!FS::WriteRawFile(path, {(U8*)data.data(), data.size()})) {
+      return "Couldn't write " + path;
+    }
+    return "";
+  };
+  // Agents that edit the disk themselves (opencode does): show their edits in
+  // open tabs, unless the tab has unsaved changes of its own.
+  app.agent->delegates.fileChanged = [&app](const std::string &path) {
+    if (Editor *ed = _AgentFindEditor(app, path); ed && !ed->is_dirty) {
+      ed->ReloadFromFile();
+    }
+  };
+
+  window.agent_view.wrap_cache.clear();
+  window.agent_view.expanded.clear();
+  window.agent_view.follow = true;
+  window.agent_view.open_picker = AgentView::PICKER_NONE;
+}
+
+// Splits `text` into lines no wider than max_w, breaking at spaces where it
+// can (and anywhere in a word too long for a line of its own).
+static void _AgentWrap(TTF_Font *font, std::string_view text, F32 max_w, std::vector<std::string> &out)
+{
+  out.clear();
+  size_t start = 0;
+  for (;;) {
+    size_t nl = text.find('\n', start);
+    std::string line(text.substr(start, nl == std::string_view::npos ? std::string_view::npos : nl - start));
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    for (size_t tab; (tab = line.find('\t')) != std::string::npos;) line.replace(tab, 1, "    ");
+
+    std::string_view rest = line;
+    if (rest.empty()) out.push_back("");
+    while (!rest.empty()) {
+      int w = 0;
+      size_t fit = rest.size();
+      if (font) {
+        TTF_MeasureString(font, rest.data(), rest.size(), (int)Math::Max(max_w, 20.0f), &w, &fit);
+      }
+      if (fit >= rest.size()) {
+        out.emplace_back(rest);
+        break;
+      }
+      size_t cut = fit, skip = 0;
+      size_t space = rest.rfind(' ', fit);
+      if (space != std::string_view::npos && space > 0) {
+        cut = space;
+        skip = 1;
+      } else {
+        // Inside a word: don't split a UTF-8 sequence, and always make progress.
+        while (cut > 0 && ((U8)rest[cut] & 0xC0) == 0x80) cut--;
+        if (cut == 0) {
+          cut = 1;
+          while (cut < rest.size() && ((U8)rest[cut] & 0xC0) == 0x80) cut++;
+        }
+      }
+      out.emplace_back(rest.substr(0, cut));
+      rest.remove_prefix(cut + skip);
+    }
+
+    if (nl == std::string_view::npos) break;
+    start = nl + 1;
+  }
+}
+
+static const std::vector<std::string> &_AgentLines(AgentView &view, UiBuilder &ui, U64 key,
+                                                   const std::string &text, F32 width)
+{
+  AgentView::WrapCache &cache = view.wrap_cache[key];
+  if (cache.width != width || cache.text != text) {
+    cache.text = text;
+    cache.width = width;
+    _AgentWrap(ui.res->GetFont("font.ui"), text, width, cache.lines);
+  }
+  return cache.lines;
+}
+
+static void _AgentPutLines(UiBuilder &ui, const std::vector<std::string> &lines, Rgba color,
+                           size_t max_lines = (size_t)-1)
+{
+  size_t count = Math::Min(lines.size(), max_lines);
+  for (size_t i = 0; i < count; i++) {
+    ui.MediaText("font.ui", lines[i].empty() ? std::string_view(" ") : std::string_view(lines[i]), color);
+  }
+}
+
+static bool _AgentButton(UiBuilder &ui, std::string_view label, std::string_view id, Rgba color = AGENT_TEXT)
+{
+  bool clicked = false;
+  ui.BeginRow();
+    ui.SetID(id);
+    ui.SetPointerCursor();
+    ui.SetPadding(8, 3);
+    ui.SetColor(ui.IsHovered() ? AGENT_HOVER : 0x383838FF);
+    ui.SetBorder(0x555555FF);
+    clicked = ui.IsClicked();
+    ui.MediaText("font.ui", label, color);
+  ui.End();
+  return clicked;
+}
+
+static void _AgentDot(UiBuilder &ui, Rgba color)
+{
+  ui.BeginColumn();
+    ui.SetDims(ui.DimAuto(), ui.DimProp(1));
+    ui.SetAlign(0.5f, 0.5f);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimPx(8), ui.DimPx(8));
+      ui.SetColor(color);
+    ui.End();
+  ui.End();
+}
+
+static void _AgentOpenLocation(RedactorWindow &window, const AcpLocation &location)
+{
+  window.PushNavLocation();
+  TryOpenFile(window, location.path);
+  if (location.line > 0) {
+    if (Editor *ed = window.GetEditor()) {
+      ed->cursor_a = {location.line - 1, 0};
+      ed->cursor_b = ed->cursor_a;
+      ed->CenterScrollToCursor();
+    }
+  }
+}
+
+static std::string _AgentRelPath(const AcpClient &agent, const std::string &path)
+{
+  if (path.size() > agent.cwd.size() + 1 && path.compare(0, agent.cwd.size(), agent.cwd) == 0 &&
+      (path[agent.cwd.size()] == '/' || path[agent.cwd.size()] == '\\')) {
+    return path.substr(agent.cwd.size() + 1);
+  }
+  return path;
+}
+
+static std::vector<std::string_view> _AgentSplitLines(std::string_view text)
+{
+  std::vector<std::string_view> lines;
+  while (!text.empty()) {
+    size_t nl = text.find('\n');
+    lines.push_back(text.substr(0, nl));
+    if (nl == std::string_view::npos) break;
+    text.remove_prefix(nl + 1);
+  }
+  return lines;
+}
+
+// Lines added and removed, roughly: what's left after dropping the lines both
+// texts start and end with. Agents send anything from the edited snippet to
+// the whole file, which counted as is would claim the whole file changed.
+static std::pair<size_t, size_t> _AgentDiffStat(const std::string &old_text, const std::string &new_text)
+{
+  auto old_lines = _AgentSplitLines(old_text), new_lines = _AgentSplitLines(new_text);
+  size_t head = 0;
+  while (head < old_lines.size() && head < new_lines.size() && old_lines[head] == new_lines[head]) head++;
+  size_t tail = 0;
+  while (tail < old_lines.size() - head && tail < new_lines.size() - head &&
+         old_lines[old_lines.size() - 1 - tail] == new_lines[new_lines.size() - 1 - tail]) tail++;
+  return {new_lines.size() - head - tail, old_lines.size() - head - tail};
+}
+
+static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder &ui, AcpClient &agent,
+                              size_t index, const AcpToolCall &tool, F32 width)
+{
+  Rgba status_color = AGENT_RUNNING;
+  if (tool.status == "completed") status_color = AGENT_DONE;
+  else if (tool.status == "failed") status_color = AGENT_FAILED;
+
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.SetPadding(8, 6);
+    ui.SetColor(AGENT_CARD_BG);
+    ui.SetBorder(AGENT_BORDER);
+
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      _AgentDot(ui, status_color);
+      ui.InsertGap(6, 0);
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        std::string title = tool.title.empty() ? (tool.kind.empty() ? "Tool call" : tool.kind) : tool.title;
+        // Titles often name files by absolute path; within the project, drop the prefix.
+        std::string prefix = agent.cwd + "/";
+        for (size_t at; (at = title.find(prefix)) != std::string::npos;) title.erase(at, prefix.size());
+        _AgentPutLines(ui, _AgentLines(view, ui, index * 8 + 0, title, width - 30), AGENT_TEXT);
+      ui.End();
+    ui.End();
+
+    for (size_t i = 0; i < tool.locations.size(); i++) {
+      const AcpLocation &location = tool.locations[i];
+      std::string label = _AgentRelPath(agent, location.path);
+      if (location.line > 0) label += ":" + std::to_string(location.line);
+      ui.BeginRow();
+        ui.SetID(TempStringBuf::Fmt("agent_loc_%zu_%zu", index, i).data);
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPointerCursor();
+        ui.SetPadding(14, 1);
+        if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+        if (ui.IsClicked()) _AgentOpenLocation(window, location);
+        ui.MediaText("font.ui", label, AGENT_LINK);
+      ui.End();
+    }
+
+    for (size_t i = 0; i < tool.diffs.size(); i++) {
+      const AcpToolDiff &diff = tool.diffs[i];
+      std::string label = _AgentRelPath(agent, diff.path);
+      label += diff.old_text.empty() ? "  (new file)" : "";
+      auto [added, removed] = _AgentDiffStat(diff.old_text, diff.new_text);
+      label += "  +" + std::to_string(added) + " -" + std::to_string(removed);
+      ui.BeginRow();
+        ui.SetID(TempStringBuf::Fmt("agent_diff_%zu_%zu", index, i).data);
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPointerCursor();
+        ui.SetPadding(14, 1);
+        if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+        if (ui.IsClicked()) _AgentOpenLocation(window, {diff.path, 0});
+        ui.MediaText("font.ui", label, AGENT_LINK);
+      ui.End();
+    }
+
+    if (!tool.text.empty()) {
+      const auto &lines = _AgentLines(view, ui, index * 8 + 1, tool.text, width - 30);
+      bool is_expanded = view.expanded[index];
+      ui.InsertGap(0, 4);
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPadding(6, 0);
+        _AgentPutLines(ui, lines, AGENT_DIM, is_expanded ? (size_t)-1 : COLLAPSED_LINES);
+      ui.End();
+      if (lines.size() > COLLAPSED_LINES) {
+        ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("agent_more_%zu", index).data);
+          ui.SetPointerCursor();
+          ui.SetPadding(6, 1);
+          if (ui.IsClicked()) view.expanded[index] = !is_expanded;
+          ui.MediaText("font.ui", is_expanded ? "Show less" : TempStringBuf::Fmt("Show all %zu lines", lines.size()).data, AGENT_LINK);
+        ui.End();
+      }
+    }
+  ui.End();
+}
+
+static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent, size_t index, F32 width)
+{
+  AcpPermissionRequest &request = agent.permissions[index];
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.SetPadding(8, 6);
+    ui.SetColor(0x3A3426FF);
+    ui.SetBorder(AGENT_NOTICE);
+    std::string question = "Allow: " + (request.title.empty() ? std::string("this action") : request.title) + "?";
+    _AgentPutLines(ui, _AgentLines(view, ui, (U64)-1 - index, question, width - 20), AGENT_TEXT);
+    // One per line: labels like "Yes, allow all edits during this session"
+    // don't fit side by side.
+    for (size_t i = 0; i < request.options.size(); i++) {
+      const AcpPermissionOption &option = request.options[i];
+      Rgba color = option.kind.rfind("reject", 0) == 0 ? AGENT_ERROR : AGENT_DONE;
+      ui.InsertGap(0, 4);
+      if (_AgentButton(ui, option.name.empty() ? option.id : option.name,
+                       TempStringBuf::Fmt("agent_perm_%zu_%zu", index, i).data, color)) {
+        // Answering removes the request; the rest is drawn next frame.
+        agent.AnswerPermission(index, option.id);
+        ui.End();
+        return;
+      }
+    }
+  ui.End();
+}
+
+bool AgentView::Submit(RedactorWindow &window)
+{
+  RedactorApp &app = *window.app;
+  if (!app.agent) StartAgent(window);
+  if (this->prompt_input.buf.empty()) return false;
+  if (!app.agent->SendPrompt(this->prompt_input.buf)) return false;
+  this->prompt_input.buf.clear();
+  this->prompt_input.cursor = 0;
+  this->prompt_input.sel_start = (size_t)-1;
+  this->follow = true;
+  return true;
+}
+
+void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
+{
+  RedactorApp &app = *window.app;
+  if (!app.agent) StartAgent(window);
+  AcpClient &agent = *app.agent;
+  if (this->cache_owner != &agent) {
+    this->wrap_cache.clear();
+    this->expanded.clear();
+    this->cache_owner = &agent;
+  }
+
+  // Room for text inside the panel's padding and the cards' own.
+  F32 width = window.layout.sidebar_width - 44;
+
+  ui.SetPadding(10, 8);
+
+  // Header: which agent (a picker), its settings (one picker each), new session.
+  std::vector<AgentChoice> choices = AgentChoices(app.config);
+  ui.BeginRow();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.BeginRow();
+        ui.SetID("agent_choice");
+        ui.SetPointerCursor();
+        if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+        if (ui.IsClicked()) {
+          this->open_picker = this->open_picker == PICKER_AGENT ? PICKER_NONE : PICKER_AGENT;
+        }
+        std::string name = app.agent_choice;
+        if (!agent.agent_name.empty() && agent.agent_name != name) name += " (" + agent.agent_name + ")";
+        ui.MediaText("font.ui", name + "  v", AGENT_TEXT);
+      ui.End();
+      for (size_t i = 0; i < agent.config_options.size(); i++) {
+        const AcpConfigOption &option = agent.config_options[i];
+        ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("agent_option_%zu", i).data);
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPointerCursor();
+          if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+          if (ui.IsClicked()) {
+            this->open_picker = this->open_picker == (int)i ? PICKER_NONE : (int)i;
+          }
+          ui.MediaText("font.ui", option.name + ": ", AGENT_DIM);
+          ui.MediaText("font.ui", option.ValueName() + "  v", AGENT_LINK);
+        ui.End();
+      }
+    ui.End();
+    if (_AgentButton(ui, "New", "agent_new")) {
+      StartAgent(window);
+      ui.End();
+      return; // the client was replaced; draw it next frame
+    }
+  ui.End();
+
+  // The open picker's choices.
+  std::vector<std::string> picker_names;
+  int picker_current = -1;
+  if (this->open_picker == PICKER_AGENT) {
+    for (size_t i = 0; i < choices.size(); i++) {
+      picker_names.push_back(choices[i].name);
+      if (choices[i].name == app.agent_choice) picker_current = (int)i;
+    }
+  } else if (this->open_picker >= 0 && this->open_picker < (int)agent.config_options.size()) {
+    const AcpConfigOption &option = agent.config_options[this->open_picker];
+    for (size_t i = 0; i < option.options.size(); i++) {
+      const AcpSelectOption &choice = option.options[i];
+      picker_names.push_back(choice.name.empty() ? choice.value : choice.name);
+      if (choice.value == option.value) picker_current = (int)i;
+    }
+  } else {
+    this->open_picker = PICKER_NONE;
+  }
+  if (!picker_names.empty()) {
+    int picked = -1;
+    ui.InsertGap(0, 4);
+    // A fixed-height box around a proportional scroll column: layout clamps a
+    // fixed-height element's content to its height, so it couldn't scroll.
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimPx(Math::Min(240.0f, 32.0f * picker_names.size() + 8)));
+      ui.SetColor(AGENT_CARD_BG);
+      ui.SetBorder(AGENT_BORDER);
+      ui.SetPadding(2, 2);
+    ui.BeginColumn();
+      ui.SetID("agent_picker");
+      ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+      ui.SetInteractive(false);
+      for (size_t i = 0; i < picker_names.size(); i++) {
+        ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("agent_pick_%zu", i).data);
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPointerCursor();
+          ui.SetPadding(6, 2);
+          bool current = (int)i == picker_current;
+          if (ui.IsHovered() || current) ui.SetColor(AGENT_HOVER);
+          if (ui.IsClicked()) picked = (int)i;
+          ui.MediaText("font.ui", picker_names[i], current ? AGENT_LINK : AGENT_TEXT);
+        ui.End();
+      }
+    ui.End();
+    ui.End();
+
+    if (picked >= 0) {
+      int picker = this->open_picker;
+      this->open_picker = PICKER_NONE;
+      if (picker == PICKER_AGENT) {
+        if (picked != picker_current) {
+          StartAgent(window, choices[picked].name);
+          return; // the client was replaced; draw it next frame
+        }
+      } else {
+        agent.SetConfigOption(picker, agent.config_options[picker].options[picked].value);
+      }
+    }
+  }
+
+  ui.InsertGap(0, 8);
+
+  // Transcript.
+  ui.BeginColumn();
+    ui.SetID("agent_transcript");
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+    ui.SetInteractive(false);
+    if (FocusElement *el = window.focus.Get(ui.current->hash)) {
+      // Scrolled to the bottom as of the last layout (or told to follow):
+      // stay there as output grows. Layout clamps -1e9 to the bottom.
+      if (this->follow || -el->scroll.y >= el->scroll_max.y - 4) {
+        el->scroll.y = -1e9f;
+      }
+      this->follow = false;
+    }
+
+    if (agent.entries.empty() && agent.state != AcpState::FAILED) {
+      const char *hint = agent.state == AcpState::READY || !agent.queued_prompt.empty()
+        ? "Ask the agent to explain, change or write code in this project."
+        : "Starting the agent...";
+      _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-100, hint, width), AGENT_DIM);
+    }
+
+    for (size_t i = 0; i < agent.entries.size(); i++) {
+      const AcpEntry &entry = agent.entries[i];
+      if (i > 0) ui.InsertGap(0, 8);
+      switch (entry.kind) {
+      case AcpEntryKind::USER:
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(8, 6);
+          ui.SetColor(AGENT_USER_BG);
+          _AgentPutLines(ui, _AgentLines(*this, ui, i * 8, entry.text, width - 16), AGENT_TEXT);
+        ui.End();
+        break;
+      case AcpEntryKind::AGENT:
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          _AgentPutLines(ui, _AgentLines(*this, ui, i * 8, entry.text, width), AGENT_TEXT);
+        ui.End();
+        break;
+      case AcpEntryKind::THOUGHT: {
+        bool is_expanded = this->expanded[i];
+        ui.BeginColumn();
+          ui.SetID(TempStringBuf::Fmt("agent_thought_%zu", i).data);
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPointerCursor();
+          ui.SetPadding(8, 0);
+          ui.SetBorder(0, 0, AGENT_BORDER, 0);
+          if (ui.IsClicked()) this->expanded[i] = !is_expanded;
+          const auto &lines = _AgentLines(*this, ui, i * 8, entry.text, width - 16);
+          _AgentPutLines(ui, lines, AGENT_DIM, is_expanded ? (size_t)-1 : 2);
+          if (!is_expanded && lines.size() > 2) ui.MediaText("font.ui", "...", AGENT_DIM);
+        ui.End();
+        break;
+      }
+      case AcpEntryKind::TOOL_CALL:
+        _AgentPutToolCall(*this, window, ui, agent, i, entry.tool, width);
+        break;
+      case AcpEntryKind::NOTICE:
+        _AgentPutLines(ui, _AgentLines(*this, ui, i * 8, entry.text, width), AGENT_NOTICE);
+        break;
+      }
+    }
+
+    if (!agent.queued_prompt.empty()) {
+      ui.InsertGap(0, 8);
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPadding(8, 6);
+        ui.SetColor(AGENT_USER_BG);
+        _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-101, agent.queued_prompt, width - 16), AGENT_DIM);
+      ui.End();
+    }
+
+    for (size_t i = 0; i < agent.permissions.size(); i++) {
+      ui.InsertGap(0, 8);
+      size_t before = agent.permissions.size();
+      _AgentPutPermission(*this, ui, agent, i, width);
+      if (agent.permissions.size() != before) break;
+    }
+  ui.End();
+
+  // Plan, once the agent has one for this turn.
+  if (!agent.plan.empty()) {
+    ui.InsertGap(0, 6);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(8, 4);
+      ui.SetColor(AGENT_CARD_BG);
+      ui.SetBorder(AGENT_BORDER);
+      for (size_t i = 0; i < agent.plan.size(); i++) {
+        const AcpPlanEntry &step = agent.plan[i];
+        Rgba color = step.status == "completed" ? AGENT_DONE : step.status == "in_progress" ? AGENT_RUNNING : AGENT_DIM;
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          _AgentDot(ui, color);
+          ui.InsertGap(6, 0);
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-1000 - i, step.content, width - 30),
+                           step.status == "completed" ? AGENT_DIM : AGENT_TEXT);
+          ui.End();
+        ui.End();
+      }
+    ui.End();
+  }
+
+  // Status: what the agent is doing, or why it stopped.
+  ui.InsertGap(0, 6);
+  ui.BeginRow();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      switch (agent.state) {
+      case AcpState::STARTING:
+      case AcpState::CREATING_SESSION:
+        ui.MediaText("font.ui", "Starting...", AGENT_DIM);
+        break;
+      case AcpState::PROMPTING:
+        ui.MediaText("font.ui", agent.permissions.empty() ? "Working..." : "Waiting for you", AGENT_RUNNING);
+        break;
+      case AcpState::READY:
+        break;
+      case AcpState::FAILED:
+      case AcpState::EXITED:
+        _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-102, agent.status, width - 70), AGENT_ERROR);
+        break;
+      }
+    ui.End();
+    if (agent.state == AcpState::PROMPTING || !agent.queued_prompt.empty()) {
+      if (_AgentButton(ui, "Stop", "agent_stop", AGENT_ERROR)) agent.Cancel();
+    } else if (agent.state == AcpState::FAILED || agent.state == AcpState::EXITED) {
+      if (_AgentButton(ui, "Restart", "agent_restart")) {
+        StartAgent(window);
+        ui.End();
+        return;
+      }
+    }
+  ui.End();
+
+  // Prompt.
+  ui.InsertGap(0, 6);
+  ui.BeginRow();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    this->prompt_input.Render(ui, "Ask the agent...", true);
+    ui.InsertGap(6, 0);
+    if (_AgentButton(ui, "Send", "agent_send")) this->Submit(window);
+  ui.End();
+}

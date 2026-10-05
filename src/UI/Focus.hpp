@@ -19,6 +19,7 @@ struct FocusElement
   bool interactive;
   bool pointer_cursor;
   Vector2f scroll;
+  Vector2f scroll_max; // how far it can scroll (layout units, not pixels), as of the last layout
   ScrollDirection scroll_direction;
 };
 

@@ -20,6 +20,7 @@
 #include "KeybindingsView.cpp"
 #include "CrashRecovery.cpp"
 #include "SqliteView.cpp"
+#include "AgentView.cpp"
 #include "Redactor_Views.cpp"
 #include "ClaudeBridge.cpp"
 #include "RedactorServer.cpp"

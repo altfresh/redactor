@@ -56,6 +56,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.search",      "search",       SidebarViewKind::SEARCH,      "Search"},
         {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE,      "SQLite"},
         {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER,    "Debugger"},
+        {"img.icons.info",        "agent",        SidebarViewKind::AGENT,       "Agent"},
       };
       for (auto &btn : sidebar_buttons) {
         bool is_active = (window.sidebar_view == btn.kind);
@@ -133,6 +134,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             break;
           case SidebarViewKind::DEBUGGER:
             ui.MediaText("font.ui", "Debugger", header_text_color);
+            break;
+          case SidebarViewKind::AGENT:
+            ui.MediaText("font.ui", "Agent", header_text_color);
             break;
           case SidebarViewKind::SETTINGS:
             ui.MediaText("font.ui", "Settings", header_text_color);
@@ -938,6 +942,9 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     window.sqlite_view.Draw(window, ui, window.res.pack);
     break;
   }
+  case SidebarViewKind::AGENT:
+    window.agent_view.Draw(window, ui);
+    break;
   case SidebarViewKind::DEBUGGER: {
     ui.BeginColumn();
       ui.SetDims(ui.DimProp(1), ui.DimProp(1));

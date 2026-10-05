@@ -1,6 +1,8 @@
 #pragma once
 
+#include "Acp/AcpClient.hpp"
 #include "Basics/AsyncJobPool.hpp"
+#include "Basics/Box.hpp"
 #include "Basics/Types.hpp"
 #include "DAP/DapService.hpp"
 #include "Ext/Extension.hpp"
@@ -32,6 +34,9 @@ struct RedactorApp
   LspService *lsp_service = nullptr;
   AsyncJobPool job_pool;
   ClaudeBridge claude_bridge;
+  // The coding agent in the Agent panel; started when the panel first opens.
+  Box<AcpClient> agent;
+  std::string agent_choice; // AgentChoice::name of the agent running (or to run)
   LlmService llm_service;
   DapService dap;
   HighlightScopes hl;

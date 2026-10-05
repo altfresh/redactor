@@ -18,6 +18,7 @@ enum class SidebarViewKind
   SEARCH,
   SQLITE,
   DEBUGGER,
+  AGENT,
   SETTINGS
 };
 

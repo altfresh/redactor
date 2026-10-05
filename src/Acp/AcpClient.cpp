@@ -1,0 +1,648 @@
+#include "AcpClient.hpp"
+#include "Doctor/Doctor.hpp"
+#include "LSP/JsonWriter.hpp"
+#include "cJSON.h"
+#include <algorithm>
+
+static Doctor::LogContext _ACPAt()
+{
+  return Doctor::At("ACP");
+}
+
+// JSON-RPC error codes ACP uses besides the standard ones.
+static constexpr int ACP_AUTH_REQUIRED = -32000;
+static constexpr int ACP_RESOURCE_NOT_FOUND = -32002;
+static constexpr int JSONRPC_METHOD_NOT_FOUND = -32601;
+static constexpr int JSONRPC_INTERNAL_ERROR = -32603;
+
+static auto _Str(const cJSON *obj, const char *key) -> std::string
+{
+  const char *value = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, key));
+  return value ? value : "";
+}
+
+static auto _ErrorMessage(const cJSON *error) -> std::string
+{
+  std::string message = _Str(error, "message");
+  cJSON *data = cJSON_GetObjectItemCaseSensitive(error, "data");
+  if (cJSON_IsString(data)) {
+    message += ": ";
+    message += data->valuestring;
+  } else if (cJSON_IsObject(data) && !_Str(data, "message").empty()) {
+    message += ": " + _Str(data, "message");
+  }
+  return message.empty() ? "unknown error" : message;
+}
+
+static auto _ErrorCode(const cJSON *error) -> int
+{
+  cJSON *code = cJSON_GetObjectItemCaseSensitive(error, "code");
+  return cJSON_IsNumber(code) ? code->valueint : 0;
+}
+
+auto AcpContentText(cJSON *block) -> std::string
+{
+  std::string type = _Str(block, "type");
+  if (type == "text") {
+    return _Str(block, "text");
+  }
+  if (type == "resource_link") {
+    std::string name = _Str(block, "name");
+    return "[" + (name.empty() ? _Str(block, "uri") : name) + "]";
+  }
+  if (type == "resource") {
+    cJSON *resource = cJSON_GetObjectItemCaseSensitive(block, "resource");
+    std::string text = _Str(resource, "text");
+    return text.empty() ? "[" + _Str(resource, "uri") + "]" : text;
+  }
+  if (type == "image") {
+    return "[image]";
+  }
+  if (type == "audio") {
+    return "[audio]";
+  }
+  return "";
+}
+
+AcpClient::AcpClient(std::vector<std::string> args, std::string work_dir)
+  : cwd(std::move(work_dir))
+{
+  for (const auto &arg : args) {
+    if (!this->command.empty()) this->command += ' ';
+    this->command += arg;
+  }
+
+  this->rpc = Box<JsonRpc>::Make(std::move(args), JsonRpcFraming::NEWLINE, this->cwd);
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("protocolVersion").Number(1);
+    writer.Key("clientCapabilities").BeginObject();
+      writer.Key("fs").BeginObject();
+        writer.Key("readTextFile").Bool(true);
+        writer.Key("writeTextFile").Bool(true);
+      writer.EndObject();
+      writer.Key("terminal").Bool(false);
+    writer.EndObject();
+    writer.Key("clientInfo").BeginObject();
+      writer.Key("name").String("redactor");
+      writer.Key("title").String("Redactor");
+      writer.Key("version").String("0");
+    writer.EndObject();
+  writer.EndObject();
+  this->rpc->Send(JsonRpcMsg::Kind::REQUEST, "initialize", writer);
+}
+
+AcpClient::~AcpClient()
+{
+  // Don't leave the agent blocked on questions nobody will answer; the
+  // process is killed with the JsonRpc right after anyway.
+  if (this->state == AcpState::PROMPTING) {
+    this->Cancel();
+  }
+}
+
+auto AcpClient::Update() -> void
+{
+  JsonRpcMsg msg;
+  while (this->rpc->Recv(msg)) {
+    this->HandleMessage(msg);
+  }
+
+  if (this->state == AcpState::FAILED || this->state == AcpState::EXITED) {
+    return;
+  }
+  if (!this->rpc->shared->is_command_valid && !this->command.empty()) {
+    this->state = AcpState::FAILED;
+    this->status = "Couldn't start `" + this->command + "`. Is it installed and on PATH? "
+                   "Set agent_cmd in redactor.toml to use another agent.";
+    this->revision++;
+  } else if (this->rpc->HasExited()) {
+    this->state = AcpState::EXITED;
+    this->status = "The agent exited.";
+    this->permissions.clear();
+    this->AddNotice(this->status);
+  }
+}
+
+auto AcpClient::HandleMessage(JsonRpcMsg &msg) -> void
+{
+  switch (msg.kind) {
+  case JsonRpcMsg::Kind::RESPONSE:
+    this->HandleResponse(msg);
+    break;
+  case JsonRpcMsg::Kind::REQUEST:
+    this->HandleRequest(msg);
+    break;
+  case JsonRpcMsg::Kind::NOTIFICATION:
+    if (msg.method == "session/update") {
+      std::string session = _Str(msg.params, "sessionId");
+      if (session == this->session_id) {
+        this->HandleSessionUpdate(cJSON_GetObjectItemCaseSensitive(msg.params, "update"));
+      }
+    }
+    break;
+  }
+}
+
+auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
+{
+  if (msg.method == "initialize") {
+    if (msg.error) {
+      this->state = AcpState::FAILED;
+      this->status = "The agent refused to start: " + _ErrorMessage(msg.error);
+      this->revision++;
+      return;
+    }
+    cJSON *info = cJSON_GetObjectItemCaseSensitive(msg.params, "agentInfo");
+    this->agent_name = _Str(info, "title");
+    if (this->agent_name.empty()) this->agent_name = _Str(info, "name");
+    this->agent_version = _Str(info, "version");
+
+    cJSON *auth_methods = cJSON_GetObjectItemCaseSensitive(msg.params, "authMethods");
+    cJSON *method;
+    cJSON_ArrayForEach(method, auth_methods) {
+      std::string hint = _Str(method, "description");
+      if (hint.empty()) hint = _Str(method, "name");
+      if (!hint.empty()) {
+        this->auth_hint = hint;
+        break;
+      }
+    }
+
+    JsonWriter writer;
+    writer.BeginObject();
+      writer.Key("cwd").String(this->cwd);
+      writer.Key("mcpServers").BeginArray();
+      writer.EndArray();
+    writer.EndObject();
+    this->rpc->Send(JsonRpcMsg::Kind::REQUEST, "session/new", writer);
+    this->state = AcpState::CREATING_SESSION;
+    this->revision++;
+  } else if (msg.method == "session/new") {
+    if (msg.error) {
+      this->state = AcpState::FAILED;
+      this->status = "Couldn't open a session: " + _ErrorMessage(msg.error);
+      if (_ErrorCode(msg.error) == ACP_AUTH_REQUIRED && !this->auth_hint.empty()) {
+        this->status += ". " + this->auth_hint;
+      }
+      this->revision++;
+      return;
+    }
+    this->session_id = _Str(msg.params, "sessionId");
+    this->ParseConfigOptions(msg.params);
+    this->state = AcpState::READY;
+    this->revision++;
+    if (!this->queued_prompt.empty()) {
+      std::string text = std::move(this->queued_prompt);
+      this->queued_prompt.clear();
+      this->StartPrompt(text);
+    }
+  } else if (msg.method == "session/prompt") {
+    if (this->state == AcpState::PROMPTING) {
+      this->state = AcpState::READY;
+    }
+    this->permissions.clear();
+    if (msg.error) {
+      this->AddNotice("Error: " + _ErrorMessage(msg.error));
+      return;
+    }
+    std::string stop = _Str(msg.params, "stopReason");
+    if (stop == "cancelled") {
+      this->AddNotice("Stopped.");
+    } else if (stop == "max_tokens") {
+      this->AddNotice("Stopped: the response hit the token limit.");
+    } else if (stop == "max_turn_requests") {
+      this->AddNotice("Stopped: too many requests in one turn.");
+    } else if (stop == "refusal") {
+      this->AddNotice("The agent refused to continue.");
+    }
+    this->revision++;
+  } else if (msg.method == "session/set_config_option" || msg.method == "session/set_model" ||
+             msg.method == "session/set_mode") {
+    // Each change was shown right away; put back the old value if refused.
+    cJSON *id = cJSON_GetObjectItemCaseSensitive(msg.json, "id");
+    auto pending = std::find_if(this->pending_changes.begin(), this->pending_changes.end(),
+      [&](const PendingChange &change) { return cJSON_IsNumber(id) && change.rpc_id == (UZ)id->valuedouble; });
+    if (msg.error) {
+      if (pending != this->pending_changes.end()) {
+        for (auto &option : this->config_options) {
+          if (option.id == pending->option_id) option.value = pending->old_value;
+        }
+      }
+      this->AddNotice("Couldn't change the setting: " + _ErrorMessage(msg.error));
+    } else {
+      // set_config_option answers with every option, as some depend on others
+      // (a model's effort levels).
+      this->ParseConfigOptions(msg.params);
+    }
+    if (pending != this->pending_changes.end()) this->pending_changes.erase(pending);
+    this->revision++;
+  } else if (msg.error) {
+    _ACPAt().Error("%s failed: %s", msg.method.c_str(), _ErrorMessage(msg.error).c_str());
+  }
+}
+
+auto AcpClient::HandleRequest(JsonRpcMsg &msg) -> void
+{
+  if (msg.method == "session/request_permission") {
+    AcpPermissionRequest request;
+    request.rpc_id = RefCnt<JsonDocument>::Make(cJSON_Duplicate(msg.id, cJSON_True));
+    cJSON *tool = cJSON_GetObjectItemCaseSensitive(msg.params, "toolCall");
+    request.tool_call_id = _Str(tool, "toolCallId");
+    request.title = _Str(tool, "title");
+    if (request.title.empty()) {
+      if (AcpToolCall *call = this->FindToolCall(request.tool_call_id)) {
+        request.title = call->title;
+      }
+    }
+    cJSON *option;
+    cJSON_ArrayForEach(option, cJSON_GetObjectItemCaseSensitive(msg.params, "options")) {
+      request.options.push_back({_Str(option, "optionId"), _Str(option, "name"), _Str(option, "kind")});
+    }
+    // The tool call it's about may arrive only here.
+    if (tool && !request.tool_call_id.empty()) {
+      cJSON *update = cJSON_Duplicate(tool, cJSON_True);
+      cJSON_AddStringToObject(update, "sessionUpdate",
+                              this->FindToolCall(request.tool_call_id) ? "tool_call_update" : "tool_call");
+      this->HandleSessionUpdate(update);
+      cJSON_Delete(update);
+    }
+    this->permissions.push_back(std::move(request));
+    this->revision++;
+  } else if (msg.method == "fs/read_text_file") {
+    std::string path = _Str(msg.params, "path");
+    std::optional<std::string> content;
+    if (this->delegates.readTextFile) {
+      content = this->delegates.readTextFile(path);
+    }
+    if (!content) {
+      this->rpc->RespondError(msg.id, ACP_RESOURCE_NOT_FOUND, "Can't read " + path);
+      return;
+    }
+
+    // line is 1-based; both it and limit are optional.
+    cJSON *line_item = cJSON_GetObjectItemCaseSensitive(msg.params, "line");
+    cJSON *limit_item = cJSON_GetObjectItemCaseSensitive(msg.params, "limit");
+    if (cJSON_IsNumber(line_item) || cJSON_IsNumber(limit_item)) {
+      UZ first = cJSON_IsNumber(line_item) && line_item->valuedouble > 1 ? (UZ)line_item->valuedouble - 1 : 0;
+      UZ count = cJSON_IsNumber(limit_item) && limit_item->valuedouble >= 0 ? (UZ)limit_item->valuedouble : (UZ)-1;
+      UZ begin = 0;
+      for (UZ i = 0; i < first && begin != std::string::npos; i++) {
+        begin = content->find('\n', begin);
+        if (begin != std::string::npos) begin++;
+      }
+      if (begin == std::string::npos) {
+        content = "";
+      } else {
+        UZ end = begin;
+        for (UZ i = 0; i < count && end != std::string::npos; i++) {
+          end = content->find('\n', end);
+          if (end != std::string::npos) end++;
+        }
+        content = content->substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+      }
+    }
+
+    JsonWriter writer;
+    writer.BeginObject();
+      writer.Key("content").String(*content);
+    writer.EndObject();
+    this->rpc->Respond(msg.id, writer);
+  } else if (msg.method == "fs/write_text_file") {
+    std::string path = _Str(msg.params, "path");
+    std::string content = _Str(msg.params, "content");
+    std::string error = this->delegates.writeTextFile
+      ? this->delegates.writeTextFile(path, content)
+      : "Writing files isn't supported";
+    if (!error.empty()) {
+      this->rpc->RespondError(msg.id, JSONRPC_INTERNAL_ERROR, error);
+      return;
+    }
+    JsonWriter writer;
+    this->rpc->Respond(msg.id, writer);
+  } else {
+    // terminal/* isn't offered in clientCapabilities, so agents shouldn't ask.
+    this->rpc->RespondError(msg.id, JSONRPC_METHOD_NOT_FOUND, "Unsupported method: " + msg.method);
+  }
+}
+
+auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
+{
+  std::string kind = _Str(update, "sessionUpdate");
+  cJSON *content = cJSON_GetObjectItemCaseSensitive(update, "content");
+
+  if (kind == "agent_message_chunk") {
+    this->AppendChunk(AcpEntryKind::AGENT, AcpContentText(content));
+  } else if (kind == "agent_thought_chunk") {
+    this->AppendChunk(AcpEntryKind::THOUGHT, AcpContentText(content));
+  } else if (kind == "user_message_chunk") {
+    // Our own prompt is already in the transcript; this is for replays.
+    if (this->state != AcpState::PROMPTING) {
+      this->AppendChunk(AcpEntryKind::USER, AcpContentText(content));
+    }
+  } else if (kind == "tool_call" || kind == "tool_call_update") {
+    std::string id = _Str(update, "toolCallId");
+    AcpToolCall *call = this->FindToolCall(id);
+    if (!call) {
+      AcpEntry entry;
+      entry.kind = AcpEntryKind::TOOL_CALL;
+      entry.tool.id = id;
+      entry.tool.status = "pending";
+      this->entries.push_back(std::move(entry));
+      call = &this->entries.back().tool;
+    }
+
+    std::string old_status = call->status;
+
+    // An update carries only the fields that changed.
+    if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(update, "title"))) call->title = _Str(update, "title");
+    if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(update, "kind"))) call->kind = _Str(update, "kind");
+    if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(update, "status"))) call->status = _Str(update, "status");
+
+    cJSON *locations = cJSON_GetObjectItemCaseSensitive(update, "locations");
+    if (cJSON_IsArray(locations)) {
+      call->locations.clear();
+      cJSON *location;
+      cJSON_ArrayForEach(location, locations) {
+        cJSON *line = cJSON_GetObjectItemCaseSensitive(location, "line");
+        call->locations.push_back({_Str(location, "path"), cJSON_IsNumber(line) ? line->valueint : 0});
+      }
+    }
+
+    if (cJSON_IsArray(content)) {
+      call->text.clear();
+      call->diffs.clear();
+      cJSON *item;
+      cJSON_ArrayForEach(item, content) {
+        std::string type = _Str(item, "type");
+        if (type == "content") {
+          std::string text = AcpContentText(cJSON_GetObjectItemCaseSensitive(item, "content"));
+          if (!call->text.empty() && !text.empty()) call->text += '\n';
+          call->text += text;
+        } else if (type == "diff") {
+          call->diffs.push_back({_Str(item, "path"), _Str(item, "oldText"), _Str(item, "newText")});
+        } else if (type == "terminal") {
+          if (!call->text.empty()) call->text += '\n';
+          call->text += "[terminal " + _Str(item, "terminalId") + "]";
+        }
+      }
+    }
+
+    if (call->status == "completed" && old_status != "completed" && this->delegates.fileChanged) {
+      std::vector<std::string> paths;
+      for (const auto &diff : call->diffs) paths.push_back(diff.path);
+      if (call->kind == "edit" || call->kind == "delete" || call->kind == "move") {
+        for (const auto &location : call->locations) paths.push_back(location.path);
+      }
+      for (size_t i = 0; i < paths.size(); i++) {
+        if (paths[i].empty() || std::find(paths.begin(), paths.begin() + i, paths[i]) != paths.begin() + i) continue;
+        this->delegates.fileChanged(paths[i]);
+      }
+    }
+  } else if (kind == "plan") {
+    this->plan.clear();
+    cJSON *entry;
+    cJSON_ArrayForEach(entry, cJSON_GetObjectItemCaseSensitive(update, "entries")) {
+      this->plan.push_back({_Str(entry, "content"), _Str(entry, "priority"), _Str(entry, "status")});
+    }
+  } else if (kind == "available_commands_update") {
+    this->commands.clear();
+    cJSON *slash;
+    cJSON_ArrayForEach(slash, cJSON_GetObjectItemCaseSensitive(update, "availableCommands")) {
+      this->commands.push_back({_Str(slash, "name"), _Str(slash, "description")});
+    }
+  } else if (kind == "config_option_update") {
+    this->ParseConfigOptions(update);
+  } else if (kind == "current_mode_update") {
+    // E.g. the agent left plan mode on its own.
+    if (AcpConfigOption *mode = this->FindConfigOption("mode")) {
+      mode->value = _Str(update, "currentModeId");
+    }
+  }
+  // Anything else (usage_update, session_info_update...) isn't shown yet.
+  this->revision++;
+}
+
+static void _ParseSelectOptions(cJSON *options, std::vector<AcpSelectOption> &out)
+{
+  cJSON *choice;
+  cJSON_ArrayForEach(choice, options) {
+    // Grouped options nest their choices one level down.
+    cJSON *group = cJSON_GetObjectItemCaseSensitive(choice, "options");
+    if (cJSON_IsArray(group)) {
+      _ParseSelectOptions(group, out);
+    } else {
+      out.push_back({_Str(choice, "value"), _Str(choice, "name")});
+    }
+  }
+}
+
+auto AcpClient::ParseConfigOptions(cJSON *result) -> void
+{
+  cJSON *config_items = cJSON_GetObjectItemCaseSensitive(result, "configOptions");
+  if (cJSON_IsArray(config_items)) {
+    this->config_options.clear();
+    cJSON *item;
+    cJSON_ArrayForEach(item, config_items) {
+      if (_Str(item, "type") != "select") continue; // the only kind ACP defines so far
+      AcpConfigOption option;
+      option.id = _Str(item, "id");
+      option.name = _Str(item, "name");
+      option.category = _Str(item, "category");
+      option.value = _Str(item, "currentValue");
+      _ParseSelectOptions(cJSON_GetObjectItemCaseSensitive(item, "options"), option.options);
+      this->config_options.push_back(std::move(option));
+    }
+    return;
+  }
+
+  // Older agents: session models and modes.
+  cJSON *models = cJSON_GetObjectItemCaseSensitive(result, "models");
+  if (cJSON_IsObject(models)) {
+    AcpConfigOption option;
+    option.id = option.category = "model";
+    option.name = "Model";
+    option.api = AcpConfigOption::Api::SET_MODEL;
+    option.value = _Str(models, "currentModelId");
+    cJSON *model;
+    cJSON_ArrayForEach(model, cJSON_GetObjectItemCaseSensitive(models, "availableModels")) {
+      option.options.push_back({_Str(model, "modelId"), _Str(model, "name")});
+    }
+    this->config_options.push_back(std::move(option));
+  }
+  cJSON *modes = cJSON_GetObjectItemCaseSensitive(result, "modes");
+  if (cJSON_IsObject(modes)) {
+    AcpConfigOption option;
+    option.id = option.category = "mode";
+    option.name = "Mode";
+    option.api = AcpConfigOption::Api::SET_MODE;
+    option.value = _Str(modes, "currentModeId");
+    cJSON *mode;
+    cJSON_ArrayForEach(mode, cJSON_GetObjectItemCaseSensitive(modes, "availableModes")) {
+      option.options.push_back({_Str(mode, "id"), _Str(mode, "name")});
+    }
+    this->config_options.insert(this->config_options.begin(), std::move(option));
+  }
+}
+
+auto AcpConfigOption::ValueName() const -> std::string
+{
+  for (const auto &option : this->options) {
+    if (option.value == this->value) {
+      return option.name.empty() ? option.value : option.name;
+    }
+  }
+  return this->value;
+}
+
+auto AcpClient::FindConfigOption(const std::string &category) -> AcpConfigOption *
+{
+  for (auto &option : this->config_options) {
+    if (option.category == category) return &option;
+  }
+  return nullptr;
+}
+
+auto AcpClient::FindToolCall(const std::string &id) -> AcpToolCall *
+{
+  for (auto it = this->entries.rbegin(); it != this->entries.rend(); ++it) {
+    if (it->kind == AcpEntryKind::TOOL_CALL && it->tool.id == id) {
+      return &it->tool;
+    }
+  }
+  return nullptr;
+}
+
+auto AcpClient::AddNotice(std::string text) -> void
+{
+  AcpEntry entry;
+  entry.kind = AcpEntryKind::NOTICE;
+  entry.text = std::move(text);
+  this->entries.push_back(std::move(entry));
+  this->revision++;
+}
+
+auto AcpClient::AppendChunk(AcpEntryKind kind, const std::string &text) -> void
+{
+  if (text.empty()) return;
+  if (this->entries.empty() || this->entries.back().kind != kind) {
+    AcpEntry entry;
+    entry.kind = kind;
+    this->entries.push_back(std::move(entry));
+  }
+  this->entries.back().text += text;
+}
+
+auto AcpClient::SendPrompt(const std::string &text) -> bool
+{
+  if (text.empty()) return false;
+  switch (this->state) {
+  case AcpState::STARTING:
+  case AcpState::CREATING_SESSION:
+    if (!this->queued_prompt.empty()) return false;
+    this->queued_prompt = text;
+    this->revision++;
+    return true;
+  case AcpState::READY:
+    this->StartPrompt(text);
+    return true;
+  default:
+    return false;
+  }
+}
+
+auto AcpClient::StartPrompt(const std::string &text) -> void
+{
+  AcpEntry entry;
+  entry.kind = AcpEntryKind::USER;
+  entry.text = text;
+  this->entries.push_back(std::move(entry));
+  this->plan.clear();
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("sessionId").String(this->session_id);
+    writer.Key("prompt").BeginArray();
+      writer.BeginObject();
+        writer.Key("type").String("text");
+        writer.Key("text").String(text);
+      writer.EndObject();
+    writer.EndArray();
+  writer.EndObject();
+  this->rpc->Send(JsonRpcMsg::Kind::REQUEST, "session/prompt", writer);
+  this->state = AcpState::PROMPTING;
+  this->revision++;
+}
+
+auto AcpClient::Cancel() -> void
+{
+  if (!this->queued_prompt.empty()) {
+    this->queued_prompt.clear();
+    this->revision++;
+  }
+  if (this->state != AcpState::PROMPTING) return;
+
+  while (!this->permissions.empty()) {
+    this->AnswerPermission(0, "");
+  }
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("sessionId").String(this->session_id);
+  writer.EndObject();
+  this->rpc->Send(JsonRpcMsg::Kind::NOTIFICATION, "session/cancel", writer);
+  // Still PROMPTING: the turn ends when session/prompt answers "cancelled".
+}
+
+auto AcpClient::AnswerPermission(size_t index, const std::string &option_id) -> void
+{
+  if (index >= this->permissions.size()) return;
+  AcpPermissionRequest request = std::move(this->permissions[index]);
+  this->permissions.erase(this->permissions.begin() + index);
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("outcome").BeginObject();
+      if (option_id.empty()) {
+        writer.Key("outcome").String("cancelled");
+      } else {
+        writer.Key("outcome").String("selected");
+        writer.Key("optionId").String(option_id);
+      }
+    writer.EndObject();
+  writer.EndObject();
+  this->rpc->Respond(request.rpc_id->root, writer);
+  this->revision++;
+}
+
+auto AcpClient::SetConfigOption(size_t index, const std::string &value) -> void
+{
+  if (this->session_id.empty() || index >= this->config_options.size()) return;
+  AcpConfigOption &option = this->config_options[index];
+  if (value == option.value) return;
+
+  const char *method = "session/set_config_option";
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("sessionId").String(this->session_id);
+    switch (option.api) {
+    case AcpConfigOption::Api::CONFIG_OPTION:
+      writer.Key("configId").String(option.id);
+      writer.Key("value").String(value);
+      break;
+    case AcpConfigOption::Api::SET_MODEL:
+      method = "session/set_model";
+      writer.Key("modelId").String(value);
+      break;
+    case AcpConfigOption::Api::SET_MODE:
+      method = "session/set_mode";
+      writer.Key("modeId").String(value);
+      break;
+    }
+  writer.EndObject();
+  this->pending_changes.push_back({this->rpc->NextId(), option.id, option.value});
+  this->rpc->Send(JsonRpcMsg::Kind::REQUEST, method, writer);
+  // Shown right away; the reply confirms it (or reports the error).
+  option.value = value;
+  this->revision++;
+}

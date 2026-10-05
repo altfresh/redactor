@@ -5,6 +5,7 @@
 #include "Basics/Types.hpp"
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
+#include "Redactor/AgentView.hpp"
 #include "Redactor/DockTree.hpp"
 #include "Redactor/FileTree.hpp"
 #include "Redactor/GitService.hpp"
@@ -63,6 +64,7 @@ struct RedactorWindow
   KeybindingsView keybindings_view;
   SearchView search_view;
   SqliteView sqlite_view;
+  AgentView agent_view;
   AiEditState ai_edit;
   ErrorView error_view;
 
