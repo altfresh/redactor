@@ -4,4 +4,5 @@
 #include "UI/Focus.cpp"
 #include "TextInput.cpp"
 #include "DeclarativeUi.cpp"
+#include "Markdown.cpp"
 

@@ -951,6 +951,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 {
   window.res.pack.SetRenderFontSize("font.ui", window.scale*20);
   window.res.pack.SetRenderFontSize("font.ui.small", window.scale*15);
+  window.res.pack.SetRenderFontSize("font.ui.bold", window.scale*20);
+  window.res.pack.SetRenderFontSize("font.ui.italic", window.scale*20);
+  window.res.pack.SetRenderFontSize("font.ui.code", window.scale*18);
   window.res.pack.SetRenderFontSize("font.code", window.scale*20*window.font_scale);
   window.res.pack.SetFontPhase(FontPhase::RENDER);
 
@@ -1232,6 +1235,11 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
   this->res = ResLoader::Create();
   this->res.AddFont("font.ui", this->app->config.font_ui, 20);
   this->res.AddFont("font.ui.small", this->app->config.font_ui, 15);
+  // Synthesized from the regular face (TTF_STYLE_*), for markdown.
+  this->res.AddFont("font.ui.bold", this->app->config.font_ui, 20, TTF_STYLE_BOLD);
+  this->res.AddFont("font.ui.italic", this->app->config.font_ui, 20, TTF_STYLE_ITALIC);
+  // The code font at UI size: font.code follows the editor's zoom as well.
+  this->res.AddFont("font.ui.code", this->app->config.font_code, 18);
   this->res.AddFont("font.code", this->app->config.font_code, 20);
   this->res.AddImage("img.icons", "assets/icons2.png");
 

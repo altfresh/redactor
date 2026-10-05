@@ -489,6 +489,7 @@ add_executable(unit_tests
   tests/test_review_hunks.cpp
   tests/test_merge_align.cpp
   tests/test_acp_client.cpp
+  tests/test_markdown_layout.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -548,6 +549,7 @@ add_executable(unit_tests
   src/UI/Focus.cpp
   src/UI/Builder.cpp
   src/UI/Layout.cpp
+  src/UI/Markdown.cpp
   src/LSP/ErrCtx.cpp
   src/LSP/JsonWriter.cpp
   src/LSP/JsonReader.cpp

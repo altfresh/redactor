@@ -1,0 +1,108 @@
+#pragma once
+
+// Markdown for UI text (the Agent panel's replies): md4c parses it into
+// blocks of styled runs, then MdLayoutDoc wraps those into lines of
+// positioned segments for a given width. Measuring is passed in, so layout
+// doesn't depend on fonts (or SDL) and tests can use a fixed-width measure.
+
+#include "Basics/Types.hpp"
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Run styles, combinable.
+enum MdStyle : U8
+{
+  MD_PLAIN  = 0,
+  MD_BOLD   = 1,
+  MD_ITALIC = 2,
+  MD_CODE   = 4, // inline code, or a code block's text
+  MD_LINK   = 8,
+  MD_STRIKE = 16,
+};
+
+struct MdRun
+{
+  std::string text; // '\n' is a hard line break
+  U8 style = MD_PLAIN;
+  int link = -1;    // index into MdDoc::links
+};
+
+enum class MdBlockKind
+{
+  PARAGRAPH,
+  HEADING,
+  CODE,
+  RULE,
+  TABLE,
+};
+
+struct MdBlock
+{
+  MdBlockKind kind = MdBlockKind::PARAGRAPH;
+  int heading = 0;    // HEADING: 1-6
+  int indent = 0;     // list nesting depth
+  int quote = 0;      // blockquote depth
+  std::string marker; // a list item's "•", "3." or "[x]", on the block's first line
+  bool tight = false; // inside a tight list: no gap before it
+  std::vector<MdRun> runs; // PARAGRAPH, HEADING
+  std::string code;        // CODE, without the final newline
+  std::string lang;        // CODE
+  std::vector<std::vector<std::vector<MdRun>>> rows; // TABLE: rows of cells, the first the header
+};
+
+struct MdDoc
+{
+  std::vector<MdBlock> blocks;
+  // Targets of links, and of inline code that looks like a file path (which
+  // keeps MD_CODE's look but is clickable).
+  std::vector<std::string> links;
+};
+
+auto MdParse(std::string_view text) -> MdDoc;
+
+// Width of `text` drawn in the font for `style`.
+using MdMeasure = std::function<F32(U8 style, std::string_view text)>;
+
+enum class MdLineKind
+{
+  TEXT,
+  CODE,       // a line of a code block: monospace, on a background
+  RULE,
+  TABLE_ROW,
+};
+
+struct MdSegment
+{
+  std::string text;
+  U8 style = MD_PLAIN;
+  int link = -1;
+  F32 x = 0; // from the line's left edge (after indent)
+};
+
+struct MdLine
+{
+  MdLineKind kind = MdLineKind::TEXT;
+  F32 indent = 0;       // left margin: list nesting
+  int quote = 0;        // blockquote bars to draw in the margin
+  int heading = 0;      // the line belongs to a heading of this level
+  bool header_row = false;
+  F32 gap_before = 0;   // space above: the first line of a block
+  std::vector<MdSegment> segments;
+};
+
+struct MdLayoutStyle
+{
+  F32 indent_step = 18;  // per list level
+  F32 quote_step = 12;   // per blockquote level (bar + space)
+  F32 block_gap = 8;
+  F32 code_padding = 8;  // a code block's text sits this far in from its background
+  F32 cell_padding = 16; // between table columns
+};
+
+auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure,
+                 const MdLayoutStyle &style = {}) -> std::vector<MdLine>;
+
+// Whether inline code like `src/main.cpp:12` names a file (to make it a link).
+auto MdLooksLikePath(std::string_view text) -> bool;

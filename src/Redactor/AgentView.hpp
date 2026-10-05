@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/Types.hpp"
+#include "UI/Markdown.hpp"
 #include "UI/TextInput.hpp"
 #include <string>
 #include <unordered_map>
@@ -47,6 +48,20 @@ struct AgentView
     std::vector<std::string> lines;
   };
   std::unordered_map<U64, WrapCache> wrap_cache;
+
+  // The same for markdown (replies, thinking, tool output): parsed and laid
+  // out again only when the text (it streams in) or the width changes.
+  struct MarkdownCache {
+    std::string text;
+    F32 width = 0;
+    MdDoc doc;
+    std::vector<MdLine> lines;
+  };
+  std::unordered_map<U64, MarkdownCache> md_cache;
+  // Text widths by style and text: a streaming reply is laid out again on
+  // every chunk, mostly from the same words. Depends on the UI scale.
+  std::unordered_map<std::string, F32> measure_cache;
+  F32 measure_scale = 0;
 
   // " +3 -1" for a diff with no old text (a write of the whole file), keyed by
   // path and new text: measured against the file on disk when first shown,

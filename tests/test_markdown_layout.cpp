@@ -1,0 +1,118 @@
+#include "test_common.hpp"
+#include "UI/Markdown.hpp"
+#include <cassert>
+#include <string>
+
+// Every character 10 wide (counting UTF-8 characters, not bytes).
+static F32 _MdMeasure(U8 style, std::string_view text)
+{
+  F32 chars = 0;
+  for (char c : text) chars += ((U8)c & 0xC0) != 0x80;
+  return chars * 10;
+}
+
+static std::string _MdLineText(const MdLine &line)
+{
+  std::string text;
+  for (const auto &seg : line.segments) text += seg.text;
+  return text;
+}
+
+void test_markdown_parse()
+{
+  // Inline styles merge into runs; soft breaks are spaces.
+  MdDoc doc = MdParse("Some **bold** and *it* and `code`\nsame paragraph.");
+  assert(doc.blocks.size() == 1);
+  const auto &runs = doc.blocks[0].runs;
+  assert(runs.size() == 7);
+  assert(runs[1].text == "bold" && runs[1].style == MD_BOLD);
+  assert(runs[3].text == "it" && runs[3].style == MD_ITALIC);
+  assert(runs[5].text == "code" && runs[5].style == MD_CODE && runs[5].link == -1);
+  assert(runs[6].text == " same paragraph.");
+
+  // Headings, rules, code blocks, quotes.
+  doc = MdParse("# Title\n\n---\n\n```cpp\nint x;\n```\n\n> quoted\n");
+  assert(doc.blocks.size() == 4);
+  assert(doc.blocks[0].kind == MdBlockKind::HEADING && doc.blocks[0].heading == 1);
+  assert(doc.blocks[1].kind == MdBlockKind::RULE);
+  assert(doc.blocks[2].kind == MdBlockKind::CODE && doc.blocks[2].code == "int x;" && doc.blocks[2].lang == "cpp");
+  assert(doc.blocks[3].quote == 1 && doc.blocks[3].runs[0].text == "quoted");
+
+  // Lists: markers, nesting, numbering, tasks.
+  doc = MdParse("- one\n- two\n  1. inner\n  2. next\n- [x] done\n");
+  assert(doc.blocks.size() == 5);
+  assert(doc.blocks[0].marker == "\xE2\x80\xA2" && doc.blocks[0].indent == 1 && doc.blocks[0].tight);
+  assert(doc.blocks[2].marker == "1." && doc.blocks[2].indent == 2);
+  assert(doc.blocks[3].marker == "2.");
+  assert(doc.blocks[4].marker == "[x]" && doc.blocks[4].runs[0].text == "done");
+
+  // Links, and inline code that names a file.
+  doc = MdParse("See [docs](https://example.com) and `src/main.cpp:12`, not `x = 1`.");
+  assert(doc.links.size() == 2);
+  assert(doc.links[0] == "https://example.com");
+  assert(doc.links[1] == "src/main.cpp:12");
+  assert(doc.blocks[0].runs[1].style == MD_LINK && doc.blocks[0].runs[1].link == 0);
+
+  // Tables, with entities decoded.
+  doc = MdParse("| a | b |\n|---|---|\n| 1 &amp; 2 | 3 |\n");
+  assert(doc.blocks.size() == 1 && doc.blocks[0].kind == MdBlockKind::TABLE);
+  assert(doc.blocks[0].rows.size() == 2 && doc.blocks[0].rows[1][0][0].text == "1 & 2");
+
+  // Paths.
+  assert(MdLooksLikePath("src/UI/Markdown.cpp"));
+  assert(MdLooksLikePath("main.cpp:12:4"));
+  assert(MdLooksLikePath("README.md#L5"));
+  assert(!MdLooksLikePath("std::string"));
+  assert(!MdLooksLikePath("foo()"));
+  assert(!MdLooksLikePath("https://example.com/a.html"));
+  assert(!MdLooksLikePath("make test"));
+}
+
+void test_markdown_layout()
+{
+  // Wrapping at spaces, styles kept per segment, x positions in order.
+  MdDoc doc = MdParse("aaa **bbb** ccc ddd");
+  auto lines = MdLayoutDoc(doc, 100, _MdMeasure); // 10 characters a line
+  assert(lines.size() == 2);
+  assert(_MdLineText(lines[0]) == "aaa bbb ");
+  assert(lines[0].segments[1].style == MD_BOLD && lines[0].segments[1].x == 40);
+  assert(_MdLineText(lines[1]) == "ccc ddd");
+
+  // A word longer than a line is split.
+  lines = MdLayoutDoc(MdParse("abcdefghijklmnop"), 100, _MdMeasure);
+  assert(lines.size() == 2 && _MdLineText(lines[0]) == "abcdefghij" && _MdLineText(lines[1]) == "klmnop");
+
+  // List markers hang: wrapped lines start under the text, not the marker.
+  lines = MdLayoutDoc(MdParse("- aaa bbb ccc"), 120, _MdMeasure);
+  assert(lines.size() == 2);
+  assert(lines[0].indent == 18 && lines[0].segments[0].text == "\xE2\x80\xA2");
+  assert(lines[0].segments[1].x == 30); // "•" plus two spaces
+  assert(lines[1].segments[0].x == 30);
+
+  // Code blocks: one line per source line, long lines split, never re-flowed.
+  lines = MdLayoutDoc(MdParse("```\nshort\n\nabcdefghijklmnopqrstuvwxyz\n```"), 100, _MdMeasure);
+  assert(lines.size() == 6);
+  for (const auto &line : lines) assert(line.kind == MdLineKind::CODE);
+  assert(_MdLineText(lines[0]) == "short" && _MdLineText(lines[1]) == " ");
+  assert(_MdLineText(lines[2]) == "abcdefgh"); // 100 - 2 * 8 padding fits 8
+  assert(lines[0].gap_before == 0 && lines[1].gap_before == 0);
+
+  // Tables in columns when they fit, as "a | b" lines when they don't.
+  lines = MdLayoutDoc(MdParse("| a | bb |\n|---|---|\n| ccc | d |\n"), 200, _MdMeasure);
+  assert(lines.size() == 2 && lines[0].kind == MdLineKind::TABLE_ROW && lines[0].header_row);
+  assert(lines[1].segments[1].x == 30 + 16); // after the widest cell of column 1, plus padding
+  lines = MdLayoutDoc(MdParse("| a | bb |\n|---|---|\n| ccc | d |\n"), 40, _MdMeasure);
+  assert(lines[0].kind == MdLineKind::TEXT);
+
+  // Gaps between blocks, small ones between items of a tight list.
+  lines = MdLayoutDoc(MdParse("para\n\n- one\n- two\n"), 200, _MdMeasure);
+  assert(lines.size() == 3);
+  assert(lines[0].gap_before == 0 && lines[1].gap_before == 8 && lines[2].gap_before == 2);
+
+  // Hard breaks.
+  lines = MdLayoutDoc(MdParse("one  \ntwo"), 200, _MdMeasure);
+  assert(lines.size() == 2 && _MdLineText(lines[1]) == "two");
+}
+
+REGISTER_TEST(test_markdown_parse);
+REGISTER_TEST(test_markdown_layout);
