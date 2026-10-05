@@ -108,15 +108,22 @@ auto TerminalUI::PasteFromClipboard() -> void
   if (SDL_HasClipboardText()) {
     char *text = SDL_GetClipboardText();
     if (text) {
-      if (m_vt.bracketed_paste) {
-        std::string wrapped = "\x1b[200~" + std::string(text) + "\x1b[201~";
-        Write({(U8*)wrapped.data(), wrapped.size()});
-      } else {
-        Write({(U8*)text, strlen(text)});
-      }
+      Paste(text);
       SDL_free(text);
     }
   }
+}
+
+auto TerminalUI::Paste(std::string_view text) -> void
+{
+  std::string bytes = m_vt.bracketed_paste ? "\x1b[200~" + std::string(text) + "\x1b[201~" : std::string(text);
+  Write({(U8*)bytes.data(), bytes.size()});
+}
+
+auto TerminalUI::PasteWhenReady(std::string text) -> void
+{
+  this->pending_paste = std::move(text);
+  this->pending_paste_since = SDL_GetTicks();
 }
 
 void TerminalUI::UpdateSearchMatches()
@@ -507,6 +514,21 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       }
     } else {
       break;
+    }
+  }
+
+  if (!this->pending_paste.empty()) {
+    static constexpr Uint64 PASTE_WAIT_MS = 2000;
+    if (m_vt.bracketed_paste) {
+      Paste(this->pending_paste);
+      this->pending_paste.clear();
+    } else if (SDL_GetTicks() - this->pending_paste_since > PASTE_WAIT_MS) {
+      if (this->pending_paste.find('\n') == std::string::npos) {
+        Paste(this->pending_paste);
+      } else {
+        SDL_SetClipboardText(this->pending_paste.c_str());
+      }
+      this->pending_paste.clear();
     }
   }
 
