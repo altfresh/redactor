@@ -2192,12 +2192,14 @@ bool Editor::FinishReview(bool save)
     _EdAfterNonTypingEdit(*this);
 
     written = DocConvToStr(buffer.GetRange(buffer.GetWholeRange()), DocConvDir::WRITE, this->doc_info);
-    std::error_code ec;
-    std::filesystem::path parent = std::filesystem::path(review->target_path).parent_path();
-    if (!parent.empty()) std::filesystem::create_directories(parent, ec);
-    if (!FS::WriteRawFile(review->target_path, {(U8*)written.data(), written.size()})) {
-      Doctor::LogError("Review: failed to write %s", review->target_path.c_str());
-      return false;
+    if (review->write_file) {
+      std::error_code ec;
+      std::filesystem::path parent = std::filesystem::path(review->target_path).parent_path();
+      if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+      if (!FS::WriteRawFile(review->target_path, {(U8*)written.data(), written.size()})) {
+        Doctor::LogError("Review: failed to write %s", review->target_path.c_str());
+        return false;
+      }
     }
   }
 

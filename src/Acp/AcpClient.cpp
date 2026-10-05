@@ -95,6 +95,8 @@ AcpClient::AcpClient(std::vector<std::string> args, std::string work_dir)
 
 AcpClient::~AcpClient()
 {
+  // The app may be tearing down what the delegates touch.
+  this->delegates = {};
   // Don't leave the agent blocked on questions nobody will answer; the
   // process is killed with the JsonRpc right after anyway.
   if (this->state == AcpState::PROMPTING) {
@@ -120,7 +122,8 @@ auto AcpClient::Update() -> void
   } else if (this->rpc->HasExited()) {
     this->state = AcpState::EXITED;
     this->status = "The agent exited.";
-    this->permissions.clear();
+    this->ClearPermissions();
+    this->edit_overrides.clear(); // nothing applied them; don't write over the files later
     this->AddNotice(this->status);
   }
 }
@@ -202,7 +205,9 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     if (this->state == AcpState::PROMPTING) {
       this->state = AcpState::READY;
     }
-    this->permissions.clear();
+    this->ClearPermissions();
+    // Edits the user changed but whose tool call never reported finishing.
+    this->ApplyEditOverrides("");
     if (msg.error) {
       this->AddNotice("Error: " + _ErrorMessage(msg.error));
       return;
@@ -270,6 +275,10 @@ auto AcpClient::HandleRequest(JsonRpcMsg &msg) -> void
     }
     this->permissions.push_back(std::move(request));
     this->revision++;
+    if (this->delegates.permissionAsked) {
+      const AcpPermissionRequest &asked = this->permissions.back();
+      this->delegates.permissionAsked(asked, this->FindToolCall(asked.tool_call_id));
+    }
   } else if (msg.method == "fs/read_text_file") {
     std::string path = _Str(msg.params, "path");
     std::optional<std::string> content;
@@ -387,6 +396,12 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
           call->text += "[terminal " + _Str(item, "terminalId") + "]";
         }
       }
+    }
+
+    bool finished = call->status == "completed" || call->status == "failed";
+    bool was_finished = old_status == "completed" || old_status == "failed";
+    if (finished && !was_finished) {
+      this->ApplyEditOverrides(id);
     }
 
     if (call->status == "completed" && old_status != "completed" && this->delegates.fileChanged) {
@@ -564,6 +579,12 @@ auto AcpClient::StartPrompt(const std::string &text) -> void
   writer.BeginObject();
     writer.Key("sessionId").String(this->session_id);
     writer.Key("prompt").BeginArray();
+      for (const auto &note : this->context_notes) {
+        writer.BeginObject();
+          writer.Key("type").String("text");
+          writer.Key("text").String("[Note from the editor] " + note);
+        writer.EndObject();
+      }
       writer.BeginObject();
         writer.Key("type").String("text");
         writer.Key("text").String(text);
@@ -571,6 +592,7 @@ auto AcpClient::StartPrompt(const std::string &text) -> void
     writer.EndArray();
   writer.EndObject();
   this->rpc->Send(JsonRpcMsg::Kind::REQUEST, "session/prompt", writer);
+  this->context_notes.clear();
   this->state = AcpState::PROMPTING;
   this->revision++;
 }
@@ -599,6 +621,9 @@ auto AcpClient::AnswerPermission(size_t index, const std::string &option_id) -> 
   if (index >= this->permissions.size()) return;
   AcpPermissionRequest request = std::move(this->permissions[index]);
   this->permissions.erase(this->permissions.begin() + index);
+  if (this->delegates.permissionSettled) {
+    this->delegates.permissionSettled(request.tool_call_id);
+  }
 
   JsonWriter writer;
   writer.BeginObject();
@@ -645,4 +670,87 @@ auto AcpClient::SetConfigOption(size_t index, const std::string &value) -> void
   // Shown right away; the reply confirms it (or reports the error).
   option.value = value;
   this->revision++;
+}
+
+auto AcpClient::AnswerPermissionFor(const std::string &tool_call_id, bool allow) -> bool
+{
+  for (size_t i = 0; i < this->permissions.size(); i++) {
+    if (this->permissions[i].tool_call_id != tool_call_id) continue;
+    const char *once = allow ? "allow_once" : "reject_once";
+    const char *prefix = allow ? "allow" : "reject";
+    const AcpPermissionOption *pick = nullptr;
+    for (const auto &option : this->permissions[i].options) {
+      if (option.kind == once) { pick = &option; break; }
+      if (!pick && option.kind.rfind(prefix, 0) == 0) pick = &option;
+    }
+    if (!pick) return false;
+    std::string option_id = pick->id;
+    this->AnswerPermission(i, option_id);
+    return true;
+  }
+  return false;
+}
+
+auto AcpClient::ClearPermissions() -> void
+{
+  std::vector<AcpPermissionRequest> cleared = std::move(this->permissions);
+  this->permissions.clear();
+  if (this->delegates.permissionSettled) {
+    for (const auto &request : cleared) this->delegates.permissionSettled(request.tool_call_id);
+  }
+}
+
+auto AcpClient::OverrideEditResult(const std::string &tool_call_id, const std::string &path, std::string text) -> void
+{
+  this->edit_overrides.push_back({tool_call_id, path, std::move(text)});
+}
+
+auto AcpClient::ApplyEditOverrides(const std::string &tool_call_id) -> void
+{
+  for (size_t i = 0; i < this->edit_overrides.size();) {
+    EditOverride &edit = this->edit_overrides[i];
+    if (!tool_call_id.empty() && edit.tool_call_id != tool_call_id) {
+      i++;
+      continue;
+    }
+    std::string error = this->delegates.writeTextFile
+      ? this->delegates.writeTextFile(edit.path, edit.text)
+      : "Writing files isn't supported";
+    std::string shown = edit.path;
+    if (shown.size() > this->cwd.size() + 1 && shown.compare(0, this->cwd.size(), this->cwd) == 0 &&
+        (shown[this->cwd.size()] == '/' || shown[this->cwd.size()] == '\\')) {
+      shown.erase(0, this->cwd.size() + 1);
+    }
+    if (error.empty()) {
+      this->AddNotice("Kept your version of " + shown + ".");
+      this->context_notes.push_back("The user changed your edit to " + edit.path +
+                                    " before accepting it, so the file differs from what you wrote. "
+                                    "Read it again before editing it further.");
+    } else {
+      this->AddNotice("Couldn't keep your version of " + shown + ": " + error);
+    }
+    this->edit_overrides.erase(this->edit_overrides.begin() + i);
+  }
+}
+
+auto AcpApplyDiffs(std::string text, const std::vector<AcpToolDiff> &diffs,
+                   const std::string &path) -> std::optional<std::string>
+{
+  bool any = false;
+  for (const auto &diff : diffs) {
+    if (diff.path != path) continue;
+    any = true;
+    if (diff.old_text.empty()) {
+      // A new file, or the whole file written.
+      text = diff.new_text;
+      continue;
+    }
+    size_t at = text.find(diff.old_text);
+    if (at == std::string::npos || text.find(diff.old_text, at + 1) != std::string::npos) {
+      return std::nullopt;
+    }
+    text.replace(at, diff.old_text.size(), diff.new_text);
+  }
+  if (!any) return std::nullopt;
+  return text;
 }

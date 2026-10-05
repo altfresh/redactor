@@ -130,6 +130,10 @@ struct AcpClientDelegates
   // A tool call that edits files finished: these may have changed on disk
   // behind Redactor's back (agents that don't write through the client).
   std::function<void(const std::string &path)> fileChanged;
+  // The agent asks before a tool call (tool: its card, with any diffs), and
+  // the question went away: answered, cancelled, or the turn ended.
+  std::function<void(const AcpPermissionRequest &request, const AcpToolCall *tool)> permissionAsked;
+  std::function<void(const std::string &tool_call_id)> permissionSettled;
 };
 
 struct AcpClient
@@ -153,6 +157,19 @@ struct AcpClient
 
   // Typed before the session was ready; sent as soon as it is.
   std::string queued_prompt;
+
+  // Things the agent should know that happened outside its view (the user
+  // changed its edit), sent with the next prompt.
+  std::vector<std::string> context_notes;
+
+  // The user accepted an edit after changing it: once the agent has applied
+  // its own version, `text` replaces it.
+  struct EditOverride {
+    std::string tool_call_id;
+    std::string path;
+    std::string text;
+  };
+  std::vector<EditOverride> edit_overrides;
 
   // Settings changed but not yet confirmed, to undo if the agent refuses.
   struct PendingChange {
@@ -186,6 +203,10 @@ struct AcpClient
   auto Cancel() -> void;
   // option_id empty: cancelled.
   auto AnswerPermission(size_t index, const std::string &option_id) -> void;
+  // Answers the request about this tool call with its first allow (or reject)
+  // option, preferring the one-time kind. False if there's no such request.
+  auto AnswerPermissionFor(const std::string &tool_call_id, bool allow) -> bool;
+  auto OverrideEditResult(const std::string &tool_call_id, const std::string &path, std::string text) -> void;
   auto SetConfigOption(size_t index, const std::string &value) -> void;
 
   auto IsBusy() const -> bool { return state == AcpState::STARTING || state == AcpState::CREATING_SESSION || state == AcpState::PROMPTING; }
@@ -201,9 +222,17 @@ private:
   auto HandleRequest(JsonRpcMsg &msg) -> void;
   auto HandleResponse(JsonRpcMsg &msg) -> void;
   auto ParseConfigOptions(cJSON *result) -> void;
+  auto ClearPermissions() -> void;
+  auto ApplyEditOverrides(const std::string &tool_call_id) -> void; // empty: all
   auto StartPrompt(const std::string &text) -> void;
 };
 
 // Text of an ACP content block: the text itself, or a short placeholder for
 // images, audio and resources.
 auto AcpContentText(cJSON *block) -> std::string;
+
+// The whole file after the tool call's diffs for `path` are applied to
+// `original`. Agents send diffs as anything from a replaced snippet to the
+// whole file; nullopt when a snippet isn't found exactly once.
+auto AcpApplyDiffs(std::string original, const std::vector<AcpToolDiff> &diffs,
+                   const std::string &path) -> std::optional<std::string>;

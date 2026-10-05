@@ -95,6 +95,9 @@ struct ReviewSession
   std::vector<ReviewHunk> hunks;
   std::function<void(ReviewOutcome, const std::string &final_text)> on_finish;
   bool finished = false;
+  // false: saving only reports the result to on_finish, and whoever opened the
+  // review writes it (an ACP agent applies its own edit once allowed).
+  bool write_file = true;
 };
 
 enum class ReviewAction { RESOLVE_HUNK, SAVE, DISCARD };
