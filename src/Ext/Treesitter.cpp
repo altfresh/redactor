@@ -42,6 +42,12 @@ extern "C"
 const TSLanguage *tree_sitter_css(void);
 extern "C"
 const TSLanguage *tree_sitter_scss(void);
+extern "C"
+const TSLanguage *tree_sitter_bash(void);
+extern "C"
+const TSLanguage *tree_sitter_rust(void);
+extern "C"
+const TSLanguage *tree_sitter_go(void);
 
 
 static
@@ -382,6 +388,9 @@ auto TreeSitter::Languages() -> const std::vector<LanguageInfo> &
     {Language::ASTRO,           "astro",           tree_sitter_astro,           "astro",           {".astro"}},
     {Language::CSS,             "css",             tree_sitter_css,             "css",             {".css"}},
     {Language::SCSS,            "scss",            tree_sitter_scss,            "scss",            {".scss"}},
+    {Language::BASH,            "bash",            tree_sitter_bash,            "bash",            {".sh", ".bash"}},
+    {Language::RUST,            "rust",            tree_sitter_rust,            "rust",            {".rs"}},
+    {Language::GO,              "go",              tree_sitter_go,              "go",              {".go"}},
     {Language::MARKDOWN,        "markdown",        tree_sitter_markdown,        "markdown",        {".md", ".markdown"}},
     {Language::MARKDOWN_INLINE, "markdown-inline", tree_sitter_markdown_inline, "markdown-inline", {}},
   };
@@ -398,6 +407,7 @@ auto TreeSitter::FindLanguageForFence(std::string_view tag) -> Language
   if (name.empty()) return Language::NONE;
   static const std::pair<const char *, const char *> aliases[] = {
     {"c++", "cpp"}, {"javascript", "typescript"}, {"python3", "python"}, {"py3", "python"},
+    {"shell", "bash"}, {"zsh", "bash"}, {"golang", "go"},
   };
   for (auto [alias, real] : aliases) {
     if (name == alias) name = real;

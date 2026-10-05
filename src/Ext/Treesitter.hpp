@@ -26,6 +26,9 @@ struct TreeSitter
     ASTRO,
     CSS,
     SCSS,
+    BASH,
+    RUST,
+    GO,
     MARKDOWN,
     MARKDOWN_INLINE
   };

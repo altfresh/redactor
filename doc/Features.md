@@ -92,7 +92,8 @@ to spawn one) is not implemented -- see #118.
 ### 2.4 Syntax Highlighting (Tree-sitter)
 
 Grammars for C/C++, JavaScript/TypeScript, HTML, CSS, SCSS, Python, PHP, SQL,
-JSON, TOML, Astro, and Markdown (block and inline), with injections (e.g. CSS
+JSON, TOML, Astro, Bash, Rust, Go, and Markdown (block and inline), with
+injections (e.g. CSS
 and JS inside HTML). Queries live under `extensions/treesitter/<lang>/`; the
 language table is in `src/Ext/Treesitter.cpp`. Edits are applied
 incrementally with `ts_tree_edit`; see §3.2 for the remaining cost.
@@ -319,7 +320,7 @@ not been verified (see `doc/server-prd.md`).
 ### 3.10 Agent panel
 
 Markdown has no images, code blocks are highlighted only when the fence names
-a language with a grammar (no shell, Rust, Go...), and bold and italic are
+a language with a grammar (§2.4), and bold and italic are
 synthesized from the UI font. Attachments are missing, History
 lists only the agent's first page of sessions, and ACP client terminals
 (`terminal/*`) aren't offered: neither built-in agent uses them (both run
