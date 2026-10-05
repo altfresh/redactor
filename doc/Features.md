@@ -163,8 +163,10 @@ Push, pull, fetch and stash are missing -- see #145.
   blocks, tables, quotes, links; `src/UI/Markdown.cpp` over md4c) and tool
   calls; links and file references like `main.cpp:12` open in the browser or
   the editor. The prompt is multi-line (Shift+Enter; `src/UI/TextArea.cpp`)
-  with Up/Down through earlier prompts. Offers the agent's settings (mode,
-  model, effort...), and reloads open tabs the agent edited.
+  with Up/Down through earlier prompts. Typing `/` lists the agent's slash
+  commands (filtered as you type; Tab or Enter picks, then shows the
+  command's input hint). Offers the agent's settings (mode, model,
+  effort...), and reloads open tabs the agent edited.
   An edit the agent asks permission for opens as Accept/Reject hunks in a
   review tab (same hunk model as §2.8): Save allows it, and if hunks were
   rejected or the text changed, the user's version replaces the agent's and
@@ -312,8 +314,8 @@ not been verified (see `doc/server-prd.md`).
 ### 3.10 Agent panel
 
 Markdown has no syntax highlighting in code blocks, no images, and bold and
-italic are synthesized from the UI font. Slash commands, attachments, resuming
-earlier sessions and an agent terminal (`terminal/*`) are missing. Edit
+italic are synthesized from the UI font. Attachments, resuming earlier
+sessions and an agent terminal (`terminal/*`) are missing. Edit
 reviews cover one file per request, and need the agent's snippet to appear
 exactly once in the file; otherwise only the panel's Allow/Reject buttons are
 offered. Edits made without asking (Accept edits mode, "allow all") aren't

@@ -1710,7 +1710,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->search_view.path_input.focused = false;
     this->sqlite_view.path_input.focused = false;
     this->sqlite_view.table_filter_input.focused = false;
-    this->agent_view.prompt_input.focused = false;
+    if (!this->agent_view.KeepsPromptFocus(this->focus.hovered_element_hash)) {
+      this->agent_view.prompt_input.focused = false;
+    }
     this->git.commit_input_active = false;
     this->search.buf.focused = false;
     this->search.replace_buf.focused = false;
