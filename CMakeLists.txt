@@ -490,6 +490,7 @@ add_executable(unit_tests
   tests/test_merge_align.cpp
   tests/test_acp_client.cpp
   tests/test_markdown_layout.cpp
+  tests/test_text_area.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -546,6 +547,7 @@ add_executable(unit_tests
   src/TextEngine/VimEngine.cpp
   src/Structures/StringTable.cpp
   src/UI/TextInput.cpp
+  src/UI/TextArea.cpp
   src/UI/Focus.cpp
   src/UI/Builder.cpp
   src/UI/Layout.cpp

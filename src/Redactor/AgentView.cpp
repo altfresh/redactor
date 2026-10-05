@@ -694,13 +694,66 @@ bool AgentView::Submit(RedactorWindow &window)
 {
   RedactorApp &app = *window.app;
   if (!app.agent) StartAgent(window);
-  if (this->prompt_input.buf.empty()) return false;
-  if (!app.agent->SendPrompt(this->prompt_input.buf)) return false;
-  this->prompt_input.buf.clear();
-  this->prompt_input.cursor = 0;
-  this->prompt_input.sel_start = (size_t)-1;
+  const std::string &text = this->prompt_input.buf;
+  if (text.find_first_not_of(" \t\n") == std::string::npos) return false;
+  if (!app.agent->SendPrompt(text)) return false;
+  if (this->history.empty() || this->history.back() != text) this->history.push_back(text);
+  this->history_pos = -1;
+  this->history_draft.clear();
+  this->prompt_input.SetText("");
   this->follow = true;
   return true;
+}
+
+bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
+{
+  if (!this->prompt_input.focused) return false;
+
+  // event.key.mod, not SDL_GetModState(): the keys held when it was pressed.
+  bool key_down = event.type == SDL_EVENT_KEY_DOWN;
+  bool shift = key_down && (event.key.mod & SDL_KMOD_SHIFT);
+  bool plain = key_down && (event.key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0;
+  if (key_down) {
+    SDL_Keycode key = event.key.key;
+    if ((key == SDLK_RETURN || key == SDLK_KP_ENTER) && !shift) {
+      this->Submit(window);
+      return true;
+    }
+    if (key == SDLK_ESCAPE) {
+      if (window.app->agent && window.app->agent->IsBusy()) {
+        window.app->agent->Cancel();
+      } else {
+        this->prompt_input.focused = false;
+      }
+      return true;
+    }
+  }
+
+  if (this->prompt_input.HandleEvent(event)) return true;
+
+  // Up past the first line / Down past the last: through sent prompts.
+  if (plain && !this->history.empty()) {
+    if (event.key.key == SDLK_UP && this->history_pos != 0) {
+      if (this->history_pos < 0) {
+        this->history_draft = this->prompt_input.buf;
+        this->history_pos = (int)this->history.size();
+      }
+      this->history_pos--;
+      this->prompt_input.SetText(this->history[this->history_pos]);
+      return true;
+    }
+    if (event.key.key == SDLK_DOWN && this->history_pos >= 0) {
+      this->history_pos++;
+      if (this->history_pos >= (int)this->history.size()) {
+        this->history_pos = -1;
+        this->prompt_input.SetText(this->history_draft);
+      } else {
+        this->prompt_input.SetText(this->history[this->history_pos]);
+      }
+      return true;
+    }
+  }
+  return false;
 }
 
 void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
@@ -965,7 +1018,9 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
   ui.InsertGap(0, 6);
   ui.BeginRow();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
-    this->prompt_input.Render(ui, "Ask the agent...", true);
+    // Wrap width: the panel, less its padding and the Send button.
+    this->prompt_input.Render(ui, "agent_prompt", "Ask the agent  (Shift+Enter: new line)",
+                              window.layout.sidebar_width - 20 - 70, 8, window.scale);
     ui.InsertGap(6, 0);
     if (_AgentButton(ui, "Send", "agent_send")) this->Submit(window);
   ui.End();

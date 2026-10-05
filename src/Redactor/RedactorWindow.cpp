@@ -2354,24 +2354,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   // Route events to the Agent panel's prompt when focused
-  if (this->agent_view.prompt_input.focused) {
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
-        this->agent_view.Submit(*this);
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_ESCAPE) {
-        if (this->app->agent && this->app->agent->IsBusy()) {
-          this->app->agent->Cancel();
-        } else {
-          this->agent_view.prompt_input.focused = false;
-        }
-        return SDL_APP_CONTINUE;
-      }
-    }
-    if (this->agent_view.prompt_input.HandleEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
+  if (this->agent_view.HandleEvent(*this, event)) {
+    return SDL_APP_CONTINUE;
   }
 
   // Route events to search input when focused

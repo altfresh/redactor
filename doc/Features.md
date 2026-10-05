@@ -162,8 +162,9 @@ Push, pull, fetch and stash are missing -- see #145.
   any other ACP agent. Streams replies (markdown: headings, lists, code
   blocks, tables, quotes, links; `src/UI/Markdown.cpp` over md4c) and tool
   calls; links and file references like `main.cpp:12` open in the browser or
-  the editor. Offers the agent's settings (mode, model, effort...), and
-  reloads open tabs the agent edited.
+  the editor. The prompt is multi-line (Shift+Enter; `src/UI/TextArea.cpp`)
+  with Up/Down through earlier prompts. Offers the agent's settings (mode,
+  model, effort...), and reloads open tabs the agent edited.
   An edit the agent asks permission for opens as Accept/Reject hunks in a
   review tab (same hunk model as §2.8): Save allows it, and if hunks were
   rejected or the text changed, the user's version replaces the agent's and
@@ -311,14 +312,13 @@ not been verified (see `doc/server-prd.md`).
 ### 3.10 Agent panel
 
 Markdown has no syntax highlighting in code blocks, no images, and bold and
-italic are synthesized from the UI font. The prompt box is one line, and slash
-commands, attachments, resuming earlier sessions and an agent terminal
-(`terminal/*`) are missing. Edit reviews cover one file per request, and need
-the agent's snippet to appear exactly once in the file; otherwise only the
-panel's Allow/Reject buttons are offered. Edits made without asking (Accept
-edits mode, "allow all") aren't reviewed. Both built-in agents edit the disk
-themselves, so they don't see unsaved changes; agents that use the client's
-`fs/*` methods do.
+italic are synthesized from the UI font. Slash commands, attachments, resuming
+earlier sessions and an agent terminal (`terminal/*`) are missing. Edit
+reviews cover one file per request, and need the agent's snippet to appear
+exactly once in the file; otherwise only the panel's Allow/Reject buttons are
+offered. Edits made without asking (Accept edits mode, "allow all") aren't
+reviewed. Both built-in agents edit the disk themselves, so they don't see
+unsaved changes; agents that use the client's `fs/*` methods do.
 
 ---
 
