@@ -163,6 +163,11 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     if (this->agent_name.empty()) this->agent_name = _Str(info, "name");
     this->agent_version = _Str(info, "version");
 
+    cJSON *caps = cJSON_GetObjectItemCaseSensitive(msg.params, "agentCapabilities");
+    this->can_load_sessions = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(caps, "loadSession"));
+    cJSON *session_caps = cJSON_GetObjectItemCaseSensitive(caps, "sessionCapabilities");
+    this->can_list_sessions = cJSON_GetObjectItemCaseSensitive(session_caps, "list") != nullptr;
+
     cJSON *auth_methods = cJSON_GetObjectItemCaseSensitive(msg.params, "authMethods");
     cJSON *method;
     cJSON_ArrayForEach(method, auth_methods) {
@@ -195,6 +200,36 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     }
     this->session_id = _Str(msg.params, "sessionId");
     this->ParseConfigOptions(msg.params);
+    this->state = AcpState::READY;
+    this->revision++;
+    if (!this->queued_prompt.empty()) {
+      std::string text = std::move(this->queued_prompt);
+      this->queued_prompt.clear();
+      this->StartPrompt(text);
+    }
+  } else if (msg.method == "session/list") {
+    this->sessions_loading = false;
+    if (msg.error) {
+      _ACPAt().Error("session/list failed: %s", _ErrorMessage(msg.error).c_str());
+    } else {
+      this->sessions.clear();
+      cJSON *item;
+      cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(msg.params, "sessions")) {
+        this->sessions.push_back({_Str(item, "sessionId"), _Str(item, "title"), _Str(item, "updatedAt")});
+      }
+    }
+    this->revision++;
+  } else if (msg.method == "session/load") {
+    if (msg.error) {
+      // Back to the session that was open before.
+      this->session_id = std::move(this->before_load.session_id);
+      this->entries = std::move(this->before_load.entries);
+      this->config_options = std::move(this->before_load.config_options);
+      this->AddNotice("Couldn't open that session: " + _ErrorMessage(msg.error));
+    } else {
+      this->ParseConfigOptions(msg.params);
+    }
+    this->before_load = {};
     this->state = AcpState::READY;
     this->revision++;
     if (!this->queued_prompt.empty()) {
@@ -343,13 +378,13 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
   cJSON *content = cJSON_GetObjectItemCaseSensitive(update, "content");
 
   if (kind == "agent_message_chunk") {
-    this->AppendChunk(AcpEntryKind::AGENT, AcpContentText(content));
+    this->AppendChunk(AcpEntryKind::AGENT, AcpContentText(content), _Str(update, "messageId"));
   } else if (kind == "agent_thought_chunk") {
-    this->AppendChunk(AcpEntryKind::THOUGHT, AcpContentText(content));
+    this->AppendChunk(AcpEntryKind::THOUGHT, AcpContentText(content), _Str(update, "messageId"));
   } else if (kind == "user_message_chunk") {
     // Our own prompt is already in the transcript; this is for replays.
     if (this->state != AcpState::PROMPTING) {
-      this->AppendChunk(AcpEntryKind::USER, AcpContentText(content));
+      this->AppendChunk(AcpEntryKind::USER, AcpContentText(content), _Str(update, "messageId"));
     }
   } else if (kind == "tool_call" || kind == "tool_call_update") {
     std::string id = _Str(update, "toolCallId");
@@ -540,12 +575,16 @@ auto AcpClient::AddNotice(std::string text) -> void
   this->revision++;
 }
 
-auto AcpClient::AppendChunk(AcpEntryKind kind, const std::string &text) -> void
+auto AcpClient::AppendChunk(AcpEntryKind kind, const std::string &text, const std::string &message_id) -> void
 {
   if (text.empty()) return;
-  if (this->entries.empty() || this->entries.back().kind != kind) {
+  bool same_message = !this->entries.empty() && this->entries.back().kind == kind &&
+                      (message_id.empty() || this->entries.back().message_id.empty() ||
+                       this->entries.back().message_id == message_id);
+  if (!same_message) {
     AcpEntry entry;
     entry.kind = kind;
+    entry.message_id = message_id;
     this->entries.push_back(std::move(entry));
   }
   this->entries.back().text += text;
@@ -557,6 +596,7 @@ auto AcpClient::SendPrompt(const std::string &text) -> bool
   switch (this->state) {
   case AcpState::STARTING:
   case AcpState::CREATING_SESSION:
+  case AcpState::LOADING:
     if (!this->queued_prompt.empty()) return false;
     this->queued_prompt = text;
     this->revision++;
@@ -781,4 +821,42 @@ auto AcpMatchCommands(const std::vector<AcpSlashCommand> &commands, std::string_
   out.insert(out.end(), ranked[1].begin(), ranked[1].end());
   out.insert(out.end(), ranked[2].begin(), ranked[2].end());
   return out;
+}
+
+auto AcpClient::ListSessions() -> void
+{
+  if (!this->can_list_sessions || this->sessions_loading) return;
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("cwd").String(this->cwd);
+  writer.EndObject();
+  this->rpc->Send(JsonRpcMsg::Kind::REQUEST, "session/list", writer);
+  this->sessions_loading = true;
+  this->revision++;
+}
+
+auto AcpClient::LoadSession(const std::string &id) -> bool
+{
+  if (!this->can_load_sessions || this->state != AcpState::READY || id.empty() || id == this->session_id) {
+    return false;
+  }
+  this->before_load = {this->session_id, std::move(this->entries), this->config_options};
+  this->entries.clear();
+  this->plan.clear();
+  this->edit_overrides.clear();
+  this->context_notes.clear();
+  // The replay arrives as session/update for this id, before the answer.
+  this->session_id = id;
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("sessionId").String(id);
+    writer.Key("cwd").String(this->cwd);
+    writer.Key("mcpServers").BeginArray();
+    writer.EndArray();
+  writer.EndObject();
+  this->rpc->Send(JsonRpcMsg::Kind::REQUEST, "session/load", writer);
+  this->state = AcpState::LOADING;
+  this->revision++;
+  return true;
 }

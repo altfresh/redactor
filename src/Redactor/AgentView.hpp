@@ -53,6 +53,7 @@ struct AgentView
   // The open dropdown: an index into the agent's config_options, or one of these.
   static constexpr int PICKER_NONE = -1;
   static constexpr int PICKER_AGENT = -2;
+  static constexpr int PICKER_SESSIONS = -3; // earlier sessions, to reopen
   int open_picker = PICKER_NONE;
 
   // Set when the user sends a prompt: scroll down to it even if they had

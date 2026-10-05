@@ -465,7 +465,82 @@ void test_acp_slash_commands()
   assert(AcpMatchCommands(client.commands, "zzz").empty());
 }
 
+void test_acp_client_sessions()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,
+    "agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"resume":{}}}}})");
+  assert(client.can_load_sessions && client.can_list_sessions);
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"now"}})");
+  assert(client.SendPrompt("current question"));
+  sent = _AcpDrainSent(client);
+  int prompt_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(prompt_id) + ",\"result\":{\"stopReason\":\"end_turn\"}}");
+
+  // 1. Listing this folder's sessions.
+  client.ListSessions();
+  assert(client.sessions_loading);
+  sent = _AcpDrainSent(client);
+  assert(_AcpMethod(sent[0]) == "session/list" && _AcpStr(_AcpParams(sent[0]), "cwd") == "/work");
+  int list_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(list_id) + R"(,"result":{"sessions":[
+    {"sessionId":"old","cwd":"/work","title":"Fix the parser","updatedAt":"2026-10-05T21:22:30.838Z"},
+    {"sessionId":"older","cwd":"/work"}]}})");
+  assert(!client.sessions_loading && client.sessions.size() == 2);
+  assert(client.sessions[0].title == "Fix the parser" && client.sessions[1].title.empty());
+
+  // 2. Loading one: the transcript is replaced by the agent's replay, which
+  // arrives as updates for the loaded id before the answer.
+  assert(client.LoadSession("old"));
+  assert(client.state == AcpState::LOADING && client.entries.empty() && client.session_id == "old");
+  assert(!client.LoadSession("older")); // one at a time
+  assert(client.SendPrompt("queued")); // waits for the load
+  sent = _AcpDrainSent(client);
+  assert(sent.size() == 1 && _AcpMethod(sent[0]) == "session/load");
+  assert(_AcpStr(_AcpParams(sent[0]), "sessionId") == "old" && _AcpStr(_AcpParams(sent[0]), "cwd") == "/work");
+  int load_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old","update":{
+    "sessionUpdate":"user_message_chunk","messageId":"u1","content":{"type":"text","text":"Why?"}}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old","update":{
+    "sessionUpdate":"agent_message_chunk","messageId":"a1","content":{"type":"text","text":"Because."}}}})");
+  // A second agent message right after the first stays separate.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old","update":{
+    "sessionUpdate":"agent_message_chunk","messageId":"a2","content":{"type":"text","text":"Also this."}}}})");
+  assert(client.entries.size() == 3);
+  assert(client.entries[0].kind == AcpEntryKind::USER && client.entries[0].text == "Why?");
+  assert(client.entries[2].text == "Also this.");
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(load_id) + R"(,"result":{"configOptions":[
+    {"id":"model","name":"Model","category":"model","type":"select","currentValue":"m","options":[{"value":"m","name":"M"}]}]}})");
+  assert(client.FindConfigOption("model") != nullptr);
+  // Loaded: the queued prompt goes to the loaded session.
+  assert(client.state == AcpState::PROMPTING);
+  sent = _AcpDrainSent(client);
+  assert(_AcpMethod(sent[0]) == "session/prompt" && _AcpStr(_AcpParams(sent[0]), "sessionId") == "old");
+  prompt_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(prompt_id) + ",\"result\":{\"stopReason\":\"end_turn\"}}");
+
+  // 3. A load that fails puts back the session that was open.
+  size_t entries_before = client.entries.size();
+  assert(client.LoadSession("older"));
+  sent = _AcpDrainSent(client);
+  load_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(load_id) + R"(,"error":{"code":-32002,"message":"Session not found"}})");
+  assert(client.state == AcpState::READY && client.session_id == "old");
+  assert(client.entries.size() == entries_before + 1); // plus the notice
+  assert(client.entries.back().kind == AcpEntryKind::NOTICE);
+  assert(client.FindConfigOption("model") != nullptr);
+}
+
 REGISTER_TEST(test_acp_client_session);
+REGISTER_TEST(test_acp_client_sessions);
 REGISTER_TEST(test_acp_slash_commands);
 REGISTER_TEST(test_acp_apply_diffs);
 REGISTER_TEST(test_acp_client_edit_review);
