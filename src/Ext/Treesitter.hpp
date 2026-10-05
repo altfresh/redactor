@@ -45,6 +45,9 @@ struct TreeSitter
   static auto Languages() -> const std::vector<LanguageInfo> &;
   static auto FindLanguage(Language lang) -> const LanguageInfo *;
   static auto FindLanguageByName(std::string_view name) -> const LanguageInfo *;
+  // The language a markdown code fence's tag names ("cpp", "py", "c++",
+  // "typescript title=x"...), by name or file extension; NONE if unknown.
+  static auto FindLanguageForFence(std::string_view tag) -> Language;
 
   TSParser *parser;
   TSQuery *query;

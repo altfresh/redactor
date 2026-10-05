@@ -8,6 +8,7 @@
 #include "TextEngine/Segmenter.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "tree_sitter/api.h"
+#include <cctype>
 #include <algorithm>
 #include <cstdint>
 #include <optional>
@@ -385,6 +386,31 @@ auto TreeSitter::Languages() -> const std::vector<LanguageInfo> &
     {Language::MARKDOWN_INLINE, "markdown-inline", tree_sitter_markdown_inline, "markdown-inline", {}},
   };
   return languages;
+}
+
+auto TreeSitter::FindLanguageForFence(std::string_view tag) -> Language
+{
+  std::string name;
+  for (char c : tag) {
+    if (c == ' ' || c == '{' || c == ',') break; // "python title=x", "js{1,3}"
+    name += (char)tolower((unsigned char)c);
+  }
+  if (name.empty()) return Language::NONE;
+  static const std::pair<const char *, const char *> aliases[] = {
+    {"c++", "cpp"}, {"javascript", "typescript"}, {"python3", "python"}, {"py3", "python"},
+  };
+  for (auto [alias, real] : aliases) {
+    if (name == alias) name = real;
+  }
+  if (const auto *info = FindLanguageByName(name)) {
+    return info->language == Language::MARKDOWN_INLINE ? Language::NONE : info->language;
+  }
+  for (const auto &info : Languages()) {
+    for (std::string_view ext : info.extensions) {
+      if (ext.size() == name.size() + 1 && ext.substr(1) == name) return info.language;
+    }
+  }
+  return Language::NONE;
 }
 
 auto TreeSitter::FindLanguage(Language lang) -> const LanguageInfo *

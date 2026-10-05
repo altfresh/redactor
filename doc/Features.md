@@ -160,7 +160,8 @@ Push, pull, fetch and stash are missing -- see #145.
   Code (through `@agentclientprotocol/claude-agent-acp`, using the `claude`
   login) and OpenCode (`opencode acp`); `agent_cmd` in `redactor.toml` adds
   any other ACP agent. Streams replies (markdown: headings, lists, code
-  blocks, tables, quotes, links; `src/UI/Markdown.cpp` over md4c) and tool
+  blocks with syntax highlighting for the languages the editor has grammars
+  for, tables, quotes, links; `src/UI/Markdown.cpp` over md4c) and tool
   calls; links and file references like `main.cpp:12` open in the browser or
   the editor. The prompt is multi-line (Shift+Enter; `src/UI/TextArea.cpp`)
   with Up/Down through earlier prompts. Typing `/` lists the agent's slash
@@ -317,8 +318,9 @@ not been verified (see `doc/server-prd.md`).
 
 ### 3.10 Agent panel
 
-Markdown has no syntax highlighting in code blocks, no images, and bold and
-italic are synthesized from the UI font. Attachments are missing, History
+Markdown has no images, code blocks are highlighted only when the fence names
+a language with a grammar (no shell, Rust, Go...), and bold and italic are
+synthesized from the UI font. Attachments are missing, History
 lists only the agent's first page of sessions, and ACP client terminals
 (`terminal/*`) aren't offered: neither built-in agent uses them (both run
 commands themselves). Edit

@@ -1,5 +1,6 @@
 #include "test_common.hpp"
 #include "UI/Markdown.hpp"
+#include "Ext/Treesitter.hpp"
 #include <cassert>
 #include <string>
 
@@ -114,5 +115,38 @@ void test_markdown_layout()
   assert(lines.size() == 2 && _MdLineText(lines[1]) == "two");
 }
 
+void test_markdown_code_origin()
+{
+  // Code lines know their block, line and column, wrapped pieces included.
+  MdDoc doc = MdParse("text\n\n```py\nab\tcd\nabcdefghijklmnop\n```");
+  auto lines = MdLayoutDoc(doc, 100, _MdMeasure); // code fits 8 characters a line
+  assert(lines.size() == 1 + 1 + 2);
+  assert(lines[1].code_block == 1 && lines[1].code_line == 0 && lines[1].code_col == 0);
+  assert(lines[2].code_line == 1 && lines[2].code_col == 0);
+  assert(lines[3].code_line == 1 && lines[3].code_col == 8);
+  assert(lines[0].code_block == -1);
+  auto code = MdCodeLines("ab\tcd\r\nx");
+  assert(code.size() == 2 && code[0] == "ab    cd" && code[1] == "x");
+}
+
+void test_markdown_fence_language()
+{
+  using L = TreeSitter::Language;
+  assert(TreeSitter::FindLanguageForFence("cpp") == L::CPP);
+  assert(TreeSitter::FindLanguageForFence("C++") == L::CPP);
+  assert(TreeSitter::FindLanguageForFence("h") == L::CPP);
+  assert(TreeSitter::FindLanguageForFence("py") == L::PYTHON);
+  assert(TreeSitter::FindLanguageForFence("python3") == L::PYTHON);
+  assert(TreeSitter::FindLanguageForFence("python title=a.py") == L::PYTHON);
+  assert(TreeSitter::FindLanguageForFence("javascript") == L::JSTS);
+  assert(TreeSitter::FindLanguageForFence("tsx") == L::JSTS);
+  assert(TreeSitter::FindLanguageForFence("json") == L::JSON);
+  assert(TreeSitter::FindLanguageForFence("bash") == L::NONE);
+  assert(TreeSitter::FindLanguageForFence("") == L::NONE);
+  assert(TreeSitter::FindLanguageForFence("markdown-inline") == L::NONE);
+}
+
 REGISTER_TEST(test_markdown_parse);
+REGISTER_TEST(test_markdown_fence_language);
+REGISTER_TEST(test_markdown_code_origin);
 REGISTER_TEST(test_markdown_layout);

@@ -90,7 +90,18 @@ struct MdLine
   bool header_row = false;
   F32 gap_before = 0;   // space above: the first line of a block
   std::vector<MdSegment> segments;
+  // CODE: where the text comes from, for syntax highlighting: the block (an
+  // index into MdDoc::blocks), the line within its code (tabs expanded to
+  // four spaces, as drawn), and the byte offset in that line a wrapped piece
+  // starts at.
+  int code_block = -1;
+  size_t code_line = 0;
+  size_t code_col = 0;
 };
+
+// A code block's lines as laid out: '\r' dropped, tabs as four spaces. Byte
+// offsets in MdLine::code_col refer to these.
+auto MdCodeLines(std::string_view code) -> std::vector<std::string>;
 
 struct MdLayoutStyle
 {

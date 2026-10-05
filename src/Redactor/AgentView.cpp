@@ -2,6 +2,9 @@
 #include "Acp/AcpClient.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/TempStringBuf.hpp"
+#include "Ext/HighlightScopes.hpp"
+#include "Ext/Treesitter.hpp"
+#include "TextEngine/Buffer.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
 #include "TextEngine/Editor.hpp"
@@ -423,6 +426,37 @@ static void _AgentOpenLink(RedactorWindow &window, const AcpClient &agent, std::
   _AgentOpenLocation(window, {path.lexically_normal().string(), line});
 }
 
+// One parser per language, made the first time a reply has a block in it.
+static std::unordered_map<int, Box<TreeSitter>> s_agent_highlighters;
+
+static std::vector<std::vector<AgentView::MarkdownCache::CodeRun>> _AgentHighlightCode(
+  const HighlightScopes &hl, const std::string &lang, const std::vector<std::string> &lines)
+{
+  TreeSitter::Language language = TreeSitter::FindLanguageForFence(lang);
+  if (language == TreeSitter::Language::NONE) return {};
+  Box<TreeSitter> &ts = s_agent_highlighters[(int)language];
+  if (!ts) ts = Box<TreeSitter>::Make(language);
+
+  std::string text;
+  for (size_t i = 0; i < lines.size(); i++) {
+    if (i > 0) text += '\n';
+    text += lines[i];
+  }
+  Buffer buf;
+  buf.Insert({0, 0}, text);
+  ts->Reparse(hl, buf);
+
+  std::vector<std::vector<AgentView::MarkdownCache::CodeRun>> colors(lines.size());
+  for (const TextLine &line : ts->GetSegments()) {
+    for (const TextSeg &seg : line.segments) {
+      size_t n = (size_t)seg.range.from.line;
+      if (n >= colors.size() || seg.range.to.line != seg.range.from.line) continue;
+      colors[n].push_back({(U32)seg.range.from.column, (U32)seg.range.to.column, seg.color});
+    }
+  }
+  return colors;
+}
+
 // Draws markdown `text` wrapped to `width`, at most max_lines lines. Returns
 // how many lines it has in all.
 static size_t _AgentPutMarkdown(AgentView &view, RedactorWindow &window, UiBuilder &ui, const AcpClient &agent,
@@ -443,6 +477,15 @@ static size_t _AgentPutMarkdown(AgentView &view, RedactorWindow &window, UiBuild
     cache.width = width;
     cache.doc = MdParse(text);
     cache.lines = MdLayoutDoc(cache.doc, width, measure, layout_style);
+    cache.code_colors.assign(cache.doc.blocks.size(), {});
+    if (color != AGENT_DIM) { // thinking and tool output stay plain
+      for (size_t b = 0; b < cache.doc.blocks.size(); b++) {
+        const MdBlock &block = cache.doc.blocks[b];
+        if (block.kind == MdBlockKind::CODE && !block.lang.empty()) {
+          cache.code_colors[b] = _AgentHighlightCode(window.app->hl, block.lang, MdCodeLines(block.code));
+        }
+      }
+    }
   }
 
   bool dim = color == AGENT_DIM;
@@ -483,6 +526,33 @@ static size_t _AgentPutMarkdown(AgentView &view, RedactorWindow &window, UiBuild
             ui.SetPadding(layout_style.code_padding, 1);
           }
           if (line.header_row) ui.SetBorder(0, AGENT_BORDER, 0, 0);
+
+          // A highlighted code line: its text in colored pieces.
+          const std::vector<AgentView::MarkdownCache::CodeRun> *runs = nullptr;
+          if (line.kind == MdLineKind::CODE && line.code_block >= 0 &&
+              (size_t)line.code_block < cache.code_colors.size() &&
+              line.code_line < cache.code_colors[line.code_block].size() && !line.segments.empty()) {
+            runs = &cache.code_colors[line.code_block][line.code_line];
+          }
+          if (runs && !runs->empty()) {
+            const std::string &text = line.segments[0].text;
+            size_t from = line.code_col, to = line.code_col + text.size();
+            size_t at = from;
+            auto put = [&](size_t a, size_t b, Rgba c) {
+              if (b > a) ui.MediaText(_AgentFontFor(MD_CODE), std::string_view(text).substr(a - from, b - a), c);
+            };
+            for (const auto &run : *runs) {
+              size_t a = Math::Max((size_t)run.start, at), b = Math::Min((size_t)run.end, to);
+              if (b <= a) continue;
+              put(at, a, AGENT_TEXT);
+              put(a, b, run.color);
+              at = b;
+            }
+            put(at, to, AGENT_TEXT);
+            ui.End(); // the code row
+            ui.End(); // the line
+            continue;
+          }
 
           F32 x = 0;
           for (size_t g = 0; g < line.segments.size(); g++) {
