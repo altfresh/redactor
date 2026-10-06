@@ -129,6 +129,14 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
     ui.End();
 
+    PutSettingsRow(ui, "Format on Save", text_color);
+      if (PutToggle(ui, "toggle_format_on_save", config.editor.format_on_save)) {
+        config.editor.format_on_save = !config.editor.format_on_save;
+        window.app->lsp_service->format_on_save = config.editor.format_on_save;
+        config.Save(Paths::ConfigFile());
+      }
+    ui.End();
+
     PutSettingsRow(ui, "Minimap", text_color);
       if (PutToggle(ui, "toggle_minimap", config.editor.minimap)) {
         config.editor.minimap = !config.editor.minimap;

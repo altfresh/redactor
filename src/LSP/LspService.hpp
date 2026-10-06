@@ -3,6 +3,7 @@
 #include "LspClient.hpp"
 #include <functional>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -17,6 +18,8 @@ struct LspLaunch
   // the nearest folder above a file holding one is the root its server gets.
   // None found: the server runs without a root.
   std::vector<std::string> root_markers;
+  // [lsp.<name>] format_on_save; unset: [editor] format_on_save.
+  std::optional<bool> format_on_save;
 };
 
 // A [lsp.<name>] table from redactor.toml: a server of its own, or changes to
@@ -29,6 +32,7 @@ struct LspServerConfig
   std::vector<std::string> root_markers;
   std::string language_id; // for all its extensions; empty: the usual one for each
   bool enabled = true;
+  std::optional<bool> format_on_save; // unset: [editor] format_on_save
 };
 
 struct LspService
@@ -46,11 +50,17 @@ struct LspService
   };
   std::unordered_map<std::string, ClientKey> _client_keys;
 
+  // [editor] format_on_save: for files whose server doesn't set its own.
+  bool format_on_save = false;
+
   LspService(std::vector<LspLaunch> launch) : _launch(std::move(launch)) {}
 
   auto GetClient(const std::string &path) -> LspClient*;
   // The server for files like `path`, whether or not it's running yet.
   auto GetLaunch(const std::string &path) const -> const LspLaunch*;
+  // Whether saving `path` formats it first: its server's format_on_save,
+  // else the default. False for files no server serves.
+  auto FormatOnSave(const std::string &path) const -> bool;
   auto Update() -> void
   {
     for (auto &pair : _clients) {

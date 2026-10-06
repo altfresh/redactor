@@ -182,6 +182,12 @@ struct Editor
   ~Editor();
 
   bool Save();
+  // The user's save (Ctrl+S, :w): when format on save is on for this file
+  // (LspService::FormatOnSave), formats it first, then Save().
+  bool SaveFormatted();
+  // How long SaveFormatted waits for the language server's formatting;
+  // past that, the file is saved as it is.
+  static constexpr int FORMAT_ON_SAVE_TIMEOUT_MS = 750;
 
   LspClient *GetLSP();
 
@@ -249,6 +255,10 @@ struct Editor
   void RequestCodeActions();
   void RequestRename(const std::string &new_name);
   void RequestFormatting();
+  // Formats with the language server now, waiting up to `timeout_ms` for
+  // it, as one undo step. False if there was no answer in time (the
+  // request is then cancelled) or no running server to ask.
+  bool FormatNow(int timeout_ms);
   void RequestSignatureHelp(std::string_view trigger_char = "");
   void ApplyTextEdits(std::vector<LspTextEdit> edits);
   void AcceptCompletion(int index);

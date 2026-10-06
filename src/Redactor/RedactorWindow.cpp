@@ -235,7 +235,7 @@ static void SaveFileDialog(RedactorWindow &window)
 static void SaveFile(RedactorWindow &window)
 {
   if (window.GetEditor()) {
-    if (!window.GetEditor()->Save()) {
+    if (!window.GetEditor()->SaveFormatted()) {
       SaveFileDialog(window);
     } else {
       Editor *editor = window.GetEditor();

@@ -172,6 +172,8 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
       }
       toml_value_t enabled = toml_table_bool(table, "enabled");
       if (enabled.ok) server.enabled = enabled.u.b;
+      toml_value_t format_on_save = toml_table_bool(table, "format_on_save");
+      if (format_on_save.ok) server.format_on_save = format_on_save.u.b;
       result.lsp.push_back(std::move(server));
     }
   }
@@ -227,6 +229,9 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
 
     toml_value_t ts = toml_table_int(editor_tab, "tab_size");
     if (ts.ok) result.editor.tab_size = (int)ts.u.i;
+
+    toml_value_t fos = toml_table_bool(editor_tab, "format_on_save");
+    if (fos.ok) result.editor.format_on_save = fos.u.b;
   }
 
   toml_table_t *kb_tab = toml_table_table(toml, "keybindings");
@@ -385,7 +390,8 @@ auto Config::Save(std::string_view path) const -> bool
   toml += "line_numbers = " + std::string(editor.line_numbers ? "true" : "false") + "\n";
   toml += "minimap = " + std::string(editor.minimap ? "true" : "false") + "\n";
   toml += "font_ligatures = " + std::string(editor.font_ligatures ? "true" : "false") + "\n";
-  toml += "tab_size = " + std::to_string(editor.tab_size) + "\n\n";
+  toml += "tab_size = " + std::to_string(editor.tab_size) + "\n";
+  toml += "format_on_save = " + std::string(editor.format_on_save ? "true" : "false") + "\n\n";
 
   if (!keybindings.empty()) {
     toml += "[keybindings]\n";
@@ -430,6 +436,7 @@ auto Config::Save(std::string_view path) const -> bool
     if (!server.extensions.empty()) toml += "extensions = " + string_array(server.extensions) + "\n";
     if (!server.root_markers.empty()) toml += "root_markers = " + string_array(server.root_markers) + "\n";
     if (!server.language_id.empty()) toml += "language_id = " + _TomlString(server.language_id) + "\n";
+    if (server.format_on_save) toml += "format_on_save = " + std::string(*server.format_on_save ? "true" : "false") + "\n";
   }
 
   return FS::WriteRawFile(path, std::span<U8>((U8*)toml.data(), toml.size()));
