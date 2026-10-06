@@ -1,5 +1,7 @@
 #include "StringSearch.hpp"
+#include <algorithm>
 #include <cctype>
+#include <string>
 
 auto FindAllMatches(std::string_view text, std::string_view query, bool case_sensitive) -> std::vector<std::pair<size_t, size_t>>
 {
@@ -37,4 +39,42 @@ auto FindAllMatches(std::string_view text, std::string_view query, bool case_sen
     }
   }
   return matches;
+}
+
+auto RankPaths(const std::vector<std::string_view> &paths, std::string_view query, size_t limit) -> std::vector<size_t>
+{
+  auto lower = [](std::string_view text) {
+    std::string out(text);
+    for (char &c : out) c = (char)std::tolower((unsigned char)c);
+    return out;
+  };
+  std::string q = lower(query);
+  std::vector<std::pair<int, size_t>> ranked; // (rank, index)
+  for (size_t i = 0; i < paths.size(); i++) {
+    std::string path = lower(paths[i]);
+    size_t slash = path.find_last_of("/\\");
+    std::string_view name = slash == std::string::npos ? std::string_view(path) : std::string_view(path).substr(slash + 1);
+    int rank = -1;
+    if (name.rfind(q, 0) == 0) {
+      rank = 0;
+    } else if (name.find(q) != std::string_view::npos) {
+      rank = 1;
+    } else if (path.find(q) != std::string::npos) {
+      rank = 2;
+    } else {
+      size_t at = 0;
+      for (char c : path) {
+        if (at < q.size() && c == q[at]) at++;
+      }
+      if (at == q.size()) rank = 3;
+    }
+    if (rank >= 0) ranked.push_back({rank, i});
+  }
+  std::stable_sort(ranked.begin(), ranked.end(), [&](const auto &a, const auto &b) {
+    if (a.first != b.first) return a.first < b.first;
+    return paths[a.second].size() < paths[b.second].size();
+  });
+  std::vector<size_t> out;
+  for (size_t i = 0; i < ranked.size() && out.size() < limit; i++) out.push_back(ranked[i].second);
+  return out;
 }

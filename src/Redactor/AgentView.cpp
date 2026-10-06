@@ -1,6 +1,7 @@
 #include "AgentView.hpp"
 #include "Acp/AcpClient.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/StringSearch.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Ext/Treesitter.hpp"
@@ -858,7 +859,7 @@ static void _AgentPutCommandPopup(AgentView &view, RedactorWindow &window, UiBui
   // A window over the matches that keeps the highlighted one in it.
   size_t first = view.command_selected >= shown ? view.command_selected - shown + 1 : 0;
   int clicked = -1;
-  view.command_rows.clear();
+  view.popup_rows.clear();
 
   ui.BeginColumn();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -870,7 +871,7 @@ static void _AgentPutCommandPopup(AgentView &view, RedactorWindow &window, UiBui
       std::string name = "/" + command.name;
       ui.BeginRow();
         ui.SetID(TempStringBuf::Fmt("agent_cmd_%zu", k).data);
-        view.command_rows.push_back(ui.current->hash);
+        view.popup_rows.push_back(ui.current->hash);
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
         ui.SetPointerCursor();
         ui.SetPadding(6, 2);
@@ -918,16 +919,31 @@ static void _AgentAttach(AgentView &view, AcpAttachment attachment)
   view.attachments.push_back(std::move(attachment));
 }
 
+// A whole file as an attachment: the open editor's text if it has one (unsaved
+// changes included), else what's on disk; too big, and it goes as a link.
+static AcpAttachment _AgentFileAttachment(RedactorApp &app, const std::string &path)
+{
+  AcpAttachment attachment;
+  attachment.path = _AgentAbsolute(path);
+  std::optional<std::string> text;
+  if (Editor *ed = _AgentFindEditor(app, attachment.path)) {
+    text = ed->buffer.GetRange(ed->buffer.GetWholeRange());
+  } else {
+    std::error_code ec;
+    if (std::filesystem::file_size(attachment.path, ec) <= MAX_EMBEDDED_FILE && !ec) {
+      text = FS::ReadRawFileString(attachment.path);
+    }
+  }
+  if (text && text->size() <= MAX_EMBEDDED_FILE) attachment.text = std::move(*text);
+  return attachment;
+}
+
 bool AgentView::AddCurrentFile(RedactorWindow &window)
 {
   ClaudeSelectionInfo info = GetClaudeSelectionInfo(window);
   Editor *ed = window.GetEditor();
   if (!info.has_file || !ed || !ed->file_target.is_file) return false;
-  AcpAttachment attachment;
-  attachment.path = _AgentAbsolute(info.file);
-  std::string text = ed->buffer.GetRange(ed->buffer.GetWholeRange());
-  if (text.size() <= MAX_EMBEDDED_FILE) attachment.text = std::move(text);
-  _AgentAttach(*this, std::move(attachment));
+  _AgentAttach(*this, _AgentFileAttachment(*window.app, info.file));
   return true;
 }
 
@@ -946,6 +962,55 @@ bool AgentView::AddSelection(RedactorWindow &window)
   return true;
 }
 
+static void _AgentPutFilePopup(AgentView &view, RedactorWindow &window, UiBuilder &ui, const AcpClient &agent,
+                               const std::vector<size_t> &matches, F32 width)
+{
+  size_t shown = Math::Min(matches.size(), COMMAND_POPUP_ROWS);
+  size_t first = view.mention_selected >= shown ? view.mention_selected - shown + 1 : 0;
+  int clicked = -1;
+  view.popup_rows.clear();
+
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.SetColor(AGENT_CARD_BG);
+    ui.SetBorder(AGENT_BORDER);
+    ui.SetPadding(2, 2);
+    for (size_t k = first; k < first + shown; k++) {
+      const std::string &path = view.mention_files[matches[k]];
+      size_t slash = path.find_last_of('/');
+      std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+      std::string dir = slash == std::string::npos ? "" : path.substr(0, slash);
+      ui.BeginRow();
+        ui.SetID(TempStringBuf::Fmt("agent_file_%zu", k).data);
+        view.popup_rows.push_back(ui.current->hash);
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPointerCursor();
+        ui.SetPadding(6, 2);
+        if (k == view.mention_selected || ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+        if (ui.IsClicked()) clicked = (int)k;
+        ui.MediaText("font.ui.bold", name, k == view.mention_selected ? AGENT_LINK : AGENT_TEXT);
+        if (!dir.empty()) {
+          ui.InsertGap(10, 0);
+          ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", dir, width - 26 - _AgentElementWidth(view, ui, MD_BOLD, name)),
+                       AGENT_DIM);
+        }
+      ui.End();
+    }
+    if (matches.size() > shown) {
+      ui.BeginRow();
+        ui.SetPadding(6, 2);
+        ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", TempStringBuf::Fmt("%zu%s more: keep typing to narrow",
+                     matches.size() - shown, matches.size() >= 50 ? "+" : "").data, width - 20), AGENT_DIM);
+      ui.End();
+    }
+  ui.End();
+
+  if (clicked >= 0) {
+    view.mention_selected = (size_t)clicked;
+    view.CompleteMention(window, agent, view.mention_files[matches[clicked]]);
+  }
+}
+
 bool AgentView::Submit(RedactorWindow &window)
 {
   RedactorApp &app = *window.app;
@@ -962,10 +1027,99 @@ bool AgentView::Submit(RedactorWindow &window)
   return true;
 }
 
+// The word the cursor is in, if it starts with "@": [start, end) of the
+// prompt text, and what's typed after the "@" up to the cursor.
+struct _AgentMentionWord
+{
+  size_t start, end;
+  std::string query;
+};
+
+static std::optional<_AgentMentionWord> _AgentMentionAtCursor(const TextArea &input)
+{
+  const std::string &text = input.buf;
+  size_t cursor = Math::Min(input.cursor, text.size());
+  auto space = [](char c) { return c == ' ' || c == '\n' || c == '\t'; };
+  size_t start = cursor;
+  while (start > 0 && !space(text[start - 1])) start--;
+  if (start >= text.size() || text[start] != '@') return std::nullopt;
+  size_t end = cursor;
+  while (end < text.size() && !space(text[end])) end++;
+  return _AgentMentionWord{start, end, text.substr(start + 1, cursor - start - 1)};
+}
+
+static constexpr size_t MAX_MENTION_FILES = 20000;
+
+// The project's files, relative to `root`: the file tree's when it shows that
+// folder, else a scan of it that skips the editor's excluded folders.
+static std::vector<std::string> _AgentProjectFiles(RedactorWindow &window, const std::string &root)
+{
+  std::vector<std::string> files;
+  std::error_code ec;
+  auto relative = [&](const std::filesystem::path &path) {
+    return std::filesystem::relative(path, root, ec).generic_string();
+  };
+  if (window.file_tree.has_value() && window.file_tree->GetRoot() &&
+      std::filesystem::equivalent(window.file_tree->GetRoot()->path, root, ec)) {
+    for (const auto &node : window.file_tree->nodes) {
+      if (!node.is_directory && !node.is_ignored) files.push_back(relative(node.path));
+    }
+    return files;
+  }
+  const auto &exclude = window.app->config.editor.file_exclude;
+  std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, ec);
+  for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+    std::string name = it->path().filename().string();
+    if (it->is_directory(ec)) {
+      if (std::find(exclude.begin(), exclude.end(), name) != exclude.end() || (!name.empty() && name[0] == '.')) {
+        it.disable_recursion_pending();
+      }
+      continue;
+    }
+    files.push_back(relative(it->path()));
+    if (files.size() >= MAX_MENTION_FILES) break;
+  }
+  return files;
+}
+
+std::vector<size_t> AgentView::MentionMatches(RedactorWindow &window, const AcpClient &agent)
+{
+  std::optional<_AgentMentionWord> word = _AgentMentionAtCursor(this->prompt_input);
+  if (!this->prompt_input.focused || !word || this->prompt_input.buf == this->mention_dismissed) {
+    this->mention_open = false;
+    return {};
+  }
+  if (!this->mention_open) {
+    this->mention_files = _AgentProjectFiles(window, agent.cwd);
+    this->mention_open = true;
+  }
+  if (word->query != this->mention_query) {
+    this->mention_query = word->query;
+    this->mention_selected = 0;
+  }
+  std::vector<std::string_view> views(this->mention_files.begin(), this->mention_files.end());
+  std::vector<size_t> matches = RankPaths(views, word->query, 50);
+  if (this->mention_selected >= matches.size()) this->mention_selected = 0;
+  return matches;
+}
+
+void AgentView::CompleteMention(RedactorWindow &window, const AcpClient &agent, const std::string &rel_path)
+{
+  std::optional<_AgentMentionWord> word = _AgentMentionAtCursor(this->prompt_input);
+  if (!word) return;
+  std::string text = this->prompt_input.buf;
+  std::string mention = "@" + rel_path + " ";
+  text.replace(word->start, word->end - word->start, mention);
+  this->prompt_input.SetText(text);
+  this->prompt_input.cursor = word->start + mention.size();
+  this->mention_open = false;
+  _AgentAttach(*this, _AgentFileAttachment(*window.app, (std::filesystem::path(agent.cwd) / rel_path).string()));
+}
+
 bool AgentView::KeepsPromptFocus(U64 hovered_hash) const
 {
   return hovered_hash != 0 &&
-         std::find(this->command_rows.begin(), this->command_rows.end(), hovered_hash) != this->command_rows.end();
+         std::find(this->popup_rows.begin(), this->popup_rows.end(), hovered_hash) != this->popup_rows.end();
 }
 
 std::vector<size_t> AgentView::CommandMatches(const AcpClient &agent)
@@ -1033,6 +1187,29 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
       }
       if (key == SDLK_ESCAPE) {
         this->command_dismissed = this->prompt_input.buf;
+        return true;
+      }
+    }
+
+    // The same for the "@" file popup.
+    std::vector<size_t> files = this->MentionMatches(window, agent);
+    if (!files.empty()) {
+      SDL_Keycode key = event.key.key;
+      size_t count = files.size();
+      if (key == SDLK_UP) {
+        this->mention_selected = (this->mention_selected + count - 1) % count;
+        return true;
+      }
+      if (key == SDLK_DOWN) {
+        this->mention_selected = (this->mention_selected + 1) % count;
+        return true;
+      }
+      if (key == SDLK_TAB || ((key == SDLK_RETURN || key == SDLK_KP_ENTER) && !shift)) {
+        this->CompleteMention(window, agent, this->mention_files[files[this->mention_selected]]);
+        return true;
+      }
+      if (key == SDLK_ESCAPE) {
+        this->mention_dismissed = this->prompt_input.buf;
         return true;
       }
     }
@@ -1373,10 +1550,14 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 
   // Commands matching what's typed after "/", or the chosen one's input hint.
   std::vector<size_t> matches = this->CommandMatches(agent);
-  if (matches.empty()) this->command_rows.clear();
+  std::vector<size_t> files = matches.empty() ? this->MentionMatches(window, agent) : std::vector<size_t>();
+  if (matches.empty() && files.empty()) this->popup_rows.clear();
   if (!matches.empty()) {
     ui.InsertGap(0, 6);
     _AgentPutCommandPopup(*this, window, ui, agent, matches, width);
+  } else if (!files.empty()) {
+    ui.InsertGap(0, 6);
+    _AgentPutFilePopup(*this, window, ui, agent, files, width);
   } else if (const AcpSlashCommand *typed = _AgentTypedCommand(*this, agent)) {
     ui.InsertGap(0, 6);
     ui.BeginRow();

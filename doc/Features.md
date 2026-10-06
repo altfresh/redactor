@@ -167,7 +167,8 @@ Push, pull, fetch and stash are missing -- see #145.
   editor. The prompt is multi-line (Shift+Enter; `src/UI/TextArea.cpp`) with
   Up/Down through earlier prompts, and "Add file" / "Add selection" (or the
   Agent: Add ... to Prompt commands) send the active editor's file or selected
-  lines with it, as the editor has them. Typing `/` lists the agent's slash
+  lines with it, as the editor has them; typing `@` picks any project file to
+  attach (and leaves `@path` in the text). Typing `/` lists the agent's slash
   commands (filtered as you type; Tab or Enter picks, then shows the command's
   input hint). History reopens an earlier session of the folder
   (`session/list` and `session/load`; the agent replays it into the
@@ -322,15 +323,14 @@ not been verified (see `doc/server-prd.md`).
 
 Markdown has no images, code blocks are highlighted only when the fence names
 a language with a grammar (§2.4), and bold and italic are synthesized from the
-UI font. Attachments come only from the active editor (no file picker or
-images), History lists only the agent's first page of sessions, and ACP client
-terminals (`terminal/*`) aren't offered: neither built-in agent uses them
-(both run commands themselves). Edit reviews cover one file per request, and
-need the agent's snippet to appear exactly once in the file; otherwise only
-the panel's Allow/Reject buttons are offered. Edits made without asking
-(Accept edits mode, "allow all") aren't reviewed. Both built-in agents edit
-the disk themselves, so they don't see unsaved changes; agents that use the
-client's `fs/*` methods do.
+UI font. Attachments can't be images, History lists only the agent's first
+page of sessions, and ACP client terminals (`terminal/*`) aren't offered:
+neither built-in agent uses them (both run commands themselves). Edit reviews
+cover one file per request, and need the agent's snippet to appear exactly
+once in the file; otherwise only the panel's Allow/Reject buttons are offered.
+Edits made without asking (Accept edits mode, "allow all") aren't reviewed.
+Both built-in agents edit the disk themselves, so they don't see unsaved
+changes; agents that use the client's `fs/*` methods do.
 
 ---
 
