@@ -22,6 +22,10 @@ struct TerminalUI
 
   std::string title = "Terminal";
   bool is_focused = false;
+  // is_focused follows the UI's focused element every frame (the terminal
+  // area being clicked), so setting it alone doesn't stick: this makes the
+  // terminal area the focused element on its next frame.
+  bool focus_requested = false;
   I64 scroll_offset = 0;
   bool selecting = false;
   Vector2i sel_start = {0,0};
@@ -40,6 +44,10 @@ struct TerminalUI
   float last_mouse_x = 0;
   float last_mouse_y = 0;
 
+  // Text to type into the shell once it's ready for it (see PasteWhenReady).
+  std::string pending_paste;
+  Uint64 pending_paste_since = 0;
+
   TerminalUI(const std::vector<std::string> &cmd, TermColorscheme colorscheme, const std::string &cwd = "");
 
   auto SetViewport(Rect rect, ResourcePack &res) -> void;
@@ -49,6 +57,14 @@ struct TerminalUI
   auto GetSelectedText() -> std::string;
   auto CopyToClipboard() -> void;
   auto PasteFromClipboard() -> void;
+  // Types `text` as a paste: with bracketed paste on (the shell asked for it),
+  // line breaks in it don't run anything.
+  auto Paste(std::string_view text) -> void;
+  // Pastes `text` once the shell has started and turned bracketed paste on,
+  // so it lands at the prompt and isn't run. A shell that never does gets a
+  // one-line text after a moment; anything longer goes to the clipboard,
+  // since its line breaks would run its lines one by one.
+  auto PasteWhenReady(std::string text) -> void;
 
   void UpdateSearchMatches();
   void SearchNextMatch();

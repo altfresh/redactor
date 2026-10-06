@@ -1123,6 +1123,10 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
     if (window.layout.show_term && obj->element->id == "term") {
       auto *term = window.GetActiveTerminal();
       if (term) {
+        if (term->focus_requested) {
+          window.focus.focused_element_hash = obj->element->hash;
+          term->focus_requested = false;
+        }
         term->is_focused = window.focus.IsFocused(obj->element->hash);
         term->SetViewport(obj->rect, window.res.pack);
         term->Draw(window.res.pack, gfx);
@@ -2189,10 +2193,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && (event.key.mod & SDL_KMOD_SHIFT)) {
     if (event.key.key == SDLK_T) {
-      this->layout.show_term = true;
-      this->CreateTerminal();
-      if (this->terminal_ui) this->terminal_ui->is_focused = true;
-      if (this->GetEditor()) this->GetEditor()->is_focused = false;
+      this->FocusTerminal(this->CreateTerminal());
       return SDL_APP_CONTINUE;
     }
     if (event.key.key == SDLK_W && this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused) {
@@ -2947,14 +2948,31 @@ TerminalUI* RedactorWindow::GetActiveTerminal()
   return this->terminal_ui;
 }
 
-TerminalUI* RedactorWindow::CreateTerminal()
+void RedactorWindow::FocusTerminal(TerminalUI *term)
+{
+  if (!term) return;
+  this->layout.show_term = true;
+  term->is_focused = true;
+  term->focus_requested = true;
+  if (Editor *ed = this->GetEditor()) ed->is_focused = false;
+  this->search_view.query_input.focused = false;
+  this->search_view.path_input.focused = false;
+  this->sqlite_view.path_input.focused = false;
+  this->sqlite_view.table_filter_input.focused = false;
+  this->agent_view.prompt_input.focused = false;
+  this->git.commit_input_active = false;
+  this->search.buf.focused = false;
+  this->search.replace_buf.focused = false;
+}
+
+TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
 {
   TermColorscheme term_colorscheme = {};
   auto term_colorscheme_result = this->app->config.GetTermColorscheme();
   if (std::holds_alternative<TermColorscheme>(term_colorscheme_result)) {
     term_colorscheme = std::get<TermColorscheme>(term_colorscheme_result);
   }
-  std::string cwd = this->app->terminal_dir.empty() ? GetProjectRoot(*this) : this->app->terminal_dir;
+  std::string cwd = !dir.empty() ? dir : this->app->terminal_dir.empty() ? GetProjectRoot(*this) : this->app->terminal_dir;
   auto term = std::make_unique<TerminalUI>(this->app->config.terminal_cmd, term_colorscheme, cwd);
   term->title = "Terminal " + std::to_string(this->terminals.size() + 1);
   this->terminals.push_back(std::move(term));

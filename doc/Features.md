@@ -167,8 +167,10 @@ Push, pull, fetch and stash are missing -- see #145.
   commands (filtered as you type; Tab or Enter picks, then shows the
   command's input hint). History reopens an earlier session of the folder
   (`session/list` and `session/load`; the agent replays it into the
-  transcript). Offers the agent's settings (mode, model, effort...), and
-  reloads open tabs the agent edited.
+  transcript). A command the agent ran has "Open in terminal": a new
+  terminal tab in its folder with the command typed at the prompt (not run).
+  Offers the agent's settings (mode, model, effort...), and reloads open tabs
+  the agent edited.
   An edit the agent asks permission for opens as Accept/Reject hunks in a
   review tab (same hunk model as §2.8): Save allows it, and if hunks were
   rejected or the text changed, the user's version replaces the agent's and
@@ -316,9 +318,10 @@ not been verified (see `doc/server-prd.md`).
 ### 3.10 Agent panel
 
 Markdown has no syntax highlighting in code blocks, no images, and bold and
-italic are synthesized from the UI font. Attachments and an agent terminal
-(`terminal/*`) are missing, and History lists only the agent's first page of
-sessions. Edit
+italic are synthesized from the UI font. Attachments are missing, History
+lists only the agent's first page of sessions, and ACP client terminals
+(`terminal/*`) aren't offered: neither built-in agent uses them (both run
+commands themselves). Edit
 reviews cover one file per request, and need the agent's snippet to appear
 exactly once in the file; otherwise only the panel's Allow/Reject buttons are
 offered. Edits made without asking (Accept edits mode, "allow all") aren't

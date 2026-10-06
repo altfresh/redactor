@@ -562,6 +562,23 @@ static std::pair<size_t, size_t> _AgentDiffStat(const std::string &old_text, con
   return {new_lines.size() - head - tail, old_lines.size() - head - tail};
 }
 
+// Opens a terminal tab in the command's folder with the command typed at the
+// prompt, not run: the agent ran it already, and running it again (a commit,
+// say) is the user's call.
+static void _AgentOpenInTerminal(RedactorWindow &window, const AcpClient &agent, const AcpToolCall &tool)
+{
+  std::error_code ec;
+  std::string cwd = !tool.command_cwd.empty() && std::filesystem::is_directory(tool.command_cwd, ec)
+                      ? tool.command_cwd : agent.cwd;
+  TerminalUI *term = window.CreateTerminal(cwd);
+  if (!term) return;
+  std::string title = tool.command.substr(0, tool.command.find('\n'));
+  if (title.size() > 24) title = title.substr(0, 23) + "\xE2\x80\xA6"; // …
+  term->title = title;
+  term->PasteWhenReady(tool.command);
+  window.FocusTerminal(term);
+}
+
 static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder &ui, AcpClient &agent,
                               size_t index, const AcpToolCall &tool, F32 width)
 {
@@ -588,6 +605,16 @@ static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder
         _AgentPutLines(ui, _AgentLines(view, ui, index * 8 + 0, title, width - 30), AGENT_TEXT);
       ui.End();
     ui.End();
+
+    if (!tool.command.empty()) {
+      ui.InsertGap(0, 2);
+      ui.BeginRow();
+        ui.SetPadding(14, 0);
+        if (_AgentButton(ui, "Open in terminal", TempStringBuf::Fmt("agent_term_%zu", index).data, AGENT_LINK)) {
+          _AgentOpenInTerminal(window, agent, tool);
+        }
+      ui.End();
+    }
 
     for (size_t i = 0; i < tool.locations.size(); i++) {
       const AcpLocation &location = tool.locations[i];

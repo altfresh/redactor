@@ -539,7 +539,38 @@ void test_acp_client_sessions()
   assert(client.FindConfigOption("model") != nullptr);
 }
 
+void test_acp_tool_command()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+
+  // opencode: the command and its folder in rawInput; the last update drops rawInput.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call","toolCallId":"b1","title":"bash","kind":"execute","status":"pending",
+    "rawInput":{"cwd":"/work/sub"}}}})");
+  assert(client.FindToolCall("b1")->command.empty());
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call_update","toolCallId":"b1","title":"make test","status":"in_progress",
+    "rawInput":{"command":"make test","cwd":"/work/sub"}}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call_update","toolCallId":"b1","status":"completed","rawInput":null}}})");
+  AcpToolCall *tool = client.FindToolCall("b1");
+  assert(tool->command == "make test" && tool->command_cwd == "/work/sub");
+
+  // argv as an array.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call","toolCallId":"b2","title":"Run","kind":"execute",
+    "rawInput":{"command":["git","status","--short"]}}}})");
+  assert(client.FindToolCall("b2")->command == "git status --short");
+  assert(client.FindToolCall("b2")->command_cwd.empty());
+}
+
 REGISTER_TEST(test_acp_client_session);
+REGISTER_TEST(test_acp_tool_command);
 REGISTER_TEST(test_acp_client_sessions);
 REGISTER_TEST(test_acp_slash_commands);
 REGISTER_TEST(test_acp_apply_diffs);

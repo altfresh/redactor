@@ -48,6 +48,8 @@ struct AcpToolCall
   std::vector<AcpLocation> locations;
   std::string text;   // text content blocks, joined
   std::vector<AcpToolDiff> diffs;
+  std::string command;     // what an execute call runs, from its raw input when the agent sends it
+  std::string command_cwd; // where it runs, if the agent says (opencode does)
 };
 
 enum class AcpEntryKind

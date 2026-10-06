@@ -402,6 +402,21 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
 
     // An update carries only the fields that changed.
     if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(update, "title"))) call->title = _Str(update, "title");
+    // The shell command, for "Open in terminal": a string, or argv as an array.
+    cJSON *raw_input = cJSON_GetObjectItemCaseSensitive(update, "rawInput");
+    if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(raw_input, "cwd"))) call->command_cwd = _Str(raw_input, "cwd");
+    cJSON *command = cJSON_GetObjectItemCaseSensitive(raw_input, "command");
+    if (cJSON_IsString(command) && command->valuestring[0]) {
+      call->command = command->valuestring;
+    } else if (cJSON_IsArray(command) && cJSON_GetArraySize(command) > 0) {
+      call->command.clear();
+      cJSON *arg;
+      cJSON_ArrayForEach(arg, command) {
+        if (!cJSON_IsString(arg)) continue;
+        if (!call->command.empty()) call->command += ' ';
+        call->command += arg->valuestring;
+      }
+    }
     if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(update, "kind"))) call->kind = _Str(update, "kind");
     if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(update, "status"))) call->status = _Str(update, "status");
 
