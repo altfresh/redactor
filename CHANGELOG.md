@@ -19,6 +19,8 @@ All notable changes to this project will be documented in this file.
   - Shortcut sequences (`Ctrl+K Ctrl+W`) and several shortcuts per command (`"Ctrl+Tab, Ctrl+PageDown"`); the status bar shows a half-typed sequence.
   - New commands: Find and Replace, Undo/Redo, Zoom In/Out/Reset (Ctrl+0), Next/Previous Tab, Go Back/Forward. Defaults listed but never handled before, like Ctrl+B, Ctrl+` and Ctrl+Shift+A, now work.
   - The command palette and the Keybindings view show the shortcuts in effect.
+- **Fallback fonts** (#174): characters the UI and code fonts lack (symbols, CJK, emoji) are drawn from installed system fonts, found in the platform's font folders (`src/Gfx/FontFallback.cpp`); `font_fallback` in `redactor.toml` adds fonts tried first. Emoji are monochrome: SDL_ttf can't scale color (bitmap) emoji fonts.
+- **Real bold and italic UI faces** (#174): IBM Plex Sans Condensed Bold and Italic are bundled (OFL, `assets/uifont-LICENSE.txt`); for another `font_ui`, the faces next to it or `font_ui_bold`/`font_ui_italic` are used, else they're synthesized as before.
 
 ### Fixed
 - Ctrl+Shift+T gives the new terminal the keyboard; typing used to keep going to whatever was focused before (#164).
@@ -26,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - Undo, the LSP commands and accepting AI suggestions only act while the editor has the keyboard; Ctrl+Z in the agent prompt used to undo in the editor (#173).
 - Keymap presets referred to commands that don't exist; they now use real ones and list only what differs from the defaults (#173).
 - Keybindings view: the filter box gets typed text, buttons are labelled Change and Reset, and recorded shortcuts parse back (#173).
+- Text no longer draws wider than laid out at UI scales other than 100%: fonts use light hinting, so widths scale in proportion. Code at 125% drew up to 4% wider, overrunning its box (#174).
 
 ### Changed
 - Hover is Ctrl+K Ctrl+I; Ctrl+I opened both hover and AI edit. Alt+Right accepts the next word of an AI suggestion or else goes forward, no longer both; Ctrl+Home moves the cursor to the top instead of only scrolling (#173).
