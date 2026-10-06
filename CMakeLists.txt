@@ -292,6 +292,9 @@ add_tree_sitter_grammar(tree-sitter-toml  ${CMAKE_SOURCE_DIR}/vendored/tree-sitt
 add_tree_sitter_grammar(tree-sitter-astro ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-astro/src)
 add_tree_sitter_grammar(tree-sitter-css   ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-css/src)
 add_tree_sitter_grammar(tree-sitter-scss  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-scss/src)
+add_tree_sitter_grammar(tree-sitter-bash  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-bash/src)
+add_tree_sitter_grammar(tree-sitter-rust  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-rust/src)
+add_tree_sitter_grammar(tree-sitter-go    ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-go/src)
 
 # Every grammar the app links (tree-sitter-cpp and the markdown ones come from
 # their own CMakeLists via add_subdirectory above).
@@ -308,7 +311,10 @@ set(TREE_SITTER_GRAMMARS
   tree-sitter-toml
   tree-sitter-astro
   tree-sitter-css
-  tree-sitter-scss)
+  tree-sitter-scss
+  tree-sitter-bash
+  tree-sitter-rust
+  tree-sitter-go)
 
 add_library(toml STATIC
   vendored/toml-c/toml.c)

@@ -971,3 +971,46 @@ void test_custom_extension_api()
   assert(!pt_lines[0].segments.empty());
 }
 REGISTER_TEST(test_custom_extension_api);
+
+// The color the highlighter gave the text at (line, column).
+static Rgba _ColorAt(const TreeSitter &ts, int line, int column)
+{
+  for (const TextSeg &seg : ts.GetSegments()[line].segments) {
+    if (seg.range.from.column <= column && column < seg.range.to.column) return seg.color;
+  }
+  return 0;
+}
+
+void test_treesitter_bash_rust_go()
+{
+  // Their queries compile against the vendored grammars (a node type the
+  // grammar doesn't have would fail the whole query), and keywords and
+  // strings get the theme's colors.
+  HighlightScopes hl;
+  hl.Register("ui.text", {0x111111FF});
+  hl.Register("editor.scope.keyword", {0x222222FF});
+  hl.Register("editor.scope.string", {0x333333FF});
+  struct Case { TreeSitter::Language lang; const char *code; int keyword_col; int string_col; };
+  const Case cases[] = {
+    {TreeSitter::Language::BASH, "if true; then echo \"hi\"; fi\n", 0, 20},
+    {TreeSitter::Language::RUST, "fn main() { let s = \"hi\"; }\n", 0, 21},
+    {TreeSitter::Language::GO, "func main() { s := \"hi\" }\n", 0, 20},
+  };
+  for (const Case &c : cases) {
+    TreeSitter ts(c.lang);
+    assert(ts.query != nullptr);
+    Buffer buf;
+    buf.Insert({0, 0}, c.code);
+    ts.Reparse(hl, buf);
+    assert(_ColorAt(ts, 0, c.keyword_col) == Rgba(0x222222FF));
+    assert(_ColorAt(ts, 0, c.string_col) == Rgba(0x333333FF));
+  }
+
+  // Fence tags and file names find them.
+  assert(TreeSitter::FindLanguageForFence("sh") == TreeSitter::Language::BASH);
+  assert(TreeSitter::FindLanguageForFence("shell") == TreeSitter::Language::BASH);
+  assert(TreeSitter::FindLanguageForFence("rs") == TreeSitter::Language::RUST);
+  assert(TreeSitter::FindLanguageForFence("golang") == TreeSitter::Language::GO);
+}
+
+REGISTER_TEST(test_treesitter_bash_rust_go);

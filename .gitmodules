@@ -52,3 +52,12 @@
 [submodule "vendored/tree-sitter-scss"]
 	path = vendored/tree-sitter-scss
 	url = https://github.com/tree-sitter-grammars/tree-sitter-scss
+[submodule "vendored/tree-sitter-bash"]
+	path = vendored/tree-sitter-bash
+	url = https://github.com/tree-sitter/tree-sitter-bash
+[submodule "vendored/tree-sitter-rust"]
+	path = vendored/tree-sitter-rust
+	url = https://github.com/tree-sitter/tree-sitter-rust
+[submodule "vendored/tree-sitter-go"]
+	path = vendored/tree-sitter-go
+	url = https://github.com/tree-sitter/tree-sitter-go
