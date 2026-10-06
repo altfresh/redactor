@@ -1,4 +1,5 @@
 #include "RedactorWindow.hpp"
+#include "Gfx/FontFallback.hpp"
 #include "UI/PixelScale.hpp"
 #include "Basics/Paths.hpp"
 #include "RedactorApp.hpp"
@@ -1237,14 +1238,31 @@ RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h
 
   this->gfx = GfxRenderer::Create(this->sdl_renderer, this->sdl_window, this->sdl_textengine);
   this->res = ResLoader::Create();
-  this->res.AddFont("font.ui", this->app->config.font_ui, 20);
-  this->res.AddFont("font.ui.small", this->app->config.font_ui, 15);
-  // Synthesized from the regular face (TTF_STYLE_*), for markdown.
-  this->res.AddFont("font.ui.bold", this->app->config.font_ui, 20, TTF_STYLE_BOLD);
-  this->res.AddFont("font.ui.italic", this->app->config.font_ui, 20, TTF_STYLE_ITALIC);
+  const Config &config = this->app->config;
+  // Characters the fonts lack come from these: the configured ones, then the
+  // system's (symbols, CJK, emoji).
+  std::vector<std::string> sans_fallbacks = config.font_fallback;
+  std::vector<std::string> mono_fallbacks = config.font_fallback;
+  for (const std::string &path : SystemFallbackFonts(false)) sans_fallbacks.push_back(path);
+  for (const std::string &path : SystemFallbackFonts(true)) mono_fallbacks.push_back(path);
+
+  this->res.AddFont("font.ui", config.font_ui, 20, TTF_STYLE_NORMAL, sans_fallbacks);
+  this->res.AddFont("font.ui.small", config.font_ui, 15, TTF_STYLE_NORMAL, sans_fallbacks);
+  // For markdown: the font's own bold and italic faces, or else made from the
+  // regular one (TTF_STYLE_*).
+  auto exists = [](const std::string &path) { std::error_code ec; return std::filesystem::is_regular_file(path, ec); };
+  for (auto [id, style, name, configured] : {std::tuple{"font.ui.bold", TTF_STYLE_BOLD, "Bold", &config.font_ui_bold},
+                                             std::tuple{"font.ui.italic", TTF_STYLE_ITALIC, "Italic", &config.font_ui_italic}}) {
+    std::string face = !configured->empty() ? *configured : FindStyleFace(Paths::Resource(config.font_ui), name, exists);
+    if (face.empty()) {
+      this->res.AddFont(id, config.font_ui, 20, style, sans_fallbacks);
+    } else {
+      this->res.AddFont(id, face, 20, TTF_STYLE_NORMAL, sans_fallbacks);
+    }
+  }
   // The code font at UI size: font.code follows the editor's zoom as well.
-  this->res.AddFont("font.ui.code", this->app->config.font_code, 18);
-  this->res.AddFont("font.code", this->app->config.font_code, 20);
+  this->res.AddFont("font.ui.code", config.font_code, 18, TTF_STYLE_NORMAL, mono_fallbacks);
+  this->res.AddFont("font.code", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks);
   this->res.AddImage("img.icons", "assets/icons2.png");
 
   this->res.AddSubImage("img.icons.close",        "img.icons", {64*2,  0, 64, 64});

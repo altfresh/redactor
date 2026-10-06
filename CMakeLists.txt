@@ -498,6 +498,7 @@ add_executable(unit_tests
   tests/test_markdown_layout.cpp
   tests/test_text_area.cpp
   tests/test_keymap.cpp
+  tests/test_fonts.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -524,6 +525,7 @@ add_executable(unit_tests
   src/Ext/SqlExtension.cpp
   src/Gfx/Graphics.cpp
   src/Gfx/ResourcePack.cpp
+  src/Gfx/FontFallback.cpp
   src/Gfx/ScreenCache.cpp
   src/Redactor/Config.cpp
   src/Redactor/FileTree.cpp

@@ -45,6 +45,13 @@ struct Config
   std::vector<std::string> enabled_contexts;
   std::string font_ui;
   std::string font_code;
+  // Bold and italic faces of font_ui, for markdown. Empty: the files next to
+  // font_ui named like it ("-Bold", "Regular" -> "Bold"), else made from it.
+  std::string font_ui_bold;
+  std::string font_ui_italic;
+  // Fonts for characters the fonts above don't have, tried before the
+  // system's own fallbacks (symbols, CJK, emoji).
+  std::vector<std::string> font_fallback;
   bool vim_mode = false;
   LlmConfig llm;
   EditorConfig editor;

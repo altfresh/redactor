@@ -81,7 +81,8 @@ void ResLoader::AddSubImage(std::string_view id, std::string_view ref_id, Rect c
   AddFileToPack(&pack, file);
 }
 
-void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size, U32 style)
+void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size, U32 style,
+                        const std::vector<std::string> &fallbacks)
 {
   ResPackFile file = {};
   std::string resolved = Paths::Resource(path);
@@ -91,7 +92,49 @@ void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size, U3
   file.path = pack.str_buf.AddStr(resolved);
   file.size = size;
   file.style = style;
+  for (const std::string &fallback : fallbacks) {
+    file.fallback_paths.push_back(pack.str_buf.AddStr(Paths::Resource(fallback)));
+  }
   AddFileToPack(&pack, file);
+}
+
+// Light hinting (vertical only) keeps each glyph's advance unrounded, so text
+// measures in proportion to its size: layout (at a fixed size) and drawing (at
+// the display scale) agree on how wide it is. Full hinting rounds every
+// advance to whole pixels, and a line of code drew up to 4% wider than laid out.
+static void _SetUpFont(TTF_Font *font, U32 style)
+{
+  TTF_SetFontStyle(font, style);
+  TTF_SetFontHinting(font, TTF_HINTING_LIGHT);
+  TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
+  TTF_SetFontScript(font, TTF_StringToTag("Latn"));
+}
+
+static void _AddFallbacks(ResPackFile *file)
+{
+  for (std::string_view fallback_path : file->fallback_paths) {
+    std::string path{fallback_path};
+    TTF_Font *fallback = TTF_OpenFont(path.c_str(), file->size);
+    if (!fallback) {
+      Doctor::LogWarning("Couldn't open fallback font %s: %s", path.c_str(), SDL_GetError());
+      continue;
+    }
+    // A bitmap-only font (color emoji) comes at its own fixed size.
+    if (!TTF_FontIsScalable(fallback)) {
+      TTF_CloseFont(fallback);
+      continue;
+    }
+    _SetUpFont(fallback, file->style);
+    TTF_AddFallbackFont(file->font, fallback);
+    file->fallbacks.push_back(fallback);
+    if (file->layout_font) {
+      if (TTF_Font *layout = TTF_CopyFont(fallback)) {
+        _SetUpFont(layout, file->style);
+        TTF_AddFallbackFont(file->layout_font, layout);
+        file->layout_fallbacks.push_back(layout);
+      }
+    }
+  }
 }
 
 void ResLoader::Load(SDL_Renderer *renderer)
@@ -147,22 +190,19 @@ void ResLoader::Load(SDL_Renderer *renderer)
         std::string path{file->path};
         TTF_Font *font = TTF_OpenFont(path.c_str(), (int)file->size);
         if (font) {
-          TTF_SetFontStyle(font, file->style);
-          TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
-          TTF_SetFontScript(font, TTF_StringToTag("Latn"));
+          _SetUpFont(font, file->style);
 
           // The layout handle shares the font file and starts at the same size,
           // but has its own glyph cache and is never resized (see ResPackFile).
           file->layout_font = TTF_CopyFont(font);
           if (file->layout_font) {
-            TTF_SetFontStyle(file->layout_font, file->style);
-            TTF_SetFontDirection(file->layout_font, TTF_DIRECTION_LTR);
-            TTF_SetFontScript(file->layout_font, TTF_StringToTag("Latn"));
+            _SetUpFont(file->layout_font, file->style);
           } else {
             Doctor::LogWarning("Couldn't create a layout handle for a font (%s); layout will use the render handle", SDL_GetError());
           }
         }
         file->font = font;
+        if (font) _AddFallbacks(file);
       }
       break;
     }
@@ -218,6 +258,8 @@ ResourcePack::~ResourcePack()
     case ResPackFile::Type::FONT:
       if (file->layout_font) TTF_CloseFont(file->layout_font);
       if (file->font) TTF_CloseFont(file->font);
+      for (TTF_Font *fallback : file->fallbacks) TTF_CloseFont(fallback);
+      for (TTF_Font *fallback : file->layout_fallbacks) TTF_CloseFont(fallback);
       break;
     }
   }
@@ -280,14 +322,21 @@ void ResourcePack::SetFontPhase(FontPhase phase)
 void ResourcePack::SetRenderFontSize(std::string_view id, F32 size)
 {
   auto* file = GetFileFromPack(this, id, ResPackFile::Type::FONT);
-  if (file && file->font) TTF_SetFontSize(file->font, size);
+  if (!file || !file->font) return;
+  if (TTF_GetFontSize(file->font) == size) return;
+  // Fallbacks first: each resize of the font re-lays out its texts.
+  for (TTF_Font *fallback : file->fallbacks) TTF_SetFontSize(fallback, size);
+  TTF_SetFontSize(file->font, size);
 }
 
 void ResourcePack::SetLigatures(bool enable)
 {
   for (UZ i = 0; i < files.size(); i++) {
     if (files[i].type != ResPackFile::Type::FONT) continue;
-    for (TTF_Font *font : {files[i].font, files[i].layout_font}) {
+    std::vector<TTF_Font *> fonts = {files[i].font, files[i].layout_font};
+    fonts.insert(fonts.end(), files[i].fallbacks.begin(), files[i].fallbacks.end());
+    fonts.insert(fonts.end(), files[i].layout_fallbacks.begin(), files[i].layout_fallbacks.end());
+    for (TTF_Font *font : fonts) {
       if (!font) continue;
       if (enable) {
         TTF_SetFontDirection(font, TTF_DIRECTION_LTR);

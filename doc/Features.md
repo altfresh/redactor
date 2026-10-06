@@ -84,6 +84,9 @@ to spawn one) is not implemented -- see #118.
 | Minimap (with selections and conflict markers) | `src/TextEngine/Minimap.cpp` |
 | Smooth scrolling | `src/TextEngine/Editor.cpp` |
 | Editor font ligatures (toggle in Settings) | `src/Gfx/ResourcePack.cpp` |
+| Fallback fonts for characters the UI and code fonts lack (symbols, CJK, monochrome emoji), found among the system's fonts or set in `font_fallback` | `src/Gfx/FontFallback.cpp`, `src/Gfx/ResourcePack.cpp` |
+| Light hinting, so text laid out at the base size is as wide when drawn at any UI scale | `src/Gfx/ResourcePack.cpp` |
+| Real bold and italic UI faces (bundled IBM Plex Sans Condensed; for another `font_ui`, the files next to it or `font_ui_bold`/`font_ui_italic`), else synthesized | `assets/uifont-*.ttf`, `src/Redactor/RedactorWindow.cpp` |
 | Markdown tables drawn as aligned tables in the editor | `src/TextEngine/MdTableParser.cpp`, `src/TextEngine/TextEngine.cpp` |
 | CSV table view | `src/TextEngine/TableView.cpp` |
 | Status bar: save state, line ending, indent style, Ln/Col, vim mode | `src/Redactor/Redactor_Views.cpp` |
@@ -222,7 +225,7 @@ history, export results to CSV or JSON (`src/Redactor/SqliteView.cpp`).
 ### 2.14 Configuration
 
 `redactor.toml`, editable in the Settings view and reloaded live: UI scale,
-fonts, ligatures, theme (including light), editor and terminal color schemes,
+fonts (with `font_ui_bold`/`font_ui_italic` faces and `font_fallback` fonts), ligatures, theme (including light), editor and terminal color schemes,
 tab size, line numbers, minimap, word wrap, auto-close pairs, vim mode,
 keybinding preset (standard, sublime, emacs, vim), custom keybindings, LLM
 settings, and debug log filtering (`src/Redactor/Config.cpp`).
@@ -309,6 +312,8 @@ No push, pull, fetch, or stash, and no ahead/behind indicator (#145).
   application cursor keys). Unhandled sequences are logged as warnings by
   `src/Terminal/VtWindow.cpp`.
 - Mouse mode 1003 (any-motion tracking) is not handled; 1000/1002 are.
+- Double-width characters (CJK, emoji) take one cell, so they overlap the
+  next character.
 
 ### 3.7 AI search
 
@@ -331,8 +336,7 @@ not been verified (see `doc/server-prd.md`).
 ### 3.10 Agent panel
 
 Markdown has no images, code blocks are highlighted only when the fence names
-a language with a grammar (§2.4), and bold and italic are synthesized from the
-UI font. ACP client terminals (`terminal/*`) aren't offered: neither built-in
+a language with a grammar (§2.4). ACP client terminals (`terminal/*`) aren't offered: neither built-in
 agent uses them (both run commands themselves). Edit reviews cover one file
 per request, and need the agent's snippet to appear exactly once in the file;
 otherwise only the panel's Allow/Reject buttons are offered. Edits made
