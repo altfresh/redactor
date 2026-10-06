@@ -3,6 +3,7 @@
 #include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include <algorithm>
+#include <cctype>
 
 static Doctor::LogContext _ACPAt()
 {
@@ -425,7 +426,8 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
     this->commands.clear();
     cJSON *slash;
     cJSON_ArrayForEach(slash, cJSON_GetObjectItemCaseSensitive(update, "availableCommands")) {
-      this->commands.push_back({_Str(slash, "name"), _Str(slash, "description")});
+      cJSON *input = cJSON_GetObjectItemCaseSensitive(slash, "input");
+      this->commands.push_back({_Str(slash, "name"), _Str(slash, "description"), _Str(input, "hint")});
     }
   } else if (kind == "config_option_update") {
     this->ParseConfigOptions(update);
@@ -753,4 +755,30 @@ auto AcpApplyDiffs(std::string text, const std::vector<AcpToolDiff> &diffs,
   }
   if (!any) return std::nullopt;
   return text;
+}
+
+auto AcpMatchCommands(const std::vector<AcpSlashCommand> &commands, std::string_view query) -> std::vector<size_t>
+{
+  auto lower = [](std::string_view text) {
+    std::string out(text);
+    for (char &c : out) c = (char)tolower((unsigned char)c);
+    return out;
+  };
+  std::string q = lower(query);
+  std::vector<size_t> ranked[3];
+  for (size_t i = 0; i < commands.size(); i++) {
+    std::string name = lower(commands[i].name);
+    size_t colon = name.rfind(':');
+    if (name.rfind(q, 0) == 0) {
+      ranked[0].push_back(i);
+    } else if (colon != std::string::npos && name.compare(colon + 1, q.size(), q) == 0) {
+      ranked[1].push_back(i);
+    } else if (!q.empty() && name.find(q) != std::string::npos) {
+      ranked[2].push_back(i);
+    }
+  }
+  std::vector<size_t> out = std::move(ranked[0]);
+  out.insert(out.end(), ranked[1].begin(), ranked[1].end());
+  out.insert(out.end(), ranked[2].begin(), ranked[2].end());
+  return out;
 }

@@ -10,6 +10,7 @@
 struct Config;
 struct RedactorWindow;
 struct AcpClient;
+struct AcpSlashCommand;
 
 // An agent the panel can start.
 struct AgentChoice
@@ -34,6 +35,21 @@ struct AgentView
   std::vector<std::string> history;
   int history_pos = -1; // -1: not browsing
   std::string history_draft;
+
+  // The "/" command popup, open while the prompt's first word starts with "/"
+  // and the cursor is in it. Esc closes it until the text changes.
+  size_t command_selected = 0;
+  std::string command_query;     // the word it matched last, to start over at the top when it changes
+  std::string command_dismissed; // the prompt text Esc was pressed on
+  std::vector<U64> command_rows;  // the popup's rows as drawn last frame (UI hashes)
+  // A press on the popup mustn't take focus from the prompt, or the popup
+  // (shown only while it has focus) would vanish before the click lands.
+  bool KeepsPromptFocus(U64 hovered_hash) const;
+  // Indices into agent.commands, best match first; empty: the popup is closed.
+  std::vector<size_t> CommandMatches(const AcpClient &agent);
+  // Puts "/name " in place of the typed word; `send` sends it right away
+  // when the command takes no input.
+  void CompleteCommand(RedactorWindow &window, const AcpSlashCommand &command, bool send);
   // The open dropdown: an index into the agent's config_options, or one of these.
   static constexpr int PICKER_NONE = -1;
   static constexpr int PICKER_AGENT = -2;

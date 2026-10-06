@@ -113,10 +113,13 @@ struct AcpConfigOption
   auto ValueName() const -> std::string;
 };
 
+// A command the agent offers, run by sending a prompt that starts with
+// "/name" (the agent parses it; there's no separate request).
 struct AcpSlashCommand
 {
   std::string name;
   std::string description;
+  std::string hint; // what to type after it, e.g. "[issue description]"; empty: takes no input
 };
 
 struct AcpClientDelegates
@@ -230,6 +233,11 @@ private:
 // Text of an ACP content block: the text itself, or a short placeholder for
 // images, audio and resources.
 auto AcpContentText(cJSON *block) -> std::string;
+
+// Indices of the commands matching `query` (what follows the "/"), best
+// first: name starts with it, then a plugin command's own name does
+// ("figma-use" for "figma:figma-use"), then the name contains it. Ignores case.
+auto AcpMatchCommands(const std::vector<AcpSlashCommand> &commands, std::string_view query) -> std::vector<size_t>;
 
 // The whole file after the tool call's diffs for `path` are applied to
 // `original`. Agents send diffs as anything from a replaced snippet to the

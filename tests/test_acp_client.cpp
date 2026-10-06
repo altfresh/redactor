@@ -435,7 +435,38 @@ void test_acp_client_edit_review()
   _AcpFree(sent);
 }
 
+void test_acp_slash_commands()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"available_commands_update","availableCommands":[
+      {"name":"compact","description":"Summarize","input":{"hint":"<instructions>"}},
+      {"name":"code-review","description":"Review the diff","input":null},
+      {"name":"figma:figma-use","description":"Figma"},
+      {"name":"review","description":"Review a PR"}]}}})");
+  assert(client.commands.size() == 4);
+  assert(client.commands[0].hint == "<instructions>");
+  assert(client.commands[1].hint.empty() && client.commands[2].hint.empty());
+
+  // Everything for an empty query, in the agent's order.
+  assert(AcpMatchCommands(client.commands, "").size() == 4);
+  // Name prefix first, then a plugin command's own name, then anywhere in the name.
+  auto matches = AcpMatchCommands(client.commands, "Re");
+  assert(matches.size() == 2 && matches[0] == 3 && matches[1] == 1); // review, then code-review
+  matches = AcpMatchCommands(client.commands, "figma-u");
+  assert(matches.size() == 1 && matches[0] == 2);
+  matches = AcpMatchCommands(client.commands, "co");
+  assert(matches.size() == 2 && matches[0] == 0 && matches[1] == 1);
+  assert(AcpMatchCommands(client.commands, "zzz").empty());
+}
+
 REGISTER_TEST(test_acp_client_session);
+REGISTER_TEST(test_acp_slash_commands);
 REGISTER_TEST(test_acp_apply_diffs);
 REGISTER_TEST(test_acp_client_edit_review);
 REGISTER_TEST(test_acp_client_auth_failure);

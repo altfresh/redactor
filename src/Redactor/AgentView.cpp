@@ -6,6 +6,7 @@
 #include "RedactorWindow.hpp"
 #include "TextEngine/Editor.hpp"
 #include "SDL3_ttf/SDL_ttf.h"
+#include <cstring>
 #include <filesystem>
 
 static constexpr Rgba AGENT_TEXT       = 0xDDDDDDFF;
@@ -690,6 +691,89 @@ static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent
   ui.End();
 }
 
+// `text` on one line, cut to fit `width` with an ellipsis.
+static std::string _AgentTruncate(UiBuilder &ui, const char *font_id, std::string_view text, F32 width)
+{
+  std::string line(text);
+  for (char &c : line) if (c == '\n' || c == '\t') c = ' ';
+  TTF_Font *font = ui.res->GetFont(font_id);
+  if (!font || width <= 0) return "";
+  // A little slack: drawn text can come out wider than the layout font measures.
+  F32 room = width * 0.95f;
+  int w = 0;
+  size_t fit = 0;
+  TTF_MeasureString(font, line.data(), line.size(), (int)room, &w, &fit);
+  if (fit >= line.size()) return line;
+  const char *ellipsis = "\xE2\x80\xA6"; // …
+  int ellipsis_w = 0;
+  TTF_MeasureString(font, ellipsis, strlen(ellipsis), 0, &ellipsis_w, nullptr);
+  TTF_MeasureString(font, line.data(), line.size(), (int)Math::Max(room - ellipsis_w, 0.0f), &w, &fit);
+  while (fit > 0 && ((U8)line[fit] & 0xC0) == 0x80) fit--;
+  return line.substr(0, fit) + ellipsis;
+}
+
+// The command the prompt starts with, if it's one the agent has and takes input.
+static const AcpSlashCommand *_AgentTypedCommand(AgentView &view, const AcpClient &agent)
+{
+  const std::string &text = view.prompt_input.buf;
+  if (text.size() < 2 || text[0] != '/') return nullptr;
+  size_t word_end = text.find_first_of(" \n");
+  if (word_end == std::string::npos) return nullptr; // still typing the name
+  std::string_view name = std::string_view(text).substr(1, word_end - 1);
+  for (const auto &command : agent.commands) {
+    if (command.name == name && !command.hint.empty()) return &command;
+  }
+  return nullptr;
+}
+
+static constexpr size_t COMMAND_POPUP_ROWS = 7;
+
+static void _AgentPutCommandPopup(AgentView &view, RedactorWindow &window, UiBuilder &ui, const AcpClient &agent,
+                                  const std::vector<size_t> &matches, F32 width)
+{
+  size_t shown = Math::Min(matches.size(), COMMAND_POPUP_ROWS);
+  // A window over the matches that keeps the highlighted one in it.
+  size_t first = view.command_selected >= shown ? view.command_selected - shown + 1 : 0;
+  int clicked = -1;
+  view.command_rows.clear();
+
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.SetColor(AGENT_CARD_BG);
+    ui.SetBorder(AGENT_BORDER);
+    ui.SetPadding(2, 2);
+    for (size_t k = first; k < first + shown; k++) {
+      const AcpSlashCommand &command = agent.commands[matches[k]];
+      std::string name = "/" + command.name;
+      ui.BeginRow();
+        ui.SetID(TempStringBuf::Fmt("agent_cmd_%zu", k).data);
+        view.command_rows.push_back(ui.current->hash);
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPointerCursor();
+        ui.SetPadding(6, 2);
+        if (k == view.command_selected || ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+        if (ui.IsClicked()) clicked = (int)k;
+        ui.MediaText("font.ui.bold", name, k == view.command_selected ? AGENT_LINK : AGENT_TEXT);
+        F32 name_w = _AgentElementWidth(view, ui, MD_BOLD, name);
+        ui.InsertGap(10, 0);
+        ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", command.description, width - 26 - name_w), AGENT_DIM);
+      ui.End();
+    }
+    if (matches.size() > shown) {
+      ui.BeginRow();
+        ui.SetPadding(6, 2);
+        ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", TempStringBuf::Fmt("%zu more: keep typing to narrow",
+                                                   matches.size() - shown).data, width - 20), AGENT_DIM);
+      ui.End();
+    }
+  ui.End();
+
+  if (clicked >= 0) {
+    view.command_selected = (size_t)clicked;
+    view.CompleteCommand(window, agent.commands[matches[clicked]], false);
+  }
+}
+
 bool AgentView::Submit(RedactorWindow &window)
 {
   RedactorApp &app = *window.app;
@@ -705,6 +789,47 @@ bool AgentView::Submit(RedactorWindow &window)
   return true;
 }
 
+bool AgentView::KeepsPromptFocus(U64 hovered_hash) const
+{
+  return hovered_hash != 0 &&
+         std::find(this->command_rows.begin(), this->command_rows.end(), hovered_hash) != this->command_rows.end();
+}
+
+std::vector<size_t> AgentView::CommandMatches(const AcpClient &agent)
+{
+  const std::string &text = this->prompt_input.buf;
+  if (!this->prompt_input.focused || agent.commands.empty() || text.empty() || text[0] != '/' ||
+      text == this->command_dismissed) {
+    return {};
+  }
+  size_t word_end = text.find_first_of(" \n");
+  if (word_end == std::string::npos) word_end = text.size();
+  if (this->prompt_input.cursor > word_end) return {}; // typing the command's input now
+  std::string query = text.substr(1, word_end - 1);
+  if (query != this->command_query) {
+    this->command_query = query;
+    this->command_selected = 0;
+  }
+  std::vector<size_t> matches = AcpMatchCommands(agent.commands, query);
+  if (this->command_selected >= matches.size()) this->command_selected = 0;
+  return matches;
+}
+
+void AgentView::CompleteCommand(RedactorWindow &window, const AcpSlashCommand &command, bool send)
+{
+  const std::string &text = this->prompt_input.buf;
+  size_t word_end = text.find_first_of(" \n");
+  std::string rest = word_end == std::string::npos ? "" : text.substr(word_end);
+  std::string word = "/" + command.name;
+  if (send && command.hint.empty() && rest.find_first_not_of(" \n") == std::string::npos) {
+    this->prompt_input.SetText(word);
+    this->Submit(window);
+    return;
+  }
+  this->prompt_input.SetText(word + (rest.empty() ? " " : rest));
+  this->prompt_input.cursor = word.size() + 1; // after the space, where the input goes
+}
+
 bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
 {
   if (!this->prompt_input.focused) return false;
@@ -713,6 +838,33 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
   bool key_down = event.type == SDL_EVENT_KEY_DOWN;
   bool shift = key_down && (event.key.mod & SDL_KMOD_SHIFT);
   bool plain = key_down && (event.key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0;
+  // The command popup takes the keys that move through and pick from it.
+  if (key_down && window.app->agent) {
+    AcpClient &agent = *window.app->agent;
+    std::vector<size_t> matches = this->CommandMatches(agent);
+    if (!matches.empty()) {
+      SDL_Keycode key = event.key.key;
+      size_t count = matches.size();
+      if (key == SDLK_UP) {
+        this->command_selected = (this->command_selected + count - 1) % count;
+        return true;
+      }
+      if (key == SDLK_DOWN) {
+        this->command_selected = (this->command_selected + 1) % count;
+        return true;
+      }
+      bool enter = (key == SDLK_RETURN || key == SDLK_KP_ENTER) && !shift;
+      if (key == SDLK_TAB || enter) {
+        this->CompleteCommand(window, agent.commands[matches[this->command_selected]], enter);
+        return true;
+      }
+      if (key == SDLK_ESCAPE) {
+        this->command_dismissed = this->prompt_input.buf;
+        return true;
+      }
+    }
+  }
+
   if (key_down) {
     SDL_Keycode key = event.key.key;
     if ((key == SDLK_RETURN || key == SDLK_KP_ENTER) && !shift) {
@@ -1013,6 +1165,23 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       }
     }
   ui.End();
+
+  // Commands matching what's typed after "/", or the chosen one's input hint.
+  std::vector<size_t> matches = this->CommandMatches(agent);
+  if (matches.empty()) this->command_rows.clear();
+  if (!matches.empty()) {
+    ui.InsertGap(0, 6);
+    _AgentPutCommandPopup(*this, window, ui, agent, matches, width);
+  } else if (const AcpSlashCommand *typed = _AgentTypedCommand(*this, agent)) {
+    ui.InsertGap(0, 6);
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(4, 0);
+      ui.MediaText("font.ui.bold", "/" + typed->name + "  ", AGENT_DIM);
+      ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", typed->hint, width - 30 -
+                   _AgentElementWidth(*this, ui, MD_BOLD, "/" + typed->name + "  ")), AGENT_DIM);
+    ui.End();
+  }
 
   // Prompt.
   ui.InsertGap(0, 6);
