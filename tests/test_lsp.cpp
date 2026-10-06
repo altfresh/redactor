@@ -10,8 +10,11 @@
 #include <vector>
 #include <algorithm>
 #include <optional>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 void test_lsp_json_rpc_formatting()
 {
@@ -1158,3 +1161,179 @@ void test_lsp_utf16_positions()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_lsp_utf16_positions);
+
+// ---- Code actions: fixes for the diagnostics asked about, commands, and
+// the edits a server applies with workspace/applyEdit.
+
+void test_lsp_code_actions()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp code actions";
+  fs::create_directories(dir);
+  std::string a_path = (dir / "a.cpp").string();
+  const char *a_text = "\xC3\xA9\xF0\x9F\x98\x80 x\nint y\nint z;\n"; // é😀 x
+  std::ofstream(a_path, std::ios::binary) << a_text;
+  const char *a = a_path.c_str();
+  std::string a_uri = NormalizePath(a_path);
+
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *capabilities = cJSON_GetObjectItem(cJSON_GetObjectItem(sent[0], "params"), "capabilities");
+    cJSON *code_action = cJSON_GetObjectItem(cJSON_GetObjectItem(capabilities, "textDocument"), "codeAction");
+    assert(cJSON_IsObject(cJSON_GetObjectItem(code_action, "codeActionLiteralSupport")));
+    cJSON *workspace = cJSON_GetObjectItem(capabilities, "workspace");
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(workspace, "applyEdit")));
+    assert(cJSON_IsObject(cJSON_GetObjectItem(workspace, "executeCommand")));
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{}");
+  client.SendOpenFile({.path = a, .file = a_text});
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+
+  // 1. A request names the diagnostics on its lines, as the server sent
+  // them: UTF-16 positions and fields the editor doesn't read (code).
+  const std::string on_x = "{\"range\":{\"start\":{\"line\":0,\"character\":4},\"end\":{\"line\":0,\"character\":5}},"
+                           "\"severity\":1,\"code\":\"undeclared\",\"message\":\"x?\"}";
+  const std::string on_y = "{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":5}},"
+                           "\"severity\":1,\"message\":\"';'?\"}";
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"" + a_uri +
+                   "\",\"diagnostics\":[" + on_x + "," + on_y + "]}}");
+  assert(client.diagnostics.size() == 2 && client.diagnostics[0].col_start == 3);
+
+  std::vector<LspCodeAction> actions;
+  UZ actions_id = client.SendReqCodeAction({.text_document_uri = a, .start_line = 0, .start_column = 3,
+                                            .end_line = 0, .end_column = 3}, nullptr,
+                                           [&actions](std::vector<LspCodeAction> got) { actions = std::move(got); });
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *request = _LspSentMethod(sent, "textDocument/codeAction");
+    cJSON *context = cJSON_GetObjectItem(cJSON_GetObjectItem(request, "params"), "context");
+    cJSON *diagnostics = cJSON_GetObjectItem(context, "diagnostics");
+    assert(cJSON_GetArraySize(diagnostics) == 1);
+    cJSON *expected = cJSON_Parse(on_x.c_str());
+    assert(cJSON_Compare(cJSON_GetArrayItem(diagnostics, 0), expected, true));
+    cJSON_Delete(expected);
+    _LspFree(sent);
+  }
+
+  // 2. The answer: a fix with an edit, a refactoring that is a command,
+  // a bare Command, and two that can't be used (no edit or command; disabled).
+  _LspAnswer(client, actions_id,
+    "[{\"title\":\"insert ';'\",\"kind\":\"quickfix\",\"isPreferred\":true,\"edit\":{\"changes\":{\"" + a_uri +
+    "\":[{\"range\":{\"start\":{\"line\":1,\"character\":5},\"end\":{\"line\":1,\"character\":5}},\"newText\":\";\"}]}}},"
+    "{\"title\":\"Extract to function\",\"kind\":\"refactor\",\"command\":{\"title\":\"Extract to function\","
+    "\"command\":\"clangd.applyTweak\",\"arguments\":[{\"tweakID\":\"ExtractFunction\",\"file\":\"" + a_uri + "\"}]}},"
+    "{\"title\":\"Apply fix\",\"command\":\"clangd.applyFix\",\"arguments\":[1,\"two\"]},"
+    "{\"title\":\"Nothing\",\"kind\":\"quickfix\"},"
+    "{\"title\":\"Disabled\",\"disabled\":{\"reason\":\"no\"},\"edit\":{\"changes\":{}}}]");
+  assert(actions.size() == 3);
+  assert(actions[0].title == "insert ';'" && actions[0].is_preferred && actions[0].edit && !actions[0].command);
+  assert(actions[1].command && actions[1].command->command == "clangd.applyTweak" && !actions[1].edit);
+  assert(actions[2].command && actions[2].command->command == "clangd.applyFix");
+  assert(actions[2].command->arguments == "[1,\"two\"]");
+
+  // 3. Running a command sends its arguments as they came.
+  client.SendReqExecuteCommand(*actions[1].command);
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *execute = _LspSentMethod(sent, "workspace/executeCommand");
+    cJSON *params = cJSON_GetObjectItem(execute, "params");
+    assert(std::string(cJSON_GetStringValue(cJSON_GetObjectItem(params, "command"))) == "clangd.applyTweak");
+    cJSON *arguments = cJSON_GetObjectItem(params, "arguments");
+    assert(cJSON_IsArray(arguments));
+    assert(std::string(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(arguments, 0), "tweakID"))) == "ExtractFunction");
+    _LspFree(sent);
+  }
+
+  // 4. The edit the command makes comes as workspace/applyEdit: applied
+  // through apply_edit, in the editor's columns, and answered.
+  std::vector<LspWorkspaceEdit> applied;
+  client.apply_edit = [&applied](const LspWorkspaceEdit &edit) { applied.push_back(edit); return true; };
+  const std::string apply = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"changes\":{\"" +
+                            a_uri + "\":[{\"range\":{\"start\":{\"line\":0,\"character\":4},\"end\":{\"line\":0,\"character\":5}},"
+                            "\"newText\":\"f()\"}]}}}}";
+  _LspFeed(client, apply);
+  assert(applied.size() == 1);
+  const LspTextEdit &text_edit = applied[0].changes[0].second[0];
+  assert(applied[0].changes[0].first == a_path && text_edit.start_col == 3 && text_edit.end_col == 4);
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *reply = _LspReplyTo(sent, 5);
+    assert(reply && cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(reply, "result"), "applied")));
+    _LspFree(sent);
+  }
+  // Nothing to apply it with: refused.
+  client.apply_edit = nullptr;
+  _LspFeed(client, apply);
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *reply = _LspReplyTo(sent, 5);
+    assert(reply && cJSON_IsFalse(cJSON_GetObjectItem(cJSON_GetObjectItem(reply, "result"), "applied")));
+    _LspFree(sent);
+  }
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_code_actions);
+
+// The same with clangd, if it's installed: a fix for a missing ';' comes as
+// an edit, and a refactoring's command comes back as workspace/applyEdit.
+void test_lsp_code_actions_with_clangd()
+{
+  if (std::system("clangd --version > /dev/null 2>&1") != 0) {
+    printf("  (skipped: clangd not installed)\n");
+    return;
+  }
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp code actions clangd";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "main.cpp";
+  const std::string text = "int main() {\n  int x = 1\n  return x;\n}\n";
+  std::ofstream(file, std::ios::binary) << text;
+
+  LspClient client({"clangd"}, dir.string());
+  std::vector<LspWorkspaceEdit> applied;
+  client.apply_edit = [&applied](const LspWorkspaceEdit &edit) { applied.push_back(edit); return true; };
+  auto pump = [&client](auto done) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (!done() && std::chrono::steady_clock::now() < deadline) {
+      client.Update();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return done();
+  };
+  assert(pump([&] { return client.state == LspState::INIT_DONE; }));
+  client.SendOpenFile({.path = file.string(), .file = text});
+  assert(pump([&] { return !client.diagnostics.empty(); }));
+
+  // clangd reports the missing ';' where the next statement starts.
+  auto code_actions = [&](I64 start_line, I64 start_column, I64 end_line, I64 end_column) {
+    std::optional<std::vector<LspCodeAction>> actions;
+    client.SendReqCodeAction({.text_document_uri = file.string(), .start_line = start_line, .start_column = start_column,
+                              .end_line = end_line, .end_column = end_column}, nullptr,
+                             [&actions](std::vector<LspCodeAction> got) { actions = std::move(got); });
+    assert(pump([&] { return actions.has_value(); }));
+    return *actions;
+  };
+  std::vector<LspCodeAction> at_return = code_actions(2, 2, 2, 2);
+  auto fix = std::find_if(at_return.begin(), at_return.end(),
+                          [](const LspCodeAction &action) { return action.kind == "quickfix" && action.edit; });
+  assert(fix != at_return.end() && fix->edit->changes[0].second[0].new_text == ";");
+
+  std::vector<LspCodeAction> on_declaration = code_actions(1, 2, 1, 11);
+  auto extract = std::find_if(on_declaration.begin(), on_declaration.end(),
+                              [](const LspCodeAction &action) { return action.command && action.title == "Extract to function"; });
+  assert(extract != on_declaration.end());
+
+  client.SendReqExecuteCommand(*extract->command);
+  assert(pump([&] { return !applied.empty(); }));
+  assert(applied[0].changes.size() == 1 && !applied[0].changes[0].second.empty());
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_code_actions_with_clangd);

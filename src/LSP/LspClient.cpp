@@ -551,6 +551,15 @@ static void _HandleServerRequest(LspClient &client, JsonRpcMsg &rpc_msg)
       cJSON_AddItemToArray(result, cJSON_CreateNull());
     }
     client.json_rpc.RespondJson(rpc_msg.id, result);
+  } else if (method == "workspace/applyEdit") {
+    _DocLines lines{client, {}};
+    _PositionsFromServer(rpc_msg.params, "", lines);
+    LspWorkspaceEdit edit = _ParseWorkspaceEdit(cJSON_GetObjectItem(rpc_msg.params, "edit"));
+    bool applied = edit.available && client.apply_edit && client.apply_edit(edit);
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "applied", applied);
+    if (!applied) cJSON_AddStringToObject(result, "failureReason", edit.available ? "the editor didn't apply it" : "no text edits");
+    client.json_rpc.RespondJson(rpc_msg.id, result);
   } else if (method == "workspace/workspaceFolders") {
     if (client.root.empty()) {
       client.json_rpc.RespondJson(rpc_msg.id, nullptr);
@@ -590,8 +599,17 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
   } else if (rpc_msg.method == "$/progress") {
     _HandleProgress(client, rpc_msg.params);
   } else if (rpc_msg.method == "textDocument/publishDiagnostics") {
+    // Each as sent, before its positions are converted.
+    std::vector<std::string> sent;
+    cJSON *items = cJSON_GetObjectItem(rpc_msg.params, "diagnostics");
+    for (cJSON *it = cJSON_IsArray(items) ? items->child : nullptr; it; it = it->next) {
+      char *json = cJSON_PrintUnformatted(it);
+      sent.push_back(json ? json : "");
+      cJSON_free(json);
+    }
     _DocLines lines{client, {}};
     _PositionsFromServer(rpc_msg.params, "", lines);
+    UZ index = 0;
     JsonReader reader(rpc_msg.params, errors);
     client.diagnostics.clear();
     reader.GetObject([&](JsonReader obj) {
@@ -599,6 +617,8 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
       obj.Key("uri").GetString(uri);
       _LSPAt().Info("Received diagnostics for %s", uri.c_str());
       obj.Key("diagnostics").GetArray([&](JsonReader diagnostics_obj) {
+        std::string json = index < sent.size() ? sent[index] : "";
+        index++;
         diagnostics_obj.GetObject([&](JsonReader diag) {
           std::string msg;
           UZ line_start = 0, line_end = 0, col_start = 0, col_end = 0;
@@ -623,6 +643,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           diagnostic.col_end = col_end;
           diagnostic.severity = (int)severity;
           diagnostic.uri = uri;
+          diagnostic.json = json;
           client.diagnostics.push_back(diagnostic);
         });       
 
@@ -789,6 +810,23 @@ static std::vector<LspLocation> _ParseReferences(cJSON *result)
   return references;
 }
 
+// A Command: { title, command, arguments? }.
+static std::optional<LspCommand> _ParseCommand(cJSON *item)
+{
+  LspCommand command;
+  command.title = _GetString(item, "title");
+  command.command = _GetString(item, "command");
+  if (command.command.empty()) return std::nullopt;
+  if (cJSON *arguments = cJSON_GetObjectItem(item, "arguments"); cJSON_IsArray(arguments)) {
+    char *json = cJSON_PrintUnformatted(arguments);
+    command.arguments = json ? json : "";
+    cJSON_free(json);
+  }
+  return command;
+}
+
+// CodeActions, or Commands standing for one (a bare Command's `command` is
+// its name; a CodeAction's is a Command).
 static std::vector<LspCodeAction> _ParseCodeActions(cJSON *result)
 {
   std::vector<LspCodeAction> code_actions;
@@ -799,6 +837,12 @@ static std::vector<LspCodeAction> _ParseCodeActions(cJSON *result)
     cJSON *title = cJSON_GetObjectItem(it, "title");
     if (title && cJSON_IsString(title)) {
       action.title = cJSON_GetStringValue(title);
+    }
+    cJSON *command = cJSON_GetObjectItem(it, "command");
+    if (cJSON_IsString(command)) {
+      action.command = _ParseCommand(it);
+    } else if (cJSON_IsObject(command)) {
+      action.command = _ParseCommand(command);
     }
     cJSON *kind = cJSON_GetObjectItem(it, "kind");
     if (kind && cJSON_IsString(kind)) {
@@ -815,7 +859,9 @@ static std::vector<LspCodeAction> _ParseCodeActions(cJSON *result)
         action.edit = ws;
       }
     }
-    if (!action.title.empty()) {
+    // One that does nothing, or that the server says can't be done here.
+    if (cJSON_IsObject(cJSON_GetObjectItem(it, "disabled"))) continue;
+    if (!action.title.empty() && (action.edit || action.command)) {
       code_actions.push_back(action);
     }
   }
@@ -1240,8 +1286,20 @@ auto LspClient::SendReqCodeAction(const LspClientMsgReqCodeAction &msg, const vo
       _WritePositionIn(*this, writer, msg.text_document_uri, msg.end_line, msg.end_column);
     writer.EndObject();
     writer.Key("context").BeginObject();
+      // The diagnostics on those lines: servers offer the fixes for the
+      // diagnostics named here (clangd offers none otherwise).
       writer.Key("diagnostics").BeginArray();
+        auto diagnostics = this->diagnostics_by_uri.find(NormalizePath(msg.text_document_uri));
+        if (diagnostics != this->diagnostics_by_uri.end()) {
+          for (const LspDiagnostic &diagnostic : diagnostics->second) {
+            if (!diagnostic.json.empty() && (I64)diagnostic.line_start <= msg.end_line &&
+                (I64)diagnostic.line_end >= msg.start_line) {
+              writer.Raw(diagnostic.json);
+            }
+          }
+        }
       writer.EndArray();
+      writer.Key("triggerKind").Number(1); // Invoked
     writer.EndObject();
   writer.EndObject();
 
@@ -1335,6 +1393,19 @@ auto LspClient::SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg
     });
 }
 
+auto LspClient::SendReqExecuteCommand(const LspCommand &command) -> UZ
+{
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("command").String(command.command);
+    if (!command.arguments.empty()) {
+      writer.Key("arguments").Raw(command.arguments);
+    }
+  writer.EndObject();
+
+  return this->Request("workspace/executeCommand", "", nullptr, writer, [](cJSON *) {});
+}
+
 LspClient::LspClient(const std::vector<std::string> &args, const std::string &root)
   : json_rpc(args, JsonRpcFraming::CONTENT_LENGTH, root), root(root)
 {
@@ -1417,6 +1488,19 @@ LspClient::LspClient(const std::vector<std::string> &args, const std::string &ro
         writer.EndObject();
         writer.Key("codeAction").BeginObject();
           writer.Key("dynamicRegistration").Bool(false);
+          // CodeActions with their edits, rather than Commands: clangd sends
+          // its fixes as edits only then.
+          writer.Key("codeActionLiteralSupport").BeginObject();
+            writer.Key("codeActionKind").BeginObject();
+              writer.Key("valueSet").BeginArray();
+                for (const char *kind : {"", "quickfix", "refactor", "refactor.extract", "refactor.inline",
+                                         "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"}) {
+                  writer.String(kind);
+                }
+              writer.EndArray();
+            writer.EndObject();
+          writer.EndObject();
+          writer.Key("isPreferredSupport").Bool(true);
         writer.EndObject();
         writer.Key("rename").BeginObject();
           writer.Key("dynamicRegistration").Bool(false);
@@ -1439,6 +1523,14 @@ LspClient::LspClient(const std::vector<std::string> &args, const std::string &ro
       writer.EndObject();
       writer.Key("workspace").BeginObject();
         writer.Key("workspaceFolders").Bool(true);
+        writer.Key("applyEdit").Bool(true);
+        // Text edits only: no creating, renaming or deleting files.
+        writer.Key("workspaceEdit").BeginObject();
+          writer.Key("documentChanges").Bool(true);
+        writer.EndObject();
+        writer.Key("executeCommand").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+        writer.EndObject();
         writer.Key("symbol").BeginObject();
           writer.Key("dynamicRegistration").Bool(false);
           writer.Key("symbolKind").BeginObject();

@@ -72,6 +72,9 @@ struct LspDiagnostic
   UZ col_end = 0;
   int severity = 1;
   std::string uri;
+  // As the server sent it (its positions in UTF-16): code action requests
+  // hand it back.
+  std::string json;
 };
 
 struct LspCompletion
@@ -110,12 +113,23 @@ struct LspWorkspaceEdit
   bool available = false;
 };
 
+// A command for the server to run (workspace/executeCommand).
+struct LspCommand
+{
+  std::string title;
+  std::string command;
+  std::string arguments; // a JSON array, as the server sent it; empty: none
+};
+
+// Choosing one applies its edit, then runs its command; a server may send
+// either or both.
 struct LspCodeAction
 {
   std::string title;
   std::string kind;
   bool is_preferred = false;
   std::optional<LspWorkspaceEdit> edit;
+  std::optional<LspCommand> command;
 };
 
 struct LspClientMsgReqDefinition
@@ -311,6 +325,10 @@ struct LspClient
   std::vector<LspProgress> progress;
   UZ progress_ended = 0;
 
+  // Applies an edit the server asks for (workspace/applyEdit), which is how
+  // commands make theirs, and says whether it did. Unset: refused.
+  std::function<bool(const LspWorkspaceEdit &edit)> apply_edit;
+
   std::string name;        // the server's, for showing (LspLaunch::label)
   std::string root;        // the project folder it was started for; empty: none
   std::string language_id;
@@ -358,6 +376,9 @@ struct LspClient
                              LspOnResult<std::vector<LspSymbol>> on_result) -> UZ;
   auto SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg, const void *owner,
                               LspOnResult<std::vector<LspSymbol>> on_result) -> UZ;
+  // Runs a code action's command. Its answer isn't used: what it changes
+  // comes as workspace/applyEdit.
+  auto SendReqExecuteCommand(const LspCommand &command) -> UZ;
 
   // Drops a pending request: its on_result won't run, and the server is
   // told to stop working on it. Unknown or answered ids are ignored.

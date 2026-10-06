@@ -2362,47 +2362,25 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
 void RedactorWindow::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
 {
-  for (const auto &[path, edits] : ws_edit.changes) {
-    if (edits.empty()) continue;
-
-    bool applied_to_open = false;
-    for (size_t i = 0; i < this->app->editor_controller.editors.size(); i++) {
-      auto *ed = this->app->editor_controller.editors[i].get();
-      if (ed && ed->IsFile(path)) {
-        ed->ApplyTextEdits(edits);
-        applied_to_open = true;
-        break;
-      }
-    }
-
-    if (!applied_to_open) {
-      auto file_str = FS::ReadRawFileString(path);
-      if (file_str.has_value()) {
-        Buffer temp_buf;
-        temp_buf.Insert({0, 0}, *file_str);
-        auto sorted_edits = edits;
-        std::sort(sorted_edits.begin(), sorted_edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
-          if (a.start_line != b.start_line) return a.start_line > b.start_line;
-          return a.start_col > b.start_col;
-        });
-        for (const auto &edit : sorted_edits) {
-          BufferCurs from = { (int)edit.start_line, (int)edit.start_col };
-          BufferCurs to = { (int)edit.end_line, (int)edit.end_col };
-          if (!temp_buf.CursorsEqual(from, to)) {
-            temp_buf.Remove({ from, to });
-          }
-          if (!edit.new_text.empty()) {
-            temp_buf.Insert(from, edit.new_text);
-          }
-        }
-        std::string new_content = temp_buf.GetRange(temp_buf.GetWholeRange());
-        FS::WriteRawFile(path, {(U8*)new_content.data(), new_content.size()});
-      }
-    }
-  }
-
+  this->app->editor_controller.ApplyWorkspaceEdit(ws_edit);
   if (this->file_tree.has_value()) {
     this->file_tree->Refresh();
+  }
+}
+
+void RedactorWindow::ApplyCodeAction(const LspCodeAction &action)
+{
+  // Its edit first, then its command (whose edits come back as
+  // workspace/applyEdit), as the protocol orders them.
+  if (action.edit) {
+    this->ApplyWorkspaceEdit(*action.edit);
+  }
+  if (action.command) {
+    if (Editor *ed = this->GetEditor()) {
+      if (LspClient *client = ed->GetLSP()) {
+        client->SendReqExecuteCommand(*action.command);
+      }
+    }
   }
 }
 
@@ -3387,10 +3365,7 @@ bool RedactorWindow::HandleLspCodeActionsEvent(SDL_Event &event)
           return true;
         } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
           if (this->lsp_code_actions.selected >= 0 && this->lsp_code_actions.selected < count) {
-            auto &action = this->lsp_code_actions.actions[this->lsp_code_actions.selected];
-            if (action.edit.has_value()) {
-              this->ApplyWorkspaceEdit(*action.edit);
-            }
+            this->ApplyCodeAction(this->lsp_code_actions.actions[this->lsp_code_actions.selected]);
           }
           this->lsp_code_actions.open = false;
           return true;

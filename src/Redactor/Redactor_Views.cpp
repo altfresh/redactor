@@ -2663,9 +2663,7 @@ void PutLspModals(RedactorWindow &window, UiBuilder &ui)
               ui.SetColor(0x334466FF);
             }
             if (ui.IsClicked()) {
-              if (action.edit.has_value()) {
-                window.ApplyWorkspaceEdit(*action.edit);
-              }
+              window.ApplyCodeAction(action);
               window.lsp_code_actions.open = false;
             }
             ui.BeginRow();

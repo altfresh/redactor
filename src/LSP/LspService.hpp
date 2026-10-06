@@ -52,8 +52,13 @@ struct LspService
 
   // [editor] format_on_save: for files whose server doesn't set its own.
   bool format_on_save = false;
+  // Every server's LspClient::apply_edit. Unset: their edits are refused.
+  std::function<bool(const LspWorkspaceEdit &edit)> apply_edit;
 
   LspService(std::vector<LspLaunch> launch) : _launch(std::move(launch)) {}
+  // Its clients call back into it (apply_edit), so it stays where it is.
+  LspService(LspService &&) = delete;
+  LspService &operator=(LspService &&) = delete;
 
   auto GetClient(const std::string &path) -> LspClient*;
   // The server for files like `path`, whether or not it's running yet.

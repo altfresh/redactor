@@ -5,6 +5,8 @@
 #include "CrashRecovery.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Ext/Extension.hpp"
+#include "Basics/FS.hpp"
+#include <algorithm>
 #include <filesystem>
 
 void EditorController::SetResources(ResourcePack &resources)
@@ -153,4 +155,52 @@ Editor* EditorController::GetEditorAt(int index)
   if (index >= 0 && index < (int)editors.size())
     return editors[index].get();
   return nullptr;
+}
+
+bool EditorController::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
+{
+  bool all_applied = true;
+  for (const auto &[path, edits] : ws_edit.changes) {
+    if (edits.empty()) continue;
+
+    bool applied_to_open = false;
+    for (size_t i = 0; i < this->editors.size(); i++) {
+      auto *ed = this->editors[i].get();
+      if (ed && ed->IsFile(path)) {
+        ed->ApplyTextEdits(edits);
+        applied_to_open = true;
+        break;
+      }
+    }
+
+    if (!applied_to_open) {
+      auto file_str = FS::ReadRawFileString(path);
+      if (!file_str.has_value()) {
+        all_applied = false;
+        continue;
+      }
+      Buffer temp_buf;
+      temp_buf.Insert({0, 0}, *file_str);
+      auto sorted_edits = edits;
+      std::sort(sorted_edits.begin(), sorted_edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
+        if (a.start_line != b.start_line) return a.start_line > b.start_line;
+        return a.start_col > b.start_col;
+      });
+      for (const auto &edit : sorted_edits) {
+        BufferCurs from = { (int)edit.start_line, (int)edit.start_col };
+        BufferCurs to = { (int)edit.end_line, (int)edit.end_col };
+        if (!temp_buf.CursorsEqual(from, to)) {
+          temp_buf.Remove({ from, to });
+        }
+        if (!edit.new_text.empty()) {
+          temp_buf.Insert(from, edit.new_text);
+        }
+      }
+      std::string new_content = temp_buf.GetRange(temp_buf.GetWholeRange());
+      if (!FS::WriteRawFile(path, {(U8*)new_content.data(), new_content.size()})) {
+        all_applied = false;
+      }
+    }
+  }
+  return all_applied;
 }

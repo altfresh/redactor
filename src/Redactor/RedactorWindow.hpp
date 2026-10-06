@@ -390,6 +390,7 @@ struct RedactorWindow
 
   // LSP
   void ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit);
+  void ApplyCodeAction(const LspCodeAction &action);
   void OpenSymbolPicker(bool workspace);
   void UpdateSymbolPicker();
   void GoToSymbol(const LspSymbol &symbol);

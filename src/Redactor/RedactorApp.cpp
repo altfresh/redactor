@@ -81,6 +81,14 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Initialize LSP service
   this->lsp_service = new LspService(LspLaunches(this->config.lsp));
   this->lsp_service->format_on_save = this->config.editor.format_on_save;
+  // Edits servers make when running a command (a code action's).
+  this->lsp_service->apply_edit = [this](const LspWorkspaceEdit &edit) {
+    bool applied = this->editor_controller.ApplyWorkspaceEdit(edit);
+    for (auto &window : this->windows) {
+      if (window->file_tree.has_value()) window->file_tree->Refresh();
+    }
+    return applied;
+  };
 
   // Register built-in language extensions
   RegisterTreeSitterExtensions(this->ext_registry);

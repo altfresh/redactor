@@ -24,4 +24,7 @@ struct EditorController
   void CloseTab(IZ tab_index);
   void SaveAs(IZ tab_index, std::string_view filename);
   Editor* GetEditorAt(int index);
+  // A language server's edit: to the open editor of each file it changes,
+  // else to the file on disk. False if a file couldn't be read or written.
+  bool ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit);
 };
