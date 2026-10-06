@@ -15,11 +15,20 @@ All notable changes to this project will be documented in this file.
   - Attachments: the active file or selection, any project file by `@` mention, and images (pasted or mentioned), with thumbnails (#167–#169, #171).
   - Open tabs reload after the agent edits their file on disk.
 - **Bash, Rust and Go highlighting** in the editor and in reply code blocks, from the official tree-sitter grammars (submodules; run `git submodule update --init`) (#166).
+- **Custom keybindings and presets now apply** (#173, closes #152): key presses run commands through the command registry, with each command's default shortcut unless `[keybindings]` in `redactor.toml` overrides it (`src/Redactor/Keymap.cpp`).
+  - Shortcut sequences (`Ctrl+K Ctrl+W`) and several shortcuts per command (`"Ctrl+Tab, Ctrl+PageDown"`); the status bar shows a half-typed sequence.
+  - New commands: Find and Replace, Undo/Redo, Zoom In/Out/Reset (Ctrl+0), Next/Previous Tab, Go Back/Forward. Defaults listed but never handled before, like Ctrl+B, Ctrl+` and Ctrl+Shift+A, now work.
+  - The command palette and the Keybindings view show the shortcuts in effect.
 
 ### Fixed
 - Ctrl+Shift+T gives the new terminal the keyboard; typing used to keep going to whatever was focused before (#164).
+- A focused terminal keeps its keys: Ctrl+W, Ctrl+P, F5 and the like go to the shell; only Ctrl+Shift and Cmd shortcuts, and Ctrl+`, still run commands (#173).
+- Undo, the LSP commands and accepting AI suggestions only act while the editor has the keyboard; Ctrl+Z in the agent prompt used to undo in the editor (#173).
+- Keymap presets referred to commands that don't exist; they now use real ones and list only what differs from the defaults (#173).
+- Keybindings view: the filter box gets typed text, buttons are labelled Change and Reset, and recorded shortcuts parse back (#173).
 
 ### Changed
+- Hover is Ctrl+K Ctrl+I; Ctrl+I opened both hover and AI edit. Alt+Right accepts the next word of an AI suggestion or else goes forward, no longer both; Ctrl+Home moves the cursor to the top instead of only scrolling (#173).
 - **Memory Management Refactor (Issue #112)**
   - Transitioned manual memory management (`malloc`, `realloc`, `free`) across core modules to custom RAII primitives (`RefCnt<T>`, `Box<T>`) and standard C++ containers (`std::vector`, `std::string`) to ensure deterministic cleanup and zero memory leaks.
   - **LSP / JsonRpc**: Updated `JsonRpcMsg` argument lists to utilize `RefCnt<JsonDocument>`, eliminating deep copies in the RPC pipeline and fixing AST memory leaks during `LspClient::Update()`. Serialization throughput improved significantly (~1.1M ops/sec).
