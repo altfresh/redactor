@@ -137,6 +137,7 @@ struct AcpAttachment
   std::string mime_type;
   std::string data;
   std::string name;
+  U64 id = 0; // unique per attachment, for the UI to key things by (a thumbnail)
 
   // "main.cpp:10-20", relative to `cwd` when inside it.
   auto Label(const std::string &cwd) const -> std::string;

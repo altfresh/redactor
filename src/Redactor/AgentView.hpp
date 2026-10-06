@@ -32,6 +32,12 @@ struct AgentView
   TextArea prompt_input;
   // Files and selections to send with the next prompt.
   std::vector<AcpAttachment> attachments;
+  U64 next_attachment_id = 1;
+  // Thumbnails of attached images, by attachment id: a texture in the
+  // window's resource pack, made when first drawn and freed once the
+  // attachment is gone. An empty res_id: the bytes didn't decode.
+  struct Thumbnail { std::string res_id; F32 w = 0, h = 0; };
+  std::unordered_map<U64, Thumbnail> thumbnails;
   // The active editor's file / selected lines. False if there's none.
   bool AddCurrentFile(RedactorWindow &window);
   bool AddSelection(RedactorWindow &window);
