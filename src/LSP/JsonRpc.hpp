@@ -47,6 +47,7 @@ struct JsonRpcMsg
   cJSON *params = nullptr;
   cJSON *error  = nullptr;
   cJSON *id     = nullptr; // REQUEST from the other side: what Respond() echoes back
+  UZ request_id = 0;       // RESPONSE: the id of our request it answers; 0 if unknown
 
   inline
   JsonRpcMsg() {};
@@ -139,7 +140,8 @@ struct JsonRpc
   auto Lock() -> void;
   auto Unlock() -> void;
 
-  auto Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void;
+  // Returns a REQUEST's id (what its response comes back with), else 0.
+  auto Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> UZ;
   auto SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void;
   auto Recv(JsonRpcMsg &req) -> bool;
   // Answers a REQUEST the other side sent (req.id); an empty writer sends {}.

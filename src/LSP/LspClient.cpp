@@ -410,376 +410,418 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     if (reader.DumpErrors()) {
       return;
     }
-  } else if (rpc_msg.method == "textDocument/completion") {
-    _LSPAt().Info("Got completion");
-    // Set unconditionally, before any of the branches below (including the
-    // early return for a malformed/null result) — this must be true for
-    // every response of this kind regardless of what it contained, or a
-    // caller polling "has a fresh response arrived yet" can't tell a
-    // genuinely-empty completion list from "still waiting".
-    client.completions_available = true;
-    cJSON *item = nullptr;
-    if (cJSON_IsArray(rpc_msg.params)) {
-      item = rpc_msg.params->child;
-    } else if (cJSON_IsObject(rpc_msg.params)) {
-      cJSON *items_obj = cJSON_GetObjectItem(rpc_msg.params, "items");
-      item = items_obj ? items_obj->child : nullptr;
-    } else {
-      _LSPAt().Error("LSP: Invalid completion item");
-      return;
-    }
-
-    client.completions.clear();
-    while (item != nullptr) {
-      if (client.completions.size() >= 20) {
-        break;
-      }
-      cJSON *label = cJSON_GetObjectItem(item, "label");
-      if (label != nullptr && cJSON_IsString(label)) {
-        const char *label_cstr = cJSON_GetStringValue(label);
-        if (label_cstr && strlen(label_cstr) < 100) {
-          LspCompletion completion = {};
-          /* find if it's a duplicate */
-          bool is_duplicate = false;
-          std::string label_str(label_cstr);
-          for (UZ i = 0; i < client.completions.size(); i++) {
-            if (client.completions[i].label == label_str) {
-              is_duplicate = true;
-              break;
-            }
-          }
-          if (!is_duplicate) {
-            completion.label = label_str;
-
-            // Parse insertText if present
-            cJSON *insert_text = cJSON_GetObjectItem(item, "insertText");
-            if (insert_text && cJSON_IsString(insert_text)) {
-              completion.insert_text = cJSON_GetStringValue(insert_text);
-            }
-
-            // Parse textEdit if present (preferred over insertText)
-            cJSON *text_edit = cJSON_GetObjectItem(item, "textEdit");
-            if (text_edit && cJSON_IsObject(text_edit)) {
-              cJSON *new_text = cJSON_GetObjectItem(text_edit, "newText");
-              cJSON *range = cJSON_GetObjectItem(text_edit, "range");
-              if (new_text && cJSON_IsString(new_text) && range && cJSON_IsObject(range)) {
-                completion.edit_new_text = cJSON_GetStringValue(new_text);
-                completion.has_text_edit = true;
-                cJSON *start = cJSON_GetObjectItem(range, "start");
-                cJSON *end = cJSON_GetObjectItem(range, "end");
-                if (start && end) {
-                  cJSON *sl = cJSON_GetObjectItem(start, "line");
-                  cJSON *sc = cJSON_GetObjectItem(start, "character");
-                  cJSON *el = cJSON_GetObjectItem(end, "line");
-                  cJSON *ec = cJSON_GetObjectItem(end, "character");
-                  if (sl) completion.edit_start_line = (I64)cJSON_GetNumberValue(sl);
-                  if (sc) completion.edit_start_col  = (I64)cJSON_GetNumberValue(sc);
-                  if (el) completion.edit_end_line   = (I64)cJSON_GetNumberValue(el);
-                  if (ec) completion.edit_end_col    = (I64)cJSON_GetNumberValue(ec);
-                }
-              }
-            }
-
-            client.completions.push_back(completion);
-          }
-        }
-      } else {
-        _LSPAt().Error("LSP: Invalid completion item");
-      }
-
-      item = item->next;
-    } 
-  } else if (rpc_msg.method == "textDocument/definition") {
-    _LSPAt().Info("Got definition response");
-    client.definition_available = true; // see the completion branch's comment on why this is unconditional
-    cJSON *target = nullptr;
-    if (cJSON_IsArray(rpc_msg.params) && cJSON_GetArraySize(rpc_msg.params) > 0) {
-      target = cJSON_GetArrayItem(rpc_msg.params, 0);
-    } else if (cJSON_IsObject(rpc_msg.params)) {
-      target = rpc_msg.params;
-    }
-
-    if (target != nullptr) {
-      cJSON *uri_item = cJSON_GetObjectItem(target, "uri");
-      if (!uri_item) uri_item = cJSON_GetObjectItem(target, "targetUri");
-
-      // A Location's range, or a LocationLink's name (targetSelectionRange)
-      // rather than its whole item (targetRange, from the doc comment on).
-      cJSON *range_item = cJSON_GetObjectItem(target, "range");
-      if (!range_item) range_item = cJSON_GetObjectItem(target, "targetSelectionRange");
-      if (!range_item) range_item = cJSON_GetObjectItem(target, "targetRange");
-
-      if (uri_item && cJSON_IsString(uri_item) && range_item && cJSON_IsObject(range_item)) {
-        cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
-        if (start_item && cJSON_IsObject(start_item)) {
-          cJSON *line_item = cJSON_GetObjectItem(start_item, "line");
-          cJSON *col_item = cJSON_GetObjectItem(start_item, "character");
-          if (line_item && col_item) {
-            LspDefinitionResult def;
-            def.path = UriToPath(cJSON_GetStringValue(uri_item));
-            def.line = line_item->valueint;
-            def.column = col_item->valueint;
-            def.available = true;
-            client.definition = def;
-            _LSPAt().Info("LSP definition resolved: %s:%lld:%lld", def.path.c_str(), def.line, def.column);
-          }
-        }
-      }
-    }
-  } else if (rpc_msg.method == "textDocument/references") {
-    _LSPAt().Info("Got references response");
-    client.references.clear();
-    client.references_available = true;
-    if (cJSON_IsArray(rpc_msg.params)) {
-      for (cJSON *it = rpc_msg.params->child; it; it = it->next) {
-        if (cJSON_IsObject(it)) {
-          cJSON *uri_item = cJSON_GetObjectItem(it, "uri");
-          cJSON *range_item = cJSON_GetObjectItem(it, "range");
-          if (uri_item && cJSON_IsString(uri_item) && range_item && cJSON_IsObject(range_item)) {
-            cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
-            cJSON *end_item = cJSON_GetObjectItem(range_item, "end");
-            if (start_item && cJSON_IsObject(start_item)) {
-              LspLocation loc;
-              loc.path = UriToPath(cJSON_GetStringValue(uri_item));
-              cJSON *l = cJSON_GetObjectItem(start_item, "line");
-              cJSON *c = cJSON_GetObjectItem(start_item, "character");
-              if (l) loc.line = l->valueint;
-              if (c) loc.column = c->valueint;
-              if (end_item && cJSON_IsObject(end_item)) {
-                cJSON *el = cJSON_GetObjectItem(end_item, "line");
-                cJSON *ec = cJSON_GetObjectItem(end_item, "character");
-                if (el) loc.end_line = el->valueint;
-                if (ec) loc.end_column = ec->valueint;
-              }
-              client.references.push_back(loc);
-            }
-          }
-        }
-      }
-    }
-    _LSPAt().Info("LSP references count: %zu", client.references.size());
-  } else if (rpc_msg.method == "textDocument/codeAction") {
-    _LSPAt().Info("Got codeAction response");
-    client.code_actions.clear();
-    client.code_actions_available = true;
-    if (cJSON_IsArray(rpc_msg.params)) {
-      for (cJSON *it = rpc_msg.params->child; it; it = it->next) {
-        if (cJSON_IsObject(it)) {
-          LspCodeAction action;
-          cJSON *title = cJSON_GetObjectItem(it, "title");
-          if (title && cJSON_IsString(title)) {
-            action.title = cJSON_GetStringValue(title);
-          }
-          cJSON *kind = cJSON_GetObjectItem(it, "kind");
-          if (kind && cJSON_IsString(kind)) {
-            action.kind = cJSON_GetStringValue(kind);
-          }
-          cJSON *is_pref = cJSON_GetObjectItem(it, "isPreferred");
-          if (is_pref && cJSON_IsBool(is_pref)) {
-            action.is_preferred = cJSON_IsTrue(is_pref);
-          }
-          cJSON *edit_obj = cJSON_GetObjectItem(it, "edit");
-          if (edit_obj && cJSON_IsObject(edit_obj)) {
-            LspWorkspaceEdit ws = _ParseWorkspaceEdit(edit_obj);
-            if (ws.available) {
-              action.edit = ws;
-            }
-          }
-          if (!action.title.empty()) {
-            client.code_actions.push_back(action);
-          }
-        }
-      }
-    }
-    _LSPAt().Info("LSP code actions count: %zu", client.code_actions.size());
-  } else if (rpc_msg.method == "textDocument/rename") {
-    _LSPAt().Info("Got rename response");
-    client.rename_available = true; // see the completion branch's comment on why this is unconditional
-    if (cJSON_IsObject(rpc_msg.params)) {
-      LspWorkspaceEdit ws = _ParseWorkspaceEdit(rpc_msg.params);
-      if (ws.available) {
-        client.rename_result = ws;
-      } else {
-        client.rename_result = std::nullopt;
-      }
-    } else {
-      client.rename_result = std::nullopt;
-    }
-  } else if (rpc_msg.method == "textDocument/formatting") {
-    _LSPAt().Info("Got formatting response");
-    client.formatting_edits.clear();
-    client.formatting_available = true;
-    if (cJSON_IsArray(rpc_msg.params)) {
-      for (cJSON *it = rpc_msg.params->child; it; it = it->next) {
-        if (cJSON_IsObject(it)) {
-          client.formatting_edits.push_back(_ParseTextEdit(it));
-        }
-      }
-    }
-    _LSPAt().Info("LSP formatting edits count: %zu", client.formatting_edits.size());
-  } else if (rpc_msg.method == "textDocument/hover") {
-    _LSPAt().Info("Got hover response");
-    client.hover_available = true; // see the completion branch's comment on why this is unconditional
-    if (cJSON_IsObject(rpc_msg.params)) {
-      std::string hover_str = LspHoverMarkdown(cJSON_GetObjectItem(rpc_msg.params, "contents"));
-      if (!hover_str.empty()) {
-        LspHoverInfo h;
-        h.text = hover_str;
-        h.available = true;
-
-        cJSON *range_item = cJSON_GetObjectItem(rpc_msg.params, "range");
-        if (range_item && cJSON_IsObject(range_item)) {
-          cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
-          if (start_item && cJSON_IsObject(start_item)) {
-            cJSON *line_item = cJSON_GetObjectItem(start_item, "line");
-            cJSON *col_item = cJSON_GetObjectItem(start_item, "character");
-            if (line_item && col_item) {
-              h.line = line_item->valueint;
-              h.column = col_item->valueint;
-            }
-          }
-        }
-
-        client.hover = h;
-        _LSPAt().Info("LSP hover resolved: %s", hover_str.c_str());
-      } else {
-        client.hover = std::nullopt;
-      }
-    } else {
-      client.hover = std::nullopt;
-    }
-  } else if (rpc_msg.method == "textDocument/signatureHelp") {
-    _LSPAt().Info("Got signatureHelp response");
-    client.signature_help = std::nullopt;
-    client.signature_help_available = true;
-
-    if (rpc_msg.params && cJSON_IsObject(rpc_msg.params)) {
-      LspSignatureHelp sig_help;
-      sig_help.available = true;
-      cJSON *active_sig = cJSON_GetObjectItem(rpc_msg.params, "activeSignature");
-      if (active_sig && cJSON_IsNumber(active_sig)) {
-        sig_help.active_signature = active_sig->valueint;
-      }
-      cJSON *active_param = cJSON_GetObjectItem(rpc_msg.params, "activeParameter");
-      if (active_param && cJSON_IsNumber(active_param)) {
-        sig_help.active_parameter = active_param->valueint;
-      }
-
-      cJSON *signatures = cJSON_GetObjectItem(rpc_msg.params, "signatures");
-      if (signatures && cJSON_IsArray(signatures)) {
-        for (cJSON *s = signatures->child; s; s = s->next) {
-          if (!cJSON_IsObject(s)) continue;
-          LspSignatureInformation sig_info;
-          cJSON *label = cJSON_GetObjectItem(s, "label");
-          if (label && cJSON_IsString(label)) {
-            sig_info.label = cJSON_GetStringValue(label);
-          }
-
-          cJSON *doc = cJSON_GetObjectItem(s, "documentation");
-          if (doc) {
-            if (cJSON_IsString(doc)) {
-              sig_info.documentation = cJSON_GetStringValue(doc);
-            } else if (cJSON_IsObject(doc)) {
-              cJSON *val = cJSON_GetObjectItem(doc, "value");
-              if (val && cJSON_IsString(val)) {
-                sig_info.documentation = cJSON_GetStringValue(val);
-              }
-            }
-          }
-
-          cJSON *sig_active_param = cJSON_GetObjectItem(s, "activeParameter");
-          if (sig_active_param && cJSON_IsNumber(sig_active_param)) {
-            sig_info.active_parameter = sig_active_param->valueint;
-          }
-
-          cJSON *parameters = cJSON_GetObjectItem(s, "parameters");
-          if (parameters && cJSON_IsArray(parameters)) {
-            for (cJSON *p = parameters->child; p; p = p->next) {
-              if (!cJSON_IsObject(p)) continue;
-              LspParameterInformation param_info;
-              cJSON *p_label = cJSON_GetObjectItem(p, "label");
-              if (p_label) {
-                if (cJSON_IsString(p_label)) {
-                  param_info.label = cJSON_GetStringValue(p_label);
-                  param_info.is_range_offset = false;
-                } else if (cJSON_IsArray(p_label) && cJSON_GetArraySize(p_label) >= 2) {
-                  param_info.label_start = (size_t)cJSON_GetArrayItem(p_label, 0)->valueint;
-                  param_info.label_end = (size_t)cJSON_GetArrayItem(p_label, 1)->valueint;
-                  param_info.is_range_offset = true;
-                  if (param_info.label_end <= sig_info.label.size() && param_info.label_start < param_info.label_end) {
-                    param_info.label = sig_info.label.substr(param_info.label_start, param_info.label_end - param_info.label_start);
-                  }
-                }
-              }
-
-              cJSON *p_doc = cJSON_GetObjectItem(p, "documentation");
-              if (p_doc) {
-                if (cJSON_IsString(p_doc)) {
-                  param_info.documentation = cJSON_GetStringValue(p_doc);
-                } else if (cJSON_IsObject(p_doc)) {
-                  cJSON *val = cJSON_GetObjectItem(p_doc, "value");
-                  if (val && cJSON_IsString(val)) {
-                    param_info.documentation = cJSON_GetStringValue(val);
-                  }
-                }
-              }
-
-              sig_info.parameters.push_back(std::move(param_info));
-            }
-          }
-
-          sig_help.signatures.push_back(std::move(sig_info));
-        }
-      }
-
-      if (!sig_help.signatures.empty()) {
-        client.signature_help = std::move(sig_help);
-      }
-    }
-    _LSPAt().Info("LSP signatureHelp count: %zu", client.signature_help.has_value() ? client.signature_help->signatures.size() : 0);
-  } else if (rpc_msg.method == "textDocument/documentSymbol") {
-    client.document_symbols = LspParseDocumentSymbols(rpc_msg.params, client.document_symbols_path);
-    client.document_symbols_available = true;
-    _LSPAt().Info("LSP document symbols count: %zu", client.document_symbols.size());
-  } else if (rpc_msg.method == "workspace/symbol") {
-    client.workspace_symbols = LspParseWorkspaceSymbols(rpc_msg.params);
-    client.workspace_symbols_available = true;
-    _LSPAt().Info("LSP workspace symbols count: %zu", client.workspace_symbols.size());
   }
 }
 
-auto LspClient::SendReqComplete(const LspClientMsgReqComplete &msg) -> void
-{
-  this->completions.clear();
-  this->completions_available = false;
+// ---- Responses, parsed. Each takes the response's result: nullptr (an
+// error, or a stale answer) and anything malformed give the empty value.
 
+static std::vector<LspCompletion> _ParseCompletions(cJSON *result)
+{
+  std::vector<LspCompletion> completions;
+  cJSON *item = nullptr;
+  if (cJSON_IsArray(result)) {
+    item = result->child;
+  } else if (cJSON_IsObject(result)) {
+    cJSON *items_obj = cJSON_GetObjectItem(result, "items");
+    item = items_obj ? items_obj->child : nullptr;
+  } else if (result && !cJSON_IsNull(result)) {
+    _LSPAt().Error("LSP: Invalid completion item");
+  }
+
+  while (item != nullptr) {
+    if (completions.size() >= 20) {
+      break;
+    }
+    cJSON *label = cJSON_GetObjectItem(item, "label");
+    if (label != nullptr && cJSON_IsString(label)) {
+      const char *label_cstr = cJSON_GetStringValue(label);
+      if (label_cstr && strlen(label_cstr) < 100) {
+        LspCompletion completion = {};
+        /* find if it's a duplicate */
+        bool is_duplicate = false;
+        std::string label_str(label_cstr);
+        for (UZ i = 0; i < completions.size(); i++) {
+          if (completions[i].label == label_str) {
+            is_duplicate = true;
+            break;
+          }
+        }
+        if (!is_duplicate) {
+          completion.label = label_str;
+
+          // Parse insertText if present
+          cJSON *insert_text = cJSON_GetObjectItem(item, "insertText");
+          if (insert_text && cJSON_IsString(insert_text)) {
+            completion.insert_text = cJSON_GetStringValue(insert_text);
+          }
+
+          // Parse textEdit if present (preferred over insertText)
+          cJSON *text_edit = cJSON_GetObjectItem(item, "textEdit");
+          if (text_edit && cJSON_IsObject(text_edit)) {
+            cJSON *new_text = cJSON_GetObjectItem(text_edit, "newText");
+            cJSON *range = cJSON_GetObjectItem(text_edit, "range");
+            if (new_text && cJSON_IsString(new_text) && range && cJSON_IsObject(range)) {
+              completion.edit_new_text = cJSON_GetStringValue(new_text);
+              completion.has_text_edit = true;
+              cJSON *start = cJSON_GetObjectItem(range, "start");
+              cJSON *end = cJSON_GetObjectItem(range, "end");
+              if (start && end) {
+                cJSON *sl = cJSON_GetObjectItem(start, "line");
+                cJSON *sc = cJSON_GetObjectItem(start, "character");
+                cJSON *el = cJSON_GetObjectItem(end, "line");
+                cJSON *ec = cJSON_GetObjectItem(end, "character");
+                if (sl) completion.edit_start_line = (I64)cJSON_GetNumberValue(sl);
+                if (sc) completion.edit_start_col  = (I64)cJSON_GetNumberValue(sc);
+                if (el) completion.edit_end_line   = (I64)cJSON_GetNumberValue(el);
+                if (ec) completion.edit_end_col    = (I64)cJSON_GetNumberValue(ec);
+              }
+            }
+          }
+
+          completions.push_back(completion);
+        }
+      }
+    } else {
+      _LSPAt().Error("LSP: Invalid completion item");
+    }
+
+    item = item->next;
+  }
+  return completions;
+}
+
+// definition, declaration, implementation, typeDefinition: a Location, a
+// LocationLink, or an array of either; the first is the one gone to.
+static std::optional<LspDefinitionResult> _ParseLocationTarget(cJSON *result)
+{
+  cJSON *target = nullptr;
+  if (cJSON_IsArray(result) && cJSON_GetArraySize(result) > 0) {
+    target = cJSON_GetArrayItem(result, 0);
+  } else if (cJSON_IsObject(result)) {
+    target = result;
+  }
+  if (target == nullptr) return std::nullopt;
+
+  cJSON *uri_item = cJSON_GetObjectItem(target, "uri");
+  if (!uri_item) uri_item = cJSON_GetObjectItem(target, "targetUri");
+
+  // A Location's range, or a LocationLink's name (targetSelectionRange)
+  // rather than its whole item (targetRange, from the doc comment on).
+  cJSON *range_item = cJSON_GetObjectItem(target, "range");
+  if (!range_item) range_item = cJSON_GetObjectItem(target, "targetSelectionRange");
+  if (!range_item) range_item = cJSON_GetObjectItem(target, "targetRange");
+
+  if (!uri_item || !cJSON_IsString(uri_item) || !range_item || !cJSON_IsObject(range_item)) return std::nullopt;
+  cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
+  if (!start_item || !cJSON_IsObject(start_item)) return std::nullopt;
+  cJSON *line_item = cJSON_GetObjectItem(start_item, "line");
+  cJSON *col_item = cJSON_GetObjectItem(start_item, "character");
+  if (!line_item || !col_item) return std::nullopt;
+
+  LspDefinitionResult def;
+  def.path = UriToPath(cJSON_GetStringValue(uri_item));
+  def.line = line_item->valueint;
+  def.column = col_item->valueint;
+  def.available = true;
+  _LSPAt().Info("LSP location resolved: %s:%lld:%lld", def.path.c_str(), def.line, def.column);
+  return def;
+}
+
+static std::vector<LspLocation> _ParseReferences(cJSON *result)
+{
+  std::vector<LspLocation> references;
+  if (!cJSON_IsArray(result)) return references;
+  for (cJSON *it = result->child; it; it = it->next) {
+    if (!cJSON_IsObject(it)) continue;
+    cJSON *uri_item = cJSON_GetObjectItem(it, "uri");
+    cJSON *range_item = cJSON_GetObjectItem(it, "range");
+    if (!uri_item || !cJSON_IsString(uri_item) || !range_item || !cJSON_IsObject(range_item)) continue;
+    cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
+    cJSON *end_item = cJSON_GetObjectItem(range_item, "end");
+    if (!start_item || !cJSON_IsObject(start_item)) continue;
+    LspLocation loc;
+    loc.path = UriToPath(cJSON_GetStringValue(uri_item));
+    cJSON *l = cJSON_GetObjectItem(start_item, "line");
+    cJSON *c = cJSON_GetObjectItem(start_item, "character");
+    if (l) loc.line = l->valueint;
+    if (c) loc.column = c->valueint;
+    if (end_item && cJSON_IsObject(end_item)) {
+      cJSON *el = cJSON_GetObjectItem(end_item, "line");
+      cJSON *ec = cJSON_GetObjectItem(end_item, "character");
+      if (el) loc.end_line = el->valueint;
+      if (ec) loc.end_column = ec->valueint;
+    }
+    references.push_back(loc);
+  }
+  _LSPAt().Info("LSP references count: %zu", references.size());
+  return references;
+}
+
+static std::vector<LspCodeAction> _ParseCodeActions(cJSON *result)
+{
+  std::vector<LspCodeAction> code_actions;
+  if (!cJSON_IsArray(result)) return code_actions;
+  for (cJSON *it = result->child; it; it = it->next) {
+    if (!cJSON_IsObject(it)) continue;
+    LspCodeAction action;
+    cJSON *title = cJSON_GetObjectItem(it, "title");
+    if (title && cJSON_IsString(title)) {
+      action.title = cJSON_GetStringValue(title);
+    }
+    cJSON *kind = cJSON_GetObjectItem(it, "kind");
+    if (kind && cJSON_IsString(kind)) {
+      action.kind = cJSON_GetStringValue(kind);
+    }
+    cJSON *is_pref = cJSON_GetObjectItem(it, "isPreferred");
+    if (is_pref && cJSON_IsBool(is_pref)) {
+      action.is_preferred = cJSON_IsTrue(is_pref);
+    }
+    cJSON *edit_obj = cJSON_GetObjectItem(it, "edit");
+    if (edit_obj && cJSON_IsObject(edit_obj)) {
+      LspWorkspaceEdit ws = _ParseWorkspaceEdit(edit_obj);
+      if (ws.available) {
+        action.edit = ws;
+      }
+    }
+    if (!action.title.empty()) {
+      code_actions.push_back(action);
+    }
+  }
+  _LSPAt().Info("LSP code actions count: %zu", code_actions.size());
+  return code_actions;
+}
+
+static std::optional<LspWorkspaceEdit> _ParseRename(cJSON *result)
+{
+  if (!cJSON_IsObject(result)) return std::nullopt;
+  LspWorkspaceEdit ws = _ParseWorkspaceEdit(result);
+  if (!ws.available) return std::nullopt;
+  return ws;
+}
+
+static std::vector<LspTextEdit> _ParseFormatting(cJSON *result)
+{
+  std::vector<LspTextEdit> edits;
+  if (!cJSON_IsArray(result)) return edits;
+  for (cJSON *it = result->child; it; it = it->next) {
+    if (cJSON_IsObject(it)) {
+      edits.push_back(_ParseTextEdit(it));
+    }
+  }
+  _LSPAt().Info("LSP formatting edits count: %zu", edits.size());
+  return edits;
+}
+
+static std::optional<LspHoverInfo> _ParseHover(cJSON *result)
+{
+  if (!cJSON_IsObject(result)) return std::nullopt;
+  std::string hover_str = LspHoverMarkdown(cJSON_GetObjectItem(result, "contents"));
+  if (hover_str.empty()) return std::nullopt;
+
+  LspHoverInfo h;
+  h.text = hover_str;
+  h.available = true;
+  cJSON *range_item = cJSON_GetObjectItem(result, "range");
+  if (range_item && cJSON_IsObject(range_item)) {
+    cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
+    if (start_item && cJSON_IsObject(start_item)) {
+      cJSON *line_item = cJSON_GetObjectItem(start_item, "line");
+      cJSON *col_item = cJSON_GetObjectItem(start_item, "character");
+      if (line_item && col_item) {
+        h.line = line_item->valueint;
+        h.column = col_item->valueint;
+      }
+    }
+  }
+  _LSPAt().Info("LSP hover resolved: %s", hover_str.c_str());
+  return h;
+}
+
+// MarkupContent or a plain string.
+static std::string _ParseDocumentation(cJSON *doc)
+{
+  if (!doc) return "";
+  if (cJSON_IsString(doc)) return cJSON_GetStringValue(doc);
+  if (cJSON_IsObject(doc)) {
+    cJSON *val = cJSON_GetObjectItem(doc, "value");
+    if (val && cJSON_IsString(val)) return cJSON_GetStringValue(val);
+  }
+  return "";
+}
+
+static std::optional<LspSignatureHelp> _ParseSignatureHelp(cJSON *result)
+{
+  if (!cJSON_IsObject(result)) return std::nullopt;
+
+  LspSignatureHelp sig_help;
+  sig_help.available = true;
+  cJSON *active_sig = cJSON_GetObjectItem(result, "activeSignature");
+  if (active_sig && cJSON_IsNumber(active_sig)) {
+    sig_help.active_signature = active_sig->valueint;
+  }
+  cJSON *active_param = cJSON_GetObjectItem(result, "activeParameter");
+  if (active_param && cJSON_IsNumber(active_param)) {
+    sig_help.active_parameter = active_param->valueint;
+  }
+
+  cJSON *signatures = cJSON_GetObjectItem(result, "signatures");
+  if (signatures && cJSON_IsArray(signatures)) {
+    for (cJSON *s = signatures->child; s; s = s->next) {
+      if (!cJSON_IsObject(s)) continue;
+      LspSignatureInformation sig_info;
+      cJSON *label = cJSON_GetObjectItem(s, "label");
+      if (label && cJSON_IsString(label)) {
+        sig_info.label = cJSON_GetStringValue(label);
+      }
+      sig_info.documentation = _ParseDocumentation(cJSON_GetObjectItem(s, "documentation"));
+
+      cJSON *sig_active_param = cJSON_GetObjectItem(s, "activeParameter");
+      if (sig_active_param && cJSON_IsNumber(sig_active_param)) {
+        sig_info.active_parameter = sig_active_param->valueint;
+      }
+
+      cJSON *parameters = cJSON_GetObjectItem(s, "parameters");
+      if (parameters && cJSON_IsArray(parameters)) {
+        for (cJSON *p = parameters->child; p; p = p->next) {
+          if (!cJSON_IsObject(p)) continue;
+          LspParameterInformation param_info;
+          cJSON *p_label = cJSON_GetObjectItem(p, "label");
+          if (p_label) {
+            if (cJSON_IsString(p_label)) {
+              param_info.label = cJSON_GetStringValue(p_label);
+              param_info.is_range_offset = false;
+            } else if (cJSON_IsArray(p_label) && cJSON_GetArraySize(p_label) >= 2) {
+              param_info.label_start = (size_t)cJSON_GetArrayItem(p_label, 0)->valueint;
+              param_info.label_end = (size_t)cJSON_GetArrayItem(p_label, 1)->valueint;
+              param_info.is_range_offset = true;
+              if (param_info.label_end <= sig_info.label.size() && param_info.label_start < param_info.label_end) {
+                param_info.label = sig_info.label.substr(param_info.label_start, param_info.label_end - param_info.label_start);
+              }
+            }
+          }
+          param_info.documentation = _ParseDocumentation(cJSON_GetObjectItem(p, "documentation"));
+          sig_info.parameters.push_back(std::move(param_info));
+        }
+      }
+
+      sig_help.signatures.push_back(std::move(sig_info));
+    }
+  }
+
+  _LSPAt().Info("LSP signatureHelp count: %zu", sig_help.signatures.size());
+  if (sig_help.signatures.empty()) return std::nullopt;
+  return sig_help;
+}
+
+// textDocument {uri} plus a position: what most requests about a spot in
+// a document send.
+static void _WritePosition(JsonWriter &writer, std::string_view path, I64 line, I64 column)
+{
+  writer.Key("textDocument").BeginObject();
+    writer.Key("uri").String(NormalizePath(path));
+  writer.EndObject();
+  writer.Key("position").BeginObject();
+    writer.Key("line").Number(line);
+    writer.Key("character").Number(column);
+  writer.EndObject();
+}
+
+auto LspClient::Version(std::string_view path) const -> UZ
+{
+  auto it = this->versions.find(NormalizePath(path));
+  return it == this->versions.end() ? 0 : it->second;
+}
+
+auto LspClient::Request(std::string method, std::string_view path, const void *owner,
+                        JsonWriter &params, std::function<void(cJSON *result)> on_result) -> UZ
+{
+  // At most one to supersede: every earlier one was cancelled the same way.
+  if (owner) {
+    this->CancelRequest(this->Pending(owner, method));
+  }
+
+  LspPendingRequest request;
+  request.method = method;
+  if (!path.empty()) {
+    request.uri = NormalizePath(path);
+    auto version = this->versions.find(request.uri);
+    request.version = version == this->versions.end() ? 0 : version->second;
+  }
+  request.owner = owner;
+  request.on_result = std::move(on_result);
+
+  UZ id = this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, std::move(method), params);
+  this->requests.emplace(id, std::move(request));
+  return id;
+}
+
+auto LspClient::CancelRequest(UZ id) -> void
+{
+  if (this->requests.erase(id) == 0) {
+    return;
+  }
+  // The server still answers (with an error, usually); JsonRpc keeps the id
+  // so that answer is recognised, and Update drops it.
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("id").Number((double)id);
+  writer.EndObject();
+  this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "$/cancelRequest", writer);
+}
+
+auto LspClient::CancelRequests(const void *owner) -> void
+{
+  std::vector<UZ> ids;
+  for (const auto &[id, request] : this->requests) {
+    if (request.owner == owner) ids.push_back(id);
+  }
+  for (UZ id : ids) {
+    this->CancelRequest(id);
+  }
+}
+
+auto LspClient::Pending(const void *owner, std::string_view method) const -> UZ
+{
+  for (const auto &[id, request] : this->requests) {
+    if (request.owner == owner && request.method == method) return id;
+  }
+  return 0;
+}
+
+auto LspClient::SendReqComplete(const LspClientMsgReqComplete &msg, const void *owner,
+                                LspOnResult<std::vector<LspCompletion>> on_result) -> UZ
+{
   JsonWriter writer;
   writer.BeginObject();
     writer.Key("context").BeginObject();
       writer.Key("triggerKind").Number((double)LspTriggerKind::INVOKE);
     writer.EndObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
-      writer.Key("languageId").String(this->language_id);
-      writer.Key("version").Number(this->file_version);
-    writer.EndObject();
-    writer.Key("position").BeginObject();
-      writer.Key("line").Number(msg.cursor_line);
-      writer.Key("character").Number(msg.cursor_column);
-    writer.EndObject();
+    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
   writer.EndObject();
 
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/completion", writer);
+  return this->Request("textDocument/completion", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseCompletions(result)); });
+}
+
+// didOpen/didChange/didClose's textDocument: a didOpen starts the document's
+// version at 1, and every didChange bumps it.
+static void _WriteTextDocument(LspClient &client, JsonWriter &writer, std::string_view path, bool is_open)
+{
+  std::string uri = NormalizePath(path);
+  UZ &version = client.versions[uri];
+  version = is_open ? 1 : version + 1;
+  writer.Key("textDocument").BeginObject();
+    writer.Key("uri").String(uri);
+    writer.Key("languageId").String(client.language_id);
+    writer.Key("version").Number(version);
 }
 
 auto LspClient::SendOpenFile(const LspClientMsgFile &msg) -> void
 {
   JsonWriter writer;
   writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.path));
-      writer.Key("languageId").String(this->language_id);
-      writer.Key("version").Number(++this->file_version);
+    _WriteTextDocument(*this, writer, msg.path, true);
       writer.Key("text").String(msg.file);
     writer.EndObject();
   writer.EndObject();
@@ -791,10 +833,7 @@ auto LspClient::SendEditFile(const LspClientMsgEdit &msg) -> void
 {
   JsonWriter writer;
   writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.path));
-      writer.Key("languageId").String(this->language_id);
-      writer.Key("version").Number(++this->file_version);
+    _WriteTextDocument(*this, writer, msg.path, false);
     writer.EndObject();
     writer.Key("contentChanges").BeginArray();
     writer.BeginObject();
@@ -819,10 +858,7 @@ auto LspClient::SendChangeFile(const LspClientMsgFile &msg) -> void
 {
   JsonWriter writer;
   writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.path));
-      writer.Key("languageId").String(this->language_id);
-      writer.Key("version").Number(++this->file_version);
+    _WriteTextDocument(*this, writer, msg.path, false);
     writer.EndObject();
     writer.Key("contentChanges").BeginArray();
     writer.BeginObject();
@@ -835,85 +871,97 @@ auto LspClient::SendChangeFile(const LspClientMsgFile &msg) -> void
 
 auto LspClient::SendCloseFile(const LspClientMsgFile &msg) -> void
 {
-  this->file_version = 0;
+  std::string uri = NormalizePath(msg.path);
+  this->versions.erase(uri);
 
   JsonWriter writer;
   writer.BeginObject();
     writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.path));
-      writer.Key("languageId").String(this->language_id);
-      writer.Key("version").Number(++this->file_version);
+      writer.Key("uri").String(uri);
     writer.EndObject();
   writer.EndObject();
 
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didClose", writer);
 }
 
-auto LspClient::SendReqDefinition(const LspClientMsgReqDefinition &msg) -> void
+auto LspClient::SendReqDefinition(const LspClientMsgReqDefinition &msg, const void *owner,
+                                  LspOnResult<std::optional<LspDefinitionResult>> on_result) -> UZ
 {
-  this->definition = std::nullopt;
-  this->definition_available = false;
-
   JsonWriter writer;
   writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
-    writer.EndObject();
-    writer.Key("position").BeginObject();
-      writer.Key("line").Number(msg.cursor_line);
-      writer.Key("character").Number(msg.cursor_column);
-    writer.EndObject();
+    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
   writer.EndObject();
 
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/definition", writer);
+  return this->Request("textDocument/definition", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseLocationTarget(result)); });
 }
 
-auto LspClient::SendReqHover(const LspClientMsgReqHover &msg) -> void
+auto LspClient::SendReqDeclaration(const LspClientMsgReqDefinition &msg, const void *owner,
+                                   LspOnResult<std::optional<LspDefinitionResult>> on_result) -> UZ
 {
-  this->hover = std::nullopt;
-  this->hover_available = false;
-
   JsonWriter writer;
   writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
-    writer.EndObject();
-    writer.Key("position").BeginObject();
-      writer.Key("line").Number(msg.cursor_line);
-      writer.Key("character").Number(msg.cursor_column);
-    writer.EndObject();
+    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
   writer.EndObject();
 
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/hover", writer);
+  return this->Request("textDocument/declaration", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseLocationTarget(result)); });
 }
 
-auto LspClient::SendReqReferences(const LspClientMsgReqReferences &msg) -> void
+auto LspClient::SendReqImplementation(const LspClientMsgReqDefinition &msg, const void *owner,
+                                      LspOnResult<std::optional<LspDefinitionResult>> on_result) -> UZ
 {
-  this->references.clear();
-  this->references_available = false;
-
   JsonWriter writer;
   writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
-    writer.EndObject();
-    writer.Key("position").BeginObject();
-      writer.Key("line").Number(msg.cursor_line);
-      writer.Key("character").Number(msg.cursor_column);
-    writer.EndObject();
+    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+  writer.EndObject();
+
+  return this->Request("textDocument/implementation", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseLocationTarget(result)); });
+}
+
+auto LspClient::SendReqTypeDefinition(const LspClientMsgReqDefinition &msg, const void *owner,
+                                      LspOnResult<std::optional<LspDefinitionResult>> on_result) -> UZ
+{
+  JsonWriter writer;
+  writer.BeginObject();
+    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+  writer.EndObject();
+
+  return this->Request("textDocument/typeDefinition", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseLocationTarget(result)); });
+}
+
+auto LspClient::SendReqHover(const LspClientMsgReqHover &msg, const void *owner,
+                             LspOnResult<std::optional<LspHoverInfo>> on_result) -> UZ
+{
+  JsonWriter writer;
+  writer.BeginObject();
+    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+  writer.EndObject();
+
+  return this->Request("textDocument/hover", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseHover(result)); });
+}
+
+auto LspClient::SendReqReferences(const LspClientMsgReqReferences &msg, const void *owner,
+                                  LspOnResult<std::vector<LspLocation>> on_result) -> UZ
+{
+  JsonWriter writer;
+  writer.BeginObject();
+    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
     writer.Key("context").BeginObject();
       writer.Key("includeDeclaration").Bool(msg.include_declaration);
     writer.EndObject();
   writer.EndObject();
 
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/references", writer);
+  return this->Request("textDocument/references", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseReferences(result)); });
 }
 
-auto LspClient::SendReqCodeAction(const LspClientMsgReqCodeAction &msg) -> void
+auto LspClient::SendReqCodeAction(const LspClientMsgReqCodeAction &msg, const void *owner,
+                                  LspOnResult<std::vector<LspCodeAction>> on_result) -> UZ
 {
-  this->code_actions.clear();
-  this->code_actions_available = false;
-
   JsonWriter writer;
   writer.BeginObject();
     writer.Key("textDocument").BeginObject();
@@ -935,34 +983,26 @@ auto LspClient::SendReqCodeAction(const LspClientMsgReqCodeAction &msg) -> void
     writer.EndObject();
   writer.EndObject();
 
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/codeAction", writer);
+  return this->Request("textDocument/codeAction", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseCodeActions(result)); });
 }
 
-auto LspClient::SendReqRename(const LspClientMsgReqRename &msg) -> void
+auto LspClient::SendReqRename(const LspClientMsgReqRename &msg, const void *owner,
+                              LspOnResult<std::optional<LspWorkspaceEdit>> on_result) -> UZ
 {
-  this->rename_result = std::nullopt;
-  this->rename_available = false;
-
   JsonWriter writer;
   writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
-    writer.EndObject();
-    writer.Key("position").BeginObject();
-      writer.Key("line").Number(msg.cursor_line);
-      writer.Key("character").Number(msg.cursor_column);
-    writer.EndObject();
+    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
     writer.Key("newName").String(msg.new_name);
   writer.EndObject();
 
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/rename", writer);
+  return this->Request("textDocument/rename", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseRename(result)); });
 }
 
-auto LspClient::SendReqFormatting(const LspClientMsgReqFormatting &msg) -> void
+auto LspClient::SendReqFormatting(const LspClientMsgReqFormatting &msg, const void *owner,
+                                  LspOnResult<std::vector<LspTextEdit>> on_result) -> UZ
 {
-  this->formatting_edits.clear();
-  this->formatting_available = false;
-
   JsonWriter writer;
   writer.BeginObject();
     writer.Key("textDocument").BeginObject();
@@ -974,23 +1014,16 @@ auto LspClient::SendReqFormatting(const LspClientMsgReqFormatting &msg) -> void
     writer.EndObject();
   writer.EndObject();
 
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/formatting", writer);
+  return this->Request("textDocument/formatting", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseFormatting(result)); });
 }
 
-auto LspClient::SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg) -> void
+auto LspClient::SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg, const void *owner,
+                                     LspOnResult<std::optional<LspSignatureHelp>> on_result) -> UZ
 {
-  this->signature_help = std::nullopt;
-  this->signature_help_available = false;
-
   JsonWriter writer;
   writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
-    writer.EndObject();
-    writer.Key("position").BeginObject();
-      writer.Key("line").Number(msg.cursor_line);
-      writer.Key("character").Number(msg.cursor_column);
-    writer.EndObject();
+    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
     if (!msg.trigger_char.empty()) {
       writer.Key("context").BeginObject();
         writer.Key("triggerKind").Number(2); // TriggerCharacter
@@ -1000,15 +1033,13 @@ auto LspClient::SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg) ->
     }
   writer.EndObject();
 
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/signatureHelp", writer);
+  return this->Request("textDocument/signatureHelp", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseSignatureHelp(result)); });
 }
 
-auto LspClient::SendReqDocumentSymbol(const LspClientMsgReqDocumentSymbol &msg) -> void
+auto LspClient::SendReqDocumentSymbol(const LspClientMsgReqDocumentSymbol &msg, const void *owner,
+                                      LspOnResult<std::vector<LspSymbol>> on_result) -> UZ
 {
-  this->document_symbols.clear();
-  this->document_symbols_available = false;
-  this->document_symbols_path = std::string(msg.text_document_uri);
-
   JsonWriter writer;
   writer.BeginObject();
     writer.Key("textDocument").BeginObject();
@@ -1016,20 +1047,31 @@ auto LspClient::SendReqDocumentSymbol(const LspClientMsgReqDocumentSymbol &msg) 
     writer.EndObject();
   writer.EndObject();
 
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/documentSymbol", writer);
+  // The symbols are listed by outline, not used at a position: an edit
+  // since doesn't make them wrong enough to drop, so no document (and no
+  // version check) here.
+  return this->Request("textDocument/documentSymbol", "", owner, writer,
+    [on_result = std::move(on_result), path = std::string(msg.text_document_uri)](cJSON *result) {
+      std::vector<LspSymbol> symbols = LspParseDocumentSymbols(result, path);
+      _LSPAt().Info("LSP document symbols count: %zu", symbols.size());
+      on_result(std::move(symbols));
+    });
 }
 
-auto LspClient::SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg) -> void
+auto LspClient::SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg, const void *owner,
+                                       LspOnResult<std::vector<LspSymbol>> on_result) -> UZ
 {
-  this->workspace_symbols.clear();
-  this->workspace_symbols_available = false;
-
   JsonWriter writer;
   writer.BeginObject();
     writer.Key("query").String(msg.query);
   writer.EndObject();
 
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "workspace/symbol", writer);
+  return this->Request("workspace/symbol", "", owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) {
+      std::vector<LspSymbol> symbols = LspParseWorkspaceSymbols(result);
+      _LSPAt().Info("LSP workspace symbols count: %zu", symbols.size());
+      on_result(std::move(symbols));
+    });
 }
 
 LspClient::LspClient(const std::vector<std::string> &args, const std::string &root)
@@ -1154,82 +1196,50 @@ auto LspClient::Update() -> void
   JsonRpcMsg rpc_msg;
   while (this->json_rpc.Recv(rpc_msg)) {
     _LSPAt().Info("LSP: Received RPC message: %s", rpc_msg.method.c_str());
-    
+
 #if 0
       char *msg = cJSON_PrintUnformatted(rpc_msg.json);
       _LSPAt().Info("LSP: Received message: %s", msg);
       cJSON_free(msg);
 #endif
 
+    if (rpc_msg.kind != JsonRpcMsg::Kind::RESPONSE) {
+      HandleMethod(*this, rpc_msg);
+      continue;
+    }
+
     if (rpc_msg.error != nullptr) {
       cJSON *msg = cJSON_GetObjectItem(rpc_msg.error, "message");
       _LSPAt().Error("LSP: Received error for %s: %s", rpc_msg.method.c_str(), cJSON_GetStringValue(msg));
-      // The symbol pickers wait on these; answer with an empty list rather
-      // than leave them loading forever (e.g. a server without the feature).
-      if (rpc_msg.method == "textDocument/documentSymbol" || rpc_msg.method == "workspace/symbol") {
-        rpc_msg.params = nullptr;
-        HandleMethod(*this, rpc_msg);
-      }
-    } else {
+    } else if (rpc_msg.method == "initialize") {
       HandleMethod(*this, rpc_msg);
+      continue;
     }
+
+    auto it = this->requests.find(rpc_msg.request_id);
+    if (it == this->requests.end()) {
+      // Cancelled (superseded, or its owner went away), or never ours.
+      _LSPAt().Info("LSP: Dropping the answer to request %zu (%s)", rpc_msg.request_id, rpc_msg.method.c_str());
+      continue;
+    }
+    // Out of the table before on_result runs: it may send requests of its own.
+    LspPendingRequest request = std::move(it->second);
+    this->requests.erase(it);
+
+    cJSON *result = rpc_msg.error ? nullptr : rpc_msg.params;
+    if (result && !request.uri.empty()) {
+      auto version = this->versions.find(request.uri);
+      UZ now = version == this->versions.end() ? 0 : version->second;
+      if (now != request.version) {
+        _LSPAt().Info("LSP: Dropping the answer to %s: asked at version %zu, the document is at %zu",
+                      request.method.c_str(), request.version, now);
+        result = nullptr;
+      }
+    }
+    request.on_result(result);
   }
 }
 
 LspClient::~LspClient()
 {
-}
-
-auto LspClient::SendReqDeclaration(const LspClientMsgReqDefinition &msg) -> void
-{
-  this->declaration = std::nullopt;
-
-  JsonWriter writer;
-  writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
-    writer.EndObject();
-    writer.Key("position").BeginObject();
-      writer.Key("line").Number(msg.cursor_line);
-      writer.Key("character").Number(msg.cursor_column);
-    writer.EndObject();
-  writer.EndObject();
-
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/declaration", writer);
-}
-
-auto LspClient::SendReqImplementation(const LspClientMsgReqDefinition &msg) -> void
-{
-  this->implementation = std::nullopt;
-
-  JsonWriter writer;
-  writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
-    writer.EndObject();
-    writer.Key("position").BeginObject();
-      writer.Key("line").Number(msg.cursor_line);
-      writer.Key("character").Number(msg.cursor_column);
-    writer.EndObject();
-  writer.EndObject();
-
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/implementation", writer);
-}
-
-auto LspClient::SendReqTypeDefinition(const LspClientMsgReqDefinition &msg) -> void
-{
-  this->type_definition = std::nullopt;
-
-  JsonWriter writer;
-  writer.BeginObject();
-    writer.Key("textDocument").BeginObject();
-      writer.Key("uri").String(NormalizePath(msg.text_document_uri));
-    writer.EndObject();
-    writer.Key("position").BeginObject();
-      writer.Key("line").Number(msg.cursor_line);
-      writer.Key("character").Number(msg.cursor_column);
-    writer.EndObject();
-  writer.EndObject();
-
-  this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "textDocument/typeDefinition", writer);
 }

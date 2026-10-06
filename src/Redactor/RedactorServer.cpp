@@ -13,6 +13,7 @@
 #include <sstream>
 #include <iomanip>
 #include <thread>
+#include <utility>
 
 #ifdef _WIN32
 #include <process.h>
@@ -111,109 +112,106 @@ static int GetIntParam(cJSON *params, const char *key, int def)
   return def;
 }
 
-// ---- lsp.complete/hover/definition/rename: send/ready/build triples for
-// RedactorServer::LspRequestAndWait. Each *_available flag was added to
-// LspClient specifically so "ready" can be told apart from "still empty
-// because nothing has come back yet" — see LspClient.hpp/.cpp.
-
-static void LspSendCompleteReq(LspClient *client, const std::string &path, cJSON *params)
+LspAnswer::~LspAnswer()
 {
-  client->SendReqComplete({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
-}
-static bool LspCompleteReady(LspClient *client) { return client->completions_available; }
-static cJSON *LspBuildCompleteResult(LspClient *client)
-{
-  cJSON *result = cJSON_CreateObject();
-  cJSON *items = cJSON_CreateArray();
-  for (const LspCompletion &c : client->completions) {
-    cJSON *item = cJSON_CreateObject();
-    cJSON_AddStringToObject(item, "label", c.label.c_str());
-    cJSON_AddStringToObject(item, "insertText", c.insert_text.c_str());
-    if (c.has_text_edit) {
-      cJSON *edit = cJSON_CreateObject();
-      cJSON_AddNumberToObject(edit, "startLine", c.edit_start_line);
-      cJSON_AddNumberToObject(edit, "startCol", c.edit_start_col);
-      cJSON_AddNumberToObject(edit, "endLine", c.edit_end_line);
-      cJSON_AddNumberToObject(edit, "endCol", c.edit_end_col);
-      cJSON_AddStringToObject(edit, "newText", c.edit_new_text.c_str());
-      cJSON_AddItemToObject(item, "textEdit", edit);
-    }
-    cJSON_AddItemToArray(items, item);
-  }
-  cJSON_AddItemToObject(result, "items", items);
-  return result;
+  if (this->result) cJSON_Delete(this->result);
 }
 
-static void LspSendHoverReq(LspClient *client, const std::string &path, cJSON *params)
+// ---- lsp.complete/hover/definition/rename: send functions for
+// RedactorServer::LspRequestAndWait. Each sends its request and, once the
+// answer comes, hands `reply` the lsp.* result built from it. No owner: a
+// request from one session never supersedes another's.
+
+static UZ LspSendCompleteReq(LspClient *client, const std::string &path, cJSON *params, LspReply reply)
 {
-  client->SendReqHover({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
-}
-static bool LspHoverReady(LspClient *client) { return client->hover_available; }
-static cJSON *LspBuildHoverResult(LspClient *client)
-{
-  cJSON *result = cJSON_CreateObject();
-  if (client->hover) {
-    cJSON_AddStringToObject(result, "text", client->hover->text.c_str());
-    cJSON_AddNumberToObject(result, "line", client->hover->line);
-    cJSON_AddNumberToObject(result, "column", client->hover->column);
-  } else {
-    cJSON_AddNullToObject(result, "text");
-  }
-  return result;
+  return client->SendReqComplete({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)},
+    nullptr, [reply](std::vector<LspCompletion> completions) {
+      cJSON *result = cJSON_CreateObject();
+      cJSON *items = cJSON_CreateArray();
+      for (const LspCompletion &c : completions) {
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddStringToObject(item, "label", c.label.c_str());
+        cJSON_AddStringToObject(item, "insertText", c.insert_text.c_str());
+        if (c.has_text_edit) {
+          cJSON *edit = cJSON_CreateObject();
+          cJSON_AddNumberToObject(edit, "startLine", c.edit_start_line);
+          cJSON_AddNumberToObject(edit, "startCol", c.edit_start_col);
+          cJSON_AddNumberToObject(edit, "endLine", c.edit_end_line);
+          cJSON_AddNumberToObject(edit, "endCol", c.edit_end_col);
+          cJSON_AddStringToObject(edit, "newText", c.edit_new_text.c_str());
+          cJSON_AddItemToObject(item, "textEdit", edit);
+        }
+        cJSON_AddItemToArray(items, item);
+      }
+      cJSON_AddItemToObject(result, "items", items);
+      reply(result);
+    });
 }
 
-static void LspSendDefinitionReq(LspClient *client, const std::string &path, cJSON *params)
+static UZ LspSendHoverReq(LspClient *client, const std::string &path, cJSON *params, LspReply reply)
 {
-  client->SendReqDefinition({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)});
-}
-static bool LspDefinitionReady(LspClient *client) { return client->definition_available; }
-static cJSON *LspBuildDefinitionResult(LspClient *client)
-{
-  cJSON *result = cJSON_CreateObject();
-  if (client->definition) {
-    cJSON_AddStringToObject(result, "path", client->definition->path.c_str());
-    cJSON_AddNumberToObject(result, "line", client->definition->line);
-    cJSON_AddNumberToObject(result, "column", client->definition->column);
-  } else {
-    cJSON_AddNullToObject(result, "path");
-  }
-  return result;
+  return client->SendReqHover({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)},
+    nullptr, [reply](std::optional<LspHoverInfo> hover) {
+      cJSON *result = cJSON_CreateObject();
+      if (hover) {
+        cJSON_AddStringToObject(result, "text", hover->text.c_str());
+        cJSON_AddNumberToObject(result, "line", hover->line);
+        cJSON_AddNumberToObject(result, "column", hover->column);
+      } else {
+        cJSON_AddNullToObject(result, "text");
+      }
+      reply(result);
+    });
 }
 
-static void LspSendRenameReq(LspClient *client, const std::string &path, cJSON *params)
+static UZ LspSendDefinitionReq(LspClient *client, const std::string &path, cJSON *params, LspReply reply)
+{
+  return client->SendReqDefinition({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0)},
+    nullptr, [reply](std::optional<LspDefinitionResult> definition) {
+      cJSON *result = cJSON_CreateObject();
+      if (definition) {
+        cJSON_AddStringToObject(result, "path", definition->path.c_str());
+        cJSON_AddNumberToObject(result, "line", definition->line);
+        cJSON_AddNumberToObject(result, "column", definition->column);
+      } else {
+        cJSON_AddNullToObject(result, "path");
+      }
+      reply(result);
+    });
+}
+
+static UZ LspSendRenameReq(LspClient *client, const std::string &path, cJSON *params, LspReply reply)
 {
   // new_name outlives this call (still in scope on the caller's stack),
   // so binding LspClientMsgReqRename::new_name (a string_view) to it is
   // safe — SendReqRename consumes it synchronously, before returning.
   std::string new_name = GetStringParam(params, "newName");
-  client->SendReqRename({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0), new_name});
-}
-static bool LspRenameReady(LspClient *client) { return client->rename_available; }
-static cJSON *LspBuildRenameResult(LspClient *client)
-{
-  cJSON *result = cJSON_CreateObject();
-  cJSON_AddBoolToObject(result, "available", client->rename_result.has_value());
-  cJSON *changes = cJSON_CreateArray();
-  if (client->rename_result) {
-    for (auto &[file_path, edits] : client->rename_result->changes) {
-      cJSON *file_item = cJSON_CreateObject();
-      cJSON_AddStringToObject(file_item, "path", file_path.c_str());
-      cJSON *edits_arr = cJSON_CreateArray();
-      for (const LspTextEdit &e : edits) {
-        cJSON *edit = cJSON_CreateObject();
-        cJSON_AddNumberToObject(edit, "startLine", e.start_line);
-        cJSON_AddNumberToObject(edit, "startCol", e.start_col);
-        cJSON_AddNumberToObject(edit, "endLine", e.end_line);
-        cJSON_AddNumberToObject(edit, "endCol", e.end_col);
-        cJSON_AddStringToObject(edit, "newText", e.new_text.c_str());
-        cJSON_AddItemToArray(edits_arr, edit);
+  return client->SendReqRename({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0), new_name},
+    nullptr, [reply](std::optional<LspWorkspaceEdit> rename) {
+      cJSON *result = cJSON_CreateObject();
+      cJSON_AddBoolToObject(result, "available", rename.has_value());
+      cJSON *changes = cJSON_CreateArray();
+      if (rename) {
+        for (auto &[file_path, edits] : rename->changes) {
+          cJSON *file_item = cJSON_CreateObject();
+          cJSON_AddStringToObject(file_item, "path", file_path.c_str());
+          cJSON *edits_arr = cJSON_CreateArray();
+          for (const LspTextEdit &e : edits) {
+            cJSON *edit = cJSON_CreateObject();
+            cJSON_AddNumberToObject(edit, "startLine", e.start_line);
+            cJSON_AddNumberToObject(edit, "startCol", e.start_col);
+            cJSON_AddNumberToObject(edit, "endLine", e.end_line);
+            cJSON_AddNumberToObject(edit, "endCol", e.end_col);
+            cJSON_AddStringToObject(edit, "newText", e.new_text.c_str());
+            cJSON_AddItemToArray(edits_arr, edit);
+          }
+          cJSON_AddItemToObject(file_item, "edits", edits_arr);
+          cJSON_AddItemToArray(changes, file_item);
+        }
       }
-      cJSON_AddItemToObject(file_item, "edits", edits_arr);
-      cJSON_AddItemToArray(changes, file_item);
-    }
-  }
-  cJSON_AddItemToObject(result, "changes", changes);
-  return result;
+      cJSON_AddItemToObject(result, "changes", changes);
+      reply(result);
+    });
 }
 
 RedactorServer::RedactorServer() = default;
@@ -743,18 +741,22 @@ cJSON *RedactorServer::LspAttach(cJSON *params, const std::string &connection_id
 }
 
 cJSON *RedactorServer::LspRequestAndWait(cJSON *params, cJSON *&error_out,
-  void (*send_request)(LspClient *, const std::string &, cJSON *),
-  bool (*is_ready)(LspClient *),
-  cJSON *(*build_result)(LspClient *))
+  UZ (*send_request)(LspClient *, const std::string &, cJSON *, LspReply))
 {
   std::string session_id = GetStringParam(params, "sessionId");
   if (session_id.empty()) { error_out = MakeError(-32602, "Missing required param 'sessionId'"); return nullptr; }
 
+  // Shared with the request's callback rather than on this stack: if the
+  // wait below gives up, an answer arriving later still has somewhere to go.
+  RefCnt<LspAnswer> answer = RefCnt<LspAnswer>::Make();
+  UZ request_id = 0;
   {
     std::lock_guard<std::mutex> lock(mtx);
     auto it = lsp_sessions.find(session_id);
     if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
-    send_request(it->second->client, it->second->path, params);
+    request_id = send_request(it->second->client, it->second->path, params, [answer](cJSON *result) {
+      answer->result = result;
+    });
   }
 
   // Lock released *between* poll iterations (not held for the whole wait):
@@ -766,6 +768,9 @@ cJSON *RedactorServer::LspRequestAndWait(cJSON *params, cJSON *&error_out,
   // than only relying on PumpSessions' own ~50ms boot-loop tick to get to
   // it eventually — both call sites serialize via mtx, so this isn't a
   // race against PumpSessions, just occasionally-redundant extra draining.
+  // Whichever drains it, the answer goes to this request's callback (by
+  // JSON-RPC id), so another session's request on the same client can't
+  // take it.
   //
   // Every iteration re-looks-up the session (rather than trusting a raw
   // LspClient* captured before the loop) so a concurrent lsp.close on this
@@ -784,35 +789,40 @@ cJSON *RedactorServer::LspRequestAndWait(cJSON *params, cJSON *&error_out,
         return nullptr;
       }
       it->second->client->Update();
-      if (is_ready(it->second->client)) {
-        return build_result(it->second->client);
+      if (answer->result) {
+        return std::exchange(answer->result, nullptr);
       }
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
 
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = lsp_sessions.find(session_id);
+    if (it != lsp_sessions.end()) it->second->client->CancelRequest(request_id);
+  }
   error_out = MakeError(-32008, "Request timed out");
   return nullptr;
 }
 
 cJSON *RedactorServer::LspComplete(cJSON *params, cJSON *&error_out)
 {
-  return LspRequestAndWait(params, error_out, LspSendCompleteReq, LspCompleteReady, LspBuildCompleteResult);
+  return LspRequestAndWait(params, error_out, LspSendCompleteReq);
 }
 
 cJSON *RedactorServer::LspHover(cJSON *params, cJSON *&error_out)
 {
-  return LspRequestAndWait(params, error_out, LspSendHoverReq, LspHoverReady, LspBuildHoverResult);
+  return LspRequestAndWait(params, error_out, LspSendHoverReq);
 }
 
 cJSON *RedactorServer::LspDefinition(cJSON *params, cJSON *&error_out)
 {
-  return LspRequestAndWait(params, error_out, LspSendDefinitionReq, LspDefinitionReady, LspBuildDefinitionResult);
+  return LspRequestAndWait(params, error_out, LspSendDefinitionReq);
 }
 
 cJSON *RedactorServer::LspRename(cJSON *params, cJSON *&error_out)
 {
-  return LspRequestAndWait(params, error_out, LspSendRenameReq, LspRenameReady, LspBuildRenameResult);
+  return LspRequestAndWait(params, error_out, LspSendRenameReq);
 }
 
 // ---- dap.* ----

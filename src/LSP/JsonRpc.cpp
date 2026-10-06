@@ -420,10 +420,11 @@ JsonRpc::~JsonRpc()
   }
 }
 
-auto JsonRpc::Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void
+auto JsonRpc::Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> UZ
 {
   this->pending.push_back({method, JsonRpcMakePacket(*this, kind, method, writer)});
   JsonRpcFlush(*this);
+  return kind == JsonRpcMsg::Kind::REQUEST ? this->id_last : 0;
 }
 
 auto JsonRpc::SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void
@@ -468,6 +469,7 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
   req.params = nullptr;
   req.error = nullptr;
   req.id = nullptr;
+  req.request_id = 0;
   req.method = "";
   req.kind = JsonRpcMsg::Kind::REQUEST;
 
@@ -496,6 +498,7 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
         if (removed != this->ids.end()) {
           req.kind = JsonRpcMsg::Kind::RESPONSE;
           req.method = removed->method;
+          req.request_id = id;
           this->ids.erase(removed);
         }
       }
@@ -523,7 +526,8 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
       }
       
       req.method = removed->method;
-      
+      req.request_id = id;
+
       this->ids.erase(removed);
     }
   });

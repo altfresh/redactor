@@ -224,6 +224,22 @@ struct Editor
   bool show_signature_help = false;
   int signature_help_selected = 0;
 
+  // The language server's answers to this editor's requests, as they come
+  // in (each request a newer one of its kind supersedes; see LspClient).
+  std::vector<LspCompletion> lsp_completions;
+  std::optional<LspHoverInfo> lsp_hover;
+  std::optional<LspSignatureHelp> lsp_signature_help;
+  // For the window to act on, and clear: where to go, references to list,
+  // code actions to offer, a rename's edits.
+  std::optional<LspDefinitionResult> lsp_goto;
+  std::optional<std::vector<LspLocation>> lsp_references;
+  std::optional<std::vector<LspCodeAction>> lsp_code_actions;
+  std::optional<LspWorkspaceEdit> lsp_rename;
+  // The pending go-to: definition, declaration, implementation and type
+  // definition are separate methods but one destination, so each cancels
+  // the one before.
+  UZ lsp_goto_request = 0;
+
   void RequestDefinition();
   void RequestDeclaration();
   void RequestImplementation();

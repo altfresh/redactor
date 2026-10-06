@@ -1332,6 +1332,10 @@ void RedactorWindow::IndexWorkspaceForAi(const std::string &root_path)
 
 RedactorWindow::~RedactorWindow()
 {
+  if (this->app && this->app->lsp_service) {
+    this->app->lsp_service->CancelRequests(&this->symbol_picker);
+  }
+
   // Clean up editors that are only referenced by this window.
   // They hold ResourcePack& references to our res.pack which is about to
   // be destroyed, so they must be removed first.
@@ -2436,79 +2440,73 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->lsp_service->Update();
   this->UpdateSymbolPicker();
 
+  // The current editor's language-server answers (each editor keeps its
+  // own until it's current again).
   if (auto *ed = this->GetEditor()) {
-    if (auto *lsp = ed->GetLSP()) {
-      if (lsp->definition.has_value() && lsp->definition->available) {
-        auto def = *lsp->definition;
-        lsp->definition = std::nullopt;
-        if (!def.path.empty()) {
-          this->PushNavLocation();
-          TryOpenFile(*this, def.path);
-          if (auto *new_ed = this->GetEditor()) {
-            new_ed->cursor_a = { (int)def.line, (int)def.column };
-            new_ed->cursor_b = new_ed->cursor_a;
-            new_ed->CenterScrollToCursor();
-          }
-        }
-      }
-
-      if (lsp->references_available) {
-        lsp->references_available = false;
-        auto refs = std::move(lsp->references);
-        if (!refs.empty()) {
-          this->search_view.results.clear();
-          this->search_view.query_input.buf = "References";
-          this->search_view.query_input.cursor = this->search_view.query_input.buf.size();
-          for (const auto &ref : refs) {
-            std::string line_snippet;
-            if (ref.path == ed->file_target.filename) {
-              if (ref.line >= 0 && ref.line < (I64)ed->buffer.lines.size()) {
-                line_snippet = ed->buffer.lines[ref.line].data;
-              }
-            } else {
-              auto f = FS::ReadRawFileString(ref.path);
-              if (f.has_value()) {
-                Buffer temp_buf;
-                temp_buf.Insert({0, 0}, *f);
-                if (ref.line >= 0 && ref.line < (I64)temp_buf.lines.size()) {
-                  line_snippet = temp_buf.lines[ref.line].data;
-                }
+    if (ed->lsp_references) {
+      auto refs = std::move(*ed->lsp_references);
+      ed->lsp_references = std::nullopt;
+      if (!refs.empty()) {
+        this->search_view.results.clear();
+        this->search_view.query_input.buf = "References";
+        this->search_view.query_input.cursor = this->search_view.query_input.buf.size();
+        for (const auto &ref : refs) {
+          std::string line_snippet;
+          if (ref.path == ed->file_target.filename) {
+            if (ref.line >= 0 && ref.line < (I64)ed->buffer.lines.size()) {
+              line_snippet = ed->buffer.lines[ref.line].data;
+            }
+          } else {
+            auto f = FS::ReadRawFileString(ref.path);
+            if (f.has_value()) {
+              Buffer temp_buf;
+              temp_buf.Insert({0, 0}, *f);
+              if (ref.line >= 0 && ref.line < (I64)temp_buf.lines.size()) {
+                line_snippet = temp_buf.lines[ref.line].data;
               }
             }
-            SearchResult search_result;
-            search_result.file = ref.path;
-            search_result.line = (int)ref.line + 1;
-            search_result.column = (int)ref.column;
-            search_result.text = line_snippet;
-            this->search_view.results.push_back(search_result);
           }
-          this->search_view.selected_result = 0;
-          this->sidebar_view = SidebarViewKind::SEARCH;
-          this->layout.show_sidebar = true;
-          this->layout.show_sidebar_panel = true;
+          SearchResult search_result;
+          search_result.file = ref.path;
+          search_result.line = (int)ref.line + 1;
+          search_result.column = (int)ref.column;
+          search_result.text = line_snippet;
+          this->search_view.results.push_back(search_result);
         }
+        this->search_view.selected_result = 0;
+        this->sidebar_view = SidebarViewKind::SEARCH;
+        this->layout.show_sidebar = true;
+        this->layout.show_sidebar_panel = true;
       }
+    }
 
-      if (lsp->code_actions_available) {
-        lsp->code_actions_available = false;
-        if (!lsp->code_actions.empty()) {
-          this->lsp_code_actions.actions = std::move(lsp->code_actions);
-          this->lsp_code_actions.selected = 0;
-          this->lsp_code_actions.open = true;
-        }
+    if (ed->lsp_code_actions) {
+      auto actions = std::move(*ed->lsp_code_actions);
+      ed->lsp_code_actions = std::nullopt;
+      if (!actions.empty()) {
+        this->lsp_code_actions.actions = std::move(actions);
+        this->lsp_code_actions.selected = 0;
+        this->lsp_code_actions.open = true;
       }
+    }
 
-      if (lsp->rename_result.has_value() && lsp->rename_result->available) {
-        auto ws = *lsp->rename_result;
-        lsp->rename_result = std::nullopt;
-        this->ApplyWorkspaceEdit(ws);
-      }
+    if (ed->lsp_rename) {
+      LspWorkspaceEdit ws = std::move(*ed->lsp_rename);
+      ed->lsp_rename = std::nullopt;
+      this->ApplyWorkspaceEdit(ws);
+    }
 
-      if (lsp->formatting_available) {
-        lsp->formatting_available = false;
-        auto edits = std::move(lsp->formatting_edits);
-        if (!edits.empty()) {
-          ed->ApplyTextEdits(std::move(edits));
+    // Last: opening the target can replace ed's tab.
+    if (ed->lsp_goto) {
+      LspDefinitionResult def = std::move(*ed->lsp_goto);
+      ed->lsp_goto = std::nullopt;
+      if (!def.path.empty()) {
+        this->PushNavLocation();
+        TryOpenFile(*this, def.path);
+        if (auto *new_ed = this->GetEditor()) {
+          new_ed->cursor_a = { (int)def.line, (int)def.column };
+          new_ed->cursor_b = new_ed->cursor_a;
+          new_ed->CenterScrollToCursor();
         }
       }
     }
@@ -3052,9 +3050,21 @@ static LspClient *SymbolPickerClient(RedactorWindow &window)
   return nullptr;
 }
 
+// Where the picker's symbols land; requests for &picker are its own.
+static LspOnResult<std::vector<LspSymbol>> SymbolPickerOnResult(RedactorWindow &window)
+{
+  auto &picker = window.symbol_picker;
+  return [&picker](std::vector<LspSymbol> symbols) {
+    picker.symbols = std::move(symbols);
+    picker.loading = false;
+  };
+}
+
 void RedactorWindow::OpenSymbolPicker(bool workspace)
 {
   auto &picker = this->symbol_picker;
+  // An answer to an earlier opening (maybe the other kind) isn't this one's.
+  this->app->lsp_service->CancelRequests(&picker);
   this->action_menu.open = false;
   this->file_switcher.open = false;
 
@@ -3077,16 +3087,16 @@ void RedactorWindow::OpenSymbolPicker(bool workspace)
   if (!lsp) return;
 
   if (workspace) {
-    lsp->SendReqWorkspaceSymbol({.query = ""});
+    lsp->SendReqWorkspaceSymbol({.query = ""}, &picker, SymbolPickerOnResult(*this));
   } else {
-    lsp->SendReqDocumentSymbol({.text_document_uri = picker.source_path});
+    lsp->SendReqDocumentSymbol({.text_document_uri = picker.source_path}, &picker, SymbolPickerOnResult(*this));
   }
   picker.loading = true;
 }
 
-// Called each frame after the LSP service has pumped its messages: takes
-// the picker's results and, for workspace search, re-queries once the
-// user has stopped typing for QUERY_DEBOUNCE_MS.
+// Called each frame after the LSP service has pumped its messages: for
+// workspace search, re-queries once the user has stopped typing for
+// QUERY_DEBOUNCE_MS (the answers land through SymbolPickerOnResult).
 void RedactorWindow::UpdateSymbolPicker()
 {
   auto &picker = this->symbol_picker;
@@ -3099,24 +3109,11 @@ void RedactorWindow::UpdateSymbolPicker()
   LspClient *lsp = SymbolPickerClient(*this);
   if (!lsp) return;
 
-  if (picker.workspace) {
-    if (lsp->workspace_symbols_available) {
-      lsp->workspace_symbols_available = false;
-      picker.symbols = std::move(lsp->workspace_symbols);
-      lsp->workspace_symbols.clear();
-      picker.loading = false;
-    }
-    if (picker.search.buf != picker.sent_query &&
-        SDL_GetTicks() - picker.query_changed_ticks >= SymbolPickerState::QUERY_DEBOUNCE_MS) {
-      picker.sent_query = picker.search.buf;
-      lsp->SendReqWorkspaceSymbol({.query = picker.sent_query});
-      picker.loading = true;
-    }
-  } else if (lsp->document_symbols_available && lsp->document_symbols_path == picker.source_path) {
-    lsp->document_symbols_available = false;
-    picker.symbols = std::move(lsp->document_symbols);
-    lsp->document_symbols.clear();
-    picker.loading = false;
+  if (picker.workspace && picker.search.buf != picker.sent_query &&
+      SDL_GetTicks() - picker.query_changed_ticks >= SymbolPickerState::QUERY_DEBOUNCE_MS) {
+    picker.sent_query = picker.search.buf;
+    lsp->SendReqWorkspaceSymbol({.query = picker.sent_query}, &picker, SymbolPickerOnResult(*this));
+    picker.loading = true;
   }
 }
 

@@ -38,6 +38,9 @@ All notable changes to this project will be documented in this file.
 - A file's `didOpen` went to its language server after a `didChange`, so rust-analyzer never analyzed it (#176).
 - Go to definition lands on the symbol's name rather than the start of its whole declaration (#176).
 - A fixed-height scrolling panel couldn't scroll through its contents (#177).
+- A slow language-server answer no longer overwrites a newer one or lands in another editor: answers are matched to their requests by id, a newer request of the same kind cancels the older (`$/cancelRequest`), and an answer about a file edited since it was asked is dropped (closes #147). The same goes for `lsp.*` calls to `--serve`.
+- Go to Declaration, Implementation and Type Definition navigate; their answers used to be ignored (#147).
+- Language servers get each file's own version number; one counter was shared by all of a server's files and restarted when any closed (#147).
 
 ### Changed
 - Hover is Ctrl+K Ctrl+I; Ctrl+I opened both hover and AI edit. Alt+Right accepts the next word of an AI suggestion or else goes forward, no longer both; Ctrl+Home moves the cursor to the top instead of only scrolling (#173).

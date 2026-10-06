@@ -2,6 +2,7 @@
 
 #include "LSP/ErrCtx.hpp"
 #include "LSP/JsonRpc.hpp"
+#include <functional>
 #include <optional>
 #include <unordered_map>
 #include <SDL3/SDL_process.h>
@@ -250,41 +251,43 @@ struct LspHoverInfo
   bool available = false;
 };
 
+// A request waiting for its response, by JSON-RPC id. The answer goes to
+// on_result, and only if it still applies: the document it was about has
+// the version it was asked at. Otherwise (and on an error response)
+// on_result gets nullptr.
+struct LspPendingRequest
+{
+  std::string method;
+  std::string uri;          // the document asked about; empty: none (workspace/symbol)
+  UZ version = 0;           // that document's version when asked
+  const void *owner = nullptr;
+  std::function<void(cJSON *result)> on_result;
+};
+
+// A request's answer, parsed. An error response, or one for a document that
+// has changed since, comes as the empty value (no items, std::nullopt).
+template <typename T>
+using LspOnResult = std::function<void(T result)>;
+
+// Requests take an owner: whatever on_result writes into. A newer request
+// of the same method for the same owner supersedes an older one: the older
+// is cancelled ($/cancelRequest) and its on_result never runs. An owner
+// going away cancels its requests (CancelRequests). No owner (nullptr): the
+// request is never superseded; cancel it by id.
 struct LspClient
 {
   ErrCtx errors;
   JsonRpc json_rpc;
   std::vector<LspDiagnostic> diagnostics;
   std::unordered_map<std::string, std::vector<LspDiagnostic>> diagnostics_by_uri;
-  std::vector<LspCompletion> completions;
-  bool completions_available = false;
-  std::optional<LspDefinitionResult> definition;
-  bool definition_available = false;
-  std::optional<LspDefinitionResult> declaration;
-  std::optional<LspDefinitionResult> implementation;
-  std::optional<LspDefinitionResult> type_definition;
-  std::optional<LspHoverInfo> hover;
-  bool hover_available = false;
-  std::vector<LspLocation> references;
-  bool references_available = false;
-  std::vector<LspCodeAction> code_actions;
-  bool code_actions_available = false;
-  std::optional<LspWorkspaceEdit> rename_result;
-  bool rename_available = false;
-  std::vector<LspTextEdit> formatting_edits;
-  bool formatting_available = false;
-  std::optional<LspSignatureHelp> signature_help;
-  bool signature_help_available = false;
-  std::vector<LspSymbol> document_symbols;
-  bool document_symbols_available = false;
-  std::string document_symbols_path; // the file document_symbols belong to
-  std::vector<LspSymbol> workspace_symbols;
-  bool workspace_symbols_available = false;
+  std::unordered_map<UZ, LspPendingRequest> requests; // by JSON-RPC id
+  // Each open document's version (by URI): bumped by every didOpen/didChange,
+  // gone on didClose.
+  std::unordered_map<std::string, UZ> versions;
 
   std::string name;        // the server's, for showing (LspLaunch::label)
   std::string root;        // the project folder it was started for; empty: none
   std::string language_id;
-  UZ file_version = 0;
   LspState state = LspState::INIT_WAIT;
 
   LspClient(LspClient &&other) = default;
@@ -301,17 +304,47 @@ struct LspClient
   auto SendEditFile(const LspClientMsgEdit &msg) -> void;
   auto SendChangeFile(const LspClientMsgFile &msg) -> void;
   auto SendCloseFile(const LspClientMsgFile &msg) -> void;
-  auto SendReqComplete(const LspClientMsgReqComplete &msg) -> void;
-  auto SendReqDefinition(const LspClientMsgReqDefinition &msg) -> void;
-  auto SendReqDeclaration(const LspClientMsgReqDefinition &msg) -> void;
-  auto SendReqImplementation(const LspClientMsgReqDefinition &msg) -> void;
-  auto SendReqTypeDefinition(const LspClientMsgReqDefinition &msg) -> void;
-  auto SendReqReferences(const LspClientMsgReqReferences &msg) -> void;
-  auto SendReqCodeAction(const LspClientMsgReqCodeAction &msg) -> void;
-  auto SendReqRename(const LspClientMsgReqRename &msg) -> void;
-  auto SendReqFormatting(const LspClientMsgReqFormatting &msg) -> void;
-  auto SendReqHover(const LspClientMsgReqHover &msg) -> void;
-  auto SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg) -> void;
-  auto SendReqDocumentSymbol(const LspClientMsgReqDocumentSymbol &msg) -> void;
-  auto SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg) -> void;
+
+  // Each returns the request's id (for CancelRequest).
+  auto SendReqComplete(const LspClientMsgReqComplete &msg, const void *owner,
+                       LspOnResult<std::vector<LspCompletion>> on_result) -> UZ;
+  auto SendReqDefinition(const LspClientMsgReqDefinition &msg, const void *owner,
+                         LspOnResult<std::optional<LspDefinitionResult>> on_result) -> UZ;
+  auto SendReqDeclaration(const LspClientMsgReqDefinition &msg, const void *owner,
+                          LspOnResult<std::optional<LspDefinitionResult>> on_result) -> UZ;
+  auto SendReqImplementation(const LspClientMsgReqDefinition &msg, const void *owner,
+                             LspOnResult<std::optional<LspDefinitionResult>> on_result) -> UZ;
+  auto SendReqTypeDefinition(const LspClientMsgReqDefinition &msg, const void *owner,
+                             LspOnResult<std::optional<LspDefinitionResult>> on_result) -> UZ;
+  auto SendReqReferences(const LspClientMsgReqReferences &msg, const void *owner,
+                         LspOnResult<std::vector<LspLocation>> on_result) -> UZ;
+  auto SendReqCodeAction(const LspClientMsgReqCodeAction &msg, const void *owner,
+                         LspOnResult<std::vector<LspCodeAction>> on_result) -> UZ;
+  auto SendReqRename(const LspClientMsgReqRename &msg, const void *owner,
+                     LspOnResult<std::optional<LspWorkspaceEdit>> on_result) -> UZ;
+  auto SendReqFormatting(const LspClientMsgReqFormatting &msg, const void *owner,
+                         LspOnResult<std::vector<LspTextEdit>> on_result) -> UZ;
+  auto SendReqHover(const LspClientMsgReqHover &msg, const void *owner,
+                    LspOnResult<std::optional<LspHoverInfo>> on_result) -> UZ;
+  auto SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg, const void *owner,
+                            LspOnResult<std::optional<LspSignatureHelp>> on_result) -> UZ;
+  auto SendReqDocumentSymbol(const LspClientMsgReqDocumentSymbol &msg, const void *owner,
+                             LspOnResult<std::vector<LspSymbol>> on_result) -> UZ;
+  auto SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg, const void *owner,
+                              LspOnResult<std::vector<LspSymbol>> on_result) -> UZ;
+
+  // Drops a pending request: its on_result won't run, and the server is
+  // told to stop working on it. Unknown or answered ids are ignored.
+  auto CancelRequest(UZ id) -> void;
+  // Cancels every pending request for `owner`.
+  auto CancelRequests(const void *owner) -> void;
+  // The id of `owner`'s pending `method` request; 0 if none.
+  auto Pending(const void *owner, std::string_view method) const -> UZ;
+  // The document's current version; 0 if it isn't open.
+  auto Version(std::string_view path) const -> UZ;
+
+  // Sends a request about `path` (empty: none) and registers on_result for
+  // its answer; see LspPendingRequest. The typed SendReq* go through this.
+  auto Request(std::string method, std::string_view path, const void *owner,
+               JsonWriter &params, std::function<void(cJSON *result)> on_result) -> UZ;
 };
