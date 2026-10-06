@@ -2,7 +2,7 @@
 
 #include "Basics/Types.hpp"
 #include "UI/Markdown.hpp"
-#include "UI/TextInput.hpp"
+#include "UI/TextArea.hpp"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -26,7 +26,14 @@ std::vector<AgentChoice> AgentChoices(const Config &config);
 // started the first time the panel opens.
 struct AgentView
 {
-  TextInput prompt_input;
+  // Enter sends, Shift+Enter starts a new line.
+  TextArea prompt_input;
+
+  // Sent prompts, oldest first. Up on the prompt's first line steps back
+  // through them, Down forward again to what was being typed.
+  std::vector<std::string> history;
+  int history_pos = -1; // -1: not browsing
+  std::string history_draft;
   // The open dropdown: an index into the agent's config_options, or one of these.
   static constexpr int PICKER_NONE = -1;
   static constexpr int PICKER_AGENT = -2;
@@ -72,6 +79,8 @@ struct AgentView
   void Draw(RedactorWindow &window, UiBuilder &ui);
   // Sends the prompt box's text. Returns false when it couldn't be sent.
   bool Submit(RedactorWindow &window);
+  // Keys and text for the prompt while it has focus. True if used.
+  bool HandleEvent(RedactorWindow &window, SDL_Event &event);
 };
 
 // Starts (or restarts) an agent in the window's project folder: `choice`

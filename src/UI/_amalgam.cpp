@@ -3,6 +3,7 @@
 #include "UI/Builder.cpp"
 #include "UI/Focus.cpp"
 #include "TextInput.cpp"
+#include "TextArea.cpp"
 #include "DeclarativeUi.cpp"
 #include "Markdown.cpp"
 
