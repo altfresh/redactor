@@ -1337,3 +1337,64 @@ void test_lsp_code_actions_with_clangd()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_lsp_code_actions_with_clangd);
+
+// ---- didSave: sent when the server's initialize answer asks for it, with
+// the text if it asks for that too.
+
+void test_lsp_did_save()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp did save";
+  fs::create_directories(dir);
+  std::string path = (dir / "a.cpp").string();
+  std::ofstream(path) << "int a;";
+
+  // The didSave sent after a save, or nullptr; and the text it carried.
+  auto saved = [&path](const std::string &initialize_answer, std::string *text) {
+    LspClient client({});
+    {
+      auto initialize = _LspDrainSent(client);
+      _LspFree(initialize);
+    }
+    client.SendSaveFile({.path = path, .file = "int a;"}); // initialize not answered: not yet
+    _LspAnswer(client, 1, initialize_answer);
+    client.SendSaveFile({.path = path, .file = "int a;"});
+    auto sent = _LspDrainSent(client);
+    int count = 0;
+    bool has_text = false;
+    for (cJSON *msg : sent) {
+      const char *method = cJSON_GetStringValue(cJSON_GetObjectItem(msg, "method"));
+      if (!method || std::string_view(method) != "textDocument/didSave") continue;
+      count++;
+      cJSON *params = cJSON_GetObjectItem(msg, "params");
+      assert(std::string(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(params, "textDocument"), "uri"))) ==
+             NormalizePath(path));
+      if (const char *t = cJSON_GetStringValue(cJSON_GetObjectItem(params, "text"))) {
+        has_text = true;
+        if (text) *text = t;
+      }
+    }
+    _LspFree(sent);
+    assert(count <= 1);
+    return count == 1 ? (has_text ? 2 : 1) : 0;
+  };
+
+  std::string text;
+  assert(saved("{\"capabilities\":{}}", nullptr) == 0);
+  assert(saved("{\"capabilities\":{\"textDocumentSync\":2}}", nullptr) == 0);              // a kind: no saves
+  assert(saved("{\"capabilities\":{\"textDocumentSync\":{\"save\":false}}}", nullptr) == 0);
+  assert(saved("{\"capabilities\":{\"textDocumentSync\":{\"save\":true}}}", nullptr) == 1); // clangd's
+  assert(saved("{\"capabilities\":{\"textDocumentSync\":{\"save\":{}}}}", nullptr) == 1);
+  assert(saved("{\"capabilities\":{\"textDocumentSync\":{\"save\":{\"includeText\":true}}}}", &text) == 2);
+  assert(text == "int a;");
+
+  // And the client says it sends them.
+  LspClient client({});
+  auto sent = _LspDrainSent(client);
+  cJSON *sync = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(
+    cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "textDocument"), "synchronization");
+  assert(cJSON_IsTrue(cJSON_GetObjectItem(sync, "didSave")));
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_did_save);

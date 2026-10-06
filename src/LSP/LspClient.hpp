@@ -329,6 +329,11 @@ struct LspClient
   // commands make theirs, and says whether it did. Unset: refused.
   std::function<bool(const LspWorkspaceEdit &edit)> apply_edit;
 
+  // What the server's initialize answer asks for: didSave notifications,
+  // and with the saved text.
+  bool wants_save = false;
+  bool wants_save_text = false;
+
   std::string name;        // the server's, for showing (LspLaunch::label)
   std::string root;        // the project folder it was started for; empty: none
   std::string language_id;
@@ -348,6 +353,8 @@ struct LspClient
   auto SendEditFile(const LspClientMsgEdit &msg) -> void;
   auto SendChangeFile(const LspClientMsgFile &msg) -> void;
   auto SendCloseFile(const LspClientMsgFile &msg) -> void;
+  // didSave, if the server wants it; `file` is the saved text.
+  auto SendSaveFile(const LspClientMsgFile &msg) -> void;
 
   // Each returns the request's id (for CancelRequest).
   auto SendReqComplete(const LspClientMsgReqComplete &msg, const void *owner,
