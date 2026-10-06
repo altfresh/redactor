@@ -431,52 +431,44 @@ void Config::SetTheme(std::string_view name)
   }
 }
 
+// Only what each preset changes from the commands' defaults (the "standard"
+// keymap). Plain character keys can't start a shortcut (they're for typing),
+// so vim's are its Ctrl+W window commands.
 void Config::ApplyKeymapPreset(const std::string &preset)
 {
   this->keymap_preset = preset;
   keybindings.clear();
 
   if (preset == "vim") {
-    keybindings["workbench.action.quickOpen"] = "Ctrl+P";
-    keybindings["workbench.action.showCommands"] = "Alt+X";
-    keybindings["editor.action.find"] = "/";
-    keybindings["workbench.action.saveFile"] = ":w";
-    keybindings["workbench.action.closeActiveEditor"] = ":q";
+    keybindings["workbench.action.closeTab"] = "Ctrl+W Q";
     keybindings["workbench.action.splitEditorRight"] = "Ctrl+W V";
     keybindings["workbench.action.splitEditorDown"] = "Ctrl+W S";
-    keybindings["ai.action.editSelection"] = "Ctrl+I";
+    keybindings["workbench.action.closeActiveSplit"] = "Ctrl+W C";
+    keybindings["workbench.action.focusNextSplit"] = "Ctrl+W W, Ctrl+W L";
+    keybindings["workbench.action.focusPrevSplit"] = "Ctrl+W H";
+    keybindings["workbench.action.navigateBack"] = "Ctrl+O";
+    keybindings["workbench.action.openFile"] = "";
   } else if (preset == "emacs") {
-    keybindings["workbench.action.quickOpen"] = "Ctrl+X Ctrl+F";
+    keybindings["workbench.action.toggleFuzzySwitcher"] = "Ctrl+X Ctrl+F";
     keybindings["workbench.action.saveFile"] = "Ctrl+X Ctrl+S";
-    keybindings["workbench.action.showCommands"] = "Alt+X";
+    keybindings["workbench.action.commandPalette"] = "Alt+X";
     keybindings["editor.action.find"] = "Ctrl+S";
-    keybindings["editor.action.replace"] = "Alt+%";
-    keybindings["workbench.action.closeActiveEditor"] = "Ctrl+X K";
+    keybindings["editor.action.replace"] = "Alt+Shift+5";
+    keybindings["editor.action.undo"] = "Ctrl+/, Ctrl+Z";
+    keybindings["workbench.action.closeTab"] = "Ctrl+X K";
     keybindings["workbench.action.splitEditorRight"] = "Ctrl+X 3";
     keybindings["workbench.action.splitEditorDown"] = "Ctrl+X 2";
-    keybindings["ai.action.editSelection"] = "Ctrl+I";
+    keybindings["workbench.action.closeActiveSplit"] = "Ctrl+X 0";
+    keybindings["workbench.action.focusNextSplit"] = "Ctrl+X O";
+    keybindings["workbench.action.exit"] = "Ctrl+X Ctrl+C";
   } else if (preset == "sublime") {
-    keybindings["workbench.action.quickOpen"] = "Ctrl+P";
-    keybindings["workbench.action.showCommands"] = "Ctrl+Shift+P";
-    keybindings["editor.action.find"] = "Ctrl+F";
-    keybindings["editor.action.replace"] = "Ctrl+H";
-    keybindings["editor.action.addSelectionToNextFindMatch"] = "Ctrl+D";
-    keybindings["editor.action.selectAllOccurrences"] = "Alt+F3";
     keybindings["workbench.action.toggleSidebar"] = "Ctrl+K Ctrl+B";
     keybindings["workbench.action.splitEditorRight"] = "Alt+Shift+2";
-    keybindings["ai.action.editSelection"] = "Ctrl+I";
-  } else {
-    // "standard"
-    keybindings["workbench.action.quickOpen"] = "Ctrl+P";
-    keybindings["workbench.action.showCommands"] = "Ctrl+Shift+P";
-    keybindings["editor.action.find"] = "Ctrl+F";
-    keybindings["editor.action.replace"] = "Ctrl+H";
-    keybindings["editor.action.addSelectionToNextFindMatch"] = "Ctrl+D";
-    keybindings["editor.action.selectAllOccurrences"] = "Ctrl+Shift+L";
-    keybindings["workbench.action.splitEditorRight"] = "Ctrl+\\";
-    keybindings["workbench.action.splitEditorDown"] = "Ctrl+K Ctrl+\\";
-    keybindings["ai.action.editSelection"] = "Ctrl+I";
+    keybindings["workbench.action.splitEditorDown"] = "Alt+Shift+8";
+    keybindings["workbench.action.gotoSymbol"] = "Ctrl+R";
+    keybindings["workbench.action.showAllSymbols"] = "Ctrl+Shift+R";
   }
+  // "standard": the defaults
 }
 
 bool Config::Validate(std::string &out_error) const

@@ -71,6 +71,7 @@ For how the pieces fit together, see `doc/architecture.md`.
 | Per-zone right-click context menus | `src/Redactor/ContextMenu.cpp` |
 | Crash recovery of unsaved buffers, session state | `src/Redactor/CrashRecovery.cpp` |
 | Home view, Settings view, Keybindings view | `src/Redactor/HomeView.cpp`, `src/Redactor/SettingsView.cpp`, `src/Redactor/KeybindingsView.cpp` |
+| Keyboard shortcuts: every shortcut runs a command from the registry, rebindable in the Keybindings view or `[keybindings]`, with sequences (Ctrl+K Ctrl+W) and presets | `src/Redactor/Keymap.cpp`, `src/Redactor/RedactorWindow.cpp` |
 
 Dragging a tab *out of* its window (onto another window, or onto the desktop
 to spawn one) is not implemented -- see #118.
@@ -196,6 +197,9 @@ Push, pull, fetch and stash are missing -- see #145.
 | Standalone mode: `redactor --terminal [dir]` | `src/Redactor/RedactorApp.cpp` |
 
 Configurable shell (`terminal_cmd`) and 16-color scheme in `redactor.toml`.
+While the terminal has the keyboard, keys go to the shell (Ctrl+W, Ctrl+P,
+F5...); only Ctrl+Shift and Cmd shortcuts, and the terminal's own (Ctrl+`),
+still run commands.
 
 ### 2.12 SQLite Explorer
 
@@ -221,8 +225,7 @@ history, export results to CSV or JSON (`src/Redactor/SqliteView.cpp`).
 fonts, ligatures, theme (including light), editor and terminal color schemes,
 tab size, line numbers, minimap, word wrap, auto-close pairs, vim mode,
 keybinding preset (standard, sublime, emacs, vim), custom keybindings, LLM
-settings, and debug log filtering (`src/Redactor/Config.cpp`). See §3.1 for a
-gap in how keybindings are applied.
+settings, and debug log filtering (`src/Redactor/Config.cpp`).
 
 ### 2.15 Web Build & Server
 
@@ -250,18 +253,22 @@ gap in how keybindings are applied.
 
 ## 3. Partial Features & Known Gaps
 
-### 3.1 Custom keybindings are not used for key dispatch
+### 3.1 Keybindings: what's left
 
-The Keybindings view lists every command with its default shortcut, and
-lets you record a custom one (saved to `[keybindings]` in `redactor.toml`).
-Keybinding presets are stored the same way. However, key handling in
-`RedactorWindow::Event` (`src/Redactor/RedactorWindow.cpp`) checks hard-coded
-key combinations and never consults `config.keybindings`, so custom bindings
-and presets have no effect on what a key press does. It also means a
-default shortcut shown in the view only works if the event handler happens
-to check for it -- for example, Semantic Code Search lists Ctrl+Shift+A, but
-nothing handles that key. The older
-`Shortcut`/`ShortcutView` registry is display-only as well. Tracked in #152.
+Key presses go through the command registry: each command's default shortcut,
+unless `[keybindings]` in `redactor.toml` (written by the Keybindings view and
+the presets) says otherwise (`src/Redactor/Keymap.cpp`). What's still missing:
+
+- The Keybindings view records one chord. Sequences (`"Ctrl+K Ctrl+W"`) and
+  several shortcuts for one command (`"Ctrl+Tab, Ctrl+PageDown"`) are written
+  in `redactor.toml`.
+- The editor's own keys (Ctrl+D and Ctrl+Shift+L for multiple cursors, Ctrl+L,
+  clipboard, movement) and the text fields' keys aren't commands, so they
+  can't be rebound.
+- Shortcuts can't start with a plain character key, so the vim preset only
+  has vim's Ctrl+W window commands; `:w` and `/` belong to vim mode.
+- `redactor --terminal` keeps its own fixed tab keys.
+- The older `Shortcut`/`ShortcutView` registry is display-only.
 
 ### 3.2 Tree-sitter re-highlights the whole document on every edit
 
@@ -346,7 +353,7 @@ Remaining before a public release:
 
 | Item | Status |
 |------|--------|
-| Custom keybindings and presets actually applied (§3.1) | Not started (#152) |
+| Custom keybindings and presets actually applied (§3.1) | Done (#152) |
 | macOS/Windows CI running automatically | Manual only (#149) |
 | Symbol navigation (§3.3) | In progress (#143) |
 | More language servers, or a setting to add them (§3.3) | Not started |
@@ -372,7 +379,6 @@ Remaining before a public release:
 
 | Area | Issue | Location |
 |------|-------|----------|
-| Keybindings | Hard-coded key checks in the event handler; config bindings ignored | `src/Redactor/RedactorWindow.cpp` |
 | Tree-sitter | Whole-document re-highlight per edit | `src/Ext/Treesitter.cpp` (#146) |
 | LSP client | One result slot per request kind, no request-id matching | `src/LSP/LspClient.cpp` (#147) |
 | LSP I/O | Message headers are read one byte at a time, polling with `SDL_Delay(1)` | `src/LSP/JsonRpc.cpp` |

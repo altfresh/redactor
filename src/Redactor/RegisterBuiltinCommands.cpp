@@ -11,6 +11,14 @@
 // Forward declarations removed - these functions are defined in RedactorWindow.cpp
 // and are in the same amalgam compilation unit
 
+// `when` for the shortcuts of commands on the editor's text: they're left to
+// the terminal or a text field that has the keyboard (undo's Ctrl+Z there is
+// not the editor's).
+static bool _EditorHasKeys(const CommandContext &ctx)
+{
+  return ctx.window && ctx.window->EditorHasKeys();
+}
+
 void RegisterBuiltinCommands(RedactorApp &app)
 {
   auto &reg = app.commands;
@@ -186,30 +194,33 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_term = !ctx.window->layout.show_term;
       return true;
-    }
+    },
+    .in_terminal = true,
   });
 
   reg.Register({
     .id = "workbench.action.newTerminal",
     .title = "New Terminal Tab",
     .category = "Terminal",
-    .default_shortcut = "",
+    .default_shortcut = "Ctrl+Shift+T",
     .execute = [](CommandContext &ctx) {
-      ctx.window->CreateTerminal();
-      ctx.window->layout.show_term = true;
+      ctx.window->FocusTerminal(ctx.window->CreateTerminal());
       return true;
-    }
+    },
+    .in_terminal = true,
   });
 
   reg.Register({
     .id = "workbench.action.closeTerminal",
     .title = "Close Active Terminal Tab",
     .category = "Terminal",
-    .default_shortcut = "",
+    .default_shortcut = "Ctrl+Shift+W",
     .execute = [](CommandContext &ctx) {
       ctx.window->CloseTerminal(ctx.window->active_terminal_idx);
       return true;
-    }
+    },
+    .when = [](const CommandContext &ctx) { return ctx.window->TerminalHasKeys(); },
+    .in_terminal = true,
   });
 
   reg.Register({
@@ -218,11 +229,23 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "Navigation",
     .default_shortcut = "Ctrl+P",
     .execute = [](CommandContext &ctx) {
-      ctx.window->file_switcher.open = true;
-      ctx.window->file_switcher.search.buf.clear();
-      ctx.window->file_switcher.search.cursor = 0;
-      ctx.window->file_switcher.search.focused = true;
-      ctx.window->file_switcher.selected = 0;
+      RedactorWindow &window = *ctx.window;
+      auto &switcher = window.file_switcher;
+      switcher.open = !switcher.open;
+      if (!switcher.open) return true;
+      window.action_menu.open = false;
+      window.symbol_picker.open = false;
+      switcher.selected = 0;
+      switcher.execute = false;
+      switcher.search.buf.clear();
+      switcher.search.cursor = 0;
+      switcher.search.focused = true;
+      switcher.indexed_files.clear();
+      if (window.file_tree.has_value()) {
+        for (const auto &node : window.file_tree->nodes) {
+          if (!node.is_directory) switcher.indexed_files.push_back(node.path.string());
+        }
+      }
       return true;
     }
   });
@@ -233,11 +256,17 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "Ctrl+Shift+P",
     .execute = [](CommandContext &ctx) {
-      ctx.window->action_menu.open = true;
-      ctx.window->action_menu.search.buf.clear();
-      ctx.window->action_menu.search.cursor = 0;
-      ctx.window->action_menu.search.focused = true;
-      ctx.window->action_menu.selected = 0;
+      RedactorWindow &window = *ctx.window;
+      auto &menu = window.action_menu;
+      menu.open = !menu.open;
+      if (!menu.open) return true;
+      window.file_switcher.open = false;
+      window.symbol_picker.open = false;
+      menu.selected = 0;
+      menu.execute = false;
+      menu.search.buf.clear();
+      menu.search.cursor = 0;
+      menu.search.focused = true;
       return true;
     }
   });
@@ -274,6 +303,57 @@ void RegisterBuiltinCommands(RedactorApp &app)
       return true;
     }
   });
+
+  reg.Register({
+    .id = "workbench.action.zoomIn",
+    .title = "Zoom In",
+    .category = "View",
+    .default_shortcut = "Ctrl+=, Ctrl+Shift+=",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->scale += 0.1f;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.zoomOut",
+    .title = "Zoom Out",
+    .category = "View",
+    .default_shortcut = "Ctrl+-",
+    .execute = [](CommandContext &ctx) {
+      if (ctx.window->scale > 0.35f) ctx.window->scale -= 0.1f;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.zoomReset",
+    .title = "Reset Zoom",
+    .category = "View",
+    .default_shortcut = "Ctrl+0",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->scale = ctx.window->app->config.ui_scale * ctx.window->pixel_ratio;
+      return true;
+    }
+  });
+
+  // Through the active pane's tabs, wrapping around.
+  for (bool next : {true, false}) {
+    reg.Register({
+      .id = next ? "workbench.action.nextTab" : "workbench.action.previousTab",
+      .title = next ? "Next Tab" : "Previous Tab",
+      .category = "View",
+      .default_shortcut = next ? "Ctrl+Tab, Ctrl+PageDown" : "Ctrl+Shift+Tab, Ctrl+PageUp",
+      .execute = [next](CommandContext &ctx) {
+        DockNode *leaf = ctx.window->dock.GetActiveLeaf();
+        if (!leaf || leaf->tabs.empty()) return false;
+        int count = (int)leaf->tabs.size();
+        int pos = (leaf->active_tab_index + (next ? 1 : count - 1)) % count;
+        ctx.window->dock.SelectTab(leaf->id, pos);
+        return true;
+      }
+    });
+  }
 
   reg.Register({
     .id = "editor.action.toggleWordWrap",
@@ -715,14 +795,48 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "Editor",
     .default_shortcut = "Ctrl+F",
     .execute = [](CommandContext &ctx) {
-      ctx.window->search.show = true;
-      ctx.window->search.buf.buf.clear();
-      ctx.window->search.buf.cursor = 0;
-      ctx.window->search.buf.focused = true;
-      ctx.window->search.matches.clear();
-      ctx.window->search.match_index = 0;
+      ctx.window->ShowFind(false);
       return true;
     }
+  });
+
+  reg.Register({
+    .id = "editor.action.replace",
+    .title = "Find and Replace",
+    .category = "Editor",
+    .default_shortcut = "Ctrl+H",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->ShowFind(true);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.undo",
+    .title = "Undo",
+    .category = "Editor",
+    .default_shortcut = "Ctrl+Z",
+    .execute = [](CommandContext &ctx) {
+      Editor *ed = ctx.window->GetEditor();
+      if (!ed) return false;
+      ed->Undo();
+      return true;
+    },
+    .when = _EditorHasKeys,
+  });
+
+  reg.Register({
+    .id = "editor.action.redo",
+    .title = "Redo",
+    .category = "Editor",
+    .default_shortcut = "Ctrl+Shift+Z, Ctrl+Y",
+    .execute = [](CommandContext &ctx) {
+      Editor *ed = ctx.window->GetEditor();
+      if (!ed) return false;
+      ed->Redo();
+      return true;
+    },
+    .when = _EditorHasKeys,
   });
 
   reg.Register({
@@ -736,21 +850,24 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return true;
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
 
   reg.Register({
     .id = "editor.action.hover",
     .title = "Show Hover Information",
     .category = "LSP",
-    .default_shortcut = "Ctrl+I",
+    .default_shortcut = "Ctrl+K Ctrl+I",
     .execute = [](CommandContext &ctx) {
       if (auto *ed = ctx.window->GetEditor()) {
-        ed->RequestHover();
+        if (ed->show_hover) ed->show_hover = false;
+        else ed->RequestHover();
         return true;
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
 
   reg.Register({
@@ -764,7 +881,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return true;
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
 
   reg.Register({
@@ -778,7 +896,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return true;
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
   reg.Register({
     .id = "editor.action.goToDeclaration",
@@ -791,7 +910,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return true;
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
   reg.Register({
     .id = "editor.action.goToImplementation",
@@ -804,7 +924,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return true;
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
   reg.Register({
     .id = "editor.action.goToTypeDefinition",
@@ -817,7 +938,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return true;
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
 
   reg.Register({
@@ -831,7 +953,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return true;
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
 
   reg.Register({
@@ -849,7 +972,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return true;
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
 
   reg.Register({
@@ -863,7 +987,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return true;
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
 
   // 5. AI / Claude Commands
@@ -920,7 +1045,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
         editor->last_edit_time = 0;
       }
       return true;
-    }
+    },
+    .when = _EditorHasKeys,
   });
 
   reg.Register({
@@ -934,6 +1060,30 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return editor->AcceptGhostTextWord();
       }
       return false;
+    },
+    .when = _EditorHasKeys,
+  });
+
+  // After acceptGhostWord, which gets Alt+Right while there's a suggestion.
+  reg.Register({
+    .id = "workbench.action.navigateBack",
+    .title = "Go Back",
+    .category = "Navigation",
+    .default_shortcut = "Alt+Left",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->NavigateBack();
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.navigateForward",
+    .title = "Go Forward",
+    .category = "Navigation",
+    .default_shortcut = "Alt+Right",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->NavigateForward();
+      return true;
     }
   });
 
@@ -948,7 +1098,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
         return editor->AcceptGhostText();
       }
       return false;
-    }
+    },
+    .when = _EditorHasKeys,
   });
 
   reg.Register({
@@ -978,7 +1129,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
       }
       ctx.window->ai_edit.original_code = editor->buffer.GetRange(ctx.window->ai_edit.target_range);
       return true;
-    }
+    },
+    .when = _EditorHasKeys,
   });
 
   // 6. Debug / DAP Commands
@@ -1166,7 +1318,8 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       ctx.window->sqlite_view.ExecuteActiveEditorQuery(*ctx.window);
       return true;
-    }
+    },
+    .when = [](const CommandContext &ctx) { return ctx.window->sqlite_view.IsConnected(); }
   });
 
   reg.Register({

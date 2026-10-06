@@ -14,6 +14,7 @@
 #include "Redactor/SearchView.hpp"
 #include "Redactor/SettingsView.hpp"
 #include "Redactor/KeybindingsView.hpp"
+#include "Redactor/Keymap.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "Redactor/SqliteView.hpp"
 #include "SDL3/SDL_mouse.h"
@@ -28,6 +29,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct RedactorApp;
@@ -66,6 +68,10 @@ struct RedactorWindow
   SqliteView sqlite_view;
   AgentView agent_view;
   AiEditState ai_edit;
+  Keymap keymap;
+  std::unordered_map<std::string, std::string> keymap_overrides; // what `keymap` was built with
+  size_t keymap_commands = (size_t)-1;
+  bool drop_text_input = false; // the key-down was a shortcut: not its character too
   ErrorView error_view;
 
   // Terminal (per-window)
@@ -381,6 +387,22 @@ struct RedactorWindow
   void OpenSymbolPicker(bool workspace);
   void UpdateSymbolPicker();
   void GoToSymbol(const LspSymbol &symbol);
+
+  // Keyboard shortcuts
+  // The effective bindings, rebuilt when the commands or redactor.toml's
+  // [keybindings] changed since.
+  auto Keys() -> Keymap &;
+  // Runs the command a key press is the shortcut for, if one will. True:
+  // the key was used (also for the start of a sequence like Ctrl+K Ctrl+W).
+  bool DispatchKey(const SDL_KeyboardEvent &key);
+  bool TerminalHasKeys() const;
+  // A text field (a search box, the agent prompt, a popup's input...) has the keyboard.
+  bool TextFieldHasKeys();
+  bool KeybindingsFilterHasKeys();
+  // The active editor has the keyboard: not the terminal or a text field.
+  bool EditorHasKeys();
+  // Find (or find and replace) in the active editor, from the selection.
+  void ShowFind(bool replace);
 
   // Event handlers
   bool HandleActionMenuEvent(SDL_Event &event);

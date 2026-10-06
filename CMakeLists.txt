@@ -497,6 +497,7 @@ add_executable(unit_tests
   tests/test_acp_client.cpp
   tests/test_markdown_layout.cpp
   tests/test_text_area.cpp
+  tests/test_keymap.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -528,6 +529,7 @@ add_executable(unit_tests
   src/Redactor/FileTree.cpp
   src/Redactor/GitService.cpp
   src/Redactor/CommandRegistry.cpp
+  src/Redactor/Keymap.cpp
   src/Redactor/DockTree.cpp
   src/Redactor/ContextRetriever.cpp
   src/Terminal/TermColor.cpp

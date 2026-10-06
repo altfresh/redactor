@@ -1397,17 +1397,6 @@ RedactorWindow::~RedactorWindow()
   SDL_DestroyWindow(sdl_window);
 }
 
-static std::string BuildShortcutString(const SDL_KeyboardEvent &key)
-{
-  std::string s;
-  if (key.mod & SDL_KMOD_CTRL) s += "Ctrl+";
-  if (key.mod & SDL_KMOD_ALT) s += "Alt+";
-  if (key.mod & SDL_KMOD_SHIFT) s += "Shift+";
-  const char *name = SDL_GetKeyName(key.key);
-  if (name && name[0]) s += name;
-  return s;
-}
-
 // After a file or folder moved from `from` to `to` (a move or a rename),
 // points any open editor on it, or on a file inside a moved folder, at the
 // new location, so saving doesn't recreate the file where it used to be.
@@ -1499,19 +1488,25 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     return SDL_APP_CONTINUE;
   }
 
+  // A key-down that was a shortcut: its character isn't typed too (the "V"
+  // of Ctrl+W V). The text event comes right after the key-down, if at all.
+  if (event.type == SDL_EVENT_KEY_DOWN) {
+    this->drop_text_input = false;
+  } else if (event.type == SDL_EVENT_TEXT_INPUT && this->drop_text_input) {
+    this->drop_text_input = false;
+    return SDL_APP_CONTINUE;
+  }
+
   // Keybinding capture for settings or keybindings view
   bool waiting = this->settings_view.waiting_for_key || this->keybindings_view.waiting_for_key;
   if (waiting && event.type == SDL_EVENT_KEY_DOWN) {
+    this->drop_text_input = true;
     // A chord like Ctrl+B delivers a key-down for Ctrl alone first; ignore
-    // bare modifier presses and keep waiting for the actual key.
-    switch (event.key.key) {
-    case SDLK_LCTRL: case SDLK_RCTRL:
-    case SDLK_LSHIFT: case SDLK_RSHIFT:
-    case SDLK_LALT: case SDLK_RALT:
-    case SDLK_LGUI: case SDLK_RGUI:
+    // bare modifier presses and keep waiting for the actual key. The same
+    // for a key that types a character: it can't be a shortcut.
+    std::optional<KeyChord> chord = KeyChordFromEvent(event.key);
+    if (!chord || (event.key.key != SDLK_ESCAPE && !ParseKeySequence(FormatKeyChord(*chord)))) {
       return SDL_APP_CONTINUE;
-    default:
-      break;
     }
 
     std::string cmd_id = this->keybindings_view.waiting_for_key 
@@ -1524,7 +1519,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       this->keybindings_view.waiting_for_key = false;
       this->keybindings_view.editing_command_id.clear();
     } else {
-      std::string shortcut = BuildShortcutString(event.key);
+      std::string shortcut = FormatKeyChord(*chord);
       if (!cmd_id.empty()) {
         this->app->config.keybindings[cmd_id] = shortcut;
         this->app->config.Save(Paths::ConfigFile());
@@ -1720,6 +1715,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->git.commit_input_active = false;
     this->search.buf.focused = false;
     this->search.replace_buf.focused = false;
+    this->keybindings_view.filter_input.focused = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
@@ -1946,99 +1942,6 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_EQUALS && event.key.mod & SDL_KMOD_CTRL) {
-    this->scale += 0.1;
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_MINUS && event.key.mod & SDL_KMOD_CTRL) {
-    this->scale -= 0.1;
-  }
-
-  CommandContext cmd_ctx{*this};
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_S && event.key.mod & SDL_KMOD_CTRL) {
-    this->app->commands.Execute("workbench.action.saveFile", cmd_ctx);
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_N && event.key.mod & SDL_KMOD_CTRL) {
-    this->app->commands.Execute("workbench.action.newFile", cmd_ctx);
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_O && event.key.mod & SDL_KMOD_CTRL && !(event.key.mod & SDL_KMOD_SHIFT)) {
-    this->app->commands.Execute("workbench.action.openFile", cmd_ctx);
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_W && event.key.mod & SDL_KMOD_CTRL) {
-    this->app->commands.Execute("workbench.action.closeTab", cmd_ctx);
-  }
-
-  // Debugger Shortcuts
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F5) {
-    if (event.key.mod & SDL_KMOD_CTRL && event.key.mod & SDL_KMOD_SHIFT) {
-      this->app->commands.Execute("workbench.action.debug.restart", cmd_ctx);
-    } else if (event.key.mod & SDL_KMOD_SHIFT) {
-      this->app->commands.Execute("workbench.action.debug.stop", cmd_ctx);
-    } else {
-      this->app->commands.Execute("workbench.action.debug.start", cmd_ctx);
-    }
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F9) {
-    this->app->commands.Execute("workbench.action.debug.toggleBreakpoint", cmd_ctx);
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F10) {
-    this->app->commands.Execute("workbench.action.debug.stepOver", cmd_ctx);
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11) {
-    if (event.key.mod & SDL_KMOD_SHIFT) {
-      this->app->commands.Execute("workbench.action.debug.stepOut", cmd_ctx);
-    } else {
-      this->app->commands.Execute("workbench.action.debug.stepInto", cmd_ctx);
-    }
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_D && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
-    this->app->commands.Execute("workbench.action.debug.openSidebar", cmd_ctx);
-  }
-
-  // Merge Conflict Shortcuts
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F7) {
-    if (event.key.mod & SDL_KMOD_SHIFT) {
-      this->app->commands.Execute("merge.previousConflict", cmd_ctx);
-    } else {
-      this->app->commands.Execute("merge.nextConflict", cmd_ctx);
-    }
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_ALT)) {
-    if (event.key.key == SDLK_1) {
-      this->app->commands.Execute("merge.acceptCurrent", cmd_ctx);
-    } else if (event.key.key == SDLK_2) {
-      this->app->commands.Execute("merge.acceptIncoming", cmd_ctx);
-    } else if (event.key.key == SDLK_3) {
-      this->app->commands.Execute("merge.acceptBoth", cmd_ctx);
-    }
-  }
-
-  // SQLite Shortcuts
-  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) && (event.key.mod & SDL_KMOD_CTRL)) {
-    if (this->sqlite_view.IsConnected()) {
-      this->app->commands.Execute("workbench.action.sqlite.executeQuery", cmd_ctx);
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  // AI Shortcuts
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_I && (event.key.mod & SDL_KMOD_CTRL)) {
-    this->app->commands.Execute("editor.action.aiEdit", cmd_ctx);
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_RIGHT && (event.key.mod & SDL_KMOD_ALT)) {
-    this->app->commands.Execute("editor.action.acceptGhostWord", cmd_ctx);
-  }
-
   if (this->ai_edit.open) {
     if (event.type == SDL_EVENT_KEY_DOWN) {
       if (event.key.key == SDLK_ESCAPE) {
@@ -2074,108 +1977,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
-#ifndef REDACTOR_WEB
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_Q && event.key.mod & SDL_KMOD_CTRL) {
-    RequestCloseWindow(*this);
-    return SDL_APP_CONTINUE;
-  }
-#endif
-
   if (HandlePopupEvent(event)) return SDL_APP_CONTINUE;
   if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
   if (HandleFileSwitcherEvent(event)) return SDL_APP_CONTINUE;
   if (HandleSymbolPickerEvent(event)) return SDL_APP_CONTINUE;
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_P && (event.key.mod & SDL_KMOD_CTRL)) {
-    if (event.key.mod & SDL_KMOD_SHIFT) {
-      this->action_menu.open = !this->action_menu.open;
-      if (this->action_menu.open) {
-        this->file_switcher.open = false;
-        this->symbol_picker.open = false;
-        this->action_menu.selected = 0;
-        this->action_menu.execute = false;
-        this->action_menu.search.buf.clear(); this->action_menu.search.cursor = 0;
-        this->action_menu.search.focused = true;
-      }
-    } else {
-      this->file_switcher.open = !this->file_switcher.open;
-      if (this->file_switcher.open) {
-        this->action_menu.open = false;
-        this->symbol_picker.open = false;
-        this->file_switcher.selected = 0;
-        this->file_switcher.execute = false;
-        this->file_switcher.search.buf.clear(); this->file_switcher.search.cursor = 0;
-        this->file_switcher.search.focused = true;
-        this->file_switcher.indexed_files.clear();
-        if (this->file_tree.has_value()) {
-          for (const auto &node : this->file_tree->nodes) {
-            if (!node.is_directory) {
-              this->file_switcher.indexed_files.push_back(node.path.string());
-            }
-          }
-        }
-      }
-    }
-    return SDL_APP_CONTINUE;
-  }
-
-  // Ctrl+Shift+O / Ctrl+T (Cmd on macOS): Go to Symbol in Editor / Workspace.
-  // Left to the terminal while it has focus, where Ctrl+T is the shell's
-  // transpose-chars.
-  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) &&
-      !(event.key.mod & SDL_KMOD_ALT) &&
-      !(this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused)) {
-    bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
-    const char *cmd_id = nullptr;
-    if (shift && event.key.key == SDLK_O) cmd_id = "workbench.action.gotoSymbol";
-    if (!shift && event.key.key == SDLK_T) cmd_id = "workbench.action.showAllSymbols";
-    if (cmd_id) {
-      CommandContext ctx{*this};
-      this->app->commands.Execute(cmd_id, ctx);
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  // Tab navigation - cycle through this window's open tabs
-  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.key == SDLK_PAGEDOWN || event.key.key == SDLK_TAB) && (event.key.mod & SDL_KMOD_CTRL)) {
-    DockNode *leaf = this->dock.GetActiveLeaf();
-    if (leaf && !leaf->tabs.empty()) {
-      int pos = leaf->active_tab_index;
-      int count = (int)leaf->tabs.size();
-      if (event.key.mod & SDL_KMOD_SHIFT) {
-        pos = (pos > 0) ? pos - 1 : count - 1;
-      } else {
-        pos = (pos + 1) % count;
-      }
-      this->dock.SelectTab(leaf->id, pos);
-    }
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_M && event.key.mod & SDL_KMOD_CTRL) {
-    this->minimap.show = !this->minimap.show;
-    return SDL_APP_CONTINUE;
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_HOME && (event.key.mod & SDL_KMOD_CTRL)) {
-    auto *editor = this->GetEditor();
-    if (editor) {
-      editor->target_scroll_x = 0;
-      editor->view.scroll_x = 0;
-      editor->target_scroll = 0;
-      editor->view.scroll = 0;
-    }
-    return SDL_APP_CONTINUE;
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_ALT)) {
-    if (event.key.key == SDLK_LEFT) {
-      this->NavigateBack();
-      return SDL_APP_CONTINUE;
-    } else if (event.key.key == SDLK_RIGHT) {
-      this->NavigateForward();
-      return SDL_APP_CONTINUE;
-    }
-  }
 
   if (HandleFileRenameEvent(event)) return SDL_APP_CONTINUE;
 
@@ -2191,126 +1996,11 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
   if (HandleLspCodeActionsEvent(event)) return SDL_APP_CONTINUE;
 
-  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && (event.key.mod & SDL_KMOD_SHIFT)) {
-    if (event.key.key == SDLK_T) {
-      this->FocusTerminal(this->CreateTerminal());
-      return SDL_APP_CONTINUE;
-    }
-    if (event.key.key == SDLK_W && this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused) {
-      this->CloseTerminal(this->active_terminal_idx);
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT)) {
-    this->layout.show_sidebar = true;
-    this->layout.show_sidebar_panel = true;
-    this->sidebar_view = SidebarViewKind::SEARCH;
-    this->search_view.query_input.focused = true;
-    this->search_view.path_input.focused = false;
-    if (this->search_view.path_input.buf.empty()) {
-      this->search_view.path_input.buf = GetProjectRoot(*this);
-    }
-    return SDL_APP_CONTINUE;
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL)) {
-    if (event.key.key == SDLK_F && !(event.key.mod & SDL_KMOD_SHIFT)) {
-      this->search.show = !this->search.show;
-      if (this->search.show) {
-        this->search.buf.focused = true;
-        this->search.replace_buf.focused = false;
-        auto *ed = this->GetEditor();
-        if (ed && ed->cursor_a != ed->cursor_b) {
-          BufferRange r = { ed->cursor_b, ed->cursor_a };
-          if (r.from > r.to) std::swap(r.from, r.to);
-          std::string sel = ed->buffer.GetRange(r);
-          if (!sel.empty() && sel.find('\n') == std::string::npos) {
-            this->search.buf.buf = sel;
-            this->search.buf.cursor = sel.size();
-          }
-        }
-        this->UpdateSearchMatches();
-      }
-      return SDL_APP_CONTINUE;
-    }
-    if (event.key.key == SDLK_H) {
-      this->search.show = true;
-      this->search.replace_mode = true;
-      this->search.buf.focused = true;
-      this->search.replace_buf.focused = false;
-      auto *ed = this->GetEditor();
-      if (ed && ed->cursor_a != ed->cursor_b) {
-        BufferRange r = { ed->cursor_b, ed->cursor_a };
-        if (r.from > r.to) std::swap(r.from, r.to);
-        std::string sel = ed->buffer.GetRange(r);
-        if (!sel.empty() && sel.find('\n') == std::string::npos) {
-          this->search.buf.buf = sel;
-          this->search.buf.cursor = sel.size();
-        }
-      }
-      this->UpdateSearchMatches();
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL)) {
-    if (event.key.key == SDLK_Z) {
-      if (event.key.mod & SDL_KMOD_SHIFT) {
-        if (this->GetEditor()) this->GetEditor()->Redo();
-      } else {
-        if (this->GetEditor()) this->GetEditor()->Undo();
-      }
-    } else if (event.key.key == SDLK_Y) {
-      if (this->GetEditor()) this->GetEditor()->Redo();
-    } else if (event.key.key == SDLK_I) {
-      if (auto *ed = this->GetEditor()) {
-        if (ed->show_hover) {
-          ed->show_hover = false;
-        } else {
-          ed->RequestHover();
-        }
-      }
-      return SDL_APP_CONTINUE;
-    } else if (event.key.key == SDLK_PERIOD) {
-      if (auto *ed = this->GetEditor()) {
-        ed->RequestCodeActions();
-      }
-      return SDL_APP_CONTINUE;
-    } else if (event.key.key == SDLK_SPACE && (event.key.mod & SDL_KMOD_SHIFT)) {
-      if (auto *ed = this->GetEditor()) {
-        ed->RequestSignatureHelp();
-      }
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_SHIFT) && (event.key.mod & SDL_KMOD_ALT) && event.key.key == SDLK_F) {
-    if (auto *ed = this->GetEditor()) {
-      ed->RequestFormatting();
-    }
-    return SDL_APP_CONTINUE;
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12) {
-    if (auto *ed = this->GetEditor()) {
-      if (event.key.mod & SDL_KMOD_SHIFT) {
-        ed->RequestReferences();
-      } else {
-        ed->RequestDefinition();
-      }
-    }
-    return SDL_APP_CONTINUE;
-  }
-
-  if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F2) {
-    if (auto *ed = this->GetEditor()) {
-      this->lsp_rename.open = true;
-      std::string word = ed->GetWordAtCursor();
-      this->lsp_rename.new_name_input.buf = word;
-      this->lsp_rename.new_name_input.cursor = word.size();
-      this->lsp_rename.new_name_input.focused = true;
-    }
+  // Shortcuts: after the popups and modal inputs above (which keep the keys
+  // they use, like Escape and Enter), before the editor and the text fields
+  // below. The commands on the editor's text check it has the keyboard.
+  if (event.type == SDL_EVENT_KEY_DOWN && this->DispatchKey(event.key)) {
+    this->drop_text_input = true;
     return SDL_APP_CONTINUE;
   }
 
@@ -2359,6 +2049,15 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   // Route events to the Agent panel's prompt when focused
   if (this->agent_view.HandleEvent(*this, event)) {
     return SDL_APP_CONTINUE;
+  }
+
+  // The Keyboard Shortcuts view's filter
+  if (this->KeybindingsFilterHasKeys()) {
+    if (this->keybindings_view.filter_input.HandleEvent(event)) return SDL_APP_CONTINUE;
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->keybindings_view.filter_input.focused = false;
+      return SDL_APP_CONTINUE;
+    }
   }
 
   // Route events to search input when focused
@@ -2963,6 +2662,7 @@ void RedactorWindow::FocusTerminal(TerminalUI *term)
   this->git.commit_input_active = false;
   this->search.buf.focused = false;
   this->search.replace_buf.focused = false;
+  this->keybindings_view.filter_input.focused = false;
 }
 
 TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
@@ -3103,6 +2803,119 @@ bool RedactorWindow::HandleActionMenuEvent(SDL_Event &event)
     }
   }
   return false;
+}
+
+auto RedactorWindow::Keys() -> Keymap &
+{
+  const auto &commands = this->app->commands.GetAll();
+  const auto &overrides = this->app->config.keybindings;
+  if (commands.size() != this->keymap_commands || overrides != this->keymap_overrides) {
+    this->keymap.Build(commands, overrides);
+    this->keymap_commands = commands.size();
+    this->keymap_overrides = overrides;
+  }
+  return this->keymap;
+}
+
+bool RedactorWindow::TerminalHasKeys() const
+{
+  return this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused;
+}
+
+bool RedactorWindow::KeybindingsFilterHasKeys()
+{
+  Editor *ed = this->GetEditor();
+  return this->keybindings_view.filter_input.focused && ed && ed->is_keybindings;
+}
+
+bool RedactorWindow::TextFieldHasKeys()
+{
+  return this->KeybindingsFilterHasKeys() || this->IsPopupOpen() || this->action_menu.open || this->file_switcher.open || this->symbol_picker.open ||
+         this->file_picker.mode != FilePickerMode::NONE || this->file_ops.rename_open || this->file_ops.create_open ||
+         this->lsp_rename.open || (this->ai_edit.open && this->ai_edit.input.focused) ||
+         (this->search.show && (this->search.buf.focused || this->search.replace_buf.focused)) ||
+         this->search_view.query_input.focused || this->search_view.path_input.focused ||
+         this->sqlite_view.path_input.focused || this->sqlite_view.table_filter_input.focused ||
+         this->git.commit_input_active || this->agent_view.prompt_input.focused ||
+         this->dap_repl_input.focused || this->dap_target_input.focused;
+}
+
+bool RedactorWindow::EditorHasKeys()
+{
+  Editor *ed = this->GetEditor();
+  return ed && ed->is_focused && !this->TerminalHasKeys() && !this->TextFieldHasKeys();
+}
+
+bool RedactorWindow::DispatchKey(const SDL_KeyboardEvent &key)
+{
+  std::optional<KeyChord> chord = KeyChordFromEvent(key);
+  if (!chord) return false; // a modifier alone: a sequence waits through it
+  Keymap &keys = this->Keys();
+
+  // The shell's keys stay the shell's (Ctrl+W, Ctrl+P, F5...): only Ctrl+Shift
+  // and Cmd shortcuts, and the terminal's own, start a shortcut there.
+  bool terminal = this->TerminalHasKeys();
+  bool any_command = !terminal || (chord->mods & KEYMOD_CMD) ||
+                     (chord->mods & (KEYMOD_CTRL | KEYMOD_SHIFT)) == (KEYMOD_CTRL | KEYMOD_SHIFT);
+  if (keys.pending.empty() && !any_command) {
+    bool for_terminal = false;
+    for (const Keymap::Binding &binding : keys.bindings) {
+      if (binding.keys[0] != *chord) continue;
+      const Command *cmd = this->app->commands.Get(binding.command);
+      if (cmd && cmd->in_terminal) for_terminal = true;
+    }
+    if (!for_terminal) return false;
+  }
+
+  Keymap::Result result = keys.Feed(*chord);
+  if (result.kind == Keymap::Result::Kind::PENDING) return true;
+
+  // In order, until one will: the next in line gets a key the first passes on.
+  bool used = false;
+  CommandContext ctx{*this};
+  for (const std::string &id : result.commands) {
+    const Command *cmd = this->app->commands.Get(id);
+    if (!cmd || (!any_command && !cmd->in_terminal)) continue;
+    if (cmd->when && !cmd->when(ctx)) continue;
+    if (this->app->commands.Execute(id, ctx)) {
+      used = true;
+      break;
+    }
+  }
+  if (result.feed_again) {
+    // The keys before were a sequence that didn't go on with this one (and
+    // what they make on their own just ran): this key might be a shortcut
+    // itself, the start of another sequence, or the focused field's.
+    return this->DispatchKey(key);
+  }
+  return used;
+}
+
+void RedactorWindow::ShowFind(bool replace)
+{
+  auto &search = this->search;
+  // Find again while typing in the find box: close it.
+  if (!replace && search.show && search.buf.focused) {
+    search.show = false;
+    search.buf.focused = false;
+    search.replace_buf.focused = false;
+    search.replace_mode = false;
+    return;
+  }
+  search.show = true;
+  search.replace_mode = replace;
+  search.buf.focused = true;
+  search.replace_buf.focused = false;
+  Editor *ed = this->GetEditor();
+  if (ed && ed->cursor_a != ed->cursor_b) {
+    BufferRange r = {std::min(ed->cursor_a, ed->cursor_b), std::max(ed->cursor_a, ed->cursor_b)};
+    std::string sel = ed->buffer.GetRange(r);
+    if (!sel.empty() && sel.find('\n') == std::string::npos) {
+      search.buf.buf = sel;
+      search.buf.cursor = sel.size();
+    }
+  }
+  this->UpdateSearchMatches();
 }
 
 bool RedactorWindow::IsPopupOpen() const
