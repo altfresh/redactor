@@ -3078,6 +3078,7 @@ void RedactorWindow::OpenSymbolPicker(bool workspace)
   picker.symbols.clear();
   picker.sent_query.clear();
   picker.loading = false;
+  picker.server_work.clear();
 
   auto *ed = this->GetEditor();
   picker.source_path = (ed && ed->file_target.is_file) ? ed->file_target.filename : "";
@@ -3085,6 +3086,7 @@ void RedactorWindow::OpenSymbolPicker(bool workspace)
   LspClient *lsp = SymbolPickerClient(*this);
   picker.has_server = lsp != nullptr;
   if (!lsp) return;
+  picker.server_work_ended = lsp->progress_ended;
 
   if (workspace) {
     lsp->SendReqWorkspaceSymbol({.query = ""}, &picker, SymbolPickerOnResult(*this));
@@ -3109,11 +3111,23 @@ void RedactorWindow::UpdateSymbolPicker()
   LspClient *lsp = SymbolPickerClient(*this);
   if (!lsp) return;
 
+  picker.server_work = lsp->state != LspState::INIT_DONE ? "starting"
+                       : !lsp->progress.empty() ? LspProgressText(lsp->progress.front())
+                       : "";
+
   if (picker.workspace && picker.search.buf != picker.sent_query &&
       SDL_GetTicks() - picker.query_changed_ticks >= SymbolPickerState::QUERY_DEBOUNCE_MS) {
     picker.sent_query = picker.search.buf;
     lsp->SendReqWorkspaceSymbol({.query = picker.sent_query}, &picker, SymbolPickerOnResult(*this));
     picker.loading = true;
+  } else if (picker.workspace && lsp->progress.empty() && lsp->progress_ended != picker.server_work_ended) {
+    // Indexing has finished since the last query: what it found may
+    // include what that query matched, so ask again.
+    lsp->SendReqWorkspaceSymbol({.query = picker.sent_query}, &picker, SymbolPickerOnResult(*this));
+    picker.loading = true;
+  }
+  if (lsp->progress.empty()) {
+    picker.server_work_ended = lsp->progress_ended;
   }
 }
 

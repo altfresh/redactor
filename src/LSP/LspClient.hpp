@@ -251,6 +251,18 @@ struct LspHoverInfo
   bool available = false;
 };
 
+// Work the server reports doing ($/progress), such as indexing.
+struct LspProgress
+{
+  std::string token;
+  std::string title;   // "indexing", "Loading workspace"...
+  std::string message; // the latest report's detail; may be empty
+  int percentage = -1; // 0-100; -1: not reported
+};
+
+// "indexing 45%", or "indexing: 12/80" when there's no percentage.
+auto LspProgressText(const LspProgress &progress) -> std::string;
+
 // A request waiting for its response, by JSON-RPC id. The answer goes to
 // on_result, and only if it still applies: the document it was about has
 // the version it was asked at. Otherwise (and on an error response)
@@ -284,6 +296,10 @@ struct LspClient
   // Each open document's version (by URI): bumped by every didOpen/didChange,
   // gone on didClose.
   std::unordered_map<std::string, UZ> versions;
+  // Work in progress, oldest first; and how many have ended, so a caller
+  // can tell when work it waited on has finished.
+  std::vector<LspProgress> progress;
+  UZ progress_ended = 0;
 
   std::string name;        // the server's, for showing (LspLaunch::label)
   std::string root;        // the project folder it was started for; empty: none

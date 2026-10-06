@@ -143,6 +143,10 @@ struct RedactorWindow
     bool loading = false;
     std::vector<LspSymbol> symbols;
     std::string sent_query;         // workspace: query of the last request
+    // What the server reports doing ("starting", "indexing 45%"); empty:
+    // nothing. Workspace search re-runs when that work ends.
+    std::string server_work;
+    UZ server_work_ended = 0;       // the server's progress_ended when last checked
     Uint64 query_changed_ticks = 0; // workspace: debounce re-queries
     static constexpr Uint64 QUERY_DEBOUNCE_MS = 150;
     // Chosen while the UI is built; jumped to at the start of the next

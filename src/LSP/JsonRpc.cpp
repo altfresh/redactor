@@ -561,6 +561,11 @@ auto JsonRpc::Respond(const cJSON *id, JsonWriter &result) -> void
   JsonRpcSendReply(*this, id, "result", result.IsEmpty() ? cJSON_CreateObject() : result.ToCJson());
 }
 
+auto JsonRpc::RespondJson(const cJSON *id, cJSON *result) -> void
+{
+  JsonRpcSendReply(*this, id, "result", result ? result : cJSON_CreateNull());
+}
+
 auto JsonRpc::RespondError(const cJSON *id, int code, std::string_view message) -> void
 {
   cJSON *error = cJSON_CreateObject();

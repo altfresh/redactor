@@ -146,6 +146,8 @@ struct JsonRpc
   auto Recv(JsonRpcMsg &req) -> bool;
   // Answers a REQUEST the other side sent (req.id); an empty writer sends {}.
   auto Respond(const cJSON *id, JsonWriter &result) -> void;
+  // Answers with `result`, which it takes over; nullptr sends null.
+  auto RespondJson(const cJSON *id, cJSON *result) -> void;
   auto RespondError(const cJSON *id, int code, std::string_view message) -> void;
   // The request id the next Send(REQUEST, ...) will use.
   auto NextId() const -> UZ { return id_last + 1; }
