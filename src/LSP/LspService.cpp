@@ -179,6 +179,7 @@ auto LspLaunches(const std::vector<LspServerConfig> &config,
     launch.lang_ids = lang_ids(extensions, changes ? changes->language_id : "");
     launch.root_markers.assign(server.root_markers.begin(), server.root_markers.end());
     if (changes && !changes->root_markers.empty()) launch.root_markers = changes->root_markers;
+    if (changes) launch.format_on_save = changes->format_on_save;
 
     if (changes && !changes->command.empty()) {
       launch.args = changes->command;
@@ -203,6 +204,7 @@ auto LspLaunches(const std::vector<LspServerConfig> &config,
     launch.args = server.command;
     launch.lang_ids = lang_ids(server.extensions, server.language_id);
     launch.root_markers = server.root_markers.empty() ? std::vector<std::string>{".git"} : server.root_markers;
+    launch.format_on_save = server.format_on_save;
     user.push_back(std::move(launch));
   }
 
@@ -228,6 +230,13 @@ auto LspService::GetLaunch(const std::string &path) const -> const LspLaunch*
     if (launch.lang_ids.contains(ext)) return &launch;
   }
   return nullptr;
+}
+
+auto LspService::FormatOnSave(const std::string &path) const -> bool
+{
+  const LspLaunch *launch = this->GetLaunch(path);
+  if (!launch) return false;
+  return launch->format_on_save.value_or(this->format_on_save);
 }
 
 auto LspService::GetClient(const std::string &path) -> LspClient*

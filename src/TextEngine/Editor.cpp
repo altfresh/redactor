@@ -10,6 +10,7 @@
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_mouse.h"
+#include "SDL3/SDL_timer.h"
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
 #include "TextEngine/DocDetect.hpp"
@@ -2408,18 +2409,26 @@ void Editor::RequestRename(const std::string &new_name)
   }
 }
 
+// Asks for the whole document formatted, with its indentation; the edits
+// go to on_result.
+static
+auto _EdSendFormatting(Editor &editor, LspClient &lsp_client, LspOnResult<std::vector<LspTextEdit>> on_result) -> UZ
+{
+  int tab_size = (editor.doc_info.indent_size > 0) ? editor.doc_info.indent_size : 2;
+  bool insert_spaces = (editor.doc_info.indent_style == DocIndentStyle::SPACES);
+  return lsp_client.SendReqFormatting({
+    .text_document_uri = editor.file_target.filename,
+    .tab_size = tab_size,
+    .insert_spaces = insert_spaces
+  }, &editor, std::move(on_result));
+}
+
 void Editor::RequestFormatting()
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    int tab_size = (doc_info.indent_size > 0) ? doc_info.indent_size : 2;
-    bool insert_spaces = (doc_info.indent_style == DocIndentStyle::SPACES);
     // Applied as it comes: it's for this document, at the version it was
     // asked about (LspClient drops it if the text has changed since).
-    lsp_client->SendReqFormatting({
-      .text_document_uri = file_target.filename,
-      .tab_size = tab_size,
-      .insert_spaces = insert_spaces
-    }, this, [this](std::vector<LspTextEdit> edits) {
+    _EdSendFormatting(*this, *lsp_client, [this](std::vector<LspTextEdit> edits) {
       this->ApplyTextEdits(std::move(edits));
     });
   } else if (this->extension && this->ext_state) {
@@ -2429,6 +2438,43 @@ void Editor::RequestFormatting()
       this->ApplyTextEdits(std::move(edits));
     }
   }
+}
+
+bool Editor::FormatNow(int timeout_ms)
+{
+  LspClient *lsp_client = GetLSP();
+  // A server still starting would only answer after the wait is over.
+  if (!lsp_client || lsp_client->state != LspState::INIT_DONE || lsp_client->json_rpc.HasExited()) {
+    return false;
+  }
+
+  bool answered = false;
+  UZ id = _EdSendFormatting(*this, *lsp_client, [this, &answered](std::vector<LspTextEdit> edits) {
+    answered = true;
+    this->ApplyTextEdits(std::move(edits));
+  });
+  // Pumps just this server: the answer is all that's waited for, and other
+  // servers' answers keep until the next frame.
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (!answered && std::chrono::steady_clock::now() < deadline) {
+    lsp_client->Update();
+    if (!answered) SDL_Delay(1);
+  }
+  if (!answered) {
+    // Too late to be part of this save; and on_result points at this frame.
+    lsp_client->CancelRequest(id);
+  }
+  return answered;
+}
+
+bool Editor::SaveFormatted()
+{
+  if (this->file_target.is_file && this->lsp_service.FormatOnSave(this->file_target.filename)) {
+    if (!this->FormatNow(FORMAT_ON_SAVE_TIMEOUT_MS)) {
+      Doctor::LogInfo("Format on save: no formatting from the language server; saving as is");
+    }
+  }
+  return this->Save();
 }
 
 void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
@@ -2462,6 +2508,9 @@ void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
       });
     }
   }
+  // Edits from formatting or a rename aren't typing: no completions popup.
+  enable_completions = false;
+  lsp_completions.clear();
   _EdFocusCursor(*this);
 }
 

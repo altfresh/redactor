@@ -80,6 +80,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
 
   // Initialize LSP service
   this->lsp_service = new LspService(LspLaunches(this->config.lsp));
+  this->lsp_service->format_on_save = this->config.editor.format_on_save;
 
   // Register built-in language extensions
   RegisterTreeSitterExtensions(this->ext_registry);

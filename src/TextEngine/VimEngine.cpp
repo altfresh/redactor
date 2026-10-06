@@ -474,11 +474,11 @@ static void ExecuteCommand(Editor &editor, const std::string &cmd) {
   if (cmd.empty()) return;
 
   if (cmd == "w" || cmd == "write") {
-    editor.Save();
+    editor.SaveFormatted();
   } else if (cmd == "q" || cmd == "quit") {
     editor.close_requested = true;
   } else if (cmd == "wq" || cmd == "x") {
-    editor.Save();
+    editor.SaveFormatted();
     editor.close_requested = true;
   } else if (cmd == "sp" || cmd == "split") {
     editor.split_requested = 1;

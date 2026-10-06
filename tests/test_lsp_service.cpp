@@ -1,8 +1,15 @@
 #include "test_common.hpp"
 #include "LSP/LspService.hpp"
 #include "Redactor/Config.hpp"
+#include "TextEngine/Editor.hpp"
+#include "Ext/ExtensionRegistry.hpp"
+#include "Ext/HighlightScopes.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "cJSON.h"
 #include <SDL3/SDL_timer.h>
+#include <algorithm>
 #include <cassert>
+#include <iterator>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -87,6 +94,8 @@ void test_lsp_config_round_trip()
   config.lsp.resize(2);
   config.lsp[0].name = "clangd";
   config.lsp[0].enabled = false;
+  config.lsp[0].format_on_save = false; // set, even though false
+  config.editor.format_on_save = true;
   config.lsp[1].name = "my.server";
   config.lsp[1].command = {"C:\\tools\\srv.exe", "--stdio"};
   config.lsp[1].extensions = {".x"};
@@ -98,12 +107,15 @@ void test_lsp_config_round_trip()
   auto loaded = Config::Load(path);
   if (auto *error = std::get_if<Config::Error>(&loaded)) fprintf(stderr, "%s\n", error->c_str());
   assert(std::holds_alternative<Config>(loaded));
+  assert(std::get<Config>(loaded).editor.format_on_save);
   const std::vector<LspServerConfig> &lsp = std::get<Config>(loaded).lsp;
   assert(lsp.size() == 2);
   for (const LspServerConfig &server : lsp) {
     if (server.name == "clangd") {
       assert(!server.enabled && server.command.empty());
+      assert(server.format_on_save == false);
     } else {
+      assert(!server.format_on_save.has_value());
       assert(server.name == "my.server" && server.enabled);
       assert(server.command == config.lsp[1].command);
       assert(server.extensions == config.lsp[1].extensions);
@@ -197,3 +209,117 @@ REGISTER_TEST(test_lsp_language_ids_and_roots);
 REGISTER_TEST(test_lsp_launches);
 REGISTER_TEST(test_lsp_config_round_trip);
 REGISTER_TEST(test_lsp_service_sends_root);
+
+// ---- Format on save (#141)
+
+// Which files format on save: the server's own setting, else the default.
+void test_lsp_format_on_save_setting()
+{
+  std::vector<LspServerConfig> config(2);
+  config[0].name = "fmt";
+  config[0].command = {"fmt-server"};
+  config[0].extensions = {".fmt"};
+  config[0].format_on_save = false;
+  config[1].name = "plain";
+  config[1].command = {"plain-server"};
+  config[1].extensions = {".plain"};
+  auto launches = LspLaunches(config, [](std::string_view) { return std::string(); });
+  assert(_Launch(launches, "fmt")->format_on_save == false);
+  assert(!_Launch(launches, "plain")->format_on_save.has_value());
+
+  LspService service(launches);
+  assert(!service.FormatOnSave("a.plain")); // the default: off
+  service.format_on_save = true;
+  assert(service.FormatOnSave("a.plain"));
+  assert(!service.FormatOnSave("a.fmt"));   // its server says no
+  assert(!service.FormatOnSave("a.txt"));   // no server
+}
+REGISTER_TEST(test_lsp_format_on_save_setting);
+
+static std::vector<std::string> _SentMethods(LspClient &client)
+{
+  std::vector<std::string> methods;
+  MsgQue::Packet packet;
+  while (client.json_rpc.shared->msg_in.Peek(packet)) {
+    std::string framed(packet.begin(), packet.end());
+    cJSON *json = cJSON_Parse(framed.c_str() + framed.find("\r\n\r\n") + 4);
+    const char *method = cJSON_GetStringValue(cJSON_GetObjectItem(json, "method"));
+    methods.push_back(method ? method : "(reply)");
+    cJSON_Delete(json);
+  }
+  return methods;
+}
+
+static bool _Has(const std::vector<std::string> &items, std::string_view item)
+{
+  return std::find(items.begin(), items.end(), item) != items.end();
+}
+
+static void _Reply(LspClient &client, UZ id, const std::string &result)
+{
+  std::string json = "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"result\":" + result + "}";
+  client.json_rpc.shared->msg_out.Send({(U8 *)json.data(), json.size()});
+}
+
+static std::string _ReadFile(const fs::path &path)
+{
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+// Saving formats first when it's on, as one undo step; a server too slow to
+// answer gets the file saved as it is, and its late answer is dropped.
+void test_lsp_format_on_save()
+{
+  fs::path dir = fs::temp_directory_path() / "redactor format on save";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "a.fmt";
+  std::ofstream(file, std::ios::binary) << "int  x;\n";
+
+  // No command line: no process, the test plays the server.
+  LspLaunch launch;
+  launch.name = "fmt";
+  launch.lang_ids = {{".fmt", "fmt"}};
+  LspService service({launch});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  {
+    Editor ed(service, hl, res, registry, file.string());
+    LspClient *client = service.GetClient(file.string());
+    assert(client);
+    _Reply(*client, 1, "{}"); // initialize
+    client->Update();
+    assert(client->state == LspState::INIT_DONE);
+    _SentMethods(*client);
+
+    const std::string formatted = "[{\"range\":{\"start\":{\"line\":0,\"character\":0},"
+                                  "\"end\":{\"line\":0,\"character\":7}},\"newText\":\"int x;\"}]";
+
+    // 1. Off (the default): a plain save, nothing asked.
+    assert(ed.SaveFormatted());
+    assert(!_Has(_SentMethods(*client), "textDocument/formatting"));
+    assert(_ReadFile(file) == "int  x;\n");
+
+    // 2. On: formatted, then written; one undo takes the formatting back.
+    service.format_on_save = true;
+    _Reply(*client, client->json_rpc.NextId(), formatted); // answered as soon as it's asked
+    assert(ed.SaveFormatted());
+    assert(_Has(_SentMethods(*client), "textDocument/formatting"));
+    assert(_ReadFile(file) == "int x;\n");
+    ed.Undo();
+    assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == "int  x;\n");
+
+    // 3. No answer in time: not formatted, and the request is cancelled, so
+    // an answer arriving after the save doesn't change the text.
+    UZ late_id = client->json_rpc.NextId();
+    assert(!ed.FormatNow(30));
+    assert(_Has(_SentMethods(*client), "$/cancelRequest"));
+    _Reply(*client, late_id, formatted);
+    client->Update();
+    assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == "int  x;\n");
+  }
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_format_on_save);

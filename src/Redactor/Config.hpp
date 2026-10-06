@@ -28,6 +28,9 @@ struct EditorConfig
   bool minimap = true;
   bool font_ligatures = true;
   int tab_size = 2;
+  // Format with the language server on Ctrl+S / :w. [lsp.<name>]
+  // format_on_save changes it for that server's files.
+  bool format_on_save = false;
   std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
 };
 

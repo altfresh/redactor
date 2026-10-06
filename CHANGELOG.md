@@ -27,6 +27,7 @@ All notable changes to this project will be documented in this file.
   - The status bar shows the file's server, and "(starting)" or "(stopped)".
 - **Hover as markdown** (#177): the server's docs with highlighted code blocks and the diagnostics on the line, in a popup that fits its text and scrolls when long. The Agent panel's markdown drawing is now shared (`src/Redactor/MarkdownView.cpp`).
 - **Language server progress** (#181, closes #157): the status bar shows what a file's server reports doing, e.g. `clangd (indexing 45%)`. While a server starts or indexes, Go to Symbol says "No symbols yet" with that state instead of "No matching symbols", and workspace search runs the query again when indexing ends.
+- **Format on save** (#182, closes #141): `format_on_save` in `[editor]` (or the Settings toggle) formats a file with its language server on Ctrl+S and `:w`, as one undo step; `[lsp.<name>] format_on_save` turns it on or off for that server's files. A server that doesn't answer within 750 ms gets the file saved as it is.
 
 ### Fixed
 - Ctrl+Shift+T gives the new terminal the keyboard; typing used to keep going to whatever was focused before (#164).
@@ -43,6 +44,7 @@ All notable changes to this project will be documented in this file.
 - Go to Declaration, Implementation and Type Definition navigate; their answers used to be ignored (#179).
 - Language servers get each file's own version number; one counter was shared by all of a server's files and restarted when any closed (#179).
 - Requests a language server sends the editor (progress, configuration, workspace folders...) get answers; they were ignored, and some servers wait on them (#181).
+- Format Document and Rename no longer open the completions popup, as if the edits had been typed (#182).
 
 ### Changed
 - Hover is Ctrl+K Ctrl+I; Ctrl+I opened both hover and AI edit. Alt+Right accepts the next word of an AI suggestion or else goes forward, no longer both; Ctrl+Home moves the cursor to the top instead of only scrolling (#173).
