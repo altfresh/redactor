@@ -210,27 +210,60 @@ void test_git_service()
   assert(!current_branch_commits.empty());
   assert(current_branch_commits[0].hash == info.recent_commits[0].hash);
 
-  if (info.recent_commits.size() >= 2) {
+  // HEAD~1 is HEAD's first parent, which isn't always the second-newest
+  // commit: after a merge, the merged branch's last commit can be newer
+  // than the first parent. So take the hash git itself gives HEAD~1
+  // (`git show` starts with "commit <hash>").
+  std::string parent_show = GitService::GetCommitDiff(*repo, "HEAD~1");
+  if (parent_show.rfind("commit ", 0) == 0) {
+    std::string parent_hash = parent_show.substr(7, parent_show.find_first_of(" \n", 7) - 7);
+    assert(!parent_hash.empty());
+
     auto parent_ref_commits = GitService::GetCommits(*repo, 5, "HEAD~1");
     assert(!parent_ref_commits.empty());
-    assert(parent_ref_commits[0].hash == info.recent_commits[1].hash);
+    assert(parent_ref_commits[0].hash == parent_hash);
 
     GitRepoInfo parent_ref_info = GitService::GetRepoInfo(*repo, "HEAD~1");
     assert(!parent_ref_info.recent_commits.empty());
-    assert(parent_ref_info.recent_commits[0].hash == info.recent_commits[1].hash);
+    assert(parent_ref_info.recent_commits[0].hash == parent_hash);
   }
+
+  // 6-7 change and revert files, so they get a scratch repo of their own:
+  // reverting in this one would throw away whatever uncommitted edits the
+  // file had.
+  namespace fs = std::filesystem;
+  fs::path scratch = fs::temp_directory_path() / "redactor git test revert";
+  fs::remove_all(scratch);
+  fs::create_directories(scratch);
+#ifdef _WIN32
+  const char *discard_output = " >nul 2>&1";
+#else
+  const char *discard_output = " >/dev/null 2>&1";
+#endif
+  auto sh = [&](const std::string &args) {
+    int rc = std::system(("git -C \"" + scratch.string() + "\" " + args + discard_output).c_str());
+    assert(rc == 0);
+  };
+  sh("init -q");
+  sh("config user.email test@example.com");
+  sh("config user.name Test");
+  sh("config commit.gpgsign false");
+  std::ofstream(scratch / "notes.md", std::ios::binary) << "first line\nsecond line\n";
+  sh("add notes.md");
+  sh("commit -q -m notes");
+  std::string scratch_root = scratch.string();
 
   // 6. Test RevertFile on untracked file
   std::string test_tmp = "test_revert_tmp.txt";
-  std::filesystem::path full_tmp = std::filesystem::path(*repo) / test_tmp;
+  fs::path full_tmp = scratch / test_tmp;
   {
     std::ofstream ofs(full_tmp);
     ofs << "temporary content for revert test\n";
   }
-  assert(std::filesystem::exists(full_tmp));
-  bool rev_ok = GitService::RevertFile(*repo, test_tmp);
+  assert(fs::exists(full_tmp));
+  bool rev_ok = GitService::RevertFile(scratch_root, test_tmp);
   assert(rev_ok);
-  assert(!std::filesystem::exists(full_tmp));
+  assert(!fs::exists(full_tmp));
 
   // 7. Test GetBlame's "uncommitted" flag. git blame refuses to run at all
   // on a file with no history ("fatal: no such path in HEAD"), so this
@@ -238,24 +271,24 @@ void test_git_service()
   // line to one, confirm blame flags exactly that line as git's synthetic
   // "Not Committed Yet" entry, then restore it via RevertFile (also
   // exercises RevertFile's primary tracked-file path, unlike step 6 above).
-  std::string blame_target = "CHANGELOG.md";
-  std::filesystem::path blame_target_full = std::filesystem::path(*repo) / blame_target;
-  size_t original_line_count = GitService::GetBlame(*repo, blame_target).size();
+  std::string blame_target = "notes.md";
+  size_t original_line_count = GitService::GetBlame(scratch_root, blame_target).size();
+  assert(original_line_count == 2);
   {
-    std::ofstream ofs(blame_target_full, std::ios::app);
-    ofs << "test_git_service scratch line - reverted at the end of this test\n";
+    std::ofstream ofs(scratch / blame_target, std::ios::app);
+    ofs << "scratch line - reverted below\n";
   }
 
-  auto blame_with_local_edit = GitService::GetBlame(*repo, blame_target);
+  auto blame_with_local_edit = GitService::GetBlame(scratch_root, blame_target);
   assert(blame_with_local_edit.size() == original_line_count + 1);
   assert(blame_with_local_edit.back().uncommitted);
-  if (original_line_count > 0) {
-    assert(!blame_with_local_edit.front().uncommitted);
-  }
+  assert(!blame_with_local_edit.front().uncommitted);
 
-  bool blame_revert_ok = GitService::RevertFile(*repo, blame_target);
+  bool blame_revert_ok = GitService::RevertFile(scratch_root, blame_target);
   assert(blame_revert_ok);
-  assert(GitService::GetBlame(*repo, blame_target).size() == original_line_count);
+  assert(GitService::GetBlame(scratch_root, blame_target).size() == original_line_count);
+
+  fs::remove_all(scratch);
 }
 REGISTER_TEST(test_git_service);
 
