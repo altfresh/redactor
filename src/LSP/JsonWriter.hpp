@@ -32,6 +32,8 @@ struct JsonWriter
   auto Number(double value) -> void;
   auto Bool(bool value) -> void;
   auto Null() -> void;
+  // A value given as JSON text, complete; null if it doesn't parse.
+  auto Raw(std::string_view json) -> void;
   auto AnotherWriter(const JsonWriter &other) -> void;
 
   inline
