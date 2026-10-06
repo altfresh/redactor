@@ -25,6 +25,10 @@ struct EntryList
 };
 
 auto ResolveVirtualPath(std::filesystem::path path) -> std::string;
+// Whether `a` and `b` name the same file, however they're spelled: compared
+// absolute, with symlinks and ".." resolved. Works for files that don't
+// exist yet (the parts that do are resolved).
+bool SamePath(std::string_view a, std::string_view b);
 bool IsDir(std::string_view path);
 auto ListDir(std::string_view path) -> std::vector<Entry>;
 void EntryListFree(EntryList *list);

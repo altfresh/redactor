@@ -2,6 +2,14 @@
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TxtActionLog.hpp"
 #include "UI/TextInput.hpp"
+#include "Basics/FS.hpp"
+#include "Redactor/EditorController.hpp"
+#include "Ext/ExtensionRegistry.hpp"
+#include "Ext/HighlightScopes.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "LSP/LspService.hpp"
+#include <filesystem>
+#include <fstream>
 #include <cassert>
 #include <string>
 #include <vector>
@@ -314,3 +322,56 @@ void test_navigation_history_stack()
   assert(stack.fwd_stack.empty());
 }
 REGISTER_TEST(test_navigation_history_stack);
+
+// One file, however its path is spelled, is one tab (#156): two tabs on it
+// would each save over the other's changes.
+void test_same_file_one_tab()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor same file";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "real" / "sub");
+  fs::path file = dir / "real" / "main.cpp";
+  std::ofstream(file, std::ios::binary) << "int main() {}\n";
+
+  // 1. FS::SamePath without links: ".." and absolute vs. relative.
+  assert(FS::SamePath(file.string(), (dir / "real" / "sub" / ".." / "main.cpp").string()));
+  assert(!FS::SamePath(file.string(), (dir / "real" / "other.cpp").string()));
+  assert(FS::SamePath((dir / "real" / "new.cpp").string(), (dir / "real" / "sub" / ".." / "new.cpp").string())); // not on disk yet
+  assert(!FS::SamePath(file.string(), ""));
+  fs::path cwd = fs::current_path();
+  fs::current_path(dir);
+  assert(FS::SamePath("real/main.cpp", file.string()));
+  fs::current_path(cwd);
+
+  // 2. Through a symlinked folder (Windows may not allow creating one).
+  std::error_code ec;
+  fs::create_directory_symlink(dir / "real", dir / "link", ec);
+  if (ec) {
+    printf("  (skipping the symlink part: %s)\n", ec.message().c_str());
+    fs::remove_all(dir);
+    return;
+  }
+  fs::path linked = dir / "link" / "main.cpp";
+  assert(FS::SamePath(linked.string(), file.string()));
+  assert(FS::SamePath((dir / "link" / "new.cpp").string(), (dir / "real" / "new.cpp").string()));
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  EditorController controller;
+  controller.SetResources(res);
+  controller.SetExtensionRegistry(registry);
+  controller.OpenPath(lsp, hl, linked.string());
+  controller.OpenPath(lsp, hl, file.string());
+  controller.OpenPath(lsp, hl, (dir / "real" / "sub" / ".." / "main.cpp").string());
+  assert(controller.editors.size() == 1);
+  assert(controller.editors[0]->IsFile(file.string()));
+  controller.OpenPath(lsp, hl, (dir / "real" / "sub" / ".." / "other.cpp").string()); // a different file
+  assert(controller.editors.size() == 2);
+
+  controller.editors.clear();
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_same_file_one_tab);

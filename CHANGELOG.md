@@ -45,6 +45,7 @@ All notable changes to this project will be documented in this file.
 - Language servers get each file's own version number; one counter was shared by all of a server's files and restarted when any closed (#179).
 - Requests a language server sends the editor (progress, configuration, workspace folders...) get answers; they were ignored, and some servers wait on them (#181).
 - Format Document and Rename no longer open the completions popup, as if the edits had been typed (#182).
+- A file opened under two spellings of its path (through a symlink, or with `..`) gets one tab, not two that save over each other's changes; Go to Definition answers naming the file's real path no longer open a second tab. Rename edits to an open file go to its tab rather than to the file on disk (#183, closes #156).
 
 ### Changed
 - Hover is Ctrl+K Ctrl+I; Ctrl+I opened both hover and AI edit. Alt+Right accepts the next word of an AI suggestion or else goes forward, no longer both; Ctrl+Home moves the cursor to the top instead of only scrolling (#173).

@@ -195,7 +195,7 @@ void WireClaudeBridge(RedactorApp &app) {
             for (auto *leaf : app.windows[0]->dock.GetAllLeaves()) {
                 if (leaf->editor_index >= 0) {
                     if (Editor *ed = app.editor_controller.GetEditorAt(leaf->editor_index)) {
-                        if (ed->file_target.is_file && ed->file_target.filename == path) {
+                        if (ed->IsFile(path)) {
                             ed->Save();
                         }
                     }
