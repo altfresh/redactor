@@ -919,12 +919,38 @@ static void _AgentAttach(AgentView &view, AcpAttachment attachment)
   view.attachments.push_back(std::move(attachment));
 }
 
+// Images agents take, by file extension; null for anything else.
+static const char *_AgentImageType(const std::string &path)
+{
+  std::string ext = std::filesystem::path(path).extension().string();
+  for (char &c : ext) c = (char)tolower((unsigned char)c);
+  if (ext == ".png") return "image/png";
+  if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+  if (ext == ".gif") return "image/gif";
+  if (ext == ".webp") return "image/webp";
+  return nullptr;
+}
+
+// Bigger images aren't sent (the agents' own limit is about this).
+static constexpr size_t MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
 // A whole file as an attachment: the open editor's text if it has one (unsaved
-// changes included), else what's on disk; too big, and it goes as a link.
+// changes included), else what's on disk; too big, and it goes as a link. An
+// image goes as one.
 static AcpAttachment _AgentFileAttachment(RedactorApp &app, const std::string &path)
 {
   AcpAttachment attachment;
   attachment.path = _AgentAbsolute(path);
+  if (const char *mime = _AgentImageType(attachment.path)) {
+    std::error_code ec;
+    if (std::filesystem::file_size(attachment.path, ec) <= MAX_IMAGE_BYTES && !ec) {
+      if (auto bytes = FS::ReadRawFileString(attachment.path)) {
+        attachment.mime_type = mime;
+        attachment.data = std::move(*bytes);
+      }
+    }
+    return attachment;
+  }
   std::optional<std::string> text;
   if (Editor *ed = _AgentFindEditor(app, attachment.path)) {
     text = ed->buffer.GetRange(ed->buffer.GetWholeRange());
@@ -1227,6 +1253,25 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
       } else {
         this->prompt_input.focused = false;
       }
+      return true;
+    }
+  }
+
+  // Ctrl+V with an image (and no text) on the clipboard: attach the image.
+  if (key_down && event.key.key == SDLK_V && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) &&
+      !SDL_HasClipboardText()) {
+    for (const char *mime : {"image/png", "image/jpeg", "image/gif", "image/webp"}) {
+      if (!SDL_HasClipboardData(mime)) continue;
+      size_t size = 0;
+      void *bytes = SDL_GetClipboardData(mime, &size);
+      if (bytes && size > 0 && size <= MAX_IMAGE_BYTES) {
+        AcpAttachment image;
+        image.name = "Pasted image";
+        image.mime_type = mime;
+        image.data.assign((const char *)bytes, size);
+        this->attachments.push_back(std::move(image));
+      }
+      SDL_free(bytes);
       return true;
     }
   }
@@ -1577,8 +1622,15 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
       ui.SetPadding(6, 1);
       ui.SetColor(AGENT_CARD_BG);
-      std::string label = this->attachments[i].Label(agent.cwd);
-      if (this->attachments[i].text.empty()) label += "  (link)";
+      const AcpAttachment &attachment = this->attachments[i];
+      std::string label = attachment.Label(agent.cwd);
+      if (!attachment.data.empty()) {
+        std::string type = attachment.mime_type.substr(attachment.mime_type.find('/') + 1);
+        for (char &c : type) c = (char)toupper((unsigned char)c);
+        label += TempStringBuf::Fmt("  (%s, %zu KB)", type.c_str(), (attachment.data.size() + 1023) / 1024).data;
+      } else if (attachment.text.empty()) {
+        label += "  (link)";
+      }
       ui.BeginColumn();
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
         ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", label, width - 40), AGENT_LINK);

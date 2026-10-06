@@ -1,5 +1,6 @@
 #include "AcpClient.hpp"
 #include "Doctor/Doctor.hpp"
+#include "Basics/Base64.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include <algorithm>
@@ -165,8 +166,9 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
 
     cJSON *caps = cJSON_GetObjectItemCaseSensitive(msg.params, "agentCapabilities");
     this->can_load_sessions = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(caps, "loadSession"));
-    this->can_embed_context = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
-      cJSON_GetObjectItemCaseSensitive(caps, "promptCapabilities"), "embeddedContext"));
+    cJSON *prompt_caps = cJSON_GetObjectItemCaseSensitive(caps, "promptCapabilities");
+    this->can_embed_context = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(prompt_caps, "embeddedContext"));
+    this->can_send_images = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(prompt_caps, "image"));
     cJSON *session_caps = cJSON_GetObjectItemCaseSensitive(caps, "sessionCapabilities");
     this->can_list_sessions = cJSON_GetObjectItemCaseSensitive(session_caps, "list") != nullptr;
 
@@ -658,6 +660,16 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
         writer.Key("text").String(text);
       writer.EndObject();
       for (const auto &attachment : attachments) {
+        if (!attachment.data.empty()) {
+          if (!this->can_send_images) continue; // noted in the transcript below
+          writer.BeginObject();
+            writer.Key("type").String("image");
+            writer.Key("mimeType").String(attachment.mime_type);
+            writer.Key("data").String(Base64::Encode({(const U8 *)attachment.data.data(), attachment.data.size()}));
+            if (!attachment.path.empty()) writer.Key("uri").String("file://" + attachment.path);
+          writer.EndObject();
+          continue;
+        }
         std::string uri = "file://" + attachment.path;
         if (attachment.first_line > 0) {
           uri += "#L" + std::to_string(attachment.first_line);
@@ -683,6 +695,13 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
   writer.EndObject();
   this->rpc->Send(JsonRpcMsg::Kind::REQUEST, "session/prompt", writer);
   this->context_notes.clear();
+  if (!this->can_send_images) {
+    for (const auto &attachment : attachments) {
+      if (!attachment.data.empty()) {
+        this->AddNotice("Not sent: " + attachment.Label(this->cwd) + " (this agent doesn't take images)");
+      }
+    }
+  }
   this->state = AcpState::PROMPTING;
   this->revision++;
 }
@@ -911,6 +930,7 @@ auto AcpClient::LoadSession(const std::string &id) -> bool
 
 auto AcpAttachment::Label(const std::string &cwd) const -> std::string
 {
+  if (this->path.empty()) return this->name;
   std::string label = this->path;
   if (label.size() > cwd.size() + 1 && label.compare(0, cwd.size(), cwd) == 0 &&
       (label[cwd.size()] == '/' || label[cwd.size()] == '\\')) {

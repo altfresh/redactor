@@ -132,6 +132,11 @@ struct AcpAttachment
   int first_line = 0; // 1-based; 0: the whole file
   int last_line = 0;
   std::string text;   // the content to embed (the editor's, unsaved changes included); empty: send a link
+  // An image: its bytes and type ("image/png"...), sent as an image block.
+  // A pasted one has no path, only a name.
+  std::string mime_type;
+  std::string data;
+  std::string name;
 
   // "main.cpp:10-20", relative to `cwd` when inside it.
   auto Label(const std::string &cwd) const -> std::string;
@@ -180,6 +185,7 @@ struct AcpClient
   bool can_list_sessions = false;
   bool can_load_sessions = false;
   bool can_embed_context = false; // promptCapabilities.embeddedContext: file contents can go in the prompt
+  bool can_send_images = false;   // promptCapabilities.image
   std::vector<AcpSessionInfo> sessions;
   bool sessions_loading = false; // session/list in flight
 
