@@ -2368,7 +2368,7 @@ void RedactorWindow::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
     bool applied_to_open = false;
     for (size_t i = 0; i < this->app->editor_controller.editors.size(); i++) {
       auto *ed = this->app->editor_controller.editors[i].get();
-      if (ed && ed->file_target.filename == path) {
+      if (ed && ed->IsFile(path)) {
         ed->ApplyTextEdits(edits);
         applied_to_open = true;
         break;
@@ -2452,7 +2452,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
         this->search_view.query_input.cursor = this->search_view.query_input.buf.size();
         for (const auto &ref : refs) {
           std::string line_snippet;
-          if (ref.path == ed->file_target.filename) {
+          if (ed->IsFile(ref.path)) {
             if (ref.line >= 0 && ref.line < (I64)ed->buffer.lines.size()) {
               line_snippet = ed->buffer.lines[ref.line].data;
             }
@@ -3136,7 +3136,7 @@ void RedactorWindow::GoToSymbol(const LspSymbol &symbol)
   if (symbol.path.empty()) return;
   this->PushNavLocation();
   auto *ed = this->GetEditor();
-  if (!ed || ed->file_target.filename != symbol.path) {
+  if (!ed || !ed->IsFile(symbol.path)) {
     TryOpenFile(*this, symbol.path);
     ed = this->GetEditor();
   }

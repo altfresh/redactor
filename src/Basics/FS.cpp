@@ -14,6 +14,20 @@ auto ResolveVirtualPath(std::filesystem::path path) -> std::string
   return std::filesystem::canonical(path).string();
 }
 
+bool SamePath(std::string_view a, std::string_view b)
+{
+  if (a == b) return true;
+  if (a.empty() || b.empty()) return false;
+  auto resolve = [](std::string_view path) {
+    std::error_code ec;
+    std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+    if (ec) return std::filesystem::path(path).lexically_normal();
+    std::filesystem::path resolved = std::filesystem::weakly_canonical(absolute, ec);
+    return ec ? absolute.lexically_normal() : resolved;
+  };
+  return resolve(a) == resolve(b);
+}
+
 bool IsDir(std::string_view path)
 {
   std::error_code ec;

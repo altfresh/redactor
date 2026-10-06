@@ -190,6 +190,10 @@ struct Editor
   static constexpr int FORMAT_ON_SAVE_TIMEOUT_MS = 750;
 
   LspClient *GetLSP();
+  // Whether this editor has the file `path` open, however it's spelled
+  // (FS::SamePath): a language server or the file tree may name it
+  // differently than the tab was opened with.
+  bool IsFile(std::string_view path) const;
 
   void Focus();
   void AckFocus();

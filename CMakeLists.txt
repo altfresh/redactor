@@ -571,6 +571,7 @@ add_executable(unit_tests
   src/LSP/LspService.cpp
   src/Acp/AcpClient.cpp
   src/Redactor/CrashRecovery.cpp
+  src/Redactor/EditorController.cpp
   src/Redactor/SearchView.cpp
   src/Redactor/ClaudeBridge.cpp
   src/Redactor/RedactorServer.cpp

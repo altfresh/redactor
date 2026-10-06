@@ -1452,6 +1452,11 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
   return false;
 }
 
+bool Editor::IsFile(std::string_view path) const
+{
+  return this->file_target.is_file && FS::SamePath(this->file_target.filename, path);
+}
+
 LspClient *Editor::GetLSP()
 {
   if (this->file_target.is_file) {
