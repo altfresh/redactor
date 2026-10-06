@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -54,6 +55,12 @@ struct ResPackFile
   // SDL_ttf re-rasterize and re-upload every glyph on screen, twice per frame.
   TTF_Font *font;
   TTF_Font *layout_font;
+
+  // For the glyphs the font doesn't have, tried in order (see FontFallback.hpp).
+  // Each handle above has its own copies, at its size and style.
+  std::vector<std::string_view> fallback_paths;
+  std::vector<TTF_Font *> fallbacks;
+  std::vector<TTF_Font *> layout_fallbacks;
 };
 
 struct ResourcePack
@@ -108,7 +115,9 @@ struct ResLoader
 
   void AddImage(std::string_view id, std::string_view path);
   void AddSubImage(std::string_view id, std::string_view ref_id, Rect clip_rect);
-  void AddFont(std::string_view id, std::string_view path, F32 size, U32 style = TTF_STYLE_NORMAL);
+  // `fallbacks`: font files for the characters this one lacks, in order.
+  void AddFont(std::string_view id, std::string_view path, F32 size, U32 style = TTF_STYLE_NORMAL,
+               const std::vector<std::string> &fallbacks = {});
 
   void Load(SDL_Renderer *renderer);
 };

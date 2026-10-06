@@ -122,6 +122,26 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
   result.font_code = font_code.u.s;
   free(font_code.u.s);
 
+  for (auto [key, out] : {std::pair{"font_ui_bold", &result.font_ui_bold}, std::pair{"font_ui_italic", &result.font_ui_italic}}) {
+    toml_value_t face = toml_table_string(toml, key);
+    if (face.ok) {
+      *out = face.u.s;
+      free(face.u.s);
+    }
+  }
+
+  if (toml_array_t *font_fallback = toml_table_array(toml, "font_fallback")) {
+    I64 len = toml_array_len(font_fallback);
+    for (I64 i = 0; i < len; i++) {
+      toml_value_t path = toml_array_string(font_fallback, i);
+      if (!path.ok) {
+        return "expected string in font_fallback";
+      }
+      result.font_fallback.push_back(path.u.s);
+      free(path.u.s);
+    }
+  }
+
   toml_value_t vim_mode_val = toml_table_bool(toml, "vim_mode");
   if (vim_mode_val.ok) {
     result.vim_mode = vim_mode_val.u.b;
@@ -269,6 +289,17 @@ auto Config::GetHighlightScopes() -> HighlightScopes
   return result;
 }
 
+// A TOML basic string: quoted, with quotes and backslashes (Windows paths) escaped.
+static auto _TomlString(std::string_view text) -> std::string
+{
+  std::string out = "\"";
+  for (char c : text) {
+    if (c == '"' || c == '\\') out += '\\';
+    out += c;
+  }
+  return out + "\"";
+}
+
 auto Config::Save(std::string_view path) const -> bool
 {
   std::string toml;
@@ -292,6 +323,15 @@ auto Config::Save(std::string_view path) const -> bool
   }
   toml += "font_ui = \"" + font_ui + "\"\n";
   toml += "font_code = \"" + font_code + "\"\n";
+  if (!font_ui_bold.empty()) toml += "font_ui_bold = " + _TomlString(font_ui_bold) + "\n";
+  if (!font_ui_italic.empty()) toml += "font_ui_italic = " + _TomlString(font_ui_italic) + "\n";
+  if (!font_fallback.empty()) {
+    toml += "font_fallback = [";
+    for (size_t i = 0; i < font_fallback.size(); i++) {
+      toml += (i ? ", " : "") + _TomlString(font_fallback[i]);
+    }
+    toml += "]\n";
+  }
   toml += "vim_mode = " + std::string(vim_mode ? "true" : "false") + "\n\n";
 
   if (!enabled_contexts.empty()) {
