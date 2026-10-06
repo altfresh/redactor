@@ -602,7 +602,42 @@ void test_acp_prompt_attachments()
   assert(client.entries.back().text.find("Attached: src/a.py:3-5 big.log") != std::string::npos);
 }
 
+void test_acp_image_attachments()
+{
+  AcpAttachment image;
+  image.name = "Pasted image";
+  image.mime_type = "image/png";
+  image.data = std::string("\x89PNG\r\n", 6);
+  assert(image.Label("/work") == "Pasted image");
+
+  for (bool takes_images : {true, false}) {
+    AcpClient client({}, "/work");
+    auto sent = _AcpDrainSent(client);
+    _AcpFree(sent);
+    _AcpFeed(client, std::string(R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,
+      "agentCapabilities":{"promptCapabilities":{"image":)") + (takes_images ? "true" : "false") + "}}}}");
+    assert(client.can_send_images == takes_images);
+    _AcpFree(sent = _AcpDrainSent(client));
+    _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+    assert(client.SendPrompt("What is this?", {image}));
+    sent = _AcpDrainSent(client);
+    cJSON *prompt = cJSON_GetObjectItemCaseSensitive(_AcpParams(sent[0]), "prompt");
+    if (takes_images) {
+      assert(cJSON_GetArraySize(prompt) == 2);
+      cJSON *block = cJSON_GetArrayItem(prompt, 1);
+      assert(_AcpStr(block, "type") == "image" && _AcpStr(block, "mimeType") == "image/png");
+      assert(_AcpStr(block, "data") == "iVBORw0K"); // base64 of the bytes
+    } else {
+      // Left out, and the transcript says so.
+      assert(cJSON_GetArraySize(prompt) == 1);
+      assert(client.entries.back().kind == AcpEntryKind::NOTICE);
+    }
+    _AcpFree(sent);
+  }
+}
+
 REGISTER_TEST(test_acp_client_session);
+REGISTER_TEST(test_acp_image_attachments);
 REGISTER_TEST(test_acp_prompt_attachments);
 REGISTER_TEST(test_acp_tool_command);
 REGISTER_TEST(test_acp_client_sessions);
