@@ -456,3 +456,81 @@ void test_lsp_save_notifies_server()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_lsp_save_notifies_server);
+
+// The uses of the symbol under the cursor: asked for once the cursor has
+// rested, kept while it moves within one of them, gone when it leaves or
+// the text changes.
+void test_lsp_symbol_highlights_follow_cursor()
+{
+  fs::path dir = fs::temp_directory_path() / "redactor lsp symbol highlights";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "a.hl";
+  std::ofstream(file, std::ios::binary) << "int foo = 1;\nint bar = foo + foo;\n";
+
+  LspLaunch launch;
+  launch.name = "hl";
+  launch.lang_ids = {{".hl", "hl"}};
+  LspService service({launch});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  {
+    Editor ed(service, hl, res, registry, file.string());
+    LspClient *client = service.GetClient(file.string());
+    assert(client);
+    _Reply(*client, 1, "{\"capabilities\":{\"documentHighlightProvider\":true}}");
+    client->Update();
+    _SentMethods(*client);
+    auto asked = [&] { return _Has(_SentMethods(*client), "textDocument/documentHighlight"); };
+
+    // 1. Not until the cursor has rested.
+    ed.cursor_a = ed.cursor_b = {1, 11}; // in the first foo on line 1
+    ed.UpdateSymbolHighlights(10000);
+    ed.UpdateSymbolHighlights(10000 + Editor::highlight_delay_ms - 1);
+    assert(!asked());
+    UZ id = client->json_rpc.NextId();
+    ed.UpdateSymbolHighlights(10000 + Editor::highlight_delay_ms);
+    assert(asked());
+    ed.UpdateSymbolHighlights(10000 + 2 * Editor::highlight_delay_ms);
+    assert(!asked()); // once per resting place
+    _Reply(*client, id, "[{\"range\":{\"start\":{\"line\":0,\"character\":4},\"end\":{\"line\":0,\"character\":7}},\"kind\":3},"
+                        "{\"range\":{\"start\":{\"line\":1,\"character\":10},\"end\":{\"line\":1,\"character\":13}},\"kind\":2},"
+                        "{\"range\":{\"start\":{\"line\":1,\"character\":16},\"end\":{\"line\":1,\"character\":19}},\"kind\":2}]");
+    client->Update();
+    assert(ed.lsp_highlights.size() == 3);
+
+    // 2. Moving within one: kept (and asked again there once it rests).
+    ed.cursor_a = ed.cursor_b = {1, 17};
+    ed.UpdateSymbolHighlights(20000);
+    assert(ed.lsp_highlights.size() == 3);
+    ed.UpdateSymbolHighlights(20000 + Editor::highlight_delay_ms);
+    assert(asked());
+
+    // 3. Leaving them: gone at once.
+    ed.cursor_a = ed.cursor_b = {1, 2};
+    ed.UpdateSymbolHighlights(30000);
+    assert(ed.lsp_highlights.empty());
+
+    // 4. An answer about text that has changed since isn't shown, and an
+    // edit clears what is.
+    ed.cursor_a = ed.cursor_b = {1, 11};
+    UZ stale = client->json_rpc.NextId();
+    ed.UpdateSymbolHighlights(40000);
+    ed.UpdateSymbolHighlights(40000 + Editor::highlight_delay_ms);
+    ed.cursor_a = ed.cursor_b = {1, 0};
+    ed.Insert(" ");
+    _Reply(*client, stale, "[{\"range\":{\"start\":{\"line\":1,\"character\":10},\"end\":{\"line\":1,\"character\":13}}}]");
+    client->Update();
+    assert(ed.lsp_highlights.empty());
+
+    // 5. A selection: none.
+    ed.lsp_highlights = {LspHighlight{}};
+    ed.cursor_a = {1, 0};
+    ed.cursor_b = {1, 3};
+    ed.UpdateSymbolHighlights(50000);
+    assert(ed.lsp_highlights.empty());
+  }
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_symbol_highlights_follow_cursor);
