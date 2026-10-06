@@ -264,6 +264,22 @@ struct Editor
   // request is then cancelled) or no running server to ask.
   bool FormatNow(int timeout_ms);
   void RequestSignatureHelp(std::string_view trigger_char = "");
+
+  // Other uses of the symbol under the cursor (documentHighlight), drawn
+  // behind the text. Asked for once the cursor has rested on a new spot
+  // for highlight_delay_ms; they stay while it moves within one of them,
+  // and go with any edit or when it leaves.
+  static constexpr U64 highlight_delay_ms = 250;
+  std::vector<LspHighlight> lsp_highlights;
+  // Called every frame the editor is drawn; `now` in milliseconds.
+  void UpdateSymbolHighlights(U64 now);
+  struct
+  {
+    BufferCurs cursor = {-1, -1};
+    U64 revision = 0;
+    U64 since = 0;      // when the cursor or text last changed
+    bool asked = false; // about this cursor and text
+  } highlight_state;
   void ApplyTextEdits(std::vector<LspTextEdit> edits);
   void AcceptCompletion(int index);
   bool ExecuteExtensionCommand(std::string_view cmd);

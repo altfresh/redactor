@@ -484,6 +484,9 @@ void Config::SetTheme(std::string_view name)
     colorscheme["editor.background"]          = 0xF5F5F5FF;
     colorscheme["editor.current_line"]        = 0xEAEAEAFF;
     colorscheme["editor.line_highlight"]      = 0xBBDDFFFF;
+    // Uses of the symbol under the cursor; writes to it.
+    colorscheme["editor.symbol_highlight"]       = 0x0000001A;
+    colorscheme["editor.symbol_highlight.write"] = 0xCC660033;
   } else {
     colorscheme["ui.text"]             = 0xFFFFFFFF;
     colorscheme["ui.background"]       = 0x333333FF;
@@ -523,6 +526,8 @@ void Config::SetTheme(std::string_view name)
     colorscheme["editor.background"]          = 0x222222FF;
     colorscheme["editor.current_line"]        = 0x333333FF;
     colorscheme["editor.line_highlight"]      = 0x4C6AD4FF;
+    colorscheme["editor.symbol_highlight"]       = 0xFFFFFF26;
+    colorscheme["editor.symbol_highlight.write"] = 0xFFAA5540;
   }
 }
 

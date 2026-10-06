@@ -212,6 +212,24 @@ struct LspClientMsgReqSignatureHelp
   bool is_retrigger = false;
 };
 
+struct LspClientMsgReqDocumentHighlight
+{
+  std::string_view text_document_uri;
+  I64 cursor_line;
+  I64 cursor_column;
+};
+
+// One range of a documentHighlight answer: a use of the symbol asked about.
+struct LspHighlight
+{
+  enum class Kind { TEXT = 1, READ = 2, WRITE = 3 };
+  I64 start_line = 0;
+  I64 start_col = 0;
+  I64 end_line = 0;
+  I64 end_col = 0;
+  Kind kind = Kind::TEXT;
+};
+
 struct LspClientMsgReqDocumentSymbol
 {
   std::string_view text_document_uri;
@@ -333,6 +351,8 @@ struct LspClient
   // and with the saved text.
   bool wants_save = false;
   bool wants_save_text = false;
+  // Whether it answers documentHighlight (documentHighlightProvider).
+  bool can_highlight = false;
 
   std::string name;        // the server's, for showing (LspLaunch::label)
   std::string root;        // the project folder it was started for; empty: none
@@ -379,6 +399,8 @@ struct LspClient
                     LspOnResult<std::optional<LspHoverInfo>> on_result) -> UZ;
   auto SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg, const void *owner,
                             LspOnResult<std::optional<LspSignatureHelp>> on_result) -> UZ;
+  auto SendReqDocumentHighlight(const LspClientMsgReqDocumentHighlight &msg, const void *owner,
+                                LspOnResult<std::vector<LspHighlight>> on_result) -> UZ;
   auto SendReqDocumentSymbol(const LspClientMsgReqDocumentSymbol &msg, const void *owner,
                              LspOnResult<std::vector<LspSymbol>> on_result) -> UZ;
   auto SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg, const void *owner,

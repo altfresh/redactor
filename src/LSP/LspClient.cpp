@@ -598,6 +598,8 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     cJSON *save = cJSON_GetObjectItem(cJSON_GetObjectItem(capabilities, "textDocumentSync"), "save");
     client.wants_save = cJSON_IsTrue(save) || cJSON_IsObject(save);
     client.wants_save_text = cJSON_IsTrue(cJSON_GetObjectItem(save, "includeText"));
+    cJSON *highlight = cJSON_GetObjectItem(capabilities, "documentHighlightProvider");
+    client.can_highlight = cJSON_IsTrue(highlight) || cJSON_IsObject(highlight);
     JsonWriter writer;
     client.json_rpc.SendNow(JsonRpcMsg::Kind::NOTIFICATION, "initialized", writer);
     client.json_rpc.Unlock();
@@ -918,6 +920,28 @@ static std::optional<LspHoverInfo> _ParseHover(cJSON *result)
   }
   _LSPAt().Info("LSP hover resolved: %s", hover_str.c_str());
   return h;
+}
+
+// DocumentHighlight[]: { range, kind? }.
+static std::vector<LspHighlight> _ParseDocumentHighlights(cJSON *result)
+{
+  std::vector<LspHighlight> highlights;
+  if (!cJSON_IsArray(result)) return highlights;
+  for (cJSON *it = result->child; it; it = it->next) {
+    LspTextEdit range = _ParseTextEdit(it); // just its range
+    if (!cJSON_IsObject(cJSON_GetObjectItem(it, "range"))) continue;
+    LspHighlight highlight;
+    highlight.start_line = range.start_line;
+    highlight.start_col = range.start_col;
+    highlight.end_line = range.end_line;
+    highlight.end_col = range.end_col;
+    cJSON *kind = cJSON_GetObjectItem(it, "kind");
+    if (cJSON_IsNumber(kind) && kind->valueint >= 1 && kind->valueint <= 3) {
+      highlight.kind = (LspHighlight::Kind)kind->valueint;
+    }
+    highlights.push_back(highlight);
+  }
+  return highlights;
 }
 
 // MarkupContent or a plain string.
@@ -1380,6 +1404,18 @@ auto LspClient::SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg, co
     [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseSignatureHelp(result)); });
 }
 
+auto LspClient::SendReqDocumentHighlight(const LspClientMsgReqDocumentHighlight &msg, const void *owner,
+                                         LspOnResult<std::vector<LspHighlight>> on_result) -> UZ
+{
+  JsonWriter writer;
+  writer.BeginObject();
+    _WritePosition(*this, writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+  writer.EndObject();
+
+  return this->Request("textDocument/documentHighlight", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) { on_result(_ParseDocumentHighlights(result)); });
+}
+
 auto LspClient::SendReqDocumentSymbol(const LspClientMsgReqDocumentSymbol &msg, const void *owner,
                                       LspOnResult<std::vector<LspSymbol>> on_result) -> UZ
 {
@@ -1509,6 +1545,9 @@ LspClient::LspClient(const std::vector<std::string> &args, const std::string &ro
           writer.Key("linkSupport").Bool(true);
         writer.EndObject();
         writer.Key("references").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+        writer.EndObject();
+        writer.Key("documentHighlight").BeginObject();
           writer.Key("dynamicRegistration").Bool(false);
         writer.EndObject();
         writer.Key("codeAction").BeginObject();

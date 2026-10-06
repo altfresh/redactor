@@ -173,6 +173,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .matching_bracket_a = mb_a,
     .matching_bracket_b = mb_b,
     .diagnostics = lsp ? &lsp->diagnostics : nullptr,
+    .symbol_highlights = &editor.lsp_highlights,
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
     .breakpoints = &editor.breakpoints,
@@ -1856,6 +1857,7 @@ void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
     this->table_view->Draw(this->rect, gfx, resources);
   } else {
     this->UpdateGutterDiff();
+    this->UpdateSymbolHighlights(SDL_GetTicks());
     view.scroll += (target_scroll - view.scroll) / 2.0f;
     view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
@@ -2526,6 +2528,47 @@ void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
   enable_completions = false;
   lsp_completions.clear();
   _EdFocusCursor(*this);
+}
+
+void Editor::UpdateSymbolHighlights(U64 now)
+{
+  auto &state = this->highlight_state;
+  LspClient *lsp_client = this->GetLSP();
+  // Only for a plain cursor in a file the server reads.
+  bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_highlight &&
+                this->file_target.is_file && !this->is_diff && Buffer::CursorsEqual(cursor_a, cursor_b) &&
+                this->extra_cursors.empty();
+  if (!wanted) {
+    this->lsp_highlights.clear();
+    state.asked = false;
+    return;
+  }
+
+  if (!Buffer::CursorsEqual(cursor_a, state.cursor) || buffer.revision != state.revision) {
+    bool edited = buffer.revision != state.revision;
+    bool on_one = std::any_of(lsp_highlights.begin(), lsp_highlights.end(), [&](const LspHighlight &h) {
+      BufferCurs from = {(int)h.start_line, (int)h.start_col}, to = {(int)h.end_line, (int)h.end_col};
+      return from <= cursor_a && cursor_a <= to;
+    });
+    if (edited || !on_one) this->lsp_highlights.clear();
+    state.cursor = cursor_a;
+    state.revision = buffer.revision;
+    state.since = now;
+    state.asked = false;
+  }
+
+  if (!state.asked && now - state.since >= highlight_delay_ms) {
+    state.asked = true;
+    // A newer request supersedes this one (same owner), so an answer is
+    // always about where the cursor last rested.
+    lsp_client->SendReqDocumentHighlight({
+      .text_document_uri = file_target.filename,
+      .cursor_line = cursor_a.line,
+      .cursor_column = cursor_a.column,
+    }, this, [this, revision = buffer.revision](std::vector<LspHighlight> highlights) {
+      if (buffer.revision == revision) this->lsp_highlights = std::move(highlights);
+    });
+  }
 }
 
 void Editor::RequestSignatureHelp(std::string_view trigger_char)

@@ -835,6 +835,26 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   // -- Text area clip (excludes gutter so text doesn't overlap line numbers) --
   gfx.BeginClip(draw_info.text_view_box);
 
+  // Uses of the symbol under the cursor, before the text so it draws over
+  // them; writes (assignments) in their own color.
+  if (this->symbol_highlights && !this->symbol_highlights->empty()) {
+    auto style_symbol = this->hl.GetOr(this->hl.Map("editor.symbol_highlight"), { 0xFFFFFF26 });
+    auto style_symbol_write = this->hl.GetOr(this->hl.Map("editor.symbol_highlight.write"), { 0xFFAA5540 });
+    for (const LspHighlight &h : *this->symbol_highlights) {
+      // A symbol's name is on one line.
+      if (h.start_line != h.end_line || h.end_col <= h.start_col) continue;
+      I32 l = (I32)h.start_line;
+      if (l < 0 || l >= (I32)buffer.lines.size() || IsLineFolded(*this, l)) continue;
+      if (!word_wrap && (l < draw_info.line_from || l > draw_info.line_to)) continue;
+      Rect from = CursorRect(res, {l, (I32)h.start_col});
+      Rect to = CursorRect(res, {l, (I32)h.end_col});
+      if (from.y != to.y) continue; // wrapped onto two rows
+      if (from.y + from.h < view_box.y || from.y > view_box.y + view_box.h) continue;
+      Rgba color = h.kind == LspHighlight::Kind::WRITE ? style_symbol_write.color : style_symbol.color;
+      gfx.AddRect(color, {from.x, from.y, to.x - from.x, from.h});
+    }
+  }
+
   if (!word_wrap) {
     // Selection highlights — skip hidden lines
     I32 vr = 0;

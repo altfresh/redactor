@@ -117,6 +117,8 @@ struct TextViewInfo
 
   // LSP Diagnostics Underlines
   const std::vector<struct LspDiagnostic> *diagnostics = nullptr;
+  // Uses of the symbol under the cursor (documentHighlight), behind the text
+  const std::vector<struct LspHighlight> *symbol_highlights = nullptr;
 
   // Multi-cursor support
   const std::vector<CursorPair> *extra_cursors = nullptr;

@@ -1398,3 +1398,67 @@ void test_lsp_did_save()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_lsp_did_save);
+
+// ---- documentHighlight: asked only of servers that answer it; ranges
+// come back in the editor's columns, with their kind.
+
+void test_lsp_document_highlight()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp document highlight";
+  fs::create_directories(dir);
+  std::string path = (dir / "a.cpp").string();
+  const char *text = "\xF0\x9F\x98\x80 foo = foo;"; // 😀 foo = foo;
+  std::ofstream(path, std::ios::binary) << text;
+
+  {
+    LspClient client({});
+    auto sent = _LspDrainSent(client);
+    cJSON *capability = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(
+      cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "textDocument"), "documentHighlight");
+    assert(cJSON_IsObject(capability));
+    _LspFree(sent);
+    _LspAnswer(client, 1, "{\"capabilities\":{}}");
+    assert(!client.can_highlight);
+  }
+
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{\"capabilities\":{\"documentHighlightProvider\":true}}");
+  assert(client.can_highlight);
+  client.SendOpenFile({.path = path, .file = text});
+
+  std::optional<std::vector<LspHighlight>> highlights;
+  UZ id = client.SendReqDocumentHighlight({.text_document_uri = path, .cursor_line = 0, .cursor_column = 3}, nullptr,
+    [&highlights](std::vector<LspHighlight> got) { highlights = std::move(got); });
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *request = _LspSentMethod(sent, "textDocument/documentHighlight");
+    assert(request);
+    assert(_LspCharacter(cJSON_GetObjectItem(cJSON_GetObjectItem(request, "params"), "position")) == 4);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, id, "[{\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}},\"kind\":3},"
+                         "{\"range\":{\"start\":{\"line\":0,\"character\":9},\"end\":{\"line\":0,\"character\":12}},\"kind\":2},"
+                         "{\"range\":{\"start\":{\"line\":0,\"character\":9},\"end\":{\"line\":0,\"character\":12}}},"
+                         "{\"kind\":1}]");
+  assert(highlights && highlights->size() == 3); // the one without a range dropped
+  assert((*highlights)[0].start_col == 2 && (*highlights)[0].end_col == 5); // foo, after 😀
+  assert((*highlights)[0].kind == LspHighlight::Kind::WRITE);
+  assert((*highlights)[1].kind == LspHighlight::Kind::READ && (*highlights)[1].start_col == 8);
+  assert((*highlights)[2].kind == LspHighlight::Kind::TEXT); // no kind: text
+
+  highlights.reset();
+  UZ none = client.SendReqDocumentHighlight({.text_document_uri = path, .cursor_line = 0, .cursor_column = 0}, nullptr,
+    [&highlights](std::vector<LspHighlight> got) { highlights = std::move(got); });
+  _LspAnswer(client, none, "null");
+  assert(highlights && highlights->empty());
+
+  auto sent = _LspDrainSent(client);
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_document_highlight);
