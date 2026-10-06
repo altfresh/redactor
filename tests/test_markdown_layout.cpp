@@ -147,6 +147,23 @@ void test_markdown_fence_language()
   assert(TreeSitter::FindLanguageForFence("markdown-inline") == L::NONE);
 }
 
+// Plain text escaped reads back as itself: no styles, links or blocks, with
+// its line breaks.
+void test_markdown_escape()
+{
+  std::string plain = "# not a heading *nor* _this_ [x](y) `z` <b> 1. item\n- dash \\ end";
+  MdDoc doc = MdParse(MdEscape(plain));
+  assert(doc.blocks.size() == 1 && doc.blocks[0].kind == MdBlockKind::PARAGRAPH);
+  std::string text;
+  for (const MdRun &run : doc.blocks[0].runs) {
+    assert(run.style == MD_PLAIN && run.link < 0);
+    text += run.text;
+  }
+  assert(text == plain);
+  assert(MdEscape("trailing\n") == "trailing"); // no break after the last line
+}
+
+REGISTER_TEST(test_markdown_escape);
 REGISTER_TEST(test_markdown_parse);
 REGISTER_TEST(test_markdown_fence_language);
 REGISTER_TEST(test_markdown_code_origin);

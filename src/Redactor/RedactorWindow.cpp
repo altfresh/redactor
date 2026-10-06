@@ -2299,8 +2299,15 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
                              event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || 
                              event.type == SDL_EVENT_MOUSE_BUTTON_UP || 
                              event.type == SDL_EVENT_MOUSE_WHEEL);
-      if (is_mouse_event) {
-        SDL_FPoint mp = {(F32)this->focus.mouse_x, (F32)this->focus.mouse_y};
+      // The hover popup keeps its clicks and its wheel (it scrolls) from the
+      // text under it.
+      SDL_FPoint mouse = {(F32)this->focus.mouse_x, (F32)this->focus.mouse_y};
+      bool over_popup = is_mouse_event && event.type != SDL_EVENT_MOUSE_MOTION && this->hover_popup_rect.w > 0 &&
+                        SDL_PointInRectFloat(&mouse, &this->hover_popup_rect);
+      if (over_popup) {
+        // the popup's
+      } else if (is_mouse_event) {
+        SDL_FPoint mp = mouse;
         for (auto *leaf : this->dock.GetAllLeaves()) {
           if (leaf->editor_index >= 0) {
             auto *ed = this->app->editor_controller.GetEditorAt(leaf->editor_index);

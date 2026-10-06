@@ -220,7 +220,7 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
 
   window.agent_view.wrap_cache.clear();
   window.agent_view.whole_file_stats.clear();
-  window.agent_view.md_cache.clear();
+  window.agent_view.markdown.cache.clear();
   window.agent_view.expanded.clear();
   window.agent_view.follow = true;
   window.agent_view.open_picker = AgentView::PICKER_NONE;
@@ -333,66 +333,6 @@ static void _AgentOpenLocation(RedactorWindow &window, const AcpLocation &locati
   }
 }
 
-static constexpr Rgba AGENT_CODE       = 0xE6C07BFF;
-static constexpr Rgba AGENT_CODE_BG    = 0x262626FF;
-static constexpr Rgba AGENT_HEADING    = 0xFFFFFFFF;
-
-static const char *_AgentFontFor(U8 style)
-{
-  if (style & MD_CODE) return "font.ui.code";
-  if (style & MD_BOLD) return "font.ui.bold";
-  if (style & MD_ITALIC) return "font.ui.italic";
-  return "font.ui";
-}
-
-static F32 _AgentTextWidth(TTF_Font *font, std::string_view text)
-{
-  int w = 0;
-  if (font && !text.empty()) TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
-  return (F32)w;
-}
-
-// How wide `text` is in layout units. Layout fonts have a fixed size and
-// drawing uses the same face scaled up, but glyph advances are whole pixels,
-// so drawn text can come out a little wider than scale * its layout width (a
-// monospace run by several pixels). Laying out by the wider of the two keeps
-// the next segment from being drawn over it.
-static F32 _AgentMeasure(AgentView &view, UiBuilder &ui, F32 scale, U8 style, std::string_view text)
-{
-  std::string key;
-  key.reserve(text.size() + 1);
-  key += (char)(style & (MD_CODE | MD_BOLD | MD_ITALIC)); // the font is all that matters
-  key += text;
-  auto it = view.measure_cache.find(key);
-  if (it != view.measure_cache.end()) return it->second;
-
-  const char *font_id = _AgentFontFor(style);
-  F32 w = _AgentTextWidth(ui.res->GetFont(font_id), text);
-  FontPhase phase = ui.res->font_phase;
-  ui.res->SetFontPhase(FontPhase::RENDER);
-  F32 drawn = _AgentTextWidth(ui.res->GetFont(font_id), text);
-  ui.res->SetFontPhase(phase);
-  if (scale > 0) w = Math::Max(w, drawn / scale);
-
-  if (view.measure_cache.size() > 50000) view.measure_cache.clear();
-  view.measure_cache.emplace(std::move(key), w);
-  return w;
-}
-
-// How wide the UI builder makes a text element: its layout font's width.
-static F32 _AgentElementWidth(AgentView &view, UiBuilder &ui, U8 style, std::string_view text)
-{
-  std::string key;
-  key.reserve(text.size() + 1);
-  key += (char)(0x80 | (style & (MD_CODE | MD_BOLD | MD_ITALIC)));
-  key += text;
-  auto it = view.measure_cache.find(key);
-  if (it != view.measure_cache.end()) return it->second;
-  F32 w = _AgentTextWidth(ui.res->GetFont(_AgentFontFor(style)), text);
-  view.measure_cache.emplace(std::move(key), w);
-  return w;
-}
-
 // Opens a link from a reply: web addresses in the browser, file paths (with
 // an optional :line, :line:col or #Lline) in the editor.
 static void _AgentOpenLink(RedactorWindow &window, const AcpClient &agent, std::string href)
@@ -427,175 +367,24 @@ static void _AgentOpenLink(RedactorWindow &window, const AcpClient &agent, std::
   _AgentOpenLocation(window, {path.lexically_normal().string(), line});
 }
 
-// One parser per language, made the first time a reply has a block in it.
-static std::unordered_map<int, Box<TreeSitter>> s_agent_highlighters;
-
-static std::vector<std::vector<AgentView::MarkdownCache::CodeRun>> _AgentHighlightCode(
-  const HighlightScopes &hl, const std::string &lang, const std::vector<std::string> &lines)
-{
-  TreeSitter::Language language = TreeSitter::FindLanguageForFence(lang);
-  if (language == TreeSitter::Language::NONE) return {};
-  Box<TreeSitter> &ts = s_agent_highlighters[(int)language];
-  if (!ts) ts = Box<TreeSitter>::Make(language);
-
-  std::string text;
-  for (size_t i = 0; i < lines.size(); i++) {
-    if (i > 0) text += '\n';
-    text += lines[i];
-  }
-  Buffer buf;
-  buf.Insert({0, 0}, text);
-  ts->Reparse(hl, buf);
-
-  std::vector<std::vector<AgentView::MarkdownCache::CodeRun>> colors(lines.size());
-  for (const TextLine &line : ts->GetSegments()) {
-    for (const TextSeg &seg : line.segments) {
-      size_t n = (size_t)seg.range.from.line;
-      if (n >= colors.size() || seg.range.to.line != seg.range.from.line) continue;
-      colors[n].push_back({(U32)seg.range.from.column, (U32)seg.range.to.column, seg.color});
-    }
-  }
-  return colors;
-}
-
 // Draws markdown `text` wrapped to `width`, at most max_lines lines. Returns
 // how many lines it has in all.
 static size_t _AgentPutMarkdown(AgentView &view, RedactorWindow &window, UiBuilder &ui, const AcpClient &agent,
                                 U64 key, const std::string &text, F32 width, Rgba color,
                                 size_t max_lines = (size_t)-1)
 {
-  if (view.measure_scale != window.scale) {
-    // Widths (and so every layout) change with the UI scale.
-    view.measure_scale = window.scale;
-    view.measure_cache.clear();
-    view.md_cache.clear();
-  }
-  MdMeasure measure = [&](U8 style, std::string_view t) { return _AgentMeasure(view, ui, window.scale, style, t); };
-  MdLayoutStyle layout_style;
-  AgentView::MarkdownCache &cache = view.md_cache[key];
-  if (cache.width != width || cache.text != text) {
-    cache.text = text;
-    cache.width = width;
-    cache.doc = MdParse(text);
-    cache.lines = MdLayoutDoc(cache.doc, width, measure, layout_style);
-    cache.code_colors.assign(cache.doc.blocks.size(), {});
-    if (color != AGENT_DIM) { // thinking and tool output stay plain
-      for (size_t b = 0; b < cache.doc.blocks.size(); b++) {
-        const MdBlock &block = cache.doc.blocks[b];
-        if (block.kind == MdBlockKind::CODE && !block.lang.empty()) {
-          cache.code_colors[b] = _AgentHighlightCode(window.app->hl, block.lang, MdCodeLines(block.code));
-        }
-      }
-    }
-  }
+  MarkdownView::Options options;
+  options.color = color;
+  options.dim = color == AGENT_DIM; // thinking and tool output: gray, code not colored
+  options.max_lines = max_lines;
+  options.on_link = [&window, &agent](const std::string &link) { _AgentOpenLink(window, agent, link); };
+  return view.markdown.Put(window, ui, key, text, width, options);
+}
 
-  bool dim = color == AGENT_DIM;
-  size_t count = Math::Min(cache.lines.size(), max_lines);
-  ui.BeginColumn();
-    ui.SetDims(ui.DimProp(1), ui.DimAuto());
-    for (size_t l = 0; l < count; l++) {
-      const MdLine &line = cache.lines[l];
-      if (line.gap_before > 0) ui.InsertGap(0, line.gap_before);
-
-      if (line.kind == MdLineKind::RULE) {
-        ui.InsertGap(0, 4);
-        ui.BeginRow();
-          ui.SetDims(ui.DimProp(1), ui.DimPx(1));
-          ui.SetColor(AGENT_BORDER);
-        ui.End();
-        ui.InsertGap(0, 4);
-        continue;
-      }
-
-      ui.BeginRow();
-        ui.SetDims(ui.DimProp(1), ui.DimAuto());
-        // Blockquote bars, then the list indent.
-        for (int q = 0; q < line.quote; q++) {
-          ui.BeginColumn();
-            ui.SetDims(ui.DimPx(3), ui.DimProp(1));
-            ui.SetColor(AGENT_BORDER);
-          ui.End();
-          ui.InsertGap(layout_style.quote_step - 3, 0);
-        }
-        F32 indent = line.indent - line.quote * layout_style.quote_step;
-        if (indent > 0) ui.InsertGap(indent, 0);
-
-        ui.BeginRow();
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          if (line.kind == MdLineKind::CODE) {
-            ui.SetColor(AGENT_CODE_BG);
-            ui.SetPadding(layout_style.code_padding, 1);
-          }
-          if (line.header_row) ui.SetBorder(0, AGENT_BORDER, 0, 0);
-
-          // A highlighted code line: its text in colored pieces.
-          const std::vector<AgentView::MarkdownCache::CodeRun> *runs = nullptr;
-          if (line.kind == MdLineKind::CODE && line.code_block >= 0 &&
-              (size_t)line.code_block < cache.code_colors.size() &&
-              line.code_line < cache.code_colors[line.code_block].size() && !line.segments.empty()) {
-            runs = &cache.code_colors[line.code_block][line.code_line];
-          }
-          if (runs && !runs->empty()) {
-            const std::string &text = line.segments[0].text;
-            size_t from = line.code_col, to = line.code_col + text.size();
-            size_t at = from;
-            auto put = [&](size_t a, size_t b, Rgba c) {
-              if (b > a) ui.MediaText(_AgentFontFor(MD_CODE), std::string_view(text).substr(a - from, b - a), c);
-            };
-            for (const auto &run : *runs) {
-              size_t a = Math::Max((size_t)run.start, at), b = Math::Min((size_t)run.end, to);
-              if (b <= a) continue;
-              put(at, a, AGENT_TEXT);
-              put(a, b, run.color);
-              at = b;
-            }
-            put(at, to, AGENT_TEXT);
-            ui.End(); // the code row
-            ui.End(); // the line
-            continue;
-          }
-
-          F32 x = 0;
-          for (size_t g = 0; g < line.segments.size(); g++) {
-            const MdSegment &seg = line.segments[g];
-            // x is where the UI builder has got to: elements are as wide as
-            // the layout font says, which can fall short of seg.x.
-            if (seg.x > x + 0.5f) ui.InsertGap(seg.x - x, 0);
-            x = Math::Max(x, seg.x) + _AgentElementWidth(view, ui, seg.style, seg.text);
-
-            Rgba seg_color = color;
-            if (line.kind == MdLineKind::CODE) seg_color = dim ? AGENT_DIM : AGENT_TEXT;
-            else if (seg.style & MD_CODE) seg_color = dim ? AGENT_DIM : AGENT_CODE;
-            else if (seg.style & MD_LINK) seg_color = AGENT_LINK;
-            else if (line.heading > 0 && !dim) seg_color = AGENT_HEADING;
-            else if (seg.style & MD_STRIKE) seg_color = AGENT_DIM;
-            bool code_span = (seg.style & MD_CODE) && line.kind != MdLineKind::CODE;
-
-            if (seg.link >= 0 || code_span) {
-              ui.BeginRow();
-                bool hovered = false;
-                if (seg.link >= 0) {
-                  ui.SetID(TempStringBuf::Fmt("md_%llx_%zu_%zu", (unsigned long long)key, l, g).data);
-                  ui.SetPointerCursor();
-                  hovered = ui.IsHovered();
-                  if (ui.IsClicked() && seg.link < (int)cache.doc.links.size()) {
-                    _AgentOpenLink(window, agent, cache.doc.links[seg.link]);
-                  }
-                }
-                if (hovered) ui.SetColor(AGENT_HOVER);
-                else if (code_span) ui.SetColor(AGENT_CODE_BG);
-                ui.MediaText(_AgentFontFor(seg.style), seg.text, seg_color);
-              ui.End();
-            } else {
-              ui.MediaText(_AgentFontFor(seg.style), seg.text, seg_color);
-            }
-          }
-          if (line.segments.empty()) ui.MediaText("font.ui", " ", color);
-        ui.End();
-      ui.End();
-    }
-  ui.End();
-  return cache.lines.size();
+// How wide the UI builder makes a text element: its layout font's width.
+static F32 _AgentElementWidth(AgentView &view, UiBuilder &ui, U8 style, std::string_view text)
+{
+  return view.markdown.ElementWidth(ui, style, text);
 }
 
 static std::string _AgentRelPath(const AcpClient &agent, const std::string &path)
@@ -1312,7 +1101,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
   AcpClient &agent = *app.agent;
   if (this->cache_owner != &agent) {
     this->wrap_cache.clear();
-    this->md_cache.clear();
+    this->markdown.cache.clear();
     this->expanded.clear();
     this->cache_owner = &agent;
   }

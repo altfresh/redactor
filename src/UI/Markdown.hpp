@@ -115,5 +115,9 @@ struct MdLayoutStyle
 auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure,
                  const MdLayoutStyle &style = {}) -> std::vector<MdLine>;
 
+// Plain `text` as markdown that reads the same: punctuation escaped, line
+// breaks kept (as hard breaks).
+auto MdEscape(std::string_view text) -> std::string;
+
 // Whether inline code like `src/main.cpp:12` names a file (to make it a link).
 auto MdLooksLikePath(std::string_view text) -> bool;

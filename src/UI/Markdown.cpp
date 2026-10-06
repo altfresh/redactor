@@ -2,6 +2,7 @@
 #include "Basics/Math.hpp"
 #include "md4c.h"
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 
 // --- Parsing -----------------------------------------------------------------
@@ -618,6 +619,24 @@ auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const Md
       break;
     }
     }
+  }
+  return out;
+}
+
+auto MdEscape(std::string_view text) -> std::string
+{
+  std::string out;
+  out.reserve(text.size() + text.size() / 8);
+  for (size_t i = 0; i < text.size(); i++) {
+    char c = text[i];
+    if (c == '\r') continue;
+    if (c == '\n') {
+      if (i + 1 < text.size()) out += "\\\n"; // a backslash before a line break: a hard break
+      continue;
+    }
+    // Any ASCII punctuation may be backslash-escaped, so escape all of it.
+    if ((unsigned char)c < 0x80 && std::ispunct((unsigned char)c)) out += '\\';
+    out += c;
   }
   return out;
 }

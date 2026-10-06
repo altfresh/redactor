@@ -68,6 +68,8 @@ struct RedactorWindow
   SqliteView sqlite_view;
   AgentView agent_view;
   AiEditState ai_edit;
+  MarkdownView hover_markdown; // the editor's hover popup
+  Rect hover_popup_rect = {};  // where it is, in pixels; empty while it's closed
   Keymap keymap;
   std::unordered_map<std::string, std::string> keymap_overrides; // what `keymap` was built with
   size_t keymap_commands = (size_t)-1;

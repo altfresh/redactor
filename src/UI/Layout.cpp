@@ -169,6 +169,11 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
 
   LayoutResultObj *obj = _AddResultObj(result);
   LayoutResultObj *current = nullptr;
+  // How much room the children take, apart from the element's own size: what
+  // a scrolling element scrolls through, even when it has a fixed size.
+  Vector2f children = {0, 0};
+  bool stacks_children = element->layout_type == UiLayoutType::ROW || element->layout_type == UiLayoutType::COLUMN ||
+                         element->layout_type == UiLayoutType::TABLE;
   for (UiBuilderElement *child = element->child; child; child = child->next)
   {
     LayoutResultObj *child_result = LayoutCalcAutoSize(result, child);
@@ -184,11 +189,15 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
     case UiLayoutType::ROW:
       my_dimensions.x.size += child_result->size.x.size;
       my_dimensions.y.size = Math::Max(child_result->size.y.size, my_dimensions.y.size);
+      children.x += child_result->size.x.size;
+      children.y = Math::Max(children.y, child_result->size.y.size);
       break;
     case UiLayoutType::COLUMN:
     case UiLayoutType::TABLE:
       my_dimensions.y.size += child_result->size.y.size;
       my_dimensions.x.size = Math::Max(child_result->size.x.size, my_dimensions.x.size);
+      children.y += child_result->size.y.size;
+      children.x = Math::Max(children.x, child_result->size.x.size);
       break;
     case UiLayoutType::SCREEN:
     default:
@@ -201,6 +210,12 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
 
   my_dimensions.x.content = my_dimensions.x.size;
   my_dimensions.y.content = my_dimensions.y.size;
+  // A fixed size (DimPx) clamps the size, not the content: a fixed-height
+  // scrolling column still scrolls through all its children.
+  if (stacks_children && element->child) {
+    if (element->w.type == UiDimension::Type::PX) my_dimensions.x.content = Math::Max(my_dimensions.x.content, children.x);
+    if (element->h.type == UiDimension::Type::PX) my_dimensions.y.content = Math::Max(my_dimensions.y.content, children.y);
+  }
 
   my_dimensions.x.size += element->padding_x * 2;
   my_dimensions.y.size += element->padding_y * 2;

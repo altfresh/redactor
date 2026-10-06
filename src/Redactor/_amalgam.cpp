@@ -21,6 +21,7 @@
 #include "KeybindingsView.cpp"
 #include "CrashRecovery.cpp"
 #include "SqliteView.cpp"
+#include "MarkdownView.cpp"
 #include "AgentView.cpp"
 #include "Redactor_Views.cpp"
 #include "ClaudeBridge.cpp"
