@@ -323,3 +323,99 @@ void test_lsp_format_on_save()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_lsp_format_on_save);
+
+// A position's byte offset in `text`, its character counted in UTF-16 the
+// way a server counts it (decoded here, not with LspClient's own code).
+static size_t _ServerOffset(const std::string &text, cJSON *position)
+{
+  int line = cJSON_GetObjectItem(position, "line")->valueint;
+  int character = cJSON_GetObjectItem(position, "character")->valueint;
+  size_t at = 0;
+  for (; line > 0; line--) at = text.find('\n', at) + 1;
+  while (character > 0 && at < text.size() && text[at] != '\n') {
+    unsigned char lead = (unsigned char)text[at];
+    int bytes = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+    character -= bytes == 4 ? 2 : 1;
+    at += bytes;
+  }
+  return at;
+}
+
+// The document as a server has it after what the client sent since.
+static void _ServerApply(LspClient &client, std::string &text)
+{
+  MsgQue::Packet packet;
+  while (client.json_rpc.shared->msg_in.Peek(packet)) {
+    std::string framed(packet.begin(), packet.end());
+    cJSON *json = cJSON_Parse(framed.c_str() + framed.find("\r\n\r\n") + 4);
+    const char *method = cJSON_GetStringValue(cJSON_GetObjectItem(json, "method"));
+    cJSON *params = cJSON_GetObjectItem(json, "params");
+    if (method && std::string_view(method) == "textDocument/didOpen") {
+      text = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(params, "textDocument"), "text"));
+    } else if (method && std::string_view(method) == "textDocument/didChange") {
+      cJSON *changes = cJSON_GetObjectItem(params, "contentChanges");
+      for (cJSON *change = changes->child; change; change = change->next) {
+        const char *new_text = cJSON_GetStringValue(cJSON_GetObjectItem(change, "text"));
+        cJSON *range = cJSON_GetObjectItem(change, "range");
+        if (!range) {
+          text = new_text;
+          continue;
+        }
+        size_t from = _ServerOffset(text, cJSON_GetObjectItem(range, "start"));
+        size_t to = _ServerOffset(text, cJSON_GetObjectItem(range, "end"));
+        assert(from <= to);
+        text.replace(from, to - from, new_text);
+      }
+    }
+    cJSON_Delete(json);
+  }
+}
+
+// What the editor tells the server keeps the server's copy the same as the
+// buffer, typing and deleting after characters UTF-16 counts differently.
+void test_lsp_server_copy_follows_edits()
+{
+  fs::path dir = fs::temp_directory_path() / "redactor lsp server copy";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "a.u16";
+  std::ofstream(file, std::ios::binary) << "\xC3\xA9\xF0\x9F\x98\x80 = 1;\n"; // é😀 = 1;
+
+  LspLaunch launch;
+  launch.name = "u16";
+  launch.lang_ids = {{".u16", "u16"}};
+  LspService service({launch});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  {
+    Editor ed(service, hl, res, registry, file.string());
+    LspClient *client = service.GetClient(file.string());
+    assert(client);
+    _Reply(*client, 1, "{}"); // initialize
+    client->Update();
+    std::string server;
+    _ServerApply(*client, server);
+    auto same = [&] {
+      _ServerApply(*client, server);
+      return server == ed.buffer.GetRange(ed.buffer.GetWholeRange());
+    };
+    assert(same());
+
+    ed.cursor_a = ed.cursor_b = {0, 2}; // after the emoji
+    ed.Insert("x");
+    assert(same());
+    ed.Remove(); // backspace: the x
+    assert(same());
+    ed.Insert("\tq"); // the tab goes in as spaces
+    assert(same());
+    ed.cursor_a = {0, 0};
+    ed.cursor_b = {0, 3};
+    ed.Remove(); // a selection: é😀 and a space
+    assert(same());
+    ed.Undo();
+    assert(same());
+  }
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_server_copy_follows_edits);

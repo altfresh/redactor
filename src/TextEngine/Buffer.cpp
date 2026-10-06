@@ -135,7 +135,9 @@ auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text, int alignm
       }
     }
   }
-  
+
+  // The column so far is in bytes; a cursor's is in code points.
+  cursor.column = (int)Utf8::LengthCStr(buffer.lines[cursor.line].data.substr(0, cursor.column).c_str());
   return cursor;
 }
 
