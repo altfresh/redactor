@@ -54,9 +54,91 @@ std::vector<AgentChoice> AgentChoices(const Config &config)
   return choices;
 }
 
+static std::string _AgentReviewTabName(const std::string &tool_call_id)
+{
+  return "agent:" + tool_call_id;
+}
+
+// The open review tab of the agent's edit, if any (not yet saved or rejected).
+static Editor *_AgentFindReview(RedactorApp &app, const std::string &tool_call_id)
+{
+  std::string tab_name = _AgentReviewTabName(tool_call_id);
+  for (auto &ed : app.editor_controller.editors) {
+    if (ed->review && !ed->review->finished && ed->review->tab_name == tab_name) return ed.get();
+  }
+  return nullptr;
+}
+
+static std::string _AgentWithoutCR(std::string_view text)
+{
+  std::string out;
+  out.reserve(text.size());
+  for (char c : text) if (c != '\r') out += c;
+  return out;
+}
+
+// Shows an edit the agent asks permission for as Accept/Reject hunks in a
+// review tab (as the Claude Code bridge does). Saving there allows the edit;
+// if the user rejected hunks or changed the text first, their version
+// replaces the agent's once it's applied. Rejecting rejects it. Closing the
+// tab leaves the question to the panel's buttons.
+static void _AgentOpenEditReview(RedactorApp &app, const AcpPermissionRequest &request, const AcpToolCall *tool)
+{
+  if (!tool || tool->diffs.empty() || app.windows.empty() || !app.lsp_service) return;
+  const std::string &path = tool->diffs[0].path;
+  for (const auto &diff : tool->diffs) {
+    if (diff.path != path) return; // one tab answers one question: single-file edits only
+  }
+  std::string original = FS::ReadRawFileString(path).value_or("");
+  std::optional<std::string> proposed = AcpApplyDiffs(original, tool->diffs, path);
+  if (!proposed || *proposed == original) return;
+
+  // The window showing the Agent panel, else the first.
+  RedactorWindow *window = app.windows[0].get();
+  for (auto &candidate : app.windows) {
+    if (candidate->sidebar_view == SidebarViewKind::AGENT && candidate->layout.show_sidebar_panel) {
+      window = candidate.get();
+      break;
+    }
+  }
+
+  auto ed = std::make_unique<Editor>(*app.lsp_service, app.hl, window->res.pack, app.ext_registry);
+  ed->StartReview(path, _AgentReviewTabName(request.tool_call_id), app.ext_registry.FindByPath(path),
+                  original, *proposed);
+  ed->review->write_file = false; // the agent applies its own edit once allowed
+  ed->review->on_finish = [&app, session = app.agent->session_id, tool_call_id = request.tool_call_id,
+                           path, proposed = _AgentWithoutCR(*proposed)](ReviewOutcome outcome, const std::string &written) {
+    // Closed undecided: the panel still asks. Also skip reviews left over
+    // from an agent session that has since been replaced.
+    if (outcome == ReviewOutcome::CLOSED || !app.agent || app.agent->session_id != session) return;
+    if (outcome == ReviewOutcome::REJECTED) {
+      app.agent->AnswerPermissionFor(tool_call_id, false);
+      return;
+    }
+    if (!app.agent->AnswerPermissionFor(tool_call_id, true)) return;
+    if (_AgentWithoutCR(written) != proposed) {
+      app.agent->OverrideEditResult(tool_call_id, path, written);
+    }
+  };
+  OpenEditorTab(*window, std::move(ed));
+}
+
 void StartAgent(RedactorWindow &window, const std::string &choice)
 {
   RedactorApp &app = *window.app;
+
+  // Reviews of the old session's edits can't be answered any more.
+  for (;;) {
+    Editor *stale = nullptr;
+    for (auto &ed : app.editor_controller.editors) {
+      if (ed->review && !ed->review->finished && ed->review->tab_name.rfind("agent:", 0) == 0) {
+        stale = ed.get();
+        break;
+      }
+    }
+    if (!stale) break;
+    CloseEditorEverywhere(app, stale);
+  }
 
   std::vector<AgentChoice> choices = AgentChoices(app.config);
   if (!choice.empty()) {
@@ -120,8 +202,18 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
       ed->ReloadFromFile();
     }
   };
+  app.agent->delegates.permissionAsked = [&app](const AcpPermissionRequest &request, const AcpToolCall *tool) {
+    _AgentOpenEditReview(app, request, tool);
+  };
+  // Answered from the panel (or the turn ended): the review tab has nothing
+  // left to decide. Finished reviews close on their own (CloseFinishedReviews),
+  // and closing one here would free it from inside its own on_finish.
+  app.agent->delegates.permissionSettled = [&app](const std::string &tool_call_id) {
+    if (Editor *ed = _AgentFindReview(app, tool_call_id)) CloseEditorEverywhere(app, ed);
+  };
 
   window.agent_view.wrap_cache.clear();
+  window.agent_view.whole_file_stats.clear();
   window.agent_view.expanded.clear();
   window.agent_view.follow = true;
   window.agent_view.open_picker = AgentView::PICKER_NONE;
@@ -314,9 +406,24 @@ static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder
     for (size_t i = 0; i < tool.diffs.size(); i++) {
       const AcpToolDiff &diff = tool.diffs[i];
       std::string label = _AgentRelPath(agent, diff.path);
-      label += diff.old_text.empty() ? "  (new file)" : "";
-      auto [added, removed] = _AgentDiffStat(diff.old_text, diff.new_text);
-      label += "  +" + std::to_string(added) + " -" + std::to_string(removed);
+      if (diff.old_text.empty()) {
+        std::string key = diff.path + '\0' + diff.new_text;
+        auto cached = view.whole_file_stats.find(key);
+        if (cached == view.whole_file_stats.end()) {
+          std::string stat;
+          if (auto on_disk = FS::ReadRawFileString(diff.path)) {
+            auto [added, removed] = _AgentDiffStat(_AgentWithoutCR(*on_disk), _AgentWithoutCR(diff.new_text));
+            stat = "  +" + std::to_string(added) + " -" + std::to_string(removed);
+          } else {
+            stat = "  (new file)  +" + std::to_string(_AgentDiffStat("", diff.new_text).first);
+          }
+          cached = view.whole_file_stats.emplace(key, stat).first;
+        }
+        label += cached->second;
+      } else {
+        auto [added, removed] = _AgentDiffStat(diff.old_text, diff.new_text);
+        label += "  +" + std::to_string(added) + " -" + std::to_string(removed);
+      }
       ui.BeginRow();
         ui.SetID(TempStringBuf::Fmt("agent_diff_%zu_%zu", index, i).data);
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -350,7 +457,8 @@ static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder
   ui.End();
 }
 
-static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent, size_t index, F32 width)
+static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent, size_t index, F32 width,
+                                bool has_review)
 {
   AcpPermissionRequest &request = agent.permissions[index];
   ui.BeginColumn();
@@ -360,6 +468,11 @@ static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent
     ui.SetBorder(AGENT_NOTICE);
     std::string question = "Allow: " + (request.title.empty() ? std::string("this action") : request.title) + "?";
     _AgentPutLines(ui, _AgentLines(view, ui, (U64)-1 - index, question, width - 20), AGENT_TEXT);
+    if (has_review) {
+      _AgentPutLines(ui, _AgentLines(view, ui, (U64)-200 - index,
+                                     "Review the edit in its tab: Save allows it, with any hunks you rejected left out.",
+                                     width - 20), AGENT_DIM);
+    }
     // One per line: labels like "Yes, allow all edits during this session"
     // don't fit side by side.
     for (size_t i = 0; i < request.options.size(); i++) {
@@ -586,7 +699,8 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     for (size_t i = 0; i < agent.permissions.size(); i++) {
       ui.InsertGap(0, 8);
       size_t before = agent.permissions.size();
-      _AgentPutPermission(*this, ui, agent, i, width);
+      _AgentPutPermission(*this, ui, agent, i, width,
+                          _AgentFindReview(app, agent.permissions[i].tool_call_id) != nullptr);
       if (agent.permissions.size() != before) break;
     }
   ui.End();

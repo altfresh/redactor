@@ -159,9 +159,12 @@ Push, pull, fetch and stash are missing -- see #145.
   (`src/Acp/AcpClient.cpp`, `src/Redactor/AgentView.cpp`). Built in: Claude
   Code (through `@agentclientprotocol/claude-agent-acp`, using the `claude`
   login) and OpenCode (`opencode acp`); `agent_cmd` in `redactor.toml` adds
-  any other ACP agent. Streams replies and tool calls, asks before edits the
-  agent wants approved, offers the agent's settings (mode, model, effort...),
-  and reloads open tabs the agent edited. See §3.10 for gaps.
+  any other ACP agent. Streams replies and tool calls, offers the agent's
+  settings (mode, model, effort...), and reloads open tabs the agent edited.
+  An edit the agent asks permission for opens as Accept/Reject hunks in a
+  review tab (same hunk model as §2.8): Save allows it, and if hunks were
+  rejected or the text changed, the user's version replaces the agent's and
+  the agent is told with the next prompt. See §3.10 for gaps.
 
 ### 2.11 Integrated Terminal
 
@@ -306,9 +309,10 @@ not been verified (see `doc/server-prd.md`).
 
 Replies are plain text (no markdown), the prompt box is one line, and slash
 commands, attachments, resuming earlier sessions and an agent terminal
-(`terminal/*`) are missing. Approving an edit shows the file and line counts,
-not the diff; it isn't reviewed as hunks the way the Claude Code bridge's
-edits are (§2.8). Both built-in agents edit the disk
+(`terminal/*`) are missing. Edit reviews cover one file per request, and need
+the agent's snippet to appear exactly once in the file; otherwise only the
+panel's Allow/Reject buttons are offered. Edits made without asking (Accept
+edits mode, "allow all") aren't reviewed. Both built-in agents edit the disk
 themselves, so they don't see unsaved changes; agents that use the client's
 `fs/*` methods do.
 

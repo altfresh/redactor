@@ -47,6 +47,11 @@ struct AgentView
     std::vector<std::string> lines;
   };
   std::unordered_map<U64, WrapCache> wrap_cache;
+
+  // " +3 -1" for a diff with no old text (a write of the whole file), keyed by
+  // path and new text: measured against the file on disk when first shown,
+  // since once the agent has written it there's nothing left to compare.
+  std::unordered_map<std::string, std::string> whole_file_stats;
   const AcpClient *cache_owner = nullptr;
 
   void Draw(RedactorWindow &window, UiBuilder &ui);

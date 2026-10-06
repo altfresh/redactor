@@ -336,7 +336,108 @@ void test_acp_client_older_modes_api()
   assert(client.FindConfigOption("mode")->value == "ask");
 }
 
+void test_acp_apply_diffs()
+{
+  std::vector<AcpToolDiff> diffs = {{"/p/a.py", "    print(\"Hello \" + name)", "    print(f\"Hello {name}\")"}};
+  auto out = AcpApplyDiffs("def greet(name):\n    print(\"Hello \" + name)\n", diffs, "/p/a.py");
+  assert(out && *out == "def greet(name):\n    print(f\"Hello {name}\")\n");
+
+  // Several edits in order; other files' diffs are ignored.
+  diffs = {{"/p/a.py", "one", "1"}, {"/p/b.py", "x", "y"}, {"/p/a.py", "1 two", "1 2"}};
+  out = AcpApplyDiffs("one two three", diffs, "/p/a.py");
+  assert(out && *out == "1 2 three");
+
+  // No old text: a new file, or the whole file written.
+  out = AcpApplyDiffs("old", {{"/p/a.py", "", "new\n"}}, "/p/a.py");
+  assert(out && *out == "new\n");
+
+  // A snippet that isn't there, or is there twice, can't be placed.
+  assert(!AcpApplyDiffs("abc", {{"/p/a.py", "zzz", "y"}}, "/p/a.py"));
+  assert(!AcpApplyDiffs("x x", {{"/p/a.py", "x", "y"}}, "/p/a.py"));
+  // Nothing for this file.
+  assert(!AcpApplyDiffs("abc", {{"/p/b.py", "a", "b"}}, "/p/a.py"));
+}
+
+void test_acp_client_edit_review()
+{
+  AcpClient client({}, "/work");
+  std::vector<std::string> asked, settled;
+  std::vector<std::pair<std::string, std::string>> writes;
+  client.delegates.permissionAsked = [&](const AcpPermissionRequest &request, const AcpToolCall *tool) {
+    // The tool call (with the diff from the request) is there to review.
+    assert(tool && tool->diffs.size() == 1 && tool->diffs[0].path == "/work/a.py");
+    asked.push_back(request.tool_call_id);
+  };
+  client.delegates.permissionSettled = [&](const std::string &id) { settled.push_back(id); };
+  client.delegates.writeTextFile = [&](const std::string &path, const std::string &content) -> std::string {
+    writes.push_back({path, content});
+    return "";
+  };
+
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+  assert(client.SendPrompt("edit it"));
+  sent = _AcpDrainSent(client);
+  int prompt_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+
+  // 1. Asked about an edit: options in the order Claude's adapter sends them.
+  const char *ask = R"({"jsonrpc":"2.0","id":20,"method":"session/request_permission","params":{"sessionId":"s",
+    "toolCall":{"toolCallId":"e1","title":"Edit a.py","kind":"edit",
+      "content":[{"type":"diff","path":"/work/a.py","oldText":"a","newText":"b"}]},
+    "options":[{"optionId":"always","name":"Yes, all session","kind":"allow_always"},
+               {"optionId":"once","name":"Yes","kind":"allow_once"},
+               {"optionId":"no","name":"No","kind":"reject_once"}]}})";
+  _AcpFeed(client, ask);
+  assert(asked.size() == 1 && asked[0] == "e1");
+
+  // 2. Saved after changing it: allowed (the one-time option), and the user's
+  // text replaces the agent's once its edit is done.
+  assert(client.AnswerPermissionFor("e1", true));
+  assert(settled.size() == 1 && settled[0] == "e1");
+  sent = _AcpDrainSent(client);
+  assert(_AcpStr(cJSON_GetObjectItemCaseSensitive(_AcpResult(sent[0]), "outcome"), "optionId") == "once");
+  _AcpFree(sent);
+  client.OverrideEditResult("e1", "/work/a.py", "user version\n");
+  assert(writes.empty());
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s",
+    "update":{"sessionUpdate":"tool_call_update","toolCallId":"e1","status":"completed"}}})");
+  assert(writes.size() == 1 && writes[0].second == "user version\n");
+  assert(client.edit_overrides.empty());
+  assert(client.context_notes.size() == 1);
+  assert(client.entries.back().kind == AcpEntryKind::NOTICE);
+
+  // 3. Rejected from a review: the one-time reject.
+  _AcpFeed(client, std::string(ask).replace(std::string(ask).find("\"id\":20"), 7, "\"id\":21"));
+  assert(client.AnswerPermissionFor("e1", false));
+  sent = _AcpDrainSent(client);
+  assert(_AcpStr(cJSON_GetObjectItemCaseSensitive(_AcpResult(sent[0]), "outcome"), "optionId") == "no");
+  _AcpFree(sent);
+  assert(!client.AnswerPermissionFor("e1", true)); // nothing left to answer
+
+  // 4. A question still open when the turn ends is settled too.
+  _AcpFeed(client, std::string(ask).replace(std::string(ask).find("\"id\":20"), 7, "\"id\":22"));
+  settled.clear();
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(prompt_id) + ",\"result\":{\"stopReason\":\"end_turn\"}}");
+  assert(settled.size() == 1 && client.permissions.empty());
+
+  // 5. The note about the changed edit goes with the next prompt, once.
+  assert(client.SendPrompt("next"));
+  sent = _AcpDrainSent(client);
+  cJSON *prompt = cJSON_GetObjectItemCaseSensitive(_AcpParams(sent[0]), "prompt");
+  assert(cJSON_GetArraySize(prompt) == 2);
+  assert(_AcpStr(cJSON_GetArrayItem(prompt, 0), "text").find("/work/a.py") != std::string::npos);
+  assert(_AcpStr(cJSON_GetArrayItem(prompt, 1), "text") == "next");
+  assert(client.context_notes.empty());
+  _AcpFree(sent);
+}
+
 REGISTER_TEST(test_acp_client_session);
+REGISTER_TEST(test_acp_apply_diffs);
+REGISTER_TEST(test_acp_client_edit_review);
 REGISTER_TEST(test_acp_client_auth_failure);
 REGISTER_TEST(test_acp_client_older_models_api);
 REGISTER_TEST(test_acp_client_older_modes_api);
