@@ -701,6 +701,9 @@ bool Editor::Save()
       return false;
     }
     this->is_dirty = false;
+    if (LspClient *lsp_client = this->GetLSP()) {
+      lsp_client->SendSaveFile({.path = this->file_target.filename, .file = buf});
+    }
     if (this->git_repo_root.empty()) {
       this->git_baseline_text = buf;
       this->has_git_baseline = true;

@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - **Hover as markdown** (#177): the server's docs with highlighted code blocks and the diagnostics on the line, in a popup that fits its text and scrolls when long. The Agent panel's markdown drawing is now shared (`src/Redactor/MarkdownView.cpp`).
 - **Language server progress** (#181, closes #157): the status bar shows what a file's server reports doing, e.g. `clangd (indexing 45%)`. While a server starts or indexes, Go to Symbol says "No symbols yet" with that state instead of "No matching symbols", and workspace search runs the query again when indexing ends.
 - **Format on save** (#182, closes #141): `format_on_save` in `[editor]` (or the Settings toggle) formats a file with its language server on Ctrl+S and `:w`, as one undo step; `[lsp.<name>] format_on_save` turns it on or off for that server's files. A server that doesn't answer within 750 ms gets the file saved as it is.
+- **Language servers hear about saves** (`textDocument/didSave`), when they ask to (clangd and rust-analyzer do), with the saved text if they want it. rust-analyzer runs `cargo check` once at startup and then only on a save, so compiler errors (a borrow of a moved value, say) and clippy lints made after opening a Rust project never showed; now they do on save.
 
 ### Fixed
 - Ctrl+Shift+T gives the new terminal the keyboard; typing used to keep going to whatever was focused before (#164).

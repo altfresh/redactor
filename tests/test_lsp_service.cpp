@@ -419,3 +419,40 @@ void test_lsp_server_copy_follows_edits()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_lsp_server_copy_follows_edits);
+
+// Saving tells the server, after the edits it's saving.
+void test_lsp_save_notifies_server()
+{
+  fs::path dir = fs::temp_directory_path() / "redactor lsp save notifies";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "a.sv";
+  std::ofstream(file, std::ios::binary) << "int x;\n";
+
+  LspLaunch launch;
+  launch.name = "sv";
+  launch.lang_ids = {{".sv", "sv"}};
+  LspService service({launch});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  {
+    Editor ed(service, hl, res, registry, file.string());
+    LspClient *client = service.GetClient(file.string());
+    assert(client);
+    _Reply(*client, 1, "{\"capabilities\":{\"textDocumentSync\":{\"change\":2,\"save\":{\"includeText\":true}}}}");
+    client->Update();
+    _SentMethods(*client);
+
+    ed.cursor_a = ed.cursor_b = {0, 6};
+    ed.Insert("y");
+    assert(ed.Save());
+    std::vector<std::string> methods = _SentMethods(*client);
+    auto change = std::find(methods.begin(), methods.end(), "textDocument/didChange");
+    auto save = std::find(methods.begin(), methods.end(), "textDocument/didSave");
+    assert(change != methods.end() && save != methods.end() && change < save);
+    assert(std::count(methods.begin(), methods.end(), "textDocument/didSave") == 1);
+  }
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_save_notifies_server);

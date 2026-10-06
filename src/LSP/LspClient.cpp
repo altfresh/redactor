@@ -593,6 +593,11 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     if (encoding && std::string_view(encoding) != "utf-16") {
       _LSPAt().Error("LSP: the server counts positions in %s, not the utf-16 asked for", encoding);
     }
+    // textDocumentSync: a TextDocumentSyncKind (no saves), or options whose
+    // `save` is a bool or SaveOptions {includeText}.
+    cJSON *save = cJSON_GetObjectItem(cJSON_GetObjectItem(capabilities, "textDocumentSync"), "save");
+    client.wants_save = cJSON_IsTrue(save) || cJSON_IsObject(save);
+    client.wants_save_text = cJSON_IsTrue(cJSON_GetObjectItem(save, "includeText"));
     JsonWriter writer;
     client.json_rpc.SendNow(JsonRpcMsg::Kind::NOTIFICATION, "initialized", writer);
     client.json_rpc.Unlock();
@@ -1196,6 +1201,24 @@ auto LspClient::SendCloseFile(const LspClientMsgFile &msg) -> void
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didClose", writer);
 }
 
+auto LspClient::SendSaveFile(const LspClientMsgFile &msg) -> void
+{
+  // Before initialize is answered, it isn't known whether the server wants it.
+  if (this->state != LspState::INIT_DONE || !this->wants_save) return;
+
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(NormalizePath(msg.path));
+    writer.EndObject();
+    if (this->wants_save_text) {
+      writer.Key("text").String(msg.file);
+    }
+  writer.EndObject();
+
+  this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didSave", writer);
+}
+
 auto LspClient::SendReqDefinition(const LspClientMsgReqDefinition &msg, const void *owner,
                                   LspOnResult<std::optional<LspDefinitionResult>> on_result) -> UZ
 {
@@ -1447,6 +1470,8 @@ LspClient::LspClient(const std::vector<std::string> &args, const std::string &ro
       writer.EndObject();
       writer.Key("textDocument").BeginObject();
         writer.Key("synchronization").BeginObject();
+          // rust-analyzer runs `cargo check` on a save.
+          writer.Key("didSave").Bool(true);
         writer.EndObject();
         writer.Key("completion").BeginObject();
           // An object holding the list (a bare list made rust-analyzer refuse
