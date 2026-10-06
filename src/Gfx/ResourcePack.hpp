@@ -41,6 +41,7 @@ struct ResPackFile
   std::string_view ref_id;
   std::string_view path;
   F32 size;
+  U32 style; // TTF_STYLE_* flags: bold and italic variants of a font share its file
   U64 hash;
   
   // Use Box for images, bare pointer for fonts
@@ -99,7 +100,7 @@ struct ResLoader
 
   void AddImage(std::string_view id, std::string_view path);
   void AddSubImage(std::string_view id, std::string_view ref_id, Rect clip_rect);
-  void AddFont(std::string_view id, std::string_view path, F32 size);
+  void AddFont(std::string_view id, std::string_view path, F32 size, U32 style = TTF_STYLE_NORMAL);
 
   void Load(SDL_Renderer *renderer);
 };

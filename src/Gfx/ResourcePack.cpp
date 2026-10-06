@@ -81,7 +81,7 @@ void ResLoader::AddSubImage(std::string_view id, std::string_view ref_id, Rect c
   AddFileToPack(&pack, file);
 }
 
-void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size)
+void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size, U32 style)
 {
   ResPackFile file = {};
   std::string resolved = Paths::Resource(path);
@@ -90,6 +90,7 @@ void ResLoader::AddFont(std::string_view id, std::string_view path, F32 size)
   file.id = pack.str_buf.AddStr(id);
   file.path = pack.str_buf.AddStr(resolved);
   file.size = size;
+  file.style = style;
   AddFileToPack(&pack, file);
 }
 
@@ -146,6 +147,7 @@ void ResLoader::Load(SDL_Renderer *renderer)
         std::string path{file->path};
         TTF_Font *font = TTF_OpenFont(path.c_str(), (int)file->size);
         if (font) {
+          TTF_SetFontStyle(font, file->style);
           TTF_SetFontDirection(font, TTF_DIRECTION_LTR);
           TTF_SetFontScript(font, TTF_StringToTag("Latn"));
 
@@ -153,6 +155,7 @@ void ResLoader::Load(SDL_Renderer *renderer)
           // but has its own glyph cache and is never resized (see ResPackFile).
           file->layout_font = TTF_CopyFont(font);
           if (file->layout_font) {
+            TTF_SetFontStyle(file->layout_font, file->style);
             TTF_SetFontDirection(file->layout_font, TTF_DIRECTION_LTR);
             TTF_SetFontScript(file->layout_font, TTF_StringToTag("Latn"));
           } else {

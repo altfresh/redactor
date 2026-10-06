@@ -1,0 +1,609 @@
+#include "Markdown.hpp"
+#include "Basics/Math.hpp"
+#include "md4c.h"
+#include <algorithm>
+#include <cstdlib>
+
+// --- Parsing -----------------------------------------------------------------
+
+namespace {
+
+struct MdParser
+{
+  struct List
+  {
+    bool ordered;
+    unsigned next;
+    char delimiter;
+    bool tight;
+  };
+
+  MdDoc doc;
+  std::vector<List> lists;
+  int quote = 0;
+  std::string pending_marker; // a list item's marker, for the item's first block
+  int open = -1;              // the block receiving text, -1: none yet
+  bool in_code_block = false;
+  int table = -1;             // the table block being filled
+  bool in_cell = false;
+  int bold = 0, italic = 0, code = 0, strike = 0;
+  int link = -1;
+
+  auto Style() const -> U8
+  {
+    U8 style = MD_PLAIN;
+    if (bold) style |= MD_BOLD;
+    if (italic) style |= MD_ITALIC;
+    if (code) style |= MD_CODE;
+    if (strike) style |= MD_STRIKE;
+    if (link >= 0) style |= MD_LINK;
+    return style;
+  }
+
+  auto Begin(MdBlockKind kind) -> MdBlock &
+  {
+    // A list item whose first block isn't text: its marker gets a line of its own.
+    if (!this->pending_marker.empty() && kind != MdBlockKind::PARAGRAPH && kind != MdBlockKind::HEADING) {
+      this->Begin(MdBlockKind::PARAGRAPH);
+    }
+    MdBlock block;
+    block.kind = kind;
+    block.indent = (int)this->lists.size();
+    block.quote = this->quote;
+    block.tight = !this->lists.empty() && this->lists.back().tight;
+    block.marker = std::move(this->pending_marker);
+    this->pending_marker.clear();
+    this->doc.blocks.push_back(std::move(block));
+    this->open = (int)this->doc.blocks.size() - 1;
+    return this->doc.blocks.back();
+  }
+
+  auto Close() -> void
+  {
+    this->open = -1;
+  }
+
+  // Where inline text goes: the current table cell or text block.
+  auto Runs() -> std::vector<MdRun> &
+  {
+    if (this->in_cell && this->table >= 0) {
+      return this->doc.blocks[this->table].rows.back().back();
+    }
+    if (this->open < 0) this->Begin(MdBlockKind::PARAGRAPH); // text straight inside a tight list item
+    return this->doc.blocks[this->open].runs;
+  }
+
+  auto AddText(std::string_view text) -> void
+  {
+    if (text.empty()) return;
+    std::vector<MdRun> &runs = this->Runs();
+    U8 style = this->Style();
+    if (!runs.empty() && runs.back().style == style && runs.back().link == this->link) {
+      runs.back().text += text;
+    } else {
+      runs.push_back({std::string(text), style, this->link});
+    }
+  }
+};
+
+auto _MdAttr(const MD_ATTRIBUTE &attr) -> std::string
+{
+  return attr.text ? std::string(attr.text, attr.size) : std::string();
+}
+
+auto _MdEntity(std::string_view entity) -> std::string
+{
+  if (entity == "&amp;") return "&";
+  if (entity == "&lt;") return "<";
+  if (entity == "&gt;") return ">";
+  if (entity == "&quot;") return "\"";
+  if (entity == "&apos;") return "'";
+  if (entity == "&nbsp;") return " ";
+  if (entity.size() > 3 && entity[1] == '#') {
+    bool hex = entity[2] == 'x' || entity[2] == 'X';
+    std::string digits(entity.substr(hex ? 3 : 2, entity.size() - (hex ? 4 : 3)));
+    unsigned long cp = strtoul(digits.c_str(), nullptr, hex ? 16 : 10);
+    std::string out;
+    if (cp == 0 || cp > 0x10FFFF) return "\xEF\xBF\xBD";
+    if (cp < 0x80) {
+      out += (char)cp;
+    } else if (cp < 0x800) {
+      out += (char)(0xC0 | (cp >> 6));
+      out += (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+      out += (char)(0xE0 | (cp >> 12));
+      out += (char)(0x80 | ((cp >> 6) & 0x3F));
+      out += (char)(0x80 | (cp & 0x3F));
+    } else {
+      out += (char)(0xF0 | (cp >> 18));
+      out += (char)(0x80 | ((cp >> 12) & 0x3F));
+      out += (char)(0x80 | ((cp >> 6) & 0x3F));
+      out += (char)(0x80 | (cp & 0x3F));
+    }
+    return out;
+  }
+  return std::string(entity);
+}
+
+int _MdEnterBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
+{
+  MdParser &p = *(MdParser *)userdata;
+  switch (type) {
+  case MD_BLOCK_QUOTE:
+    p.Close();
+    p.quote++;
+    break;
+  case MD_BLOCK_UL: {
+    p.Close();
+    auto *ul = (MD_BLOCK_UL_DETAIL *)detail;
+    p.lists.push_back({false, 0, 0, ul->is_tight != 0});
+    break;
+  }
+  case MD_BLOCK_OL: {
+    p.Close();
+    auto *ol = (MD_BLOCK_OL_DETAIL *)detail;
+    p.lists.push_back({true, ol->start, ol->mark_delimiter, ol->is_tight != 0});
+    break;
+  }
+  case MD_BLOCK_LI: {
+    p.Close();
+    auto *li = (MD_BLOCK_LI_DETAIL *)detail;
+    if (li->is_task) {
+      p.pending_marker = (li->task_mark == ' ') ? "[ ]" : "[x]";
+    } else if (!p.lists.empty() && p.lists.back().ordered) {
+      p.pending_marker = std::to_string(p.lists.back().next++) + p.lists.back().delimiter;
+    } else {
+      p.pending_marker = "\xE2\x80\xA2"; // •
+    }
+    break;
+  }
+  case MD_BLOCK_HR:
+    p.Close();
+    p.Begin(MdBlockKind::RULE);
+    p.Close();
+    break;
+  case MD_BLOCK_H:
+    p.Close();
+    p.Begin(MdBlockKind::HEADING).heading = (int)((MD_BLOCK_H_DETAIL *)detail)->level;
+    break;
+  case MD_BLOCK_CODE:
+    p.Close();
+    p.Begin(MdBlockKind::CODE).lang = _MdAttr(((MD_BLOCK_CODE_DETAIL *)detail)->lang);
+    p.in_code_block = true;
+    break;
+  case MD_BLOCK_HTML:
+    p.Close();
+    p.Begin(MdBlockKind::CODE);
+    p.in_code_block = true;
+    break;
+  case MD_BLOCK_P:
+    p.Close();
+    p.Begin(MdBlockKind::PARAGRAPH);
+    break;
+  case MD_BLOCK_TABLE:
+    p.Close();
+    p.Begin(MdBlockKind::TABLE);
+    p.table = p.open;
+    break;
+  case MD_BLOCK_TR:
+    if (p.table >= 0) p.doc.blocks[p.table].rows.emplace_back();
+    break;
+  case MD_BLOCK_TH:
+  case MD_BLOCK_TD:
+    if (p.table >= 0 && !p.doc.blocks[p.table].rows.empty()) {
+      p.doc.blocks[p.table].rows.back().emplace_back();
+      p.in_cell = true;
+    }
+    break;
+  default:
+    break;
+  }
+  return 0;
+}
+
+int _MdLeaveBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
+{
+  MdParser &p = *(MdParser *)userdata;
+  switch (type) {
+  case MD_BLOCK_QUOTE:
+    p.Close();
+    p.quote--;
+    break;
+  case MD_BLOCK_UL:
+  case MD_BLOCK_OL:
+    p.Close();
+    if (!p.lists.empty()) p.lists.pop_back();
+    break;
+  case MD_BLOCK_LI:
+    p.Close();
+    p.pending_marker.clear(); // an empty item
+    break;
+  case MD_BLOCK_CODE:
+  case MD_BLOCK_HTML:
+    if (p.open >= 0) {
+      std::string &code = p.doc.blocks[p.open].code;
+      if (!code.empty() && code.back() == '\n') code.pop_back();
+    }
+    p.in_code_block = false;
+    p.Close();
+    break;
+  case MD_BLOCK_H:
+  case MD_BLOCK_P:
+    p.Close();
+    break;
+  case MD_BLOCK_TH:
+  case MD_BLOCK_TD:
+    p.in_cell = false;
+    break;
+  case MD_BLOCK_TABLE:
+    p.table = -1;
+    p.Close();
+    break;
+  default:
+    break;
+  }
+  return 0;
+}
+
+int _MdEnterSpan(MD_SPANTYPE type, void *detail, void *userdata)
+{
+  MdParser &p = *(MdParser *)userdata;
+  switch (type) {
+  case MD_SPAN_EM: p.italic++; break;
+  case MD_SPAN_STRONG: p.bold++; break;
+  case MD_SPAN_CODE: p.code++; break;
+  case MD_SPAN_DEL: p.strike++; break;
+  case MD_SPAN_LATEXMATH:
+  case MD_SPAN_LATEXMATH_DISPLAY: p.code++; break;
+  case MD_SPAN_A:
+    p.doc.links.push_back(_MdAttr(((MD_SPAN_A_DETAIL *)detail)->href));
+    p.link = (int)p.doc.links.size() - 1;
+    break;
+  case MD_SPAN_IMG:
+    p.doc.links.push_back(_MdAttr(((MD_SPAN_IMG_DETAIL *)detail)->src));
+    p.link = (int)p.doc.links.size() - 1;
+    break;
+  default:
+    break;
+  }
+  return 0;
+}
+
+int _MdLeaveSpan(MD_SPANTYPE type, void *detail, void *userdata)
+{
+  MdParser &p = *(MdParser *)userdata;
+  switch (type) {
+  case MD_SPAN_EM: p.italic--; break;
+  case MD_SPAN_STRONG: p.bold--; break;
+  case MD_SPAN_CODE: {
+    // `src/main.cpp:12` in a reply: clickable, still looking like code.
+    if (p.link < 0) {
+      std::vector<MdRun> &runs = p.Runs();
+      if (!runs.empty() && (runs.back().style & MD_CODE) && runs.back().link < 0 &&
+          MdLooksLikePath(runs.back().text)) {
+        p.doc.links.push_back(runs.back().text);
+        runs.back().link = (int)p.doc.links.size() - 1;
+      }
+    }
+    p.code--;
+    break;
+  }
+  case MD_SPAN_DEL: p.strike--; break;
+  case MD_SPAN_LATEXMATH:
+  case MD_SPAN_LATEXMATH_DISPLAY: p.code--; break;
+  case MD_SPAN_A:
+  case MD_SPAN_IMG: p.link = -1; break;
+  default:
+    break;
+  }
+  return 0;
+}
+
+int _MdText(MD_TEXTTYPE type, const MD_CHAR *text, MD_SIZE size, void *userdata)
+{
+  MdParser &p = *(MdParser *)userdata;
+  std::string_view view(text, size);
+  if (p.in_code_block) {
+    if (p.open >= 0) p.doc.blocks[p.open].code += view;
+    return 0;
+  }
+  switch (type) {
+  case MD_TEXT_BR: p.AddText("\n"); break;
+  case MD_TEXT_SOFTBR: p.AddText(" "); break;
+  case MD_TEXT_NULLCHAR: p.AddText("\xEF\xBF\xBD"); break;
+  case MD_TEXT_ENTITY: p.AddText(_MdEntity(view)); break;
+  default: p.AddText(view); break;
+  }
+  return 0;
+}
+
+} // namespace
+
+auto MdLooksLikePath(std::string_view text) -> bool
+{
+  if (text.size() < 3 || text.size() > 300) return false;
+  if (text.rfind("http://", 0) == 0 || text.rfind("https://", 0) == 0) return false;
+  for (char c : text) {
+    if (c == ' ' || c == '\t' || c == '(' || c == ')' || c == '=' || c == '<' || c == '>' || c == '{' ||
+        c == '}' || c == '[' || c == ']' || c == '"' || c == '\'' || c == ',' || c == ';' || c == '*' || c == '|') {
+      return false;
+    }
+  }
+  // Without a trailing :line[:col] or #Lline, it must end in ".ext".
+  std::string_view path = text;
+  size_t hash = path.find("#L");
+  if (hash != std::string_view::npos) path = path.substr(0, hash);
+  for (int i = 0; i < 2; i++) {
+    size_t colon = path.rfind(':');
+    if (colon == std::string_view::npos || colon + 1 >= path.size()) break;
+    bool digits = std::all_of(path.begin() + colon + 1, path.end(), [](char c) { return c >= '0' && c <= '9'; });
+    if (!digits) break;
+    path = path.substr(0, colon);
+  }
+  size_t slash = path.find_last_of("/\\");
+  std::string_view name = slash == std::string_view::npos ? path : path.substr(slash + 1);
+  size_t dot = name.rfind('.');
+  if (dot == std::string_view::npos || dot == 0 || dot + 1 >= name.size() || name.size() - dot - 1 > 6) {
+    return false;
+  }
+  if (path.find("::") != std::string_view::npos) return false; // C++ names
+  return std::all_of(name.begin() + dot + 1, name.end(), [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+  });
+}
+
+auto MdParse(std::string_view text) -> MdDoc
+{
+  MdParser parser;
+  MD_PARSER md = {};
+  md.flags = MD_FLAG_TABLES | MD_FLAG_STRIKETHROUGH | MD_FLAG_TASKLISTS | MD_FLAG_PERMISSIVEURLAUTOLINKS |
+             MD_FLAG_PERMISSIVEWWWAUTOLINKS | MD_FLAG_NOHTML;
+  md.enter_block = _MdEnterBlock;
+  md.leave_block = _MdLeaveBlock;
+  md.enter_span = _MdEnterSpan;
+  md.leave_span = _MdLeaveSpan;
+  md.text = _MdText;
+  md_parse(text.data(), (MD_SIZE)text.size(), &md, &parser);
+  return std::move(parser.doc);
+}
+
+// --- Layout ------------------------------------------------------------------
+
+namespace {
+
+// The longest prefix of `text` (whole UTF-8 characters, at least one) no
+// wider than `room`.
+auto _MdFit(std::string_view text, U8 style, F32 room, const MdMeasure &measure) -> size_t
+{
+  std::vector<size_t> ends; // byte length of each prefix of 1, 2, ... characters
+  for (size_t i = 1; i <= text.size(); i++) {
+    if (i == text.size() || ((U8)text[i] & 0xC0) != 0x80) ends.push_back(i);
+  }
+  size_t lo = 0, hi = ends.size() - 1; // the answer is in [lo, hi]; lo always counts as fitting
+  while (lo < hi) {
+    size_t mid = (lo + hi + 1) / 2;
+    if (measure(style, text.substr(0, ends[mid])) <= room) lo = mid;
+    else hi = mid - 1;
+  }
+  return ends[lo];
+}
+
+struct MdFlow
+{
+  std::vector<MdLine> &out;
+  const MdMeasure &measure;
+  MdLine proto;
+  MdLine line;
+  F32 avail;
+  F32 hang = 0;  // where wrapped lines start (after a list marker)
+  F32 x = 0;
+  size_t keep = 0; // segments not to merge into (the marker)
+  bool has_text = false;
+
+  MdFlow(std::vector<MdLine> &out, const MdMeasure &measure, const MdLine &proto, F32 avail)
+    : out(out), measure(measure), proto(proto), line(proto), avail(avail) {}
+
+  auto Marker(const std::string &marker, U8 style) -> void
+  {
+    if (marker.empty()) return;
+    this->line.segments.push_back({marker, style, -1, 0});
+    this->hang = this->measure(style, marker + "  ");
+    this->x = this->hang;
+    this->keep = 1;
+  }
+
+  auto Break() -> void
+  {
+    this->out.push_back(std::move(this->line));
+    this->line = this->proto;
+    this->line.gap_before = 0;
+    this->line.segments.clear();
+    this->x = this->hang;
+    this->keep = 0;
+    this->has_text = false;
+  }
+
+  auto Add(std::string_view text, U8 style, int link, F32 w) -> void
+  {
+    auto &segs = this->line.segments;
+    if (segs.size() > this->keep && segs.back().style == style && segs.back().link == link) {
+      segs.back().text += text;
+    } else {
+      segs.push_back({std::string(text), style, link, this->x});
+    }
+    this->x += w;
+    this->has_text = true;
+  }
+
+  auto Word(std::string_view word, U8 style, int link) -> void
+  {
+    F32 w = this->measure(style, word);
+    if (this->x + w > this->avail && this->has_text) this->Break();
+    // Longer than a whole line: split it wherever it must.
+    while (this->x + w > this->avail && !word.empty()) {
+      size_t fit = _MdFit(word, style, this->avail - this->x, this->measure);
+      this->Add(word.substr(0, fit), style, link, this->measure(style, word.substr(0, fit)));
+      word.remove_prefix(fit);
+      if (word.empty()) return;
+      this->Break();
+      w = this->measure(style, word);
+    }
+    this->Add(word, style, link, w);
+  }
+
+  auto Runs(const std::vector<MdRun> &runs, U8 extra) -> void
+  {
+    for (const MdRun &run : runs) {
+      U8 style = run.style | extra;
+      std::string_view text = run.text;
+      size_t i = 0;
+      while (i < text.size()) {
+        if (text[i] == '\n') {
+          this->Break();
+          i++;
+        } else if (text[i] == ' ') {
+          size_t end = text.find_first_not_of(' ', i);
+          if (end == std::string_view::npos) end = text.size();
+          // Spaces at the start of a line, or ones that would end it, aren't drawn.
+          if (this->has_text) {
+            F32 w = this->measure(style, text.substr(i, end - i));
+            if (this->x + w <= this->avail) this->Add(text.substr(i, end - i), style, run.link, w);
+          }
+          i = end;
+        } else {
+          size_t end = text.find_first_of(" \n", i);
+          if (end == std::string_view::npos) end = text.size();
+          this->Word(text.substr(i, end - i), style, run.link);
+          i = end;
+        }
+      }
+    }
+  }
+
+  auto Finish() -> void
+  {
+    if (!this->line.segments.empty()) this->out.push_back(std::move(this->line));
+  }
+};
+
+auto _MdCellWidth(const std::vector<MdRun> &cell, U8 extra, const MdMeasure &measure) -> F32
+{
+  F32 w = 0;
+  for (const MdRun &run : cell) w += measure(run.style | extra, run.text);
+  return w;
+}
+
+} // namespace
+
+auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const MdLayoutStyle &style)
+  -> std::vector<MdLine>
+{
+  std::vector<MdLine> out;
+  for (size_t b = 0; b < doc.blocks.size(); b++) {
+    const MdBlock &block = doc.blocks[b];
+    MdLine proto;
+    proto.indent = block.indent * style.indent_step + block.quote * style.quote_step;
+    proto.quote = block.quote;
+    if (b > 0) {
+      // Items of a tight list sit close together.
+      bool tight = block.tight && block.indent > 0 && doc.blocks[b - 1].indent > 0;
+      proto.gap_before = tight ? 2 : style.block_gap;
+    }
+    F32 avail = Math::Max(width - proto.indent, 40.0f);
+
+    switch (block.kind) {
+    case MdBlockKind::PARAGRAPH:
+    case MdBlockKind::HEADING: {
+      U8 extra = block.kind == MdBlockKind::HEADING ? MD_BOLD : MD_PLAIN;
+      proto.heading = block.heading;
+      MdFlow flow(out, measure, proto, avail);
+      flow.Marker(block.marker, extra);
+      flow.Runs(block.runs, extra);
+      flow.Finish();
+      break;
+    }
+    case MdBlockKind::CODE: {
+      proto.kind = MdLineKind::CODE;
+      F32 code_avail = Math::Max(avail - style.code_padding * 2, 40.0f);
+      std::string_view code = block.code;
+      bool first = true;
+      size_t start = 0;
+      while (start <= code.size()) {
+        size_t nl = code.find('\n', start);
+        std::string text(code.substr(start, nl == std::string_view::npos ? std::string_view::npos : nl - start));
+        if (!text.empty() && text.back() == '\r') text.pop_back();
+        for (size_t tab; (tab = text.find('\t')) != std::string::npos;) text.replace(tab, 1, "    ");
+        std::string_view rest = text;
+        do {
+          MdLine line = proto;
+          if (!first) line.gap_before = 0;
+          first = false;
+          size_t fit = rest.empty() ? 0 : _MdFit(rest, MD_CODE, code_avail, measure);
+          line.segments.push_back({rest.empty() ? std::string(" ") : std::string(rest.substr(0, fit)), MD_CODE, -1, 0});
+          out.push_back(std::move(line));
+          rest.remove_prefix(fit);
+        } while (!rest.empty());
+        if (nl == std::string_view::npos) break;
+        start = nl + 1;
+      }
+      break;
+    }
+    case MdBlockKind::RULE: {
+      proto.kind = MdLineKind::RULE;
+      out.push_back(proto);
+      break;
+    }
+    case MdBlockKind::TABLE: {
+      size_t columns = 0;
+      for (const auto &row : block.rows) columns = Math::Max(columns, row.size());
+      std::vector<F32> col_w(columns, 0);
+      for (size_t r = 0; r < block.rows.size(); r++) {
+        for (size_t c = 0; c < block.rows[r].size(); c++) {
+          col_w[c] = Math::Max(col_w[c], _MdCellWidth(block.rows[r][c], r == 0 ? MD_BOLD : MD_PLAIN, measure));
+        }
+      }
+      F32 total = 0;
+      for (F32 w : col_w) total += w;
+      total += style.cell_padding * (columns > 0 ? columns - 1 : 0);
+
+      if (total <= avail) {
+        for (size_t r = 0; r < block.rows.size(); r++) {
+          MdLine line = proto;
+          line.kind = MdLineKind::TABLE_ROW;
+          line.header_row = r == 0;
+          if (r > 0) line.gap_before = 2;
+          F32 col_x = 0;
+          for (size_t c = 0; c < block.rows[r].size(); c++) {
+            F32 x = col_x;
+            for (const MdRun &run : block.rows[r][c]) {
+              U8 run_style = run.style | (r == 0 ? MD_BOLD : MD_PLAIN);
+              std::string text = run.text;
+              std::replace(text.begin(), text.end(), '\n', ' ');
+              line.segments.push_back({text, run_style, run.link, x});
+              x += measure(run_style, text);
+            }
+            col_x += col_w[c] + style.cell_padding;
+          }
+          out.push_back(std::move(line));
+        }
+      } else {
+        // Too wide for columns: each row as "a | b | c", wrapped.
+        for (size_t r = 0; r < block.rows.size(); r++) {
+          std::vector<MdRun> runs;
+          for (size_t c = 0; c < block.rows[r].size(); c++) {
+            if (c > 0) runs.push_back({" | ", MD_PLAIN, -1});
+            runs.insert(runs.end(), block.rows[r][c].begin(), block.rows[r][c].end());
+          }
+          MdLine row_proto = proto;
+          if (r > 0) row_proto.gap_before = 2;
+          MdFlow flow(out, measure, row_proto, avail);
+          flow.Runs(runs, r == 0 ? MD_BOLD : MD_PLAIN);
+          flow.Finish();
+        }
+      }
+      break;
+    }
+    }
+  }
+  return out;
+}

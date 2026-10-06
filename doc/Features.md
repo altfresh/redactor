@@ -159,8 +159,11 @@ Push, pull, fetch and stash are missing -- see #145.
   (`src/Acp/AcpClient.cpp`, `src/Redactor/AgentView.cpp`). Built in: Claude
   Code (through `@agentclientprotocol/claude-agent-acp`, using the `claude`
   login) and OpenCode (`opencode acp`); `agent_cmd` in `redactor.toml` adds
-  any other ACP agent. Streams replies and tool calls, offers the agent's
-  settings (mode, model, effort...), and reloads open tabs the agent edited.
+  any other ACP agent. Streams replies (markdown: headings, lists, code
+  blocks, tables, quotes, links; `src/UI/Markdown.cpp` over md4c) and tool
+  calls; links and file references like `main.cpp:12` open in the browser or
+  the editor. Offers the agent's settings (mode, model, effort...), and
+  reloads open tabs the agent edited.
   An edit the agent asks permission for opens as Accept/Reject hunks in a
   review tab (same hunk model as §2.8): Save allows it, and if hunks were
   rejected or the text changed, the user's version replaces the agent's and
@@ -307,7 +310,8 @@ not been verified (see `doc/server-prd.md`).
 
 ### 3.10 Agent panel
 
-Replies are plain text (no markdown), the prompt box is one line, and slash
+Markdown has no syntax highlighting in code blocks, no images, and bold and
+italic are synthesized from the UI font. The prompt box is one line, and slash
 commands, attachments, resuming earlier sessions and an agent terminal
 (`terminal/*`) are missing. Edit reviews cover one file per request, and need
 the agent's snippet to appear exactly once in the file; otherwise only the
