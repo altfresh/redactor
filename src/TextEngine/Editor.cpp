@@ -656,8 +656,10 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, Extensio
     }
   } else {
     this->buffer.Insert({}, conv_str);
-    _EdInvalidateSrc(*this);
 
+    // didOpen before anything else about the file: _EdInvalidateSrc sends a
+    // didChange, which rust-analyzer drops for a file it wasn't told is open
+    // (and then never analyzes it).
     LspClient *lsp_client = this->lsp_service.GetClient(this->file_target.filename);
     if (lsp_client) {
       lsp_client->SendOpenFile({
@@ -665,6 +667,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, Extensio
         .file = conv_str
       });
     }
+    _EdInvalidateSrc(*this);
     is_dirty = false;
     enable_completions = false;
     this->RefreshGitBaseline();

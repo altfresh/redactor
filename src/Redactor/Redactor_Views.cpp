@@ -1650,6 +1650,13 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               }
             }
 
+            // The file's language server, and whether it's working yet.
+            if (auto *lsp = editor->GetLSP()) {
+              const char *state = lsp->json_rpc.HasExited() ? " (stopped)"
+                                  : lsp->state != LspState::INIT_DONE ? " (starting)" : "";
+              status_bar.Add(lsp->name + state);
+            }
+
             status_bar.Add(TempStringBuf::Fmt("Ln %u/%u, Col %u%s",
               (unsigned)(editor->cursor_a.line + 1),
               (unsigned)editor->buffer.lines.size(),

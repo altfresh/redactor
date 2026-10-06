@@ -1,50 +1,260 @@
 #include "LspService.hpp"
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <system_error>
 #include <unordered_map>
-#include "Basics/FS.hpp"
 
-auto _LspServiceLaunchOrGet(LspService &service, const LspLaunch &launch) -> LspClient*
+namespace {
+
+// Built-in servers: the first of `commands` that is installed is the one used.
+struct BuiltinServer
 {
-  auto it = service._clients.find(launch.name);
-  if (it != service._clients.end()) {
-    return it->second.get(); // Return existing client
-  }
+  const char *name;
+  std::vector<const char *> extensions;
+  std::vector<std::vector<const char *>> commands;
+  std::vector<const char *> root_markers;
+};
 
-  // Create a new client if it doesn't exist
-  service._clients.emplace(launch.name, std::make_unique<LspClient>(launch.args));
-  return service._clients.at(launch.name).get();
+const std::vector<BuiltinServer> &_Builtins()
+{
+  static const std::vector<BuiltinServer> builtins = {
+    {"clangd", {".c", ".h", ".cpp", ".hpp", ".cc", ".hh", ".cxx", ".hxx"},
+      {{"clangd"}},
+      {"compile_commands.json", "compile_flags.txt", ".clangd", ".git"}},
+    {"typescript", {".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"},
+      {{"vtsls", "--stdio"}, {"typescript-language-server", "--stdio"}},
+      {"tsconfig.json", "jsconfig.json", "package.json", ".git"}},
+    {"python", {".py", ".pyi"},
+      {{"pyright-langserver", "--stdio"}, {"basedpyright-langserver", "--stdio"}, {"pylsp"}, {"jedi-language-server"}},
+      {"pyproject.toml", "setup.py", "setup.cfg", "pyrightconfig.json", "requirements.txt", ".git"}},
+    {"rust-analyzer", {".rs"},
+      {{"rust-analyzer"}},
+      {"Cargo.toml", ".git"}},
+    {"gopls", {".go"},
+      {{"gopls"}},
+      {"go.work", "go.mod", ".git"}},
+    {"bash", {".sh", ".bash"},
+      {{"bash-language-server", "start"}},
+      {".git"}},
+    {"css", {".css", ".scss", ".less"},
+      {{"vscode-css-language-server", "--stdio"}},
+      {"package.json", ".git"}},
+    {"html", {".html", ".htm"},
+      {{"vscode-html-language-server", "--stdio"}},
+      {"package.json", ".git"}},
+    {"json", {".json", ".jsonc"},
+      {{"vscode-json-language-server", "--stdio"}},
+      {"package.json", ".git"}},
+    {"taplo", {".toml"},
+      {{"taplo", "lsp", "stdio"}},
+      {".git"}},
+    {"php", {".php"},
+      {{"intelephense", "--stdio"}, {"phpactor", "language-server"}},
+      {"composer.json", ".git"}},
+    {"lua", {".lua"},
+      {{"lua-language-server"}},
+      {".luarc.json", ".git"}},
+    {"zls", {".zig"},
+      {{"zls"}},
+      {"build.zig", ".git"}},
+  };
+  return builtins;
 }
 
-auto LspService::GetClient(const std::string &path) -> LspClient*
+auto _Key(const std::string &name, const std::string &root) -> std::string
 {
-  auto ext = std::filesystem::path(path).extension().string();
-  if (ext.empty()) {
-    return nullptr; // No extension found
-  }
+  return name + "\n" + root;
+}
 
-  for (const auto &launch : this->_launch) {
-    if (launch.lang_ids.contains(ext)) {
-      // If the extension matches, we can return the client
-      auto client = _LspServiceLaunchOrGet(*this, launch);
-      client->language_id = launch.lang_ids.at(ext);
-      return client;
+// npm installs servers on Windows as .cmd shims, which only cmd.exe runs.
+auto _CommandLine(const std::string &resolved, const std::vector<std::string> &args) -> std::vector<std::string>
+{
+  std::vector<std::string> out;
+  std::string lower = resolved;
+  for (char &c : lower) c = (char)std::tolower((unsigned char)c);
+  if (lower.ends_with(".cmd") || lower.ends_with(".bat")) {
+    out = {"cmd", "/C"};
+  }
+  out.push_back(resolved);
+  out.insert(out.end(), args.begin() + 1, args.end());
+  return out;
+}
+
+} // namespace
+
+auto LspLanguageId(std::string_view extension) -> std::string
+{
+  static const std::unordered_map<std::string, std::string> ids = {
+    {".c", "c"}, {".h", "cpp"}, {".cpp", "cpp"}, {".hpp", "cpp"}, {".cc", "cpp"}, {".hh", "cpp"},
+    {".cxx", "cpp"}, {".hxx", "cpp"},
+    {".ts", "typescript"}, {".mts", "typescript"}, {".cts", "typescript"}, {".tsx", "typescriptreact"},
+    {".js", "javascript"}, {".mjs", "javascript"}, {".cjs", "javascript"}, {".jsx", "javascriptreact"},
+    {".py", "python"}, {".pyi", "python"}, {".rs", "rust"}, {".go", "go"},
+    {".sh", "shellscript"}, {".bash", "shellscript"},
+    {".css", "css"}, {".scss", "scss"}, {".less", "less"}, {".html", "html"}, {".htm", "html"},
+    {".json", "json"}, {".jsonc", "jsonc"}, {".toml", "toml"}, {".php", "php"}, {".lua", "lua"},
+    {".zig", "zig"}, {".java", "java"}, {".rb", "ruby"}, {".cs", "csharp"}, {".kt", "kotlin"},
+    {".swift", "swift"}, {".md", "markdown"}, {".yaml", "yaml"}, {".yml", "yaml"}, {".sql", "sql"},
+  };
+  auto it = ids.find(std::string(extension));
+  return it == ids.end() ? "" : it->second;
+}
+
+auto LspFindRoot(std::string_view path, const std::vector<std::string> &markers,
+                 const std::function<bool(const std::string &)> &exists) -> std::string
+{
+  namespace fs = std::filesystem;
+  if (markers.empty()) return "";
+  fs::path dir = fs::path(path).parent_path();
+  // Folder by folder up from the file, every marker in each: the nearest
+  // folder with any of them is the root.
+  while (!dir.empty()) {
+    for (const std::string &marker : markers) {
+      if (exists((dir / marker).string())) return dir.string();
+    }
+    fs::path parent = dir.parent_path();
+    if (parent == dir) break;
+    dir = parent;
+  }
+  return "";
+}
+
+auto LspFindExecutable(std::string_view program) -> std::string
+{
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  if (program.find('/') != std::string_view::npos || program.find('\\') != std::string_view::npos) {
+    return fs::exists(program, ec) ? std::string(program) : "";
+  }
+  const char *path_env = std::getenv("PATH");
+  if (!path_env) return "";
+#ifdef _WIN32
+  const char sep = ';';
+  std::vector<std::string> suffixes = {"", ".exe", ".cmd", ".bat"};
+#else
+  const char sep = ':';
+  std::vector<std::string> suffixes = {""};
+#endif
+  std::string_view dirs(path_env);
+  while (!dirs.empty()) {
+    size_t end = dirs.find(sep);
+    std::string_view dir = dirs.substr(0, end);
+    dirs = end == std::string_view::npos ? std::string_view() : dirs.substr(end + 1);
+    if (dir.empty()) continue;
+    for (const std::string &suffix : suffixes) {
+      fs::path candidate = fs::path(dir) / (std::string(program) + suffix);
+      if (fs::is_regular_file(candidate, ec)) return candidate.string();
     }
   }
+  return "";
+}
 
-  return nullptr;
+auto LspLaunches(const std::vector<LspServerConfig> &config,
+                 const std::function<std::string(std::string_view)> &find) -> std::vector<LspLaunch>
+{
+  auto configured = [&](std::string_view name) -> const LspServerConfig * {
+    for (const LspServerConfig &server : config) {
+      if (server.name == name) return &server;
+    }
+    return nullptr;
+  };
+  auto lang_ids = [](const std::vector<std::string> &extensions, const std::string &language_id) {
+    std::unordered_map<std::string, std::string> ids;
+    for (const std::string &ext : extensions) {
+      ids[ext] = !language_id.empty() ? language_id : LspLanguageId(ext);
+    }
+    return ids;
+  };
+
+  std::vector<LspLaunch> user, builtin;
+  for (const BuiltinServer &server : _Builtins()) {
+    const LspServerConfig *changes = configured(server.name);
+    if (changes && !changes->enabled) continue;
+
+    LspLaunch launch;
+    launch.name = server.name;
+    std::vector<std::string> extensions(server.extensions.begin(), server.extensions.end());
+    if (changes && !changes->extensions.empty()) extensions = changes->extensions;
+    launch.lang_ids = lang_ids(extensions, changes ? changes->language_id : "");
+    launch.root_markers.assign(server.root_markers.begin(), server.root_markers.end());
+    if (changes && !changes->root_markers.empty()) launch.root_markers = changes->root_markers;
+
+    if (changes && !changes->command.empty()) {
+      launch.args = changes->command;
+    } else {
+      for (const auto &command : server.commands) {
+        std::string resolved = find(command[0]);
+        if (resolved.empty()) continue;
+        launch.args = _CommandLine(resolved, std::vector<std::string>(command.begin(), command.end()));
+        break;
+      }
+    }
+    if (launch.args.empty()) continue; // not installed
+    (changes ? user : builtin).push_back(std::move(launch));
+  }
+
+  for (const LspServerConfig &server : config) {
+    bool is_builtin = false;
+    for (const BuiltinServer &b : _Builtins()) is_builtin |= server.name == b.name;
+    if (is_builtin || !server.enabled || server.command.empty() || server.extensions.empty()) continue;
+    LspLaunch launch;
+    launch.name = server.name;
+    launch.args = server.command;
+    launch.lang_ids = lang_ids(server.extensions, server.language_id);
+    launch.root_markers = server.root_markers.empty() ? std::vector<std::string>{".git"} : server.root_markers;
+    user.push_back(std::move(launch));
+  }
+
+  user.insert(user.end(), std::make_move_iterator(builtin.begin()), std::make_move_iterator(builtin.end()));
+  for (LspLaunch &launch : user) {
+    // The program, past a "cmd /C" (Windows .cmd shims) and without its folder or ".exe".
+    size_t program = launch.args.size() > 2 && launch.args[0] == "cmd" && launch.args[1] == "/C" ? 2 : 0;
+    launch.label = std::filesystem::path(launch.args[program]).stem().string();
+  }
+  return user;
 }
 
 auto DefaultLspLaunches() -> std::vector<LspLaunch>
 {
-  return {
-    {"clangd",
-      {{".c", "c"}, {".cpp", "cpp"}, {".h", "cpp"}, {".hpp", "cpp"}, {".cxx", "cpp"}, {".cc", "cpp"}},
-      {"clangd"}},
-    {"vtsls",
-      {{".ts", "typescript"}, {".tsx", "typescriptreact"}, {".js", "javascript"}, {".jsx", "javascriptreact"}},
-#ifdef _WIN32
-      {"cmd", "/C", "vtsls", "--stdio"}},
-#else
-      {"vtsls", "--stdio"}},
-#endif
-  };
+  return LspLaunches({});
+}
+
+auto LspService::GetLaunch(const std::string &path) const -> const LspLaunch*
+{
+  std::string ext = std::filesystem::path(path).extension().string();
+  if (ext.empty()) return nullptr;
+  for (const LspLaunch &launch : this->_launch) {
+    if (launch.lang_ids.contains(ext)) return &launch;
+  }
+  return nullptr;
+}
+
+auto LspService::GetClient(const std::string &path) -> LspClient*
+{
+  auto cached = this->_client_keys.find(path);
+  if (cached == this->_client_keys.end()) {
+    ClientKey entry;
+    if (const LspLaunch *launch = this->GetLaunch(path)) {
+      std::error_code ec;
+      std::string absolute = std::filesystem::absolute(path, ec).lexically_normal().string();
+      std::string root = LspFindRoot(ec ? path : absolute, launch->root_markers, [](const std::string &p) {
+        std::error_code exists_ec;
+        return std::filesystem::exists(p, exists_ec);
+      });
+      entry.key = _Key(launch->name, root);
+      entry.language_id = launch->lang_ids.at(std::filesystem::path(path).extension().string());
+      if (!this->_clients.contains(entry.key)) {
+        auto client = std::make_unique<LspClient>(launch->args, root);
+        client->name = launch->label.empty() ? launch->name : launch->label;
+        this->_clients.emplace(entry.key, std::move(client));
+      }
+    }
+    cached = this->_client_keys.emplace(path, std::move(entry)).first;
+  }
+  if (cached->second.key.empty()) return nullptr;
+  auto it = this->_clients.find(cached->second.key);
+  if (it == this->_clients.end()) return nullptr;
+  it->second->language_id = cached->second.language_id;
+  return it->second.get();
 }

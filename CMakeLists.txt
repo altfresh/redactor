@@ -499,6 +499,7 @@ add_executable(unit_tests
   tests/test_text_area.cpp
   tests/test_keymap.cpp
   tests/test_fonts.cpp
+  tests/test_lsp_service.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp

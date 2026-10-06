@@ -1,0 +1,199 @@
+#include "test_common.hpp"
+#include "LSP/LspService.hpp"
+#include "Redactor/Config.hpp"
+#include <SDL3/SDL_timer.h>
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <string>
+
+namespace fs = std::filesystem;
+
+static const LspLaunch *_Launch(const std::vector<LspLaunch> &launches, std::string_view name)
+{
+  for (const LspLaunch &launch : launches) {
+    if (launch.name == name) return &launch;
+  }
+  return nullptr;
+}
+
+void test_lsp_language_ids_and_roots()
+{
+  assert(LspLanguageId(".rs") == "rust");
+  assert(LspLanguageId(".tsx") == "typescriptreact");
+  assert(LspLanguageId(".py") == "python");
+  assert(LspLanguageId(".nope").empty());
+
+  std::set<std::string> files = {"/w/.git", "/w/crates/core/Cargo.toml", "/w/Cargo.toml", "/w/py/pyproject.toml"};
+  auto exists = [&](const std::string &path) { return files.count(path) > 0; };
+  std::vector<std::string> rust = {"Cargo.toml", ".git"};
+  // The nearest folder with any marker, whichever marker it is.
+  assert(LspFindRoot("/w/crates/core/src/lib.rs", rust, exists) == "/w/crates/core");
+  assert(LspFindRoot("/w/src/main.rs", rust, exists) == "/w");
+  assert(LspFindRoot("/w/py/pkg/mod.py", {"pyproject.toml", ".git"}, exists) == "/w/py");
+  assert(LspFindRoot("/elsewhere/a.rs", rust, exists).empty());
+  assert(LspFindRoot("/w/src/main.rs", {}, exists).empty());
+}
+
+void test_lsp_launches()
+{
+  // Installed: clangd, pylsp (not pyright), rust-analyzer.
+  std::set<std::string> installed = {"clangd", "pylsp", "rust-analyzer"};
+  auto find = [&](std::string_view program) -> std::string {
+    return installed.count(std::string(program)) ? "/usr/bin/" + std::string(program) : "";
+  };
+
+  std::vector<LspLaunch> launches = LspLaunches({}, find);
+  assert(launches.size() == 3);
+  const LspLaunch *python = _Launch(launches, "python");
+  assert(python && python->args == std::vector<std::string>({"/usr/bin/pylsp"})); // the first alternative installed
+  assert(python->label == "pylsp");
+  assert(python->lang_ids.at(".py") == "python");
+  assert(_Launch(launches, "rust-analyzer")->root_markers[0] == "Cargo.toml");
+  assert(!_Launch(launches, "gopls")); // not installed: not offered
+
+  // The config turns one off, changes another, and adds its own, which comes
+  // first and so wins .h from clangd.
+  std::vector<LspServerConfig> config(3);
+  config[0].name = "rust-analyzer";
+  config[0].enabled = false;
+  config[1].name = "python";
+  config[1].command = {"my-pyright", "--stdio"};
+  config[2].name = "ccls";
+  config[2].command = {"ccls"};
+  config[2].extensions = {".h", ".ccls"};
+  config[2].language_id = "cpp";
+  launches = LspLaunches(config, find);
+  assert(!_Launch(launches, "rust-analyzer"));
+  assert(_Launch(launches, "python")->args == std::vector<std::string>({"my-pyright", "--stdio"}));
+  assert(launches[0].name == "python" || launches[0].name == "ccls");
+  const LspLaunch *ccls = _Launch(launches, "ccls");
+  assert(ccls && ccls->lang_ids.at(".ccls") == "cpp" && ccls->root_markers == std::vector<std::string>({".git"}));
+  LspService service(launches);
+  assert(service.GetLaunch("/p/a.h")->name == "ccls");
+  assert(service.GetLaunch("/p/a.cpp")->name == "clangd");
+  assert(!service.GetLaunch("/p/a.rs"));
+  assert(!service.GetLaunch("/p/Makefile"));
+}
+
+void test_lsp_config_round_trip()
+{
+  Config config;
+  config.SetTheme("dark");
+  config.font_ui = "assets/uifont.ttf";
+  config.font_code = "assets/d2coding.ttf";
+  config.lsp.resize(2);
+  config.lsp[0].name = "clangd";
+  config.lsp[0].enabled = false;
+  config.lsp[1].name = "my.server";
+  config.lsp[1].command = {"C:\\tools\\srv.exe", "--stdio"};
+  config.lsp[1].extensions = {".x"};
+  config.lsp[1].root_markers = {"x.json"};
+  config.lsp[1].language_id = "xlang";
+
+  std::string path = (fs::temp_directory_path() / "test_lsp_config.toml").string();
+  assert(config.Save(path));
+  auto loaded = Config::Load(path);
+  if (auto *error = std::get_if<Config::Error>(&loaded)) fprintf(stderr, "%s\n", error->c_str());
+  assert(std::holds_alternative<Config>(loaded));
+  const std::vector<LspServerConfig> &lsp = std::get<Config>(loaded).lsp;
+  assert(lsp.size() == 2);
+  for (const LspServerConfig &server : lsp) {
+    if (server.name == "clangd") {
+      assert(!server.enabled && server.command.empty());
+    } else {
+      assert(server.name == "my.server" && server.enabled);
+      assert(server.command == config.lsp[1].command);
+      assert(server.extensions == config.lsp[1].extensions);
+      assert(server.root_markers == config.lsp[1].root_markers);
+      assert(server.language_id == "xlang");
+    }
+  }
+  fs::remove(path);
+}
+
+// A file's server is started for its project folder, which it's told about.
+void test_lsp_service_sends_root()
+{
+  std::string python = LspFindExecutable("python3");
+  if (python.empty()) {
+    printf("  (skipped: no python3 for the fake language server)\n");
+    return;
+  }
+  fs::path dir = fs::temp_directory_path() / "redactor_lsp_root_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "proj" / "src");
+  std::ofstream(dir / "proj" / "Cargo.toml") << "";
+  std::ofstream(dir / "proj" / "src" / "main.fake") << "fn main() {}";
+  std::ofstream(dir / "lone.fake") << "";
+  fs::path log = dir / "initialize.log";
+  fs::path script = dir / "fake_server.py";
+  std::ofstream(script) <<
+    "import sys, json, os\n"
+    "log = open(sys.argv[1], 'a')\n"
+    "while True:\n"
+    "    headers = {}\n"
+    "    while True:\n"
+    "        line = sys.stdin.buffer.readline()\n"
+    "        if not line: sys.exit(0)\n"
+    "        line = line.strip()\n"
+    "        if not line: break\n"
+    "        k, v = line.split(b':', 1)\n"
+    "        headers[k.strip().lower()] = v.strip()\n"
+    "    msg = json.loads(sys.stdin.buffer.read(int(headers[b'content-length'])))\n"
+    "    if msg.get('method') == 'initialize':\n"
+    "        p = msg['params']\n"
+    "        kinds = p['capabilities']['textDocument']['completion']['completionItemKind']\n"
+    "        log.write(json.dumps([p.get('rootUri'), os.getcwd(), type(kinds).__name__]) + '\\n'); log.flush()\n"
+    "        body = json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'capabilities': {}}}).encode()\n"
+    "        sys.stdout.buffer.write(b'Content-Length: %d\\r\\n\\r\\n' % len(body) + body); sys.stdout.buffer.flush()\n";
+
+  std::vector<LspServerConfig> config(2);
+  config[0].name = "fake";
+  config[0].command = {python, script.string(), log.string()};
+  config[0].extensions = {".fake"};
+  config[0].root_markers = {"Cargo.toml"};
+  config[1].name = "missing";
+  config[1].command = {"/no/such/language-server"};
+  config[1].extensions = {".missing"};
+  {
+    LspService service(LspLaunches(config, [](std::string_view) { return std::string(); }));
+    LspClient *in_project = service.GetClient((dir / "proj" / "src" / "main.fake").string());
+    LspClient *lone = service.GetClient((dir / "lone.fake").string());
+    assert(in_project && lone && in_project != lone); // one server per root
+    assert(in_project->name == "python3" && in_project->root == (dir / "proj").string()); // the program
+    assert(lone->root.empty());
+    assert(service.GetClient((dir / "proj" / "src" / "main.fake").string()) == in_project);
+
+    for (int i = 0; i < 500 && (in_project->state != LspState::INIT_DONE || lone->state != LspState::INIT_DONE); i++) {
+      service.Update();
+      SDL_Delay(10);
+    }
+    assert(in_project->state == LspState::INIT_DONE && lone->state == LspState::INIT_DONE);
+
+    // A server that can't start shows as stopped rather than starting forever.
+    LspClient *missing = service.GetClient((dir / "x.missing").string());
+    for (int i = 0; i < 200 && !missing->json_rpc.HasExited(); i++) SDL_Delay(10);
+    assert(missing->json_rpc.HasExited());
+  }
+
+  std::ifstream in(log);
+  std::stringstream lines;
+  lines << in.rdbuf();
+  std::string text = lines.str();
+  std::string root_uri = "file://" + (dir / "proj").string();
+  // The project's server got the root as its workspace and working folder;
+  // the lone file's got none.
+  assert(text.find("[\"" + root_uri + "\", \"" + (dir / "proj").string() + "\", ") != std::string::npos);
+  assert(text.find("[null, ") != std::string::npos);
+  // Capabilities in the spec's shape: strict servers (rust-analyzer) refuse others.
+  assert(text.find("\"list\"") == std::string::npos && text.find("\"dict\"") != std::string::npos);
+  fs::remove_all(dir);
+}
+
+REGISTER_TEST(test_lsp_language_ids_and_roots);
+REGISTER_TEST(test_lsp_launches);
+REGISTER_TEST(test_lsp_config_round_trip);
+REGISTER_TEST(test_lsp_service_sends_root);

@@ -104,9 +104,44 @@ incrementally with `ts_tree_edit`; see §3.2 for the remaining cost.
 
 ### 2.5 Language Server Protocol
 
-Servers are launched per file extension from a built-in table
-(`DefaultLspLaunches` in `src/LSP/LspService.cpp`): **clangd** for C/C++ and
-**vtsls** for JS/TS.
+Servers are launched per file extension (`src/LSP/LspService.cpp`), each the
+first of its alternatives found on PATH:
+
+| Languages | Server |
+|-----------|--------|
+| C, C++ | clangd |
+| JS, TS | vtsls, typescript-language-server |
+| Python | pyright, basedpyright, pylsp, jedi-language-server |
+| Rust | rust-analyzer |
+| Go | gopls |
+| Bash | bash-language-server |
+| CSS/SCSS/Less, HTML, JSON | vscode-css/html/json-language-server |
+| TOML | taplo |
+| PHP | intelephense, phpactor |
+| Lua, Zig | lua-language-server, zls |
+
+`[lsp.<name>]` tables in `redactor.toml` add servers or change and disable
+the built-in ones:
+
+```toml
+[lsp.python]                  # a built-in: use this command instead
+command = ["basedpyright-langserver", "--stdio"]
+
+[lsp.clangd]
+enabled = false
+
+[lsp.elixir]                  # a server of one's own
+command = ["elixir-ls"]
+extensions = [".ex", ".exs"]
+root_markers = ["mix.exs"]   # optional; language_id too
+```
+
+Each file's server is started for its project folder, the nearest folder
+above it holding one of the server's root markers (`Cargo.toml`, `go.mod`,
+`pyproject.toml`, `.git`...), which it gets as `rootUri`/`workspaceFolders`
+and working folder; one process per server and folder. The status bar shows
+the active file's server, and "(starting)" or "(stopped)" when it isn't
+running. `redactor --serve` uses the built-in servers only.
 
 Implemented requests: `didOpen`/`didChange`/`didClose`, `publishDiagnostics`,
 `completion` (popup with keyboard navigation and accept), `hover`,
@@ -285,8 +320,8 @@ Edit points also pass character columns where tree-sitter expects bytes
 
 ### 3.3 LSP
 
-- Only clangd and vtsls are configured, in a hard-coded table; there is no
-  setting to add other servers (Python, Go, Rust, ...).
+- Hover documentation is shown as plain text: the server's markdown
+  (code fences and all) isn't rendered.
 - Not implemented: `documentSymbol` / `workspace/symbol` (outline, go to
   symbol -- in progress in #143), inlay hints and semantic tokens (#144).
 - The Doctor sidebar lists diagnostics as plain text: entries can't be
@@ -360,7 +395,7 @@ Remaining before a public release:
 | Custom keybindings and presets actually applied (§3.1) | Done (#152) |
 | macOS/Windows CI running automatically | Manual only (#149) |
 | Symbol navigation (§3.3) | In progress (#143) |
-| More language servers, or a setting to add them (§3.3) | Not started |
+| More language servers, or a setting to add them (§2.5) | Done |
 
 ---
 

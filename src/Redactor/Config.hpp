@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Ext/HighlightScopes.hpp"
+#include "LSP/LspService.hpp"
 #include "Terminal/TermColor.hpp"
 #include <string>
 #include <string_view>
@@ -56,6 +57,9 @@ struct Config
   LlmConfig llm;
   EditorConfig editor;
   std::unordered_map<std::string, std::string> keybindings;
+  // [lsp.<name>] tables: language servers of one's own, or changes to the
+  // built-in ones (see LspLaunches).
+  std::vector<LspServerConfig> lsp;
 
   std::unordered_map<std::string, Rgba> colorscheme;
 
