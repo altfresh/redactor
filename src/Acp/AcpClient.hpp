@@ -21,6 +21,7 @@ enum class AcpState
   CREATING_SESSION, // session/new sent
   READY,            // waiting for the user's prompt
   PROMPTING,        // session/prompt in flight
+  LOADING,          // session/load in flight: the agent replays the conversation
   FAILED,           // couldn't start, or the agent refused the session
   EXITED            // the agent process ended
 };
@@ -63,6 +64,15 @@ struct AcpEntry
   AcpEntryKind kind = AcpEntryKind::AGENT;
   std::string text; // all kinds but TOOL_CALL
   AcpToolCall tool; // TOOL_CALL
+  std::string message_id; // chunks of one message share it; a new one starts a new entry
+};
+
+// An earlier session of this folder, from session/list.
+struct AcpSessionInfo
+{
+  std::string id;
+  std::string title;
+  std::string updated_at; // ISO 8601, may be empty
 };
 
 struct AcpPlanEntry
@@ -151,6 +161,13 @@ struct AcpClient
   std::string auth_hint; // from initialize's authMethods, shown when the session is refused
   std::string session_id;
 
+  // Earlier sessions: listed with session/list, reopened with session/load
+  // (the agent replays the conversation into the transcript).
+  bool can_list_sessions = false;
+  bool can_load_sessions = false;
+  std::vector<AcpSessionInfo> sessions;
+  bool sessions_loading = false; // session/list in flight
+
   std::vector<AcpConfigOption> config_options;
 
   std::vector<AcpEntry> entries;
@@ -211,8 +228,16 @@ struct AcpClient
   auto AnswerPermissionFor(const std::string &tool_call_id, bool allow) -> bool;
   auto OverrideEditResult(const std::string &tool_call_id, const std::string &path, std::string text) -> void;
   auto SetConfigOption(size_t index, const std::string &value) -> void;
+  // Asks for this folder's earlier sessions (into `sessions`).
+  auto ListSessions() -> void;
+  // Switches to an earlier session; only between turns. False if not now.
+  auto LoadSession(const std::string &id) -> bool;
 
-  auto IsBusy() const -> bool { return state == AcpState::STARTING || state == AcpState::CREATING_SESSION || state == AcpState::PROMPTING; }
+  auto IsBusy() const -> bool
+  {
+    return state == AcpState::STARTING || state == AcpState::CREATING_SESSION || state == AcpState::PROMPTING ||
+           state == AcpState::LOADING;
+  }
   auto FindConfigOption(const std::string &category) -> AcpConfigOption *;
   auto FindToolCall(const std::string &id) -> AcpToolCall *;
 
@@ -220,7 +245,15 @@ struct AcpClient
 
 private:
   auto AddNotice(std::string text) -> void;
-  auto AppendChunk(AcpEntryKind kind, const std::string &text) -> void;
+  auto AppendChunk(AcpEntryKind kind, const std::string &text, const std::string &message_id) -> void;
+
+  // What LoadSession replaced, put back if the load fails.
+  struct Stash {
+    std::string session_id;
+    std::vector<AcpEntry> entries;
+    std::vector<AcpConfigOption> config_options;
+  };
+  Stash before_load;
   auto HandleSessionUpdate(cJSON *update) -> void;
   auto HandleRequest(JsonRpcMsg &msg) -> void;
   auto HandleResponse(JsonRpcMsg &msg) -> void;

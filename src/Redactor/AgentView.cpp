@@ -7,6 +7,7 @@
 #include "TextEngine/Editor.hpp"
 #include "SDL3_ttf/SDL_ttf.h"
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 
 static constexpr Rgba AGENT_TEXT       = 0xDDDDDDFF;
@@ -691,6 +692,31 @@ static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent
   ui.End();
 }
 
+// "5 min ago" for an ISO 8601 UTC time ("2026-10-05T21:22:30.838Z"); empty if unreadable.
+static std::string _AgentTimeAgo(const std::string &iso)
+{
+  struct tm tm = {};
+  if (sscanf(iso.c_str(), "%d-%d-%dT%d:%d:%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday,
+             &tm.tm_hour, &tm.tm_min, &tm.tm_sec) != 6) {
+    return "";
+  }
+  std::string date = iso.substr(0, 10);
+  tm.tm_year -= 1900;
+  tm.tm_mon -= 1;
+#ifdef _WIN32
+  time_t then = _mkgmtime(&tm);
+#else
+  time_t then = timegm(&tm);
+#endif
+  long long ago = (long long)(time(nullptr) - then);
+  if (ago < 0) return date;
+  if (ago < 60) return "just now";
+  if (ago < 3600) return std::to_string(ago / 60) + " min ago";
+  if (ago < 86400) return std::to_string(ago / 3600) + " h ago";
+  if (ago < 7 * 86400) return std::to_string(ago / 86400) + " d ago";
+  return date;
+}
+
 // `text` on one line, cut to fit `width` with an ellipsis.
 static std::string _AgentTruncate(UiBuilder &ui, const char *font_id, std::string_view text, F32 width)
 {
@@ -957,6 +983,15 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         ui.End();
       }
     ui.End();
+    if (agent.can_list_sessions && agent.can_load_sessions) {
+      // Reopening a session replaces the transcript, so not mid-turn.
+      bool idle = agent.state == AcpState::READY;
+      if (_AgentButton(ui, "History", "agent_history", idle ? AGENT_TEXT : AGENT_DIM) && idle) {
+        this->open_picker = this->open_picker == PICKER_SESSIONS ? PICKER_NONE : PICKER_SESSIONS;
+        if (this->open_picker == PICKER_SESSIONS) agent.ListSessions();
+      }
+      ui.InsertGap(6, 0);
+    }
     if (_AgentButton(ui, "New", "agent_new")) {
       StartAgent(window);
       ui.End();
@@ -971,6 +1006,19 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     for (size_t i = 0; i < choices.size(); i++) {
       picker_names.push_back(choices[i].name);
       if (choices[i].name == app.agent_choice) picker_current = (int)i;
+    }
+  } else if (this->open_picker == PICKER_SESSIONS) {
+    for (size_t i = 0; i < agent.sessions.size(); i++) {
+      const AcpSessionInfo &session = agent.sessions[i];
+      std::string name = session.title.empty() ? "Untitled" : session.title;
+      std::string when = _AgentTimeAgo(session.updated_at);
+      if (!when.empty()) name += "  \xC2\xB7  " + when; // ·
+      picker_names.push_back(name);
+      if (session.id == agent.session_id) picker_current = (int)i;
+    }
+    // Not choices: shown so the list doesn't just flash shut.
+    if (picker_names.empty()) {
+      picker_names.push_back(agent.sessions_loading ? "Loading..." : "No earlier sessions in this folder");
     }
   } else if (this->open_picker >= 0 && this->open_picker < (int)agent.config_options.size()) {
     const AcpConfigOption &option = agent.config_options[this->open_picker];
@@ -1006,7 +1054,8 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           bool current = (int)i == picker_current;
           if (ui.IsHovered() || current) ui.SetColor(AGENT_HOVER);
           if (ui.IsClicked()) picked = (int)i;
-          ui.MediaText("font.ui", picker_names[i], current ? AGENT_LINK : AGENT_TEXT);
+          ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", picker_names[i], width - 16),
+                       current ? AGENT_LINK : AGENT_TEXT);
         ui.End();
       }
     ui.End();
@@ -1019,6 +1068,12 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         if (picked != picker_current) {
           StartAgent(window, choices[picked].name);
           return; // the client was replaced; draw it next frame
+        }
+      } else if (picker == PICKER_SESSIONS) {
+        if (picked < (int)agent.sessions.size() && agent.LoadSession(agent.sessions[picked].id)) {
+          // A different conversation: per-entry state no longer applies.
+          this->expanded.clear();
+          this->follow = true;
         }
       } else {
         agent.SetConfigOption(picker, agent.config_options[picker].options[picked].value);
@@ -1146,6 +1201,9 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         break;
       case AcpState::PROMPTING:
         ui.MediaText("font.ui", agent.permissions.empty() ? "Working..." : "Waiting for you", AGENT_RUNNING);
+        break;
+      case AcpState::LOADING:
+        ui.MediaText("font.ui", "Opening the session...", AGENT_DIM);
         break;
       case AcpState::READY:
         break;
