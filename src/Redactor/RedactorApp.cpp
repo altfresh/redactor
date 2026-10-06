@@ -79,7 +79,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
 
   // Initialize LSP service
-  this->lsp_service = new LspService(DefaultLspLaunches());
+  this->lsp_service = new LspService(LspLaunches(this->config.lsp));
 
   // Register built-in language extensions
   RegisterTreeSitterExtensions(this->ext_registry);

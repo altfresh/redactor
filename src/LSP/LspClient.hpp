@@ -277,6 +277,8 @@ struct LspClient
   std::vector<LspSymbol> workspace_symbols;
   bool workspace_symbols_available = false;
 
+  std::string name;        // the server's, for showing (LspLaunch::label)
+  std::string root;        // the project folder it was started for; empty: none
   std::string language_id;
   UZ file_version = 0;
   LspState state = LspState::INIT_WAIT;
@@ -284,7 +286,9 @@ struct LspClient
   LspClient(LspClient &&other) = default;
   LspClient &operator=(LspClient &&other) = default;
 
-  LspClient(const std::vector<std::string> &args);
+  // `root`: the project folder, sent as the workspace and the server's
+  // working directory; empty for none.
+  LspClient(const std::vector<std::string> &args, const std::string &root = "");
   ~LspClient();
 
   auto Update() -> void;

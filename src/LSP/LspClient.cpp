@@ -5,6 +5,7 @@
 #include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include "Basics/FS.hpp"
 #ifndef _WIN32
@@ -312,6 +313,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
   JsonReader::Errors errors;
 
   if (rpc_msg.method == "initialize") {
+    client.state = LspState::INIT_DONE;
     JsonWriter writer;
     client.json_rpc.SendNow(JsonRpcMsg::Kind::NOTIFICATION, "initialized", writer);
     client.json_rpc.Unlock();
@@ -458,9 +460,11 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
       cJSON *uri_item = cJSON_GetObjectItem(target, "uri");
       if (!uri_item) uri_item = cJSON_GetObjectItem(target, "targetUri");
 
+      // A Location's range, or a LocationLink's name (targetSelectionRange)
+      // rather than its whole item (targetRange, from the doc comment on).
       cJSON *range_item = cJSON_GetObjectItem(target, "range");
-      if (!range_item) range_item = cJSON_GetObjectItem(target, "targetRange");
       if (!range_item) range_item = cJSON_GetObjectItem(target, "targetSelectionRange");
+      if (!range_item) range_item = cJSON_GetObjectItem(target, "targetRange");
 
       if (uri_item && cJSON_IsString(uri_item) && range_item && cJSON_IsObject(range_item)) {
         cJSON *start_item = cJSON_GetObjectItem(range_item, "start");
@@ -1010,7 +1014,8 @@ auto LspClient::SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg
   this->json_rpc.Send(JsonRpcMsg::Kind::REQUEST, "workspace/symbol", writer);
 }
 
-LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
+LspClient::LspClient(const std::vector<std::string> &args, const std::string &root)
+  : json_rpc(args, JsonRpcFraming::CONTENT_LENGTH, root), root(root)
 {
   _LSPAt().Info("LSP: Initializing LSP client");
 
@@ -1021,7 +1026,21 @@ LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
 
   writer.BeginObject();
     writer.Key("processId").Number(pid);
-    writer.Key("rootUri").Null();
+    // The project: rust-analyzer and gopls need one to load the crate or
+    // module, and pyright and clangd look for their config files there.
+    if (root.empty()) {
+      writer.Key("rootUri").Null();
+    } else {
+      std::string root_uri = NormalizePath(root);
+      writer.Key("rootUri").String(root_uri);
+      writer.Key("rootPath").String(root);
+      writer.Key("workspaceFolders").BeginArray();
+        writer.BeginObject();
+          writer.Key("uri").String(root_uri);
+          writer.Key("name").String(std::filesystem::path(root).filename().string());
+        writer.EndObject();
+      writer.EndArray();
+    }
     writer.Key("capabilities").BeginObject();
       writer.Key("general").BeginObject();
         writer.Key("positionEncodings").BeginArray();
@@ -1032,11 +1051,15 @@ LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
         writer.Key("synchronization").BeginObject();
         writer.EndObject();
         writer.Key("completion").BeginObject();
-          writer.Key("completionItemKind").BeginArray();
-            for (UZ i = 0; _COMPLETION_KINDS[i] != NULL; i++) {
-              writer.Number(i + 1);
-            }
-          writer.EndArray();
+          // An object holding the list (a bare list made rust-analyzer refuse
+          // to start: "Failed to deserialize InitializeParams").
+          writer.Key("completionItemKind").BeginObject();
+            writer.Key("valueSet").BeginArray();
+              for (UZ i = 0; _COMPLETION_KINDS[i] != NULL; i++) {
+                writer.Number(i + 1);
+              }
+            writer.EndArray();
+          writer.EndObject();
           writer.Key("dynamicRegistration").Bool(false);
         writer.EndObject();
         writer.Key("hover").BeginObject();
@@ -1088,6 +1111,7 @@ LspClient::LspClient(const std::vector<std::string> &args) : json_rpc(args)
         writer.EndObject();
       writer.EndObject();
       writer.Key("workspace").BeginObject();
+        writer.Key("workspaceFolders").Bool(true);
         writer.Key("symbol").BeginObject();
           writer.Key("dynamicRegistration").Bool(false);
           writer.Key("symbolKind").BeginObject();

@@ -142,6 +142,40 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     }
   }
 
+  if (toml_table_t *lsp = toml_table_table(toml, "lsp")) {
+    for (int i = 0; i < toml_table_len(lsp); i++) {
+      int key_len = 0;
+      const char *key = toml_table_key(lsp, i, &key_len);
+      toml_table_t *table = key ? toml_table_table(lsp, key) : nullptr;
+      if (!table) {
+        return "expected a table in [lsp]";
+      }
+      LspServerConfig server;
+      server.name.assign(key, key_len);
+      for (auto [field, out] : {std::pair{"command", &server.command}, std::pair{"extensions", &server.extensions},
+                                std::pair{"root_markers", &server.root_markers}}) {
+        toml_array_t *array = toml_table_array(table, field);
+        if (!array) continue;
+        for (int j = 0; j < toml_array_len(array); j++) {
+          toml_value_t item = toml_array_string(array, j);
+          if (!item.ok) {
+            return "expected strings in lsp." + server.name + "." + field;
+          }
+          out->push_back(item.u.s);
+          free(item.u.s);
+        }
+      }
+      toml_value_t language_id = toml_table_string(table, "language_id");
+      if (language_id.ok) {
+        server.language_id = language_id.u.s;
+        free(language_id.u.s);
+      }
+      toml_value_t enabled = toml_table_bool(table, "enabled");
+      if (enabled.ok) server.enabled = enabled.u.b;
+      result.lsp.push_back(std::move(server));
+    }
+  }
+
   toml_value_t vim_mode_val = toml_table_bool(toml, "vim_mode");
   if (vim_mode_val.ok) {
     result.vim_mode = vim_mode_val.u.b;
@@ -382,6 +416,20 @@ auto Config::Save(std::string_view path) const -> bool
 
   for (auto &[k, v] : colorscheme) {
     toml += "\"" + k + "\" = \"" + hex(v) + "\"\n";
+  }
+
+  auto string_array = [](const std::vector<std::string> &items) {
+    std::string out = "[";
+    for (size_t i = 0; i < items.size(); i++) out += (i ? ", " : "") + _TomlString(items[i]);
+    return out + "]";
+  };
+  for (const LspServerConfig &server : lsp) {
+    toml += "\n[lsp." + _TomlString(server.name) + "]\n";
+    if (!server.enabled) toml += "enabled = false\n";
+    if (!server.command.empty()) toml += "command = " + string_array(server.command) + "\n";
+    if (!server.extensions.empty()) toml += "extensions = " + string_array(server.extensions) + "\n";
+    if (!server.root_markers.empty()) toml += "root_markers = " + string_array(server.root_markers) + "\n";
+    if (!server.language_id.empty()) toml += "language_id = " + _TomlString(server.language_id) + "\n";
   }
 
   return FS::WriteRawFile(path, std::span<U8>((U8*)toml.data(), toml.size()));

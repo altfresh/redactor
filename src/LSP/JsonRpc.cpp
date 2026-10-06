@@ -267,6 +267,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
   if (proc==nullptr) {
     rpc->is_thread_alive = false;
     rpc->is_command_valid = false;
+    rpc->has_exited = true; // never started: as good as ended, for whoever waits on it
     _RPCAt().Error("Can't create IO process: %s", SDL_GetError());
     return 1;
   }
@@ -276,6 +277,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
     SDL_KillProcess(proc, true);
     SDL_DestroyProcess(proc);
     rpc->is_thread_alive = false;
+    rpc->has_exited = true;
     _RPCAt().Error("Can't open IO in-stream: %s", SDL_GetError());
     return 1;
   }
@@ -285,6 +287,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
     SDL_KillProcess(proc, true);
     SDL_DestroyProcess(proc);
     rpc->is_thread_alive = false;
+    rpc->has_exited = true;
     _RPCAt().Error("Can't open IO out-stream: %s", SDL_GetError());
     return 1;
   }
