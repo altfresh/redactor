@@ -238,9 +238,13 @@ struct LspDefinitionResult
   bool available = false;
 };
 
+// A hover's `contents`, in any of its forms (MarkupContent, MarkedString, an
+// array of them), as markdown: code and plain text become fenced code blocks.
+auto LspHoverMarkdown(cJSON *contents) -> std::string;
+
 struct LspHoverInfo
 {
-  std::string text;
+  std::string text; // markdown (LspHoverMarkdown)
   I64 line = 0;
   I64 column = 0;
   bool available = false;

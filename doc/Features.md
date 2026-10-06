@@ -148,6 +148,11 @@ Implemented requests: `didOpen`/`didChange`/`didClose`, `publishDiagnostics`,
 `signatureHelp`, `definition`, `declaration`, `implementation`,
 `typeDefinition`, `references`, `rename`, `codeAction`, `formatting`.
 
+Hover (Ctrl+K Ctrl+I) shows the server's documentation as markdown, with
+code blocks highlighted (`src/Redactor/MarkdownView.cpp`, shared with the
+Agent panel), together with the diagnostics on the cursor's line; the popup
+fits its text and scrolls when it's taller than half the window.
+
 Diagnostics are underlined in the text and marked by severity in the gutter.
 The Doctor sidebar lists them as plain text (see §3.3), together with
 profiling stats and recent log messages.
@@ -320,8 +325,6 @@ Edit points also pass character columns where tree-sitter expects bytes
 
 ### 3.3 LSP
 
-- Hover documentation is shown as plain text: the server's markdown
-  (code fences and all) isn't rendered.
 - Not implemented: `documentSymbol` / `workspace/symbol` (outline, go to
   symbol -- in progress in #143), inlay hints and semantic tokens (#144).
 - The Doctor sidebar lists diagnostics as plain text: entries can't be

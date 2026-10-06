@@ -341,3 +341,45 @@ void test_tab_view_overflow_scroll()
 REGISTER_TEST(test_tab_view_overflow_scroll);
 
 
+
+// A scrolling column with a fixed height scrolls through all its children
+// (it used to count only its own height as content, and couldn't scroll).
+void test_layout_fixed_height_scroll()
+{
+  FocusManager focus = FocusManager::Create();
+  auto frame = [&]() {
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 400.0f, 400.0f);
+    ui.BeginColumn();
+      ui.SetID("box");
+      ui.SetDims(ui.DimPx(200.0f), ui.DimPx(100.0f));
+      ui.SetPadding(5, 5);
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+      ui.BeginColumn(); // one auto-height child holding the rows
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        for (int i = 0; i < 10; i++) {
+          ui.BeginRow();
+            ui.SetDims(ui.DimPx(50.0f), ui.DimPx(30.0f));
+          ui.End();
+        }
+      ui.End();
+    ui.End();
+    ui.End();
+    UiBuilderResult ui_res = ui.Leak();
+    LayoutResult layout_res = Layout(&ui_res, &focus, 1.0f);
+    for (UZ i = 0; i < layout_res.count; i++) {
+      LayoutResultObj *obj = &layout_res.results[i];
+      if (obj->element->hash != 0) focus.AddElement(obj->element->hash, obj->rect, obj->clip_rect);
+    }
+    U64 hash = 0;
+    for (UZ i = 0; i < layout_res.count; i++) {
+      if (layout_res.results[i].element->id == "box") hash = layout_res.results[i].element->hash;
+    }
+    return hash;
+  };
+  U64 box = frame();
+  FocusElement *el = focus.Get(box);
+  assert(el);
+  // 10 rows of 30 in 90 (100 less the padding).
+  assert(el->scroll_max.y == 300.0f - 90.0f);
+}
+REGISTER_TEST(test_layout_fixed_height_scroll);

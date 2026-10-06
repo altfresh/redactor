@@ -1701,6 +1701,7 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
 
 void PutCompletions(RedactorWindow &window, UiBuilder &ui)
 {
+    window.hover_popup_rect = {}; // set again below if the hover popup is drawn
     if (auto *ed = window.GetEditor()) {
       auto completions = ed->GetCompletions();
       if (completions.size() > 0) {
@@ -1736,8 +1737,9 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
         ui.End();
       }
 
-      // Hover Tooltip (Diagnostics, LSP Hover & DAP Variables)
-      std::string hover_text;
+      // Hover popup, as markdown: a debugger value, the diagnostics on the
+      // cursor's line, and the server's documentation.
+      std::string hover_md;
 
       // 1. DAP Debugger variable inspection
       if (window.app->dap.state == DapSessionState::PAUSED) {
@@ -1745,7 +1747,7 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
         if (!var_name.empty()) {
           for (const auto &var : window.app->dap.variables) {
             if (var.name == var_name) {
-              hover_text = "[Debug] " + var.name + (!var.type.empty() ? (": " + var.type) : "") + " = " + var.value;
+              hover_md = "**Debug** " + MdEscape(var.name + (!var.type.empty() ? (": " + var.type) : "") + " = " + var.value);
               break;
             }
           }
@@ -1756,41 +1758,59 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
       if (ed->GetLSP()) {
         for (const auto &diag : ed->GetLSP()->diagnostics) {
           if ((UZ)ed->cursor_a.line >= diag.line_start && (UZ)ed->cursor_a.line <= diag.line_end) {
-            std::string prefix = (diag.severity == 1) ? "[Error] " : (diag.severity == 2 ? "[Warning] " : "[Info] ");
-            if (!hover_text.empty()) hover_text += "\n";
-            hover_text += prefix + diag.msg;
+            const char *prefix = diag.severity == 1 ? "**Error** " : diag.severity == 2 ? "**Warning** " : "**Info** ";
+            if (!hover_md.empty()) hover_md += "\n\n";
+            hover_md += prefix + MdEscape(diag.msg);
           }
         }
       }
 
       // 3. LSP Hover Documentation
       if (ed->show_hover && ed->GetLSP() && ed->GetLSP()->hover.has_value() && ed->GetLSP()->hover->available) {
-        if (!hover_text.empty()) hover_text += "\n---\n";
-        hover_text += ed->GetLSP()->hover->text;
+        if (!hover_md.empty()) hover_md += "\n\n---\n\n";
+        hover_md += ed->GetLSP()->hover->text;
       }
-      if (!hover_text.empty() && (ed->show_hover || (window.app->dap.state == DapSessionState::PAUSED && ed->is_hovered))) {
+      if (!hover_md.empty() && (ed->show_hover || (window.app->dap.state == DapSessionState::PAUSED && ed->is_hovered))) {
+        constexpr F32 PAD_X = 10, PAD_Y = 8, MAX_W = 640;
+        constexpr U64 KEY = 1;
         Rect cursor_rect = ed->GetCursorRect(window.res.pack);
         auto [out_w, out_h] = window.GetOutputSize();
-        float pad_x = cursor_rect.x / window.scale;
-        float pad_y = (cursor_rect.y + cursor_rect.h + 4) / window.scale;
-        float max_x = ((float)out_w / window.scale) - 320.0f;
-        if (pad_x > max_x && max_x > 10.0f) {
-          pad_x = max_x;
-        }
-        if (pad_x < 10.0f) {
-          pad_x = 10.0f;
-        }
-        if (pad_y > ((float)out_h / window.scale) - 150.0f) {
-          pad_y = std::max(10.0f, (cursor_rect.y - 120.0f) / window.scale);
-        }
+        F32 screen_w = (F32)out_w / window.scale, screen_h = (F32)out_h / window.scale;
+        MarkdownView &md = window.hover_markdown;
+
+        // As wide as its text, up to MAX_W; up to half the window tall, and
+        // longer docs scroll.
+        F32 width = md.ContentWidth(window, ui, KEY, hover_md, Math::Max(100.0f, Math::Min(MAX_W, screen_w - 20 - 2 * PAD_X)));
+        F32 content_h = md.ContentHeight(ui, KEY);
+        F32 max_h = Math::Max(120.0f, screen_h * 0.5f);
+        bool scrolls = content_h > max_h;
+        F32 box_h = Math::Min(content_h, max_h) + 2 * PAD_Y;
+
+        // Below the cursor, or above it when there isn't room below.
+        F32 x = Math::Max(10.0f, Math::Min(cursor_rect.x / window.scale, screen_w - width - 2 * PAD_X - 10));
+        F32 y = (cursor_rect.y + cursor_rect.h + 4) / window.scale;
+        F32 above = (cursor_rect.y - 4) / window.scale - box_h;
+        if (y + box_h > screen_h - 10 && above >= 10) y = above;
+
+        F32 box_w = width + 2 * PAD_X;
+        window.hover_popup_rect = {x * window.scale, y * window.scale, box_w * window.scale,
+                                   (scrolls ? box_h : content_h + 2 * PAD_Y) * window.scale};
+
+        MarkdownView::Options options;
+        options.on_link = [](const std::string &link) {
+          if (link.rfind("http://", 0) == 0 || link.rfind("https://", 0) == 0) SDL_OpenURL(link.c_str());
+        };
         ui.BeginScreen();
           ui.SetDims(ui.DimProp(1), ui.DimProp(1));
-          ui.SetPadding(pad_x, pad_y);
+          ui.SetPadding(x, y);
           ui.BeginColumn();
+            ui.SetID("hover_popup");
+            ui.SetDims(ui.DimPx(box_w), scrolls ? ui.DimPx(box_h) : ui.DimAuto());
+            if (scrolls) ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
             ui.SetBorder(0x556688FF);
-            ui.SetColor(0x1E222AEE);
-            ui.SetPadding(8, 6);
-            ui.MediaText("font.code", hover_text, 0xEEEEEEFF);
+            ui.SetColor(0x1E222AFF);
+            ui.SetPadding(PAD_X, PAD_Y);
+            md.Put(window, ui, KEY, hover_md, width, options);
           ui.End();
         ui.End();
       }

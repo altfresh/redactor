@@ -719,3 +719,27 @@ void test_lsp_workspace_symbols()
   assert(LspParseWorkspaceSymbols(nullptr).empty());
 }
 REGISTER_TEST(test_lsp_workspace_symbols);
+
+// Every form a hover's contents come in, as markdown.
+void test_lsp_hover_markdown()
+{
+  auto convert = [](const char *json) {
+    cJSON *parsed = cJSON_Parse(json);
+    std::string md = LspHoverMarkdown(parsed);
+    cJSON_Delete(parsed);
+    return md;
+  };
+  // MarkupContent: markdown as is; plain text fenced, so it isn't read as markdown.
+  assert(convert(R"({"kind":"markdown","value":"**x**: int"})") == "**x**: int");
+  assert(convert(R"({"kind":"plaintext","value":"a *b*\nc"})") == "```\na *b*\nc\n```");
+  // MarkedString: a string is markdown, {language, value} is code.
+  assert(convert(R"("Docs here")") == "Docs here");
+  assert(convert(R"({"language":"cpp","value":"int foo();"})") == "```cpp\nint foo();\n```");
+  // A fence longer than any backticks inside.
+  assert(convert(R"({"language":"md","value":"a ``` b"})") == "````md\na ``` b\n````");
+  // Arrays: each part, a blank line between.
+  assert(convert(R"(["Sig", {"language":"cpp","value":"int f();"}, ""])") == "Sig\n\n```cpp\nint f();\n```");
+  assert(convert("null").empty());
+  assert(LspHoverMarkdown(nullptr).empty());
+}
+REGISTER_TEST(test_lsp_hover_markdown);

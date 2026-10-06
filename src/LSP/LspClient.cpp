@@ -307,6 +307,49 @@ auto LspParseWorkspaceSymbols(cJSON *result) -> std::vector<LspSymbol>
   return symbols;
 }
 
+// `text` as a fenced code block, with a fence longer than any run of
+// backticks in it.
+static std::string _FenceCode(std::string_view text, std::string_view lang)
+{
+  size_t longest = 0, run = 0;
+  for (char c : text) {
+    run = c == '`' ? run + 1 : 0;
+    longest = std::max(longest, run);
+  }
+  std::string fence(std::max<size_t>(3, longest + 1), '`');
+  std::string out = fence + std::string(lang) + "\n" + std::string(text);
+  if (!out.ends_with('\n')) out += '\n';
+  return out + fence;
+}
+
+auto LspHoverMarkdown(cJSON *contents) -> std::string
+{
+  if (!contents) return "";
+  if (cJSON_IsString(contents)) return cJSON_GetStringValue(contents); // MarkedString: markdown
+  if (cJSON_IsArray(contents)) {
+    std::string out;
+    for (cJSON *item = contents->child; item; item = item->next) {
+      std::string part = LspHoverMarkdown(item);
+      if (part.empty()) continue;
+      if (!out.empty()) out += "\n\n";
+      out += part;
+    }
+    return out;
+  }
+  if (!cJSON_IsObject(contents)) return "";
+  const char *value = cJSON_GetStringValue(cJSON_GetObjectItem(contents, "value"));
+  if (!value) return "";
+  // MarkedString {language, value}: code.
+  if (const char *language = cJSON_GetStringValue(cJSON_GetObjectItem(contents, "language"))) {
+    return _FenceCode(value, language);
+  }
+  // MarkupContent {kind, value}: plain text keeps its line breaks and isn't
+  // read as markdown.
+  const char *kind = cJSON_GetStringValue(cJSON_GetObjectItem(contents, "kind"));
+  if (kind && std::string_view(kind) == "plaintext") return _FenceCode(value, "");
+  return value;
+}
+
 static inline
 void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 {
@@ -578,32 +621,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     _LSPAt().Info("Got hover response");
     client.hover_available = true; // see the completion branch's comment on why this is unconditional
     if (cJSON_IsObject(rpc_msg.params)) {
-      cJSON *contents = cJSON_GetObjectItem(rpc_msg.params, "contents");
-      std::string hover_str;
-      if (contents) {
-        if (cJSON_IsString(contents)) {
-          hover_str = cJSON_GetStringValue(contents);
-        } else if (cJSON_IsObject(contents)) {
-          cJSON *val = cJSON_GetObjectItem(contents, "value");
-          if (val && cJSON_IsString(val)) {
-            hover_str = cJSON_GetStringValue(val);
-          }
-        } else if (cJSON_IsArray(contents)) {
-          for (cJSON *it = contents->child; it; it = it->next) {
-            if (cJSON_IsString(it)) {
-              if (!hover_str.empty()) hover_str += "\n";
-              hover_str += cJSON_GetStringValue(it);
-            } else if (cJSON_IsObject(it)) {
-              cJSON *val = cJSON_GetObjectItem(it, "value");
-              if (val && cJSON_IsString(val)) {
-                if (!hover_str.empty()) hover_str += "\n";
-                hover_str += cJSON_GetStringValue(val);
-              }
-            }
-          }
-        }
-      }
-
+      std::string hover_str = LspHoverMarkdown(cJSON_GetObjectItem(rpc_msg.params, "contents"));
       if (!hover_str.empty()) {
         LspHoverInfo h;
         h.text = hover_str;
