@@ -71,6 +71,10 @@ struct AgentView
   static constexpr int PICKER_NONE = -1;
   static constexpr int PICKER_AGENT = -2;
   static constexpr int PICKER_SESSIONS = -3; // earlier sessions, to reopen
+  // How many of them History shows; "Show more" adds a page (and has the
+  // agent send its next page once the ones it sent run out).
+  static constexpr size_t SESSIONS_PAGE = 30;
+  size_t sessions_shown = SESSIONS_PAGE;
   int open_picker = PICKER_NONE;
 
   // Set when the user sends a prompt: scroll down to it even if they had

@@ -218,12 +218,14 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     if (msg.error) {
       _ACPAt().Error("session/list failed: %s", _ErrorMessage(msg.error).c_str());
     } else {
-      this->sessions.clear();
+      if (!this->sessions_appending) this->sessions.clear();
       cJSON *item;
       cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(msg.params, "sessions")) {
         this->sessions.push_back({_Str(item, "sessionId"), _Str(item, "title"), _Str(item, "updatedAt")});
       }
+      this->sessions_next_cursor = _Str(msg.params, "nextCursor");
     }
+    this->sessions_appending = false;
     this->revision++;
   } else if (msg.method == "session/load") {
     if (msg.error) {
@@ -890,15 +892,18 @@ auto AcpMatchCommands(const std::vector<AcpSlashCommand> &commands, std::string_
   return out;
 }
 
-auto AcpClient::ListSessions() -> void
+auto AcpClient::ListSessions(bool more) -> void
 {
   if (!this->can_list_sessions || this->sessions_loading) return;
+  if (more && this->sessions_next_cursor.empty()) return;
   JsonWriter writer;
   writer.BeginObject();
     writer.Key("cwd").String(this->cwd);
+    if (more) writer.Key("cursor").String(this->sessions_next_cursor);
   writer.EndObject();
   this->rpc->Send(JsonRpcMsg::Kind::REQUEST, "session/list", writer);
   this->sessions_loading = true;
+  this->sessions_appending = more;
   this->revision++;
 }
 

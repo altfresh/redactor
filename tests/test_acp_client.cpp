@@ -636,7 +636,51 @@ void test_acp_image_attachments()
   }
 }
 
+void test_acp_session_pages()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,
+    "agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"now"}})");
+
+  // A first page that says there's more.
+  client.ListSessions();
+  sent = _AcpDrainSent(client);
+  assert(cJSON_GetObjectItemCaseSensitive(_AcpParams(sent[0]), "cursor") == nullptr);
+  int id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) +
+    R"(,"result":{"sessions":[{"sessionId":"a","cwd":"/work"},{"sessionId":"b","cwd":"/work"}],"nextCursor":"offset:2"}})");
+  assert(client.sessions.size() == 2 && client.sessions_next_cursor == "offset:2");
+
+  // The next page: the cursor goes back, and its sessions are added.
+  client.ListSessions(true);
+  sent = _AcpDrainSent(client);
+  assert(_AcpStr(_AcpParams(sent[0]), "cursor") == "offset:2");
+  id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) +
+    R"(,"result":{"sessions":[{"sessionId":"c","cwd":"/work"}]}})");
+  assert(client.sessions.size() == 3 && client.sessions[2].id == "c");
+  assert(client.sessions_next_cursor.empty());
+
+  // No more pages: asking does nothing. A fresh list starts over.
+  client.ListSessions(true);
+  assert(_AcpDrainSent(client).empty());
+  client.ListSessions();
+  sent = _AcpDrainSent(client);
+  id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) +
+    R"(,"result":{"sessions":[{"sessionId":"z","cwd":"/work"}]}})");
+  assert(client.sessions.size() == 1 && client.sessions[0].id == "z");
+}
+
 REGISTER_TEST(test_acp_client_session);
+REGISTER_TEST(test_acp_session_pages);
 REGISTER_TEST(test_acp_image_attachments);
 REGISTER_TEST(test_acp_prompt_attachments);
 REGISTER_TEST(test_acp_tool_command);
