@@ -198,6 +198,19 @@ auto _EdFocusCursor(Editor &editor)
   editor.target_scroll_x = text_view.scroll_x;
 }
 
+// Asks for completions at the cursor; the answer replaces the list.
+static
+auto _EdRequestCompletions(Editor &editor, LspClient &lsp_client) -> void
+{
+  lsp_client.SendReqComplete({
+    .text_document_uri = editor.file_target.filename,
+    .cursor_line = editor.cursor_a.line,
+    .cursor_column = editor.cursor_a.column
+  }, &editor, [&editor](std::vector<LspCompletion> completions) {
+    editor.lsp_completions = std::move(completions);
+  });
+}
+
 static
 auto _EdInvalidateSrc(Editor &editor) -> void
 {
@@ -210,8 +223,8 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   editor.last_edit_time = SDL_GetTicks();
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
+  editor.lsp_completions.clear();
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
-    lsp_client->completions = {};
     lsp_client->SendChangeFile({
       .path = editor.file_target.filename,
       .file = editor.buffer.GetRange(editor.buffer.GetWholeRange())
@@ -278,11 +291,8 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
       .to_column = edit.range.to.column,
     });
 
-    lsp_client->SendReqComplete({
-      .text_document_uri = editor.file_target.filename,
-      .cursor_line = editor.cursor_a.line,
-      .cursor_column = editor.cursor_a.column
-    });
+    editor.lsp_completions.clear();
+    _EdRequestCompletions(editor, *lsp_client);
   }
 
   if (editor.extension && editor.ext_state) {
@@ -702,6 +712,9 @@ bool Editor::Save()
 
 Editor::~Editor()
 {
+  // Their answers would be written into this editor.
+  this->lsp_service.CancelRequests(this);
+
   if (this->review && !this->review->finished && this->review->on_finish) {
     this->review->finished = true;
     this->review->on_finish(ReviewOutcome::CLOSED, "");
@@ -1872,18 +1885,15 @@ auto Editor::GetCompletions() -> std::vector<std::string>
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
     auto now = std::chrono::system_clock::now();
 
-    if ((now-this->completions_debounce) >= 0.5s) {
+    // Re-asked every half second, but not over one still being answered:
+    // that would cancel it, and a slow server would never get to answer.
+    if ((now-this->completions_debounce) >= 0.5s && !lsp_client->Pending(this, "textDocument/completion")) {
       this->completions_debounce = now;
-
-      lsp_client->SendReqComplete({
-        .text_document_uri = file_target.filename,
-        .cursor_line = cursor_a.line,
-        .cursor_column = cursor_a.column
-      });
+      _EdRequestCompletions(*this, *lsp_client);
     }
 
     int i = 0;
-    for (const auto &completion : lsp_client->completions) {
+    for (const auto &completion : this->lsp_completions) {
       if (i >= 10) {
         break;
       }
@@ -2219,8 +2229,8 @@ void Editor::AcceptCompletion(int index)
   auto comp_list = GetCompletions();
   if (index < 0 || index >= (int)comp_list.size()) return;
 
-  if (GetLSP() && !GetLSP()->completions.empty() && index < (int)GetLSP()->completions.size()) {
-    const auto &comp = GetLSP()->completions[index];
+  if (GetLSP() && index < (int)lsp_completions.size()) {
+    const auto comp = lsp_completions[index]; // a copy: the edits below clear the list
     _EdStage(*this);
 
     if (comp.has_text_edit) {
@@ -2292,66 +2302,58 @@ std::string Editor::GetWordAtCursor() const
   return buffer.GetRange({from, to});
 }
 
+using _EdGotoRequest = UZ (LspClient::*)(const LspClientMsgReqDefinition &, const void *,
+                                         LspOnResult<std::optional<LspDefinitionResult>>);
+
+// Go to definition, declaration, ...: the answer is where the window goes.
+static
+auto _EdRequestGoto(Editor &editor, _EdGotoRequest send) -> void
+{
+  LspClient *lsp_client = editor.GetLSP();
+  if (!lsp_client) return;
+  lsp_client->CancelRequest(editor.lsp_goto_request);
+  editor.lsp_goto = std::nullopt;
+  editor.lsp_goto_request = (lsp_client->*send)({
+    .text_document_uri = editor.file_target.filename,
+    .cursor_line = editor.cursor_a.line,
+    .cursor_column = editor.cursor_a.column
+  }, &editor, [&editor](std::optional<LspDefinitionResult> target) {
+    editor.lsp_goto_request = 0;
+    editor.lsp_goto = std::move(target);
+  });
+}
+
 void Editor::RequestDefinition()
 {
-  if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->definition = std::nullopt;
-    lsp_client->declaration = std::nullopt;
-    lsp_client->implementation = std::nullopt;
-    lsp_client->type_definition = std::nullopt;
-    lsp_client->SendReqDefinition({
-      .text_document_uri = file_target.filename,
-      .cursor_line = cursor_a.line,
-      .cursor_column = cursor_a.column
-    });
-  }
+  _EdRequestGoto(*this, &LspClient::SendReqDefinition);
 }
 
 void Editor::RequestDeclaration()
 {
-  if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->declaration = std::nullopt;
-    lsp_client->SendReqDeclaration({
-      .text_document_uri = file_target.filename,
-      .cursor_line = cursor_a.line,
-      .cursor_column = cursor_a.column
-    });
-  }
+  _EdRequestGoto(*this, &LspClient::SendReqDeclaration);
 }
 
 void Editor::RequestImplementation()
 {
-  if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->implementation = std::nullopt;
-    lsp_client->SendReqImplementation({
-      .text_document_uri = file_target.filename,
-      .cursor_line = cursor_a.line,
-      .cursor_column = cursor_a.column
-    });
-  }
+  _EdRequestGoto(*this, &LspClient::SendReqImplementation);
 }
 
 void Editor::RequestTypeDefinition()
 {
-  if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->type_definition = std::nullopt;
-    lsp_client->SendReqTypeDefinition({
-      .text_document_uri = file_target.filename,
-      .cursor_line = cursor_a.line,
-      .cursor_column = cursor_a.column
-    });
-  }
+  _EdRequestGoto(*this, &LspClient::SendReqTypeDefinition);
 }
 
 void Editor::RequestHover()
 {
   this->show_hover = true;
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->hover = std::nullopt;
+    this->lsp_hover = std::nullopt;
     lsp_client->SendReqHover({
       .text_document_uri = file_target.filename,
       .cursor_line = cursor_a.line,
       .cursor_column = cursor_a.column
+    }, this, [this](std::optional<LspHoverInfo> hover) {
+      this->lsp_hover = std::move(hover);
     });
   }
 }
@@ -2359,13 +2361,14 @@ void Editor::RequestHover()
 void Editor::RequestReferences()
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->references.clear();
-    lsp_client->references_available = false;
+    this->lsp_references = std::nullopt;
     lsp_client->SendReqReferences({
       .text_document_uri = file_target.filename,
       .cursor_line = cursor_a.line,
       .cursor_column = cursor_a.column,
       .include_declaration = true
+    }, this, [this](std::vector<LspLocation> references) {
+      this->lsp_references = std::move(references);
     });
   }
 }
@@ -2373,8 +2376,7 @@ void Editor::RequestReferences()
 void Editor::RequestCodeActions()
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->code_actions.clear();
-    lsp_client->code_actions_available = false;
+    this->lsp_code_actions = std::nullopt;
     I64 start_l = std::min(cursor_a.line, cursor_b.line);
     I64 end_l = std::max(cursor_a.line, cursor_b.line);
     I64 start_c = (cursor_a.line <= cursor_b.line) ? cursor_a.column : cursor_b.column;
@@ -2385,6 +2387,8 @@ void Editor::RequestCodeActions()
       .start_column = start_c,
       .end_line = end_l,
       .end_column = end_c
+    }, this, [this](std::vector<LspCodeAction> actions) {
+      this->lsp_code_actions = std::move(actions);
     });
   }
 }
@@ -2392,12 +2396,14 @@ void Editor::RequestCodeActions()
 void Editor::RequestRename(const std::string &new_name)
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->rename_result = std::nullopt;
+    this->lsp_rename = std::nullopt;
     lsp_client->SendReqRename({
       .text_document_uri = file_target.filename,
       .cursor_line = cursor_a.line,
       .cursor_column = cursor_a.column,
       .new_name = new_name
+    }, this, [this](std::optional<LspWorkspaceEdit> edit) {
+      this->lsp_rename = std::move(edit);
     });
   }
 }
@@ -2405,14 +2411,16 @@ void Editor::RequestRename(const std::string &new_name)
 void Editor::RequestFormatting()
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->formatting_edits.clear();
-    lsp_client->formatting_available = false;
     int tab_size = (doc_info.indent_size > 0) ? doc_info.indent_size : 2;
     bool insert_spaces = (doc_info.indent_style == DocIndentStyle::SPACES);
+    // Applied as it comes: it's for this document, at the version it was
+    // asked about (LspClient drops it if the text has changed since).
     lsp_client->SendReqFormatting({
       .text_document_uri = file_target.filename,
       .tab_size = tab_size,
       .insert_spaces = insert_spaces
+    }, this, [this](std::vector<LspTextEdit> edits) {
+      this->ApplyTextEdits(std::move(edits));
     });
   } else if (this->extension && this->ext_state) {
     auto doc = _EdMakeDocInfo(*this);
@@ -2460,14 +2468,15 @@ void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
 void Editor::RequestSignatureHelp(std::string_view trigger_char)
 {
   if (LspClient *lsp_client = GetLSP(); lsp_client) {
-    lsp_client->signature_help = std::nullopt;
-    lsp_client->signature_help_available = false;
+    this->lsp_signature_help = std::nullopt;
     lsp_client->SendReqSignatureHelp({
       .text_document_uri = file_target.filename,
       .cursor_line = cursor_a.line,
       .cursor_column = cursor_a.column,
       .trigger_char = std::string(trigger_char),
       .is_retrigger = this->show_signature_help
+    }, this, [this](std::optional<LspSignatureHelp> help) {
+      this->lsp_signature_help = std::move(help);
     });
     this->show_signature_help = true;
   }

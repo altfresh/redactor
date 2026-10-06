@@ -57,6 +57,14 @@ struct LspService
       pair.second->Update();
     }
   }
+  // Every server's pending requests for `owner` (see LspClient), for an
+  // owner going away.
+  auto CancelRequests(const void *owner) -> void
+  {
+    for (auto &pair : _clients) {
+      pair.second->CancelRequests(owner);
+    }
+  }
 };
 
 // The LSP languageId usually given to files with this extension (".rs" ->

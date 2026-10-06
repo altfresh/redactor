@@ -537,9 +537,9 @@ void test_redactor_server_lsp_with_clangd()
   // lsp.hover / lsp.complete / lsp.definition: real round trips against
   // clangd. Not asserting on specific content (fragile across clangd
   // versions without a compile_commands.json) — just that each completes
-  // and comes back in the expected shape, proving the _available-flag
-  // wiring (LspClient.hpp/.cpp) actually unblocks on a real response
-  // rather than hanging to the timeout.
+  // and comes back in the expected shape, proving a real response reaches
+  // its request's callback (matched by id, LspClient.hpp/.cpp) rather than
+  // the wait hanging to the timeout.
   {
     cJSON *root_json = nullptr;
     std::string resp = srv.HandleJsonRpc(JsonRpc(4, "lsp.hover", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":0}"));

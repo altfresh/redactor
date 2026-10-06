@@ -1766,9 +1766,9 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
       }
 
       // 3. LSP Hover Documentation
-      if (ed->show_hover && ed->GetLSP() && ed->GetLSP()->hover.has_value() && ed->GetLSP()->hover->available) {
+      if (ed->show_hover && ed->lsp_hover) {
         if (!hover_md.empty()) hover_md += "\n\n---\n\n";
-        hover_md += ed->GetLSP()->hover->text;
+        hover_md += ed->lsp_hover->text;
       }
       if (!hover_md.empty() && (ed->show_hover || (window.app->dap.state == DapSessionState::PAUSED && ed->is_hovered))) {
         constexpr F32 PAD_X = 10, PAD_Y = 8, MAX_W = 640;
@@ -1816,8 +1816,8 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
       }
 
       // Signature Help Tooltip (textDocument/signatureHelp)
-      if (ed->show_signature_help && ed->GetLSP() && ed->GetLSP()->signature_help.has_value() && ed->GetLSP()->signature_help->available) {
-        const auto &sig_help = *ed->GetLSP()->signature_help;
+      if (ed->show_signature_help && ed->lsp_signature_help) {
+        const auto &sig_help = *ed->lsp_signature_help;
         if (!sig_help.signatures.empty()) {
           int sig_idx = sig_help.active_signature;
           if (sig_idx < 0 || sig_idx >= (int)sig_help.signatures.size()) sig_idx = 0;

@@ -743,3 +743,167 @@ void test_lsp_hover_markdown()
   assert(LspHoverMarkdown(nullptr).empty());
 }
 REGISTER_TEST(test_lsp_hover_markdown);
+
+// ---- Answers matched to requests by id (#147). The client's JsonRpc has no
+// process (empty args): what it sends piles up in msg_in, and what the
+// "server" answers is pushed into msg_out.
+
+static std::vector<cJSON *> _LspDrainSent(LspClient &client)
+{
+  std::vector<cJSON *> sent;
+  MsgQue::Packet packet;
+  while (client.json_rpc.shared->msg_in.Peek(packet)) {
+    std::string framed(packet.begin(), packet.end());
+    size_t body = framed.find("\r\n\r\n");
+    assert(body != std::string::npos);
+    cJSON *json = cJSON_Parse(framed.c_str() + body + 4);
+    assert(json != nullptr);
+    sent.push_back(json);
+  }
+  return sent;
+}
+
+static void _LspFree(std::vector<cJSON *> &sent)
+{
+  for (cJSON *json : sent) cJSON_Delete(json);
+  sent.clear();
+}
+
+static void _LspAnswer(LspClient &client, UZ id, const std::string &result)
+{
+  std::string json = "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"result\":" + result + "}";
+  client.json_rpc.shared->msg_out.Send({(U8 *)json.data(), json.size()});
+  client.Update();
+}
+
+static std::string _LspLocation(const char *path, int line)
+{
+  return std::string("{\"uri\":\"file://") + path + "\",\"range\":{\"start\":{\"line\":" + std::to_string(line) +
+         ",\"character\":0},\"end\":{\"line\":" + std::to_string(line) + ",\"character\":1}}}";
+}
+
+void test_lsp_answers_matched_by_id()
+{
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    assert(sent.size() == 1);
+    assert(std::string(cJSON_GetStringValue(cJSON_GetObjectItem(sent[0], "method"))) == "initialize");
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{}");
+  assert(client.state == LspState::INIT_DONE);
+  {
+    auto sent = _LspDrainSent(client); // "initialized"
+    _LspFree(sent);
+  }
+
+  // Real files: NormalizePath resolves them.
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp answers";
+  fs::create_directories(dir);
+  std::string a_path = (dir / "a.cpp").string(), b_path = (dir / "b.cpp").string();
+  std::ofstream(a_path) << "int a;";
+  std::ofstream(b_path) << "int b;";
+  const char *a = a_path.c_str();
+  const char *b = b_path.c_str();
+  client.SendOpenFile({.path = a, .file = "int a;"});
+  client.SendOpenFile({.path = b, .file = "int b;"});
+  assert(client.Version(a) == 1 && client.Version(b) == 1);
+
+  int editor_a = 0, editor_b = 0; // owners
+  auto at = [](const char *path, int line) {
+    return LspClientMsgReqDefinition{.text_document_uri = path, .cursor_line = line, .cursor_column = 0};
+  };
+
+  // 1. A slow answer to a superseded request is dropped, not applied over
+  // the newer one: the older is cancelled ($/cancelRequest).
+  std::vector<int> gone_to;
+  auto record = [&gone_to](std::optional<LspDefinitionResult> target) {
+    gone_to.push_back(target ? (int)target->line : -1);
+  };
+  UZ old_id = client.SendReqDefinition(at(a, 1), &editor_a, record);
+  UZ new_id = client.SendReqDefinition(at(a, 2), &editor_a, record);
+  assert(old_id != new_id);
+  assert(client.Pending(&editor_a, "textDocument/definition") == new_id);
+  {
+    auto sent = _LspDrainSent(client);
+    bool cancelled = false;
+    for (cJSON *msg : sent) {
+      if (std::string(cJSON_GetStringValue(cJSON_GetObjectItem(msg, "method"))) == "$/cancelRequest") {
+        cancelled = (UZ)cJSON_GetObjectItem(cJSON_GetObjectItem(msg, "params"), "id")->valuedouble == old_id;
+      }
+    }
+    assert(cancelled);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, new_id, _LspLocation(a, 20));
+  _LspAnswer(client, old_id, _LspLocation(a, 10)); // arrives late
+  assert(gone_to == std::vector<int>{20});
+
+  // 2. Different owners don't supersede each other, and each answer goes to
+  // the request it answers, whatever order they come in.
+  std::optional<LspHoverInfo> hover_a, hover_b;
+  UZ hover_a_id = client.SendReqHover({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, &editor_a,
+    [&hover_a](std::optional<LspHoverInfo> h) { hover_a = h; });
+  UZ hover_b_id = client.SendReqHover({.text_document_uri = b, .cursor_line = 0, .cursor_column = 0}, &editor_b,
+    [&hover_b](std::optional<LspHoverInfo> h) { hover_b = h; });
+  _LspAnswer(client, hover_b_id, "{\"contents\":\"from b\"}");
+  _LspAnswer(client, hover_a_id, "{\"contents\":\"from a\"}");
+  assert(hover_a && hover_a->text == "from a");
+  assert(hover_b && hover_b->text == "from b");
+
+  // 3. An answer for a document that changed since it was asked is stale:
+  // the callback gets the empty value. Versions are per document, so an
+  // edit to b doesn't make a request about a stale.
+  gone_to.clear();
+  UZ stale_id = client.SendReqDefinition(at(a, 0), &editor_a, record);
+  client.SendChangeFile({.path = a, .file = "int a2;"});
+  assert(client.Version(a) == 2 && client.Version(b) == 1);
+  _LspAnswer(client, stale_id, _LspLocation(a, 30));
+  UZ fresh_id = client.SendReqDefinition(at(a, 0), &editor_a, record);
+  client.SendEditFile({.path = b, .edit = "x", .from_line = 0, .from_column = 0, .to_line = 0, .to_column = 0});
+  _LspAnswer(client, fresh_id, _LspLocation(a, 40));
+  assert((gone_to == std::vector<int>{-1, 40}));
+
+  // 4. An owner going away cancels its requests: their answers go nowhere.
+  bool called = false;
+  UZ orphan_id = client.SendReqReferences({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, &editor_b,
+    [&called](std::vector<LspLocation>) { called = true; });
+  client.CancelRequests(&editor_b);
+  assert(client.Pending(&editor_b, "textDocument/references") == 0);
+  _LspAnswer(client, orphan_id, "[" + _LspLocation(a, 1) + "]");
+  assert(!called);
+
+  // 5. An error answer still ends the request, with the empty value.
+  std::optional<std::vector<LspSymbol>> symbols;
+  UZ symbols_id = client.SendReqWorkspaceSymbol({.query = "x"}, nullptr,
+    [&symbols](std::vector<LspSymbol> s) { symbols = std::move(s); });
+  std::string error = "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(symbols_id) +
+                      ",\"error\":{\"code\":-32601,\"message\":\"no\"}}";
+  client.json_rpc.shared->msg_out.Send({(U8 *)error.data(), error.size()});
+  client.Update();
+  assert(symbols && symbols->empty());
+
+  // 6. No owner: never superseded; both answers arrive.
+  int answered = 0;
+  UZ first = client.SendReqHover({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, nullptr,
+    [&answered](std::optional<LspHoverInfo>) { answered++; });
+  UZ second = client.SendReqHover({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, nullptr,
+    [&answered](std::optional<LspHoverInfo>) { answered++; });
+  _LspAnswer(client, second, "null");
+  _LspAnswer(client, first, "null");
+  assert(answered == 2);
+
+  // 7. Closing forgets the document's version; reopening starts again at 1.
+  client.SendCloseFile({.path = a});
+  assert(client.Version(a) == 0);
+  client.SendOpenFile({.path = a, .file = "int a;"});
+  assert(client.Version(a) == 1);
+  assert(client.requests.empty());
+
+  auto sent = _LspDrainSent(client);
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_answers_matched_by_id);

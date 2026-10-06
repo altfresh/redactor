@@ -30,12 +30,13 @@ struct cJSON;
 // client points into RedactorServer::lsp_services[service_connection_id]
 // — one LspService (and its language-server processes) per *connection*,
 // not one shared across the whole server. Sharing globally was the
-// original M2 design, but LspClient keeps exactly one mutable result slot
+// original M2 design, but LspClient used to keep one mutable result slot
 // per request kind (completions, hover, ...), so two browser tabs racing
-// a request on the same client would corrupt each other's read. Per-
-// connection sharing removes that race while still letting multiple files
+// a request on the same client would corrupt each other's read. Requests
+// are now matched to their answers by JSON-RPC id, so that race is gone;
+// moving to one shared service is a change of its own. Multiple files
 // opened in the *same* tab share one process, same as the native app's
-// single shared LspService already does across its own windows today.
+// single shared LspService does across its own windows.
 //
 // service_connection_id is fixed at creation and does NOT follow
 // connection_id when lsp.attach moves this session to a new connection
@@ -45,6 +46,18 @@ struct cJSON;
 // one). See doc/server-prd.md for why this is an accepted minor
 // inefficiency (a second process for that tab until the old session's
 // grace period elapses) rather than something solved here.
+// An lsp.* request's result, once its answer has come (see
+// RedactorServer::LspRequestAndWait).
+struct LspAnswer
+{
+  cJSON *result = nullptr;
+  LspAnswer() = default;
+  LspAnswer(const LspAnswer &) = delete;
+  LspAnswer &operator=(const LspAnswer &) = delete;
+  ~LspAnswer();
+};
+using LspReply = std::function<void(cJSON *result)>;
+
 struct LspSession
 {
   std::string connection_id;         // "" while orphaned and unclaimed
@@ -210,18 +223,14 @@ private:
   cJSON *LspRename(cJSON *params, cJSON *&error_out);
 
   // Shared shape for lsp.complete/hover/definition/rename: looks up the
-  // session, calls send_request(client) once under mtx, then polls
-  // is_ready(client) with mtx released between checks (so other
-  // connections' requests aren't blocked for the whole wait — unlike
-  // dap.evaluate below, this one matters: completion/hover fire far more
-  // often than a debugger evaluate). Response draining itself happens on
-  // PumpSessions' own tick, not here — this never calls Update() itself,
-  // so it's safe to have many of these waiting concurrently on different
-  // sessions/services.
+  // session, calls send_request(client) once under mtx, then waits for its
+  // answer with mtx released between checks (so other connections'
+  // requests aren't blocked for the whole wait — unlike dap.evaluate
+  // below, this one matters: completion/hover fire far more often than a
+  // debugger evaluate). The answer is matched to the request by id, so
+  // many of these can wait on the same client at once.
   cJSON *LspRequestAndWait(cJSON *params, cJSON *&error_out,
-    void (*send_request)(LspClient *, const std::string &path, cJSON *params),
-    bool (*is_ready)(LspClient *),
-    cJSON *(*build_result)(LspClient *));
+    UZ (*send_request)(LspClient *, const std::string &path, cJSON *params, LspReply reply));
 
   // dap.*
   cJSON *DapStart(cJSON *params, const std::string &connection_id, cJSON *&error_out);
