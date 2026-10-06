@@ -1702,6 +1702,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->search_view.path_input.focused = false;
     this->sqlite_view.path_input.focused = false;
     this->sqlite_view.table_filter_input.focused = false;
+    this->agent_view.prompt_input.focused = false;
     this->git.commit_input_active = false;
     this->search.buf.focused = false;
     this->search.replace_buf.focused = false;
@@ -2344,6 +2345,27 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
+  // Route events to the Agent panel's prompt when focused
+  if (this->agent_view.prompt_input.focused) {
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        this->agent_view.Submit(*this);
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        if (this->app->agent && this->app->agent->IsBusy()) {
+          this->app->agent->Cancel();
+        } else {
+          this->agent_view.prompt_input.focused = false;
+        }
+        return SDL_APP_CONTINUE;
+      }
+    }
+    if (this->agent_view.prompt_input.HandleEvent(event)) {
+      return SDL_APP_CONTINUE;
+    }
+  }
+
   // Route events to search input when focused
   if (this->search_view.query_input.focused) {
     if (this->search_view.query_input.HandleEvent(event)) {
@@ -2774,6 +2796,9 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   }
 
   CloseFinishedReviews(*this->app);
+  if (this->app->agent) {
+    this->app->agent->Update();
+  }
   if (this->app->claude_bridge.running) {
     this->app->claude_bridge.Update();
     ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*this);

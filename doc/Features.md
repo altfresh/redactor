@@ -155,6 +155,13 @@ Push, pull, fetch and stash are missing -- see #145.
   configured under `[llm]` in `redactor.toml`.
 - **Claude Code IDE bridge**: send selection to Claude, receive and review
   its edits (`src/Redactor/ClaudeBridge.cpp`).
+- **Agent panel**: chat with a coding agent over the Agent Client Protocol
+  (`src/Acp/AcpClient.cpp`, `src/Redactor/AgentView.cpp`). Built in: Claude
+  Code (through `@agentclientprotocol/claude-agent-acp`, using the `claude`
+  login) and OpenCode (`opencode acp`); `agent_cmd` in `redactor.toml` adds
+  any other ACP agent. Streams replies and tool calls, asks before edits the
+  agent wants approved, offers the agent's settings (mode, model, effort...),
+  and reloads open tabs the agent edited. See §3.10 for gaps.
 
 ### 2.11 Integrated Terminal
 
@@ -294,6 +301,16 @@ icons (#121).
 The browser build has no terminal, LSP, DAP, git, or AI. `redactor --serve`
 exists to provide those over WebSocket, but connecting the web build to it has
 not been verified (see `doc/server-prd.md`).
+
+### 3.10 Agent panel
+
+Replies are plain text (no markdown), the prompt box is one line, and slash
+commands, attachments, resuming earlier sessions and an agent terminal
+(`terminal/*`) are missing. Approving an edit shows the file and line counts,
+not the diff; it isn't reviewed as hunks the way the Claude Code bridge's
+edits are (§2.8). Both built-in agents edit the disk
+themselves, so they don't see unsaved changes; agents that use the client's
+`fs/*` methods do.
 
 ---
 

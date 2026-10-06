@@ -46,6 +46,7 @@ struct JsonRpcMsg
   cJSON *json   = nullptr; // The full JSON object (points to doc->root)
   cJSON *params = nullptr;
   cJSON *error  = nullptr;
+  cJSON *id     = nullptr; // REQUEST from the other side: what Respond() echoes back
 
   inline
   JsonRpcMsg() {};
@@ -63,25 +64,39 @@ struct JsonRpcPendingMsg
   std::string message;
 };
 
+// How messages are delimited on the pipe: LSP and DAP put a Content-Length
+// header before each one, ACP (and MCP over stdio) write one per line.
+enum class JsonRpcFraming
+{
+  CONTENT_LENGTH,
+  NEWLINE
+};
+
 struct JsonRpcShared
 {
   std::atomic<bool> is_thread_alive;
   std::atomic<bool> is_command_valid;
+  std::atomic<bool> has_exited{false}; // the process ended (crashed, or quit on its own)
+  JsonRpcFraming framing = JsonRpcFraming::CONTENT_LENGTH;
   MsgQue msg_in;
   MsgQue msg_out;
   std::vector<std::string> args; // Arguments for the process
+  std::string cwd; // empty: inherit ours
 };
 
 struct JsonRpc
 {
   JsonRpcShared *shared;
   UZ id_last = 0;
-  SDL_Thread *thread;
+  SDL_Thread *thread = nullptr;
   std::vector<JsonRpcId> ids; // For tracking requests
   std::vector<JsonRpcPendingMsg> pending;
   bool is_locked = false;
 
-  JsonRpc(std::vector<std::string> args);
+  // Empty args start no process: messages queue up in shared->msg_in and
+  // replies can be fed through shared->msg_out, which is how tests drive it.
+  JsonRpc(std::vector<std::string> args, JsonRpcFraming framing = JsonRpcFraming::CONTENT_LENGTH,
+          std::string cwd = "");
   ~JsonRpc();
 
   JsonRpc(const JsonRpc &) = delete;
@@ -127,4 +142,10 @@ struct JsonRpc
   auto Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void;
   auto SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void;
   auto Recv(JsonRpcMsg &req) -> bool;
+  // Answers a REQUEST the other side sent (req.id); an empty writer sends {}.
+  auto Respond(const cJSON *id, JsonWriter &result) -> void;
+  auto RespondError(const cJSON *id, int code, std::string_view message) -> void;
+  // The request id the next Send(REQUEST, ...) will use.
+  auto NextId() const -> UZ { return id_last + 1; }
+  auto HasExited() const -> bool { return shared && shared->has_exited; }
 };

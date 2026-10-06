@@ -46,8 +46,14 @@ static auto _VectorToCStrParams(ScratchArena &arena, const std::vector<std::stri
   return params;
 }
 
-static auto JsonRpcFmtPayload(std::string_view data) -> std::string
+static auto JsonRpcFmtPayload(JsonRpcFraming framing, std::string_view data) -> std::string
 {
+  if (framing == JsonRpcFraming::NEWLINE) {
+    // cJSON escapes newlines inside strings, so the message is one line.
+    std::string line(data);
+    line += '\n';
+    return line;
+  }
   std::stringstream str;
   str << "Content-Length: " << data.size() << "\r\n\r\n" << data;
   return str.str();
@@ -206,6 +212,33 @@ auto JsonRpcReadPacket(SDL_IOStream *stream, JsonRpcHdr &header, std::vector<U8>
   return true;
 }
 
+// One message per line; blank lines between messages are skipped.
+static inline
+auto JsonRpcReadLine(SDL_IOStream *stream, std::vector<U8> &data) -> bool
+{
+  for (;;) {
+    if (!IoReadUntil(stream, "\n", data)) {
+      return false;
+    }
+    while (!data.empty() && (data.back() == '\n' || data.back() == '\r')) {
+      data.pop_back();
+    }
+    if (!data.empty()) {
+      return true;
+    }
+  }
+}
+
+static inline
+auto JsonRpcReadMessage(SDL_IOStream *stream, JsonRpcFraming framing, std::vector<U8> &data) -> bool
+{
+  if (framing == JsonRpcFraming::NEWLINE) {
+    return JsonRpcReadLine(stream, data);
+  }
+  JsonRpcHdr hdr;
+  return JsonRpcReadPacket(stream, hdr, data);
+}
+
 #ifndef REDACTOR_WEB
 static auto JsonRpcThreadHandler(void *data) -> int
 {
@@ -222,6 +255,9 @@ static auto JsonRpcThreadHandler(void *data) -> int
   {
     char **args = _VectorToCStrParams(arena, rpc->args);
     SDL_SetPointerProperty(propid, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
+    if (!rpc->cwd.empty()) {
+      SDL_SetStringProperty(propid, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, rpc->cwd.c_str());
+    }
     // SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
@@ -272,9 +308,14 @@ static auto JsonRpcThreadHandler(void *data) -> int
     }
 
     std::vector<U8> packet_data;
-    JsonRpcHdr hdr;
-    while (JsonRpcReadPacket(out_stream, hdr, packet_data)) {
-      rpc->msg_out.Send({packet_data.data(), hdr.content_length});
+    while (JsonRpcReadMessage(out_stream, rpc->framing, packet_data)) {
+      rpc->msg_out.Send({packet_data.data(), packet_data.size()});
+    }
+
+    int exit_code = 0;
+    if (!rpc->has_exited && SDL_WaitProcess(proc, false, &exit_code)) {
+      rpc->has_exited = true;
+      _RPCAt().Info("JsonRpc: process exited with code %d", exit_code);
     }
 
     SDL_Delay(1);
@@ -345,16 +386,18 @@ auto JsonRpcMakePacket(JsonRpc &json_rpc, JsonRpcMsg::Kind kind, std::string met
   }
   rpc_info_writer.EndObject();
 
-  std::string payload = JsonRpcFmtPayload(rpc_info_writer.ToString());
+  std::string payload = JsonRpcFmtPayload(json_rpc.shared->framing, rpc_info_writer.ToString());
   _RPCAt().Info("Packet payload: %s\n", payload.c_str());
   return payload;
 }
 
-JsonRpc::JsonRpc(std::vector<std::string> args)
+JsonRpc::JsonRpc(std::vector<std::string> args, JsonRpcFraming framing, std::string cwd)
 {
   this->id_last = 0;
   this->shared = new JsonRpcShared;
-  this->shared->is_command_valid = true;
+  this->shared->framing = framing;
+  this->shared->cwd = std::move(cwd);
+  this->shared->is_command_valid = !args.empty();
   this->shared->is_thread_alive = false;
   this->shared->args = std::move(args);
   JsonRpcRestartThread(*this);
@@ -368,6 +411,9 @@ JsonRpc::~JsonRpc()
   }
   if (this->thread) {
     SDL_DetachThread(this->thread);
+  } else {
+    // No thread ever ran (empty args), so nothing else will free it.
+    delete this->shared;
   }
 }
 
@@ -418,6 +464,7 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
   req.json = json;
   req.params = nullptr;
   req.error = nullptr;
+  req.id = nullptr;
   req.method = "";
   req.kind = JsonRpcMsg::Kind::REQUEST;
 
@@ -433,6 +480,7 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
     } 
 
     if (obj.HasKey("error")) {
+      req.kind = JsonRpcMsg::Kind::RESPONSE; // even when its id is unknown, it's never a request
       req.error = cJSON_GetObjectItemCaseSensitive(obj.root, "error");
       // An error answers a request too: resolve its id like a result so the
       // caller knows which request failed (and the id doesn't stay pending
@@ -449,7 +497,10 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
         }
       }
     } else if (obj.HasKey("method")) {
-      req.kind = JsonRpcMsg::Kind::NOTIFICATION;
+      // With an id it's a request the other side waits on (e.g. ACP's
+      // fs/read_text_file); answer it with Respond().
+      req.id = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
+      req.kind = req.id ? JsonRpcMsg::Kind::REQUEST : JsonRpcMsg::Kind::NOTIFICATION;
       obj.Key("method").GetString(req.method);
       req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "params");
     } else {
@@ -479,4 +530,34 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
   }
 
   return true;
+}
+
+static void JsonRpcSendReply(JsonRpc &json_rpc, const cJSON *id, const char *key, cJSON *value)
+{
+  cJSON *reply = cJSON_CreateObject();
+  cJSON_AddStringToObject(reply, "jsonrpc", "2.0");
+  cJSON_AddItemToObject(reply, "id", id ? cJSON_Duplicate(id, cJSON_True) : cJSON_CreateNull());
+  cJSON_AddItemToObject(reply, key, value);
+  char *json = cJSON_PrintUnformatted(reply);
+  cJSON_Delete(reply);
+
+  JsonRpcPendingMsg msg;
+  msg.method = "(reply)";
+  msg.message = JsonRpcFmtPayload(json_rpc.shared->framing, json ? json : "{}");
+  cJSON_free(json);
+  json_rpc.pending.push_back(std::move(msg));
+  JsonRpcFlush(json_rpc);
+}
+
+auto JsonRpc::Respond(const cJSON *id, JsonWriter &result) -> void
+{
+  JsonRpcSendReply(*this, id, "result", result.IsEmpty() ? cJSON_CreateObject() : result.ToCJson());
+}
+
+auto JsonRpc::RespondError(const cJSON *id, int code, std::string_view message) -> void
+{
+  cJSON *error = cJSON_CreateObject();
+  cJSON_AddNumberToObject(error, "code", code);
+  cJSON_AddStringToObject(error, "message", std::string(message).c_str());
+  JsonRpcSendReply(*this, id, "error", error);
 }

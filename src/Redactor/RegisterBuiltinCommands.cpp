@@ -647,6 +647,47 @@ void RegisterBuiltinCommands(RedactorApp &app)
     }
   });
 
+  reg.Register({
+    .id = "agent.open",
+    .title = "Open Agent",
+    .category = "Agent",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->layout.show_sidebar = true;
+      ctx.window->layout.show_sidebar_panel = true;
+      ctx.window->sidebar_view = SidebarViewKind::AGENT;
+      ctx.window->agent_view.prompt_input.focused = true;
+      if (Editor *ed = ctx.window->GetEditor()) ed->is_focused = false;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "agent.newSession",
+    .title = "New Session",
+    .category = "Agent",
+    .execute = [](CommandContext &ctx) {
+      StartAgent(*ctx.window);
+      ctx.window->layout.show_sidebar = true;
+      ctx.window->layout.show_sidebar_panel = true;
+      ctx.window->sidebar_view = SidebarViewKind::AGENT;
+      ctx.window->agent_view.prompt_input.focused = true;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "agent.stop",
+    .title = "Stop",
+    .category = "Agent",
+    .execute = [](CommandContext &ctx) {
+      if (ctx.window->app->agent) ctx.window->app->agent->Cancel();
+      return true;
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      return ctx.window && ctx.window->app->agent && ctx.window->app->agent->IsBusy();
+    }
+  });
+
   // 4. Editor & LSP Commands
   reg.Register({
     .id = "editor.action.find",

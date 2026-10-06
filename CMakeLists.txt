@@ -348,6 +348,7 @@ set(SOURCES
   src/Structures/_amalgam.cpp
   src/LSP/_amalgam.cpp
   src/DAP/_amalgam.cpp
+  src/Acp/_amalgam.cpp
   src/Terminal/_amalgam.cpp
 )
 
@@ -487,6 +488,7 @@ add_executable(unit_tests
   tests/test_window_close.cpp
   tests/test_review_hunks.cpp
   tests/test_merge_align.cpp
+  tests/test_acp_client.cpp
   src/Basics/StrBuf.cpp
   src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
@@ -552,6 +554,7 @@ add_executable(unit_tests
   src/LSP/JsonRpc.cpp
   src/LSP/LspClient.cpp
   src/LSP/LspService.cpp
+  src/Acp/AcpClient.cpp
   src/Redactor/CrashRecovery.cpp
   src/Redactor/SearchView.cpp
   src/Redactor/ClaudeBridge.cpp

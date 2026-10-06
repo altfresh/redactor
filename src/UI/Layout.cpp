@@ -283,6 +283,8 @@ void LayoutPosition(LayoutResultObj *obj, FocusManager *focus, Vector2f offset)
   F32 scroll_y = 0;
   auto *focus_element = focus->Get(obj->element->hash);
   if (focus_element) {
+    focus_element->scroll_max = {Math::Max(content_width - inner_width, 0.0f),
+                                 Math::Max(content_height - inner_height, 0.0f)};
     if (focus_element->scroll_direction == ScrollDirection::VERTICAL) {
       scroll_y = Math::ClampPeg<F32>(-focus_element->scroll.y, 0, content_height-inner_height);
       focus_element->scroll.y = -scroll_y;

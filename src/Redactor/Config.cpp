@@ -63,6 +63,21 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     }
   }
 
+  toml_array_t *agent_cmd = toml_table_array(toml, "agent_cmd");
+  if (agent_cmd) {
+    result.agent_cmd.clear();
+    I64 agent_cmd_len = toml_array_len(agent_cmd);
+    for (I64 i=0; i<agent_cmd_len; i++) {
+      toml_value_t arg = toml_array_string(agent_cmd, i);
+      if (!arg.ok) {
+        return "expected string in agent_cmd";
+      }
+
+      result.agent_cmd.push_back(arg.u.s);
+      free(arg.u.s);
+    }
+  }
+
   toml_table_t *debug_table = toml_table_table(toml, "debug");
   if (debug_table != nullptr) {
     toml_array_t *enabled_contexts = toml_table_array(debug_table, "enabled_contexts");
@@ -264,6 +279,14 @@ auto Config::Save(std::string_view path) const -> bool
     for (size_t i = 0; i < terminal_cmd.size(); i++) {
       toml += "\"" + terminal_cmd[i] + "\"";
       if (i < terminal_cmd.size() - 1) toml += ", ";
+    }
+    toml += "]\n";
+  }
+  if (!agent_cmd.empty()) {
+    toml += "agent_cmd = [";
+    for (size_t i = 0; i < agent_cmd.size(); i++) {
+      toml += "\"" + agent_cmd[i] + "\"";
+      if (i < agent_cmd.size() - 1) toml += ", ";
     }
     toml += "]\n";
   }

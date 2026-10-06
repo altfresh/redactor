@@ -39,6 +39,9 @@ struct Config
   std::string theme = "dark";
   std::string keymap_preset = "standard"; // "standard", "vim", "emacs", "sublime"
   std::vector<std::string> terminal_cmd;
+  // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
+  // Agent panel next to the built-in ones (Claude Code, OpenCode).
+  std::vector<std::string> agent_cmd;
   std::vector<std::string> enabled_contexts;
   std::string font_ui;
   std::string font_code;
