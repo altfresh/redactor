@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Acp/AcpClient.hpp"
 #include "Basics/Types.hpp"
 #include "UI/Markdown.hpp"
 #include "UI/TextArea.hpp"
@@ -29,6 +30,11 @@ struct AgentView
 {
   // Enter sends, Shift+Enter starts a new line.
   TextArea prompt_input;
+  // Files and selections to send with the next prompt.
+  std::vector<AcpAttachment> attachments;
+  // The active editor's file / selected lines. False if there's none.
+  bool AddCurrentFile(RedactorWindow &window);
+  bool AddSelection(RedactorWindow &window);
 
   // Sent prompts, oldest first. Up on the prompt's first line steps back
   // through them, Down forward again to what was being typed.

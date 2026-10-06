@@ -569,7 +569,41 @@ void test_acp_tool_command()
   assert(client.FindToolCall("b2")->command_cwd.empty());
 }
 
+void test_acp_prompt_attachments()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,
+    "agentCapabilities":{"promptCapabilities":{"embeddedContext":true}}}})");
+  assert(client.can_embed_context);
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+
+  // A selection goes embedded (with its lines in the uri), a big file as a link.
+  AcpAttachment selection{"/work/src/a.py", 3, 5, "x = 1\ny = 2\nz = 3\n"};
+  AcpAttachment big_file{"/work/big.log", 0, 0, ""};
+  assert(selection.Label("/work") == "src/a.py:3-5");
+  assert(big_file.Label("/work") == "big.log");
+  assert(client.SendPrompt("Explain", {selection, big_file}));
+  sent = _AcpDrainSent(client);
+  cJSON *prompt = cJSON_GetObjectItemCaseSensitive(_AcpParams(sent[0]), "prompt");
+  assert(cJSON_GetArraySize(prompt) == 3);
+  cJSON *embedded = cJSON_GetArrayItem(prompt, 1);
+  assert(_AcpStr(embedded, "type") == "resource");
+  cJSON *resource = cJSON_GetObjectItemCaseSensitive(embedded, "resource");
+  assert(_AcpStr(resource, "uri") == "file:///work/src/a.py#L3-L5");
+  assert(_AcpStr(resource, "text") == "x = 1\ny = 2\nz = 3\n");
+  cJSON *link = cJSON_GetArrayItem(prompt, 2);
+  assert(_AcpStr(link, "type") == "resource_link" && _AcpStr(link, "uri") == "file:///work/big.log");
+  assert(_AcpStr(link, "name") == "big.log");
+  _AcpFree(sent);
+  // The transcript says what went with it.
+  assert(client.entries.back().text.find("Attached: src/a.py:3-5 big.log") != std::string::npos);
+}
+
 REGISTER_TEST(test_acp_client_session);
+REGISTER_TEST(test_acp_prompt_attachments);
 REGISTER_TEST(test_acp_tool_command);
 REGISTER_TEST(test_acp_client_sessions);
 REGISTER_TEST(test_acp_slash_commands);

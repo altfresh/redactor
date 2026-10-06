@@ -165,6 +165,8 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
 
     cJSON *caps = cJSON_GetObjectItemCaseSensitive(msg.params, "agentCapabilities");
     this->can_load_sessions = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(caps, "loadSession"));
+    this->can_embed_context = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+      cJSON_GetObjectItemCaseSensitive(caps, "promptCapabilities"), "embeddedContext"));
     cJSON *session_caps = cJSON_GetObjectItemCaseSensitive(caps, "sessionCapabilities");
     this->can_list_sessions = cJSON_GetObjectItemCaseSensitive(session_caps, "list") != nullptr;
 
@@ -204,8 +206,10 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     this->revision++;
     if (!this->queued_prompt.empty()) {
       std::string text = std::move(this->queued_prompt);
+      std::vector<AcpAttachment> attachments = std::move(this->queued_attachments);
       this->queued_prompt.clear();
-      this->StartPrompt(text);
+      this->queued_attachments.clear();
+      this->StartPrompt(text, attachments);
     }
   } else if (msg.method == "session/list") {
     this->sessions_loading = false;
@@ -234,8 +238,10 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     this->revision++;
     if (!this->queued_prompt.empty()) {
       std::string text = std::move(this->queued_prompt);
+      std::vector<AcpAttachment> attachments = std::move(this->queued_attachments);
       this->queued_prompt.clear();
-      this->StartPrompt(text);
+      this->queued_attachments.clear();
+      this->StartPrompt(text, attachments);
     }
   } else if (msg.method == "session/prompt") {
     if (this->state == AcpState::PROMPTING) {
@@ -605,7 +611,7 @@ auto AcpClient::AppendChunk(AcpEntryKind kind, const std::string &text, const st
   this->entries.back().text += text;
 }
 
-auto AcpClient::SendPrompt(const std::string &text) -> bool
+auto AcpClient::SendPrompt(const std::string &text, std::vector<AcpAttachment> attachments) -> bool
 {
   if (text.empty()) return false;
   switch (this->state) {
@@ -614,21 +620,26 @@ auto AcpClient::SendPrompt(const std::string &text) -> bool
   case AcpState::LOADING:
     if (!this->queued_prompt.empty()) return false;
     this->queued_prompt = text;
+    this->queued_attachments = std::move(attachments);
     this->revision++;
     return true;
   case AcpState::READY:
-    this->StartPrompt(text);
+    this->StartPrompt(text, attachments);
     return true;
   default:
     return false;
   }
 }
 
-auto AcpClient::StartPrompt(const std::string &text) -> void
+auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttachment> &attachments) -> void
 {
   AcpEntry entry;
   entry.kind = AcpEntryKind::USER;
   entry.text = text;
+  if (!attachments.empty()) {
+    entry.text += "\n\nAttached:";
+    for (const auto &attachment : attachments) entry.text += " " + attachment.Label(this->cwd);
+  }
   this->entries.push_back(std::move(entry));
   this->plan.clear();
 
@@ -646,6 +657,28 @@ auto AcpClient::StartPrompt(const std::string &text) -> void
         writer.Key("type").String("text");
         writer.Key("text").String(text);
       writer.EndObject();
+      for (const auto &attachment : attachments) {
+        std::string uri = "file://" + attachment.path;
+        if (attachment.first_line > 0) {
+          uri += "#L" + std::to_string(attachment.first_line);
+          if (attachment.last_line > attachment.first_line) uri += "-L" + std::to_string(attachment.last_line);
+        }
+        writer.BeginObject();
+        if (!attachment.text.empty() && this->can_embed_context) {
+          writer.Key("type").String("resource");
+          writer.Key("resource").BeginObject();
+            writer.Key("uri").String(uri);
+            writer.Key("mimeType").String("text/plain");
+            writer.Key("text").String(attachment.text);
+          writer.EndObject();
+        } else {
+          // The agent reads it itself.
+          writer.Key("type").String("resource_link");
+          writer.Key("uri").String(uri);
+          writer.Key("name").String(attachment.Label(this->cwd));
+        }
+        writer.EndObject();
+      }
     writer.EndArray();
   writer.EndObject();
   this->rpc->Send(JsonRpcMsg::Kind::REQUEST, "session/prompt", writer);
@@ -874,4 +907,18 @@ auto AcpClient::LoadSession(const std::string &id) -> bool
   this->state = AcpState::LOADING;
   this->revision++;
   return true;
+}
+
+auto AcpAttachment::Label(const std::string &cwd) const -> std::string
+{
+  std::string label = this->path;
+  if (label.size() > cwd.size() + 1 && label.compare(0, cwd.size(), cwd) == 0 &&
+      (label[cwd.size()] == '/' || label[cwd.size()] == '\\')) {
+    label.erase(0, cwd.size() + 1);
+  }
+  if (this->first_line > 0) {
+    label += ":" + std::to_string(this->first_line);
+    if (this->last_line > this->first_line) label += "-" + std::to_string(this->last_line);
+  }
+  return label;
 }
