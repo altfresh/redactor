@@ -45,6 +45,9 @@ All notable changes to this project will be documented in this file.
 - Language servers get each file's own version number; one counter was shared by all of a server's files and restarted when any closed (#179).
 - Requests a language server sends the editor (progress, configuration, workspace folders...) get answers; they were ignored, and some servers wait on them (#181).
 - Format Document and Rename no longer open the completions popup, as if the edits had been typed (#182).
+- Positions sent to and from language servers are counted in UTF-16, as the protocol has them, instead of in characters. On a line with accented letters, CJK or emoji before the cursor, go to definition, hover, references, rename, formatting, code actions and diagnostics landed in the wrong column; clangd sent Go to Definition to the wrong symbol (`src/LSP/LspClient.cpp`).
+- Deleting text (Backspace, Delete, cutting a selection) is passed on to the language server; the server used to keep the deleted text until something resent the whole file. Typed tabs and `\r` reach the server as the buffer stores them.
+- Typing in the middle of a line after a non-ASCII character keeps the cursor right after the typed text; it used to jump ahead by the extra bytes.
 - A file opened under two spellings of its path (through a symlink, or with `..`) gets one tab, not two that save over each other's changes; Go to Definition answers naming the file's real path no longer open a second tab. Rename edits to an open file go to its tab rather than to the file on disk (#183, closes #156).
 
 ### Changed

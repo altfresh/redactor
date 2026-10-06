@@ -994,3 +994,167 @@ void test_lsp_progress_and_server_requests()
   fs::remove_all(root);
 }
 REGISTER_TEST(test_lsp_progress_and_server_requests);
+
+// ---- Positions in UTF-16 (the server's) and code points (the editor's).
+
+void test_lsp_utf16_columns()
+{
+  // a: 1 byte, é: 2, 😀: 4 (a surrogate pair in UTF-16), b: 1.
+  std::string_view line = "a\xC3\xA9\xF0\x9F\x98\x80" "b";
+  const I64 utf16[] = {0, 1, 2, 4, 5};
+  for (I64 column = 0; column <= 4; column++) {
+    assert(LspUtf16Column(line, column) == utf16[column]);
+    assert(LspCodepointColumn(line, utf16[column]) == column);
+  }
+  assert(LspUtf16Column(line, 6) == 7);     // past the end: the excess kept
+  assert(LspCodepointColumn(line, 7) == 6);
+  assert(LspCodepointColumn(line, 3) == 2); // inside the pair: before the emoji
+  assert(LspUtf16Column("", 3) == 3 && LspCodepointColumn("", 3) == 3);
+}
+REGISTER_TEST(test_lsp_utf16_columns);
+
+static cJSON *_LspSentMethod(std::vector<cJSON *> &sent, std::string_view method)
+{
+  for (cJSON *msg : sent) {
+    const char *m = cJSON_GetStringValue(cJSON_GetObjectItem(msg, "method"));
+    if (m && method == m) return msg;
+  }
+  return nullptr;
+}
+
+static int _LspCharacter(cJSON *position)
+{
+  return cJSON_GetObjectItem(position, "character")->valueint;
+}
+
+// Requests and edits go out in UTF-16, and positions in answers come back
+// as the editor's columns, in the document they're about: an open one as
+// the server has it, any other as it is on disk.
+void test_lsp_utf16_positions()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp utf16";
+  fs::create_directories(dir);
+  std::string a_path = (dir / "a.cpp").string(), b_path = (dir / "b.cpp").string();
+  const char *a_text = "\xC3\xA9\xF0\x9F\x98\x80x = 1;\nint y;"; // é😀x: x at column 2
+  std::ofstream(b_path, std::ios::binary) << "\xF0\x9F\x98\x80" "bar();\n";
+  std::ofstream(a_path, std::ios::binary) << a_text;
+  const char *a = a_path.c_str();
+  std::string a_uri = NormalizePath(a_path), b_uri = NormalizePath(b_path);
+
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *encodings = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(
+      cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "general"), "positionEncodings");
+    assert(cJSON_GetArraySize(encodings) == 1);
+    assert(std::string(cJSON_GetStringValue(cJSON_GetArrayItem(encodings, 0))) == "utf-16");
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{\"capabilities\":{\"positionEncoding\":\"utf-16\"}}");
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+  client.SendOpenFile({.path = a, .file = a_text});
+
+  // 1. A request's position: x is column 2, UTF-16 3.
+  UZ hover_id = client.SendReqHover({.text_document_uri = a, .cursor_line = 0, .cursor_column = 2}, nullptr,
+                                    [](std::optional<LspHoverInfo>) {});
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *hover = _LspSentMethod(sent, "textDocument/hover");
+    assert(_LspCharacter(cJSON_GetObjectItem(cJSON_GetObjectItem(hover, "params"), "position")) == 3);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, hover_id, "null");
+
+  // 2. An edit's range is converted with the text before it, and what the
+  // client keeps of the document follows: z before x, then a request after z.
+  client.SendEditFile({.path = a, .edit = "z", .from_line = 0, .from_column = 2, .to_line = 0, .to_column = 2});
+  assert(client.texts[a_uri][0] == "\xC3\xA9\xF0\x9F\x98\x80zx = 1;");
+  client.SendEditFile({.path = a, .edit = "", .from_line = 0, .from_column = 0, .to_line = 0, .to_column = 1}); // é
+  assert(client.texts[a_uri][0] == "\xF0\x9F\x98\x80zx = 1;");
+  client.SendEditFile({.path = a, .edit = "\xC3\xA9", .from_line = 0, .from_column = 0, .to_line = 0, .to_column = 0});
+  client.SendReqDefinition({.text_document_uri = a, .cursor_line = 0, .cursor_column = 3}, nullptr,
+                           [](std::optional<LspDefinitionResult>) {});
+  {
+    auto sent = _LspDrainSent(client);
+    std::vector<int> starts;
+    for (cJSON *msg : sent) {
+      cJSON *changes = cJSON_GetObjectItem(cJSON_GetObjectItem(msg, "params"), "contentChanges");
+      if (changes) {
+        cJSON *range = cJSON_GetObjectItem(cJSON_GetArrayItem(changes, 0), "range");
+        starts.push_back(_LspCharacter(cJSON_GetObjectItem(range, "start")));
+        starts.push_back(_LspCharacter(cJSON_GetObjectItem(range, "end")));
+      }
+    }
+    assert((starts == std::vector<int>{3, 3, 0, 1, 0, 0}));
+    cJSON *definition = _LspSentMethod(sent, "textDocument/definition");
+    assert(_LspCharacter(cJSON_GetObjectItem(cJSON_GetObjectItem(definition, "params"), "position")) == 4);
+    _LspFree(sent);
+  }
+
+  // 3. Answers: in the open document, in a file that isn't open, and a
+  // LocationLink's target rather than its origin.
+  auto location = [](const std::string &uri, int line, int character) {
+    return "{\"uri\":\"" + uri + "\",\"range\":{\"start\":{\"line\":" + std::to_string(line) + ",\"character\":" +
+           std::to_string(character) + "},\"end\":{\"line\":" + std::to_string(line) + ",\"character\":" +
+           std::to_string(character + 1) + "}}}";
+  };
+  std::vector<LspLocation> refs;
+  UZ refs_id = client.SendReqReferences({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, nullptr,
+                                        [&refs](std::vector<LspLocation> r) { refs = std::move(r); });
+  _LspAnswer(client, refs_id, "[" + location(a_uri, 0, 4) + "," + location(b_uri, 0, 2) + "," + location(a_uri, 1, 4) + "]");
+  assert(refs.size() == 3);
+  assert(refs[0].column == 3 && refs[0].end_column == 4); // x, after é😀z
+  assert(refs[1].path == b_path && refs[1].column == 1);  // b, after 😀, read from disk
+  assert(refs[2].column == 4);                            // an ASCII line: as it is
+
+  std::optional<LspDefinitionResult> target;
+  UZ link_id = client.SendReqDefinition({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, nullptr,
+                                        [&target](std::optional<LspDefinitionResult> t) { target = t; });
+  _LspAnswer(client, link_id, "[{\"originSelectionRange\":{\"start\":{\"line\":0,\"character\":4},\"end\":{\"line\":0,\"character\":5}},"
+                              "\"targetUri\":\"" + b_uri + "\","
+                              "\"targetRange\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":8}},"
+                              "\"targetSelectionRange\":{\"start\":{\"line\":0,\"character\":2},\"end\":{\"line\":0,\"character\":5}}}]");
+  assert(target && target->path == b_path && target->column == 1);
+
+  // 4. A workspace edit: each file's edits by that file's text.
+  std::optional<LspWorkspaceEdit> rename;
+  UZ rename_id = client.SendReqRename({.text_document_uri = a, .cursor_line = 0, .cursor_column = 3, .new_name = "w"},
+                                      nullptr, [&rename](std::optional<LspWorkspaceEdit> r) { rename = std::move(r); });
+  auto edit = [](int from, int to) {
+    return "{\"range\":{\"start\":{\"line\":0,\"character\":" + std::to_string(from) + "},\"end\":{\"line\":0,\"character\":" +
+           std::to_string(to) + "}},\"newText\":\"w\"}";
+  };
+  _LspAnswer(client, rename_id, "{\"changes\":{\"" + a_uri + "\":[" + edit(4, 5) + "]},"
+                                "\"documentChanges\":[{\"textDocument\":{\"uri\":\"" + b_uri + "\",\"version\":null},"
+                                "\"edits\":[" + edit(2, 5) + "]}]}");
+  assert(rename && rename->changes.size() == 2);
+  assert(rename->changes[0].second[0].start_col == 3 && rename->changes[0].second[0].end_col == 4);
+  assert(rename->changes[1].second[0].start_col == 1 && rename->changes[1].second[0].end_col == 4);
+
+  // 5. Diagnostics.
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"" + a_uri +
+                   "\",\"diagnostics\":[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":4}},"
+                   "\"severity\":1,\"message\":\"m\"}]}}");
+  assert(client.diagnostics.size() == 1);
+  assert(client.diagnostics[0].col_start == 1 && client.diagnostics[0].col_end == 3); // 😀z
+
+  // 6. A signature's parameter, by UTF-16 offsets into its label.
+  std::optional<LspSignatureHelp> help;
+  UZ help_id = client.SendReqSignatureHelp({.text_document_uri = a, .cursor_line = 0, .cursor_column = 0}, nullptr,
+                                           [&help](std::optional<LspSignatureHelp> h) { help = std::move(h); });
+  _LspAnswer(client, help_id, "{\"signatures\":[{\"label\":\"f(\xC3\xA9, int x)\",\"parameters\":[{\"label\":[5,10]}]}]}");
+  assert(help && help->signatures[0].parameters[0].label == "int x");
+
+  // 7. Closing forgets the text.
+  client.SendCloseFile({.path = a});
+  assert(!client.texts.contains(a_uri));
+
+  auto sent = _LspDrainSent(client);
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_utf16_positions);

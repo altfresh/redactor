@@ -283,13 +283,19 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
   }
 
   if (LspClient *lsp_client = editor.GetLSP(); lsp_client) {
+    // An insert at `from` of the text as the buffer took it (tabs become
+    // spaces, \r goes), or the removed range replaced by nothing. An undone
+    // removal's range is the text it puts back, not one to replace.
+    bool insert = edit.type == TxtAction::Type::INSERT;
+    BufferCurs to = insert ? edit.range.from : edit.range.to;
+    std::string text = insert ? editor.buffer.GetRange({edit.range.from, editor.cursor_a}) : "";
     lsp_client->SendEditFile({
       .path = editor.file_target.filename,
-      .edit = edit.txt,
+      .edit = text,
       .from_line = edit.range.from.line,
       .from_column = edit.range.from.column,
-      .to_line = edit.range.to.line,
-      .to_column = edit.range.to.column,
+      .to_line = to.line,
+      .to_column = to.column,
     });
 
     editor.lsp_completions.clear();

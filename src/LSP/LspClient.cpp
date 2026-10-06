@@ -7,8 +7,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include "Basics/FS.hpp"
+#include "Basics/Utf8.hpp"
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -116,6 +119,140 @@ std::string UriToPath(std::string_view uri)
     return path;
   }
   return std::string(uri);
+}
+
+// The bytes of the code point starting at s[0], at least 1 (a stray
+// continuation byte counts alone) and at most what's left.
+static inline UZ _CodepointBytes(std::string_view s)
+{
+  UZ n = Utf8::GlyphLength(s.data());
+  return std::clamp<UZ>(n, 1, s.size());
+}
+
+auto LspUtf16Column(std::string_view line, I64 column) -> I64
+{
+  I64 units = 0;
+  while (column > 0 && !line.empty()) {
+    UZ n = _CodepointBytes(line);
+    units += n == 4 ? 2 : 1; // beyond U+FFFF: a surrogate pair
+    line.remove_prefix(n);
+    column--;
+  }
+  return units + column;
+}
+
+auto LspCodepointColumn(std::string_view line, I64 utf16_column) -> I64
+{
+  I64 column = 0;
+  while (utf16_column > 0 && !line.empty()) {
+    UZ n = _CodepointBytes(line);
+    I64 units = n == 4 ? 2 : 1;
+    if (units > utf16_column) return column;
+    utf16_column -= units;
+    line.remove_prefix(n);
+    column++;
+  }
+  return column + utf16_column;
+}
+
+// The byte offset of UTF-16 offset `units` into `s` (signature labels).
+static UZ _Utf16ToByte(std::string_view s, I64 units)
+{
+  UZ byte = 0;
+  while (units > 0 && byte < s.size()) {
+    UZ n = _CodepointBytes(s.substr(byte));
+    units -= n == 4 ? 2 : 1;
+    byte += n;
+  }
+  return byte;
+}
+
+static std::vector<std::string> _SplitLines(std::string_view text)
+{
+  std::vector<std::string> lines;
+  size_t start = 0;
+  for (size_t nl; (nl = text.find('\n', start)) != std::string_view::npos; start = nl + 1) {
+    lines.emplace_back(text.substr(start, nl - start));
+  }
+  lines.emplace_back(text.substr(start));
+  return lines;
+}
+
+// The lines positions in a document are counted on, by URI: an open
+// document's from LspClient::texts, any other's from its file, read once.
+struct _DocLines
+{
+  const LspClient &client;
+  std::unordered_map<std::string, std::vector<std::string>> from_disk;
+
+  auto Line(const std::string &uri, I64 line) -> std::string_view
+  {
+    const std::vector<std::string> *lines = nullptr;
+    if (auto open = client.texts.find(uri); open != client.texts.end()) {
+      lines = &open->second;
+    } else {
+      auto [read, inserted] = from_disk.try_emplace(uri);
+      if (inserted) {
+        std::ifstream in(UriToPath(uri), std::ios::binary);
+        if (in) read->second = _SplitLines(std::string(std::istreambuf_iterator<char>(in), {}));
+      }
+      lines = &read->second;
+    }
+    if (line < 0 || line >= (I64)lines->size()) return {};
+    return (*lines)[line];
+  }
+};
+
+// An editor position's column for the server.
+static I64 _ServerColumn(const LspClient &client, std::string_view path, I64 line, I64 column)
+{
+  _DocLines lines{client, {}};
+  return LspUtf16Column(lines.Line(NormalizePath(path), line), column);
+}
+
+// Turns every Position ({line, character}) in a server message into the
+// editor's columns, in place. A position is in the document its nearest
+// enclosing object names (uri, targetUri, textDocument.uri, a key of a
+// WorkspaceEdit's changes), else in `uri`.
+static void _PositionsFromServer(cJSON *json, const std::string &uri, _DocLines &lines)
+{
+  if (cJSON_IsArray(json)) {
+    for (cJSON *it = json->child; it; it = it->next) _PositionsFromServer(it, uri, lines);
+    return;
+  }
+  if (!cJSON_IsObject(json)) return;
+
+  cJSON *line = cJSON_GetObjectItem(json, "line");
+  cJSON *character = cJSON_GetObjectItem(json, "character");
+  if (cJSON_IsNumber(line) && cJSON_IsNumber(character)) {
+    if (character->valuedouble <= 0) return; // the same in any encoding: no text needed
+    std::string_view text = lines.Line(uri, (I64)line->valuedouble);
+    cJSON_SetNumberValue(character, (double)LspCodepointColumn(text, (I64)character->valuedouble));
+    return;
+  }
+
+  std::string own = uri;
+  if (const char *u = cJSON_GetStringValue(cJSON_GetObjectItem(json, "uri"))) {
+    own = u;
+  } else if (const char *target = cJSON_GetStringValue(cJSON_GetObjectItem(json, "targetUri"))) {
+    own = target;
+  } else if (const char *doc = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(json, "textDocument"), "uri"))) {
+    own = doc;
+  }
+  for (cJSON *it = json->child; it; it = it->next) {
+    std::string_view key = it->string ? it->string : "";
+    if (key == "data") continue; // the server's own, handed back as it is
+    if (key == "changes" && cJSON_IsObject(it)) {
+      for (cJSON *file = it->child; file; file = file->next) {
+        _PositionsFromServer(file, file->string ? file->string : own, lines);
+      }
+    } else if (key == "originSelectionRange") {
+      // A LocationLink's: in the document asked about, not the target.
+      _PositionsFromServer(it, uri, lines);
+    } else {
+      _PositionsFromServer(it, own, lines);
+    }
+  }
 }
 
 static inline LspTextEdit _ParseTextEdit(cJSON *edit_item)
@@ -442,12 +579,19 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 
   if (rpc_msg.method == "initialize") {
     client.state = LspState::INIT_DONE;
+    cJSON *capabilities = cJSON_GetObjectItem(rpc_msg.params, "capabilities");
+    const char *encoding = cJSON_GetStringValue(cJSON_GetObjectItem(capabilities, "positionEncoding"));
+    if (encoding && std::string_view(encoding) != "utf-16") {
+      _LSPAt().Error("LSP: the server counts positions in %s, not the utf-16 asked for", encoding);
+    }
     JsonWriter writer;
     client.json_rpc.SendNow(JsonRpcMsg::Kind::NOTIFICATION, "initialized", writer);
     client.json_rpc.Unlock();
   } else if (rpc_msg.method == "$/progress") {
     _HandleProgress(client, rpc_msg.params);
   } else if (rpc_msg.method == "textDocument/publishDiagnostics") {
+    _DocLines lines{client, {}};
+    _PositionsFromServer(rpc_msg.params, "", lines);
     JsonReader reader(rpc_msg.params, errors);
     client.diagnostics.clear();
     reader.GetObject([&](JsonReader obj) {
@@ -779,8 +923,9 @@ static std::optional<LspSignatureHelp> _ParseSignatureHelp(cJSON *result)
               param_info.label = cJSON_GetStringValue(p_label);
               param_info.is_range_offset = false;
             } else if (cJSON_IsArray(p_label) && cJSON_GetArraySize(p_label) >= 2) {
-              param_info.label_start = (size_t)cJSON_GetArrayItem(p_label, 0)->valueint;
-              param_info.label_end = (size_t)cJSON_GetArrayItem(p_label, 1)->valueint;
+              // UTF-16 offsets into the signature's label, like positions.
+              param_info.label_start = _Utf16ToByte(sig_info.label, cJSON_GetArrayItem(p_label, 0)->valueint);
+              param_info.label_end = _Utf16ToByte(sig_info.label, cJSON_GetArrayItem(p_label, 1)->valueint);
               param_info.is_range_offset = true;
               if (param_info.label_end <= sig_info.label.size() && param_info.label_start < param_info.label_end) {
                 param_info.label = sig_info.label.substr(param_info.label_start, param_info.label_end - param_info.label_start);
@@ -801,17 +946,24 @@ static std::optional<LspSignatureHelp> _ParseSignatureHelp(cJSON *result)
   return sig_help;
 }
 
+// A Position: the editor's line and column, for the server.
+static void _WritePositionIn(const LspClient &client, JsonWriter &writer, std::string_view path, I64 line, I64 column)
+{
+  writer.BeginObject();
+    writer.Key("line").Number(line);
+    writer.Key("character").Number(_ServerColumn(client, path, line, column));
+  writer.EndObject();
+}
+
 // textDocument {uri} plus a position: what most requests about a spot in
 // a document send.
-static void _WritePosition(JsonWriter &writer, std::string_view path, I64 line, I64 column)
+static void _WritePosition(const LspClient &client, JsonWriter &writer, std::string_view path, I64 line, I64 column)
 {
   writer.Key("textDocument").BeginObject();
     writer.Key("uri").String(NormalizePath(path));
   writer.EndObject();
-  writer.Key("position").BeginObject();
-    writer.Key("line").Number(line);
-    writer.Key("character").Number(column);
-  writer.EndObject();
+  writer.Key("position");
+  _WritePositionIn(client, writer, path, line, column);
 }
 
 auto LspClient::Version(std::string_view path) const -> UZ
@@ -821,7 +973,8 @@ auto LspClient::Version(std::string_view path) const -> UZ
 }
 
 auto LspClient::Request(std::string method, std::string_view path, const void *owner,
-                        JsonWriter &params, std::function<void(cJSON *result)> on_result) -> UZ
+                        JsonWriter &params, std::function<void(cJSON *result)> on_result,
+                        bool check_version) -> UZ
 {
   // At most one to supersede: every earlier one was cancelled the same way.
   if (owner) {
@@ -835,6 +988,7 @@ auto LspClient::Request(std::string method, std::string_view path, const void *o
     auto version = this->versions.find(request.uri);
     request.version = version == this->versions.end() ? 0 : version->second;
   }
+  request.check_version = check_version;
   request.owner = owner;
   request.on_result = std::move(on_result);
 
@@ -884,7 +1038,7 @@ auto LspClient::SendReqComplete(const LspClientMsgReqComplete &msg, const void *
     writer.Key("context").BeginObject();
       writer.Key("triggerKind").Number((double)LspTriggerKind::INVOKE);
     writer.EndObject();
-    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+    _WritePosition(*this, writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
   writer.EndObject();
 
   return this->Request("textDocument/completion", msg.text_document_uri, owner, writer,
@@ -914,6 +1068,31 @@ auto LspClient::SendOpenFile(const LspClientMsgFile &msg) -> void
   writer.EndObject();
 
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didOpen", writer);
+  this->texts[NormalizePath(msg.path)] = _SplitLines(msg.file);
+}
+
+// Replaces from..to (the editor's lines and columns) in `lines` with `text`.
+static void _ApplyEdit(std::vector<std::string> &lines, I64 from_line, I64 from_column,
+                       I64 to_line, I64 to_column, std::string_view text)
+{
+  if (lines.empty()) lines.emplace_back();
+  auto clamp_line = [&](I64 line) { return std::clamp<I64>(line, 0, (I64)lines.size() - 1); };
+  // A column's byte offset in its line, at most the line's end.
+  auto byte_at = [](std::string_view line, I64 column) {
+    UZ byte = 0;
+    for (; column > 0 && byte < line.size(); column--) byte += _CodepointBytes(line.substr(byte));
+    return byte;
+  };
+  from_line = clamp_line(from_line);
+  to_line = clamp_line(to_line);
+  if (to_line < from_line) to_line = from_line;
+  const std::string &first = lines[from_line], &last = lines[to_line];
+  std::string joined = first.substr(0, byte_at(first, from_column)) + std::string(text) +
+                       last.substr(std::max(byte_at(last, to_column), from_line == to_line ? byte_at(first, from_column) : 0));
+  std::vector<std::string> replacement = _SplitLines(joined);
+  lines.erase(lines.begin() + from_line, lines.begin() + to_line + 1);
+  lines.insert(lines.begin() + from_line, std::make_move_iterator(replacement.begin()),
+               std::make_move_iterator(replacement.end()));
 }
 
 auto LspClient::SendEditFile(const LspClientMsgEdit &msg) -> void
@@ -925,20 +1104,18 @@ auto LspClient::SendEditFile(const LspClientMsgEdit &msg) -> void
     writer.Key("contentChanges").BeginArray();
     writer.BeginObject();
       writer.Key("range").BeginObject();
-        writer.Key("start").BeginObject();
-          writer.Key("line").Number(msg.from_line);
-          writer.Key("character").Number(msg.from_column);
-        writer.EndObject();
-        writer.Key("end").BeginObject();
-          writer.Key("line").Number(msg.to_line);
-          writer.Key("character").Number(msg.to_column);
-        writer.EndObject();
+        writer.Key("start");
+        _WritePositionIn(*this, writer, msg.path, msg.from_line, msg.from_column);
+        writer.Key("end");
+        _WritePositionIn(*this, writer, msg.path, msg.to_line, msg.to_column);
       writer.EndObject();
       writer.Key("text").String(msg.edit);
     writer.EndObject();
   writer.EndArray();
 
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didChange", writer);
+  _ApplyEdit(this->texts[NormalizePath(msg.path)], msg.from_line, msg.from_column,
+             msg.to_line, msg.to_column, msg.edit);
 }
 
 auto LspClient::SendChangeFile(const LspClientMsgFile &msg) -> void
@@ -954,12 +1131,14 @@ auto LspClient::SendChangeFile(const LspClientMsgFile &msg) -> void
   writer.EndArray();
 
   this->json_rpc.Send(JsonRpcMsg::Kind::NOTIFICATION, "textDocument/didChange", writer);
+  this->texts[NormalizePath(msg.path)] = _SplitLines(msg.file);
 }
 
 auto LspClient::SendCloseFile(const LspClientMsgFile &msg) -> void
 {
   std::string uri = NormalizePath(msg.path);
   this->versions.erase(uri);
+  this->texts.erase(uri);
 
   JsonWriter writer;
   writer.BeginObject();
@@ -976,7 +1155,7 @@ auto LspClient::SendReqDefinition(const LspClientMsgReqDefinition &msg, const vo
 {
   JsonWriter writer;
   writer.BeginObject();
-    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+    _WritePosition(*this, writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
   writer.EndObject();
 
   return this->Request("textDocument/definition", msg.text_document_uri, owner, writer,
@@ -988,7 +1167,7 @@ auto LspClient::SendReqDeclaration(const LspClientMsgReqDefinition &msg, const v
 {
   JsonWriter writer;
   writer.BeginObject();
-    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+    _WritePosition(*this, writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
   writer.EndObject();
 
   return this->Request("textDocument/declaration", msg.text_document_uri, owner, writer,
@@ -1000,7 +1179,7 @@ auto LspClient::SendReqImplementation(const LspClientMsgReqDefinition &msg, cons
 {
   JsonWriter writer;
   writer.BeginObject();
-    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+    _WritePosition(*this, writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
   writer.EndObject();
 
   return this->Request("textDocument/implementation", msg.text_document_uri, owner, writer,
@@ -1012,7 +1191,7 @@ auto LspClient::SendReqTypeDefinition(const LspClientMsgReqDefinition &msg, cons
 {
   JsonWriter writer;
   writer.BeginObject();
-    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+    _WritePosition(*this, writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
   writer.EndObject();
 
   return this->Request("textDocument/typeDefinition", msg.text_document_uri, owner, writer,
@@ -1024,7 +1203,7 @@ auto LspClient::SendReqHover(const LspClientMsgReqHover &msg, const void *owner,
 {
   JsonWriter writer;
   writer.BeginObject();
-    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+    _WritePosition(*this, writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
   writer.EndObject();
 
   return this->Request("textDocument/hover", msg.text_document_uri, owner, writer,
@@ -1036,7 +1215,7 @@ auto LspClient::SendReqReferences(const LspClientMsgReqReferences &msg, const vo
 {
   JsonWriter writer;
   writer.BeginObject();
-    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+    _WritePosition(*this, writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
     writer.Key("context").BeginObject();
       writer.Key("includeDeclaration").Bool(msg.include_declaration);
     writer.EndObject();
@@ -1055,14 +1234,10 @@ auto LspClient::SendReqCodeAction(const LspClientMsgReqCodeAction &msg, const vo
       writer.Key("uri").String(NormalizePath(msg.text_document_uri));
     writer.EndObject();
     writer.Key("range").BeginObject();
-      writer.Key("start").BeginObject();
-        writer.Key("line").Number(msg.start_line);
-        writer.Key("character").Number(msg.start_column);
-      writer.EndObject();
-      writer.Key("end").BeginObject();
-        writer.Key("line").Number(msg.end_line);
-        writer.Key("character").Number(msg.end_column);
-      writer.EndObject();
+      writer.Key("start");
+      _WritePositionIn(*this, writer, msg.text_document_uri, msg.start_line, msg.start_column);
+      writer.Key("end");
+      _WritePositionIn(*this, writer, msg.text_document_uri, msg.end_line, msg.end_column);
     writer.EndObject();
     writer.Key("context").BeginObject();
       writer.Key("diagnostics").BeginArray();
@@ -1079,7 +1254,7 @@ auto LspClient::SendReqRename(const LspClientMsgReqRename &msg, const void *owne
 {
   JsonWriter writer;
   writer.BeginObject();
-    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+    _WritePosition(*this, writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
     writer.Key("newName").String(msg.new_name);
   writer.EndObject();
 
@@ -1110,7 +1285,7 @@ auto LspClient::SendReqSignatureHelp(const LspClientMsgReqSignatureHelp &msg, co
 {
   JsonWriter writer;
   writer.BeginObject();
-    _WritePosition(writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
+    _WritePosition(*this, writer, msg.text_document_uri, msg.cursor_line, msg.cursor_column);
     if (!msg.trigger_char.empty()) {
       writer.Key("context").BeginObject();
         writer.Key("triggerKind").Number(2); // TriggerCharacter
@@ -1135,14 +1310,13 @@ auto LspClient::SendReqDocumentSymbol(const LspClientMsgReqDocumentSymbol &msg, 
   writer.EndObject();
 
   // The symbols are listed by outline, not used at a position: an edit
-  // since doesn't make them wrong enough to drop, so no document (and no
-  // version check) here.
-  return this->Request("textDocument/documentSymbol", "", owner, writer,
+  // since doesn't make them wrong enough to drop, so no version check.
+  return this->Request("textDocument/documentSymbol", msg.text_document_uri, owner, writer,
     [on_result = std::move(on_result), path = std::string(msg.text_document_uri)](cJSON *result) {
       std::vector<LspSymbol> symbols = LspParseDocumentSymbols(result, path);
       _LSPAt().Info("LSP document symbols count: %zu", symbols.size());
       on_result(std::move(symbols));
-    });
+    }, false);
 }
 
 auto LspClient::SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg, const void *owner,
@@ -1194,8 +1368,10 @@ LspClient::LspClient(const std::vector<std::string> &args, const std::string &ro
         writer.Key("workDoneProgress").Bool(true);
       writer.EndObject();
       writer.Key("general").BeginObject();
+        // Only the one every server takes: requests queued before the
+        // server answers are written already, in a known encoding.
         writer.Key("positionEncodings").BeginArray();
-          writer.String("utf-8");
+          writer.String("utf-16");
         writer.EndArray();
       writer.EndObject();
       writer.Key("textDocument").BeginObject();
@@ -1318,7 +1494,7 @@ auto LspClient::Update() -> void
     this->requests.erase(it);
 
     cJSON *result = rpc_msg.error ? nullptr : rpc_msg.params;
-    if (result && !request.uri.empty()) {
+    if (result && !request.uri.empty() && request.check_version) {
       auto version = this->versions.find(request.uri);
       UZ now = version == this->versions.end() ? 0 : version->second;
       if (now != request.version) {
@@ -1326,6 +1502,10 @@ auto LspClient::Update() -> void
                       request.method.c_str(), request.version, now);
         result = nullptr;
       }
+    }
+    if (result) {
+      _DocLines lines{*this, {}};
+      _PositionsFromServer(result, request.uri, lines);
     }
     request.on_result(result);
   }

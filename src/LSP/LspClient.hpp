@@ -15,17 +15,18 @@
 auto NormalizePath(std::string_view path) -> std::string;
 auto UriToPath(std::string_view uri) -> std::string;
 
+// LSP counts a position's character in UTF-16 code units (the encoding
+// every server takes); the editor counts code points. These convert a
+// column within `line` (UTF-8); a column past the line's end keeps its
+// excess, and one inside a surrogate pair rounds down.
+auto LspUtf16Column(std::string_view line, I64 column) -> I64;
+auto LspCodepointColumn(std::string_view line, I64 utf16_column) -> I64;
+
 enum class LspState
 {
   INIT_WAIT,
   INIT_SENT,
   INIT_DONE
-};
-
-enum class LspEditType
-{
-  REMOVE,
-  INSERT,
 };
 
 struct LspClientMsgFile
@@ -34,11 +35,11 @@ struct LspClientMsgFile
   std::string_view file;
 };
 
+// A didChange: from..to (as before the change) replaced by `edit`.
 struct LspClientMsgEdit
 {
   std::string_view path;
   std::string_view edit;
-  LspEditType edit_type;
   I64 from_line;
   I64 from_column;
   I64 to_line;
@@ -272,6 +273,7 @@ struct LspPendingRequest
   std::string method;
   std::string uri;          // the document asked about; empty: none (workspace/symbol)
   UZ version = 0;           // that document's version when asked
+  bool check_version = true; // false: the answer is used even after an edit
   const void *owner = nullptr;
   std::function<void(cJSON *result)> on_result;
 };
@@ -286,6 +288,11 @@ using LspOnResult = std::function<void(T result)>;
 // is cancelled ($/cancelRequest) and its on_result never runs. An owner
 // going away cancels its requests (CancelRequests). No owner (nullptr): the
 // request is never superseded; cancel it by id.
+//
+// Every line and column in and out of LspClient is the editor's: columns
+// count code points. LspClient converts them to and from the server's
+// UTF-16 with the text of the line they're on (`texts`, or the file on disk
+// for a document that isn't open).
 struct LspClient
 {
   ErrCtx errors;
@@ -296,6 +303,9 @@ struct LspClient
   // Each open document's version (by URI): bumped by every didOpen/didChange,
   // gone on didClose.
   std::unordered_map<std::string, UZ> versions;
+  // Each open document's text (by URI), as the server has it, by line:
+  // what positions are converted with.
+  std::unordered_map<std::string, std::vector<std::string>> texts;
   // Work in progress, oldest first; and how many have ended, so a caller
   // can tell when work it waited on has finished.
   std::vector<LspProgress> progress;
@@ -361,6 +371,9 @@ struct LspClient
 
   // Sends a request about `path` (empty: none) and registers on_result for
   // its answer; see LspPendingRequest. The typed SendReq* go through this.
+  // The answer's positions come converted (see above); those without a
+  // document of their own are taken to be in `path`.
   auto Request(std::string method, std::string_view path, const void *owner,
-               JsonWriter &params, std::function<void(cJSON *result)> on_result) -> UZ;
+               JsonWriter &params, std::function<void(cJSON *result)> on_result,
+               bool check_version = true) -> UZ;
 };

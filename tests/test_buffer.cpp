@@ -252,6 +252,14 @@ void test_utf8_and_buffer_edge_cases()
   buf.Insert({0, 0}, utf8_sample);
   assert(buf.lines.size() == 1);
   assert(buf.GetRange(buf.GetWholeRange()) == utf8_sample);
+  // Insert gives back the cursor after the text, in code points: past the
+  // rocket, not past its 4 bytes.
+  BufferCurs after = buf.Insert({0, 7}, "x\n\xC3\xA9y");
+  assert(after.line == 1 && after.column == 2);
+  after = buf.Insert({0, 7}, "z");
+  assert(after.line == 0 && after.column == 8);
+  buf.Remove({{0, 7}, {1, 2}});
+  assert(buf.GetRange(buf.GetWholeRange()) == utf8_sample);
 
   // 3. Byte offset roundtrip on multi-byte text
   U64 total_bytes = utf8_sample.size();
