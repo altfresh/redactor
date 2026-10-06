@@ -1357,7 +1357,10 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       bool idle = agent.state == AcpState::READY;
       if (_AgentButton(ui, "History", "agent_history", idle ? AGENT_TEXT : AGENT_DIM) && idle) {
         this->open_picker = this->open_picker == PICKER_SESSIONS ? PICKER_NONE : PICKER_SESSIONS;
-        if (this->open_picker == PICKER_SESSIONS) agent.ListSessions();
+        if (this->open_picker == PICKER_SESSIONS) {
+          this->sessions_shown = SESSIONS_PAGE;
+          agent.ListSessions();
+        }
       }
       ui.InsertGap(6, 0);
     }
@@ -1377,17 +1380,24 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       if (choices[i].name == app.agent_choice) picker_current = (int)i;
     }
   } else if (this->open_picker == PICKER_SESSIONS) {
-    for (size_t i = 0; i < agent.sessions.size(); i++) {
+    size_t shown = Math::Min(this->sessions_shown, agent.sessions.size());
+    for (size_t i = 0; i < shown; i++) {
       const AcpSessionInfo &session = agent.sessions[i];
       std::string name = session.title.empty() ? "Untitled" : session.title;
       std::string when = _AgentTimeAgo(session.updated_at);
-      if (!when.empty()) name += "  \xC2\xB7  " + when; // ·
-      picker_names.push_back(name);
+      if (!when.empty()) when = "  \xC2\xB7  " + when; // ·
+      // Shorten the title, not the time after it.
+      F32 when_w = _AgentElementWidth(*this, ui, MD_PLAIN, when);
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", name, width - 24 - when_w) + when);
       if (session.id == agent.session_id) picker_current = (int)i;
     }
     // Not choices: shown so the list doesn't just flash shut.
     if (picker_names.empty()) {
       picker_names.push_back(agent.sessions_loading ? "Loading..." : "No earlier sessions in this folder");
+    } else if (agent.sessions_loading) {
+      picker_names.push_back("Loading...");
+    } else if (agent.sessions.size() > shown || !agent.sessions_next_cursor.empty()) {
+      picker_names.push_back("Show more");
     }
   } else if (this->open_picker >= 0 && this->open_picker < (int)agent.config_options.size()) {
     const AcpConfigOption &option = agent.config_options[this->open_picker];
@@ -1439,7 +1449,15 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           return; // the client was replaced; draw it next frame
         }
       } else if (picker == PICKER_SESSIONS) {
-        if (picked < (int)agent.sessions.size() && agent.LoadSession(agent.sessions[picked].id)) {
+        size_t shown = Math::Min(this->sessions_shown, agent.sessions.size());
+        if ((size_t)picked == shown && shown > 0) {
+          // "Show more" (or "Loading..."): another page, the list stays open.
+          this->open_picker = PICKER_SESSIONS;
+          if (!agent.sessions_loading) {
+            this->sessions_shown += SESSIONS_PAGE;
+            if (this->sessions_shown > agent.sessions.size()) agent.ListSessions(true);
+          }
+        } else if ((size_t)picked < shown && agent.LoadSession(agent.sessions[picked].id)) {
           // A different conversation: per-entry state no longer applies.
           this->expanded.clear();
           this->follow = true;

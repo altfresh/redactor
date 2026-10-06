@@ -187,7 +187,9 @@ struct AcpClient
   bool can_embed_context = false; // promptCapabilities.embeddedContext: file contents can go in the prompt
   bool can_send_images = false;   // promptCapabilities.image
   std::vector<AcpSessionInfo> sessions;
-  bool sessions_loading = false; // session/list in flight
+  bool sessions_loading = false;   // session/list in flight
+  bool sessions_appending = false; // ... for the next page, added to the end
+  std::string sessions_next_cursor; // where the next page starts; empty: no more
 
   std::vector<AcpConfigOption> config_options;
 
@@ -250,8 +252,9 @@ struct AcpClient
   auto AnswerPermissionFor(const std::string &tool_call_id, bool allow) -> bool;
   auto OverrideEditResult(const std::string &tool_call_id, const std::string &path, std::string text) -> void;
   auto SetConfigOption(size_t index, const std::string &value) -> void;
-  // Asks for this folder's earlier sessions (into `sessions`).
-  auto ListSessions() -> void;
+  // Asks for this folder's earlier sessions (into `sessions`); `more`: the
+  // next page (if there is one), added to the end.
+  auto ListSessions(bool more = false) -> void;
   // Switches to an earlier session; only between turns. False if not now.
   auto LoadSession(const std::string &id) -> bool;
 
