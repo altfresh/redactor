@@ -916,6 +916,7 @@ static void _AgentAttach(AgentView &view, AcpAttachment attachment)
       return; // already there
     }
   }
+  attachment.id = view.next_attachment_id++;
   view.attachments.push_back(std::move(attachment));
 }
 
@@ -1269,6 +1270,7 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
         image.name = "Pasted image";
         image.mime_type = mime;
         image.data.assign((const char *)bytes, size);
+        image.id = this->next_attachment_id++;
         this->attachments.push_back(std::move(image));
       }
       SDL_free(bytes);
@@ -1634,12 +1636,48 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 
   // What goes with the prompt: attached files and selections, and buttons to add them.
   ui.InsertGap(0, 6);
+  // Thumbnails whose image is no longer attached (removed, or sent). Freed
+  // here, before this frame draws any: freeing one this frame has drawn
+  // already would leave the renderer an image that's gone.
+  for (auto it = this->thumbnails.begin(); it != this->thumbnails.end();) {
+    bool used = false;
+    for (const auto &attachment : this->attachments) {
+      if (attachment.id == it->first) used = true;
+    }
+    if (used) {
+      ++it;
+    } else {
+      if (!it->second.res_id.empty()) window.res.pack.RemoveTexture(it->second.res_id);
+      it = this->thumbnails.erase(it);
+    }
+  }
   int remove = -1;
+  static constexpr F32 THUMBNAIL = 48;
   for (size_t i = 0; i < this->attachments.size(); i++) {
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
       ui.SetPadding(6, 1);
       ui.SetColor(AGENT_CARD_BG);
+      if (!this->attachments[i].data.empty()) {
+        U64 key = this->attachments[i].id;
+        auto it = this->thumbnails.find(key);
+        if (it == this->thumbnails.end()) {
+          Thumbnail thumbnail;
+          const std::string &bytes = this->attachments[i].data;
+          if (SDL_Texture *texture = LoadTextureFromMemory(window.sdl_renderer, bytes.data(), bytes.size())) {
+            thumbnail.res_id = TempStringBuf::Fmt("agent.thumb.%016llx", (unsigned long long)key).data;
+            SDL_GetTextureSize(texture, &thumbnail.w, &thumbnail.h);
+            window.res.pack.AddTexture(thumbnail.res_id, texture);
+          }
+          it = this->thumbnails.emplace(key, thumbnail).first;
+        }
+        if (!it->second.res_id.empty() && it->second.w > 0 && it->second.h > 0) {
+          // Fits a THUMBNAIL square, keeping its shape (MediaImage takes the width).
+          F32 w = it->second.w >= it->second.h ? THUMBNAIL : THUMBNAIL * it->second.w / it->second.h;
+          ui.MediaImage(it->second.res_id, w);
+          ui.InsertGap(8, 0);
+        }
+      }
       const AcpAttachment &attachment = this->attachments[i];
       std::string label = attachment.Label(agent.cwd);
       if (!attachment.data.empty()) {

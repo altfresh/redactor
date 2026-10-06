@@ -225,6 +225,39 @@ ResourcePack::~ResourcePack()
   // str_buf is cleaned up by ~StrBuf() (implicit member destructor)
 }
 
+void ResourcePack::AddTexture(std::string_view id, SDL_Texture *texture)
+{
+  this->RemoveTexture(id);
+  ResPackFile file = {};
+  file.type = ResPackFile::Type::IMAGE;
+  file.id = this->str_buf.AddStr(id);
+  file.image = Box<ResourceImage>::Make();
+  file.image->texture = texture;
+  file.image->trim = false;
+  AddFileToPack(this, file);
+}
+
+void ResourcePack::RemoveTexture(std::string_view id)
+{
+  ResPackFile *file = GetFileFromPack(this, id, ResPackFile::Type::IMAGE);
+  if (!file) return;
+  if (file->image && !file->image->trim) SDL_DestroyTexture(file->image->texture);
+  file->image = Box<ResourceImage>();
+  file->type = ResPackFile::Type::NONE; // its slot (and name) stay; lookups skip it
+}
+
+SDL_Texture *LoadTextureFromMemory(SDL_Renderer *renderer, const void *data, size_t size)
+{
+#ifdef REDACTOR_WEB
+  (void)renderer; (void)data; (void)size;
+  return nullptr;
+#else
+  if (!renderer || !data || size == 0) return nullptr;
+  SDL_IOStream *io = SDL_IOFromConstMem(data, size);
+  return io ? IMG_LoadTexture_IO(renderer, io, true) : nullptr;
+#endif
+}
+
 ResourceImage *ResourcePack::GetImage(std::string_view id)
 {
   auto* file = GetFileFromPack(this, id, ResPackFile::Type::IMAGE);

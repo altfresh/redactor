@@ -76,6 +76,10 @@ struct ResourcePack
   // Resizes the RENDER handle. A no-op when the size is unchanged.
   void SetRenderFontSize(std::string_view id, F32 size);
   ResourceImage *GetImage(std::string_view id);
+  // An image made while running (a decoded thumbnail, say); the pack owns the
+  // texture from now on. RemoveTexture frees it again.
+  void AddTexture(std::string_view id, SDL_Texture *texture);
+  void RemoveTexture(std::string_view id);
   void SetLigatures(bool enable);
 };
 
@@ -90,6 +94,10 @@ struct ScopedFontPhase
   ScopedFontPhase(const ScopedFontPhase &) = delete;
   ScopedFontPhase &operator=(const ScopedFontPhase &) = delete;
 };
+
+// Decodes PNG/JPEG/GIF/WebP bytes into a texture; null if they can't be (or,
+// in the web build, which has no SDL_image, always).
+SDL_Texture *LoadTextureFromMemory(SDL_Renderer *renderer, const void *data, size_t size);
 
 struct ResLoader
 {
