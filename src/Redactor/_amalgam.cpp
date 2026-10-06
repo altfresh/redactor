@@ -1,4 +1,5 @@
 #include "CommandRegistry.cpp"
+#include "Keymap.cpp"
 #include "FileTree.cpp"
 #include "Config.cpp"
 #include "RedactorApp.cpp"

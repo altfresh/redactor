@@ -1585,6 +1585,11 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               }
             }
 
+            // The start of a shortcut sequence, waiting for the rest: "Ctrl+K ..."
+            if (!window.keymap.pending.empty()) {
+              status_bar.Add(FormatKeySequence(window.keymap.pending) + " \xe2\x80\xa6");
+            }
+
             // Current git branch
             if (window.git.info.is_repo && !window.git.info.current_branch.empty()) {
               status_bar.Add(window.git.info.current_branch);
@@ -2311,7 +2316,9 @@ void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
       IZ item_idx = 0;
       for (const auto *cmd : matching_cmds) {
         bool is_sel = (item_idx == window.action_menu.selected);
-        std::string label = cmd->GetDisplayLabel();
+        std::string label = cmd->category.empty() ? cmd->title : cmd->category + ": " + cmd->title;
+        std::string shortcut = window.Keys().ShortcutText(cmd->id);
+        if (!shortcut.empty()) label += " (" + shortcut + ")";
         if (action_menu.PutAction(label, [&window, cmd_id = cmd->id]() {
           CommandContext c{window};
           window.app->commands.Execute(cmd_id, c);

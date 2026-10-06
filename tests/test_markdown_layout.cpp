@@ -141,7 +141,8 @@ void test_markdown_fence_language()
   assert(TreeSitter::FindLanguageForFence("javascript") == L::JSTS);
   assert(TreeSitter::FindLanguageForFence("tsx") == L::JSTS);
   assert(TreeSitter::FindLanguageForFence("json") == L::JSON);
-  assert(TreeSitter::FindLanguageForFence("bash") == L::NONE);
+  assert(TreeSitter::FindLanguageForFence("bash") == L::BASH);
+  assert(TreeSitter::FindLanguageForFence("haskell") == L::NONE);
   assert(TreeSitter::FindLanguageForFence("") == L::NONE);
   assert(TreeSitter::FindLanguageForFence("markdown-inline") == L::NONE);
 }

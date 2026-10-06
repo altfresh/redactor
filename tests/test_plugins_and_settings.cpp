@@ -1,4 +1,6 @@
 #include "test_common.hpp"
+#include "Redactor/Keymap.hpp"
+#include <algorithm>
 #include "Ext/Extension.hpp"
 #include "Ext/WasmRunner.hpp"
 #include "Ext/UmkaRunner.hpp"
@@ -127,30 +129,39 @@ void test_keymap_presets_and_validation()
 {
   Config cfg;
 
-  // 1. Standard preset
+  // 1. Standard preset: the commands' defaults
+  cfg.keybindings["workbench.action.saveFile"] = "Ctrl+Alt+S";
   cfg.ApplyKeymapPreset("standard");
   assert(cfg.keymap_preset == "standard");
-  assert(cfg.keybindings["workbench.action.quickOpen"] == "Ctrl+P");
-  assert(cfg.keybindings["editor.action.selectAllOccurrences"] == "Ctrl+Shift+L");
+  assert(cfg.keybindings.empty());
 
-  // 2. Vim preset
+  // 2. Vim preset: its Ctrl+W window commands (":w" and "/" would take
+  // characters away from typing)
   cfg.ApplyKeymapPreset("vim");
   assert(cfg.keymap_preset == "vim");
-  assert(cfg.keybindings["workbench.action.saveFile"] == ":w");
-  assert(cfg.keybindings["workbench.action.closeActiveEditor"] == ":q");
-  assert(cfg.keybindings["editor.action.find"] == "/");
+  assert(cfg.keybindings["workbench.action.splitEditorRight"] == "Ctrl+W V");
+  assert(cfg.keybindings["workbench.action.closeTab"] == "Ctrl+W Q");
 
   // 3. Emacs preset
   cfg.ApplyKeymapPreset("emacs");
   assert(cfg.keymap_preset == "emacs");
-  assert(cfg.keybindings["workbench.action.quickOpen"] == "Ctrl+X Ctrl+F");
+  assert(cfg.keybindings["workbench.action.toggleFuzzySwitcher"] == "Ctrl+X Ctrl+F");
   assert(cfg.keybindings["workbench.action.saveFile"] == "Ctrl+X Ctrl+S");
 
   // 4. Sublime preset
   cfg.ApplyKeymapPreset("sublime");
   assert(cfg.keymap_preset == "sublime");
   assert(cfg.keybindings["workbench.action.toggleSidebar"] == "Ctrl+K Ctrl+B");
-  assert(cfg.keybindings["editor.action.selectAllOccurrences"] == "Alt+F3");
+
+  // Every preset's shortcuts are shortcuts (an empty one unbinds).
+  for (const char *preset : {"vim", "emacs", "sublime"}) {
+    cfg.ApplyKeymapPreset(preset);
+    for (const auto &[command, shortcut] : cfg.keybindings) {
+      if (shortcut.empty()) continue;
+      size_t sequences = 1 + std::count(shortcut.begin(), shortcut.end(), ',');
+      assert(ParseKeyBindings(shortcut).size() == sequences);
+    }
+  }
 
   // 5. Config Validation
   std::string err;
