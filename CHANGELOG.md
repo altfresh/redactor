@@ -21,6 +21,11 @@ All notable changes to this project will be documented in this file.
   - The command palette and the Keybindings view show the shortcuts in effect.
 - **Fallback fonts** (#174): characters the UI and code fonts lack (symbols, CJK, emoji) are drawn from installed system fonts, found in the platform's font folders (`src/Gfx/FontFallback.cpp`); `font_fallback` in `redactor.toml` adds fonts tried first. Emoji are monochrome: SDL_ttf can't scale color (bitmap) emoji fonts.
 - **Real bold and italic UI faces** (#174): IBM Plex Sans Condensed Bold and Italic are bundled (OFL, `assets/uifont-LICENSE.txt`); for another `font_ui`, the faces next to it or `font_ui_bold`/`font_ui_italic` are used, else they're synthesized as before.
+- **Language servers for more languages** (#176): Python (pyright, basedpyright, pylsp), Rust (rust-analyzer), Go (gopls), Bash, CSS/HTML/JSON, TOML, PHP, Lua and Zig besides C/C++ and JS/TS, each used when installed (on PATH) (`src/LSP/LspService.cpp`).
+  - `[lsp.<name>]` tables in `redactor.toml` add servers, or change or disable the built-in ones (`command`, `extensions`, `root_markers`, `language_id`, `enabled`).
+  - Each file's server starts for its project folder (the nearest with `Cargo.toml`, `go.mod`, `pyproject.toml`, `.git`...), sent as the workspace root; one server per folder (part of #157).
+  - The status bar shows the file's server, and "(starting)" or "(stopped)".
+- **Hover as markdown** (#177): the server's docs with highlighted code blocks and the diagnostics on the line, in a popup that fits its text and scrolls when long. The Agent panel's markdown drawing is now shared (`src/Redactor/MarkdownView.cpp`).
 
 ### Fixed
 - Ctrl+Shift+T gives the new terminal the keyboard; typing used to keep going to whatever was focused before (#164).
@@ -29,6 +34,10 @@ All notable changes to this project will be documented in this file.
 - Keymap presets referred to commands that don't exist; they now use real ones and list only what differs from the defaults (#173).
 - Keybindings view: the filter box gets typed text, buttons are labelled Change and Reset, and recorded shortcuts parse back (#173).
 - Text no longer draws wider than laid out at UI scales other than 100%: fonts use light hinting, so widths scale in proportion. Code at 125% drew up to 4% wider, overrunning its box (#174).
+- rust-analyzer couldn't start: the `completionItemKind` capability was sent in the wrong shape (#176).
+- A file's `didOpen` went to its language server after a `didChange`, so rust-analyzer never analyzed it (#176).
+- Go to definition lands on the symbol's name rather than the start of its whole declaration (#176).
+- A fixed-height scrolling panel couldn't scroll through its contents (#177).
 
 ### Changed
 - Hover is Ctrl+K Ctrl+I; Ctrl+I opened both hover and AI edit. Alt+Right accepts the next word of an AI suggestion or else goes forward, no longer both; Ctrl+Home moves the cursor to the top instead of only scrolling (#173).
