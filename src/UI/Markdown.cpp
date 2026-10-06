@@ -495,6 +495,22 @@ auto _MdCellWidth(const std::vector<MdRun> &cell, U8 extra, const MdMeasure &mea
 
 } // namespace
 
+auto MdCodeLines(std::string_view code) -> std::vector<std::string>
+{
+  std::vector<std::string> lines;
+  size_t start = 0;
+  for (;;) {
+    size_t nl = code.find('\n', start);
+    std::string text(code.substr(start, nl == std::string_view::npos ? std::string_view::npos : nl - start));
+    if (!text.empty() && text.back() == '\r') text.pop_back();
+    for (size_t tab; (tab = text.find('\t')) != std::string::npos;) text.replace(tab, 1, "    ");
+    lines.push_back(std::move(text));
+    if (nl == std::string_view::npos) break;
+    start = nl + 1;
+  }
+  return lines;
+}
+
 auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const MdLayoutStyle &style)
   -> std::vector<MdLine>
 {
@@ -524,27 +540,25 @@ auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const Md
     }
     case MdBlockKind::CODE: {
       proto.kind = MdLineKind::CODE;
+      proto.code_block = (int)b;
       F32 code_avail = Math::Max(avail - style.code_padding * 2, 40.0f);
-      std::string_view code = block.code;
+      std::vector<std::string> code_lines = MdCodeLines(block.code);
       bool first = true;
-      size_t start = 0;
-      while (start <= code.size()) {
-        size_t nl = code.find('\n', start);
-        std::string text(code.substr(start, nl == std::string_view::npos ? std::string_view::npos : nl - start));
-        if (!text.empty() && text.back() == '\r') text.pop_back();
-        for (size_t tab; (tab = text.find('\t')) != std::string::npos;) text.replace(tab, 1, "    ");
-        std::string_view rest = text;
+      for (size_t n = 0; n < code_lines.size(); n++) {
+        std::string_view rest = code_lines[n];
+        size_t col = 0;
         do {
           MdLine line = proto;
           if (!first) line.gap_before = 0;
           first = false;
+          line.code_line = n;
+          line.code_col = col;
           size_t fit = rest.empty() ? 0 : _MdFit(rest, MD_CODE, code_avail, measure);
           line.segments.push_back({rest.empty() ? std::string(" ") : std::string(rest.substr(0, fit)), MD_CODE, -1, 0});
           out.push_back(std::move(line));
           rest.remove_prefix(fit);
+          col += fit;
         } while (!rest.empty());
-        if (nl == std::string_view::npos) break;
-        start = nl + 1;
       }
       break;
     }

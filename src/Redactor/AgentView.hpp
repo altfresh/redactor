@@ -80,6 +80,10 @@ struct AgentView
     F32 width = 0;
     MdDoc doc;
     std::vector<MdLine> lines;
+    // Syntax colours of code blocks with a language Redactor knows: per block
+    // (MdDoc::blocks index; empty for others), per code line, colored byte runs.
+    struct CodeRun { U32 start, end; Rgba color; };
+    std::vector<std::vector<std::vector<CodeRun>>> code_colors;
   };
   std::unordered_map<U64, MarkdownCache> md_cache;
   // Text widths by style and text: a streaming reply is laid out again on
