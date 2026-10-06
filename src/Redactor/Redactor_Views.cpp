@@ -1650,10 +1650,13 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               }
             }
 
-            // The file's language server, and whether it's working yet.
+            // The file's language server, whether it's working yet, and what
+            // it reports doing (indexing...).
             if (auto *lsp = editor->GetLSP()) {
-              const char *state = lsp->json_rpc.HasExited() ? " (stopped)"
-                                  : lsp->state != LspState::INIT_DONE ? " (starting)" : "";
+              std::string state = lsp->json_rpc.HasExited() ? " (stopped)"
+                                  : lsp->state != LspState::INIT_DONE ? " (starting)"
+                                  : !lsp->progress.empty() ? " (" + LspProgressText(lsp->progress.front()) + ")"
+                                  : "";
               status_bar.Add(lsp->name + state);
             }
 
@@ -2516,7 +2519,10 @@ void PutSymbolPicker(RedactorWindow &window, UiBuilder &ui)
   if (!picker.has_server) {
     status = picker.workspace ? "No language server running" : "No language server for this file";
   } else if (matching.empty()) {
-    status = picker.loading ? "Loading symbols..." : "No matching symbols";
+    // While the server starts or indexes, an empty list means "not yet".
+    status = !picker.server_work.empty() ? "No symbols yet (language server: " + picker.server_work + ")"
+             : picker.loading ? "Loading symbols..."
+             : "No matching symbols";
   }
 
   auto [out_w, out_h] = window.sdl_renderer ? window.GetOutputSize() : OutputSize{1280, 720};

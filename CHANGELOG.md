@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
   - Each file's server starts for its project folder (the nearest with `Cargo.toml`, `go.mod`, `pyproject.toml`, `.git`...), sent as the workspace root; one server per folder (part of #157).
   - The status bar shows the file's server, and "(starting)" or "(stopped)".
 - **Hover as markdown** (#177): the server's docs with highlighted code blocks and the diagnostics on the line, in a popup that fits its text and scrolls when long. The Agent panel's markdown drawing is now shared (`src/Redactor/MarkdownView.cpp`).
+- **Language server progress** (#181, closes #157): the status bar shows what a file's server reports doing, e.g. `clangd (indexing 45%)`. While a server starts or indexes, Go to Symbol says "No symbols yet" with that state instead of "No matching symbols", and workspace search runs the query again when indexing ends.
 
 ### Fixed
 - Ctrl+Shift+T gives the new terminal the keyboard; typing used to keep going to whatever was focused before (#164).
@@ -41,6 +42,7 @@ All notable changes to this project will be documented in this file.
 - A slow language-server answer no longer overwrites a newer one or lands in another editor: answers are matched to their requests by id, a newer request of the same kind cancels the older (`$/cancelRequest`), and an answer about a file edited since it was asked is dropped (#179, closes #147). The same goes for `lsp.*` calls to `--serve`.
 - Go to Declaration, Implementation and Type Definition navigate; their answers used to be ignored (#179).
 - Language servers get each file's own version number; one counter was shared by all of a server's files and restarted when any closed (#179).
+- Requests a language server sends the editor (progress, configuration, workspace folders...) get answers; they were ignored, and some servers wait on them (#181).
 
 ### Changed
 - Hover is Ctrl+K Ctrl+I; Ctrl+I opened both hover and AI edit. Alt+Right accepts the next word of an AI suggestion or else goes forward, no longer both; Ctrl+Home moves the cursor to the top instead of only scrolling (#173).

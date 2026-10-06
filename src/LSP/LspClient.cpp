@@ -4,6 +4,7 @@
 #include "LSP/JsonRpc.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -350,16 +351,102 @@ auto LspHoverMarkdown(cJSON *contents) -> std::string
   return value;
 }
 
+auto LspProgressText(const LspProgress &progress) -> std::string
+{
+  std::string text = progress.title.empty() ? "working" : progress.title;
+  if (progress.percentage >= 0) {
+    text += " " + std::to_string(progress.percentage) + "%";
+  } else if (!progress.message.empty()) {
+    text += ": " + progress.message;
+  }
+  return text;
+}
+
+// $/progress: begin, report and end of work the server does on its own.
+static void _HandleProgress(LspClient &client, cJSON *params)
+{
+  cJSON *token_item = cJSON_GetObjectItem(params, "token");
+  cJSON *value = cJSON_GetObjectItem(params, "value");
+  if (!token_item || !cJSON_IsObject(value)) return;
+  // A token is a string or a number.
+  std::string token = cJSON_IsString(token_item) ? cJSON_GetStringValue(token_item)
+                                                 : std::to_string((long long)cJSON_GetNumberValue(token_item));
+  std::string kind = _GetString(value, "kind");
+  auto it = std::find_if(client.progress.begin(), client.progress.end(),
+                         [&](const LspProgress &p) { return p.token == token; });
+
+  if (kind == "end") {
+    if (it != client.progress.end()) {
+      client.progress.erase(it);
+      client.progress_ended++;
+    }
+    return;
+  }
+  if (kind == "begin" && it == client.progress.end()) {
+    client.progress.push_back({.token = token});
+    it = client.progress.end() - 1;
+  }
+  if (it == client.progress.end()) return; // a report for work we never saw begin
+  if (kind == "begin") it->title = _GetString(value, "title");
+  if (cJSON_HasObjectItem(value, "message")) it->message = _GetString(value, "message");
+  cJSON *percentage = cJSON_GetObjectItem(value, "percentage");
+  if (percentage && cJSON_IsNumber(percentage)) it->percentage = percentage->valueint;
+  _LSPAt().Info("LSP progress: %s", LspProgressText(*it).c_str());
+}
+
+// Requests the server sends us. Each gets an answer: servers wait on them
+// (rust-analyzer, for one, won't report indexing until its
+// window/workDoneProgress/create is answered).
+static void _HandleServerRequest(LspClient &client, JsonRpcMsg &rpc_msg)
+{
+  const std::string &method = rpc_msg.method;
+  if (method == "window/workDoneProgress/create" || method == "client/registerCapability" ||
+      method == "client/unregisterCapability" || method == "window/showMessageRequest" ||
+      method.ends_with("/refresh")) {
+    // Nothing to set up: progress is tracked from its "begin".
+    client.json_rpc.RespondJson(rpc_msg.id, nullptr);
+  } else if (method == "workspace/configuration") {
+    // No settings of our own: null for each item asked about, which
+    // servers take as "use your defaults".
+    cJSON *result = cJSON_CreateArray();
+    cJSON *items = cJSON_GetObjectItem(rpc_msg.params, "items");
+    for (cJSON *it = cJSON_IsArray(items) ? items->child : nullptr; it; it = it->next) {
+      cJSON_AddItemToArray(result, cJSON_CreateNull());
+    }
+    client.json_rpc.RespondJson(rpc_msg.id, result);
+  } else if (method == "workspace/workspaceFolders") {
+    if (client.root.empty()) {
+      client.json_rpc.RespondJson(rpc_msg.id, nullptr);
+    } else {
+      cJSON *result = cJSON_CreateArray();
+      cJSON *folder = cJSON_CreateObject();
+      cJSON_AddStringToObject(folder, "uri", NormalizePath(client.root).c_str());
+      cJSON_AddStringToObject(folder, "name", std::filesystem::path(client.root).filename().string().c_str());
+      cJSON_AddItemToArray(result, folder);
+      client.json_rpc.RespondJson(rpc_msg.id, result);
+    }
+  } else {
+    client.json_rpc.RespondError(rpc_msg.id, -32601, "Method not found: " + method);
+  }
+}
+
 static inline
 void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
 {
   JsonReader::Errors errors;
+
+  if (rpc_msg.kind == JsonRpcMsg::Kind::REQUEST) {
+    _HandleServerRequest(client, rpc_msg);
+    return;
+  }
 
   if (rpc_msg.method == "initialize") {
     client.state = LspState::INIT_DONE;
     JsonWriter writer;
     client.json_rpc.SendNow(JsonRpcMsg::Kind::NOTIFICATION, "initialized", writer);
     client.json_rpc.Unlock();
+  } else if (rpc_msg.method == "$/progress") {
+    _HandleProgress(client, rpc_msg.params);
   } else if (rpc_msg.method == "textDocument/publishDiagnostics") {
     JsonReader reader(rpc_msg.params, errors);
     client.diagnostics.clear();
@@ -1102,6 +1189,10 @@ LspClient::LspClient(const std::vector<std::string> &args, const std::string &ro
       writer.EndArray();
     }
     writer.Key("capabilities").BeginObject();
+      // Lets the server report indexing and the like ($/progress).
+      writer.Key("window").BeginObject();
+        writer.Key("workDoneProgress").Bool(true);
+      writer.EndObject();
       writer.Key("general").BeginObject();
         writer.Key("positionEncodings").BeginArray();
           writer.String("utf-8");

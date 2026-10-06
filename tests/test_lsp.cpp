@@ -907,3 +907,90 @@ void test_lsp_answers_matched_by_id()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_lsp_answers_matched_by_id);
+
+// ---- Work the server reports ($/progress) and requests it sends us (#157).
+
+static void _LspFeed(LspClient &client, const std::string &json)
+{
+  client.json_rpc.shared->msg_out.Send({(U8 *)json.data(), json.size()});
+  client.Update();
+}
+
+// The answer the client sent to the server's request `id`; nullptr if none.
+static cJSON *_LspReplyTo(std::vector<cJSON *> &sent, int id)
+{
+  for (cJSON *msg : sent) {
+    cJSON *msg_id = cJSON_GetObjectItem(msg, "id");
+    if (msg_id && cJSON_IsNumber(msg_id) && msg_id->valueint == id && !cJSON_HasObjectItem(msg, "method")) {
+      return msg;
+    }
+  }
+  return nullptr;
+}
+
+void test_lsp_progress_and_server_requests()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor lsp progress";
+  fs::create_directories(root);
+  LspClient client({}, root.string());
+  {
+    // initialize says we take progress reports.
+    auto sent = _LspDrainSent(client);
+    cJSON *window = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "window");
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(window, "workDoneProgress")));
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{}");
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+
+  // 1. Requests the server sends get answers.
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":\"idx\"}}");
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"workspace/configuration\","
+                   "\"params\":{\"items\":[{\"section\":\"a\"},{\"section\":\"b\"}]}}");
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":\"w\",\"method\":\"workspace/workspaceFolders\"}");
+  _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"made/up\"}");
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *create = _LspReplyTo(sent, 7);
+    assert(create && cJSON_IsNull(cJSON_GetObjectItem(create, "result")));
+    cJSON *config = _LspReplyTo(sent, 8);
+    assert(config && cJSON_GetArraySize(cJSON_GetObjectItem(config, "result")) == 2);
+    cJSON *folders = nullptr;
+    for (cJSON *msg : sent) {
+      if (cJSON_IsString(cJSON_GetObjectItem(msg, "id"))) folders = msg; // string ids echo back as is
+    }
+    assert(folders && cJSON_GetArraySize(cJSON_GetObjectItem(folders, "result")) == 1);
+    cJSON *unknown = _LspReplyTo(sent, 9);
+    assert(unknown && cJSON_GetObjectItem(cJSON_GetObjectItem(unknown, "error"), "code")->valueint == -32601);
+    _LspFree(sent);
+  }
+
+  // 2. Progress: begin, report and end; number tokens work as well as strings.
+  auto progress = [&](const std::string &token, const std::string &value) {
+    _LspFeed(client, "{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":" + token +
+                     ",\"value\":" + value + "}}");
+  };
+  assert(client.progress.empty() && client.progress_ended == 0);
+  progress("\"idx\"", "{\"kind\":\"begin\",\"title\":\"indexing\",\"percentage\":0}");
+  progress("3", "{\"kind\":\"begin\",\"title\":\"Loading\",\"message\":\"crates\"}");
+  assert(client.progress.size() == 2);
+  assert(LspProgressText(client.progress[0]) == "indexing 0%");
+  assert(LspProgressText(client.progress[1]) == "Loading: crates");
+
+  progress("\"idx\"", "{\"kind\":\"report\",\"message\":\"40/80\",\"percentage\":50}");
+  assert(LspProgressText(client.progress[0]) == "indexing 50%");
+  assert(client.progress[0].message == "40/80");
+
+  progress("\"idx\"", "{\"kind\":\"end\"}");
+  assert(client.progress.size() == 1 && client.progress[0].token == "3");
+  assert(client.progress_ended == 1);
+  progress("\"never-began\"", "{\"kind\":\"end\"}"); // ignored
+  progress("3", "{\"kind\":\"end\"}");
+  assert(client.progress.empty() && client.progress_ended == 2);
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_lsp_progress_and_server_requests);
