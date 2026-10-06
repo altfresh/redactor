@@ -1221,3 +1221,26 @@ void test_find_all_matches()
   }
 }
 REGISTER_TEST(test_find_all_matches);
+
+void test_rank_paths()
+{
+  std::vector<std::string_view> paths = {
+    "src/Redactor/AgentView.cpp",
+    "src/Acp/AcpClient.cpp",
+    "docs/agents.md",
+    "src/Redactor/RedactorApp.cpp",
+    "tests/test_acp_client.cpp",
+  };
+  // File name prefix first (shorter first), then name contains, then path, then in-order letters.
+  auto ranked = RankPaths(paths, "ag", 10);
+  assert(ranked.size() == 2 && ranked[0] == 2 && ranked[1] == 0); // agents.md, AgentView.cpp
+  ranked = RankPaths(paths, "client", 10);
+  assert(ranked.size() == 2 && ranked[0] == 1 && ranked[1] == 4);
+  ranked = RankPaths(paths, "redactor/", 10);
+  assert(ranked.size() == 2);
+  ranked = RankPaths(paths, "agvw", 10);
+  assert(ranked.size() == 1 && ranked[0] == 0);
+  assert(RankPaths(paths, "", 3).size() == 3);
+  assert(RankPaths(paths, "zzz", 10).empty());
+}
+REGISTER_TEST(test_rank_paths);

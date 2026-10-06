@@ -47,7 +47,7 @@ struct AgentView
   size_t command_selected = 0;
   std::string command_query;     // the word it matched last, to start over at the top when it changes
   std::string command_dismissed; // the prompt text Esc was pressed on
-  std::vector<U64> command_rows;  // the popup's rows as drawn last frame (UI hashes)
+  std::vector<U64> popup_rows;  // either popup's rows as drawn last frame (UI hashes)
   // A press on the popup mustn't take focus from the prompt, or the popup
   // (shown only while it has focus) would vanish before the click lands.
   bool KeepsPromptFocus(U64 hovered_hash) const;
@@ -56,6 +56,17 @@ struct AgentView
   // Puts "/name " in place of the typed word; `send` sends it right away
   // when the command takes no input.
   void CompleteCommand(RedactorWindow &window, const AcpSlashCommand &command, bool send);
+
+  // The "@" file popup, open while the word at the cursor starts with "@":
+  // picking a file attaches it and leaves "@path" in the prompt.
+  std::vector<std::string> mention_files; // the project's files, relative to the agent's folder; gathered as the popup opens
+  bool mention_open = false;
+  size_t mention_selected = 0;
+  std::string mention_query;
+  std::string mention_dismissed;
+  // Indices into mention_files, best match first; empty: the popup is closed.
+  std::vector<size_t> MentionMatches(RedactorWindow &window, const AcpClient &agent);
+  void CompleteMention(RedactorWindow &window, const AcpClient &agent, const std::string &rel_path);
   // The open dropdown: an index into the agent's config_options, or one of these.
   static constexpr int PICKER_NONE = -1;
   static constexpr int PICKER_AGENT = -2;
