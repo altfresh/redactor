@@ -1920,6 +1920,23 @@ static void PutTabContextMenu(RedactorWindow &window, ContextMenu &menu)
     window.file_ops.rename_input.cursor = window.file_ops.rename_input.buf.size();
     window.file_ops.rename_input.focused = true;
   }
+  // Only for files that exist on disk, not untitled or not-yet-saved buffers.
+  std::error_code ec;
+  if (editor && editor->file_target.is_file && !editor->is_diff && !editor->review &&
+      std::filesystem::is_regular_file(editor->file_target.filename, ec)) {
+    namespace fs = std::filesystem;
+    fs::path abs = fs::absolute(editor->file_target.filename, ec).lexically_normal();
+    fs::path root = fs::absolute(GetProjectRoot(window), ec).lexically_normal();
+    fs::path rel = abs.lexically_relative(root);
+    // Outside the project there is no meaningful relative path.
+    bool in_project = !rel.empty() && *rel.begin() != "..";
+    if (menu.AddButton("Copy Path")) {
+      SDL_SetClipboardText(abs.string().c_str());
+    }
+    if (menu.AddButton("Copy Relative Path", in_project)) {
+      SDL_SetClipboardText(rel.string().c_str());
+    }
+  }
   if (menu.AddButton("Close")) {
     CloseTab(window, leaf->id, (size_t)pos);
   }
