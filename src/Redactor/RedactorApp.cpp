@@ -6,6 +6,7 @@
 #include "Ext/UmkaExtension.hpp"
 #include "Ext/Extension.hpp"
 #include "Redactor/SqliteView.hpp"
+#include "Gfx/FontFallback.hpp"
 #include "SDL3/SDL.h"
 #include "SDL3_ttf/SDL_ttf.h"
 #include <cstdlib>
@@ -181,6 +182,34 @@ RedactorWindow* RedactorApp::CreateWindow(const char* title, int w, int h)
   RedactorWindow *ptr = window.get();
   this->windows.push_back(std::move(window));
   return ptr;
+}
+
+auto RedactorApp::FontFamilies() -> const std::vector<FontFamily> *
+{
+  FontCatalog &catalog = this->font_catalog;
+  if (catalog.state == FontCatalog::State::NOT_SCANNED) {
+    catalog.state = FontCatalog::State::SCANNING;
+    this->job_pool.Enqueue(
+      [&catalog] { catalog.scanned = ScanFontFamilies(SystemFontDirs()); },
+      [&catalog] {
+        catalog.families = std::move(catalog.scanned);
+        catalog.state = FontCatalog::State::SCANNED;
+      });
+  }
+  return catalog.state == FontCatalog::State::SCANNED ? &catalog.families : nullptr;
+}
+
+void RedactorApp::ApplyFonts()
+{
+  for (auto &window : this->windows) {
+    window->ApplyFonts();
+  }
+  // Widths measured in the old fonts. They're kept by font pointer, and a
+  // new font can be opened where an old one was.
+  for (auto &editor : this->editor_controller.editors) {
+    editor->max_line_width_cache.valid = false;
+    for (BufferLine &line : editor->buffer.lines) line.width = -1;
+  }
 }
 
 void RedactorApp::CloseWindow(SDL_WindowID window_id)

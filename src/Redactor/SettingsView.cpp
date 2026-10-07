@@ -3,6 +3,10 @@
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
 #include "Button.hpp"
+#include "Basics/FS.hpp"
+#include "Gfx/SystemFonts.hpp"
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 
 static bool PutToggle(UiBuilder &ui, const char *id, bool value)
@@ -32,6 +36,131 @@ static void PutSettingsRow(UiBuilder &ui, const char *label, Rgba color)
     ui.SetAlign(0.0f, 0.5f);
     ui.MediaText("font.ui", label, color);
     ui.Spring(1);
+}
+
+static auto _Lower(std::string text) -> std::string
+{
+  for (char &c : text) c = (char)std::tolower((unsigned char)c);
+  return text;
+}
+
+auto SettingsView::FontName(const std::string &path) -> const std::string &
+{
+  auto it = font_names.find(path);
+  if (it == font_names.end()) {
+    auto face = ReadFontFace(Paths::Resource(path));
+    it = font_names.emplace(path, face ? face->family : FS::GetFileName(path)).first;
+  }
+  return it->second;
+}
+
+void SettingsView::CloseFontPicker()
+{
+  font_picker = FontPicker::NONE;
+  font_filter.focused = false;
+}
+
+void SettingsView::PutFontRow(RedactorWindow &window, UiBuilder &ui, FontPicker which, const char *label)
+{
+  const Config &config = window.app->config;
+  const std::string &path = which == FontPicker::UI ? config.font_ui : config.font_code;
+
+  PutSettingsRow(ui, label, 0xCCCCCCFF);
+    if (Button(ui, FontName(path), font_picker == which)) {
+      if (font_picker == which) {
+        CloseFontPicker();
+      } else {
+        font_picker = which;
+        font_filter.buf.clear();
+        font_filter.cursor = 0;
+        font_filter.focused = true;
+      }
+    }
+  ui.End();
+  if (font_picker == which) PutFontList(window, ui, which);
+}
+
+// The installed fonts (monospaced ones for code) matching the filter, the
+// bundled one first; choosing one applies it.
+void SettingsView::PutFontList(RedactorWindow &window, UiBuilder &ui, FontPicker which)
+{
+  RedactorApp &app = *window.app;
+  Config &config = app.config;
+  bool code = which == FontPicker::CODE;
+  const char *bundled = code ? Config::BUNDLED_FONT_CODE : Config::BUNDLED_FONT_UI;
+  const std::string &current = code ? config.font_code : config.font_ui;
+
+  // Regular, bold and italic; empty bold and italic: found next to the
+  // regular one, or made from it.
+  auto apply = [&](const std::string &regular, const std::string &bold, const std::string &italic) {
+    if (code) {
+      config.font_code = regular;
+    } else {
+      config.font_ui = regular;
+      config.font_ui_bold = bold;
+      config.font_ui_italic = italic;
+    }
+    config.Save(Paths::ConfigFile());
+    app.ApplyFonts();
+    CloseFontPicker();
+  };
+
+  auto put_item = [&](const std::string &id, const std::string &name, bool selected) {
+    bool clicked = false;
+    ui.BeginRow();
+      ui.SetID(id);
+      ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+      ui.SetPadding(8, 3);
+      ui.SetPointerCursor();
+      if (selected) ui.SetColor(0x334466FF);
+      else if (ui.IsHovered()) ui.SetColor(0x444444FF);
+      clicked = ui.IsClicked();
+      ui.MediaText("font.ui", name, selected ? 0xFFFFFFFF : 0xCCCCCCFF);
+    ui.End();
+    return clicked;
+  };
+
+  ui.BeginColumn();
+    ui.SetID(code ? "font_list_code" : "font_list_ui");
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetColor(0x2A2A2AFF);
+    ui.SetBorder(0x444444FF);
+    ui.SetPadding(6, 6);
+
+    font_filter.Render(ui, code ? "Filter monospaced fonts..." : "Filter fonts...", true);
+    ui.InsertGap(0, 4);
+
+    ui.BeginColumn();
+      ui.SetID("font_list_items");
+      ui.SetDims(ui.DimProp(1.0f), ui.DimPx(240));
+      ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+
+      std::string filter = _Lower(font_filter.buf);
+      std::string bundled_name = "Default (" + FontName(bundled) + ")";
+      if (filter.empty() || _Lower(bundled_name).find(filter) != std::string::npos) {
+        if (put_item("font_default", bundled_name, current == bundled)) apply(bundled, "", "");
+      }
+
+      const std::vector<FontFamily> *families = app.FontFamilies();
+      if (!families) {
+        ui.MediaText("font.ui", "Looking for installed fonts...", 0x888888FF);
+      } else {
+        int shown = 0;
+        for (const FontFamily &family : *families) {
+          if (code && !family.monospace) continue;
+          if (!filter.empty() && _Lower(family.name).find(filter) == std::string::npos) continue;
+          if (put_item("font_" + family.regular, family.name, current == family.regular)) {
+            apply(family.regular, family.bold, family.italic);
+          }
+          shown++;
+        }
+        if (shown == 0) {
+          ui.MediaText("font.ui", code ? "No monospaced fonts match." : "No fonts match.", 0x888888FF);
+        }
+      }
+    ui.End();
+  ui.End();
+  ui.InsertGap(0, 6);
 }
 
 void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
@@ -105,6 +234,9 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         ApplyTheme("dark");
       }
     ui.End();
+
+    PutFontRow(window, ui, FontPicker::UI, "UI Font");
+    PutFontRow(window, ui, FontPicker::CODE, "Code Font");
 
     ui.InsertGap(0, 25);
 

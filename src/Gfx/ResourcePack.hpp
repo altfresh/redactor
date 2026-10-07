@@ -68,6 +68,7 @@ struct ResourcePack
   StrBuf str_buf;
   std::vector<ResPackFile> files;
   FontPhase font_phase = FontPhase::RENDER;
+  bool ligatures = true;
 
   ~ResourcePack();
   ResourcePack() = default;
@@ -88,6 +89,10 @@ struct ResourcePack
   void AddTexture(std::string_view id, SDL_Texture *texture);
   void RemoveTexture(std::string_view id);
   void SetLigatures(bool enable);
+  // Opens font `id` from another file in place, at its size: what draws with
+  // it changes at once. False, and the font as it was, if the file won't open.
+  auto ReplaceFont(std::string_view id, std::string_view path, U32 style = TTF_STYLE_NORMAL,
+                   const std::vector<std::string> &fallbacks = {}) -> bool;
 };
 
 // Switches the pack to a font phase for a scope and puts the previous one back.
