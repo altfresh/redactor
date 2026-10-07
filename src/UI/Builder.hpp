@@ -4,6 +4,7 @@
 #include "Basics/StrBuf.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "UI/Focus.hpp"
+#include "UI/Theme.hpp"
 #include <vector>
 
 struct UiDimension
@@ -113,9 +114,13 @@ struct UiBuilder
   auto SetAlign(F32 x, F32 y) -> void;
   auto SetID(std::string_view id) -> void;
   auto SetID(IZ id) -> void;
+  // Colors are the dark theme's, given for the current theme by Th(). An
+  // ExactColor is used as it is.
   auto SetBorder(Rgba color_top, Rgba color_bottom, Rgba color_left, Rgba color_right) -> void;
   auto SetBorder(Rgba color) -> void;
+  auto SetBorder(ExactColor color) -> void;
   auto SetColor(Rgba color) -> void;
+  auto SetColor(ExactColor color) -> void;
   auto SetOverflow(UiOverflow x, UiOverflow y) -> void;
   auto SetPointerCursor() -> void;
   auto InsertGap(F32 w, F32 h) -> void;
@@ -136,7 +141,9 @@ struct UiBuilder
   auto SetInteractive(bool interactive) -> void;
 
   auto MediaImage(std::string_view resource, F32 size, Rgba color = 0xFFFFFFFF) -> void;
+  auto MediaImage(std::string_view resource, F32 size, ExactColor color) -> void;
   auto MediaText(std::string_view resource, std::string_view text, Rgba color) -> void;
+  auto MediaText(std::string_view resource, std::string_view text, ExactColor color) -> void;
 
   auto Leak() -> UiBuilderResult;
 

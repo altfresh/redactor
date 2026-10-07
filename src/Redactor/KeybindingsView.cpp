@@ -7,8 +7,8 @@
 
 void KeybindingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
   Config &config = window.app->config;
-  Rgba heading_color = window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color;
-  Rgba text_color = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
+  ExactColor heading_color{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color};
+  Rgba text_color = 0xCCCCCCFF;
 
   ui.BeginColumn();
     ui.SetID("keybindings_view_scroll");

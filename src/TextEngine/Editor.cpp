@@ -1961,6 +1961,14 @@ void Editor::Focus()
   this->is_focus_request = true;
 }
 
+void Editor::Rehighlight()
+{
+  if (this->extension && this->ext_state) {
+    auto doc = _EdMakeDocInfo(*this);
+    this->extension->OnBufferOpen(*this->ext_state, doc);
+  }
+}
+
 void Editor::AckFocus()
 {
   if (this->is_focus_request) {

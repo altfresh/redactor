@@ -1,4 +1,5 @@
 #include "Minimap.hpp"
+#include "UI/Theme.hpp"
 #include "Basics/Math.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include <cmath>
@@ -152,7 +153,7 @@ void DrawMinimap(
 
   indicator_h = Math::Max(indicator_h, 10.0f);
   Rect indicator_rect = {minimap_rect.x, indicator_y, minimap_rect.w, indicator_h};
-  gfx.AddRect(0xFFFFFF22, indicator_rect);
+  gfx.AddRect(Th(0xFFFFFF22), indicator_rect);
 
   gfx.EndClip();
 }

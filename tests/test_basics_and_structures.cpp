@@ -120,6 +120,12 @@ void test_parse_hex()
   auto c7 = Config::ParseHex(slice);
   assert(c7.has_value());
   assert(*c7 == 0x123456FF); // parsed "#123456", ignored "7"
+
+  // With alpha
+  auto c8 = Config::ParseHex("#12345680");
+  assert(c8.has_value());
+  assert(*c8 == 0x12345680);
+  assert(!Config::ParseHex("#1234568G").has_value());
 }
 REGISTER_TEST(test_parse_hex);
 

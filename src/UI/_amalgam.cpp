@@ -6,4 +6,5 @@
 #include "TextArea.cpp"
 #include "DeclarativeUi.cpp"
 #include "Markdown.cpp"
+#include "Theme.cpp"
 

@@ -13,10 +13,10 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
     ui.SetInteractive(false); // scroll container must not steal hover from child rows
     ui.SetPadding(40, 40);
 
-    ui.MediaText("font.ui", "Redactor", window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xFFFFFFFF}).color);
+    ui.MediaText("font.ui", "Redactor", 0xFFFFFFFF);
     ui.InsertGap(0, 30);
 
-    ui.MediaText("font.ui", "Quick Actions", window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
+    ui.MediaText("font.ui", "Quick Actions", ExactColor{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color});
     ui.InsertGap(0, 10);
 
     ui.BeginRow();
@@ -54,7 +54,7 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
     ui.End();
 
     ui.InsertGap(0, 30);
-    ui.MediaText("font.ui", "Recent Files", window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color);
+    ui.MediaText("font.ui", "Recent Files", ExactColor{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color});
     ui.InsertGap(0, 10);
 
     if (window.file_tree.has_value() && window.file_tree->GetRoot()) {

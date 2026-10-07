@@ -933,8 +933,7 @@ static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
       ui.SetColor(0x333333EE);
       ui.SetBorder(0x666666FF);
       ui.SetPadding(6, 4);
-      Rgba text_c = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
-      ui.MediaText("font.ui", tip_text, text_c);
+      ui.MediaText("font.ui", tip_text, 0xCCCCCCFF);
     ui.End();
   ui.End();
 }
@@ -2529,7 +2528,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
       ui.SetBorder(0x444444FF);
     }
     ui.BeginColumn();
-      ui.SetColor(this->app->hl.GetOr(this->app->hl.Map("ui.background"), {0x333333FF}).color);
+      ui.SetColor(0x333333FF);
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
 
       if (this->app->embed) {

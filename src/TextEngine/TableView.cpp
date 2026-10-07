@@ -1,4 +1,5 @@
 #include "TableView.hpp"
+#include "UI/Theme.hpp"
 #include <algorithm>
 #include "Gfx/ResourcePack.hpp"
 #include "TextEngine/TextEngine.hpp"
@@ -72,8 +73,8 @@ auto TableView::Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &/*res*/) -> v
 
     Rect text_rect = {cell_rect.x+padding, cell_rect.y+padding, 0, 0};
 
-    gfx.AddRectLine(0x888888FF, cell_rect);
-    gfx.AddText("font.ui", value, 0xEEEEEEFF, text_rect);
+    gfx.AddRectLine(Th(0x888888FF), cell_rect);
+    gfx.AddText("font.ui", value, Th(0xEEEEEEFF), text_rect);
   }
   gfx.EndClip();
 }

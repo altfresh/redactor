@@ -109,7 +109,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
           ui.SetPadding(6, 6);
-          Rgba header_text_color = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xFFFFFFFF}).color;
+          Rgba header_text_color = 0xFFFFFFFF;
           switch (view) {
           case SidebarViewKind::HOME:
             ui.MediaText("font.ui", "Home", header_text_color);
@@ -182,7 +182,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
   LspClient *lsp_client;
   switch (view) {
   case SidebarViewKind::HOME: {
-    Rgba home_heading = window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color;
+    ExactColor home_heading{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color};
     ui.SetPadding(10, 10);
     ui.BeginColumn();
       ui.SetDims(ui.DimProp(1), ui.DimProp(1));
@@ -1181,8 +1181,7 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
         ui.SetID("titlebar");
         // HACK!!
         window.titlebar_hash = ui.current->hash;
-        Rgba border_c = window.app->hl.GetOr(window.app->hl.Map("editor.gutter.border"), {0x444444FF}).color;
-        ui.SetBorder(0, border_c, 0, 0);
+        ui.SetBorder(0, 0x444444FF, 0, 0);
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetAlign(0.0f, 0.5f);
         ui.BeginRow();
@@ -1382,8 +1381,7 @@ void PutTabDragOverlay(RedactorWindow &window, UiBuilder &ui)
         ui.SetColor(0x333333EE);
         ui.SetBorder(0x666666FF);
         ui.SetPadding(6, 4);
-        Rgba text_c = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
-        ui.MediaText("font.ui", window.tab_drag.title, text_c);
+        ui.MediaText("font.ui", window.tab_drag.title, 0xCCCCCCFF);
       ui.End();
     ui.End();
   }
@@ -2961,8 +2959,7 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
     ui.SetAlign(0.0f, 0.5f);
 
-    Rgba border_c = window.app->hl.GetOr(window.app->hl.Map("editor.gutter.border"), {0x444444FF}).color;
-    ui.SetBorder(0, border_c, 0, border_c);
+    ui.SetBorder(0, 0x444444FF, 0, 0x444444FF);
 
     TabView tab_view{ui, &window.app->hl};
 
@@ -3110,14 +3107,14 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
             ui.BeginColumn();
               ui.SetID(leaf_id);
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-              ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
+              ui.SetColor(ExactColor{window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color});
             ui.End();
           } else {
             // Normal editor
             ui.BeginColumn();
               ui.SetID(leaf_id);
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-              ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
+              ui.SetColor(ExactColor{window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color});
             ui.End();
           }
         ui.End();
@@ -3128,7 +3125,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
           ui.BeginColumn();
             ui.SetID(minimap_id);
             ui.SetDims(ui.DimPx(80), ui.DimProp(1.0f));
-            ui.SetColor(window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color);
+            ui.SetColor(ExactColor{window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color});
           ui.End();
         }
       ui.End();

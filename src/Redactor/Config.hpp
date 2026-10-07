@@ -64,7 +64,10 @@ struct Config
   // built-in ones (see LspLaunches).
   std::vector<LspServerConfig> lsp;
 
+  // The theme's colors with color_overrides applied (SetTheme).
   std::unordered_map<std::string, Rgba> colorscheme;
+  // [colors]: the colors changed from the theme's, kept across theme changes.
+  std::unordered_map<std::string, Rgba> color_overrides;
 
   static
   auto Load(std::string_view path) -> std::variant<Config, Error>;
