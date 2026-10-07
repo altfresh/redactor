@@ -18,7 +18,7 @@ static bool PutToggle(UiBuilder &ui, const char *id, bool value)
     clicked = ui.IsClicked();
     ui.BeginRow();
       ui.SetDims(ui.DimPx(16), ui.DimPx(14));
-      ui.SetColor(0xFFFFFFFF);
+      ui.SetColor(ExactColor{0xFFFFFFFF}); // a white knob, on either track
     ui.End();
   ui.End();
   return clicked;
@@ -36,9 +36,9 @@ static void PutSettingsRow(UiBuilder &ui, const char *label, Rgba color)
 
 void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
   auto &config = window.app->config;
-  Rgba heading_color = window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color;
-  Rgba text_color    = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
-  Rgba bright_color  = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xFFFFFFFF}).color;
+  ExactColor heading_color{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color};
+  Rgba text_color    = 0xCCCCCCFF;
+  Rgba bright_color  = 0xFFFFFFFF;
 
   ui.BeginColumn();
     ui.SetID("settings_view_scroll");
@@ -85,12 +85,15 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
         config.Save(Paths::ConfigFile());
         auto term_c = config.GetTermColorscheme();
         if (std::holds_alternative<TermColorscheme>(term_c)) {
-          for (auto &term : window.terminals) {
-            term->colorscheme = std::get<TermColorscheme>(term_c);
+          for (auto &other : window.app->windows) {
+            for (auto &term : other->terminals) {
+              term->colorscheme = std::get<TermColorscheme>(term_c);
+            }
           }
         }
+        // Their colors were set when they were highlighted.
         for (auto &ed : window.app->editor_controller.editors) {
-          ed->hl = window.app->hl;
+          ed->Rehighlight();
         }
       };
 

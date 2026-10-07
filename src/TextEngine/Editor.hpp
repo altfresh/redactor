@@ -203,6 +203,8 @@ struct Editor
   bool IsFile(std::string_view path) const;
 
   void Focus();
+  // Highlights the text again: after the colors change (a theme switch).
+  void Rehighlight();
   void AckFocus();
   void CenterScrollToCursor();
   bool center_on_layout = false; // CenterScrollToCursor asked before the first SetRect

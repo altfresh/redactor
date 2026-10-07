@@ -1,4 +1,5 @@
 #include "TerminalUI.hpp"
+#include "UI/Theme.hpp"
 #include "Basics/Types.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Gfx/ResourcePack.hpp"
@@ -685,7 +686,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           gfx.AddText("font.code", buf, colorscheme.background, r);
         } else {
           if (is_url_hovered) {
-             gfx.AddRect(0x444444FF, r);
+             gfx.AddRect(Th(0x444444FF), r);
           } else if (cell.bg.kind != TermColor::Kind::TEXT) {
             gfx.AddRect(colorscheme.Get(cell.bg), r);
           }
@@ -718,7 +719,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       6,
       handle_height
     };
-    gfx.AddRect(0x888888AA, scroll_rect); // Semi-transparent scrollbar handle
+    gfx.AddRect(Th(0x888888AA), scroll_rect); // Semi-transparent scrollbar handle
   }
 
   // Process completed banner
@@ -726,8 +727,8 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     char banner_buf[128];
     snprintf(banner_buf, sizeof(banner_buf), "[Process completed (exit code %d) - Press Enter to restart]", exit_code);
     Rect banner_rect = {m_viewport.x + 8, m_viewport.y + m_viewport.h - chr_dims.y * 1.8f - 4, m_viewport.w - 16, chr_dims.y * 1.6f};
-    gfx.AddRect(0x331111EE, banner_rect);
-    gfx.AddText("font.code", banner_buf, 0xFFAAAAFF, banner_rect);
+    gfx.AddRect(Th(0x331111EE), banner_rect);
+    gfx.AddText("font.code", banner_buf, Th(0xFFAAAAFF), banner_rect);
   }
 
   // Search Bar Overlay
@@ -737,14 +738,14 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     F32 bar_x = m_viewport.x + m_viewport.w - bar_w - 15;
     F32 bar_y = m_viewport.y + 6;
     Rect bar_rect = {bar_x, bar_y, bar_w, bar_h};
-    gfx.AddRect(0x22252BEE, bar_rect);
+    gfx.AddRect(Th(0x22252BEE), bar_rect);
 
     std::string match_info = (search_selected_match >= 0 && !search_matches.empty())
       ? TempStringBuf::Fmt(" (%d/%d)", search_selected_match + 1, (int)search_matches.size()).c_str()
       : (!search_query.empty() ? " (0/0)" : "");
 
     std::string text_to_draw = "Find: " + search_query + match_info;
-    gfx.AddText("font.code", text_to_draw, 0xEEEEEEFF, {bar_x + 6, bar_y + 5, bar_w - 12, bar_h - 10});
+    gfx.AddText("font.code", text_to_draw, Th(0xEEEEEEFF), {bar_x + 6, bar_y + 5, bar_w - 12, bar_h - 10});
   }
 }
 

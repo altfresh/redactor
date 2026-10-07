@@ -5,27 +5,173 @@
 #include "Terminal/TermColor.hpp"
 #include "toml.h"
 #include "Basics/Defer.hpp"
+#include "UI/Theme.hpp"
 #include <cstdlib>
 #include <optional>
 #include <cstring>
 
+// "#RRGGBB", or "#RRGGBBAA" for a color that's see-through.
 auto Config::ParseHex(std::string_view hex) -> std::optional<Rgba>
 {
-  if (hex.length() != 7 || hex[0] != '#') {
+  if ((hex.length() != 7 && hex.length() != 9) || hex[0] != '#') {
     return std::nullopt;
   }
 
-  char buf[7];
-  memcpy(buf, hex.data() + 1, 6);
-  buf[6] = '\0';
+  UZ digits = hex.length() - 1;
+  char buf[9];
+  memcpy(buf, hex.data() + 1, digits);
+  buf[digits] = '\0';
 
   char *end;
-  long n = strtoul(buf, &end, 16);
-  if (end != buf + 6) {
+  unsigned long n = strtoul(buf, &end, 16);
+  if (end != buf + digits) {
     return std::nullopt;
   }
 
-  return (n<<8)|0xFF;
+  return digits == 6 ? (Rgba)((n<<8)|0xFF) : (Rgba)n;
+}
+
+// Every color each theme defines. [colors] in the config changes some of
+// them (Config::color_overrides), whichever theme is on.
+static const std::pair<const char *, Rgba> _DARK_PALETTE[] = {
+  {"ui.text",       0xCCCCCCFF},
+  {"ui.background", 0x333333FF},
+
+  {"terminal.background", 0x222222FF},
+  {"terminal.default",    0xCCCCCCFF},
+  {"terminal.black",      0x000000FF},
+  {"terminal.red",        0xEE3333FF},
+  {"terminal.green",      0x33EE33FF},
+  {"terminal.yellow",     0xEEEE33FF},
+  {"terminal.blue",       0x3333EEFF},
+  {"terminal.cyan",       0x33EEEEFF},
+  {"terminal.magenta",    0xEEEE33FF},
+  {"terminal.white",      0xEEEEEEFF},
+  {"terminal.light_black",   0x777777FF},
+  {"terminal.light_red",     0xFF7777FF},
+  {"terminal.light_green",   0x77FF77FF},
+  {"terminal.light_yellow",  0xFFFF77FF},
+  {"terminal.light_blue",    0x7777FFFF},
+  {"terminal.light_cyan",    0x77FFFFFF},
+  {"terminal.light_magenta", 0xFFFF77FF},
+  {"terminal.light_white",   0xFFFFFFFF},
+
+  {"editor.scope.keyword",   0xFF77FFFF},
+  {"editor.scope.function",  0x7777FFFF},
+  {"editor.scope.type",      0xBBBBBBFF},
+  {"editor.scope.constant",  0xFF7777FF},
+  {"editor.scope.string",    0xFFFF77FF},
+  {"editor.scope.variable",  0xFFFF77FF},
+  {"editor.scope.comment",   0x888888FF},
+  {"editor.scope.tag",       0xFF7777FF},
+  {"editor.scope.tag.error", 0xFF3333FF},
+  {"editor.scope.attribute", 0x77FFFFFF},
+  {"editor.scope.punctuation.bracket",   0xAAAAAAFF},
+  {"editor.scope.punctuation.delimiter", 0x888888FF},
+  {"editor.scope.punctuation.special",   0xFF77FFFF},
+  {"editor.scope.string.escape",  0xFFFF77FF},
+  {"editor.scope.text.title",     0xFF7777FF},
+  {"editor.scope.text.literal",   0x75E15CFF},
+  {"editor.scope.text.uri",       0x7777FFFF},
+  {"editor.scope.text.reference", 0x7777FFFF},
+  {"editor.scope.text.emphasis",  0xFFCC77FF},
+  {"editor.scope.text.strong",    0xFFAA44FF},
+
+  {"editor.gutter.border",    0x444444FF},
+  {"editor.gutter.text",      0xBBBBBBFF},
+  {"editor.cursor",           0x8888FFFF},
+  {"editor.cursor_unfocused", 0x444444FF},
+  {"editor.background",       0x222222FF},
+  {"editor.current_line",     0x333333FF},
+  {"editor.line_highlight",   0x4C6AD4FF},
+  // Uses of the symbol under the cursor; writes to it.
+  {"editor.symbol_highlight",       0xFFFFFF26},
+  {"editor.symbol_highlight.write", 0xFFAA5540},
+  {"editor.text",             0xEEEEEEFF},
+  {"editor.scrollbar.track",  0xFFFFFF22},
+  {"editor.scrollbar.thumb",  0xFFFFFF66},
+};
+
+static const std::pair<const char *, Rgba> _LIGHT_PALETTE[] = {
+  {"ui.text",       0x222222FF},
+  {"ui.background", 0xE6E6E6FF},
+
+  {"terminal.background", 0xFFFFFFFF},
+  {"terminal.default",    0x333333FF},
+  {"terminal.black",      0x000000FF},
+  {"terminal.red",        0xCC0000FF},
+  {"terminal.green",      0x008800FF},
+  {"terminal.yellow",     0xAA5500FF},
+  {"terminal.blue",       0x0000CCFF},
+  {"terminal.cyan",       0x008888FF},
+  {"terminal.magenta",    0xCC00CCFF},
+  {"terminal.white",      0xAAAAAAFF},
+  {"terminal.light_black",   0x555555FF},
+  {"terminal.light_red",     0xFF5555FF},
+  {"terminal.light_green",   0x55FF55FF},
+  {"terminal.light_yellow",  0xFFFF55FF},
+  {"terminal.light_blue",    0x5555FFFF},
+  {"terminal.light_cyan",    0x55FFFFFF},
+  {"terminal.light_magenta", 0xFF55FFFF},
+  {"terminal.light_white",   0xFFFFFFFF},
+
+  {"editor.scope.keyword",   0x880088FF},
+  {"editor.scope.function",  0x0000AAFF},
+  {"editor.scope.type",      0x444444FF},
+  {"editor.scope.constant",  0xAA0000FF},
+  {"editor.scope.string",    0x008800FF},
+  {"editor.scope.variable",  0x222222FF},
+  {"editor.scope.comment",   0x777777FF},
+  {"editor.scope.tag",       0xAA0000FF},
+  {"editor.scope.tag.error", 0xDD0000FF},
+  {"editor.scope.attribute", 0x007777FF},
+  {"editor.scope.punctuation.bracket",   0x555555FF},
+  {"editor.scope.punctuation.delimiter", 0x777777FF},
+  {"editor.scope.punctuation.special",   0x880088FF},
+  {"editor.scope.string.escape",  0x006600FF},
+  {"editor.scope.text.title",     0xAA0000FF},
+  {"editor.scope.text.literal",   0x1E7A1EFF},
+  {"editor.scope.text.uri",       0x0000AAFF},
+  {"editor.scope.text.reference", 0x0000AAFF},
+  {"editor.scope.text.emphasis",  0x8A5A00FF},
+  {"editor.scope.text.strong",    0xA04A00FF},
+
+  {"editor.gutter.border",    0xCCCCCCFF},
+  {"editor.gutter.text",      0x888888FF},
+  {"editor.cursor",           0x0000FFFF},
+  {"editor.cursor_unfocused", 0x888888FF},
+  {"editor.background",       0xF5F5F5FF},
+  {"editor.current_line",     0xEAEAEAFF},
+  {"editor.line_highlight",   0xBBDDFFFF},
+  {"editor.symbol_highlight",       0x0000001A},
+  {"editor.symbol_highlight.write", 0xCC660033},
+  {"editor.text",             0x222222FF},
+  {"editor.scrollbar.track",  0x00000014},
+  {"editor.scrollbar.thumb",  0x00000040},
+};
+
+static auto _ThemePalette(std::string_view name) -> std::unordered_map<std::string, Rgba>
+{
+  std::unordered_map<std::string, Rgba> palette;
+  if (name == "light") {
+    for (auto &[key, color] : _LIGHT_PALETTE) palette[key] = color;
+  } else {
+    for (auto &[key, color] : _DARK_PALETTE) palette[key] = color;
+  }
+  return palette;
+}
+
+// Whether a [colors] entry is one of the themes' own colors: configs saved
+// before [colors] held only changes have every color of the theme then on
+// in it, and those mustn't pin that theme's colors on the other one.
+static auto _IsThemeColor(const std::string &key, Rgba color) -> bool
+{
+  for (const char *name : {"dark", "light"}) {
+    auto palette = _ThemePalette(name);
+    auto it = palette.find(key);
+    if (it != palette.end() && it->second == color) return true;
+  }
+  return false;
 }
 
 auto Config::Load(std::string_view path) -> std::variant<Config, Error>
@@ -248,11 +394,7 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
   }
 
   toml_table_t *colors_table = toml_table_table(toml, "colors");
-  if (colors_table == nullptr) {
-    return "expected a [colors] table";
-  }
-
-  for (I64 i=0; i<colors_table->nkval; i++) {
+  for (I64 i=0; colors_table && i<colors_table->nkval; i++) {
     int keylen;
     const char *key = toml_table_key(colors_table, i, &keylen);
 
@@ -267,8 +409,11 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
       return "invalid color value: "+std::string(key)+"="+std::string(string.u.s);
     }
 
-    result.colorscheme[key] = *color;
+    if (!_IsThemeColor(key, *color)) {
+      result.color_overrides[key] = *color;
+    }
   }
+  result.SetTheme(result.theme);
 
   return result;
 }
@@ -413,14 +558,16 @@ auto Config::Save(std::string_view path) const -> bool
   toml += "max_tokens = " + std::to_string(llm.max_tokens) + "\n";
   toml += "temperature = " + std::to_string(llm.temperature) + "\n\n";
 
+  // Only the colors changed from the theme's.
   toml += "[colors]\n";
   auto hex = [](Rgba c) {
     char buf[16];
-    snprintf(buf, sizeof(buf), "#%06X", c >> 8);
+    if ((c & 0xFF) == 0xFF) snprintf(buf, sizeof(buf), "#%06X", c >> 8);
+    else snprintf(buf, sizeof(buf), "#%08X", c);
     return std::string(buf);
   };
 
-  for (auto &[k, v] : colorscheme) {
+  for (auto &[k, v] : color_overrides) {
     toml += "\"" + k + "\" = \"" + hex(v) + "\"\n";
   }
 
@@ -445,90 +592,11 @@ auto Config::Save(std::string_view path) const -> bool
 void Config::SetTheme(std::string_view name)
 {
   this->theme = name;
-  if (name == "light") {
-    colorscheme["ui.text"]             = 0x222222FF;
-    colorscheme["ui.background"]       = 0xE0E0E0FF;
-    colorscheme["terminal.background"] = 0xFFFFFFFF;
-    colorscheme["terminal.default"]    = 0x333333FF;
-
-    colorscheme["terminal.black"]      = 0x000000FF;
-    colorscheme["terminal.red"]        = 0xCC0000FF;
-    colorscheme["terminal.green"]      = 0x008800FF;
-    colorscheme["terminal.yellow"]     = 0xAA5500FF;
-    colorscheme["terminal.blue"]       = 0x0000CCFF;
-    colorscheme["terminal.cyan"]       = 0x008888FF;
-    colorscheme["terminal.magenta"]    = 0xCC00CCFF;
-    colorscheme["terminal.white"]      = 0xAAAAAAFF;
-
-    colorscheme["terminal.light_black"]      = 0x555555FF;
-    colorscheme["terminal.light_red"]        = 0xFF5555FF;
-    colorscheme["terminal.light_green"]      = 0x55FF55FF;
-    colorscheme["terminal.light_yellow"]     = 0xFFFF55FF;
-    colorscheme["terminal.light_blue"]       = 0x5555FFFF;
-    colorscheme["terminal.light_cyan"]       = 0x55FFFFFF;
-    colorscheme["terminal.light_magenta"]    = 0xFF55FFFF;
-    colorscheme["terminal.light_white"]      = 0xFFFFFFFF;
-
-    colorscheme["editor.scope.keyword"]       = 0x880088FF;
-    colorscheme["editor.scope.function"]      = 0x0000AAFF;
-    colorscheme["editor.scope.type"]          = 0x444444FF;
-    colorscheme["editor.scope.constant"]      = 0xAA0000FF;
-    colorscheme["editor.scope.string"]        = 0x008800FF;
-    colorscheme["editor.scope.variable"]      = 0x222222FF;
-    colorscheme["editor.scope.comment"]       = 0x777777FF;
-
-    colorscheme["editor.gutter.border"]       = 0xCCCCCCFF;
-    colorscheme["editor.gutter.text"]         = 0x888888FF;
-    colorscheme["editor.cursor"]              = 0x0000FFFF;
-    colorscheme["editor.cursor_unfocused"]    = 0x888888FF;
-    colorscheme["editor.background"]          = 0xF5F5F5FF;
-    colorscheme["editor.current_line"]        = 0xEAEAEAFF;
-    colorscheme["editor.line_highlight"]      = 0xBBDDFFFF;
-    // Uses of the symbol under the cursor; writes to it.
-    colorscheme["editor.symbol_highlight"]       = 0x0000001A;
-    colorscheme["editor.symbol_highlight.write"] = 0xCC660033;
-  } else {
-    colorscheme["ui.text"]             = 0xFFFFFFFF;
-    colorscheme["ui.background"]       = 0x333333FF;
-    colorscheme["terminal.background"] = 0x222222FF;
-    colorscheme["terminal.default"]    = 0xCCCCCCFF;
-
-    colorscheme["terminal.black"]      = 0x000000FF;
-    colorscheme["terminal.red"]        = 0xEE3333FF;
-    colorscheme["terminal.green"]      = 0x33EE33FF;
-    colorscheme["terminal.yellow"]     = 0xEEEE33FF;
-    colorscheme["terminal.blue"]       = 0x3333EEFF;
-    colorscheme["terminal.cyan"]       = 0x33EEEEFF;
-    colorscheme["terminal.magenta"]    = 0xEEEE33FF;
-    colorscheme["terminal.white"]      = 0xEEEEEEFF;
-
-    colorscheme["terminal.light_black"]      = 0x777777FF;
-    colorscheme["terminal.light_red"]        = 0xFF7777FF;
-    colorscheme["terminal.light_green"]      = 0x77FF77FF;
-    colorscheme["terminal.light_yellow"]     = 0xFFFF77FF;
-    colorscheme["terminal.light_blue"]       = 0x7777FFFF;
-    colorscheme["terminal.light_cyan"]       = 0x77FFFFFF;
-    colorscheme["terminal.light_magenta"]    = 0xFFFF77FF;
-    colorscheme["terminal.light_white"]      = 0xFFFFFFFF;
-
-    colorscheme["editor.scope.keyword"]       = 0xFF77FFFF;
-    colorscheme["editor.scope.function"]      = 0x7777FFFF;
-    colorscheme["editor.scope.type"]          = 0xBBBBBBFF;
-    colorscheme["editor.scope.constant"]      = 0xFF7777FF;
-    colorscheme["editor.scope.string"]        = 0xFFFF77FF;
-    colorscheme["editor.scope.variable"]      = 0xFFFF77FF;
-    colorscheme["editor.scope.comment"]       = 0x888888FF;
-
-    colorscheme["editor.gutter.border"]       = 0x444444FF;
-    colorscheme["editor.gutter.text"]         = 0xBBBBBBFF;
-    colorscheme["editor.cursor"]              = 0x8888FFFF;
-    colorscheme["editor.cursor_unfocused"]    = 0x444444FF;
-    colorscheme["editor.background"]          = 0x222222FF;
-    colorscheme["editor.current_line"]        = 0x333333FF;
-    colorscheme["editor.line_highlight"]      = 0x4C6AD4FF;
-    colorscheme["editor.symbol_highlight"]       = 0xFFFFFF26;
-    colorscheme["editor.symbol_highlight.write"] = 0xFFAA5540;
+  this->colorscheme = _ThemePalette(name);
+  for (auto &[key, color] : this->color_overrides) {
+    this->colorscheme[key] = color;
   }
+  SetUiTheme(name == "light" ? UiTheme::LIGHT : UiTheme::DARK);
 }
 
 // Only what each preset changes from the commands' defaults (the "standard"

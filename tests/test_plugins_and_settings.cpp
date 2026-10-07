@@ -9,6 +9,7 @@
 #include "Redactor/CommandRegistry.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "UI/DeclarativeUi.hpp"
+#include "UI/Theme.hpp"
 #include <cassert>
 #include <string>
 #include <vector>
@@ -1018,3 +1019,91 @@ void test_keybinding_override_persistence()
 }
 REGISTER_TEST(test_keybinding_override_persistence);
 
+
+static auto _WriteConfig(const std::string &path, const std::string &toml) -> void
+{
+  std::ofstream out(path);
+  out << "font_ui = \"font.ui\"\nfont_code = \"font.code\"\n" << toml;
+}
+
+void test_config_theme_applied_on_load()
+{
+  std::string path = "/tmp/test_redactor_theme.toml";
+  _WriteConfig(path, "theme = \"light\"\n");
+  auto loaded = Config::Load(path);
+  assert(std::holds_alternative<Config>(loaded));
+  const Config &cfg = std::get<Config>(loaded);
+  assert(cfg.colorscheme.at("editor.background") == 0xF5F5F5FF);
+  assert(cfg.colorscheme.at("editor.scope.keyword") == 0x880088FF);
+  assert(GetUiTheme() == UiTheme::LIGHT);
+
+  // No [colors] at all is fine: the theme has every color.
+  _WriteConfig(path, "theme = \"dark\"\n");
+  loaded = Config::Load(path);
+  assert(std::holds_alternative<Config>(loaded));
+  assert(std::get<Config>(loaded).colorscheme.at("editor.background") == 0x222222FF);
+  assert(GetUiTheme() == UiTheme::DARK);
+}
+REGISTER_TEST(test_config_theme_applied_on_load);
+
+void test_config_color_overrides_survive_theme_switch_and_save()
+{
+  std::string path = "/tmp/test_redactor_overrides.toml";
+  // An override, see-through, and a color equal to the dark theme's own
+  // (what configs saved before kept for every color): only the first is
+  // an override.
+  _WriteConfig(path,
+    "theme = \"dark\"\n"
+    "[colors]\n"
+    "\"editor.cursor\" = \"#FF000080\"\n"
+    "\"editor.background\" = \"#222222\"\n");
+  auto loaded = Config::Load(path);
+  assert(std::holds_alternative<Config>(loaded));
+  Config cfg = std::get<Config>(loaded);
+  assert(cfg.color_overrides.size() == 1);
+  assert(cfg.colorscheme.at("editor.cursor") == 0xFF000080);
+
+  cfg.SetTheme("light");
+  assert(cfg.colorscheme.at("editor.cursor") == 0xFF000080);
+  assert(cfg.colorscheme.at("editor.background") == 0xF5F5F5FF);
+
+  assert(cfg.Save(path));
+  auto reloaded = Config::Load(path);
+  assert(std::holds_alternative<Config>(reloaded));
+  const Config &again = std::get<Config>(reloaded);
+  assert(again.theme == "light");
+  assert(again.color_overrides.size() == 1);
+  assert(again.colorscheme.at("editor.cursor") == 0xFF000080);
+  assert(again.colorscheme.at("editor.background") == 0xF5F5F5FF);
+
+  SetUiTheme(UiTheme::DARK);
+}
+REGISTER_TEST(test_config_color_overrides_survive_theme_switch_and_save);
+
+void test_ui_theme_colors()
+{
+  SetUiTheme(UiTheme::DARK);
+  assert(Th(0x333333FF) == 0x333333FF);
+  assert(Th(0x7AA2F7FF) == 0x7AA2F7FF);
+
+  SetUiTheme(UiTheme::LIGHT);
+  // Grays along the ramp: backgrounds light, text dark.
+  assert(Th(0x222222FF) == 0xF5F5F5FF);
+  assert(Th(0x333333FF) == 0xE6E6E6FF);
+  assert(Th(0xCCCCCCFF) == 0x383838FF);
+  // A light overlay becomes a dark one, keeping its alpha.
+  assert(Th(0xFFFFFF22) == 0x1A1A1A22);
+  // A shade stays black, lighter.
+  assert(Th(0x00000066) == 0x00000022);
+  // Accents get their darker counterpart, keeping alpha.
+  assert(Th(0x7AA2F7FF) == 0x2F5FC4FF);
+  assert(Th(0x7AA2F780) == 0x2F5FC480);
+  // A dark tinted fill (a selected row) becomes a light tint of it.
+  Rgba row = Th(0x334466FF);
+  assert(((row >> 8) & 0xFF) > 0xE0 && ((row >> 24) & 0xFF) < ((row >> 8) & 0xFF));
+  // Saturated mid fills stay.
+  assert(Th(0x28A745FF) == 0x28A745FF);
+
+  SetUiTheme(UiTheme::DARK);
+}
+REGISTER_TEST(test_ui_theme_colors);

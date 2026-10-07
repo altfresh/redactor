@@ -1463,7 +1463,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         if (!it->second.res_id.empty() && it->second.w > 0 && it->second.h > 0) {
           // Fits a THUMBNAIL square, keeping its shape (MediaImage takes the width).
           F32 w = it->second.w >= it->second.h ? THUMBNAIL : THUMBNAIL * it->second.w / it->second.h;
-          ui.MediaImage(it->second.res_id, w);
+          ui.MediaImage(it->second.res_id, w, ExactColor{0xFFFFFFFF}); // in its own colors
           ui.InsertGap(8, 0);
         }
       }

@@ -5,6 +5,7 @@
 #include "LSP/LspClient.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Doctor/Doctor.hpp"
+#include "UI/Theme.hpp"
 #include <optional>
 #include <cassert>
 #include <cmath>
@@ -457,12 +458,12 @@ static auto DrawMdTable(
   F32 line_height) -> void
 {
   const F32 cell_pad        = 8.0f;
-  const Rgba col_border     = 0x444444FF;
-  const Rgba col_header_bg  = 0x2A3A4AFF;
-  const Rgba col_cell_bg    = 0x1E2A34FF;
-  const Rgba col_alt_bg     = 0x223040FF;
-  const Rgba col_header_txt = 0xFFFFFFFF;
-  const Rgba col_cell_txt   = 0xEEEEEEFF;
+  const Rgba col_border     = Th(0x444444FF);
+  const Rgba col_header_bg  = Th(0x2A3A4AFF);
+  const Rgba col_cell_bg    = Th(0x1E2A34FF);
+  const Rgba col_alt_bg     = Th(0x223040FF);
+  const Rgba col_header_txt = Th(0xFFFFFFFF);
+  const Rgba col_cell_txt   = Th(0xEEEEEEFF);
 
   auto col_widths = MdTableMeasureCols(block, res, font_id, cell_pad);
 
@@ -572,25 +573,25 @@ static auto DrawMdLineDecor(
   switch (decor) {
   case MdLineDecor::HEADING:
     // Amber left accent bar
-    gfx.AddRect(0xFF7777AA, {text_area_x, line_rect.y, 3, line_rect.h});
+    gfx.AddRect(Th(0xFF7777AA), {text_area_x, line_rect.y, 3, line_rect.h});
     // Subtle heading background
     gfx.AddRect(0xFF777716, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
     break;
   case MdLineDecor::BLOCKQUOTE:
     // Amber left bar
-    gfx.AddRect(0xFFAA33FF, {text_area_x, line_rect.y, 3, line_rect.h});
+    gfx.AddRect(Th(0xFFAA33FF), {text_area_x, line_rect.y, 3, line_rect.h});
     // Tinted background
     gfx.AddRect(0xFFAA3318, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
     break;
   case MdLineDecor::CODE_BLOCK:
     // Subtle dark background
-    gfx.AddRect(0x00000044, {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
+    gfx.AddRect(Th(0x00000044), {line_rect.x, line_rect.y, line_rect.w, line_rect.h});
     // Left border
-    gfx.AddRect(0x75e15C88, {text_area_x, line_rect.y, 2, line_rect.h});
+    gfx.AddRect(Th(0x75e15C88), {text_area_x, line_rect.y, 2, line_rect.h});
     break;
   case MdLineDecor::THEMATIC_BREAK:
     // Draw nothing for the text, draw a full-width separator line instead
-    gfx.AddRect(0xFFFFFF33, {line_rect.x, line_rect.y + line_rect.h * 0.5f - 1, line_rect.w, 2});
+    gfx.AddRect(Th(0xFFFFFF33), {line_rect.x, line_rect.y + line_rect.h * 0.5f - 1, line_rect.w, 2});
     break;
   default:
     break;
@@ -666,14 +667,14 @@ static void DrawReviewControls(TextViewInfo &info, GfxBuilder &gfx, ResourcePack
   // Bottom-left: the window's zoom controls float over the bottom-right. An
   // opaque strip under it, so the text line beneath doesn't show through.
   F32 bar_y = box.y + box.h - draw_info.line_height - 16.0f;
-  gfx.AddRect(0x262626FF, {box.x, bar_y - 6.0f, box.w, box.y + box.h - (bar_y - 6.0f)});
+  gfx.AddRect(Th(0x262626FF), {box.x, bar_y - 6.0f, box.w, box.y + box.h - (bar_y - 6.0f)});
   size_t n = info.review_hunks->size();
   std::string status = n == 0 ? "All changes reviewed"
                               : std::to_string(n) + (n == 1 ? " change to review" : " changes to review");
   F32 status_w = GetTextSize(res, "font.ui", status).x + 16.0f;
   Rect status_rect = {box.x + 12.0f, bar_y, status_w, draw_info.line_height};
-  gfx.AddRect(0x2A2A2AF0, status_rect);
-  DrawTextAligned(gfx, res, "font.ui", status, 0xDDDDDDFF, status_rect, 0.5, 0.5);
+  gfx.AddRect(Th(0x2A2A2AF0), status_rect);
+  DrawTextAligned(gfx, res, "font.ui", status, Th(0xDDDDDDFF), status_rect, 0.5, 0.5);
   F32 buttons_w = GetTextSize(res, "font.ui", "Save").x + GetTextSize(res, "font.ui", "Discard").x + 16.0f * 2 + 4.0f;
   DrawReviewButtons(info, gfx, res, status_rect.x + status_w + 4.0f + buttons_w, bar_y, draw_info.line_height, -1, {
     {"Save", 0x2D8A46FF, ReviewAction::SAVE},
@@ -738,7 +739,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       // Draw DAP execution pointer (yellow arrow)
       if (this->execution_line == l + 1) {
         F32 arrow_x = this->view_box.x;
-        DrawTextAligned(gfx, res, this->font_id, "\xe2\x96\xb6", 0xE0AF68FF, {arrow_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
+        DrawTextAligned(gfx, res, this->font_id, "\xe2\x96\xb6", Th(0xE0AF68FF), {arrow_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
       }
       
       // Draw LSP diagnostic indicator in gutter
@@ -752,10 +753,10 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         if (max_sev <= 4) {
           const char* icon = "";
           Rgba color = 0xFFFFFFFF;
-          if (max_sev == 1) { icon = "✕"; color = 0xFF6666FF; }
-          else if (max_sev == 2) { icon = "⚠"; color = 0xFFCC66FF; }
-          else if (max_sev == 3) { icon = "ℹ"; color = 0x66CCFFFF; }
-          else if (max_sev == 4) { icon = "💡"; color = 0xAAAAAAFF; }
+          if (max_sev == 1) { icon = "✕"; color = Th(0xFF6666FF); }
+          else if (max_sev == 2) { icon = "⚠"; color = Th(0xFFCC66FF); }
+          else if (max_sev == 3) { icon = "ℹ"; color = Th(0x66CCFFFF); }
+          else if (max_sev == 4) { icon = "💡"; color = Th(0xAAAAAAFF); }
           F32 diag_x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + draw_info.number_w + LINE_NUMBER_PADDING - 12.0f;
           DrawTextAligned(gfx, res, this->font_id, icon, color, {diag_x, y, 12.0f, h}, 1.0, 0.5);
         }
@@ -788,7 +789,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       if (IsFoldStart(*this, l)) {
         bool is_folded = fold_ranges && folded_lines && folded_lines->count(l);
         const char *chevron = is_folded ? "\xe2\x96\xb8" : "\xe2\x96\xbe"; // ▸ or ▾
-        Rgba chevron_color = is_folded ? 0xFFAA44FF : 0x888888FF;
+        Rgba chevron_color = Th(is_folded ? 0xFFAA44FF : 0x888888FF);
         F32 fold_x = this->view_box.x + BREAKPOINT_COLUMN_W;
         DrawTextAligned(gfx, res, this->font_id, chevron, chevron_color, {fold_x, y, FOLD_COLUMN_W, h}, 0.5, 0.5);
       }
@@ -987,7 +988,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
             char placeholder[64];
             snprintf(placeholder, sizeof(placeholder), "  … %d lines", fr.end_line - fr.start_line);
             F32 px = draw_info.text_view_box.x - this->scroll_x + x;
-            DrawTextAligned(gfx, res, this->font_id, placeholder, 0x888888FF, {px, y, w, h}, 0.0, 0.5);
+            DrawTextAligned(gfx, res, this->font_id, placeholder, Th(0x888888FF), {px, y, w, h}, 0.0, 0.5);
             break;
           }
         }
@@ -1120,9 +1121,9 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         F32 underline_w = std::max(r_end.x - r_start.x, 8.0f);
         F32 underline_y = r_start.y + r_start.h - 2;
 
-        Rgba diag_color = 0xFF3333DD; // Error
-        if (diag.severity == 2) diag_color = 0xFFCC00DD; // Warning
-        else if (diag.severity >= 3) diag_color = 0x3399FFDD; // Info/Hint
+        Rgba diag_color = Th(0xFF3333DD); // Error
+        if (diag.severity == 2) diag_color = Th(0xFFCC00DD); // Warning
+        else if (diag.severity >= 3) diag_color = Th(0x3399FFDD); // Info/Hint
 
         gfx.AddRect(diag_color, {underline_x, underline_y, underline_w, 2});
       }
@@ -1140,7 +1141,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       first_line = std::string(this->ghost_text);
     }
     Vector2f ghost_size = GetTextSize(res, this->font_id, first_line);
-    DrawTextAligned(gfx, res, this->font_id, first_line.c_str(), 0x888888AA,
+    DrawTextAligned(gfx, res, this->font_id, first_line.c_str(), Th(0x888888AA),
                     {cur_r.x + cur_r.w, cur_r.y, ghost_size.x, cur_r.h}, 0.0, 0.5);
   }
 

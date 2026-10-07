@@ -559,6 +559,7 @@ add_executable(unit_tests
   src/TextEngine/VimEngine.cpp
   src/Structures/StringTable.cpp
   src/UI/TextInput.cpp
+  src/UI/Theme.cpp
   src/UI/TextArea.cpp
   src/UI/Focus.cpp
   src/UI/Builder.cpp

@@ -184,10 +184,10 @@ void UiBuilder::SetID(std::string_view id)
 void UiBuilder::SetBorder(Rgba color_top, Rgba color_bottom, Rgba color_left, Rgba color_right)
 {
   assert(current != nullptr);
-  current->color_top = color_top;
-  current->color_bottom = color_bottom;
-  current->color_left = color_left;
-  current->color_right = color_right;
+  current->color_top = Th(color_top);
+  current->color_bottom = Th(color_bottom);
+  current->color_left = Th(color_left);
+  current->color_right = Th(color_right);
 }
 
 void UiBuilder::SetBorder(Rgba color)
@@ -195,10 +195,21 @@ void UiBuilder::SetBorder(Rgba color)
   SetBorder(color, color, color, color);
 }
 
-void UiBuilder::SetColor(Rgba color)
+void UiBuilder::SetBorder(ExactColor color)
 {
   assert(current != nullptr);
-  current->color = color;
+  current->color_top = current->color_bottom = current->color_left = current->color_right = color.rgba;
+}
+
+void UiBuilder::SetColor(Rgba color)
+{
+  SetColor(ExactColor{Th(color)});
+}
+
+void UiBuilder::SetColor(ExactColor color)
+{
+  assert(current != nullptr);
+  current->color = color.rgba;
 }
 
 auto UiBuilder::SetOverflow(UiOverflow x, UiOverflow y) -> void
@@ -284,6 +295,11 @@ UiBuilderElement *PlaceMedia(UiBuilder *builder, UiMediaType media_type, std::st
 
 void UiBuilder::MediaImage(std::string_view resource, F32 size, Rgba color)
 {
+  MediaImage(resource, size, ExactColor{Th(color)});
+}
+
+void UiBuilder::MediaImage(std::string_view resource, F32 size, ExactColor color)
+{
   ResourceImage *image = res->GetImage(resource);
   assert(image != nullptr);
 
@@ -300,10 +316,15 @@ void UiBuilder::MediaImage(std::string_view resource, F32 size, Rgba color)
   F32 th = h / w * size;
 
   UiBuilderElement *element = PlaceMedia(this, UiMediaType::IMAGE, resource, tw, th);
-  element->color = color;
+  element->color = color.rgba;
 }
 
 void UiBuilder::MediaText(std::string_view resource, std::string_view text, Rgba color)
+{
+  MediaText(resource, text, ExactColor{Th(color)});
+}
+
+void UiBuilder::MediaText(std::string_view resource, std::string_view text, ExactColor color)
 {
   TTF_Font *font = res->GetFont(resource);
   assert(font != nullptr);
@@ -311,7 +332,7 @@ void UiBuilder::MediaText(std::string_view resource, std::string_view text, Rgba
   int w;
   TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
   UiBuilderElement *element = PlaceMedia(this, UiMediaType::TEXT, resource, w, TTF_GetFontHeight(font));
-  element->color = color;
+  element->color = color.rgba;
   element->text = result.strbuf.AddStr(text);
 }
 
