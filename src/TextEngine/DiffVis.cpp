@@ -27,7 +27,7 @@ auto DiffVisualize(DiffParsed &diff) -> std::pair<Buffer, std::vector<TextLine>>
     lines.push_back({.style=s, .segments={TextSeg{.range=lr, .color=0xFFFFFFFF}}});
   };
 
-  put(TextLine::Style::FILE);
+  put(TextLine::Style::FILE_HEADER);
   for (auto &hunk : diff.diff) {
     for (auto &line_item: hunk.lines) {
       cursor = buf.Insert(cursor, line_item.value);
@@ -67,7 +67,7 @@ auto DiffVisualizeRaw(std::string_view diff) -> std::pair<Buffer, std::vector<Te
     
     TextLine::Style style = TextLine::Style::DEFAULT;
     if (line_v.rfind("commit ", 0) == 0 || line_v.rfind("diff --git", 0) == 0 || line_v.rfind("+++ ", 0) == 0 || line_v.rfind("--- ", 0) == 0 || line_v.rfind("@@ ", 0) == 0) {
-      style = TextLine::Style::FILE;
+      style = TextLine::Style::FILE_HEADER;
     } else if (line_v.rfind("+", 0) == 0) {
       style = TextLine::Style::ADDED;
     } else if (line_v.rfind("-", 0) == 0) {

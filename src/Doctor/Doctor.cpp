@@ -194,8 +194,8 @@ void Doctor::Profile(const char *name, std::function<void()> CallBack)
   _DOCTOR.RecordProfile(name, us);
 }
 
-Doctor::ProfileScope::ProfileScope(const char *name)
-  : name(name), start(std::chrono::high_resolution_clock::now())
+Doctor::ProfileScope::ProfileScope(const char *scope_name)
+  : name(scope_name), start(std::chrono::high_resolution_clock::now())
 {
 }
 

@@ -20,7 +20,7 @@ struct Command {
   std::string id;
   std::string title;
   std::string category;
-  std::string default_shortcut;
+  std::string default_shortcut = {};
   std::function<bool(CommandContext &ctx)> execute;
   std::function<bool(const CommandContext &ctx)> is_enabled = nullptr;
   // For its shortcut only (the command palette still offers it): whether a

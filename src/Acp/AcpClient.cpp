@@ -415,13 +415,13 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
     // The shell command, for "Open in terminal": a string, or argv as an array.
     cJSON *raw_input = cJSON_GetObjectItemCaseSensitive(update, "rawInput");
     if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(raw_input, "cwd"))) call->command_cwd = _Str(raw_input, "cwd");
-    cJSON *command = cJSON_GetObjectItemCaseSensitive(raw_input, "command");
-    if (cJSON_IsString(command) && command->valuestring[0]) {
-      call->command = command->valuestring;
-    } else if (cJSON_IsArray(command) && cJSON_GetArraySize(command) > 0) {
+    cJSON *raw_command = cJSON_GetObjectItemCaseSensitive(raw_input, "command");
+    if (cJSON_IsString(raw_command) && raw_command->valuestring[0]) {
+      call->command = raw_command->valuestring;
+    } else if (cJSON_IsArray(raw_command) && cJSON_GetArraySize(raw_command) > 0) {
       call->command.clear();
       cJSON *arg;
-      cJSON_ArrayForEach(arg, command) {
+      cJSON_ArrayForEach(arg, raw_command) {
         if (!cJSON_IsString(arg)) continue;
         if (!call->command.empty()) call->command += ' ';
         call->command += arg->valuestring;

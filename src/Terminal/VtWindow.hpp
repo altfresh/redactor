@@ -25,6 +25,12 @@ struct VtState
   bool is_gt = false;      // For sequences like CSI > c (Secondary DA)
   U8   intermediate = 0;   // Intermediate byte (0x20-0x2F), e.g. SP before q in DECSCUSR
 
+  // Named views of the first params. Anonymous structs are a GNU/MSVC
+  // extension -Wpedantic flags; every compiler we build with supports them.
+#ifdef __GNUC__
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+#endif
   union {
     struct {
       I64 n;
@@ -36,6 +42,9 @@ struct VtState
     };
     I64 nums[16] = {};
   };
+#ifdef __GNUC__
+#pragma GCC diagnostic pop
+#endif
 };
 
 struct VtWindow

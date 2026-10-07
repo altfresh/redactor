@@ -79,7 +79,7 @@ void AsyncJobPool::Enqueue(Task task, std::function<void()> on_complete_main_thr
     if (on_complete_main_thread) {
       task_queue.push([this, work = std::move(task), cb = std::move(on_complete_main_thread)]() {
         work();
-        std::lock_guard<std::mutex> lock(this->main_thread_mutex);
+        std::lock_guard<std::mutex> main_lock(this->main_thread_mutex);
         this->main_thread_callbacks.push(cb);
       });
     } else {

@@ -38,7 +38,8 @@ UiBuilderElement *AllocElement(UiBuilderResult *result)
 
   UiBuilderElement *element = &curr->elements[elem_idx];
   result->element_count++;
-  return Mem::Zero(element);
+  *element = {};
+  return element;
 }
 
 UiBuilderElement *EnterElement(UiBuilder *builder)

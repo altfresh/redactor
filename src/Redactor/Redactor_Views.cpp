@@ -2393,13 +2393,13 @@ void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
     std::string query = window.file_switcher.search.buf;
     for (auto &c : query) c = std::tolower(c);
 
-    auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
-      if (query.empty()) return true;
+    auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
+      if (needle.empty()) return true;
       size_t i = 0;
       for (char c : text) {
-        if (std::tolower(c) == query[i]) {
+        if (std::tolower(c) == needle[i]) {
           i++;
-          if (i == query.size()) return true;
+          if (i == needle.size()) return true;
         }
       }
       return false;
@@ -2487,13 +2487,13 @@ void PutSymbolPicker(RedactorWindow &window, UiBuilder &ui)
   // are already filtered by the server for the query (UpdateSymbolPicker).
   std::string query = picker.search.buf;
   for (auto &c : query) c = std::tolower(c);
-  auto fuzzy_match = [](std::string_view query, std::string_view text) -> bool {
-    if (query.empty()) return true;
+  auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
+    if (needle.empty()) return true;
     size_t i = 0;
     for (char c : text) {
-      if (std::tolower(c) == query[i]) {
+      if (std::tolower(c) == needle[i]) {
         i++;
-        if (i == query.size()) return true;
+        if (i == needle.size()) return true;
       }
     }
     return false;

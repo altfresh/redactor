@@ -1,6 +1,6 @@
 #include "StatusBar.hpp"
 
-StatusBar::StatusBar(UiBuilder &ui) : ui(ui)
+StatusBar::StatusBar(UiBuilder &builder) : ui(builder)
 {
   ui.BeginRow();
   ui.SetID("statusbar");

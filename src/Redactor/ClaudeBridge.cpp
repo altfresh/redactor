@@ -148,19 +148,19 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
           Doctor::LogInfo("ClaudeBridge: no auth header present on connection");
         }
         Doctor::LogInfo("ClaudeBridge: connection accepted");
-        std::lock_guard<std::mutex> lock(this->mtx);
+        std::lock_guard<std::mutex> client_lock(this->mtx);
         this->active_client = weak_ws;
         // A new client hasn't seen any selection yet: let the next
         // NotifySelectionChanged through even if it matches the last one.
         this->has_last_selection = false;
       } else if (msg->type == ix::WebSocketMessageType::Message) {
         Doctor::LogInfo("ClaudeBridge: message in: %s", msg->str.c_str());
-        std::lock_guard<std::mutex> lock(this->inbox_mtx);
+        std::lock_guard<std::mutex> inbox_lock(this->inbox_mtx);
         this->inbox.push_back({weak_ws, msg->str});
       } else if (msg->type == ix::WebSocketMessageType::Close) {
         Doctor::LogInfo("ClaudeBridge: connection closed, code=%d reason=%s",
                          (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
-        std::lock_guard<std::mutex> lock(this->mtx);
+        std::lock_guard<std::mutex> client_lock(this->mtx);
         if (this->active_client.lock() == ws_conn) {
           this->active_client.reset();
         }

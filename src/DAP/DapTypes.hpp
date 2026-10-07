@@ -13,11 +13,11 @@ enum class DapSessionState {
 
 struct DapBreakpoint {
   int id = 0;
-  std::string file;
+  std::string file = {};
   int line = 0;
   bool verified = true;
-  std::string condition;
-  std::string message;
+  std::string condition = {};
+  std::string message = {};
 };
 
 struct DapThread {

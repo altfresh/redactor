@@ -17,13 +17,13 @@ struct TempStringBuf
   }
 
   inline
-  TempStringBuf(std::string_view data)
+  TempStringBuf(std::string_view text)
   {
-    if (data.size() > sizeof(this->data)-1) {
+    if (text.size() > sizeof(data)-1) {
       throw std::runtime_error("Too much data in TempStringBuf");
     }
-    memcpy(this->data, data.data(), data.size());
-    this->data[data.size()] = 0;
+    memcpy(data, text.data(), text.size());
+    data[text.size()] = 0;
   }
 
   [[gnu::format(printf, 1, 2)]]

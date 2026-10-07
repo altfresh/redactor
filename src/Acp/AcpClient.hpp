@@ -134,9 +134,9 @@ struct AcpAttachment
   std::string text;   // the content to embed (the editor's, unsaved changes included); empty: send a link
   // An image: its bytes and type ("image/png"...), sent as an image block.
   // A pasted one has no path, only a name.
-  std::string mime_type;
-  std::string data;
-  std::string name;
+  std::string mime_type = {};
+  std::string data = {};
+  std::string name = {};
   U64 id = 0; // unique per attachment, for the UI to key things by (a thumbnail)
 
   // "main.cpp:10-20", relative to `cwd` when inside it.

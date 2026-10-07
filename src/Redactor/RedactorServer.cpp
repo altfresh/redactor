@@ -187,7 +187,7 @@ static UZ LspSendRenameReq(LspClient *client, const std::string &path, cJSON *pa
   // safe — SendReqRename consumes it synchronously, before returning.
   std::string new_name = GetStringParam(params, "newName");
   return client->SendReqRename({path, (I64)GetIntParam(params, "line", 0), (I64)GetIntParam(params, "column", 0), new_name},
-    nullptr, [reply](std::optional<LspWorkspaceEdit> rename) {
+    nullptr, [reply](const std::optional<LspWorkspaceEdit> &rename) {
       cJSON *result = cJSON_CreateObject();
       cJSON_AddBoolToObject(result, "available", rename.has_value());
       cJSON *changes = cJSON_CreateArray();
@@ -329,7 +329,7 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
         }
         Doctor::LogInfo("RedactorServer: connection accepted");
         {
-          std::lock_guard<std::mutex> lock(this->mtx);
+          std::lock_guard<std::mutex> connections_lock(this->mtx);
           this->connections[connection_id] = weak_ws;
         }
       } else if (msg->type == ix::WebSocketMessageType::Message) {
@@ -341,7 +341,7 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
         Doctor::LogInfo("RedactorServer: connection closed, code=%d reason=%s",
                          (int)msg->closeInfo.code, msg->closeInfo.reason.c_str());
         {
-          std::lock_guard<std::mutex> lock(this->mtx);
+          std::lock_guard<std::mutex> connections_lock(this->mtx);
           this->connections.erase(connection_id);
         }
         this->OnConnectionClosed(connection_id);

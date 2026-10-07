@@ -365,8 +365,9 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 add_executable(${PROJECT_NAME} ${SOURCES})
-target_include_directories(${PROJECT_NAME} PRIVATE
-  src
+target_include_directories(${PROJECT_NAME} PRIVATE src)
+# SYSTEM: their headers' warnings aren't ours to fix (see REDACTOR_WARNING_FLAGS).
+target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
@@ -375,7 +376,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   vendored/umka/src
 )
 if(ONNXRUNTIME_FOUND)
-  target_include_directories(${PROJECT_NAME} PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
+  target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
 endif()
 target_compile_options(${PROJECT_NAME} PRIVATE ${REDACTOR_WARNING_FLAGS})
 
@@ -579,8 +580,8 @@ add_executable(unit_tests
   src/Redactor/WordPieceTokenizer.cpp
   src/Redactor/EmbeddingEngine.cpp
 )
-target_include_directories(unit_tests PRIVATE
-  src
+target_include_directories(unit_tests PRIVATE src)
+target_include_directories(unit_tests SYSTEM PRIVATE
   vendored/toml-c
   vendored/cJSON
   vendored/tree-sitter/lib/include
@@ -590,7 +591,7 @@ target_include_directories(unit_tests PRIVATE
   vendored/umka/src
 )
 if(ONNXRUNTIME_FOUND)
-  target_include_directories(unit_tests PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
+  target_include_directories(unit_tests SYSTEM PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
 endif()
 target_compile_options(unit_tests PRIVATE ${REDACTOR_WARNING_FLAGS})
 if (USE_ASAN)

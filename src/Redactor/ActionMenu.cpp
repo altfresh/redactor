@@ -1,6 +1,6 @@
 #include "ActionMenu.hpp"
 
-ActionMenu::ActionMenu(UiBuilder &ui, F32 width, F32 height) : ui(ui)
+ActionMenu::ActionMenu(UiBuilder &builder, F32 width, F32 height) : ui(builder)
 {
   ui.BeginScreen();
   ui.SetID("action_menu");

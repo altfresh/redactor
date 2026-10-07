@@ -417,20 +417,20 @@ void RedactorWindow::DisplayFilePicker(UiBuilder &ui)
 {
   if (this->file_picker.mode == FilePickerMode::NONE) return;
 
-  auto PickerButton = [&](UiBuilder &ui, const char *label) -> bool {
+  auto PickerButton = [](UiBuilder &builder, const char *label) -> bool {
     bool pressed = false;
-    ui.BeginRow();
-      ui.SetID(label);
-      ui.SetColor(0x3A3A3AFF);
-      ui.SetBorder(0x444444FF);
-      if (ui.IsHovered()) {
-        ui.SetColor(0x555555FF);
+    builder.BeginRow();
+      builder.SetID(label);
+      builder.SetColor(0x3A3A3AFF);
+      builder.SetBorder(0x444444FF);
+      if (builder.IsHovered()) {
+        builder.SetColor(0x555555FF);
       }
-      ui.SetPointerCursor();
-      pressed = ui.IsClicked();
-      ui.SetPadding(10, 5);
-      ui.MediaText("font.ui", label, 0xCCCCCCFF);
-    ui.End();
+      builder.SetPointerCursor();
+      pressed = builder.IsClicked();
+      builder.SetPadding(10, 5);
+      builder.MediaText("font.ui", label, 0xCCCCCCFF);
+    builder.End();
     return pressed;
   };
 
@@ -1178,8 +1178,8 @@ static void ProcessCommands(RedactorWindow &window)
 
 }
 
-RedactorWindow::RedactorWindow(RedactorApp *app, const char *title, int w, int h)
-  : app(app)
+RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int h)
+  : app(owner)
 {
   this->shortcut_view.Register(Shortcut::Parse("ctrl+S"), "Save");
   this->shortcut_view.Register(Shortcut::Parse("ctrl+O"), "Open");
@@ -2894,7 +2894,6 @@ bool RedactorWindow::DispatchKey(const SDL_KeyboardEvent &key)
 
 void RedactorWindow::ShowFind(bool replace)
 {
-  auto &search = this->search;
   // Find again while typing in the find box: close it.
   if (!replace && search.show && search.buf.focused) {
     search.show = false;

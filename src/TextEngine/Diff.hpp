@@ -8,9 +8,9 @@ class ParsingError : public std::exception
 {
   char msg[128];
 public:
-  explicit ParsingError(U32 line, U32 column, std::string_view msg)
+  explicit ParsingError(U32 line, U32 column, std::string_view message)
   {
-    snprintf(this->msg, 128, "%.*s (at %d:%d)", (int)msg.size(), msg.data(), line+1, column+1);
+    snprintf(msg, 128, "%.*s (at %d:%d)", (int)message.size(), message.data(), line+1, column+1);
   }
 
   virtual ~ParsingError() noexcept {}

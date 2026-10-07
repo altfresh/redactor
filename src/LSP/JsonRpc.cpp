@@ -511,8 +511,12 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
       req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "params");
     } else {
       req.kind = JsonRpcMsg::Kind::RESPONSE;
-      UZ id;
-      obj.Key("id").GetUZ(id);
+      cJSON *id_item = cJSON_GetObjectItemCaseSensitive(obj.root, "id");
+      if (!cJSON_IsNumber(id_item)) {
+        errors.push_back("Response without a numeric id");
+        return;
+      }
+      UZ id = (UZ)id_item->valuedouble;
       if (obj.HasKey("result")) {
         req.params = cJSON_GetObjectItemCaseSensitive(obj.root, "result");
       }
