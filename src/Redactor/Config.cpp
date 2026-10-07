@@ -161,15 +161,29 @@ static auto _ThemePalette(std::string_view name) -> std::unordered_map<std::stri
   return palette;
 }
 
+// Colors the themes had before their palettes were complete, where they
+// differ from the palettes now.
+static const std::pair<const char *, Rgba> _OLD_THEME_COLORS[] = {
+  {"ui.text",       0xFFFFFFFF}, // dark
+  {"ui.background", 0xE0E0E0FF}, // light
+};
+
 // Whether a [colors] entry is one of the themes' own colors: configs saved
 // before [colors] held only changes have every color of the theme then on
-// in it, and those mustn't pin that theme's colors on the other one.
+// in it, and those mustn't pin that theme's colors on the other one. That
+// Save also wrote see-through colors without their alpha: a solid color
+// matching a see-through one of the theme's is that one.
 static auto _IsThemeColor(const std::string &key, Rgba color) -> bool
 {
   for (const char *name : {"dark", "light"}) {
     auto palette = _ThemePalette(name);
     auto it = palette.find(key);
-    if (it != palette.end() && it->second == color) return true;
+    if (it == palette.end()) continue;
+    if (it->second == color) return true;
+    if ((color & 0xFF) == 0xFF && (it->second | 0xFF) == color) return true;
+  }
+  for (auto &[old_key, old_color] : _OLD_THEME_COLORS) {
+    if (key == old_key && color == old_color) return true;
   }
   return false;
 }
