@@ -1080,6 +1080,30 @@ void test_config_color_overrides_survive_theme_switch_and_save()
 }
 REGISTER_TEST(test_config_color_overrides_survive_theme_switch_and_save);
 
+void test_config_old_saved_theme_colors_are_not_overrides()
+{
+  // What switching to light saved before: the old palette, see-through
+  // colors without their alpha, and the old themes' values that differ.
+  std::string path = "/tmp/test_redactor_old_theme.toml";
+  _WriteConfig(path,
+    "theme = \"light\"\n"
+    "[colors]\n"
+    "\"editor.symbol_highlight\" = \"#000000\"\n"
+    "\"editor.symbol_highlight.write\" = \"#CC6600\"\n"
+    "\"ui.text\" = \"#FFFFFF\"\n"
+    "\"ui.background\" = \"#E0E0E0\"\n"
+    "\"editor.background\" = \"#F5F5F5\"\n");
+  auto loaded = Config::Load(path);
+  assert(std::holds_alternative<Config>(loaded));
+  const Config &cfg = std::get<Config>(loaded);
+  assert(cfg.color_overrides.empty());
+  assert(cfg.colorscheme.at("editor.symbol_highlight") == 0x0000001A);
+  assert(cfg.colorscheme.at("ui.text") == 0x222222FF);
+
+  SetUiTheme(UiTheme::DARK);
+}
+REGISTER_TEST(test_config_old_saved_theme_colors_are_not_overrides);
+
 void test_ui_theme_colors()
 {
   SetUiTheme(UiTheme::DARK);
