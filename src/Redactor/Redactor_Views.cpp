@@ -333,7 +333,14 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           ui.SetColor(0x333333FF);
         }
         if (ui.IsClicked()) {
+          auto &editors = window.app->editor_controller.editors;
           window.app->editor_controller.OpenSpecialEditor(*window.app->lsp_service, window.app->hl, SpecialEditorKind::EXTENSION_DETAIL, ext.name);
+          for (int i = 0; i < (int)editors.size(); i++) {
+            if (editors[i]->is_extension_detail && editors[i]->extension_name == ext.name) {
+              EnsureEditorInTabs(window, i);
+              break;
+            }
+          }
         }
         
         ui.BeginColumn();
