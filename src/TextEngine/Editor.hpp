@@ -21,8 +21,15 @@
 #include <chrono>
 #include <set>
 #include <vector>
+#include <stdexcept>
 
 struct MergeView; // TextEngine/MergeView.hpp
+
+// Thrown when opening a file that isn't text (an image, a PDF...).
+struct BinaryFileError : std::runtime_error
+{
+  BinaryFileError() : std::runtime_error("Can't open a binary file") {}
+};
 
 struct EditorFileTarget
 {

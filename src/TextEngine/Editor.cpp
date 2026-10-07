@@ -663,7 +663,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
 
   this->doc_info = DocDetect(*file);
   if (this->doc_info.type == DocType::BINARY) {
-    throw std::runtime_error("Can't open a binary file");
+    throw BinaryFileError();
   }
 
   _EdNormalizeDocInfo(this->doc_info);
