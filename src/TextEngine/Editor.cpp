@@ -309,6 +309,12 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
       editor.extension->OnBufferEdit(*editor.ext_state, doc, ts_edit);
     });
   }
+  // Typing doesn't go through _EdInvalidateSrc: keep the drawn tables in
+  // step with the text (edited cells, rows added or removed, lines above
+  // moving them).
+  if (editor.is_markdown) {
+    editor.md_tables = ParseMdTables(editor.buffer);
+  }
   editor.is_dirty = true;
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;

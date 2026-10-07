@@ -420,6 +420,32 @@ static auto MdTableMeasureCols(
   return col_widths;
 }
 
+// The tables drawn as tables, by line: line -> index into md_tables. A
+// table the cursor or selection is in shows as its source instead, to edit.
+static auto MdDrawnTableLines(const TextViewInfo &info) -> std::unordered_map<I32, int>
+{
+  std::unordered_map<I32, int> result;
+  if (!info.md_tables) return result;
+  auto touches = [](const MdTableBlock &tb, BufferCurs a, BufferCurs b) {
+    I32 from = std::min(a.line, b.line), to = std::max(a.line, b.line);
+    return from <= tb.end_line && to >= tb.start_line;
+  };
+  for (int ti = 0; ti < (int)info.md_tables->size(); ti++) {
+    const MdTableBlock &tb = (*info.md_tables)[ti];
+    bool editing = touches(tb, info.cursor_a, info.cursor_b);
+    if (info.extra_cursors) {
+      for (const CursorPair &cp : *info.extra_cursors) {
+        editing = editing || touches(tb, cp.active, cp.anchor);
+      }
+    }
+    if (editing) continue;
+    for (I32 tl = tb.start_line; tl <= tb.end_line; tl++) {
+      result[tl] = ti;
+    }
+  }
+  return result;
+}
+
 // Draw an embedded MD table starting at (x, y) within the text clip area
 static auto DrawMdTable(
   GfxBuilder &gfx,
@@ -439,12 +465,15 @@ static auto DrawMdTable(
   const Rgba col_cell_txt   = 0xEEEEEEFF;
 
   auto col_widths = MdTableMeasureCols(block, res, font_id, cell_pad);
-  F32 row_h = line_height;
 
+  // One line slot per source line, so the lines around the table, the
+  // gutter and the cursor keep their places: the header row spans its own
+  // line and the |---| separator's, each data row sits on its own line.
   for (int row = 0; row < block.table.rows; row++) {
     bool is_header = (row == 0);
     F32 cx = x;
-    F32 cy = y + row * row_h;
+    F32 cy = is_header ? y : y + (row + 1) * line_height;
+    F32 row_h = is_header ? 2 * line_height : line_height;
 
     for (int col = 0; col < block.table.cols; col++) {
       F32 cw = col_widths[col];
@@ -682,27 +711,9 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
   if (!word_wrap) {
     I32 visual_row = 0; // counts only visible lines from line_from
-    // Build line->table-block index for O(1) lookup
-    // md_line_map[l] = index into md_tables, or -1 if not a table line
-    // This avoids O(N*T) work in the loop
-    std::unordered_map<I32, int> md_line_map;
-    if (md_tables) {
-      for (int ti = 0; ti < (int)md_tables->size(); ti++) {
-        const auto &tb = (*md_tables)[ti];
-        for (int tl = tb.start_line; tl <= tb.end_line; tl++) {
-          md_line_map[tl] = ti;
-        }
-      }
-    }
 
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
       if (IsLineFolded(*this, l)) continue;
-      // Skip non-start table lines in gutter
-      auto it = md_line_map.find(l);
-      if (it != md_line_map.end()) {
-        const auto &tb = (*md_tables)[it->second];
-        if (l != tb.start_line) continue;
-      }
 
       F32 x = this->view_box.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + LINE_NUMBER_PADDING;
       F32 y = visual_row * draw_info.line_height + draw_info.offset_y + this->view_box.y;
@@ -858,16 +869,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   if (!word_wrap) {
     // Selection highlights — skip hidden lines
     I32 vr = 0;
-    // Build md_line_map for text area too
-    std::unordered_map<I32, int> md_line_map;
-    if (md_tables) {
-      for (int ti = 0; ti < (int)md_tables->size(); ti++) {
-        const auto &tb = (*md_tables)[ti];
-        for (int tl = tb.start_line; tl <= tb.end_line; tl++) {
-          md_line_map[tl] = ti;
-        }
-      }
-    }
+    std::unordered_map<I32, int> md_line_map = MdDrawnTableLines(*this);
 
     for (I32 l = draw_info.line_from; l <= draw_info.line_to; l++) {
       if (IsLineFolded(*this, l)) continue;
@@ -888,12 +890,15 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       auto it = md_line_map.find(l);
       if (it != md_line_map.end()) {
         const auto &tb = (*md_tables)[it->second];
-        if (l == tb.start_line) {
-          // Draw the whole table here
+        // The whole table, from its first line on screen (the ones scrolled
+        // above it are clipped).
+        if (l == std::max(tb.start_line, draw_info.line_from)) {
           F32 table_x = draw_info.text_view_box.x - scroll_x;
-          DrawMdTable(gfx, res, font_id, tb, table_x, y, draw_info.line_height);
+          F32 table_y = y - (l - tb.start_line) * draw_info.line_height;
+          DrawMdTable(gfx, res, font_id, tb, table_x, table_y, draw_info.line_height);
         }
-        // Skip raw rendering for all table lines
+        // Its lines' slots stay taken, no source text drawn over it.
+        vr++;
         continue;
       }
 
@@ -944,8 +949,11 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       if (l >= (I32)this->lines.size()) break;
       if (IsLineFolded(*this, l)) continue;
 
-      // Skip table lines for raw text rendering
-      if (md_line_map.count(l)) continue;
+      // A drawn table's lines: no source text, but keep their slots
+      if (md_line_map.count(l)) {
+        vr++;
+        continue;
+      }
 
       F32 x = 0;
       F32 y = vr * draw_info.line_height + draw_info.offset_y + draw_info.text_view_box.y;
