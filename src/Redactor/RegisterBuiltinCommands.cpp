@@ -22,7 +22,6 @@ static bool _EditorHasKeys(const CommandContext &ctx)
 void RegisterBuiltinCommands(RedactorApp &app)
 {
   auto &reg = app.commands;
-  reg.Clear();
 
   // 1. File & Workbench Commands
   reg.Register({

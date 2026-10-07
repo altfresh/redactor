@@ -21,7 +21,7 @@ struct Command {
   std::string title;
   std::string category;
   std::string default_shortcut = {};
-  std::function<bool(CommandContext &ctx)> execute;
+  std::function<bool(CommandContext &ctx)> execute = nullptr;
   std::function<bool(const CommandContext &ctx)> is_enabled = nullptr;
   // For its shortcut only (the command palette still offers it): whether a
   // key press goes to this command, or on to the next one bound to the same

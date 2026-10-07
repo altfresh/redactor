@@ -121,10 +121,10 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->ext_host.new_buffer_fn = [](RedactorWindow *w, std::string content) {
     if (w) TryOpenNewBuffer(*w, content);
   };
-  this->ext_host.LoadDirectoryWithRegistry(Paths::Resource("extensions"), &this->commands);
-
-  // Register built-in commands
+  // Register built-in commands, then the extensions' (a plugin's command can
+  // take a built-in's id over)
   RegisterBuiltinCommands(*this);
+  this->ext_host.LoadDirectoryWithRegistry(Paths::Resource("extensions"), &this->commands);
 
   extern void WireClaudeBridge(RedactorApp &app);
   WireClaudeBridge(*this);

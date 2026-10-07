@@ -6,6 +6,7 @@
 #include "Ext/UmkaRunner.hpp"
 #include "Ext/UmkaHostApi.hpp"
 #include "Redactor/Config.hpp"
+#include "Basics/FS.hpp"
 #include "Redactor/CommandRegistry.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "UI/DeclarativeUi.hpp"
@@ -94,6 +95,36 @@ void test_extension_host_command_registration()
   assert(registry.Execute("formatter.formatPro", dummy_ctx));
 }
 REGISTER_TEST(test_extension_host_command_registration);
+
+// The bundled plugins' commands, named once in the palette: their manifests
+// put the category in the title too, as the plugin docs show.
+void test_bundled_plugin_commands_registered()
+{
+  ExtHost host;
+  CommandRegistry registry;
+  host.LoadDirectoryWithRegistry("extensions", &registry);
+
+  const Command *sort = registry.Get("sortLines.sortSelection");
+  assert(sort != nullptr);
+  assert(sort->title == "Sort Selection" && sort->category == "Sort Lines");
+  assert(sort->GetDisplayLabel() == "Sort Lines: Sort Selection");
+
+  const Command *comment = registry.Get("commentToggle.toggle");
+  assert(comment != nullptr && comment->default_shortcut == "Ctrl+/");
+  assert(comment->GetDisplayLabel() == "Comment Toggle: Toggle Line Comment (Ctrl+/)");
+
+  assert(registry.Get("vimTutorial.start") != nullptr);
+
+  // A title that's only the category, or names another, stays as it is.
+  auto manifest = ExtHost::ParseManifest(
+    "[plugin]\nname = \"x\"\n"
+    "[[commands]]\nid = \"a\"\ntitle = \"Tools: \"\ncategory = \"Tools\"\n"
+    "[[commands]]\nid = \"b\"\ntitle = \"Other: Run\"\ncategory = \"Tools\"\n");
+  assert(manifest.has_value() && manifest->commands.size() == 2);
+  assert(manifest->commands[0].title == "Tools: ");
+  assert(manifest->commands[1].title == "Other: Run");
+}
+REGISTER_TEST(test_bundled_plugin_commands_registered);
 
 void test_settings_schema_serialization_and_defaults()
 {
@@ -434,6 +465,29 @@ fn run*() {
   assert(g_test_log[0] == "true");
   assert(g_test_log[1] == "world");
 }
+
+// The bundled sort-lines plugin, as the command runs it.
+void test_sort_lines_plugin_sorts_selection()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "int x;\ncherry\napple\nbanana\n");
+  TestEditorFixture fx{&buf, {3, 6}, {1, 0}}; // "cherry" .. "banana", dragged down
+  SetActiveTestEditor(fx);
+
+  auto script = FS::ReadRawFileString("extensions/sort-lines/main.um");
+  assert(script.has_value());
+  UmkaRunner runner;
+  assert(runner.Init("main.um", *script));
+  assert(UmkaHostApi::RegisterCommandsModule(runner));
+  assert(UmkaHostApi::RegisterEditorModule(runner));
+  assert(runner.Compile());
+  assert(runner.CallEntry("sortSelection"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+
+  std::string text = buf.GetRange(buf.GetWholeRange());
+  assert(text == "int x;\napple\nbanana\ncherry\n");
+}
+REGISTER_TEST(test_sort_lines_plugin_sorts_selection);
 
 void test_umka_editor_module_degrades_with_no_active_buffer()
 {
