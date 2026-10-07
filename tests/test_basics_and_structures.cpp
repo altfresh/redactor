@@ -581,6 +581,16 @@ void test_command_registry()
   assert(matches_fmt.size() == 1);
   assert(matches_fmt[0]->id == "editor.action.format");
 
+  // Closer matches first, whatever the order they were registered in: the
+  // letters of "sort sel" are in order in both (the first's "l" from its
+  // shortcut), its words only in the second.
+  CommandRegistry ranked;
+  ranked.Register({.id = "git.sidebar", .title = "Open Source Control Sidebar", .category = "Git",
+                   .default_shortcut = "Ctrl+Shift+G"});
+  ranked.Register({.id = "sortLines.sortSelection", .title = "Sort Selection", .category = "Sort Lines"});
+  auto sorted = ranked.FindMatching("sort sel", dummy_ctx);
+  assert(sorted.size() == 2 && sorted[0]->id == "sortLines.sortSelection");
+
   // Test SQLite commands
   bool executed_sqlite_open = false;
   bool executed_sqlite_new = false;

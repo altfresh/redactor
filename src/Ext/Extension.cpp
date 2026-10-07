@@ -61,6 +61,13 @@ std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_con
           pc.id = c_id.u.s;
           pc.title = c_title.u.s;
           if (c_cat.ok) pc.category = c_cat.u.s;
+          // Manifests name the category in the title too ("Sort Lines: Sort
+          // Selection", see docs/UMKA_PLUGIN_API.md); the command palette puts
+          // the category before the title itself.
+          std::string prefix = pc.category + ": ";
+          if (!pc.category.empty() && pc.title.starts_with(prefix) && pc.title.size() > prefix.size()) {
+            pc.title = pc.title.substr(prefix.size());
+          }
           if (c_sc.ok) pc.shortcut = c_sc.u.s;
           if (c_entry.ok) pc.script_entry = c_entry.u.s;
           manifest.commands.push_back(std::move(pc));

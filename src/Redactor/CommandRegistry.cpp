@@ -53,19 +53,47 @@ static bool FuzzyMatch(std::string_view query, std::string_view text)
   return false;
 }
 
+static auto _CommandLower(std::string_view text) -> std::string
+{
+  std::string out(text);
+  for (char &c : out) c = (char)std::tolower(static_cast<unsigned char>(c));
+  return out;
+}
+
+// How closely a command's label matches: 0 it contains the query, 1 it
+// contains each of its words ("sort sel": Sort Lines: Sort Selection), 2
+// only its letters in order.
+static int _MatchTier(std::string_view query, std::string_view label)
+{
+  std::string q = _CommandLower(query), l = _CommandLower(label);
+  if (l.find(q) != std::string::npos) return 0;
+  size_t start = 0;
+  while (start < q.size()) {
+    size_t end = q.find(' ', start);
+    if (end == std::string::npos) end = q.size();
+    if (end > start && l.find(q.substr(start, end - start)) == std::string::npos) return 2;
+    start = end + 1;
+  }
+  return 1;
+}
+
 auto CommandRegistry::FindMatching(std::string_view query, const CommandContext &ctx) const -> std::vector<const Command *>
 {
-  std::vector<const Command *> matches;
+  std::vector<std::pair<int, const Command *>> matches;
   for (const auto &cmd : commands) {
     if (cmd.is_enabled && !cmd.is_enabled(ctx)) {
       continue;
     }
     std::string label = cmd.GetDisplayLabel();
     if (FuzzyMatch(query, label) || FuzzyMatch(query, cmd.id)) {
-      matches.push_back(&cmd);
+      matches.push_back({_MatchTier(query, label), &cmd});
     }
   }
-  return matches;
+  // The closest first; in the order they were registered within each.
+  std::stable_sort(matches.begin(), matches.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+  std::vector<const Command *> result;
+  for (auto &[tier, cmd] : matches) result.push_back(cmd);
+  return result;
 }
 
 void CommandRegistry::Clear()
