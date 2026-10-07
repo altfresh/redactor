@@ -1177,6 +1177,54 @@ static void ProcessCommands(RedactorWindow &window)
 
 }
 
+struct _WindowFont
+{
+  const char *id;
+  std::string path;
+  F32 size;
+  U32 style;
+  std::vector<std::string> fallbacks;
+};
+
+// The fonts the config asks for, by resource id.
+static auto _WindowFonts(const Config &config) -> std::vector<_WindowFont>
+{
+  // Characters the fonts lack come from these: the configured ones, then the
+  // system's (symbols, CJK, emoji).
+  std::vector<std::string> sans_fallbacks = config.font_fallback;
+  std::vector<std::string> mono_fallbacks = config.font_fallback;
+  for (const std::string &path : SystemFallbackFonts(false)) sans_fallbacks.push_back(path);
+  for (const std::string &path : SystemFallbackFonts(true)) mono_fallbacks.push_back(path);
+
+  std::vector<_WindowFont> fonts = {
+    {"font.ui", config.font_ui, 20, TTF_STYLE_NORMAL, sans_fallbacks},
+    {"font.ui.small", config.font_ui, 15, TTF_STYLE_NORMAL, sans_fallbacks},
+  };
+  // For markdown: the font's own bold and italic faces, or else made from the
+  // regular one (TTF_STYLE_*).
+  auto exists = [](const std::string &path) { std::error_code ec; return std::filesystem::is_regular_file(path, ec); };
+  for (auto [id, style, name, configured] : {std::tuple{"font.ui.bold", TTF_STYLE_BOLD, "Bold", &config.font_ui_bold},
+                                             std::tuple{"font.ui.italic", TTF_STYLE_ITALIC, "Italic", &config.font_ui_italic}}) {
+    std::string face = !configured->empty() ? *configured : FindStyleFace(Paths::Resource(config.font_ui), name, exists);
+    if (face.empty()) {
+      fonts.push_back({id, config.font_ui, 20, (U32)style, sans_fallbacks});
+    } else {
+      fonts.push_back({id, face, 20, TTF_STYLE_NORMAL, sans_fallbacks});
+    }
+  }
+  // The code font at UI size: font.code follows the editor's zoom as well.
+  fonts.push_back({"font.ui.code", config.font_code, 18, TTF_STYLE_NORMAL, mono_fallbacks});
+  fonts.push_back({"font.code", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks});
+  return fonts;
+}
+
+void RedactorWindow::ApplyFonts()
+{
+  for (const _WindowFont &font : _WindowFonts(this->app->config)) {
+    this->res.pack.ReplaceFont(font.id, font.path, font.style, font.fallbacks);
+  }
+}
+
 RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int h)
   : app(owner)
 {
@@ -1237,31 +1285,9 @@ RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int
 
   this->gfx = GfxRenderer::Create(this->sdl_renderer, this->sdl_window, this->sdl_textengine);
   this->res = ResLoader::Create();
-  const Config &config = this->app->config;
-  // Characters the fonts lack come from these: the configured ones, then the
-  // system's (symbols, CJK, emoji).
-  std::vector<std::string> sans_fallbacks = config.font_fallback;
-  std::vector<std::string> mono_fallbacks = config.font_fallback;
-  for (const std::string &path : SystemFallbackFonts(false)) sans_fallbacks.push_back(path);
-  for (const std::string &path : SystemFallbackFonts(true)) mono_fallbacks.push_back(path);
-
-  this->res.AddFont("font.ui", config.font_ui, 20, TTF_STYLE_NORMAL, sans_fallbacks);
-  this->res.AddFont("font.ui.small", config.font_ui, 15, TTF_STYLE_NORMAL, sans_fallbacks);
-  // For markdown: the font's own bold and italic faces, or else made from the
-  // regular one (TTF_STYLE_*).
-  auto exists = [](const std::string &path) { std::error_code ec; return std::filesystem::is_regular_file(path, ec); };
-  for (auto [id, style, name, configured] : {std::tuple{"font.ui.bold", TTF_STYLE_BOLD, "Bold", &config.font_ui_bold},
-                                             std::tuple{"font.ui.italic", TTF_STYLE_ITALIC, "Italic", &config.font_ui_italic}}) {
-    std::string face = !configured->empty() ? *configured : FindStyleFace(Paths::Resource(config.font_ui), name, exists);
-    if (face.empty()) {
-      this->res.AddFont(id, config.font_ui, 20, style, sans_fallbacks);
-    } else {
-      this->res.AddFont(id, face, 20, TTF_STYLE_NORMAL, sans_fallbacks);
-    }
+  for (const _WindowFont &font : _WindowFonts(this->app->config)) {
+    this->res.AddFont(font.id, font.path, font.size, font.style, font.fallbacks);
   }
-  // The code font at UI size: font.code follows the editor's zoom as well.
-  this->res.AddFont("font.ui.code", config.font_code, 18, TTF_STYLE_NORMAL, mono_fallbacks);
-  this->res.AddFont("font.code", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks);
   this->res.AddImage("img.icons", "assets/icons2.png");
 
   this->res.AddSubImage("img.icons.close",        "img.icons", {64*2,  0, 64, 64});
@@ -2072,6 +2098,15 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     return SDL_APP_CONTINUE;
   }
 
+  // The filter of Settings' font list
+  if (this->FontFilterHasKeys()) {
+    if (this->settings_view.font_filter.HandleEvent(event)) return SDL_APP_CONTINUE;
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->settings_view.CloseFontPicker();
+      return SDL_APP_CONTINUE;
+    }
+  }
+
   // The Keyboard Shortcuts view's filter
   if (this->KeybindingsFilterHasKeys()) {
     if (this->keybindings_view.filter_input.HandleEvent(event)) return SDL_APP_CONTINUE;
@@ -2822,6 +2857,15 @@ bool RedactorWindow::TerminalHasKeys() const
   return this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused;
 }
 
+bool RedactorWindow::FontFilterHasKeys()
+{
+  const SettingsView &settings = this->settings_view;
+  if (settings.font_picker == SettingsView::FontPicker::NONE || !settings.font_filter.focused) return false;
+  Editor *ed = this->GetEditor();
+  bool shown = (this->layout.show_sidebar && this->layout.show_sidebar_panel && this->sidebar_view == SidebarViewKind::SETTINGS) || (ed && ed->is_settings);
+  return shown;
+}
+
 bool RedactorWindow::KeybindingsFilterHasKeys()
 {
   Editor *ed = this->GetEditor();
@@ -2830,7 +2874,7 @@ bool RedactorWindow::KeybindingsFilterHasKeys()
 
 bool RedactorWindow::TextFieldHasKeys()
 {
-  return this->KeybindingsFilterHasKeys() || this->IsPopupOpen() || this->action_menu.open || this->file_switcher.open || this->symbol_picker.open ||
+  return this->KeybindingsFilterHasKeys() || this->FontFilterHasKeys() || this->IsPopupOpen() || this->action_menu.open || this->file_switcher.open || this->symbol_picker.open ||
          this->file_picker.mode != FilePickerMode::NONE || this->file_ops.rename_open || this->file_ops.create_open ||
          this->lsp_rename.open || (this->ai_edit.open && this->ai_edit.input.focused) ||
          (this->search.show && (this->search.buf.focused || this->search.replace_buf.focused)) ||

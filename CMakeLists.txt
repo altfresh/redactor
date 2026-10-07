@@ -528,6 +528,7 @@ add_executable(unit_tests
   src/Gfx/Graphics.cpp
   src/Gfx/ResourcePack.cpp
   src/Gfx/FontFallback.cpp
+  src/Gfx/SystemFonts.cpp
   src/Gfx/ScreenCache.cpp
   src/Redactor/Config.cpp
   src/Redactor/FileTree.cpp

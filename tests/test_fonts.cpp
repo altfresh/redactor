@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "Gfx/FontFallback.hpp"
 #include "Gfx/ResourcePack.hpp"
+#include "Gfx/SystemFonts.hpp"
 #include "Redactor/Config.hpp"
 #include <cassert>
 #include <cmath>
@@ -147,7 +148,77 @@ void test_font_widths_scale()
   TTF_Quit();
 }
 
+// Names and monospacing straight from the files' tables.
+void test_font_face_names()
+{
+  auto ui = ReadFontFace("assets/uifont.ttf");
+  assert(ui && ui->family == "IBM Plex Sans Condensed" && ui->style == "Regular" && !ui->monospace);
+  auto bold = ReadFontFace("assets/uifont-Bold.ttf");
+  assert(bold && bold->family == "IBM Plex Sans Condensed" && bold->style == "Bold");
+  auto code = ReadFontFace("assets/d2coding.ttf");
+  assert(code && code->family == "D2Coding" && code->monospace);
+
+  assert(!ReadFontFace("README.md"));
+  assert(!ReadFontFace("/no/such/font.ttf"));
+}
+
+void test_font_families_grouped()
+{
+  std::vector<FontFace> faces = {
+    {"/f/Sans-Bold.ttf", "Sans", "Bold", false},
+    {"/f/Sans-Regular.ttf", "Sans", "Regular", false},
+    {"/f/Sans-Italic.ttf", "Sans", "Italic", false},
+    {"/f/Thin-Light.ttf", "Thin", "Light", false},
+    {"/f/Thin-Book.ttf", "Thin", "Book", false},
+    {"/f/Slanted.ttf", "Slanted", "Bold Italic", false},  // no upright face
+    {"/f/code.ttf", "code", "Regular", true},
+    {"/user/Sans-Regular.ttf", "Sans", "Regular", false}, // installed twice
+  };
+  std::vector<FontFamily> families = GroupFontFamilies(faces);
+  assert(families.size() == 3);
+  // Sorted whatever their case.
+  assert(families[0].name == "code" && families[0].monospace);
+  assert(families[1].name == "Sans");
+  assert(families[1].regular == "/f/Sans-Regular.ttf");
+  assert(families[1].bold == "/f/Sans-Bold.ttf" && families[1].italic == "/f/Sans-Italic.ttf");
+  // The most regular of its upright faces.
+  assert(families[2].name == "Thin" && families[2].regular == "/f/Thin-Book.ttf" && families[2].bold.empty());
+}
+
+// A font opened from another file in place keeps its display size and the
+// ligature setting; a file that won't open leaves it as it was.
+void test_font_replace()
+{
+  assert(TTF_Init());
+  {
+    ResLoader loader = ResLoader::Create();
+    loader.AddFont("font.ui", "assets/uifont.ttf", 20);
+    loader.Load(nullptr);
+    ResourcePack &pack = loader.pack;
+    pack.SetRenderFontSize("font.ui", 30.0f);
+    pack.SetLigatures(false);
+
+    assert(pack.ReplaceFont("font.ui", "assets/d2coding.ttf"));
+    TTF_Font *font = pack.GetFont("font.ui");
+    assert(std::string(TTF_GetFontFamilyName(font)) == "D2Coding");
+    assert(TTF_GetFontSize(font) == 30.0f);
+    assert(TTF_GetFontDirection(font) == TTF_DIRECTION_INVALID);
+    {
+      ScopedFontPhase layout(pack, FontPhase::LAYOUT);
+      assert(TTF_GetFontSize(pack.GetFont("font.ui")) == 20.0f);
+    }
+
+    assert(!pack.ReplaceFont("font.ui", "/no/such/font.ttf"));
+    assert(pack.GetFont("font.ui") == font);
+    assert(!pack.ReplaceFont("font.nope", "assets/uifont.ttf"));
+  }
+  TTF_Quit();
+}
+
 REGISTER_TEST(test_font_fallback_pick);
+REGISTER_TEST(test_font_face_names);
+REGISTER_TEST(test_font_families_grouped);
+REGISTER_TEST(test_font_replace);
 REGISTER_TEST(test_font_style_face);
 REGISTER_TEST(test_font_config);
 REGISTER_TEST(test_font_fallback_glyphs);

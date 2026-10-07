@@ -15,12 +15,23 @@
 #include "Redactor/EditorController.hpp"
 #include "Redactor/LlmService.hpp"
 #include "Ext/HighlightScopes.hpp"
+#include "Gfx/SystemFonts.hpp"
 #include "SDL3/SDL_video.h"
 #include <memory>
 #include <span>
 #include <vector>
 
 struct RedactorWindow;
+
+// The fonts installed, for choosing the UI and code fonts: scanned on a
+// worker the first time they're asked for (RedactorApp::FontFamilies).
+struct FontCatalog
+{
+  enum class State { NOT_SCANNED, SCANNING, SCANNED };
+  State state = State::NOT_SCANNED;
+  std::vector<FontFamily> families;
+  std::vector<FontFamily> scanned; // the worker's, until handed over on the main thread
+};
 
 // Global application state shared across all windows
 struct RedactorApp
@@ -32,6 +43,9 @@ struct RedactorApp
   CommandRegistry commands;
   EditorController editor_controller;
   LspService *lsp_service = nullptr;
+  // Before job_pool: a scan still running when the app closes writes to it
+  // until the pool's workers are joined.
+  FontCatalog font_catalog;
   AsyncJobPool job_pool;
   ClaudeBridge claude_bridge;
   // The coding agent in the Agent panel; started when the panel first opens.
@@ -78,4 +92,10 @@ struct RedactorApp
   void CloseWindow(SDL_WindowID window_id);
   RedactorWindow* GetWindowByID(SDL_WindowID window_id);
   RedactorWindow* FindWindowAtGlobal(float global_x, float global_y);
+
+  // The installed fonts; null while they're being scanned (the first call
+  // starts that).
+  auto FontFamilies() -> const std::vector<FontFamily> *;
+  // After config.font_ui or font_code changed: opens them in every window.
+  void ApplyFonts();
 };

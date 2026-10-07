@@ -47,8 +47,11 @@ struct Config
   // Agent panel next to the built-in ones (Claude Code, OpenCode).
   std::vector<std::string> agent_cmd;
   std::vector<std::string> enabled_contexts;
-  std::string font_ui;
-  std::string font_code;
+  // The fonts that come with Redactor.
+  static constexpr const char *BUNDLED_FONT_UI = "assets/uifont.ttf";
+  static constexpr const char *BUNDLED_FONT_CODE = "assets/d2coding.ttf";
+  std::string font_ui = BUNDLED_FONT_UI;
+  std::string font_code = BUNDLED_FONT_CODE;
   // Bold and italic faces of font_ui, for markdown. Empty: the files next to
   // font_ui named like it ("-Bold", "Regular" -> "Bold"), else made from it.
   std::string font_ui_bold;

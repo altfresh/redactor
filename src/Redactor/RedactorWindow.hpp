@@ -347,6 +347,8 @@ struct RedactorWindow
 
   // Constructor
   RedactorWindow(RedactorApp *app, const char *title, int w, int h);
+  // Opens the fonts the config names now, in place of the ones open.
+  void ApplyFonts();
   ~RedactorWindow();
 
   // Main loop
@@ -406,6 +408,7 @@ struct RedactorWindow
   // A text field (a search box, the agent prompt, a popup's input...) has the keyboard.
   bool TextFieldHasKeys();
   bool KeybindingsFilterHasKeys();
+  bool FontFilterHasKeys();
   // The active editor has the keyboard: not the terminal or a text field.
   bool EditorHasKeys();
   // Find (or find and replace) in the active editor, from the selection.
