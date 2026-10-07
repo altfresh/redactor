@@ -133,12 +133,12 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
   if (toml_array_t *font_fallback = toml_table_array(toml, "font_fallback")) {
     I64 len = toml_array_len(font_fallback);
     for (I64 i = 0; i < len; i++) {
-      toml_value_t path = toml_array_string(font_fallback, i);
-      if (!path.ok) {
+      toml_value_t font_path = toml_array_string(font_fallback, i);
+      if (!font_path.ok) {
         return "expected string in font_fallback";
       }
-      result.font_fallback.push_back(path.u.s);
-      free(path.u.s);
+      result.font_fallback.push_back(font_path.u.s);
+      free(font_path.u.s);
     }
   }
 

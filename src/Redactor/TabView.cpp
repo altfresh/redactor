@@ -1,7 +1,7 @@
 #include "TabView.hpp"
 #include <optional>
 
-TabView::TabView(UiBuilder &ui, const HighlightScopes *hl) : ui(ui), hl(hl)
+TabView::TabView(UiBuilder &builder, const HighlightScopes *highlights) : ui(builder), hl(highlights)
 {
   ui.BeginRow();
   ui.SetID("tab_view");

@@ -69,11 +69,11 @@ F32 Calculatemax_size(FlexDimension *dimensions, UZ count)
   return max_size;
 }
 
-LayoutTable::LayoutTable(UZ width, UZ height)
+LayoutTable::LayoutTable(UZ columns, UZ rows)
 {
-  this->width = width;
-  this->height = height;
-  this->table.resize(width*height);
+  this->width = columns;
+  this->height = rows;
+  this->table.resize(columns*rows);
 }
 
 UZ LayoutTable::Put(Tracked<Vector2f> size)

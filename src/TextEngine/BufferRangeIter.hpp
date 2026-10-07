@@ -8,7 +8,7 @@ struct BufferRangeIter
   I32 line;
 
   inline
-  BufferRangeIter(BufferRange range, const Buffer &buffer) : buffer(buffer), range(buffer.SanitizeRange(range))
+  BufferRangeIter(BufferRange unsanitized, const Buffer &buf) : buffer(buf), range(buf.SanitizeRange(unsanitized))
   {
     line = range.from.line;
   }

@@ -19,7 +19,7 @@ struct Lexer
   IZ line=0;
   IZ column=0;
 
-  Lexer(std::string_view src) : src(src)
+  Lexer(std::string_view source) : src(source)
   {}
 
   auto Error(std::string_view msg) -> void

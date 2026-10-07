@@ -40,7 +40,7 @@ struct TextLine
     DEFAULT,
     REMOVED,
     ADDED,
-    FILE,
+    FILE_HEADER,
   };
 
   Style style;
@@ -112,8 +112,8 @@ struct TextViewInfo
   BufferCurs       ghost_cursor = {0, 0};
 
   // Bracket Matching Highlight
-  std::optional<BufferCurs> matching_bracket_a;
-  std::optional<BufferCurs> matching_bracket_b;
+  std::optional<BufferCurs> matching_bracket_a = std::nullopt;
+  std::optional<BufferCurs> matching_bracket_b = std::nullopt;
 
   // LSP Diagnostics Underlines
   const std::vector<struct LspDiagnostic> *diagnostics = nullptr;
@@ -147,8 +147,8 @@ struct TextViewInfo
   auto KeepCursorInViewport(ResourcePack &res) -> void;
 
   // Per-frame caches (computed lazily, valid for the lifetime of this struct)
-  mutable std::optional<std::vector<WrapRow>> _wrap_cache;
-  mutable std::optional<F32> _max_line_width_cache;
+  mutable std::optional<std::vector<WrapRow>> _wrap_cache = std::nullopt;
+  mutable std::optional<F32> _max_line_width_cache = std::nullopt;
 
   auto GetWrapRows(ResourcePack &res, F32 max_w, F32 line_height) const -> const std::vector<WrapRow>&;
   auto GetMaxLineWidth(ResourcePack &res) -> F32;

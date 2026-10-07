@@ -32,7 +32,7 @@ enum class LspState
 struct LspClientMsgFile
 {
   std::string_view path;
-  std::string_view file;
+  std::string_view file = {};
 };
 
 // A didChange: from..to (as before the change) replaced by `edit`.
@@ -71,10 +71,10 @@ struct LspDiagnostic
   UZ col_start = 0;
   UZ col_end = 0;
   int severity = 1;
-  std::string uri;
+  std::string uri = {};
   // As the server sent it (its positions in UTF-16): code action requests
   // hand it back.
-  std::string json;
+  std::string json = {};
 };
 
 struct LspCompletion
@@ -208,7 +208,7 @@ struct LspClientMsgReqSignatureHelp
   std::string_view text_document_uri;
   I64 cursor_line;
   I64 cursor_column;
-  std::string trigger_char;
+  std::string trigger_char = {};
   bool is_retrigger = false;
 };
 
@@ -288,8 +288,8 @@ struct LspHoverInfo
 struct LspProgress
 {
   std::string token;
-  std::string title;   // "indexing", "Loading workspace"...
-  std::string message; // the latest report's detail; may be empty
+  std::string title = {};   // "indexing", "Loading workspace"...
+  std::string message = {}; // the latest report's detail; may be empty
   int percentage = -1; // 0-100; -1: not reported
 };
 

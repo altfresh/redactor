@@ -75,7 +75,7 @@ void test_diff()
   auto [diff_buf, text_lines] = DiffVisualize(git_parsed);
   assert(diff_buf.lines.size() > 0);
   assert(text_lines.size() == diff_buf.lines.size());
-  assert(text_lines[0].style == TextLine::Style::FILE);
+  assert(text_lines[0].style == TextLine::Style::FILE_HEADER);
 
   // 5a. Every non-empty line's segment must be a same-line span covering the
   // whole line. Minimap.cpp (and any other segment consumer that reads

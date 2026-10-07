@@ -13,7 +13,7 @@
 #include <thread>
 #include <chrono>
 
-static std::string JsonRpc(int id, const std::string &method, const std::string &params_json = "")
+static std::string JsonRpcRequest(int id, const std::string &method, const std::string &params_json = "")
 {
   std::string req = "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) +
     ",\"method\":\"" + method + "\"";
@@ -91,7 +91,7 @@ void test_redactor_server_fs()
   // 2. fs.listDir on the root
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "fs.listDir", "{\"path\":\".\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(1, "fs.listDir", "{\"path\":\".\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     cJSON *entries = cJSON_GetObjectItem(result, "entries");
@@ -111,7 +111,7 @@ void test_redactor_server_fs()
   // 3. fs.readFile on a tracked file
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "fs.readFile", "{\"path\":\"top.txt\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(2, "fs.readFile", "{\"path\":\"top.txt\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     std::string b64 = cJSON_GetObjectItem(result, "content")->valuestring;
@@ -129,14 +129,14 @@ void test_redactor_server_fs()
     std::string write_params = "{\"path\":\"subdir/binary.dat\",\"content\":\"" + b64_in + "\"}";
 
     cJSON *root_json = nullptr;
-    std::string write_resp = srv.HandleJsonRpc(JsonRpc(3, "fs.writeFile", write_params));
+    std::string write_resp = srv.HandleJsonRpc(JsonRpcRequest(3, "fs.writeFile", write_params));
     cJSON *write_result = ParseResultOrError(write_resp, &root_json);
     assert(write_result != nullptr);
     assert(cJSON_IsTrue(cJSON_GetObjectItem(write_result, "success")));
     cJSON_Delete(root_json);
 
     root_json = nullptr;
-    std::string read_resp = srv.HandleJsonRpc(JsonRpc(4, "fs.readFile", "{\"path\":\"subdir/binary.dat\"}"));
+    std::string read_resp = srv.HandleJsonRpc(JsonRpcRequest(4, "fs.readFile", "{\"path\":\"subdir/binary.dat\"}"));
     cJSON *read_result = ParseResultOrError(read_resp, &root_json);
     assert(read_result != nullptr);
     std::string b64_out = cJSON_GetObjectItem(read_result, "content")->valuestring;
@@ -150,7 +150,7 @@ void test_redactor_server_fs()
   {
     cJSON *root_json = nullptr;
     int code = 0;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "fs.writeFile",
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(5, "fs.writeFile",
       "{\"path\":\"../escaped.txt\",\"content\":\"AAAA\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
@@ -162,7 +162,7 @@ void test_redactor_server_fs()
   // 6. fs.stat: existing file vs missing file
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(6, "fs.stat", "{\"path\":\"top.txt\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(6, "fs.stat", "{\"path\":\"top.txt\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     assert(cJSON_IsTrue(cJSON_GetObjectItem(result, "exists")));
@@ -171,7 +171,7 @@ void test_redactor_server_fs()
     cJSON_Delete(root_json);
 
     root_json = nullptr;
-    resp = srv.HandleJsonRpc(JsonRpc(7, "fs.stat", "{\"path\":\"does-not-exist.txt\"}"));
+    resp = srv.HandleJsonRpc(JsonRpcRequest(7, "fs.stat", "{\"path\":\"does-not-exist.txt\"}"));
     result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     assert(!cJSON_IsTrue(cJSON_GetObjectItem(result, "exists")));
@@ -182,7 +182,7 @@ void test_redactor_server_fs()
   {
     cJSON *root_json = nullptr;
     int code = 0;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(8, "fs.bogusMethod"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(8, "fs.bogusMethod"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
     assert(code == -32601);
@@ -228,7 +228,7 @@ void test_redactor_server_git()
   // 1. git.status shows the new file as untracked
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "git.status"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(1, "git.status"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     cJSON *files = cJSON_GetObjectItem(result, "files");
@@ -242,13 +242,13 @@ void test_redactor_server_git()
   // 2. git.stage, then commit
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "git.stage", "{\"path\":\"tracked.txt\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(2, "git.stage", "{\"path\":\"tracked.txt\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
     cJSON_Delete(root_json);
 
     root_json = nullptr;
-    resp = srv.HandleJsonRpc(JsonRpc(3, "git.commit", "{\"message\":\"first commit\"}"));
+    resp = srv.HandleJsonRpc(JsonRpcRequest(3, "git.commit", "{\"message\":\"first commit\"}"));
     result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
     cJSON_Delete(root_json);
@@ -257,7 +257,7 @@ void test_redactor_server_git()
   // 3. git.commits reflects the commit just made
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(4, "git.commits", "{\"maxCount\":5}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(4, "git.commits", "{\"maxCount\":5}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     cJSON *commits = cJSON_GetObjectItem(result, "commits");
@@ -270,7 +270,7 @@ void test_redactor_server_git()
   std::ofstream(repo / "tracked.txt", std::ios::binary) << "one\ntwo\n";
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "git.diff", "{\"path\":\"tracked.txt\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(5, "git.diff", "{\"path\":\"tracked.txt\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     std::string diff = cJSON_GetObjectItem(result, "diff")->valuestring;
@@ -281,13 +281,13 @@ void test_redactor_server_git()
   // 5. git.stage then git.unstage round-trips cleanly
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(6, "git.stage", "{\"path\":\"tracked.txt\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(6, "git.stage", "{\"path\":\"tracked.txt\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
     cJSON_Delete(root_json);
 
     root_json = nullptr;
-    resp = srv.HandleJsonRpc(JsonRpc(7, "git.unstage", "{\"path\":\"tracked.txt\"}"));
+    resp = srv.HandleJsonRpc(JsonRpcRequest(7, "git.unstage", "{\"path\":\"tracked.txt\"}"));
     result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
     cJSON_Delete(root_json);
@@ -303,7 +303,7 @@ void test_redactor_server_git()
 
     cJSON *root_json = nullptr;
     int code = 0;
-    std::string resp = plain_srv.HandleJsonRpc(JsonRpc(8, "git.status"));
+    std::string resp = plain_srv.HandleJsonRpc(JsonRpcRequest(8, "git.status"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
     assert(code == -32003);
@@ -330,7 +330,7 @@ void test_redactor_server_lsp_errors()
   {
     cJSON *root_json = nullptr;
     int code = 0;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "lsp.open", "{\"path\":\"notes.zzz\",\"content\":\"x\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(1, "lsp.open", "{\"path\":\"notes.zzz\",\"content\":\"x\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
     assert(code == -32005);
@@ -342,7 +342,7 @@ void test_redactor_server_lsp_errors()
   {
     cJSON *root_json = nullptr;
     int code = 0;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "lsp.open", "{\"path\":\"../escaped.cpp\",\"content\":\"x\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(2, "lsp.open", "{\"path\":\"../escaped.cpp\",\"content\":\"x\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
     assert(code == -32001);
@@ -355,7 +355,7 @@ void test_redactor_server_lsp_errors()
                              "lsp.complete", "lsp.hover", "lsp.definition", "lsp.rename"}) {
     cJSON *root_json = nullptr;
     int code = 0;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(3, method,
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(3, method,
       "{\"sessionId\":\"does-not-exist\",\"line\":0,\"column\":0,\"newName\":\"x\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
@@ -367,7 +367,7 @@ void test_redactor_server_lsp_errors()
   {
     cJSON *root_json = nullptr;
     int code = 0;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(4, "lsp.open", "{}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(4, "lsp.open", "{}"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
     assert(code == -32602);
@@ -430,7 +430,7 @@ void test_redactor_server_lsp_session_lifecycle()
   {
     cJSON *root_json = nullptr;
     std::string resp = srv.HandleJsonRpc(
-      JsonRpc(1, "lsp.attach", "{\"sessionId\":\"" + session_id + "\"}"), "conn-B");
+      JsonRpcRequest(1, "lsp.attach", "{\"sessionId\":\"" + session_id + "\"}"), "conn-B");
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     assert(cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
@@ -503,7 +503,7 @@ void test_redactor_server_lsp_with_clangd()
   {
     cJSON *root_json = nullptr;
     std::string resp = srv.HandleJsonRpc(
-      JsonRpc(1, "lsp.open", "{\"path\":\"main.cpp\",\"content\":\"" + broken_source.substr(0, broken_source.size() - 1) + "\\n\"}"),
+      JsonRpcRequest(1, "lsp.open", "{\"path\":\"main.cpp\",\"content\":\"" + broken_source.substr(0, broken_source.size() - 1) + "\\n\"}"),
       "conn-clangd");
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
@@ -520,7 +520,7 @@ void test_redactor_server_lsp_with_clangd()
     srv.PumpSessions();
 
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "lsp.diagnostics", "{\"sessionId\":\"" + session_id + "\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(2, "lsp.diagnostics", "{\"sessionId\":\"" + session_id + "\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     cJSON *diags = cJSON_GetObjectItem(result, "diagnostics");
@@ -542,7 +542,7 @@ void test_redactor_server_lsp_with_clangd()
   // the wait hanging to the timeout.
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(4, "lsp.hover", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":0}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(4, "lsp.hover", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":0}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     assert(cJSON_HasObjectItem(result, "text"));
@@ -550,7 +550,7 @@ void test_redactor_server_lsp_with_clangd()
   }
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "lsp.complete", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":4}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(5, "lsp.complete", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":4}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     cJSON *items = cJSON_GetObjectItem(result, "items");
@@ -559,7 +559,7 @@ void test_redactor_server_lsp_with_clangd()
   }
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(6, "lsp.definition", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":4}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(6, "lsp.definition", "{\"sessionId\":\"" + session_id + "\",\"line\":0,\"column\":4}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr); // available:false/null "path" is a fine outcome here; a timeout error is not
     cJSON_Delete(root_json);
@@ -576,7 +576,7 @@ void test_redactor_server_lsp_with_clangd()
   {
     cJSON *root_json = nullptr;
     std::string resp = srv.HandleJsonRpc(
-      JsonRpc(7, "lsp.open", "{\"path\":\"main.cpp\",\"content\":\"" + broken_source.substr(0, broken_source.size() - 1) + "\\n\"}"),
+      JsonRpcRequest(7, "lsp.open", "{\"path\":\"main.cpp\",\"content\":\"" + broken_source.substr(0, broken_source.size() - 1) + "\\n\"}"),
       "conn-clangd-2");
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
@@ -590,14 +590,14 @@ void test_redactor_server_lsp_with_clangd()
 
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(8, "lsp.close", "{\"sessionId\":\"" + session_id_2 + "\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(8, "lsp.close", "{\"sessionId\":\"" + session_id_2 + "\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
     cJSON_Delete(root_json);
   }
 
   cJSON *root_json = nullptr;
-  std::string resp = srv.HandleJsonRpc(JsonRpc(9, "lsp.close", "{\"sessionId\":\"" + session_id + "\"}"));
+  std::string resp = srv.HandleJsonRpc(JsonRpcRequest(9, "lsp.close", "{\"sessionId\":\"" + session_id + "\"}"));
   cJSON *result = ParseResultOrError(resp, &root_json);
   assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
   cJSON_Delete(root_json);
@@ -631,7 +631,7 @@ void test_redactor_server_dap_errors()
   {
     cJSON *root_json = nullptr;
     int code = 0;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "dap.start", "{}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(1, "dap.start", "{}"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
     assert(code == -32602);
@@ -642,7 +642,7 @@ void test_redactor_server_dap_errors()
   {
     cJSON *root_json = nullptr;
     int code = 0;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(2, "dap.start", "{\"path\":\"../escaped.cpp\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(2, "dap.start", "{\"path\":\"../escaped.cpp\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
     assert(code == -32001);
@@ -661,14 +661,14 @@ void test_redactor_server_dap_errors()
   // that it fails synchronously.
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(3, "dap.start", "{\"path\":\"main.cpp\",\"cppDebugTarget\":\"main.cpp\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(3, "dap.start", "{\"path\":\"main.cpp\",\"cppDebugTarget\":\"main.cpp\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     std::string session_id = cJSON_GetObjectItem(result, "sessionId")->valuestring;
     cJSON_Delete(root_json);
 
     root_json = nullptr;
-    resp = srv.HandleJsonRpc(JsonRpc(3, "dap.stop", "{\"sessionId\":\"" + session_id + "\"}"));
+    resp = srv.HandleJsonRpc(JsonRpcRequest(3, "dap.stop", "{\"sessionId\":\"" + session_id + "\"}"));
     result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
     cJSON_Delete(root_json);
@@ -683,7 +683,7 @@ void test_redactor_server_dap_errors()
     int code = 0;
     std::string params = std::string("{\"sessionId\":\"does-not-exist\",\"path\":\"main.cpp\",\"line\":1,")
       + "\"expression\":\"1\"}";
-    std::string resp = srv.HandleJsonRpc(JsonRpc(4, method, params));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(4, method, params));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
     assert(code == -32006);
@@ -716,7 +716,7 @@ void test_redactor_server_dap_session_lifecycle()
   {
     cJSON *root_json = nullptr;
     std::string resp = srv.HandleJsonRpc(
-      JsonRpc(1, "dap.attach", "{\"sessionId\":\"" + session_id + "\"}"), "conn-B");
+      JsonRpcRequest(1, "dap.attach", "{\"sessionId\":\"" + session_id + "\"}"), "conn-B");
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     assert(cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
@@ -746,7 +746,7 @@ void test_redactor_server_term_dispatch()
   std::string session_id;
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(1, "term.start", "{\"cols\":80,\"rows\":24}"), "conn-A");
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(1, "term.start", "{\"cols\":80,\"rows\":24}"), "conn-A");
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr);
     session_id = cJSON_GetObjectItem(result, "sessionId")->valuestring;
@@ -763,7 +763,7 @@ void test_redactor_server_term_dispatch()
   {
     cJSON *root_json = nullptr;
     std::string resp = srv.HandleJsonRpc(
-      JsonRpc(2, "term.write", "{\"sessionId\":\"" + session_id + "\",\"dataBase64\":\"" + b64 + "\"}"));
+      JsonRpcRequest(2, "term.write", "{\"sessionId\":\"" + session_id + "\",\"dataBase64\":\"" + b64 + "\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
     cJSON_Delete(root_json);
@@ -785,7 +785,7 @@ void test_redactor_server_term_dispatch()
   {
     cJSON *root_json = nullptr;
     std::string resp = srv.HandleJsonRpc(
-      JsonRpc(3, "term.resize", "{\"sessionId\":\"" + session_id + "\",\"cols\":100,\"rows\":30}"));
+      JsonRpcRequest(3, "term.resize", "{\"sessionId\":\"" + session_id + "\",\"cols\":100,\"rows\":30}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
     cJSON_Delete(root_json);
@@ -794,7 +794,7 @@ void test_redactor_server_term_dispatch()
     cJSON *root_json = nullptr;
     int code = 0;
     std::string resp = srv.HandleJsonRpc(
-      JsonRpc(4, method, "{\"sessionId\":\"does-not-exist\",\"cols\":10,\"rows\":10}"));
+      JsonRpcRequest(4, method, "{\"sessionId\":\"does-not-exist\",\"cols\":10,\"rows\":10}"));
     cJSON *result = ParseResultOrError(resp, &root_json, &code);
     assert(result == nullptr);
     assert(code == -32006);
@@ -803,7 +803,7 @@ void test_redactor_server_term_dispatch()
 
   {
     cJSON *root_json = nullptr;
-    std::string resp = srv.HandleJsonRpc(JsonRpc(5, "term.stop", "{\"sessionId\":\"" + session_id + "\"}"));
+    std::string resp = srv.HandleJsonRpc(JsonRpcRequest(5, "term.stop", "{\"sessionId\":\"" + session_id + "\"}"));
     cJSON *result = ParseResultOrError(resp, &root_json);
     assert(result != nullptr && cJSON_IsTrue(cJSON_GetObjectItem(result, "success")));
     cJSON_Delete(root_json);

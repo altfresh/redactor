@@ -17,8 +17,8 @@ TreeSitterState::~TreeSitterState()
 
 // --- TreeSitterExtension ---
 
-TreeSitterExtension::TreeSitterExtension(TreeSitter::Language lang, bool markdown)
-  : lang(lang), markdown(markdown) {}
+TreeSitterExtension::TreeSitterExtension(TreeSitter::Language language, bool is_markdown)
+  : lang(language), markdown(is_markdown) {}
 
 auto TreeSitterExtension::CreateState(DocumentInfo &/*doc*/) -> std::unique_ptr<ExtensionState>
 {

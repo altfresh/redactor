@@ -595,8 +595,8 @@ void _EdSwapLines(Editor &editor, I32 lineA, I32 lineB) {
 }
 
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, ExtensionRegistry &ext_registry)
-  : lsp_service(lsp), hl(hl), res(res)
+Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resources, ExtensionRegistry &ext_registry)
+  : lsp_service(lsp), hl(highlights), res(resources)
 {
   this->completions_debounce = std::chrono::system_clock::now();
   this->cursor_a = {};
@@ -620,8 +620,8 @@ Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, Extensio
   }
 }
 
-Editor::Editor(LspService &lsp, HighlightScopes &hl, ResourcePack &res, ExtensionRegistry &ext_registry, std::string_view filename, std::optional<std::string_view> contents)
-  : Editor(lsp, hl, res, ext_registry)
+Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resources, ExtensionRegistry &ext_registry, std::string_view filename, std::optional<std::string_view> contents)
+  : Editor(lsp, highlights, resources, ext_registry)
 {
   this->file_target.is_file = true;
   this->file_target.filename = filename;

@@ -1174,12 +1174,12 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     size_t shown = Math::Min(this->sessions_shown, agent.sessions.size());
     for (size_t i = 0; i < shown; i++) {
       const AcpSessionInfo &session = agent.sessions[i];
-      std::string name = session.title.empty() ? "Untitled" : session.title;
+      std::string title = session.title.empty() ? "Untitled" : session.title;
       std::string when = _AgentTimeAgo(session.updated_at);
       if (!when.empty()) when = "  \xC2\xB7  " + when; // ·
       // Shorten the title, not the time after it.
       F32 when_w = _AgentElementWidth(*this, ui, MD_PLAIN, when);
-      picker_names.push_back(_AgentTruncate(ui, "font.ui", name, width - 24 - when_w) + when);
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", title, width - 24 - when_w) + when);
       if (session.id == agent.session_id) picker_current = (int)i;
     }
     // Not choices: shown so the list doesn't just flash shut.

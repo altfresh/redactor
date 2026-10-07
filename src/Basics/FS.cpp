@@ -80,7 +80,7 @@ auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>
   fclose(file);
   result.resize(read);
 
-  return std::move(result);
+  return result;
 }
 
 auto ReadRawFileString(std::string_view path) -> std::optional<std::string>
@@ -108,7 +108,7 @@ auto ReadRawFileString(std::string_view path) -> std::optional<std::string>
   fclose(file);
   result.resize(read);
 
-  return std::move(result);
+  return result;
 }
 
 bool WriteRawFile(std::string_view path, std::span<U8> span)

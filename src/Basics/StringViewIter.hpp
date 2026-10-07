@@ -8,8 +8,8 @@ struct StringViewIter
   std::string_view str;
   UZ index;
 
-  StringViewIter(std::string_view str)
-    : str(str)
+  StringViewIter(std::string_view s)
+    : str(s)
     , index(0)
   {}
 

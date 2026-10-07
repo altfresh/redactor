@@ -3,10 +3,10 @@
 #include "Basics/Mem.hpp"
 #include <cstdlib>
 
-ScratchArena::ScratchArena(UZ size)
+ScratchArena::ScratchArena(UZ capacity)
 {
-  this->data = (U8*)malloc(size);
-  this->size = size;
+  this->data = (U8*)malloc(capacity);
+  this->size = capacity;
   this->used = 0;
 }
 

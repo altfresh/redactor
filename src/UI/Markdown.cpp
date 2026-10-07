@@ -202,7 +202,7 @@ int _MdEnterBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
   return 0;
 }
 
-int _MdLeaveBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
+int _MdLeaveBlock(MD_BLOCKTYPE type, void */*detail*/, void *userdata)
 {
   MdParser &p = *(MdParser *)userdata;
   switch (type) {
@@ -270,7 +270,7 @@ int _MdEnterSpan(MD_SPANTYPE type, void *detail, void *userdata)
   return 0;
 }
 
-int _MdLeaveSpan(MD_SPANTYPE type, void *detail, void *userdata)
+int _MdLeaveSpan(MD_SPANTYPE type, void */*detail*/, void *userdata)
 {
   MdParser &p = *(MdParser *)userdata;
   switch (type) {
@@ -401,8 +401,8 @@ struct MdFlow
   size_t keep = 0; // segments not to merge into (the marker)
   bool has_text = false;
 
-  MdFlow(std::vector<MdLine> &out, const MdMeasure &measure, const MdLine &proto, F32 avail)
-    : out(out), measure(measure), proto(proto), line(proto), avail(avail) {}
+  MdFlow(std::vector<MdLine> &lines_out, const MdMeasure &measure_fn, const MdLine &line_proto, F32 width)
+    : out(lines_out), measure(measure_fn), proto(line_proto), line(line_proto), avail(width) {}
 
   auto Marker(const std::string &marker, U8 style) -> void
   {

@@ -36,7 +36,7 @@ struct ProfileStat
   double min_us = 0.0;
   double max_us = 0.0;
   double avg_us = 0.0;
-  std::chrono::system_clock::time_point last_timestamp;
+  std::chrono::system_clock::time_point last_timestamp = {};
 };
 
 struct LogContext

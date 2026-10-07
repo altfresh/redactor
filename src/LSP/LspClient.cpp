@@ -783,7 +783,7 @@ static std::optional<LspDefinitionResult> _ParseLocationTarget(cJSON *result)
   def.line = line_item->valueint;
   def.column = col_item->valueint;
   def.available = true;
-  _LSPAt().Info("LSP location resolved: %s:%lld:%lld", def.path.c_str(), def.line, def.column);
+  _LSPAt().Info("LSP location resolved: %s:%lld:%lld", def.path.c_str(), (long long)def.line, (long long)def.column);
   return def;
 }
 
@@ -1336,9 +1336,9 @@ auto LspClient::SendReqCodeAction(const LspClientMsgReqCodeAction &msg, const vo
       // The diagnostics on those lines: servers offer the fixes for the
       // diagnostics named here (clangd offers none otherwise).
       writer.Key("diagnostics").BeginArray();
-        auto diagnostics = this->diagnostics_by_uri.find(NormalizePath(msg.text_document_uri));
-        if (diagnostics != this->diagnostics_by_uri.end()) {
-          for (const LspDiagnostic &diagnostic : diagnostics->second) {
+        auto file_diagnostics = this->diagnostics_by_uri.find(NormalizePath(msg.text_document_uri));
+        if (file_diagnostics != this->diagnostics_by_uri.end()) {
+          for (const LspDiagnostic &diagnostic : file_diagnostics->second) {
             if (!diagnostic.json.empty() && (I64)diagnostic.line_start <= msg.end_line &&
                 (I64)diagnostic.line_end >= msg.start_line) {
               writer.Raw(diagnostic.json);
@@ -1465,8 +1465,8 @@ auto LspClient::SendReqExecuteCommand(const LspCommand &command) -> UZ
   return this->Request("workspace/executeCommand", "", nullptr, writer, [](cJSON *) {});
 }
 
-LspClient::LspClient(const std::vector<std::string> &args, const std::string &root)
-  : json_rpc(args, JsonRpcFraming::CONTENT_LENGTH, root), root(root)
+LspClient::LspClient(const std::vector<std::string> &args, const std::string &root_dir)
+  : json_rpc(args, JsonRpcFraming::CONTENT_LENGTH, root_dir), root(root_dir)
 {
   _LSPAt().Info("LSP: Initializing LSP client");
 

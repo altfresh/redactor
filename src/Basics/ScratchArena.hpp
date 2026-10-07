@@ -8,7 +8,7 @@ struct ScratchArena
   UZ size;
   UZ used;
 
-  ScratchArena(UZ size);
+  ScratchArena(UZ capacity);
   ~ScratchArena();
 
   ScratchArena(const ScratchArena&) = delete;

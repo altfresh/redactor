@@ -461,8 +461,8 @@ static std::optional<std::string> _TS_ReadBundledFile(std::string_view path)
 // not without limit.
 static constexpr int MAX_INJECTION_DEPTH = 2;
 
-TreeSitter::TreeSitter(Language lang, int injection_depth)
-  : injection_depth(injection_depth)
+TreeSitter::TreeSitter(Language lang, int depth)
+  : injection_depth(depth)
 {
   trace_log("Init treesitter");
 

@@ -1,6 +1,6 @@
 #include "ContextMenu.hpp"
 
-ContextMenu::ContextMenu(UiBuilder& ui) : ui(ui)
+ContextMenu::ContextMenu(UiBuilder& builder) : ui(builder)
 {
   ui.BeginColumn();
   ui.SetID("context_menu");

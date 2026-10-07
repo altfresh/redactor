@@ -5,7 +5,7 @@
 #include <string>
 
 // Every character 10 wide (counting UTF-8 characters, not bytes).
-static F32 _MdMeasure(U8 style, std::string_view text)
+static F32 _MdMeasure(U8 /*style*/, std::string_view text)
 {
   F32 chars = 0;
   for (char c : text) chars += ((U8)c & 0xC0) != 0x80;

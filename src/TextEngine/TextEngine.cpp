@@ -957,7 +957,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       switch (line.style) {
       case TextLine::Style::ADDED:   gfx.AddRect(0x00FF0033, line_rect); break;
       case TextLine::Style::REMOVED: gfx.AddRect(0xFF000033, line_rect); break;
-      case TextLine::Style::FILE:    gfx.AddRect(0x0055FF33, line_rect); break;
+      case TextLine::Style::FILE_HEADER: gfx.AddRect(0x0055FF33, line_rect); break;
       default: break;
       }
 
@@ -1003,7 +1003,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         switch (line.style) {
         case TextLine::Style::ADDED:   gfx.AddRect(0x00FF0033, line_rect); break;
         case TextLine::Style::REMOVED: gfx.AddRect(0xFF000033, line_rect); break;
-        case TextLine::Style::FILE:    gfx.AddRect(0x0055FF33, line_rect); break;
+        case TextLine::Style::FILE_HEADER: gfx.AddRect(0x0055FF33, line_rect); break;
         default: break;
         }
       }
