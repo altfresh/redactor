@@ -384,6 +384,43 @@ void test_layout_fixed_height_scroll()
 }
 REGISTER_TEST(test_layout_fixed_height_scroll);
 
+// Hover goes to the smallest interactive element under the mouse (a button
+// over the panel it sits in); a click focuses and presses what's hovered,
+// and letting go releases it. Mouse and element rects share pixel space.
+void test_focus_hover_and_click()
+{
+  FocusManager focus = FocusManager::Create();
+  Rect clip = {0, 0, 1000, 1000};
+  U64 panel = 1, button = 2, overlay = 3;
+  focus.AddElement(panel, {0, 0, 400, 400}, clip);
+  focus.AddElement(button, {50, 50, 100, 40}, clip);
+  focus.AddElement(overlay, {60, 60, 10, 10}, clip);
+  focus.SetInteractive(overlay, false); // drawn on top, but not for the mouse
+
+  focus.EventMouseMove(65, 65);
+  assert(focus.mouse_x == 65 && focus.mouse_y == 65);
+  assert(focus.IsHovered(button)); // not the panel around it, nor the overlay
+  focus.EventMouseMove(300, 300);
+  assert(focus.IsHovered(panel));
+  focus.EventMouseMove(700, 700);
+  assert(focus.hovered_element_hash == 0);
+
+  focus.EventMouseMove(100, 70);
+  focus.EventMouseDown(2);
+  assert(focus.IsClicked(button) && focus.IsPressed(button) && focus.IsFocused(button));
+  assert(focus.click_count == 2 && focus.mouse_down);
+  focus.EventMouseUp();
+  assert(!focus.IsPressed(button) && focus.IsFocused(button));
+
+  // Clipped: only the visible part of an element is under the mouse.
+  focus.AddElement(4, {900, 900, 200, 200}, {0, 0, 950, 950});
+  focus.EventMouseMove(940, 940);
+  assert(focus.IsHovered(4));
+  focus.EventMouseMove(990, 990);
+  assert(!focus.IsHovered(4));
+}
+REGISTER_TEST(test_focus_hover_and_click);
+
 // A page in a hidden tab isn't drawn, so its focus element goes after a few
 // frames; marked keep_scroll, it comes back scrolled where it was. Others
 // (a popup reopened on new content) start at the top.
