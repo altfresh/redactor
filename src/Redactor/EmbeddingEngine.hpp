@@ -2,7 +2,7 @@
 
 #include <string>
 #include <vector>
-#include <memory>
+#include "Basics/Box.hpp"
 #include <mutex>
 #include "WordPieceTokenizer.hpp"
 
@@ -31,8 +31,8 @@ private:
   WordPieceTokenizer tokenizer;
 
 #if defined(REDACTOR_HAS_ONNX)
-  std::unique_ptr<Ort::Env> env;
-  std::unique_ptr<Ort::Session> session;
-  std::unique_ptr<Ort::MemoryInfo> mem_info;
+  Box<Ort::Env> env;
+  Box<Ort::Session> session;
+  Box<Ort::MemoryInfo> mem_info;
 #endif
 };

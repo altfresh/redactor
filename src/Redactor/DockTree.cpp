@@ -2,7 +2,7 @@
 
 DockTree::DockTree()
 {
-  root = std::make_unique<DockNode>();
+  root = Box<DockNode>::Make();
   root->id = next_id++;
   root->split = DockSplitDirection::NONE;
   active_leaf_id = root->id;
@@ -71,11 +71,11 @@ bool DockTree::Split(uint64_t leaf_id, DockSplitDirection direction, float ratio
   target->split = direction;
   target->ratio = std::clamp(ratio, 0.1f, 0.9f);
 
-  auto child1 = std::make_unique<DockNode>();
+  auto child1 = Box<DockNode>::Make();
   child1->id = next_id++;
   child1->split = DockSplitDirection::NONE;
   
-  auto child2 = std::make_unique<DockNode>();
+  auto child2 = Box<DockNode>::Make();
   child2->id = next_id++;
   child2->split = DockSplitDirection::NONE;
   
@@ -108,13 +108,13 @@ bool DockTree::CloseLeaf(uint64_t leaf_id)
   return RemoveLeafRecursive(root, leaf_id);
 }
 
-bool DockTree::RemoveLeafRecursive(std::unique_ptr<DockNode> &node, uint64_t leaf_id)
+bool DockTree::RemoveLeafRecursive(Box<DockNode> &node, uint64_t leaf_id)
 {
   if (!node || node->IsLeaf()) return false;
 
   if (node->first && node->first->id == leaf_id) {
     // Replace node with node->second
-    std::unique_ptr<DockNode> survivor = std::move(node->second);
+    Box<DockNode> survivor = std::move(node->second);
     node = std::move(survivor);
     auto leaves = GetAllLeaves();
     if (!leaves.empty()) active_leaf_id = leaves[0]->id;
@@ -123,7 +123,7 @@ bool DockTree::RemoveLeafRecursive(std::unique_ptr<DockNode> &node, uint64_t lea
 
   if (node->second && node->second->id == leaf_id) {
     // Replace node with node->first
-    std::unique_ptr<DockNode> survivor = std::move(node->first);
+    Box<DockNode> survivor = std::move(node->first);
     node = std::move(survivor);
     auto leaves = GetAllLeaves();
     if (!leaves.empty()) active_leaf_id = leaves[0]->id;

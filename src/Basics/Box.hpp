@@ -60,7 +60,12 @@ struct Box {
   static Box<T> Make(Args&&... args) {
     T* mem = (T*)malloc(sizeof(T));
     if (!mem) return Box<T>(); 
-    new (mem) T(std::forward<Args>(args)...);
+    try {
+      new (mem) T(std::forward<Args>(args)...);
+    } catch (...) {
+      free(mem); // nothing was constructed, so there's nothing to destroy
+      throw;
+    }
     return Box<T>(mem);
   }
 

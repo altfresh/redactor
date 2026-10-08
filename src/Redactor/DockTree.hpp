@@ -2,8 +2,8 @@
 
 #include "Basics/Types.hpp"
 #include "Gfx/Graphics.hpp"
+#include "Basics/Box.hpp"
 #include <vector>
-#include <memory>
 #include <string>
 #include <algorithm>
 #include <optional>
@@ -19,8 +19,8 @@ struct DockNode {
   DockSplitDirection split = DockSplitDirection::NONE;
   float ratio = 0.5f; // Split ratio [0.1, 0.9]
 
-  std::unique_ptr<DockNode> first;
-  std::unique_ptr<DockNode> second;
+  Box<DockNode> first;
+  Box<DockNode> second;
 
   int editor_index = -1; // Currently active editor index in this leaf (-1 = empty/home)
 
@@ -33,7 +33,7 @@ struct DockNode {
 
 class DockTree {
 public:
-  std::unique_ptr<DockNode> root;
+  Box<DockNode> root;
   uint64_t active_leaf_id = 1;
   uint64_t next_id = 1;
 
@@ -87,6 +87,6 @@ private:
   DockNode *FindNodeRecursive(DockNode *current, uint64_t node_id);
   void LayoutRecursive(DockNode *node, Rect rect);
   void CollectLeavesRecursive(DockNode *node, std::vector<DockNode *> &leaves);
-  bool RemoveLeafRecursive(std::unique_ptr<DockNode> &node, uint64_t leaf_id);
+  bool RemoveLeafRecursive(Box<DockNode> &node, uint64_t leaf_id);
   void FindDividerRecursive(const DockNode *node, float x, float y, float tol, std::optional<DividerHit> &out) const;
 };

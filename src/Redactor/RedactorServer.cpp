@@ -4,6 +4,7 @@
 #include "Basics/Base64.hpp"
 #include "Redactor/GitService.hpp"
 #include "LSP/LspClient.hpp"
+#include "Basics/RefCnt.hpp"
 #include "DAP/DapClient.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
@@ -978,8 +979,8 @@ cJSON *RedactorServer::DapEvaluate(cJSON *params, cJSON *&error_out)
   // mtx (PumpSessions holds it for the Update() call that invokes the
   // callback; the poll loop below re-acquires it each check) — that's
   // what makes plain bool/string safe here instead of atomics.
-  auto done = std::make_shared<bool>(false);
-  auto eval_result = std::make_shared<std::string>();
+  RefCnt<bool> done = RefCnt<bool>::Make(false);
+  RefCnt<std::string> eval_result = RefCnt<std::string>::Make();
 
   {
     std::lock_guard<std::mutex> lock(mtx);

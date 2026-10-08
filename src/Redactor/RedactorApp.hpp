@@ -42,7 +42,7 @@ struct RedactorApp
   ExtensionRegistry ext_registry;
   CommandRegistry commands;
   EditorController editor_controller;
-  LspService *lsp_service = nullptr;
+  Box<LspService> lsp_service;
   // Before job_pool: a scan still running when the app closes writes to it
   // until the pool's workers are joined.
   FontCatalog font_catalog;

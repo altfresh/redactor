@@ -88,6 +88,32 @@ void test_box_upcast()
 }
 REGISTER_TEST(test_box_upcast);
 
+struct TestThrowsOnConstruction {
+  explicit TestThrowsOnConstruction(int) { throw 42; }
+};
+
+// A constructor that throws gets its memory back: Make frees it before passing the
+// exception on (ASan's leak check catches it otherwise).
+void test_box_and_refcnt_make_when_the_constructor_throws()
+{
+  bool caught = false;
+  try {
+    Box<TestThrowsOnConstruction> b = Box<TestThrowsOnConstruction>::Make(1);
+  } catch (int) {
+    caught = true;
+  }
+  assert(caught);
+
+  caught = false;
+  try {
+    RefCnt<TestThrowsOnConstruction> r = RefCnt<TestThrowsOnConstruction>::Make(1);
+  } catch (int) {
+    caught = true;
+  }
+  assert(caught);
+}
+REGISTER_TEST(test_box_and_refcnt_make_when_the_constructor_throws);
+
 void test_refcnt()
 {
   refcnt_destructor_count = 0;

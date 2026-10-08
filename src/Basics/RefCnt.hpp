@@ -75,7 +75,12 @@ struct RefCnt {
   static RefCnt<T> Make(Args&&... args) {
     ControlBlock* mem = (ControlBlock*)malloc(sizeof(ControlBlock));
     if (!mem) return RefCnt<T>();
-    new (mem) ControlBlock(std::forward<Args>(args)...);
+    try {
+      new (mem) ControlBlock(std::forward<Args>(args)...);
+    } catch (...) {
+      free(mem); // nothing was constructed, so there's nothing to destroy
+      throw;
+    }
     RefCnt<T> rc;
     rc.cb = mem;
     return rc;
