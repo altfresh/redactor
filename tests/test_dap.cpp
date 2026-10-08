@@ -280,3 +280,22 @@ void test_dap_debug_console_and_hover_inspection()
 REGISTER_TEST(test_dap_debug_console_and_hover_inspection);
 
 
+
+// Stop() joins the I/O thread even when the adapter never started (it isn't installed,
+// or the client is stopped while the thread is still launching it). Otherwise the
+// thread outlives the client and writes to its freed is_alive.
+void test_dap_client_stop_joins_thread_that_never_started()
+{
+  for (int i = 0; i < 5; i++) {
+    DapClient client({"/nonexistent/redactor-test-debug-adapter"});
+    assert(client.Start());
+    client.Stop();
+    assert(client.io_thread == nullptr);
+    assert(!client.is_alive.load());
+  }
+  {
+    DapClient client({"/nonexistent/redactor-test-debug-adapter"});
+    assert(client.Start());
+  }  // the destructor stops it
+}
+REGISTER_TEST(test_dap_client_stop_joins_thread_that_never_started);
