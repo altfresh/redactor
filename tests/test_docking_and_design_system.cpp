@@ -7,7 +7,7 @@
 void test_dock_tree_single_leaf()
 {
   DockTree tree;
-  assert(tree.root != nullptr);
+  assert(tree.root);
   assert(tree.root->IsLeaf());
   assert(tree.LeafCount() == 1);
   assert(tree.active_leaf_id == 1);

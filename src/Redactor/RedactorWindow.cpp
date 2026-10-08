@@ -165,11 +165,11 @@ static void OpenFileCallback(void *userdata, const char *const *filelist, int /*
 
 static void SaveFileCallback(void *userdata, const char *const *filelist, int /*filter*/)
 {
-  SaveFileContext *ctx = (SaveFileContext*)userdata;
+  // SDL calls this once per dialog, cancelled or not: take the context back.
+  Box<SaveFileContext> ctx((SaveFileContext*)userdata);
   if (!ctx) return;
 
   if (!filelist || !filelist[0]) {
-    delete ctx;
     return;
   }
 
@@ -177,7 +177,6 @@ static void SaveFileCallback(void *userdata, const char *const *filelist, int /*
   ctx->cmd_buf.PutCmd("editor:save");
   ctx->cmd_buf.PutInt(ctx->tab_id);
   ctx->cmd_buf.PutStr(fname);
-  delete ctx;
 }
 
 // Find the first dirty tab in this window, or -1 if none
@@ -227,7 +226,7 @@ static void SaveFileDialog(RedactorWindow &window)
 #ifndef REDACTOR_WEB
   DockNode *leaf = window.dock.GetActiveLeaf();
   IZ tab_id = (leaf && leaf->editor_index >= 0) ? leaf->editor_index : -1;
-  auto ctx = new SaveFileContext{tab_id, window.cmd_buf};
+  SaveFileContext *ctx = Box<SaveFileContext>::Make(tab_id, window.cmd_buf).Release();
   SDL_ShowSaveFileDialog(SaveFileCallback, ctx, window.sdl_window, NULL, 0, NULL);
 #endif
 }

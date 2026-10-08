@@ -122,13 +122,13 @@ bool EmbeddingEngine::Init(const std::string &model_path, const std::string &voc
   }
 
   try {
-    env = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "RedactorEmbedding");
+    env = Box<Ort::Env>::Make(ORT_LOGGING_LEVEL_WARNING, "RedactorEmbedding");
     Ort::SessionOptions session_options;
     session_options.SetIntraOpNumThreads(2);
     session_options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 
-    session = std::make_unique<Ort::Session>(*env, resolved_model.c_str(), session_options);
-    mem_info = std::make_unique<Ort::MemoryInfo>(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault));
+    session = Box<Ort::Session>::Make(*env, resolved_model.c_str(), session_options);
+    mem_info = Box<Ort::MemoryInfo>::Make(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault));
 
     ml_active = true;
     Doctor::LogInfo("EmbeddingEngine: Initialized ONNX model from %s (vocab: %zu tokens, dim: 384)",

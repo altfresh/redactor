@@ -81,7 +81,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->hl = HighlightScopes(this->config.GetHighlightScopes());
 
   // Initialize LSP service
-  this->lsp_service = new LspService(LspLaunches(this->config.lsp));
+  this->lsp_service = Box<LspService>::Make(LspLaunches(this->config.lsp));
   this->lsp_service->format_on_save = this->config.editor.format_on_save;
   // Edits servers make when running a command (a code action's).
   this->lsp_service->apply_edit = [this](const LspWorkspaceEdit &edit) {
@@ -168,7 +168,7 @@ RedactorApp::~RedactorApp()
   this->windows.clear();
 
   // Clean up LSP service (safe — no editors reference it anymore)
-  delete this->lsp_service;
+  this->lsp_service = Box<LspService>();
 
   // Quit SDL subsystems
   TTF_Quit();

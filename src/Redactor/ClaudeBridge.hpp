@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include "Basics/Box.hpp"
 #include <mutex>
 #include <functional>
 #include <optional>
@@ -51,7 +52,7 @@ struct ClaudeBridge {
   ClaudeBridgeDelegates delegates;
 
 #if !defined(REDACTOR_WEB)
-  std::unique_ptr<ix::WebSocketServer> server;
+  Box<ix::WebSocketServer> server;
   std::weak_ptr<ix::WebSocket> active_client;
 #endif
   mutable std::mutex mtx;

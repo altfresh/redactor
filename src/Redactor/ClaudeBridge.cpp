@@ -65,11 +65,11 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
 
 #if !defined(REDACTOR_WEB)
   int listen_port = (explicit_port > 0) ? explicit_port : ix::getFreePort();
-  server = std::make_unique<ix::WebSocketServer>(listen_port, "127.0.0.1");
+  server = Box<ix::WebSocketServer>::Make(listen_port, "127.0.0.1");
   auto res = server->listen();
   if (!res.first) {
     Doctor::LogError("ClaudeBridge: Failed to listen on 127.0.0.1:%d: %s", listen_port, res.second.c_str());
-    server.reset();
+    server = Box<ix::WebSocketServer>();
     return false;
   }
 
@@ -184,7 +184,7 @@ void ClaudeBridge::Stop() {
   active_client.reset();
   if (server) {
     server->stop();
-    server.reset();
+    server = Box<ix::WebSocketServer>();
   }
 #endif
   has_last_selection = false;
