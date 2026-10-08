@@ -1787,7 +1787,7 @@ void Editor::RefreshGitBaseline()
 
 void Editor::UpdateGutterDiff()
 {
-  if (this->is_diff || this->is_home || this->is_settings || this->is_keybindings) {
+  if (this->is_diff || this->IsSpecialTab()) {
     this->gutter_diffs.clear();
     return;
   }

@@ -992,7 +992,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         ? leaf->editor_index
         : (leaf == active_leaf && active_leaf->editor_index >= 0 ? active_leaf->editor_index : -1);
       Editor *editor = leaf ? window.app->editor_controller.GetEditorAt(ei) : nullptr;
-      if (editor && !editor->is_home && !editor->is_settings && !editor->is_keybindings) {
+      if (editor && !editor->IsSpecialTab()) {
         editor->is_hovered = window.focus.IsHovered(obj->element->hash);
         editor->SetRect(obj->rect);
         editor->vim_mode = window.app->config.vim_mode;
@@ -1482,7 +1482,7 @@ static void TargetEditorAt(RedactorWindow &window, F32 x, F32 y)
   SDL_FPoint p = {x, y};
   for (DockNode *leaf : window.dock.GetAllLeaves()) {
     Editor *ed = window.app->editor_controller.GetEditorAt(leaf->editor_index);
-    if (!ed || ed->is_home || ed->is_settings || ed->is_keybindings || ed->is_extension_detail || ed->table_view) continue;
+    if (!ed || ed->IsSpecialTab() || ed->table_view) continue;
     if (!SDL_PointInRectFloat(&p, &ed->rect)) continue;
 
     window.dock.active_leaf_id = leaf->id;
@@ -2753,7 +2753,7 @@ void RedactorWindow::MoveTerminal(size_t from, size_t to)
 void RedactorWindow::PushNavLocation()
 {
   auto *ed = this->GetEditor();
-  if (!ed || ed->is_home || ed->is_settings || ed->is_keybindings || ed->file_target.filename.empty()) return;
+  if (!ed || ed->IsSpecialTab() || ed->file_target.filename.empty()) return;
   NavLocation loc {
     .path = ed->file_target.filename,
     .cursor = ed->cursor_a
@@ -2771,7 +2771,7 @@ void RedactorWindow::NavigateBack()
 {
   if (nav_back_stack.empty()) return;
   auto *cur_ed = this->GetEditor();
-  if (cur_ed && !cur_ed->is_home && !cur_ed->is_settings && !cur_ed->is_keybindings && !cur_ed->file_target.filename.empty()) {
+  if (cur_ed && !cur_ed->IsSpecialTab() && !cur_ed->file_target.filename.empty()) {
     nav_forward_stack.push_back({
       .path = cur_ed->file_target.filename,
       .cursor = cur_ed->cursor_a
@@ -2792,7 +2792,7 @@ void RedactorWindow::NavigateForward()
 {
   if (nav_forward_stack.empty()) return;
   auto *cur_ed = this->GetEditor();
-  if (cur_ed && !cur_ed->is_home && !cur_ed->is_settings && !cur_ed->is_keybindings && !cur_ed->file_target.filename.empty()) {
+  if (cur_ed && !cur_ed->IsSpecialTab() && !cur_ed->file_target.filename.empty()) {
     nav_back_stack.push_back({
       .path = cur_ed->file_target.filename,
       .cursor = cur_ed->cursor_a
@@ -3422,7 +3422,7 @@ ClaudeSelectionInfo GetClaudeSelectionInfo(RedactorWindow &window)
 {
   ClaudeSelectionInfo info;
   auto *ed = window.GetEditor();
-  if (!ed || ed->is_home || ed->is_settings || ed->is_keybindings || ed->review) return info;
+  if (!ed || ed->IsSpecialTab() || ed->review) return info;
   if (ed->file_target.filename.empty()) return info;
 
   info.has_file = true;
