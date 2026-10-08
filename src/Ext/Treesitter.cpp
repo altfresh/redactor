@@ -667,18 +667,28 @@ auto TreeSitter::MergeInlineHighlights(const HighlightScopes &hl, const Buffer &
       BufferCurs from_c = buf.ByteOffsetToCursor(abs_start);
       BufferCurs to_c   = buf.ByteOffsetToCursor(abs_end);
 
-      // Overlay: find segments in `lines` in the range [from_c, to_c) and recolor
+      // Overlay: recolor the columns [from_c, to_c) of `lines`, splitting the
+      // segments it cuts through so the parts outside it keep their color
       for (int li = from_c.line; li <= to_c.line && li < (int)lines.size(); li++) {
-        auto &line_segs = lines[li].segments;
-        for (auto &seg_entry : line_segs) {
+        int ov_from = (li == from_c.line) ? from_c.column : 0;
+        int ov_to   = (li == to_c.line)   ? to_c.column   : (int)buf.lines[li].length;
+        if (ov_from >= ov_to) continue;
+
+        std::vector<TextSeg> split;
+        for (const auto &seg_entry : lines[li].segments) {
           int sr_from = seg_entry.range.from.column;
           int sr_to   = seg_entry.range.to.column;
-          int ov_from = (li == from_c.line) ? from_c.column : 0;
-          int ov_to   = (li == to_c.line)   ? to_c.column   : (int)buf.lines[li].length;
-          if (sr_to > ov_from && sr_from < ov_to) {
-            seg_entry.color = color;
+          if (sr_to <= ov_from || sr_from >= ov_to) {
+            split.push_back(seg_entry);
+            continue;
           }
+          int cut_from = std::max(sr_from, ov_from);
+          int cut_to   = std::min(sr_to, ov_to);
+          if (sr_from < cut_from) split.push_back({{{li, sr_from}, {li, cut_from}}, seg_entry.color});
+          split.push_back({{{li, cut_from}, {li, cut_to}}, color});
+          if (cut_to < sr_to) split.push_back({{{li, cut_to}, {li, sr_to}}, seg_entry.color});
         }
+        lines[li].segments = std::move(split);
       }
       local_byte += (uint32_t)s.size;
     }
