@@ -6,18 +6,14 @@
 
 struct TreeSitterState : ExtensionState {
   TreeSitter ts;
-  TreeSitter *ts_inline = nullptr;
-  bool is_markdown = false;
 
-  TreeSitterState(TreeSitter::Language lang, bool markdown);
-  ~TreeSitterState() override;
+  TreeSitterState(TreeSitter::Language lang);
 };
 
 struct TreeSitterExtension : ExtensionAPI {
   TreeSitter::Language lang;
-  bool markdown;
 
-  TreeSitterExtension(TreeSitter::Language lang, bool markdown = false);
+  TreeSitterExtension(TreeSitter::Language lang);
 
   auto CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState> override;
   void OnBufferOpen(ExtensionState &state, DocumentInfo &doc) override;
