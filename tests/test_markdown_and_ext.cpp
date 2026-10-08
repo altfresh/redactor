@@ -1014,3 +1014,52 @@ void test_treesitter_bash_rust_go()
 }
 
 REGISTER_TEST(test_treesitter_bash_rust_go);
+
+// A segment that runs past a newline (a markdown paragraph, a block comment) is split
+// per line; each piece must run forward, or the minimap, which skips empty and
+// reversed ranges, draws nothing for it.
+void test_multiline_segments_run_forward()
+{
+  HighlightScopes hl;
+  TreeSitter ts(TreeSitter::Language::MARKDOWN);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "# Title\n\nplain paragraph text\nsecond line\n");
+
+  ts.Reparse(hl, buf);
+  const auto &lines = ts.GetSegments();
+
+  for (const auto &line : lines) {
+    for (const auto &seg : line.segments) {
+      assert(seg.range.from.line == seg.range.to.line);
+      assert(seg.range.from.column <= seg.range.to.column);
+    }
+  }
+  assert(HighlightColorAt(lines, 2, 0) != 0);  // "plain paragraph text"
+  assert(HighlightColorAt(lines, 2, 19) != 0);
+  assert(HighlightColorAt(lines, 3, 0) != 0);  // "second line"
+}
+REGISTER_TEST(test_multiline_segments_run_forward);
+
+// An inline highlight (a `code` span) recolors only its own columns, not the whole
+// block-level segment it sits in.
+void test_markdown_inline_highlight_recolors_only_its_span()
+{
+  HighlightScopes hl;
+  hl.Register("ui.text", {0x11111111});
+  hl.Register("editor.scope.text.literal", {0x22222222});
+  TreeSitter ts(TreeSitter::Language::MARKDOWN);
+  TreeSitter inline_ts(TreeSitter::Language::MARKDOWN_INLINE);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "run `make` now\n");
+
+  ts.Reparse(hl, buf);
+  ts.MergeInlineHighlights(hl, buf, inline_ts);
+  const auto &lines = ts.GetSegments();
+
+  assert(HighlightColorAt(lines, 0, 0) == 0x11111111);  // run
+  assert(HighlightColorAt(lines, 0, 6) == 0x22222222);  // make
+  assert(HighlightColorAt(lines, 0, 12) == 0x11111111); // now
+}
+REGISTER_TEST(test_markdown_inline_highlight_recolors_only_its_span);

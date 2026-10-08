@@ -340,7 +340,7 @@ auto Buffer::GetPostRange(BufferCurs cursor) const -> BufferRange
   BufferRange result = {};
   result.from = cursor;
   result.to = cursor;
-  result.from.column = this->lines[cursor.line].length;
+  result.to.column = this->lines[cursor.line].length;
   return result;
 }
 
