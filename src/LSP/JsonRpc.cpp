@@ -241,6 +241,15 @@ auto JsonRpcReadMessage(SDL_IOStream *stream, JsonRpcFraming framing, std::vecto
 }
 
 #ifndef REDACTOR_WEB
+// Kills the process if it's still running and waits for it to exit (SDL_DestroyProcess
+// doesn't), so it isn't left a zombie until we quit, then frees it.
+static void JsonRpcEndProcess(SDL_Process *proc)
+{
+  SDL_KillProcess(proc, true);
+  SDL_WaitProcess(proc, true, nullptr);
+  SDL_DestroyProcess(proc);
+}
+
 static auto JsonRpcThreadHandler(void *data) -> int
 {
   // This thread's reference to the shared state, dropped on every way out.
@@ -277,8 +286,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
   SDL_IOStream *in_stream=SDL_GetProcessInput(proc);
   if (in_stream==nullptr) {
-    SDL_KillProcess(proc, true);
-    SDL_DestroyProcess(proc);
+    JsonRpcEndProcess(proc);
     rpc->is_thread_alive = false;
     rpc->has_exited = true;
     _RPCAt().Error("Can't open IO in-stream: %s", SDL_GetError());
@@ -287,8 +295,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
   SDL_IOStream *out_stream=SDL_GetProcessOutput(proc);
   if (out_stream==nullptr) {
-    SDL_KillProcess(proc, true);
-    SDL_DestroyProcess(proc);
+    JsonRpcEndProcess(proc);
     rpc->is_thread_alive = false;
     rpc->has_exited = true;
     _RPCAt().Error("Can't open IO out-stream: %s", SDL_GetError());
@@ -299,10 +306,12 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
   while(!rpc->should_stop) {
     MsgQue::Packet packet;
-    while (rpc->msg_in.Peek(packet)) {
+    while (!rpc->should_stop && rpc->msg_in.Peek(packet)) {
       UZ bytes_written = 0;
 
-      while (bytes_written<  packet.size()) {
+      // A server that stops reading fills the pipe (NOT_READY): keep trying, but
+      // not after the JsonRpc is gone.
+      while (bytes_written < packet.size() && !rpc->should_stop) {
         bytes_written += SDL_WriteIO(in_stream, packet.data()+bytes_written, packet.size()-bytes_written);
         auto io_status = SDL_GetIOStatus(in_stream);
         if (io_status != SDL_IO_STATUS_READY && io_status != SDL_IO_STATUS_NOT_READY) {
@@ -329,9 +338,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
   _RPCAt().Info("JsonRpc: ending");
 
-  // is this really enough?
-  SDL_KillProcess(proc, true);
-  SDL_DestroyProcess(proc);
+  JsonRpcEndProcess(proc);
 
   return 0;
 #endif

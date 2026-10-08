@@ -42,6 +42,17 @@ static auto VectorToCStrParams(ScratchArena &arena, const std::vector<std::strin
   return params;
 }
 
+#ifndef __EMSCRIPTEN__
+// Kills the process if it's still running and waits for it to exit (SDL_DestroyProcess
+// doesn't), so it isn't left a zombie until we quit, then frees it.
+static void DapEndProcess(SDL_Process *proc)
+{
+  SDL_KillProcess(proc, true);
+  SDL_WaitProcess(proc, true, nullptr);
+  SDL_DestroyProcess(proc);
+}
+#endif
+
 static int SDLCALL DapIoThreadFunc(void *data)
 {
   DapIoContext *ctx = (DapIoContext*)data;
@@ -75,8 +86,7 @@ static int SDLCALL DapIoThreadFunc(void *data)
   SDL_IOStream *out_stream = SDL_GetProcessOutput(proc);
 
   if (!in_stream || !out_stream) {
-    SDL_KillProcess(proc, true);
-    SDL_DestroyProcess(proc);
+    DapEndProcess(proc);
     ctx->is_alive->store(false);
     Doctor::LogError("DAP: Failed to open process IO streams");
     delete ctx;
@@ -159,8 +169,7 @@ static int SDLCALL DapIoThreadFunc(void *data)
     SDL_Delay(5);
   }
 
-  SDL_KillProcess(proc, true);
-  SDL_DestroyProcess(proc);
+  DapEndProcess(proc);
   ctx->is_alive->store(false);
   delete ctx;
   return 0;

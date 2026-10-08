@@ -2,6 +2,7 @@
 #include "DAP/DapClient.hpp"
 #include "DAP/DapService.hpp"
 #include "DAP/DapTypes.hpp"
+#include "SDL3/SDL_timer.h"
 #include "Redactor/CommandRegistry.hpp"
 #include "cJSON.h"
 #include <cassert>
@@ -299,3 +300,18 @@ void test_dap_client_stop_joins_thread_that_never_started()
   }  // the destructor stops it
 }
 REGISTER_TEST(test_dap_client_stop_joins_thread_that_never_started);
+
+// Stopping the debug adapter waits for it to exit, so it doesn't linger as a zombie.
+void test_dap_client_reaps_adapter_process()
+{
+#ifdef __linux__
+  int before = TestZombieChildren("sleep");
+  DapClient client({"sleep", "30"});
+  assert(client.Start());
+  for (int i = 0; i < 200 && !client.is_alive.load(); i++) SDL_Delay(10);
+  assert(client.is_alive.load());
+  client.Stop();
+  assert(TestZombieChildren("sleep") == before);
+#endif
+}
+REGISTER_TEST(test_dap_client_reaps_adapter_process);
