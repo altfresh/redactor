@@ -770,7 +770,7 @@ void test_extension_registry()
   auto *raw_umka = umka_ext.get();
   registry.Register({".um"}, std::move(umka_ext));
 
-  auto fallback = std::make_unique<PlainTextExtension>();
+  auto fallback = std::make_unique<TreeSitterExtension>(TreeSitter::Language::NONE);
   auto *raw_fallback = fallback.get();
   registry.Register({}, std::move(fallback));
 
@@ -785,7 +785,7 @@ void test_extension_registry()
   assert(registry.FindByPath("template.phtml") == raw_php);
   assert(registry.FindByPath("game.um") == raw_umka);
 
-  // Unregistered extension falls back to PlainTextExtension
+  // An unregistered extension falls back to the one registered for none
   assert(registry.FindByPath("script.rb") == raw_fallback);
   assert(registry.FindByPath("Makefile") == raw_fallback);
   assert(registry.FindByPath("LICENSE") == raw_fallback);
@@ -960,15 +960,6 @@ void test_custom_extension_api()
 
   ext.OnBufferClose(*state, doc);
   assert(mstate.close_count == 1);
-
-  // 7. Test PlainTextExtension with DocumentInfo
-  PlainTextExtension pt_ext;
-  auto pt_state = pt_ext.CreateState(doc);
-  assert(pt_state != nullptr);
-  const auto &pt_lines = pt_ext.GetHighlights(*pt_state, doc);
-  assert(pt_lines.size() == buf.lines.size());
-  assert(!pt_lines.empty());
-  assert(!pt_lines[0].segments.empty());
 }
 REGISTER_TEST(test_custom_extension_api);
 

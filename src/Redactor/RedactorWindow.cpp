@@ -1101,22 +1101,13 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         }
       F32 line_height = TTF_GetFontSize(window.res.pack.GetFont("font.code")) * 1.5f;
       F32 content_height = line_height * editor->buffer.lines.size();
-      static std::vector<TextLine> empty_lines;
-      const auto &segments = [&]() -> const std::vector<TextLine>& {
-        if (!editor->is_diff && editor->extension && editor->ext_state) {
-          DocumentInfo doc{editor->buffer, editor->cursor_a, editor->file_target.filename, {}, editor->hl};
-          return editor->extension->GetHighlights(*editor->ext_state, doc);
-        }
-        if (editor->is_diff) return editor->diff_segments;
-        return empty_lines;
-      }();
       const auto *diffs = !editor->is_diff ? &editor->gutter_diffs : nullptr;
       const auto *conflicts = !editor->is_diff ? &editor->conflict_blocks : nullptr;
       std::vector<BufferRange> selections;
       for (const auto &c : editor->GetAllCursors()) {
         selections.push_back(editor->buffer.SanitizeRange({std::min(c.active, c.anchor), std::max(c.active, c.anchor)}));
       }
-      DrawMinimap(gfx, obj->rect, editor->buffer, segments,
+      DrawMinimap(gfx, obj->rect, editor->buffer, editor->GetHighlights(),
                   editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs, conflicts, &selections);
       }
     }
