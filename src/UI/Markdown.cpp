@@ -525,13 +525,19 @@ auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const Md
       // Items of a tight list sit close together.
       bool tight = block.tight && block.indent > 0 && doc.blocks[b - 1].indent > 0;
       proto.gap_before = tight ? 2 : style.block_gap;
+      // A section's heading stands apart from the text before it.
+      if (block.kind == MdBlockKind::HEADING && block.heading <= 3) proto.gap_before = style.block_gap * 2;
     }
     F32 avail = Math::Max(width - proto.indent, 40.0f);
 
     switch (block.kind) {
     case MdBlockKind::PARAGRAPH:
     case MdBlockKind::HEADING: {
-      U8 extra = block.kind == MdBlockKind::HEADING ? MD_BOLD : MD_PLAIN;
+      U8 extra = MD_PLAIN;
+      if (block.kind == MdBlockKind::HEADING) {
+        extra = MD_BOLD;
+        if (block.heading <= 3) extra |= (U8)(block.heading << 5); // MD_H1-MD_H3
+      }
       proto.heading = block.heading;
       MdFlow flow(out, measure, proto, avail);
       flow.Marker(block.marker, extra);

@@ -113,6 +113,17 @@ void test_markdown_layout()
   // Hard breaks.
   lines = MdLayoutDoc(MdParse("one  \ntwo"), 200, _MdMeasure);
   assert(lines.size() == 2 && _MdLineText(lines[1]) == "two");
+
+  // Headings: bold, H1-H3 sized (inline code in one keeps the size bits),
+  // H4 just bold; H1-H3 stand further from the text before them.
+  lines = MdLayoutDoc(MdParse("# One `x`\n\n## Two\n\n### Three\n\n#### Four\n\ntext"), 400, _MdMeasure);
+  assert(lines.size() == 5);
+  assert(lines[0].heading == 1 && lines[0].segments[0].style == (MD_BOLD | MD_H1));
+  assert((lines[0].segments.back().style & (MD_CODE | MD_HEADING_SIZE)) == (MD_CODE | MD_H1));
+  assert(lines[1].segments[0].style == (MD_BOLD | MD_H2) && lines[1].gap_before == 16);
+  assert(lines[2].segments[0].style == (MD_BOLD | MD_H3) && lines[2].gap_before == 16);
+  assert(lines[3].segments[0].style == MD_BOLD && lines[3].gap_before == 8);
+  assert(lines[4].segments[0].style == MD_PLAIN && lines[4].heading == 0);
 }
 
 void test_markdown_code_origin()

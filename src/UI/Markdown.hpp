@@ -20,6 +20,12 @@ enum MdStyle : U8
   MD_CODE   = 4, // inline code, or a code block's text
   MD_LINK   = 8,
   MD_STRIKE = 16,
+  // A heading's size, a two-bit field: H1-H3 are drawn larger, H4-H6 at the
+  // text's size (just bold).
+  MD_H1 = 1 << 5,
+  MD_H2 = 2 << 5,
+  MD_H3 = 3 << 5,
+  MD_HEADING_SIZE = 3 << 5,
 };
 
 struct MdRun

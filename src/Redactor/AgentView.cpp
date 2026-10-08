@@ -333,40 +333,6 @@ static void _AgentOpenLocation(RedactorWindow &window, const AcpLocation &locati
   }
 }
 
-// Opens a link from a reply: web addresses in the browser, file paths (with
-// an optional :line, :line:col or #Lline) in the editor.
-static void _AgentOpenLink(RedactorWindow &window, const AcpClient &agent, std::string href)
-{
-  if (href.rfind("http://", 0) == 0 || href.rfind("https://", 0) == 0 || href.rfind("mailto:", 0) == 0 ||
-      href.rfind("www.", 0) == 0) {
-    if (href.rfind("www.", 0) == 0) href = "https://" + href;
-    SDL_OpenURL(href.c_str());
-    return;
-  }
-  if (href.rfind("file://", 0) == 0) href.erase(0, 7);
-
-  int line = 0;
-  size_t hash = href.find("#L");
-  if (hash != std::string::npos) {
-    line = atoi(href.c_str() + hash + 2);
-    href.erase(hash);
-  }
-  // :line or :line:col
-  for (int i = 0; i < 2; i++) {
-    size_t colon = href.rfind(':');
-    if (colon == std::string::npos || colon + 1 >= href.size()) break;
-    if (href.find_first_not_of("0123456789", colon + 1) != std::string::npos) break;
-    line = atoi(href.c_str() + colon + 1);
-    href.erase(colon);
-  }
-
-  std::error_code ec;
-  std::filesystem::path path = href;
-  if (path.is_relative()) path = std::filesystem::path(agent.cwd) / path;
-  if (!std::filesystem::is_regular_file(path, ec)) return;
-  _AgentOpenLocation(window, {path.lexically_normal().string(), line});
-}
-
 // Draws markdown `text` wrapped to `width`, at most max_lines lines. Returns
 // how many lines it has in all.
 static size_t _AgentPutMarkdown(AgentView &view, RedactorWindow &window, UiBuilder &ui, const AcpClient &agent,
@@ -377,7 +343,8 @@ static size_t _AgentPutMarkdown(AgentView &view, RedactorWindow &window, UiBuild
   options.color = color;
   options.dim = color == AGENT_DIM; // thinking and tool output: gray, code not colored
   options.max_lines = max_lines;
-  options.on_link = [&window, &agent](const std::string &link) { _AgentOpenLink(window, agent, link); };
+  // Relative paths in a reply are the agent's, from its working directory.
+  options.on_link = [&window, &agent](const std::string &link) { MarkdownView::OpenLink(window, link, {agent.cwd}); };
   return view.markdown.Put(window, ui, key, text, width, options);
 }
 
