@@ -1,6 +1,7 @@
 #include "Basics/Box.hpp"
 #pragma once
 
+#include "Basics/Fnv64.hpp"
 #include "Basics/StrBuf.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "UI/Focus.hpp"
@@ -96,6 +97,10 @@ struct UiBuilder
   FocusManager *focus;
   UiBuilderResult result;
   UiBuilderElement *current;
+  // What the ID of an element whose parent has none starts from (see
+  // UiIdScope); 0: the plain hash.
+  U64 id_scope = 0;
+  U64 IdSeed() const { return this->id_scope ? this->id_scope : Fnv64::HashInit(); }
 
   // Element creation
   static auto BeginRoot(FocusManager *focus, ResourcePack *res, F32 width, F32 height) -> UiBuilder;
@@ -154,3 +159,21 @@ struct UiBuilder
 };
 
 auto PrintElement(UiBuilderElement *element, UZ indent = 0) -> void;
+
+// Draws a view under its own IDs while it lives: a view drawn twice in a
+// frame (Settings in the sidebar and in a tab) would otherwise give both
+// copies the same IDs, so a click on one toggle counted in both (flipping it
+// twice) and they scrolled together.
+struct UiIdScope
+{
+  UiBuilder &ui;
+  U64 saved;
+
+  UiIdScope(UiBuilder &builder, std::string_view name) : ui(builder), saved(builder.id_scope)
+  {
+    ui.id_scope = Fnv64::HashStr(ui.IdSeed(), name);
+  }
+  ~UiIdScope() { ui.id_scope = this->saved; }
+  UiIdScope(const UiIdScope &) = delete;
+  UiIdScope &operator=(const UiIdScope &) = delete;
+};
