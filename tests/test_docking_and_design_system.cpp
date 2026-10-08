@@ -404,3 +404,42 @@ void test_focus_keep_scroll()
   assert(focus.kept_scroll.empty());
 }
 REGISTER_TEST(test_focus_keep_scroll);
+
+// A view drawn twice in a frame (Settings in the sidebar and in a tab) gets
+// other IDs for the copy drawn under a UiIdScope: before, a click on one
+// copy's toggle counted in both, and the two scrolled together.
+void test_ui_id_scope()
+{
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 500.0f, 400.0f);
+  // A toggle, inside an unnamed row (whose children's IDs start afresh),
+  // and a named child of it (which chains from its parent's).
+  auto put_view = [&](U64 &toggle, U64 &knob) {
+    ui.BeginRow();
+      ui.BeginRow();
+        ui.SetID("toggle_word_wrap");
+        toggle = ui.current->hash;
+        ui.BeginRow();
+          ui.SetID("knob");
+          knob = ui.current->hash;
+        ui.End();
+      ui.End();
+    ui.End();
+  };
+  U64 tab_toggle, tab_knob, side_toggle, side_knob, after_toggle, after_knob;
+  put_view(tab_toggle, tab_knob);
+  {
+    UiIdScope scope(ui, "sidebar");
+    put_view(side_toggle, side_knob);
+  }
+  put_view(after_toggle, after_knob);
+
+  assert(tab_toggle == Fnv64::HashStr(Fnv64::HashInit(), "toggle_word_wrap")); // unscoped IDs unchanged
+  assert(side_toggle != tab_toggle && side_knob != tab_knob);
+  assert(after_toggle == tab_toggle && after_knob == tab_knob); // the scope ended
+  assert(ui.id_scope == 0);
+  ui.End(); // the root
+  UiBuilderResult result = ui.Leak();
+  (void)result;
+}
+REGISTER_TEST(test_ui_id_scope);

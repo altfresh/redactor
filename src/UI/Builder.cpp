@@ -156,7 +156,7 @@ void UiBuilder::SetID(IZ id)
 
   if (current->parent != nullptr) {
     if (current->parent->hash == 0) {
-      current->hash = Fnv64::Hash(Fnv64::HashInit(), id);
+      current->hash = Fnv64::Hash(this->IdSeed(), id);
     } else {
       current->hash = Fnv64::Hash(current->parent->hash, id);
     }
@@ -171,7 +171,7 @@ void UiBuilder::SetID(std::string_view id)
   current->id = result.strbuf.AddStr(id);
   if (current->parent != nullptr) {
     if (current->parent->hash == 0) {
-      current->hash = Fnv64::HashStr(Fnv64::HashInit(), current->id);
+      current->hash = Fnv64::HashStr(this->IdSeed(), current->id);
     } else {
       current->hash = Fnv64::HashStr(current->parent->hash, current->id);
     }

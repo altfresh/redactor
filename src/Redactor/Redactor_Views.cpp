@@ -1160,9 +1160,12 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     ui.End();
     break;
   }
-  case SidebarViewKind::SETTINGS:
+  case SidebarViewKind::SETTINGS: {
+    // Settings can be open in a tab at the same time.
+    UiIdScope scope(ui, "sidebar");
     window.settings_view.Draw(window, ui);
     break;
+  }
   }
 }
 
