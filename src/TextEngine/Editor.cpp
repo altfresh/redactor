@@ -114,29 +114,28 @@ auto _EdMakeDocInfo(Editor &editor) -> DocumentInfo
   };
 }
 
-static
-auto _EdGetHighlights(Editor &editor) -> const std::vector<TextLine> &
+auto Editor::GetHighlights() -> const std::vector<TextLine> &
 {
-  if (!editor.is_diff && editor.extension && editor.ext_state) {
-    auto doc = _EdMakeDocInfo(editor);
-    return editor.extension->GetHighlights(*editor.ext_state, doc);
+  if (!this->is_diff && this->extension && this->ext_state) {
+    auto doc = _EdMakeDocInfo(*this);
+    return this->extension->GetHighlights(*this->ext_state, doc);
   }
-  if (editor.is_diff) return editor.diff_segments;
+  if (this->is_diff) return this->diff_segments;
 
   // Build plain text segments for files without syntax highlighting
-  Rgba text_color = editor.hl.GetOr(editor.hl.Map("editor.text"), {0xEEEEEEFF}).color;
-  editor.plain_segments.resize(editor.buffer.lines.size());
-  for (I32 i = 0; i < (I32)editor.buffer.lines.size(); i++) {
-    auto &tl = editor.plain_segments[i];
+  Rgba text_color = this->hl.GetOr(this->hl.Map("editor.text"), {0xEEEEEEFF}).color;
+  this->plain_segments.resize(this->buffer.lines.size());
+  for (I32 i = 0; i < (I32)this->buffer.lines.size(); i++) {
+    auto &tl = this->plain_segments[i];
     tl.style = TextLine::Style::DEFAULT;
-    I32 col_end = (I32)editor.buffer.lines[i].length;
+    I32 col_end = (I32)this->buffer.lines[i].length;
     if (col_end > 0) {
       tl.segments = {{{{i, 0}, {i, col_end}}, text_color}};
     } else {
       tl.segments.clear();
     }
   }
-  return editor.plain_segments;
+  return this->plain_segments;
 }
 
 static
@@ -158,7 +157,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .word_wrap = editor.word_wrap,
     .is_markdown = editor.is_markdown,
     .hl = editor.hl,
-    .lines = _EdGetHighlights(editor),
+    .lines = editor.GetHighlights(),
     .md_tables = editor.is_markdown ? &editor.md_tables : nullptr,
     .fold_ranges = &editor.fold_ranges,
     .folded_lines = &editor.folded_lines,

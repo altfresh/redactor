@@ -13,6 +13,12 @@ static Rgba WithAlpha(Rgba color, U8 alpha)
   return (color & 0xFFFFFF00) | alpha;
 }
 
+// How far the editor is scrolled, from 0 (top) to 1 (bottom).
+static F32 ScrollRatio(F32 scroll, F32 content_height, F32 viewport_height)
+{
+  return Math::Clamp(scroll / (content_height - viewport_height + 0.001f), 0.0f, 1.0f);
+}
+
 // Mirrors TextEngine.cpp's IsConflictLine: true if `line` falls inside a
 // merge conflict marker block, markers included.
 static bool IsConflictLine(const std::vector<ConflictBlock> *conflict_blocks, I32 line)
@@ -55,14 +61,14 @@ void DrawMinimap(
 
   F32 minimap_scroll = 0;
   if (minimap_total_height > minimap_rect.h) {
-    F32 scroll_ratio = scroll / (content_height - viewport_height + 0.001f);
-    scroll_ratio = Math::Clamp(scroll_ratio, 0.0f, 1.0f);
-    minimap_scroll = scroll_ratio * (minimap_total_height - minimap_rect.h);
+    minimap_scroll = ScrollRatio(scroll, content_height, viewport_height) * (minimap_total_height - minimap_rect.h);
   }
 
   I32 first_line = (I32)floor(minimap_scroll / MINIMAP_LINE_HEIGHT);
   I32 last_line = Math::Min<I32>(first_line + (I32)ceil(minimap_rect.h / MINIMAP_LINE_HEIGHT), total_lines - 1);
   F32 offset_y = -fmod(minimap_scroll, MINIMAP_LINE_HEIGHT);
+
+  Rgba sel_color = hl.GetOr(hl.Map("editor.selection"), hl.GetOr(hl.Map("editor.line_highlight"), {0x555555FF})).color;
 
   // Draw code segments — one rect per segment, skip offscreen
   for (I32 i = first_line; i <= last_line; i++) {
@@ -84,7 +90,6 @@ void DrawMinimap(
     }
 
     if (selections) {
-      Rgba sel_color = hl.GetOr(hl.Map("editor.selection"), hl.GetOr(hl.Map("editor.line_highlight"), {0x555555FF})).color;
       for (const auto &sel : *selections) {
         if (i >= sel.from.line && i <= sel.to.line) {
           I32 col_from = (i == sel.from.line) ? sel.from.column : 0;
@@ -145,8 +150,7 @@ void DrawMinimap(
     indicator_y = minimap_rect.y + (scroll / content_height) * minimap_total_height;
     indicator_h = viewport_ratio * minimap_total_height;
   } else {
-    F32 scroll_ratio = scroll / (content_height - viewport_height + 0.001f);
-    scroll_ratio = Math::Clamp(scroll_ratio, 0.0f, 1.0f);
+    F32 scroll_ratio = ScrollRatio(scroll, content_height, viewport_height);
     indicator_y = minimap_rect.y + scroll_ratio * (minimap_rect.h - viewport_ratio * minimap_rect.h);
     indicator_h = viewport_ratio * minimap_rect.h;
   }

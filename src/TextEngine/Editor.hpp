@@ -168,6 +168,9 @@ struct Editor
   Rect cursor_rect;
   std::vector<TextLine> diff_segments;
   std::vector<TextLine> plain_segments;
+  // The colored segments of every line, as the editor draws them (and the
+  // minimap mirrors): the extension's highlights, the diff's, or plain text.
+  auto GetHighlights() -> const std::vector<TextLine> &;
   bool is_diff=false;
   bool is_home=false;
   bool is_settings=false;
