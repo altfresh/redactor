@@ -148,7 +148,7 @@ void WireClaudeBridge(RedactorApp &app) {
 
         RedactorWindow &window = *app.windows[0];
         std::string original = FS::ReadRawFileString(old_path).value_or("");
-        auto ed = std::make_unique<Editor>(*app.lsp_service, app.hl, window.res.pack, app.ext_registry);
+        auto ed = Box<Editor>::Make(*app.lsp_service, app.hl, window.res.pack, app.ext_registry);
         ed->StartReview(new_path, tab_name, app.ext_registry.FindByPath(new_path), original, new_contents);
         ed->review->on_finish = [&app, reply, path = new_path](ReviewOutcome outcome, const std::string &written) {
             if (outcome != ReviewOutcome::SAVED) {

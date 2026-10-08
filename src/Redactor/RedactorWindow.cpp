@@ -128,7 +128,7 @@ static void OpenDiffEditor(RedactorWindow &window, Buffer buf,
     }
   }
 
-  auto ed = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl,
+  auto ed = Box<Editor>::Make(*window.app->lsp_service, window.app->hl,
                                      window.res.pack, window.app->ext_registry);
   ed->is_diff = true;
   ed->buffer = std::move(buf);
@@ -757,7 +757,7 @@ static void ForceCloseTab(RedactorWindow &window, IZ i)
   }
 }
 
-void OpenEditorTab(RedactorWindow &window, std::unique_ptr<Editor> editor)
+void OpenEditorTab(RedactorWindow &window, Box<Editor> editor)
 {
   editor->Focus();
   window.app->editor_controller.editors.push_back(std::move(editor));
@@ -2702,7 +2702,7 @@ TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
     term_colorscheme = std::get<TermColorscheme>(term_colorscheme_result);
   }
   std::string cwd = !dir.empty() ? dir : this->app->terminal_dir.empty() ? GetProjectRoot(*this) : this->app->terminal_dir;
-  auto term = std::make_unique<TerminalUI>(this->app->config.terminal_cmd, term_colorscheme, cwd);
+  auto term = Box<TerminalUI>::Make(this->app->config.terminal_cmd, term_colorscheme, cwd);
   term->title = "Terminal " + std::to_string(this->terminals.size() + 1);
   this->terminals.push_back(std::move(term));
   this->active_terminal_idx = this->terminals.size() - 1;

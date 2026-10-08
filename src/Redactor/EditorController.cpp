@@ -40,7 +40,7 @@ void EditorController::SetExtensionRegistry(ExtensionRegistry &registry)
 void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path)
 {
   if (path.empty()) {
-    editors.push_back(std::make_unique<Editor>(lsp, hl, *res, *ext_registry));
+    editors.push_back(Box<Editor>::Make(lsp, hl, *res, *ext_registry));
   } else {
     // Already open, maybe under another spelling (a symlink, ".."): two
     // tabs on one file would each save over the other's changes.
@@ -52,10 +52,10 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
     }
 
     try {
-      auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path);
+      auto editor = Box<Editor>::Make(lsp, hl, *res, *ext_registry, path);
       if (this->crash_recovery) {
         if (auto unsaved = this->crash_recovery->LoadBuffer(std::string(path))) {
-          editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, path, unsaved->contents);
+          editor = Box<Editor>::Make(lsp, hl, *res, *ext_registry, path, unsaved->contents);
           editor->cursor_a = {unsaved->cursor_line, unsaved->cursor_col};
           editor->cursor_b = editor->cursor_a;
           editor->is_dirty = true;
@@ -88,7 +88,7 @@ void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, S
       return;
     }
   }
-  auto editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry);
+  auto editor = Box<Editor>::Make(lsp, hl, *res, *ext_registry);
   if (is_home) {
     editor->is_home = true;
     editor->file_target.filename = "Home";
@@ -147,7 +147,7 @@ void EditorController::SaveAs(IZ tab_index, std::string_view filename)
 
     std::string contents = buf.GetRange(buf.GetWholeRange());
 
-    editors[tab_index].reset(new Editor(lsp, hl, *res, *ext_registry, filename, contents));
+    editors[tab_index] = Box<Editor>::Make(lsp, hl, *res, *ext_registry, filename, contents);
     bool saved = editors[tab_index]->Save();
     editors[tab_index]->Focus();
     if (saved && this->crash_recovery) {

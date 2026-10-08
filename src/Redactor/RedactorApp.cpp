@@ -177,7 +177,7 @@ RedactorApp::~RedactorApp()
 
 RedactorWindow* RedactorApp::CreateWindow(const char* title, int w, int h)
 {
-  auto window = std::make_unique<RedactorWindow>(this, title, w, h);
+  auto window = Box<RedactorWindow>::Make(this, title, w, h);
   RedactorWindow *ptr = window.get();
   this->windows.push_back(std::move(window));
   return ptr;

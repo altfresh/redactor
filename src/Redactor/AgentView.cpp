@@ -108,7 +108,7 @@ static void _AgentOpenEditReview(RedactorApp &app, const AcpPermissionRequest &r
     }
   }
 
-  auto ed = std::make_unique<Editor>(*app.lsp_service, app.hl, window->res.pack, app.ext_registry);
+  auto ed = Box<Editor>::Make(*app.lsp_service, app.hl, window->res.pack, app.ext_registry);
   ed->StartReview(path, _AgentReviewTabName(request.tool_call_id), app.ext_registry.FindByPath(path),
                   original, *proposed);
   ed->review->write_file = false; // the agent applies its own edit once allowed
