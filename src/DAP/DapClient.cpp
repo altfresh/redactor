@@ -204,14 +204,13 @@ bool DapClient::Start()
 
 void DapClient::Stop()
 {
-  if (is_alive.load()) {
-    should_stop.store(true);
-    msg_in.Del();
-    if (io_thread) {
-      SDL_WaitThread(io_thread, nullptr);
-      io_thread = nullptr;
-    }
-  }
+  // Join the I/O thread whether or not the adapter ever started: until it
+  // returns, it writes to is_alive and uses the queues (so they're deleted
+  // only after this, in the destructor).
+  if (!io_thread) return;
+  should_stop.store(true);
+  SDL_WaitThread(io_thread, nullptr);
+  io_thread = nullptr;
 }
 
 void DapClient::SendRawJson(const std::string &json_str)
