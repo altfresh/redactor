@@ -15,7 +15,7 @@ struct TreeSitterExtension : ExtensionAPI {
 
   TreeSitterExtension(TreeSitter::Language lang);
 
-  auto CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState> override;
+  auto CreateState(DocumentInfo &doc) -> Box<ExtensionState> override;
   void OnBufferOpen(ExtensionState &state, DocumentInfo &doc) override;
   void OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &edit) override;
   auto GetHighlights(ExtensionState &state, DocumentInfo &doc) -> const std::vector<TextLine> & override;

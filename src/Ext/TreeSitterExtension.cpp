@@ -10,9 +10,9 @@ TreeSitterState::TreeSitterState(TreeSitter::Language lang)
 TreeSitterExtension::TreeSitterExtension(TreeSitter::Language language)
   : lang(language) {}
 
-auto TreeSitterExtension::CreateState(DocumentInfo &/*doc*/) -> std::unique_ptr<ExtensionState>
+auto TreeSitterExtension::CreateState(DocumentInfo &/*doc*/) -> Box<ExtensionState>
 {
-  return std::make_unique<TreeSitterState>(lang);
+  return Box<TreeSitterState>::Make(lang);
 }
 
 void TreeSitterExtension::OnBufferOpen(ExtensionState &state, DocumentInfo &doc)
@@ -37,6 +37,6 @@ void RegisterTreeSitterExtensions(ExtensionRegistry &registry)
 {
   for (const TreeSitter::LanguageInfo &info : TreeSitter::Languages()) {
     if (info.extensions.empty()) continue;
-    registry.Register(info.extensions, std::make_unique<TreeSitterExtension>(info.language));
+    registry.Register(info.extensions, Box<TreeSitterExtension>::Make(info.language));
   }
 }

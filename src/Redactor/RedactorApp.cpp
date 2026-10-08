@@ -95,7 +95,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Register built-in language extensions
   RegisterTreeSitterExtensions(this->ext_registry);
   this->ext_registry.Register({".um"},
-      std::make_unique<UmkaExtension>());
+      Box<UmkaExtension>::Make());
 
   // Set extension registry on editor controller
   this->editor_controller.SetExtensionRegistry(this->ext_registry);

@@ -35,7 +35,7 @@ bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &nam
     return false;
   }
 
-  auto plugin = std::make_unique<WasmPlugin>();
+  auto plugin = Box<WasmPlugin>::Make();
   plugin->name = name;
   plugin->env = m3_NewEnvironment();
   if (!plugin->env) {

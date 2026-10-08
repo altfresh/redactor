@@ -2,7 +2,7 @@
 #include "wasm3.h"
 #include <string>
 #include <vector>
-#include <memory>
+#include "Basics/Box.hpp"
 struct WasmPlugin {
   IM3Environment env = nullptr;
   IM3Runtime runtime = nullptr;
@@ -12,7 +12,7 @@ struct WasmPlugin {
 };
 
 struct WasmRunner {
-  std::vector<std::unique_ptr<WasmPlugin>> plugins;
+  std::vector<Box<WasmPlugin>> plugins;
   bool LoadPlugin(const std::string &wasm_path, const std::string &name);
   bool ReloadPlugin(const std::string &wasm_path, const std::string &name);
   bool CallFunction(const std::string &plugin_name, const std::string &func_name);

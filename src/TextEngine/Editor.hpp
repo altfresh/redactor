@@ -162,7 +162,7 @@ struct Editor
   std::function<void(const std::string &, const std::vector<int> &)> on_breakpoints_changed = nullptr;
 
   ExtensionAPI *extension = nullptr;
-  std::unique_ptr<ExtensionState> ext_state;
+  Box<ExtensionState> ext_state;
   LspService &lsp_service;
   HighlightScopes &hl;
   Rect cursor_rect;

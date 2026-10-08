@@ -522,7 +522,7 @@ void test_umka_extension()
   };
 
   auto state = ext.CreateState(doc);
-  assert(state != nullptr);
+  assert(state);
 
   ext.OnBufferOpen(*state, doc);
   const auto &lines = ext.GetHighlights(*state, doc);
@@ -750,27 +750,27 @@ void test_extension_registry()
 {
   ExtensionRegistry registry;
 
-  auto cpp_ext = std::make_unique<TreeSitterExtension>(TreeSitter::Language::CPP);
+  auto cpp_ext = Box<TreeSitterExtension>::Make(TreeSitter::Language::CPP);
   auto *raw_cpp = cpp_ext.get();
   registry.Register({".cpp", ".c", ".h", ".hpp"}, std::move(cpp_ext));
 
-  auto jsts_ext = std::make_unique<TreeSitterExtension>(TreeSitter::Language::JSTS);
+  auto jsts_ext = Box<TreeSitterExtension>::Make(TreeSitter::Language::JSTS);
   auto *raw_jsts = jsts_ext.get();
   registry.Register({".ts", ".js"}, std::move(jsts_ext));
 
-  auto py_ext = std::make_unique<TreeSitterExtension>(TreeSitter::Language::PYTHON);
+  auto py_ext = Box<TreeSitterExtension>::Make(TreeSitter::Language::PYTHON);
   auto *raw_py = py_ext.get();
   registry.Register({".py", ".pyw", ".pyi"}, std::move(py_ext));
 
-  auto php_ext = std::make_unique<TreeSitterExtension>(TreeSitter::Language::PHP);
+  auto php_ext = Box<TreeSitterExtension>::Make(TreeSitter::Language::PHP);
   auto *raw_php = php_ext.get();
   registry.Register({".php", ".phtml"}, std::move(php_ext));
 
-  auto umka_ext = std::make_unique<UmkaExtension>();
+  auto umka_ext = Box<UmkaExtension>::Make();
   auto *raw_umka = umka_ext.get();
   registry.Register({".um"}, std::move(umka_ext));
 
-  auto fallback = std::make_unique<TreeSitterExtension>(TreeSitter::Language::NONE);
+  auto fallback = Box<TreeSitterExtension>::Make(TreeSitter::Language::NONE);
   auto *raw_fallback = fallback.get();
   registry.Register({}, std::move(fallback));
 
@@ -856,8 +856,8 @@ void test_custom_extension_api()
   };
 
   struct MockExtension : ExtensionAPI {
-    auto CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState> override {
-      auto s = std::make_unique<MockExtState>();
+    auto CreateState(DocumentInfo &doc) -> Box<ExtensionState> override {
+      auto s = Box<MockExtState>::Make();
       s->lines.resize(doc.buffer.lines.size());
       return s;
     }
@@ -916,7 +916,7 @@ void test_custom_extension_api()
 
   MockExtension ext;
   auto state = ext.CreateState(doc);
-  assert(state != nullptr);
+  assert(state);
 
   auto &mstate = static_cast<MockExtState &>(*state);
 
