@@ -1041,21 +1041,20 @@ void test_multiline_segments_run_forward()
 }
 REGISTER_TEST(test_multiline_segments_run_forward);
 
-// An inline highlight (a `code` span) recolors only its own columns, not the whole
-// block-level segment it sits in.
+// Markdown's inline syntax (`code`, *emphasis*, links) is highlighted by injecting the
+// markdown-inline grammar into every `inline` node (markdown/injections.scm). An
+// inline highlight recolors only its own columns, not the whole line around it.
 void test_markdown_inline_highlight_recolors_only_its_span()
 {
   HighlightScopes hl;
   hl.Register("ui.text", {0x11111111});
   hl.Register("editor.scope.text.literal", {0x22222222});
   TreeSitter ts(TreeSitter::Language::MARKDOWN);
-  TreeSitter inline_ts(TreeSitter::Language::MARKDOWN_INLINE);
 
   Buffer buf;
   buf.Insert({0, 0}, "run `make` now\n");
 
   ts.Reparse(hl, buf);
-  ts.MergeInlineHighlights(hl, buf, inline_ts);
   const auto &lines = ts.GetSegments();
 
   assert(HighlightColorAt(lines, 0, 0) == 0x11111111);  // run
@@ -1063,3 +1062,34 @@ void test_markdown_inline_highlight_recolors_only_its_span()
   assert(HighlightColorAt(lines, 0, 12) == 0x11111111); // now
 }
 REGISTER_TEST(test_markdown_inline_highlight_recolors_only_its_span);
+
+// Inline highlights survive an incremental edit, cover every line of a paragraph, and
+// sit on top of the block-level color (a heading's title) without replacing all of it.
+// A capture the theme has no color for leaves the color under it alone.
+void test_markdown_inline_highlights_layer_over_blocks()
+{
+  HighlightScopes hl;
+  hl.Register("ui.text", {0x11111111});
+  hl.Register("editor.scope.text.literal", {0x22222222});
+  hl.Register("editor.scope.text.title", {0x33333333});
+  TreeSitter ts(TreeSitter::Language::MARKDOWN);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "# Use `make` *now*\n\nfirst line\nsecond `x` line\n");
+  ts.Reparse(hl, buf);
+
+  const auto &lines = ts.GetSegments();
+  assert(HighlightColorAt(lines, 0, 2) == 0x33333333);  // Use
+  assert(HighlightColorAt(lines, 0, 8) == 0x22222222);  // make
+  assert(HighlightColorAt(lines, 0, 15) == 0x33333333); // now: no text.emphasis color
+  assert(HighlightColorAt(lines, 3, 0) == 0x11111111);  // second
+  assert(HighlightColorAt(lines, 3, 8) == 0x22222222);  // x, on a paragraph's 2nd line
+
+  BufferCurs from = {2, 0};
+  BufferCurs to = buf.Insert(from, "`y` ");
+  ts.Edit(hl, buf, {.kind = TextEdit::Kind::INSERT, .range = {from, to}, .value = "`y` "});
+
+  assert(HighlightColorAt(ts.GetSegments(), 2, 1) == 0x22222222);  // y
+  assert(HighlightColorAt(ts.GetSegments(), 2, 4) == 0x11111111);  // first
+}
+REGISTER_TEST(test_markdown_inline_highlights_layer_over_blocks);

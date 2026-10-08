@@ -2,45 +2,29 @@
 
 // --- TreeSitterState ---
 
-TreeSitterState::TreeSitterState(TreeSitter::Language lang, bool markdown)
-  : ts(lang), is_markdown(markdown)
-{
-  if (markdown) {
-    ts_inline = new TreeSitter(TreeSitter::Language::MARKDOWN_INLINE);
-  }
-}
-
-TreeSitterState::~TreeSitterState()
-{
-  delete ts_inline;
-}
+TreeSitterState::TreeSitterState(TreeSitter::Language lang)
+  : ts(lang) {}
 
 // --- TreeSitterExtension ---
 
-TreeSitterExtension::TreeSitterExtension(TreeSitter::Language language, bool is_markdown)
-  : lang(language), markdown(is_markdown) {}
+TreeSitterExtension::TreeSitterExtension(TreeSitter::Language language)
+  : lang(language) {}
 
 auto TreeSitterExtension::CreateState(DocumentInfo &/*doc*/) -> std::unique_ptr<ExtensionState>
 {
-  return std::make_unique<TreeSitterState>(lang, markdown);
+  return std::make_unique<TreeSitterState>(lang);
 }
 
 void TreeSitterExtension::OnBufferOpen(ExtensionState &state, DocumentInfo &doc)
 {
   auto &s = static_cast<TreeSitterState &>(state);
   s.ts.Reparse(doc.hl, doc.buffer);
-  if (s.is_markdown && s.ts_inline) {
-    s.ts.MergeInlineHighlights(doc.hl, doc.buffer, *s.ts_inline);
-  }
 }
 
 void TreeSitterExtension::OnBufferEdit(ExtensionState &state, DocumentInfo &doc, const TextEdit &edit)
 {
   auto &s = static_cast<TreeSitterState &>(state);
   s.ts.Edit(doc.hl, doc.buffer, edit);
-  if (s.is_markdown && s.ts_inline) {
-    s.ts.MergeInlineHighlights(doc.hl, doc.buffer, *s.ts_inline);
-  }
 }
 
 auto TreeSitterExtension::GetHighlights(ExtensionState &state, DocumentInfo &/*doc*/) -> const std::vector<TextLine> &
@@ -53,8 +37,7 @@ void RegisterTreeSitterExtensions(ExtensionRegistry &registry)
 {
   for (const TreeSitter::LanguageInfo &info : TreeSitter::Languages()) {
     if (info.extensions.empty()) continue;
-    registry.Register(info.extensions,
-        std::make_unique<TreeSitterExtension>(info.language, info.language == TreeSitter::Language::MARKDOWN));
+    registry.Register(info.extensions, std::make_unique<TreeSitterExtension>(info.language));
   }
 }
 
