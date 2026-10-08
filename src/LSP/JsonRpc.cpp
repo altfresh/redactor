@@ -6,6 +6,7 @@
 #include "LSP/JsonWriter.hpp"
 #include "SDL3/SDL_iostream.h"
 #include "SDL3/SDL_thread.h"
+#include "Basics/Box.hpp"
 #include "SDL3/SDL_timer.h"
 #include "SDL3/SDL_process.h"
 #include "cJSON.h"
@@ -242,7 +243,9 @@ auto JsonRpcReadMessage(SDL_IOStream *stream, JsonRpcFraming framing, std::vecto
 #ifndef REDACTOR_WEB
 static auto JsonRpcThreadHandler(void *data) -> int
 {
-  JsonRpcShared *rpc = (JsonRpcShared*)data;
+  // This thread's reference to the shared state, dropped on every way out.
+  Box<RefCnt<JsonRpcShared>> owner((RefCnt<JsonRpcShared> *)data);
+  JsonRpcShared *rpc = owner->get();
 #ifdef __EMSCRIPTEN__
   rpc->is_thread_alive = false;
   rpc->is_command_valid = false;
@@ -294,7 +297,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
   _RPCAt().Info("JsonRpc: starting");
 
-  while(rpc->msg_in.IsAlive()) {
+  while(!rpc->should_stop) {
     MsgQue::Packet packet;
     while (rpc->msg_in.Peek(packet)) {
       UZ bytes_written = 0;
@@ -329,7 +332,6 @@ static auto JsonRpcThreadHandler(void *data) -> int
   // is this really enough?
   SDL_KillProcess(proc, true);
   SDL_DestroyProcess(proc);
-  delete rpc;
 
   return 0;
 #endif
@@ -352,7 +354,11 @@ static void JsonRpcRestartThread(JsonRpc &json_rpc)
   SDL_DetachThread(json_rpc.thread);
   _RPCAt().Info("JsonRpc: restarting thread");
   json_rpc.shared->is_thread_alive = true;
-  json_rpc.thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", json_rpc.shared);
+  RefCnt<JsonRpcShared> *thread_ref = Box<RefCnt<JsonRpcShared>>::Make(json_rpc.shared).Release();
+  json_rpc.thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", thread_ref);
+  if (!json_rpc.thread) {
+    Box<RefCnt<JsonRpcShared>> unused(thread_ref); // never reached the thread
+  }
 #endif
 }
 
@@ -397,7 +403,7 @@ auto JsonRpcMakePacket(JsonRpc &json_rpc, JsonRpcMsg::Kind kind, std::string met
 JsonRpc::JsonRpc(std::vector<std::string> args, JsonRpcFraming framing, std::string cwd)
 {
   this->id_last = 0;
-  this->shared = new JsonRpcShared;
+  this->shared = RefCnt<JsonRpcShared>::Make();
   this->shared->framing = framing;
   this->shared->cwd = std::move(cwd);
   this->shared->is_command_valid = !args.empty();
@@ -408,15 +414,13 @@ JsonRpc::JsonRpc(std::vector<std::string> args, JsonRpcFraming framing, std::str
 
 JsonRpc::~JsonRpc()
 {
+  // The I/O thread holds its own reference to `shared` and drops it when it
+  // ends, so it's freed by whichever of us lets go last.
   if (this->shared) {
-    this->shared->msg_in.Del();
-    this->shared->msg_out.Del();
+    this->shared->should_stop = true;
   }
   if (this->thread) {
     SDL_DetachThread(this->thread);
-  } else {
-    // No thread ever ran (empty args), so nothing else will free it.
-    delete this->shared;
   }
 }
 

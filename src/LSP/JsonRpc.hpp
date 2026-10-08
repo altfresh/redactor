@@ -73,9 +73,12 @@ enum class JsonRpcFraming
   NEWLINE
 };
 
+// Owned jointly by the JsonRpc and its I/O thread (RefCnt): whichever lets go
+// last frees it, so neither has to outlive the other.
 struct JsonRpcShared
 {
   std::atomic<bool> is_thread_alive;
+  std::atomic<bool> should_stop{false}; // the JsonRpc is gone: end the thread
   std::atomic<bool> is_command_valid;
   std::atomic<bool> has_exited{false}; // the process ended (crashed, or quit on its own)
   JsonRpcFraming framing = JsonRpcFraming::CONTENT_LENGTH;
@@ -83,11 +86,17 @@ struct JsonRpcShared
   MsgQue msg_out;
   std::vector<std::string> args; // Arguments for the process
   std::string cwd; // empty: inherit ours
+
+  ~JsonRpcShared()
+  {
+    msg_in.Del();
+    msg_out.Del();
+  }
 };
 
 struct JsonRpc
 {
-  JsonRpcShared *shared;
+  RefCnt<JsonRpcShared> shared;
   UZ id_last = 0;
   SDL_Thread *thread = nullptr;
   std::vector<JsonRpcId> ids; // For tracking requests
@@ -110,20 +119,19 @@ struct JsonRpc
       return *this; // Handle self-move
     }
 
-    this->shared = other.shared;
+    this->shared = std::move(other.shared);
     this->id_last = other.id_last;
     this->thread = other.thread;
     this->ids = std::move(other.ids);
     this->pending = std::move(other.pending);
     this->is_locked = other.is_locked;
     other.thread = nullptr;
-    other.shared = nullptr;
     return *this;
   }
 
   inline
   JsonRpc(JsonRpc &&other) noexcept
-    : shared(other.shared),
+    : shared(std::move(other.shared)),
       id_last(other.id_last),
       thread(other.thread),
       ids(std::move(other.ids)),
@@ -133,7 +141,6 @@ struct JsonRpc
     if (this == &other) {
       return; // Handle self-move
     }
-    other.shared = nullptr;
     other.thread = nullptr;
   }
 
