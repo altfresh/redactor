@@ -1390,7 +1390,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
               PutDockNode(window, ui, window.dock.root.get());
             ui.End();
-            if (!window.app->embed && window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings && !window.GetEditor()->is_extension_detail) {
+            if (!window.app->embed && window.GetEditor() && !window.GetEditor()->IsSpecialTab()) {
               ui.BeginRow();
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
                 ui.SetPadding(10, 10);
@@ -1565,7 +1565,7 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
 
 void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
 {
-          if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings && !window.GetEditor()->is_extension_detail) {
+          if (window.GetEditor() && !window.GetEditor()->IsSpecialTab()) {
             auto *editor = window.GetEditor();
             StatusBar status_bar(ui);
 
@@ -3092,7 +3092,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         ui.End();
 
         // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there
-        if (editor && !editor->is_home && !editor->is_settings && !editor->is_keybindings && !editor->is_extension_detail && !editor->is_table && window.minimap.show) {
+        if (editor && !editor->IsSpecialTab() && !editor->is_table && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);

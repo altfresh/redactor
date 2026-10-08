@@ -375,3 +375,43 @@ void test_same_file_one_tab()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_same_file_one_tab);
+
+// Home, Settings, Keybindings and an extension's page are drawn by their own
+// views; the Editor behind each tab still has focus, so keys typed on the
+// page reach it. They mustn't edit it: Settings became "Settings*" and asked
+// to save on close.
+void test_special_tabs_ignore_typing()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  EditorController controller;
+  controller.SetResources(res);
+  controller.SetExtensionRegistry(registry);
+  controller.OpenSpecialEditor(lsp, hl, SpecialEditorKind::HOME);
+  controller.OpenSpecialEditor(lsp, hl, SpecialEditorKind::SETTINGS);
+  controller.OpenSpecialEditor(lsp, hl, SpecialEditorKind::KEYBINDINGS);
+  controller.OpenSpecialEditor(lsp, hl, SpecialEditorKind::EXTENSION_DETAIL, "sort-lines");
+  assert(controller.editors.size() == 4);
+
+  for (auto &editor : controller.editors) {
+    assert(editor->IsSpecialTab());
+    editor->is_focused = true;
+    SDL_Event ev{};
+    ev.type = SDL_EVENT_TEXT_INPUT;
+    ev.text.text = "hello";
+    editor->Event(ev, res);
+    ev = {};
+    ev.type = SDL_EVENT_KEY_DOWN;
+    for (SDL_Keycode key : {SDLK_RETURN, SDLK_TAB, SDLK_BACKSPACE}) {
+      ev.key.key = key;
+      editor->Event(ev, res);
+    }
+    assert(editor->buffer.GetRange(editor->buffer.GetWholeRange()).empty());
+    assert(!editor->is_dirty);
+  }
+  assert(!controller.IsDirty());
+  controller.editors.clear();
+}
+REGISTER_TEST(test_special_tabs_ignore_typing);

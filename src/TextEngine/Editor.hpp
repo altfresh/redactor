@@ -174,6 +174,10 @@ struct Editor
   bool is_keybindings=false;
   bool is_extension_detail=false;
   std::string extension_name="";
+  // A tab its own view draws (Home, Settings, Keybindings, an extension's
+  // page): its Editor only holds the tab, so it's never laid out, edited,
+  // saved, navigated to or reported as the open file.
+  bool IsSpecialTab() const { return is_home || is_settings || is_keybindings || is_extension_detail; }
   bool is_sql_scratch=false; // SqliteView's query editor tab, not a real file on disk
   bool is_focus_request;
   TxtActionLog action_log;
