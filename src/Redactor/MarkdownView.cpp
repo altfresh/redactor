@@ -30,6 +30,14 @@ auto MarkdownView::FontFor(U8 style) -> const char *
   return "font.ui";
 }
 
+// How far above its baseline `style`'s font reaches: text is drawn from its
+// element's top, so the baseline sits this far down.
+static F32 _MdAscent(UiBuilder &ui, U8 style)
+{
+  TTF_Font *font = ui.res->GetFont(MarkdownView::FontFor(style));
+  return font ? (F32)TTF_GetFontAscent(font) : 0;
+}
+
 static F32 _MdTextWidth(TTF_Font *font, std::string_view text)
 {
   int w = 0;
@@ -246,6 +254,12 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
             continue;
           }
 
+          // Fonts of different sizes on one line (inline code in text, in a
+          // heading) share a baseline: each drawn lower by how much less
+          // its font rises above it than the line's tallest.
+          F32 line_ascent = 0;
+          for (const MdSegment &seg : line.segments) line_ascent = Math::Max(line_ascent, _MdAscent(ui, seg.style));
+
           F32 x = 0;
           for (size_t g = 0; g < line.segments.size(); g++) {
             const MdSegment &seg = line.segments[g];
@@ -262,6 +276,12 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
             else if (seg.style & MD_STRIKE) seg_color = MD_COLOR_DIM;
             bool code_span = (seg.style & MD_CODE) && line.kind != MdLineKind::CODE;
             bool link = seg.link >= 0 && options.on_link;
+            F32 drop = line_ascent - _MdAscent(ui, seg.style);
+            bool dropped = drop > 0.5f;
+            if (dropped) {
+              ui.BeginColumn();
+              ui.InsertGap(0, drop);
+            }
 
             if (link || code_span) {
               ui.BeginRow();
@@ -281,6 +301,7 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
             } else {
               ui.MediaText(FontFor(seg.style), seg.text, seg_color);
             }
+            if (dropped) ui.End();
           }
           if (line.segments.empty()) ui.MediaText("font.ui", " ", color);
         ui.End();
