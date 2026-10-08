@@ -3,6 +3,7 @@
 #include "Basics/RefCnt.hpp"
 #include <cassert>
 #include <type_traits>
+#include <thread>
 
 static int box_destructor_count = 0;
 static int refcnt_destructor_count = 0;
@@ -135,3 +136,63 @@ void test_refcnt()
   assert(refcnt_destructor_count == 1);
 }
 REGISTER_TEST(test_refcnt);
+
+// A WeakRef follows a RefCnt without keeping its object alive: Lock() gives a
+// strong reference while one is left, and an empty one after the last goes. The
+// object is destroyed with the last strong reference, the shared block with the
+// last reference of either kind (ASan's leak check covers the block).
+void test_refcnt_weak()
+{
+  refcnt_destructor_count = 0;
+  WeakRef<TestRefCntObj> weak;
+  assert(weak.Expired() && !weak.Lock());
+  {
+    RefCnt<TestRefCntObj> strong = RefCnt<TestRefCntObj>::Make(7);
+    weak = strong;
+    WeakRef<TestRefCntObj> copy = weak;
+    assert(!weak.Expired() && !copy.Expired());
+    {
+      RefCnt<TestRefCntObj> locked = copy.Lock();
+      assert(locked && locked->value == 7 && locked.get() == strong.get());
+      assert(strong.cb->count.load() == 2);
+    }
+    assert(strong.cb->count.load() == 1);
+  }
+  assert(refcnt_destructor_count == 1);  // gone, though weak still points at it
+  assert(weak.Expired() && !weak.Lock());
+
+  // Moving a weak reference doesn't count it twice; the block goes with the last one.
+  WeakRef<TestRefCntObj> moved = std::move(weak);
+  assert(moved.Expired());
+  {
+    RefCnt<TestRefCntObj> again = RefCnt<TestRefCntObj>::Make(8);
+    moved = again;  // dropping the old block, following a new one
+    assert(moved.Lock()->value == 8);
+  }
+  assert(refcnt_destructor_count == 2 && moved.Expired());
+}
+REGISTER_TEST(test_refcnt_weak);
+
+// Lock() racing the last strong reference going away never revives the object:
+// each one is destroyed exactly once, and a Lock() either gets it whole or nothing.
+void test_refcnt_weak_lock_races_release()
+{
+  refcnt_destructor_count = 0;
+  constexpr int rounds = 2000;
+  for (int i = 0; i < rounds; i++) {
+    RefCnt<TestRefCntObj> strong = RefCnt<TestRefCntObj>::Make(i);
+    WeakRef<TestRefCntObj> weak = strong;
+    std::thread locker([weak, i] {
+      for (int j = 0; j < 50; j++) {
+        if (RefCnt<TestRefCntObj> locked = weak.Lock()) {
+          assert(locked->value == i);
+        }
+      }
+    });
+    strong.Release();
+    locker.join();
+    assert(weak.Expired());
+  }
+  assert(refcnt_destructor_count == rounds);
+}
+REGISTER_TEST(test_refcnt_weak_lock_races_release);
