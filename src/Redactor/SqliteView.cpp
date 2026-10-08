@@ -217,7 +217,7 @@ void SqliteView::OpenNewQueryTab(RedactorWindow &window, const std::string &init
   }
 
   try {
-    auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, filename, sql);
+    auto editor = Box<Editor>::Make(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, filename, sql);
     editor->file_target.filename = filename;
     editor->file_target.is_file = true;
     editor->is_sql_scratch = true;
@@ -447,7 +447,7 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
       target_editor->Focus();
     } else {
       try {
-        auto editor = std::make_unique<Editor>(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, tab_title, last_result_csv);
+        auto editor = Box<Editor>::Make(*window.app->lsp_service, window.app->hl, window.res.pack, window.app->ext_registry, tab_title, last_result_csv);
         editor->is_table = true;  // ToggleTableView does nothing unless this is set, and "[SQL] name" has no .csv extension
         editor->ToggleTableView(window.res.pack);
         editor->Focus();

@@ -2,12 +2,13 @@
 
 #include "Basics/Types.hpp"
 #include "TextEngine/Editor.hpp"
+#include "Basics/Box.hpp"
 
 enum class SpecialEditorKind { HOME, SETTINGS, KEYBINDINGS, EXTENSION_DETAIL };
 
 struct EditorController
 {
-  std::vector<std::unique_ptr<Editor>> editors;
+  std::vector<Box<Editor>> editors;
   ResourcePack *res;
   ExtensionRegistry *ext_registry = nullptr;
   struct CrashRecovery *crash_recovery = nullptr;

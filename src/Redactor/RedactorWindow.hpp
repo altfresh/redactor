@@ -27,7 +27,7 @@
 #include "UI/DeclarativeUi.hpp"
 #include "UI/Focus.hpp"
 #include "UI/TextInput.hpp"
-#include <memory>
+#include "Basics/Box.hpp"
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -80,7 +80,7 @@ struct RedactorWindow
 
   // Terminal (per-window)
   TerminalUI *terminal_ui = nullptr;
-  std::vector<std::unique_ptr<TerminalUI>> terminals;
+  std::vector<Box<TerminalUI>> terminals;
   size_t active_terminal_idx = 0;
 
   // File operations
@@ -438,7 +438,7 @@ struct RedactorWindow
 ClaudeSelectionInfo GetClaudeSelectionInfo(RedactorWindow &window);
 void TryOpenFile(RedactorWindow &window, std::string_view fname);
 // Takes ownership of a new editor and shows it in the window's active tab group.
-void OpenEditorTab(RedactorWindow &window, std::unique_ptr<Editor> editor);
+void OpenEditorTab(RedactorWindow &window, Box<Editor> editor);
 // Closes `editor` in every window, without the unsaved-changes prompt.
 void CloseEditorEverywhere(RedactorApp &app, Editor *editor);
 // Closes review tabs whose review was saved or rejected (once per frame).

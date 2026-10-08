@@ -17,7 +17,6 @@
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/SystemFonts.hpp"
 #include "SDL3/SDL_video.h"
-#include <memory>
 #include <span>
 #include <vector>
 
@@ -57,7 +56,7 @@ struct RedactorApp
   CrashRecovery crash_recovery;
 
   // Window management
-  std::vector<std::unique_ptr<RedactorWindow>> windows;
+  std::vector<Box<RedactorWindow>> windows;
   bool quit = false;
 
   // Set by "--smoke-test[=N]" (used by the CI GUI smoke test, which needs
