@@ -7,26 +7,24 @@
 #include <span>
 #include <vector>
 
+// Its owner keeps it alive for as long as any thread uses it (JsonRpcShared is
+// reference counted; DapClient joins its I/O thread first).
 class MsgQue
 {
 public:
   using PacketView = std::span<U8>;
   using Packet = std::vector<U8>;
 
-  MsgQue(const MsgQue &&other) = delete;
-
   MsgQue();
-  void Del();
+  ~MsgQue();
+
+  MsgQue(const MsgQue &) = delete;
+  MsgQue &operator=(const MsgQue &) = delete;
 
   auto Send(PacketView packet) -> void;
-  /* returns true if should continue listening, otherwise, stop the queue */
-  auto Wait(Packet &packet) -> bool;
-  auto IsAlive() -> bool;
   /* returns true if there was a message in the queue */
   auto Peek(Packet &packet) -> bool;
 private:
-  bool is_alive;
   SDL_Mutex *mux;
-  SDL_Semaphore *sema;
   std::queue<Packet> packets;
 };

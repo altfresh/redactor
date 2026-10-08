@@ -99,7 +99,7 @@ static int SDLCALL DapIoThreadFunc(void *data)
   std::string read_buffer;
   read_buffer.reserve(16384);
 
-  while (!ctx->should_stop->load() && ctx->msg_in->IsAlive()) {
+  while (!ctx->should_stop->load()) {
     // 1. Write outgoing messages to adapter process stdin
     MsgQue::Packet out_pkt;
     while (ctx->msg_in->Peek(out_pkt)) {
@@ -184,8 +184,6 @@ DapClient::DapClient(std::vector<std::string> args)
 DapClient::~DapClient()
 {
   Stop();
-  msg_in.Del();
-  msg_out.Del();
 }
 
 bool DapClient::Start()
@@ -214,8 +212,8 @@ bool DapClient::Start()
 void DapClient::Stop()
 {
   // Join the I/O thread whether or not the adapter ever started: until it
-  // returns, it writes to is_alive and uses the queues (so they're deleted
-  // only after this, in the destructor).
+  // returns, it writes to is_alive and uses the queues (the destructor calls
+  // this before they go).
   if (!io_thread) return;
   should_stop.store(true);
   SDL_WaitThread(io_thread, nullptr);

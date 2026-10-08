@@ -86,12 +86,6 @@ struct JsonRpcShared
   MsgQue msg_out;
   std::vector<std::string> args; // Arguments for the process
   std::string cwd; // empty: inherit ours
-
-  ~JsonRpcShared()
-  {
-    msg_in.Del();
-    msg_out.Del();
-  }
 };
 
 struct JsonRpc
