@@ -3,8 +3,7 @@
 #include "Ext/HighlightScopes.hpp"
 #include "Basics/FS.hpp"
 #include "Terminal/TermColor.hpp"
-#include "toml.h"
-#include "Basics/Defer.hpp"
+#include "Basics/TomlValue.hpp"
 #include "UI/Theme.hpp"
 #include <cstdlib>
 #include <optional>
@@ -201,25 +200,23 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
 
   char errbuf[1024];
   std::string file_copy = *file;
-  toml_table_t *toml = toml_parse(file_copy.data(), errbuf, sizeof errbuf);
+  TomlDoc doc(toml_parse(file_copy.data(), errbuf, sizeof errbuf));
+  toml_table_t *toml = doc.table;
 
   if (toml == nullptr) {
     return "toml error "+std::string(errbuf);
   }
   
-  auto toml_guard = Defer([toml]{toml_free(toml);});
-  
   toml_array_t *terminal_cmd = toml_table_array(toml, "terminal_cmd");
   if (terminal_cmd) {
     I64 terminal_cmd_len = toml_array_len(terminal_cmd);
     for (I64 i=0; i<terminal_cmd_len; i++) {
-      toml_value_t arg = toml_array_string(terminal_cmd, i);
-      if (!arg.ok) {
+      std::optional<std::string> arg = TomlString(terminal_cmd, (int)i);
+      if (!arg) {
         return "expected string in terminal_cmd";
       }
 
-      result.terminal_cmd.push_back(arg.u.s);
-      free(arg.u.s);
+      result.terminal_cmd.push_back(*arg);
     }
   }
 
@@ -228,13 +225,12 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     result.agent_cmd.clear();
     I64 agent_cmd_len = toml_array_len(agent_cmd);
     for (I64 i=0; i<agent_cmd_len; i++) {
-      toml_value_t arg = toml_array_string(agent_cmd, i);
-      if (!arg.ok) {
+      std::optional<std::string> arg = TomlString(agent_cmd, (int)i);
+      if (!arg) {
         return "expected string in agent_cmd";
       }
 
-      result.agent_cmd.push_back(arg.u.s);
-      free(arg.u.s);
+      result.agent_cmd.push_back(*arg);
     }
   }
 
@@ -244,21 +240,18 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     if (enabled_contexts) {
       I64 enabled_contexts_len = toml_array_len(enabled_contexts);
       for (I64 i=0; i<enabled_contexts_len; i++) {
-        toml_value_t context = toml_array_string(enabled_contexts, i);
-        if (!context.ok) {
+        std::optional<std::string> context = TomlString(enabled_contexts, (int)i);
+        if (!context) {
           return "expected string in debug.enabled_contexts";
         }
 
-        result.enabled_contexts.push_back(context.u.s);
-        free(context.u.s);
+        result.enabled_contexts.push_back(*context);
       }
     }
   }
 
-  toml_value_t theme_val = toml_table_string(toml, "theme");
-  if (theme_val.ok) {
-    result.theme = theme_val.u.s;
-    free(theme_val.u.s);
+  if (std::optional<std::string> theme = TomlString(toml, "theme")) {
+    result.theme = *theme;
   }
 
   toml_value_t ui_scale = toml_table_double(toml, "ui_scale");
@@ -268,37 +261,32 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     result.ui_scale = ui_scale.u.d;
   }
 
-  toml_value_t font_ui = toml_table_string(toml, "font_ui");
-  if (!font_ui.ok) {
+  std::optional<std::string> font_ui = TomlString(toml, "font_ui");
+  if (!font_ui) {
     return "invalid value for font_ui";
   }
-  result.font_ui = font_ui.u.s;
-  free(font_ui.u.s);
+  result.font_ui = *font_ui;
 
-  toml_value_t font_code = toml_table_string(toml, "font_code");
-  if (!font_code.ok) {
+  std::optional<std::string> font_code = TomlString(toml, "font_code");
+  if (!font_code) {
     return "invalid value for font_code";
   }
-  result.font_code = font_code.u.s;
-  free(font_code.u.s);
+  result.font_code = *font_code;
 
   for (auto [key, out] : {std::pair{"font_ui_bold", &result.font_ui_bold}, std::pair{"font_ui_italic", &result.font_ui_italic}}) {
-    toml_value_t face = toml_table_string(toml, key);
-    if (face.ok) {
-      *out = face.u.s;
-      free(face.u.s);
+    if (std::optional<std::string> face = TomlString(toml, key)) {
+      *out = *face;
     }
   }
 
   if (toml_array_t *font_fallback = toml_table_array(toml, "font_fallback")) {
     I64 len = toml_array_len(font_fallback);
     for (I64 i = 0; i < len; i++) {
-      toml_value_t font_path = toml_array_string(font_fallback, i);
-      if (!font_path.ok) {
+      std::optional<std::string> font_path = TomlString(font_fallback, (int)i);
+      if (!font_path) {
         return "expected string in font_fallback";
       }
-      result.font_fallback.push_back(font_path.u.s);
-      free(font_path.u.s);
+      result.font_fallback.push_back(*font_path);
     }
   }
 
@@ -317,18 +305,15 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
         toml_array_t *array = toml_table_array(table, field);
         if (!array) continue;
         for (int j = 0; j < toml_array_len(array); j++) {
-          toml_value_t item = toml_array_string(array, j);
-          if (!item.ok) {
+          std::optional<std::string> item = TomlString(array, j);
+          if (!item) {
             return "expected strings in lsp." + server.name + "." + field;
           }
-          out->push_back(item.u.s);
-          free(item.u.s);
+          out->push_back(*item);
         }
       }
-      toml_value_t language_id = toml_table_string(table, "language_id");
-      if (language_id.ok) {
-        server.language_id = language_id.u.s;
-        free(language_id.u.s);
+      if (std::optional<std::string> language_id = TomlString(table, "language_id")) {
+        server.language_id = *language_id;
       }
       toml_value_t enabled = toml_table_bool(table, "enabled");
       if (enabled.ok) server.enabled = enabled.u.b;
@@ -348,17 +333,13 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     toml_value_t enabled = toml_table_bool(llm_tab, "enabled");
     if (enabled.ok) result.llm.enabled = enabled.u.b;
 
-    toml_value_t provider = toml_table_string(llm_tab, "provider");
-    if (provider.ok) { result.llm.provider = provider.u.s; free(provider.u.s); }
+    if (std::optional<std::string> provider = TomlString(llm_tab, "provider")) result.llm.provider = *provider;
 
-    toml_value_t endpoint = toml_table_string(llm_tab, "endpoint");
-    if (endpoint.ok) { result.llm.endpoint = endpoint.u.s; free(endpoint.u.s); }
+    if (std::optional<std::string> endpoint = TomlString(llm_tab, "endpoint")) result.llm.endpoint = *endpoint;
 
-    toml_value_t model = toml_table_string(llm_tab, "model");
-    if (model.ok) { result.llm.model = model.u.s; free(model.u.s); }
+    if (std::optional<std::string> model = TomlString(llm_tab, "model")) result.llm.model = *model;
 
-    toml_value_t api_key = toml_table_string(llm_tab, "api_key");
-    if (api_key.ok) { result.llm.api_key = api_key.u.s; free(api_key.u.s); }
+    if (std::optional<std::string> api_key = TomlString(llm_tab, "api_key")) result.llm.api_key = *api_key;
 
     toml_value_t debounce = toml_table_int(llm_tab, "debounce_ms");
     if (debounce.ok) result.llm.debounce_ms = (int)debounce.u.i;
@@ -399,10 +380,8 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     for (I64 i = 0; i < kb_tab->nkval; i++) {
       int keylen;
       const char *key = toml_table_key(kb_tab, i, &keylen);
-      toml_value_t val = toml_table_string(kb_tab, key);
-      if (val.ok) {
-        result.keybindings[key] = val.u.s;
-        free(val.u.s);
+      if (std::optional<std::string> val = TomlString(kb_tab, key)) {
+        result.keybindings[key] = *val;
       }
     }
   }
@@ -412,15 +391,14 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     int keylen;
     const char *key = toml_table_key(colors_table, i, &keylen);
 
-    toml_value_t string = toml_table_string(colors_table, key);
-    if (!string.ok) {
+    std::optional<std::string> string = TomlString(colors_table, key);
+    if (!string) {
       return "invalid color entry "+std::string(key);
     }
-    auto string_guard = Defer([&]{free(string.u.s);});
 
-    std::optional<Rgba> color = ParseHex(string.u.s);
+    std::optional<Rgba> color = ParseHex(*string);
     if (!color.has_value()) {
-      return "invalid color value: "+std::string(key)+"="+std::string(string.u.s);
+      return "invalid color value: "+std::string(key)+"="+*string;
     }
 
     if (!_IsThemeColor(key, *color)) {

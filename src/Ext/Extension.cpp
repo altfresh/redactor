@@ -5,43 +5,29 @@
 #include "Doctor/Doctor.hpp"
 #include "Redactor/CommandRegistry.hpp"
 #include "TextEngine/Editor.hpp"
-#include "toml.h"
+#include "Basics/TomlValue.hpp"
 #include <cstring>
 
 std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_content)
 {
   char error_buf[256];
-  toml_table_t *toml = toml_parse((char*)toml_content.c_str(), error_buf, sizeof(error_buf));
+  TomlDoc doc(toml_parse((char*)toml_content.c_str(), error_buf, sizeof(error_buf)));
+  toml_table_t *toml = doc.table;
   if (!toml) return std::nullopt;
 
   toml_table_t *ext_tab = toml_table_table(toml, "extension");
   if (!ext_tab) ext_tab = toml_table_table(toml, "plugin");
-  if (!ext_tab) {
-    toml_free(toml);
-    return std::nullopt;
-  }
+  if (!ext_tab) return std::nullopt;
 
-  toml_value_t name = toml_table_string(ext_tab, "name");
-  if (!name.ok) {
-    toml_free(toml);
-    return std::nullopt;
-  }
+  std::optional<std::string> name = TomlString(ext_tab, "name");
+  if (!name) return std::nullopt;
 
   PluginManifest manifest;
-  manifest.name = name.u.s;
-  free(name.u.s);
-
-  toml_value_t ver = toml_table_string(ext_tab, "version");
-  if (ver.ok) { manifest.version = ver.u.s; free(ver.u.s); }
-
-  toml_value_t desc = toml_table_string(ext_tab, "description");
-  if (desc.ok) { manifest.description = desc.u.s; free(desc.u.s); }
-
-  toml_value_t author = toml_table_string(ext_tab, "author");
-  if (author.ok) { manifest.author = author.u.s; free(author.u.s); }
-
-  toml_value_t main_s = toml_table_string(ext_tab, "main");
-  if (main_s.ok) { manifest.main_script = main_s.u.s; free(main_s.u.s); }
+  manifest.name = *name;
+  manifest.version = TomlString(ext_tab, "version").value_or(manifest.version);
+  manifest.description = TomlString(ext_tab, "description").value_or(manifest.description);
+  manifest.author = TomlString(ext_tab, "author").value_or(manifest.author);
+  manifest.main_script = TomlString(ext_tab, "main").value_or(manifest.main_script);
 
   // Parse [[commands]]
   toml_array_t *cmds = toml_table_array(toml, "commands");
@@ -50,17 +36,14 @@ std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_con
     for (int i = 0; i < count; i++) {
       toml_table_t *c_tab = toml_array_table(cmds, i);
       if (c_tab) {
-        toml_value_t c_id = toml_table_string(c_tab, "id");
-        toml_value_t c_title = toml_table_string(c_tab, "title");
-        toml_value_t c_cat = toml_table_string(c_tab, "category");
-        toml_value_t c_sc = toml_table_string(c_tab, "shortcut");
-        toml_value_t c_entry = toml_table_string(c_tab, "entry");
+        std::optional<std::string> c_id = TomlString(c_tab, "id");
+        std::optional<std::string> c_title = TomlString(c_tab, "title");
 
-        if (c_id.ok && c_title.ok) {
+        if (c_id && c_title) {
           PluginCommand pc;
-          pc.id = c_id.u.s;
-          pc.title = c_title.u.s;
-          if (c_cat.ok) pc.category = c_cat.u.s;
+          pc.id = *c_id;
+          pc.title = *c_title;
+          pc.category = TomlString(c_tab, "category").value_or(pc.category);
           // Manifests name the category in the title too ("Sort Lines: Sort
           // Selection", see docs/UMKA_PLUGIN_API.md); the command palette puts
           // the category before the title itself.
@@ -68,20 +51,14 @@ std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_con
           if (!pc.category.empty() && pc.title.starts_with(prefix) && pc.title.size() > prefix.size()) {
             pc.title = pc.title.substr(prefix.size());
           }
-          if (c_sc.ok) pc.shortcut = c_sc.u.s;
-          if (c_entry.ok) pc.script_entry = c_entry.u.s;
+          pc.shortcut = TomlString(c_tab, "shortcut").value_or(pc.shortcut);
+          pc.script_entry = TomlString(c_tab, "entry").value_or(pc.script_entry);
           manifest.commands.push_back(std::move(pc));
         }
-        if (c_id.ok) free(c_id.u.s);
-        if (c_title.ok) free(c_title.u.s);
-        if (c_cat.ok) free(c_cat.u.s);
-        if (c_sc.ok) free(c_sc.u.s);
-        if (c_entry.ok) free(c_entry.u.s);
       }
     }
   }
 
-  toml_free(toml);
   return manifest;
 }
 
