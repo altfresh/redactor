@@ -18,13 +18,6 @@ enum class Logt
   FATAL
 };
 
-struct Log
-{
-  Logt typ;
-  std::string msg;
-  std::chrono::system_clock::time_point timestamp;
-};
-
 // Aggregated stats for one named profiling site (e.g. "Frame",
 // "TreeSitter::Edit"). Aggregated rather than raw per-call samples, since
 // high-frequency sites would otherwise flood a bounded buffer in seconds.
@@ -84,7 +77,6 @@ struct ProfileScope
   ProfileScope& operator=(const ProfileScope&) = delete;
 };
 
-void IterLogs(std::function<void(const Log &log)> callback);
 void IterProfileStats(std::function<void(const ProfileStat &stat)> callback);
 
 };
