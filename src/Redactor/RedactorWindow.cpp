@@ -1075,7 +1075,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
               for (int l : lines) {
                 window.app->dap.breakpoints[file].push_back({.line = l, .verified = true});
               }
-              if (window.app->dap.client && window.app->dap.client->is_alive.load()) {
+              if (window.app->dap.client && window.app->dap.client->IsRunning()) {
                 window.app->dap.client->SetBreakpoints(file, lines);
               }
             };

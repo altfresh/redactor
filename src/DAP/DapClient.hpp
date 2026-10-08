@@ -1,17 +1,13 @@
 #pragma once
 
 #include "DapTypes.hpp"
-#include "Basics/MsgQue.hpp"
+#include "Basics/Box.hpp"
+#include "LSP/JsonRpc.hpp"
 #include "cJSON.h"
-#include <atomic>
 #include <functional>
-#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-struct SDL_Thread;
-struct SDL_Process;
 
 struct DapClient {
   struct PendingRequest {
@@ -20,12 +16,7 @@ struct DapClient {
   };
 
   std::vector<std::string> adapter_args;
-  std::atomic<bool> is_alive{false};
-  std::atomic<bool> should_stop{false};
-
-  MsgQue msg_in;   // UI -> Adapter process
-  MsgQue msg_out;  // Adapter process -> UI
-  SDL_Thread *io_thread = nullptr;
+  Box<JsonRpc> rpc; // the adapter process and its I/O thread, from Start() to Stop()
 
   int seq_counter = 1;
   std::unordered_map<int, std::string> pending_requests;
@@ -48,8 +39,12 @@ struct DapClient {
   DapClient(std::vector<std::string> args = {});
   ~DapClient();
 
+  // Launches the adapter (asynchronously); false if started already or no command.
   bool Start();
+  // Ends the session; the adapter is killed and reaped in the background.
   void Stop();
+  // Started, and the adapter neither failed to launch nor exited.
+  bool IsRunning() const;
 
   // Low-level message sending
   void SendRawJson(const std::string &json_str);
