@@ -127,6 +127,40 @@ void test_json_rpc_thread_releases_shared_state()
 }
 REGISTER_TEST(test_json_rpc_thread_releases_shared_state);
 
+// Stopping a server waits for it to exit, so it doesn't linger as a zombie until
+// Redactor quits.
+void test_json_rpc_reaps_its_process()
+{
+#ifdef __linux__
+  int before = TestZombieChildren("sleep");
+  RefCnt<JsonRpcShared> kept;
+  {
+    JsonRpc rpc({"sleep", "30"});
+    kept = rpc.shared;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  _WaitForLastOwner(kept);
+  assert(TestZombieChildren("sleep") == before);
+#endif
+}
+REGISTER_TEST(test_json_rpc_reaps_its_process);
+
+// A server that stops reading its stdin can't keep the I/O thread writing to it
+// forever: once the JsonRpc is gone, the thread gives up and ends.
+void test_json_rpc_stops_writing_to_a_stuck_server()
+{
+  RefCnt<JsonRpcShared> kept;
+  {
+    JsonRpc rpc({"sleep", "30"});  // never reads stdin, so the pipe fills up
+    kept = rpc.shared;
+    std::string big(1 << 20, 'x');
+    kept->msg_in.Send({(U8 *)big.data(), big.size()});
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  _WaitForLastOwner(kept);
+}
+REGISTER_TEST(test_json_rpc_stops_writing_to_a_stuck_server);
+
 void test_lsp_navigation_and_hover()
 {
   // 1. Test URI to path conversion
