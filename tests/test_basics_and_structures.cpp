@@ -1170,7 +1170,6 @@ void test_table_view_measures_with_the_render_font()
   tv.Draw(viewport, gfx, pack);
   assert(tv.panning.x == std::min(0.0f, viewport.w - tv.content_size.x));
   assert(tv.panning.y == std::min(0.0f, viewport.h - tv.content_size.y));
-  dummy.Destroy();
 
   loader.Destroy();
 }

@@ -4,6 +4,7 @@
 #include "Basics/StrBuf.hpp"
 #include "ScreenCache.hpp"
 #include <string_view>
+#include <vector>
 
 struct GfxCmd
 {
@@ -25,15 +26,13 @@ struct GfxCmd
   I32 font_size;
 };
 
+// One frame's draw commands; their strings live in text_buffer.
 struct GfxBuffer
 {
   StrBuf text_buffer;
-  GfxCmd *commands;
-  UZ size;
-  UZ capacity;
+  std::vector<GfxCmd> commands;
 
   void Reset();
-  void Destroy();
 };
 
 struct GfxBuilder
