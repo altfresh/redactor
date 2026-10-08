@@ -1390,7 +1390,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
               ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
               PutDockNode(window, ui, window.dock.root.get());
             ui.End();
-            if (!window.app->embed && window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings) {
+            if (!window.app->embed && window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings && !window.GetEditor()->is_extension_detail) {
               ui.BeginRow();
                 ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
                 ui.SetPadding(10, 10);
@@ -1565,7 +1565,7 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
 
 void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
 {
-          if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings) {
+          if (window.GetEditor() && !window.GetEditor()->is_home && !window.GetEditor()->is_settings && !window.GetEditor()->is_keybindings && !window.GetEditor()->is_extension_detail) {
             auto *editor = window.GetEditor();
             StatusBar status_bar(ui);
 
@@ -3077,33 +3077,10 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
           } else if (editor->is_keybindings) {
             window.keybindings_view.Draw(window, ui);
           } else if (editor->is_extension_detail) {
-            // Draw header then let the rest of the editor rect be allocated
-            ui.BeginColumn();
-              ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-              ui.SetPadding(20, 20);
-              ui.BeginRow();
-                ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-                ui.MediaText("font.ui", "Extension: " + editor->extension_name, 0xFFFFFFFF);
-                ui.Spring(1.0f);
-                Ext* ext = nullptr;
-                for (auto& e : window.app->ext_host.extensions) {
-                  if (e.name == editor->extension_name) { ext = &e; break; }
-                }
-                if (ext) {
-                  if (Button(ui, ext->is_enabled ? "Deactivate" : "Activate")) {
-                    ext->is_enabled = !ext->is_enabled;
-                  }
-                }
-              ui.End();
-              ui.SetBorder(0, 0, 0, 0x444444FF);
-            ui.End();
-            
-            // Allocate remaining space for the editor text view
-            ui.BeginColumn();
-              ui.SetID(leaf_id);
-              ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-              ui.SetColor(ExactColor{window.app->hl.GetOr(window.app->hl.Map("editor.background"), {0x222222FF}).color});
-            ui.End();
+            // Rendered, not an editor: no leaf_id element, so the (empty,
+            // read-only) Editor behind the tab is never laid out or drawn.
+            F32 width = node->computed_rect.w > 0 ? node->computed_rect.w / window.scale : 800.0f;
+            window.extension_view.Draw(window, ui, *editor, width);
           } else {
             // Normal editor
             ui.BeginColumn();
@@ -3115,7 +3092,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         ui.End();
 
         // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there
-        if (editor && !editor->is_home && !editor->is_settings && !editor->is_keybindings && !editor->is_table && window.minimap.show) {
+        if (editor && !editor->is_home && !editor->is_settings && !editor->is_keybindings && !editor->is_extension_detail && !editor->is_table && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);

@@ -10,6 +10,7 @@
 #include "Redactor/FileTree.hpp"
 #include "Redactor/GitService.hpp"
 #include "Redactor/HomeView.hpp"
+#include "Redactor/ExtensionView.hpp"
 #include "Redactor/RedactorCommon.hpp"
 #include "Redactor/SearchView.hpp"
 #include "Redactor/SettingsView.hpp"
@@ -64,6 +65,7 @@ struct RedactorWindow
   HomeView home_view;
   SettingsView settings_view;
   KeybindingsView keybindings_view;
+  ExtensionView extension_view;
   SearchView search_view;
   SqliteView sqlite_view;
   AgentView agent_view;

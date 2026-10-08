@@ -99,25 +99,12 @@ void EditorController::OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, S
     editor->is_keybindings = true;
     editor->file_target.filename = "Keybindings";
   } else if (is_ext) {
+    // ExtensionView renders the README; this editor only holds the tab, and
+    // keys typed while it is focused mustn't edit (and dirty) it.
     editor->is_extension_detail = true;
     editor->extension_name = std::string(arg);
     editor->file_target.filename = "Extension: " + editor->extension_name;
-    
-    Ext* ext = nullptr;
-    if (ext_host) {
-      for (auto& e : ext_host->extensions) {
-        if (e.name == arg) { ext = &e; break; }
-      }
-    }
-    if (ext) {
-      std::string readme_path = ext->path + "/README.md";
-      editor = std::make_unique<Editor>(lsp, hl, *res, *ext_registry, readme_path);
-      editor->is_extension_detail = true;
-      editor->extension_name = std::string(arg);
-      editor->file_target.filename = "Extension: " + editor->extension_name;
-      editor->file_target.is_file = false;
-      editor->is_markdown = true;
-    }
+    editor->read_only = true;
   }
   editor->file_target.is_file = false;
   editor->Focus();

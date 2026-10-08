@@ -3,8 +3,6 @@
 #include "Basics/Types.hpp"
 #include "TextEngine/Editor.hpp"
 
-struct ExtHost;
-
 enum class SpecialEditorKind { HOME, SETTINGS, KEYBINDINGS, EXTENSION_DETAIL };
 
 struct EditorController
@@ -12,7 +10,6 @@ struct EditorController
   std::vector<std::unique_ptr<Editor>> editors;
   ResourcePack *res;
   ExtensionRegistry *ext_registry = nullptr;
-  ExtHost *ext_host = nullptr;
   struct CrashRecovery *crash_recovery = nullptr;
 
   void SetResources(ResourcePack &resources);
