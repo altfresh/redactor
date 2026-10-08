@@ -99,7 +99,6 @@ RedactorApp::RedactorApp(std::span<char*> args)
 
   // Set extension registry on editor controller
   this->editor_controller.SetExtensionRegistry(this->ext_registry);
-  this->editor_controller.ext_host = &this->ext_host;
 
   // Load extensions
   this->ext_host.get_active_editor = [](RedactorWindow *w) { return w ? w->GetEditor() : nullptr; };
