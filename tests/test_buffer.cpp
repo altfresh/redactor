@@ -50,6 +50,25 @@ void test_buffer()
 }
 REGISTER_TEST(test_buffer);
 
+// The text before and after a cursor on its line. A cursor outside the buffer is
+// clamped into it first, so one past the last line has the whole last line before it.
+void test_pre_and_post_range()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "abc\nde");
+
+  assert(buf.GetRange(buf.GetPreRange({0, 1})) == "a");
+  assert(buf.GetRange(buf.GetPostRange({0, 1})) == "bc");
+  assert(buf.GetRange(buf.GetPreRange({0, 9})) == "abc");
+  assert(buf.GetRange(buf.GetPreRange({5, 1})) == "de");
+  assert(buf.GetRange(buf.GetPostRange({5, 1})) == "");
+
+  BufferRange pre = buf.GetPreRange({5, 1});
+  assert(pre.from.line == 1 && pre.from.column == 0);
+  assert(pre.to.line == 1 && pre.to.column == 2);
+}
+REGISTER_TEST(test_pre_and_post_range);
+
 void test_word_wrapping()
 {
   Buffer buf;

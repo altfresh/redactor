@@ -324,8 +324,10 @@ auto Buffer::GetEndCursor() const -> BufferCurs
   return {(I32)this->lines.size()-1, (I32)this->lines[this->lines.size()-1].length};
 }
 
-auto Buffer::GetPreRange(BufferCurs cursor) const -> BufferRange 
+auto Buffer::GetPreRange(BufferCurs cursor) const -> BufferRange
 {
+  cursor = SanitizeCursor(cursor);
+
   BufferRange result = {};
   result.from = cursor;
   result.to = cursor;
