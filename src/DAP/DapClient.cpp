@@ -1,180 +1,7 @@
 #include "DapClient.hpp"
 #include "Doctor/Doctor.hpp"
-#include "Basics/ScratchArena.hpp"
-#include "SDL3/SDL_iostream.h"
-#include "SDL3/SDL_process.h"
-#include "SDL3/SDL_thread.h"
-#include "SDL3/SDL_timer.h"
 #include <cstring>
 #include <sstream>
-
-static std::string DapFormatPayload(const std::string &json_str)
-{
-  std::string hdr = "Content-Length: " + std::to_string(json_str.size()) + "\r\n\r\n";
-  return hdr + json_str;
-}
-
-struct DapIoContext {
-  std::vector<std::string> args;
-  std::atomic<bool> *is_alive;
-  std::atomic<bool> *should_stop;
-  MsgQue *msg_in;
-  MsgQue *msg_out;
-};
-
-static auto DupString(ScratchArena &arena, std::string_view str) -> char *
-{
-  char *copy = (char*)arena.Alloc(str.size() + 1);
-  if (copy) {
-    memcpy(copy, str.data(), str.size());
-    copy[str.size()] = '\0';
-  }
-  return copy;
-}
-
-static auto VectorToCStrParams(ScratchArena &arena, const std::vector<std::string> &vec) -> char**
-{
-  char **params = (char**)arena.Alloc(sizeof(char*) * (vec.size() + 1));
-  for (size_t i = 0; i < vec.size(); i++) {
-    params[i] = DupString(arena, vec[i]);
-  }
-  params[vec.size()] = nullptr;
-  return params;
-}
-
-#ifndef __EMSCRIPTEN__
-// Kills the process if it's still running and waits for it to exit (SDL_DestroyProcess
-// doesn't), so it isn't left a zombie until we quit, then frees it.
-static void DapEndProcess(SDL_Process *proc)
-{
-  SDL_KillProcess(proc, true);
-  SDL_WaitProcess(proc, true, nullptr);
-  SDL_DestroyProcess(proc);
-}
-#endif
-
-static int SDLCALL DapIoThreadFunc(void *data)
-{
-  DapIoContext *ctx = (DapIoContext*)data;
-  if (!ctx || ctx->args.empty()) {
-    delete ctx;
-    return -1;
-  }
-
-#ifdef __EMSCRIPTEN__
-  ctx->is_alive->store(false);
-  delete ctx;
-  return 0;
-#else
-  ScratchArena arena(1 << 16);
-  SDL_PropertiesID propid = SDL_CreateProperties();
-
-  char **args = VectorToCStrParams(arena, ctx->args);
-  SDL_SetPointerProperty(propid, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
-  SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
-  SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
-
-  SDL_Process *proc = SDL_CreateProcessWithProperties(propid);
-  if (!proc) {
-    Doctor::LogError("DAP: Failed to start debug adapter process: %s", ctx->args[0].c_str());
-    ctx->is_alive->store(false);
-    delete ctx;
-    return -1;
-  }
-
-  SDL_IOStream *in_stream = SDL_GetProcessInput(proc);
-  SDL_IOStream *out_stream = SDL_GetProcessOutput(proc);
-
-  if (!in_stream || !out_stream) {
-    DapEndProcess(proc);
-    ctx->is_alive->store(false);
-    Doctor::LogError("DAP: Failed to open process IO streams");
-    delete ctx;
-    return -1;
-  }
-
-  ctx->is_alive->store(true);
-  Doctor::LogInfo("DAP: Debug adapter started: %s", ctx->args[0].c_str());
-
-  std::string read_buffer;
-  read_buffer.reserve(16384);
-
-  while (!ctx->should_stop->load()) {
-    // 1. Write outgoing messages to adapter process stdin
-    MsgQue::Packet out_pkt;
-    while (ctx->msg_in->Peek(out_pkt)) {
-      if (!out_pkt.empty()) {
-        size_t written = 0;
-        while (written < out_pkt.size()) {
-          size_t n = SDL_WriteIO(in_stream, out_pkt.data() + written, out_pkt.size() - written);
-          if (n == 0 || SDL_GetIOStatus(in_stream) == SDL_IO_STATUS_ERROR) break;
-          written += n;
-        }
-        SDL_FlushIO(in_stream);
-      }
-    }
-
-    // 2. Read incoming data from adapter process stdout
-    char buf[4096];
-    while (true) {
-      size_t n = SDL_ReadIO(out_stream, buf, sizeof(buf));
-      if (n == 0) break;
-      read_buffer.append(buf, n);
-      if (n < sizeof(buf)) break;
-    }
-
-    // 3. Parse Content-Length framed packets
-    while (true) {
-      size_t header_pos = read_buffer.find("Content-Length: ");
-      if (header_pos == std::string::npos) {
-        if (read_buffer.size() > 65536) {
-          read_buffer.clear();
-        }
-        break;
-      }
-
-      size_t header_end = read_buffer.find("\r\n\r\n", header_pos);
-      if (header_end == std::string::npos) {
-        break;
-      }
-
-      size_t len_start = header_pos + 16;
-      size_t len_end = read_buffer.find("\r\n", len_start);
-      if (len_end == std::string::npos || len_end > header_end) {
-        read_buffer.erase(0, header_end + 4);
-        continue;
-      }
-
-      std::string len_str = read_buffer.substr(len_start, len_end - len_start);
-      size_t content_len = 0;
-      try {
-        content_len = std::stoull(len_str);
-      } catch (...) {
-        read_buffer.erase(0, header_end + 4);
-        continue;
-      }
-
-      size_t body_start = header_end + 4;
-      if (read_buffer.size() < body_start + content_len) {
-        break;
-      }
-
-      std::string packet_json = read_buffer.substr(body_start, content_len);
-      read_buffer.erase(0, body_start + content_len);
-
-      MsgQue::PacketView in_pkt = { (U8*)packet_json.data(), packet_json.size() };
-      ctx->msg_out->Send(in_pkt);
-    }
-
-    SDL_Delay(5);
-  }
-
-  DapEndProcess(proc);
-  ctx->is_alive->store(false);
-  delete ctx;
-  return 0;
-#endif
-}
 
 DapClient::DapClient(std::vector<std::string> args)
   : adapter_args(std::move(args))
@@ -188,43 +15,28 @@ DapClient::~DapClient()
 
 bool DapClient::Start()
 {
-  if (is_alive.load() || adapter_args.empty()) {
+  if (rpc || adapter_args.empty()) {
     return false;
   }
-
-  should_stop.store(false);
-  auto *ctx = new DapIoContext{
-    .args = adapter_args,
-    .is_alive = &is_alive,
-    .should_stop = &should_stop,
-    .msg_in = &msg_in,
-    .msg_out = &msg_out
-  };
-
-  io_thread = SDL_CreateThread(DapIoThreadFunc, "DapIoThread", ctx);
-  if (!io_thread) {
-    delete ctx;
-    return false;
-  }
+  // Adapters frame messages like LSP servers (Content-Length), so JsonRpc runs
+  // the process and its I/O thread; DAP's own message format is ours to build.
+  rpc = Box<JsonRpc>::Make(adapter_args, JsonRpcFraming::CONTENT_LENGTH);
   return true;
 }
 
 void DapClient::Stop()
 {
-  // Join the I/O thread whether or not the adapter ever started: until it
-  // returns, it writes to is_alive and uses the queues (the destructor calls
-  // this before they go).
-  if (!io_thread) return;
-  should_stop.store(true);
-  SDL_WaitThread(io_thread, nullptr);
-  io_thread = nullptr;
+  rpc = Box<JsonRpc>();
+}
+
+bool DapClient::IsRunning() const
+{
+  return rpc && !rpc->HasExited();
 }
 
 void DapClient::SendRawJson(const std::string &json_str)
 {
-  std::string payload = DapFormatPayload(json_str);
-  MsgQue::PacketView pkt = { (U8*)payload.data(), payload.size() };
-  msg_in.Send(pkt);
+  if (rpc) rpc->SendRaw(json_str);
 }
 
 int DapClient::SendRequest(const std::string &command, cJSON *arguments)
@@ -401,10 +213,9 @@ int DapClient::Evaluate(const std::string &expression, int frame_id)
 
 void DapClient::Update()
 {
-  MsgQue::Packet pkt;
-  while (msg_out.Peek(pkt)) {
-    if (!pkt.empty()) {
-      std::string raw_json((char*)pkt.data(), pkt.size());
+  std::string raw_json;
+  while (rpc && rpc->RecvRaw(raw_json)) {
+    if (!raw_json.empty()) {
       HandleIncomingMessage(raw_json);
     }
   }

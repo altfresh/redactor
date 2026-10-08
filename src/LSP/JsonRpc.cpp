@@ -457,6 +457,24 @@ auto JsonRpc::Unlock() -> void
   JsonRpcFlush(*this);
 }
 
+auto JsonRpc::SendRaw(std::string_view json) -> void
+{
+  JsonRpcRestartThread(*this);
+  std::string payload = JsonRpcFmtPayload(this->shared->framing, json);
+  this->shared->msg_in.Send({(U8 *)payload.data(), payload.size()});
+}
+
+auto JsonRpc::RecvRaw(std::string &json) -> bool
+{
+  JsonRpcRestartThread(*this);
+  MsgQue::Packet packet;
+  if (!this->shared->msg_out.Peek(packet)) {
+    return false;
+  }
+  json.assign((const char *)packet.data(), packet.size());
+  return true;
+}
+
 auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
 {
   JsonRpcRestartThread(*this);

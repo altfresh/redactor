@@ -145,6 +145,10 @@ struct JsonRpc
   auto Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> UZ;
   auto SendNow(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> void;
   auto Recv(JsonRpcMsg &req) -> bool;
+  // A message body as is, for protocols that frame like LSP but aren't JSON-RPC
+  // (DAP): sent right away, framed; received as the next whole body, if any.
+  auto SendRaw(std::string_view json) -> void;
+  auto RecvRaw(std::string &json) -> bool;
   // Answers a REQUEST the other side sent (req.id); an empty writer sends {}.
   auto Respond(const cJSON *id, JsonWriter &result) -> void;
   // Answers with `result`, which it takes over; nullptr sends null.
