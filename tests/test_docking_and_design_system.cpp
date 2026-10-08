@@ -383,3 +383,24 @@ void test_layout_fixed_height_scroll()
   assert(el->scroll_max.y == 300.0f - 90.0f);
 }
 REGISTER_TEST(test_layout_fixed_height_scroll);
+
+// A page in a hidden tab isn't drawn, so its focus element goes after a few
+// frames; marked keep_scroll, it comes back scrolled where it was. Others
+// (a popup reopened on new content) start at the top.
+void test_focus_keep_scroll()
+{
+  FocusManager focus = FocusManager::Create();
+  U64 page = 1, popup = 2;
+  focus.GetOrCreate(page).keep_scroll = true;
+  focus.GetOrCreate(page).scroll.y = -300;
+  focus.GetOrCreate(popup).scroll.y = -50;
+
+  for (int frame = 0; frame < 5; frame++) focus.Clear(); // neither drawn
+  assert(focus.Get(page) == nullptr && focus.Get(popup) == nullptr);
+
+  assert(focus.GetOrCreate(page).scroll.y == -300);
+  assert(focus.GetOrCreate(page).keep_scroll); // and keeps it next time
+  assert(focus.GetOrCreate(popup).scroll.y == 0);
+  assert(focus.kept_scroll.empty());
+}
+REGISTER_TEST(test_focus_keep_scroll);

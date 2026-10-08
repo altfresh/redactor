@@ -122,6 +122,9 @@ struct UiBuilder
   auto SetColor(Rgba color) -> void;
   auto SetColor(ExactColor color) -> void;
   auto SetOverflow(UiOverflow x, UiOverflow y) -> void;
+  // A scrolling element (with an ID) that stays scrolled where it was while
+  // it isn't drawn: a page in a tab that's hidden and shown again.
+  auto KeepScroll() -> void;
   auto SetPointerCursor() -> void;
   auto InsertGap(F32 w, F32 h) -> void;
 

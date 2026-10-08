@@ -10,6 +10,7 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
     ui.SetID("home_view_scroll");
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
     ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+    ui.KeepScroll(); // where it was when its tab is shown again
     ui.SetInteractive(false); // scroll container must not steal hover from child rows
     ui.SetPadding(40, 40);
 

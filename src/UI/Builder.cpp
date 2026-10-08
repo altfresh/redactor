@@ -225,6 +225,12 @@ auto UiBuilder::SetOverflow(UiOverflow x, UiOverflow y) -> void
   current->overflow_y = y;
 }
 
+auto UiBuilder::KeepScroll() -> void
+{
+  assert(current != nullptr);
+  this->focus->GetOrCreate(this->current->hash).keep_scroll = true;
+}
+
 auto UiBuilder::SetPointerCursor() -> void
 {
   assert(current != nullptr);
