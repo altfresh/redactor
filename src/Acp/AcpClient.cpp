@@ -463,6 +463,8 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
     bool was_finished = old_status == "completed" || old_status == "failed";
     if (finished && !was_finished) {
       this->ApplyEditOverrides(id);
+      // Its notices went into `entries`, which may have moved `call`.
+      call = this->FindToolCall(id);
     }
 
     if (call->status == "completed" && old_status != "completed" && this->delegates.fileChanged) {
