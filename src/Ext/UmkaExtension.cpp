@@ -26,9 +26,9 @@ static const std::unordered_set<std::string_view> UMKA_BUILTINS = {
   "exit", "fiberspawn", "fiberfree", "fibercall", "fiberalive"
 };
 
-auto UmkaExtension::CreateState(DocumentInfo &/*doc*/) -> std::unique_ptr<ExtensionState>
+auto UmkaExtension::CreateState(DocumentInfo &/*doc*/) -> Box<ExtensionState>
 {
-  auto state = std::make_unique<UmkaState>();
+  auto state = Box<UmkaState>::Make();
   state->dirty = true;
   return state;
 }

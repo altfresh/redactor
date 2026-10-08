@@ -27,8 +27,8 @@ static const std::unordered_set<std::string> SQL_FUNCTIONS = {
 
 SqlExtension::SqlExtension(SqliteView *view) : sqlite_view(view) {}
 
-auto SqlExtension::CreateState(DocumentInfo &doc) -> std::unique_ptr<ExtensionState> {
-  auto state = std::make_unique<SqlState>();
+auto SqlExtension::CreateState(DocumentInfo &doc) -> Box<ExtensionState> {
+  auto state = Box<SqlState>::Make();
   Reparse(*state, doc);
   return state;
 }
