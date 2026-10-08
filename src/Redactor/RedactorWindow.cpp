@@ -1421,7 +1421,6 @@ RedactorWindow::~RedactorWindow()
     }
   }
 
-  open_file_que.Del();
   terminals.clear();
   terminal_ui = nullptr;
 
