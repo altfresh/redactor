@@ -93,6 +93,40 @@ void test_lsp_json_rpc_formatting()
 }
 REGISTER_TEST(test_lsp_json_rpc_formatting);
 
+// The JsonRpc and its I/O thread share their state (RefCnt) and whichever lets go last
+// frees it: here the JsonRpc goes first, both when the program couldn't be started
+// (the thread returns early) and when it's running (the thread stops and kills it).
+static void _WaitForLastOwner(const RefCnt<JsonRpcShared> &kept)
+{
+  for (int i = 0; i < 500 && kept.cb->count.load() > 1; i++) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  assert(kept.cb->count.load() == 1);
+}
+
+void test_json_rpc_thread_releases_shared_state()
+{
+  RefCnt<JsonRpcShared> kept;
+  {
+    JsonRpc rpc({"/no/such/program-for-redactor-tests"});
+    kept = rpc.shared;
+    for (int i = 0; i < 500 && !kept->has_exited; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(kept->has_exited);
+  }
+  _WaitForLastOwner(kept);
+
+  {
+    JsonRpc rpc({"sleep", "30"});
+    kept = rpc.shared;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    assert(!kept->has_exited);
+  }
+  _WaitForLastOwner(kept);
+}
+REGISTER_TEST(test_json_rpc_thread_releases_shared_state);
+
 void test_lsp_navigation_and_hover()
 {
   // 1. Test URI to path conversion

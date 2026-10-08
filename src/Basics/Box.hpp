@@ -47,6 +47,14 @@ struct Box {
 
   operator bool() const { return ptr != nullptr; }
 
+  // Gives up ownership without destroying the object, e.g. to pass it through a
+  // void * (a thread's userdata); whoever gets it puts it back in a Box(T *).
+  T* Release() {
+    T* p = ptr;
+    ptr = nullptr;
+    return p;
+  }
+
   // Factory function
   template <typename... Args>
   static Box<T> Make(Args&&... args) {
