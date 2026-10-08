@@ -4,6 +4,7 @@
 #include "Button.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Paths.hpp"
+#include "Basics/TempStringBuf.hpp"
 
 void ExtensionView::Draw(RedactorWindow &window, UiBuilder &ui, Editor &editor, F32 width)
 {
@@ -47,9 +48,14 @@ void ExtensionView::Draw(RedactorWindow &window, UiBuilder &ui, Editor &editor, 
     ui.End();
 
     ui.BeginColumn();
-      ui.SetID("extension_view_scroll");
+      ui.SetID(TempStringBuf::Fmt("extension_view_scroll_%s", editor.extension_name.c_str()).data);
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+      bool shown_before = window.focus.Get(ui.current->hash) != nullptr;
       ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+      F32 &scroll_y = this->scroll_y[editor.extension_name];
+      FocusElement &scroll = window.focus.GetOrCreate(ui.current->hash);
+      if (shown_before) scroll_y = scroll.scroll.y; // as the last layout left it
+      else scroll.scroll.y = scroll_y;              // shown again: where it was
       ui.SetInteractive(false); // scroll container must not steal hover from links
       ui.SetPadding(PAD, PAD);
       if (readme) {
