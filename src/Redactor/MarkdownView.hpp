@@ -7,6 +7,7 @@
 #include "Basics/Types.hpp"
 #include "UI/Markdown.hpp"
 #include <functional>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -57,6 +58,10 @@ struct MarkdownView
                     bool dim = false) -> F32;
   // About how tall Put draws it, for placing a popup before it's drawn.
   auto ContentHeight(UiBuilder &ui, U64 key, size_t max_lines = (size_t)-1) -> F32;
+  // How far down `key`'s text (as last put) the heading a "#slug" link
+  // names starts (below the gap above it), measured like ContentHeight;
+  // none if no heading has it.
+  auto HeadingTop(UiBuilder &ui, U64 key, std::string_view slug) -> std::optional<F32>;
 
   // How wide `text` is in layout units: the layout font's width, or the drawn
   // width over `scale` if that's more, so the next segment isn't drawn over it.

@@ -174,8 +174,31 @@ void test_markdown_escape()
   assert(MdEscape("trailing\n") == "trailing"); // no break after the last line
 }
 
+// "#section" links: GitHub's slugs, repeated headings numbered, and the
+// laid-out lines know their block, to find the heading's line.
+void test_markdown_heading_anchors()
+{
+  assert(MdHeadingSlug("Languages inside languages") == "languages-inside-languages");
+  assert(MdHeadingSlug("How it works?") == "how-it-works");
+  assert(MdHeadingSlug("C / C++ & `code`") == "c--c--code");
+  assert(MdHeadingSlug("snake_case-and-dash") == "snake_case-and-dash");
+
+  MdDoc doc = MdParse("# Tree Sitter Pack\n\ntext\n\n## Usage\n\nmore\n\n## Usage\n\nagain\n\n### How *it* works");
+  assert(MdFindHeading(doc, "tree-sitter-pack") == 0);
+  assert(MdFindHeading(doc, "usage") == 2);
+  assert(MdFindHeading(doc, "usage-1") == 4);
+  assert(MdFindHeading(doc, "how-it-works") == 6);
+  assert(MdFindHeading(doc, "missing") == -1);
+  assert(MdFindHeading(doc, "text") == -1); // a paragraph, not a heading
+
+  auto lines = MdLayoutDoc(doc, 400, _MdMeasure);
+  assert(lines.size() == 7);
+  for (size_t l = 0; l < lines.size(); l++) assert(lines[l].block == (int)l);
+}
+
 REGISTER_TEST(test_markdown_escape);
 REGISTER_TEST(test_markdown_parse);
 REGISTER_TEST(test_markdown_fence_language);
 REGISTER_TEST(test_markdown_code_origin);
 REGISTER_TEST(test_markdown_layout);
+REGISTER_TEST(test_markdown_heading_anchors);

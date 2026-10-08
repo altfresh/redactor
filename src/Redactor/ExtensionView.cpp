@@ -55,15 +55,28 @@ void ExtensionView::Draw(RedactorWindow &window, UiBuilder &ui, Editor &editor, 
       ui.SetInteractive(false); // scroll container must not steal hover from links
       ui.SetPadding(PAD, PAD);
       if (readme) {
+        U64 key = std::hash<std::string>{}(editor.extension_name);
+        if (!this->jump_slug.empty() && this->jump_page == editor.extension_name) {
+          if (auto top = this->markdown.HeadingTop(ui, key, this->jump_slug)) {
+            window.focus.GetOrCreate(ui.current->hash).scroll.y = -*top; // layout clamps it
+          }
+          this->jump_slug.clear();
+        }
         MarkdownView::Options options;
-        // A README's paths are its extension's (`main.um`), or else from the
-        // app's folder (`docs/UMKA_PLUGIN_API.md`).
-        options.on_link = [&window, path = ext->path](const std::string &link) {
+        // "#section" is a heading on this page. A README's paths are its
+        // extension's (`main.um`), or else from the app's folder
+        // (`docs/UMKA_PLUGIN_API.md`).
+        options.on_link = [this, &window, path = ext->path, page = editor.extension_name](const std::string &link) {
+          if (link.size() > 1 && link[0] == '#') {
+            this->jump_page = page;
+            this->jump_slug = MdHeadingSlug(std::string_view(link).substr(1));
+            return;
+          }
           MarkdownView::OpenLink(window, link, {path, Paths::ResourceRoot()});
         };
         // Room for the scrollbar; long lines are hard to read, so not wider than MAX_W.
         F32 text_w = Math::Max(100.0f, Math::Min(MAX_W, width - 2 * PAD - 12));
-        this->markdown.Put(window, ui, std::hash<std::string>{}(editor.extension_name), *readme, text_w, options);
+        this->markdown.Put(window, ui, key, *readme, text_w, options);
       } else {
         ui.MediaText("font.ui", "This extension has no README.md.", 0x888888FF);
       }

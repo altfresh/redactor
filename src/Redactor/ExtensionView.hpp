@@ -21,6 +21,9 @@ struct ExtensionView {
   // By extension name; read again when the file changes.
   std::unordered_map<std::string, Readme> readmes;
   MarkdownView markdown;
+  // A "#section" link was clicked on `jump_page`: scroll to that heading
+  // next frame. Empty slug: none.
+  std::string jump_page, jump_slug;
 
   // Draws the page of `editor` (an is_extension_detail tab) filling a leaf
   // `width` layout units wide.
