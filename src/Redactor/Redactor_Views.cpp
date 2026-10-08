@@ -303,18 +303,6 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                  stat.max_us/1000.0, stat.count);
         ui.MediaText("font.ui", line, 0xFFFFFFFF);
       });
-
-      ui.MediaText("font.ui", "Recent Logs", 0x999999FF);
-      Doctor::IterLogs([&](const Doctor::Log &log) {
-        Uint32 color = 0xFFFFFFFF;
-        switch (log.typ) {
-          case Doctor::Logt::ERROR:
-          case Doctor::Logt::FATAL:   color = 0xFF6666FF; break;
-          case Doctor::Logt::WARNING: color = 0xFFCC66FF; break;
-          case Doctor::Logt::INFO:    color = 0xFFFFFFFF; break;
-        }
-        ui.MediaText("font.ui", log.msg.c_str(), color);
-      });
     ui.End();
     break;
   case SidebarViewKind::EXTENSIONS:

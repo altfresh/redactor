@@ -1,7 +1,6 @@
 #include "Doctor.hpp"
 #include <algorithm>
 #include <chrono>
-#include <deque>
 #include <mutex>
 #include <set>
 #include <shared_mutex>
@@ -18,8 +17,6 @@ struct Doctor_Impl
   mutable std::shared_mutex mutex;
   std::set<std::string> enabled_contexts;
 
-  static constexpr UZ kMaxLogs = 200;
-  std::deque<Log> logs;
   std::vector<ProfileStat> profile_stats;
 
   void EnableContext(std::string_view context_name)
@@ -36,15 +33,6 @@ struct Doctor_Impl
 
     std::shared_lock lock(mutex);
     return enabled_contexts.contains(std::string(context_name));
-  }
-
-  void PushLog(Log log)
-  {
-    std::unique_lock lock(mutex);
-    logs.push_back(std::move(log));
-    if (logs.size() > kMaxLogs) {
-      logs.pop_front();
-    }
   }
 
   void RecordProfile(const char *name, double duration_us)
@@ -81,19 +69,6 @@ static void PrintLogV(std::string_view log_context, Logt logt, const char *fmt, 
     if ( !_DOCTOR.IsContextEnabled(log_context)) {
       return; // Skip logging if context is not enabled
     }
-  }
-
-  {
-    va_list args_copy;
-    va_copy(args_copy, args);
-    char msg_buf[512];
-    vsnprintf(msg_buf, sizeof(msg_buf), fmt, args_copy);
-    va_end(args_copy);
-    _DOCTOR.PushLog(Log{
-      .typ = logt,
-      .msg = std::string(msg_buf),
-      .timestamp = std::chrono::system_clock::now(),
-    });
   }
 
   const char *pfx = "";
@@ -162,14 +137,6 @@ void Doctor::Fatal(const char *fmt, ...)
   PrintLogV("", Logt::FATAL, fmt, args);
   va_end(args);
   exit(1);
-}
-
-void Doctor::IterLogs(std::function<void(const Log &log)> CallBack)
-{
-  std::shared_lock lock(_DOCTOR.mutex);
-  for (const Log &log : _DOCTOR.logs) {
-    CallBack(log);
-  }
 }
 
 void Doctor::IterProfileStats(std::function<void(const ProfileStat &stat)> CallBack)
