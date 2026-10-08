@@ -254,7 +254,7 @@ auto LspService::GetClient(const std::string &path) -> LspClient*
       entry.key = _Key(launch->name, root);
       entry.language_id = launch->lang_ids.at(std::filesystem::path(path).extension().string());
       if (!this->_clients.contains(entry.key)) {
-        auto client = std::make_unique<LspClient>(launch->args, root);
+        auto client = Box<LspClient>::Make(launch->args, root);
         client->name = launch->label.empty() ? launch->name : launch->label;
         client->apply_edit = [this](const LspWorkspaceEdit &edit) { return this->apply_edit && this->apply_edit(edit); };
         this->_clients.emplace(entry.key, std::move(client));

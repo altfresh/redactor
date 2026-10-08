@@ -1,9 +1,21 @@
 #pragma once
 
 #include "cJSON.h"
+#include <optional>
 #include <string>
 #include <vector>
 #include "Basics/TempStringBuf.hpp"
+
+// `item` as JSON text, compact unless `formatted`; nullopt if cJSON can't print it
+// (out of memory). Frees cJSON's buffer, so callers never hold a raw char *.
+inline auto JsonPrint(const cJSON *item, bool formatted = false) -> std::optional<std::string>
+{
+  char *json = formatted ? cJSON_Print(item) : cJSON_PrintUnformatted(item);
+  if (!json) return std::nullopt;
+  std::string result(json);
+  cJSON_free(json);
+  return result;
+}
 
 struct JsonWriter
 {
@@ -39,10 +51,7 @@ struct JsonWriter
   inline
   auto ToString() const -> std::string
   {
-    char *json = cJSON_PrintUnformatted(root);
-    std::string result(json);
-    cJSON_free(json);
-    return result;
+    return JsonPrint(root).value_or("");
   }
 
   /* returns an owned cJSON object */

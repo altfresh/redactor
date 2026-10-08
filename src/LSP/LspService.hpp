@@ -1,8 +1,8 @@
 #pragma once
 
 #include "LspClient.hpp"
+#include "Basics/Box.hpp"
 #include <functional>
-#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -39,7 +39,7 @@ struct LspService
 {
   std::vector<LspLaunch> _launch;
   // One server process per server and project root.
-  std::unordered_map<std::string, std::unique_ptr<LspClient>> _clients;
+  std::unordered_map<std::string, Box<LspClient>> _clients;
   // File path -> its key in _clients (empty for none) and languageId, so
   // GetClient doesn't walk the folders above a file every time it's asked
   // (every frame).

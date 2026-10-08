@@ -578,13 +578,12 @@ static void JsonRpcSendReply(JsonRpc &json_rpc, const cJSON *id, const char *key
   cJSON_AddStringToObject(reply, "jsonrpc", "2.0");
   cJSON_AddItemToObject(reply, "id", id ? cJSON_Duplicate(id, cJSON_True) : cJSON_CreateNull());
   cJSON_AddItemToObject(reply, key, value);
-  char *json = cJSON_PrintUnformatted(reply);
+  std::string json = JsonPrint(reply).value_or("{}");
   cJSON_Delete(reply);
 
   JsonRpcPendingMsg msg;
   msg.method = "(reply)";
-  msg.message = JsonRpcFmtPayload(json_rpc.shared->framing, json ? json : "{}");
-  cJSON_free(json);
+  msg.message = JsonRpcFmtPayload(json_rpc.shared->framing, json);
   json_rpc.pending.push_back(std::move(msg));
   JsonRpcFlush(json_rpc);
 }

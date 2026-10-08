@@ -1,4 +1,5 @@
 #include "DapClient.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "Doctor/Doctor.hpp"
 #include <cstring>
 #include <sstream>
@@ -52,10 +53,8 @@ int DapClient::SendRequest(const std::string &command, cJSON *arguments)
     cJSON_AddItemToObject(root, "arguments", arguments);
   }
 
-  char *rendered = cJSON_PrintUnformatted(root);
-  if (rendered) {
-    SendRawJson(rendered);
-    free(rendered);
+  if (auto json = JsonPrint(root)) {
+    SendRawJson(*json);
   }
   cJSON_Delete(root);
   return seq;
