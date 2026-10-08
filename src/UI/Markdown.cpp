@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <unordered_map>
 
 // --- Parsing -----------------------------------------------------------------
 
@@ -519,6 +520,7 @@ auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const Md
   for (size_t b = 0; b < doc.blocks.size(); b++) {
     const MdBlock &block = doc.blocks[b];
     MdLine proto;
+    proto.block = (int)b;
     proto.indent = block.indent * style.indent_step + block.quote * style.quote_step;
     proto.quote = block.quote;
     if (b > 0) {
@@ -645,4 +647,30 @@ auto MdEscape(std::string_view text) -> std::string
     out += c;
   }
   return out;
+}
+
+auto MdHeadingSlug(std::string_view text) -> std::string
+{
+  std::string slug;
+  for (unsigned char c : text) {
+    if (c >= 'A' && c <= 'Z') slug += (char)(c - 'A' + 'a');
+    else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 0x80) slug += (char)c;
+    else if (c == ' ') slug += '-';
+  }
+  return slug;
+}
+
+auto MdFindHeading(const MdDoc &doc, std::string_view slug) -> int
+{
+  std::unordered_map<std::string, int> seen; // how many headings had each slug so far
+  for (size_t b = 0; b < doc.blocks.size(); b++) {
+    const MdBlock &block = doc.blocks[b];
+    if (block.kind != MdBlockKind::HEADING) continue;
+    std::string text;
+    for (const MdRun &run : block.runs) text += run.text;
+    std::string base = MdHeadingSlug(text);
+    int n = seen[base]++;
+    if ((n == 0 ? base : base + "-" + std::to_string(n)) == slug) return (int)b;
+  }
+  return -1;
 }

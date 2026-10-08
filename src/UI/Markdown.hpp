@@ -95,6 +95,7 @@ struct MdLine
   int heading = 0;      // the line belongs to a heading of this level
   bool header_row = false;
   F32 gap_before = 0;   // space above: the first line of a block
+  int block = -1;       // the MdDoc::blocks index it comes from
   std::vector<MdSegment> segments;
   // CODE: where the text comes from, for syntax highlighting: the block (an
   // index into MdDoc::blocks), the line within its code (tabs expanded to
@@ -127,3 +128,11 @@ auto MdEscape(std::string_view text) -> std::string;
 
 // Whether inline code like `src/main.cpp:12` names a file (to make it a link).
 auto MdLooksLikePath(std::string_view text) -> bool;
+
+// The anchor a heading's text gets, as on GitHub: lowercase, spaces as '-',
+// other punctuation dropped ("Languages inside languages!" ->
+// "languages-inside-languages").
+auto MdHeadingSlug(std::string_view text) -> std::string;
+// The heading (an MdDoc::blocks index) a "#slug" link goes to, or -1. Like
+// GitHub, a second heading with the same slug is "slug-1", a third "slug-2".
+auto MdFindHeading(const MdDoc &doc, std::string_view slug) -> int;

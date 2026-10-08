@@ -181,6 +181,20 @@ auto MarkdownView::ContentHeight(UiBuilder &ui, U64 key, size_t max_lines) -> F3
   return total;
 }
 
+auto MarkdownView::HeadingTop(UiBuilder &ui, U64 key, std::string_view slug) -> std::optional<F32>
+{
+  auto it = this->cache.find(key);
+  if (it == this->cache.end()) return std::nullopt;
+  int block = MdFindHeading(it->second.doc, slug);
+  if (block < 0) return std::nullopt;
+  for (size_t l = 0; l < it->second.lines.size(); l++) {
+    // Its text, not the gap above it: it then sits as far down as the
+    // first heading of a page does.
+    if (it->second.lines[l].block == block) return this->ContentHeight(ui, key, l) + it->second.lines[l].gap_before;
+  }
+  return std::nullopt;
+}
+
 auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std::string &text, F32 width,
                        const Options &options) -> size_t
 {
