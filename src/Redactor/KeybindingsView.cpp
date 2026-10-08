@@ -14,6 +14,7 @@ void KeybindingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
     ui.SetID("keybindings_view_scroll");
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
     ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+    ui.KeepScroll(); // where it was when its tab is shown again
     ui.SetInteractive(false);
     ui.SetPadding(20, 20);
 

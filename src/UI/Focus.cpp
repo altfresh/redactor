@@ -25,6 +25,7 @@ void FocusManager::Clear()
       it->second.life_count--;
       ++it;
     } else {
+      if (it->second.keep_scroll) this->kept_scroll[it->first] = it->second.scroll;
       it = elements.erase(it);
     }
   }
@@ -43,6 +44,11 @@ auto FocusManager::GetOrCreate(U64 hash) -> FocusElement&
   elem.pointer_cursor = false;
   elem.scroll_direction = ScrollDirection::NONE;
   elem.life_count = LIFE_NEW;
+  if (auto kept = this->kept_scroll.find(hash); kept != this->kept_scroll.end()) {
+    elem.scroll = kept->second;
+    elem.keep_scroll = true;
+    this->kept_scroll.erase(kept);
+  }
   auto [inserted_it, _] = elements.emplace(hash, elem);
   return inserted_it->second;
 }

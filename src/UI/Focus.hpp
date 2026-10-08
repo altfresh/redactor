@@ -21,11 +21,17 @@ struct FocusElement
   Vector2f scroll;
   Vector2f scroll_max; // how far it can scroll (layout units, not pixels), as of the last layout
   ScrollDirection scroll_direction;
+  // Keep `scroll` when the element goes (see FocusManager::kept_scroll).
+  bool keep_scroll;
 };
 
 struct FocusManager
 {
   std::unordered_map<U64, FocusElement> elements;
+  // Elements go a few frames after they stop being drawn, their scroll with
+  // them. Those marked keep_scroll (a page in a tab) leave it here, and get
+  // it back when they're drawn again.
+  std::unordered_map<U64, Vector2f> kept_scroll;
   I32 mouse_x;
   I32 mouse_y;
 
