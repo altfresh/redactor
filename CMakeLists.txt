@@ -502,7 +502,6 @@ add_executable(unit_tests
   tests/test_fonts.cpp
   tests/test_lsp_service.cpp
   src/Basics/StrBuf.cpp
-  src/Basics/StrBuilder.cpp
   src/Basics/ScratchArena.cpp
   src/Basics/FS.cpp
   src/Basics/Paths.cpp

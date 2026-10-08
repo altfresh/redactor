@@ -113,7 +113,6 @@ void test_word_wrapping()
   ResourcePack res;
   view_wrapped.Draw(gfx, res);
   assert(view_wrapped.Height(res) > 0);
-  dummy_buffer.Destroy();
 }
 REGISTER_TEST(test_word_wrapping);
 

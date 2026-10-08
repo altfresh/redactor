@@ -3,38 +3,23 @@
 #include "SDL3_ttf/SDL_ttf.h"
 #include <stdio.h>
 #include <assert.h>
-#include <cstdlib>
 #include "Basics/Fnv64.hpp"
 
 #define INITIAL_BUFFER_SIZE (1<<16)
 
 void GfxBuffer::Reset()
 {
-  if (!commands) {
-    commands = (GfxCmd *)calloc(INITIAL_BUFFER_SIZE, sizeof(GfxCmd));
-    capacity = INITIAL_BUFFER_SIZE;
+  if (commands.capacity() == 0) {
+    commands.reserve(INITIAL_BUFFER_SIZE);
     text_buffer = StrBuf::Create(INITIAL_BUFFER_SIZE);
   }
-  size = 0;
+  commands.clear(); // keeps the capacity, so frames don't reallocate
   text_buffer.Reset();
-}
-
-void GfxBuffer::Destroy()
-{
-  free(commands);
-  commands = nullptr;
-  text_buffer.Destroy();
 }
 
 static void AddGraphicsCommand(GfxBuffer *buffer, GfxCmd command)
 {
-  if (buffer->size >= buffer->capacity) {
-    buffer->capacity *= 2;
-    GfxCmd *new_cmds = (GfxCmd *)realloc(buffer->commands, buffer->capacity * sizeof(GfxCmd));
-    if (!new_cmds) return;
-    buffer->commands = new_cmds;
-  }
-  buffer->commands[buffer->size++] = command;
+  buffer->commands.push_back(command);
 }
 
 GfxBuilder GfxBuilder::Begin(GfxBuffer *buffer)
@@ -140,7 +125,7 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
   // True while inside a clip that doesn't overlap this region at all.
   bool clipped_out = false;
 
-  for (UZ i = 0; i < buffer->size; i++) {
+  for (UZ i = 0; i < buffer->commands.size(); i++) {
     GfxCmd *command = &buffer->commands[i];
     U8 r = command->color>>24;
     U8 g = command->color>>16;
@@ -230,7 +215,7 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
 
 void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
 {
-  for (UZ i = 0; i < buffer->size; i++) {
+  for (UZ i = 0; i < buffer->commands.size(); i++) {
     GfxCmd *command = &buffer->commands[i];
     if (command->type == GfxCmd::Type::TEXT) {
       TTF_Font *font = Res->GetFont(command->resource_path);
