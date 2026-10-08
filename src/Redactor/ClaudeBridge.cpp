@@ -1,4 +1,5 @@
 #include "ClaudeBridge.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
@@ -113,11 +114,8 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
       );
       cJSON_AddStringToObject(root, "authToken", this->token.c_str());
 
-      char *rendered = cJSON_PrintUnformatted(root);
-      if (rendered) {
-        std::string s(rendered);
-        FS::WriteRawFile(lockfile_path, {(U8*)s.data(), s.size()});
-        free(rendered);
+      if (auto s = JsonPrint(root)) {
+        FS::WriteRawFile(lockfile_path, {(U8*)s->data(), s->size()});
       }
       cJSON_Delete(root);
     }
@@ -254,9 +252,7 @@ static std::string _CbDeferredResponse(const std::string &id_json, const std::ve
   cJSON *id = cJSON_Parse(id_json.c_str());
   cJSON_AddItemToObject(resp, "id", id ? id : cJSON_CreateNull());
   cJSON_AddItemToObject(resp, "result", _CbToolResult(texts));
-  char *str = cJSON_PrintUnformatted(resp);
-  std::string out = str ? str : "{}";
-  if (str) free(str);
+  std::string out = JsonPrint(resp).value_or("{}");
   cJSON_Delete(resp);
   return out;
 }
@@ -550,9 +546,7 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
       if (tab_name.empty()) tab_name = new_path;
 
       if (delegates.openDiff && send_later && !new_path.empty()) {
-        char *id_str = cJSON_PrintUnformatted(id_item);
-        std::string id_json = id_str ? id_str : "null";
-        if (id_str) free(id_str);
+        std::string id_json = JsonPrint(id_item).value_or("null");
         delegates.openDiff(old_path, new_path, contents, tab_name,
                            [id_json, send_later](const std::vector<std::string> &texts) {
                              send_later(_CbDeferredResponse(id_json, texts));
@@ -656,9 +650,7 @@ finish_response:
     cJSON_Delete(resp);
     return "";
   }
-  char *output_str = cJSON_PrintUnformatted(resp);
-  std::string response_payload = output_str ? output_str : "{}";
-  if (output_str) free(output_str);
+  std::string response_payload = JsonPrint(resp).value_or("{}");
 
   cJSON_Delete(req);
   cJSON_Delete(resp);
@@ -689,9 +681,7 @@ std::string ClaudeBridge::ToolGetWorkspaceFolders() {
   cJSON_AddItemToArray(folders_arr, cJSON_CreateString(ws.c_str()));
   cJSON_AddItemToObject(root, "workspaceFolders", folders_arr);
 
-  char *str = cJSON_PrintUnformatted(root);
-  std::string result = str ? str : "{}";
-  if (str) free(str);
+  std::string result = JsonPrint(root).value_or("{}");
   cJSON_Delete(root);
   return result;
 }
@@ -713,9 +703,7 @@ std::string ClaudeBridge::ToolOpenFile(const std::string &path, int line, int co
   cJSON *r = cJSON_CreateObject();
   cJSON_AddBoolToObject(r, "success", true);
   cJSON_AddStringToObject(r, "path", path.c_str());
-  char *s = cJSON_PrintUnformatted(r);
-  std::string result = s ? s : "{}";
-  if (s) free(s);
+  std::string result = JsonPrint(r).value_or("{}");
   cJSON_Delete(r);
   return result;
 }
@@ -730,9 +718,7 @@ std::string ClaudeBridge::ToolSaveDocument(const std::string &path) {
   cJSON *r = cJSON_CreateObject();
   cJSON_AddBoolToObject(r, "success", true);
   cJSON_AddStringToObject(r, "path", path.c_str());
-  char *s = cJSON_PrintUnformatted(r);
-  std::string result = s ? s : "{}";
-  if (s) free(s);
+  std::string result = JsonPrint(r).value_or("{}");
   cJSON_Delete(r);
   return result;
 }
@@ -800,10 +786,8 @@ void ClaudeBridge::SendNotification(const std::string &method, cJSON *params) {
     cJSON_AddStringToObject(root, "method", method.c_str());
     cJSON_AddItemToObject(root, "params", params ? params : cJSON_CreateObject());
 
-    char *rendered = cJSON_PrintUnformatted(root);
-    if (rendered) {
-      client->sendText(rendered);
-      free(rendered);
+    if (auto json = JsonPrint(root)) {
+      client->sendText(*json);
     }
     cJSON_Delete(root);
     return;

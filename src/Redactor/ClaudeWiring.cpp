@@ -1,4 +1,5 @@
 #include "RedactorApp.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "RedactorWindow.hpp"
 #include "ClaudeBridge.hpp"
 #include "TextEngine/Editor.hpp"
@@ -8,10 +9,8 @@
 #include <string>
 
 static std::string _cJSON_PrintUnformatted_And_Free(cJSON *root) {
-    char *str = cJSON_PrintUnformatted(root);
+    std::string res = JsonPrint(root).value_or("");
     cJSON_Delete(root);
-    std::string res = str ? str : "";
-    if (str) free(str);
     return res;
 }
 

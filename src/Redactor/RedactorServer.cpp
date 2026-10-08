@@ -1,4 +1,5 @@
 #include "RedactorServer.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Base64.hpp"
 #include "Redactor/GitService.hpp"
@@ -285,11 +286,8 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
       );
       cJSON_AddStringToObject(root, "authToken", this->token.c_str());
 
-      char *rendered = cJSON_PrintUnformatted(root);
-      if (rendered) {
-        std::string s(rendered);
-        FS::WriteRawFile(lockfile_path, {(U8*)s.data(), s.size()});
-        free(rendered);
+      if (auto s = JsonPrint(root)) {
+        FS::WriteRawFile(lockfile_path, {(U8*)s->data(), s->size()});
       }
       cJSON_Delete(root);
     }
@@ -1290,10 +1288,8 @@ void RedactorServer::PushNotification(const std::string &connection_id, const st
     cJSON_AddStringToObject(root, "jsonrpc", "2.0");
     cJSON_AddStringToObject(root, "method", method.c_str());
     cJSON_AddItemToObject(root, "params", params ? params : cJSON_CreateObject());
-    char *rendered = cJSON_PrintUnformatted(root);
-    if (rendered) {
-      client->sendText(rendered);
-      free(rendered);
+    if (auto json = JsonPrint(root)) {
+      client->sendText(*json);
     }
     cJSON_Delete(root);
     return;
@@ -1465,9 +1461,7 @@ std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std
   if (error) cJSON_AddItemToObject(resp, "error", error);
   else cJSON_AddItemToObject(resp, "result", result ? result : cJSON_CreateObject());
 
-  char *output_str = cJSON_PrintUnformatted(resp);
-  std::string response_payload = output_str ? output_str : "{}";
-  if (output_str) free(output_str);
+  std::string response_payload = JsonPrint(resp).value_or("{}");
 
   cJSON_Delete(req);
   cJSON_Delete(resp);

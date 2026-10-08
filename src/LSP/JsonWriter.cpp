@@ -8,10 +8,7 @@ auto CJsonObjectToStringForDiagnostics(cJSON *object) -> std::string
   if (object == nullptr) {
     return "nullptr";
   }
-  char *json = cJSON_Print(object);
-  std::string result(json);
-  cJSON_free(json);
-  return result;
+  return JsonPrint(object, true).value_or("");
 }
 
 static inline

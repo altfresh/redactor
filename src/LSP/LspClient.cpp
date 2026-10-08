@@ -610,9 +610,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     std::vector<std::string> sent;
     cJSON *items = cJSON_GetObjectItem(rpc_msg.params, "diagnostics");
     for (cJSON *it = cJSON_IsArray(items) ? items->child : nullptr; it; it = it->next) {
-      char *json = cJSON_PrintUnformatted(it);
-      sent.push_back(json ? json : "");
-      cJSON_free(json);
+      sent.push_back(JsonPrint(it).value_or(""));
     }
     _DocLines lines{client, {}};
     _PositionsFromServer(rpc_msg.params, "", lines);
@@ -825,9 +823,7 @@ static std::optional<LspCommand> _ParseCommand(cJSON *item)
   command.command = _GetString(item, "command");
   if (command.command.empty()) return std::nullopt;
   if (cJSON *arguments = cJSON_GetObjectItem(item, "arguments"); cJSON_IsArray(arguments)) {
-    char *json = cJSON_PrintUnformatted(arguments);
-    command.arguments = json ? json : "";
-    cJSON_free(json);
+    command.arguments = JsonPrint(arguments).value_or("");
   }
   return command;
 }
@@ -1621,9 +1617,7 @@ auto LspClient::Update() -> void
     _LSPAt().Info("LSP: Received RPC message: %s", rpc_msg.method.c_str());
 
 #if 0
-      char *msg = cJSON_PrintUnformatted(rpc_msg.json);
-      _LSPAt().Info("LSP: Received message: %s", msg);
-      cJSON_free(msg);
+      _LSPAt().Info("LSP: Received message: %s", JsonPrint(rpc_msg.json).value_or("").c_str());
 #endif
 
     if (rpc_msg.kind != JsonRpcMsg::Kind::RESPONSE) {

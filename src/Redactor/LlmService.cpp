@@ -1,4 +1,5 @@
 #include "LlmService.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/Threads.hpp"
 #include "cJSON.h"
@@ -240,9 +241,7 @@ std::string LlmService::BuildRequestBody(const LlmConfig &cfg, const LlmRequest 
     }
   }
 
-  char *str = cJSON_PrintUnformatted(root);
-  std::string result = str ? str : "{}";
-  if (str) free(str);
+  std::string result = JsonPrint(root).value_or("{}");
   cJSON_Delete(root);
   return result;
 }

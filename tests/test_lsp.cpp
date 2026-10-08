@@ -93,6 +93,22 @@ void test_lsp_json_rpc_formatting()
 }
 REGISTER_TEST(test_lsp_json_rpc_formatting);
 
+// JsonPrint gives cJSON's text as a std::string, compact unless asked otherwise.
+void test_json_print()
+{
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddNumberToObject(root, "a", 1);
+  cJSON_AddStringToObject(root, "b", "x");
+  assert(JsonPrint(root) == std::optional<std::string>(R"({"a":1,"b":"x"})"));
+  std::optional<std::string> formatted = JsonPrint(root, true);
+  assert(formatted && formatted->find('\n') != std::string::npos);
+  cJSON *parsed = cJSON_Parse(formatted->c_str());
+  assert(cJSON_Compare(parsed, root, true));
+  cJSON_Delete(parsed);
+  cJSON_Delete(root);
+}
+REGISTER_TEST(test_json_print);
+
 // The JsonRpc and its I/O thread share their state (RefCnt) and whichever lets go last
 // frees it: here the JsonRpc goes first, both when the program couldn't be started
 // (the thread returns early) and when it's running (the thread stops and kills it).
