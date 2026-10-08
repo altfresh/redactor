@@ -164,7 +164,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       }
       auto script_content = FS::ReadRawFileString(script_path);
       if (script_content) {
-        auto runner = std::make_shared<UmkaRunner>();
+        auto runner = RefCnt<UmkaRunner>::Make();
         if (runner->Init(manifest->main_script, *script_content) &&
             UmkaHostApi::RegisterCommandsModule(*runner) &&
             UmkaHostApi::RegisterEditorModule(*runner) &&
@@ -224,7 +224,7 @@ void ExtHost::PollForChanges()
           ext.manifest.main_script.substr(ext.manifest.main_script.size() - 3) == ".um") {
         auto script_content = FS::ReadRawFileString(script_path);
         if (script_content) {
-          auto runner = std::make_shared<UmkaRunner>();
+          auto runner = RefCnt<UmkaRunner>::Make();
           if (runner->Init(ext.manifest.main_script, *script_content) &&
               UmkaHostApi::RegisterCommandsModule(*runner) &&
               UmkaHostApi::RegisterEditorModule(*runner) &&
@@ -274,10 +274,10 @@ void ExtHost::Destroy()
   script_bindings.clear();
 }
 
-void ExtHost::DispatchPluginModalResult(RedactorWindow *window, std::weak_ptr<UmkaRunner> runner,
+void ExtHost::DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
     const std::string &on_result_fn, const std::string &id, const std::string &value)
 {
-  auto r = runner.lock();
+  RefCnt<UmkaRunner> r = runner.Lock();
   if (!r) {
     Doctor::LogWarning("Plugin modal result '%s' dropped: plugin no longer loaded", on_result_fn.c_str());
     return;

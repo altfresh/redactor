@@ -761,7 +761,7 @@ fn run*() {
   RedactorWindow *fake_window = reinterpret_cast<RedactorWindow *>(0x1);
 
   UmkaHostApi::SetActiveWindow(fake_window,
-    [&](RedactorWindow *, DeclarativeWidget w, std::weak_ptr<UmkaRunner>, std::string on_result) {
+    [&](RedactorWindow *, DeclarativeWidget w, WeakRef<UmkaRunner>, std::string on_result) {
       shown = true;
       captured_widget = std::move(w);
       captured_on_result = std::move(on_result);
@@ -814,7 +814,7 @@ fn run*() {
 
 void test_ext_host_dispatch_plugin_modal_result()
 {
-  auto runner = std::make_shared<UmkaRunner>();
+  auto runner = RefCnt<UmkaRunner>::Make();
   std::string script = R"(
 import "report.um"
 
@@ -839,12 +839,12 @@ fn onConfirm*(id: str, value: str) {
 
 void test_ext_host_dispatch_plugin_modal_result_expired_runner_is_noop()
 {
-  std::weak_ptr<UmkaRunner> expired;
+  WeakRef<UmkaRunner> expired;
   {
-    auto runner = std::make_shared<UmkaRunner>();
+    auto runner = RefCnt<UmkaRunner>::Make();
     assert(runner->Init("main.um", "fn f*() {}\n"));
     expired = runner;
-  } // runner destroyed here — expired.lock() now returns null
+  } // runner destroyed here — expired.Lock() now returns an empty RefCnt
 
   ExtHost host;
   // Must not crash; there's nothing to assert beyond that.

@@ -6,7 +6,7 @@
 #include <unordered_map>
 #include <functional>
 #include <filesystem>
-#include <memory>
+#include "Basics/RefCnt.hpp"
 #include "WasmRunner.hpp"
 
 struct UmkaRunner;
@@ -65,7 +65,7 @@ struct ExtHost
   // (via UmkaHostApi::SetActiveWindow) when a plugin command calls it.
   // Left null in contexts without a real window (e.g. unit tests), in
   // which case ui::showModal just reports it couldn't show anything.
-  std::function<void(RedactorWindow*, DeclarativeWidget, std::weak_ptr<UmkaRunner>, std::string)> show_plugin_modal;
+  std::function<void(RedactorWindow*, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_plugin_modal;
   std::function<void(RedactorWindow*)> close_plugin_modal;
   std::function<void(RedactorWindow*, std::string)> open_file_fn;
   std::function<void(RedactorWindow*, std::string)> new_buffer_fn;
@@ -84,7 +84,7 @@ struct ExtHost
   // call that opened it. No-op (logs and returns) if the runner is gone
   // (e.g. the plugin was hot-reloaded or its window closed while the
   // modal was open) or the named function isn't found.
-  void DispatchPluginModalResult(RedactorWindow *window, std::weak_ptr<UmkaRunner> runner,
+  void DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
       const std::string &on_result_fn, const std::string &id, const std::string &value);
 
   static std::optional<PluginManifest> ParseManifest(const std::string &toml_content);

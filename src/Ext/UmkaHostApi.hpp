@@ -2,7 +2,7 @@
 #include "UmkaRunner.hpp"
 #include "TextEngine/Buffer.hpp"
 #include <functional>
-#include <memory>
+#include "Basics/RefCnt.hpp"
 #include <vector>
 
 struct RedactorWindow;
@@ -97,7 +97,7 @@ bool RegisterUiModule(UmkaRunner &runner);
 // handles don't leak across command invocations — a handle is only
 // valid for the command call that created it.
 void SetActiveWindow(RedactorWindow *window,
-    std::function<void(RedactorWindow *, DeclarativeWidget, std::weak_ptr<UmkaRunner>, std::string)> show_modal,
+    std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_modal,
     std::function<void(RedactorWindow *)> close_modal,
     std::function<void(RedactorWindow *, std::string)> open_file,
     std::function<void(RedactorWindow *, std::string)> new_buffer);
@@ -108,6 +108,6 @@ void SetActiveWindow(RedactorWindow *window,
 // because the specific UmkaRunner isn't known at the outer,
 // CommandContext-level call site, only inside ExecuteCommand's bound
 // closure.
-void SetActiveRunner(std::weak_ptr<UmkaRunner> runner);
+void SetActiveRunner(WeakRef<UmkaRunner> runner);
 
 } // namespace UmkaHostApi
