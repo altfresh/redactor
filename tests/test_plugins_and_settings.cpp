@@ -126,6 +126,26 @@ void test_bundled_plugin_commands_registered()
 }
 REGISTER_TEST(test_bundled_plugin_commands_registered);
 
+// A manifest that leaves keys out gets the defaults (version 1.0.0, category Plugin);
+// a command without an id or title is skipped; no [extension] or name: no manifest.
+void test_plugin_manifest_defaults()
+{
+  auto manifest = ExtHost::ParseManifest(
+    "[extension]\nname = \"Minimal\"\n\n"
+    "[[commands]]\nid = \"a\"\ntitle = \"Run\"\n"
+    "[[commands]]\nid = \"b\"\n");
+  assert(manifest);
+  assert(manifest->name == "Minimal" && manifest->version == "1.0.0");
+  assert(manifest->description.empty() && manifest->main_script.empty());
+  assert(manifest->commands.size() == 1);
+  assert(manifest->commands[0].category == "Plugin" && manifest->commands[0].shortcut.empty());
+
+  assert(!ExtHost::ParseManifest("[other]\nname = \"x\"\n"));
+  assert(!ExtHost::ParseManifest("[extension]\nversion = \"2\"\n"));
+  assert(!ExtHost::ParseManifest("not toml ["));
+}
+REGISTER_TEST(test_plugin_manifest_defaults);
+
 void test_settings_schema_serialization_and_defaults()
 {
   Config cfg;
@@ -1099,6 +1119,54 @@ void test_config_theme_applied_on_load()
   assert(GetUiTheme() == UiTheme::DARK);
 }
 REGISTER_TEST(test_config_theme_applied_on_load);
+
+// Every string setting comes through Config::Load, and a wrong type is reported
+// with the setting's name.
+void test_config_loads_string_settings()
+{
+  std::string path = "/tmp/test_redactor_strings.toml";
+  {
+    std::ofstream out(path);
+    out << "theme = \"light\"\n"
+           "font_ui = \"ui.ttf\"\nfont_code = \"code.ttf\"\n"
+           "font_ui_bold = \"bold.ttf\"\nfont_ui_italic = \"italic.ttf\"\n"
+           "font_fallback = [\"a.ttf\", \"b.ttf\"]\n"
+           "terminal_cmd = [\"zsh\", \"-l\"]\nagent_cmd = [\"agent\"]\n"
+           "[debug]\nenabled_contexts = [\"LSP\"]\n"
+           "[lsp.ra]\ncommand = [\"rust-analyzer\"]\nextensions = [\".rs\"]\nroot_markers = [\"Cargo.toml\"]\n"
+           "language_id = \"rust\"\n"
+           "[llm]\nprovider = \"ollama\"\nendpoint = \"http://x\"\nmodel = \"m\"\napi_key = \"k\"\n"
+           "[keybindings]\n\"ctrl+k\" = \"save\"\n"
+           "[colors]\n\"editor.cursor\" = \"#FF000080\"\n";
+  }
+  auto loaded = Config::Load(path);
+  assert(std::holds_alternative<Config>(loaded));
+  const Config &cfg = std::get<Config>(loaded);
+  assert(cfg.theme == "light" && cfg.font_ui == "ui.ttf" && cfg.font_code == "code.ttf");
+  assert(cfg.font_ui_bold == "bold.ttf" && cfg.font_ui_italic == "italic.ttf");
+  assert((cfg.font_fallback == std::vector<std::string>{"a.ttf", "b.ttf"}));
+  assert((cfg.terminal_cmd == std::vector<std::string>{"zsh", "-l"}));
+  assert((cfg.agent_cmd == std::vector<std::string>{"agent"}));
+  assert((cfg.enabled_contexts == std::vector<std::string>{"LSP"}));
+  assert(cfg.lsp.size() == 1 && cfg.lsp[0].name == "ra" && cfg.lsp[0].language_id == "rust");
+  assert(cfg.lsp[0].command.size() == 1 && cfg.lsp[0].command[0] == "rust-analyzer");
+  assert(cfg.lsp[0].extensions[0] == ".rs" && cfg.lsp[0].root_markers[0] == "Cargo.toml");
+  assert(cfg.llm.provider == "ollama" && cfg.llm.endpoint == "http://x");
+  assert(cfg.llm.model == "m" && cfg.llm.api_key == "k");
+  assert(cfg.keybindings.at("ctrl+k") == "save");
+  assert(cfg.colorscheme.at("editor.cursor") == 0xFF000080);
+
+  auto error_for = [&path](const char *toml) {
+    std::ofstream(path) << toml;
+    auto result = Config::Load(path);
+    assert(std::holds_alternative<Config::Error>(result));
+    return std::get<Config::Error>(result);
+  };
+  assert(error_for("font_code = \"c\"\n") == "invalid value for font_ui");
+  assert(error_for("font_ui = \"u\"\nfont_code = \"c\"\nterminal_cmd = [1]\n") == "expected string in terminal_cmd");
+  assert(error_for("font_ui = \"u\"\nfont_code = \"c\"\n[colors]\nx = \"nope\"\n") == "invalid color value: x=nope");
+}
+REGISTER_TEST(test_config_loads_string_settings);
 
 void test_config_color_overrides_survive_theme_switch_and_save()
 {

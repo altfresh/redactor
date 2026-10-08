@@ -44,12 +44,12 @@ struct TeletypeImpl
       args.push_back(shell ? shell : "/bin/sh");
     }
 
-    char **args_ = (char**)malloc(sizeof(char*) * (args.size() + 1));
-    size_t i = 0;
-    for (const auto &arg : args) {
-      args_[i++] = strdup(arg.c_str());
+    // execve's argv, pointing into `args`, which outlives the fork.
+    std::vector<char *> argv;
+    for (std::string &arg : args) {
+      argv.push_back(arg.data());
     }
-    args_[i] = nullptr;
+    argv.push_back(nullptr);
 
     pid_t p = fork();
     if (p == 0) {  // child
@@ -68,16 +68,13 @@ struct TeletypeImpl
         chdir(saved_cwd.c_str());
       }
 
-      execve(args_[0], args_, environ);
+      execve(argv[0], argv.data(), environ);
       Doctor::Fatal("TeletypeImpl[Unix] execve failed");
     }
 
     child_pid = p;
     close(slave_fd);
     slave_fd = -1;
-
-    for (size_t j = 0; j < i; j++) free(args_[j]);
-    free(args_);
   }
 
   TeletypeImpl(const std::vector<std::string> &args__, const std::string &cwd, I16 w, I16 h)
