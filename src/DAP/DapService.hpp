@@ -2,13 +2,13 @@
 
 #include "DapClient.hpp"
 #include "DapTypes.hpp"
-#include <memory>
+#include "Basics/Box.hpp"
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 struct DapService {
-  std::unique_ptr<DapClient> client;
+  Box<DapClient> client;
   DapSessionState state = DapSessionState::IDLE;
 
   // File -> Breakpoint line list
