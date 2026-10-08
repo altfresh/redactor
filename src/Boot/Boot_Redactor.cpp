@@ -26,7 +26,7 @@
 struct BootState
 {
   bool serve_mode = false;
-  RedactorApp *app = nullptr;      // normal mode
+  Box<RedactorApp> app;            // normal mode
   Box<RedactorServer> server;      // --serve mode
 };
 
@@ -50,7 +50,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     }
   }
 
-  BootState *state = new BootState();
+  // Owned by SDL's callbacks until SDL_AppQuit takes it back.
+  BootState *state = Box<BootState>::Make().Release();
   *appstate = state;
 
   if (serve_mode) {
@@ -72,7 +73,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
   SDL_SetHint(SDL_HINT_WINDOWS_RAW_KEYBOARD, "1");
   SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
-  state->app = new RedactorApp({argv, (UZ)argc});
+  state->app = Box<RedactorApp>::Make(std::span<char *>{argv, (UZ)argc});
 
   return SDL_APP_CONTINUE;
 }
@@ -84,7 +85,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
     if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
     return SDL_APP_CONTINUE;
   }
-  RedactorApp *app = state->app;
+  RedactorApp *app = state->app.get();
 
   // Route event to the appropriate window
   if (event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
@@ -173,7 +174,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     SDL_Delay(50);
     return state->server->running ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
   }
-  RedactorApp *app = state->app;
+  RedactorApp *app = state->app.get();
 
 #ifdef REDACTOR_WEB
   // Pace the loop with requestAnimationFrame directly. SDL's own handling of
@@ -243,14 +244,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
 void SDL_AppQuit(void *appstate, SDL_AppResult /*result*/)
 {
-  BootState *state = (BootState*)appstate;
-  if (state->serve_mode) {
-    state->server->Stop();
-    SDL_Quit();
-  } else {
-    delete state->app;
-  }
-  delete state;
+  {
+    Box<BootState> state((BootState*)appstate);
+    if (state->serve_mode) {
+      state->server->Stop();
+      SDL_Quit();
+    }
+  }  // the app or the server goes here, before Doctor does
 
   Doctor::Deinit();
 }

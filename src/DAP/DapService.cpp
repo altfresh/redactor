@@ -120,7 +120,7 @@ bool DapService::StartDebugging(const std::vector<std::string> &adapter_args, co
 {
   StopDebugging();
 
-  client = std::make_unique<DapClient>(adapter_args);
+  client = Box<DapClient>::Make(adapter_args);
 
   // Wire event handlers
   //
@@ -251,7 +251,7 @@ void DapService::StopDebugging()
       client->Disconnect(true);
     }
     client->Stop();
-    client.reset();
+    client = Box<DapClient>();
   }
   state = DapSessionState::IDLE;
   stopped_file.clear();

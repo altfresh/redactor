@@ -415,3 +415,25 @@ void test_special_tabs_ignore_typing()
   controller.editors.clear();
 }
 REGISTER_TEST(test_special_tabs_ignore_typing);
+
+// Closing a CSV tab while it shows the table view frees the view; under ASan the
+// leak check catches it otherwise.
+void test_editor_frees_table_view()
+{
+  LspService service(std::vector<LspLaunch>{});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  {
+    Editor ed(service, hl, res, registry);
+    ed.buffer.Insert({0, 0}, "a,b\n1,2\n");
+    ed.is_table = true;
+    ed.ToggleTableView(res);
+    assert(ed.table_view);
+    ed.ToggleTableView(res);
+    assert(!ed.table_view);
+    ed.ToggleTableView(res);
+    assert(ed.table_view);
+  }
+}
+REGISTER_TEST(test_editor_frees_table_view);

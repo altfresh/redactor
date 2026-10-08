@@ -1878,11 +1878,10 @@ void Editor::ToggleTableView(ResourcePack &resources)
   }
 
   if (this->table_view) {
-    delete this->table_view;
-    this->table_view = nullptr;
+    this->table_view = Box<TableView>();
   } else {
     std::string buf = buffer.GetRange(buffer.GetWholeRange());
-    this->table_view = new TableView();
+    this->table_view = Box<TableView>::Make();
     this->table_view->Update(ParseCsv(buf), resources);
   }
 }

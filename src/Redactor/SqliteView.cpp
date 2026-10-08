@@ -442,10 +442,7 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
       target_editor->file_target.filename = tab_title;
       target_editor->file_target.is_file = true;
       target_editor->is_table = true;  // a result set is tabular data, though its name has no .csv
-      if (target_editor->table_view) {
-        delete target_editor->table_view;
-        target_editor->table_view = nullptr;
-      }
+      target_editor->table_view = Box<TableView>();
       target_editor->ToggleTableView(window.res.pack);
       target_editor->Focus();
     } else {

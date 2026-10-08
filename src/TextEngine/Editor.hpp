@@ -51,7 +51,7 @@ struct Editor
   bool is_hovered;
   bool is_focused;
   EditorFileTarget file_target;
-  TableView *table_view=nullptr;
+  Box<TableView> table_view;
   bool is_table;
   bool is_markdown=false; // set for .md / .markdown files
   std::vector<MdTableBlock> md_tables;
