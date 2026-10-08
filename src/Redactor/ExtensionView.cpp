@@ -3,6 +3,7 @@
 #include "RedactorApp.hpp"
 #include "Button.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/Paths.hpp"
 
 void ExtensionView::Draw(RedactorWindow &window, UiBuilder &ui, Editor &editor, F32 width)
 {
@@ -53,8 +54,10 @@ void ExtensionView::Draw(RedactorWindow &window, UiBuilder &ui, Editor &editor, 
       ui.SetPadding(PAD, PAD);
       if (readme) {
         MarkdownView::Options options;
-        options.on_link = [](const std::string &link) {
-          if (link.rfind("http://", 0) == 0 || link.rfind("https://", 0) == 0) SDL_OpenURL(link.c_str());
+        // A README's paths are its extension's (`main.um`), or else from the
+        // app's folder (`docs/UMKA_PLUGIN_API.md`).
+        options.on_link = [&window, path = ext->path](const std::string &link) {
+          MarkdownView::OpenLink(window, link, {path, Paths::ResourceRoot()});
         };
         // Room for the scrollbar; long lines are hard to read, so not wider than MAX_W.
         F32 text_w = Math::Max(100.0f, Math::Min(MAX_W, width - 2 * PAD - 12));

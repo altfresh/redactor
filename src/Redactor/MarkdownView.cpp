@@ -20,6 +20,11 @@ static constexpr Rgba MD_COLOR_HOVER   = 0x444444FF;
 auto MarkdownView::FontFor(U8 style) -> const char *
 {
   if (style & MD_CODE) return "font.ui.code";
+  switch (style & MD_HEADING_SIZE) {
+  case MD_H1: return "font.ui.h1";
+  case MD_H2: return "font.ui.h2";
+  case MD_H3: return "font.ui.h3";
+  }
   if (style & MD_BOLD) return "font.ui.bold";
   if (style & MD_ITALIC) return "font.ui.italic";
   return "font.ui";
@@ -36,7 +41,7 @@ auto MarkdownView::Measure(UiBuilder &ui, F32 scale, U8 style, std::string_view 
 {
   std::string key;
   key.reserve(text.size() + 1);
-  key += (char)(style & (MD_CODE | MD_BOLD | MD_ITALIC)); // the font is all that matters
+  key += (char)(style & (MD_CODE | MD_BOLD | MD_ITALIC | MD_HEADING_SIZE)); // the font is all that matters
   key += text;
   auto it = this->measure_cache.find(key);
   if (it != this->measure_cache.end()) return it->second;
@@ -58,7 +63,7 @@ auto MarkdownView::ElementWidth(UiBuilder &ui, U8 style, std::string_view text) 
 {
   std::string key;
   key.reserve(text.size() + 1);
-  key += (char)(0x80 | (style & (MD_CODE | MD_BOLD | MD_ITALIC)));
+  key += (char)(0x80 | (style & (MD_CODE | MD_BOLD | MD_ITALIC | MD_HEADING_SIZE)));
   key += text;
   auto it = this->measure_cache.find(key);
   if (it != this->measure_cache.end()) return it->second;
@@ -154,12 +159,16 @@ auto MarkdownView::ContentHeight(UiBuilder &ui, U64 key, size_t max_lines) -> F3
     return font ? (F32)TTF_GetFontHeight(font) : 20.0f;
   };
   F32 text_h = height("font.ui"), code_h = height("font.ui.code") + 2;
+  // By heading level: H1-H3 are larger.
+  F32 heading_h[4] = {text_h, height("font.ui.h1"), height("font.ui.h2"), height("font.ui.h3")};
   F32 total = 0;
   size_t count = Math::Min(it->second.lines.size(), max_lines);
   for (size_t l = 0; l < count; l++) {
     const MdLine &line = it->second.lines[l];
     total += line.gap_before;
-    total += line.kind == MdLineKind::RULE ? 9 : line.kind == MdLineKind::CODE ? code_h : text_h;
+    if (line.kind == MdLineKind::RULE) total += 9;
+    else if (line.kind == MdLineKind::CODE) total += code_h;
+    else total += line.heading >= 1 && line.heading <= 3 ? heading_h[line.heading] : text_h;
   }
   return total;
 }
@@ -279,4 +288,51 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
     }
   ui.End();
   return entry.lines.size();
+}
+
+void MarkdownView::OpenLink(RedactorWindow &window, std::string href, const std::vector<std::string> &bases)
+{
+  if (href.rfind("http://", 0) == 0 || href.rfind("https://", 0) == 0 || href.rfind("mailto:", 0) == 0 ||
+      href.rfind("www.", 0) == 0) {
+    if (href.rfind("www.", 0) == 0) href = "https://" + href;
+    SDL_OpenURL(href.c_str());
+    return;
+  }
+  if (href.rfind("file://", 0) == 0) href.erase(0, 7);
+
+  // #Lline is a line; other fragments (a README's #section) open the file at the top.
+  int line = 0;
+  size_t hash = href.find('#');
+  if (hash != std::string::npos) {
+    if (href.compare(hash, 2, "#L") == 0) line = atoi(href.c_str() + hash + 2);
+    href.erase(hash);
+  }
+  // :line or :line:col
+  for (int i = 0; i < 2; i++) {
+    size_t colon = href.rfind(':');
+    if (colon == std::string::npos || colon + 1 >= href.size()) break;
+    if (href.find_first_not_of("0123456789", colon + 1) != std::string::npos) break;
+    line = atoi(href.c_str() + colon + 1);
+    href.erase(colon);
+  }
+  if (href.empty()) return;
+
+  std::error_code ec;
+  std::filesystem::path target = href;
+  std::vector<std::filesystem::path> candidates;
+  if (target.is_absolute()) candidates.push_back(target);
+  else for (const std::string &base : bases) candidates.push_back(std::filesystem::path(base) / target);
+  for (const std::filesystem::path &path : candidates) {
+    if (!std::filesystem::is_regular_file(path, ec)) continue;
+    window.PushNavLocation();
+    TryOpenFile(window, path.lexically_normal().string());
+    if (line > 0) {
+      if (Editor *ed = window.GetEditor()) {
+        ed->cursor_a = {line - 1, 0};
+        ed->cursor_b = ed->cursor_a;
+        ed->CenterScrollToCursor();
+      }
+    }
+    return;
+  }
 }

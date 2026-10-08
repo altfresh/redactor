@@ -9,6 +9,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 struct RedactorWindow;
 struct UiBuilder;
@@ -63,6 +64,11 @@ struct MarkdownView
   // How wide the UI builder makes a text element: its layout font's width.
   auto ElementWidth(UiBuilder &ui, U8 style, std::string_view text) -> F32;
   static auto FontFor(U8 style) -> const char *;
+
+  // Opens a clicked link: web and mailto addresses in the browser, a file
+  // path (with an optional :line, :line:col or #Lline) in the editor. A
+  // relative path is looked for under each of `bases` in turn.
+  static void OpenLink(RedactorWindow &window, std::string href, const std::vector<std::string> &bases);
 
 private:
   auto Layout(RedactorWindow &window, UiBuilder &ui, U64 key, const std::string &text, F32 width, bool dim)

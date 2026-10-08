@@ -953,6 +953,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   window.res.pack.SetRenderFontSize("font.ui.small", window.scale*15);
   window.res.pack.SetRenderFontSize("font.ui.bold", window.scale*20);
   window.res.pack.SetRenderFontSize("font.ui.italic", window.scale*20);
+  window.res.pack.SetRenderFontSize("font.ui.h1", window.scale*28);
+  window.res.pack.SetRenderFontSize("font.ui.h2", window.scale*24);
+  window.res.pack.SetRenderFontSize("font.ui.h3", window.scale*22);
   window.res.pack.SetRenderFontSize("font.ui.code", window.scale*18);
   window.res.pack.SetRenderFontSize("font.code", window.scale*20*window.font_scale);
   window.res.pack.SetFontPhase(FontPhase::RENDER);
@@ -1206,10 +1209,14 @@ static auto _WindowFonts(const Config &config) -> std::vector<_WindowFont>
   for (auto [id, style, name, configured] : {std::tuple{"font.ui.bold", TTF_STYLE_BOLD, "Bold", &config.font_ui_bold},
                                              std::tuple{"font.ui.italic", TTF_STYLE_ITALIC, "Italic", &config.font_ui_italic}}) {
     std::string face = !configured->empty() ? *configured : FindStyleFace(Paths::Resource(config.font_ui), name, exists);
-    if (face.empty()) {
-      fonts.push_back({id, config.font_ui, 20, (U32)style, sans_fallbacks});
-    } else {
-      fonts.push_back({id, face, 20, TTF_STYLE_NORMAL, sans_fallbacks});
+    std::string path = face.empty() ? config.font_ui : face;
+    U32 synthesized = face.empty() ? (U32)style : TTF_STYLE_NORMAL;
+    fonts.push_back({id, path, 20, synthesized, sans_fallbacks});
+    if (style == TTF_STYLE_BOLD) {
+      // Headings: bold, larger (MD_H1-MD_H3; H4-H6 use font.ui.bold).
+      for (auto [heading, size] : {std::pair{"font.ui.h1", 28.0f}, std::pair{"font.ui.h2", 24.0f}, std::pair{"font.ui.h3", 22.0f}}) {
+        fonts.push_back({heading, path, size, synthesized, sans_fallbacks});
+      }
     }
   }
   // The code font at UI size: font.code follows the editor's zoom as well.
