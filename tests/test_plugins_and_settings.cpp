@@ -1162,11 +1162,70 @@ void test_config_loads_string_settings()
     assert(std::holds_alternative<Config::Error>(result));
     return std::get<Config::Error>(result);
   };
-  assert(error_for("font_code = \"c\"\n") == "invalid value for font_ui");
+  assert(error_for("font_ui = 1\nfont_code = \"c\"\n") == "invalid value for font_ui");
   assert(error_for("font_ui = \"u\"\nfont_code = \"c\"\nterminal_cmd = [1]\n") == "expected string in terminal_cmd");
   assert(error_for("font_ui = \"u\"\nfont_code = \"c\"\n[colors]\nx = \"nope\"\n") == "invalid color value: x=nope");
 }
 REGISTER_TEST(test_config_loads_string_settings);
+
+// The user's redactor.toml goes over the shipped one: what it sets wins, what
+// it leaves out stays the default. Saving writes only the changes, so later
+// changes to the defaults still reach settings the user never touched.
+void test_config_user_file_over_defaults()
+{
+  std::string defaults_path = "/tmp/test_redactor_defaults.toml";
+  std::string user_path = "/tmp/test_redactor_user/sub/redactor.toml";
+  std::filesystem::remove_all("/tmp/test_redactor_user");
+  {
+    std::ofstream out(defaults_path);
+    out << "ui_scale = 1.25\nfont_ui = \"ui.ttf\"\nfont_code = \"code.ttf\"\n"
+           "terminal_cmd = [\"bash\"]\n"
+           "[debug]\nenabled_contexts = [\"LSP\"]\n"
+           "[keybindings]\n\"a\" = \"Ctrl+A\"\n"
+           "[lsp.ra]\ncommand = [\"rust-analyzer\"]\nextensions = [\".rs\"]\n";
+  }
+  auto loaded = Config::Load(defaults_path);
+  assert(std::holds_alternative<Config>(loaded));
+  const Config defaults = std::get<Config>(loaded);
+
+  // Nothing changed: the user's file has no settings, and reads back as the defaults.
+  assert(defaults.Save(user_path, defaults));
+  Config same = defaults;
+  assert(!Config::LoadOver(same, user_path));
+  assert(same.ui_scale == 1.25f && same.font_ui == "ui.ttf" && same.terminal_cmd == defaults.terminal_cmd);
+  assert(same.lsp == defaults.lsp && same.keybindings == defaults.keybindings);
+
+  Config changed = defaults;
+  changed.vim_mode = true;
+  changed.editor.tab_size = 4;
+  changed.terminal_cmd.clear();
+  changed.keybindings["b"] = "Ctrl+B";
+  changed.lsp[0].enabled = false;
+  assert(changed.Save(user_path, defaults));
+  std::string saved = *FS::ReadRawFileString(user_path);
+  assert(saved.find("vim_mode = true") != std::string::npos);
+  assert(saved.find("tab_size = 4") != std::string::npos);
+  assert(saved.find("terminal_cmd = []") != std::string::npos);
+  assert(saved.find("ui_scale") == std::string::npos);
+  assert(saved.find("font_ui") == std::string::npos);
+  assert(saved.find("enabled_contexts") == std::string::npos);
+  assert(saved.find("\"a\"") == std::string::npos);
+
+  // A default changes after the user saved: it still reaches them.
+  Config newer = defaults;
+  newer.ui_scale = 1.5f;
+  assert(!Config::LoadOver(newer, user_path));
+  assert(newer.ui_scale == 1.5f);
+  assert(newer.vim_mode && newer.editor.tab_size == 4 && newer.terminal_cmd.empty());
+  assert(newer.keybindings.at("a") == "Ctrl+A" && newer.keybindings.at("b") == "Ctrl+B");
+  assert(newer.enabled_contexts == std::vector<std::string>{"LSP"});
+  assert(newer.lsp.size() == 1 && !newer.lsp[0].enabled);
+  assert((newer.lsp[0].command == std::vector<std::string>{"rust-analyzer"}));
+
+  std::filesystem::remove_all("/tmp/test_redactor_user");
+  std::filesystem::remove(defaults_path);
+}
+REGISTER_TEST(test_config_user_file_over_defaults);
 
 void test_config_color_overrides_survive_theme_switch_and_save()
 {

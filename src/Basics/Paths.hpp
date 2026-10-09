@@ -25,7 +25,16 @@ auto ResourceRoot() -> const std::string &;
 // root. Absolute paths and everything on the web build pass through unchanged.
 auto Resource(std::string_view rel) -> std::string;
 
-// The user-editable config file, "redactor.toml" inside the resource root.
-auto ConfigFile() -> std::string;
+// The redactor.toml that comes with the app, in the resource root: the
+// default settings. The app never writes it.
+auto DefaultConfigFile() -> std::string;
+
+// The user's own redactor.toml, read over the defaults and where the app
+// saves settings. Empty when there's no home folder to put it in.
+//   Linux and the rest: $XDG_CONFIG_HOME/redactor, else ~/.config/redactor
+//   macOS: ~/Library/Application Support/Redactor
+//   Windows: %APPDATA%\Redactor
+//   web: /config, kept only until the page is closed
+auto UserConfigFile() -> std::string;
 
 }

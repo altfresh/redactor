@@ -1,5 +1,6 @@
 #include "Paths.hpp"
 #include <SDL3/SDL_filesystem.h>
+#include <cstdlib>
 #include <filesystem>
 
 namespace Paths
@@ -53,9 +54,40 @@ auto Resource(std::string_view rel) -> std::string
   return (fs::path(root) / rel).string();
 }
 
-auto ConfigFile() -> std::string
+auto DefaultConfigFile() -> std::string
 {
   return Resource("redactor.toml");
+}
+
+static auto _Env(const char *name) -> std::string
+{
+  const char *value = std::getenv(name);
+  return value ? value : "";
+}
+
+auto UserConfigFile() -> std::string
+{
+  fs::path dir;
+#if defined(__EMSCRIPTEN__)
+  dir = "/config";
+#elif defined(_WIN32)
+  std::string appdata = _Env("APPDATA");
+  if (appdata.empty()) return "";
+  dir = fs::path(appdata) / "Redactor";
+#elif defined(__APPLE__)
+  std::string home = _Env("HOME");
+  if (home.empty()) return "";
+  dir = fs::path(home) / "Library" / "Application Support" / "Redactor";
+#else
+  std::string config_home = _Env("XDG_CONFIG_HOME");
+  if (config_home.empty()) {
+    std::string home = _Env("HOME");
+    if (home.empty()) return "";
+    config_home = home + "/.config";
+  }
+  dir = fs::path(config_home) / "redactor";
+#endif
+  return (dir / "redactor.toml").string();
 }
 
 }

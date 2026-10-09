@@ -1,3 +1,10 @@
+# Redactor's default settings. Don't edit this file to change yours: put
+# them in your own redactor.toml (Settings > "Edit in redactor.toml" opens
+# it), which is read over this one and is where the app saves settings:
+#   Linux: $XDG_CONFIG_HOME/redactor/, else ~/.config/redactor/
+#   macOS: ~/Library/Application Support/Redactor/
+#   Windows: %APPDATA%\Redactor\
+
 ui_scale = 1.25
 # you can put a custom terminal command
 # terminal_cmd = ["powershell"]
