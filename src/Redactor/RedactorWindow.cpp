@@ -292,6 +292,9 @@ void TryOpenNewBuffer(RedactorWindow &window, std::string_view initial_content)
     ed->Insert(initial_content);
     ed->cursor_a = {0, 0};
     ed->cursor_b = {0, 0};
+    // The insert scrolled to its end; show the top, where the cursor is.
+    ed->target_scroll = 0;
+    ed->target_scroll_x = 0;
   }
 }
 
