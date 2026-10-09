@@ -33,6 +33,8 @@ struct LspServerConfig
   std::string language_id; // for all its extensions; empty: the usual one for each
   bool enabled = true;
   std::optional<bool> format_on_save; // unset: [editor] format_on_save
+
+  bool operator==(const LspServerConfig &other) const = default;
 };
 
 struct LspService

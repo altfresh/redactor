@@ -1046,7 +1046,23 @@ void test_resource_root()
   // 6. In this process (launched from the build directory, or from anywhere
   //    else), the bundled assets are actually reachable.
   assert(fs::exists(Paths::Resource("assets/icons2.png")));
-  assert(fs::exists(Paths::ConfigFile()));
+  assert(fs::exists(Paths::DefaultConfigFile()));
+
+  // 7. The user's settings live in their own config folder, never next to
+  //    the shipped defaults.
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+  std::string old_xdg = getenv("XDG_CONFIG_HOME") ? getenv("XDG_CONFIG_HOME") : "";
+  std::string old_home = getenv("HOME") ? getenv("HOME") : "";
+  setenv("XDG_CONFIG_HOME", "/tmp/xdg", 1);
+  assert(Paths::UserConfigFile() == "/tmp/xdg/redactor/redactor.toml");
+  unsetenv("XDG_CONFIG_HOME");
+  setenv("HOME", "/tmp/home", 1);
+  assert(Paths::UserConfigFile() == "/tmp/home/.config/redactor/redactor.toml");
+  unsetenv("HOME");
+  assert(Paths::UserConfigFile().empty());
+  if (!old_xdg.empty()) setenv("XDG_CONFIG_HOME", old_xdg.c_str(), 1);
+  if (!old_home.empty()) setenv("HOME", old_home.c_str(), 1);
+#endif
 
   fs::remove_all(base);
 }

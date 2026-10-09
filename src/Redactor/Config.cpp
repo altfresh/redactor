@@ -8,6 +8,9 @@
 #include <cstdlib>
 #include <optional>
 #include <cstring>
+#include <algorithm>
+#include <filesystem>
+#include <map>
 
 // "#RRGGBB", or "#RRGGBBAA" for a color that's see-through.
 auto Config::ParseHex(std::string_view hex) -> std::optional<Rgba>
@@ -187,11 +190,48 @@ static auto _IsThemeColor(const std::string &key, Rgba color) -> bool
   return false;
 }
 
+// Whether `table` has `key`, whatever its type: a setting given with the
+// wrong type is an error, one left out isn't.
+static auto _HasKey(const toml_table_t *table, const char *key) -> bool
+{
+  for (int i = 0; i < toml_table_len(table); i++) {
+    int len = 0;
+    const char *k = toml_table_key(table, i, &len);
+    if (k && std::string_view(k, len) == key) return true;
+  }
+  return false;
+}
+
+// `out` replaced by the array of strings at `key`, if the table has one.
+static auto _LoadStrings(const toml_table_t *table, const char *key, std::vector<std::string> &out,
+                         const std::string &name) -> std::optional<Config::Error>
+{
+  toml_array_t *array = toml_table_array(table, key);
+  if (!array) return std::nullopt;
+  out.clear();
+  for (int i = 0; i < toml_array_len(array); i++) {
+    std::optional<std::string> item = TomlString(array, i);
+    if (!item) {
+      return "expected string in " + name;
+    }
+    out.push_back(*item);
+  }
+  return std::nullopt;
+}
+
 auto Config::Load(std::string_view path) -> std::variant<Config, Error>
 {
-  Doctor::LogInfo("Loading config from: %.*s\n", (int)path.size(), path.data());
-
   Config result;
+  if (std::optional<Error> error = LoadOver(result, path)) {
+    return *error;
+  }
+  result.SetTheme(result.theme);
+  return result;
+}
+
+auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Error>
+{
+  Doctor::LogInfo("Loading config from: %.*s\n", (int)path.size(), path.data());
 
   auto file = FS::ReadRawFileString(path);
   if (!file.has_value()) {
@@ -206,87 +246,35 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
   if (toml == nullptr) {
     return "toml error "+std::string(errbuf);
   }
-  
-  toml_array_t *terminal_cmd = toml_table_array(toml, "terminal_cmd");
-  if (terminal_cmd) {
-    I64 terminal_cmd_len = toml_array_len(terminal_cmd);
-    for (I64 i=0; i<terminal_cmd_len; i++) {
-      std::optional<std::string> arg = TomlString(terminal_cmd, (int)i);
-      if (!arg) {
-        return "expected string in terminal_cmd";
-      }
 
-      result.terminal_cmd.push_back(*arg);
-    }
-  }
-
-  toml_array_t *agent_cmd = toml_table_array(toml, "agent_cmd");
-  if (agent_cmd) {
-    result.agent_cmd.clear();
-    I64 agent_cmd_len = toml_array_len(agent_cmd);
-    for (I64 i=0; i<agent_cmd_len; i++) {
-      std::optional<std::string> arg = TomlString(agent_cmd, (int)i);
-      if (!arg) {
-        return "expected string in agent_cmd";
-      }
-
-      result.agent_cmd.push_back(*arg);
-    }
+  for (auto [key, out] : {std::pair{"terminal_cmd", &into.terminal_cmd}, std::pair{"agent_cmd", &into.agent_cmd},
+                          std::pair{"font_fallback", &into.font_fallback}}) {
+    if (std::optional<Error> error = _LoadStrings(toml, key, *out, key)) return error;
   }
 
   toml_table_t *debug_table = toml_table_table(toml, "debug");
   if (debug_table != nullptr) {
-    toml_array_t *enabled_contexts = toml_table_array(debug_table, "enabled_contexts");
-    if (enabled_contexts) {
-      I64 enabled_contexts_len = toml_array_len(enabled_contexts);
-      for (I64 i=0; i<enabled_contexts_len; i++) {
-        std::optional<std::string> context = TomlString(enabled_contexts, (int)i);
-        if (!context) {
-          return "expected string in debug.enabled_contexts";
-        }
-
-        result.enabled_contexts.push_back(*context);
-      }
+    if (std::optional<Error> error = _LoadStrings(debug_table, "enabled_contexts", into.enabled_contexts,
+                                                  "debug.enabled_contexts")) {
+      return error;
     }
   }
 
   if (std::optional<std::string> theme = TomlString(toml, "theme")) {
-    result.theme = *theme;
+    into.theme = *theme;
   }
 
   toml_value_t ui_scale = toml_table_double(toml, "ui_scale");
-  if (!ui_scale.ok) {
-    result.ui_scale = 1.0;
-  } else {
-    result.ui_scale = ui_scale.u.d;
+  if (ui_scale.ok) {
+    into.ui_scale = ui_scale.u.d;
   }
 
-  std::optional<std::string> font_ui = TomlString(toml, "font_ui");
-  if (!font_ui) {
-    return "invalid value for font_ui";
-  }
-  result.font_ui = *font_ui;
-
-  std::optional<std::string> font_code = TomlString(toml, "font_code");
-  if (!font_code) {
-    return "invalid value for font_code";
-  }
-  result.font_code = *font_code;
-
-  for (auto [key, out] : {std::pair{"font_ui_bold", &result.font_ui_bold}, std::pair{"font_ui_italic", &result.font_ui_italic}}) {
-    if (std::optional<std::string> face = TomlString(toml, key)) {
-      *out = *face;
-    }
-  }
-
-  if (toml_array_t *font_fallback = toml_table_array(toml, "font_fallback")) {
-    I64 len = toml_array_len(font_fallback);
-    for (I64 i = 0; i < len; i++) {
-      std::optional<std::string> font_path = TomlString(font_fallback, (int)i);
-      if (!font_path) {
-        return "expected string in font_fallback";
-      }
-      result.font_fallback.push_back(*font_path);
+  for (auto [key, out] : {std::pair{"font_ui", &into.font_ui}, std::pair{"font_code", &into.font_code},
+                          std::pair{"font_ui_bold", &into.font_ui_bold}, std::pair{"font_ui_italic", &into.font_ui_italic}}) {
+    if (std::optional<std::string> font = TomlString(toml, key)) {
+      *out = *font;
+    } else if (_HasKey(toml, key)) {
+      return "invalid value for " + std::string(key);
     }
   }
 
@@ -298,18 +286,13 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
       if (!table) {
         return "expected a table in [lsp]";
       }
-      LspServerConfig server;
-      server.name.assign(key, key_len);
+      std::string name(key, key_len);
+      auto it = std::find_if(into.lsp.begin(), into.lsp.end(), [&](const LspServerConfig &s) { return s.name == name; });
+      LspServerConfig &server = it != into.lsp.end() ? *it : into.lsp.emplace_back(LspServerConfig{.name = name});
       for (auto [field, out] : {std::pair{"command", &server.command}, std::pair{"extensions", &server.extensions},
                                 std::pair{"root_markers", &server.root_markers}}) {
-        toml_array_t *array = toml_table_array(table, field);
-        if (!array) continue;
-        for (int j = 0; j < toml_array_len(array); j++) {
-          std::optional<std::string> item = TomlString(array, j);
-          if (!item) {
-            return "expected strings in lsp." + server.name + "." + field;
-          }
-          out->push_back(*item);
+        if (_LoadStrings(table, field, *out, field)) {
+          return "expected strings in lsp." + name + "." + field;
         }
       }
       if (std::optional<std::string> language_id = TomlString(table, "language_id")) {
@@ -319,60 +302,59 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
       if (enabled.ok) server.enabled = enabled.u.b;
       toml_value_t format_on_save = toml_table_bool(table, "format_on_save");
       if (format_on_save.ok) server.format_on_save = format_on_save.u.b;
-      result.lsp.push_back(std::move(server));
     }
   }
 
   toml_value_t vim_mode_val = toml_table_bool(toml, "vim_mode");
   if (vim_mode_val.ok) {
-    result.vim_mode = vim_mode_val.u.b;
+    into.vim_mode = vim_mode_val.u.b;
   }
 
   toml_table_t *llm_tab = toml_table_table(toml, "llm");
   if (llm_tab) {
     toml_value_t enabled = toml_table_bool(llm_tab, "enabled");
-    if (enabled.ok) result.llm.enabled = enabled.u.b;
+    if (enabled.ok) into.llm.enabled = enabled.u.b;
 
-    if (std::optional<std::string> provider = TomlString(llm_tab, "provider")) result.llm.provider = *provider;
+    if (std::optional<std::string> provider = TomlString(llm_tab, "provider")) into.llm.provider = *provider;
 
-    if (std::optional<std::string> endpoint = TomlString(llm_tab, "endpoint")) result.llm.endpoint = *endpoint;
+    if (std::optional<std::string> endpoint = TomlString(llm_tab, "endpoint")) into.llm.endpoint = *endpoint;
 
-    if (std::optional<std::string> model = TomlString(llm_tab, "model")) result.llm.model = *model;
+    if (std::optional<std::string> model = TomlString(llm_tab, "model")) into.llm.model = *model;
 
-    if (std::optional<std::string> api_key = TomlString(llm_tab, "api_key")) result.llm.api_key = *api_key;
+    if (std::optional<std::string> api_key = TomlString(llm_tab, "api_key")) into.llm.api_key = *api_key;
 
     toml_value_t debounce = toml_table_int(llm_tab, "debounce_ms");
-    if (debounce.ok) result.llm.debounce_ms = (int)debounce.u.i;
+    if (debounce.ok) into.llm.debounce_ms = (int)debounce.u.i;
 
     toml_value_t max_tok = toml_table_int(llm_tab, "max_tokens");
-    if (max_tok.ok) result.llm.max_tokens = (int)max_tok.u.i;
+    if (max_tok.ok) into.llm.max_tokens = (int)max_tok.u.i;
 
     toml_value_t temp = toml_table_double(llm_tab, "temperature");
-    if (temp.ok) result.llm.temperature = (float)temp.u.d;
+    if (temp.ok) into.llm.temperature = (float)temp.u.d;
   }
 
   toml_table_t *editor_tab = toml_table_table(toml, "editor");
   if (editor_tab) {
     toml_value_t ww = toml_table_bool(editor_tab, "word_wrap");
-    if (ww.ok) result.editor.word_wrap = ww.u.b;
+    if (ww.ok) into.editor.word_wrap = ww.u.b;
 
     toml_value_t acp = toml_table_bool(editor_tab, "auto_close_pairs");
-    if (acp.ok) result.editor.auto_close_pairs = acp.u.b;
+    if (acp.ok) into.editor.auto_close_pairs = acp.u.b;
 
     toml_value_t ln = toml_table_bool(editor_tab, "line_numbers");
-    if (ln.ok) result.editor.line_numbers = ln.u.b;
+    if (ln.ok) into.editor.line_numbers = ln.u.b;
 
     toml_value_t mm = toml_table_bool(editor_tab, "minimap");
-    if (mm.ok) result.editor.minimap = mm.u.b;
+    if (mm.ok) into.editor.minimap = mm.u.b;
 
     toml_value_t fl = toml_table_bool(editor_tab, "font_ligatures");
-    if (fl.ok) result.editor.font_ligatures = fl.u.b;
+    if (fl.ok) into.editor.font_ligatures = fl.u.b;
 
     toml_value_t ts = toml_table_int(editor_tab, "tab_size");
-    if (ts.ok) result.editor.tab_size = (int)ts.u.i;
+    if (ts.ok) into.editor.tab_size = (int)ts.u.i;
 
     toml_value_t fos = toml_table_bool(editor_tab, "format_on_save");
-    if (fos.ok) result.editor.format_on_save = fos.u.b;
+    if (fos.ok) into.editor.format_on_save = fos.u.b;
   }
 
   toml_table_t *kb_tab = toml_table_table(toml, "keybindings");
@@ -381,7 +363,7 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
       int keylen;
       const char *key = toml_table_key(kb_tab, i, &keylen);
       if (std::optional<std::string> val = TomlString(kb_tab, key)) {
-        result.keybindings[key] = *val;
+        into.keybindings[key] = *val;
       }
     }
   }
@@ -402,12 +384,11 @@ auto Config::Load(std::string_view path) -> std::variant<Config, Error>
     }
 
     if (!_IsThemeColor(key, *color)) {
-      result.color_overrides[key] = *color;
+      into.color_overrides[key] = *color;
     }
   }
-  result.SetTheme(result.theme);
 
-  return result;
+  return std::nullopt;
 }
 
 auto Config::GetTermColorscheme() -> std::variant<TermColorscheme, Error>
@@ -476,108 +457,127 @@ static auto _TomlString(std::string_view text) -> std::string
   return out + "\"";
 }
 
+// A TOML float: "%g" alone writes 1.0 as "1", which reads back as an integer.
+static auto _TomlFloat(double value) -> std::string
+{
+  char buf[32];
+  snprintf(buf, sizeof buf, "%g", value);
+  std::string out = buf;
+  if (out.find_first_of(".en") == std::string::npos) out += ".0";
+  return out;
+}
+
 auto Config::Save(std::string_view path) const -> bool
 {
-  std::string toml;
-  toml += "theme = \"" + theme + "\"\n";
-  toml += "ui_scale = " + std::to_string(ui_scale) + "\n";
-  if (!terminal_cmd.empty()) {
-    toml += "terminal_cmd = [";
-    for (size_t i = 0; i < terminal_cmd.size(); i++) {
-      toml += "\"" + terminal_cmd[i] + "\"";
-      if (i < terminal_cmd.size() - 1) toml += ", ";
-    }
-    toml += "]\n";
-  }
-  if (!agent_cmd.empty()) {
-    toml += "agent_cmd = [";
-    for (size_t i = 0; i < agent_cmd.size(); i++) {
-      toml += "\"" + agent_cmd[i] + "\"";
-      if (i < agent_cmd.size() - 1) toml += ", ";
-    }
-    toml += "]\n";
-  }
-  toml += "font_ui = \"" + font_ui + "\"\n";
-  toml += "font_code = \"" + font_code + "\"\n";
-  if (!font_ui_bold.empty()) toml += "font_ui_bold = " + _TomlString(font_ui_bold) + "\n";
-  if (!font_ui_italic.empty()) toml += "font_ui_italic = " + _TomlString(font_ui_italic) + "\n";
-  if (!font_fallback.empty()) {
-    toml += "font_fallback = [";
-    for (size_t i = 0; i < font_fallback.size(); i++) {
-      toml += (i ? ", " : "") + _TomlString(font_fallback[i]);
-    }
-    toml += "]\n";
-  }
-  toml += "vim_mode = " + std::string(vim_mode ? "true" : "false") + "\n\n";
+  return Save(path, Config{});
+}
 
-  if (!enabled_contexts.empty()) {
-    toml += "[debug]\n";
-    toml += "enabled_contexts = [\n";
-    for (size_t i = 0; i < enabled_contexts.size(); i++) {
-      toml += "  \"" + enabled_contexts[i] + "\"";
-      if (i < enabled_contexts.size() - 1) toml += ",";
-      toml += "\n";
-    }
-    toml += "]\n\n";
-  }
-
-  toml += "[editor]\n";
-  toml += "word_wrap = " + std::string(editor.word_wrap ? "true" : "false") + "\n";
-  toml += "auto_close_pairs = " + std::string(editor.auto_close_pairs ? "true" : "false") + "\n";
-  toml += "line_numbers = " + std::string(editor.line_numbers ? "true" : "false") + "\n";
-  toml += "minimap = " + std::string(editor.minimap ? "true" : "false") + "\n";
-  toml += "font_ligatures = " + std::string(editor.font_ligatures ? "true" : "false") + "\n";
-  toml += "tab_size = " + std::to_string(editor.tab_size) + "\n";
-  toml += "format_on_save = " + std::string(editor.format_on_save ? "true" : "false") + "\n\n";
-
-  if (!keybindings.empty()) {
-    toml += "[keybindings]\n";
-    for (const auto &[cmd, shortcut] : keybindings) {
-      toml += "\"" + cmd + "\" = \"" + shortcut + "\"\n";
-    }
-    toml += "\n";
-  }
-
-  toml += "[llm]\n";
-  toml += "enabled = " + std::string(llm.enabled ? "true" : "false") + "\n";
-  toml += "provider = \"" + llm.provider + "\"\n";
-  toml += "endpoint = \"" + llm.endpoint + "\"\n";
-  toml += "model = \"" + llm.model + "\"\n";
-  if (!llm.api_key.empty()) {
-    toml += "api_key = \"" + llm.api_key + "\"\n";
-  }
-  toml += "debounce_ms = " + std::to_string(llm.debounce_ms) + "\n";
-  toml += "max_tokens = " + std::to_string(llm.max_tokens) + "\n";
-  toml += "temperature = " + std::to_string(llm.temperature) + "\n\n";
-
-  // Only the colors changed from the theme's.
-  toml += "[colors]\n";
+auto Config::Save(std::string_view path, const Config &defaults) const -> bool
+{
+  auto flag = [](bool b) { return std::string(b ? "true" : "false"); };
+  auto string_array = [](const std::vector<std::string> &items) {
+    std::string out = "[";
+    for (size_t i = 0; i < items.size(); i++) out += (i ? ", " : "") + _TomlString(items[i]);
+    return out + "]";
+  };
   auto hex = [](Rgba c) {
     char buf[16];
     if ((c & 0xFF) == 0xFF) snprintf(buf, sizeof(buf), "#%06X", c >> 8);
     else snprintf(buf, sizeof(buf), "#%08X", c);
     return std::string(buf);
   };
-
-  for (auto &[k, v] : color_overrides) {
-    toml += "\"" + k + "\" = \"" + hex(v) + "\"\n";
-  }
-
-  auto string_array = [](const std::vector<std::string> &items) {
-    std::string out = "[";
-    for (size_t i = 0; i < items.size(); i++) out += (i ? ", " : "") + _TomlString(items[i]);
-    return out + "]";
+  // `name = value` when the value isn't the default's.
+  auto line = [](std::string &out, const char *name, const auto &value, const auto &base, std::string text) {
+    if (value != base) out += std::string(name) + " = " + text + "\n";
   };
+  // A [table] with its lines, left out when it has none.
+  auto table = [](std::string &out, const std::string &name, const std::string &lines) {
+    if (!lines.empty()) out += "\n[" + name + "]\n" + lines;
+  };
+
+  std::string toml =
+    "# Your Redactor settings: the ones changed from the defaults (the\n"
+    "# redactor.toml Redactor comes with). Changing a setting in the app\n"
+    "# rewrites this file.\n";
+
+  std::string top;
+  line(top, "theme", theme, defaults.theme, _TomlString(theme));
+  line(top, "ui_scale", ui_scale, defaults.ui_scale, _TomlFloat(ui_scale));
+  line(top, "terminal_cmd", terminal_cmd, defaults.terminal_cmd, string_array(terminal_cmd));
+  line(top, "agent_cmd", agent_cmd, defaults.agent_cmd, string_array(agent_cmd));
+  line(top, "font_ui", font_ui, defaults.font_ui, _TomlString(font_ui));
+  line(top, "font_code", font_code, defaults.font_code, _TomlString(font_code));
+  line(top, "font_ui_bold", font_ui_bold, defaults.font_ui_bold, _TomlString(font_ui_bold));
+  line(top, "font_ui_italic", font_ui_italic, defaults.font_ui_italic, _TomlString(font_ui_italic));
+  line(top, "font_fallback", font_fallback, defaults.font_fallback, string_array(font_fallback));
+  line(top, "vim_mode", vim_mode, defaults.vim_mode, flag(vim_mode));
+  if (!top.empty()) toml += "\n" + top;
+
+  std::string debug;
+  line(debug, "enabled_contexts", enabled_contexts, defaults.enabled_contexts, string_array(enabled_contexts));
+  table(toml, "debug", debug);
+
+  std::string ed;
+  const EditorConfig &base_ed = defaults.editor;
+  line(ed, "word_wrap", editor.word_wrap, base_ed.word_wrap, flag(editor.word_wrap));
+  line(ed, "auto_close_pairs", editor.auto_close_pairs, base_ed.auto_close_pairs, flag(editor.auto_close_pairs));
+  line(ed, "line_numbers", editor.line_numbers, base_ed.line_numbers, flag(editor.line_numbers));
+  line(ed, "minimap", editor.minimap, base_ed.minimap, flag(editor.minimap));
+  line(ed, "font_ligatures", editor.font_ligatures, base_ed.font_ligatures, flag(editor.font_ligatures));
+  line(ed, "tab_size", editor.tab_size, base_ed.tab_size, std::to_string(editor.tab_size));
+  line(ed, "format_on_save", editor.format_on_save, base_ed.format_on_save, flag(editor.format_on_save));
+  table(toml, "editor", ed);
+
+  // Sorted, so saving twice writes the same file.
+  std::string keys;
+  for (const auto &[cmd, shortcut] : std::map(keybindings.begin(), keybindings.end())) {
+    auto base = defaults.keybindings.find(cmd);
+    if (base == defaults.keybindings.end() || base->second != shortcut) {
+      keys += _TomlString(cmd) + " = " + _TomlString(shortcut) + "\n";
+    }
+  }
+  table(toml, "keybindings", keys);
+
+  std::string ai;
+  const LlmConfig &base_llm = defaults.llm;
+  line(ai, "enabled", llm.enabled, base_llm.enabled, flag(llm.enabled));
+  line(ai, "provider", llm.provider, base_llm.provider, _TomlString(llm.provider));
+  line(ai, "endpoint", llm.endpoint, base_llm.endpoint, _TomlString(llm.endpoint));
+  line(ai, "model", llm.model, base_llm.model, _TomlString(llm.model));
+  line(ai, "api_key", llm.api_key, base_llm.api_key, _TomlString(llm.api_key));
+  line(ai, "debounce_ms", llm.debounce_ms, base_llm.debounce_ms, std::to_string(llm.debounce_ms));
+  line(ai, "max_tokens", llm.max_tokens, base_llm.max_tokens, std::to_string(llm.max_tokens));
+  line(ai, "temperature", llm.temperature, base_llm.temperature, _TomlFloat(llm.temperature));
+  table(toml, "llm", ai);
+
+  // Only the colors changed from the theme's.
+  std::string colors;
+  for (const auto &[key, color] : std::map(color_overrides.begin(), color_overrides.end())) {
+    auto base = defaults.color_overrides.find(key);
+    if (base == defaults.color_overrides.end() || base->second != color) {
+      colors += _TomlString(key) + " = \"" + hex(color) + "\"\n";
+    }
+  }
+  table(toml, "colors", colors);
+
   for (const LspServerConfig &server : lsp) {
+    auto base = std::find_if(defaults.lsp.begin(), defaults.lsp.end(),
+                             [&](const LspServerConfig &s) { return s.name == server.name; });
+    if (base != defaults.lsp.end() && *base == server) continue;
     toml += "\n[lsp." + _TomlString(server.name) + "]\n";
-    if (!server.enabled) toml += "enabled = false\n";
+    bool base_enabled = base == defaults.lsp.end() || base->enabled;
+    if (server.enabled != base_enabled) toml += "enabled = " + flag(server.enabled) + "\n";
     if (!server.command.empty()) toml += "command = " + string_array(server.command) + "\n";
     if (!server.extensions.empty()) toml += "extensions = " + string_array(server.extensions) + "\n";
     if (!server.root_markers.empty()) toml += "root_markers = " + string_array(server.root_markers) + "\n";
     if (!server.language_id.empty()) toml += "language_id = " + _TomlString(server.language_id) + "\n";
-    if (server.format_on_save) toml += "format_on_save = " + std::string(*server.format_on_save ? "true" : "false") + "\n";
+    if (server.format_on_save) toml += "format_on_save = " + flag(*server.format_on_save) + "\n";
   }
 
+  // The user's config folder may not exist yet.
+  std::error_code ec;
+  std::filesystem::path parent = std::filesystem::path(path).parent_path();
+  if (!parent.empty()) std::filesystem::create_directories(parent, ec);
   return FS::WriteRawFile(path, std::span<U8>((U8*)toml.data(), toml.size()));
 }
 

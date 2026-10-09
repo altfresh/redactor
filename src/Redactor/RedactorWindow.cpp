@@ -1563,7 +1563,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       std::string shortcut = FormatKeyChord(*chord);
       if (!cmd_id.empty()) {
         this->app->config.keybindings[cmd_id] = shortcut;
-        this->app->config.Save(Paths::ConfigFile());
+        this->app->SaveConfig();
       }
       this->settings_view.waiting_for_key = false;
       this->settings_view.editing_command_id.clear();

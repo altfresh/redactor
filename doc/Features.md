@@ -270,6 +270,12 @@ tab size, line numbers, minimap, word wrap, auto-close pairs, vim mode,
 keybinding preset (standard, sublime, emacs, vim), custom keybindings, LLM
 settings, and debug log filtering (`src/Redactor/Config.cpp`).
 
+Two files: the `redactor.toml` Redactor ships holds the defaults and is never
+written; the user's own `redactor.toml` (`$XDG_CONFIG_HOME/redactor/`, else
+`~/.config/redactor/`; `~/Library/Application Support/Redactor/` on macOS;
+`%APPDATA%\Redactor\` on Windows) is read over it and holds only the settings
+changed from the defaults. The Settings and Keybindings views save there.
+
 ### 2.15 Web Build & Server
 
 - **Web (Emscripten)**: runs in the browser with a preloaded virtual file

@@ -10,6 +10,7 @@
 #include "SDL3/SDL.h"
 #include "SDL3_ttf/SDL_ttf.h"
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -59,16 +60,25 @@ RedactorApp::RedactorApp(std::span<char*> args)
   AssertSDL(SDL_Init(SDL_INIT_VIDEO), "Couldn't initialize SDL");
   AssertSDL(TTF_Init(), "Couldn't initialize SDL_ttf");
 
-  // Load config
-  auto config_result = Config::Load(Paths::ConfigFile());
+  // Load config: the shipped defaults, then the user's settings over them.
+  auto config_result = Config::Load(Paths::DefaultConfigFile());
   if (std::holds_alternative<Config::Error>(config_result)) {
     Doctor::LogWarning("Error loading config: %s. Using default config.",
                        std::get<Config::Error>(config_result).c_str());
-    this->config = Config{};
-    this->config.SetTheme(this->config.theme);
+    this->config_defaults = Config{};
   } else {
-    this->config = std::move(std::get<Config>(config_result));
+    this->config_defaults = std::move(std::get<Config>(config_result));
   }
+  this->config = this->config_defaults;
+  std::string user_config = Paths::UserConfigFile();
+  std::error_code exists_ec;
+  if (!user_config.empty() && std::filesystem::exists(user_config, exists_ec)) {
+    if (std::optional<Config::Error> error = Config::LoadOver(this->config, user_config)) {
+      Doctor::LogWarning("Error loading config: %s. Using the defaults.", error->c_str());
+      this->config = this->config_defaults;
+    }
+  }
+  this->config.SetTheme(this->config.theme);
 
   Doctor::LogInfo("Resources: %s", Paths::ResourceRoot().empty() ? "(working directory)" : Paths::ResourceRoot().c_str());
 
@@ -209,6 +219,27 @@ void RedactorApp::ApplyFonts()
     editor->max_line_width_cache.valid = false;
     for (BufferLine &line : editor->buffer.lines) line.width = -1;
   }
+}
+
+void RedactorApp::SaveConfig()
+{
+  std::string path = Paths::UserConfigFile();
+  if (path.empty()) {
+    Doctor::LogWarning("Settings not saved: no home folder for the config file.");
+    return;
+  }
+  if (!this->config.Save(path, this->config_defaults)) {
+    Doctor::LogWarning("Couldn't save settings to %s", path.c_str());
+  }
+}
+
+auto RedactorApp::UserConfigForEditing() -> std::string
+{
+  std::string path = Paths::UserConfigFile();
+  if (path.empty()) return Paths::DefaultConfigFile();
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) this->SaveConfig();
+  return path;
 }
 
 void RedactorApp::CloseWindow(SDL_WindowID window_id)

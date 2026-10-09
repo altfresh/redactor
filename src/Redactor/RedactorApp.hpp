@@ -36,7 +36,11 @@ struct FontCatalog
 struct RedactorApp
 {
   // Shared services and resources
+  // The shipped settings (Paths::DefaultConfigFile) with the user's own
+  // (Paths::UserConfigFile) over them.
   Config config;
+  // The shipped settings alone: SaveConfig writes what differs from them.
+  Config config_defaults;
   ExtHost ext_host;
   ExtensionRegistry ext_registry;
   CommandRegistry commands;
@@ -97,4 +101,8 @@ struct RedactorApp
   auto FontFamilies() -> const std::vector<FontFamily> *;
   // After config.font_ui or font_code changed: opens them in every window.
   void ApplyFonts();
+  // Writes the settings changed from the defaults to the user's config file.
+  void SaveConfig();
+  // The user's config file for editing by hand; made if it isn't there yet.
+  auto UserConfigForEditing() -> std::string;
 };

@@ -72,14 +72,27 @@ struct Config
   // [colors]: the colors changed from the theme's, kept across theme changes.
   std::unordered_map<std::string, Rgba> color_overrides;
 
+  // A config file over Config's own defaults.
   static
   auto Load(std::string_view path) -> std::variant<Config, Error>;
+
+  // A config file's settings over `into`, which keeps whatever the file
+  // doesn't set: how the user's redactor.toml goes over the shipped one.
+  // Lists (terminal_cmd, font_fallback, ...) are replaced; [keybindings],
+  // [colors] and each [lsp.<name>]'s settings go over the ones there.
+  // Doesn't SetTheme. On an error `into` may have been partly changed.
+  static
+  auto LoadOver(Config &into, std::string_view path) -> std::optional<Error>;
 
   static
   auto ParseHex(std::string_view hex) -> std::optional<Rgba>;
 
   auto GetTermColorscheme() -> std::variant<TermColorscheme, Error>;
   auto GetHighlightScopes() -> HighlightScopes;
+  // Writes the settings that differ from `defaults`, so a change to the
+  // defaults still reaches whoever didn't change that setting themselves.
+  auto Save(std::string_view path, const Config &defaults) const -> bool;
+  // Against Config's own defaults.
   auto Save(std::string_view path) const -> bool;
   void SetTheme(std::string_view name);
   void ApplyKeymapPreset(const std::string &preset);
