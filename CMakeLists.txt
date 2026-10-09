@@ -494,6 +494,7 @@ add_executable(unit_tests
   tests/test_raii.cpp
   tests/test_declarative_ui.cpp
   tests/test_vim_engine.cpp
+  tests/test_vim_keys.cpp
   tests/test_window_close.cpp
   tests/test_review_hunks.cpp
   tests/test_merge_align.cpp
