@@ -1,7 +1,7 @@
 [plugin]
 name = "vim-tutorial"
 version = "1.0.0"
-description = "Opens a basic Vim tutorial in a new scratch buffer for practice"
+description = "Opens a Vim tutorial covering all of Vim mode in a new scratch buffer for practice"
 author = "Community"
 main = "main.um"
 

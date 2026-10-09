@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Full Vim tutorial**: the Vim Tutorial plugin now teaches every command of Vim mode in nine chapters (motions, operators, counts, search, text objects, Visual mode, macros, `:` commands), and each exercise is checked against the Vim engine by a test.
 - **Agent panel** (#158–#171): a sidebar panel to work with a coding agent over the Agent Client Protocol (`src/Acp/AcpClient.cpp`, `src/Redactor/AgentView.cpp`). Claude Code (through `@agentclientprotocol/claude-agent-acp`) and OpenCode (`opencode acp`) are built in; `agent_cmd` in `redactor.toml` adds any other ACP agent.
   - Streams replies, thinking, plans and tool calls; pickers for the agent and its settings (mode, model, effort...).
   - Edits the agent asks permission for open as Accept/Reject hunks in a review tab; a changed or partly rejected edit replaces the agent's version and the agent is told (#159).
@@ -32,6 +33,8 @@ All notable changes to this project will be documented in this file.
 - **Uses of the symbol under the cursor are highlighted** (`textDocument/documentHighlight`), with writes (assignments, `i++`) in their own color (`editor.symbol_highlight`, `editor.symbol_highlight.write`). Asked for once the cursor rests for 250 ms; they stay while the cursor moves within one of them and go with an edit, a selection, or the cursor leaving them. Only for servers that offer it.
 
 ### Fixed
+- Vim mode: a count before an operator works (`2dw`, `3dd`, `2yy`, `3>>`); a put line (`ddp`, `yyp`) no longer brings an empty line, nor does `dd` on the last line or `dG` leave one; Visual mode selects through the character under the cursor, `viw` selects the word the cursor is on, and the key ending Visual mode (`d`, `c`, `y`...) no longer goes on to the next mode; `Vk` extends the selection up; each command is one undo step; macros replay the text they typed.
+- An extension's new buffer (`editor::newBuffer`) opens scrolled to the top, where its cursor is.
 - Ctrl+Shift+T gives the new terminal the keyboard; typing used to keep going to whatever was focused before (#164).
 - A focused terminal keeps its keys: Ctrl+W, Ctrl+P, F5 and the like go to the shell; only Ctrl+Shift and Cmd shortcuts, and Ctrl+`, still run commands (#173).
 - Undo, the LSP commands and accepting AI suggestions only act while the editor has the keyboard; Ctrl+Z in the agent prompt used to undo in the editor (#173).
