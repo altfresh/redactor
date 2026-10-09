@@ -108,8 +108,6 @@ else()
   add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
   add_subdirectory(vendored/xdiff EXCLUDE_FROM_ALL)
 endif()
-add_subdirectory(vendored/tree-sitter-cpp EXCLUDE_FROM_ALL)
-add_subdirectory(vendored/tree-sitter-md EXCLUDE_FROM_ALL)
 
 if(NOT EMSCRIPTEN)
   include(FetchContent)
@@ -258,6 +256,12 @@ function(add_tree_sitter_grammar name src_dir)
     ${CMAKE_SOURCE_DIR}/vendored/tree-sitter/lib/include)
 endfunction()
 
+# Not the grammars' own CMakeLists: theirs regenerate src/parser.c in the
+# submodule with whatever tree-sitter CLI is installed whenever the grammar
+# looks newer than it (as after a checkout).
+add_tree_sitter_grammar(tree-sitter-cpp    ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-cpp/src)
+add_tree_sitter_grammar(tree-sitter-markdown        ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-md/tree-sitter-markdown/src)
+add_tree_sitter_grammar(tree-sitter-markdown-inline ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-md/tree-sitter-markdown-inline/src)
 add_tree_sitter_grammar(tree-sitter-html   ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-html/src)
 add_tree_sitter_grammar(tree-sitter-typescript ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-typescript/typescript/src)
 add_tree_sitter_grammar(tree-sitter-python ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-python/src)
@@ -296,8 +300,7 @@ add_tree_sitter_grammar(tree-sitter-bash  ${CMAKE_SOURCE_DIR}/vendored/tree-sitt
 add_tree_sitter_grammar(tree-sitter-rust  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-rust/src)
 add_tree_sitter_grammar(tree-sitter-go    ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-go/src)
 
-# Every grammar the app links (tree-sitter-cpp and the markdown ones come from
-# their own CMakeLists via add_subdirectory above).
+# Every grammar the app links.
 set(TREE_SITTER_GRAMMARS
   tree-sitter-cpp
   tree-sitter-markdown
@@ -456,8 +459,6 @@ elseif(WIN32)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-  x_copy_file($<TARGET_FILE:tree-sitter-cpp> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-  x_copy_file($<TARGET_FILE:tree-sitter-markdown> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
