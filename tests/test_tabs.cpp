@@ -1,6 +1,10 @@
 #include "test_common.hpp"
 #include "TextEngine/Tabs.hpp"
 #include "Basics/Utf8.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "TextEngine/TextEngine.hpp"
+#include "Ext/HighlightScopes.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include <cassert>
 #include <string>
 #include <vector>
@@ -72,3 +76,61 @@ void test_tabs_expand()
   assert((starts == std::vector<UZ>{0}));
 }
 REGISTER_TEST(test_tabs_expand);
+
+// A text view over `buf` with no fonts loaded: text measures 8 px per byte.
+static auto _TabsView(Buffer &buf, HighlightScopes &hl, std::vector<TextLine> &lines,
+                      bool wrap = false, F32 w = 800, MaxLineWidthCache *cache = nullptr) -> TextViewInfo
+{
+  return TextViewInfo {
+    .font_id = "font.code", .scroll = 0, .scroll_x = 0, .view_box = {0, 0, w, 600},
+    .buffer = buf, .cursor_a = {0, 0}, .cursor_b = {0, 0}, .is_focused = true,
+    .word_wrap = wrap, .hl = hl, .lines = lines, .max_line_width_cache = cache,
+  };
+}
+
+void test_tabs_text_view_positions()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "\tx\nab\tx\nabcd\tx");
+  HighlightScopes hl;
+  std::vector<TextLine> lines;
+  ResourcePack res;
+  assert(res.tab_width == 4);
+  TextViewInfo view = _TabsView(buf, hl, lines);
+
+  auto x_of = [&](I32 l, I32 c) { return view.CursorRect(res, {l, c}).x - view.CursorRect(res, {l, 0}).x; };
+  assert(x_of(0, 1) == 32);  // a tab from column 0: 4 columns, 8 px each
+  assert(x_of(0, 2) == 40);
+  assert(x_of(1, 3) == 32);  // "ab" and a 2-column tab
+  assert(x_of(2, 5) == 64);  // a tab at a stop spans a full 4 columns
+  res.tab_width = 8;
+  assert(x_of(0, 1) == 64);
+  res.tab_width = 4;
+
+  // A click in the first half of the tab's span lands before it, in the
+  // second half after it. Line 0 draws the tab over [0, 32) and x over [32, 40).
+  Rect line0 = view.CursorRect(res, {0, 0});
+  auto click = [&](F32 dx) { return view.Map(res, {line0.x + dx, line0.y + 1}).cursor; };
+  assert(click(10).line == 0 && click(10).column == 0);
+  assert(click(20).column == 1);
+  assert(click(37).column == 2);
+}
+REGISTER_TEST(test_tabs_text_view_positions);
+
+// The widest line is measured with its tabs expanded, and a cached width
+// measured at another tab width isn't reused.
+void test_tabs_max_line_width()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "\tx\nabc");
+  HighlightScopes hl;
+  std::vector<TextLine> lines;
+  ResourcePack res;
+  MaxLineWidthCache cache;
+
+  assert(_TabsView(buf, hl, lines, false, 800, &cache).MaxLineWidth(res) == 40);
+  res.tab_width = 8;
+  assert(_TabsView(buf, hl, lines, false, 800, &cache).MaxLineWidth(res) == 72);
+  assert(_TabsView(buf, hl, lines).MaxLineWidth(res) == 72);
+}
+REGISTER_TEST(test_tabs_max_line_width);

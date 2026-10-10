@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TextEngine.hpp"
+#include "TextEngine/Tabs.hpp"
 #include "TextEngine/DocDetect.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "Ext/HighlightScopes.hpp"
@@ -218,7 +219,7 @@ void test_max_line_width_survives_random_edits()
   };
   auto brute_force = [&]() {
     F32 w = 0;
-    for (const BufferLine &l : buf.lines) w = std::max(w, (F32)l.data.size() * 8.0f);
+    for (const BufferLine &l : buf.lines) w = std::max(w, (F32)TabsExpand(l.data, 0, res.tab_width).size() * 8.0f);
     return w;
   };
 

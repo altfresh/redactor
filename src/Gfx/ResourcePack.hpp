@@ -69,6 +69,9 @@ struct ResourcePack
   std::vector<ResPackFile> files;
   FontPhase font_phase = FontPhase::RENDER;
   bool ligatures = true;
+  // Visual columns a tab spans at most (editor.tab_size). Text views expand
+  // tabs to this when they draw and measure buffer text.
+  I32 tab_width = 4;
 
   ~ResourcePack();
   ResourcePack() = default;
