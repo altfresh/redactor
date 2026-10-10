@@ -5,17 +5,13 @@
 #include "UI/Theme.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 // A cell's text as one line: what's after a line break shows as "...".
 static auto _OneLine(const std::string &value) -> std::string
 {
   size_t nl = value.find('\n');
   return nl == std::string::npos ? value : value.substr(0, nl) + " ...";
-}
-
-auto TableView::ColWidth(I32 col) const -> F32
-{
-  return col >= 0 && col < (I32)this->col_w.size() ? this->col_w[col] : MIN_COL_W;
 }
 
 auto TableView::Open(Editor &editor, ResourcePack &res) -> void
@@ -34,6 +30,9 @@ auto TableView::Open(Editor &editor, ResourcePack &res) -> void
   if (rows > 100) {
     for (I32 i = 0; i < 100; i++) this->Measure(editor, res, 100 + (I32)((I64)(rows - 100) * i / 100));
   }
+  // A guess, not a setting: set directly so it isn't saved.
+  this->header = GuessHeader(this->index, editor.buffer);
+  this->Select(this->FirstDataRow(), 0, false);
 }
 
 // Widens columns to fit a row's cells, once per row. Measured with the render
@@ -86,6 +85,13 @@ auto TableView::HitTest(Vector2f p) const -> TableHit
   F32 cx = p.x - o.x + this->scroll.x;
   if (p.y < o.y) {
     if (p.x < o.x) return {.kind = TableHit::Kind::CORNER};
+    // A run of hidden columns leaves a marker at its place (upper half of the strip).
+    if (p.y < v.y + this->row_h / 2) {
+      for (I32 c = 0; c < this->index.ColCount(); c++) {
+        if (!this->IsHidden(c) || (c > 0 && this->IsHidden(c - 1))) continue;
+        if (std::fabs(cx - this->col_x[c]) <= BORDER_GRAB) return {.kind = TableHit::Kind::HIDDEN_MARKER, .col = c};
+      }
+    }
     for (I32 c = 0; c + 1 < (I32)this->col_x.size(); c++) {
       if (this->ColWidth(c) > 0 && std::fabs(cx - this->col_x[c + 1]) <= BORDER_GRAB) {
         return {.kind = TableHit::Kind::COLUMN_BORDER, .col = c};
@@ -147,7 +153,8 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
     gfx.BeginClip({clip_x, view.y, clip_r - clip_x, this->row_h});
     if (this->sel_mode == SelMode::COLUMNS && c >= sel.col0 && c <= sel.col1) gfx.AddRect(sel_fill, {x, view.y, w, this->row_h});
     gfx.AddRectLine(grid, {x, view.y, w, this->row_h});
-    gfx.AddText("font.ui", std::to_string(c + 1), dim, {x + PAD, view.y + PAD_Y, 0, 0});
+    std::string label = this->header ? _OneLine(this->index.Cell(editor.buffer, 0, c)) : std::to_string(c + 1);
+    gfx.AddText("font.ui", label, this->header ? text : dim, {x + PAD, view.y + PAD_Y, 0, 0});
     gfx.EndClip();
     gfx.BeginClip({clip_x, o.y, clip_r - clip_x, cells_h});
     for (I32 r = first; r <= last; r++) {
@@ -162,6 +169,13 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
       }
     }
     gfx.EndClip();
+  }
+
+  for (I32 c = 0; c < this->index.ColCount(); c++) {
+    if (!this->IsHidden(c) || (c > 0 && this->IsHidden(c - 1))) continue;
+    F32 x = o.x + this->col_x[c] - this->scroll.x;
+    if (x < o.x - BORDER_GRAB || x > view.x + view.w) continue;
+    gfx.AddRect(Th(0x5E9BFFFF), {x - 2, view.y + 2, 4, this->row_h / 2 - 2});
   }
 
   // Row numbers.
@@ -192,7 +206,7 @@ auto TableView::Contains(Vector2f p) const -> bool
   return p.x >= v.x && p.y >= v.y && p.x < v.x + v.w && p.y < v.y + v.h;
 }
 
-auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &/*res*/) -> bool
+auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool
 {
   this->index.Sync(editor.buffer);
   switch (event.type) {
@@ -229,12 +243,24 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &/*res*/) -
     case TableHit::Kind::ROW: this->SelectRows(hit.row, shift); this->drag = Drag::SELECT; break;
     case TableHit::Kind::COLUMN: this->SelectColumns(hit.col, shift); this->drag = Drag::SELECT; break;
     case TableHit::Kind::CORNER: this->SelectAll(); break;
+    case TableHit::Kind::COLUMN_BORDER:
+      if (event.button.clicks >= 2) {
+        this->FitColumn(editor, res, hit.col);
+      } else {
+        this->drag = Drag::RESIZE;
+        this->resize_col = hit.col;
+        this->resize_start_x = at.x;
+        this->resize_start_w = this->ColWidth(hit.col);
+      }
+      break;
+    case TableHit::Kind::HIDDEN_MARKER: this->ShowHiddenAt(hit.col); break;
     default: break;
     }
     return hit.kind != TableHit::Kind::NONE;
   }
   case SDL_EVENT_MOUSE_BUTTON_UP:
     if (this->drag != Drag::NONE) {
+      if (this->drag == Drag::RESIZE) this->settings_changed = true;
       this->drag = Drag::NONE;
       return true;
     }
@@ -243,6 +269,10 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &/*res*/) -
     if (this->drag == Drag::PAN) {
       this->scroll.x -= event.motion.xrel;
       this->scroll.y -= event.motion.yrel;
+      return true;
+    }
+    if (this->drag == Drag::RESIZE) {
+      this->SetColumnWidth(this->resize_col, this->resize_start_w + event.motion.x - this->resize_start_x);
       return true;
     }
     if (this->drag == Drag::SELECT) {
@@ -393,4 +423,104 @@ auto TableView::ActiveCellCursor(Editor &editor) -> BufferCurs
   if (auto range = this->index.CellRange(editor.buffer, row, this->active_col)) return range->from;
   BufferRange whole = this->index.RowRange(editor.buffer, row);
   return whole.to;
+}
+
+static auto _IsNumber(const std::string &s) -> bool
+{
+  size_t b = s.find_first_not_of(" \t"), e = s.find_last_not_of(" \t");
+  if (b == std::string::npos) return false;
+  std::string t = s.substr(b, e - b + 1);
+  char *end = nullptr;
+  std::strtod(t.c_str(), &end);
+  return end && *end == '\0';
+}
+
+auto TableView::GuessHeader(CsvIndex &index, const Buffer &buffer) -> bool
+{
+  if (index.RowCount() < 2) return false;
+  for (const CsvCell &cell : index.Row(buffer, 0).parsed.cells) {
+    if (_IsNumber(cell.value)) return false;
+  }
+  I32 last = std::min(index.RowCount() - 1, 200);
+  for (I32 c = 0; c < index.ColCount(); c++) {
+    I32 filled = 0, numeric = 0;
+    for (I32 r = 1; r <= last; r++) {
+      std::string v = index.Cell(buffer, r, c);
+      if (v.empty()) continue;
+      filled++;
+      if (_IsNumber(v)) numeric++;
+    }
+    if (filled > 0 && numeric * 5 >= filled * 4) return true;
+  }
+  return false;
+}
+
+auto TableView::ColWidth(I32 col) const -> F32
+{
+  if (this->IsHidden(col)) return 0;
+  auto it = std::lower_bound(this->manual_w.begin(), this->manual_w.end(), std::make_pair(col, 0.0f),
+                             [](const auto &a, const auto &b) { return a.first < b.first; });
+  if (it != this->manual_w.end() && it->first == col) return it->second;
+  return col >= 0 && col < (I32)this->col_w.size() ? this->col_w[col] : MIN_COL_W;
+}
+
+auto TableView::SetHeader(bool on) -> void
+{
+  this->header = on;
+  this->settings_changed = true;
+  if (this->active_row < this->FirstDataRow()) this->Select(this->FirstDataRow(), this->active_col, false);
+}
+
+auto TableView::HideColumns(I32 first, I32 last) -> void
+{
+  for (I32 c = first; c <= last; c++) {
+    if (!this->IsHidden(c)) this->hidden.insert(std::upper_bound(this->hidden.begin(), this->hidden.end(), c), c);
+  }
+  // Never all of them: keep the last one asked for.
+  if ((I32)this->hidden.size() >= this->index.ColCount()) {
+    this->hidden.erase(std::find(this->hidden.begin(), this->hidden.end(), last));
+  }
+  if (this->IsHidden(this->active_col)) this->MoveActive(0, 1, false);
+  if (this->IsHidden(this->active_col)) this->MoveActive(0, -1, false);
+  this->settings_changed = true;
+}
+
+auto TableView::ShowAllColumns() -> void
+{
+  this->hidden.clear();
+  this->settings_changed = true;
+}
+
+auto TableView::ShowHiddenAt(I32 col) -> void
+{
+  while (this->IsHidden(col)) {
+    this->hidden.erase(std::find(this->hidden.begin(), this->hidden.end(), col));
+    col++;
+  }
+  this->settings_changed = true;
+}
+
+auto TableView::SetColumnWidth(I32 col, F32 w) -> void
+{
+  w = std::max(w, MIN_COL_W);
+  auto it = std::lower_bound(this->manual_w.begin(), this->manual_w.end(), std::make_pair(col, 0.0f),
+                             [](const auto &a, const auto &b) { return a.first < b.first; });
+  if (it != this->manual_w.end() && it->first == col) it->second = w;
+  else this->manual_w.insert(it, {col, w});
+}
+
+auto TableView::FitColumn(Editor &editor, ResourcePack &res, I32 col) -> void
+{
+  this->index.Sync(editor.buffer);
+  ScopedFontPhase render_phase(res, FontPhase::RENDER);
+  F32 w = MIN_COL_W;
+  auto fit = [&](I32 r) { w = std::max(w, GetTextSize(res, "font.ui", _OneLine(this->index.Cell(editor.buffer, r, col))).x + PAD * 2); };
+  I32 rows = this->index.RowCount();
+  for (I32 r = 0; r < std::min(rows, 100); r++) fit(r);
+  for (I32 i = 0; rows > 100 && i < 100; i++) fit(100 + (I32)((I64)(rows - 100) * i / 100));
+  Vector2f o = this->CellsOrigin();
+  I32 first = this->FirstDataRow() + (I32)(this->scroll.y / this->row_h);
+  for (I32 r = first; r < rows && (r - first) * this->row_h < this->viewport.y + this->viewport.h - o.y; r++) fit(r);
+  this->SetColumnWidth(col, w);
+  this->settings_changed = true;
 }

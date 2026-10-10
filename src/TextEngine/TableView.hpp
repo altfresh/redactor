@@ -4,7 +4,9 @@
 #include "Gfx/Graphics.hpp"
 #include "TextEngine/CsvIndex.hpp"
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct Editor;
@@ -48,8 +50,6 @@ struct TableView
   auto CellRect(I32 row, I32 col) const -> Rect;
   auto Contains(Vector2f point) const -> bool;
 
-  auto FirstDataRow() const -> I32 { return 0; }
-  auto ColWidth(I32 col) const -> F32;
 
   enum class SelMode { CELLS, ROWS, COLUMNS };
   enum class Drag { NONE, PAN, SELECT, RESIZE, MOVE_ROWS };
@@ -70,9 +70,29 @@ struct TableView
   auto CopyText(Editor &editor) -> std::string;
   // The text position of the active cell, for switching back to the text.
   auto ActiveCellCursor(Editor &editor) -> BufferCurs;
-  auto IsHidden(I32 /*col*/) const -> bool { return false; }
   auto LastRow() const -> I32 { return std::max(this->index.RowCount() - 1, 0); }
   auto LastCol() const -> I32 { return std::max(this->index.ColCount() - 1, 0); }
+
+  // View settings, remembered per file (see EditorController::LoadTableSettings).
+  bool header = false;                         // row 0 shows in the column strip
+  std::vector<I32> hidden;                     // sorted column numbers
+  std::vector<std::pair<I32, F32>> manual_w;   // widths set by hand, sorted by column
+  bool settings_changed = false;               // for the controller to save
+  I32 resize_col = -1;
+  F32 resize_start_x = 0, resize_start_w = 0;
+
+  auto FirstDataRow() const -> I32 { return this->header ? 1 : 0; }
+  auto IsHidden(I32 col) const -> bool { return std::binary_search(this->hidden.begin(), this->hidden.end(), col); }
+  auto ColWidth(I32 col) const -> F32;
+  auto SetHeader(bool on) -> void;
+  auto HideColumns(I32 first, I32 last) -> void;
+  auto ShowAllColumns() -> void;
+  auto ShowHiddenAt(I32 col) -> void;   // the hidden run starting at col
+  auto SetColumnWidth(I32 col, F32 w) -> void;
+  auto FitColumn(Editor &editor, ResourcePack &res, I32 col) -> void;
+  // A header is likely: row 0 has no numbers, and some column is at least
+  // 80% numbers below it (in a sample of up to 200 rows).
+  static auto GuessHeader(CsvIndex &index, const Buffer &buffer) -> bool;
 
 private:
   auto Measure(Editor &editor, ResourcePack &res, I32 row) -> void;

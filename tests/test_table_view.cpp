@@ -144,6 +144,8 @@ REGISTER_TEST(test_table_view_scrolls_within_the_table);
 void test_table_selection_mouse_and_keys()
 {
   TableFixture f("a,b,c\n1,2,3\n4,5,6\n7,8,9\n");
+  f.tv().SetHeader(false);
+  f.Draw();
   TableView &tv = f.tv();
   f.Click(f.CellCenter(1, 1));
   assert(tv.active_row == 1 && tv.active_col == 1 && tv.sel_mode == TableView::SelMode::CELLS);
@@ -193,6 +195,8 @@ REGISTER_TEST(test_table_selection_mouse_and_keys);
 void test_table_copy()
 {
   TableFixture f("a,b,c\n1,\"x\"\"y\",3\n4,5,6\n");
+  f.tv().SetHeader(false);
+  f.Draw();
   TableView &tv = f.tv();
   tv.Select(1, 0, false);
   tv.Select(2, 1, true);
@@ -213,3 +217,76 @@ void test_table_toggle_off_puts_cursor_on_active_cell()
   assert(f.ed.cursor_a.line == 1 && f.ed.cursor_a.column == 2);
 }
 REGISTER_TEST(test_table_toggle_off_puts_cursor_on_active_cell);
+
+void test_table_header()
+{
+  TableFixture numbers("name,age\nann,31\nbob,42\n");
+  assert(numbers.tv().header);                        // labels over a numeric column
+  assert(numbers.tv().FirstDataRow() == 1);
+  TableHit hit = numbers.tv().HitTest(numbers.CellCenter(1, 0));
+  assert(hit.kind == TableHit::Kind::CELL && hit.row == 1);   // row 0 is in the strip
+  TableFixture text("a,b\nc,d\n");
+  assert(!text.tv().header);                          // nothing numeric: no guess
+  text.tv().SetHeader(true);
+  assert(text.tv().settings_changed && text.tv().FirstDataRow() == 1);
+  assert(text.tv().active_row >= 1);
+  TableFixture blank("x,y\n1,2\n");
+  assert(TableView::GuessHeader(blank.tv().index, blank.ed.buffer));
+  TableFixture first_numeric("1,2\n3,4\n");
+  assert(!TableView::GuessHeader(first_numeric.tv().index, first_numeric.ed.buffer));
+}
+REGISTER_TEST(test_table_header);
+
+void test_table_hidden_columns_skipped()
+{
+  TableFixture f("a,b,c,d\n1,2,3,4\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  tv.HideColumns(1, 2);
+  f.Draw();
+  assert(tv.IsHidden(1) && tv.IsHidden(2) && tv.ColWidth(1) == 0);
+  tv.Select(0, 0, false);
+  f.Key(SDLK_RIGHT);
+  assert(tv.active_col == 3);                          // skips b and c
+  f.Key(SDLK_LEFT);
+  assert(tv.active_col == 0);
+  tv.Select(0, 0, false);
+  tv.Select(1, 3, true);
+  assert(tv.CopyText(f.ed) == "a\td\n1\t4");
+  // The marker where they were shows them again.
+  Rect d = tv.CellRect(0, 3);
+  TableHit hit = tv.HitTest({d.x, f.ed.rect.y + 2});
+  assert(hit.kind == TableHit::Kind::HIDDEN_MARKER && hit.col == 1);
+  f.Click({d.x, f.ed.rect.y + 2});
+  assert(!tv.IsHidden(1) && !tv.IsHidden(2));
+  // At least one column stays visible.
+  tv.HideColumns(0, 3);
+  assert(!tv.IsHidden(0) || !tv.IsHidden(3));
+}
+REGISTER_TEST(test_table_hidden_columns_skipped);
+
+void test_table_resize_columns()
+{
+  TableFixture f("a,b\n1,2\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  f.Draw();
+  F32 before = tv.ColWidth(0);
+  Rect a = tv.CellRect(0, 0);
+  Vector2f border = {a.x + a.w, f.ed.rect.y + tv.row_h * 0.75f};
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, border);
+  f.Mouse(SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT, {border.x + 50, border.y});
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, {border.x + 50, border.y});
+  assert(tv.ColWidth(0) == before + 50 && tv.settings_changed);
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, {border.x + 50, border.y});
+  f.Mouse(SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT, {border.x - 500, border.y});
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, {border.x - 500, border.y});
+  assert(tv.ColWidth(0) == TableView::MIN_COL_W);
+  // Double-click fits the widest cell (8 px per byte without fonts, plus padding).
+  f.ed.buffer.Insert({1, 1}, "23456789");
+  f.Draw();
+  Rect a2 = tv.CellRect(0, 0);
+  f.Click({a2.x + a2.w, f.ed.rect.y + tv.row_h * 0.75f}, SDL_KMOD_NONE, 2);
+  assert(tv.ColWidth(0) == 9 * 8 + TableView::PAD * 2);
+}
+REGISTER_TEST(test_table_resize_columns);
