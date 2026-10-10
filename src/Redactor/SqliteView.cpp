@@ -10,6 +10,7 @@
 #include <fstream>
 #include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_timer.h>
+#include "TextEngine/Csv.hpp"
 
 static std::string ToLowerStr(std::string_view s) {
   std::string res(s);
@@ -354,7 +355,7 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
       for (int i = 0; i < cols; i++) {
         const char *cname = sqlite3_column_name(stmt, i);
         col_names.push_back(cname ? cname : "");
-        csv_result += col_names.back();
+        csv_result += CsvQuote(col_names.back(), ',');
         if (i < cols - 1) csv_result += ",";
       }
       csv_result += "\n";
@@ -367,18 +368,7 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
           const unsigned char *text = sqlite3_column_text(stmt, i);
           std::string val = text ? (const char*)text : "";
 
-          bool needs_quotes = val.find(',') != std::string::npos || val.find('\n') != std::string::npos || val.find('"') != std::string::npos;
-          if (needs_quotes) {
-            size_t pos = 0;
-            std::string qval = val;
-            while ((pos = qval.find('"', pos)) != std::string::npos) {
-              qval.replace(pos, 1, "\"\"");
-              pos += 2;
-            }
-            csv_result += "\"" + qval + "\"";
-          } else {
-            csv_result += val;
-          }
+          csv_result += CsvQuote(val, ',');
           if (i < cols - 1) csv_result += ",";
 
           json_result += "\"" + col_names[i] + "\": \"" + val + "\"";

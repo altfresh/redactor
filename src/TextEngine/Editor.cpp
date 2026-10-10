@@ -639,7 +639,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   }
 
   std::string ext = std::filesystem::path(filename).extension().string();
-  if (ext == ".csv") {
+  if (ext == ".csv" || ext == ".tsv") {
     this->is_table = true;
   }
   if (ext == ".md" || ext == ".markdown") {
@@ -762,6 +762,11 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
       return true;
     }
     if (input == MergeView::Input::HANDLED) return true;
+  }
+
+  // The table handles its own input; keys mustn't edit the hidden text.
+  if (this->table_view) {
+    return this->table_view->Event(*this, event, resources);
   }
 
   if (this->vim_mode && this->is_focused) {
@@ -1294,24 +1299,10 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     if (!is_hovered)
       return false;
 
-    if (event.motion.state & SDL_BUTTON_LMASK && this->table_view) {
-      this->table_view->Drag({event.motion.xrel, event.motion.yrel});
-    }
     return true;
   case SDL_EVENT_MOUSE_WHEEL:
     if (!is_hovered)
       return false;
-
-    if (this->table_view) {
-      // Same direction as the text view; TableView::Draw keeps the result on screen.
-      F32 dx = event.wheel.x * 100, dy = event.wheel.y * 100;
-      if (event.wheel.y != 0 && (SDL_GetModState() & SDL_KMOD_SHIFT)) {
-        dx = event.wheel.y * 100;
-        dy = 0;
-      }
-      this->table_view->Drag({dx, dy});
-      return true;
-    }
 
     {
       F32 hscroll = event.wheel.x;
@@ -1861,7 +1852,7 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
   if (this->table_view) {
-    this->table_view->Draw(this->rect, gfx, resources);
+    this->table_view->Draw(*this, this->rect, gfx, resources);
   } else {
     this->UpdateGutterDiff();
     this->UpdateSymbolHighlights(SDL_GetTicks());
@@ -1882,9 +1873,8 @@ void Editor::ToggleTableView(ResourcePack &resources)
   if (this->table_view) {
     this->table_view = Box<TableView>();
   } else {
-    std::string buf = buffer.GetRange(buffer.GetWholeRange());
     this->table_view = Box<TableView>::Make();
-    this->table_view->Update(ParseCsv(buf), resources);
+    this->table_view->Open(*this, resources);
   }
 }
 
