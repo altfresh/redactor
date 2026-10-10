@@ -1122,6 +1122,7 @@ void test_lsp_utf16_positions()
   namespace fs = std::filesystem;
   fs::path dir = fs::temp_directory_path() / "redactor lsp utf16";
   fs::create_directories(dir);
+  dir = fs::canonical(dir);  // as paths read from a server's answers are (macOS's /var is a link)
   std::string a_path = (dir / "a.cpp").string(), b_path = (dir / "b.cpp").string();
   const char *a_text = "\xC3\xA9\xF0\x9F\x98\x80x = 1;\nint y;"; // é😀x: x at column 2
   std::ofstream(b_path, std::ios::binary) << "\xF0\x9F\x98\x80" "bar();\n";
@@ -1254,6 +1255,7 @@ void test_lsp_code_actions()
   namespace fs = std::filesystem;
   fs::path dir = fs::temp_directory_path() / "redactor lsp code actions";
   fs::create_directories(dir);
+  dir = fs::canonical(dir);  // as paths read from a server's answers are (macOS's /var is a link)
   std::string a_path = (dir / "a.cpp").string();
   const char *a_text = "\xC3\xA9\xF0\x9F\x98\x80 x\nint y\nint z;\n"; // é😀 x
   std::ofstream(a_path, std::ios::binary) << a_text;
