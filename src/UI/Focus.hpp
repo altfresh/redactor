@@ -40,6 +40,9 @@ struct FocusManager
   // them. Those marked keep_scroll (a page in a tab) leave it here, and get
   // it back when they're drawn again.
   std::unordered_map<U64, Vector2f> kept_scroll;
+  // What GetOrCreate(0) hands out: an element without an ID (hash 0) isn't
+  // kept, so Get(0) finds nothing (0 means "none" in the hashes below).
+  FocusElement untracked = {};
   I32 mouse_x;
   I32 mouse_y;
 
