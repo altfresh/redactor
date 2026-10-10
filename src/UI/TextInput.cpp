@@ -179,6 +179,7 @@ bool TextInput::Render(UiBuilder &ui, const char *placeholder, bool expand)
 
     // Scrollable inner row
     ui.SetOverflow(UiOverflow::SCROLL, UiOverflow::CLIP);
+    ui.HideScrollbar();
     if (this->focused && ui.current) {
         if (auto *elem = ui.focus->Get(ui.current->hash)) {
             // approximate cursor tracking

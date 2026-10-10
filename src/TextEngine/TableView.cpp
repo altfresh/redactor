@@ -225,6 +225,19 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
     gfx.EndClip();
   }
 
+  // The scrollbars, over the cells.
+  {
+    Rect cells = {o.x, o.y, cells_w, cells_h};
+    F32 max_y = std::max(0.0f, data_rows * this->row_h - cells_h), max_x = std::max(0.0f, content_w - cells_w);
+    F32 thickness = ScrollbarThickness();
+    this->vscrollbar.Place(cells, ScrollAxis::VERTICAL, cells_h, max_y, this->scroll.y, max_x > 0 ? thickness : 0);
+    this->hscrollbar.Place(cells, ScrollAxis::HORIZONTAL, cells_w, max_x, this->scroll.x, max_y > 0 ? thickness : 0);
+    gfx.BeginClip(view);
+    this->vscrollbar.Draw(gfx);
+    this->hscrollbar.Draw(gfx);
+    gfx.EndClip();
+  }
+
   // An unclosed quote swallows the rest of the file into one cell: say where.
   if (this->index.malformed_from_line >= 0) {
     Rect bar = {view.x, view.y + view.h - this->row_h, view.w, this->row_h};
@@ -247,6 +260,27 @@ auto TableView::Contains(Vector2f p) const -> bool
 auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool
 {
   this->index.Sync(editor.buffer);
+
+  // The scrollbars first: a press on one, and the drag it starts.
+  for (Scrollbar *bar : {&this->vscrollbar, &this->hscrollbar}) {
+    F32 &scroll_along = bar == &this->vscrollbar ? this->scroll.y : this->scroll.x;
+    F32 offset = 0;
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT &&
+        bar->Press(event.button.x, event.button.y, &offset)) {
+      if (this->editing) this->CommitEdit(editor);
+      scroll_along = offset;
+      return true;
+    }
+    if (event.type == SDL_EVENT_MOUSE_MOTION && bar->Dragging()) {
+      scroll_along = bar->DragTo(event.motion.x, event.motion.y);
+      return true;
+    }
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && bar->Dragging()) {
+      bar->Release();
+      return true;
+    }
+  }
+
   switch (event.type) {
   case SDL_EVENT_MOUSE_WHEEL: {
     if (!this->Contains({event.wheel.mouse_x, event.wheel.mouse_y})) return false;

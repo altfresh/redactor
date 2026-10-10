@@ -504,6 +504,7 @@ add_executable(unit_tests
   tests/test_acp_client.cpp
   tests/test_markdown_layout.cpp
   tests/test_text_area.cpp
+  tests/test_scrollbar.cpp
   tests/test_keymap.cpp
   tests/test_fonts.cpp
   tests/test_lsp_service.cpp
@@ -574,6 +575,7 @@ add_executable(unit_tests
   src/UI/Theme.cpp
   src/UI/TextArea.cpp
   src/UI/Focus.cpp
+  src/UI/Scrollbar.cpp
   src/UI/Builder.cpp
   src/UI/Layout.cpp
   src/UI/Markdown.cpp

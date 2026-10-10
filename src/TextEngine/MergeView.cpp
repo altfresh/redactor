@@ -59,6 +59,8 @@ MergeView::MergeView(Editor &result, ExtensionRegistry &ext_registry)
   incoming_text = BuildSideText(result.buffer, result.Hunks(), HunkChoice::INCOMING);
   current.LoadReadOnly(ext, path, current_text);
   incoming.LoadReadOnly(ext, path, incoming_text);
+  // The sides follow the result's scroll: its scrollbars scroll them all.
+  for (Editor *side : {&current, &incoming}) side->show_vscrollbar = side->show_hscrollbar = false;
 
   if (is_review) {
     current_label = "Original";

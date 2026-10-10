@@ -8,6 +8,7 @@
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/Diff.hpp"
+#include "UI/Scrollbar.hpp"
 #include <set>
 #include <optional>
 
@@ -138,12 +139,19 @@ struct TextViewInfo
   // this struct's own lifetime.
   MaxLineWidthCache *max_line_width_cache = nullptr;
 
+  // The scrollbars Draw() lays out and draws, kept by the owner for the mouse;
+  // nullptr: none.
+  Scrollbar *vscrollbar = nullptr;
+  Scrollbar *hscrollbar = nullptr;
+
 
   void Draw(GfxBuilder &builder, ResourcePack &res);
   auto Map(ResourcePack &res, Vector2f point) -> CursorMappingResult;
   auto Height(ResourcePack &res) -> F32;
   auto MaxLineWidth(ResourcePack &res) -> F32;
   auto MaxScrollX(ResourcePack &res) -> F32;
+  // How far down it scrolls: until the last line is at the top.
+  auto MaxScrollY(ResourcePack &res) -> F32;
   auto CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect;
   auto KeepCursorInViewport(ResourcePack &res) -> void;
 

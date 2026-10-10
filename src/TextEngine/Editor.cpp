@@ -180,6 +180,8 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .execution_line = editor.execution_line,
     .is_block_cursor = editor.vim_mode && editor.vim_state.mode != VimMode::INSERT,
     .max_line_width_cache = &editor.max_line_width_cache,
+    .vscrollbar = editor.show_vscrollbar ? &editor.vscrollbar : nullptr,
+    .hscrollbar = editor.show_hscrollbar ? &editor.hscrollbar : nullptr,
   };
 
   return view;
@@ -758,6 +760,51 @@ Editor::~Editor()
   }
 }
 
+// A press on a scrollbar, and the drag it starts: they scroll at once, not
+// eased like the wheel.
+static
+auto _EdScrollbarEvent(Editor &editor, SDL_Event &event) -> bool
+{
+  Scrollbar *bars[] = {&editor.vscrollbar, &editor.hscrollbar};
+  auto scroll_to = [&](Scrollbar *bar, F32 offset) {
+    if (bar == &editor.vscrollbar) {
+      editor.view.scroll = editor.target_scroll = offset;
+    } else {
+      editor.view.scroll_x = editor.target_scroll_x = offset;
+    }
+  };
+  switch (event.type) {
+  case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    if (event.button.button != SDL_BUTTON_LEFT || !editor.is_hovered) return false;
+    for (Scrollbar *bar : bars) {
+      F32 offset = 0;
+      if (bar->Press(event.button.x, event.button.y, &offset)) {
+        scroll_to(bar, offset);
+        return true;
+      }
+    }
+    return false;
+  case SDL_EVENT_MOUSE_MOTION:
+    for (Scrollbar *bar : bars) {
+      if (bar->Dragging()) {
+        scroll_to(bar, bar->DragTo(event.motion.x, event.motion.y));
+        return true;
+      }
+    }
+    return false;
+  case SDL_EVENT_MOUSE_BUTTON_UP:
+    for (Scrollbar *bar : bars) {
+      if (bar->Dragging()) {
+        bar->Release();
+        return true;
+      }
+    }
+    return false;
+  default:
+    return false;
+  }
+}
+
 bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 {
   if (this->merge_view) {
@@ -773,6 +820,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
   if (this->table_view) {
     return this->table_view->Event(*this, event, resources);
   }
+
+  if (_EdScrollbarEvent(*this, event)) return true;
 
   if (this->vim_mode && this->is_focused) {
     if (VimEngine::Event(*this, event, resources)) {
@@ -1328,13 +1377,8 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 
       if (!(SDL_GetModState() & SDL_KMOD_SHIFT)) {
         target_scroll -= event.wheel.y * 100;
-        if (target_scroll < 0) {
-          target_scroll = 0;
-        }
         auto vi = _EdGetViewInfo(*this);
-        if (target_scroll > vi.Height(resources)-vi.view_box.y) {
-          target_scroll = vi.Height(resources)-vi.view_box.y;
-        }
+        target_scroll = Math::Clamp(target_scroll, 0.0f, vi.MaxScrollY(resources));
       }
     }
     return true;
@@ -1872,6 +1916,9 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 
 void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
+  // Bars that aren't drawn mustn't keep their place for the mouse.
+  if (this->table_view || !this->show_vscrollbar) this->vscrollbar.Hide();
+  if (this->table_view || !this->show_hscrollbar) this->hscrollbar.Hide();
   if (this->table_view) {
     this->table_view->Draw(*this, this->rect, gfx, resources);
   } else {

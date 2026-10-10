@@ -7,4 +7,5 @@
 #include "DeclarativeUi.cpp"
 #include "Markdown.cpp"
 #include "Theme.cpp"
+#include "Scrollbar.cpp"
 

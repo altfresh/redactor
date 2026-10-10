@@ -57,6 +57,7 @@ struct UiBuilderElement
   F32 align_y;
   UiOverflow overflow_x;
   UiOverflow overflow_y;
+  bool no_scrollbar; // scrolls without showing a scrollbar
 
   Rgba color;
 
@@ -130,6 +131,9 @@ struct UiBuilder
   // A scrolling element (with an ID) that stays scrolled where it was while
   // it isn't drawn: a page in a tab that's hidden and shown again.
   auto KeepScroll() -> void;
+  // A scrolling element that shows no scrollbar: a one-line text input
+  // scrolled to its caret.
+  auto HideScrollbar() -> void;
   auto SetPointerCursor() -> void;
   auto InsertGap(F32 w, F32 h) -> void;
 

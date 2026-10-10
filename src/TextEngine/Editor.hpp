@@ -58,6 +58,13 @@ struct Editor
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;
+  // The text view's scrollbars, laid out as it's drawn. The window hides the
+  // vertical one where the minimap shows; a merge view's sides have none (they
+  // follow the result).
+  Scrollbar vscrollbar;
+  Scrollbar hscrollbar;
+  bool show_vscrollbar=true;
+  bool show_hscrollbar=true;
   // Where an Alt+Shift drag (box selection) started.
   BufferCurs box_anchor = {0, 0};
   bool is_selecting=false;
