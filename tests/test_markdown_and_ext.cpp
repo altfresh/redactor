@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 #include <set>
+#include <functional>
+#include <tuple>
 
 void test_treesitter_sync_edits()
 {
@@ -484,6 +486,102 @@ void test_highlight_pattern_order_and_predicates()
   assert(HighlightColorAt(lines, 1, 10) == 0x11111111); // name
 }
 REGISTER_TEST(test_highlight_pattern_order_and_predicates);
+
+// Calls visit on every node of tree, depth first.
+static void _ForEachNode(TSTree *tree, const std::function<void(TSNode)> &visit)
+{
+  TSTreeCursor cursor = ts_tree_cursor_new(ts_tree_root_node(tree));
+  for (;;) {
+    visit(ts_tree_cursor_current_node(&cursor));
+    if (ts_tree_cursor_goto_first_child(&cursor)) continue;
+    while (!ts_tree_cursor_goto_next_sibling(&cursor)) {
+      if (!ts_tree_cursor_goto_parent(&cursor)) {
+        ts_tree_cursor_delete(&cursor);
+        return;
+      }
+    }
+  }
+}
+
+// The row and byte column of a byte offset in text.
+static TSPoint _PointAt(const std::string &text, uint32_t byte)
+{
+  TSPoint point = {0, 0};
+  for (uint32_t i = 0; i < byte && i < text.size(); i++) {
+    if (text[i] == '\n') {
+      point.row++;
+      point.column = 0;
+    } else {
+      point.column++;
+    }
+  }
+  return point;
+}
+
+static bool _SamePoint(TSPoint a, TSPoint b) { return a.row == b.row && a.column == b.column; }
+
+// TSPoint columns are bytes, not characters (#153). After ts_tree_edit, the old
+// tree's points must agree with its bytes in the new text: that's the tree
+// ts_tree_get_changed_ranges compares. The tree the incremental parse gives
+// must be the one a fresh parse gives.
+void test_treesitter_edit_points_are_bytes()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.variable", {0x11111111});
+
+  // Lines 0 and 1 have different numbers of multi-byte characters, so a
+  // character-column error on one doesn't cancel the other's.
+  const char *start = "/* čšž */ int a = 1; int b = 2;\n/* ďť */ int c = 3; int d = 4;\nint e = 5;\n";
+  auto check = [&](TextEdit::Kind kind, BufferRange range, std::string text) {
+    TreeSitter ts(TreeSitter::Language::CPP);
+    Buffer buf;
+    buf.Insert({0, 0}, start);
+    ts.Reparse(hl, buf);
+
+    if (kind == TextEdit::Kind::INSERT) {
+      range.to = buf.Insert(range.from, text);
+    } else {
+      text = buf.GetRange(range);
+      buf.Remove(range);
+    }
+    TextEdit edit = {kind, range, text};
+    std::string new_text = buf.GetRange(buf.GetWholeRange());
+
+    TSTree *edited = ts_tree_copy(ts.tree);
+    TSInputEdit input = TreeSitter::InputEdit(buf, edit);
+    ts_tree_edit(edited, &input);
+    _ForEachNode(edited, [&](TSNode node) {
+      assert(_SamePoint(ts_node_start_point(node), _PointAt(new_text, ts_node_start_byte(node))));
+      assert(_SamePoint(ts_node_end_point(node), _PointAt(new_text, ts_node_end_byte(node))));
+    });
+    ts_tree_delete(edited);
+
+    ts.Edit(hl, buf, edit);
+    TreeSitter fresh(TreeSitter::Language::CPP);
+    fresh.Reparse(hl, buf);
+    std::vector<std::tuple<TSSymbol, uint32_t, uint32_t, uint32_t, uint32_t>> got, want;
+    auto collect = [](auto &out) {
+      return [&out](TSNode n) {
+        out.emplace_back(ts_node_symbol(n), ts_node_start_byte(n), ts_node_end_byte(n),
+                         ts_node_start_point(n).column, ts_node_end_point(n).column);
+      };
+    };
+    _ForEachNode(ts.tree, collect(got));
+    _ForEachNode(fresh.tree, collect(want));
+    assert(got == want);
+  };
+
+  // Insert on the line after "čšž": "a" becomes "abc".
+  check(TextEdit::Kind::INSERT, {{0, 15}, {}}, "bc");
+  // Insert lines ending in multi-byte text, before " int b = 2;".
+  check(TextEdit::Kind::INSERT, {{0, 20}, {}}, " /* ľ */\n/* é */");
+  // Remove within the line, after "čšž": "int a = 1; " goes.
+  check(TextEdit::Kind::REMOVE, {{0, 10}, {0, 21}}, "");
+  // Remove across lines, ending after "ďť", before " int c = 3;". The old end
+  // point is on a line that no longer exists once the text is gone.
+  check(TextEdit::Kind::REMOVE, {{0, 21}, {1, 8}}, "");
+}
+REGISTER_TEST(test_treesitter_edit_points_are_bytes);
 
 #include "Ext/UmkaExtension.hpp"
 

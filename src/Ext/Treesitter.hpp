@@ -71,6 +71,8 @@ struct TreeSitter
   TreeSitter(Language lang, int injection_depth = 0);
   ~TreeSitter();
   auto Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void;
+  // What tree-sitter is told about an edit the buffer already holds.
+  static auto InputEdit(const Buffer &buf, const TextEdit &edit) -> TSInputEdit;
   auto Reparse(const HighlightScopes &hl, const Buffer &buf) -> void;
   auto GetSegments() const -> const std::vector<TextLine> &;
 };

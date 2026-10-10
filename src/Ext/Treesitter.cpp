@@ -528,6 +528,44 @@ auto TreeSitter::Reparse(const HighlightScopes &hl, const Buffer &buf) -> void
   }
 }
 
+// TSPoint columns are bytes within the row, where BufferCurs columns are
+// characters. The buffer already holds the edit: an insert's text is in it, a
+// removal's text is gone and only edit.value says what it was.
+auto TreeSitter::InputEdit(const Buffer &buf, const TextEdit &edit) -> TSInputEdit
+{
+  auto point_at = [&](BufferCurs curs, U64 byte) -> TSPoint {
+    return { (uint32_t)curs.line, (uint32_t)(byte - buf.CursorToByteOffset({curs.line, 0})) };
+  };
+
+  TSInputEdit ts_edit;
+  uint32_t start_byte = (uint32_t)buf.CursorToByteOffset(edit.range.from);
+  ts_edit.start_byte = start_byte;
+  ts_edit.start_point = point_at(edit.range.from, start_byte);
+
+  if (edit.kind == TextEdit::Kind::INSERT) {
+    uint32_t new_end_byte = (uint32_t)buf.CursorToByteOffset(edit.range.to);
+    ts_edit.old_end_byte = start_byte;
+    ts_edit.new_end_byte = new_end_byte;
+    ts_edit.old_end_point = ts_edit.start_point;
+    ts_edit.new_end_point = point_at(edit.range.to, new_end_byte);
+  } else {
+    // REMOVE: the old end point is where the removed text ended.
+    ts_edit.old_end_byte = start_byte + (uint32_t)edit.value.size();
+    ts_edit.new_end_byte = start_byte;
+    ts_edit.old_end_point = ts_edit.start_point;
+    for (char c : edit.value) {
+      if (c == '\n') {
+        ts_edit.old_end_point.row++;
+        ts_edit.old_end_point.column = 0;
+      } else {
+        ts_edit.old_end_point.column++;
+      }
+    }
+    ts_edit.new_end_point = ts_edit.start_point;
+  }
+  return ts_edit;
+}
+
 auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void
 {
   if (!tree) {
@@ -535,32 +573,7 @@ auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEd
     return;
   }
 
-  TSInputEdit ts_edit;
-  
-  if (edit.kind == TextEdit::Kind::INSERT) {
-    uint32_t start_byte = (uint32_t)buf.CursorToByteOffset(edit.range.from);
-    uint32_t new_end_byte = (uint32_t)buf.CursorToByteOffset(edit.range.to);
-
-    ts_edit.start_byte = start_byte;
-    ts_edit.old_end_byte = start_byte;
-    ts_edit.new_end_byte = new_end_byte;
-    
-    ts_edit.start_point = { (uint32_t)edit.range.from.line, (uint32_t)edit.range.from.column };
-    ts_edit.old_end_point = ts_edit.start_point;
-    ts_edit.new_end_point = { (uint32_t)edit.range.to.line, (uint32_t)edit.range.to.column };
-  } else {
-    // REMOVE
-    uint32_t start_byte = (uint32_t)buf.CursorToByteOffset(edit.range.from);
-    
-    ts_edit.start_byte = start_byte;
-    ts_edit.old_end_byte = start_byte + (uint32_t)edit.value.size();
-    ts_edit.new_end_byte = start_byte;
-    
-    ts_edit.start_point = { (uint32_t)edit.range.from.line, (uint32_t)edit.range.from.column };
-    ts_edit.old_end_point = { (uint32_t)edit.range.to.line, (uint32_t)edit.range.to.column };
-    ts_edit.new_end_point = ts_edit.start_point;
-  }
-
+  TSInputEdit ts_edit = InputEdit(buf, edit);
   ts_tree_edit(tree, &ts_edit);
 
   std::string buf_data = buf.GetRange(buf.GetWholeRange());
