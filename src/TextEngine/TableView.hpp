@@ -122,9 +122,14 @@ struct TableView
   // The selected rows (or the active one) to just before `before`.
   auto MoveSelectedRows(Editor &editor, I32 before) -> void;
 
+  I32 drop_before = -1;     // while dragging rows: where they'd land
+  Vector2f drag_from = {}, drag_at = {};
+  bool drag_moved = false;  // past the 4 px that make a press a drag
+
 private:
   auto Measure(Editor &editor, ResourcePack &res, I32 row) -> void;
   auto Layout() -> void;
+  auto DropBeforeAt(F32 y) const -> I32;  // the row boundary nearest y
   auto ColAt(F32 x) const -> I32;  // x within the cells, scrolled; -1 past the last column
   auto CellsOrigin() const -> Vector2f { return {this->viewport.x + this->gutter_w, this->viewport.y + this->row_h}; }
 };

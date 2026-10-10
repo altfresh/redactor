@@ -483,3 +483,36 @@ void test_table_move_rows_keys()
   assert(f.Text() == "h\n3\n1\n2\n");                  // one move, one undo step
 }
 REGISTER_TEST(test_table_move_rows_keys);
+
+void test_table_drag_rows()
+{
+  TableFixture f("h\n1\n2\n3\n4\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  f.Draw();
+  F32 gx = f.ed.rect.x + 2;
+  tv.SelectRows(1, false);
+  Vector2f from = {gx, f.CellCenter(1, 0).y};
+  Rect row4 = tv.CellRect(4, 0);
+  Vector2f to = {gx, row4.y + row4.h * 0.9f};          // low in row 4: before row 5 (the end)
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, from);
+  f.Mouse(SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT, {gx, from.y + 10});
+  f.Mouse(SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT, to);
+  assert(tv.drop_before == 5);
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, to);
+  assert(f.Text() == "h\n2\n3\n4\n1\n");
+  assert(tv.sel_mode == TableView::SelMode::ROWS && tv.Selection().row0 == 4);
+
+  // A click without moving just selects.
+  f.Click({gx, f.CellCenter(2, 0).y});
+  assert(f.Text() == "h\n2\n3\n4\n1\n" && tv.Selection().row0 == 2);
+
+  // Not above the header.
+  tv.SelectRows(2, false);
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, {gx, f.CellCenter(2, 0).y});
+  f.Mouse(SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT, {gx, f.ed.rect.y + 2});
+  assert(tv.drop_before >= 1);
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, {gx, f.ed.rect.y + 2});
+  assert(f.Text().rfind("h\n", 0) == 0);
+}
+REGISTER_TEST(test_table_drag_rows);

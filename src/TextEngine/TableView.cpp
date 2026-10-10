@@ -134,6 +134,12 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
   for (I32 r = first; r <= last; r++) this->Measure(editor, res, r);
   this->Layout();
 
+  // Dragging rows near the top or bottom edge scrolls.
+  if (this->drag == Drag::MOVE_ROWS && this->drag_moved) {
+    if (this->drag_at.y < o.y + this->row_h) this->scroll.y -= this->row_h / 3;
+    if (this->drag_at.y > view.y + view.h - this->row_h) this->scroll.y += this->row_h / 3;
+  }
+
   // Keep the table on screen: no scrolling past its edges.
   F32 content_w = this->col_x.empty() ? 0 : this->col_x.back();
   this->scroll.x = std::clamp(this->scroll.x, 0.0f, std::max(0.0f, content_w - cells_w));
@@ -210,6 +216,15 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
     }
   }
 
+  // Where dragged rows would land.
+  if (this->drag == Drag::MOVE_ROWS && this->drag_moved) {
+    this->drop_before = this->DropBeforeAt(this->drag_at.y);
+    F32 y = o.y + (this->drop_before - this->FirstDataRow()) * this->row_h - this->scroll.y;
+    gfx.BeginClip(view);
+    gfx.AddRect(Th(0x5E9BFFFF), {view.x, y - 1, view.w, 2});
+    gfx.EndClip();
+  }
+
   // An unclosed quote swallows the rest of the file into one cell: say where.
   if (this->index.malformed_from_line >= 0) {
     Rect bar = {view.x, view.y + view.h - this->row_h, view.w, this->row_h};
@@ -259,7 +274,20 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     if (event.button.button != SDL_BUTTON_LEFT) return false;
     switch (hit.kind) {
     case TableHit::Kind::CELL: this->Select(hit.row, hit.col, shift); this->drag = Drag::SELECT; break;
-    case TableHit::Kind::ROW: this->SelectRows(hit.row, shift); this->drag = Drag::SELECT; break;
+    case TableHit::Kind::ROW: {
+      Sel s = this->Selection();
+      bool in_rows = this->sel_mode == SelMode::ROWS && hit.row >= s.row0 && hit.row <= s.row1;
+      if (in_rows && !shift && !editor.read_only) {
+        this->drag = Drag::MOVE_ROWS;
+        this->drag_from = this->drag_at = at;
+        this->drag_moved = false;
+        this->drop_before = -1;
+      } else {
+        this->SelectRows(hit.row, shift);
+        this->drag = Drag::SELECT;
+      }
+      break;
+    }
     case TableHit::Kind::COLUMN: this->SelectColumns(hit.col, shift); this->drag = Drag::SELECT; break;
     case TableHit::Kind::CORNER: this->SelectAll(); break;
     case TableHit::Kind::COLUMN_BORDER:
@@ -280,6 +308,15 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
   case SDL_EVENT_MOUSE_BUTTON_UP:
     if (this->drag != Drag::NONE) {
       if (this->drag == Drag::RESIZE) this->settings_changed = true;
+      if (this->drag == Drag::MOVE_ROWS) {
+        if (this->drag_moved && this->drop_before >= 0) {
+          this->MoveSelectedRows(editor, this->drop_before);
+        } else {
+          TableHit hit = this->HitTest({event.button.x, event.button.y});
+          if (hit.kind == TableHit::Kind::ROW) this->SelectRows(hit.row, false);  // a click: just select
+        }
+        this->drop_before = -1;
+      }
       this->drag = Drag::NONE;
       return true;
     }
@@ -288,6 +325,13 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     if (this->drag == Drag::PAN) {
       this->scroll.x -= event.motion.xrel;
       this->scroll.y -= event.motion.yrel;
+      return true;
+    }
+    if (this->drag == Drag::MOVE_ROWS) {
+      this->drag_at = {event.motion.x, event.motion.y};
+      F32 dx = this->drag_at.x - this->drag_from.x, dy = this->drag_at.y - this->drag_from.y;
+      if (dx * dx + dy * dy > 16) this->drag_moved = true;
+      if (this->drag_moved) this->drop_before = this->DropBeforeAt(this->drag_at.y);
       return true;
     }
     if (this->drag == Drag::RESIZE) {
@@ -770,4 +814,11 @@ auto TableView::MoveSelectedRows(Editor &editor, I32 before) -> void
   this->anchor_row += new_first - first;
   this->active_row += new_first - first;
   this->EnsureVisible(this->active_row, this->active_col);
+}
+
+auto TableView::DropBeforeAt(F32 y) const -> I32
+{
+  Vector2f o = this->CellsOrigin();
+  I32 d = (I32)std::lround((y - o.y + this->scroll.y) / this->row_h);
+  return std::clamp(this->FirstDataRow() + d, this->FirstDataRow(), this->index.RowCount());
 }
