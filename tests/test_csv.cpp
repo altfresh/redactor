@@ -3,6 +3,11 @@
 #include "TextEngine/Csv.hpp"
 #include "TextEngine/CsvIndex.hpp"
 #include "TextEngine/CsvEdits.hpp"
+#include "TextEngine/Editor.hpp"
+#include "LSP/LspService.hpp"
+#include "Ext/HighlightScopes.hpp"
+#include "Ext/ExtensionRegistry.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include <algorithm>
 #include <functional>
 #include <random>
@@ -301,3 +306,69 @@ void test_csv_edits_clear_and_paste()
   assert(CsvParseClipboard("single", ',') == (Rows{{"single"}}));
 }
 REGISTER_TEST(test_csv_edits_clear_and_paste);
+
+void test_csv_edits_rows_and_columns()
+{
+  auto ins_rows = [](I32 at, I32 n) { return [=](CsvIndex &i, Buffer &b) { return CsvInsertRows(i, b, at, n); }; };
+  auto del_rows = [](I32 at, I32 n) { return [=](CsvIndex &i, Buffer &b) { return CsvDeleteRows(i, b, at, n); }; };
+  auto ins_cols = [](I32 at, I32 n) { return [=](CsvIndex &i, Buffer &b) { return CsvInsertColumns(i, b, at, n); }; };
+  auto del_cols = [](I32 at, I32 n) { return [=](CsvIndex &i, Buffer &b) { return CsvDeleteColumns(i, b, at, n); }; };
+  const char *t = "a,b,c\n1,2,3\n4,5,6\n";
+  assert(Edited(t, ins_rows(1, 1)) == "a,b,c\n,,\n1,2,3\n4,5,6\n");
+  assert(Edited(t, ins_rows(3, 2)) == "a,b,c\n1,2,3\n4,5,6\n,,\n,,\n");
+  assert(Edited(t, del_rows(1, 1)) == "a,b,c\n4,5,6\n");
+  assert(Edited(t, del_rows(0, 3)) == "\n");                                // the final line break stays
+  assert(Edited(t, ins_cols(1, 1)) == "a,,b,c\n1,,2,3\n4,,5,6\n");
+  assert(Edited(t, ins_cols(3, 1)) == "a,b,c,\n1,2,3,\n4,5,6,\n");
+  assert(Edited(t, del_cols(1, 1)) == "a,c\n1,3\n4,6\n");
+  assert(Edited(t, del_cols(0, 3)) == "\n\n\n");
+  assert(Edited("a,\"x,y\",c\n1\n", del_cols(1, 1)) == "a,c\n1\n");           // short rows untouched
+  assert(Edited("a,\"x,y\",c\n", del_cols(0, 1)) == "\"x,y\",c\n");            // quoting kept as written
+  {
+    LspService lsp(std::vector<LspLaunch>{});
+    HighlightScopes hl;
+    ResourcePack res;
+    ExtensionRegistry registry;
+    Editor ed(lsp, hl, res, registry);
+    ed.buffer.Insert({0, 0}, t);
+    CsvIndex index;
+    index.Sync(ed.buffer);
+    ed.ApplyEditsAsOneStep(CsvDeleteColumns(index, ed.buffer, 1, 1));
+    assert(BufText(ed.buffer) == "a,c\n1,3\n4,6\n");
+    ed.Undo();
+    assert(BufText(ed.buffer) == t);                 // one step, back exactly
+  }
+}
+REGISTER_TEST(test_csv_edits_rows_and_columns);
+
+void test_csv_edits_rows_at_end_of_file()
+{
+  auto ins_end = [](CsvIndex &i, Buffer &b) { return CsvInsertRows(i, b, i.RowCount(), 1); };
+  auto del_last = [](CsvIndex &i, Buffer &b) { return CsvDeleteRows(i, b, i.RowCount() - 1, 1); };
+  assert(Edited("a,b\n1,2", ins_end) == "a,b\n1,2\n,");
+  assert(Edited("a,b\n1,2\n", ins_end) == "a,b\n1,2\n,\n");
+  assert(Edited("a,b\n1,2", del_last) == "a,b");
+  assert(Edited("a,b\n1,2\n", del_last) == "a,b\n");
+  assert(Edited("", ins_end) == "");                                          // nothing to shape a row on: no columns
+}
+REGISTER_TEST(test_csv_edits_rows_at_end_of_file);
+
+// Past CSV_BULK_ROWS the single replacement gives the same text.
+void test_csv_edits_bulk_matches_per_row()
+{
+  std::string text;
+  for (int i = 0; i < CSV_BULK_ROWS + 5; i++) text += std::to_string(i) + ",\"q,\"\"" + std::to_string(i) + "\"\"\",z\n";
+  std::string per_row;
+  for (int i = 0; i < CSV_BULK_ROWS + 5; i++) per_row += std::to_string(i) + ",z\n";
+  assert(Edited(text, [](CsvIndex &i, Buffer &b) { return CsvDeleteColumns(i, b, 1, 1); }) == per_row);
+  auto edits_count = [&](std::string_view t) {
+    Buffer buf;
+    SetText(buf, t);
+    CsvIndex index;
+    index.Sync(buf);
+    return CsvDeleteColumns(index, buf, 1, 1).size();
+  };
+  assert(edits_count(text) == 1);
+  assert(edits_count("a,b\nc,d\n") == 2);
+}
+REGISTER_TEST(test_csv_edits_bulk_matches_per_row);

@@ -136,3 +136,50 @@ auto CsvParseClipboard(std::string_view text, char file_delimiter) -> std::vecto
   }
   return rows;
 }
+
+auto CsvInsertRows(CsvIndex &index, const Buffer &buffer, I32 at, I32 count) -> std::vector<LspTextEdit>
+{
+  if (index.ColCount() == 0 || count <= 0) return {};
+  std::vector<std::string> rows(count, std::string(index.ColCount() - 1, index.delimiter));
+  if (at >= index.RowCount()) return _AppendRows(index, buffer, rows);
+  BufferCurs pos = {index.RowFirstLine(at), 0};
+  return {_Edit({pos, pos}, _Join(rows, "\n") + "\n")};
+}
+
+auto CsvDeleteRows(CsvIndex &index, const Buffer &buffer, I32 first, I32 count) -> std::vector<LspTextEdit>
+{
+  I32 last = std::min(first + count, index.RowCount()) - 1;
+  if (first < 0 || last < first) return {};
+  BufferRange range;
+  if (last + 1 < index.RowCount()) {
+    range = {{index.RowFirstLine(first), 0}, {index.RowFirstLine(last + 1), 0}};
+  } else if (first > 0) {
+    // Through the last row: take the line break before them, keep the one after.
+    range = {index.RowRange(buffer, first - 1).to, index.RowRange(buffer, last).to};
+  } else {
+    range = {{0, 0}, index.RowRange(buffer, last).to};
+  }
+  return {_Edit(range, "")};
+}
+
+auto CsvInsertColumns(CsvIndex &index, const Buffer &buffer, I32 at, I32 count) -> std::vector<LspTextEdit>
+{
+  std::vector<std::string> texts;
+  for (I32 r = 0; r < index.RowCount(); r++) {
+    std::vector<std::string> raw = _Raw(index, buffer, r);
+    if ((I32)raw.size() >= at) raw.insert(raw.begin() + at, count, "");
+    texts.push_back(_Join(raw, std::string(1, index.delimiter)));
+  }
+  return _ReplaceRows(index, buffer, 0, texts);
+}
+
+auto CsvDeleteColumns(CsvIndex &index, const Buffer &buffer, I32 first, I32 count) -> std::vector<LspTextEdit>
+{
+  std::vector<std::string> texts;
+  for (I32 r = 0; r < index.RowCount(); r++) {
+    std::vector<std::string> raw = _Raw(index, buffer, r);
+    if ((I32)raw.size() > first) raw.erase(raw.begin() + first, raw.begin() + std::min<I32>(first + count, (I32)raw.size()));
+    texts.push_back(_Join(raw, std::string(1, index.delimiter)));
+  }
+  return _ReplaceRows(index, buffer, 0, texts);
+}
