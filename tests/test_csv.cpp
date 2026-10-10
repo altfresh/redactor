@@ -372,3 +372,15 @@ void test_csv_edits_bulk_matches_per_row()
   assert(edits_count("a,b\nc,d\n") == 2);
 }
 REGISTER_TEST(test_csv_edits_bulk_matches_per_row);
+
+void test_csv_edits_multiline_rows()
+{
+  const char *t = "a,\"one\ntwo\",c\n1,2,3\n";
+  assert(Edited(t, [](CsvIndex &i, Buffer &b) { return CsvSetCell(i, b, 0, 1, "x"); }) == "a,x,c\n1,2,3\n");
+  assert(Edited(t, [](CsvIndex &i, Buffer &b) { return CsvSetCell(i, b, 1, 0, "p\nq"); }) == "a,\"one\ntwo\",c\n\"p\nq\",2,3\n");
+  assert(Edited(t, [](CsvIndex &i, Buffer &b) { return CsvDeleteRows(i, b, 0, 1); }) == "1,2,3\n");
+  assert(Edited(t, [](CsvIndex &i, Buffer &b) { return CsvDeleteColumns(i, b, 0, 1); }) == "\"one\ntwo\",c\n2,3\n");
+  assert(Edited(t, [](CsvIndex &i, Buffer &b) { return CsvInsertRows(i, b, 1, 1); }) == "a,\"one\ntwo\",c\n,,\n1,2,3\n");
+  assert(Edited(t, [](CsvIndex &i, Buffer &b) { return CsvClearCells(i, b, {0, 1, 0, 1}); }) == "a,,c\n1,2,3\n");
+}
+REGISTER_TEST(test_csv_edits_multiline_rows);
