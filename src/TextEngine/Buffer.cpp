@@ -102,7 +102,7 @@ void _BufEraseFromLine(BufferLine &line, int from, int to)
 }
 
 static
-auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text, int alignment) -> BufferCurs 
+auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text) -> BufferCurs 
 {
   buffer.dirty = true;
   BufferCurs test_cursor = _BufSanitizeCursor(buffer, cursor);
@@ -123,12 +123,9 @@ auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text, int alignm
     } else if (c == '\n') {
       text++;
       added.push_back(BufferLine());
-    } else if (c == '\t') {
-      text++;
-      current().append(alignment, ' ');
     } else {
       const char *start = text;
-      while (*text && *text != '\r' && *text != '\n' && *text != '\t') {
+      while (*text && *text != '\r' && *text != '\n') {
         text++;
       }
       current().append(start, text - start);
@@ -237,7 +234,7 @@ auto Buffer::Insert(BufferCurs cursor, std::string_view str) -> BufferCurs
   _BufNoteEdit(*this, at.line, at.line);
   std::string copy{str};
 
-  return _BufInsert2(*this, cursor, copy.c_str(), 8);
+  return _BufInsert2(*this, cursor, copy.c_str());
 }
 
 auto Buffer::GetRange(BufferRange range) const -> std::string
