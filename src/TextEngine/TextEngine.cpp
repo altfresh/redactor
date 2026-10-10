@@ -1222,7 +1222,11 @@ auto TextViewInfo::GetMaxLineWidth(ResourcePack &res) -> F32
       BufferLine &line = buffer.lines[l];
       if (line.width < 0 || line.width_font != font || line.width_font_size != font_size ||
           line.width_tab_width != res.tab_width) {
-        line.width = GetTextSize(res, font_id, TabsExpand(line.data, 0, res.tab_width)).x;
+        if (line.data.find('\t') == std::string::npos) {
+          line.width = GetTextSize(res, font_id, line.data).x;
+        } else {
+          line.width = GetTextSize(res, font_id, TabsExpand(line.data, 0, res.tab_width)).x;
+        }
         line.width_font = font;
         line.width_font_size = font_size;
         line.width_tab_width = res.tab_width;
@@ -1256,6 +1260,10 @@ auto TextViewInfo::CursorRect(ResourcePack &res, BufferCurs cursor) -> Rect
   DrawInfo draw_info = GetDrawInfo(*this, res);
   CursorScr cursor_scr = MapCur2Scr(*this, res, draw_info, cursor);
   F32 cur_w = is_block_cursor ? (F32)GetTextSize(res, font_id, "W").x : 2.0f;
+  // A block cursor on a tab covers the tab's span.
+  if (is_block_cursor && buffer.GetChar(cursor) == '\t') {
+    cur_w = GetTextSize(res, font_id, TxtShownText(buffer, res.tab_width, cursor.line, cursor.column, cursor.column + 1)).x;
+  }
 
   return {cursor_scr.x, cursor_scr.y0, cur_w, cursor_scr.y1 - cursor_scr.y0};
 }

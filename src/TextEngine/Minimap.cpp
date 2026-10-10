@@ -76,10 +76,15 @@ void DrawMinimap(
   for (I32 i = first_line; i <= last_line; i++) {
     F32 line_y = minimap_rect.y + (i - first_line) * MINIMAP_LINE_HEIGHT + offset_y;
 
-    // Columns as drawn. Most lines have no tab, and then they're the same.
+    // Columns as drawn, worked out once for the line. Most lines have no
+    // tab, and then they're the same.
     const std::string &data = buffer.lines[i].data;
-    bool has_tab = data.find('\t') != std::string::npos;
-    auto vcol = [&](I32 c) { return has_tab ? TabsVisualColumn(data, c, tab_width) : c; };
+    std::vector<I32> vcols;
+    if (data.find('\t') != std::string::npos) vcols = TabsVisualColumns(data, tab_width);
+    auto vcol = [&](I32 c) {
+      if (vcols.empty() || c <= 0) return c;
+      return c < (I32)vcols.size() ? vcols[c] : vcols.back();
+    };
 
     // Draw git diff marker on minimap left edge (conflict markers take
     // priority — see TextEngine.cpp's gutter rendering for why).
