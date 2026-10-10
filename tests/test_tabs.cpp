@@ -5,6 +5,9 @@
 #include "TextEngine/TextEngine.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/ResourcePack.hpp"
+#include "Gfx/Graphics.hpp"
+#include "TextEngine/Minimap.hpp"
+#include <cmath>
 #include <cassert>
 #include <string>
 #include <vector>
@@ -161,3 +164,35 @@ void test_tabs_wrapped_view()
   assert(click(70).column == 14);
 }
 REGISTER_TEST(test_tabs_wrapped_view);
+
+// The minimap draws text at the columns it's drawn at in the editor: what
+// follows a tab starts at the tab's stop (1.2 px per column, 2 px padding).
+void test_tabs_minimap_columns()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "\tx");
+  HighlightScopes hl;
+  std::vector<TextLine> lines(1);
+  lines[0].segments = {{{{0, 0}, {0, 1}}, 0x112233FF}, {{{0, 1}, {0, 2}}, 0x445566FF}};
+  std::vector<BufferRange> selections = {{{0, 1}, {0, 2}}};
+
+  GfxBuffer out = {};
+  GfxBuilder gfx = GfxBuilder::Begin(&out);
+  DrawMinimap(gfx, {0, 0, 100, 100}, buf, lines, 0, 100, 100, hl, 4, nullptr, nullptr, &selections);
+
+  auto rect_of = [&](Rgba color) -> Rect {
+    for (const GfxCmd &c : out.commands) {
+      if (c.type == GfxCmd::Type::RECT && c.color == color) return c.rect;
+    }
+    assert(!"no rect in that color");
+    return {};
+  };
+  auto near = [](F32 a, F32 b) { return std::fabs(a - b) < 0.01f; };
+  Rect tab = rect_of(0x112233B4);
+  Rect x = rect_of(0x445566B4);
+  Rect sel = rect_of(0x555555FF);
+  assert(near(tab.x, 2) && near(tab.w, 4 * 1.2f));
+  assert(near(x.x, 2 + 4 * 1.2f) && near(x.w, 1.2f));
+  assert(near(sel.x, x.x) && near(sel.w, x.w));
+}
+REGISTER_TEST(test_tabs_minimap_columns);

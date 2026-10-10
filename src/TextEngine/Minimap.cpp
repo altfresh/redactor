@@ -2,6 +2,7 @@
 #include "UI/Theme.hpp"
 #include "Basics/Math.hpp"
 #include "TextEngine/MergeConflict.hpp"
+#include "TextEngine/Tabs.hpp"
 #include <cmath>
 
 #define MINIMAP_LINE_HEIGHT 2.0f
@@ -39,6 +40,7 @@ void DrawMinimap(
   F32 content_height,
   F32 viewport_height,
   const HighlightScopes &hl,
+  I32 tab_width,
   const std::vector<GutterDiffKind> *gutter_diffs,
   const std::vector<ConflictBlock> *conflict_blocks,
   const std::vector<BufferRange> *selections)
@@ -74,6 +76,11 @@ void DrawMinimap(
   for (I32 i = first_line; i <= last_line; i++) {
     F32 line_y = minimap_rect.y + (i - first_line) * MINIMAP_LINE_HEIGHT + offset_y;
 
+    // Columns as drawn. Most lines have no tab, and then they're the same.
+    const std::string &data = buffer.lines[i].data;
+    bool has_tab = data.find('\t') != std::string::npos;
+    auto vcol = [&](I32 c) { return has_tab ? TabsVisualColumn(data, c, tab_width) : c; };
+
     // Draw git diff marker on minimap left edge (conflict markers take
     // priority — see TextEngine.cpp's gutter rendering for why).
     if (IsConflictLine(conflict_blocks, i)) {
@@ -92,14 +99,14 @@ void DrawMinimap(
     if (selections) {
       for (const auto &sel : *selections) {
         if (i >= sel.from.line && i <= sel.to.line) {
-          I32 col_from = (i == sel.from.line) ? sel.from.column : 0;
+          I32 col_from = vcol((i == sel.from.line) ? sel.from.column : 0);
           F32 sel_x = MINIMAP_PADDING + col_from * MINIMAP_CHAR_WIDTH;
           F32 sel_w;
 
           if (i < sel.to.line) {
             sel_w = usable_width - sel_x;
           } else {
-            I32 col_to = sel.to.column;
+            I32 col_to = vcol(sel.to.column);
             sel_w = (col_to - col_from) * MINIMAP_CHAR_WIDTH;
             if (sel_x + sel_w > usable_width) {
               sel_w = usable_width - sel_x;
@@ -115,7 +122,7 @@ void DrawMinimap(
 
     if (i >= (I32)lines.size()) {
       // No highlight data — draw with default text color
-      I32 len = (I32)buffer.lines[i].length;
+      I32 len = vcol((I32)buffer.lines[i].length);
       if (len > 0) {
         Rgba text_color = hl.GetOr(hl.Map("editor.text"), {0xEEEEEEFF}).color;
         F32 seg_x = MINIMAP_PADDING;
@@ -126,9 +133,9 @@ void DrawMinimap(
     }
 
     for (auto &seg : lines[i].segments) {
-      I32 col_from = seg.range.from.column;
-      I32 col_to = seg.range.to.column;
-      if (col_to <= col_from) continue;
+      if (seg.range.to.column <= seg.range.from.column) continue;
+      I32 col_from = vcol(seg.range.from.column);
+      I32 col_to = vcol(seg.range.to.column);
 
       F32 seg_x = MINIMAP_PADDING + col_from * MINIMAP_CHAR_WIDTH;
       if (seg_x >= usable_width) continue;

@@ -1123,7 +1123,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         selections.push_back(editor->buffer.SanitizeRange({std::min(c.active, c.anchor), std::max(c.active, c.anchor)}));
       }
       DrawMinimap(gfx, obj->rect, editor->buffer, editor->GetHighlights(),
-                  editor->view.scroll, content_height, editor->rect.h, editor->hl, diffs, conflicts, &selections);
+                  editor->view.scroll, content_height, editor->rect.h, editor->hl, window.res.pack.tab_width, diffs, conflicts, &selections);
       }
     }
     if (window.layout.show_term && obj->element->id == "terminal_wrapper") {

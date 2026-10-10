@@ -232,6 +232,9 @@ struct Editor
   auto CursorAt(ResourcePack &resources, F32 x, F32 y) -> BufferCurs;
   bool Event(SDL_Event &event, ResourcePack &resources);
   void MoveCursor(I32 by_x, I32 by_y);
+  // `cursor` moved `lines` lines down (up when negative), keeping the column
+  // it's drawn at: with tabs, its visual column, not its character index.
+  auto MoveVertically(BufferCurs cursor, I32 lines) const -> BufferCurs;
   void SetRect(Rect rect);
   void Draw(GfxBuilder &gfx, ResourcePack &resources);
 

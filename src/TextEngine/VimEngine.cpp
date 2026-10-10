@@ -846,7 +846,7 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
       default: return true;
       }
       int count = state.GetCount();
-      editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, dx * count, dy * count);
+      editor.cursor_a = dy ? editor.MoveVertically(editor.cursor_a, dy * count) : editor.buffer.MoveCursor(editor.cursor_a, dx * count, 0);
       ShowVisualSelection(editor);
       return true;
     }
@@ -880,8 +880,8 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
       return true;
     case 'h': editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, -count, 0); break;
     case 'l': editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, count, 0); break;
-    case 'j': editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, count); break;
-    case 'k': editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, -count); break;
+    case 'j': editor.cursor_a = editor.MoveVertically(editor.cursor_a, count); break;
+    case 'k': editor.cursor_a = editor.MoveVertically(editor.cursor_a, -count); break;
     case 'w': editor.cursor_a = MotionNextWord(editor.buffer, editor.cursor_a, count); break;
     case 'b': editor.cursor_a = MotionPrevWord(editor.buffer, editor.cursor_a, count); break;
     case 'e': editor.cursor_a = MotionEndWord(editor.buffer, editor.cursor_a, count); break;
@@ -1338,11 +1338,11 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
         editor.cursor_b = editor.cursor_a;
         return true;
       case 'j':
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, count);
+        editor.cursor_a = editor.MoveVertically(editor.cursor_a, count);
         editor.cursor_b = editor.cursor_a;
         return true;
       case 'k':
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, -count);
+        editor.cursor_a = editor.MoveVertically(editor.cursor_a, -count);
         editor.cursor_b = editor.cursor_a;
         return true;
       case '0':
@@ -1473,13 +1473,13 @@ bool Event(Editor &editor, SDL_Event &event, ResourcePack &res) {
         return true;
       }
       if ((event.key.mod & SDL_KMOD_CTRL) && event.key.key == SDLK_D) {
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, 15);
+        editor.cursor_a = editor.MoveVertically(editor.cursor_a, 15);
         editor.cursor_b = editor.cursor_a;
         editor.CenterScrollToCursor();
         return true;
       }
       if ((event.key.mod & SDL_KMOD_CTRL) && event.key.key == SDLK_U) {
-        editor.cursor_a = editor.buffer.MoveCursor(editor.cursor_a, 0, -15);
+        editor.cursor_a = editor.MoveVertically(editor.cursor_a, -15);
         editor.cursor_b = editor.cursor_a;
         editor.CenterScrollToCursor();
         return true;
