@@ -1,0 +1,238 @@
+#include "test_common.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "TextEngine/Csv.hpp"
+#include "TextEngine/CsvIndex.hpp"
+#include <random>
+#include <chrono>
+#include <cstdio>
+#include <cassert>
+#include <string>
+#include <vector>
+
+// Edits shrink the unchanged start and end of the buffer to what they touch;
+// a new buffer counts as entirely changed.
+void test_buffer_unchanged_lines()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "0\n1\n2\n3\n4\n5\n6\n7\n8\n9");
+  assert(buf.unchanged_prefix == 0 && buf.unchanged_suffix == 0);
+
+  buf.MarkUnchanged();
+  buf.Insert({3, 1}, "x\ny");          // line 3 becomes "3x", a new line "y" follows
+  assert(buf.unchanged_prefix == 3);
+  assert(buf.unchanged_suffix == 6);   // "4".."9" keep their text
+
+  buf.Remove({{6, 0}, {8, 0}});        // lines "5" and "6" go; "7" moves up to line 6
+  assert(buf.unchanged_prefix == 3);
+  assert(buf.unchanged_suffix == 2);   // "8", "9"
+
+  buf.MarkUnchanged();
+  assert(buf.unchanged_prefix == INT32_MAX && buf.unchanged_suffix == INT32_MAX);
+  buf = Buffer();
+  assert(buf.unchanged_prefix == 0 && buf.unchanged_suffix == 0);
+}
+REGISTER_TEST(test_buffer_unchanged_lines);
+
+static std::vector<std::string> Values(const CsvRow &row)
+{
+  std::vector<std::string> out;
+  for (const CsvCell &c : row.cells) out.push_back(c.value);
+  return out;
+}
+
+void test_csv_parse_row()
+{
+  using V = std::vector<std::string>;
+  assert(Values(CsvParseRow("a,b,c", ',')) == (V{"a", "b", "c"}));
+  assert(Values(CsvParseRow("", ',')) == (V{""}));
+  assert(Values(CsvParseRow("a,", ',')) == (V{"a", ""}));
+  assert(Values(CsvParseRow(",,", ',')) == (V{"", "", ""}));
+  assert(Values(CsvParseRow("\"a, b\",c", ',')) == (V{"a, b", "c"}));
+  assert(Values(CsvParseRow("\"say \"\"hi\"\"\",x", ',')) == (V{"say \"hi\"", "x"}));
+  assert(Values(CsvParseRow("\"two\nlines\",x", ',')) == (V{"two\nlines", "x"}));
+  assert(Values(CsvParseRow("a\"b,c", ',')) == (V{"a\"b", "c"}));      // a quote mid-field is literal
+  assert(Values(CsvParseRow("\"a\"b,c", ',')) == (V{"ab", "c"}));      // text after the closing quote is kept
+  assert(Values(CsvParseRow("a;b,c", ';')) == (V{"a", "b,c"}));
+  assert(Values(CsvParseRow("a\tb", '\t')) == (V{"a", "b"}));
+
+  CsvRow row = CsvParseRow("x,\"y,z\",", ',');
+  assert(row.cells[0].begin == 0 && row.cells[0].end == 1);
+  assert(row.cells[1].begin == 2 && row.cells[1].end == 7);            // quotes included
+  assert(row.cells[2].begin == 8 && row.cells[2].end == 8);
+  assert(!row.open_quote);
+  assert(CsvParseRow("a,\"open", ',').open_quote);
+}
+REGISTER_TEST(test_csv_parse_row);
+
+void test_csv_scan_line()
+{
+  CsvLineScan s = CsvScanLine("a,b,c", ',', false);
+  assert(!s.in_quote && s.delimiters == 2);
+  s = CsvScanLine("a,\"b,c", ',', false);                              // opens a quote
+  assert(s.in_quote && s.delimiters == 1);
+  s = CsvScanLine("still, inside\",d", ',', true);                     // closes it, then one more cell
+  assert(!s.in_quote && s.delimiters == 1);
+  s = CsvScanLine("\"\"\"\",x", ',', false);                           // a field holding one quote
+  assert(!s.in_quote && s.delimiters == 1);
+  s = CsvScanLine("a\"b,c", ',', false);                               // quote mid-field: literal
+  assert(!s.in_quote && s.delimiters == 1);
+}
+REGISTER_TEST(test_csv_scan_line);
+
+void test_csv_quote()
+{
+  assert(CsvQuote("plain", ',') == "plain");
+  assert(CsvQuote("", ',') == "");
+  assert(CsvQuote("a,b", ',') == "\"a,b\"");
+  assert(CsvQuote("a;b", ',') == "a;b");
+  assert(CsvQuote("a;b", ';') == "\"a;b\"");
+  assert(CsvQuote("say \"hi\"", ',') == "\"say \"\"hi\"\"\"");
+  assert(CsvQuote("two\nlines", ',') == "\"two\nlines\"");
+  // Parsing a quoted value gives it back.
+  for (const char *v : {"a,b", "say \"hi\"", "two\nlines", "\"", ""}) {
+    assert(CsvParseRow(CsvQuote(v, ','), ',').cells[0].value == v);
+  }
+}
+REGISTER_TEST(test_csv_quote);
+
+void test_csv_detect_delimiter()
+{
+  assert(CsvDetectDelimiter("a,b,c\n1,2,3\n", "data.csv") == ',');
+  assert(CsvDetectDelimiter("a\tb\tc\n", "data.csv") == '\t');
+  assert(CsvDetectDelimiter("a;b;c\n1,5;2,5;3\n", "data.csv") == ';');   // decimal commas below don't count
+  assert(CsvDetectDelimiter("a,b\n", "data.tsv") == '\t');
+  assert(CsvDetectDelimiter("\"x;y\",b\n", "data.csv") == ',');         // inside quotes doesn't count
+  assert(CsvDetectDelimiter("single\n", "data.csv") == ',');
+  assert(CsvDetectDelimiter("", "") == ',');
+}
+REGISTER_TEST(test_csv_detect_delimiter);
+
+static std::string BufText(const Buffer &b) { return b.GetRange(b.GetWholeRange()); }
+
+static void SetText(Buffer &b, std::string_view text)
+{
+  b.Remove(b.GetWholeRange());
+  b.Insert({0, 0}, text);
+}
+
+void test_csv_index_rows()
+{
+  Buffer buf;
+  SetText(buf, "a,b,c\n\"two\nlines\",x\n\nlast,1");
+  CsvIndex index;
+  index.Sync(buf);
+  assert(index.RowCount() == 4);                 // the empty line is a row with one empty cell
+  assert(index.RowFirstLine(0) == 0 && index.RowFirstLine(1) == 1);
+  assert(index.RowLastLine(1) == 2);             // "two\nlines" spans lines 1-2
+  assert(index.RowFirstLine(2) == 3 && index.RowFirstLine(3) == 4);
+  assert(index.ColCount() == 3);
+  assert(index.CellCount(1) == 2 && index.CellCount(2) == 1);
+  assert(index.Cell(buf, 1, 0) == "two\nlines");
+  assert(index.Cell(buf, 3, 1) == "1");
+  assert(index.Cell(buf, 3, 2) == "");           // past the row's end
+  assert(!index.CellRange(buf, 3, 2));
+  assert(index.malformed_from_line == -1);
+
+  // A final line break doesn't make an extra row.
+  SetText(buf, "a,b\n1,2\n");
+  index.Sync(buf);
+  assert(index.RowCount() == 2 && index.RowsEndLine() == 2);
+
+  // An unclosed quote takes the rest of the file.
+  SetText(buf, "a,b\n\"open,1\n2,3\n");
+  index.Sync(buf);
+  assert(index.RowCount() == 2);
+  assert(index.malformed_from_line == 1);
+  assert(index.Cell(buf, 1, 0) == "open,1\n2,3\n");
+}
+REGISTER_TEST(test_csv_index_rows);
+
+void test_csv_index_cell_range()
+{
+  Buffer buf;
+  SetText(buf, "\xC3\xA9,\"q,1\",z\n\"m\nn\",tail");
+  CsvIndex index;
+  index.Sync(buf);
+  BufferRange r = *index.CellRange(buf, 0, 1);
+  assert(r.from.line == 0 && r.from.column == 2);   // after "é," : 2 characters, 3 bytes
+  assert(r.to.line == 0 && r.to.column == 7);
+  r = *index.CellRange(buf, 1, 1);
+  assert(r.from.line == 2 && r.from.column == 3);   // "n\"," on the row's second line
+  assert(r.to.line == 2 && r.to.column == 7);
+  BufferRange row = index.RowRange(buf, 1);
+  assert(row.from.line == 1 && row.from.column == 0 && row.to.line == 2 && row.to.column == 7);
+}
+REGISTER_TEST(test_csv_index_cell_range);
+
+// The incrementally synced index always equals a fresh scan of the same text.
+void test_csv_index_incremental_matches_full()
+{
+  std::mt19937 rng(1234);
+  const char *pieces[] = {"a", ",", "\"", "\n", "\"\"", "x,y\n", "\"p\nq\"", ""};
+  Buffer buf;
+  SetText(buf, "h1,h2,h3\n1,2,3\n\"m\nl\",5,6\n7,8,9\n");
+  CsvIndex index;
+  index.Sync(buf);
+  for (int step = 0; step < 3000; step++) {
+    I32 line = (I32)(rng() % buf.lines.size());
+    I32 col = (I32)(rng() % (buf.LineLength(line) + 1));
+    if (rng() % 3 == 0 && buf.lines.size() > 1) {
+      I32 line2 = std::min<I32>(line + (I32)(rng() % 3), (I32)buf.lines.size() - 1);
+      I32 col2 = (I32)(rng() % (buf.LineLength(line2) + 1));
+      if (line2 == line && col2 < col) std::swap(col, col2);
+      if (!(line2 == line && col2 == col)) buf.Remove({{line, col}, {line2, col2}});
+    } else {
+      buf.Insert({line, col}, pieces[rng() % (sizeof(pieces) / sizeof(pieces[0]))]);
+    }
+    if (rng() % 4 == 0) continue;               // several edits between syncs, too
+    index.Sync(buf);
+
+    Buffer fresh_buf;
+    SetText(fresh_buf, BufText(buf));
+    CsvIndex fresh;
+    fresh.Sync(fresh_buf);
+    assert(index.RowCount() == fresh.RowCount());
+    assert(index.ColCount() == fresh.ColCount());
+    assert(index.RowsEndLine() == fresh.RowsEndLine());
+    assert(index.malformed_from_line == fresh.malformed_from_line);
+    for (I32 r = 0; r < fresh.RowCount(); r++) {
+      assert(index.RowFirstLine(r) == fresh.RowFirstLine(r));
+      assert(index.CellCount(r) == fresh.CellCount(r));
+    }
+  }
+}
+REGISTER_TEST(test_csv_index_incremental_matches_full);
+
+
+// 1M rows: the first scan, and a re-sync after one edit near the top.
+void test_csv_index_large_file_speed()
+{
+  std::string text;
+  text.reserve(40 * 1000000);
+  for (int i = 0; i < 1000000; i++) {
+    text += std::to_string(i);
+    text += ",name ";
+    text += std::to_string(i % 977);
+    text += ",\"note, with comma\",12.5\n";
+  }
+  auto tl = std::chrono::steady_clock::now();
+  Buffer buf;
+  buf.Insert({0, 0}, text);
+  CsvIndex index;
+  auto t0 = std::chrono::steady_clock::now();
+  printf("  1M rows: loading the buffer %.0f ms\n", std::chrono::duration<double, std::milli>(t0 - tl).count());
+  index.Sync(buf);
+  auto t1 = std::chrono::steady_clock::now();
+  buf.Insert({10, 0}, "x");
+  index.Sync(buf);
+  auto t2 = std::chrono::steady_clock::now();
+  double scan_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+  double sync_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+  printf("  1M rows: scan %.0f ms, re-sync after an edit %.2f ms\n", scan_ms, sync_ms);
+  assert(index.RowCount() == 1000000 && index.ColCount() == 4);
+#if defined(__OPTIMIZE__) && !defined(__SANITIZE_ADDRESS__)
+  assert(scan_ms < 3000);
+  assert(sync_ms < 50);
+#endif
+}
+REGISTER_TEST(test_csv_index_large_file_speed);

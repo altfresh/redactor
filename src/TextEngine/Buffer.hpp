@@ -57,6 +57,12 @@ struct Buffer
   // gives it a value never used before by any buffer, so it can key caches of
   // things derived from the text without comparing the text itself.
   U64 revision;
+  // Lines at the start and at the end that no Insert or Remove has touched
+  // since MarkUnchanged(); whatever changed lies between them. A new buffer
+  // counts as entirely changed. CsvIndex uses it to re-scan only edits.
+  I32 unchanged_prefix = 0;
+  I32 unchanged_suffix = 0;
+  auto MarkUnchanged() -> void;
 
   Buffer();
   ~Buffer();

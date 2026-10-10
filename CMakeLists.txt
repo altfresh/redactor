@@ -476,6 +476,8 @@ add_executable(unit_tests
   tests/main_test.cpp
   tests/test_buffer.cpp
   tests/test_editor.cpp
+  tests/test_csv.cpp
+  tests/test_table_view.cpp
   tests/test_lsp.cpp
   tests/test_terminal.cpp
   tests/test_git.cpp
@@ -552,6 +554,8 @@ add_executable(unit_tests
   src/TextEngine/TextEngine.cpp
   src/TextEngine/TextLayout.cpp
   src/TextEngine/TableView.cpp
+  src/TextEngine/Csv.cpp
+  src/TextEngine/CsvIndex.cpp
   src/TextEngine/Editor.cpp
   src/TextEngine/FoldDetector.cpp
   src/TextEngine/MdTableParser.cpp

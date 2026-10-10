@@ -6,6 +6,8 @@
 #include "TextLayout.cpp"
 #include "DocDetect.cpp"
 #include "TableView.cpp"
+#include "Csv.cpp"
+#include "CsvIndex.cpp"
 #include "MdTableParser.cpp"
 #include "Segmenter.cpp"
 #include "Diff.cpp"

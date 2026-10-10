@@ -2,29 +2,59 @@
 
 #include "Basics/Math.hpp"
 #include "Gfx/Graphics.hpp"
-#include <vector>
+#include "TextEngine/CsvIndex.hpp"
+#include <SDL3/SDL.h>
 #include <string>
-#include "Structures/StringTable.hpp"
+#include <vector>
 
-struct TableView
+struct Editor;
+struct ResourcePack;
+
+// What a point in the table view is over.
+struct TableHit
 {
-  struct Cell 
-  {
-    std::string value;
-    Rect outer_rect;
-    Vector2f padding;
-  };
-
-  I64 rows=0;
-  I64 cols=0;
-  Vector2f panning;
-  Vector2f content_size;   // extent of all cells, set by Update
-  std::vector<Cell> layout;
-
-  auto Draw(Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void;
-  auto Update(const StringTable &table, ResourcePack &res) -> void;
-  
-  auto Drag(Vector2f delta) -> void;
+  enum class Kind { NONE, CORNER, CELL, COLUMN, ROW, COLUMN_BORDER, HIDDEN_MARKER };
+  Kind kind = Kind::NONE;
+  I32 row = -1;  // CELL, ROW: the file's row
+  I32 col = -1;  // CELL, COLUMN, COLUMN_BORDER: the column; HIDDEN_MARKER: the first hidden one
 };
 
-auto ParseCsv(const std::string &source) -> StringTable;
+// A CSV buffer shown as a table. The buffer stays the document: the view
+// reads it through `index` and draws only the rows on screen.
+struct TableView
+{
+  static constexpr F32 PAD = 6;            // text inset, left and right
+  static constexpr F32 PAD_Y = 4;          // text inset, top and bottom
+  static constexpr F32 MIN_COL_W = 40;
+  static constexpr F32 MAX_AUTO_W = 400;   // measured widths stop here; resizing doesn't
+  static constexpr F32 BORDER_GRAB = 4;    // px either side of a column border
+
+  CsvIndex index;
+  Vector2f scroll = {};        // pixels scrolled into the cells, never negative
+  Rect viewport = {};          // the editor's rect at the last Draw
+  F32 row_h = 24;
+  F32 gutter_w = 40;           // the row-number column
+  std::vector<F32> col_w;      // measured widths, grow only
+  std::vector<F32> col_x;      // left edge of each column in the cells, plus the end
+  std::vector<bool> row_measured;
+  bool panning = false;
+
+  // Reads the editor's buffer: delimiter, index, first column widths.
+  auto Open(Editor &editor, ResourcePack &res) -> void;
+  auto Draw(Editor &editor, Rect viewport, GfxBuilder &gfx, ResourcePack &res) -> void;
+  // Input while the editor shows the table; true if it was used.
+  auto Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool;
+  auto HitTest(Vector2f point) const -> TableHit;
+  // Where a cell is on screen (as of the last Draw).
+  auto CellRect(I32 row, I32 col) const -> Rect;
+  auto Contains(Vector2f point) const -> bool;
+
+  auto FirstDataRow() const -> I32 { return 0; }
+  auto ColWidth(I32 col) const -> F32;
+
+private:
+  auto Measure(Editor &editor, ResourcePack &res, I32 row) -> void;
+  auto Layout() -> void;
+  auto ColAt(F32 x) const -> I32;  // x within the cells, scrolled; -1 past the last column
+  auto CellsOrigin() const -> Vector2f { return {this->viewport.x + this->gutter_w, this->viewport.y + this->row_h}; }
+};
