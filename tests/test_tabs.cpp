@@ -134,3 +134,30 @@ void test_tabs_max_line_width()
   assert(_TabsView(buf, hl, lines).MaxLineWidth(res) == 72);
 }
 REGISTER_TEST(test_tabs_max_line_width);
+
+// Wrapped, a tab on a continuation row still reaches the line's stops. The
+// view is 192 px wide; the gutter takes 92 px (no font: 14 + 16 + 32 for
+// "NNN\n" + 3 * 10 padding), leaving 100 px, 12.5 characters.
+void test_tabs_wrapped_view()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "aaaaaa aaaaaa\tc");
+  HighlightScopes hl;
+  std::vector<TextLine> lines;
+  ResourcePack res;
+  TextViewInfo view = _TabsView(buf, hl, lines, true, 192);
+
+  // Row 0 is "aaaaaa " (columns 0-6), row 1 the rest from column 7 = visual
+  // column 7. The tab at visual column 13 reaches 16: 3 columns. Counted
+  // from the row's start instead it would reach 8 and span 2.
+  Rect row0 = view.CursorRect(res, {0, 0});
+  Rect before_c = view.CursorRect(res, {0, 14});
+  assert(before_c.y > row0.y);
+  assert(before_c.x == 92 + 72);  // "aaaaaa" + 3 spaces
+
+  // Row 1 draws the tab over [48, 72): a click at 55 is before it, at 70 after.
+  auto click = [&](F32 dx) { return view.Map(res, {92 + dx, before_c.y + 1}).cursor; };
+  assert(click(55).column == 13);
+  assert(click(70).column == 14);
+}
+REGISTER_TEST(test_tabs_wrapped_view);

@@ -198,34 +198,21 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
       continue;
     }
 
+    // The expanded line: a row's width is a slice of it, and stops stay
+    // counted from the line's start on every row.
+    std::vector<UZ> starts;
+    std::string shown = TabsExpand(info.buffer.lines[l].data, 0, res.tab_width, &starts);
+    std::string_view shown_sv = shown;
+
     I32 start_col = 0;
     while (start_col < len) {
       I32 end_col = start_col;
       I32 last_break_col = -1;
 
-      TTF_Font *wrap_font = res.GetFont(info.font_id);
-      if (!wrap_font) {
-        F32 char_w = 8.0f;
-        int max_chars = std::max(1, (int)(max_w / char_w));
-        while (start_col < len) {
-          I32 wrapped_end_col = std::min((I32)len, start_col + max_chars);
-          rows.push_back(WrapRow{
-            .logical_line = l,
-            .start_col = start_col,
-            .end_col = wrapped_end_col,
-            .y = current_y,
-          });
-          current_y += line_height;
-          start_col = wrapped_end_col;
-        }
-        break;
-      }
-
-      const char *wrap_ld = info.buffer.lines[l].data.c_str() + start_col;
       while (end_col < len) {
-        int w = 0;
-        TTF_MeasureString(wrap_font, wrap_ld, end_col - start_col + 1, 0, &w, nullptr);
-        if ((F32)w > max_w && end_col > start_col) {
+        UZ from = starts[start_col];
+        F32 w = GetTextSize(res, info.font_id, shown_sv.substr(from, starts[end_col + 1] - from)).x;
+        if (w > max_w && end_col > start_col) {
           break;
         }
         int ch = info.buffer.GetChar({l, end_col});
@@ -287,7 +274,7 @@ CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, 
     if (row.logical_line == cursor.line && cursor.column >= row.start_col && cursor.column <= row.end_col) {
       result.y0 = row.y - info.scroll + draw_info.text_view_box.y;
       result.y1 = result.y0 + draw_info.line_height;
-      std::string text = info.buffer.GetRange({BufferCurs{cursor.line, row.start_col}, cursor});
+      std::string text = TxtShownText(info.buffer, res.tab_width, cursor.line, row.start_col, cursor.column);
       result.x = draw_info.text_view_box.x + GetTextSize(res, info.font_id, text).x;
       return result;
     }
@@ -315,17 +302,18 @@ auto MapPoint2Cur(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, Vec
 
     for (const auto &row : rows) {
       if (target_y >= row.y && target_y < row.y + draw_info.line_height) {
-        TTF_Font *font = res.GetFont(info.font_id);
-        const char *ld = info.buffer.lines[row.logical_line].data.c_str() + row.start_col;
+        std::vector<UZ> starts;
+        std::string shown = TabsExpand(info.buffer.lines[row.logical_line].data, 0, res.tab_width, &starts);
+        std::string_view shown_sv = shown;
+        UZ row_from = starts[row.start_col];
         I32 seg_len = row.end_col - row.start_col;
         F32 prev_w = 0;
         for (I32 i = 0; i < seg_len; i++) {
-          int w = 0;
-          TTF_MeasureString(font, ld, i + 1, 0, &w, nullptr);
-          if (prev_w + ((F32)w - prev_w) / 2.0f >= target_x) {
+          F32 w = GetTextSize(res, info.font_id, shown_sv.substr(row_from, starts[row.start_col + i + 1] - row_from)).x;
+          if (prev_w + (w - prev_w) / 2.0f >= target_x) {
             return {is_out_of_bounds, BufferCurs{row.logical_line, row.start_col + i}};
           }
-          prev_w = (F32)w;
+          prev_w = w;
         }
         return {is_out_of_bounds, BufferCurs{row.logical_line, row.end_col}};
       }
@@ -1040,8 +1028,8 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
           I32 sel_start = (row.logical_line == sel_min.line) ? Math::Max(row.start_col, sel_min.column) : row.start_col;
           I32 sel_end = (row.logical_line == sel_max.line) ? Math::Min(row.end_col, sel_max.column) : row.end_col;
           if (sel_start < sel_end) {
-            std::string pre_text = buffer.GetRange({BufferCurs{row.logical_line, row.start_col}, BufferCurs{row.logical_line, sel_start}});
-            std::string sel_text = buffer.GetRange({BufferCurs{row.logical_line, sel_start}, BufferCurs{row.logical_line, sel_end}});
+            std::string pre_text = TxtShownText(buffer, res.tab_width, row.logical_line, row.start_col, sel_start);
+            std::string sel_text = TxtShownText(buffer, res.tab_width, row.logical_line, sel_start, sel_end);
             F32 pre_w = GetTextSize(res, font_id, pre_text).x;
             F32 sel_w = GetTextSize(res, font_id, sel_text).x;
             gfx.AddRect(style_line_highlight.color, {line_rect.x + pre_w, y, sel_w, h});
@@ -1068,14 +1056,14 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
           I32 seg_to = Math::Min(seg.range.to.column, row.end_col);
 
           if (seg_from > cur_col) {
-            std::string gap_part = buffer.GetRange({BufferCurs{row.logical_line, cur_col}, BufferCurs{row.logical_line, seg_from}});
+            std::string gap_part = TxtShownText(buffer, res.tab_width, row.logical_line, cur_col, seg_from);
             Vector2f gap_size = GetTextSize(res, font_id, gap_part);
             DrawTextAligned(gfx, res, font_id, gap_part, style_text.color, {line_rect.x + x, y, gap_size.x, h}, 0.0, 0.5);
             x += gap_size.x;
             cur_col = seg_from;
           }
 
-          std::string seg_part = buffer.GetRange({BufferCurs{row.logical_line, seg_from}, BufferCurs{row.logical_line, seg_to}});
+          std::string seg_part = TxtShownText(buffer, res.tab_width, row.logical_line, seg_from, seg_to);
           Vector2f part_size = GetTextSize(res, font_id, seg_part);
           DrawTextAligned(gfx, res, font_id, seg_part, seg.color, {line_rect.x + x, y, part_size.x, h}, 0.0, 0.5);
           x += part_size.x;
@@ -1084,7 +1072,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       }
 
       if (cur_col < row.end_col) {
-        std::string rem_part = buffer.GetRange({BufferCurs{row.logical_line, cur_col}, BufferCurs{row.logical_line, row.end_col}});
+        std::string rem_part = TxtShownText(buffer, res.tab_width, row.logical_line, cur_col, row.end_col);
         Vector2f rem_size = GetTextSize(res, font_id, rem_part);
         DrawTextAligned(gfx, res, font_id, rem_part, style_text.color, {line_rect.x + x, y, rem_size.x, h}, 0.0, 0.5);
       }
