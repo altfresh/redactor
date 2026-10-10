@@ -1996,19 +1996,12 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
           }
           if (!window.file_ops.clipboard_path.empty()) {
             if (context_menu.AddButton("Paste")) {
-              std::string target_dir = window.context_menu.target_path;
-              if (!FS::IsDir(target_dir)) {
-                target_dir = std::filesystem::path(target_dir).parent_path().string();
+              std::string target_dir = FileTree::TargetDir(window.context_menu.target_path);
+              FileTree::OpResult copied = FileTree::Copy(window.file_ops.clipboard_path, target_dir);
+              if (!copied.error.empty()) {
+                window.error_view.Error("Paste failed", copied.error);
               }
-              std::string filename = FS::GetFileName(window.file_ops.clipboard_path);
-              std::string dest = target_dir + "/" + filename;
-              if (!std::filesystem::exists(dest)) {
-                std::error_code ec;
-                std::filesystem::copy(window.file_ops.clipboard_path, dest, ec);
-                if (window.file_tree.has_value()) {
-                  window.file_tree->Refresh();
-                }
-              }
+              if (window.file_tree.has_value()) window.file_tree->Refresh();
             }
           }
           if (!is_root) {
@@ -2026,11 +2019,7 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
           }
           if (context_menu.AddButton("Create File")) {
             window.file_ops.create_open = true;
-            std::string target_dir = window.context_menu.target_path;
-            if (!FS::IsDir(target_dir)) {
-              target_dir = std::filesystem::path(target_dir).parent_path().string();
-            }
-            window.file_ops.create_target_dir = target_dir;
+            window.file_ops.create_target_dir = FileTree::TargetDir(window.context_menu.target_path);
             window.file_ops.create_input.buf.clear(); window.file_ops.create_input.cursor = 0;
             window.file_ops.create_input.focused = true;
           }
@@ -2129,8 +2118,10 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
       }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel)) {
       case 0:
         {
-          std::error_code ec;
-          std::filesystem::remove_all(window.file_ops.remove_target, ec);
+          FileTree::OpResult removed = FileTree::Remove(window.file_ops.remove_target);
+          if (!removed.error.empty()) {
+            window.error_view.Error("Delete failed", removed.error);
+          }
           if (window.file_tree.has_value()) window.file_tree->Refresh();
           window.file_ops.remove_open = false;
           window.popup_nav.selected = 1;

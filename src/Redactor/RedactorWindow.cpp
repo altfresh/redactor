@@ -1461,13 +1461,13 @@ static void RetargetEditors(RedactorApp &app, const std::string &from, const std
 static void MoveFileTreeItem(RedactorWindow &window, const std::string &src, const std::string &dst_dir)
 {
   if (!window.file_tree.has_value()) return;
-  if (!window.file_tree->MovePath(src, dst_dir)) {
-    window.error_view.Error("Move failed", "Couldn't move " + FS::GetFileName(src) + " to " + dst_dir);
+  FileTree::OpResult moved = FileTree::Move(src, dst_dir);
+  if (!moved.error.empty()) {
+    window.error_view.Error("Move failed", moved.error);
     return;
   }
-  std::error_code ec;
-  std::string name = std::filesystem::absolute(src, ec).lexically_normal().filename().string();
-  RetargetEditors(*window.app, src, (std::filesystem::path(dst_dir) / name).string());
+  RetargetEditors(*window.app, src, moved.path);
+  window.file_tree->Refresh();
 }
 
 // A right-click in a pane's text area: that pane becomes the active one, and
@@ -3306,21 +3306,11 @@ bool RedactorWindow::HandleFileRenameEvent(SDL_Event &event)
         return true;
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (!this->file_ops.rename_input.buf.empty()) {
-          std::string dir = std::filesystem::path(this->file_ops.rename_target).parent_path().string();
-          std::string new_path = dir + "/" + this->file_ops.rename_input.buf;
-          std::error_code ec;
-          if (new_path == this->file_ops.rename_target) {
-            // unchanged
-          } else if (std::filesystem::exists(new_path, ec)) {
-            // rename() would silently replace it
-            this->error_view.Error("Rename failed", this->file_ops.rename_input.buf + " already exists");
+          FileTree::OpResult renamed = FileTree::Rename(this->file_ops.rename_target, this->file_ops.rename_input.buf);
+          if (!renamed.error.empty()) {
+            this->error_view.Error("Rename failed", renamed.error);
           } else {
-            std::filesystem::rename(this->file_ops.rename_target, new_path, ec);
-            if (ec) {
-              this->error_view.Error("Rename failed", ec.message());
-            } else {
-              RetargetEditors(*this->app, this->file_ops.rename_target, new_path);
-            }
+            RetargetEditors(*this->app, this->file_ops.rename_target, renamed.path);
           }
           if (this->file_tree.has_value()) this->file_tree->Refresh();
         }
@@ -3345,15 +3335,11 @@ bool RedactorWindow::HandleFileCreateEvent(SDL_Event &event)
         return true;
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (!this->file_ops.create_input.buf.empty()) {
-          std::string new_path = this->file_ops.create_target_dir + "/" + this->file_ops.create_input.buf;
-          std::error_code ec;
-          if (std::filesystem::exists(new_path, ec)) {
-            // writing it would empty it
-            this->error_view.Error("File creation failed", this->file_ops.create_input.buf + " already exists");
-          } else if (FS::WriteRawFile(new_path, {})) {
-            OpenFile(*this, new_path);
+          FileTree::OpResult created = FileTree::NewFile(this->file_ops.create_target_dir, this->file_ops.create_input.buf);
+          if (!created.error.empty()) {
+            this->error_view.Error("File creation failed", created.error);
           } else {
-            this->error_view.Error("File creation failed", "Could not create " + new_path);
+            OpenFile(*this, created.path);
           }
           if (this->file_tree.has_value()) this->file_tree->Refresh();
         }

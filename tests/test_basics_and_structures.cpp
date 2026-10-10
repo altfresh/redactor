@@ -184,22 +184,23 @@ void test_treeview_drag_and_drop()
   std::string src_file = (temp_dir / "folder_a" / "item.txt").string();
   std::string dst_dir = (temp_dir / "folder_b").string();
 
-  bool moved = tree.MovePath(src_file, dst_dir);
-  assert(moved);
+  FileTree::OpResult moved = FileTree::Move(src_file, dst_dir);
+  assert(moved.error.empty());
+  assert(moved.path == (temp_dir / "folder_b" / "item.txt").string());
   assert(std::filesystem::exists(temp_dir / "folder_b" / "item.txt"));
   assert(!std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
 
   // Out of a folder to the project root, and back in
   std::string root = temp_dir.string();
-  assert(tree.MovePath((temp_dir / "folder_b" / "item.txt").string(), root));
+  assert(FileTree::Move((temp_dir / "folder_b" / "item.txt").string(), root).error.empty());
   assert(std::filesystem::exists(temp_dir / "item.txt"));
-  assert(tree.MovePath((temp_dir / "item.txt").string(), (temp_dir / "folder_a").string()));
+  assert(FileTree::Move((temp_dir / "item.txt").string(), (temp_dir / "folder_a").string()).error.empty());
   assert(std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
 
   // A folder moves with its contents
   std::filesystem::create_directories(temp_dir / "folder_a" / "sub");
   std::ofstream(temp_dir / "folder_a" / "sub" / "deep.txt") << "deep";
-  assert(tree.MovePath((temp_dir / "folder_a" / "sub").string(), (temp_dir / "folder_b").string()));
+  assert(FileTree::Move((temp_dir / "folder_a" / "sub").string(), (temp_dir / "folder_b").string()).error.empty());
   assert(std::filesystem::exists(temp_dir / "folder_b" / "sub" / "deep.txt"));
 
   // Refused: already there, a folder into itself or its own subfolder,
@@ -210,7 +211,7 @@ void test_treeview_drag_and_drop()
   assert(!FileTree::CanMove((temp_dir / "folder_b").string(), (temp_dir / "folder_b").string()));
   assert(!FileTree::CanMove((temp_dir / "folder_b").string(), (temp_dir / "folder_b" / "sub").string()));
   std::ofstream(temp_dir / "folder_b" / "item.txt") << "other";
-  assert(!tree.MovePath(item, (temp_dir / "folder_b").string()));
+  assert(!FileTree::Move(item, (temp_dir / "folder_b").string()).error.empty());
   assert(std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
   assert(FS::ReadRawFileString((temp_dir / "folder_b" / "item.txt").string()) == "other");
   assert(!FileTree::CanMove(item, (temp_dir / "folder_b" / "item.txt").string()));
@@ -221,6 +222,65 @@ void test_treeview_drag_and_drop()
   std::filesystem::remove_all(temp_dir);
 }
 REGISTER_TEST(test_treeview_drag_and_drop);
+
+// Create, rename, copy and remove from the tree's context menu: each refuses
+// to replace what's there, and leaves the disk alone when it fails.
+void test_file_tree_file_ops()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor file ops";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "sub" / "deep");
+  std::ofstream(dir / "a.txt") << "keep me";
+  std::ofstream(dir / "sub" / "deep" / "d.txt") << "deep";
+
+  // Where new things go: a folder itself, or a file's folder.
+  assert(FileTree::TargetDir((dir / "sub").string()) == (dir / "sub").string());
+  assert(FileTree::TargetDir((dir / "sub" / "").string()) == (dir / "sub").string());
+  assert(FileTree::TargetDir((dir / "a.txt").string()) == dir.string());
+
+  // New file: made empty, but never over an existing one.
+  FileTree::OpResult made = FileTree::NewFile(dir.string(), "b.txt");
+  assert(made.error.empty() && made.path == (dir / "b.txt").string());
+  assert(FS::ReadRawFileString(made.path) == "");
+  assert(!FileTree::NewFile(dir.string(), "a.txt").error.empty());
+  assert(FS::ReadRawFileString((dir / "a.txt").string()) == "keep me");
+  for (const char *bad : {"", ".", "..", "sub/x.txt"}) {
+    assert(!FileTree::NewFile(dir.string(), bad).error.empty());
+  }
+  assert(!fs::exists(dir / "sub" / "x.txt"));
+
+  // Rename: unchanged is fine, a taken name or a path isn't.
+  FileTree::OpResult same = FileTree::Rename((dir / "b.txt").string(), "b.txt");
+  assert(same.error.empty() && same.path == (dir / "b.txt").string());
+  assert(!FileTree::Rename((dir / "b.txt").string(), "a.txt").error.empty());
+  assert(FS::ReadRawFileString((dir / "a.txt").string()) == "keep me");
+  assert(!FileTree::Rename((dir / "b.txt").string(), "../b.txt").error.empty());
+  FileTree::OpResult renamed = FileTree::Rename((dir / "b.txt").string(), "c.txt");
+  assert(renamed.error.empty() && renamed.path == (dir / "c.txt").string());
+  assert(fs::exists(dir / "c.txt") && !fs::exists(dir / "b.txt"));
+
+  // Copy: a folder with everything in it, but not into itself, and not over
+  // something of the same name.
+  FileTree::OpResult copied = FileTree::Copy((dir / "sub").string(), (dir / "c_dir").string());
+  assert(!copied.error.empty());  // not a folder yet
+  fs::create_directories(dir / "c_dir");
+  copied = FileTree::Copy((dir / "sub").string(), (dir / "c_dir").string());
+  assert(copied.error.empty() && copied.path == (dir / "c_dir" / "sub").string());
+  assert(FS::ReadRawFileString((dir / "c_dir" / "sub" / "deep" / "d.txt").string()) == "deep");
+  assert(!FileTree::Copy((dir / "sub").string(), (dir / "sub").string()).error.empty());
+  assert(!FileTree::Copy((dir / "sub").string(), (dir / "sub" / "deep").string()).error.empty());
+  assert(!fs::exists(dir / "sub" / "sub") && !fs::exists(dir / "sub" / "deep" / "sub"));
+  assert(!FileTree::Copy((dir / "a.txt").string(), dir.string()).error.empty());
+  assert(!FileTree::Copy((dir / "gone.txt").string(), (dir / "sub").string()).error.empty());
+
+  // Remove: a folder and its contents.
+  assert(FileTree::Remove((dir / "c_dir").string()).error.empty());
+  assert(!fs::exists(dir / "c_dir"));
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_file_tree_file_ops);
 
 void test_json_writer_and_reader()
 {
