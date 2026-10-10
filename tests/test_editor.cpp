@@ -437,3 +437,42 @@ void test_editor_frees_table_view()
   }
 }
 REGISTER_TEST(test_editor_frees_table_view);
+
+// A save that makes a new file flags it, so file trees show the file; saving
+// over an existing one doesn't.
+void test_save_flags_created_file()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor save created";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "new.txt";
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  EditorController controller;
+  controller.SetResources(res);
+  controller.SetExtensionRegistry(registry);
+  controller.OpenPath(lsp, hl, "");
+  assert(controller.editors.size() == 1);
+  controller.editors[0]->Insert("hello");
+
+  controller.SaveAs(0, file.string());
+  assert(fs::exists(file));
+  assert(controller.editors[0]->created_file);
+
+  controller.editors[0]->created_file = false;
+  controller.editors[0]->Insert("!");
+  assert(controller.editors[0]->Save());
+  assert(!controller.editors[0]->created_file);
+
+  // Deleted behind the editor's back: saving makes it again.
+  fs::remove(file);
+  assert(controller.editors[0]->Save());
+  assert(controller.editors[0]->created_file);
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_save_flags_created_file);

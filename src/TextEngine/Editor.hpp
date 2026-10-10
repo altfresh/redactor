@@ -75,6 +75,7 @@ struct Editor
   bool close_requested = false;
   int split_requested = 0; // 1 = horizontal, 2 = vertical
   std::string open_file_requested;
+  bool created_file = false; // Save() wrote a file that wasn't on disk: file trees are stale
 
 
   // Code folding
