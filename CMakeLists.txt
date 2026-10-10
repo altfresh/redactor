@@ -553,6 +553,7 @@ add_executable(unit_tests
   src/TextEngine/TextEngine.cpp
   src/TextEngine/TextLayout.cpp
   src/TextEngine/TableView.cpp
+  src/TextEngine/Csv.cpp
   src/TextEngine/Editor.cpp
   src/TextEngine/FoldDetector.cpp
   src/TextEngine/MdTableParser.cpp
