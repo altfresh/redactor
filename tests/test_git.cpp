@@ -11,6 +11,14 @@
 #include <vector>
 #include <filesystem>
 #include <fstream>
+#include <atomic>
+#include <chrono>
+#include <thread>
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include <spawn.h>
+#include <sys/wait.h>
+extern char **environ;
+#endif
 
 void test_diff()
 {
@@ -400,6 +408,42 @@ void test_git_service_hostile_input()
   fs::remove_all(repo);
 }
 REGISTER_TEST(test_git_service_hostile_input);
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+// A process another thread spawns while git runs (a language server, say)
+// mustn't inherit the pipe git's output comes through: git's reader waits for
+// every write end to close, so it would block until that process exits. That
+// froze the UI when clangd started as a file opened.
+void test_git_pipe_not_inherited()
+{
+  std::atomic<bool> stop = false;
+  std::thread spawner([&] {
+    // Children that keep whatever fds they inherit for a while, spawned
+    // without closing any, as fast as git calls are made.
+    std::vector<pid_t> children;
+    char sleep_arg[] = "sleep", secs[] = "0.4";
+    char *argv[] = {sleep_arg, secs, nullptr};
+    while (!stop) {
+      pid_t pid;
+      if (posix_spawnp(&pid, "sleep", nullptr, nullptr, argv, environ) == 0) children.push_back(pid);
+      std::erase_if(children, [](pid_t p) { return waitpid(p, nullptr, WNOHANG) == p; });
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    for (pid_t p : children) waitpid(p, nullptr, 0);
+  });
+
+  auto slowest = std::chrono::steady_clock::duration::zero();
+  for (int i = 0; i < 30; i++) {
+    auto start = std::chrono::steady_clock::now();
+    assert(GitService::DetectRepo(".").has_value());
+    slowest = std::max(slowest, std::chrono::steady_clock::now() - start);
+  }
+  stop = true;
+  spawner.join();
+  assert(slowest < std::chrono::milliseconds(250));
+}
+REGISTER_TEST(test_git_pipe_not_inherited);
+#endif
 
 // git status --porcelain's unmerged codes (UU/AA/DD/AU/UA/DU/UD) used to fall
 // through to plain MODIFIED. GetStatus must report CONFLICTED instead, and
