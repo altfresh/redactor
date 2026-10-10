@@ -137,6 +137,7 @@ void test_lsp_service_sends_root()
   fs::path dir = fs::temp_directory_path() / "redactor_lsp_root_test";
   fs::remove_all(dir);
   fs::create_directories(dir / "proj" / "src");
+  dir = fs::canonical(dir);  // as the server's working directory reads (macOS's /var is a link)
   std::ofstream(dir / "proj" / "Cargo.toml") << "";
   std::ofstream(dir / "proj" / "src" / "main.fake") << "fn main() {}";
   std::ofstream(dir / "lone.fake") << "";
