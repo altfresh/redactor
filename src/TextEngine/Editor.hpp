@@ -58,6 +58,8 @@ struct Editor
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;
+  // Where an Alt+Shift drag (box selection) started.
+  BufferCurs box_anchor = {0, 0};
   bool is_selecting=false;
   bool word_wrap=false;
   bool auto_close_pairs=true;

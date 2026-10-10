@@ -561,3 +561,50 @@ void test_add_cursor_keeps_visual_column()
   assert((cursors() == std::vector<BufferCurs>{{0, 1}, {1, 4}}));  // before b
 }
 REGISTER_TEST(test_add_cursor_keeps_visual_column);
+
+// Alt+Shift+drag selects a box from where the drag started, with the same
+// columns as drawn on every line, tabs or not (#242).
+void test_box_selection_from_drag_start()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;  // no font: 8 px per byte, 16 px font
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.is_hovered = true;
+  ed.SetRect({0, 0, 800, 600});
+  ed.buffer.Insert({0, 0}, "\tab\n    cd");
+  ed.ghost_cursor = {1, 0};  // a stale completion spot, not the drag's start
+
+  // Text starts after the 92 px gutter; a click 1 px right of a column's
+  // left edge lands on that column.
+  F32 line_h = 16.0f * 1.5f;  // TextEngine.cpp's LINE_HEIGHT_SCALE
+  auto at = [&](I32 line, I32 vcol) { return Vector2f{92.0f + vcol * 8 + 1, line * line_h + line_h / 2}; };
+  Vector2f start = at(0, 4), end = at(1, 6);
+  assert((ed.CursorAt(res, start.x, start.y) == BufferCurs{0, 1}));  // before a
+  assert((ed.CursorAt(res, end.x, end.y) == BufferCurs{1, 6}));      // after d
+
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  ev.button.button = SDL_BUTTON_LEFT;
+  ev.button.clicks = 1;
+  ev.button.x = start.x;
+  ev.button.y = start.y;
+  SDL_SetModState(SDL_KMOD_ALT | SDL_KMOD_SHIFT);
+  ed.Event(ev, res);
+  ev = {};
+  ev.type = SDL_EVENT_MOUSE_MOTION;
+  ev.motion.state = SDL_BUTTON_LMASK;
+  ev.motion.x = end.x;
+  ev.motion.y = end.y;
+  ed.Event(ev, res);
+  SDL_SetModState(SDL_KMOD_NONE);
+
+  // Visual columns 4-6 on both lines: "ab" after the tab, "cd" after the spaces.
+  auto all = ed.GetAllCursors();
+  assert(all.size() == 2);
+  assert((all[0].anchor == BufferCurs{0, 1} && all[0].active == BufferCurs{0, 3}));
+  assert((all[1].anchor == BufferCurs{1, 4} && all[1].active == BufferCurs{1, 6}));
+}
+REGISTER_TEST(test_box_selection_from_drag_start);
