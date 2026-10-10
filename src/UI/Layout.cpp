@@ -222,6 +222,7 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
 
   obj->element = element;
   obj->size = my_dimensions;
+  obj->end = result->count;
   return obj;
 }
 

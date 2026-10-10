@@ -231,6 +231,12 @@ auto UiBuilder::KeepScroll() -> void
   this->focus->GetOrCreate(this->current->hash).keep_scroll = true;
 }
 
+auto UiBuilder::HideScrollbar() -> void
+{
+  assert(current != nullptr);
+  current->no_scrollbar = true;
+}
+
 auto UiBuilder::SetPointerCursor() -> void
 {
   assert(current != nullptr);

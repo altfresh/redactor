@@ -5,6 +5,7 @@
 #include "VtWindow.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Gfx/Graphics.hpp"
+#include "UI/Scrollbar.hpp"
 
 struct TermSearchMatch {
   I64 logical_y = 0;
@@ -26,7 +27,9 @@ struct TerminalUI
   // area being clicked), so setting it alone doesn't stick: this makes the
   // terminal area the focused element on its next frame.
   bool focus_requested = false;
-  I64 scroll_offset = 0;
+  I64 scroll_offset = 0;  // lines up into the scrollback, 0: at the bottom
+  // Over the scrollback, laid out as it's drawn.
+  Scrollbar scrollbar;
   bool selecting = false;
   Vector2i sel_start = {0,0};
   Vector2i sel_end = {0,0};
@@ -52,6 +55,7 @@ struct TerminalUI
 
   auto SetViewport(Rect rect, ResourcePack &res) -> void;
   auto Event(SDL_Event &event) -> bool;
+  auto ScrollbarEvent(SDL_Event &event) -> bool;
   auto Write(std::span<U8> bytes) -> void;
   auto Draw(ResourcePack &res, GfxBuilder &gfx) -> void;
   auto GetSelectedText() -> std::string;

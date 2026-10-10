@@ -66,6 +66,7 @@ struct LayoutResultObj
   FlexDimension2d size;
   LayoutResultObj *child;
   LayoutResultObj *next;
+  UZ end; // the index after its last descendant's in LayoutResult::results
 };
 
 struct LayoutResult

@@ -26,6 +26,8 @@ void FocusManager::Clear()
       ++it;
     } else {
       if (it->second.keep_scroll) this->kept_scroll[it->first] = it->second.scroll;
+      if (this->scrollbar_hovered_hash == it->first) this->scrollbar_hovered_hash = 0;
+      if (this->scrollbar_dragged_hash == it->first) this->scrollbar_dragged_hash = 0;
       it = elements.erase(it);
     }
   }
@@ -58,7 +60,7 @@ void FocusManager::SetScrollDirection(U64 hash, ScrollDirection direction)
   GetOrCreate(hash).scroll_direction = direction;
 }
 
-void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect)
+void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect, UZ order)
 {
   Rect actual;
   SDL_GetRectIntersectionFloat(&rect, &clip_rect, &actual);
@@ -67,6 +69,17 @@ void FocusManager::AddElement(U64 hash, Rect rect, Rect clip_rect)
   elem.rect = actual;
   elem.clip_rect = clip_rect;
   elem.life_count = LIFE_EXISTING;
+  elem.order = order;
+}
+
+// Scrolls `elem` to `offset` along its scrollbar.
+static void _ScrollTo(FocusElement &elem, F32 offset)
+{
+  if (elem.scrollbar.axis == ScrollAxis::VERTICAL) {
+    elem.scroll.y = -offset;
+  } else {
+    elem.scroll.x = -offset;
+  }
 }
 
 void FocusManager::SetInteractive(U64 hash, bool interactive)
@@ -85,6 +98,11 @@ void FocusManager::EventMouseMove(I32 x, I32 y)
   mouse_y = y;
 
   hovered_element_hash = 0;
+  if (FocusElement *dragged = this->Get(this->scrollbar_dragged_hash)) {
+    _ScrollTo(*dragged, dragged->scrollbar.DragTo(x, y));
+    return;
+  }
+
   F32 best_area = std::numeric_limits<F32>::max();
   for (auto &[key, element] : elements) {
     if (element.interactive && RectContains(element.rect, mouse_x, mouse_y)) {
@@ -95,10 +113,33 @@ void FocusManager::EventMouseMove(I32 x, I32 y)
       }
     }
   }
+
+  // A scrollbar is over what it scrolls (and whatever was drawn before), so
+  // it wins over a row under it; not over a popup drawn after it.
+  scrollbar_hovered_hash = 0;
+  FocusElement *bar_owner = nullptr;
+  for (auto &[key, element] : elements) {
+    if (element.scrollbar.Contains(mouse_x, mouse_y) && (!bar_owner || element.scrollbar_order > bar_owner->scrollbar_order)) {
+      bar_owner = &element;
+    }
+  }
+  FocusElement *hovered = this->Get(hovered_element_hash);
+  if (bar_owner && (!hovered || hovered->order < bar_owner->scrollbar_order)) {
+    scrollbar_hovered_hash = bar_owner->hash;
+    hovered_element_hash = 0;
+  }
 }
 
 void FocusManager::EventMouseDown(int clicks)
 {
+  if (FocusElement *owner = this->Get(this->scrollbar_hovered_hash)) {
+    F32 offset = 0;
+    if (owner->scrollbar.Press(mouse_x, mouse_y, &offset)) {
+      _ScrollTo(*owner, offset);
+      scrollbar_dragged_hash = owner->hash;
+    }
+  }
+
   focused_element_hash = hovered_element_hash;
   pressed_element_hash = hovered_element_hash;
   clicked_element_hash = hovered_element_hash;
@@ -114,6 +155,8 @@ void FocusManager::EventMouseDown(int clicks)
 void FocusManager::EventMouseUp()
 {
   pressed_element_hash = 0;
+  if (FocusElement *dragged = this->Get(this->scrollbar_dragged_hash)) dragged->scrollbar.Release();
+  scrollbar_dragged_hash = 0;
 }
 
 void FocusManager::EventMouseWheel(F32 delta_y, F32 delta_x)

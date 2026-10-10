@@ -695,6 +695,11 @@ static SDL_HitTestResult HitTest(SDL_Window *win, const SDL_Point *area, void *d
       // terminal content is interactive and does reach those edges, so
       // excluding "any interactive element" there blocked edge resize
       // entirely.
+      // A scrollbar along an edge (an editor's, at the window's right) keeps
+      // all of it but the edge's outermost pixels.
+      if (window->ScrollbarAt(px, py)) {
+        _result = WithinHittableArea(area, window_w, window_h, 3);
+      }
       bool near_top = (_result == SDL_HITTEST_RESIZE_TOP || _result == SDL_HITTEST_RESIZE_TOPLEFT || _result == SDL_HITTEST_RESIZE_TOPRIGHT);
       bool over_button = false;
       if (near_top) {
@@ -984,11 +989,44 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   // Otherwise the previous editor's rectangle stayed behind and swallowed clicks.
   window.minimap.rect = {};
 
+  HighlightScopes &hl = window.app->hl;
+  ScrollbarSetFrame(window.scale, hl.GetOr(hl.Map("editor.scrollbar.track"), {0xFFFFFF22}).color,
+                    hl.GetOr(hl.Map("editor.scrollbar.thumb"), {0xFFFFFF66}).color,
+                    {(F32)window.focus.mouse_x, (F32)window.focus.mouse_y});
+
+  // Scrolling elements whose scrollbars go over their children, once those are drawn.
+  std::vector<LayoutResultObj*> scrollbars_due;
+  auto draw_scrollbars_due = [&](UZ before) {
+    while (!scrollbars_due.empty() && scrollbars_due.back()->end <= before) {
+      LayoutResultObj *owner = scrollbars_due.back();
+      scrollbars_due.pop_back();
+      if (FocusElement *elem = window.focus.Get(owner->element->hash)) {
+        if (owner->clipped) gfx.BeginClip(owner->clip_rect);
+        elem->scrollbar.Draw(gfx);
+        if (owner->clipped) gfx.EndClip();
+      }
+    }
+  };
+
   for (UZ i = 0; i < layout_result.count; i++) {
     LayoutResultObj *obj = &layout_result.results[i];
+    draw_scrollbars_due(i);
 
     if (obj->element->hash != 0) {
-      window.focus.AddElement(obj->element->hash, obj->rect, obj->clip_rect);
+      window.focus.AddElement(obj->element->hash, obj->rect, obj->clip_rect, i);
+      FocusElement *elem = window.focus.Get(obj->element->hash);
+      if (elem->scroll_direction != ScrollDirection::NONE) {
+        if (obj->element->no_scrollbar) {
+          elem->scrollbar.Hide();
+        } else {
+          bool vertical = elem->scroll_direction == ScrollDirection::VERTICAL;
+          F32 viewport = vertical ? obj->size.y.size - obj->element->padding_y * 2 : obj->size.x.size - obj->element->padding_x * 2;
+          elem->scrollbar.Place(elem->rect, vertical ? ScrollAxis::VERTICAL : ScrollAxis::HORIZONTAL, viewport,
+                                vertical ? elem->scroll_max.y : elem->scroll_max.x, vertical ? -elem->scroll.y : -elem->scroll.x);
+          elem->scrollbar_order = obj->end;
+          if (elem->scrollbar.Visible()) scrollbars_due.push_back(obj);
+        }
+      }
     }
 
     AddCommandFromLayoutResult(&gfx, obj);
@@ -1014,6 +1052,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         editor->is_hovered = window.focus.IsHovered(obj->element->hash);
         editor->SetRect(obj->rect);
         editor->vim_mode = window.app->config.vim_mode;
+        // The minimap is its scrollbar (tables have none: see PutDockNode).
+        editor->show_vscrollbar = !window.minimap.show || editor->is_table;
 
         if (editor == window.GetEditor() && window.search_view.pending_nav) {
           window.search_view.pending_nav = false;
@@ -1148,6 +1188,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       window.layout.status_bar_top_y = obj->rect.y;
     }
   }
+
+  draw_scrollbars_due(layout_result.count);
 
   // Propagate leaf rects up to split nodes for divider hit-testing
   window.dock.PropagateRects();
@@ -1726,10 +1768,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       bool on_editor = hover_editor
         && mx >= hover_editor->rect.x && mx <= hover_editor->rect.x + hover_editor->rect.w
         && my >= hover_editor->rect.y && my <= hover_editor->rect.y + hover_editor->rect.h
-        && !on_minimap;
+        && !on_minimap
+        && !hover_editor->vscrollbar.Contains(mx, my) && !hover_editor->hscrollbar.Contains(mx, my);
       bool on_terminal = this->layout.show_term
         && mx >= this->layout.terminal_left_x && mx <= this->layout.terminal_right_x
-        && my >= this->layout.terminal_edge_y && my <= this->layout.terminal_bottom_y;
+        && my >= this->layout.terminal_edge_y && my <= this->layout.terminal_bottom_y
+        && !(this->GetActiveTerminal() && this->GetActiveTerminal()->scrollbar.Contains(mx, my));
 
       bool on_fold_chevron = false;
       if (on_editor) {
@@ -1750,6 +1794,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       }
 
       auto dock_hit = this->dock.FindDividerAt(mx, my, DRAG_ZONE * this->pixel_ratio);
+      if (this->ScrollbarAt(mx, my)) {
+        on_sidebar_edge = on_terminal_edge = false;
+        dock_hit = {};
+      }
 
       if (wants_pointer || on_fold_chevron || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered) || (this->symbol_picker.open && this->symbol_picker.hovered)) {
         SDL_SetCursor(this->cursor_pointer);
@@ -1816,8 +1864,13 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       && my >= this->layout.status_bar_top_y - DRAG_ZONE
       && my <= this->layout.status_bar_top_y + DRAG_ZONE;
 
+    // A scrollbar by a panel's edge keeps the press; the edge can still be
+    // grabbed from its other side.
+    if (this->ScrollbarAt(mx, my)) {
+      on_sidebar_edge = on_terminal_edge = on_hidden_terminal_edge = false;
+    }
     auto dock_div = this->dock.FindDividerAt(mx, my, DRAG_ZONE * this->pixel_ratio);
-    if (dock_div) {
+    if (dock_div && !this->ScrollbarAt(mx, my)) {
       this->layout.dragging_dock_divider = true;
       this->layout.dock_drag_node_id = dock_div->node_id;
     } else if (on_sidebar_edge) {
@@ -2707,6 +2760,23 @@ void RedactorWindow::RefreshGitInfo(const std::string &repo_root, bool force, bo
       if (ed) ed->RefreshGitBaseline();
     }
   }
+}
+
+bool RedactorWindow::ScrollbarAt(F32 x, F32 y)
+{
+  for (auto &[hash, elem] : this->focus.elements) {
+    if (elem.scrollbar.Contains(x, y)) return true;
+  }
+  for (DockNode *leaf : this->dock.GetAllLeaves()) {
+    Editor *ed = this->app->editor_controller.GetEditorAt(leaf->editor_index);
+    if (!ed) continue;
+    if (ed->vscrollbar.Contains(x, y) || ed->hscrollbar.Contains(x, y)) return true;
+    if (ed->table_view && (ed->table_view->vscrollbar.Contains(x, y) || ed->table_view->hscrollbar.Contains(x, y))) return true;
+  }
+  if (this->layout.show_term && this->active_terminal_idx < this->terminals.size()) {
+    if (this->terminals[this->active_terminal_idx]->scrollbar.Contains(x, y)) return true;
+  }
+  return false;
 }
 
 TerminalUI* RedactorWindow::GetActiveTerminal()

@@ -3,6 +3,7 @@
 #include "Basics/Math.hpp"
 #include "Gfx/Graphics.hpp"
 #include "TextEngine/CsvIndex.hpp"
+#include "UI/Scrollbar.hpp"
 #include "UI/TextInput.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -36,6 +37,8 @@ struct TableView
   CsvIndex index;
   Vector2f scroll = {};        // pixels scrolled into the cells, never negative
   Rect viewport = {};          // the editor's rect at the last Draw
+  Scrollbar vscrollbar;        // over the cells, laid out as they're drawn
+  Scrollbar hscrollbar;
   F32 row_h = 24;
   F32 gutter_w = 40;           // the row-number column
   std::vector<F32> col_w;      // measured widths, grow only

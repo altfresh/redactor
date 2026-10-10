@@ -1,4 +1,6 @@
 #include "TerminalUI.hpp"
+#include <algorithm>
+#include <cmath>
 #include "UI/Theme.hpp"
 #include "Basics/Types.hpp"
 #include "Doctor/Doctor.hpp"
@@ -232,8 +234,38 @@ void TerminalUI::Restart()
   search_selected_match = -1;
 }
 
+// A press on the scrollbar, and the drag it starts. The scrollbar takes the
+// mouse even from a program that reads it, and before the press focuses the
+// terminal.
+auto TerminalUI::ScrollbarEvent(SDL_Event &event) -> bool
+{
+  auto scroll_to = [&](F32 offset) {
+    I64 scrollback = m_vt.scrollback.size();
+    scroll_offset = std::clamp<I64>(scrollback - (I64)std::lround(offset), 0, scrollback);
+  };
+  switch (event.type) {
+  case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+    F32 offset = 0;
+    if (event.button.button != SDL_BUTTON_LEFT || !this->scrollbar.Press(event.button.x, event.button.y, &offset)) return false;
+    scroll_to(offset);
+    return true;
+  }
+  case SDL_EVENT_MOUSE_MOTION:
+    if (!this->scrollbar.Dragging()) return false;
+    scroll_to(this->scrollbar.DragTo(event.motion.x, event.motion.y));
+    return true;
+  case SDL_EVENT_MOUSE_BUTTON_UP:
+    if (!this->scrollbar.Dragging()) return false;
+    this->scrollbar.Release();
+    return true;
+  default:
+    return false;
+  }
+}
+
 auto TerminalUI::Event(SDL_Event &event) -> bool
 {
+  if (this->ScrollbarEvent(event)) return true;
   if (!is_focused) {
     return false;
   }
@@ -701,26 +733,15 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     }
   }
 
-  // Draw scrollbar if there is scrollback
-  I64 total_lines = m_vt.scrollback.size() + m_vt.screen_size.y;
-  if (total_lines > m_vt.screen_size.y) {
-    float scroll_ratio = (float)m_vt.screen_size.y / (float)total_lines;
-    float handle_height = m_viewport.h * scroll_ratio;
-    if (handle_height < 10.0f) handle_height = 10.0f;
-    float max_scroll_offset = m_vt.scrollback.size();
-    float scroll_y = 0.0f;
-    if (max_scroll_offset > 0) {
-      float p = (max_scroll_offset - scroll_offset) / max_scroll_offset;
-      scroll_y = p * (m_viewport.h - handle_height);
-    }
-    Rect scroll_rect = {
-      m_viewport.x + m_viewport.w - 6,
-      m_viewport.y + scroll_y,
-      6,
-      handle_height
-    };
-    gfx.AddRect(Th(0x888888AA), scroll_rect); // Semi-transparent scrollbar handle
+  // The scrollbar, over the scrollback: its offset counts lines from the top.
+  I64 scrollback = m_vt.scrollback.size();
+  if (scrollback > 0) {
+    this->scrollbar.Place(m_viewport, ScrollAxis::VERTICAL, (F32)m_vt.screen_size.y, (F32)scrollback,
+                          (F32)(scrollback - scroll_offset));
+  } else {
+    this->scrollbar.Hide();
   }
+  this->scrollbar.Draw(gfx);
 
   // Process completed banner
   if (is_process_exited) {

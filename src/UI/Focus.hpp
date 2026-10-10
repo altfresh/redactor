@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/Math.hpp"
+#include "UI/Scrollbar.hpp"
 #include <unordered_map>
 
 enum class ScrollDirection
@@ -23,6 +24,13 @@ struct FocusElement
   ScrollDirection scroll_direction;
   // Keep `scroll` when the element goes (see FocusManager::kept_scroll).
   bool keep_scroll;
+  // When it was drawn this frame, among the others: what's drawn later is
+  // over it.
+  UZ order;
+  // A scrolling element's, laid out as it's drawn (over its children: its
+  // `order` is the last of theirs).
+  Scrollbar scrollbar;
+  UZ scrollbar_order;
 };
 
 struct FocusManager
@@ -41,6 +49,10 @@ struct FocusManager
   U64 pressed_element_hash;
   int click_count = 0;
   bool mouse_down = false;
+  // The element whose scrollbar is under the mouse (and nothing drawn over
+  // it), or is being dragged. Neither hovers anything else.
+  U64 scrollbar_hovered_hash = 0;
+  U64 scrollbar_dragged_hash = 0;
 
   static
   auto Create() -> FocusManager;
@@ -50,7 +62,7 @@ struct FocusManager
   void SetScrollDirection(U64 hash, ScrollDirection direction);
   void SetInteractive(U64 hash, bool interactive);
   void SetPointerCursor(U64 hash, bool pointer_cursor);
-  void AddElement(U64 hash, Rect rect, Rect clip_rect);
+  void AddElement(U64 hash, Rect rect, Rect clip_rect, UZ order = 0);
   void EventMouseMove(int x, int y);
   void EventMouseDown(int clicks);
   void EventMouseUp();

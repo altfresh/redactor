@@ -365,6 +365,9 @@ struct RedactorWindow
 
   // Helpers
   OutputSize GetOutputSize() const;
+  // Whether a scrollbar (the UI's, an editor's, a table's or the terminal's)
+  // is at (x, y), in pixels.
+  bool ScrollbarAt(F32 x, F32 y);
   void RefreshGitInfo(const std::string &repo_root, bool force = false, bool refresh_baselines = false);
 
   // Terminal management
