@@ -140,3 +140,76 @@ void test_table_view_scrolls_within_the_table()
   assert(f.tv().scroll.y == 0);
 }
 REGISTER_TEST(test_table_view_scrolls_within_the_table);
+
+void test_table_selection_mouse_and_keys()
+{
+  TableFixture f("a,b,c\n1,2,3\n4,5,6\n7,8,9\n");
+  TableView &tv = f.tv();
+  f.Click(f.CellCenter(1, 1));
+  assert(tv.active_row == 1 && tv.active_col == 1 && tv.sel_mode == TableView::SelMode::CELLS);
+  f.Click(f.CellCenter(2, 2), SDL_KMOD_SHIFT);
+  TableView::Sel s = tv.Selection();
+  assert(s.row0 == 1 && s.col0 == 1 && s.row1 == 2 && s.col1 == 2);
+
+  f.Key(SDLK_DOWN);
+  assert(tv.active_row == 3 && tv.active_col == 2);
+  s = tv.Selection();
+  assert(s.row0 == 3 && s.row1 == 3);                // moving collapses the selection
+  f.Key(SDLK_DOWN);
+  assert(tv.active_row == 3);                         // stays on the last row
+  f.Key(SDLK_LEFT, SDL_KMOD_SHIFT);
+  s = tv.Selection();
+  assert(s.col0 == 1 && s.col1 == 2);
+  f.Key(SDLK_TAB);
+  assert(tv.active_col == 2);
+  f.Key(SDLK_TAB, SDL_KMOD_SHIFT);
+  assert(tv.active_col == 1);
+  f.Key(SDLK_HOME, SDL_KMOD_CTRL);
+  assert(tv.active_row == 0 && tv.active_col == 0);
+
+  // Rows and columns from the strips.
+  f.Click({f.ed.rect.x + 2, f.CellCenter(2, 0).y});
+  assert(tv.sel_mode == TableView::SelMode::ROWS);
+  s = tv.Selection();
+  assert(s.row0 == 2 && s.row1 == 2 && s.col0 == 0 && s.col1 == 2);
+  f.Click({f.CellCenter(0, 1).x, f.ed.rect.y + 2});
+  assert(tv.sel_mode == TableView::SelMode::COLUMNS);
+  s = tv.Selection();
+  assert(s.col0 == 1 && s.col1 == 1 && s.row0 == 0 && s.row1 == 3);
+
+  // Dragging across cells selects a block.
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, f.CellCenter(0, 0));
+  f.Mouse(SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT, f.CellCenter(2, 1));
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, f.CellCenter(2, 1));
+  s = tv.Selection();
+  assert(s.row0 == 0 && s.col0 == 0 && s.row1 == 2 && s.col1 == 1);
+
+  f.Key(SDLK_A, SDL_KMOD_CTRL);
+  s = tv.Selection();
+  assert(s.row0 == 0 && s.col0 == 0 && s.row1 == 3 && s.col1 == 2);
+}
+REGISTER_TEST(test_table_selection_mouse_and_keys);
+
+void test_table_copy()
+{
+  TableFixture f("a,b,c\n1,\"x\"\"y\",3\n4,5,6\n");
+  TableView &tv = f.tv();
+  tv.Select(1, 0, false);
+  tv.Select(2, 1, true);
+  assert(tv.CopyText(f.ed) == "1\t\"x\"\"y\"\n4\t5");   // a quote in a value gets quoted
+  tv.SelectRows(2, false);
+  assert(tv.CopyText(f.ed) == "4\t5\t6");
+  tv.SelectColumns(2, false);
+  assert(tv.CopyText(f.ed) == "c\n3\n6");
+}
+REGISTER_TEST(test_table_copy);
+
+void test_table_toggle_off_puts_cursor_on_active_cell()
+{
+  TableFixture f("a,b\n1,\xC3\xA9x\n");
+  f.tv().Select(1, 1, false);
+  f.ed.ToggleTableView(f.res);
+  assert(!f.ed.table_view);
+  assert(f.ed.cursor_a.line == 1 && f.ed.cursor_a.column == 2);
+}
+REGISTER_TEST(test_table_toggle_off_puts_cursor_on_active_cell);

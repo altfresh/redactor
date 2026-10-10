@@ -37,7 +37,6 @@ struct TableView
   std::vector<F32> col_w;      // measured widths, grow only
   std::vector<F32> col_x;      // left edge of each column in the cells, plus the end
   std::vector<bool> row_measured;
-  bool panning = false;
 
   // Reads the editor's buffer: delimiter, index, first column widths.
   auto Open(Editor &editor, ResourcePack &res) -> void;
@@ -51,6 +50,29 @@ struct TableView
 
   auto FirstDataRow() const -> I32 { return 0; }
   auto ColWidth(I32 col) const -> F32;
+
+  enum class SelMode { CELLS, ROWS, COLUMNS };
+  enum class Drag { NONE, PAN, SELECT, RESIZE, MOVE_ROWS };
+  struct Sel { I32 row0, col0, row1, col1; };  // inclusive
+
+  SelMode sel_mode = SelMode::CELLS;
+  I32 active_row = 0, active_col = 0;  // where keys act; one end of the selection
+  I32 anchor_row = 0, anchor_col = 0;  // the other end
+  Drag drag = Drag::NONE;
+
+  auto Selection() const -> Sel;
+  auto Select(I32 row, I32 col, bool extend) -> void;
+  auto SelectRows(I32 row, bool extend) -> void;
+  auto SelectColumns(I32 col, bool extend) -> void;
+  auto SelectAll() -> void;
+  auto MoveActive(I32 drow, I32 dcol, bool extend) -> void;
+  auto EnsureVisible(I32 row, I32 col) -> void;
+  auto CopyText(Editor &editor) -> std::string;
+  // The text position of the active cell, for switching back to the text.
+  auto ActiveCellCursor(Editor &editor) -> BufferCurs;
+  auto IsHidden(I32 /*col*/) const -> bool { return false; }
+  auto LastRow() const -> I32 { return std::max(this->index.RowCount() - 1, 0); }
+  auto LastCol() const -> I32 { return std::max(this->index.ColCount() - 1, 0); }
 
 private:
   auto Measure(Editor &editor, ResourcePack &res, I32 row) -> void;
