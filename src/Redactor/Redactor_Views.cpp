@@ -263,6 +263,15 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             window.file_tree_drag.drop_target = root;
           }
         }
+        // Same for a right-click there: the root's menu (Create File, Paste).
+        if (window.context_menu.open && window.context_menu.zone == RedactorWindow::ContextZone::NONE) {
+          FocusElement *fe = window.focus.Get(ui.current->hash);
+          SDL_FPoint cp = {window.context_menu.pos.x, window.context_menu.pos.y};
+          if (fe && SDL_PointInRectFloat(&cp, &fe->rect)) {
+            window.context_menu.zone = RedactorWindow::ContextZone::FILE_TREE;
+            window.context_menu.target_path = window.file_tree->GetRoot()->path.string();
+          }
+        }
       ui.End();
     } else {
       ui.BeginRow();
