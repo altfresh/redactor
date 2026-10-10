@@ -852,13 +852,13 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
           ui.SetPadding(2, 2);
-          ui.SetPointerCursor();
-          if (ui.IsHovered()) ui.SetColor(0x2E3440FF);
 
           // Chevron expand/collapse button
           std::string chev_id = "chev_" + table.name;
           std::string chev_text = table.expanded ? "v " : "> ";
           ui.SetID(chev_id.c_str());
+          ui.SetPointerCursor();
+          if (ui.IsHovered()) ui.SetColor(0x2E3440FF);
           if (ui.IsClicked()) {
             table.expanded = !table.expanded;
           }

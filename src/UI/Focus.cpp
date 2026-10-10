@@ -35,6 +35,11 @@ void FocusManager::Clear()
 
 auto FocusManager::GetOrCreate(U64 hash) -> FocusElement&
 {
+  if (hash == 0) {
+    this->untracked = {};
+    return this->untracked;
+  }
+
   auto it = elements.find(hash);
   if (it != elements.end()) {
     return it->second;

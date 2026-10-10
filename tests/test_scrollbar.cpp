@@ -118,6 +118,28 @@ void test_scrollbar_focus_routing()
   assert(focus.hovered_element_hash == POPUP);
 }
 
+// An element without an ID has hash 0. Calls on it (here SetPointerCursor
+// before SetID, as the SQLite table rows did) must not register a "0" element:
+// Get(0), with no scrollbar dragged, found it, and every mouse move after that
+// was taken for a drag, so nothing could be hovered or clicked.
+void test_focus_ignores_untracked_hash()
+{
+  ScrollbarSetFrame(1.0f, 0xFFFFFF22, 0xFFFFFF66, {-1, -1});
+  FocusManager focus = FocusManager::Create();
+  const U64 BUTTON = 7;
+  focus.SetPointerCursor(0, true);
+  focus.SetInteractive(0, true);
+  focus.SetScrollDirection(0, ScrollDirection::VERTICAL);
+  focus.AddElement(BUTTON, {0, 0, 100, 30}, {0, 0, 10000, 10000}, 1);
+  assert(focus.Get(0) == nullptr);
+
+  focus.EventMouseMove(50, 15);
+  assert(focus.hovered_element_hash == BUTTON);
+  focus.EventMouseDown(1);
+  assert(focus.clicked_element_hash == BUTTON);
+}
+
 REGISTER_TEST(test_scrollbar_geometry);
 REGISTER_TEST(test_scrollbar_press_and_drag);
 REGISTER_TEST(test_scrollbar_focus_routing);
+REGISTER_TEST(test_focus_ignores_untracked_hash);
