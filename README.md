@@ -51,6 +51,25 @@ firefox redactor.html
 
 ## Documentation
 
-- 🔌 [**Umka Plugin API Reference**](docs/UMKA_PLUGIN_API.md): Guide on authoring custom commands in Umka, a real embedded scripting language.
-- 🎨 [**Design System & UI Component Library**](design/README.md): Design tokens, SVG vector assets, and setup guide for Figma & Penpot.
+Our documentation is organized by target audience in the `docs/` folder:
+
+### 📖 User Guide
+- [Features](docs/user/features.md)
+
+### 🔌 Plugins & Extensions
+- [Umka Plugin API Reference](docs/plugins/umka-api.md)
+- [Tutorial: Writing your first Plugin](docs/plugins/tutorial.md)
+
+### 🛠️ Core Development (Contributors)
+- [Contributing Guide](docs/dev/contributing.md)
+- [Architecture](docs/dev/architecture.md)
+- [Memory Management](docs/dev/memory.md)
+- [Design System & UI Component Library](docs/dev/design-system.md)
+- [Public & Private API Design](docs/dev/public-private.md)
+
+### 📋 Internal & Planning
+- [Project Status & Readiness](docs/internal/status.md)
+- [Server PRD](docs/internal/server-prd.md)
+- [Terminal PRD](docs/internal/terminal-prd.md)
+- [Research Findings](docs/internal/findings.md)
 
