@@ -18,8 +18,8 @@ Make the table view a real way to work with CSV files: header row, hiding column
 ## Decisions
 
 1. **The text buffer is the source of truth.** Table actions become ordinary text edits, applied as one undo step each. Undo/redo, dirty state, saving, crash recovery, LSP and split panes keep working because they only see text.
-2. **Untouched text is preserved exactly.** An action rewrites only the cells or rows it changes. A value is quoted only if it needs quoting. New rows use the file's line ending.
-3. **CSV is parsed per RFC 4180:** quoted fields, `""` inside quotes, line breaks inside quotes, `\r\n`. The delimiter is detected: `,`, `\t` (also from a `.tsv` extension) or `;`.
+2. **Untouched text is preserved exactly.** An action rewrites only the cells or rows it changes. A value is quoted only if it needs quoting.
+3. **CSV is parsed per RFC 4180:** quoted fields, `""` inside quotes, line breaks inside quotes. The delimiter is detected: `,`, `\t` (also from a `.tsv` extension) or `;`. Line endings need nothing new: the editor already keeps only `\n` in the buffer and converts `\r\n` when it reads and writes the file (`DocConv`), so new rows get the file's line ending on save.
 4. **Performance target:** a 1M-row / 100 MB file opens in table view in about 1 s (Release build) and scrolls at frame rate. Only visible rows are parsed, measured and drawn.
 5. **View settings are remembered per file** (header on/off, hidden columns, column widths) in the project's session store. Nothing is written to the CSV.
 6. **Selection actions:** copy (tab-separated), delete rows/columns (plus insert), clear cells, paste a block, hide columns.
@@ -32,17 +32,18 @@ Make the table view a real way to work with CSV files: header row, hiding column
 
 Pure functions over text. No buffer, no UI.
 
-- `DetectDialect(std::string_view sample, std::string_view filename) -> CsvDialect`: the delimiter and the most common line ending in the sample.
-- `ParseRow(std::string_view text, const CsvDialect &) -> CsvRow`: the row's cell values, each cell's byte range in `text`, and whether the row ends inside an open quote.
-- `QuoteCell(std::string_view value, const CsvDialect &) -> std::string`: quotes and escapes only when the value contains the delimiter, a quote, `\r` or `\n`.
+- `CsvDetectDelimiter(std::string_view sample, std::string_view filename) -> char`: `\t` for `.tsv`, otherwise whichever of `,` `\t` `;` appears most in the first line outside quotes (`,` when none do).
+- `CsvParseRow(std::string_view text, char delimiter) -> CsvRow`: the row's cell values, each cell's byte range in `text`, and whether the row ends inside an open quote.
+- `CsvQuote(std::string_view value, char delimiter) -> std::string`: quotes and escapes only when the value contains the delimiter, a quote, `\r` or `\n`.
+- `CsvScanLine(std::string_view line, char delimiter, bool in_quote) -> CsvLineScan`: whether a line leaves a quoted field open, and how many delimiters it has outside quotes. The index is built from this.
 
-`ParseCsv` and `StringTable` are removed; the table view and SQL results were their only users.
+`ParseCsv` is removed; the table view was its only user. `StringTable` stays, since `MdTableParser` uses it. `SqliteView` quotes its result CSV with `CsvQuote` instead of its own copy of that logic.
 
 ### `CsvIndex` (new)
 
 The table, as read from an editor's `Buffer`.
 
-- A row always starts at the beginning of a buffer line, so the index is "row *i* starts at line *L*". It's built in one pass that tracks quote state. If the file has no line breaks inside quotes, row *i* is line *i* and the index stores no table.
+- A row always starts at the beginning of a buffer line, so the index is "row *i* starts at line *L*" plus each row's cell count (8 bytes per row). It's built in one pass that tracks quote state.
 - It answers row count, column count (the longest row), a cell's value, and a cell's buffer range.
 - Cells are parsed only for rows being used, through a cache of a few hundred recently parsed rows.
 - It's keyed on `Buffer::revision` and re-syncs when used after the text changed (see Data flow).
@@ -154,7 +155,7 @@ In the cell editor: Enter commits and moves down, Tab commits and moves right, E
 
 ### Right-click menu
 
-Added to the editor's menu (`PutEditorContextMenu`) when the table view is on, using `TableView::HitTest`:
+Replaces the editor's menu (`PutEditorContextMenu`) when the table view is on. `TargetEditorAt` currently skips table editors, so right-clicking a table opens no menu; it changes to make the pane active and open the menu without moving the text cursor.
 
 - Copy, Paste, Clear
 - Insert row above / below, Delete rows
@@ -174,21 +175,21 @@ The text cursor goes to the start of the active cell.
 - **Unclosed quote:** the rest of the file is that one cell. A bar at the top of the table says "Unclosed quote at line N". Editing still works.
 - **Short rows:** missing cells are drawn dimmed. Setting one appends the delimiters needed.
 - **Long rows:** widen the table (the column count is the longest row's).
-- **Mixed line endings:** new rows use the most common one.
+- **Mixed line endings:** handled by the editor's existing conversion; nothing table-specific.
 - **Paste beyond the edges:** grows the table.
 
 ## Performance
 
 - Opening: one pass over the lines. Target about 1 s for 1M rows / 100 MB in Release. The editor's own file load runs before the table view exists. It will be measured; if it's the bottleneck, that's reported rather than silently pulled into scope.
 - Drawing: visible rows only, via the parsed-row cache.
-- Memory: the row-start table exists only for files with line breaks inside quotes.
+- Memory: 8 bytes per row for the index (first line and cell count), about 8 MB for 1M rows.
 - Undo: a large action's undo step holds the replaced span, up to the size of the file. Accepted.
 
 ## Testing
 
-- **`Csv`:** dialect detection; quotes, `""`, line breaks in quotes, `\r\n`, empty fields, a trailing delimiter; quoting only when needed; parse then quote reproduces the input.
+- **`Csv`:** delimiter detection; quotes, `""`, line breaks in quotes, empty fields, a trailing delimiter; quoting only when needed; parse then quote reproduces the input.
 - **`CsvIndex`:** after random sequences of edits, the incrementally synced index equals a fresh full scan; files with multi-line fields; an unclosed quote.
-- **`CsvEdits`:** for every action, input text + action → exact expected text, covering byte-for-byte preservation of untouched text, quoting only where needed, a last line without a newline, and `\r\n` files. Undo restores the original exactly. The single-replacement path for large actions gives the same text as one edit per row.
+- **`CsvEdits`:** for every action, input text + action → exact expected text, covering byte-for-byte preservation of untouched text, quoting only where needed, and a last line with and without a final line break. Undo restores the original exactly. The single-replacement path for large actions gives the same text as one edit per row.
 - **`TableView`:** selection, keyboard handling and the cell editor, by feeding SDL events to an `Editor` as `tests/test_vim_keys.cpp` does.
 - **Performance:** a generated 1M-row file; prints the open and post-edit sync times, with a generous limit.
 - **In the app** (Xvfb, scratch HOME): row drag, resizing, cell editing, the right-click menu, and settings surviving a reopen.
