@@ -8,6 +8,7 @@
 #include "Redactor/Config.hpp"
 #include "Redactor/FileIcons.hpp"
 #include "Redactor/FileTree.hpp"
+#include "Basics/FileWatcher.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "LSP/JsonReader.hpp"
 #include "Structures/StringTable.hpp"
@@ -184,22 +185,23 @@ void test_treeview_drag_and_drop()
   std::string src_file = (temp_dir / "folder_a" / "item.txt").string();
   std::string dst_dir = (temp_dir / "folder_b").string();
 
-  bool moved = tree.MovePath(src_file, dst_dir);
-  assert(moved);
+  FileTree::OpResult moved = FileTree::Move(src_file, dst_dir);
+  assert(moved.error.empty());
+  assert(moved.path == (temp_dir / "folder_b" / "item.txt").string());
   assert(std::filesystem::exists(temp_dir / "folder_b" / "item.txt"));
   assert(!std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
 
   // Out of a folder to the project root, and back in
   std::string root = temp_dir.string();
-  assert(tree.MovePath((temp_dir / "folder_b" / "item.txt").string(), root));
+  assert(FileTree::Move((temp_dir / "folder_b" / "item.txt").string(), root).error.empty());
   assert(std::filesystem::exists(temp_dir / "item.txt"));
-  assert(tree.MovePath((temp_dir / "item.txt").string(), (temp_dir / "folder_a").string()));
+  assert(FileTree::Move((temp_dir / "item.txt").string(), (temp_dir / "folder_a").string()).error.empty());
   assert(std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
 
   // A folder moves with its contents
   std::filesystem::create_directories(temp_dir / "folder_a" / "sub");
   std::ofstream(temp_dir / "folder_a" / "sub" / "deep.txt") << "deep";
-  assert(tree.MovePath((temp_dir / "folder_a" / "sub").string(), (temp_dir / "folder_b").string()));
+  assert(FileTree::Move((temp_dir / "folder_a" / "sub").string(), (temp_dir / "folder_b").string()).error.empty());
   assert(std::filesystem::exists(temp_dir / "folder_b" / "sub" / "deep.txt"));
 
   // Refused: already there, a folder into itself or its own subfolder,
@@ -210,7 +212,7 @@ void test_treeview_drag_and_drop()
   assert(!FileTree::CanMove((temp_dir / "folder_b").string(), (temp_dir / "folder_b").string()));
   assert(!FileTree::CanMove((temp_dir / "folder_b").string(), (temp_dir / "folder_b" / "sub").string()));
   std::ofstream(temp_dir / "folder_b" / "item.txt") << "other";
-  assert(!tree.MovePath(item, (temp_dir / "folder_b").string()));
+  assert(!FileTree::Move(item, (temp_dir / "folder_b").string()).error.empty());
   assert(std::filesystem::exists(temp_dir / "folder_a" / "item.txt"));
   assert(FS::ReadRawFileString((temp_dir / "folder_b" / "item.txt").string()) == "other");
   assert(!FileTree::CanMove(item, (temp_dir / "folder_b" / "item.txt").string()));
@@ -221,6 +223,141 @@ void test_treeview_drag_and_drop()
   std::filesystem::remove_all(temp_dir);
 }
 REGISTER_TEST(test_treeview_drag_and_drop);
+
+// Create, rename, copy and remove from the tree's context menu: each refuses
+// to replace what's there, and leaves the disk alone when it fails.
+void test_file_tree_file_ops()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor file ops";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "sub" / "deep");
+  std::ofstream(dir / "a.txt") << "keep me";
+  std::ofstream(dir / "sub" / "deep" / "d.txt") << "deep";
+
+  // Where new things go: a folder itself, or a file's folder.
+  assert(FileTree::TargetDir((dir / "sub").string()) == (dir / "sub").string());
+  assert(FileTree::TargetDir((dir / "sub" / "").string()) == (dir / "sub").string());
+  assert(FileTree::TargetDir((dir / "a.txt").string()) == dir.string());
+
+  // New file: made empty, but never over an existing one.
+  FileTree::OpResult made = FileTree::NewFile(dir.string(), "b.txt");
+  assert(made.error.empty() && made.path == (dir / "b.txt").string());
+  assert(FS::ReadRawFileString(made.path) == "");
+  assert(!FileTree::NewFile(dir.string(), "a.txt").error.empty());
+  assert(FS::ReadRawFileString((dir / "a.txt").string()) == "keep me");
+  for (const char *bad : {"", ".", "..", "sub/x.txt"}) {
+    assert(!FileTree::NewFile(dir.string(), bad).error.empty());
+  }
+  assert(!fs::exists(dir / "sub" / "x.txt"));
+
+  // Rename: unchanged is fine, a taken name or a path isn't.
+  FileTree::OpResult same = FileTree::Rename((dir / "b.txt").string(), "b.txt");
+  assert(same.error.empty() && same.path == (dir / "b.txt").string());
+  assert(!FileTree::Rename((dir / "b.txt").string(), "a.txt").error.empty());
+  assert(FS::ReadRawFileString((dir / "a.txt").string()) == "keep me");
+  assert(!FileTree::Rename((dir / "b.txt").string(), "../b.txt").error.empty());
+  FileTree::OpResult renamed = FileTree::Rename((dir / "b.txt").string(), "c.txt");
+  assert(renamed.error.empty() && renamed.path == (dir / "c.txt").string());
+  assert(fs::exists(dir / "c.txt") && !fs::exists(dir / "b.txt"));
+
+  // Copy: a folder with everything in it, but not into itself, and not over
+  // something of the same name.
+  FileTree::OpResult copied = FileTree::Copy((dir / "sub").string(), (dir / "c_dir").string());
+  assert(!copied.error.empty());  // not a folder yet
+  fs::create_directories(dir / "c_dir");
+  copied = FileTree::Copy((dir / "sub").string(), (dir / "c_dir").string());
+  assert(copied.error.empty() && copied.path == (dir / "c_dir" / "sub").string());
+  assert(FS::ReadRawFileString((dir / "c_dir" / "sub" / "deep" / "d.txt").string()) == "deep");
+  assert(!FileTree::Copy((dir / "sub").string(), (dir / "sub").string()).error.empty());
+  assert(!FileTree::Copy((dir / "sub").string(), (dir / "sub" / "deep").string()).error.empty());
+  assert(!fs::exists(dir / "sub" / "sub") && !fs::exists(dir / "sub" / "deep" / "sub"));
+  assert(!FileTree::Copy((dir / "a.txt").string(), dir.string()).error.empty());
+  assert(!FileTree::Copy((dir / "gone.txt").string(), (dir / "sub").string()).error.empty());
+
+  // Remove: a folder and its contents.
+  assert(FileTree::Remove((dir / "c_dir").string()).error.empty());
+  assert(!fs::exists(dir / "c_dir"));
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_file_tree_file_ops);
+
+// Folders first, then by name ignoring case.
+void test_file_tree_order()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor tree order";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "zeta");
+  fs::create_directories(dir / "Alpha");
+  for (const char *name : {"b.txt", "A.txt", "c.txt", "a.txt"}) {
+    std::ofstream(dir / name) << "";
+  }
+
+  FileTree tree(dir.string());
+  std::vector<std::string> names;
+  for (FileTree::Node *n = tree.GetChild(*tree.GetRoot()); n; n = tree.GetSibling(*n)) {
+    names.push_back(n->path.filename().string());
+  }
+  assert((names == std::vector<std::string>{"Alpha", "zeta", "A.txt", "a.txt", "b.txt", "c.txt"}));
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_file_tree_order);
+
+// Names coming and going in watched folders are reported, at most once per
+// MIN_INTERVAL_MS; contents changing and unwatched subfolders aren't.
+void test_file_watcher()
+{
+  FileWatcher watcher;
+  if (!watcher.Available()) {
+    printf("  (skipping: no file watcher on this platform)\n");
+    return;
+  }
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor file watcher";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "sub" / "unwatched");
+  std::ofstream(dir / "a.txt") << "a";
+  watcher.SetDirs({dir.string(), (dir / "sub").string()});
+
+  U64 now = 1000;
+  assert(!watcher.Poll(now));
+
+  std::ofstream(dir / "b.txt") << "b";
+  assert(watcher.Poll(now));
+  assert(!watcher.Poll(now));
+
+  // Another change right away waits out the interval.
+  fs::rename(dir / "b.txt", dir / "sub" / "b.txt");
+  assert(!watcher.Poll(now + 10));
+  assert(watcher.Poll(now + FileWatcher::MIN_INTERVAL_MS));
+  now += FileWatcher::MIN_INTERVAL_MS * 2;
+
+  // Writing to a file that's there isn't a change to the tree.
+  std::ofstream(dir / "a.txt", std::ios::app) << "more";
+  assert(!watcher.Poll(now));
+
+  // SQLite's per-transaction files come and go without a change.
+  std::ofstream(dir / "x.db-journal") << "j";
+  fs::remove(dir / "x.db-journal");
+  assert(!watcher.Poll(now));
+
+  // Only the folders given are watched.
+  std::ofstream(dir / "sub" / "unwatched" / "x.txt") << "x";
+  assert(!watcher.Poll(now));
+
+  // Removing a folder from the set stops it being watched.
+  watcher.SetDirs({dir.string()});
+  fs::remove(dir / "sub" / "b.txt");
+  assert(!watcher.Poll(now));
+  fs::remove(dir / "a.txt");
+  assert(watcher.Poll(now));
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_file_watcher);
 
 void test_json_writer_and_reader()
 {

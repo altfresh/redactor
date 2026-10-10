@@ -288,7 +288,8 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
       }
       std::string name(key, key_len);
       auto it = std::find_if(into.lsp.begin(), into.lsp.end(), [&](const LspServerConfig &s) { return s.name == name; });
-      LspServerConfig &server = it != into.lsp.end() ? *it : into.lsp.emplace_back(LspServerConfig{.name = name});
+      LspServerConfig &server = it != into.lsp.end() ? *it : into.lsp.emplace_back();
+      server.name = name;
       for (auto [field, out] : {std::pair{"command", &server.command}, std::pair{"extensions", &server.extensions},
                                 std::pair{"root_markers", &server.root_markers}}) {
         if (_LoadStrings(table, field, *out, field)) {

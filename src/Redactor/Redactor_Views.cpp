@@ -263,6 +263,15 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             window.file_tree_drag.drop_target = root;
           }
         }
+        // Same for a right-click there: the root's menu (Create File, Paste).
+        if (window.context_menu.open && window.context_menu.zone == RedactorWindow::ContextZone::NONE) {
+          FocusElement *fe = window.focus.Get(ui.current->hash);
+          SDL_FPoint cp = {window.context_menu.pos.x, window.context_menu.pos.y};
+          if (fe && SDL_PointInRectFloat(&cp, &fe->rect)) {
+            window.context_menu.zone = RedactorWindow::ContextZone::FILE_TREE;
+            window.context_menu.target_path = window.file_tree->GetRoot()->path.string();
+          }
+        }
       ui.End();
     } else {
       ui.BeginRow();
@@ -1987,19 +1996,12 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
           }
           if (!window.file_ops.clipboard_path.empty()) {
             if (context_menu.AddButton("Paste")) {
-              std::string target_dir = window.context_menu.target_path;
-              if (!FS::IsDir(target_dir)) {
-                target_dir = std::filesystem::path(target_dir).parent_path().string();
+              std::string target_dir = FileTree::TargetDir(window.context_menu.target_path);
+              FileTree::OpResult copied = FileTree::Copy(window.file_ops.clipboard_path, target_dir);
+              if (!copied.error.empty()) {
+                window.error_view.Error("Paste failed", copied.error);
               }
-              std::string filename = FS::GetFileName(window.file_ops.clipboard_path);
-              std::string dest = target_dir + "/" + filename;
-              if (!std::filesystem::exists(dest)) {
-                std::error_code ec;
-                std::filesystem::copy(window.file_ops.clipboard_path, dest, ec);
-                if (window.file_tree.has_value()) {
-                  window.file_tree->Refresh();
-                }
-              }
+              window.app->FilesChanged();
             }
           }
           if (!is_root) {
@@ -2017,11 +2019,7 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
           }
           if (context_menu.AddButton("Create File")) {
             window.file_ops.create_open = true;
-            std::string target_dir = window.context_menu.target_path;
-            if (!FS::IsDir(target_dir)) {
-              target_dir = std::filesystem::path(target_dir).parent_path().string();
-            }
-            window.file_ops.create_target_dir = target_dir;
+            window.file_ops.create_target_dir = FileTree::TargetDir(window.context_menu.target_path);
             window.file_ops.create_input.buf.clear(); window.file_ops.create_input.cursor = 0;
             window.file_ops.create_input.focused = true;
           }
@@ -2120,9 +2118,11 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
       }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel)) {
       case 0:
         {
-          std::error_code ec;
-          std::filesystem::remove_all(window.file_ops.remove_target, ec);
-          if (window.file_tree.has_value()) window.file_tree->Refresh();
+          FileTree::OpResult removed = FileTree::Remove(window.file_ops.remove_target);
+          if (!removed.error.empty()) {
+            window.error_view.Error("Delete failed", removed.error);
+          }
+          window.app->FilesChanged();
           window.file_ops.remove_open = false;
           window.popup_nav.selected = 1;
         }

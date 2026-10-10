@@ -298,6 +298,18 @@ void TryOpenNewBuffer(RedactorWindow &window, std::string_view initial_content)
   }
 }
 
+// After the file tree was (re)read: watch the folders it now has.
+static void WatchFileTree(RedactorWindow &window)
+{
+  std::vector<std::string> dirs;
+  if (window.file_tree.has_value()) {
+    for (const FileTree::Node &node : window.file_tree->nodes) {
+      if (node.is_directory) dirs.push_back(node.path.string());
+    }
+  }
+  window.file_watcher.SetDirs(dirs);
+}
+
 static void FlushOpenFileQueue(RedactorWindow &window)
 {
   MsgQue::Packet msg;
@@ -306,6 +318,7 @@ static void FlushOpenFileQueue(RedactorWindow &window)
     if (FS::IsDir(std::string(fname))) {
       Doctor::LogInfo("Root dir: %s\n", fname.data());
       window.file_tree = FileTree(std::string(fname), window.app->config.editor.file_exclude);
+      WatchFileTree(window);
       window.app->crash_recovery.Init(std::string(fname));
       window.app->editor_controller.crash_recovery = &window.app->crash_recovery;
       window.app->dap.cpp_debug_target = window.app->crash_recovery.GetSessionState("dap.cpp_target").value_or("");
@@ -1461,13 +1474,13 @@ static void RetargetEditors(RedactorApp &app, const std::string &from, const std
 static void MoveFileTreeItem(RedactorWindow &window, const std::string &src, const std::string &dst_dir)
 {
   if (!window.file_tree.has_value()) return;
-  if (!window.file_tree->MovePath(src, dst_dir)) {
-    window.error_view.Error("Move failed", "Couldn't move " + FS::GetFileName(src) + " to " + dst_dir);
+  FileTree::OpResult moved = FileTree::Move(src, dst_dir);
+  if (!moved.error.empty()) {
+    window.error_view.Error("Move failed", moved.error);
     return;
   }
-  std::error_code ec;
-  std::string name = std::filesystem::absolute(src, ec).lexically_normal().filename().string();
-  RetargetEditors(*window.app, src, (std::filesystem::path(dst_dir) / name).string());
+  RetargetEditors(*window.app, src, moved.path);
+  window.app->FilesChanged();
 }
 
 // A right-click in a pane's text area: that pane becomes the active one, and
@@ -1499,6 +1512,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 {
   // Scale mouse coordinates from window-logical to pixel space for HiDPI
   ScaleMouseEventToPixels(event, this->pixel_ratio);
+
+  // Without a file watcher, coming back to the window is when files changed
+  // elsewhere (a terminal, another program) show up in the tree.
+  if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !this->file_watcher.Available()) {
+    this->app->FilesChanged();
+  }
 
   // Terminal mode: keys go to the shell, not to the editor's shortcuts
   // (Ctrl+W, Ctrl+S, F5... mean something to the programs running there).
@@ -1819,7 +1838,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       // persisted. Copy the file into the open project (the IndexedDB-backed
       // /workspace, see misc/shell_web.html) so edits survive a reload.
       std::string dropped = ImportDroppedFile(GetProjectRoot(*this), event.drop.data);
-      if (this->file_tree.has_value()) this->file_tree->Refresh();
+      this->app->FilesChanged();
       OpenFile(*this, dropped);
 #else
       OpenFile(*this, event.drop.data);
@@ -2394,9 +2413,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 void RedactorWindow::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
 {
   this->app->editor_controller.ApplyWorkspaceEdit(ws_edit);
-  if (this->file_tree.has_value()) {
-    this->file_tree->Refresh();
-  }
+  this->app->FilesChanged();
 }
 
 void RedactorWindow::ApplyCodeAction(const LspCodeAction &action)
@@ -2446,6 +2463,15 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->job_pool.ProcessMainThreadCallbacks();
   this->app->dap.Update();
   FlushOpenFileQueue(*this);
+  // Files made, moved or removed outside the editor: a terminal, an agent, git.
+  if (this->file_watcher.Poll(SDL_GetTicks())) {
+    this->app->FilesChanged();
+  }
+  if (this->file_tree.has_value() && this->file_tree_generation != this->app->files_generation) {
+    this->file_tree->Refresh();
+    WatchFileTree(*this);
+  }
+  this->file_tree_generation = this->app->files_generation;
   this->app->lsp_service->Update();
   this->UpdateSymbolPicker();
 
@@ -3306,23 +3332,13 @@ bool RedactorWindow::HandleFileRenameEvent(SDL_Event &event)
         return true;
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (!this->file_ops.rename_input.buf.empty()) {
-          std::string dir = std::filesystem::path(this->file_ops.rename_target).parent_path().string();
-          std::string new_path = dir + "/" + this->file_ops.rename_input.buf;
-          std::error_code ec;
-          if (new_path == this->file_ops.rename_target) {
-            // unchanged
-          } else if (std::filesystem::exists(new_path, ec)) {
-            // rename() would silently replace it
-            this->error_view.Error("Rename failed", this->file_ops.rename_input.buf + " already exists");
+          FileTree::OpResult renamed = FileTree::Rename(this->file_ops.rename_target, this->file_ops.rename_input.buf);
+          if (!renamed.error.empty()) {
+            this->error_view.Error("Rename failed", renamed.error);
           } else {
-            std::filesystem::rename(this->file_ops.rename_target, new_path, ec);
-            if (ec) {
-              this->error_view.Error("Rename failed", ec.message());
-            } else {
-              RetargetEditors(*this->app, this->file_ops.rename_target, new_path);
-            }
+            RetargetEditors(*this->app, this->file_ops.rename_target, renamed.path);
           }
-          if (this->file_tree.has_value()) this->file_tree->Refresh();
+          this->app->FilesChanged();
         }
         this->file_ops.rename_open = false;
         return true;
@@ -3345,13 +3361,13 @@ bool RedactorWindow::HandleFileCreateEvent(SDL_Event &event)
         return true;
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (!this->file_ops.create_input.buf.empty()) {
-          std::string new_path = this->file_ops.create_target_dir + "/" + this->file_ops.create_input.buf;
-          if (FS::WriteRawFile(new_path, {})) {
-            OpenFile(*this, new_path);
+          FileTree::OpResult created = FileTree::NewFile(this->file_ops.create_target_dir, this->file_ops.create_input.buf);
+          if (!created.error.empty()) {
+            this->error_view.Error("File creation failed", created.error);
           } else {
-            this->error_view.Error("File creation failed", "Could not create " + new_path);
+            OpenFile(*this, created.path);
           }
-          if (this->file_tree.has_value()) this->file_tree->Refresh();
+          this->app->FilesChanged();
         }
         this->file_ops.create_open = false;
         return true;

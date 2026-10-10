@@ -7,3 +7,4 @@
 #include "CmdBuf.cpp"
 #include "AsyncJobPool.cpp"
 #include "StringSearch.cpp"
+#include "FileWatcher.cpp"

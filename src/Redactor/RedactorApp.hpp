@@ -86,6 +86,10 @@ struct RedactorApp
   // Plugin hot-reload polling (global) — see ExtHost::PollForChanges
   Uint64 last_plugin_poll_time = 0;
 
+  // Bumped by FilesChanged(); a window whose file tree was read at an older
+  // one re-reads it at its next frame.
+  U64 files_generation = 0;
+
   // Constructor
   RedactorApp(std::span<char*> args);
   ~RedactorApp();
@@ -101,6 +105,9 @@ struct RedactorApp
   auto FontFamilies() -> const std::vector<FontFamily> *;
   // After config.font_ui or font_code changed: opens them in every window.
   void ApplyFonts();
+  // Files or folders were made, moved or removed on disk: every window's file
+  // tree re-reads its folder, once, at its next frame.
+  void FilesChanged() { this->files_generation++; }
   // Writes the settings changed from the defaults to the user's config file.
   void SaveConfig();
   // The user's config file for editing by hand; made if it isn't there yet.

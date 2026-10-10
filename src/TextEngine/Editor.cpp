@@ -703,10 +703,12 @@ bool Editor::Save()
   if (this->file_target.is_file) {
     std::string buf = buffer.GetRange(buffer.GetWholeRange());
     std::string buf_conv = DocConvToStr(buf, DocConvDir::WRITE, this->doc_info);
+    bool existed = FS::GetFileModTime(this->file_target.filename).has_value();
     if (!FS::WriteRawFile(this->file_target.filename, {(U8*)buf_conv.data(), buf_conv.size()})) {
       return false;
     }
     this->is_dirty = false;
+    this->created_file |= !existed;
     if (LspClient *lsp_client = this->GetLSP()) {
       lsp_client->SendSaveFile({.path = this->file_target.filename, .file = buf});
     }

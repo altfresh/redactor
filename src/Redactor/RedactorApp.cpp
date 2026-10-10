@@ -96,9 +96,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Edits servers make when running a command (a code action's).
   this->lsp_service->apply_edit = [this](const LspWorkspaceEdit &edit) {
     bool applied = this->editor_controller.ApplyWorkspaceEdit(edit);
-    for (auto &window : this->windows) {
-      if (window->file_tree.has_value()) window->file_tree->Refresh();
-    }
+    this->FilesChanged();
     return applied;
   };
 
