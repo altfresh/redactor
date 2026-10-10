@@ -490,11 +490,12 @@ void test_critical_fixes()
     Rune r4i = Utf8::Next(sv4i);
     assert(r4i == 0xFFFD);
 
-    // Byte classified as cl=0 (invalid lead byte 0x80-0xBF range)
+    // A stray continuation byte (0x80-0xBF) is a glyph of its own, read as
+    // U+FFFD; returning 0 without moving hung callers that loop until empty (#235).
     const char invalid_lead[] = {(char)0x80, 0};
     std::string_view sv_lead(invalid_lead, 1);
     Rune r_lead = Utf8::Next(sv_lead);
-    assert(r_lead == 0); // cl=0 returns 0
+    assert(r_lead == 0xFFFD && sv_lead.empty());
   }
 
   // 3. CmdBuf bounds validation: oversized size field triggers exception

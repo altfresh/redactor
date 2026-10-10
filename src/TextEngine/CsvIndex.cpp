@@ -1,5 +1,6 @@
 #include "CsvIndex.hpp"
 #include <algorithm>
+#include "Basics/Utf8.hpp"
 
 void CsvIndex::Sync(Buffer &buffer)
 {
@@ -105,16 +106,19 @@ auto CsvIndex::Cell(const Buffer &buffer, I32 row, I32 col) -> std::string
 }
 
 // A byte offset in a row's text, as a buffer position: lines from \n,
-// columns in characters.
+// columns in glyphs as the buffer counts them (Utf8::GlyphLengthIn).
 static auto _OffsetToCurs(std::string_view text, I32 first_line, U32 offset) -> BufferCurs
 {
   BufferCurs at = {first_line, 0};
-  for (U32 i = 0; i < offset; i++) {
+  U32 i = 0;
+  while (i < offset) {
     if (text[i] == '\n') {
       at.line++;
       at.column = 0;
-    } else if (((unsigned char)text[i] & 0xC0) != 0x80) {
+      i++;
+    } else {
       at.column++;
+      i += (U32)Utf8::GlyphLengthIn(text.data() + i, text.size() - i);
     }
   }
   return at;
