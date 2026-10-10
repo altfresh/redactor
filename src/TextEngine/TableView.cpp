@@ -1,5 +1,6 @@
 #include "TableView.hpp"
 #include "TextEngine/Editor.hpp"
+#include "TextEngine/CsvEdits.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "UI/Theme.hpp"
@@ -111,7 +112,11 @@ auto TableView::HitTest(Vector2f p) const -> TableHit
 auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void
 {
   this->index.Sync(editor.buffer);
-  if ((I32)this->row_measured.size() != this->index.RowCount()) this->row_measured.assign(this->index.RowCount(), false);
+  // After any edit, visible rows are measured again: a longer value widens its column.
+  if (this->measured_revision != editor.buffer.revision) {
+    this->row_measured.assign(this->index.RowCount(), false);
+    this->measured_revision = editor.buffer.revision;
+  }
   this->viewport = view;
   {
     ScopedFontPhase render_phase(res, FontPhase::RENDER);
@@ -188,6 +193,23 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
   }
   gfx.EndClip();
 
+  {
+    ScopedFontPhase render_phase(res, FontPhase::RENDER);
+    if (this->editing) {
+      Rect cell = this->CellRect(this->edit_row, this->edit_col);
+      cell.w = std::max(cell.w, GetTextSize(res, "font.ui", this->edit_input.buf).x + PAD * 2);
+      gfx.BeginClip(view);
+      gfx.AddRect(Th(0x1E1E1EFF), cell);
+      gfx.AddRectLine(Th(0x5E9BFFFF), cell);
+      std::string shown = this->edit_input.buf;
+      for (char &ch : shown) if (ch == '\n') ch = ' ';
+      gfx.AddText("font.ui", shown, Th(0xFFFFFFFF), {cell.x + PAD, cell.y + PAD_Y, 0, 0});
+      F32 cx = cell.x + PAD + GetTextSize(res, "font.ui", shown.substr(0, this->edit_input.cursor)).x;
+      gfx.AddRect(Th(0xFFFFFFFF), {cx, cell.y + PAD_Y, 1, this->row_h - PAD_Y * 2});
+      gfx.EndClip();
+    }
+  }
+
   // An unclosed quote swallows the rest of the file into one cell: say where.
   if (this->index.malformed_from_line >= 0) {
     Rect bar = {view.x, view.y + view.h - this->row_h, view.w, this->row_h};
@@ -223,6 +245,7 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
   case SDL_EVENT_MOUSE_BUTTON_DOWN: {
     Vector2f at = {event.button.x, event.button.y};
     if (!this->Contains(at)) return false;
+    if (this->editing) this->CommitEdit(editor);
     if (event.button.button == SDL_BUTTON_MIDDLE) {
       this->drag = Drag::PAN;
       return true;
@@ -283,6 +306,29 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
   case SDL_EVENT_KEY_DOWN: {
     if (!editor.is_focused) return false;
     bool shift = event.key.mod & SDL_KMOD_SHIFT, ctrl = event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI);
+    bool editable = !editor.read_only;
+    if (this->editing) {
+      switch (event.key.key) {
+      case SDLK_ESCAPE: this->CancelEdit(); return true;
+      case SDLK_RETURN:
+      case SDLK_KP_ENTER:
+        if (shift) {
+          this->edit_input.buf.insert(this->edit_input.cursor, "\n");
+          this->edit_input.cursor++;
+          return true;
+        }
+        this->CommitEdit(editor);
+        this->MoveActive(1, 0, false);
+        return true;
+      case SDLK_TAB:
+        this->CommitEdit(editor);
+        this->MoveActive(0, shift ? -1 : 1, false);
+        return true;
+      default:
+        this->edit_input.HandleEvent(event);
+        return true;
+      }
+    }
     I32 page = std::max(1, (I32)((this->viewport.h - this->row_h) / this->row_h) - 1);
     switch (event.key.key) {
     case SDLK_UP: this->MoveActive(-1, 0, shift); return true;
@@ -306,10 +352,39 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     case SDLK_C:
       if (ctrl) { SDL_SetClipboardText(this->CopyText(editor).c_str()); return true; }
       return false;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+    case SDLK_F2: this->BeginEdit(editor, "", false); return true;
+    case SDLK_DELETE:
+      if (editable) this->DeleteSelection(editor);
+      return true;
+    case SDLK_V:
+      if (ctrl && editable) {
+        if (char *clip = SDL_GetClipboardText()) {
+          this->Paste(editor, clip);
+          SDL_free(clip);
+        }
+        return true;
+      }
+      return false;
+    case SDLK_Z:
+      if (ctrl) { (shift ? editor.Redo() : editor.Undo()); return true; }
+      return false;
+    case SDLK_Y:
+      if (ctrl) { editor.Redo(); return true; }
+      return false;
     default:
       return false;
     }
   }
+  case SDL_EVENT_TEXT_INPUT:
+    if (!editor.is_focused) return false;
+    if (this->editing) {
+      this->edit_input.HandleEvent(event);
+    } else {
+      this->BeginEdit(editor, event.text.text, true);
+    }
+    return true;
   default:
     return false;
   }
@@ -569,4 +644,96 @@ auto TableView::SelectForMenu(Vector2f point) -> void
   if (hit.kind == TableHit::Kind::CELL && !(in_rows && in_cols)) this->Select(hit.row, hit.col, false);
   if (hit.kind == TableHit::Kind::ROW && !(this->sel_mode == SelMode::ROWS && in_rows)) this->SelectRows(hit.row, false);
   if (hit.kind == TableHit::Kind::COLUMN && !(this->sel_mode == SelMode::COLUMNS && in_cols)) this->SelectColumns(hit.col, false);
+}
+
+auto TableView::BeginEdit(Editor &editor, std::string text, bool replace) -> void
+{
+  if (editor.read_only || this->index.RowCount() == 0) return;
+  this->editing = true;
+  this->edit_row = this->active_row;
+  this->edit_col = this->active_col;
+  this->edit_input.buf = replace ? std::move(text) : this->index.Cell(editor.buffer, this->edit_row, this->edit_col);
+  this->edit_input.cursor = this->edit_input.buf.size();
+  this->edit_input.sel_start = (size_t)-1;
+  this->edit_input.focused = true;
+  this->EnsureVisible(this->edit_row, this->edit_col);
+}
+
+auto TableView::CommitEdit(Editor &editor) -> void
+{
+  if (!this->editing) return;
+  this->editing = false;
+  this->index.Sync(editor.buffer);
+  // The text may have changed underneath (undo, an agent): only a cell that's
+  // still there is written.
+  if (this->edit_row >= this->index.RowCount()) return;
+  if (this->index.Cell(editor.buffer, this->edit_row, this->edit_col) == this->edit_input.buf) return;
+  editor.ApplyEditsAsOneStep(CsvSetCell(this->index, editor.buffer, this->edit_row, this->edit_col, this->edit_input.buf));
+}
+
+auto TableView::CancelEdit() -> void { this->editing = false; }
+
+auto TableView::ClearSelection(Editor &editor) -> void
+{
+  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  Sel s = this->Selection();
+  editor.ApplyEditsAsOneStep(CsvClearCells(this->index, editor.buffer, {s.row0, s.col0, s.row1, s.col1}));
+}
+
+auto TableView::DeleteRows(Editor &editor) -> void
+{
+  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  Sel s = this->Selection();
+  editor.ApplyEditsAsOneStep(CsvDeleteRows(this->index, editor.buffer, s.row0, s.row1 - s.row0 + 1));
+  this->index.Sync(editor.buffer);
+  this->Select(s.row0, this->active_col, false);
+}
+
+auto TableView::DeleteColumns(Editor &editor) -> void
+{
+  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  Sel s = this->Selection();
+  editor.ApplyEditsAsOneStep(CsvDeleteColumns(this->index, editor.buffer, s.col0, s.col1 - s.col0 + 1));
+  this->index.Sync(editor.buffer);
+  // Settings for columns after the deleted ones move left with them.
+  std::vector<I32> kept;
+  for (I32 c : this->hidden) {
+    if (c < s.col0) kept.push_back(c);
+    else if (c > s.col1) kept.push_back(c - (s.col1 - s.col0 + 1));
+  }
+  this->hidden = kept;
+  this->settings_changed = true;
+  this->Select(this->active_row, s.col0, false);
+}
+
+auto TableView::DeleteSelection(Editor &editor) -> void
+{
+  if (this->sel_mode == SelMode::ROWS) this->DeleteRows(editor);
+  else if (this->sel_mode == SelMode::COLUMNS) this->DeleteColumns(editor);
+  else this->ClearSelection(editor);
+}
+
+auto TableView::Paste(Editor &editor, std::string_view text) -> void
+{
+  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  auto values = CsvParseClipboard(text, this->index.delimiter);
+  if (values.empty()) return;
+  Sel s = this->Selection();
+  editor.ApplyEditsAsOneStep(CsvPasteBlock(this->index, editor.buffer, s.row0, s.col0, values));
+}
+
+auto TableView::InsertRows(Editor &editor, bool below) -> void
+{
+  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  Sel s = this->Selection();
+  I32 count = this->sel_mode == SelMode::ROWS ? s.row1 - s.row0 + 1 : 1;
+  editor.ApplyEditsAsOneStep(CsvInsertRows(this->index, editor.buffer, below ? s.row1 + 1 : s.row0, count));
+}
+
+auto TableView::InsertColumns(Editor &editor, bool right) -> void
+{
+  this->index.Sync(editor.buffer);  // the text may have changed since the last frame
+  Sel s = this->Selection();
+  I32 count = this->sel_mode == SelMode::COLUMNS ? s.col1 - s.col0 + 1 : 1;
+  editor.ApplyEditsAsOneStep(CsvInsertColumns(this->index, editor.buffer, right ? s.col1 + 1 : s.col0, count));
 }

@@ -3,6 +3,7 @@
 #include "Basics/Math.hpp"
 #include "Gfx/Graphics.hpp"
 #include "TextEngine/CsvIndex.hpp"
+#include "UI/TextInput.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <string>
@@ -40,6 +41,7 @@ struct TableView
   std::vector<F32> col_w;      // measured widths, grow only
   std::vector<F32> col_x;      // left edge of each column in the cells, plus the end
   std::vector<bool> row_measured;
+  U64 measured_revision = 0;   // the buffer revision row_measured is for
 
   // Reads the editor's buffer: delimiter, index, first column widths.
   auto Open(Editor &editor, ResourcePack &res) -> void;
@@ -100,6 +102,23 @@ struct TableView
   // {"header":bool,"hidden":[col...],"widths":{"col":px...}} for the session store.
   auto SettingsJson() const -> std::string;
   auto LoadSettingsJson(std::string_view json) -> void;
+
+  // The cell editor: its own copy of the text until committed.
+  bool editing = false;
+  TextInput edit_input;
+  I32 edit_row = -1, edit_col = -1;
+
+  auto BeginEdit(Editor &editor, std::string text, bool replace) -> void;
+  auto CommitEdit(Editor &editor) -> void;
+  auto CancelEdit() -> void;
+  auto ClearSelection(Editor &editor) -> void;
+  // Whole rows or columns selected: deletes them; otherwise clears the cells.
+  auto DeleteSelection(Editor &editor) -> void;
+  auto Paste(Editor &editor, std::string_view text) -> void;
+  auto InsertRows(Editor &editor, bool below) -> void;
+  auto InsertColumns(Editor &editor, bool right) -> void;
+  auto DeleteRows(Editor &editor) -> void;
+  auto DeleteColumns(Editor &editor) -> void;
 
 private:
   auto Measure(Editor &editor, ResourcePack &res, I32 row) -> void;

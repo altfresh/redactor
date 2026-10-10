@@ -1953,6 +1953,22 @@ static void PutTableContextMenu(RedactorWindow &window, ContextMenu &menu, Edito
   TableView &tv = *editor.table_view;
   TableView::Sel sel = tv.Selection();
   if (menu.AddButton("Copy")) SDL_SetClipboardText(tv.CopyText(editor).c_str());
+  bool editable = !editor.read_only;
+  if (editable) {
+    if (menu.AddButton("Paste", SDL_HasClipboardText())) {
+      if (char *clip = SDL_GetClipboardText()) {
+        tv.Paste(editor, clip);
+        SDL_free(clip);
+      }
+    }
+    if (menu.AddButton("Clear")) tv.ClearSelection(editor);
+    if (menu.AddButton("Insert Row Above")) tv.InsertRows(editor, false);
+    if (menu.AddButton("Insert Row Below")) tv.InsertRows(editor, true);
+    if (menu.AddButton("Delete Rows")) tv.DeleteRows(editor);
+    if (menu.AddButton("Insert Column Left")) tv.InsertColumns(editor, false);
+    if (menu.AddButton("Insert Column Right")) tv.InsertColumns(editor, true);
+    if (menu.AddButton("Delete Columns")) tv.DeleteColumns(editor);
+  }
   bool columns = tv.sel_mode == TableView::SelMode::COLUMNS;
   if (menu.AddButton(columns ? "Hide Columns" : "Hide Column")) {
     if (columns) tv.HideColumns(sel.col0, sel.col1);
