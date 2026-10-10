@@ -2,6 +2,9 @@
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/Csv.hpp"
 #include "TextEngine/CsvIndex.hpp"
+#include "TextEngine/CsvEdits.hpp"
+#include <algorithm>
+#include <functional>
 #include <random>
 #include <chrono>
 #include <cstdio>
@@ -236,3 +239,65 @@ void test_csv_index_large_file_speed()
 #endif
 }
 REGISTER_TEST(test_csv_index_large_file_speed);
+
+// Applies edits the way Editor::ApplyEditsAsOneStep does (last first).
+static void Apply(Buffer &buf, std::vector<LspTextEdit> edits)
+{
+  std::sort(edits.begin(), edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
+    return a.start_line != b.start_line ? a.start_line > b.start_line : a.start_col > b.start_col;
+  });
+  for (const LspTextEdit &e : edits) {
+    BufferCurs from = {(int)e.start_line, (int)e.start_col}, to = {(int)e.end_line, (int)e.end_col};
+    if (!Buffer::CursorsEqual(from, to)) buf.Remove({from, to});
+    if (!e.new_text.empty()) buf.Insert(from, e.new_text);
+  }
+}
+
+static std::string Edited(std::string_view text, std::function<std::vector<LspTextEdit>(CsvIndex &, Buffer &)> action)
+{
+  Buffer buf;
+  SetText(buf, text);
+  CsvIndex index;
+  index.Sync(buf);
+  Apply(buf, action(index, buf));
+  return BufText(buf);
+}
+
+void test_csv_edits_set_cell()
+{
+  auto set = [](I32 r, I32 c, std::string v) {
+    return [=](CsvIndex &i, Buffer &b) { return CsvSetCell(i, b, r, c, v); };
+  };
+  assert(Edited("a,b\n1,2\n", set(1, 1, "x")) == "a,b\n1,x\n");
+  assert(Edited("a,b\n1,2\n", set(1, 0, "x,y")) == "a,b\n\"x,y\",2\n");        // quoted only when needed
+  assert(Edited("a,\"b\"\n1,2\n", set(1, 0, "z")) == "a,\"b\"\nz,2\n");          // other quoting untouched
+  assert(Edited("a,b\n1\n", set(1, 2, "x")) == "a,b\n1,,x\n");                 // past a short row's end
+  assert(Edited("a,\"q\nr\",c\n", set(0, 2, "Z")) == "a,\"q\nr\",Z\n");         // after a multi-line cell
+  assert(Edited("a,b", set(0, 1, "")) == "a,");
+}
+REGISTER_TEST(test_csv_edits_set_cell);
+
+void test_csv_edits_set_cell_after_multibyte()
+{
+  auto set = [](CsvIndex &i, Buffer &b) { return CsvSetCell(i, b, 0, 2, "new"); };
+  assert(Edited("\xC3\xA9\xF0\x9F\x98\x80,\"\xC3\xA9,x\",old\n", set) == "\xC3\xA9\xF0\x9F\x98\x80,\"\xC3\xA9,x\",new\n");
+}
+REGISTER_TEST(test_csv_edits_set_cell_after_multibyte);
+
+void test_csv_edits_clear_and_paste()
+{
+  auto clear = [](CsvIndex &i, Buffer &b) { return CsvClearCells(i, b, {0, 1, 1, 2}); };
+  assert(Edited("a,b,c\n1,2,3\n4,5,6\n", clear) == "a,,\n1,,\n4,5,6\n");
+  auto paste = [](CsvIndex &i, Buffer &b) {
+    return CsvPasteBlock(i, b, 1, 1, {{"x", "y"}, {"z,w", ""}, {"new"}});
+  };
+  assert(Edited("a,b,c\n1,2,3\n", paste) == "a,b,c\n1,x,y\n,\"z,w\",\n,new\n");  // grows the table
+  assert(Edited("a,b\n1,2", paste) == "a,b\n1,x,y\n,\"z,w\",\n,new");            // no final line break
+
+  using Rows = std::vector<std::vector<std::string>>;
+  assert(CsvParseClipboard("a\tb\nc\td\n", ',') == (Rows{{"a", "b"}, {"c", "d"}}));
+  assert(CsvParseClipboard("a,b\nc", ',') == (Rows{{"a", "b"}, {"c"}}));
+  assert(CsvParseClipboard("\"x\ty\"\tz", ',') == (Rows{{"x\ty", "z"}}));
+  assert(CsvParseClipboard("single", ',') == (Rows{{"single"}}));
+}
+REGISTER_TEST(test_csv_edits_clear_and_paste);
