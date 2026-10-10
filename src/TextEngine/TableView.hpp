@@ -4,7 +4,10 @@
 #include "Gfx/Graphics.hpp"
 #include "TextEngine/CsvIndex.hpp"
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 struct Editor;
@@ -37,7 +40,6 @@ struct TableView
   std::vector<F32> col_w;      // measured widths, grow only
   std::vector<F32> col_x;      // left edge of each column in the cells, plus the end
   std::vector<bool> row_measured;
-  bool panning = false;
 
   // Reads the editor's buffer: delimiter, index, first column widths.
   auto Open(Editor &editor, ResourcePack &res) -> void;
@@ -49,8 +51,55 @@ struct TableView
   auto CellRect(I32 row, I32 col) const -> Rect;
   auto Contains(Vector2f point) const -> bool;
 
-  auto FirstDataRow() const -> I32 { return 0; }
+
+  enum class SelMode { CELLS, ROWS, COLUMNS };
+  enum class Drag { NONE, PAN, SELECT, RESIZE, MOVE_ROWS };
+  struct Sel { I32 row0, col0, row1, col1; };  // inclusive
+
+  SelMode sel_mode = SelMode::CELLS;
+  I32 active_row = 0, active_col = 0;  // where keys act; one end of the selection
+  I32 anchor_row = 0, anchor_col = 0;  // the other end
+  Drag drag = Drag::NONE;
+
+  auto Selection() const -> Sel;
+  auto Select(I32 row, I32 col, bool extend) -> void;
+  auto SelectRows(I32 row, bool extend) -> void;
+  auto SelectColumns(I32 col, bool extend) -> void;
+  auto SelectAll() -> void;
+  // Before the right-click menu opens: keeps the selection if the point is in
+  // it, otherwise selects the cell, row or column there.
+  auto SelectForMenu(Vector2f point) -> void;
+  auto MoveActive(I32 drow, I32 dcol, bool extend) -> void;
+  auto EnsureVisible(I32 row, I32 col) -> void;
+  auto CopyText(Editor &editor) -> std::string;
+  // The text position of the active cell, for switching back to the text.
+  auto ActiveCellCursor(Editor &editor) -> BufferCurs;
+  auto LastRow() const -> I32 { return std::max(this->index.RowCount() - 1, 0); }
+  auto LastCol() const -> I32 { return std::max(this->index.ColCount() - 1, 0); }
+
+  // View settings, remembered per file (see EditorController::LoadTableSettings).
+  bool header = false;                         // row 0 shows in the column strip
+  std::vector<I32> hidden;                     // sorted column numbers
+  std::vector<std::pair<I32, F32>> manual_w;   // widths set by hand, sorted by column
+  bool settings_changed = false;               // for the controller to save
+  I32 resize_col = -1;
+  F32 resize_start_x = 0, resize_start_w = 0;
+
+  auto FirstDataRow() const -> I32 { return this->header ? 1 : 0; }
+  auto IsHidden(I32 col) const -> bool { return std::binary_search(this->hidden.begin(), this->hidden.end(), col); }
   auto ColWidth(I32 col) const -> F32;
+  auto SetHeader(bool on) -> void;
+  auto HideColumns(I32 first, I32 last) -> void;
+  auto ShowAllColumns() -> void;
+  auto ShowHiddenAt(I32 col) -> void;   // the hidden run starting at col
+  auto SetColumnWidth(I32 col, F32 w) -> void;
+  auto FitColumn(Editor &editor, ResourcePack &res, I32 col) -> void;
+  // A header is likely: row 0 has no numbers, and some column is at least
+  // 80% numbers below it (in a sample of up to 200 rows).
+  static auto GuessHeader(CsvIndex &index, const Buffer &buffer) -> bool;
+  // {"header":bool,"hidden":[col...],"widths":{"col":px...}} for the session store.
+  auto SettingsJson() const -> std::string;
+  auto LoadSettingsJson(std::string_view json) -> void;
 
 private:
   auto Measure(Editor &editor, ResourcePack &res, I32 row) -> void;

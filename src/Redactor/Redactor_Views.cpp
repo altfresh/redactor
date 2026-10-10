@@ -1413,6 +1413,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                   if (window.GetEditor()->is_table) {
                     if (Button(ui, "Table View")) {
                       window.GetEditor()->ToggleTableView(window.res.pack);
+                      window.app->editor_controller.LoadTableSettings(*window.GetEditor());
                     }
                   }
                   if (PutIconButton(ui, "img.icons.expand", 21, "expand", false, "Zoom In")) {
@@ -1947,11 +1948,30 @@ static void PutTabContextMenu(RedactorWindow &window, ContextMenu &menu)
   }
 }
 
+static void PutTableContextMenu(RedactorWindow &window, ContextMenu &menu, Editor &editor)
+{
+  TableView &tv = *editor.table_view;
+  TableView::Sel sel = tv.Selection();
+  if (menu.AddButton("Copy")) SDL_SetClipboardText(tv.CopyText(editor).c_str());
+  bool columns = tv.sel_mode == TableView::SelMode::COLUMNS;
+  if (menu.AddButton(columns ? "Hide Columns" : "Hide Column")) {
+    if (columns) tv.HideColumns(sel.col0, sel.col1);
+    else tv.HideColumns(tv.active_col, tv.active_col);
+  }
+  if (menu.AddButton("Show All Columns", !tv.hidden.empty())) tv.ShowAllColumns();
+  if (menu.AddButton("Fit Column Width")) tv.FitColumn(editor, window.res.pack, tv.active_col);
+  if (menu.AddButton(tv.header ? "Don't Use First Row as Header" : "Use First Row as Header")) tv.SetHeader(!tv.header);
+}
+
 static void PutEditorContextMenu(RedactorWindow &window, ContextMenu &menu)
 {
   DockNode *leaf = window.dock.FindNode(window.context_menu.leaf_id);
   Editor *editor = leaf ? window.app->editor_controller.GetEditorAt(leaf->editor_index) : nullptr;
   if (!editor) return;
+  if (editor->table_view) {
+    PutTableContextMenu(window, menu, *editor);
+    return;
+  }
 
   bool editable = !editor->read_only;
   if (menu.AddButton("Cut", editable)) editor->Cut();

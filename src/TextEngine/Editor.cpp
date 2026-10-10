@@ -639,7 +639,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   }
 
   std::string ext = std::filesystem::path(filename).extension().string();
-  if (ext == ".csv" || ext == ".tsv") {
+  if (ext == ".csv") {  // not .tsv yet: the buffer turns tabs into spaces (#234)
     this->is_table = true;
   }
   if (ext == ".md" || ext == ".markdown") {
@@ -1871,7 +1871,10 @@ void Editor::ToggleTableView(ResourcePack &resources)
   }
 
   if (this->table_view) {
+    // Back in the text where the table's active cell is.
+    BufferCurs at = this->table_view->ActiveCellCursor(*this);
     this->table_view = Box<TableView>();
+    this->cursor_a = this->cursor_b = at;
   } else {
     this->table_view = Box<TableView>::Make();
     this->table_view->Open(*this, resources);

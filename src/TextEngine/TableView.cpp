@@ -3,19 +3,16 @@
 #include "TextEngine/TextEngine.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "UI/Theme.hpp"
+#include "cJSON.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 // A cell's text as one line: what's after a line break shows as "...".
 static auto _OneLine(const std::string &value) -> std::string
 {
   size_t nl = value.find('\n');
   return nl == std::string::npos ? value : value.substr(0, nl) + " ...";
-}
-
-auto TableView::ColWidth(I32 col) const -> F32
-{
-  return col >= 0 && col < (I32)this->col_w.size() ? this->col_w[col] : MIN_COL_W;
 }
 
 auto TableView::Open(Editor &editor, ResourcePack &res) -> void
@@ -34,6 +31,9 @@ auto TableView::Open(Editor &editor, ResourcePack &res) -> void
   if (rows > 100) {
     for (I32 i = 0; i < 100; i++) this->Measure(editor, res, 100 + (I32)((I64)(rows - 100) * i / 100));
   }
+  // A guess, not a setting: set directly so it isn't saved.
+  this->header = GuessHeader(this->index, editor.buffer);
+  this->Select(this->FirstDataRow(), 0, false);
 }
 
 // Widens columns to fit a row's cells, once per row. Measured with the render
@@ -86,6 +86,13 @@ auto TableView::HitTest(Vector2f p) const -> TableHit
   F32 cx = p.x - o.x + this->scroll.x;
   if (p.y < o.y) {
     if (p.x < o.x) return {.kind = TableHit::Kind::CORNER};
+    // A run of hidden columns leaves a marker at its place (upper half of the strip).
+    if (p.y < v.y + this->row_h / 2) {
+      for (I32 c = 0; c < this->index.ColCount(); c++) {
+        if (!this->IsHidden(c) || (c > 0 && this->IsHidden(c - 1))) continue;
+        if (std::fabs(cx - this->col_x[c]) <= BORDER_GRAB) return {.kind = TableHit::Kind::HIDDEN_MARKER, .col = c};
+      }
+    }
     for (I32 c = 0; c + 1 < (I32)this->col_x.size(); c++) {
       if (this->ColWidth(c) > 0 && std::fabs(cx - this->col_x[c + 1]) <= BORDER_GRAB) {
         return {.kind = TableHit::Kind::COLUMN_BORDER, .col = c};
@@ -136,6 +143,8 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
   gfx.EndClip();
 
   // Cells and the column strip, one clip per column (clips don't nest).
+  Sel sel = this->Selection();
+  const Rgba sel_fill = Th(0x2B4E7E88), active_line = Th(0x5E9BFFFF);
   for (I32 c = 0; c < this->index.ColCount(); c++) {
     F32 w = this->ColWidth(c);
     if (w <= 0) continue;
@@ -143,13 +152,17 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
     if (x + w < o.x || x > view.x + view.w) continue;
     F32 clip_x = std::max(x, o.x), clip_r = std::min(x + w, view.x + view.w);
     gfx.BeginClip({clip_x, view.y, clip_r - clip_x, this->row_h});
+    if (this->sel_mode == SelMode::COLUMNS && c >= sel.col0 && c <= sel.col1) gfx.AddRect(sel_fill, {x, view.y, w, this->row_h});
     gfx.AddRectLine(grid, {x, view.y, w, this->row_h});
-    gfx.AddText("font.ui", std::to_string(c + 1), dim, {x + PAD, view.y + PAD_Y, 0, 0});
+    std::string label = this->header ? _OneLine(this->index.Cell(editor.buffer, 0, c)) : std::to_string(c + 1);
+    gfx.AddText("font.ui", label, this->header ? text : dim, {x + PAD, view.y + PAD_Y, 0, 0});
     gfx.EndClip();
     gfx.BeginClip({clip_x, o.y, clip_r - clip_x, cells_h});
     for (I32 r = first; r <= last; r++) {
       Rect cell = this->CellRect(r, c);
+      if (r >= sel.row0 && r <= sel.row1 && c >= sel.col0 && c <= sel.col1) gfx.AddRect(sel_fill, cell);
       gfx.AddRectLine(grid, cell);
+      if (r == this->active_row && c == this->active_col) gfx.AddRectLine(active_line, cell);
       if (c < this->index.CellCount(r)) {
         gfx.AddText("font.ui", _OneLine(this->index.Cell(editor.buffer, r, c)), text, {cell.x + PAD, cell.y + PAD_Y, 0, 0});
       } else {
@@ -159,10 +172,18 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
     gfx.EndClip();
   }
 
+  for (I32 c = 0; c < this->index.ColCount(); c++) {
+    if (!this->IsHidden(c) || (c > 0 && this->IsHidden(c - 1))) continue;
+    F32 x = o.x + this->col_x[c] - this->scroll.x;
+    if (x < o.x - BORDER_GRAB || x > view.x + view.w) continue;
+    gfx.AddRect(Th(0x5E9BFFFF), {x - 2, view.y + 2, 4, this->row_h / 2 - 2});
+  }
+
   // Row numbers.
   gfx.BeginClip({view.x, o.y, this->gutter_w, cells_h});
   for (I32 r = first; r <= last; r++) {
     Rect cell = this->CellRect(r, 0);
+    if (this->sel_mode == SelMode::ROWS && r >= sel.row0 && r <= sel.row1) gfx.AddRect(sel_fill, {view.x, cell.y, this->gutter_w, cell.h});
     gfx.AddText("font.ui", std::to_string(r + 1), dim, {view.x + PAD, cell.y + PAD_Y, 0, 0});
   }
   gfx.EndClip();
@@ -186,9 +207,9 @@ auto TableView::Contains(Vector2f p) const -> bool
   return p.x >= v.x && p.y >= v.y && p.x < v.x + v.w && p.y < v.y + v.h;
 }
 
-auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &/*res*/) -> bool
+auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bool
 {
-  (void)editor;
+  this->index.Sync(editor.buffer);
   switch (event.type) {
   case SDL_EVENT_MOUSE_WHEEL: {
     if (!this->Contains({event.wheel.mouse_x, event.wheel.mouse_y})) return false;
@@ -199,27 +220,353 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &/*res*/) -
     this->scroll.y -= wy * this->row_h * 3;
     return true;
   }
-  case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    if (!this->Contains({event.button.x, event.button.y})) return false;
+  case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+    Vector2f at = {event.button.x, event.button.y};
+    if (!this->Contains(at)) return false;
     if (event.button.button == SDL_BUTTON_MIDDLE) {
-      this->panning = true;
+      this->drag = Drag::PAN;
       return true;
     }
-    return false;
+    TableHit hit = this->HitTest(at);
+    bool shift = SDL_GetModState() & SDL_KMOD_SHIFT;
+    if (event.button.button == SDL_BUTTON_RIGHT) {
+      this->SelectForMenu(at);
+      return false;  // the window opens the menu
+    }
+    if (event.button.button != SDL_BUTTON_LEFT) return false;
+    switch (hit.kind) {
+    case TableHit::Kind::CELL: this->Select(hit.row, hit.col, shift); this->drag = Drag::SELECT; break;
+    case TableHit::Kind::ROW: this->SelectRows(hit.row, shift); this->drag = Drag::SELECT; break;
+    case TableHit::Kind::COLUMN: this->SelectColumns(hit.col, shift); this->drag = Drag::SELECT; break;
+    case TableHit::Kind::CORNER: this->SelectAll(); break;
+    case TableHit::Kind::COLUMN_BORDER:
+      if (event.button.clicks >= 2) {
+        this->FitColumn(editor, res, hit.col);
+      } else {
+        this->drag = Drag::RESIZE;
+        this->resize_col = hit.col;
+        this->resize_start_x = at.x;
+        this->resize_start_w = this->ColWidth(hit.col);
+      }
+      break;
+    case TableHit::Kind::HIDDEN_MARKER: this->ShowHiddenAt(hit.col); break;
+    default: break;
+    }
+    return hit.kind != TableHit::Kind::NONE;
+  }
   case SDL_EVENT_MOUSE_BUTTON_UP:
-    if (event.button.button == SDL_BUTTON_MIDDLE) {
-      this->panning = false;
+    if (this->drag != Drag::NONE) {
+      if (this->drag == Drag::RESIZE) this->settings_changed = true;
+      this->drag = Drag::NONE;
       return true;
     }
     return false;
-  case SDL_EVENT_MOUSE_MOTION:
-    if (this->panning) {
+  case SDL_EVENT_MOUSE_MOTION: {
+    if (this->drag == Drag::PAN) {
       this->scroll.x -= event.motion.xrel;
       this->scroll.y -= event.motion.yrel;
       return true;
     }
+    if (this->drag == Drag::RESIZE) {
+      this->SetColumnWidth(this->resize_col, this->resize_start_w + event.motion.x - this->resize_start_x);
+      return true;
+    }
+    if (this->drag == Drag::SELECT) {
+      TableHit hit = this->HitTest({event.motion.x, event.motion.y});
+      if (this->sel_mode == SelMode::CELLS && hit.kind == TableHit::Kind::CELL) this->Select(hit.row, hit.col, true);
+      if (this->sel_mode == SelMode::ROWS && (hit.kind == TableHit::Kind::ROW || hit.kind == TableHit::Kind::CELL)) this->SelectRows(hit.row, true);
+      if (this->sel_mode == SelMode::COLUMNS && (hit.kind == TableHit::Kind::COLUMN || hit.kind == TableHit::Kind::CELL)) this->SelectColumns(hit.col, true);
+      return true;
+    }
     return false;
+  }
+  case SDL_EVENT_KEY_DOWN: {
+    if (!editor.is_focused) return false;
+    bool shift = event.key.mod & SDL_KMOD_SHIFT, ctrl = event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI);
+    I32 page = std::max(1, (I32)((this->viewport.h - this->row_h) / this->row_h) - 1);
+    switch (event.key.key) {
+    case SDLK_UP: this->MoveActive(-1, 0, shift); return true;
+    case SDLK_DOWN: this->MoveActive(1, 0, shift); return true;
+    case SDLK_LEFT: this->MoveActive(0, -1, shift); return true;
+    case SDLK_RIGHT: this->MoveActive(0, 1, shift); return true;
+    case SDLK_TAB: this->MoveActive(0, shift ? -1 : 1, false); return true;
+    case SDLK_PAGEUP: this->MoveActive(-page, 0, shift); return true;
+    case SDLK_PAGEDOWN: this->MoveActive(page, 0, shift); return true;
+    case SDLK_HOME:
+      if (ctrl) this->MoveActive(this->FirstDataRow() - this->active_row, -this->active_col, shift);
+      else this->MoveActive(0, -this->active_col, shift);
+      return true;
+    case SDLK_END:
+      if (ctrl) this->MoveActive(this->LastRow() - this->active_row, this->LastCol() - this->active_col, shift);
+      else this->MoveActive(0, this->LastCol() - this->active_col, shift);
+      return true;
+    case SDLK_A:
+      if (ctrl) { this->SelectAll(); return true; }
+      return false;
+    case SDLK_C:
+      if (ctrl) { SDL_SetClipboardText(this->CopyText(editor).c_str()); return true; }
+      return false;
+    default:
+      return false;
+    }
+  }
   default:
     return false;
   }
+}
+
+auto TableView::Selection() const -> Sel
+{
+  Sel s = {std::min(this->active_row, this->anchor_row), std::min(this->active_col, this->anchor_col),
+           std::max(this->active_row, this->anchor_row), std::max(this->active_col, this->anchor_col)};
+  if (this->sel_mode == SelMode::ROWS) { s.col0 = 0; s.col1 = this->LastCol(); }
+  if (this->sel_mode == SelMode::COLUMNS) { s.row0 = 0; s.row1 = this->LastRow(); }
+  return s;
+}
+
+auto TableView::Select(I32 row, I32 col, bool extend) -> void
+{
+  this->active_row = std::clamp(row, this->FirstDataRow(), this->LastRow());
+  this->active_col = std::clamp(col, 0, this->LastCol());
+  if (!extend || this->sel_mode != SelMode::CELLS) {
+    this->anchor_row = this->active_row;
+    this->anchor_col = this->active_col;
+  }
+  this->sel_mode = SelMode::CELLS;
+}
+
+auto TableView::SelectRows(I32 row, bool extend) -> void
+{
+  this->active_row = std::clamp(row, this->FirstDataRow(), this->LastRow());
+  if (!extend || this->sel_mode != SelMode::ROWS) this->anchor_row = this->active_row;
+  this->sel_mode = SelMode::ROWS;
+}
+
+auto TableView::SelectColumns(I32 col, bool extend) -> void
+{
+  this->active_col = std::clamp(col, 0, this->LastCol());
+  if (!extend || this->sel_mode != SelMode::COLUMNS) this->anchor_col = this->active_col;
+  this->sel_mode = SelMode::COLUMNS;
+}
+
+auto TableView::SelectAll() -> void
+{
+  this->sel_mode = SelMode::CELLS;
+  this->anchor_row = this->FirstDataRow();
+  this->anchor_col = 0;
+  this->active_row = this->LastRow();
+  this->active_col = this->LastCol();
+}
+
+auto TableView::MoveActive(I32 drow, I32 dcol, bool extend) -> void
+{
+  I32 col = this->active_col;
+  for (I32 step = dcol > 0 ? 1 : -1, left = std::abs(dcol); left > 0;) {
+    I32 next = col + step;
+    while (next >= 0 && next <= this->LastCol() && this->IsHidden(next)) next += step;
+    if (next < 0 || next > this->LastCol()) break;
+    col = next;
+    left--;
+  }
+  if (extend) {
+    SelMode mode = this->sel_mode;
+    this->active_row = std::clamp(this->active_row + drow, this->FirstDataRow(), this->LastRow());
+    this->active_col = col;
+    this->sel_mode = mode;
+  } else {
+    this->Select(this->active_row + drow, col, false);
+  }
+  this->EnsureVisible(this->active_row, this->active_col);
+}
+
+auto TableView::EnsureVisible(I32 row, I32 col) -> void
+{
+  Vector2f o = this->CellsOrigin();
+  F32 cells_w = this->viewport.x + this->viewport.w - o.x, cells_h = this->viewport.y + this->viewport.h - o.y;
+  F32 y = (row - this->FirstDataRow()) * this->row_h;
+  if (y < this->scroll.y) this->scroll.y = y;
+  if (y + this->row_h > this->scroll.y + cells_h) this->scroll.y = y + this->row_h - cells_h;
+  if (col < (I32)this->col_x.size() - 1) {
+    F32 x = this->col_x[col], w = this->ColWidth(col);
+    if (x < this->scroll.x) this->scroll.x = x;
+    if (x + w > this->scroll.x + cells_w) this->scroll.x = x + w - cells_w;
+  }
+}
+
+auto TableView::CopyText(Editor &editor) -> std::string
+{
+  this->index.Sync(editor.buffer);
+  Sel s = this->Selection();
+  std::string out;
+  for (I32 r = s.row0; r <= s.row1 && r < this->index.RowCount(); r++) {
+    if (r > s.row0) out += '\n';
+    bool first = true;
+    for (I32 c = s.col0; c <= s.col1; c++) {
+      if (this->IsHidden(c)) continue;
+      if (!first) out += '\t';
+      first = false;
+      out += CsvQuote(this->index.Cell(editor.buffer, r, c), '\t');
+    }
+  }
+  return out;
+}
+
+auto TableView::ActiveCellCursor(Editor &editor) -> BufferCurs
+{
+  this->index.Sync(editor.buffer);
+  if (this->index.RowCount() == 0) return {0, 0};
+  I32 row = std::min(this->active_row, this->LastRow());
+  if (auto range = this->index.CellRange(editor.buffer, row, this->active_col)) return range->from;
+  BufferRange whole = this->index.RowRange(editor.buffer, row);
+  return whole.to;
+}
+
+static auto _IsNumber(const std::string &s) -> bool
+{
+  size_t b = s.find_first_not_of(" \t"), e = s.find_last_not_of(" \t");
+  if (b == std::string::npos) return false;
+  std::string t = s.substr(b, e - b + 1);
+  char *end = nullptr;
+  std::strtod(t.c_str(), &end);
+  return end && *end == '\0';
+}
+
+auto TableView::GuessHeader(CsvIndex &index, const Buffer &buffer) -> bool
+{
+  if (index.RowCount() < 2) return false;
+  for (const CsvCell &cell : index.Row(buffer, 0).parsed.cells) {
+    if (_IsNumber(cell.value)) return false;
+  }
+  I32 last = std::min(index.RowCount() - 1, 200);
+  for (I32 c = 0; c < index.ColCount(); c++) {
+    I32 filled = 0, numeric = 0;
+    for (I32 r = 1; r <= last; r++) {
+      std::string v = index.Cell(buffer, r, c);
+      if (v.empty()) continue;
+      filled++;
+      if (_IsNumber(v)) numeric++;
+    }
+    if (filled > 0 && numeric * 5 >= filled * 4) return true;
+  }
+  return false;
+}
+
+auto TableView::ColWidth(I32 col) const -> F32
+{
+  if (this->IsHidden(col)) return 0;
+  auto it = std::lower_bound(this->manual_w.begin(), this->manual_w.end(), std::make_pair(col, 0.0f),
+                             [](const auto &a, const auto &b) { return a.first < b.first; });
+  if (it != this->manual_w.end() && it->first == col) return it->second;
+  return col >= 0 && col < (I32)this->col_w.size() ? this->col_w[col] : MIN_COL_W;
+}
+
+auto TableView::SetHeader(bool on) -> void
+{
+  this->header = on;
+  this->settings_changed = true;
+  if (this->active_row < this->FirstDataRow()) this->Select(this->FirstDataRow(), this->active_col, false);
+}
+
+auto TableView::HideColumns(I32 first, I32 last) -> void
+{
+  for (I32 c = first; c <= last; c++) {
+    if (!this->IsHidden(c)) this->hidden.insert(std::upper_bound(this->hidden.begin(), this->hidden.end(), c), c);
+  }
+  // Never all of them: keep the last one asked for.
+  if ((I32)this->hidden.size() >= this->index.ColCount()) {
+    this->hidden.erase(std::find(this->hidden.begin(), this->hidden.end(), last));
+  }
+  if (this->IsHidden(this->active_col)) this->MoveActive(0, 1, false);
+  if (this->IsHidden(this->active_col)) this->MoveActive(0, -1, false);
+  this->settings_changed = true;
+}
+
+auto TableView::ShowAllColumns() -> void
+{
+  this->hidden.clear();
+  this->settings_changed = true;
+}
+
+auto TableView::ShowHiddenAt(I32 col) -> void
+{
+  while (this->IsHidden(col)) {
+    this->hidden.erase(std::find(this->hidden.begin(), this->hidden.end(), col));
+    col++;
+  }
+  this->settings_changed = true;
+}
+
+auto TableView::SetColumnWidth(I32 col, F32 w) -> void
+{
+  w = std::max(w, MIN_COL_W);
+  auto it = std::lower_bound(this->manual_w.begin(), this->manual_w.end(), std::make_pair(col, 0.0f),
+                             [](const auto &a, const auto &b) { return a.first < b.first; });
+  if (it != this->manual_w.end() && it->first == col) it->second = w;
+  else this->manual_w.insert(it, {col, w});
+}
+
+auto TableView::FitColumn(Editor &editor, ResourcePack &res, I32 col) -> void
+{
+  this->index.Sync(editor.buffer);
+  ScopedFontPhase render_phase(res, FontPhase::RENDER);
+  F32 w = MIN_COL_W;
+  auto fit = [&](I32 r) { w = std::max(w, GetTextSize(res, "font.ui", _OneLine(this->index.Cell(editor.buffer, r, col))).x + PAD * 2); };
+  I32 rows = this->index.RowCount();
+  for (I32 r = 0; r < std::min(rows, 100); r++) fit(r);
+  for (I32 i = 0; rows > 100 && i < 100; i++) fit(100 + (I32)((I64)(rows - 100) * i / 100));
+  Vector2f o = this->CellsOrigin();
+  I32 first = this->FirstDataRow() + (I32)(this->scroll.y / this->row_h);
+  for (I32 r = first; r < rows && (r - first) * this->row_h < this->viewport.y + this->viewport.h - o.y; r++) fit(r);
+  this->SetColumnWidth(col, w);
+  this->settings_changed = true;
+}
+
+auto TableView::SettingsJson() const -> std::string
+{
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddBoolToObject(root, "header", this->header);
+  cJSON *hidden_json = cJSON_AddArrayToObject(root, "hidden");
+  for (I32 c : this->hidden) cJSON_AddItemToArray(hidden_json, cJSON_CreateNumber(c));
+  cJSON *widths = cJSON_AddObjectToObject(root, "widths");
+  for (const auto &[col, w] : this->manual_w) cJSON_AddNumberToObject(widths, std::to_string(col).c_str(), w);
+  char *text = cJSON_PrintUnformatted(root);
+  std::string out = text ? text : "{}";
+  cJSON_free(text);
+  cJSON_Delete(root);
+  return out;
+}
+
+auto TableView::LoadSettingsJson(std::string_view json) -> void
+{
+  cJSON *root = cJSON_ParseWithLength(json.data(), json.size());
+  if (!root) return;
+  if (cJSON *h = cJSON_GetObjectItem(root, "header"); cJSON_IsBool(h)) this->header = cJSON_IsTrue(h);
+  this->hidden.clear();
+  cJSON *item = nullptr;
+  cJSON_ArrayForEach(item, cJSON_GetObjectItem(root, "hidden")) {
+    if (cJSON_IsNumber(item)) this->hidden.push_back((I32)item->valuedouble);
+  }
+  std::sort(this->hidden.begin(), this->hidden.end());
+  this->manual_w.clear();
+  cJSON_ArrayForEach(item, cJSON_GetObjectItem(root, "widths")) {
+    if (cJSON_IsNumber(item) && item->string) this->manual_w.push_back({std::atoi(item->string), (F32)item->valuedouble});
+  }
+  std::sort(this->manual_w.begin(), this->manual_w.end());
+  cJSON_Delete(root);
+  // Columns the file no longer has are ignored where it matters: IsHidden and
+  // ColWidth are only asked about columns below index.ColCount().
+  if ((I32)this->hidden.size() >= this->index.ColCount() && this->index.ColCount() > 0) this->hidden.clear();
+  if (this->active_row < this->FirstDataRow()) this->Select(this->FirstDataRow(), this->active_col, false);
+  this->settings_changed = false;
+}
+
+auto TableView::SelectForMenu(Vector2f point) -> void
+{
+  // The menu acts on the selection: a click outside it selects what was clicked.
+  TableHit hit = this->HitTest(point);
+  Sel s = this->Selection();
+  bool in_rows = hit.row >= s.row0 && hit.row <= s.row1, in_cols = hit.col >= s.col0 && hit.col <= s.col1;
+  if (hit.kind == TableHit::Kind::CELL && !(in_rows && in_cols)) this->Select(hit.row, hit.col, false);
+  if (hit.kind == TableHit::Kind::ROW && !(this->sel_mode == SelMode::ROWS && in_rows)) this->SelectRows(hit.row, false);
+  if (hit.kind == TableHit::Kind::COLUMN && !(this->sel_mode == SelMode::COLUMNS && in_cols)) this->SelectColumns(hit.col, false);
 }

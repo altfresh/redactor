@@ -1492,8 +1492,17 @@ static void TargetEditorAt(RedactorWindow &window, F32 x, F32 y)
   SDL_FPoint p = {x, y};
   for (DockNode *leaf : window.dock.GetAllLeaves()) {
     Editor *ed = window.app->editor_controller.GetEditorAt(leaf->editor_index);
-    if (!ed || ed->IsSpecialTab() || ed->table_view) continue;
+    if (!ed || ed->IsSpecialTab()) continue;
     if (!SDL_PointInRectFloat(&p, &ed->rect)) continue;
+    if (ed->table_view) {
+      // The window keeps this press from the editors while the menu is open, so
+      // the table selects what was clicked here; its text cursor stays.
+      ed->table_view->SelectForMenu({x, y});
+      window.dock.active_leaf_id = leaf->id;
+      window.context_menu.zone = RedactorWindow::ContextZone::EDITOR;
+      window.context_menu.leaf_id = leaf->id;
+      return;
+    }
 
     window.dock.active_leaf_id = leaf->id;
     BufferCurs at = ed->CursorAt(window.res.pack, x, y);
@@ -1748,6 +1757,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         SDL_SetCursor(this->cursor_ew_resize);
       } else if (on_terminal_edge) {
         SDL_SetCursor(this->cursor_ns_resize);
+      } else if (on_editor && hover_editor->table_view) {
+        TableHit hit = hover_editor->table_view->HitTest({mx, my});
+        SDL_SetCursor(hit.kind == TableHit::Kind::COLUMN_BORDER || hover_editor->table_view->drag == TableView::Drag::RESIZE
+                        ? this->cursor_ew_resize : this->cursor_default);
       } else if (on_editor || on_terminal) {
         SDL_SetCursor(this->cursor_text);
       } else {
@@ -2473,6 +2486,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   }
   this->file_tree_generation = this->app->files_generation;
   this->app->lsp_service->Update();
+  this->app->editor_controller.SaveTableSettings();
   this->UpdateSymbolPicker();
 
   // The current editor's language-server answers (each editor keeps its
