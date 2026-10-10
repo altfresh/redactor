@@ -8,45 +8,52 @@ namespace Utf8
 
 const static UZ CLASS[32] = { 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,2,2,2,2,3,3,4,5 };
 
-static inline UZ GlyphLength(const char *s_)
+// One rule for text that isn't UTF-8 (Latin-1 files, cut-off sequences), used
+// by every helper here: a glyph is a well-formed UTF-8 sequence, and any other
+// byte (a stray continuation byte, a lead byte without its continuations,
+// 0xF8-0xFF) is a glyph of its own, one byte long, read as U+FFFD. The bytes
+// are kept as they are; only how they're counted is decided here. Without one
+// rule, a stray byte hung LengthCStr and columns mapped to the wrong bytes.
+
+// Bytes in the glyph at the start of s (at most `max`); 0 when s is empty.
+static inline UZ GlyphLengthIn(const char *s_, UZ max)
 {
   const unsigned char *s = (const unsigned char *)s_;
-  return *s == 0 ? 0 : CLASS[*s>>3];
+  if (max == 0) return 0;
+  UZ cl = CLASS[*s>>3];
+  if (cl < 2 || cl > 4 || cl > max) return 1;
+  for (UZ k = 1; k < cl; k++) {
+    if ((s[k] & 0xC0) != 0x80) return 1;
+  }
+  return cl;
 }
 
+// The same for a NUL-terminated string: 0 at its end. A NUL is never a
+// continuation byte, so this doesn't read past the end.
+static inline UZ GlyphLength(const char *s_)
+{
+  if (*s_ == 0) return 0;
+  UZ cl = CLASS[(unsigned char)*s_ >> 3];
+  return GlyphLengthIn(s_, cl < 2 || cl > 4 ? 1 : cl);
+}
+
+// The code point at *s_ (U+FFFD for a byte that isn't UTF-8), moving *s_ and
+// *max past it. 0 at the end (*max == 0) or at a NUL, without moving.
 static inline Rune NextCStr(const char **const s_, UZ *max)
 {
-  unsigned char *s = (unsigned char*)*s_;
-  Rune c = 0;
-  UZ cl = CLASS[*s>>3];
-  if (cl == 0 || cl > *max) {
-    return 0;
+  const unsigned char *s = (const unsigned char *)*s_;
+  if (*max == 0 || *s == 0) return 0;
+  UZ n = GlyphLengthIn(*s_, *max);
+  Rune c;
+  switch (CLASS[*s>>3] == n ? n : 0) {
+  case 1: c = *s; break;
+  case 2: c = ((Rune)(s[0]&0x1f)<<6) | (s[1]&0x3f); break;
+  case 3: c = ((Rune)(s[0]&0x0f)<<12) | ((Rune)(s[1]&0x3f)<<6) | (s[2]&0x3f); break;
+  case 4: c = ((Rune)(s[0]&0x07)<<18) | ((Rune)(s[1]&0x3f)<<12) | ((Rune)(s[2]&0x3f)<<6) | (s[3]&0x3f); break;
+  default: c = 0xFFFD; break;
   }
-  *max -= cl;
-  switch (cl) {
-  case 1:
-    c = *s;
-    break;
-  case 2:
-    if (((s[1]) & 0xC0) != 0x80) { c = 0xFFFD; s += 1; break; }
-    c = (*s&0x1f)<<6;
-    c |= (*++s&0x3f);
-    break;
-  case 3:
-    if (((s[1]) & 0xC0) != 0x80 || ((s[2]) & 0xC0) != 0x80) { c = 0xFFFD; s += 1; break; }
-    c = (*s&0xf)<<12;
-    c |= (*++s&0x3f)<<6;
-    c |= (*++s&0x3f);
-    break;
-  case 4:
-    if (((s[1]) & 0xC0) != 0x80 || ((s[2]) & 0xC0) != 0x80 || ((s[3]) & 0xC0) != 0x80) { c = 0xFFFD; s += 1; break; }
-    c = (*s&0x7)<<18;
-    c |= (*++s&0x3f)<<12;
-    c |= (*++s&0x3f)<<6;
-    c |= (*++s&0x3f);
-    break;
-  }
-  *s_ = (char*)(s+!!c);
+  *s_ += n;
+  *max -= n;
   return c;
 }
 
@@ -92,7 +99,7 @@ static inline UZ Length(std::string_view s)
   UZ i = 0;
   while (i < s.size()) {
     len += 1;
-    i += GlyphLength((const char*)(s.data() + i));
+    i += GlyphLengthIn(s.data() + i, s.size() - i);  // never past the view
   }
   return len;
 }

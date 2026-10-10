@@ -410,6 +410,19 @@ void test_csv_edits_non_utf8_bytes()
 }
 REGISTER_TEST(test_csv_edits_non_utf8_bytes);
 
+// Cell positions count a byte that isn't UTF-8 as one column, as the buffer does.
+void test_csv_index_cell_range_non_utf8()
+{
+  Buffer buf;
+  SetText(buf, "x\xA9,old,z\n");
+  CsvIndex index;
+  index.Sync(buf);
+  BufferRange r = *index.CellRange(buf, 0, 1);
+  assert(r.from.line == 0 && r.from.column == 3 && r.to.column == 6);
+  assert(buf.GetRange(r) == "old");
+}
+REGISTER_TEST(test_csv_index_cell_range_non_utf8);
+
 // Big table actions on a 200k-row file through the editor, as the table runs
 // them: clearing a block, undoing it, moving a row far.
 void test_csv_edits_large_file_actions_speed()

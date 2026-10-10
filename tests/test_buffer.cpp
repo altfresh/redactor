@@ -5,6 +5,7 @@
 #include "TextEngine/MergeConflict.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Basics/Utf8.hpp"
+#include "TextEngine/TxtActionLog.hpp"
 #include <cassert>
 #include <string>
 #include <string_view>
@@ -419,3 +420,52 @@ void test_merge_conflict_detection()
   assert(DetectConflictBlocks(stray_base).empty());
 }
 REGISTER_TEST(test_merge_conflict_detection);
+
+// Bytes that aren't UTF-8 (Latin-1 text, cut-off sequences) are one column
+// each, shown as U+FFFD, and every helper agrees on that (#235): no hang on a
+// stray continuation byte, and columns map back to the same bytes.
+void test_utf8_invalid_bytes_are_one_column_each()
+{
+  const char *latin1_copy = "copyright \xA9 2024";       // stray continuation byte
+  assert(Utf8::LengthCStr(latin1_copy) == 16);
+  assert(Utf8::GlyphLength("\xA9x") == 1);
+  assert(Utf8::GlyphLength("\xE9,o") == 1);              // a lead byte without its continuations
+  assert(Utf8::GlyphLength("\xE2\x82") == 1);            // cut off at the end
+  assert(Utf8::GlyphLength("\xFF") == 1);
+  assert(Utf8::GlyphLength("\xC3\xA9") == 2);            // é, valid
+  assert(Utf8::GlyphLength("\xF0\x9F\x98\x80") == 4);    // 😀, valid
+  assert(Utf8::Length(std::string_view("\xE2\x82\xAC", 2)) == 2);  // € cut by the view: 2 bytes, 2 columns
+
+  std::string_view v = "\xA9\xE9,\xC3\xA9";
+  assert(Utf8::Next(v) == 0xFFFD && v.size() == 4);
+  assert(Utf8::Next(v) == 0xFFFD && v.size() == 3);
+  assert(Utf8::Next(v) == ',' && v.size() == 2);
+  assert(Utf8::Next(v) == 0xE9 && v.empty());
+
+  Buffer buf;
+  buf.Insert({0, 0}, latin1_copy);
+  assert(buf.LineLength(0) == 16);
+  assert(buf.GetRange({{0, 10}, {0, 11}}) == "\xA9");
+
+  Buffer csv;
+  csv.Insert({0, 0}, "Caf\xE9,old,z");
+  assert(csv.LineLength(0) == 10);
+  assert(csv.GetRange(csv.GetWholeRange()) == "Caf\xE9,old,z");
+  assert(csv.GetRange({{0, 4}, {0, 5}}) == ",");
+  csv.Remove({{0, 5}, {0, 8}});
+  csv.Insert({0, 5}, "new");
+  assert(csv.GetRange(csv.GetWholeRange()) == "Caf\xE9,new,z");
+  assert(csv.GetChar({0, 3}) == 0xFFFD);
+
+  // Undo and redo walk the text with Utf8::Next too.
+  Buffer undo_buf;
+  TxtActionLog log;
+  auto apply = [&](TxtAction a) {
+    if (a.type == TxtAction::Type::INSERT) undo_buf.Insert(a.range.from, a.txt);
+    else undo_buf.Remove(a.range);
+  };
+  log.Do(apply, TxtAction{.type = TxtAction::Type::INSERT, .range = {{0, 0}, {0, 0}}, .txt = latin1_copy});
+  log.Undo(apply);
+  assert(undo_buf.GetRange(undo_buf.GetWholeRange()) == "");
+}
+REGISTER_TEST(test_utf8_invalid_bytes_are_one_column_each);
