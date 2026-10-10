@@ -2454,8 +2454,10 @@ void Editor::RequestRename(const std::string &new_name)
 static
 auto _EdSendFormatting(Editor &editor, LspClient &lsp_client, LspOnResult<std::vector<LspTextEdit>> on_result) -> UZ
 {
-  int tab_size = (editor.doc_info.indent_size > 0) ? editor.doc_info.indent_size : 2;
   bool insert_spaces = (editor.doc_info.indent_style == DocIndentStyle::SPACES);
+  // Tabs are as wide as they're drawn; DocDetect gives a size only to spaces.
+  int tab_size = !insert_spaces ? editor.res.tab_width
+               : (editor.doc_info.indent_size > 0) ? editor.doc_info.indent_size : 2;
   return lsp_client.SendReqFormatting({
     .text_document_uri = editor.file_target.filename,
     .tab_size = tab_size,

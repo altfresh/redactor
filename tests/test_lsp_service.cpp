@@ -325,6 +325,65 @@ void test_lsp_format_on_save()
 }
 REGISTER_TEST(test_lsp_format_on_save);
 
+// The options of the last textDocument/formatting request sent: {tabSize,
+// insertSpaces}, or {-1, false} if none was.
+static auto _SentFormattingOptions(LspClient &client) -> std::pair<int, bool>
+{
+  std::pair<int, bool> options = {-1, false};
+  MsgQue::Packet packet;
+  while (client.json_rpc.shared->msg_in.Peek(packet)) {
+    std::string framed(packet.begin(), packet.end());
+    cJSON *json = cJSON_Parse(framed.c_str() + framed.find("\r\n\r\n") + 4);
+    const char *method = cJSON_GetStringValue(cJSON_GetObjectItem(json, "method"));
+    if (method && std::string_view(method) == "textDocument/formatting") {
+      cJSON *opts = cJSON_GetObjectItem(cJSON_GetObjectItem(json, "params"), "options");
+      options = {(int)cJSON_GetNumberValue(cJSON_GetObjectItem(opts, "tabSize")),
+                 (bool)cJSON_IsTrue(cJSON_GetObjectItem(opts, "insertSpaces"))};
+    }
+    cJSON_Delete(json);
+  }
+  return options;
+}
+
+// Formatting a tab-indented file asks for tabs as wide as the editor draws
+// them (#243); a space-indented one keeps its own indent size.
+void test_lsp_formatting_tab_size()
+{
+  fs::path dir = fs::temp_directory_path() / "redactor formatting tab size";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path tabs = dir / "tabs.fmt";
+  fs::path spaces = dir / "spaces.fmt";
+  std::ofstream(tabs, std::ios::binary) << "f {\n\tx;\n\ty;\n}\n";
+  std::ofstream(spaces, std::ios::binary) << "f {\n  x;\n  y;\n}\n";
+
+  LspLaunch launch;
+  launch.name = "fmt";
+  launch.lang_ids = {{".fmt", "fmt"}};
+  LspService service({launch});
+  HighlightScopes hl;
+  ResourcePack res;
+  res.tab_width = 8;
+  ExtensionRegistry registry;
+  {
+    Editor tab_ed(service, hl, res, registry, tabs.string());
+    Editor space_ed(service, hl, res, registry, spaces.string());
+    LspClient *client = service.GetClient(tabs.string());
+    assert(client && client == service.GetClient(spaces.string()));
+    _Reply(*client, 1, "{}"); // initialize
+    client->Update();
+    assert(client->state == LspState::INIT_DONE);
+    _SentMethods(*client);
+
+    tab_ed.RequestFormatting();
+    assert((_SentFormattingOptions(*client) == std::pair<int, bool>{8, false}));
+    space_ed.RequestFormatting();
+    assert((_SentFormattingOptions(*client) == std::pair<int, bool>{2, true}));
+  }
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_formatting_tab_size);
+
 // A position's byte offset in `text`, its character counted in UTF-16 the
 // way a server counts it (decoded here, not with LspClient's own code).
 static size_t _ServerOffset(const std::string &text, cJSON *position)
