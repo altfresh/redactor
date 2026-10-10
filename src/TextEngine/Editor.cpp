@@ -897,18 +897,16 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
       } else if (event.key.key == SDLK_UP && (event.key.mod & SDL_KMOD_ALT)) {
         // Ctrl+Alt+Up: add cursor on line above
         if (cursor_a.line > 0) {
-          int target_line = cursor_a.line - 1;
-          int col = std::min(cursor_a.column, buffer.LineLength(target_line));
-          extra_cursors.push_back({BufferCurs{target_line, col}, BufferCurs{target_line, col}});
+          BufferCurs added = MoveVertically(cursor_a, -1);
+          extra_cursors.push_back({added, added});
           MergeCursors();
         }
         return true;
       } else if (event.key.key == SDLK_DOWN && (event.key.mod & SDL_KMOD_ALT)) {
         // Ctrl+Alt+Down: add cursor on line below
         if (cursor_a.line + 1 < (int)buffer.lines.size()) {
-          int target_line = cursor_a.line + 1;
-          int col = std::min(cursor_a.column, buffer.LineLength(target_line));
-          extra_cursors.push_back({BufferCurs{target_line, col}, BufferCurs{target_line, col}});
+          BufferCurs added = MoveVertically(cursor_a, 1);
+          extra_cursors.push_back({added, added});
           MergeCursors();
         }
         return true;
