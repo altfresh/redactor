@@ -70,13 +70,16 @@ struct TableView
   auto SelectAll() -> void;
   // Before the right-click menu opens: keeps the selection if the point is in
   // it, otherwise selects the cell, row or column there.
-  auto SelectForMenu(Vector2f point) -> void;
+  auto SelectForMenu(Editor &editor, Vector2f point) -> void;
   auto MoveActive(I32 drow, I32 dcol, bool extend) -> void;
   auto EnsureVisible(I32 row, I32 col) -> void;
   auto CopyText(Editor &editor) -> std::string;
   // The text position of the active cell, for switching back to the text.
   auto ActiveCellCursor(Editor &editor) -> BufferCurs;
   auto LastRow() const -> I32 { return std::max(this->index.RowCount() - 1, 0); }
+  // The last row the active cell may be on: a header with nothing under it
+  // still has a row to type into.
+  auto MaxRow() const -> I32 { return std::max(this->LastRow(), this->FirstDataRow()); }
   auto LastCol() const -> I32 { return std::max(this->index.ColCount() - 1, 0); }
 
   // View settings, remembered per file (see EditorController::LoadTableSettings).
@@ -107,6 +110,8 @@ struct TableView
   bool editing = false;
   TextInput edit_input;
   I32 edit_row = -1, edit_col = -1;
+  I32 edit_row_count = 0;      // rows when the edit began
+  std::string edit_row_text;   // its row's text then ("" for a row past the end)
 
   auto BeginEdit(Editor &editor, std::string text, bool replace) -> void;
   auto CommitEdit(Editor &editor) -> void;
@@ -119,6 +124,10 @@ struct TableView
   auto InsertColumns(Editor &editor, bool right) -> void;
   auto DeleteRows(Editor &editor) -> void;
   auto DeleteColumns(Editor &editor) -> void;
+  // Hidden columns and set widths follow columns inserted (delta > 0) or
+  // deleted (delta < 0) at `at`.
+  auto ShiftColumnSettings(I32 at, I32 delta) -> void;
+  auto LeaveHiddenColumn() -> void;
   // The selected rows (or the active one) to just before `before`.
   auto MoveSelectedRows(Editor &editor, I32 before) -> void;
 

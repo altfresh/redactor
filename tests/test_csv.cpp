@@ -400,3 +400,44 @@ void test_csv_edits_move_rows()
   assert(Edited(t, move(1, 2, 2)) == t);                       // into itself: nothing
 }
 REGISTER_TEST(test_csv_edits_move_rows);
+
+// A Latin-1 byte the buffer counts with the next one as a single column
+// (0xE9 then ","): cell edits still land on the right bytes.
+void test_csv_edits_non_utf8_bytes()
+{
+  assert(Edited("Caf\xE9,old,z\n", [](CsvIndex &i, Buffer &b) { return CsvSetCell(i, b, 0, 1, "new"); }) == "Caf\xE9,new,z\n");
+  assert(Edited("Caf\xE9,old,z\n", [](CsvIndex &i, Buffer &b) { return CsvClearCells(i, b, {0, 1, 0, 1}); }) == "Caf\xE9,,z\n");
+}
+REGISTER_TEST(test_csv_edits_non_utf8_bytes);
+
+// Big table actions on a 200k-row file through the editor, as the table runs
+// them: clearing a block, undoing it, moving a row far.
+void test_csv_edits_large_file_actions_speed()
+{
+  std::string text;
+  for (int i = 0; i < 200000; i++) text += std::to_string(i) + ",name " + std::to_string(i) + ",x\n";
+  LspService lsp(std::vector<LspLaunch>{});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.buffer.Insert({0, 0}, text);
+  ed.is_table = true;
+  ed.ToggleTableView(res);
+  CsvIndex &index = ed.table_view->index;
+  auto time = [](auto f) {
+    auto t0 = std::chrono::steady_clock::now();
+    f();
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  };
+  double clear_ms = time([&] { index.Sync(ed.buffer); ed.ApplyEditsAsOneStep(CsvClearCells(index, ed.buffer, {10, 0, 2009, 2})); });
+  double undo_ms = time([&] { ed.Undo(); });
+  assert(BufText(ed.buffer) == text);
+  double move_ms = time([&] { index.Sync(ed.buffer); ed.ApplyEditsAsOneStep(CsvMoveRows(index, ed.buffer, 1, 1, 100000)); });
+  double bulk_ms = time([&] { index.Sync(ed.buffer); ed.ApplyEditsAsOneStep(CsvClearCells(index, ed.buffer, {0, 1, CSV_BULK_ROWS + 10, 1})); });
+  printf("  200k rows: clear 2000x3 %.0f ms, undo %.0f ms, far move %.0f ms, bulk clear %.0f ms\n", clear_ms, undo_ms, move_ms, bulk_ms);
+#if defined(__OPTIMIZE__) && !defined(__SANITIZE_ADDRESS__)
+  assert(clear_ms < 1000 && undo_ms < 1000 && move_ms < 1000 && bulk_ms < 1000);
+#endif
+}
+REGISTER_TEST(test_csv_edits_large_file_actions_speed);

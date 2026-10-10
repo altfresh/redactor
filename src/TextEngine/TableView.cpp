@@ -260,6 +260,7 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
   case SDL_EVENT_MOUSE_BUTTON_DOWN: {
     Vector2f at = {event.button.x, event.button.y};
     if (!this->Contains(at)) return false;
+    editor.is_focused = true;  // as a click in the text view does
     if (this->editing) this->CommitEdit(editor);
     if (event.button.button == SDL_BUTTON_MIDDLE) {
       this->drag = Drag::PAN;
@@ -268,7 +269,7 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     TableHit hit = this->HitTest(at);
     bool shift = SDL_GetModState() & SDL_KMOD_SHIFT;
     if (event.button.button == SDL_BUTTON_RIGHT) {
-      this->SelectForMenu(at);
+      this->SelectForMenu(editor, at);
       return false;  // the window opens the menu
     }
     if (event.button.button != SDL_BUTTON_LEFT) return false;
@@ -461,7 +462,7 @@ auto TableView::Selection() const -> Sel
 
 auto TableView::Select(I32 row, I32 col, bool extend) -> void
 {
-  this->active_row = std::clamp(row, this->FirstDataRow(), this->LastRow());
+  this->active_row = std::clamp(row, this->FirstDataRow(), this->MaxRow());
   this->active_col = std::clamp(col, 0, this->LastCol());
   if (!extend || this->sel_mode != SelMode::CELLS) {
     this->anchor_row = this->active_row;
@@ -472,7 +473,7 @@ auto TableView::Select(I32 row, I32 col, bool extend) -> void
 
 auto TableView::SelectRows(I32 row, bool extend) -> void
 {
-  this->active_row = std::clamp(row, this->FirstDataRow(), this->LastRow());
+  this->active_row = std::clamp(row, this->FirstDataRow(), this->MaxRow());
   if (!extend || this->sel_mode != SelMode::ROWS) this->anchor_row = this->active_row;
   this->sel_mode = SelMode::ROWS;
 }
@@ -505,7 +506,7 @@ auto TableView::MoveActive(I32 drow, I32 dcol, bool extend) -> void
   }
   if (extend) {
     SelMode mode = this->sel_mode;
-    this->active_row = std::clamp(this->active_row + drow, this->FirstDataRow(), this->LastRow());
+    this->active_row = std::clamp(this->active_row + drow, this->FirstDataRow(), this->MaxRow());
     this->active_col = col;
     this->sel_mode = mode;
   } else {
@@ -692,11 +693,13 @@ auto TableView::LoadSettingsJson(std::string_view json) -> void
   // ColWidth are only asked about columns below index.ColCount().
   if ((I32)this->hidden.size() >= this->index.ColCount() && this->index.ColCount() > 0) this->hidden.clear();
   if (this->active_row < this->FirstDataRow()) this->Select(this->FirstDataRow(), this->active_col, false);
+  this->LeaveHiddenColumn();
   this->settings_changed = false;
 }
 
-auto TableView::SelectForMenu(Vector2f point) -> void
+auto TableView::SelectForMenu(Editor &editor, Vector2f point) -> void
 {
+  if (this->editing) this->CommitEdit(editor);  // the menu acts on the text as you see it
   // The menu acts on the selection: a click outside it selects what was clicked.
   TableHit hit = this->HitTest(point);
   Sel s = this->Selection();
@@ -713,6 +716,9 @@ auto TableView::BeginEdit(Editor &editor, std::string text, bool replace) -> voi
   this->edit_row = this->active_row;
   this->edit_col = this->active_col;
   this->edit_input.buf = replace ? std::move(text) : this->index.Cell(editor.buffer, this->edit_row, this->edit_col);
+  // What the cell belongs to, to tell on commit whether the text moved under it.
+  this->edit_row_count = this->index.RowCount();
+  this->edit_row_text = this->edit_row < this->edit_row_count ? this->index.Row(editor.buffer, this->edit_row).text : "";
   this->edit_input.cursor = this->edit_input.buf.size();
   this->edit_input.sel_start = (size_t)-1;
   this->edit_input.focused = true;
@@ -724,9 +730,15 @@ auto TableView::CommitEdit(Editor &editor) -> void
   if (!this->editing) return;
   this->editing = false;
   this->index.Sync(editor.buffer);
-  // The text may have changed underneath (undo, an agent): only a cell that's
-  // still there is written.
-  if (this->edit_row >= this->index.RowCount()) return;
+  // The text may have changed underneath (undo, an agent, a reload): the edit
+  // is written only if its row is still where it was, so it never lands on
+  // another record.
+  if (this->edit_row < this->edit_row_count) {
+    if (this->edit_row >= this->index.RowCount()) return;
+    if (this->index.Row(editor.buffer, this->edit_row).text != this->edit_row_text) return;
+  } else if (this->index.RowCount() != this->edit_row_count) {
+    return;  // a new row past the end, and the rows changed meanwhile
+  }
   if (this->index.Cell(editor.buffer, this->edit_row, this->edit_col) == this->edit_input.buf) return;
   editor.ApplyEditsAsOneStep(CsvSetCell(this->index, editor.buffer, this->edit_row, this->edit_col, this->edit_input.buf));
 }
@@ -756,14 +768,11 @@ auto TableView::DeleteColumns(Editor &editor) -> void
   editor.ApplyEditsAsOneStep(CsvDeleteColumns(this->index, editor.buffer, s.col0, s.col1 - s.col0 + 1));
   this->index.Sync(editor.buffer);
   // Settings for columns after the deleted ones move left with them.
-  std::vector<I32> kept;
-  for (I32 c : this->hidden) {
-    if (c < s.col0) kept.push_back(c);
-    else if (c > s.col1) kept.push_back(c - (s.col1 - s.col0 + 1));
-  }
-  this->hidden = kept;
-  this->settings_changed = true;
+  this->ShiftColumnSettings(s.col0, -(s.col1 - s.col0 + 1));
+  // As when loading settings: never every column hidden.
+  if ((I32)this->hidden.size() >= this->index.ColCount()) this->hidden.clear();
   this->Select(this->active_row, s.col0, false);
+  this->LeaveHiddenColumn();
 }
 
 auto TableView::DeleteSelection(Editor &editor) -> void
@@ -795,7 +804,9 @@ auto TableView::InsertColumns(Editor &editor, bool right) -> void
   this->index.Sync(editor.buffer);  // the text may have changed since the last frame
   Sel s = this->Selection();
   I32 count = this->sel_mode == SelMode::COLUMNS ? s.col1 - s.col0 + 1 : 1;
-  editor.ApplyEditsAsOneStep(CsvInsertColumns(this->index, editor.buffer, right ? s.col1 + 1 : s.col0, count));
+  I32 at = right ? s.col1 + 1 : s.col0;
+  editor.ApplyEditsAsOneStep(CsvInsertColumns(this->index, editor.buffer, at, count));
+  this->ShiftColumnSettings(at, count);
 }
 
 auto TableView::MoveSelectedRows(Editor &editor, I32 before) -> void
@@ -821,4 +832,25 @@ auto TableView::DropBeforeAt(F32 y) const -> I32
   Vector2f o = this->CellsOrigin();
   I32 d = (I32)std::lround((y - o.y + this->scroll.y) / this->row_h);
   return std::clamp(this->FirstDataRow() + d, this->FirstDataRow(), this->index.RowCount());
+}
+
+auto TableView::ShiftColumnSettings(I32 at, I32 delta) -> void
+{
+  // Deleted columns (delta < 0) take their settings with them.
+  auto moved = [&](I32 c) { return c < at ? c : c + delta; };
+  auto gone = [&](I32 c) { return delta < 0 && c >= at && c < at - delta; };
+  std::vector<I32> hidden_now;
+  for (I32 c : this->hidden) if (!gone(c)) hidden_now.push_back(moved(c));
+  this->hidden = hidden_now;
+  std::vector<std::pair<I32, F32>> widths_now;
+  for (const auto &[c, w] : this->manual_w) if (!gone(c)) widths_now.push_back({moved(c), w});
+  this->manual_w = widths_now;
+  this->settings_changed = true;
+}
+
+auto TableView::LeaveHiddenColumn() -> void
+{
+  if (!this->IsHidden(this->active_col)) return;
+  this->MoveActive(0, 1, false);
+  if (this->IsHidden(this->active_col)) this->MoveActive(0, -1, false);
 }
