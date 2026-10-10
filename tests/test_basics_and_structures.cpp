@@ -8,6 +8,7 @@
 #include "Redactor/Config.hpp"
 #include "Redactor/FileIcons.hpp"
 #include "Redactor/FileTree.hpp"
+#include "Basics/FileWatcher.hpp"
 #include "LSP/JsonWriter.hpp"
 #include "LSP/JsonReader.hpp"
 #include "Structures/StringTable.hpp"
@@ -304,6 +305,59 @@ void test_file_tree_order()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_file_tree_order);
+
+// Names coming and going in watched folders are reported, at most once per
+// MIN_INTERVAL_MS; contents changing and unwatched subfolders aren't.
+void test_file_watcher()
+{
+  FileWatcher watcher;
+  if (!watcher.Available()) {
+    printf("  (skipping: no file watcher on this platform)\n");
+    return;
+  }
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor file watcher";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "sub" / "unwatched");
+  std::ofstream(dir / "a.txt") << "a";
+  watcher.SetDirs({dir.string(), (dir / "sub").string()});
+
+  U64 now = 1000;
+  assert(!watcher.Poll(now));
+
+  std::ofstream(dir / "b.txt") << "b";
+  assert(watcher.Poll(now));
+  assert(!watcher.Poll(now));
+
+  // Another change right away waits out the interval.
+  fs::rename(dir / "b.txt", dir / "sub" / "b.txt");
+  assert(!watcher.Poll(now + 10));
+  assert(watcher.Poll(now + FileWatcher::MIN_INTERVAL_MS));
+  now += FileWatcher::MIN_INTERVAL_MS * 2;
+
+  // Writing to a file that's there isn't a change to the tree.
+  std::ofstream(dir / "a.txt", std::ios::app) << "more";
+  assert(!watcher.Poll(now));
+
+  // SQLite's per-transaction files come and go without a change.
+  std::ofstream(dir / "x.db-journal") << "j";
+  fs::remove(dir / "x.db-journal");
+  assert(!watcher.Poll(now));
+
+  // Only the folders given are watched.
+  std::ofstream(dir / "sub" / "unwatched" / "x.txt") << "x";
+  assert(!watcher.Poll(now));
+
+  // Removing a folder from the set stops it being watched.
+  watcher.SetDirs({dir.string()});
+  fs::remove(dir / "sub" / "b.txt");
+  assert(!watcher.Poll(now));
+  fs::remove(dir / "a.txt");
+  assert(watcher.Poll(now));
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_file_watcher);
 
 void test_json_writer_and_reader()
 {

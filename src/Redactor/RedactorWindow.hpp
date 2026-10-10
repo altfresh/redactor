@@ -8,6 +8,7 @@
 #include "Redactor/AgentView.hpp"
 #include "Redactor/DockTree.hpp"
 #include "Redactor/FileTree.hpp"
+#include "Basics/FileWatcher.hpp"
 #include "Redactor/GitService.hpp"
 #include "Redactor/HomeView.hpp"
 #include "Redactor/ExtensionView.hpp"
@@ -87,6 +88,7 @@ struct RedactorWindow
   MsgQue open_file_que;
   std::optional<FileTree> file_tree;
   U64 file_tree_generation = 0; // app->files_generation when file_tree was read
+  FileWatcher file_watcher;      // file_tree's folders, for changes made outside the editor
   TextInput dap_repl_input;
   TextInput dap_target_input; // path to a compiled binary, for C/C++/Rust debugging
 

@@ -298,6 +298,18 @@ void TryOpenNewBuffer(RedactorWindow &window, std::string_view initial_content)
   }
 }
 
+// After the file tree was (re)read: watch the folders it now has.
+static void WatchFileTree(RedactorWindow &window)
+{
+  std::vector<std::string> dirs;
+  if (window.file_tree.has_value()) {
+    for (const FileTree::Node &node : window.file_tree->nodes) {
+      if (node.is_directory) dirs.push_back(node.path.string());
+    }
+  }
+  window.file_watcher.SetDirs(dirs);
+}
+
 static void FlushOpenFileQueue(RedactorWindow &window)
 {
   MsgQue::Packet msg;
@@ -306,6 +318,7 @@ static void FlushOpenFileQueue(RedactorWindow &window)
     if (FS::IsDir(std::string(fname))) {
       Doctor::LogInfo("Root dir: %s\n", fname.data());
       window.file_tree = FileTree(std::string(fname), window.app->config.editor.file_exclude);
+      WatchFileTree(window);
       window.app->crash_recovery.Init(std::string(fname));
       window.app->editor_controller.crash_recovery = &window.app->crash_recovery;
       window.app->dap.cpp_debug_target = window.app->crash_recovery.GetSessionState("dap.cpp_target").value_or("");
@@ -1500,6 +1513,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   // Scale mouse coordinates from window-logical to pixel space for HiDPI
   ScaleMouseEventToPixels(event, this->pixel_ratio);
 
+  // Without a file watcher, coming back to the window is when files changed
+  // elsewhere (a terminal, another program) show up in the tree.
+  if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !this->file_watcher.Available()) {
+    this->app->FilesChanged();
+  }
+
   // Terminal mode: keys go to the shell, not to the editor's shortcuts
   // (Ctrl+W, Ctrl+S, F5... mean something to the programs running there).
   // Only the tab shortcuts are kept. Mouse events take the usual path.
@@ -2444,8 +2463,13 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->job_pool.ProcessMainThreadCallbacks();
   this->app->dap.Update();
   FlushOpenFileQueue(*this);
+  // Files made, moved or removed outside the editor: a terminal, an agent, git.
+  if (this->file_watcher.Poll(SDL_GetTicks())) {
+    this->app->FilesChanged();
+  }
   if (this->file_tree.has_value() && this->file_tree_generation != this->app->files_generation) {
     this->file_tree->Refresh();
+    WatchFileTree(*this);
   }
   this->file_tree_generation = this->app->files_generation;
   this->app->lsp_service->Update();

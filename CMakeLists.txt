@@ -513,6 +513,7 @@ add_executable(unit_tests
   src/Basics/MsgQue.cpp
   src/Basics/AsyncJobPool.cpp
   src/Basics/StringSearch.cpp
+  src/Basics/FileWatcher.cpp
   src/UI/DeclarativeUi.cpp
   src/DAP/DapClient.cpp
   src/DAP/DapService.cpp
