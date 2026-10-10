@@ -3346,7 +3346,11 @@ bool RedactorWindow::HandleFileCreateEvent(SDL_Event &event)
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (!this->file_ops.create_input.buf.empty()) {
           std::string new_path = this->file_ops.create_target_dir + "/" + this->file_ops.create_input.buf;
-          if (FS::WriteRawFile(new_path, {})) {
+          std::error_code ec;
+          if (std::filesystem::exists(new_path, ec)) {
+            // writing it would empty it
+            this->error_view.Error("File creation failed", this->file_ops.create_input.buf + " already exists");
+          } else if (FS::WriteRawFile(new_path, {})) {
             OpenFile(*this, new_path);
           } else {
             this->error_view.Error("File creation failed", "Could not create " + new_path);
