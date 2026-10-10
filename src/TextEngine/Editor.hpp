@@ -298,6 +298,8 @@ struct Editor
     bool asked = false; // about this cursor and text
   } highlight_state;
   void ApplyTextEdits(std::vector<LspTextEdit> edits);
+  // Ranged edits (in buffer positions) as one undo step; nothing when read-only.
+  void ApplyEditsAsOneStep(std::vector<LspTextEdit> edits);
   void AcceptCompletion(int index);
   bool ExecuteExtensionCommand(std::string_view cmd);
 

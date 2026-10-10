@@ -371,3 +371,94 @@ void test_table_select_for_menu()
   assert(tv.Selection().row0 == 2 && tv.Selection().col0 == 2 && tv.Selection().row1 == 2);
 }
 REGISTER_TEST(test_table_select_for_menu);
+
+void test_table_cell_editing()
+{
+  TableFixture f("a,b\n1,2\n3,4\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  f.Draw();
+  tv.Select(1, 1, false);
+  f.Key(SDLK_RETURN);                                  // edit, keeping the text
+  assert(tv.editing && tv.edit_input.buf == "2");
+  f.Type("5");
+  f.Key(SDLK_RETURN);                                  // commit, move down
+  assert(!tv.editing && f.Text() == "a,b\n1,25\n3,4\n" && tv.active_row == 2);
+  f.Type("x");                                         // typing replaces
+  assert(tv.editing && tv.edit_input.buf == "x");
+  f.Key(SDLK_RETURN, SDL_KMOD_SHIFT);                  // a line break in the cell
+  f.Type("y");
+  f.Key(SDLK_TAB);                                     // commit, move right (none: stays)
+  assert(f.Text() == "a,b\n1,25\n3,\"x\ny\"\n");
+  f.Key(SDLK_F2);
+  f.Type("zzz");
+  f.Key(SDLK_ESCAPE);                                  // cancel
+  assert(!tv.editing && f.Text() == "a,b\n1,25\n3,\"x\ny\"\n");
+  f.Key(SDLK_Z, SDL_KMOD_CTRL);                        // undo is the editor's
+  assert(f.Text() == "a,b\n1,25\n3,4\n");
+  f.Key(SDLK_Y, SDL_KMOD_CTRL);
+  assert(f.Text() == "a,b\n1,25\n3,\"x\ny\"\n");
+}
+REGISTER_TEST(test_table_cell_editing);
+
+void test_table_edit_commit_after_rows_vanish()
+{
+  TableFixture f("a,b\n1,2\n3,4\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  tv.Select(2, 0, false);
+  f.Key(SDLK_RETURN);
+  f.Type("9");
+  f.ed.buffer.Remove({{1, 0}, {3, 0}});               // rows 1-2 go underneath
+  f.Key(SDLK_RETURN);
+  assert(f.Text() == "a,b\n");                         // nothing written into another cell
+  assert(!tv.editing);
+}
+REGISTER_TEST(test_table_edit_commit_after_rows_vanish);
+
+void test_table_delete_paste_insert()
+{
+  TableFixture f("a,b,c\n1,2,3\n4,5,6\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  tv.Select(1, 1, false);
+  tv.Select(2, 2, true);
+  f.Key(SDLK_DELETE);                                  // clears cells
+  assert(f.Text() == "a,b,c\n1,,\n4,,\n");
+  tv.SelectRows(1, false);
+  f.Key(SDLK_DELETE);                                  // whole rows: deletes them
+  assert(f.Text() == "a,b,c\n4,,\n");
+  tv.SelectColumns(0, false);
+  f.Key(SDLK_DELETE);
+  assert(f.Text() == "b,c\n,\n");
+  tv.Select(0, 0, false);
+  tv.Paste(f.ed, "x\ty\nz\tw\n");
+  assert(f.Text() == "x,y\nz,w\n");
+  tv.Select(0, 0, false);
+  tv.InsertRows(f.ed, true);
+  assert(f.Text() == "x,y\n,\nz,w\n");
+  tv.InsertColumns(f.ed, false);
+  assert(f.Text() == ",x,y\n,,\n,z,w\n");
+
+  // Read-only: nothing changes.
+  f.ed.read_only = true;
+  f.Key(SDLK_DELETE);
+  f.Key(SDLK_RETURN);
+  assert(!tv.editing && f.Text() == ",x,y\n,,\n,z,w\n");
+}
+REGISTER_TEST(test_table_delete_paste_insert);
+
+// A column widens to fit a value made longer by an edit, as for one scrolled into view.
+void test_table_column_grows_after_edit()
+{
+  TableFixture f("a,b\n1,2\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  f.Draw();
+  F32 before = tv.ColWidth(1);
+  tv.Select(1, 1, false);
+  f.Type("a much longer value");
+  f.Key(SDLK_RETURN);
+  assert(tv.ColWidth(1) > before);
+}
+REGISTER_TEST(test_table_column_grows_after_edit);

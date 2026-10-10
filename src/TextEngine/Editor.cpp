@@ -2500,16 +2500,13 @@ bool Editor::SaveFormatted()
   return this->Save();
 }
 
-void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
+void Editor::ApplyEditsAsOneStep(std::vector<LspTextEdit> edits)
 {
-  if (edits.empty()) return;
-
-  // Sort descending by start position so applying earlier edits doesn't invalidate line/column offsets
+  if (edits.empty() || this->read_only) return;
   std::sort(edits.begin(), edits.end(), [](const LspTextEdit &a, const LspTextEdit &b) {
     if (a.start_line != b.start_line) return a.start_line > b.start_line;
     return a.start_col > b.start_col;
   });
-
   _EdStage(*this);
   for (const auto &edit : edits) {
     BufferCurs from = { (int)edit.start_line, (int)edit.start_col };
@@ -2517,20 +2514,18 @@ void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
     if (!buffer.CursorsEqual(from, to)) {
       BufferRange r = {from, to};
       if (r.from > r.to) std::swap(r.from, r.to);
-      _EdDo(*this, TxtAction{
-        .type = TxtAction::Type::REMOVE,
-        .range = r,
-        .txt = buffer.GetRange(r)
-      });
+      _EdDo(*this, TxtAction{ .type = TxtAction::Type::REMOVE, .range = r, .txt = buffer.GetRange(r) });
     }
     if (!edit.new_text.empty()) {
-      _EdDo(*this, TxtAction{
-        .type = TxtAction::Type::INSERT,
-        .range = { from, from },
-        .txt = edit.new_text
-      });
+      _EdDo(*this, TxtAction{ .type = TxtAction::Type::INSERT, .range = { from, from }, .txt = edit.new_text });
     }
   }
+}
+
+void Editor::ApplyTextEdits(std::vector<LspTextEdit> edits)
+{
+  if (edits.empty()) return;
+  this->ApplyEditsAsOneStep(std::move(edits));
   // Edits from formatting or a rename aren't typing: no completions popup.
   enable_completions = false;
   lsp_completions.clear();
