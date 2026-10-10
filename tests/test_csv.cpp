@@ -1,6 +1,8 @@
 #include "test_common.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/Csv.hpp"
+#include "TextEngine/CsvIndex.hpp"
+#include <random>
 #include <cassert>
 #include <string>
 #include <vector>
@@ -102,3 +104,99 @@ void test_csv_detect_delimiter()
   assert(CsvDetectDelimiter("", "") == ',');
 }
 REGISTER_TEST(test_csv_detect_delimiter);
+
+static std::string BufText(const Buffer &b) { return b.GetRange(b.GetWholeRange()); }
+
+static void SetText(Buffer &b, std::string_view text)
+{
+  b.Remove(b.GetWholeRange());
+  b.Insert({0, 0}, text);
+}
+
+void test_csv_index_rows()
+{
+  Buffer buf;
+  SetText(buf, "a,b,c\n\"two\nlines\",x\n\nlast,1");
+  CsvIndex index;
+  index.Sync(buf);
+  assert(index.RowCount() == 4);                 // the empty line is a row with one empty cell
+  assert(index.RowFirstLine(0) == 0 && index.RowFirstLine(1) == 1);
+  assert(index.RowLastLine(1) == 2);             // "two\nlines" spans lines 1-2
+  assert(index.RowFirstLine(2) == 3 && index.RowFirstLine(3) == 4);
+  assert(index.ColCount() == 3);
+  assert(index.CellCount(1) == 2 && index.CellCount(2) == 1);
+  assert(index.Cell(buf, 1, 0) == "two\nlines");
+  assert(index.Cell(buf, 3, 1) == "1");
+  assert(index.Cell(buf, 3, 2) == "");           // past the row's end
+  assert(!index.CellRange(buf, 3, 2));
+  assert(index.malformed_from_line == -1);
+
+  // A final line break doesn't make an extra row.
+  SetText(buf, "a,b\n1,2\n");
+  index.Sync(buf);
+  assert(index.RowCount() == 2 && index.RowsEndLine() == 2);
+
+  // An unclosed quote takes the rest of the file.
+  SetText(buf, "a,b\n\"open,1\n2,3\n");
+  index.Sync(buf);
+  assert(index.RowCount() == 2);
+  assert(index.malformed_from_line == 1);
+  assert(index.Cell(buf, 1, 0) == "open,1\n2,3\n");
+}
+REGISTER_TEST(test_csv_index_rows);
+
+void test_csv_index_cell_range()
+{
+  Buffer buf;
+  SetText(buf, "\xC3\xA9,\"q,1\",z\n\"m\nn\",tail");
+  CsvIndex index;
+  index.Sync(buf);
+  BufferRange r = *index.CellRange(buf, 0, 1);
+  assert(r.from.line == 0 && r.from.column == 2);   // after "é," : 2 characters, 3 bytes
+  assert(r.to.line == 0 && r.to.column == 7);
+  r = *index.CellRange(buf, 1, 1);
+  assert(r.from.line == 2 && r.from.column == 3);   // "n\"," on the row's second line
+  assert(r.to.line == 2 && r.to.column == 7);
+  BufferRange row = index.RowRange(buf, 1);
+  assert(row.from.line == 1 && row.from.column == 0 && row.to.line == 2 && row.to.column == 7);
+}
+REGISTER_TEST(test_csv_index_cell_range);
+
+// The incrementally synced index always equals a fresh scan of the same text.
+void test_csv_index_incremental_matches_full()
+{
+  std::mt19937 rng(1234);
+  const char *pieces[] = {"a", ",", "\"", "\n", "\"\"", "x,y\n", "\"p\nq\"", ""};
+  Buffer buf;
+  SetText(buf, "h1,h2,h3\n1,2,3\n\"m\nl\",5,6\n7,8,9\n");
+  CsvIndex index;
+  index.Sync(buf);
+  for (int step = 0; step < 3000; step++) {
+    I32 line = (I32)(rng() % buf.lines.size());
+    I32 col = (I32)(rng() % (buf.LineLength(line) + 1));
+    if (rng() % 3 == 0 && buf.lines.size() > 1) {
+      I32 line2 = std::min<I32>(line + (I32)(rng() % 3), (I32)buf.lines.size() - 1);
+      I32 col2 = (I32)(rng() % (buf.LineLength(line2) + 1));
+      if (line2 == line && col2 < col) std::swap(col, col2);
+      if (!(line2 == line && col2 == col)) buf.Remove({{line, col}, {line2, col2}});
+    } else {
+      buf.Insert({line, col}, pieces[rng() % (sizeof(pieces) / sizeof(pieces[0]))]);
+    }
+    if (rng() % 4 == 0) continue;               // several edits between syncs, too
+    index.Sync(buf);
+
+    Buffer fresh_buf;
+    SetText(fresh_buf, BufText(buf));
+    CsvIndex fresh;
+    fresh.Sync(fresh_buf);
+    assert(index.RowCount() == fresh.RowCount());
+    assert(index.ColCount() == fresh.ColCount());
+    assert(index.RowsEndLine() == fresh.RowsEndLine());
+    assert(index.malformed_from_line == fresh.malformed_from_line);
+    for (I32 r = 0; r < fresh.RowCount(); r++) {
+      assert(index.RowFirstLine(r) == fresh.RowFirstLine(r));
+      assert(index.CellCount(r) == fresh.CellCount(r));
+    }
+  }
+}
+REGISTER_TEST(test_csv_index_incremental_matches_full);
