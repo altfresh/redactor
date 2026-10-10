@@ -1,4 +1,6 @@
 #include <cstring>
+#include <algorithm>
+#include <climits>
 #include <atomic>
 #include <cstdlib>
 #include <string>
@@ -12,6 +14,16 @@ static
 void _BufInsertLine(Buffer &buffer, int at)
 {
   buffer.lines.insert(buffer.lines.begin() + at, BufferLine());
+}
+
+// An edit from first_line to last_line (in the lines before it): lines after
+// last_line keep their text, however many lines the edit adds or removes.
+static
+void _BufNoteEdit(Buffer &buffer, I32 first_line, I32 last_line)
+{
+  I32 after = (I32)buffer.lines.size() - 1 - last_line;
+  buffer.unchanged_prefix = std::min(buffer.unchanged_prefix, first_line);
+  buffer.unchanged_suffix = std::min(buffer.unchanged_suffix, std::max(after, 0));
 }
 
 static
@@ -204,6 +216,8 @@ auto Buffer::Remove(BufferRange range) -> BufferCurs
 
   this->dirty = true;
   BufferRange return_range = SanitizeRange(range);
+  _BufNoteEdit(*this, std::min(return_range.from.line, return_range.to.line),
+               std::max(return_range.from.line, return_range.to.line));
   range = _BufUtifyRange(*this, return_range);
   if (range.from.line == range.to.line) {
     _BufEraseFromLine(this->lines[range.from.line], range.from.column, range.to.column);
@@ -222,6 +236,8 @@ auto Buffer::Insert(BufferCurs cursor, std::string_view str) -> BufferCurs
 {
   revision = NewBufferRevision();
   if (str.empty()) return cursor;
+  BufferCurs at = SanitizeCursor(cursor);
+  _BufNoteEdit(*this, at.line, at.line);
   std::string copy{str};
 
   return _BufInsert2(*this, cursor, copy.c_str(), 8);
@@ -418,6 +434,12 @@ Buffer::Buffer()
 }
 
 Buffer::~Buffer() {}
+
+auto Buffer::MarkUnchanged() -> void
+{
+  this->unchanged_prefix = INT32_MAX;
+  this->unchanged_suffix = INT32_MAX;
+}
 
 
 auto Buffer::CursorToByteOffset(BufferCurs cursor) const -> U64
