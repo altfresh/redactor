@@ -384,3 +384,19 @@ void test_csv_edits_multiline_rows()
   assert(Edited(t, [](CsvIndex &i, Buffer &b) { return CsvClearCells(i, b, {0, 1, 0, 1}); }) == "a,,c\n1,2,3\n");
 }
 REGISTER_TEST(test_csv_edits_multiline_rows);
+
+void test_csv_edits_move_rows()
+{
+  auto move = [](I32 first, I32 count, I32 before) {
+    return [=](CsvIndex &i, Buffer &b) { return CsvMoveRows(i, b, first, count, before); };
+  };
+  const char *t = "h\n1\n2\n3\n4\n";
+  assert(Edited(t, move(1, 1, 4)) == "h\n2\n3\n1\n4\n");
+  assert(Edited(t, move(3, 2, 1)) == "h\n3\n4\n1\n2\n");
+  assert(Edited(t, move(1, 1, 5)) == "h\n2\n3\n4\n1\n");      // to the end
+  assert(Edited("h\n1\n2", move(1, 1, 3)) == "h\n2\n1");       // no final line break: rows stay apart
+  assert(Edited("h\n1\n2", move(2, 1, 1)) == "h\n2\n1");
+  assert(Edited("h\n\"a\nb\"\n2\n", move(1, 1, 3)) == "h\n2\n\"a\nb\"\n");  // a multi-line row arrives whole
+  assert(Edited(t, move(1, 2, 2)) == t);                       // into itself: nothing
+}
+REGISTER_TEST(test_csv_edits_move_rows);

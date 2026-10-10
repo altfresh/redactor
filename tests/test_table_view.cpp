@@ -462,3 +462,24 @@ void test_table_column_grows_after_edit()
   assert(tv.ColWidth(1) > before);
 }
 REGISTER_TEST(test_table_column_grows_after_edit);
+
+void test_table_move_rows_keys()
+{
+  TableFixture f("h\n1\n2\n3\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  tv.SelectRows(1, false);
+  tv.SelectRows(2, true);
+  f.Key(SDLK_DOWN, SDL_KMOD_ALT);
+  assert(f.Text() == "h\n3\n1\n2\n");
+  TableView::Sel s = tv.Selection();
+  assert(tv.sel_mode == TableView::SelMode::ROWS && s.row0 == 2 && s.row1 == 3);   // the rows stay selected
+  f.Key(SDLK_DOWN, SDL_KMOD_ALT);                      // already last: nothing
+  assert(f.Text() == "h\n3\n1\n2\n");
+  f.Key(SDLK_UP, SDL_KMOD_ALT);
+  f.Key(SDLK_UP, SDL_KMOD_ALT);                        // not above the header
+  assert(f.Text() == "h\n1\n2\n3\n");
+  f.Key(SDLK_Z, SDL_KMOD_CTRL);
+  assert(f.Text() == "h\n3\n1\n2\n");                  // one move, one undo step
+}
+REGISTER_TEST(test_table_move_rows_keys);

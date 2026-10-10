@@ -331,8 +331,24 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     }
     I32 page = std::max(1, (I32)((this->viewport.h - this->row_h) / this->row_h) - 1);
     switch (event.key.key) {
-    case SDLK_UP: this->MoveActive(-1, 0, shift); return true;
-    case SDLK_DOWN: this->MoveActive(1, 0, shift); return true;
+    case SDLK_UP:
+      if (event.key.mod & SDL_KMOD_ALT) {
+        Sel s = this->Selection();
+        I32 top = this->sel_mode == SelMode::ROWS ? s.row0 : this->active_row;
+        if (top > this->FirstDataRow()) this->MoveSelectedRows(editor, top - 1);
+        return true;
+      }
+      this->MoveActive(-1, 0, shift);
+      return true;
+    case SDLK_DOWN:
+      if (event.key.mod & SDL_KMOD_ALT) {
+        Sel s = this->Selection();
+        I32 bottom = this->sel_mode == SelMode::ROWS ? s.row1 : this->active_row;
+        if (bottom + 1 < this->index.RowCount()) this->MoveSelectedRows(editor, bottom + 2);
+        return true;
+      }
+      this->MoveActive(1, 0, shift);
+      return true;
     case SDLK_LEFT: this->MoveActive(0, -1, shift); return true;
     case SDLK_RIGHT: this->MoveActive(0, 1, shift); return true;
     case SDLK_TAB: this->MoveActive(0, shift ? -1 : 1, false); return true;
@@ -736,4 +752,22 @@ auto TableView::InsertColumns(Editor &editor, bool right) -> void
   Sel s = this->Selection();
   I32 count = this->sel_mode == SelMode::COLUMNS ? s.col1 - s.col0 + 1 : 1;
   editor.ApplyEditsAsOneStep(CsvInsertColumns(this->index, editor.buffer, right ? s.col1 + 1 : s.col0, count));
+}
+
+auto TableView::MoveSelectedRows(Editor &editor, I32 before) -> void
+{
+  if (editor.read_only) return;
+  Sel s = this->Selection();
+  I32 first = this->sel_mode == SelMode::ROWS ? s.row0 : this->active_row;
+  I32 count = this->sel_mode == SelMode::ROWS ? s.row1 - s.row0 + 1 : 1;
+  before = std::clamp(before, this->FirstDataRow(), this->index.RowCount());
+  std::vector<LspTextEdit> edits = CsvMoveRows(this->index, editor.buffer, first, count, before);
+  if (edits.empty()) return;
+  editor.ApplyEditsAsOneStep(std::move(edits));
+  this->index.Sync(editor.buffer);
+  // The selection moves with the rows.
+  I32 new_first = before < first ? before : before - count;
+  this->anchor_row += new_first - first;
+  this->active_row += new_first - first;
+  this->EnsureVisible(this->active_row, this->active_col);
 }

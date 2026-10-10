@@ -183,3 +183,18 @@ auto CsvDeleteColumns(CsvIndex &index, const Buffer &buffer, I32 first, I32 coun
   }
   return _ReplaceRows(index, buffer, 0, texts);
 }
+
+auto CsvMoveRows(CsvIndex &index, const Buffer &buffer, I32 first, I32 count, I32 before) -> std::vector<LspTextEdit>
+{
+  I32 end = first + count;
+  if (count <= 0 || first < 0 || end > index.RowCount() || before < 0 || before > index.RowCount()) return {};
+  if (before >= first && before <= end) return {};
+  I32 lo = std::min(first, before), hi = std::max(end, before);
+  std::vector<std::string> moved, others, order;
+  for (I32 r = first; r < end; r++) moved.push_back(index.Row(buffer, r).text);
+  for (I32 r = lo; r < hi; r++) if (r < first || r >= end) others.push_back(index.Row(buffer, r).text);
+  if (before < first) { order = moved; order.insert(order.end(), others.begin(), others.end()); }
+  else { order = others; order.insert(order.end(), moved.begin(), moved.end()); }
+  BufferRange span = {index.RowRange(buffer, lo).from, index.RowRange(buffer, hi - 1).to};
+  return {_Edit(span, _Join(order, "\n"))};
+}

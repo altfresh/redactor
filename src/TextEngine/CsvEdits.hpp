@@ -29,3 +29,6 @@ auto CsvDeleteRows(CsvIndex &index, const Buffer &buffer, I32 first, I32 count) 
 // Empty cells at `at` in every row that reaches it.
 auto CsvInsertColumns(CsvIndex &index, const Buffer &buffer, I32 at, I32 count) -> std::vector<LspTextEdit>;
 auto CsvDeleteColumns(CsvIndex &index, const Buffer &buffer, I32 first, I32 count) -> std::vector<LspTextEdit>;
+// Rows [first, first+count) to just before row `before` (0..row count); nothing
+// when `before` is inside the block or right after it.
+auto CsvMoveRows(CsvIndex &index, const Buffer &buffer, I32 first, I32 count, I32 before) -> std::vector<LspTextEdit>;

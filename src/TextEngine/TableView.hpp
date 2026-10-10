@@ -119,6 +119,8 @@ struct TableView
   auto InsertColumns(Editor &editor, bool right) -> void;
   auto DeleteRows(Editor &editor) -> void;
   auto DeleteColumns(Editor &editor) -> void;
+  // The selected rows (or the active one) to just before `before`.
+  auto MoveSelectedRows(Editor &editor, I32 before) -> void;
 
 private:
   auto Measure(Editor &editor, ResourcePack &res, I32 row) -> void;
