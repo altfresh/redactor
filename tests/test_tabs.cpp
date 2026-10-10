@@ -80,6 +80,23 @@ void test_tabs_expand()
 }
 REGISTER_TEST(test_tabs_expand);
 
+// Every character's visual column in one pass, plus the line's end: what
+// TabsVisualColumn gives one column at a time.
+void test_tabs_visual_columns()
+{
+  for (const char *line : {"", "abc", "\t\tx", "ab\tcd\t\te", "\xC3\xA9\t\xE2\x82\xAC", "\xFF\t\xFF"}) {
+    I32 len = (I32)Utf8::Length(line);
+    for (I32 tab_width : {1, 4, 8}) {
+      std::vector<I32> vcols = TabsVisualColumns(line, tab_width);
+      assert((I32)vcols.size() == len + 1);
+      for (I32 c = 0; c <= len; c++) {
+        assert(vcols[c] == TabsVisualColumn(line, c, tab_width));
+      }
+    }
+  }
+}
+REGISTER_TEST(test_tabs_visual_columns);
+
 // A text view over `buf` with no fonts loaded: text measures 8 px per byte.
 static auto _TabsView(Buffer &buf, HighlightScopes &hl, std::vector<TextLine> &lines,
                       bool wrap = false, F32 w = 800, MaxLineWidthCache *cache = nullptr) -> TextViewInfo
@@ -196,3 +213,21 @@ void test_tabs_minimap_columns()
   assert(near(sel.x, x.x) && near(sel.w, x.w));
 }
 REGISTER_TEST(test_tabs_minimap_columns);
+
+// The Vim block cursor on a tab covers the tab's span, not one "W" (#244).
+void test_tabs_block_cursor_width()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "\tx\nab\tx");
+  HighlightScopes hl;
+  std::vector<TextLine> lines;
+  ResourcePack res;
+  TextViewInfo view = _TabsView(buf, hl, lines);
+  view.is_block_cursor = true;
+
+  assert(view.CursorRect(res, {0, 0}).w == 32);  // a 4-column tab
+  assert(view.CursorRect(res, {0, 1}).w == 8);   // x
+  assert(view.CursorRect(res, {1, 2}).w == 16);  // a tab from column 2
+  assert(view.CursorRect(res, {1, 4}).w == 8);   // the line's end: one "W"
+}
+REGISTER_TEST(test_tabs_block_cursor_width);

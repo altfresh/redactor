@@ -25,6 +25,20 @@ auto TabsVisualColumn(std::string_view line, I32 col, I32 tab_width) -> I32
   return vcol;
 }
 
+auto TabsVisualColumns(std::string_view line, I32 tab_width) -> std::vector<I32>
+{
+  std::vector<I32> vcols;
+  I32 vcol = 0;
+  UZ i = 0;
+  while (i < line.size()) {
+    vcols.push_back(vcol);
+    vcol += line[i] == '\t' ? _TabsSpan(vcol, tab_width) : 1;
+    i += _TabsCharBytes(line, i);
+  }
+  vcols.push_back(vcol);
+  return vcols;
+}
+
 auto TabsColumnAtVisual(std::string_view line, I32 vcol, I32 tab_width) -> I32
 {
   I32 at = 0;

@@ -1278,19 +1278,25 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
       
       if ((SDL_GetModState() & SDL_KMOD_ALT) && (SDL_GetModState() & SDL_KMOD_SHIFT)) {
         this->extra_cursors.clear();
-        int min_line = std::min(this->ghost_cursor.line, result.cursor.line);
-        int max_line = std::max(this->ghost_cursor.line, result.cursor.line);
-        int anchor_col = this->ghost_cursor.column;
-        int target_col = result.cursor.column;
-        
-        this->cursor_a = { result.cursor.line, std::min(target_col, (int)this->buffer.LineLength(result.cursor.line)) };
-        this->cursor_b = { result.cursor.line, std::min(anchor_col, (int)this->buffer.LineLength(result.cursor.line)) };
-        
+        BufferCurs anchor = this->buffer.SanitizeCursor(this->box_anchor);
+        int min_line = std::min(anchor.line, result.cursor.line);
+        int max_line = std::max(anchor.line, result.cursor.line);
+        // The box's edges are columns as drawn: with tabs, a character index
+        // lands at a different place on each line.
+        I32 tab_width = this->res.tab_width;
+        I32 anchor_vcol = TabsVisualColumn(this->buffer.lines[anchor.line].data, anchor.column, tab_width);
+        I32 target_vcol = TabsVisualColumn(this->buffer.lines[result.cursor.line].data, result.cursor.column, tab_width);
+
         for (int l = min_line; l <= max_line; l++) {
-          if (l == result.cursor.line) continue;
-          int start_col = std::min(anchor_col, (int)this->buffer.LineLength(l));
-          int end_col = std::min(target_col, (int)this->buffer.LineLength(l));
-          this->extra_cursors.push_back({{l, end_col}, {l, start_col}});
+          const std::string &data = this->buffer.lines[l].data;
+          BufferCurs from = {l, TabsColumnAtVisual(data, anchor_vcol, tab_width)};
+          BufferCurs to = {l, TabsColumnAtVisual(data, target_vcol, tab_width)};
+          if (l == result.cursor.line) {
+            this->cursor_a = to;
+            this->cursor_b = from;
+          } else {
+            this->extra_cursors.push_back({to, from});
+          }
         }
       } else {
         this->extra_cursors.clear();
@@ -1372,13 +1378,11 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         char last_number[32] = { 0 };
         snprintf(last_number, 32, "%03d\n", (int)buffer.lines.size());
         TTF_Font *font = resources.GetFont("font.code");
-        int number_w_i = 0;
-        TTF_MeasureString(font, last_number, strlen(last_number), 0, &number_w_i, nullptr);
-        F32 number_w = (F32)number_w_i;
+        F32 number_w = GetTextSize(resources, "font.code", last_number).x;  // no font: 8 px per byte
         F32 gutter_right = rect.x + BREAKPOINT_COLUMN_W + FOLD_COLUMN_W + number_w + LINE_NUMBER_PADDING * 3;
 
         if (event.button.x < gutter_right && event.button.x >= rect.x) {
-          F32 line_height = TTF_GetFontSize(font) * 1.5f;
+          F32 line_height = (font ? TTF_GetFontSize(font) : 16.0f) * 1.5f;
           I32 clicked_line = (I32)std::floor((event.button.y - rect.y + view.scroll) / line_height);
           clicked_line = Math::Clamp<I32>(clicked_line, 0, (I32)buffer.lines.size() - 1);
 
@@ -1439,6 +1443,7 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         if (!extra_cursors.empty()) CollapseToSingleCursor();
         cursor_a = result.cursor;
         cursor_b = cursor_a;
+        box_anchor = result.cursor;
       } else if (SDL_GetModState() & SDL_KMOD_ALT) {
         // Alt+Click: add extra cursor at click position
         extra_cursors.push_back({result.cursor, result.cursor});
@@ -2454,8 +2459,10 @@ void Editor::RequestRename(const std::string &new_name)
 static
 auto _EdSendFormatting(Editor &editor, LspClient &lsp_client, LspOnResult<std::vector<LspTextEdit>> on_result) -> UZ
 {
-  int tab_size = (editor.doc_info.indent_size > 0) ? editor.doc_info.indent_size : 2;
   bool insert_spaces = (editor.doc_info.indent_style == DocIndentStyle::SPACES);
+  // Tabs are as wide as they're drawn; DocDetect gives a size only to spaces.
+  int tab_size = !insert_spaces ? editor.res.tab_width
+               : (editor.doc_info.indent_size > 0) ? editor.doc_info.indent_size : 2;
   return lsp_client.SendReqFormatting({
     .text_document_uri = editor.file_target.filename,
     .tab_size = tab_size,

@@ -14,6 +14,9 @@
 // The visual column at which character `col` of `line` starts; the line's
 // visual width when `col` is past its end.
 auto TabsVisualColumn(std::string_view line, I32 col, I32 tab_width) -> I32;
+// TabsVisualColumn of every character of `line` and of its end, in one pass:
+// the result has the line's length + 1 entries.
+auto TabsVisualColumns(std::string_view line, I32 tab_width) -> std::vector<I32>;
 // The character of `line` whose visual span holds `vcol`; the line's length
 // when `vcol` is past its end.
 auto TabsColumnAtVisual(std::string_view line, I32 vcol, I32 tab_width) -> I32;
