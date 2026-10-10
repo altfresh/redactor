@@ -34,7 +34,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - **Tabs are kept** (#234): opening and saving a file no longer turns each tab into 8 spaces. Tabs are drawn up to the next tab stop, `tab_size` in `[editor]` columns apart (default 4, was an unused setting with default 2); Up/Down keep the column a cursor is drawn at.
-- Opening a file could freeze the editor until its language server quit: when the server started while a git command ran, it inherited the pipe git's output comes through, and the editor waited for that pipe to close.
+- Opening a file could freeze the editor until its language server quit: when the server started while a git command ran, it inherited the pipe git's output comes through, and the editor waited for that pipe to close (#248).
+- Tree-sitter is told where an edit is in byte columns, as it expects, not character columns: after non-ASCII text on a line, the edited tree's positions were off, and a removal's end was looked up on lines it had just removed (#153).
 - Alt+Shift+drag box selection starts where the drag did (it used to start wherever an AI completion was last asked for) and stays rectangular over tab-indented lines (#242). Formatting a tab-indented file asks the server for tabs `tab_size` wide, not 2 (#243). The Vim block cursor on a tab covers the whole tab (#244).
 - Vim mode: a count before an operator works (`2dw`, `3dd`, `2yy`, `3>>`); a put line (`ddp`, `yyp`) no longer brings an empty line, nor does `dd` on the last line or `dG` leave one; Visual mode selects through the character under the cursor, `viw` selects the word the cursor is on, and the key ending Visual mode (`d`, `c`, `y`...) no longer goes on to the next mode; `Vk` extends the selection up; each command is one undo step; macros replay the text they typed.
 - An extension's new buffer (`editor::newBuffer`) opens scrolled to the top, where its cursor is.
