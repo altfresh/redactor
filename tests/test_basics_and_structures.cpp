@@ -282,6 +282,29 @@ void test_file_tree_file_ops()
 }
 REGISTER_TEST(test_file_tree_file_ops);
 
+// Folders first, then by name ignoring case.
+void test_file_tree_order()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor tree order";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "zeta");
+  fs::create_directories(dir / "Alpha");
+  for (const char *name : {"b.txt", "A.txt", "c.txt", "a.txt"}) {
+    std::ofstream(dir / name) << "";
+  }
+
+  FileTree tree(dir.string());
+  std::vector<std::string> names;
+  for (FileTree::Node *n = tree.GetChild(*tree.GetRoot()); n; n = tree.GetSibling(*n)) {
+    names.push_back(n->path.filename().string());
+  }
+  assert((names == std::vector<std::string>{"Alpha", "zeta", "A.txt", "a.txt", "b.txt", "c.txt"}));
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_file_tree_order);
+
 void test_json_writer_and_reader()
 {
   // 1. Write structured JSON

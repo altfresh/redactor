@@ -1,7 +1,10 @@
 #include "FileTree.hpp"
 #include "Basics/FS.hpp"
 #include "Doctor/Doctor.hpp"
+#include <algorithm>
 #include <cassert>
+#include <cctype>
+#include <tuple>
 
 static
 auto _GetNode(FileTree &tree, FileTree::ID id) -> FileTree::Node*
@@ -59,6 +62,15 @@ auto _OpenDir(FileTree &tree, FileTree::ID parent_id, std::string_view path) -> 
 
   try {
     std::vector<FS::Entry> list = FS::ListDir(path);
+    // Folders first, then by name ignoring case, so a new file lands where
+    // it's expected rather than wherever the filesystem lists it.
+    auto key = [](const FS::Entry &e) {
+      std::string name = std::filesystem::path(e.path).filename().string();
+      std::string folded = name;
+      for (char &c : folded) c = (char)std::tolower((unsigned char)c);
+      return std::tuple(!e.is_dir, folded, name);
+    };
+    std::sort(list.begin(), list.end(), [&](const FS::Entry &a, const FS::Entry &b) { return key(a) < key(b); });
     for (auto &entry : list) {
       bool excluded = false;
       std::string filename = std::filesystem::path(entry.path).filename().string();
