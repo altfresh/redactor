@@ -1,6 +1,9 @@
 #include "test_common.hpp"
 #include "TextEngine/Editor.hpp"
 #include "TextEngine/TableView.hpp"
+#include "Redactor/CrashRecovery.hpp"
+#include "Redactor/EditorController.hpp"
+#include <cstdio>
 #include "Ext/ExtensionRegistry.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/ResourcePack.hpp"
@@ -290,3 +293,81 @@ void test_table_resize_columns()
   assert(tv.ColWidth(0) == 9 * 8 + TableView::PAD * 2);
 }
 REGISTER_TEST(test_table_resize_columns);
+
+
+void test_table_settings_round_trip()
+{
+  TableFixture f("a,b,c\n1,2,3\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  tv.HideColumns(1, 1);
+  tv.SetColumnWidth(2, 123);
+  std::string json = tv.SettingsJson();
+
+  TableFixture g("a,b,c\n1,2,3\n");
+  g.tv().LoadSettingsJson(json);
+  assert(!g.tv().header && g.tv().IsHidden(1) && g.tv().ColWidth(2) == 123);
+  assert(!g.tv().settings_changed);                    // loading isn't a change to save
+  g.tv().LoadSettingsJson("{\"hidden\":[7],\"widths\":{\"9\":50}}");  // columns that don't exist
+  g.Draw();
+  assert(!g.tv().IsHidden(7) || g.tv().index.ColCount() <= 7);
+  g.tv().LoadSettingsJson("not json");                 // ignored
+}
+REGISTER_TEST(test_table_settings_round_trip);
+
+void test_table_settings_saved_per_file()
+{
+  std::string db = "test_table_settings.db";
+  std::remove(db.c_str());
+  CrashRecovery cr;
+  assert(cr.InitWithDbPath(db));
+  LspService lsp(std::vector<LspLaunch>{});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  EditorController controller;
+  controller.crash_recovery = &cr;
+  auto open = [&]() {
+    auto ed = Box<Editor>::Make(lsp, hl, res, registry, "/proj/data.csv", std::string_view("a,b\n1,2\n"));
+    ed->is_table = true;
+    ed->ToggleTableView(res);
+    controller.editors.push_back(std::move(ed));
+    return controller.editors.back().get();
+  };
+
+  Editor *first = open();
+  first->table_view->HideColumns(0, 0);
+  controller.SaveTableSettings();
+  assert(!first->table_view->settings_changed);
+  controller.editors.clear();
+
+  Editor *again = open();
+  assert(!again->table_view->IsHidden(0));
+  controller.LoadTableSettings(*again);
+  assert(again->table_view->IsHidden(0));             // the same file: its settings come back
+  controller.editors.clear();
+  std::remove(db.c_str());
+}
+REGISTER_TEST(test_table_settings_saved_per_file);
+
+// The window opens the menu on a right-click and keeps the press from the
+// editors, so it asks the table to select what was clicked first.
+void test_table_select_for_menu()
+{
+  TableFixture f("a,b,c\n1,2,3\n4,5,6\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  f.Draw();
+  tv.Select(1, 0, false);
+  tv.SelectForMenu({f.CellCenter(0, 2).x, f.ed.rect.y + 2});    // a column heading
+  assert(tv.sel_mode == TableView::SelMode::COLUMNS && tv.Selection().col0 == 2);
+  tv.SelectForMenu({f.ed.rect.x + 2, f.CellCenter(1, 0).y});    // a row number
+  assert(tv.sel_mode == TableView::SelMode::ROWS && tv.Selection().row0 == 1);
+  tv.Select(0, 0, false);
+  tv.Select(1, 1, true);
+  tv.SelectForMenu(f.CellCenter(1, 1));                          // inside the selection: kept
+  assert(tv.Selection().row0 == 0 && tv.Selection().col1 == 1);
+  tv.SelectForMenu(f.CellCenter(2, 2));                          // outside: that cell
+  assert(tv.Selection().row0 == 2 && tv.Selection().col0 == 2 && tv.Selection().row1 == 2);
+}
+REGISTER_TEST(test_table_select_for_menu);

@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -65,6 +66,9 @@ struct TableView
   auto SelectRows(I32 row, bool extend) -> void;
   auto SelectColumns(I32 col, bool extend) -> void;
   auto SelectAll() -> void;
+  // Before the right-click menu opens: keeps the selection if the point is in
+  // it, otherwise selects the cell, row or column there.
+  auto SelectForMenu(Vector2f point) -> void;
   auto MoveActive(I32 drow, I32 dcol, bool extend) -> void;
   auto EnsureVisible(I32 row, I32 col) -> void;
   auto CopyText(Editor &editor) -> std::string;
@@ -93,6 +97,9 @@ struct TableView
   // A header is likely: row 0 has no numbers, and some column is at least
   // 80% numbers below it (in a sample of up to 200 rows).
   static auto GuessHeader(CsvIndex &index, const Buffer &buffer) -> bool;
+  // {"header":bool,"hidden":[col...],"widths":{"col":px...}} for the session store.
+  auto SettingsJson() const -> std::string;
+  auto LoadSettingsJson(std::string_view json) -> void;
 
 private:
   auto Measure(Editor &editor, ResourcePack &res, I32 row) -> void;

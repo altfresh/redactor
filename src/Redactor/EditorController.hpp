@@ -14,6 +14,11 @@ struct EditorController
   struct CrashRecovery *crash_recovery = nullptr;
 
   void SetResources(ResourcePack &resources);
+  // A table view's per-file settings (header, hidden columns, widths) in the
+  // project's session store, under "table:<file>". Load after turning a
+  // table view on; Save each frame (it writes only changed ones).
+  void LoadTableSettings(Editor &editor);
+  void SaveTableSettings();
   void SetExtensionRegistry(ExtensionRegistry &registry);
   void OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path="");
   void OpenSpecialEditor(LspService &lsp, HighlightScopes &hl, SpecialEditorKind kind, std::string_view arg="");

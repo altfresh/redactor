@@ -3,6 +3,7 @@
 #include "TextEngine/TextEngine.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "UI/Theme.hpp"
+#include "cJSON.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -229,12 +230,7 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     TableHit hit = this->HitTest(at);
     bool shift = SDL_GetModState() & SDL_KMOD_SHIFT;
     if (event.button.button == SDL_BUTTON_RIGHT) {
-      // The menu acts on the selection: a click outside it selects what was clicked.
-      Sel s = this->Selection();
-      bool inside = hit.kind == TableHit::Kind::CELL && hit.row >= s.row0 && hit.row <= s.row1 && hit.col >= s.col0 && hit.col <= s.col1;
-      if (!inside && hit.kind == TableHit::Kind::CELL) this->Select(hit.row, hit.col, false);
-      if (hit.kind == TableHit::Kind::ROW && !(this->sel_mode == SelMode::ROWS && hit.row >= s.row0 && hit.row <= s.row1)) this->SelectRows(hit.row, false);
-      if (hit.kind == TableHit::Kind::COLUMN && !(this->sel_mode == SelMode::COLUMNS && hit.col >= s.col0 && hit.col <= s.col1)) this->SelectColumns(hit.col, false);
+      this->SelectForMenu(at);
       return false;  // the window opens the menu
     }
     if (event.button.button != SDL_BUTTON_LEFT) return false;
@@ -523,4 +519,54 @@ auto TableView::FitColumn(Editor &editor, ResourcePack &res, I32 col) -> void
   for (I32 r = first; r < rows && (r - first) * this->row_h < this->viewport.y + this->viewport.h - o.y; r++) fit(r);
   this->SetColumnWidth(col, w);
   this->settings_changed = true;
+}
+
+auto TableView::SettingsJson() const -> std::string
+{
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddBoolToObject(root, "header", this->header);
+  cJSON *hidden_json = cJSON_AddArrayToObject(root, "hidden");
+  for (I32 c : this->hidden) cJSON_AddItemToArray(hidden_json, cJSON_CreateNumber(c));
+  cJSON *widths = cJSON_AddObjectToObject(root, "widths");
+  for (const auto &[col, w] : this->manual_w) cJSON_AddNumberToObject(widths, std::to_string(col).c_str(), w);
+  char *text = cJSON_PrintUnformatted(root);
+  std::string out = text ? text : "{}";
+  cJSON_free(text);
+  cJSON_Delete(root);
+  return out;
+}
+
+auto TableView::LoadSettingsJson(std::string_view json) -> void
+{
+  cJSON *root = cJSON_ParseWithLength(json.data(), json.size());
+  if (!root) return;
+  if (cJSON *h = cJSON_GetObjectItem(root, "header"); cJSON_IsBool(h)) this->header = cJSON_IsTrue(h);
+  this->hidden.clear();
+  cJSON *item = nullptr;
+  cJSON_ArrayForEach(item, cJSON_GetObjectItem(root, "hidden")) {
+    if (cJSON_IsNumber(item)) this->hidden.push_back((I32)item->valuedouble);
+  }
+  std::sort(this->hidden.begin(), this->hidden.end());
+  this->manual_w.clear();
+  cJSON_ArrayForEach(item, cJSON_GetObjectItem(root, "widths")) {
+    if (cJSON_IsNumber(item) && item->string) this->manual_w.push_back({std::atoi(item->string), (F32)item->valuedouble});
+  }
+  std::sort(this->manual_w.begin(), this->manual_w.end());
+  cJSON_Delete(root);
+  // Columns the file no longer has are ignored where it matters: IsHidden and
+  // ColWidth are only asked about columns below index.ColCount().
+  if ((I32)this->hidden.size() >= this->index.ColCount() && this->index.ColCount() > 0) this->hidden.clear();
+  if (this->active_row < this->FirstDataRow()) this->Select(this->FirstDataRow(), this->active_col, false);
+  this->settings_changed = false;
+}
+
+auto TableView::SelectForMenu(Vector2f point) -> void
+{
+  // The menu acts on the selection: a click outside it selects what was clicked.
+  TableHit hit = this->HitTest(point);
+  Sel s = this->Selection();
+  bool in_rows = hit.row >= s.row0 && hit.row <= s.row1, in_cols = hit.col >= s.col0 && hit.col <= s.col1;
+  if (hit.kind == TableHit::Kind::CELL && !(in_rows && in_cols)) this->Select(hit.row, hit.col, false);
+  if (hit.kind == TableHit::Kind::ROW && !(this->sel_mode == SelMode::ROWS && in_rows)) this->SelectRows(hit.row, false);
+  if (hit.kind == TableHit::Kind::COLUMN && !(this->sel_mode == SelMode::COLUMNS && in_cols)) this->SelectColumns(hit.col, false);
 }
