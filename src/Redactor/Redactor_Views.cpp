@@ -2001,7 +2001,7 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
               if (!copied.error.empty()) {
                 window.error_view.Error("Paste failed", copied.error);
               }
-              if (window.file_tree.has_value()) window.file_tree->Refresh();
+              window.app->FilesChanged();
             }
           }
           if (!is_root) {
@@ -2122,7 +2122,7 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
           if (!removed.error.empty()) {
             window.error_view.Error("Delete failed", removed.error);
           }
-          if (window.file_tree.has_value()) window.file_tree->Refresh();
+          window.app->FilesChanged();
           window.file_ops.remove_open = false;
           window.popup_nav.selected = 1;
         }

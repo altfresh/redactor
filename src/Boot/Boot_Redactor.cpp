@@ -216,15 +216,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
   // A save that made a new file (Save As, or a buffer whose file was
   // deleted) shows it in every window's file tree.
-  bool created_file = false;
   for (auto &editor : app->editor_controller.editors) {
-    created_file |= editor->created_file;
+    if (editor->created_file) app->FilesChanged();
     editor->created_file = false;
-  }
-  if (created_file) {
-    for (auto &window : app->windows) {
-      if (window->file_tree.has_value()) window->file_tree->Refresh();
-    }
   }
 
   // Iterate by index — Frame() may call CreateWindow() which push_back's

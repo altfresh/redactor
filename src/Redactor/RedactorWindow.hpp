@@ -86,6 +86,7 @@ struct RedactorWindow
   // File operations
   MsgQue open_file_que;
   std::optional<FileTree> file_tree;
+  U64 file_tree_generation = 0; // app->files_generation when file_tree was read
   TextInput dap_repl_input;
   TextInput dap_target_input; // path to a compiled binary, for C/C++/Rust debugging
 

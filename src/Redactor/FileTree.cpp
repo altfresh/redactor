@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cctype>
 #include <tuple>
+#include <unordered_set>
 
 static
 auto _GetNode(FileTree &tree, FileTree::ID id) -> FileTree::Node*
@@ -123,10 +124,10 @@ auto FileTree::GetSibling(FileTree::Node &node) -> Node*
 
 auto FileTree::Refresh() -> void
 {
-  std::vector<std::string> open_paths;
+  std::unordered_set<std::string> open_paths;
   for (const auto &n : nodes) {
     if (n.is_directory && n.is_open) {
-      open_paths.push_back(n.path.string());
+      open_paths.insert(n.path.string());
     }
   }
 
@@ -134,14 +135,8 @@ auto FileTree::Refresh() -> void
   root = _OpenDir(*this, 0, root_path);
 
   for (auto &n : nodes) {
-    if (n.is_directory) {
-      std::string s = n.path.string();
-      for (const auto &op : open_paths) {
-        if (s == op) {
-          n.is_open = true;
-          break;
-        }
-      }
+    if (n.is_directory && open_paths.contains(n.path.string())) {
+      n.is_open = true;
     }
   }
 }

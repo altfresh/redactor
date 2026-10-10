@@ -1467,7 +1467,7 @@ static void MoveFileTreeItem(RedactorWindow &window, const std::string &src, con
     return;
   }
   RetargetEditors(*window.app, src, moved.path);
-  window.file_tree->Refresh();
+  window.app->FilesChanged();
 }
 
 // A right-click in a pane's text area: that pane becomes the active one, and
@@ -1819,7 +1819,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       // persisted. Copy the file into the open project (the IndexedDB-backed
       // /workspace, see misc/shell_web.html) so edits survive a reload.
       std::string dropped = ImportDroppedFile(GetProjectRoot(*this), event.drop.data);
-      if (this->file_tree.has_value()) this->file_tree->Refresh();
+      this->app->FilesChanged();
       OpenFile(*this, dropped);
 #else
       OpenFile(*this, event.drop.data);
@@ -2394,9 +2394,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 void RedactorWindow::ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit)
 {
   this->app->editor_controller.ApplyWorkspaceEdit(ws_edit);
-  if (this->file_tree.has_value()) {
-    this->file_tree->Refresh();
-  }
+  this->app->FilesChanged();
 }
 
 void RedactorWindow::ApplyCodeAction(const LspCodeAction &action)
@@ -2446,6 +2444,10 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->job_pool.ProcessMainThreadCallbacks();
   this->app->dap.Update();
   FlushOpenFileQueue(*this);
+  if (this->file_tree.has_value() && this->file_tree_generation != this->app->files_generation) {
+    this->file_tree->Refresh();
+  }
+  this->file_tree_generation = this->app->files_generation;
   this->app->lsp_service->Update();
   this->UpdateSymbolPicker();
 
@@ -3312,7 +3314,7 @@ bool RedactorWindow::HandleFileRenameEvent(SDL_Event &event)
           } else {
             RetargetEditors(*this->app, this->file_ops.rename_target, renamed.path);
           }
-          if (this->file_tree.has_value()) this->file_tree->Refresh();
+          this->app->FilesChanged();
         }
         this->file_ops.rename_open = false;
         return true;
@@ -3341,7 +3343,7 @@ bool RedactorWindow::HandleFileCreateEvent(SDL_Event &event)
           } else {
             OpenFile(*this, created.path);
           }
-          if (this->file_tree.has_value()) this->file_tree->Refresh();
+          this->app->FilesChanged();
         }
         this->file_ops.create_open = false;
         return true;
