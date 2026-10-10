@@ -478,6 +478,7 @@ add_executable(unit_tests
   tests/test_editor.cpp
   tests/test_csv.cpp
   tests/test_table_view.cpp
+  tests/test_tabs.cpp
   tests/test_lsp.cpp
   tests/test_terminal.cpp
   tests/test_git.cpp
@@ -552,6 +553,7 @@ add_executable(unit_tests
   src/TextEngine/DocDetect.cpp
   src/TextEngine/Segmenter.cpp
   src/TextEngine/TextEngine.cpp
+  src/TextEngine/Tabs.cpp
   src/TextEngine/TextLayout.cpp
   src/TextEngine/TableView.cpp
   src/TextEngine/Csv.cpp
