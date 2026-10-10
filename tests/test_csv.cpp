@@ -3,6 +3,8 @@
 #include "TextEngine/Csv.hpp"
 #include "TextEngine/CsvIndex.hpp"
 #include <random>
+#include <chrono>
+#include <cstdio>
 #include <cassert>
 #include <string>
 #include <vector>
@@ -200,3 +202,37 @@ void test_csv_index_incremental_matches_full()
   }
 }
 REGISTER_TEST(test_csv_index_incremental_matches_full);
+
+
+// 1M rows: the first scan, and a re-sync after one edit near the top.
+void test_csv_index_large_file_speed()
+{
+  std::string text;
+  text.reserve(40 * 1000000);
+  for (int i = 0; i < 1000000; i++) {
+    text += std::to_string(i);
+    text += ",name ";
+    text += std::to_string(i % 977);
+    text += ",\"note, with comma\",12.5\n";
+  }
+  auto tl = std::chrono::steady_clock::now();
+  Buffer buf;
+  buf.Insert({0, 0}, text);
+  CsvIndex index;
+  auto t0 = std::chrono::steady_clock::now();
+  printf("  1M rows: loading the buffer %.0f ms\n", std::chrono::duration<double, std::milli>(t0 - tl).count());
+  index.Sync(buf);
+  auto t1 = std::chrono::steady_clock::now();
+  buf.Insert({10, 0}, "x");
+  index.Sync(buf);
+  auto t2 = std::chrono::steady_clock::now();
+  double scan_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+  double sync_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+  printf("  1M rows: scan %.0f ms, re-sync after an edit %.2f ms\n", scan_ms, sync_ms);
+  assert(index.RowCount() == 1000000 && index.ColCount() == 4);
+#if defined(__OPTIMIZE__) && !defined(__SANITIZE_ADDRESS__)
+  assert(scan_ms < 3000);
+  assert(sync_ms < 50);
+#endif
+}
+REGISTER_TEST(test_csv_index_large_file_speed);
