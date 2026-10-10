@@ -27,7 +27,8 @@ struct EditorConfig
   bool line_numbers = true;
   bool minimap = true;
   bool font_ligatures = true;
-  int tab_size = 2;
+  // How many columns a tab is drawn as (1-8).
+  int tab_size = 4;
   // Format with the language server on Ctrl+S / :w. [lsp.<name>]
   // format_on_save changes it for that server's files.
   bool format_on_save = false;

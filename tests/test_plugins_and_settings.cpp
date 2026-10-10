@@ -156,7 +156,7 @@ void test_settings_schema_serialization_and_defaults()
   cfg.editor.word_wrap = true;
   cfg.editor.auto_close_pairs = false;
   cfg.editor.minimap = false;
-  cfg.editor.tab_size = 4;
+  cfg.editor.tab_size = 8;
   cfg.keybindings["editor.action.find"] = "Ctrl+Shift+F";
 
   std::string temp_toml = "/tmp/test_redactor_config.toml";
@@ -171,7 +171,7 @@ void test_settings_schema_serialization_and_defaults()
   assert(reloaded.editor.word_wrap == true);
   assert(reloaded.editor.auto_close_pairs == false);
   assert(reloaded.editor.minimap == false);
-  assert(reloaded.editor.tab_size == 4);
+  assert(reloaded.editor.tab_size == 8);
   assert(reloaded.keybindings.contains("editor.action.find"));
   assert(reloaded.keybindings.at("editor.action.find") == "Ctrl+Shift+F");
 }
@@ -1197,14 +1197,14 @@ void test_config_user_file_over_defaults()
 
   Config changed = defaults;
   changed.vim_mode = true;
-  changed.editor.tab_size = 4;
+  changed.editor.tab_size = 8;
   changed.terminal_cmd.clear();
   changed.keybindings["b"] = "Ctrl+B";
   changed.lsp[0].enabled = false;
   assert(changed.Save(user_path, defaults));
   std::string saved = *FS::ReadRawFileString(user_path);
   assert(saved.find("vim_mode = true") != std::string::npos);
-  assert(saved.find("tab_size = 4") != std::string::npos);
+  assert(saved.find("tab_size = 8") != std::string::npos);
   assert(saved.find("terminal_cmd = []") != std::string::npos);
   assert(saved.find("ui_scale") == std::string::npos);
   assert(saved.find("font_ui") == std::string::npos);
@@ -1216,7 +1216,7 @@ void test_config_user_file_over_defaults()
   newer.ui_scale = 1.5f;
   assert(!Config::LoadOver(newer, user_path));
   assert(newer.ui_scale == 1.5f);
-  assert(newer.vim_mode && newer.editor.tab_size == 4 && newer.terminal_cmd.empty());
+  assert(newer.vim_mode && newer.editor.tab_size == 8 && newer.terminal_cmd.empty());
   assert(newer.keybindings.at("a") == "Ctrl+A" && newer.keybindings.at("b") == "Ctrl+B");
   assert(newer.enabled_contexts == std::vector<std::string>{"LSP"});
   assert(newer.lsp.size() == 1 && !newer.lsp[0].enabled);
@@ -1312,3 +1312,9 @@ void test_ui_theme_colors()
   SetUiTheme(UiTheme::DARK);
 }
 REGISTER_TEST(test_ui_theme_colors);
+
+void test_tab_size_default()
+{
+  assert(Config{}.editor.tab_size == 4);
+}
+REGISTER_TEST(test_tab_size_default);

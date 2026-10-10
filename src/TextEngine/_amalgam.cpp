@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdio>
+#include "Tabs.cpp"
 #include "Editor.cpp"
 #include "TextEngine.cpp"
 #include "Buffer.cpp"

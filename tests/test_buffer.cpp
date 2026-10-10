@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TextEngine.hpp"
+#include "TextEngine/Tabs.hpp"
 #include "TextEngine/DocDetect.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "Ext/HighlightScopes.hpp"
@@ -218,7 +219,7 @@ void test_max_line_width_survives_random_edits()
   };
   auto brute_force = [&]() {
     F32 w = 0;
-    for (const BufferLine &l : buf.lines) w = std::max(w, (F32)l.data.size() * 8.0f);
+    for (const BufferLine &l : buf.lines) w = std::max(w, (F32)TabsExpand(l.data, 0, res.tab_width).size() * 8.0f);
     return w;
   };
 
@@ -469,3 +470,19 @@ void test_utf8_invalid_bytes_are_one_column_each()
   assert(undo_buf.GetRange(undo_buf.GetWholeRange()) == "");
 }
 REGISTER_TEST(test_utf8_invalid_bytes_are_one_column_each);
+
+// #234: tabs stay tabs. Insert used to turn each into 8 spaces, and files load
+// through Insert, so opening and saving a file rewrote all its tabs.
+void test_buffer_keeps_tabs()
+{
+  Buffer buf;
+  BufferCurs end = buf.Insert({0, 0}, "a\tb");
+  assert(buf.GetRange(buf.GetWholeRange()) == "a\tb");
+  assert(end.line == 0 && end.column == 3);
+  assert(buf.LineLength(0) == 3);
+
+  end = buf.Insert({0, 1}, "\t\n\tx");
+  assert(buf.GetRange(buf.GetWholeRange()) == "a\t\n\tx\tb");
+  assert(end.line == 1 && end.column == 2);
+}
+REGISTER_TEST(test_buffer_keeps_tabs);

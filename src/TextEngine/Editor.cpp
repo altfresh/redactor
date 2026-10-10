@@ -1,5 +1,6 @@
 #include "Editor.hpp"
 #include "Buffer.hpp"
+#include "TextEngine/Tabs.hpp"
 #include <algorithm>
 #include <cmath>
 #include "Ext/HighlightScopes.hpp"
@@ -458,7 +459,8 @@ static
 auto _EdTab(Editor &editor) -> void
 {
   if (editor.doc_info.indent_style == DocIndentStyle::SPACES) {
-    I32 count = editor.doc_info.indent_size - (editor.cursor_a.column % editor.doc_info.indent_size);
+    I32 vcol = TabsVisualColumn(editor.buffer.lines[editor.cursor_a.line].data, editor.cursor_a.column, editor.res.tab_width);
+    I32 count = editor.doc_info.indent_size - (vcol % editor.doc_info.indent_size);
 
     while (count--)
       editor.Insert(" ");
@@ -895,18 +897,16 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
       } else if (event.key.key == SDLK_UP && (event.key.mod & SDL_KMOD_ALT)) {
         // Ctrl+Alt+Up: add cursor on line above
         if (cursor_a.line > 0) {
-          int target_line = cursor_a.line - 1;
-          int col = std::min(cursor_a.column, buffer.LineLength(target_line));
-          extra_cursors.push_back({BufferCurs{target_line, col}, BufferCurs{target_line, col}});
+          BufferCurs added = MoveVertically(cursor_a, -1);
+          extra_cursors.push_back({added, added});
           MergeCursors();
         }
         return true;
       } else if (event.key.key == SDLK_DOWN && (event.key.mod & SDL_KMOD_ALT)) {
         // Ctrl+Alt+Down: add cursor on line below
         if (cursor_a.line + 1 < (int)buffer.lines.size()) {
-          int target_line = cursor_a.line + 1;
-          int col = std::min(cursor_a.column, buffer.LineLength(target_line));
-          extra_cursors.push_back({BufferCurs{target_line, col}, BufferCurs{target_line, col}});
+          BufferCurs added = MoveVertically(cursor_a, 1);
+          extra_cursors.push_back({added, added});
           MergeCursors();
         }
         return true;
@@ -1477,13 +1477,26 @@ LspClient *Editor::GetLSP()
   return nullptr;
 }
 
+auto Editor::MoveVertically(BufferCurs cursor, I32 lines) const -> BufferCurs
+{
+  cursor = buffer.SanitizeCursor(cursor);
+  BufferCurs moved = buffer.MoveCursor(cursor, 0, lines);
+  if (moved.line == cursor.line) return moved;
+  I32 vcol = TabsVisualColumn(buffer.lines[cursor.line].data, cursor.column, res.tab_width);
+  moved.column = TabsColumnAtVisual(buffer.lines[moved.line].data, vcol, res.tab_width);
+  return moved;
+}
+
 void Editor::MoveCursor(I32 by_x, I32 by_y)
 {
   show_hover = false;
+  auto move = [&](BufferCurs c) {
+    return by_x == 0 && by_y != 0 ? MoveVertically(c, by_y) : buffer.MoveCursor(c, by_x, by_y);
+  };
   if (!extra_cursors.empty()) {
     auto all = GetAllCursors();
     for (auto &cp : all) {
-      cp.active = buffer.MoveCursor(cp.active, by_x, by_y);
+      cp.active = move(cp.active);
       if (!this->is_selecting) cp.anchor = cp.active;
     }
     cursor_a = all[0].active;
@@ -1491,7 +1504,7 @@ void Editor::MoveCursor(I32 by_x, I32 by_y)
     extra_cursors.assign(all.begin() + 1, all.end());
     MergeCursors();
   } else {
-    cursor_a = buffer.MoveCursor(cursor_a, by_x, by_y);
+    cursor_a = move(cursor_a);
     if (!this->is_selecting) {
       cursor_b = cursor_a;
     }

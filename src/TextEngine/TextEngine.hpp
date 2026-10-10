@@ -73,6 +73,7 @@ struct MaxLineWidthCache
   const void *font = nullptr;
   F32 font_size = 0;
   F32 width = 0;
+  I32 tab_width = 0;
 };
 
 struct TextViewInfo

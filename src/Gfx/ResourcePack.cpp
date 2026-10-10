@@ -233,7 +233,7 @@ void ResLoader::Load(SDL_Renderer *renderer)
 }
 
 ResourcePack::ResourcePack(ResourcePack &&other) noexcept
-  : str_buf(std::move(other.str_buf)), files(std::move(other.files)), font_phase(other.font_phase), ligatures(other.ligatures)
+  : str_buf(std::move(other.str_buf)), files(std::move(other.files)), font_phase(other.font_phase), ligatures(other.ligatures), tab_width(other.tab_width)
 {
   other.str_buf.data = nullptr;
   other.str_buf.size = 0;
@@ -250,6 +250,7 @@ ResourcePack &ResourcePack::operator=(ResourcePack &&other) noexcept
     files = std::move(other.files);
     font_phase = other.font_phase;
     ligatures = other.ligatures;
+    tab_width = other.tab_width;
     other.str_buf.data = nullptr;
     other.str_buf.size = 0;
     other.str_buf.capacity = 0;

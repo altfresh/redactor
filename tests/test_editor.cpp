@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TxtActionLog.hpp"
+#include "TextEngine/DocDetect.hpp"
 #include "UI/TextInput.hpp"
 #include "Basics/FS.hpp"
 #include "Redactor/EditorController.hpp"
@@ -476,3 +477,87 @@ void test_save_flags_created_file()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_save_flags_created_file);
+
+// Up/Down keep the column a cursor is drawn at, not its character index: over
+// a tab-indented and a space-indented line the two differ (#234).
+void test_vertical_move_keeps_visual_column()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;  // tab_width 4
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.buffer.Insert({0, 0}, "\tfoo\n    bar\n\tx");
+
+  ed.cursor_a = ed.cursor_b = {0, 2};  // between f and o: visual column 5
+  ed.MoveCursor(0, 1);
+  assert(ed.cursor_a.line == 1 && ed.cursor_a.column == 5);
+  ed.MoveCursor(0, 1);                 // "\tx" ends at visual column 5: its end
+  assert(ed.cursor_a.line == 2 && ed.cursor_a.column == 2);
+
+  ed.cursor_a = ed.cursor_b = {1, 2};  // in the spaces, visual column 2
+  ed.MoveCursor(0, -1);                // inside the tab: before it
+  assert(ed.cursor_a.line == 0 && ed.cursor_a.column == 0);
+
+  assert(ed.MoveVertically({1, 4}, 1).column == 1);  // visual column 4 is x
+  assert(ed.MoveVertically({0, 3}, -1).column == 3); // no line above: unchanged
+}
+REGISTER_TEST(test_vertical_move_keeps_visual_column);
+
+// In a space-indented file, Tab pads to the next indent stop as drawn.
+void test_tab_key_pads_to_visual_stop()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.doc_info.indent_style = DocIndentStyle::SPACES;
+  ed.doc_info.indent_size = 4;
+  ed.buffer.Insert({0, 0}, "\tab");
+  ed.cursor_a = ed.cursor_b = {0, 3};  // after "ab": visual column 6
+
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_KEY_DOWN;
+  ev.key.key = SDLK_TAB;
+  ed.Event(ev, res);
+  assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == "\tab  ");  // to column 8
+}
+REGISTER_TEST(test_tab_key_pads_to_visual_stop);
+
+// Ctrl+Alt+Up/Down add a cursor at the column the cursor is drawn at, so
+// cursors stacked over tab- and space-indented lines line up (#234).
+void test_add_cursor_keeps_visual_column()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;  // tab_width 4
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "\tfoo\n    bar");
+
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_KEY_DOWN;
+  ev.key.mod = SDL_KMOD_CTRL | SDL_KMOD_ALT;
+
+  // Cursors come back sorted, the topmost as the primary one.
+  auto cursors = [&]() {
+    std::vector<BufferCurs> out;
+    for (const CursorPair &cp : ed.GetAllCursors()) out.push_back(cp.active);
+    return out;
+  };
+
+  ed.cursor_a = ed.cursor_b = {1, 4};  // before b: visual column 4
+  ev.key.key = SDLK_UP;
+  ed.Event(ev, res);
+  assert((cursors() == std::vector<BufferCurs>{{0, 1}, {1, 4}}));  // before f
+
+  ed.extra_cursors.clear();
+  ed.cursor_a = ed.cursor_b = {0, 1};  // before f: visual column 4
+  ev.key.key = SDLK_DOWN;
+  ed.Event(ev, res);
+  assert((cursors() == std::vector<BufferCurs>{{0, 1}, {1, 4}}));  // before b
+}
+REGISTER_TEST(test_add_cursor_keeps_visual_column);
