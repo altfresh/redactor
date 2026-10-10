@@ -1497,7 +1497,7 @@ static void TargetEditorAt(RedactorWindow &window, F32 x, F32 y)
     if (ed->table_view) {
       // The window keeps this press from the editors while the menu is open, so
       // the table selects what was clicked here; its text cursor stays.
-      ed->table_view->SelectForMenu({x, y});
+      ed->table_view->SelectForMenu(*ed, {x, y});
       window.dock.active_leaf_id = leaf->id;
       window.context_menu.zone = RedactorWindow::ContextZone::EDITOR;
       window.context_menu.leaf_id = leaf->id;

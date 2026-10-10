@@ -318,7 +318,10 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
   editor.enable_completions = true;
-  _EdFocusCursor(editor);
+  // The text view is hidden behind a table, and scrolling it to the cursor
+  // rebuilds every line's highlights: per edit, a table action on a large
+  // file took seconds.
+  if (!editor.table_view) _EdFocusCursor(editor);
 }
 
 static
@@ -1871,7 +1874,8 @@ void Editor::ToggleTableView(ResourcePack &resources)
   }
 
   if (this->table_view) {
-    // Back in the text where the table's active cell is.
+    // Back in the text where the table's active cell is, with any edit kept.
+    this->table_view->CommitEdit(*this);
     BufferCurs at = this->table_view->ActiveCellCursor(*this);
     this->table_view = Box<TableView>();
     this->cursor_a = this->cursor_b = at;

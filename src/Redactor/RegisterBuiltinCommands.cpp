@@ -15,7 +15,9 @@
 // not the editor's).
 static bool _EditorHasKeys(const CommandContext &ctx)
 {
-  return ctx.window && ctx.window->EditorHasKeys();
+  // A table takes its own keys (and an open cell editor must get Ctrl+Z, F2,
+  // Enter): the text editor's commands don't apply to it.
+  return ctx.window && ctx.window->EditorHasKeys() && !ctx.window->GetEditor()->table_view;
 }
 
 void RegisterBuiltinCommands(RedactorApp &app)

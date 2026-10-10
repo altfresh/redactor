@@ -6,6 +6,7 @@
 #include <string>
 #include <cassert>
 #include <vector>
+#include <iterator>
 #include "Basics/Utf8.hpp"
 #include "Buffer.hpp"
 #include "Doctor/Doctor.hpp"
@@ -26,12 +27,6 @@ void _BufNoteEdit(Buffer &buffer, I32 first_line, I32 last_line)
   buffer.unchanged_suffix = std::min(buffer.unchanged_suffix, std::max(after, 0));
 }
 
-static
-void _BufLineWriteAt(BufferLine &line, int at, const char *s) 
-{
-  line.data.insert(at, s);
-  line.length = Utf8::LengthCStr(line.data.c_str()); line.width = -1;
-}
 
 static
 auto _BufSanitizeCursor(const Buffer &buffer, BufferCurs cursor) -> BufferCurs
@@ -112,44 +107,46 @@ auto _BufInsert2(Buffer &buffer, BufferCurs cursor, const char *text, int alignm
   buffer.dirty = true;
   BufferCurs test_cursor = _BufSanitizeCursor(buffer, cursor);
   cursor = _BufUtifyCursor(buffer, test_cursor);
+
+  // New lines are collected and put in with one vector insert: inserting
+  // them one at a time moved every later line for each, so pasting many
+  // lines into a long file cost lines x lines.
+  BufferLine &first = buffer.lines[cursor.line];
+  std::string tail = first.data.substr(cursor.column);
+  first.data.erase(cursor.column);
+  std::vector<BufferLine> added;
+  auto current = [&]() -> std::string & { return added.empty() ? first.data : added.back().data; };
   while (*text) {
     char c = *text;
     if (c == '\r') {
       text++;
-      continue;
     } else if (c == '\n') {
       text++;
-      int pl = cursor.line;
-      std::string tail = buffer.lines[cursor.line].data.substr(cursor.column);
-      _BufInsertLine(buffer, ++cursor.line);
-      buffer.lines[cursor.line].data = tail;
-      buffer.lines[cursor.line].length = Utf8::LengthCStr(tail.c_str()); buffer.lines[cursor.line].width = -1;
-      buffer.lines[pl].data.erase(cursor.column);
-      buffer.lines[pl].length = Utf8::LengthCStr(buffer.lines[pl].data.c_str()); buffer.lines[pl].width = -1;
-      cursor.column = 0;
+      added.push_back(BufferLine());
     } else if (c == '\t') {
       text++;
-      char s[] = { ' ', 0 };
-      for (int j = 0; j < alignment; j++) {
-        _BufLineWriteAt(buffer.lines[cursor.line], cursor.column++, s);
-      }
+      current().append(alignment, ' ');
     } else {
       const char *start = text;
       while (*text && *text != '\r' && *text != '\n' && *text != '\t') {
         text++;
       }
-      size_t chunk_len = text - start;
-      if (chunk_len > 0) {
-        BufferLine &line = buffer.lines[cursor.line];
-        line.data.insert(cursor.column, start, chunk_len);
-        line.length = Utf8::LengthCStr(line.data.c_str()); line.width = -1;
-        cursor.column += chunk_len;
-      }
+      current().append(start, text - start);
     }
   }
+  size_t end_byte = current().size();
+  current() += tail;
+
+  first.length = Utf8::LengthCStr(first.data.c_str()); first.width = -1;
+  for (BufferLine &line : added) {
+    line.length = Utf8::LengthCStr(line.data.c_str()); line.width = -1;
+  }
+  I32 end_line = cursor.line + (I32)added.size();
+  buffer.lines.insert(buffer.lines.begin() + cursor.line + 1, std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
 
   // The column so far is in bytes; a cursor's is in code points.
-  cursor.column = (int)Utf8::LengthCStr(buffer.lines[cursor.line].data.substr(0, cursor.column).c_str());
+  cursor.line = end_line;
+  cursor.column = (int)Utf8::LengthCStr(buffer.lines[cursor.line].data.substr(0, end_byte).c_str());
   return cursor;
 }
 

@@ -359,15 +359,15 @@ void test_table_select_for_menu()
   tv.SetHeader(false);
   f.Draw();
   tv.Select(1, 0, false);
-  tv.SelectForMenu({f.CellCenter(0, 2).x, f.ed.rect.y + 2});    // a column heading
+  tv.SelectForMenu(f.ed, {f.CellCenter(0, 2).x, f.ed.rect.y + 2});    // a column heading
   assert(tv.sel_mode == TableView::SelMode::COLUMNS && tv.Selection().col0 == 2);
-  tv.SelectForMenu({f.ed.rect.x + 2, f.CellCenter(1, 0).y});    // a row number
+  tv.SelectForMenu(f.ed, {f.ed.rect.x + 2, f.CellCenter(1, 0).y});    // a row number
   assert(tv.sel_mode == TableView::SelMode::ROWS && tv.Selection().row0 == 1);
   tv.Select(0, 0, false);
   tv.Select(1, 1, true);
-  tv.SelectForMenu(f.CellCenter(1, 1));                          // inside the selection: kept
+  tv.SelectForMenu(f.ed, f.CellCenter(1, 1));                          // inside the selection: kept
   assert(tv.Selection().row0 == 0 && tv.Selection().col1 == 1);
-  tv.SelectForMenu(f.CellCenter(2, 2));                          // outside: that cell
+  tv.SelectForMenu(f.ed, f.CellCenter(2, 2));                          // outside: that cell
   assert(tv.Selection().row0 == 2 && tv.Selection().col0 == 2 && tv.Selection().row1 == 2);
 }
 REGISTER_TEST(test_table_select_for_menu);
@@ -462,3 +462,157 @@ void test_table_column_grows_after_edit()
   assert(tv.ColWidth(1) > before);
 }
 REGISTER_TEST(test_table_column_grows_after_edit);
+
+void test_table_move_rows_keys()
+{
+  TableFixture f("h\n1\n2\n3\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  tv.SelectRows(1, false);
+  tv.SelectRows(2, true);
+  f.Key(SDLK_DOWN, SDL_KMOD_ALT);
+  assert(f.Text() == "h\n3\n1\n2\n");
+  TableView::Sel s = tv.Selection();
+  assert(tv.sel_mode == TableView::SelMode::ROWS && s.row0 == 2 && s.row1 == 3);   // the rows stay selected
+  f.Key(SDLK_DOWN, SDL_KMOD_ALT);                      // already last: nothing
+  assert(f.Text() == "h\n3\n1\n2\n");
+  f.Key(SDLK_UP, SDL_KMOD_ALT);
+  f.Key(SDLK_UP, SDL_KMOD_ALT);                        // not above the header
+  assert(f.Text() == "h\n1\n2\n3\n");
+  f.Key(SDLK_Z, SDL_KMOD_CTRL);
+  assert(f.Text() == "h\n3\n1\n2\n");                  // one move, one undo step
+}
+REGISTER_TEST(test_table_move_rows_keys);
+
+void test_table_drag_rows()
+{
+  TableFixture f("h\n1\n2\n3\n4\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  f.Draw();
+  F32 gx = f.ed.rect.x + 2;
+  tv.SelectRows(1, false);
+  Vector2f from = {gx, f.CellCenter(1, 0).y};
+  Rect row4 = tv.CellRect(4, 0);
+  Vector2f to = {gx, row4.y + row4.h * 0.9f};          // low in row 4: before row 5 (the end)
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, from);
+  f.Mouse(SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT, {gx, from.y + 10});
+  f.Mouse(SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT, to);
+  assert(tv.drop_before == 5);
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, to);
+  assert(f.Text() == "h\n2\n3\n4\n1\n");
+  assert(tv.sel_mode == TableView::SelMode::ROWS && tv.Selection().row0 == 4);
+
+  // A click without moving just selects.
+  f.Click({gx, f.CellCenter(2, 0).y});
+  assert(f.Text() == "h\n2\n3\n4\n1\n" && tv.Selection().row0 == 2);
+
+  // Not above the header.
+  tv.SelectRows(2, false);
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, {gx, f.CellCenter(2, 0).y});
+  f.Mouse(SDL_EVENT_MOUSE_MOTION, SDL_BUTTON_LEFT, {gx, f.ed.rect.y + 2});
+  assert(tv.drop_before >= 1);
+  f.Mouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, {gx, f.ed.rect.y + 2});
+  assert(f.Text().rfind("h\n", 0) == 0);
+}
+REGISTER_TEST(test_table_drag_rows);
+
+// Final review fixes ----------------------------------------------------------
+
+// The text changed under an open cell editor (undo of a row inserted above):
+// the edit belongs to a row that moved, so it's dropped, not written over
+// whatever is at its old position now.
+void test_table_edit_dropped_when_its_row_moves()
+{
+  TableFixture f("a,b\n1,2\n3,4\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  tv.Select(1, 0, false);
+  tv.InsertRows(f.ed, false);                          // ",\n" above "1,2"
+  f.Draw();
+  tv.Select(1, 0, false);
+  f.Type("X");
+  f.ed.Undo();                                         // the inserted row goes; "1,2" is row 1 again
+  f.Key(SDLK_RETURN);
+  assert(f.Text() == "a,b\n1,2\n3,4\n");
+}
+REGISTER_TEST(test_table_edit_dropped_when_its_row_moves);
+
+// The right-click menu and switching to text first commit an open edit.
+void test_table_menu_and_toggle_commit_the_edit()
+{
+  TableFixture f("a,b\n1,2\n3,4\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  tv.Select(2, 0, false);
+  f.Type("Y");
+  tv.SelectForMenu(f.ed, f.CellCenter(0, 0));
+  assert(!tv.editing && f.Text() == "a,b\n1,2\nY,4\n");
+  tv.DeleteRows(f.ed);
+  assert(f.Text() == "1,2\nY,4\n");
+  tv.Select(0, 1, false);
+  f.Type("Z");
+  f.ed.ToggleTableView(f.res);
+  assert(f.Text() == "1,Z\nY,4\n");
+}
+REGISTER_TEST(test_table_menu_and_toggle_commit_the_edit);
+
+void test_table_click_focuses_the_editor()
+{
+  TableFixture f("a,b\n1,2\n");
+  f.ed.is_focused = false;
+  f.Click(f.CellCenter(1, 1));
+  assert(f.ed.is_focused);
+}
+REGISTER_TEST(test_table_click_focuses_the_editor);
+
+// Hidden columns and set widths stay with their columns when columns are
+// inserted or deleted before them.
+void test_table_column_settings_follow_inserts_and_deletes()
+{
+  TableFixture f("id,secret,name\n1,s,n\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(false);
+  tv.HideColumns(1, 1);
+  tv.SetColumnWidth(2, 150);
+  tv.Select(0, 0, false);
+  tv.InsertColumns(f.ed, false);                       // a column before "id"
+  assert(f.Text() == ",id,secret,name\n,1,s,n\n");
+  assert(!tv.IsHidden(1) && tv.IsHidden(2) && tv.ColWidth(3) == 150);
+  tv.SelectColumns(0, false);
+  tv.DeleteColumns(f.ed);
+  assert(tv.IsHidden(1) && !tv.IsHidden(0) && tv.ColWidth(2) == 150);
+}
+REGISTER_TEST(test_table_column_settings_follow_inserts_and_deletes);
+
+// A header with no rows under it: the active cell is the first row to come,
+// and typing adds it rather than editing the header.
+void test_table_header_only_file()
+{
+  TableFixture f("name,qty\n");
+  TableView &tv = f.tv();
+  tv.SetHeader(true);
+  tv.Select(0, 0, false);
+  assert(tv.active_row == 1);
+  f.Type("Z");
+  f.Key(SDLK_RETURN);
+  assert(f.Text() == "name,qty\nZ\n");
+}
+REGISTER_TEST(test_table_header_only_file);
+
+// The active cell never sits on a hidden column, where typing would change
+// what can't be seen.
+void test_table_active_cell_leaves_hidden_columns()
+{
+  TableFixture f("a,b,c\n1,2,3\n");
+  TableView &tv = f.tv();
+  tv.Select(1, 0, false);
+  tv.LoadSettingsJson("{\"header\":false,\"hidden\":[0]}");
+  assert(!tv.IsHidden(tv.active_col));
+  tv.HideColumns(2, 2);
+  tv.Select(1, 1, false);
+  tv.SelectColumns(1, false);
+  tv.DeleteColumns(f.ed);                              // "a" and "c" remain, both hidden
+  assert(!tv.IsHidden(tv.active_col));                 // so they're shown again
+}
+REGISTER_TEST(test_table_active_cell_leaves_hidden_columns);

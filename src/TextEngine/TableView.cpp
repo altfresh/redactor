@@ -134,6 +134,12 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
   for (I32 r = first; r <= last; r++) this->Measure(editor, res, r);
   this->Layout();
 
+  // Dragging rows near the top or bottom edge scrolls.
+  if (this->drag == Drag::MOVE_ROWS && this->drag_moved) {
+    if (this->drag_at.y < o.y + this->row_h) this->scroll.y -= this->row_h / 3;
+    if (this->drag_at.y > view.y + view.h - this->row_h) this->scroll.y += this->row_h / 3;
+  }
+
   // Keep the table on screen: no scrolling past its edges.
   F32 content_w = this->col_x.empty() ? 0 : this->col_x.back();
   this->scroll.x = std::clamp(this->scroll.x, 0.0f, std::max(0.0f, content_w - cells_w));
@@ -210,6 +216,15 @@ auto TableView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
     }
   }
 
+  // Where dragged rows would land.
+  if (this->drag == Drag::MOVE_ROWS && this->drag_moved) {
+    this->drop_before = this->DropBeforeAt(this->drag_at.y);
+    F32 y = o.y + (this->drop_before - this->FirstDataRow()) * this->row_h - this->scroll.y;
+    gfx.BeginClip(view);
+    gfx.AddRect(Th(0x5E9BFFFF), {view.x, y - 1, view.w, 2});
+    gfx.EndClip();
+  }
+
   // An unclosed quote swallows the rest of the file into one cell: say where.
   if (this->index.malformed_from_line >= 0) {
     Rect bar = {view.x, view.y + view.h - this->row_h, view.w, this->row_h};
@@ -245,6 +260,7 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
   case SDL_EVENT_MOUSE_BUTTON_DOWN: {
     Vector2f at = {event.button.x, event.button.y};
     if (!this->Contains(at)) return false;
+    editor.is_focused = true;  // as a click in the text view does
     if (this->editing) this->CommitEdit(editor);
     if (event.button.button == SDL_BUTTON_MIDDLE) {
       this->drag = Drag::PAN;
@@ -253,13 +269,26 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     TableHit hit = this->HitTest(at);
     bool shift = SDL_GetModState() & SDL_KMOD_SHIFT;
     if (event.button.button == SDL_BUTTON_RIGHT) {
-      this->SelectForMenu(at);
+      this->SelectForMenu(editor, at);
       return false;  // the window opens the menu
     }
     if (event.button.button != SDL_BUTTON_LEFT) return false;
     switch (hit.kind) {
     case TableHit::Kind::CELL: this->Select(hit.row, hit.col, shift); this->drag = Drag::SELECT; break;
-    case TableHit::Kind::ROW: this->SelectRows(hit.row, shift); this->drag = Drag::SELECT; break;
+    case TableHit::Kind::ROW: {
+      Sel s = this->Selection();
+      bool in_rows = this->sel_mode == SelMode::ROWS && hit.row >= s.row0 && hit.row <= s.row1;
+      if (in_rows && !shift && !editor.read_only) {
+        this->drag = Drag::MOVE_ROWS;
+        this->drag_from = this->drag_at = at;
+        this->drag_moved = false;
+        this->drop_before = -1;
+      } else {
+        this->SelectRows(hit.row, shift);
+        this->drag = Drag::SELECT;
+      }
+      break;
+    }
     case TableHit::Kind::COLUMN: this->SelectColumns(hit.col, shift); this->drag = Drag::SELECT; break;
     case TableHit::Kind::CORNER: this->SelectAll(); break;
     case TableHit::Kind::COLUMN_BORDER:
@@ -280,6 +309,15 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
   case SDL_EVENT_MOUSE_BUTTON_UP:
     if (this->drag != Drag::NONE) {
       if (this->drag == Drag::RESIZE) this->settings_changed = true;
+      if (this->drag == Drag::MOVE_ROWS) {
+        if (this->drag_moved && this->drop_before >= 0) {
+          this->MoveSelectedRows(editor, this->drop_before);
+        } else {
+          TableHit hit = this->HitTest({event.button.x, event.button.y});
+          if (hit.kind == TableHit::Kind::ROW) this->SelectRows(hit.row, false);  // a click: just select
+        }
+        this->drop_before = -1;
+      }
       this->drag = Drag::NONE;
       return true;
     }
@@ -288,6 +326,13 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     if (this->drag == Drag::PAN) {
       this->scroll.x -= event.motion.xrel;
       this->scroll.y -= event.motion.yrel;
+      return true;
+    }
+    if (this->drag == Drag::MOVE_ROWS) {
+      this->drag_at = {event.motion.x, event.motion.y};
+      F32 dx = this->drag_at.x - this->drag_from.x, dy = this->drag_at.y - this->drag_from.y;
+      if (dx * dx + dy * dy > 16) this->drag_moved = true;
+      if (this->drag_moved) this->drop_before = this->DropBeforeAt(this->drag_at.y);
       return true;
     }
     if (this->drag == Drag::RESIZE) {
@@ -331,8 +376,24 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     }
     I32 page = std::max(1, (I32)((this->viewport.h - this->row_h) / this->row_h) - 1);
     switch (event.key.key) {
-    case SDLK_UP: this->MoveActive(-1, 0, shift); return true;
-    case SDLK_DOWN: this->MoveActive(1, 0, shift); return true;
+    case SDLK_UP:
+      if (event.key.mod & SDL_KMOD_ALT) {
+        Sel s = this->Selection();
+        I32 top = this->sel_mode == SelMode::ROWS ? s.row0 : this->active_row;
+        if (top > this->FirstDataRow()) this->MoveSelectedRows(editor, top - 1);
+        return true;
+      }
+      this->MoveActive(-1, 0, shift);
+      return true;
+    case SDLK_DOWN:
+      if (event.key.mod & SDL_KMOD_ALT) {
+        Sel s = this->Selection();
+        I32 bottom = this->sel_mode == SelMode::ROWS ? s.row1 : this->active_row;
+        if (bottom + 1 < this->index.RowCount()) this->MoveSelectedRows(editor, bottom + 2);
+        return true;
+      }
+      this->MoveActive(1, 0, shift);
+      return true;
     case SDLK_LEFT: this->MoveActive(0, -1, shift); return true;
     case SDLK_RIGHT: this->MoveActive(0, 1, shift); return true;
     case SDLK_TAB: this->MoveActive(0, shift ? -1 : 1, false); return true;
@@ -401,7 +462,7 @@ auto TableView::Selection() const -> Sel
 
 auto TableView::Select(I32 row, I32 col, bool extend) -> void
 {
-  this->active_row = std::clamp(row, this->FirstDataRow(), this->LastRow());
+  this->active_row = std::clamp(row, this->FirstDataRow(), this->MaxRow());
   this->active_col = std::clamp(col, 0, this->LastCol());
   if (!extend || this->sel_mode != SelMode::CELLS) {
     this->anchor_row = this->active_row;
@@ -412,7 +473,7 @@ auto TableView::Select(I32 row, I32 col, bool extend) -> void
 
 auto TableView::SelectRows(I32 row, bool extend) -> void
 {
-  this->active_row = std::clamp(row, this->FirstDataRow(), this->LastRow());
+  this->active_row = std::clamp(row, this->FirstDataRow(), this->MaxRow());
   if (!extend || this->sel_mode != SelMode::ROWS) this->anchor_row = this->active_row;
   this->sel_mode = SelMode::ROWS;
 }
@@ -445,7 +506,7 @@ auto TableView::MoveActive(I32 drow, I32 dcol, bool extend) -> void
   }
   if (extend) {
     SelMode mode = this->sel_mode;
-    this->active_row = std::clamp(this->active_row + drow, this->FirstDataRow(), this->LastRow());
+    this->active_row = std::clamp(this->active_row + drow, this->FirstDataRow(), this->MaxRow());
     this->active_col = col;
     this->sel_mode = mode;
   } else {
@@ -632,11 +693,13 @@ auto TableView::LoadSettingsJson(std::string_view json) -> void
   // ColWidth are only asked about columns below index.ColCount().
   if ((I32)this->hidden.size() >= this->index.ColCount() && this->index.ColCount() > 0) this->hidden.clear();
   if (this->active_row < this->FirstDataRow()) this->Select(this->FirstDataRow(), this->active_col, false);
+  this->LeaveHiddenColumn();
   this->settings_changed = false;
 }
 
-auto TableView::SelectForMenu(Vector2f point) -> void
+auto TableView::SelectForMenu(Editor &editor, Vector2f point) -> void
 {
+  if (this->editing) this->CommitEdit(editor);  // the menu acts on the text as you see it
   // The menu acts on the selection: a click outside it selects what was clicked.
   TableHit hit = this->HitTest(point);
   Sel s = this->Selection();
@@ -653,6 +716,9 @@ auto TableView::BeginEdit(Editor &editor, std::string text, bool replace) -> voi
   this->edit_row = this->active_row;
   this->edit_col = this->active_col;
   this->edit_input.buf = replace ? std::move(text) : this->index.Cell(editor.buffer, this->edit_row, this->edit_col);
+  // What the cell belongs to, to tell on commit whether the text moved under it.
+  this->edit_row_count = this->index.RowCount();
+  this->edit_row_text = this->edit_row < this->edit_row_count ? this->index.Row(editor.buffer, this->edit_row).text : "";
   this->edit_input.cursor = this->edit_input.buf.size();
   this->edit_input.sel_start = (size_t)-1;
   this->edit_input.focused = true;
@@ -664,9 +730,15 @@ auto TableView::CommitEdit(Editor &editor) -> void
   if (!this->editing) return;
   this->editing = false;
   this->index.Sync(editor.buffer);
-  // The text may have changed underneath (undo, an agent): only a cell that's
-  // still there is written.
-  if (this->edit_row >= this->index.RowCount()) return;
+  // The text may have changed underneath (undo, an agent, a reload): the edit
+  // is written only if its row is still where it was, so it never lands on
+  // another record.
+  if (this->edit_row < this->edit_row_count) {
+    if (this->edit_row >= this->index.RowCount()) return;
+    if (this->index.Row(editor.buffer, this->edit_row).text != this->edit_row_text) return;
+  } else if (this->index.RowCount() != this->edit_row_count) {
+    return;  // a new row past the end, and the rows changed meanwhile
+  }
   if (this->index.Cell(editor.buffer, this->edit_row, this->edit_col) == this->edit_input.buf) return;
   editor.ApplyEditsAsOneStep(CsvSetCell(this->index, editor.buffer, this->edit_row, this->edit_col, this->edit_input.buf));
 }
@@ -696,14 +768,11 @@ auto TableView::DeleteColumns(Editor &editor) -> void
   editor.ApplyEditsAsOneStep(CsvDeleteColumns(this->index, editor.buffer, s.col0, s.col1 - s.col0 + 1));
   this->index.Sync(editor.buffer);
   // Settings for columns after the deleted ones move left with them.
-  std::vector<I32> kept;
-  for (I32 c : this->hidden) {
-    if (c < s.col0) kept.push_back(c);
-    else if (c > s.col1) kept.push_back(c - (s.col1 - s.col0 + 1));
-  }
-  this->hidden = kept;
-  this->settings_changed = true;
+  this->ShiftColumnSettings(s.col0, -(s.col1 - s.col0 + 1));
+  // As when loading settings: never every column hidden.
+  if ((I32)this->hidden.size() >= this->index.ColCount()) this->hidden.clear();
   this->Select(this->active_row, s.col0, false);
+  this->LeaveHiddenColumn();
 }
 
 auto TableView::DeleteSelection(Editor &editor) -> void
@@ -735,5 +804,53 @@ auto TableView::InsertColumns(Editor &editor, bool right) -> void
   this->index.Sync(editor.buffer);  // the text may have changed since the last frame
   Sel s = this->Selection();
   I32 count = this->sel_mode == SelMode::COLUMNS ? s.col1 - s.col0 + 1 : 1;
-  editor.ApplyEditsAsOneStep(CsvInsertColumns(this->index, editor.buffer, right ? s.col1 + 1 : s.col0, count));
+  I32 at = right ? s.col1 + 1 : s.col0;
+  editor.ApplyEditsAsOneStep(CsvInsertColumns(this->index, editor.buffer, at, count));
+  this->ShiftColumnSettings(at, count);
+}
+
+auto TableView::MoveSelectedRows(Editor &editor, I32 before) -> void
+{
+  if (editor.read_only) return;
+  Sel s = this->Selection();
+  I32 first = this->sel_mode == SelMode::ROWS ? s.row0 : this->active_row;
+  I32 count = this->sel_mode == SelMode::ROWS ? s.row1 - s.row0 + 1 : 1;
+  before = std::clamp(before, this->FirstDataRow(), this->index.RowCount());
+  std::vector<LspTextEdit> edits = CsvMoveRows(this->index, editor.buffer, first, count, before);
+  if (edits.empty()) return;
+  editor.ApplyEditsAsOneStep(std::move(edits));
+  this->index.Sync(editor.buffer);
+  // The selection moves with the rows.
+  I32 new_first = before < first ? before : before - count;
+  this->anchor_row += new_first - first;
+  this->active_row += new_first - first;
+  this->EnsureVisible(this->active_row, this->active_col);
+}
+
+auto TableView::DropBeforeAt(F32 y) const -> I32
+{
+  Vector2f o = this->CellsOrigin();
+  I32 d = (I32)std::lround((y - o.y + this->scroll.y) / this->row_h);
+  return std::clamp(this->FirstDataRow() + d, this->FirstDataRow(), this->index.RowCount());
+}
+
+auto TableView::ShiftColumnSettings(I32 at, I32 delta) -> void
+{
+  // Deleted columns (delta < 0) take their settings with them.
+  auto moved = [&](I32 c) { return c < at ? c : c + delta; };
+  auto gone = [&](I32 c) { return delta < 0 && c >= at && c < at - delta; };
+  std::vector<I32> hidden_now;
+  for (I32 c : this->hidden) if (!gone(c)) hidden_now.push_back(moved(c));
+  this->hidden = hidden_now;
+  std::vector<std::pair<I32, F32>> widths_now;
+  for (const auto &[c, w] : this->manual_w) if (!gone(c)) widths_now.push_back({moved(c), w});
+  this->manual_w = widths_now;
+  this->settings_changed = true;
+}
+
+auto TableView::LeaveHiddenColumn() -> void
+{
+  if (!this->IsHidden(this->active_col)) return;
+  this->MoveActive(0, 1, false);
+  if (this->IsHidden(this->active_col)) this->MoveActive(0, -1, false);
 }
