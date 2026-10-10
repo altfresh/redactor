@@ -33,6 +33,7 @@ All notable changes to this project will be documented in this file.
 - **Uses of the symbol under the cursor are highlighted** (`textDocument/documentHighlight`), with writes (assignments, `i++`) in their own color (`editor.symbol_highlight`, `editor.symbol_highlight.write`). Asked for once the cursor rests for 250 ms; they stay while the cursor moves within one of them and go with an edit, a selection, or the cursor leaving them. Only for servers that offer it.
 
 ### Fixed
+- **Tabs are kept** (#234): opening and saving a file no longer turns each tab into 8 spaces. Tabs are drawn up to the next tab stop, `tab_size` in `[editor]` columns apart (default 4, was an unused setting with default 2); Up/Down keep the column a cursor is drawn at.
 - Vim mode: a count before an operator works (`2dw`, `3dd`, `2yy`, `3>>`); a put line (`ddp`, `yyp`) no longer brings an empty line, nor does `dd` on the last line or `dG` leave one; Visual mode selects through the character under the cursor, `viw` selects the word the cursor is on, and the key ending Visual mode (`d`, `c`, `y`...) no longer goes on to the next mode; `Vk` extends the selection up; each command is one undo step; macros replay the text they typed.
 - An extension's new buffer (`editor::newBuffer`) opens scrolled to the top, where its cursor is.
 - Ctrl+Shift+T gives the new terminal the keyboard; typing used to keep going to whatever was focused before (#164).
