@@ -59,8 +59,22 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
   // every fd up to the open-file limit to close them in the child, and on
   // macOS (no /proc/self/fd to enumerate) that costs ~230 ms per spawn with
   // a 1M limit — far too slow for calls made on the UI thread.
+  //
+  // The pipe is close-on-exec: a process another thread spawns meanwhile (a
+  // language server) would otherwise inherit its write end, and the read below
+  // would wait for that process to exit. dup2 onto git's stdout clears the
+  // flag for git itself.
   int pipe_fds[2] = {-1, -1};
+#ifdef __APPLE__
+  // No pipe2; the window between pipe and fcntl is left open.
   if (out && pipe(pipe_fds) != 0) return false;
+  if (out) {
+    fcntl(pipe_fds[0], F_SETFD, FD_CLOEXEC);
+    fcntl(pipe_fds[1], F_SETFD, FD_CLOEXEC);
+  }
+#else
+  if (out && pipe2(pipe_fds, O_CLOEXEC) != 0) return false;
+#endif
 
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
