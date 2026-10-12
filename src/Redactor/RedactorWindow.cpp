@@ -2545,6 +2545,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   // Ensure editor creation during this frame uses this window's ResourcePack
   this->app->editor_controller.SetResources(this->res.pack);
   this->app->job_pool.ProcessMainThreadCallbacks();
+  this->pr_view.Tick(*this);
   this->app->dap.Update();
   FlushOpenFileQueue(*this);
   // Files made, moved or removed outside the editor: a terminal, an agent, git.
@@ -3088,7 +3089,7 @@ void RedactorWindow::ShowFind(bool replace)
 
 bool RedactorWindow::IsPopupOpen() const
 {
-  return this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open;
+  return this->pr_view.dialog.Open() || this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open;
 }
 
 bool RedactorWindow::HandlePopupEvent(SDL_Event &event)

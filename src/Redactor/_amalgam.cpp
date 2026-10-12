@@ -18,6 +18,7 @@
 #include "GitService.cpp"
 #include "PrService.cpp"
 #include "PrConfirm.cpp"
+#include "PrView.cpp"
 #include "HomeView.cpp"
 #include "SettingsView.cpp"
 #include "KeybindingsView.cpp"

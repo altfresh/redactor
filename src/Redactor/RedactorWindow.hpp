@@ -17,6 +17,7 @@
 #include "Redactor/SettingsView.hpp"
 #include "Redactor/KeybindingsView.hpp"
 #include "Redactor/Keymap.hpp"
+#include "Redactor/PrView.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "Redactor/SqliteView.hpp"
 #include "SDL3/SDL_mouse.h"
@@ -70,6 +71,7 @@ struct RedactorWindow
   SearchView search_view;
   SqliteView sqlite_view;
   AgentView agent_view;
+  PrView pr_view;
   AiEditState ai_edit;
   MarkdownView hover_markdown; // the editor's hover popup
   Rect hover_popup_rect = {};  // where it is, in pixels; empty while it's closed

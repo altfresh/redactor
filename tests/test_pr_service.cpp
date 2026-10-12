@@ -314,7 +314,6 @@ void test_pr_confirmation_gate()
     std::string msg = dialog.Message();
     assert(msg.find("o/r") != std::string::npos && msg.find("squash") != std::string::npos);
     assert(msg.find("test") != std::string::npos && msg.find("Pull requests read: now") != std::string::npos);
-    for (const PrStep &step : plan.steps) assert(msg.find(DisplayLine(step)) != std::string::npos);
     dialog.Decline();
     dialog.Decline(); // single use
     dialog.Confirm();
@@ -511,3 +510,77 @@ void test_pr_real_runner_only_where_allowed()
   }
 }
 REGISTER_TEST(test_pr_real_runner_only_where_allowed);
+
+void test_pr_view_helpers()
+{
+  PrInfo pr = pr_test_info(1, "a", "main", true);
+  pr.checks = PrChecks::FAILING;
+  pr.mergeable = PrMergeable::CONFLICTING;
+  pr.cross_repo = true;
+  std::vector<PrBadge> badges = PrBadges(pr);
+  assert(badges.size() == 4 && badges[0].text == "draft" && badges[1].text == "checks fail");
+  assert(badges[2].text == "conflict" && badges[3].text == "fork");
+  assert(PrBadges(pr_test_info(2, "b", "a")).empty());
+
+  assert(PrBlockReason(pr_test_info(1, "a", "main"), true).empty());
+  assert(!PrBlockReason(pr_test_info(1, "a", "main"), false).empty());
+  assert(!PrBlockReason(pr, true).empty());
+
+  assert(PrAgeLabel(1) == "just now" && PrAgeLabel(40) == "40 s ago");
+  assert(PrAgeLabel(180) == "3 min ago" && PrAgeLabel(7300) == "2 h ago");
+
+  PrStack stack = pr_test_chain({pr_test_info(1, "a", "main", true), pr_test_info(2, "b", "a")});
+  PrPlan plan = PlanMerge(stack, 2, "o/r", "squash");
+  std::string cmd = PrTerminalCommand(plan);
+  assert(cmd.rfind("gh pr ready 1 && gh api -X PUT repos/o/r/pulls/1/merge-async", 0) == 0);
+  assert(cmd.find("{uuid}") == std::string::npos && cmd.find(" && ") != std::string::npos);
+
+  assert(PrErrorHint({PrError::NOT_AUTHENTICATED, "x"}).find("gh auth login") != std::string::npos);
+  assert(PrErrorHint({PrError::FAILED, "boom"}) == "boom");
+  assert(PrErrorHint({}).empty());
+}
+REGISTER_TEST(test_pr_view_helpers);
+
+// ListPrs against the fake, on a pool thread, its answer drained on this one.
+void test_pr_list_on_pool()
+{
+  struct Job { PrError err; std::vector<PrInfo> prs; bool done = false; };
+  RefCnt<Job> job = RefCnt<Job>::Make();
+  PrFakeRunner fake;
+  fake.Say(0, R"([{"number":4,"headRefName":"h","baseRefName":"main"}])");
+  AsyncJobPool pool(1);
+  PrConfig cfg;
+  pool.Enqueue([job, &fake, cfg]() { job->err = ListPrs(fake, cfg, "", {"o/r", "main"}, job->prs); },
+               [job]() { job->done = true; });
+  for (int i = 0; i < 2000 && !job->done; i++) {
+    pool.ProcessMainThreadCallbacks();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  assert(job->done && !job->err && job->prs.size() == 1 && job->prs[0].number == 4);
+}
+REGISTER_TEST(test_pr_list_on_pool);
+
+void test_pr_confirm_message_wraps()
+{
+  PrPlan plan = PlanMerge(pr_test_chain({pr_test_info(1, "a", "main")}), 1, "o/r", "squash");
+  PrConfirmDialog dialog;
+  assert(dialog.Request(plan, "test", "now", [](PrDecision, PrConfirmed) {}));
+  std::string msg = dialog.Message();
+  // no line is long, and joining the pieces back gives the command as planned
+  std::stringstream lines(msg);
+  std::string line, joined;
+  bool in_commands = false;
+  while (std::getline(lines, line)) {
+    assert(line.size() < 90);
+    if (line.rfind("  ", 0) == 0) {
+      in_commands = true;
+      std::string piece = line.substr(line.rfind("      ", 0) == 0 ? 6 : 2);
+      if (piece.size() >= 2 && piece.compare(piece.size() - 2, 2, " \\") == 0) piece.erase(piece.size() - 2), piece += ' ';
+      joined += piece;
+      if (line.size() < 2 || line.compare(line.size() - 2, 2, " \\") != 0) joined += '\n';
+    }
+  }
+  assert(in_commands);
+  for (const PrStep &step : plan.steps) assert(joined.find(DisplayLine(step) + "\n") != std::string::npos);
+}
+REGISTER_TEST(test_pr_confirm_message_wraps);

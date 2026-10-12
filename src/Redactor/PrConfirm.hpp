@@ -49,6 +49,11 @@ struct PrConfirmDialog
   // judge how stale it is. Main thread only.
   bool Request(PrPlan plan, std::string origin, std::string fetched_at, Sink sink);
 
+  // When set, the dialog offers "Open in terminal" between Merge and Cancel:
+  // it calls this with the plan and then declines. The editor never runs the
+  // commands itself that way; they are typed at a prompt for the user.
+  std::function<void(const PrPlan &)> on_terminal;
+
   bool Open() const { return open; }
   auto Plan() const -> const PrPlan & { return plan; }
 
