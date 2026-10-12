@@ -61,3 +61,6 @@
 [submodule "vendored/tree-sitter-go"]
 	path = vendored/tree-sitter-go
 	url = https://github.com/tree-sitter/tree-sitter-go
+[submodule "vendored/lua"]
+	path = vendored/lua
+	url = https://github.com/lua/lua.git

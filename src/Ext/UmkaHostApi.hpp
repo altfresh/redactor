@@ -131,4 +131,19 @@ void SetActiveWindow(RedactorWindow *window,
 // closure.
 void SetActiveRunner(WeakRef<UmkaRunner> runner);
 
+// Context accessors shared with other language runners (e.g., LuaRunner)
+Buffer *GetActiveBuffer();
+BufferCurs GetCursorA();
+BufferCurs GetCursorB();
+void ApplyEdits(std::vector<BufferEdit> edits);
+RedactorWindow *GetActiveWindow();
+void CloseActiveModal();
+void RequestOpenFile(const std::string &path);
+void RequestNewBuffer(const std::string &content);
+double QueryZoom(const std::string &target);
+bool ApplyZoom(const std::string &target, double factor);
+int PushWidget(DeclarativeWidget widget);
+bool ValidHandle(int handle);
+DeclarativeWidget *GetWidget(int handle);
+
 } // namespace UmkaHostApi

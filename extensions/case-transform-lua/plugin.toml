@@ -1,0 +1,20 @@
+[plugin]
+name = "case-transform-lua"
+version = "1.0.0"
+description = "Transform text case (upper, lower) using Lua"
+author = "Community"
+main = "main.lua"
+
+[[commands]]
+id = "caseTransform.upper"
+title = "Case Transform: Uppercase Selection"
+category = "Case Transform"
+shortcut = "Ctrl+Shift+U"
+entry = "uppercaseSelection"
+
+[[commands]]
+id = "caseTransform.lower"
+title = "Case Transform: Lowercase Selection"
+category = "Case Transform"
+shortcut = "Ctrl+Shift+L"
+entry = "lowercaseSelection"

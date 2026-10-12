@@ -134,6 +134,15 @@ RedactorApp::RedactorApp(std::span<char*> args)
       w->app->ext_host.DispatchPluginModalResult(w, runner, on_result_fn, id, value);
     };
   };
+  this->ext_host.show_lua_plugin_modal = [](RedactorWindow *w, DeclarativeWidget widget,
+      WeakRef<LuaRunner> runner, std::string on_result_fn) {
+    if (!w) return;
+    w->plugin_modal.open = true;
+    w->plugin_modal.widget = std::move(widget);
+    w->plugin_modal.dispatch_result = [w, runner, on_result_fn](const std::string &id, const std::string &value) {
+      w->app->ext_host.DispatchLuaPluginModalResult(w, runner, on_result_fn, id, value);
+    };
+  };
   this->ext_host.close_plugin_modal = [](RedactorWindow *w) {
     if (w) w->plugin_modal.open = false;
   };
