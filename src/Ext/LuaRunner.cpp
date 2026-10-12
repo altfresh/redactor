@@ -23,10 +23,50 @@ bool LuaRunner::Init(const std::string &name)
     return false;
   }
 
-  // Open standard Lua libraries
-  luaL_openlibs(L);
+  // Only the libraries a text-transforming plugin needs. io and debug stay
+  // closed; os is opened to be cut down below.
+  static const luaL_Reg libs[] = {
+    {LUA_GNAME, luaopen_base},     {LUA_LOADLIBNAME, luaopen_package}, {LUA_COLIBNAME, luaopen_coroutine},
+    {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string}, {LUA_MATHLIBNAME, luaopen_math},
+    {LUA_UTF8LIBNAME, luaopen_utf8}, {LUA_OSLIBNAME, luaopen_os},
+  };
+  for (const luaL_Reg &lib : libs) {
+    luaL_requiref(L, lib.name, lib.func, 1);
+    lua_pop(L, 1);
+  }
+  // require only finds the host modules (registered in package.loaded), never
+  // files or native libraries; load takes source text only (no bytecode).
+  const char *restrict_env = R"(
+    dofile, loadfile = nil, nil
+    package.path, package.cpath, package.loadlib, package.searchpath = "", "", nil, nil
+    package.searchers = { package.searchers[1] }
+    local plain_load = load
+    load = function(chunk, name, _, env) return plain_load(chunk, name, "t", env) end
+    local os_full = os
+    os = { time = os_full.time, clock = os_full.clock, date = os_full.date, difftime = os_full.difftime }
+    package.loaded.os = os
+  )";
+  if (luaL_dostring(L, restrict_env) != LUA_OK) {
+    last_error = lua_tostring(L, -1);
+    lua_pop(L, 1);
+    return false;
+  }
+
+  // The hook finds its runner through the state's extra space.
+  *static_cast<LuaRunner **>(lua_getextraspace(L)) = this;
+  lua_sethook(L, [](lua_State *state, lua_Debug *) {
+    LuaRunner *runner = *static_cast<LuaRunner **>(lua_getextraspace(state));
+    if (runner && std::chrono::steady_clock::now() > runner->deadline) {
+      luaL_error(state, "script ran for more than %d ms", runner->max_script_ms);
+    }
+  }, LUA_MASKCOUNT, 10000);
 
   return true;
+}
+
+void LuaRunner::ArmDeadline()
+{
+  deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(max_script_ms);
 }
 
 bool LuaRunner::RegisterHostModules()
@@ -44,6 +84,8 @@ bool LuaRunner::LoadScript(const std::string &file_name, const std::string &sour
     return false;
   }
 
+  ArmDeadline();
+  int top = lua_gettop(L);
   int rc = luaL_loadbuffer(L, source.data(), source.size(), file_name.c_str());
   if (rc != LUA_OK) {
     const char *err = lua_tostring(L, -1);
@@ -60,12 +102,12 @@ bool LuaRunner::LoadScript(const std::string &file_name, const std::string &sour
     return false;
   }
 
-  // If the top-level script returned a table of exports, store it in the registry
-  if (lua_gettop(L) > 0 && lua_istable(L, -1)) {
+  // A table the script returns holds its exported functions.
+  if (lua_gettop(L) > top && lua_istable(L, top + 1)) {
+    lua_pushvalue(L, top + 1);
     lua_setfield(L, LUA_REGISTRYINDEX, "redactor_plugin_exports");
-  } else if (lua_gettop(L) > 0) {
-    lua_pop(L, lua_gettop(L));
   }
+  lua_settop(L, top);
 
   return true;
 }
@@ -95,6 +137,7 @@ bool LuaRunner::CallEntry(const std::string &fn_name)
     return false;
   }
 
+  ArmDeadline();
   if (!FindFunction(L, fn_name)) {
     lua_pop(L, 1);
     last_error = "function not found: " + fn_name;
@@ -119,6 +162,7 @@ bool LuaRunner::CallEntryWithStrArgs(const std::string &fn_name, const std::vect
     return false;
   }
 
+  ArmDeadline();
   if (!FindFunction(L, fn_name)) {
     lua_pop(L, 1);
     last_error = "function not found: " + fn_name;
