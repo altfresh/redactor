@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "Redactor/PrService.hpp"
 #include "Redactor/PrConfirm.hpp"
+#include "cJSON.h"
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -584,3 +585,42 @@ void test_pr_confirm_message_wraps()
   for (const PrStep &step : plan.steps) assert(joined.find(DisplayLine(step) + "\n") != std::string::npos);
 }
 REGISTER_TEST(test_pr_confirm_message_wraps);
+
+void test_pr_json_for_tools()
+{
+  PrStack stack = pr_test_chain({pr_test_info(1, "a", "main", true), pr_test_info(2, "b", "a")});
+  stack.prs[1].mergeable = PrMergeable::CONFLICTING;
+  PrStacks stacks;
+  stacks.stacks.push_back(stack);
+  stacks.orphans.push_back(pr_test_info(9, "o", "gone"));
+  cJSON *json = cJSON_Parse(PrStacksJson({"o/r", "main"}, stacks, 42).c_str());
+  assert(json && cJSON_IsTrue(cJSON_GetObjectItem(json, "success")));
+  assert(std::string(cJSON_GetObjectItem(json, "repo")->valuestring) == "o/r");
+  assert(cJSON_GetObjectItem(json, "ageSeconds")->valueint == 42);
+  cJSON *first_stack = cJSON_GetArrayItem(cJSON_GetObjectItem(json, "stacks"), 0);
+  cJSON *prs = cJSON_GetObjectItem(first_stack, "pullRequests");
+  assert(cJSON_GetArraySize(prs) == 2);
+  assert(cJSON_GetObjectItem(cJSON_GetArrayItem(prs, 0), "number")->valueint == 1);
+  assert(cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetArrayItem(prs, 0), "draft")));
+  assert(cJSON_GetObjectItem(cJSON_GetArrayItem(prs, 1), "manual") != nullptr);
+  assert(cJSON_GetArraySize(cJSON_GetObjectItem(json, "notInAStack")) == 1);
+  cJSON_Delete(json);
+
+  PrPlan plan = PlanMerge(stack, 1, "o/r", "squash");
+  json = cJSON_Parse(PrPlanJson(plan).c_str());
+  assert(cJSON_IsTrue(cJSON_GetObjectItem(json, "success")));
+  assert(cJSON_GetArraySize(cJSON_GetObjectItem(json, "commands")) == (int)plan.steps.size());
+  assert(std::string(cJSON_GetObjectItem(json, "note")->valuestring).find("Nothing was run") != std::string::npos);
+  cJSON_Delete(json);
+
+  // a blocked plan says why and has no commands
+  json = cJSON_Parse(PrPlanJson(PlanMerge(stack, 2, "o/r", "squash")).c_str());
+  assert(!cJSON_IsTrue(cJSON_GetObjectItem(json, "success")));
+  assert(cJSON_GetObjectItem(json, "blocked") && cJSON_GetArraySize(cJSON_GetObjectItem(json, "commands")) == 0);
+  cJSON_Delete(json);
+
+  json = cJSON_Parse(PrErrorJson({PrError::NOT_AUTHENTICATED, "log in"}).c_str());
+  assert(std::string(cJSON_GetObjectItem(json, "error")->valuestring) == "not_authenticated");
+  cJSON_Delete(json);
+}
+REGISTER_TEST(test_pr_json_for_tools);

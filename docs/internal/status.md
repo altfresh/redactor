@@ -171,6 +171,21 @@ file, create/switch branch, commit log, commit and file diffs, file history,
 blame. Implemented by shelling out to `git` (`src/Redactor/GitService.cpp`).
 Push, pull, fetch and stash are missing -- see #145.
 
+**Pull requests** (sidebar, `src/Redactor/PrView.cpp`, core in
+`src/Redactor/PrService.cpp`): the open PRs of the folder's GitHub repository
+as stacks, read with the `gh` CLI (`[pr]` in `redactor.toml`: `gh_path`,
+`merge_method`, `poll_timeout_s`). A linear stack can be merged bottom first
+through GitHub's merge-async API (the only path that works for stacked PRs);
+forks, orphans, conflicting and cross-repo PRs are shown as manual. A merge
+only starts from the confirmation dialog (`PrConfirm.cpp`), which lists the
+exact `gh` commands, offers "Open in terminal" (typed, not run), and is the
+only code that can create the `PrConfirmed` token a run requires. Each merge
+is pinned to the PR's head commit, so a push after the dialog fails the merge
+instead of merging unseen code. The Claude Code bridge offers read-only
+`getPullRequests` and `planPrMerge`; no tool merges. An ACP agent that runs
+`gh` itself is asked about it by the Agent panel's usual permission prompt
+(`src/Redactor/AgentView.cpp`).
+
 ### 2.8 Diffs, Merge Conflicts & Review
 
 | Feature | Key files |

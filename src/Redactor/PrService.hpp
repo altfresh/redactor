@@ -155,6 +155,14 @@ auto PrAgeLabel(U64 seconds) -> std::string;
 auto PrTerminalCommand(const PrPlan &plan) -> std::string;
 auto PrErrorHint(const PrError &err) -> std::string;
 
+// The same, as the JSON a tool hands to Claude. `age_s`: how long ago the PRs were read.
+auto PrStacksJson(const PrRepo &repo, const PrStacks &stacks, U64 age_s) -> std::string;
+auto PrPlanJson(const PrPlan &plan) -> std::string;
+auto PrErrorJson(const PrError &err) -> std::string;
+
+// Both with the real gh, for callers that may not name the real runner.
+auto PrReadWithGh(const PrConfig &cfg, const std::string &cwd, PrRepo &repo, std::vector<PrInfo> &out) -> PrError;
+
 // ---------------------------------------------------------------- running
 
 struct PrConfirmed;

@@ -500,6 +500,19 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
       add_tool("getSignatureHelp", "Get active function signatures, parameter hints, and documentation at cursor position using LSP", props, req_arr);
     }
 
+    // getPullRequests / planPrMerge (read-only: nothing here merges)
+    add_tool("getPullRequests", "List the open GitHub pull requests of the workspace's repository as stacks (bottom first), with draft, checks and conflict state. Read-only.", nullptr, nullptr);
+    {
+      cJSON *props = cJSON_CreateObject();
+      cJSON *pr_prop = cJSON_CreateObject();
+      cJSON_AddStringToObject(pr_prop, "type", "integer");
+      cJSON_AddStringToObject(pr_prop, "description", "Plan the merge of the stack from its bottom PR up to and including this pull request number");
+      cJSON_AddItemToObject(props, "pr", pr_prop);
+      cJSON *req_arr = cJSON_CreateArray();
+      cJSON_AddItemToArray(req_arr, cJSON_CreateString("pr"));
+      add_tool("planPrMerge", "Show the gh commands that would merge a stack of pull requests, in order. Runs nothing: only the user can merge, from the Pull Requests sidebar in Redactor.", props, req_arr);
+    }
+
     cJSON_AddItemToObject(result, "tools", tools_arr);
     cJSON_AddItemToObject(resp, "result", result);
   } else if (method == "tools/call") {
@@ -556,6 +569,25 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
       }
       // Nowhere to show it (no UI, or no way to answer later).
       text_output = "DIFF_REJECTED";
+    } else if (tool_name == "getPullRequests" || tool_name == "planPrMerge") {
+      bool plan = tool_name == "planPrMerge";
+      cJSON *pr_arg = args_item ? cJSON_GetObjectItem(args_item, "pr") : nullptr;
+      int upto = cJSON_IsNumber(pr_arg) ? (int)pr_arg->valuedouble : 0;
+      bool available = plan ? (bool)delegates.planPrMerge : (bool)delegates.getPullRequests;
+      if (plan && upto <= 0) {
+        text_output = "{\"success\":false,\"message\":\"pr (a pull request number) is required\"}";
+      } else if (available && send_later) {
+        std::string id_json = JsonPrint(id_item).value_or("null");
+        ClaudeToolReply reply = [id_json, send_later](const std::vector<std::string> &texts) {
+          send_later(_CbDeferredResponse(id_json, texts));
+        };
+        if (plan) delegates.planPrMerge(upto, reply);
+        else delegates.getPullRequests(reply);
+        deferred = true;
+        goto finish_response;
+      } else {
+        text_output = "{\"success\":false,\"message\":\"Pull requests are not available here\"}";
+      }
     } else if (tool_name == "saveDocument") {
       std::string path;
       if (args_item) {
