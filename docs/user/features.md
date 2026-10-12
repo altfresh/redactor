@@ -1,0 +1,39 @@
+# Editor Features
+
+Redactor is designed to be a blazingly fast, lightweight, and extensible text editor. Here is an overview of its core capabilities and how to use them.
+
+## Core Editing
+- **High Performance:** Custom immediate-mode UI rendering ensures 60+ FPS, minimal latency, and instant startup times.
+- **Multiple Cursors:** Edit multiple lines at once. (Use `Ctrl+D` to select next occurrence, or `Ctrl+Shift+L` to select all occurrences).
+- **Vim Mode:** Toggle Vim emulation in the settings to use standard Vim keybindings for movement and editing.
+- **Tree-sitter Highlighting:** Accurate, syntax-aware code highlighting for over 15 languages, including C/C++, JS/TS, Python, Rust, Go, and more.
+- **File Management:** Split panes, drag-and-drop file moving, fuzzy file switcher (`Ctrl+P`), and a command palette (`Ctrl+Shift+P`).
+
+## Language Server Protocol (LSP)
+Redactor provides rich IDE features out of the box via LSP:
+- Auto-completion
+- Go to Definition / Declaration / Implementation
+- Hover for Documentation (`Ctrl+K Ctrl+I`)
+- Rename and Code Actions
+- Inline Diagnostics and Error Highlighting
+
+Language servers (like `clangd`, `vtsls`, `pyright`, `rust-analyzer`) are automatically launched based on your project files. You can configure them in `redactor.toml`.
+
+## Built-in Terminal
+No need to switch to another window! Redactor includes a fully featured terminal emulator:
+- Supports 24-bit RGB colors, mouse reporting, and scrollback search.
+- Tab management with drag-to-reorder.
+- Can be launched standalone via `redactor --terminal`.
+
+## AI Integration
+Redactor is built for the AI era:
+- **Inline Completions:** Get ghost-text suggestions from local or cloud LLMs.
+- **Agent Panel:** Chat with a coding agent (like Claude) directly in the editor. The agent can read your files, understand the context, and propose changes.
+- **Diff & Review:** AI edits are presented in a beautiful 3-pane merge editor or review tab. Accept or reject changes hunk-by-hunk.
+- **Semantic Code Search:** Fast embedding-based code search using ONNX runtime and SQLite FTS5.
+
+## Debugging (DAP)
+A built-in Debug Adapter Protocol client allows you to step through code, set breakpoints (`F9`), and inspect variables directly in the editor. (Supports `lldb-dap`, `debugpy`, `dlv`, etc.)
+
+## Git Integration
+A source control sidebar allows you to easily stage/unstage files, commit changes, view diffs, and check file history and blame without leaving the editor.

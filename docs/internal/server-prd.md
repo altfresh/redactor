@@ -110,7 +110,7 @@ Small shared-code cleanups along the way, not scoped to serve-mode alone:
   inlined in `RedactorApp`'s constructor; extracted so the windowed app
   and `--serve` can't drift into two different sets of configured language
   servers. `RedactorApp.cpp` now calls it too.
-- `NormalizePath`/`UriToPath` (file:// URI <-> path) were `static` inside
+- `NormalizePath`/`UriToPath` (`file://` URI ↔ path) were `static` inside
   `LspClient.cpp`; exported via `LspClient.hpp` so `RedactorServer`'s
   diagnostics-URI filtering reuses the same platform-specific logic
   (Windows' `file:///`) instead of a second copy.
