@@ -637,6 +637,7 @@ struct PrRunShared
   U64 poll_due_ms = 0;
   U64 poll_delay_ms = 1000;
   U64 poll_deadline_ms = 0;
+  int retries = 0; // of the current PR's merge
 };
 
 static void pr_finish(PrRunShared &sh, PrRunState state, std::string message)
@@ -647,6 +648,25 @@ static void pr_finish(PrRunShared &sh, PrRunState state, std::string message)
 }
 
 static void pr_on_result(RefCnt<PrRunShared> sh, const ProcessResult &res);
+
+// GitHub sometimes refuses or fails a merge right after the PR below it merged
+// (it is still retargeting this one). The same confirmed MERGE command is run
+// again after a pause, a couple of times: never a different one, and never with
+// a fresh head sha, so a head that really changed fails here as it should.
+constexpr int PR_MERGE_RETRIES = 2;
+constexpr U64 PR_RETRY_DELAY_MS = 5000;
+
+static bool pr_retry_merge(PrRunShared &s, UZ merge_step, const std::string &pr, const std::string &why)
+{
+  if (s.retries >= PR_MERGE_RETRIES) return false;
+  s.retries++;
+  s.step = merge_step;
+  s.state = PrRunState::WAITING; // Tick runs steps[step] once it is due
+  s.poll_due_ms = s.now_ms + PR_RETRY_DELAY_MS;
+  s.message = pr + ": " + why + "; trying again (" + std::to_string(s.retries) + "/" + std::to_string(PR_MERGE_RETRIES) + ")";
+  Doctor::At("Proc").Info("%s", s.message.c_str());
+  return true;
+}
 
 static void pr_dispatch(RefCnt<PrRunShared> sh)
 {
@@ -703,6 +723,10 @@ static void pr_on_result(RefCnt<PrRunShared> sh, const ProcessResult &res)
   std::string pr = "#" + std::to_string(step.pr);
 
   if (PrError err = pr_classify(res)) {
+    // a refused merge is worth another go, unless GitHub says the head moved
+    bool transient = step.kind == PrStep::MERGE && res.started && !res.timed_out &&
+                     res.output.find("modified") == std::string::npos;
+    if (transient && pr_retry_merge(s, s.step, pr, "GitHub refused the merge")) return;
     pr_finish(s, PrRunState::FAILED, pr + ": " + err.message);
     return;
   }
@@ -737,6 +761,7 @@ static void pr_on_result(RefCnt<PrRunShared> sh, const ProcessResult &res)
       s.message = "Waiting for GitHub to merge " + pr;
       break;
     case PrAsyncState::MERGED:
+      s.retries = 0;
       s.step++;
       pr_next(sh);
       break;
@@ -744,6 +769,8 @@ static void pr_on_result(RefCnt<PrRunShared> sh, const ProcessResult &res)
       pr_finish(s, PrRunState::QUEUED, pr + " is in the merge queue; the rest were not started");
       break;
     case PrAsyncState::FAILED:
+      // the MERGE step is the one before its POLL
+      if (s.step > 0 && pr_retry_merge(s, s.step - 1, pr, "GitHub could not merge it")) return;
       pr_finish(s, PrRunState::FAILED, pr + ": GitHub could not merge it");
       break;
     }
