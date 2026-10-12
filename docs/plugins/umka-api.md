@@ -187,6 +187,11 @@ fn newModal*(id: str): int
 fn addChild*(parent: int, child: int)
 fn showModal*(modal: int, onResult: str): bool
 fn closeModal*()
+fn getZoom*(target: str): real
+fn setZoom*(target: str, factor: real): bool
+fn zoomIn*(target: str): bool
+fn zoomOut*(target: str): bool
+fn zoomReset*(target: str): bool
 ```
 
 | Function | Description |
@@ -201,6 +206,11 @@ fn closeModal*()
 | `ui::addChild(parent, child)` | Appends `child` to `parent`'s children. No-op if either handle is invalid or `parent` isn't a container. |
 | `ui::showModal(modal, onResult)` | Displays `modal` over the window that ran this command. Returns `false` (no-op) if there's no window context (e.g. run outside a real editor window, as in a test). |
 | `ui::closeModal()` | Dismisses whichever plugin modal is currently open, if any. |
+| `ui::getZoom(target)` | Reads the current zoom factor for a UI target (`"filetree"`, `"terminal"`, `"editor"`, `"sidebar"`, `"global"`). Returns 1.0 if unsupported or no window. |
+| `ui::setZoom(target, factor)` | Sets the zoom factor for `target` (clamped between 0.25 and 4.0). Returns `true` on success. |
+| `ui::zoomIn(target)` | Increments zoom factor for `target` by 0.1. |
+| `ui::zoomOut(target)` | Decrements zoom factor for `target` by 0.1. |
+| `ui::zoomReset(target)` | Resets zoom factor for `target` to default 1.0. |
 
 Handles are only valid for the command invocation that created them —
 don't stash one and reuse it on a later command run.

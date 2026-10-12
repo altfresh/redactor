@@ -143,6 +143,11 @@ void test_font_widths_scale()
         TTF_MeasureString(pack.GetFont(id), text, 0, 0, &drawn, nullptr);
         assert(std::abs(drawn / scale - base) <= 1.5f);
       }
+      pack.SetLayoutFontSize(id, 25.0f);
+      {
+        ScopedFontPhase layout(pack, FontPhase::LAYOUT);
+        assert(TTF_GetFontSize(pack.GetFont(id)) == 25.0f);
+      }
     }
   }
   TTF_Quit();

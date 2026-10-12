@@ -978,6 +978,10 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   window.res.pack.SetRenderFontSize("font.ui.h3", window.scale*22);
   window.res.pack.SetRenderFontSize("font.ui.code", window.scale*18);
   window.res.pack.SetRenderFontSize("font.code", window.scale*20*window.font_scale);
+  window.res.pack.SetRenderFontSize("font.terminal", window.scale*20*window.terminal_font_scale);
+  window.res.pack.SetRenderFontSize("font.filetree", window.scale*15*window.GetSidebarZoom(SidebarViewKind::FILE_TREE));
+  window.res.pack.SetRenderFontSize("font.sidebar", window.scale*20*window.GetSidebarZoom(window.sidebar_view));
+  window.res.pack.SetRenderFontSize("font.sidebar.small", window.scale*15*window.GetSidebarZoom(window.sidebar_view));
   window.res.pack.SetFontPhase(FontPhase::RENDER);
 
   UiBuilderResult ui_result = ui.Leak();
@@ -1270,6 +1274,10 @@ static auto _WindowFonts(const Config &config) -> std::vector<_WindowFont>
   // The code font at UI size: font.code follows the editor's zoom as well.
   fonts.push_back({"font.ui.code", config.font_code, 18, TTF_STYLE_NORMAL, mono_fallbacks});
   fonts.push_back({"font.code", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks});
+  fonts.push_back({"font.terminal", config.font_code, 20, TTF_STYLE_NORMAL, mono_fallbacks});
+  fonts.push_back({"font.filetree", config.font_ui, 15, TTF_STYLE_NORMAL, sans_fallbacks});
+  fonts.push_back({"font.sidebar", config.font_ui, 20, TTF_STYLE_NORMAL, sans_fallbacks});
+  fonts.push_back({"font.sidebar.small", config.font_ui, 15, TTF_STYLE_NORMAL, sans_fallbacks});
   return fonts;
 }
 
@@ -1828,6 +1836,27 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     if (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
       wx = -wx;
       wy = -wy;
+    }
+    if ((SDL_GetModState() & SDL_KMOD_CTRL) && wy != 0) {
+      F32 delta = wy > 0 ? 0.1f : -0.1f;
+      F32 mx = event.wheel.mouse_x;
+      F32 my = event.wheel.mouse_y;
+      bool on_term = this->layout.show_term &&
+                     mx >= this->layout.terminal_left_x && mx <= this->layout.terminal_right_x &&
+                     my >= this->layout.terminal_edge_y && my <= this->layout.terminal_bottom_y;
+      bool on_sidebar = this->layout.show_sidebar && this->layout.show_sidebar_panel &&
+                        mx <= (this->layout.sidebar_edge_x + this->layout.sidebar_width);
+      if (on_term) {
+        this->terminal_font_scale = Math::Clamp(this->terminal_font_scale + delta, 0.25f, 4.0f);
+        return SDL_APP_CONTINUE;
+      } else if (on_sidebar) {
+        F32 cur = this->GetSidebarZoom(this->sidebar_view);
+        this->SetSidebarZoom(this->sidebar_view, cur + delta);
+        return SDL_APP_CONTINUE;
+      } else {
+        this->font_scale = Math::Clamp(this->font_scale + delta, 0.25f, 4.0f);
+        return SDL_APP_CONTINUE;
+      }
     }
     this->focus.EventMouseMove((int)event.wheel.mouse_x, (int)event.wheel.mouse_y);
     this->focus.EventMouseWheel(wy, wx);
@@ -2663,6 +2692,10 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   // 20). Switching phases, rather than resizing one font back and forth, keeps
   // each font's glyph cache intact from frame to frame.
   this->res.pack.SetFontPhase(FontPhase::LAYOUT);
+  this->res.pack.SetLayoutFontSize("font.terminal", 20.0f * this->terminal_font_scale);
+  this->res.pack.SetLayoutFontSize("font.filetree", 15.0f * this->GetSidebarZoom(SidebarViewKind::FILE_TREE));
+  this->res.pack.SetLayoutFontSize("font.sidebar", 20.0f * this->GetSidebarZoom(this->sidebar_view));
+  this->res.pack.SetLayoutFontSize("font.sidebar.small", 15.0f * this->GetSidebarZoom(this->sidebar_view));
 
   this->focus.Clear();
 
@@ -3561,3 +3594,72 @@ ClaudeSelectionInfo GetClaudeSelectionInfo(RedactorWindow &window)
 
   return info;
 }
+
+void RedactorWindow::SetSidebarZoom(SidebarViewKind kind, F32 zoom)
+{
+  this->sidebar_zoom[kind] = Math::Clamp(zoom, 0.25f, 4.0f);
+}
+
+F32 RedactorWindow::GetTargetZoom(std::string_view target) const
+{
+  if (target == "editor") return this->font_scale;
+  if (target == "terminal") return this->terminal_font_scale;
+  if (target == "filetree" || target == "file_tree") return this->GetSidebarZoom(SidebarViewKind::FILE_TREE);
+  if (target == "sidebar") return this->GetSidebarZoom(this->sidebar_view);
+  if (target == "global" || target == "window") return this->scale;
+  if (target.empty() || target == "active") {
+    if (this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused) return this->terminal_font_scale;
+    return this->font_scale;
+  }
+  return 1.0f;
+}
+
+bool RedactorWindow::SetTargetZoom(std::string_view target, F32 factor)
+{
+  F32 clamped = Math::Clamp(factor, 0.25f, 4.0f);
+  if (target == "editor") {
+    this->font_scale = clamped;
+    return true;
+  }
+  if (target == "terminal") {
+    this->terminal_font_scale = clamped;
+    return true;
+  }
+  if (target == "filetree" || target == "file_tree") {
+    this->SetSidebarZoom(SidebarViewKind::FILE_TREE, clamped);
+    return true;
+  }
+  if (target == "sidebar") {
+    this->SetSidebarZoom(this->sidebar_view, clamped);
+    return true;
+  }
+  if (target == "global" || target == "window") {
+    this->scale = clamped;
+    return true;
+  }
+  if (target.empty() || target == "active") {
+    if (this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused) {
+      this->terminal_font_scale = clamped;
+    } else {
+      this->font_scale = clamped;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool RedactorWindow::ZoomInTarget(std::string_view target)
+{
+  return this->SetTargetZoom(target, this->GetTargetZoom(target) + 0.1f);
+}
+
+bool RedactorWindow::ZoomOutTarget(std::string_view target)
+{
+  return this->SetTargetZoom(target, this->GetTargetZoom(target) - 0.1f);
+}
+
+bool RedactorWindow::ZoomResetTarget(std::string_view target)
+{
+  return this->SetTargetZoom(target, 1.0f);
+}
+

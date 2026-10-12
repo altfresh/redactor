@@ -1,0 +1,40 @@
+// Redactor Zoom plugin.
+// Provides commands to control independent zoom for the file tree, terminal, and editor.
+
+import "ui.um"
+
+fn zoomFileTreeIn*() {
+  ui::zoomIn("filetree")
+}
+
+fn zoomFileTreeOut*() {
+  ui::zoomOut("filetree")
+}
+
+fn zoomFileTreeReset*() {
+  ui::zoomReset("filetree")
+}
+
+fn zoomTerminalIn*() {
+  ui::zoomIn("terminal")
+}
+
+fn zoomTerminalOut*() {
+  ui::zoomOut("terminal")
+}
+
+fn zoomTerminalReset*() {
+  ui::zoomReset("terminal")
+}
+
+fn zoomEditorIn*() {
+  ui::zoomIn("editor")
+}
+
+fn zoomEditorOut*() {
+  ui::zoomOut("editor")
+}
+
+fn zoomEditorReset*() {
+  ui::zoomReset("editor")
+}

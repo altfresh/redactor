@@ -146,6 +146,16 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             ui.MediaText("font.ui", "Settings", header_text_color);
             break;
           }
+          ui.SetAlign(0.0f, 0.5f);
+          ui.BeginRow();
+            ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.End();
+          if (PutIconButton(ui, "img.icons.expand", 18, "sidebar_zoom_in", false, "Zoom In")) {
+            window.SetSidebarZoom(view, window.GetSidebarZoom(view) + 0.1f);
+          }
+          if (PutIconButton(ui, "img.icons.collapse", 18, "sidebar_zoom_out", false, "Zoom Out")) {
+            window.SetSidebarZoom(view, window.GetSidebarZoom(view) - 0.1f);
+          }
           ui.SetBorder(0, 0x444444FF, 0, 0);
         ui.End();
 
@@ -175,7 +185,8 @@ static bool PutTextBtn(UiBuilder &ui, const char *label, const char *id)
     if (ui.IsClicked()) {
       clicked = true;
     }
-    ui.MediaText("font.ui", label, 0xCCCCCCFF);
+    const char *btn_font = ui.res->GetFont("font.sidebar") ? "font.sidebar" : "font.ui";
+    ui.MediaText(btn_font, label, 0xCCCCCCFF);
   ui.End();
   return clicked;
 }
@@ -184,6 +195,8 @@ static bool PutTextBtn(UiBuilder &ui, const char *label, const char *id)
 void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 {
   LspClient *lsp_client;
+  const char *sfont = window.res.pack.GetFont("font.sidebar") ? "font.sidebar" : "font.ui";
+  const char *sfont_sm = window.res.pack.GetFont("font.sidebar.small") ? "font.sidebar.small" : "font.ui.small";
   switch (view) {
   case SidebarViewKind::HOME: {
     ExactColor home_heading{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color};
@@ -194,7 +207,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
       ui.SetInteractive(false);
 
-      ui.MediaText("font.ui", "Quick Actions", home_heading);
+      ui.MediaText(sfont, "Quick Actions", home_heading);
       ui.InsertGap(0, 8);
       if (Button(ui, "New File")) {
         OpenEmptyFile(window);
@@ -209,7 +222,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       }
 
       ui.InsertGap(0, 16);
-      ui.MediaText("font.ui", "Recent Files", home_heading);
+      ui.MediaText(sfont, "Recent Files", home_heading);
       ui.InsertGap(0, 8);
 
       if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
@@ -230,17 +243,17 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
               }
               ui.MediaImage("img.icons.open_file", 14, 0xAAAAAAFF);
               ui.InsertGap(6, 0);
-              ui.MediaText("font.ui", file_name, 0xCCCCCCFF);
+              ui.MediaText(sfont, file_name, 0xCCCCCCFF);
             ui.End();
             count++;
           }
           child = window.file_tree->GetSibling(*child);
         }
         if (count == 0) {
-          ui.MediaText("font.ui", "No files found.", 0xAAAAAAFF);
+          ui.MediaText(sfont, "No files found.", 0xAAAAAAFF);
         }
       } else {
-        ui.MediaText("font.ui", "No project open.", 0xAAAAAAFF);
+        ui.MediaText(sfont, "No project open.", 0xAAAAAAFF);
       }
     ui.End();
     break;
@@ -1553,6 +1566,13 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.End();
+
+        if (PutIconButton(ui, "img.icons.expand", 18, "term_zoom_in", false, "Zoom In")) {
+          window.terminal_font_scale = Math::Clamp(window.terminal_font_scale + 0.1f, 0.25f, 4.0f);
+        }
+        if (PutIconButton(ui, "img.icons.collapse", 18, "term_zoom_out", false, "Zoom Out")) {
+          window.terminal_font_scale = Math::Clamp(window.terminal_font_scale - 0.1f, 0.25f, 4.0f);
+        }
 
         auto BarButton = [&](ConstCStr id, ConstCStr icon) -> bool {
           bool clicked = false;
@@ -2915,6 +2935,7 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
 {
   std::string name = node.path.filename().string();
   std::string path = node.path.string();
+  F32 ft_zoom = window.GetSidebarZoom(SidebarViewKind::FILE_TREE);
 
   bool is_dragged = (window.file_tree_drag.is_dragging && window.file_tree_drag.drag_path == path);
   bool is_drop_target = (window.file_tree_drag.is_dragging && window.file_tree_drag.shown_target == path);
@@ -2925,7 +2946,7 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
     ui.SetID(path);
     ui.SetPointerCursor();
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-    ui.SetPadding(4, 1.5f);
+    ui.SetPadding(4.0f * ft_zoom, 1.5f * ft_zoom);
     ui.SetAlign(0.0f, 0.5f);
 
     if (window.context_menu.open && window.context_menu.target_hash == ui.current->hash) {
@@ -2952,14 +2973,14 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
 
     const char *icon = node.is_open ? "img.icons.collapse" : "img.icons.expand";
     if (node.is_directory) {
-      ui.MediaImage(icon, 12, 0xAAAAAAFF);
+      ui.MediaImage(icon, 12.0f * ft_zoom, 0xAAAAAAFF);
     }
 
     FileIconInfo file_icon = GetFileIcon(name, node.is_directory, node.is_open);
-    ui.MediaImage(file_icon.icon_id, 12, file_icon.color);
+    ui.MediaImage(file_icon.icon_id, 12.0f * ft_zoom, file_icon.color);
 
     ui.BeginRow();
-      ui.SetDims(ui.DimPx(4.5f), ui.DimAuto());
+      ui.SetDims(ui.DimPx(4.5f * ft_zoom), ui.DimAuto());
     ui.End();
 
     // Only note the press here: RedactorWindow::Event decides on release
@@ -2994,17 +3015,18 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
       }
     }
 
+    const char *font_id = window.res.pack.GetFont("font.filetree") ? "font.filetree" : "font.ui.small";
     if (is_ignored) {
-      ui.MediaText("font.ui.small", name, 0x666666FF);
+      ui.MediaText(font_id, name, 0x666666FF);
     } else if (node.is_directory) {
-      ui.MediaText("font.ui.small", name, 0xFFFFFFFF);
+      ui.MediaText(font_id, name, 0xFFFFFFFF);
     } else {
-      ui.MediaText("font.ui.small", name, 0xDDDDDDFF);
+      ui.MediaText(font_id, name, 0xDDDDDDFF);
     }
   ui.End();
   ui.BeginColumn();
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-    ui.SetPadding(11, 0);
+    ui.SetPadding(11.0f * ft_zoom, 0);
     if (node.is_open) {
       for (auto *child = tree.GetChild(node); child; child = tree.GetSibling(*child)) {
         PutFileTree(window, ui, tree, *child);

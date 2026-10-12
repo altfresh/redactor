@@ -119,7 +119,9 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_modal,
     std::function<void(RedactorWindow *)> close_modal,
     std::function<void(RedactorWindow *, std::string)> open_file,
-    std::function<void(RedactorWindow *, std::string)> new_buffer);
+    std::function<void(RedactorWindow *, std::string)> new_buffer,
+    std::function<double(RedactorWindow *, std::string)> get_zoom = nullptr,
+    std::function<bool(RedactorWindow *, std::string, double)> set_zoom = nullptr);
 
 // The runner ui::showModal hands to SetActiveWindow's show_modal
 // callback as the target for the result dispatch. Set by ExtHost around

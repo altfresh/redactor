@@ -368,15 +368,22 @@ void TestReportBool(UmkaStackSlot *params, UmkaStackSlot */*result*/)
   g_test_log.push_back(umkaGetParam(params, 0)->intVal ? "true" : "false");
 }
 
+void TestReportReal(UmkaStackSlot *params, UmkaStackSlot */*result*/)
+{
+  g_test_log.push_back(std::to_string(umkaGetParam(params, 0)->realVal));
+}
+
 bool RegisterTestReportModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("report.um",
     "fn reportStr*(s: str)\n"
     "fn reportInt*(n: int)\n"
-    "fn reportBool*(b: bool)\n");
+    "fn reportBool*(b: bool)\n"
+    "fn reportReal*(r: real)\n");
   ok = runner.AddFunc("reportStr", &TestReportStr) && ok;
   ok = runner.AddFunc("reportInt", &TestReportInt) && ok;
   ok = runner.AddFunc("reportBool", &TestReportBool) && ok;
+  ok = runner.AddFunc("reportReal", &TestReportReal) && ok;
   return ok;
 }
 
@@ -812,6 +819,97 @@ fn run*() {
   assert(g_test_log[0] == "false");
 }
 
+void test_umka_ui_module_zoom_functions()
+{
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "ui.um"
+  "report.um"
+)
+
+fn testZoom*() {
+  report::reportBool(ui::setZoom("terminal", 1.5))
+  report::reportReal(ui::getZoom("terminal"))
+  report::reportBool(ui::zoomIn("filetree"))
+  report::reportReal(ui::getZoom("filetree"))
+  report::reportBool(ui::zoomOut("editor"))
+  report::reportReal(ui::getZoom("editor"))
+  report::reportBool(ui::zoomReset("terminal"))
+  report::reportReal(ui::getZoom("terminal"))
+}
+)";
+  g_test_log.clear();
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterUiModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  std::unordered_map<std::string, double> zooms = {
+    {"terminal", 1.0},
+    {"filetree", 1.2},
+    {"editor", 1.0}
+  };
+
+  RedactorWindow *fake_window = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_window,
+    {}, {}, {}, {},
+    [&](RedactorWindow *, std::string target) -> double {
+      return zooms[target];
+    },
+    [&](RedactorWindow *, std::string target, double factor) -> bool {
+      zooms[target] = factor;
+      return true;
+    });
+
+  assert(runner.CallEntry("testZoom"));
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+
+  assert(g_test_log.size() == 8);
+  assert(g_test_log[0] == "true");
+  assert(std::abs(std::stod(g_test_log[1]) - 1.5) < 0.001);
+  assert(g_test_log[2] == "true");
+  assert(std::abs(std::stod(g_test_log[3]) - 1.3) < 0.001);
+  assert(g_test_log[4] == "true");
+  assert(std::abs(std::stod(g_test_log[5]) - 0.9) < 0.001);
+  assert(g_test_log[6] == "true");
+  assert(std::abs(std::stod(g_test_log[7]) - 1.0) < 0.001);
+}
+
+void test_umka_ui_module_zoom_degrades_with_no_active_window()
+{
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "ui.um"
+  "report.um"
+)
+
+fn testZoomNoWindow*() {
+  report::reportReal(ui::getZoom("terminal"))
+  report::reportBool(ui::setZoom("terminal", 1.5))
+  report::reportBool(ui::zoomIn("terminal"))
+  report::reportBool(ui::zoomOut("terminal"))
+  report::reportBool(ui::zoomReset("terminal"))
+}
+)";
+  g_test_log.clear();
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterUiModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  assert(runner.CallEntry("testZoomNoWindow"));
+  assert(g_test_log.size() == 5);
+  assert(std::abs(std::stod(g_test_log[0]) - 1.0) < 0.001);
+  assert(g_test_log[1] == "false");
+  assert(g_test_log[2] == "false");
+  assert(g_test_log[3] == "false");
+  assert(g_test_log[4] == "false");
+}
+
 void test_ext_host_dispatch_plugin_modal_result()
 {
   auto runner = RefCnt<UmkaRunner>::Make();
@@ -881,6 +979,35 @@ void test_shipped_example_plugins_load_and_run()
   assert(host.ExecuteCommand("commentToggle.toggle"));
   UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
   assert(comment_buf.GetRange(comment_buf.GetWholeRange()) == "// hello world");
+
+  // zoom plugin: check independent zoom commands execute and affect zoom values
+  assert(std::filesystem::exists(extensions_dir / "zoom" / "main.um"));
+  std::unordered_map<std::string, double> zoom_state = {
+    {"filetree", 1.0},
+    {"terminal", 1.0},
+    {"editor", 1.0}
+  };
+  host.get_zoom_fn = [&](RedactorWindow *, std::string target) -> double {
+    auto it = zoom_state.find(target);
+    return it != zoom_state.end() ? it->second : 1.0;
+  };
+  host.set_zoom_fn = [&](RedactorWindow *, std::string target, double factor) -> bool {
+    zoom_state[target] = factor;
+    return true;
+  };
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {}, host.get_zoom_fn, host.set_zoom_fn);
+
+  assert(host.ExecuteCommand("zoom.fileTreeIn"));
+  assert(std::abs(zoom_state["filetree"] - 1.1) < 0.001);
+
+  assert(host.ExecuteCommand("zoom.terminalIn"));
+  assert(std::abs(zoom_state["terminal"] - 1.1) < 0.001);
+
+  assert(host.ExecuteCommand("zoom.fileTreeReset"));
+  assert(std::abs(zoom_state["filetree"] - 1.0) < 0.001);
+
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 
 void test_umka_plugin_end_to_end_from_disk()
@@ -1061,6 +1188,8 @@ REGISTER_TEST(test_umka_runner_call_entry_with_str_args);
 REGISTER_TEST(test_umka_runner_call_entry_with_str_args_rejects_arity_mismatch);
 REGISTER_TEST(test_umka_ui_module_builds_and_shows_widget_tree);
 REGISTER_TEST(test_umka_ui_module_degrades_with_no_active_window);
+REGISTER_TEST(test_umka_ui_module_zoom_functions);
+REGISTER_TEST(test_umka_ui_module_zoom_degrades_with_no_active_window);
 REGISTER_TEST(test_ext_host_dispatch_plugin_modal_result);
 REGISTER_TEST(test_ext_host_dispatch_plugin_modal_result_expired_runner_is_noop);
 REGISTER_TEST(test_shipped_example_plugins_load_and_run);
