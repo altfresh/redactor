@@ -30,6 +30,12 @@ struct MdParser
   bool in_cell = false;
   int bold = 0, italic = 0, code = 0, strike = 0;
   int link = -1;
+  // The source md4c parses: its text pointers point into it, and line_starts
+  // holds where each line begins.
+  const MD_CHAR *source = nullptr;
+  size_t source_size = 0;
+  std::vector<size_t> line_starts;
+  int next_line = -1; // a text block made later (a tight item's text) starts on this line
 
   auto Style() const -> U8
   {
@@ -50,6 +56,8 @@ struct MdParser
     }
     MdBlock block;
     block.kind = kind;
+    block.source_line = this->next_line;
+    this->next_line = -1;
     block.indent = (int)this->lists.size();
     block.quote = this->quote;
     block.tight = !this->lists.empty() && this->lists.back().tight;
@@ -63,6 +71,23 @@ struct MdParser
   auto Close() -> void
   {
     this->open = -1;
+  }
+
+  // Notes the line `text` starts on, if md4c handed out a pointer into the
+  // source (the text it made itself doesn't point there). A block's first
+  // text is where it starts.
+  auto Locate(const MD_CHAR *text) -> void
+  {
+    uintptr_t offset = (uintptr_t)text - (uintptr_t)this->source;
+    if (offset >= this->source_size) return;
+    int line = (int)(std::upper_bound(this->line_starts.begin(), this->line_starts.end(), (size_t)offset) -
+                     this->line_starts.begin()) - 1;
+    if (this->open >= 0) {
+      MdBlock &block = this->doc.blocks[this->open];
+      if (block.source_line < 0) block.source_line = line;
+    } else if (!this->in_cell && this->next_line < 0) {
+      this->next_line = line;
+    }
   }
 
   // Where inline text goes: the current table cell or text block.
@@ -305,6 +330,7 @@ int _MdText(MD_TEXTTYPE type, const MD_CHAR *text, MD_SIZE size, void *userdata)
 {
   MdParser &p = *(MdParser *)userdata;
   std::string_view view(text, size);
+  if (size > 0) p.Locate(text);
   if (p.in_code_block) {
     if (p.open >= 0) p.doc.blocks[p.open].code += view;
     return 0;
@@ -365,6 +391,12 @@ auto MdParse(std::string_view text) -> MdDoc
   md.enter_span = _MdEnterSpan;
   md.leave_span = _MdLeaveSpan;
   md.text = _MdText;
+  parser.source = text.data();
+  parser.source_size = text.size();
+  parser.line_starts.push_back(0);
+  for (size_t i = 0; i < text.size(); i++) {
+    if (text[i] == '\n') parser.line_starts.push_back(i + 1);
+  }
   md_parse(text.data(), (MD_SIZE)text.size(), &md, &parser);
   return std::move(parser.doc);
 }

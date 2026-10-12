@@ -252,6 +252,9 @@ struct Editor
   void Draw(GfxBuilder &gfx, ResourcePack &resources);
 
   void ToggleTableView(ResourcePack &resources);
+  // Shows the rendered markdown or the text, keeping the place: the preview
+  // opens at the cursor's block, and the text goes to the preview's top block.
+  void SetShowPreview(bool on);
   auto GetCursorRect(ResourcePack &res) -> Rect;
 
   // True if window-space point (x, y) falls on the fold chevron column, i.e.

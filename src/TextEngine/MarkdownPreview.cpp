@@ -37,6 +37,22 @@ static Rgba _PvRunColor(const MdLine &line, const MdSegment &seg)
   return Th(0xDDDDDDFF);
 }
 
+auto MarkdownPreview::SourceLineAtTop() const -> int
+{
+  if (this->lines.empty()) return -1;
+  // The line whose top is nearest the view's top edge: the last one above it,
+  // or the next one down when that is nearer.
+  const std::vector<F32> &tops = this->stack.tops;
+  size_t l = std::upper_bound(tops.begin(), tops.end(), this->scroll) - tops.begin();
+  l = l > 0 ? l - 1 : 0;
+  if (l + 1 < tops.size() && tops[l + 1] - this->scroll < this->scroll - tops[l]) l++;
+  // The line's block, or the nearest one above it with a source line (a rule has none).
+  for (int b = this->lines[l].block; b >= 0; b--) {
+    if (this->doc.blocks[b].source_line >= 0) return this->doc.blocks[b].source_line;
+  }
+  return -1;
+}
+
 auto MarkdownPreview::Contains(Vector2f point) const -> bool
 {
   return point.x >= this->viewport.x && point.x < this->viewport.x + this->viewport.w &&
@@ -75,6 +91,23 @@ auto MarkdownPreview::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourceP
   this->viewport = view;
   F32 text_w = Math::Max(view.w - 2 * PAD, 10.0f);
   this->Layout(editor, res, text_w);
+
+  if (this->pending_line >= 0) {
+    // The last block that starts at or above the line, at the top.
+    int block = -1;
+    for (size_t b = 0; b < this->doc.blocks.size(); b++) {
+      int at = this->doc.blocks[b].source_line;
+      if (at >= 0 && at <= this->pending_line) block = (int)b;
+    }
+    this->scroll = 0;
+    for (size_t l = 0; block >= 0 && l < this->lines.size(); l++) {
+      if (this->lines[l].block == block) {
+        this->scroll = this->stack.tops[l];
+        break;
+      }
+    }
+    this->pending_line = -1;
+  }
 
   F32 content_h = this->stack.total + 2 * PAD;
   this->scroll = std::clamp(this->scroll, 0.0f, std::max(0.0f, content_h - view.h));

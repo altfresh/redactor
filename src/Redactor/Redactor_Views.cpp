@@ -1418,7 +1418,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                   }
                   if (window.GetEditor()->is_markdown) {
                     Editor &md = *window.GetEditor();
-                    if (Button(ui, md.show_preview ? "Source" : "Preview")) md.show_preview = !md.show_preview;
+                    if (Button(ui, md.show_preview ? "Source" : "Preview")) md.SetShowPreview(!md.show_preview);
                   }
                   if (PutIconButton(ui, "img.icons.expand", 21, "expand", false, "Zoom In")) {
                     window.font_scale += 0.1;

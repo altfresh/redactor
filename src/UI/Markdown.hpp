@@ -47,6 +47,9 @@ enum class MdBlockKind
 struct MdBlock
 {
   MdBlockKind kind = MdBlockKind::PARAGRAPH;
+  // The source line it starts on (0-based), from its first text; -1 when it
+  // has none (a rule, an empty code block).
+  int source_line = -1;
   int heading = 0;    // HEADING: 1-6
   int indent = 0;     // list nesting depth
   int quote = 0;      // blockquote depth

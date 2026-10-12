@@ -25,6 +25,12 @@ struct MarkdownPreview
   // Input while the preview shows: the wheel scrolls, and typing is swallowed
   // so it can't change the text behind the view. True if it was used.
   auto Event(Editor &editor, SDL_Event &event) -> bool;
+  // The source line (0-based) the block at the top of the view starts on, or
+  // -1 when no block there has one. As of the last Draw.
+  auto SourceLineAtTop() const -> int;
+  // Scrolls so the block holding source `line` is at the top: applied by the
+  // next Draw, once the layout is current.
+  auto ScrollToSourceLine(int line) -> void { this->pending_line = line; }
 
 private:
   U64 revision = 0; // the buffer revision the layout is for
@@ -32,6 +38,7 @@ private:
   MdDoc doc;
   std::vector<MdLine> lines;
   MdStack stack;    // where each line sits, from the top of the document
+  int pending_line = -1;
 
   auto Layout(Editor &editor, ResourcePack &res, F32 width) -> void;
   auto Contains(Vector2f point) const -> bool;

@@ -126,6 +126,22 @@ void test_markdown_layout()
   assert(lines[4].segments[0].style == MD_PLAIN && lines[4].heading == 0);
 }
 
+void test_markdown_source_lines()
+{
+  // A block takes the line of its first text. A tight item's text makes its
+  // block late, and it still gets its own line. A code block's is its first
+  // line (below the fence); a rule has none.
+  MdDoc doc = MdParse("# Head\n\npara one\nstill para\n\n- item\n- item two\n\n```\ncode\n```\n\n---\n\nend");
+  assert(doc.blocks.size() == 7);
+  assert(doc.blocks[0].source_line == 0);
+  assert(doc.blocks[1].source_line == 2);
+  assert(doc.blocks[2].source_line == 5);
+  assert(doc.blocks[3].source_line == 6);
+  assert(doc.blocks[4].source_line == 9);
+  assert(doc.blocks[5].source_line == -1);
+  assert(doc.blocks[6].source_line == 14);
+}
+
 void test_markdown_stack()
 {
   // Stacked by their heights and gaps: a line's text starts after its gap.
@@ -225,4 +241,5 @@ REGISTER_TEST(test_markdown_fence_language);
 REGISTER_TEST(test_markdown_code_origin);
 REGISTER_TEST(test_markdown_layout);
 REGISTER_TEST(test_markdown_stack);
+REGISTER_TEST(test_markdown_source_lines);
 REGISTER_TEST(test_markdown_heading_anchors);

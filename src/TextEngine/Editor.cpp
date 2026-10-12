@@ -1958,6 +1958,21 @@ void Editor::ToggleTableView(ResourcePack &resources)
   }
 }
 
+void Editor::SetShowPreview(bool on)
+{
+  if (on == this->show_preview) return;
+  if (on) {
+    this->preview.ScrollToSourceLine(this->cursor_a.line);
+  } else {
+    int line = this->preview.SourceLineAtTop();
+    if (line >= 0) {
+      this->cursor_a = this->cursor_b = {line, 0};
+      this->CenterScrollToCursor();
+    }
+  }
+  this->show_preview = on;
+}
+
 auto Editor::GetCursorRect(ResourcePack &/*res*/) -> Rect
 {
   return this->cursor_rect;
