@@ -16,6 +16,8 @@
 #include "ContextMenu.cpp"
 #include "ActionMenu.cpp"
 #include "GitService.cpp"
+#include "PrService.cpp"
+#include "PrConfirm.cpp"
 #include "HomeView.cpp"
 #include "SettingsView.cpp"
 #include "KeybindingsView.cpp"

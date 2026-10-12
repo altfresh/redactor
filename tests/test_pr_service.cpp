@@ -1,0 +1,513 @@
+#include "test_common.hpp"
+#include "Redactor/PrService.hpp"
+#include "Redactor/PrConfirm.hpp"
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+// Answers each gh call with the next scripted result and keeps the calls.
+struct PrFakeRunner : IProcessRunner
+{
+  std::deque<ProcessResult> script;
+  std::vector<std::vector<std::string>> calls;
+
+  auto Run(const ProcessSpec &spec) -> ProcessResult override
+  {
+    calls.push_back(spec.argv);
+    if (script.empty()) return {};
+    ProcessResult r = script.front();
+    script.pop_front();
+    return r;
+  }
+  void Say(int exit, std::string output)
+  {
+    ProcessResult r;
+    r.started = true;
+    r.exit = exit;
+    r.output = std::move(output);
+    script.push_back(r);
+  }
+};
+
+static PrInfo pr_test_info(int number, const char *head, const char *base, bool draft = false)
+{
+  PrInfo pr;
+  pr.number = number;
+  pr.head = head;
+  pr.base = base;
+  pr.head_oid = std::string("oid") + std::to_string(number);
+  pr.draft = draft;
+  pr.mergeable = PrMergeable::MERGEABLE;
+  return pr;
+}
+
+static PrStack pr_test_chain(std::initializer_list<PrInfo> prs)
+{
+  PrStack stack;
+  stack.prs = prs;
+  return stack;
+}
+
+// The only way a token is made: the dialog, confirmed.
+static PrConfirmed pr_test_confirm(PrPlan plan)
+{
+  PrConfirmDialog dialog;
+  std::vector<PrConfirmed> got;
+  assert(dialog.Request(std::move(plan), "test", "just now",
+    [&](PrDecision decision, PrConfirmed token) {
+      assert(decision == PrDecision::CONFIRMED);
+      got.push_back(std::move(token));
+    }));
+  dialog.Confirm();
+  assert(got.size() == 1 && got[0].Live());
+  return std::move(got[0]);
+}
+
+void test_pr_parse()
+{
+  std::vector<PrInfo> prs;
+  assert(!ParsePrs("[]", prs) && prs.empty());
+
+  PrError err = ParsePrs(R"([
+    {"number":12,"title":"Add x","headRefName":"x","baseRefName":"main","headRefOid":"abc",
+     "isDraft":true,"mergeable":"CONFLICTING","isCrossRepository":false,"statusCheckRollup":[]},
+    {"number":13,"title":"Fork","headRefName":"y","baseRefName":"x","headRefOid":"def",
+     "isDraft":false,"mergeable":"MERGEABLE","isCrossRepository":true,
+     "statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS"}]},
+    {"number":14,"headRefName":"z","baseRefName":"y","statusCheckRollup":[
+      {"status":"COMPLETED","conclusion":"FAILURE"}]},
+    {"number":15,"headRefName":"w","baseRefName":"z","statusCheckRollup":[
+      {"status":"COMPLETED","conclusion":"SUCCESS"},{"state":"SUCCESS"}]}
+  ])", prs);
+  assert(!err);
+  assert(prs.size() == 4);
+  assert(prs[0].number == 12 && prs[0].draft && prs[0].head_oid == "abc");
+  assert(prs[0].mergeable == PrMergeable::CONFLICTING && prs[0].checks == PrChecks::NONE);
+  assert(prs[1].cross_repo && prs[1].checks == PrChecks::PENDING);
+  assert(prs[2].checks == PrChecks::FAILING && prs[2].mergeable == PrMergeable::UNKNOWN);
+  assert(prs[3].checks == PrChecks::PASSING);
+
+  assert(ParsePrs("not json", prs).kind == PrError::BAD_OUTPUT && prs.empty());
+  assert(ParsePrs("{}", prs).kind == PrError::BAD_OUTPUT);
+  assert(ParsePrs(R"([{"number":1}])", prs).kind == PrError::BAD_OUTPUT);
+}
+REGISTER_TEST(test_pr_parse);
+
+void test_pr_build_stacks()
+{
+  // a chain on main, a second stack, an orphan
+  std::vector<PrInfo> prs = {
+    pr_test_info(3, "c", "b"), pr_test_info(1, "a", "main"), pr_test_info(2, "b", "a"),
+    pr_test_info(10, "p", "main"), pr_test_info(20, "o", "gone"),
+  };
+  PrStacks s = BuildStacks(prs, "main");
+  assert(s.stacks.size() == 2);
+  assert(s.stacks[0].linear && s.stacks[0].prs.size() == 3);
+  assert(s.stacks[0].prs[0].number == 1 && s.stacks[0].prs[1].number == 2 && s.stacks[0].prs[2].number == 3);
+  assert(s.stacks[1].prs.size() == 1 && s.stacks[1].prs[0].number == 10);
+  assert(s.orphans.size() == 1 && s.orphans[0].number == 20);
+
+  // a fork
+  s = BuildStacks({pr_test_info(1, "a", "main"), pr_test_info(2, "b", "a"), pr_test_info(3, "c", "a")}, "main");
+  assert(s.stacks.size() == 1 && !s.stacks[0].linear && s.stacks[0].prs.size() == 3);
+
+  // a cycle nobody roots: both are orphans, and nothing loops
+  s = BuildStacks({pr_test_info(1, "a", "b"), pr_test_info(2, "b", "a")}, "main");
+  assert(s.stacks.empty() && s.orphans.size() == 2);
+
+  // a cycle hanging off a stack is visited once
+  s = BuildStacks({pr_test_info(1, "a", "main"), pr_test_info(2, "b", "a"), pr_test_info(3, "a2", "b"),
+                   pr_test_info(4, "b", "a2")}, "main");
+  size_t total = s.orphans.size();
+  for (auto &st : s.stacks) total += st.prs.size();
+  assert(total == 4);
+
+  assert(BuildStacks({}, "main").stacks.empty());
+}
+REGISTER_TEST(test_pr_build_stacks);
+
+void test_pr_plan_merge()
+{
+  PrStack stack = pr_test_chain({pr_test_info(1, "a", "main"), pr_test_info(2, "b", "a", true), pr_test_info(3, "c", "b")});
+  PrPlan plan = PlanMerge(stack, 3, "o/r", "squash");
+  assert(plan.blocked.empty() && plan.digest != 0);
+  assert(plan.prs == (std::vector<int>{1, 2, 3}));
+  // merge, poll | ready, merge, poll | merge, poll
+  assert(plan.steps.size() == 7);
+  assert(plan.steps[0].kind == PrStep::MERGE && plan.steps[0].pr == 1);
+  assert(plan.steps[1].kind == PrStep::POLL);
+  assert(plan.steps[2].kind == PrStep::READY && plan.steps[2].pr == 2);
+  assert(DisplayLine(plan.steps[2]) == "gh pr ready 2");
+  assert(plan.steps[3].kind == PrStep::MERGE && plan.steps[3].pr == 2);
+  assert(DisplayLine(plan.steps[0]) ==
+    "gh api -X PUT repos/o/r/pulls/1/merge-async -f merge_method=squash -f merge_action=direct_merge -f sha=oid1");
+  assert(DisplayLine(plan.steps[1]) == "gh api repos/o/r/pulls/1/merge-async/{uuid}");
+
+  // only up to the chosen PR
+  PrPlan part = PlanMerge(stack, 1, "o/r", "merge");
+  assert(part.steps.size() == 2 && part.prs.size() == 1);
+  assert(DisplayLine(part.steps[0]).find("merge_method=merge") != std::string::npos);
+
+  // the display is shell-quoted, so what's shown is what runs
+  PrPlan odd = PlanMerge(pr_test_chain({pr_test_info(1, "a", "main")}), 1, "o/r", "squash", "/opt/my gh/gh");
+  assert(DisplayLine(odd.steps[0]).rfind("'/opt/my gh/gh' api", 0) == 0);
+  PrStep quote;
+  quote.argv = {"echo", "it's", ""};
+  assert(DisplayLine(quote) == "echo 'it'\\''s' ''");
+
+  // nothing is planned for what can't be merged
+  PrStack forked = stack;
+  forked.linear = false;
+  assert(PlanMerge(forked, 3, "o/r", "squash").Empty());
+  assert(!PlanMerge(forked, 3, "o/r", "squash").blocked.empty());
+  PrStack fork_pr = pr_test_chain({pr_test_info(1, "a", "main")});
+  fork_pr.prs[0].cross_repo = true;
+  assert(PlanMerge(fork_pr, 1, "o/r", "squash").Empty());
+  PrStack conflicting = pr_test_chain({pr_test_info(1, "a", "main")});
+  conflicting.prs[0].mergeable = PrMergeable::CONFLICTING;
+  assert(PlanMerge(conflicting, 1, "o/r", "squash").Empty());
+  assert(PlanMerge(stack, 99, "o/r", "squash").Empty());
+  assert(PlanMerge(stack, 1, "o/r;rm", "squash").Empty());
+  assert(PlanMerge(stack, 1, "o/r", "yolo").Empty());
+  // a conflict above the chosen PR doesn't matter
+  stack.prs[2].mergeable = PrMergeable::CONFLICTING;
+  assert(!PlanMerge(stack, 2, "o/r", "squash").Empty());
+}
+REGISTER_TEST(test_pr_plan_merge);
+
+void test_pr_merge_responses()
+{
+  std::string uuid;
+  assert(PrParseMergeStart(R"({"uuid":"ab-12_Z"})", uuid) && uuid == "ab-12_Z");
+  assert(!PrParseMergeStart(R"({"uuid":"a/b"})", uuid));
+  assert(!PrParseMergeStart(R"({"uuid":"a b; rm"})", uuid));
+  assert(!PrParseMergeStart("garbage", uuid));
+  assert(!PrParseMergeStart("{}", uuid));
+  assert(PrParseMergePoll(R"({"status":"pending"})") == PrAsyncState::PENDING);
+  assert(PrParseMergePoll(R"({"status":"MERGED"})") == PrAsyncState::MERGED);
+  assert(PrParseMergePoll(R"({"status":"enqueued"})") == PrAsyncState::ENQUEUED);
+  assert(PrParseMergePoll(R"({"status":"failed"})") == PrAsyncState::FAILED);
+  assert(PrParseMergePoll(R"({"status":"???"})") == PrAsyncState::FAILED);
+  assert(PrParseMergePoll("garbage") == PrAsyncState::FAILED);
+}
+REGISTER_TEST(test_pr_merge_responses);
+
+static const char *PR_UUID_JSON = R"({"uuid":"u1"})";
+static const char *PR_PENDING = R"({"status":"pending"})";
+static const char *PR_MERGED = R"({"status":"merged"})";
+
+void test_pr_run_flow()
+{
+  PrStack stack = pr_test_chain({pr_test_info(1, "a", "main"), pr_test_info(2, "b", "a", true)});
+  PrPlan plan = PlanMerge(stack, 2, "o/r", "squash");
+  PrFakeRunner fake;
+  fake.Say(0, PR_UUID_JSON);  // merge 1
+  fake.Say(0, PR_PENDING);
+  fake.Say(0, PR_PENDING);
+  fake.Say(0, PR_MERGED);
+  fake.Say(0, "");            // ready 2
+  fake.Say(0, R"({"uuid":"u2"})");
+  fake.Say(0, PR_MERGED);
+
+  PrRun run;
+  PrConfig cfg;
+  run.Start(pr_test_confirm(plan), plan, cfg, "", fake, nullptr, 0);
+  // the merge call went out, now the first poll waits to be due
+  assert(fake.calls.size() == 1 && run.State() == PrRunState::WAITING);
+  U64 t = 0;
+  for (int guard = 0; guard < 100 && !run.Finished(); guard++) {
+    run.Tick(t);
+    t += 500;
+  }
+  assert(run.State() == PrRunState::MERGED);
+  assert(fake.calls.size() == 7 && fake.script.empty());
+  // the id from the merge went into its polls, and only there
+  assert(fake.calls[1].back() == "repos/o/r/pulls/1/merge-async/u1");
+  assert(fake.calls[6].back() == "repos/o/r/pulls/2/merge-async/u2");
+  assert(fake.calls[4] == (std::vector<std::string>{"gh", "pr", "ready", "2"}));
+}
+REGISTER_TEST(test_pr_run_flow);
+
+void test_pr_run_backoff_and_budget()
+{
+  PrPlan plan = PlanMerge(pr_test_chain({pr_test_info(1, "a", "main")}), 1, "o/r", "squash");
+  PrFakeRunner fake;
+  fake.Say(0, PR_UUID_JSON);
+  for (int i = 0; i < 20; i++) fake.Say(0, PR_PENDING);
+  PrRun run;
+  PrConfig cfg;
+  cfg.poll_timeout_s = 10;
+  run.Start(pr_test_confirm(plan), plan, cfg, "", fake, nullptr, 0);
+
+  auto calls_at = [&](U64 t) { run.Tick(t); return fake.calls.size(); };
+  assert(calls_at(0) == 2);      // first poll at once; next due at 1s
+  assert(calls_at(999) == 2);
+  assert(calls_at(1000) == 3);   // next due 2s later
+  assert(calls_at(2999) == 3);
+  assert(calls_at(3000) == 4);   // 4s
+  assert(calls_at(6999) == 4);
+  assert(calls_at(7000) == 5);   // 8s
+  assert(calls_at(14999) == 5);
+  assert(run.Active());
+  assert(calls_at(15000) == 6);  // past the 10 s budget: gives up
+  assert(run.State() == PrRunState::FAILED);
+  assert(calls_at(99999) == 6);
+}
+REGISTER_TEST(test_pr_run_backoff_and_budget);
+
+void test_pr_run_stops_on_trouble()
+{
+  PrStack stack = pr_test_chain({pr_test_info(1, "a", "main"), pr_test_info(2, "b", "a")});
+  PrPlan plan = PlanMerge(stack, 2, "o/r", "squash");
+  PrConfig cfg;
+
+  auto run_with = [&](std::function<void(PrFakeRunner &)> script, PrRunState expect, size_t calls) {
+    PrFakeRunner fake;
+    script(fake);
+    PrRun run;
+    run.Start(pr_test_confirm(plan), plan, cfg, "", fake, nullptr, 0);
+    for (U64 t = 0; t < 50000 && !run.Finished(); t += 1000) run.Tick(t);
+    assert(run.State() == expect);
+    assert(fake.calls.size() == calls);
+    assert(!run.Message().empty());
+  };
+
+  run_with([](PrFakeRunner &f) { f.Say(0, PR_UUID_JSON); f.Say(0, R"({"status":"failed"})"); }, PrRunState::FAILED, 2);
+  run_with([](PrFakeRunner &f) { f.Say(1, "HTTP 422"); }, PrRunState::FAILED, 1);
+  run_with([](PrFakeRunner &f) { f.Say(0, "{\"uuid\":\"../x\"}"); }, PrRunState::FAILED, 1);
+  run_with([](PrFakeRunner &f) { f.Say(0, PR_UUID_JSON); f.Say(1, "boom"); }, PrRunState::FAILED, 2);
+  run_with([](PrFakeRunner &f) { f.Say(0, PR_UUID_JSON); f.Say(0, "{\"status\":\"mystery\"}"); }, PrRunState::FAILED, 2);
+  run_with([](PrFakeRunner &f) { f.Say(0, PR_UUID_JSON); f.Say(0, R"({"status":"enqueued"})"); }, PrRunState::QUEUED, 2);
+  run_with([](PrFakeRunner &f) { ProcessResult r; r.started = true; r.timed_out = true; f.script.push_back(r); }, PrRunState::FAILED, 1);
+  run_with([](PrFakeRunner &) {}, PrRunState::FAILED, 1); // gh can't be started
+
+  // cancelling between polls stops the rest
+  PrFakeRunner fake;
+  fake.Say(0, PR_UUID_JSON);
+  fake.Say(0, PR_PENDING);
+  PrRun run;
+  run.Start(pr_test_confirm(plan), plan, cfg, "", fake, nullptr, 0);
+  run.Tick(0);
+  run.Cancel();
+  run.Tick(100000);
+  assert(run.State() == PrRunState::CANCELLED && fake.calls.size() == 2);
+}
+REGISTER_TEST(test_pr_run_stops_on_trouble);
+
+void test_pr_confirmation_gate()
+{
+  PrPlan plan = PlanMerge(pr_test_chain({pr_test_info(1, "a", "main")}), 1, "o/r", "squash");
+  PrConfig cfg;
+
+  // declining hands over a dead token and runs nothing
+  {
+    PrConfirmDialog dialog;
+    std::vector<PrDecision> decisions;
+    std::vector<bool> live;
+    assert(dialog.Request(plan, "test", "now", [&](PrDecision d, PrConfirmed t) {
+      decisions.push_back(d);
+      live.push_back(t.Live());
+    }));
+    assert(dialog.Open());
+    assert(!dialog.Request(plan, "other", "now", [](PrDecision, PrConfirmed) {})); // one at a time
+    std::string msg = dialog.Message();
+    assert(msg.find("o/r") != std::string::npos && msg.find("squash") != std::string::npos);
+    assert(msg.find("test") != std::string::npos && msg.find("Pull requests read: now") != std::string::npos);
+    for (const PrStep &step : plan.steps) assert(msg.find(DisplayLine(step)) != std::string::npos);
+    dialog.Decline();
+    dialog.Decline(); // single use
+    dialog.Confirm();
+    assert(decisions == (std::vector<PrDecision>{PrDecision::DECLINED}) && live == std::vector<bool>{false});
+    assert(!dialog.Open());
+
+    PrFakeRunner fake;
+    PrRun run;
+    assert(run.State() == PrRunState::IDLE && fake.calls.empty());
+  }
+
+  // an empty (blocked) plan can't even be asked about
+  {
+    PrConfirmDialog dialog;
+    assert(!dialog.Request(PrPlan(), "test", "now", [](PrDecision, PrConfirmed) {}));
+  }
+
+  // a step changed after confirmation aborts the run before any call
+  {
+    PrFakeRunner fake;
+    PrPlan tampered = plan;
+    PrConfirmed token = pr_test_confirm(plan);
+    tampered.steps[0].argv.push_back("--evil");
+    PrRun run;
+    run.Start(std::move(token), tampered, cfg, "", fake, nullptr, 0);
+    assert(run.State() == PrRunState::ABORTED && fake.calls.empty());
+  }
+  // a plan swapped for another valid one is not what was confirmed either
+  {
+    PrFakeRunner fake;
+    PrPlan other = PlanMerge(pr_test_chain({pr_test_info(7, "q", "main")}), 7, "o/r", "squash");
+    PrRun run;
+    run.Start(pr_test_confirm(plan), other, cfg, "", fake, nullptr, 0);
+    assert(run.State() == PrRunState::ABORTED && fake.calls.empty());
+  }
+  // a token is spent by one start
+  {
+    PrFakeRunner fake;
+    fake.Say(0, PR_UUID_JSON);
+    PrConfirmed token = pr_test_confirm(plan);
+    PrRun first;
+    first.Start(std::move(token), plan, cfg, "", fake, nullptr, 0);
+    assert(first.State() == PrRunState::WAITING);
+    assert(!token.Live());
+    PrRun second;
+    second.Start(std::move(token), plan, cfg, "", fake, nullptr, 0);
+    assert(second.State() == PrRunState::ABORTED && fake.calls.size() == 1);
+  }
+}
+REGISTER_TEST(test_pr_confirmation_gate);
+
+void test_pr_gh_errors()
+{
+  PrConfig cfg;
+  PrRepo repo{"o/r", "main"};
+  std::vector<PrInfo> prs;
+  PrFakeRunner fake;
+
+  // gh isn't installed
+  assert(ListPrs(fake, cfg, "", repo, prs).kind == PrError::GH_MISSING);
+  fake.Say(1, "To get started with GitHub CLI, please run:  gh auth login");
+  assert(ListPrs(fake, cfg, "", repo, prs).kind == PrError::NOT_AUTHENTICATED);
+  fake.Say(1, "GraphQL: Could not resolve to a Repository");
+  PrError err = ListPrs(fake, cfg, "", repo, prs);
+  assert(err.kind == PrError::FAILED && err.message.find("Could not resolve") != std::string::npos);
+  fake.Say(0, "oops");
+  assert(ListPrs(fake, cfg, "", repo, prs).kind == PrError::BAD_OUTPUT);
+  fake.Say(0, R"([{"number":5,"headRefName":"h","baseRefName":"main"}])");
+  assert(!ListPrs(fake, cfg, "", repo, prs) && prs.size() == 1);
+  const auto &call = fake.calls.back();
+  assert(call[0] == "gh" && call[1] == "pr" && call[2] == "list");
+  assert(std::find(call.begin(), call.end(), "--limit") != call.end());
+
+  fake.Say(0, R"({"nameWithOwner":"o/r","defaultBranchRef":{"name":"trunk"}})");
+  PrRepo found;
+  assert(!DetectRepo(fake, cfg, "/x", found) && found.name == "o/r" && found.default_branch == "trunk");
+  fake.Say(0, "{}");
+  assert(DetectRepo(fake, cfg, "/x", found).kind == PrError::BAD_OUTPUT);
+
+  cfg.gh_path = "/opt/gh";
+  fake.Say(0, "[]");
+  assert(!ListPrs(fake, cfg, "", repo, prs) && fake.calls.back()[0] == "/opt/gh");
+}
+REGISTER_TEST(test_pr_gh_errors);
+
+// The calls run on a pool thread and the state moves only on this one.
+void test_pr_run_on_pool()
+{
+  PrPlan plan = PlanMerge(pr_test_chain({pr_test_info(1, "a", "main")}), 1, "o/r", "squash");
+  PrFakeRunner fake;
+  fake.Say(0, PR_UUID_JSON);
+  fake.Say(0, PR_MERGED);
+  AsyncJobPool pool(1);
+  PrRun run;
+  PrConfig cfg;
+  run.Start(pr_test_confirm(plan), plan, cfg, "", fake, &pool, 0);
+  assert(run.State() == PrRunState::RUNNING);
+  for (int i = 0; i < 2000 && !run.Finished(); i++) {
+    pool.ProcessMainThreadCallbacks();
+    run.Tick((U64)i);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  assert(run.State() == PrRunState::MERGED && fake.calls.size() == 2);
+}
+REGISTER_TEST(test_pr_run_on_pool);
+
+void test_pr_config()
+{
+  Config config;
+  assert(config.pr.gh_path == "gh" && config.pr.merge_method == "squash" && config.pr.poll_timeout_s == 300);
+  std::filesystem::path path = std::filesystem::temp_directory_path() / "redactor_pr_config_test.toml";
+  {
+    std::ofstream(path) << "[pr]\ngh_path = \"/x/gh\"\nmerge_method = \"merge\"\npoll_timeout_s = 60\n";
+  }
+  auto loaded = Config::Load(path.string());
+  assert(std::holds_alternative<Config>(loaded));
+  Config c = std::get<Config>(loaded);
+  assert(c.pr.gh_path == "/x/gh" && c.pr.merge_method == "merge" && c.pr.poll_timeout_s == 60);
+  std::string why;
+  assert(c.Validate(why));
+  assert(c.Save(path.string()));
+  auto again = Config::Load(path.string());
+  assert(std::holds_alternative<Config>(again) && std::get<Config>(again).pr.merge_method == "merge");
+  std::filesystem::remove(path);
+
+  c.pr.merge_method = "fast-forward";
+  assert(!c.Validate(why) && why.find("merge_method") != std::string::npos);
+  c.pr.merge_method = "squash";
+  c.pr.poll_timeout_s = 1;
+  assert(!c.Validate(why));
+}
+REGISTER_TEST(test_pr_config);
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+void test_pr_real_runner()
+{
+  IProcessRunner &runner = RealProcessRunner();
+  auto spec = [](std::vector<std::string> argv, std::string cwd = "", int timeout_ms = 60000) {
+    ProcessSpec s;
+    s.argv = std::move(argv);
+    s.cwd = std::move(cwd);
+    s.timeout_ms = timeout_ms;
+    return s;
+  };
+  ProcessResult r = runner.Run(spec({"echo", "hello world"}));
+  assert(r.started && r.exit == 0 && !r.timed_out && r.output == "hello world\n");
+
+  // stderr is in the output too, and the exit status comes through
+  r = runner.Run(spec({"sh", "-c", "echo out; echo err >&2; exit 3"}));
+  assert(r.started && r.exit == 3);
+  assert(r.output.find("out") != std::string::npos && r.output.find("err") != std::string::npos);
+
+  // arguments are never interpreted by a shell
+  r = runner.Run(spec({"echo", "$(echo hi); `x` *"}));
+  assert(r.output == "$(echo hi); `x` *\n");
+
+  r = runner.Run(spec({"/definitely/not/a/program"}));
+  assert(!r.started);
+
+  r = runner.Run(spec({"pwd"}, "/", 5000));
+  assert(r.started && r.output == "/\n");
+
+  ProcessSpec slow;
+  slow.argv = {"sleep", "30"};
+  slow.timeout_ms = 200;
+  U64 start = PrNowMs();
+  r = runner.Run(slow);
+  assert(r.started && r.timed_out);
+  assert(PrNowMs() - start < 5000);
+
+  // a program that ignores SIGTERM is killed anyway
+  slow.argv = {"sh", "-c", "trap '' TERM; sleep 30"};
+  start = PrNowMs();
+  r = runner.Run(slow);
+  assert(r.timed_out && PrNowMs() - start < 10000);
+}
+REGISTER_TEST(test_pr_real_runner);
+#endif
+
+// Nothing but the PR code may reach for a real process runner.
+void test_pr_real_runner_only_where_allowed()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::path(__FILE__).parent_path().parent_path() / "src";
+  if (!fs::exists(dir)) return; // tests run away from the sources
+  for (const auto &entry : fs::recursive_directory_iterator(dir)) {
+    if (!entry.is_regular_file()) continue;
+    std::string name = entry.path().filename().string();
+    if (name.rfind("Pr", 0) == 0 && (name.find("PrService") == 0 || name.find("PrView") == 0 || name.find("PrConfirm") == 0)) continue;
+    std::ifstream in(entry.path());
+    std::stringstream text;
+    text << in.rdbuf();
+    assert(text.str().find("RealProcessRunner") == std::string::npos);
+  }
+}
+REGISTER_TEST(test_pr_real_runner_only_where_allowed);
