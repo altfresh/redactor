@@ -533,6 +533,85 @@ auto PrErrorHint(const PrError &err) -> std::string
   return "";
 }
 
+static auto pr_json_pr(const PrInfo &pr, bool linear) -> cJSON *
+{
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddNumberToObject(o, "number", pr.number);
+  cJSON_AddStringToObject(o, "title", pr.title.c_str());
+  cJSON_AddStringToObject(o, "head", pr.head.c_str());
+  cJSON_AddStringToObject(o, "base", pr.base.c_str());
+  cJSON_AddBoolToObject(o, "draft", pr.draft);
+  cJSON_AddBoolToObject(o, "fork", pr.cross_repo);
+  cJSON_AddStringToObject(o, "checks", pr.checks == PrChecks::NONE ? "none" : pr.checks == PrChecks::PENDING ? "pending"
+                                      : pr.checks == PrChecks::PASSING ? "passing" : "failing");
+  cJSON_AddStringToObject(o, "mergeable", pr.mergeable == PrMergeable::MERGEABLE ? "mergeable"
+                                          : pr.mergeable == PrMergeable::CONFLICTING ? "conflicting" : "unknown");
+  std::string why = PrBlockReason(pr, linear);
+  if (!why.empty()) cJSON_AddStringToObject(o, "manual", why.c_str());
+  return o;
+}
+
+static auto pr_json_print(cJSON *root) -> std::string
+{
+  char *text = cJSON_PrintUnformatted(root);
+  std::string out = text ? text : "{}";
+  cJSON_free(text);
+  cJSON_Delete(root);
+  return out;
+}
+
+auto PrStacksJson(const PrRepo &repo, const PrStacks &stacks, U64 age_s) -> std::string
+{
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddBoolToObject(root, "success", true);
+  cJSON_AddStringToObject(root, "repo", repo.name.c_str());
+  cJSON_AddStringToObject(root, "defaultBranch", repo.default_branch.c_str());
+  cJSON_AddNumberToObject(root, "ageSeconds", (double)age_s);
+  cJSON *list = cJSON_AddArrayToObject(root, "stacks");
+  for (const PrStack &stack : stacks.stacks) {
+    cJSON *s = cJSON_CreateObject();
+    cJSON_AddBoolToObject(s, "linear", stack.linear);
+    cJSON *prs = cJSON_AddArrayToObject(s, "pullRequests"); // bottom first
+    for (const PrInfo &pr : stack.prs) cJSON_AddItemToArray(prs, pr_json_pr(pr, stack.linear));
+    cJSON_AddItemToArray(list, s);
+  }
+  cJSON *orphans = cJSON_AddArrayToObject(root, "notInAStack");
+  for (const PrInfo &pr : stacks.orphans) cJSON_AddItemToArray(orphans, pr_json_pr(pr, true));
+  return pr_json_print(root);
+}
+
+auto PrPlanJson(const PrPlan &plan) -> std::string
+{
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddBoolToObject(root, "success", !plan.Empty());
+  cJSON_AddStringToObject(root, "repo", plan.repo.c_str());
+  cJSON_AddStringToObject(root, "method", plan.method.c_str());
+  if (!plan.blocked.empty()) cJSON_AddStringToObject(root, "blocked", plan.blocked.c_str());
+  cJSON *commands = cJSON_AddArrayToObject(root, "commands");
+  for (const PrStep &step : plan.steps) cJSON_AddItemToArray(commands, cJSON_CreateString(DisplayLine(step).c_str()));
+  // Said in the answer, not just the tool's description: the model reads this.
+  cJSON_AddStringToObject(root, "note", "Nothing was run. Redactor has no tool that merges: the user merges from the "
+                                        "Pull Requests sidebar, which shows these commands and asks first.");
+  return pr_json_print(root);
+}
+
+auto PrErrorJson(const PrError &err) -> std::string
+{
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddBoolToObject(root, "success", false);
+  const char *kinds[] = {"none", "gh_missing", "not_authenticated", "failed", "bad_output"};
+  cJSON_AddStringToObject(root, "error", kinds[err.kind]);
+  cJSON_AddStringToObject(root, "message", err.message.c_str());
+  return pr_json_print(root);
+}
+
+auto PrReadWithGh(const PrConfig &cfg, const std::string &cwd, PrRepo &repo, std::vector<PrInfo> &out) -> PrError
+{
+  IProcessRunner &runner = RealProcessRunner();
+  if (PrError err = DetectRepo(runner, cfg, cwd, repo)) return err;
+  return ListPrs(runner, cfg, cwd, repo, out);
+}
+
 // ---------------------------------------------------------------- running
 
 struct PrCall

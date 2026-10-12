@@ -2,6 +2,7 @@
 #include "LSP/JsonWriter.hpp"
 #include "RedactorWindow.hpp"
 #include "ClaudeBridge.hpp"
+#include "PrService.hpp"
 #include "TextEngine/Editor.hpp"
 #include "Basics/FS.hpp"
 #include "cJSON.h"
@@ -27,7 +28,56 @@ static Editor *_FindReview(RedactorApp &app, const std::string &tab_name) {
     return nullptr;
 }
 
+// What a worker thread reads; the callbacks hold this and never the app.
+struct ClaudePrJob {
+    PrError error;
+    PrRepo repo;
+    std::vector<PrInfo> prs;
+    U64 read_ms = 0;
+};
+
+// Reads the PRs of the workspace on the job pool; `done` runs on the main thread.
+static void _ClaudeReadPrs(RedactorApp &app, std::function<void(const ClaudePrJob &)> done) {
+    RefCnt<ClaudePrJob> job = RefCnt<ClaudePrJob>::Make();
+    PrConfig cfg = app.config.pr;
+    std::string cwd = app.claude_bridge.workspace_dir.empty() ? "." : app.claude_bridge.workspace_dir;
+    app.job_pool.Enqueue([job, cfg, cwd]() {
+        job->error = PrReadWithGh(cfg, cwd, job->repo, job->prs);
+        job->read_ms = PrNowMs();
+    }, [job, done]() { done(*job); });
+}
+
 void WireClaudeBridge(RedactorApp &app) {
+    app.claude_bridge.delegates.getPullRequests = [&app](ClaudeToolReply reply) {
+        _ClaudeReadPrs(app, [reply](const ClaudePrJob &job) {
+            if (job.error) {
+                reply({PrErrorJson(job.error)});
+                return;
+            }
+            reply({PrStacksJson(job.repo, BuildStacks(job.prs, job.repo.default_branch), (PrNowMs() - job.read_ms) / 1000)});
+        });
+    };
+
+    app.claude_bridge.delegates.planPrMerge = [&app](int upto, ClaudeToolReply reply) {
+        PrConfig cfg = app.config.pr;
+        _ClaudeReadPrs(app, [reply, upto, cfg](const ClaudePrJob &job) {
+            if (job.error) {
+                reply({PrErrorJson(job.error)});
+                return;
+            }
+            PrStacks stacks = BuildStacks(job.prs, job.repo.default_branch);
+            for (const PrStack &stack : stacks.stacks) {
+                for (const PrInfo &pr : stack.prs) {
+                    if (pr.number == upto) {
+                        reply({PrPlanJson(PlanMerge(stack, upto, job.repo.name, cfg.merge_method, cfg.gh_path))});
+                        return;
+                    }
+                }
+            }
+            reply({"{\"success\":false,\"message\":\"That pull request is not in a stack\"}"});
+        });
+    };
+
     app.claude_bridge.delegates.getCurrentSelection = [&app]() -> std::string {
         ClaudeSelectionInfo sel;
         if (!app.windows.empty()) sel = GetClaudeSelectionInfo(*app.windows[0]);

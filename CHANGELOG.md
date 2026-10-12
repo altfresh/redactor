@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Pull Requests sidebar**: the open PRs of the folder's GitHub repository as stacks (via `gh`), with draft/checks/conflict badges, a merge plan, and a merge of a linear stack through GitHub's merge-async API after a confirmation that shows the exact commands. `getPullRequests` and `planPrMerge` are read-only tools of the Claude Code bridge. Settings under `[pr]`. See `doc/Features.md`.
 - **Full Vim tutorial**: the Vim Tutorial plugin now teaches every command of Vim mode in nine chapters (motions, operators, counts, search, text objects, Visual mode, macros, `:` commands), and each exercise is checked against the Vim engine by a test.
 - **Agent panel** (#158–#171): a sidebar panel to work with a coding agent over the Agent Client Protocol (`src/Acp/AcpClient.cpp`, `src/Redactor/AgentView.cpp`). Claude Code (through `@agentclientprotocol/claude-agent-acp`) and OpenCode (`opencode acp`) are built in; `agent_cmd` in `redactor.toml` adds any other ACP agent.
   - Streams replies, thinking, plans and tool calls; pickers for the agent and its settings (mode, model, effort...).
