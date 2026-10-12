@@ -117,6 +117,13 @@ struct AgentView
   bool Submit(RedactorWindow &window);
   // Keys and text for the prompt while it has focus. True if used.
   bool HandleEvent(RedactorWindow &window, SDL_Event &event);
+  // Text selected in a reply: a drag with the left button selects within the
+  // reply it starts in, and Ctrl+C copies it (unless the prompt has focus).
+  // The reply's key is the selection's; 0 when none.
+  U64 selection_key = 0;
+  MdSelection text_selection;
+  bool selecting = false; // a drag is under way
+  bool HandleSelection(RedactorWindow &window, SDL_Event &event);
 };
 
 // Starts (or restarts) an agent in the window's project folder: `choice`

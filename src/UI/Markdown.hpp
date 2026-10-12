@@ -97,6 +97,10 @@ struct MdLine
   int quote = 0;        // blockquote bars to draw in the margin
   int heading = 0;      // the line belongs to a heading of this level
   bool header_row = false;
+  // A wrap or a line break: the line before it is the same text (so copying
+  // joins them), unless hard_break, the text had a line break there.
+  bool wrapped = false;
+  bool hard_break = false;
   // TABLE_ROW, when the table is laid out in columns: where each column starts
   // (from the table's left), then the table's right edge. The same for every row.
   std::vector<F32> columns;

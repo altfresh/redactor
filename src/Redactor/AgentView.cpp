@@ -1,5 +1,6 @@
 #include "AgentView.hpp"
 #include "Acp/AcpClient.hpp"
+#include "Basics/Box.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/StringSearch.hpp"
 #include "Basics/TempStringBuf.hpp"
@@ -337,12 +338,14 @@ static void _AgentOpenLocation(RedactorWindow &window, const AcpLocation &locati
 // how many lines it has in all.
 static size_t _AgentPutMarkdown(AgentView &view, RedactorWindow &window, UiBuilder &ui, const AcpClient &agent,
                                 U64 key, const std::string &text, F32 width, Rgba color,
-                                size_t max_lines = (size_t)-1)
+                                size_t max_lines = (size_t)-1, bool selectable = false)
 {
   MarkdownView::Options options;
   options.color = color;
   options.dim = color == AGENT_DIM; // thinking and tool output: gray, code not colored
   options.max_lines = max_lines;
+  options.selectable = selectable;
+  if (selectable && view.selection_key == key) options.selection = view.text_selection;
   // Relative paths in a reply are the agent's, from its working directory.
   options.on_link = [&window, &agent](const std::string &link) { MarkdownView::OpenLink(window, link, {agent.cwd}); };
   return view.markdown.Put(window, ui, key, text, width, options);
@@ -940,8 +943,81 @@ void AgentView::CompleteCommand(RedactorWindow &window, const AcpSlashCommand &c
   this->prompt_input.cursor = word.size() + 1; // after the space, where the input goes
 }
 
+// A copy offered to the clipboard as HTML (for a rich text editor, which keeps
+// the styles) and as plain text (for everything else).
+struct ClipboardCopy
+{
+  std::string plain;
+  std::string html;
+};
+
+static const void *_ClipboardBytes(void *userdata, const char *mime_type, size_t *size)
+{
+  auto *copy = (ClipboardCopy *)userdata;
+  const std::string &text = std::string_view(mime_type).starts_with("text/html") ? copy->html : copy->plain;
+  *size = text.size();
+  return text.data();
+}
+
+static void _ClipboardFree(void *userdata)
+{
+  Box<ClipboardCopy> owner((ClipboardCopy *)userdata); // freed with it
+}
+
+static void _CopyRich(std::string plain, std::string html)
+{
+  static const char *mime_types[] = {"text/html", "text/plain;charset=utf-8", "text/plain"};
+  Box<ClipboardCopy> copy = Box<ClipboardCopy>::Make(ClipboardCopy{std::move(plain), std::move(html)});
+  SDL_SetClipboardData(_ClipboardBytes, _ClipboardFree, copy.Release(), mime_types, 3);
+}
+
+bool AgentView::HandleSelection(RedactorWindow &window, SDL_Event &event)
+{
+  switch (event.type) {
+  case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+    if (event.button.button != SDL_BUTTON_LEFT) return false;
+    // A press starts a selection in the reply under it, and clears any other.
+    Vector2f at = {event.button.x, event.button.y};
+    this->selection_key = 0;
+    this->text_selection = {};
+    this->selecting = false;
+    for (const auto &reply : this->markdown.cache) {
+      std::optional<MdPos> pos = this->markdown.PositionAt(window.focus, window.res.pack, reply.first, at, false);
+      if (!pos) continue;
+      this->selection_key = reply.first;
+      this->text_selection.anchor = this->text_selection.cursor = *pos;
+      this->selecting = true;
+      break;
+    }
+    return false;
+  }
+  case SDL_EVENT_MOUSE_MOTION:
+    if (this->selecting) {
+      Vector2f at = {event.motion.x, event.motion.y};
+      if (std::optional<MdPos> pos = this->markdown.PositionAt(window.focus, window.res.pack, this->selection_key, at, true)) {
+        this->text_selection.cursor = *pos;
+      }
+    }
+    return false;
+  case SDL_EVENT_MOUSE_BUTTON_UP:
+    this->selecting = false;
+    return false;
+  case SDL_EVENT_KEY_DOWN:
+    if (event.key.key == SDLK_C && (event.key.mod & SDL_KMOD_CTRL) && !this->prompt_input.focused &&
+        !this->text_selection.empty()) {
+      _CopyRich(this->markdown.SelectedText(this->selection_key, this->text_selection),
+                this->markdown.SelectedHtml(this->selection_key, this->text_selection));
+      return true;
+    }
+    return false;
+  default:
+    return false;
+  }
+}
+
 bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
 {
+  if (this->HandleSelection(window, event)) return true;
   if (!this->prompt_input.focused) return false;
 
   // event.key.mod, not SDL_GetModState(): the keys held when it was pressed.
@@ -1263,7 +1339,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         ui.End();
         break;
       case AcpEntryKind::AGENT:
-        _AgentPutMarkdown(*this, window, ui, agent, i * 8, entry.text, width, AGENT_TEXT);
+        _AgentPutMarkdown(*this, window, ui, agent, i * 8, entry.text, width, AGENT_TEXT, (size_t)-1, true);
         break;
       case AcpEntryKind::THOUGHT: {
         bool is_expanded = this->expanded[i];
