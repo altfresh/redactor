@@ -181,6 +181,9 @@ void test_pr_merge_responses()
 {
   std::string uuid;
   assert(PrParseMergeStart(R"({"uuid":"ab-12_Z"})", uuid) && uuid == "ab-12_Z");
+  // the shape GitHub really answers with (seen on #258)
+  assert(PrParseMergeStart(R"({"status":"pending","details":{"message":"Merge request enqueued.","uuid":"c10b54d8-ac3d","merge_method":"merge"}})", uuid));
+  assert(uuid == "c10b54d8-ac3d");
   assert(!PrParseMergeStart(R"({"uuid":"a/b"})", uuid));
   assert(!PrParseMergeStart(R"({"uuid":"a b; rm"})", uuid));
   assert(!PrParseMergeStart("garbage", uuid));
@@ -194,7 +197,7 @@ void test_pr_merge_responses()
 }
 REGISTER_TEST(test_pr_merge_responses);
 
-static const char *PR_UUID_JSON = R"({"uuid":"u1"})";
+static const char *PR_UUID_JSON = R"({"status":"pending","details":{"uuid":"u1"}})";
 static const char *PR_PENDING = R"({"status":"pending"})";
 static const char *PR_MERGED = R"({"status":"merged"})";
 
@@ -208,7 +211,7 @@ void test_pr_run_flow()
   fake.Say(0, PR_PENDING);
   fake.Say(0, PR_MERGED);
   fake.Say(0, "");            // ready 2
-  fake.Say(0, R"({"uuid":"u2"})");
+  fake.Say(0, R"({"status":"pending","details":{"uuid":"u2"}})");
   fake.Say(0, PR_MERGED);
 
   PrRun run;

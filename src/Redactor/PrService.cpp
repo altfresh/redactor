@@ -388,8 +388,9 @@ static bool pr_valid_id(const std::string &id)
 auto PrParseMergeStart(std::string_view output, std::string &uuid) -> bool
 {
   cJSON *root = cJSON_ParseWithLength(output.data(), output.size());
-  std::string id = pr_str(root, "uuid");
-  if (id.empty()) id = pr_str(root, "id");
+  // GitHub answers {"status":"pending","details":{"uuid":"...",...}}
+  std::string id = pr_str(cJSON_GetObjectItemCaseSensitive(root, "details"), "uuid");
+  if (id.empty()) id = pr_str(root, "uuid");
   cJSON_Delete(root);
   if (!pr_valid_id(id)) return false;
   uuid = id;
