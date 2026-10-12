@@ -61,15 +61,20 @@ std::vector<AgentChoice> AgentChoices(const Config &config)
   return choices;
 }
 
-static std::string _AgentReviewTabName(const std::string &tool_call_id)
+static std::string _AgentReviewPrefix(U64 view_id)
 {
-  return "agent:" + tool_call_id;
+  return "agent:" + std::to_string(view_id) + ":";
+}
+
+static std::string _AgentReviewTabName(U64 view_id, const std::string &tool_call_id)
+{
+  return _AgentReviewPrefix(view_id) + tool_call_id;
 }
 
 // The open review tab of the agent's edit, if any (not yet saved or rejected).
-static Editor *_AgentFindReview(RedactorApp &app, const std::string &tool_call_id)
+static Editor *_AgentFindReview(RedactorApp &app, U64 view_id, const std::string &tool_call_id)
 {
-  std::string tab_name = _AgentReviewTabName(tool_call_id);
+  std::string tab_name = _AgentReviewTabName(view_id, tool_call_id);
   for (auto &ed : app.editor_controller.editors) {
     if (ed->review && !ed->review->finished && ed->review->tab_name == tab_name) return ed.get();
   }
@@ -89,9 +94,11 @@ static std::string _AgentWithoutCR(std::string_view text)
 // if the user rejected hunks or changed the text first, their version
 // replaces the agent's once it's applied. Rejecting rejects it. Closing the
 // tab leaves the question to the panel's buttons.
-static void _AgentOpenEditReview(RedactorApp &app, const AcpPermissionRequest &request, const AcpToolCall *tool)
+static void _AgentOpenEditReview(RedactorWindow &window, U64 view_id, const AcpPermissionRequest &request,
+                                 const AcpToolCall *tool)
 {
-  if (!tool || tool->diffs.empty() || app.windows.empty() || !app.lsp_service) return;
+  RedactorApp &app = *window.app;
+  if (!tool || tool->diffs.empty() || !app.lsp_service) return;
   const std::string &path = tool->diffs[0].path;
   for (const auto &diff : tool->diffs) {
     if (diff.path != path) return; // one tab answers one question: single-file edits only
@@ -100,45 +107,37 @@ static void _AgentOpenEditReview(RedactorApp &app, const AcpPermissionRequest &r
   std::optional<std::string> proposed = AcpApplyDiffs(original, tool->diffs, path);
   if (!proposed || *proposed == original) return;
 
-  // The window showing the Agent panel, else the first.
-  RedactorWindow *window = app.windows[0].get();
-  for (auto &candidate : app.windows) {
-    if (candidate->sidebar_view == SidebarViewKind::AGENT && candidate->layout.show_sidebar_panel) {
-      window = candidate.get();
-      break;
-    }
-  }
-
-  auto ed = Box<Editor>::Make(*app.lsp_service, app.hl, window->res.pack, app.ext_registry);
-  ed->StartReview(path, _AgentReviewTabName(request.tool_call_id), app.ext_registry.FindByPath(path),
+  auto ed = Box<Editor>::Make(*app.lsp_service, app.hl, window.res.pack, app.ext_registry);
+  ed->StartReview(path, _AgentReviewTabName(view_id, request.tool_call_id), app.ext_registry.FindByPath(path),
                   original, *proposed);
   ed->review->write_file = false; // the agent applies its own edit once allowed
-  ed->review->on_finish = [&app, session = app.agent->session_id, tool_call_id = request.tool_call_id,
+  ed->review->on_finish = [&window, view_id, tool_call_id = request.tool_call_id,
                            path, proposed = _AgentWithoutCR(*proposed)](ReviewOutcome outcome, const std::string &written) {
     // Closed undecided: the panel still asks. Also skip reviews left over
-    // from an agent session that has since been replaced.
-    if (outcome == ReviewOutcome::CLOSED || !app.agent || app.agent->session_id != session) return;
+    // from a session that has since been closed.
+    AgentView *view = window.FindAgentView(view_id);
+    if (outcome == ReviewOutcome::CLOSED || !view || !view->client) return;
+    AcpClient &agent = *view->client;
     if (outcome == ReviewOutcome::REJECTED) {
-      app.agent->AnswerPermissionFor(tool_call_id, false);
+      agent.AnswerPermissionFor(tool_call_id, false);
       return;
     }
-    if (!app.agent->AnswerPermissionFor(tool_call_id, true)) return;
+    if (!agent.AnswerPermissionFor(tool_call_id, true)) return;
     if (_AgentWithoutCR(written) != proposed) {
-      app.agent->OverrideEditResult(tool_call_id, path, written);
+      agent.OverrideEditResult(tool_call_id, path, written);
     }
   };
-  OpenEditorTab(*window, std::move(ed));
+  OpenEditorTab(window, std::move(ed));
 }
 
-void StartAgent(RedactorWindow &window, const std::string &choice)
+static void _AgentCloseReviews(RedactorApp &app, U64 view_id)
 {
-  RedactorApp &app = *window.app;
-
   // Reviews of the old session's edits can't be answered any more.
+  std::string prefix = _AgentReviewPrefix(view_id);
   for (;;) {
     Editor *stale = nullptr;
     for (auto &ed : app.editor_controller.editors) {
-      if (ed->review && !ed->review->finished && ed->review->tab_name.rfind("agent:", 0) == 0) {
+      if (ed->review && !ed->review->finished && ed->review->tab_name.rfind(prefix, 0) == 0) {
         stale = ed.get();
         break;
       }
@@ -146,19 +145,57 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
     if (!stale) break;
     CloseEditorEverywhere(app, stale);
   }
+}
+
+AgentView &RedactorWindow::ActiveAgentView()
+{
+  if (this->agent_views.empty()) {
+    this->agent_views.push_back(Box<AgentView>::Make());
+    this->agent_views.back()->id = this->next_agent_id++;
+    this->active_agent = 0;
+  }
+  if (this->active_agent >= this->agent_views.size()) this->active_agent = this->agent_views.size() - 1;
+  return *this->agent_views[this->active_agent];
+}
+
+AgentView *RedactorWindow::FindAgentView(U64 id)
+{
+  for (auto &view : this->agent_views) {
+    if (view->id == id) return view.get();
+  }
+  return nullptr;
+}
+
+std::string AgentView::Title() const
+{
+  std::string title = this->history.empty() ? this->choice : this->history.front();
+  for (char &c : title) if (c == '\n' || c == '\t') c = ' ';
+  return title.empty() ? "Agent" : title;
+}
+
+void StartAgent(RedactorWindow &window, const std::string &choice)
+{
+  RedactorApp &app = *window.app;
+  AgentView &view = window.ActiveAgentView();
+  _AgentCloseReviews(app, view.id);
 
   std::vector<AgentChoice> choices = AgentChoices(app.config);
   if (!choice.empty()) {
+    view.choice = choice;
     app.agent_choice = choice;
     app.crash_recovery.SetSessionState("agent.choice", choice);
-  } else if (app.agent_choice.empty()) {
-    app.agent_choice = app.crash_recovery.GetSessionState("agent.choice").value_or("");
+  } else if (view.choice.empty()) {
+    if (app.agent_choice.empty()) {
+      app.agent_choice = app.crash_recovery.GetSessionState("agent.choice").value_or("");
+    }
+    view.choice = app.agent_choice;
   }
   const AgentChoice *chosen = &choices[0];
   for (const auto &candidate : choices) {
-    if (candidate.name == app.agent_choice) chosen = &candidate;
+    if (candidate.name == view.choice) chosen = &candidate;
   }
-  app.agent_choice = chosen->name;
+  view.choice = chosen->name;
+  if (app.agent_choice.empty()) app.agent_choice = view.choice;
 
   // The open folder; without one, the active file's folder (not Redactor's
   // own working directory, which may be anywhere).
@@ -174,18 +211,22 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
   // ACP wants an absolute path without a trailing separator.
   while (cwd.size() > 1 && (cwd.back() == '/' || cwd.back() == '\\')) cwd.pop_back();
 
-  app.agent = Box<AcpClient>::Make(chosen->cmd, cwd);
+  view.client = Box<AcpClient>::Make(chosen->cmd, cwd);
+  view.was_busy = false;
+  view.finished_unseen = false;
+  AcpClientDelegates &delegates = view.client->delegates;
+  U64 view_id = view.id;
 
   // Agents that read and write through the client go through open editors:
   // they see unsaved changes, and their edits land in the buffer (with undo)
   // as well as on disk.
-  app.agent->delegates.readTextFile = [&app](const std::string &path) -> std::optional<std::string> {
+  delegates.readTextFile = [&app](const std::string &path) -> std::optional<std::string> {
     if (Editor *ed = _AgentFindEditor(app, path)) {
       return ed->buffer.GetRange(ed->buffer.GetWholeRange());
     }
     return FS::ReadRawFileString(path);
   };
-  app.agent->delegates.writeTextFile = [&app](const std::string &path, const std::string &content) -> std::string {
+  delegates.writeTextFile = [&app](const std::string &path, const std::string &content) -> std::string {
     if (Editor *ed = _AgentFindEditor(app, path)) {
       BufferCurs end = ed->buffer.GetEndCursor();
       ed->ApplyTextEdits({LspTextEdit{0, 0, end.line, end.column, content}});
@@ -204,27 +245,65 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
   };
   // Agents that edit the disk themselves (opencode does): show their edits in
   // open tabs, unless the tab has unsaved changes of its own.
-  app.agent->delegates.fileChanged = [&app](const std::string &path) {
+  delegates.fileChanged = [&app](const std::string &path) {
     if (Editor *ed = _AgentFindEditor(app, path); ed && !ed->is_dirty) {
       ed->ReloadFromFile();
     }
   };
-  app.agent->delegates.permissionAsked = [&app](const AcpPermissionRequest &request, const AcpToolCall *tool) {
-    _AgentOpenEditReview(app, request, tool);
+  delegates.permissionAsked = [&window, view_id](const AcpPermissionRequest &request, const AcpToolCall *tool) {
+    _AgentOpenEditReview(window, view_id, request, tool);
   };
   // Answered from the panel (or the turn ended): the review tab has nothing
   // left to decide. Finished reviews close on their own (CloseFinishedReviews),
   // and closing one here would free it from inside its own on_finish.
-  app.agent->delegates.permissionSettled = [&app](const std::string &tool_call_id) {
-    if (Editor *ed = _AgentFindReview(app, tool_call_id)) CloseEditorEverywhere(app, ed);
+  delegates.permissionSettled = [&app, view_id](const std::string &tool_call_id) {
+    if (Editor *ed = _AgentFindReview(app, view_id, tool_call_id)) CloseEditorEverywhere(app, ed);
   };
 
-  window.agent_view.wrap_cache.clear();
-  window.agent_view.whole_file_stats.clear();
-  window.agent_view.markdown.cache.clear();
-  window.agent_view.expanded.clear();
-  window.agent_view.follow = true;
-  window.agent_view.open_picker = AgentView::PICKER_NONE;
+  view.wrap_cache.clear();
+  view.whole_file_stats.clear();
+  view.markdown.cache.clear();
+  view.expanded.clear();
+  view.follow = true;
+  view.open_picker = AgentView::PICKER_NONE;
+}
+
+bool NewAgentView(RedactorWindow &window, const std::string &choice)
+{
+  if (window.agent_views.size() >= MAX_AGENT_VIEWS) return false;
+  window.ActiveAgentView(); // makes sure the first exists
+  auto view = Box<AgentView>::Make();
+  view->id = window.next_agent_id++;
+  // The new tab runs the agent the active one does, unless told otherwise.
+  view->choice = choice.empty() ? window.ActiveAgentView().choice : choice;
+  window.agent_views.push_back(std::move(view));
+  window.active_agent = window.agent_views.size() - 1;
+  StartAgent(window, choice);
+  window.ActiveAgentView().prompt_input.focused = true;
+  return true;
+}
+
+void CloseAgentView(RedactorWindow &window, size_t index)
+{
+  if (index >= window.agent_views.size()) return;
+  _AgentCloseReviews(*window.app, window.agent_views[index]->id);
+  window.agent_views.erase(window.agent_views.begin() + index);
+  if (window.active_agent > index || window.active_agent >= window.agent_views.size()) {
+    if (window.active_agent > 0) window.active_agent--;
+  }
+}
+
+void UpdateAgentViews(RedactorWindow &window)
+{
+  for (size_t i = 0; i < window.agent_views.size(); i++) {
+    AgentView &view = *window.agent_views[i];
+    if (!view.client) continue;
+    view.client->Update();
+    bool busy = view.client->state == AcpState::PROMPTING;
+    // A turn that ended behind the user's back.
+    if (view.was_busy && !busy && i != window.active_agent) view.finished_unseen = true;
+    view.was_busy = busy;
+  }
 }
 
 // Splits `text` into lines no wider than max_w, breaking at spaces where it
@@ -860,11 +939,10 @@ static void _AgentPutFilePopup(AgentView &view, RedactorWindow &window, UiBuilde
 
 bool AgentView::Submit(RedactorWindow &window)
 {
-  RedactorApp &app = *window.app;
-  if (!app.agent) StartAgent(window);
+  if (!this->client) StartAgent(window);
   const std::string &text = this->prompt_input.buf;
   if (text.find_first_not_of(" \t\n") == std::string::npos && this->attachments.empty()) return false;
-  if (!app.agent->SendPrompt(text, this->attachments)) return false;
+  if (!this->client->SendPrompt(text, this->attachments)) return false;
   this->attachments.clear();
   if (this->history.empty() || this->history.back() != text) this->history.push_back(text);
   this->history_pos = -1;
@@ -1086,8 +1164,8 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
   bool shift = key_down && (event.key.mod & SDL_KMOD_SHIFT);
   bool plain = key_down && (event.key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0;
   // The command popup takes the keys that move through and pick from it.
-  if (key_down && window.app->agent) {
-    AcpClient &agent = *window.app->agent;
+  if (key_down && this->client) {
+    AcpClient &agent = *this->client;
     std::vector<size_t> matches = this->CommandMatches(agent);
     if (!matches.empty()) {
       SDL_Keycode key = event.key.key;
@@ -1142,8 +1220,8 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
       return true;
     }
     if (key == SDLK_ESCAPE) {
-      if (window.app->agent && window.app->agent->IsBusy()) {
-        window.app->agent->Cancel();
+      if (this->client && this->client->IsBusy()) {
+        this->client->Cancel();
       } else {
         this->prompt_input.focused = false;
       }
@@ -1201,8 +1279,9 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
 void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 {
   RedactorApp &app = *window.app;
-  if (!app.agent) StartAgent(window);
-  AcpClient &agent = *app.agent;
+  if (!this->client) StartAgent(window);
+  AcpClient &agent = *this->client;
+  this->finished_unseen = false;
   if (this->cache_owner != &agent) {
     this->wrap_cache.clear();
     this->markdown.cache.clear();
@@ -1228,7 +1307,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         if (ui.IsClicked()) {
           this->open_picker = this->open_picker == PICKER_AGENT ? PICKER_NONE : PICKER_AGENT;
         }
-        std::string name = app.agent_choice;
+        std::string name = this->choice;
         if (!agent.agent_name.empty() && agent.agent_name != name) name += " (" + agent.agent_name + ")";
         ui.MediaText("font.ui", name + "  v", AGENT_TEXT);
       ui.End();
@@ -1272,7 +1351,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
   if (this->open_picker == PICKER_AGENT) {
     for (size_t i = 0; i < choices.size(); i++) {
       picker_names.push_back(choices[i].name);
-      if (choices[i].name == app.agent_choice) picker_current = (int)i;
+      if (choices[i].name == this->choice) picker_current = (int)i;
     }
   } else if (this->open_picker == PICKER_SESSIONS) {
     size_t shown = Math::Min(this->sessions_shown, agent.sessions.size());
@@ -1443,7 +1522,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       ui.InsertGap(0, 8);
       size_t before = agent.permissions.size();
       _AgentPutPermission(*this, ui, agent, i, width,
-                          _AgentFindReview(app, agent.permissions[i].tool_call_id) != nullptr);
+                          _AgentFindReview(app, this->id, agent.permissions[i].tool_call_id) != nullptr);
       if (agent.permissions.size() != before) break;
     }
   ui.End();
@@ -1637,4 +1716,87 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     ui.InsertGap(6, 0);
     if (_AgentButton(ui, "Send", "agent_send")) this->Submit(window);
   ui.End();
+}
+
+// The tab strip: a tab per session, and "+" for another. A dot shows what a
+// session is doing: red when it waits for the user, amber while it works,
+// green when a turn finished in the background.
+void DrawAgentPanel(RedactorWindow &window, UiBuilder &ui)
+{
+  window.ActiveAgentView(); // makes sure there is a session
+  F32 width = window.layout.sidebar_width - 44;
+  size_t count = window.agent_views.size();
+  F32 label_w = Math::Max(40.0f, (width - 40 - 26 * count) / count);
+
+  int clicked = -1, closed = -1;
+  bool add = false;
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.SetPadding(10, 4);
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      for (size_t i = 0; i < count; i++) {
+        AgentView &view = *window.agent_views[i];
+        Rgba dot = AGENT_DIM;
+        if (view.client) {
+          if (!view.client->permissions.empty()) dot = AGENT_ERROR;
+          else if (view.client->state == AcpState::PROMPTING) dot = AGENT_RUNNING;
+          else if (view.client->state == AcpState::FAILED || view.client->state == AcpState::EXITED) dot = AGENT_FAILED;
+          else if (view.finished_unseen) dot = AGENT_DONE;
+        }
+        bool active = i == window.active_agent;
+        ui.BeginRow();
+          ui.SetDims(ui.DimAuto(), ui.DimAuto());
+          ui.SetColor(active ? AGENT_HOVER : 0x00000000);
+          ui.SetBorder(AGENT_BORDER);
+          ui.SetPadding(6, 2);
+          ui.BeginRow();
+            ui.SetID(TempStringBuf::Fmt("agent_tab_%zu", i).data);
+            ui.SetPointerCursor();
+            if (ui.IsClicked()) clicked = (int)i;
+            _AgentDot(ui, dot);
+            ui.InsertGap(5, 0);
+            ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", view.Title(), label_w),
+                         active ? AGENT_TEXT : AGENT_DIM);
+          ui.End();
+          ui.InsertGap(6, 0);
+          ui.BeginRow();
+            ui.SetID(TempStringBuf::Fmt("agent_tab_close_%zu", i).data);
+            ui.SetPointerCursor();
+            if (ui.IsClicked()) closed = (int)i;
+            ui.MediaText("font.ui", "x", ui.IsHovered() ? AGENT_ERROR : AGENT_DIM);
+          ui.End();
+        ui.End();
+        ui.InsertGap(4, 0);
+      }
+      if (count < MAX_AGENT_VIEWS) {
+        ui.BeginRow();
+          ui.SetID("agent_tab_new");
+          ui.SetPointerCursor();
+          ui.SetPadding(6, 2);
+          if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+          if (ui.IsClicked()) add = true;
+          ui.MediaText("font.ui", "+", AGENT_LINK);
+        ui.End();
+      }
+    ui.End();
+  ui.End();
+
+  // Changing the tabs moves the views the rest of the frame would draw.
+  if (closed >= 0) {
+    // Closing the only one leaves a fresh session in its place.
+    CloseAgentView(window, (size_t)closed);
+    return;
+  }
+  if (add) {
+    NewAgentView(window);
+    return;
+  }
+  if (clicked >= 0 && (size_t)clicked != window.active_agent) {
+    window.active_agent = (size_t)clicked;
+    window.agent_views[clicked]->finished_unseen = false;
+    window.agent_views[clicked]->prompt_input.focused = true;
+    return;
+  }
+  window.ActiveAgentView().Draw(window, ui);
 }

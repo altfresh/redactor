@@ -924,7 +924,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
       ctx.window->layout.show_sidebar = true;
       ctx.window->layout.show_sidebar_panel = true;
       ctx.window->sidebar_view = SidebarViewKind::AGENT;
-      ctx.window->agent_view.prompt_input.focused = true;
+      ctx.window->ActiveAgentView().prompt_input.focused = true;
       if (Editor *ed = ctx.window->GetEditor()) ed->is_focused = false;
       return true;
     }
@@ -938,12 +938,12 @@ void RegisterBuiltinCommands(RedactorApp &app)
       .category = "Agent",
       .execute = [selection](CommandContext &ctx) {
         RedactorWindow &window = *ctx.window;
-        bool added = selection ? window.agent_view.AddSelection(window) : window.agent_view.AddCurrentFile(window);
+        bool added = selection ? window.ActiveAgentView().AddSelection(window) : window.ActiveAgentView().AddCurrentFile(window);
         if (!added) return false;
         window.layout.show_sidebar = true;
         window.layout.show_sidebar_panel = true;
         window.sidebar_view = SidebarViewKind::AGENT;
-        window.agent_view.prompt_input.focused = true;
+        window.ActiveAgentView().prompt_input.focused = true;
         if (Editor *ed = window.GetEditor()) ed->is_focused = false;
         return true;
       }
@@ -955,11 +955,11 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .title = "New Session",
     .category = "Agent",
     .execute = [](CommandContext &ctx) {
-      StartAgent(*ctx.window);
+      if (!NewAgentView(*ctx.window)) StartAgent(*ctx.window);
       ctx.window->layout.show_sidebar = true;
       ctx.window->layout.show_sidebar_panel = true;
       ctx.window->sidebar_view = SidebarViewKind::AGENT;
-      ctx.window->agent_view.prompt_input.focused = true;
+      ctx.window->ActiveAgentView().prompt_input.focused = true;
       return true;
     }
   });
@@ -969,11 +969,13 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .title = "Stop",
     .category = "Agent",
     .execute = [](CommandContext &ctx) {
-      if (ctx.window->app->agent) ctx.window->app->agent->Cancel();
+      if (AcpClient *agent = ctx.window->ActiveAgentView().client.get()) agent->Cancel();
       return true;
     },
     .is_enabled = [](const CommandContext &ctx) {
-      return ctx.window && ctx.window->app->agent && ctx.window->app->agent->IsBusy();
+      if (!ctx.window || ctx.window->agent_views.empty()) return false;
+      AcpClient *agent = ctx.window->ActiveAgentView().client.get();
+      return agent && agent->IsBusy();
     }
   });
 

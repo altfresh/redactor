@@ -969,7 +969,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     break;
   }
   case SidebarViewKind::AGENT:
-    window.agent_view.Draw(window, ui);
+    DrawAgentPanel(window, ui);
     break;
   case SidebarViewKind::PULLS:
     window.pr_view.Draw(window, ui);

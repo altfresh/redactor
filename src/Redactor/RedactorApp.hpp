@@ -52,9 +52,9 @@ struct RedactorApp
   FontCatalog font_catalog;
   AsyncJobPool job_pool;
   ClaudeBridge claude_bridge;
-  // The coding agent in the Agent panel; started when the panel first opens.
-  Box<AcpClient> agent;
-  std::string agent_choice; // AgentChoice::name of the agent running (or to run)
+  // The agent last chosen (AgentChoice::name): new sessions start with it.
+  // The sessions themselves live on each window (agent_views).
+  std::string agent_choice;
   LlmService llm_service;
   DapService dap;
   HighlightScopes hl;
