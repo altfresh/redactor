@@ -10,6 +10,10 @@
 #include "Basics/StringSearch.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/Config.hpp"
+#include "Redactor/Toasts.hpp"
+#include "Ext/Notify.hpp"
+#include "Ext/UmkaRunner.hpp"
+#include "Ext/UmkaHostApi.hpp"
 #include "Redactor/FileIcons.hpp"
 #include "Redactor/FileTree.hpp"
 #include "Basics/FileWatcher.hpp"
@@ -1386,4 +1390,70 @@ void test_rank_paths()
   assert(RankPaths(paths, "", 3).size() == 3);
   assert(RankPaths(paths, "zzz", 10).empty());
 }
+void test_toast_queue()
+{
+  ToastQueue queue;
+  int clicks = 0;
+  // 1. Shown until their time is up; errors stay longer.
+  queue.Show(1000, "saved");
+  U64 failed = queue.Show(1000, "boom", Toast::Level::FAILED);
+  queue.Expire(1000 + ToastQueue::DEFAULT_MS - 1);
+  assert(queue.toasts.size() == 2);
+  queue.Expire(1000 + ToastQueue::DEFAULT_MS);
+  assert(queue.toasts.size() == 1 && queue.toasts[0].id == failed);
+  queue.Expire(1000 + ToastQueue::FAILED_MS);
+  assert(queue.toasts.empty());
+
+  // 2. The same text refreshes the toast instead of stacking a copy.
+  U64 first = queue.Show(0, "again", Toast::Level::INFO);
+  assert(queue.Show(4000, "again", Toast::Level::WARN, [&] { clicks++; }) == first);
+  assert(queue.toasts.size() == 1 && queue.toasts[0].level == Toast::Level::WARN);
+  queue.Expire(8000);
+  assert(queue.toasts.size() == 1); // its time restarted at 4000
+  queue.toasts[0].on_click();
+  assert(clicks == 1);
+
+  // 3. A hovered toast doesn't run out.
+  queue.Expire(20000, first);
+  assert(queue.toasts.size() == 1);
+  queue.Expire(20000 + ToastQueue::DEFAULT_MS);
+  assert(queue.toasts.empty());
+
+  // 4. Past the limit the oldest goes; Dismiss removes one by id.
+  for (size_t i = 0; i < ToastQueue::MAX_VISIBLE + 2; i++) queue.Show(0, "t" + std::to_string(i));
+  assert(queue.toasts.size() == ToastQueue::MAX_VISIBLE && queue.toasts[0].text == "t2");
+  queue.Dismiss(queue.toasts[1].id);
+  assert(queue.toasts.size() == ToastQueue::MAX_VISIBLE - 1 && queue.toasts[1].text == "t4");
+}
+
+void test_umka_notifications_reach_the_hook()
+{
+  struct Seen { ExtNotify::Level level; std::string title, message; };
+  std::vector<Seen> seen;
+  ExtNotify::GetHook() = [&](ExtNotify::Level level, const std::string &title, const std::string &message) {
+    seen.push_back({level, title, message});
+  };
+  UmkaRunner runner;
+  std::string script = R"(
+import "commands.um"
+
+fn run*() {
+  commands::notifyInfo("A", "one")
+  commands::notifyWarning("B", "two")
+  commands::notifyError("C", "three")
+}
+)";
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterCommandsModule(runner));
+  assert(runner.Compile());
+  assert(runner.CallEntry("run"));
+  ExtNotify::GetHook() = {};
+  assert(seen.size() == 3);
+  assert(seen[0].level == ExtNotify::Level::INFO && seen[0].title == "A" && seen[0].message == "one");
+  assert(seen[1].level == ExtNotify::Level::WARN && seen[1].title == "B");
+  assert(seen[2].level == ExtNotify::Level::FAILED && seen[2].message == "three");
+}
+
+REGISTER_TEST(test_umka_notifications_reach_the_hook);
+REGISTER_TEST(test_toast_queue);
 REGISTER_TEST(test_rank_paths);

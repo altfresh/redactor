@@ -37,6 +37,7 @@ struct AgentView
   // A background turn finished since the tab was last shown.
   bool finished_unseen = false;
   bool was_busy = false;
+  bool was_waiting = false; // had a permission question open last frame
 
   // The tab's label: the first prompt, else the agent's name.
   std::string Title() const;

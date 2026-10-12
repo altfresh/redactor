@@ -959,6 +959,91 @@ static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
   ui.End();
 }
 
+void RedactorWindow::ShowToast(std::string text, Toast::Level level, std::function<void()> on_click)
+{
+  this->toasts.Show(SDL_GetTicks(), std::move(text), level, std::move(on_click));
+}
+
+static bool _ToastContains(const FocusElement *element, F32 x, F32 y)
+{
+  return element && x >= element->rect.x && x < element->rect.x + element->rect.w && y >= element->rect.y &&
+         y < element->rect.y + element->rect.h;
+}
+
+bool RedactorWindow::HandleToastClick(F32 x, F32 y)
+{
+  for (const ToastHit &hit : this->toast_hits) {
+    if (!_ToastContains(this->focus.Get(hit.card_hash), x, y)) continue;
+    bool on_x = _ToastContains(this->focus.Get(hit.x_hash), x, y);
+    std::function<void()> action;
+    for (Toast &toast : this->toasts.toasts) {
+      if (toast.id == hit.id && !on_x) action = std::move(toast.on_click);
+    }
+    this->toasts.Dismiss(hit.id);
+    this->toast_hits.clear();
+    if (action) action();
+    return true;
+  }
+  return false;
+}
+
+// Cards stacked up from the bottom-right corner, newest at the bottom. A click
+// runs the toast's action and dismisses it; the x only dismisses (HandleToastClick).
+static void PutToasts(RedactorWindow &window, UiBuilder &ui)
+{
+  // A toast under the mouse stays.
+  window.toast_hovered_id = 0;
+  for (const auto &hit : window.toast_hits) {
+    if (_ToastContains(window.focus.Get(hit.card_hash), (F32)window.focus.mouse_x, (F32)window.focus.mouse_y)) {
+      window.toast_hovered_id = hit.id;
+    }
+  }
+  window.toasts.Expire(SDL_GetTicks(), window.toast_hovered_id);
+  window.toast_hits.clear();
+  if (window.toasts.toasts.empty()) return;
+
+  ui.BeginScreen();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+    ui.SetInteractive(false);
+    ui.SetAlign(1.0f, 1.0f);
+    ui.SetPadding(16, 44);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimAuto(), ui.DimAuto());
+      for (const Toast &toast : window.toasts.toasts) {
+        Rgba edge = toast.level == Toast::Level::FAILED ? 0xF7768EFF : toast.level == Toast::Level::WARN ? 0xE0AF68FF : 0x7AA2F7FF;
+        RedactorWindow::ToastHit hit{toast.id, 0, 0};
+        ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("toast_%llu", (unsigned long long)toast.id).data);
+          hit.card_hash = ui.current->hash;
+          ui.SetDims(ui.DimAuto(), ui.DimAuto());
+          ui.SetColor(0x2A2A2AF2);
+          ui.SetBorder(0x555555FF);
+          ui.SetPointerCursor();
+          ui.BeginColumn();
+            ui.SetDims(ui.DimPx(4), ui.DimProp(1));
+            ui.SetInteractive(false);
+            ui.SetColor(edge);
+          ui.End();
+          ui.BeginRow();
+            ui.SetDims(ui.DimAuto(), ui.DimAuto());
+            ui.SetPadding(10, 6);
+            ui.SetInteractive(false);
+            ui.MediaText("font.ui", toast.text, 0xDDDDDDFF);
+          ui.End();
+          ui.BeginRow();
+            ui.SetID(TempStringBuf::Fmt("toast_x_%llu", (unsigned long long)toast.id).data);
+            hit.x_hash = ui.current->hash;
+            ui.SetPadding(8, 6);
+            ui.MediaText("font.ui", "x", 0x8A8A8AFF);
+          ui.End();
+        ui.End();
+        window.toast_hits.push_back(hit);
+        ui.InsertGap(0, 6);
+      }
+    ui.End();
+  ui.End();
+}
+
 static void MaximizeOrRestore(SDL_Window *window)
 {
   if (SDL_GetWindowFlags(window)&SDL_WINDOW_MAXIMIZED) {
@@ -1575,6 +1660,11 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 {
   // Scale mouse coordinates from window-logical to pixel space for HiDPI
   ScaleMouseEventToPixels(event, this->pixel_ratio);
+
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT &&
+      this->HandleToastClick(event.button.x, event.button.y)) {
+    return SDL_APP_CONTINUE;
+  }
 
   // Without a file watcher, coming back to the window is when files changed
   // elsewhere (a terminal, another program) show up in the tree.
@@ -2742,6 +2832,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     PutAiEditModal(*this, ui);
     PutPluginModal(*this, ui);
     PutTabDragOverlay(*this, ui);
+    PutToasts(*this, ui);
     PutTooltips(*this, ui);
 
     ui.End();

@@ -6,6 +6,7 @@
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Redactor/AgentView.hpp"
+#include "Redactor/Toasts.hpp"
 #include "Redactor/ColorPicker.hpp"
 #include "Redactor/DockTree.hpp"
 #include "Redactor/FileTree.hpp"
@@ -346,6 +347,17 @@ struct RedactorWindow
     bool confirm_pressed = false;
     bool cancel_pressed = false;
   } popup_nav;
+
+  // Messages over the window's corner for a few seconds (see Toasts.hpp).
+  ToastQueue toasts;
+  // Where the toasts were drawn last frame (UI hashes of the card and its x).
+  // Clicks on them are taken in Event, before the elements beneath see them:
+  // the UI hovers the smallest element under the mouse, whatever is on top.
+  struct ToastHit { U64 id, card_hash, x_hash; };
+  std::vector<ToastHit> toast_hits;
+  U64 toast_hovered_id = 0; // the one the mouse was over last frame; it doesn't expire
+  bool HandleToastClick(F32 x, F32 y);
+  void ShowToast(std::string text, Toast::Level level = Toast::Level::INFO, std::function<void()> on_click = {});
 
   struct TooltipState {
     U64 hover_hash = 0;
