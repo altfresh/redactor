@@ -277,11 +277,15 @@ void test_pr_run_stops_on_trouble()
     assert(!run.Message().empty());
   };
 
-  run_with([](PrFakeRunner &f) { f.Say(0, PR_UUID_JSON); f.Say(0, R"({"status":"failed"})"); }, PrRunState::FAILED, 2);
-  run_with([](PrFakeRunner &f) { f.Say(1, "HTTP 422"); }, PrRunState::FAILED, 1);
+  // each refusal is tried again (merge, poll, retry merge...), up to two more times
+  run_with([](PrFakeRunner &f) { f.Say(0, PR_UUID_JSON); f.Say(0, R"({"status":"failed"})"); }, PrRunState::FAILED, 3);
+  run_with([](PrFakeRunner &f) { f.Say(1, "HTTP 422"); }, PrRunState::FAILED, 2);
+  run_with([](PrFakeRunner &f) { f.Say(1, "a"); f.Say(1, "b"); f.Say(1, "HTTP 422"); }, PrRunState::FAILED, 3);
+  // a moved head is never retried: the pinned sha could not succeed
+  run_with([](PrFakeRunner &f) { f.Say(1, "HTTP 400 Pull request head branch was modified."); }, PrRunState::FAILED, 1);
   run_with([](PrFakeRunner &f) { f.Say(0, "{\"uuid\":\"../x\"}"); }, PrRunState::FAILED, 1);
   run_with([](PrFakeRunner &f) { f.Say(0, PR_UUID_JSON); f.Say(1, "boom"); }, PrRunState::FAILED, 2);
-  run_with([](PrFakeRunner &f) { f.Say(0, PR_UUID_JSON); f.Say(0, "{\"status\":\"mystery\"}"); }, PrRunState::FAILED, 2);
+  run_with([](PrFakeRunner &f) { f.Say(0, PR_UUID_JSON); f.Say(0, "{\"status\":\"mystery\"}"); }, PrRunState::FAILED, 3);
   run_with([](PrFakeRunner &f) { f.Say(0, PR_UUID_JSON); f.Say(0, R"({"status":"enqueued"})"); }, PrRunState::QUEUED, 2);
   run_with([](PrFakeRunner &f) { ProcessResult r; r.started = true; r.timed_out = true; f.script.push_back(r); }, PrRunState::FAILED, 1);
   run_with([](PrFakeRunner &) {}, PrRunState::FAILED, 1); // gh can't be started
@@ -627,3 +631,40 @@ void test_pr_json_for_tools()
   cJSON_Delete(json);
 }
 REGISTER_TEST(test_pr_json_for_tools);
+
+// The race seen merging #261 and #265: a refusal right after the PR below merged
+// goes away a moment later. The same commands run again, after a pause.
+void test_pr_run_retries_a_refused_merge()
+{
+  PrPlan plan = PlanMerge(pr_test_chain({pr_test_info(1, "a", "main")}), 1, "o/r", "squash");
+  PrConfig cfg;
+
+  PrFakeRunner fake;
+  fake.Say(0, PR_UUID_JSON);
+  fake.Say(0, R"({"status":"failed"})");   // GitHub fails the merge...
+  fake.Say(0, R"({"status":"pending","details":{"uuid":"u9"}})"); // ...the same command, again
+  fake.Say(0, PR_MERGED);
+  PrRun run;
+  run.Start(pr_test_confirm(plan), plan, cfg, "", fake, nullptr, 0);
+  run.Tick(0);                 // poll: failed, retry scheduled
+  assert(fake.calls.size() == 2 && run.State() == PrRunState::WAITING);
+  run.Tick(4999);
+  assert(fake.calls.size() == 2); // not before the pause
+  run.Tick(5000);
+  assert(fake.calls.size() == 3 && fake.calls[2] == fake.calls[0]); // the very same merge command
+  run.Tick(5000);
+  assert(run.State() == PrRunState::MERGED);
+  assert(fake.calls[3].back() == "repos/o/r/pulls/1/merge-async/u9");
+
+  // and a refused PUT
+  PrFakeRunner fake2;
+  fake2.Say(1, "HTTP 422");
+  fake2.Say(0, PR_UUID_JSON);
+  fake2.Say(0, PR_MERGED);
+  PrRun run2;
+  run2.Start(pr_test_confirm(plan), plan, cfg, "", fake2, nullptr, 0);
+  assert(run2.State() == PrRunState::WAITING);
+  for (U64 t = 0; t < 20000 && !run2.Finished(); t += 1000) run2.Tick(t);
+  assert(run2.State() == PrRunState::MERGED && fake2.calls.size() == 3 && fake2.calls[0] == fake2.calls[1]);
+}
+REGISTER_TEST(test_pr_run_retries_a_refused_merge);
