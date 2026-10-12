@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "UI/PixelScale.hpp"
 #include "UI/DeclarativeUi.hpp"
+#include "Redactor/ColorPicker.hpp"
 #include <cassert>
 #include <string>
 
@@ -111,3 +112,29 @@ void test_mouse_events_scale_to_pixels()
   assert(same.wheel.mouse_x == 900 && same.wheel.mouse_y == 400);
 }
 REGISTER_TEST(test_mouse_events_scale_to_pixels);
+
+void test_color_picker_math()
+{
+  // Hex in and out, as 0xRRGGBBFF; the '#' is optional on input.
+  assert(ParseHexColor("#3B82F6") == 0x3B82F6FF);
+  assert(ParseHexColor("3b82f6") == 0x3B82F6FF);
+  assert(!ParseHexColor("#3B82F") && !ParseHexColor("#3B82FG") && !ParseHexColor("#3B82F6FF"));
+  assert(RgbaToHex(0x3B82F6FF) == "#3B82F6");
+  assert(RgbaToHex(0x000000FF) == "#000000");
+
+  // Primaries and greys from HSV.
+  assert(HsvToRgba({0, 1, 1}) == 0xFF0000FF);
+  assert(HsvToRgba({120, 1, 1}) == 0x00FF00FF);
+  assert(HsvToRgba({240, 1, 1}) == 0x0000FFFF);
+  assert(HsvToRgba({360, 1, 1}) == 0xFF0000FF);
+  assert(HsvToRgba({200, 0, 0.5f}) == 0x808080FF);
+
+  // Round trips through HSV keep the color.
+  const Rgba colors[] = {0x3B82F6FF, 0xFF8800FF, 0x123456FF, 0xFFFFFFFF, 0x000000FF};
+  for (Rgba color : colors) {
+    assert(HsvToRgba(RgbaToHsv(color)) == color);
+  }
+  HsvColor blue = RgbaToHsv(0x0000FFFF);
+  assert(blue.h == 240 && blue.s == 1 && blue.v == 1);
+}
+REGISTER_TEST(test_color_picker_math);

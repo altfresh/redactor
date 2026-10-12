@@ -294,6 +294,21 @@ void RegisterBuiltinCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "editor.action.insertColor",
+    .title = "Insert Color...",
+    .category = "Edit",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->OpenColorPicker();
+      return true;
+    },
+    .is_enabled = [](const CommandContext &ctx) {
+      auto *editor = ctx.window->GetEditor();
+      return editor && !editor->table_view;
+    }
+  });
+
+  reg.Register({
     .id = "workbench.action.toggleMinimap",
     .title = "Toggle Editor Minimap",
     .category = "View",
