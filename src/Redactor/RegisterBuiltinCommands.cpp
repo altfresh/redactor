@@ -96,6 +96,40 @@ void RegisterBuiltinCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "workbench.action.saveSession",
+    .title = "Save Workspace Session",
+    .category = "Session",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (!ctx.window) return false;
+      auto data = CaptureSession(*ctx.window);
+      return ctx.window->app->session_storage.SaveSession(data);
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.restoreLatestSession",
+    .title = "Restore Latest Workspace Session",
+    .category = "Session",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (!ctx.window) return false;
+      std::string ws_path = "";
+      if (ctx.window->file_tree.has_value() && ctx.window->file_tree->GetRoot()) {
+        ws_path = ctx.window->file_tree->GetRoot()->path.string();
+      }
+      auto list = ctx.window->app->session_storage.ListSessions(ws_path, 1);
+      if (list.empty()) {
+        list = ctx.window->app->session_storage.ListSessions("", 1);
+      }
+      if (list.empty()) return false;
+      auto session = ctx.window->app->session_storage.LoadSession(list[0].id);
+      if (!session.has_value()) return false;
+      return RestoreSession(*ctx.window, *session);
+    }
+  });
+
+  reg.Register({
     .id = "workbench.action.openSettings",
     .title = "Open Settings",
     .category = "Preferences",
