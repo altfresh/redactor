@@ -2426,8 +2426,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       SDL_FPoint mouse = {(F32)this->focus.mouse_x, (F32)this->focus.mouse_y};
       bool over_popup = is_mouse_event && event.type != SDL_EVENT_MOUSE_MOTION && this->hover_popup_rect.w > 0 &&
                         SDL_PointInRectFloat(&mouse, &this->hover_popup_rect);
-      if (over_popup) {
-        // the popup's
+      // The editor's buttons (Preview, Table View, zoom) are over its text too: a press on one isn't the text's.
+      FocusElement *tools = this->focus.Get(this->editor_tools_hash);
+      bool over_tools = is_mouse_event && event.type != SDL_EVENT_MOUSE_MOTION && tools &&
+                        SDL_PointInRectFloat(&mouse, &tools->rect);
+      if (over_popup || over_tools) {
+        // the popup's, or the buttons'
       } else if (is_mouse_event) {
         SDL_FPoint mp = mouse;
         for (auto *leaf : this->dock.GetAllLeaves()) {

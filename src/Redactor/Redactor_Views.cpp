@@ -1408,6 +1408,10 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                 ui.SetPadding(10, 10);
                 ui.SetAlign(1.0f, 1.0f);
                 ui.BeginRow();
+                  // Its rect is the window's, for clicks: they're the buttons', not the text's.
+                  // (Not "editor_": the window reads that prefix as a leaf id.)
+                  ui.SetID("tool_buttons");
+                  window.editor_tools_hash = ui.current->hash;
                   ui.SetColor(0x333333FF);
                   ui.SetBorder(0x444444FF);
                   if (window.GetEditor()->is_table) {
