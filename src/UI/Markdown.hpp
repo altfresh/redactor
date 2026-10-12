@@ -97,6 +97,9 @@ struct MdLine
   int quote = 0;        // blockquote bars to draw in the margin
   int heading = 0;      // the line belongs to a heading of this level
   bool header_row = false;
+  // TABLE_ROW, when the table is laid out in columns: where each column starts
+  // (from the table's left), then the table's right edge. The same for every row.
+  std::vector<F32> columns;
   F32 gap_before = 0;   // space above: the first line of a block
   int block = -1;       // the MdDoc::blocks index it comes from
   std::vector<MdSegment> segments;

@@ -622,10 +622,18 @@ auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const Md
       total += style.cell_padding * (columns > 0 ? columns - 1 : 0);
 
       if (total <= avail) {
+        std::vector<F32> edges;
+        F32 edge_x = 0;
+        for (F32 w : col_w) {
+          edges.push_back(edge_x);
+          edge_x += w + style.cell_padding;
+        }
+        edges.push_back(total);
         for (size_t r = 0; r < block.rows.size(); r++) {
           MdLine line = proto;
           line.kind = MdLineKind::TABLE_ROW;
           line.header_row = r == 0;
+          line.columns = edges;
           if (r > 0) line.gap_before = 2;
           F32 col_x = 0;
           for (size_t c = 0; c < block.rows[r].size(); c++) {

@@ -102,6 +102,7 @@ void test_markdown_layout()
   lines = MdLayoutDoc(MdParse("| a | bb |\n|---|---|\n| ccc | d |\n"), 200, _MdMeasure);
   assert(lines.size() == 2 && lines[0].kind == MdLineKind::TABLE_ROW && lines[0].header_row);
   assert(lines[1].segments[1].x == 30 + 16); // after the widest cell of column 1, plus padding
+  assert(lines[0].columns == std::vector<F32>({0, 30 + 16, 30 + 20 + 16}) && lines[1].columns == lines[0].columns);
   lines = MdLayoutDoc(MdParse("| a | bb |\n|---|---|\n| ccc | d |\n"), 40, _MdMeasure);
   assert(lines[0].kind == MdLineKind::TEXT);
 

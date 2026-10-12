@@ -13,6 +13,7 @@ static constexpr F32 RULE_PAD = 4;    // space above and below a rule
 static constexpr F32 QUOTE_BAR = 3;   // a blockquote's bar, as wide as drawn
 static constexpr F32 CODE_PAD = 8;    // a code block's text sits this far in from its background
 static constexpr F32 QUOTE_STEP = 12; // per blockquote level: the bar and its space (MdLayoutStyle::quote_step)
+static constexpr F32 CELL_HALF = 8;   // half the space between table columns (MdLayoutStyle::cell_padding)
 
 static F32 _PvAscent(ResourcePack &res, U8 style)
 {
@@ -183,6 +184,20 @@ auto MarkdownPreview::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourceP
       continue;
     }
 
+    if (line.kind == MdLineKind::TABLE_ROW && !line.columns.empty()) {
+      // The grid: a rule above the row, a rule at each column's edge (between
+      // the cells' text), and a rule under the table's last row.
+      F32 left = text_x - CELL_HALF, right = text_x + line.columns.back() + CELL_HALF;
+      bool next_row = l + 1 < this->lines.size() && this->lines[l + 1].block == line.block;
+      F32 bottom = next_row ? doc_top + tops[l + 1] : y + height;
+      gfx.AddRect(Th(0x444444FF), {left, y, right - left, 1});
+      for (size_t c = 0; c + 1 < line.columns.size(); c++) {
+        gfx.AddRect(Th(0x444444FF), {text_x + line.columns[c] - CELL_HALF, y, 1, bottom - y});
+      }
+      gfx.AddRect(Th(0x444444FF), {right - 1, y, 1, bottom - y});
+      if (!next_row) gfx.AddRect(Th(0x444444FF), {left, y + height - 1, right - left, 1});
+    }
+
     // Blockquote bars, then the list indent (which includes the bars' space).
     for (int q = 0; q < line.quote; q++) {
       gfx.AddRect(Th(0x444444FF), {text_x + q * QUOTE_STEP, y, QUOTE_BAR, height});
@@ -192,7 +207,7 @@ auto MarkdownPreview::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourceP
       gfx.AddRect(Th(0x262626FF), {left, y, text_x + text_w - left, height});
       left += CODE_PAD;
     }
-    if (line.header_row) gfx.AddRect(Th(0x444444FF), {text_x, y + height - 1, text_w, 1});
+    if (line.header_row && line.columns.empty()) gfx.AddRect(Th(0x444444FF), {text_x, y + height - 1, text_w, 1});
 
     const std::vector<MdCodeRun> *runs = nullptr;
     if (line.kind == MdLineKind::CODE && line.code_block >= 0 && (size_t)line.code_block < this->code_colors.size() &&
