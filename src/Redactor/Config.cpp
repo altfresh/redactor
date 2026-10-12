@@ -358,6 +358,15 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     if (fos.ok) into.editor.format_on_save = fos.u.b;
   }
 
+  toml_table_t *pr_tab = toml_table_table(toml, "pr");
+  if (pr_tab) {
+    if (std::optional<std::string> gh = TomlString(pr_tab, "gh_path")) into.pr.gh_path = *gh;
+    if (std::optional<std::string> method = TomlString(pr_tab, "merge_method")) into.pr.merge_method = *method;
+
+    toml_value_t pt = toml_table_int(pr_tab, "poll_timeout_s");
+    if (pt.ok) into.pr.poll_timeout_s = (int)pt.u.i;
+  }
+
   toml_table_t *kb_tab = toml_table_table(toml, "keybindings");
   if (kb_tab) {
     for (I64 i = 0; i < kb_tab->nkval; i++) {
@@ -529,6 +538,13 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(ed, "format_on_save", editor.format_on_save, base_ed.format_on_save, flag(editor.format_on_save));
   table(toml, "editor", ed);
 
+  std::string prs;
+  const PrConfig &base_pr = defaults.pr;
+  line(prs, "gh_path", pr.gh_path, base_pr.gh_path, _TomlString(pr.gh_path));
+  line(prs, "merge_method", pr.merge_method, base_pr.merge_method, _TomlString(pr.merge_method));
+  line(prs, "poll_timeout_s", pr.poll_timeout_s, base_pr.poll_timeout_s, std::to_string(pr.poll_timeout_s));
+  table(toml, "pr", prs);
+
   // Sorted, so saving twice writes the same file.
   std::string keys;
   for (const auto &[cmd, shortcut] : std::map(keybindings.begin(), keybindings.end())) {
@@ -641,6 +657,18 @@ bool Config::Validate(std::string &out_error) const
   }
   if (editor.tab_size < 1 || editor.tab_size > 8) {
     out_error = "editor.tab_size must be between 1 and 8";
+    return false;
+  }
+  if (pr.merge_method != "squash" && pr.merge_method != "merge" && pr.merge_method != "rebase") {
+    out_error = "pr.merge_method must be \"squash\", \"merge\" or \"rebase\"";
+    return false;
+  }
+  if (pr.gh_path.empty()) {
+    out_error = "pr.gh_path must not be empty";
+    return false;
+  }
+  if (pr.poll_timeout_s < 10 || pr.poll_timeout_s > 3600) {
+    out_error = "pr.poll_timeout_s must be between 10 and 3600";
     return false;
   }
   if (llm.temperature < 0.0f || llm.temperature > 2.0f) {

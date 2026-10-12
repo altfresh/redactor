@@ -482,6 +482,7 @@ add_executable(unit_tests
   tests/test_lsp.cpp
   tests/test_terminal.cpp
   tests/test_git.cpp
+  tests/test_pr_service.cpp
   tests/test_search.cpp
   tests/test_crash_recovery.cpp
   tests/test_claude_bridge.cpp
@@ -540,6 +541,10 @@ add_executable(unit_tests
   src/Redactor/Config.cpp
   src/Redactor/FileTree.cpp
   src/Redactor/GitService.cpp
+  src/Redactor/PrService.cpp
+  src/Redactor/PrConfirm.cpp
+  src/Redactor/Popup.cpp
+  src/Redactor/Button.cpp
   src/Redactor/CommandRegistry.cpp
   src/Redactor/Keymap.cpp
   src/Redactor/DockTree.cpp
