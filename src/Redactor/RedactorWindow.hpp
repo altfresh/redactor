@@ -72,7 +72,12 @@ struct RedactorWindow
   ExtensionView extension_view;
   SearchView search_view;
   SqliteView sqlite_view;
-  AgentView agent_view;
+  // Agent sessions, one tab each. Never empty after the first ActiveAgentView().
+  std::vector<Box<AgentView>> agent_views;
+  size_t active_agent = 0;
+  U64 next_agent_id = 1;
+  AgentView &ActiveAgentView();
+  AgentView *FindAgentView(U64 id);
   PrView pr_view;
   // A plugin asking to use GitHub for the first time this session (see GithubHost).
   struct GithubConsent {

@@ -11,6 +11,7 @@
 
 struct Config;
 struct RedactorWindow;
+struct UiBuilder;
 struct AcpClient;
 struct AcpSlashCommand;
 
@@ -25,10 +26,21 @@ struct AgentChoice
 std::vector<AgentChoice> AgentChoices(const Config &config);
 
 // The Agent sidebar panel: a chat with a coding agent spoken to over ACP
-// (see Acp/AcpClient.hpp). The client lives on RedactorApp (app.agent) and is
-// started the first time the panel opens.
+// (see Acp/AcpClient.hpp). One AgentView is one session: a window keeps several
+// (RedactorWindow::agent_views), one tab each, and draws the active one. The
+// client is started the first time the panel draws it.
 struct AgentView
 {
+  U64 id = 0;                // unique per window; names its review tabs
+  Box<AcpClient> client;     // null until started
+  std::string choice;        // AgentChoice::name it runs
+  // A background turn finished since the tab was last shown.
+  bool finished_unseen = false;
+  bool was_busy = false;
+
+  // The tab's label: the first prompt, else the agent's name.
+  std::string Title() const;
+
   // Enter sends, Shift+Enter starts a new line.
   TextArea prompt_input;
   // Files and selections to send with the next prompt.
@@ -129,4 +141,15 @@ struct AgentView
 
 // Starts (or restarts) an agent in the window's project folder: `choice`
 // names an AgentChoice, empty for the current (or last used) one.
+// The window's active session's.
 void StartAgent(RedactorWindow &window, const std::string &choice = "");
+// Opens another session in a new tab, started with the last used agent (or
+// `choice`). False at MAX_AGENT_VIEWS.
+bool NewAgentView(RedactorWindow &window, const std::string &choice = "");
+// Closes the tab, with the reviews of its edits.
+void CloseAgentView(RedactorWindow &window, size_t index);
+// The panel: tab strip, then the active session.
+void DrawAgentPanel(RedactorWindow &window, UiBuilder &ui);
+// Called every frame for every session, shown or not.
+void UpdateAgentViews(RedactorWindow &window);
+static constexpr size_t MAX_AGENT_VIEWS = 8;
