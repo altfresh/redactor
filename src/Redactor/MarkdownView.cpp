@@ -234,13 +234,13 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
   // Opens a piece of line `l`'s text (bytes [from, to) of it) as a row of its
   // own: it's found by clicks through its ID, and drawn selected if so. True
   // if it opened one; the caller ends it.
-  auto open_piece = [&](size_t l, size_t from, size_t to, U8 style, bool selected) {
+  auto open_piece = [&](size_t l, size_t from, size_t to, U8 style, bool selected, int link = -1) {
     if (!options.selectable) return false;
     ui.BeginRow();
     ui.SetID(TempStringBuf::Fmt("mdp_%llx_%zu_%zu", (unsigned long long)key, l, piece_n).data);
     // Not a hover target: a link under it keeps its hover and clicks.
     ui.SetInteractive(false);
-    entry.pieces.push_back({ui.current->hash, (int)l, from, to, style});
+    entry.pieces.push_back({ui.current->hash, (int)l, from, to, style, link});
     piece_n++;
     if (selected) ui.SetColor(MD_COLOR_SELECTED);
     return true;
@@ -370,7 +370,8 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
             bool link = seg.link >= 0 && options.on_link;
             F32 drop = line_ascent - _MdAscent(ui, seg.style);
             bool dropped = drop > 0.5f;
-            bool piece = open_piece(l, drawn[g].from, drawn[g].from + seg.text.size(), seg.style, drawn[g].selected);
+            bool piece = open_piece(l, drawn[g].from, drawn[g].from + seg.text.size(), seg.style, drawn[g].selected,
+                                    seg.link);
             if (dropped) {
               ui.BeginColumn();
               ui.InsertGap(0, drop);
@@ -487,6 +488,176 @@ auto MarkdownView::SelectedText(U64 key, const MdSelection &sel) const -> std::s
     if (b > a) out.append(text, a, b - a);
   }
   return out;
+}
+
+static std::string _MdHtmlEscape(std::string_view text)
+{
+  std::string out;
+  out.reserve(text.size());
+  for (char c : text) {
+    switch (c) {
+    case '&': out += "&amp;"; break;
+    case '<': out += "&lt;"; break;
+    case '>': out += "&gt;"; break;
+    case '"': out += "&quot;"; break;
+    default: out += c;
+    }
+  }
+  return out;
+}
+
+// Text in a run's style, as elements (none for plain text). No tabs in it.
+static std::string _MdStyled(std::string_view text, U8 style, int link, const MdDoc &doc)
+{
+  std::string out = _MdHtmlEscape(text);
+  if (style & MD_CODE) out = "<code>" + out + "</code>";
+  if (style & MD_STRIKE) out = "<s>" + out + "</s>";
+  if (style & MD_ITALIC) out = "<em>" + out + "</em>";
+  if (style & MD_BOLD) out = "<strong>" + out + "</strong>";
+  if (link >= 0 && link < (int)doc.links.size()) {
+    out = "<a href=\"" + _MdHtmlEscape(doc.links[link]) + "\">" + out + "</a>";
+  }
+  return out;
+}
+
+// Line `l`'s text from byte `a` to `b` as HTML, split into cells at its tabs
+// (table rows). Text no piece covers (a list's bullet gap) is plain.
+static std::vector<std::string> _MdLineHtml(const MarkdownView::Cache &entry, int l, size_t a, size_t b)
+{
+  std::vector<std::string> cells(1);
+  std::string_view text = entry.line_text[l];
+  auto emit = [&](std::string_view part_text, U8 style, int link) {
+    size_t start = 0;
+    while (true) {
+      size_t tab = part_text.find('\t', start);
+      std::string_view part = part_text.substr(start, tab == std::string_view::npos ? tab : tab - start);
+      if (!part.empty()) cells.back() += _MdStyled(part, style, link, entry.doc);
+      if (tab == std::string_view::npos) break;
+      cells.emplace_back();
+      start = tab + 1;
+    }
+  };
+  size_t pos = a;
+  for (const MarkdownView::Piece &piece : entry.pieces) {
+    if (piece.line != l) continue;
+    size_t from = Math::Max(piece.from, pos), to = Math::Min(piece.to, b);
+    if (to <= from) continue;
+    if (from > pos) emit(text.substr(pos, from - pos), MD_PLAIN, -1);
+    emit(text.substr(from, to - from), piece.style, piece.link);
+    pos = to;
+  }
+  if (pos < b) emit(text.substr(pos, b - pos), MD_PLAIN, -1);
+  return cells;
+}
+
+// Whether `head` (a block's first line) starts a list item: a text line with
+// the block's bullet or number.
+static bool _MdIsListItem(const MarkdownView::Cache &entry, const MdLine &head)
+{
+  return head.block >= 0 && head.kind == MdLineKind::TEXT && head.heading == 0 &&
+         !entry.doc.blocks[head.block].marker.empty();
+}
+
+// The selected lines first..last, all of one block, as the block's element.
+static std::string _MdBlockHtml(const MarkdownView::Cache &entry, MdPos from, MdPos to, int first, int last)
+{
+  auto span = [&](int l) {
+    size_t n = entry.line_text[l].size();
+    size_t a = l == from.line ? Math::Min(from.at, n) : 0;
+    size_t b = l == to.line ? Math::Min(to.at, n) : n;
+    return std::make_pair(a, b);
+  };
+  const MdLine &head = entry.lines[first];
+
+  if (head.kind == MdLineKind::CODE) {
+    std::string code;
+    for (int l = first; l <= last; l++) {
+      auto [a, b] = span(l);
+      // A code line wrapped in the panel continues the one before it.
+      if (l > first && entry.lines[l].code_col == 0) code += '\n';
+      code += _MdHtmlEscape(std::string_view(entry.line_text[l]).substr(a, b - a));
+    }
+    return "<pre><code>" + code + "</code></pre>";
+  }
+
+  if (head.kind == MdLineKind::TABLE_ROW) {
+    std::string out = "<table>";
+    for (int l = first; l <= last; l++) {
+      auto [a, b] = span(l);
+      const char *cell_tag = entry.lines[l].header_row ? "th" : "td";
+      out += "<tr>";
+      for (const std::string &cell : _MdLineHtml(entry, l, a, b)) {
+        out += std::string("<") + cell_tag + ">" + cell + "</" + cell_tag + ">";
+      }
+      out += "</tr>";
+    }
+    return out + "</table>";
+  }
+
+  // Wrapped lines join as they do in plain text; a line break is a <br>.
+  std::string body;
+  for (int l = first; l <= last; l++) {
+    auto [a, b] = span(l);
+    if (l > first) {
+      const MdLine &line = entry.lines[l];
+      if (line.hard_break) {
+        body += "<br>";
+      } else if (line.wrapped) {
+        const std::string &before = entry.line_text[l - 1];
+        if (before.empty() || before.back() != ' ') body += ' ';
+      }
+    }
+    for (const std::string &cell : _MdLineHtml(entry, l, a, b)) body += cell;
+  }
+  if (head.heading > 0) {
+    std::string tag = "h" + std::to_string(Math::Min(head.heading, 6));
+    return "<" + tag + ">" + body + "</" + tag + ">";
+  }
+  if (_MdIsListItem(entry, head)) {
+    // The bullet or number is the list's, not the text's.
+    const std::string &marker = entry.doc.blocks[head.block].marker;
+    std::string escaped = _MdHtmlEscape(marker);
+    if (body.compare(0, escaped.size(), escaped) == 0) {
+      body.erase(0, escaped.size());
+      while (!body.empty() && body.front() == ' ') body.erase(0, 1);
+    }
+    return "<li>" + body + "</li>";
+  }
+  if (head.quote > 0) return "<blockquote><p>" + body + "</p></blockquote>";
+  return "<p>" + body + "</p>";
+}
+
+auto MarkdownView::SelectedHtml(U64 key, const MdSelection &sel) const -> std::string
+{
+  auto it = this->cache.find(key);
+  if (it == this->cache.end() || sel.empty()) return "";
+  const Cache &entry = it->second;
+  MdPos from = sel.Start(), to = sel.End();
+  int last = Math::Min(to.line, (int)entry.lines.size() - 1);
+  std::string html;
+  std::string open_list; // "ul" or "ol" while list items are being written
+  for (int first = from.line; first <= last;) {
+    int block = entry.lines[first].block;
+    int end = first;
+    while (block >= 0 && end + 1 <= last && entry.lines[end + 1].block == block) end++;
+    const MdLine &head = entry.lines[first];
+    if (_MdIsListItem(entry, head)) {
+      const std::string &marker = entry.doc.blocks[block].marker;
+      std::string list = marker[0] >= '0' && marker[0] <= '9' ? "ol" : "ul";
+      if (open_list != list) {
+        if (!open_list.empty()) html += "</" + open_list + ">";
+        html += "<" + list + ">";
+        open_list = list;
+      }
+    } else if (!open_list.empty()) {
+      html += "</" + open_list + ">";
+      open_list.clear();
+    }
+    html += _MdBlockHtml(entry, from, to, first, end);
+    first = end + 1;
+  }
+  if (!open_list.empty()) html += "</" + open_list + ">";
+  return html;
 }
 
 void MarkdownView::OpenLink(RedactorWindow &window, std::string href, const std::vector<std::string> &bases)

@@ -51,6 +51,7 @@ struct MarkdownView
     int line;
     size_t from, to;
     U8 style;
+    int link = -1; // MdDoc::links index, for a link's text
   };
   struct Cache
   {
@@ -102,6 +103,9 @@ struct MarkdownView
       -> std::optional<MdPos>;
   // The text of `key` from `sel`'s start to its end, lines joined by '\n'.
   auto SelectedText(U64 key, const MdSelection &sel) const -> std::string;
+  // The same text as HTML: its styles (bold, italic, code, strike, links, and
+  // the blocks' headings, code, tables and quotes) kept as elements.
+  auto SelectedHtml(U64 key, const MdSelection &sel) const -> std::string;
   // How far down `key`'s text (as last put) the heading a "#slug" link
   // names starts (below the gap above it), measured like ContentHeight;
   // none if no heading has it.

@@ -1,5 +1,6 @@
 #include "AgentView.hpp"
 #include "Acp/AcpClient.hpp"
+#include "Basics/Box.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/StringSearch.hpp"
 #include "Basics/TempStringBuf.hpp"
@@ -942,6 +943,34 @@ void AgentView::CompleteCommand(RedactorWindow &window, const AcpSlashCommand &c
   this->prompt_input.cursor = word.size() + 1; // after the space, where the input goes
 }
 
+// A copy offered to the clipboard as HTML (for a rich text editor, which keeps
+// the styles) and as plain text (for everything else).
+struct ClipboardCopy
+{
+  std::string plain;
+  std::string html;
+};
+
+static const void *_ClipboardBytes(void *userdata, const char *mime_type, size_t *size)
+{
+  auto *copy = (ClipboardCopy *)userdata;
+  const std::string &text = std::string_view(mime_type).starts_with("text/html") ? copy->html : copy->plain;
+  *size = text.size();
+  return text.data();
+}
+
+static void _ClipboardFree(void *userdata)
+{
+  Box<ClipboardCopy> owner((ClipboardCopy *)userdata); // freed with it
+}
+
+static void _CopyRich(std::string plain, std::string html)
+{
+  static const char *mime_types[] = {"text/html", "text/plain;charset=utf-8", "text/plain"};
+  Box<ClipboardCopy> copy = Box<ClipboardCopy>::Make(ClipboardCopy{std::move(plain), std::move(html)});
+  SDL_SetClipboardData(_ClipboardBytes, _ClipboardFree, copy.Release(), mime_types, 3);
+}
+
 bool AgentView::HandleSelection(RedactorWindow &window, SDL_Event &event)
 {
   switch (event.type) {
@@ -976,7 +1005,8 @@ bool AgentView::HandleSelection(RedactorWindow &window, SDL_Event &event)
   case SDL_EVENT_KEY_DOWN:
     if (event.key.key == SDLK_C && (event.key.mod & SDL_KMOD_CTRL) && !this->prompt_input.focused &&
         !this->text_selection.empty()) {
-      SDL_SetClipboardText(this->markdown.SelectedText(this->selection_key, this->text_selection).c_str());
+      _CopyRich(this->markdown.SelectedText(this->selection_key, this->text_selection),
+                this->markdown.SelectedHtml(this->selection_key, this->text_selection));
       return true;
     }
     return false;
