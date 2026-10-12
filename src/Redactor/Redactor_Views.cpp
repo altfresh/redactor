@@ -2696,6 +2696,152 @@ void PutSymbolPicker(RedactorWindow &window, UiBuilder &ui)
   }
 }
 
+// Insert Color: a row of hues, the shades of the picked one, its preview and
+// hex, and Insert/Cancel. Enter inserts; Escape or a click outside closes.
+void PutColorPicker(RedactorWindow &window, UiBuilder &ui)
+{
+  auto &picker = window.color_picker;
+  if (!picker.open) return;
+
+  // The hex shows the color, unless it's being typed.
+  if (!picker.hex.focused) {
+    picker.hex.buf = RgbaToHex(picker.color);
+    picker.hex_invalid = false;
+  }
+
+  bool insert = picker.execute;
+  picker.execute = false;
+  bool cancel = false;
+  bool any_hovered = false;
+
+  ActionMenu menu(ui, 320.0f, 380.0f);
+  if (!menu.open) {
+    picker.open = false;
+    picker.hex.focused = false;
+    return;
+  }
+  UiIdScope scope(ui, "color_picker");
+
+  // Takes the color as the one picked, and shows it in the hex.
+  auto pick = [&](HsvColor hsv) {
+    picker.hsv = hsv;
+    picker.color = HsvToRgba(hsv);
+    picker.hex.buf = RgbaToHex(picker.color);
+    picker.hex.focused = false;
+    picker.hex_invalid = false;
+  };
+
+  // A swatch of the grids: true when it's clicked this frame.
+  auto swatch = [&](IZ id, Rgba rgba, bool selected) -> bool {
+    ui.BeginRow();
+    ui.SetID(id);
+    ui.SetPointerCursor();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.SetBorder(ExactColor{selected ? 0xFFFFFFFF : rgba});
+    ui.SetColor(ExactColor{rgba});
+    if (ui.IsHovered()) any_hovered = true;
+    bool clicked = ui.IsClicked();
+    ui.End();
+    return clicked;
+  };
+
+  // A button of the bottom row: true when it's clicked this frame.
+  auto button = [&](std::string_view id, const char *label, Rgba fill, Rgba hover) -> bool {
+    ui.BeginRow();
+    ui.SetID(id);
+    ui.SetPointerCursor();
+    ui.SetPadding(6, 4);
+    ui.SetAlign(0.5, 0.5);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    bool hovered = ui.IsHovered();
+    if (hovered) any_hovered = true;
+    ui.SetColor(hovered ? hover : fill);
+    bool clicked = ui.IsClicked();
+    ui.MediaText("font.ui", label, 0xFFFFFFFF);
+    ui.End();
+    return clicked;
+  };
+
+  ui.BeginRow();
+  ui.SetPadding(10, 8);
+  ui.SetDims(ui.DimProp(1), ui.DimAuto());
+  ui.MediaText("font.ui", "Insert Color", 0xFFFFFFFF);
+  ui.End();
+
+  // Hues, left to right.
+  IZ sel_hue = std::clamp((IZ)std::lround(picker.hsv.h / (360.0f / COLOR_PICKER_HUES) - 0.5f), (IZ)0, (IZ)COLOR_PICKER_HUES - 1);
+  ui.BeginRow();
+  ui.SetPadding(10, 2);
+  ui.SetDims(ui.DimProp(1), ui.DimPx(22));
+  for (IZ i = 0; i < COLOR_PICKER_HUES; i++) {
+    HsvColor hue = {(i + 0.5f) * 360.0f / COLOR_PICKER_HUES, 1, 1};
+    if (swatch(1000 + i, HsvToRgba(hue), i == sel_hue)) {
+      pick(HsvColor{hue.h, picker.hsv.s, picker.hsv.v});
+    }
+  }
+  ui.End();
+
+  // Shades of that hue: saturation left to right, value top to bottom.
+  IZ sel_col = std::clamp((IZ)std::lround(picker.hsv.s * COLOR_PICKER_SHADE_COLS - 0.5f), (IZ)0, (IZ)COLOR_PICKER_SHADE_COLS - 1);
+  IZ sel_row = std::clamp((IZ)std::lround((1 - picker.hsv.v) * COLOR_PICKER_SHADE_ROWS - 0.5f), (IZ)0, (IZ)COLOR_PICKER_SHADE_ROWS - 1);
+  ui.BeginColumn();
+  ui.SetPadding(10, 2);
+  ui.SetDims(ui.DimProp(1), ui.DimPx(180));
+  for (IZ row = 0; row < COLOR_PICKER_SHADE_ROWS; row++) {
+    ui.BeginRow();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    for (IZ col = 0; col < COLOR_PICKER_SHADE_COLS; col++) {
+      HsvColor shade = {picker.hsv.h, (col + 0.5f) / COLOR_PICKER_SHADE_COLS, 1 - (row + 0.5f) / COLOR_PICKER_SHADE_ROWS};
+      if (swatch(row * COLOR_PICKER_SHADE_COLS + col, HsvToRgba(shade), col == sel_col && row == sel_row)) {
+        pick(shade);
+      }
+    }
+    ui.End();
+  }
+  ui.End();
+
+  // The picked color, and its hex, which can be typed.
+  ui.BeginRow();
+  ui.SetPadding(10, 6);
+  ui.SetDims(ui.DimProp(1), ui.DimAuto());
+  ui.BeginRow();
+  ui.SetID("preview");
+  ui.SetDims(ui.DimPx(36), ui.DimPx(36));
+  ui.SetBorder(ExactColor{0x888888FF});
+  ui.SetColor(ExactColor{picker.color});
+  ui.End();
+  ui.InsertGap(10, 0);
+  picker.hex.Render(ui, "#RRGGBB", true);
+  ui.End();
+
+  if (picker.hex_invalid) {
+    ui.BeginRow();
+    ui.SetID("hex_invalid");
+    ui.SetPadding(10, 2);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.MediaText("font.ui", "Type a color as #RRGGBB", 0xE0AF68FF);
+    ui.End();
+  }
+
+  ui.BeginRow();
+  ui.SetPadding(10, 8);
+  ui.SetDims(ui.DimProp(1), ui.DimAuto());
+  cancel = button("cancel", "Cancel (Esc)", 0x333333FF, 0x555555FF);
+  ui.InsertGap(8, 0);
+  if (button("insert", "Insert (Enter)", 0x1B5E20FF, 0x2E7D32FF)) insert = true;
+  ui.End();
+
+  picker.hovered = any_hovered;
+  if (cancel) {
+    picker.open = false;
+    picker.hex.focused = false;
+  } else if (insert) {
+    if (auto *editor = window.GetEditor()) editor->Insert(RgbaToHex(picker.color));
+    picker.open = false;
+    picker.hex.focused = false;
+  }
+}
+
 void PutLspModals(RedactorWindow &window, UiBuilder &ui)
 {
   if (window.lsp_rename.open) {

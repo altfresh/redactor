@@ -17,6 +17,7 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui);
 void PutActionMenu(RedactorWindow &window, UiBuilder &ui);
 void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui);
 void PutSymbolPicker(RedactorWindow &window, UiBuilder &ui);
+void PutColorPicker(RedactorWindow &window, UiBuilder &ui);
 void PutLspModals(RedactorWindow &window, UiBuilder &ui);
 void PutAiEditModal(RedactorWindow &window, UiBuilder &ui);
 void PutPluginModal(RedactorWindow &window, UiBuilder &ui);

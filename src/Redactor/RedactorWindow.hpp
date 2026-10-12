@@ -6,6 +6,7 @@
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Redactor/AgentView.hpp"
+#include "Redactor/ColorPicker.hpp"
 #include "Redactor/DockTree.hpp"
 #include "Redactor/FileTree.hpp"
 #include "Basics/FileWatcher.hpp"
@@ -166,6 +167,19 @@ struct RedactorWindow
     // Frame, like Go to Definition, not halfway through drawing.
     std::optional<LspSymbol> pending_jump;
   } symbol_picker;
+
+  // Insert Color: grids of hues and shades to pick from, and the picked
+  // color's hex, which can be typed too. Enter or Insert puts it in the
+  // editor at the cursor.
+  struct ColorPickerState {
+    bool open = false;
+    bool hovered = false;
+    bool execute = false;      // Enter: insert, as the Insert button does
+    Rgba color = 0x3B82F6FF;   // what gets inserted
+    HsvColor hsv;              // where it sits in the grids
+    TextInput hex;
+    bool hex_invalid = false;  // the typed text isn't a color; `color` is the last one that was
+  } color_picker;
 
   // What was right-clicked decides the menu; anywhere else (minimap, title
   // bar, status bar, terminal...) gets none.
@@ -410,6 +424,7 @@ struct RedactorWindow
   void ApplyWorkspaceEdit(const LspWorkspaceEdit &ws_edit);
   void ApplyCodeAction(const LspCodeAction &action);
   void OpenSymbolPicker(bool workspace);
+  void OpenColorPicker();
   void UpdateSymbolPicker();
   void GoToSymbol(const LspSymbol &symbol);
 
@@ -434,6 +449,7 @@ struct RedactorWindow
   bool HandleActionMenuEvent(SDL_Event &event);
   bool HandleFileSwitcherEvent(SDL_Event &event);
   bool HandleSymbolPickerEvent(SDL_Event &event);
+  bool HandleColorPickerEvent(SDL_Event &event);
   bool HandleFilePickerEvent(SDL_Event &event);
   bool HandlePopupEvent(SDL_Event &event);
   bool IsPopupOpen() const;

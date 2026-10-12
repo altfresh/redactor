@@ -932,7 +932,7 @@ static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
   if (elapsed < RedactorWindow::TooltipState::DELAY_MS) return;
 
   // Suppress during modals
-  if (window.action_menu.open || window.file_switcher.open || window.symbol_picker.open ||
+  if (window.action_menu.open || window.file_switcher.open || window.symbol_picker.open || window.color_picker.open ||
       window.context_menu.open || window.tab_drag.dragging) return;
 
   // Render floating tooltip near cursor
@@ -1800,7 +1800,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         dock_hit = {};
       }
 
-      if (wants_pointer || on_fold_chevron || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered) || (this->symbol_picker.open && this->symbol_picker.hovered)) {
+      if (wants_pointer || on_fold_chevron || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered) || (this->symbol_picker.open && this->symbol_picker.hovered) || (this->color_picker.open && this->color_picker.hovered)) {
         SDL_SetCursor(this->cursor_pointer);
       } else if (dock_hit) {
         SDL_SetCursor(dock_hit->direction == DockSplitDirection::HORIZONTAL ? this->cursor_ew_resize : this->cursor_ns_resize);
@@ -2115,6 +2115,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
   if (HandleFileSwitcherEvent(event)) return SDL_APP_CONTINUE;
   if (HandleSymbolPickerEvent(event)) return SDL_APP_CONTINUE;
+  if (HandleColorPickerEvent(event)) return SDL_APP_CONTINUE;
 
   if (HandleFileRenameEvent(event)) return SDL_APP_CONTINUE;
 
@@ -2704,6 +2705,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     PutActionMenu(*this, ui);
     PutFileSwitcher(*this, ui);
     PutSymbolPicker(*this, ui);
+    PutColorPicker(*this, ui);
     PutLspModals(*this, ui);
     PutAiEditModal(*this, ui);
     PutPluginModal(*this, ui);
@@ -3002,7 +3004,7 @@ bool RedactorWindow::KeybindingsFilterHasKeys()
 
 bool RedactorWindow::TextFieldHasKeys()
 {
-  return this->KeybindingsFilterHasKeys() || this->FontFilterHasKeys() || this->IsPopupOpen() || this->action_menu.open || this->file_switcher.open || this->symbol_picker.open ||
+  return this->KeybindingsFilterHasKeys() || this->FontFilterHasKeys() || this->IsPopupOpen() || this->action_menu.open || this->file_switcher.open || this->symbol_picker.open || this->color_picker.open ||
          this->file_picker.mode != FilePickerMode::NONE || this->file_ops.rename_open || this->file_ops.create_open ||
          this->lsp_rename.open || (this->ai_edit.open && this->ai_edit.input.focused) ||
          (this->search.show && (this->search.buf.focused || this->search.replace_buf.focused)) ||
@@ -3178,6 +3180,53 @@ bool RedactorWindow::HandleSymbolPickerEvent(SDL_Event &event)
         picker.execute = true;
         return true;
       }
+    }
+  }
+  return false;
+}
+
+void RedactorWindow::OpenColorPicker()
+{
+  auto &picker = this->color_picker;
+  this->action_menu.open = false;
+  this->file_switcher.open = false;
+  this->symbol_picker.open = false;
+
+  picker.open = true;
+  picker.execute = false;
+  picker.hex_invalid = false;
+  picker.hsv = RgbaToHsv(picker.color);
+  picker.hex.buf = RgbaToHex(picker.color);
+  picker.hex.cursor = picker.hex.buf.size();
+  picker.hex.sel_start = (size_t)-1;
+  picker.hex.focused = true;
+}
+
+bool RedactorWindow::HandleColorPickerEvent(SDL_Event &event)
+{
+  auto &picker = this->color_picker;
+  if (!picker.open) return false;
+
+  if (picker.hex.HandleEvent(event)) {
+    // Once what's typed is a whole color, the grids move to it.
+    if (auto color = ParseHexColor(picker.hex.buf)) {
+      picker.color = *color;
+      picker.hsv = RgbaToHsv(*color);
+      picker.hex_invalid = false;
+    } else {
+      picker.hex_invalid = true;
+    }
+    return true;
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN) {
+    if (event.key.key == SDLK_ESCAPE) {
+      picker.open = false;
+      picker.hex.focused = false;
+      return true;
+    } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+      picker.execute = true;
+      return true;
     }
   }
   return false;
