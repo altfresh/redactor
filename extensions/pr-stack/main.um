@@ -1,5 +1,7 @@
-// Plans the merge order for a stack of GitHub PRs. The sandbox can't reach
-// GitHub, so the input is pasted into the focused buffer instead:
+// Plans the merge order for a stack of GitHub PRs. With the "github"
+// permission (plugin.toml; Redactor asks the user the first time) the PR list
+// is read through github.um. Without it the sandbox can't reach GitHub, so the
+// input is pasted into the focused buffer instead:
 //
 //   repo owner/name
 //   <number>	<head branch>	<base branch>	<draft: true|false>
@@ -14,6 +16,7 @@
 import (
   "commands.um"
   "editor.um"
+  "github.um"
 )
 
 fn splitLines(s: str): []str {
@@ -65,10 +68,10 @@ fn joinWith(items: []str, sep: str): str {
   return result
 }
 
-fn planMerge*() {
+fn buildPlan(input: str) {
   repo := ""
   var numbers, heads, bases, drafts: []str
-  lines := splitLines(editor::getText())
+  lines := splitLines(input)
   for i := 0; i < len(lines); i++ {
     line := trimSpace(lines[i])
     if line == "" {
@@ -141,4 +144,24 @@ fn planMerge*() {
   }
 
   editor::newBuffer(text)
+}
+
+// The command. Reads from GitHub when allowed (the answer arrives in
+// onGithubResult), otherwise from the pasted text in the focused buffer.
+fn planMerge*() {
+  if github::permitted() && github::listPulls(1) {
+    commands::notifyInfo("PR Stack", "Reading pull requests from GitHub...")
+    return
+  }
+  buildPlan(editor::getText())
+}
+
+fn onGithubResult*(kind: str, reqId: int, payload: str) {
+  if kind == "pulls" {
+    buildPlan(payload)
+  } else if kind == "denied" {
+    commands::notifyWarning("PR Stack", "GitHub access was refused: paste the PR list into a buffer and run the command again")
+  } else {
+    commands::notifyError("PR Stack", payload)
+  }
 }
