@@ -33,13 +33,22 @@ struct MarkdownPreview
   auto ScrollToSourceLine(int line) -> void { this->pending_line = line; }
 
 private:
+  // A link's text as drawn, for clicks: the MdDoc::links index it goes to.
+  struct LinkBox
+  {
+    Rect rect;
+    int link;
+  };
+
   U64 revision = 0; // the buffer revision the layout is for
   F32 width = -1;   // the text width the layout is for
   MdDoc doc;
   std::vector<MdLine> lines;
   MdStack stack;    // where each line sits, from the top of the document
   int pending_line = -1;
+  std::vector<LinkBox> link_boxes; // the links drawn by the last Draw
 
   auto Layout(Editor &editor, ResourcePack &res, F32 width) -> void;
+  auto ScrollToBlock(int block) -> void;
   auto Contains(Vector2f point) const -> bool;
 };

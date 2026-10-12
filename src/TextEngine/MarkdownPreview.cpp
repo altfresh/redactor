@@ -37,6 +37,17 @@ static Rgba _PvRunColor(const MdLine &line, const MdSegment &seg)
   return Th(0xDDDDDDFF);
 }
 
+auto MarkdownPreview::ScrollToBlock(int block) -> void
+{
+  this->scroll = 0;
+  for (size_t l = 0; block >= 0 && l < this->lines.size(); l++) {
+    if (this->lines[l].block == block) {
+      this->scroll = this->stack.tops[l];
+      break;
+    }
+  }
+}
+
 auto MarkdownPreview::SourceLineAtTop() const -> int
 {
   if (this->lines.empty()) return -1;
@@ -99,15 +110,11 @@ auto MarkdownPreview::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourceP
       int at = this->doc.blocks[b].source_line;
       if (at >= 0 && at <= this->pending_line) block = (int)b;
     }
-    this->scroll = 0;
-    for (size_t l = 0; block >= 0 && l < this->lines.size(); l++) {
-      if (this->lines[l].block == block) {
-        this->scroll = this->stack.tops[l];
-        break;
-      }
-    }
+    this->ScrollToBlock(block);
     this->pending_line = -1;
   }
+
+  this->link_boxes.clear();
 
   F32 content_h = this->stack.total + 2 * PAD;
   this->scroll = std::clamp(this->scroll, 0.0f, std::max(0.0f, content_h - view.h));
@@ -152,9 +159,11 @@ auto MarkdownPreview::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourceP
 
     for (const MdSegment &seg : line.segments) {
       F32 x = left + seg.x;
-      if ((seg.style & MD_CODE) && line.kind != MdLineKind::CODE) {
+      bool code_span = (seg.style & MD_CODE) && line.kind != MdLineKind::CODE;
+      if (code_span || seg.link >= 0) {
         F32 w = GetTextSize(res, MdFontId(seg.style), seg.text).x;
-        gfx.AddRect(Th(0x262626FF), {x, y, w, height});
+        if (code_span) gfx.AddRect(Th(0x262626FF), {x, y, w, height});
+        if (seg.link >= 0) this->link_boxes.push_back({{x, y, w, height}, seg.link});
       }
       F32 drop = line_ascent - _PvAscent(res, seg.style);
       gfx.AddText(MdFontId(seg.style), seg.text, _PvRunColor(line, seg), {x, y + drop, 0, 0});
@@ -174,10 +183,27 @@ auto MarkdownPreview::Event(Editor &editor, SDL_Event &event) -> bool
     this->scroll -= wy * WHEEL_STEP;
     return true;
   }
-  case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    if (!this->Contains({event.button.x, event.button.y})) return false;
+  case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+    Vector2f at = {event.button.x, event.button.y};
+    if (!this->Contains(at)) return false;
     editor.is_focused = true; // as a click in the text view does
+    if (event.button.button != SDL_BUTTON_LEFT) return true;
+    for (const LinkBox &box : this->link_boxes) {
+      if (at.x < box.rect.x || at.x >= box.rect.x + box.rect.w || at.y < box.rect.y || at.y >= box.rect.y + box.rect.h) {
+        continue;
+      }
+      const std::string &target = this->doc.links[box.link];
+      if (target.size() > 1 && target[0] == '#') {
+        // A heading in this document: scroll to it. The editor's window opens anything else.
+        int block = MdFindHeading(this->doc, std::string_view(target).substr(1));
+        if (block >= 0) this->ScrollToBlock(block);
+      } else {
+        editor.preview_link_requested = target;
+      }
+      break;
+    }
     return true;
+  }
   case SDL_EVENT_TEXT_INPUT:
     // Read-only: typing goes nowhere, and the text behind the view stays as it is.
     return editor.is_focused;

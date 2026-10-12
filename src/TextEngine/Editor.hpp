@@ -59,6 +59,7 @@ struct Editor
   // The rendered markdown, read-only, shown in place of the text.
   bool show_preview=false;
   MarkdownPreview preview;
+  std::string preview_link_requested; // a link clicked in the preview: the window opens it
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;

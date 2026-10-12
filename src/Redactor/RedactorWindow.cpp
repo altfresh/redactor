@@ -2472,6 +2472,16 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         ed->open_file_requested.clear();
         TryOpenFile(*this, path);
       }
+      if (!ed->preview_link_requested.empty()) {
+        std::string link = ed->preview_link_requested;
+        ed->preview_link_requested.clear();
+        // Relative links are the file's own: from the folder it's in.
+        std::vector<std::string> bases;
+        if (ed->file_target.is_file) {
+          bases.push_back(std::filesystem::path(ed->file_target.filename).parent_path().string());
+        }
+        MarkdownView::OpenLink(*this, link, bases);
+      }
     }
   }
 
