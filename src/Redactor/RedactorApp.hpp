@@ -11,6 +11,7 @@
 #include "Redactor/ClaudeBridge.hpp"
 #include "Redactor/CommandRegistry.hpp"
 #include "Redactor/Config.hpp"
+#include "Redactor/SessionStorage.hpp"
 #include "Redactor/CrashRecovery.hpp"
 #include "Redactor/EditorController.hpp"
 #include "Redactor/LlmService.hpp"
@@ -58,6 +59,7 @@ struct RedactorApp
   DapService dap;
   HighlightScopes hl;
   CrashRecovery crash_recovery;
+  Sessions::SessionStorage session_storage;
 
   // Window management
   std::vector<Box<RedactorWindow>> windows;

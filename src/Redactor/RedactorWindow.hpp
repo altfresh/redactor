@@ -21,6 +21,7 @@
 #include "Redactor/PrView.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "Redactor/SqliteView.hpp"
+#include "Redactor/SessionStorage.hpp"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
@@ -488,3 +489,5 @@ void CloseEditorEverywhere(RedactorApp &app, Editor *editor);
 // Closes review tabs whose review was saved or rejected (once per frame).
 void CloseFinishedReviews(RedactorApp &app);
 void TryOpenNewBuffer(RedactorWindow &window, std::string_view initial_content);
+Sessions::SessionData CaptureSession(RedactorWindow &window, const std::string &name = "");
+bool RestoreSession(RedactorWindow &window, const Sessions::SessionData &session);

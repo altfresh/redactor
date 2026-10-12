@@ -320,6 +320,7 @@ static void FlushOpenFileQueue(RedactorWindow &window)
       window.file_tree = FileTree(std::string(fname), window.app->config.editor.file_exclude);
       WatchFileTree(window);
       window.app->crash_recovery.Init(std::string(fname));
+      window.app->session_storage.Init(std::string(fname));
       window.app->editor_controller.crash_recovery = &window.app->crash_recovery;
       window.app->dap.cpp_debug_target = window.app->crash_recovery.GetSessionState("dap.cpp_target").value_or("");
       window.dap_target_input.buf = window.app->dap.cpp_debug_target;
@@ -3745,5 +3746,212 @@ bool RedactorWindow::ZoomOutTarget(std::string_view target)
 bool RedactorWindow::ZoomResetTarget(std::string_view target)
 {
   return this->SetTargetZoom(target, 1.0f);
+}
+
+static void RecursiveCaptureDockNode(const DockNode *node, Sessions::DockNodeState &out_node,
+                                     const std::unordered_map<int, int> &editor_idx_map) {
+  if (!node) return;
+  out_node.id = node->id;
+  out_node.split = node->split;
+  out_node.ratio = node->ratio;
+  out_node.active_tab_index = node->active_tab_index;
+
+  for (int old_idx : node->tabs) {
+    auto it = editor_idx_map.find(old_idx);
+    if (it != editor_idx_map.end()) {
+      out_node.tabs.push_back(it->second);
+    }
+  }
+
+  if (node->first) {
+    Sessions::DockNodeState child1;
+    RecursiveCaptureDockNode(node->first.get(), child1, editor_idx_map);
+    out_node.children.push_back(std::move(child1));
+  }
+  if (node->second) {
+    Sessions::DockNodeState child2;
+    RecursiveCaptureDockNode(node->second.get(), child2, editor_idx_map);
+    out_node.children.push_back(std::move(child2));
+  }
+}
+
+static Box<DockNode> RecursiveRestoreDockNode(const Sessions::DockNodeState &state,
+                                              const std::vector<int> &new_editor_indices,
+                                              uint64_t &max_id) {
+  auto node = Box<DockNode>::Make();
+  node->id = state.id;
+  if (node->id > max_id) max_id = node->id;
+  node->split = state.split;
+  node->ratio = state.ratio;
+  node->active_tab_index = state.active_tab_index;
+
+  for (int saved_ed_idx : state.tabs) {
+    if (saved_ed_idx >= 0 && saved_ed_idx < (int)new_editor_indices.size()) {
+      int actual_idx = new_editor_indices[saved_ed_idx];
+      if (actual_idx >= 0) {
+        node->tabs.push_back(actual_idx);
+      }
+    }
+  }
+
+  if (!node->tabs.empty()) {
+    if (node->active_tab_index >= node->tabs.size()) {
+      node->active_tab_index = 0;
+    }
+    node->editor_index = node->tabs[node->active_tab_index];
+  } else {
+    node->editor_index = -1;
+  }
+
+  if (state.children.size() >= 1) {
+    node->first = RecursiveRestoreDockNode(state.children[0], new_editor_indices, max_id);
+  }
+  if (state.children.size() >= 2) {
+    node->second = RecursiveRestoreDockNode(state.children[1], new_editor_indices, max_id);
+  }
+
+  return node;
+}
+
+Sessions::SessionData CaptureSession(RedactorWindow &window, const std::string &name)
+{
+  Sessions::SessionData data;
+  auto now = std::chrono::duration_cast<std::chrono::seconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count();
+  data.id = "session-" + std::to_string(now);
+  data.created_at = now;
+  data.updated_at = now;
+
+  data.workspace_path = GetProjectRoot(window);
+  data.name = name.empty() ? ("Session " + std::to_string(now)) : name;
+
+  // Window layout
+  data.show_sidebar = window.layout.show_sidebar;
+  data.show_sidebar_panel = window.layout.show_sidebar_panel;
+  data.show_term = window.layout.show_term;
+  data.sidebar_width = window.layout.sidebar_width;
+  data.terminal_height = window.layout.terminal_height;
+  data.sidebar_view = window.sidebar_view;
+
+  // Zoom
+  data.font_scale = window.font_scale;
+  data.terminal_font_scale = window.terminal_font_scale;
+  data.sidebar_zoom = window.sidebar_zoom;
+
+  // Terminals
+  data.active_terminal_idx = window.active_terminal_idx;
+  for (const auto &term_box : window.terminals) {
+    if (term_box) {
+      Sessions::TerminalState ts;
+      ts.title = term_box->title;
+      ts.cwd = data.workspace_path;
+      data.terminals.push_back(std::move(ts));
+    }
+  }
+
+  // Editors
+  std::unordered_map<int, int> old_to_new_idx;
+  int new_idx = 0;
+  for (int i = 0; i < (int)window.app->editor_controller.editors.size(); i++) {
+    auto &ed = window.app->editor_controller.editors[i];
+    if (ed && ed->file_target.is_file && !ed->file_target.filename.empty() && !ed->IsSpecialTab()) {
+      Sessions::EditorState es;
+      es.filepath = ed->file_target.filename;
+      es.cursor_line = ed->cursor_a.line;
+      es.cursor_col = ed->cursor_a.column;
+      es.scroll_y = ed->target_scroll;
+      es.scroll_x = ed->target_scroll_x;
+      es.is_table_view = (bool)ed->table_view;
+      es.is_preview = ed->show_preview;
+      data.editors.push_back(std::move(es));
+      old_to_new_idx[i] = new_idx++;
+    }
+  }
+
+  // Dock Tree
+  if (window.dock.root) {
+    RecursiveCaptureDockNode(window.dock.root.get(), data.dock_root, old_to_new_idx);
+  }
+  data.active_leaf_id = window.dock.active_leaf_id;
+
+  return data;
+}
+
+bool RestoreSession(RedactorWindow &window, const Sessions::SessionData &session)
+{
+  // 1. Layout & zoom
+  window.layout.show_sidebar = session.show_sidebar;
+  window.layout.show_sidebar_panel = session.show_sidebar_panel;
+  window.layout.show_term = session.show_term;
+  window.layout.sidebar_width = session.sidebar_width;
+  window.layout.terminal_height = session.terminal_height;
+  window.sidebar_view = session.sidebar_view;
+
+  window.font_scale = session.font_scale;
+  window.terminal_font_scale = session.terminal_font_scale;
+  window.sidebar_zoom = session.sidebar_zoom;
+
+  // 2. Open editors
+  std::vector<int> new_editor_indices;
+  for (const auto &es : session.editors) {
+    int ed_index = -1;
+    for (int i = 0; i < (int)window.app->editor_controller.editors.size(); i++) {
+      auto &ed = window.app->editor_controller.editors[i];
+      if (ed && ed->file_target.filename == es.filepath) {
+        ed_index = i;
+        break;
+      }
+    }
+
+    if (ed_index == -1 && !es.filepath.empty()) {
+      size_t count_before = window.app->editor_controller.editors.size();
+      window.app->editor_controller.OpenPath(*window.app->lsp_service, window.app->hl, es.filepath);
+      size_t count_after = window.app->editor_controller.editors.size();
+      if (count_after > count_before) {
+        ed_index = (int)(count_after - 1);
+      }
+    }
+
+    if (ed_index >= 0 && ed_index < (int)window.app->editor_controller.editors.size()) {
+      auto &ed = window.app->editor_controller.editors[ed_index];
+      if (ed) {
+        ed->cursor_a.line = es.cursor_line;
+        ed->cursor_a.column = es.cursor_col;
+        ed->cursor_b = ed->cursor_a;
+        ed->target_scroll = es.scroll_y;
+        ed->target_scroll_x = es.scroll_x;
+        ed->show_preview = es.is_preview;
+      }
+    }
+
+    new_editor_indices.push_back(ed_index);
+  }
+
+  // 3. Rebuild DockTree
+  uint64_t max_id = 1;
+  if (!session.dock_root.children.empty() || !session.dock_root.tabs.empty()) {
+    window.dock.root = RecursiveRestoreDockNode(session.dock_root, new_editor_indices, max_id);
+    window.dock.next_id = max_id + 1;
+    window.dock.active_leaf_id = session.active_leaf_id;
+  } else if (!new_editor_indices.empty()) {
+    window.dock = DockTree();
+    for (int idx : new_editor_indices) {
+      if (idx >= 0) {
+        window.dock.AddTab(window.dock.root->id, idx);
+      }
+    }
+  }
+
+  // 4. Terminals
+  if (!session.terminals.empty() && window.terminals.empty()) {
+    for (const auto &ts : session.terminals) {
+      window.CreateTerminal(ts.cwd);
+    }
+    if (session.active_terminal_idx < window.terminals.size()) {
+      window.active_terminal_idx = session.active_terminal_idx;
+    }
+  }
+
+  return true;
 }
 

@@ -220,6 +220,11 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       if (Button(ui, "Open Folder...")) {
         OpenFolderDialog(window);
       }
+      ui.InsertGap(0, 4);
+      if (Button(ui, "Save Session")) {
+        auto captured = CaptureSession(window);
+        window.app->session_storage.SaveSession(captured);
+      }
 
       ui.InsertGap(0, 16);
       ui.MediaText(sfont, "Recent Files", home_heading);

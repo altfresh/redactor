@@ -52,7 +52,55 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
           }
         }
       }
+      ui.InsertGap(10, 0);
+      if (Button(ui, "Save Session")) {
+        auto captured = CaptureSession(window);
+        window.app->session_storage.SaveSession(captured);
+      }
     ui.End();
+
+    ui.InsertGap(0, 30);
+    ui.MediaText("font.ui", "Recent Sessions", ExactColor{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color});
+    ui.InsertGap(0, 10);
+
+    std::string ws_path = "";
+    if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
+      ws_path = window.file_tree->GetRoot()->path.string();
+    }
+    auto sessions = window.app->session_storage.ListSessions(ws_path, 10);
+    if (sessions.empty() && !ws_path.empty()) {
+      // Also check global / unconstrained sessions if none match exactly
+      sessions = window.app->session_storage.ListSessions("", 10);
+    }
+
+    if (sessions.empty()) {
+      ui.MediaText("font.ui", "No saved sessions.", 0xAAAAAAFF);
+    } else {
+      for (size_t s_idx = 0; s_idx < sessions.size(); s_idx++) {
+        const auto &s = sessions[s_idx];
+        ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("session_item_%zu", s_idx));
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+          ui.SetPadding(6, 4);
+
+          std::string label = s.name;
+          if (s.tab_count > 0) {
+            label += " (" + std::to_string(s.tab_count) + " tabs)";
+          }
+          if (Button(ui, label.c_str())) {
+            auto loaded = window.app->session_storage.LoadSession(s.id);
+            if (loaded.has_value()) {
+              RestoreSession(window, *loaded);
+            }
+          }
+          ui.InsertGap(10, 0);
+          if (Button(ui, "Delete")) {
+            window.app->session_storage.DeleteSession(s.id);
+          }
+        ui.End();
+        ui.InsertGap(0, 4);
+      }
+    }
 
     ui.InsertGap(0, 30);
     ui.MediaText("font.ui", "Recent Files", ExactColor{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color});
@@ -82,3 +130,4 @@ void HomeView::Draw(RedactorWindow &window, UiBuilder &ui) {
     }
   ui.End();
 }
+
