@@ -1,4 +1,5 @@
 #include "UmkaHostApi.hpp"
+#include "Notify.hpp"
 #include "Doctor/Doctor.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "GithubHost.hpp"
@@ -20,16 +21,19 @@ void Umka_Log(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 void Umka_NotifyInfo(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   Doctor::LogInfo("[UmkaPlugin] %s: %s", ParamStr(params, 0), ParamStr(params, 1));
+  ExtNotify::Send(ExtNotify::Level::INFO, ParamStr(params, 0), ParamStr(params, 1));
 }
 
 void Umka_NotifyWarning(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   Doctor::LogWarning("[UmkaPlugin] %s: %s", ParamStr(params, 0), ParamStr(params, 1));
+  ExtNotify::Send(ExtNotify::Level::WARN, ParamStr(params, 0), ParamStr(params, 1));
 }
 
 void Umka_NotifyError(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
   Doctor::LogError("[UmkaPlugin] %s: %s", ParamStr(params, 0), ParamStr(params, 1));
+  ExtNotify::Send(ExtNotify::Level::FAILED, ParamStr(params, 0), ParamStr(params, 1));
 }
 
 // Set by UmkaHostApi::SetActiveEditor, read/called by the editor.*

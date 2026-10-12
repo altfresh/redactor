@@ -1,4 +1,5 @@
 #include "Redactor/RedactorApp.hpp"
+#include "Ext/Notify.hpp"
 #include "Basics/Paths.hpp"
 #include "Redactor/RedactorWindow.hpp"
 #include "Doctor/Doctor.hpp"
@@ -98,6 +99,20 @@ RedactorApp::RedactorApp(std::span<char*> args)
     bool applied = this->editor_controller.ApplyWorkspaceEdit(edit);
     this->FilesChanged();
     return applied;
+  };
+
+  // Plugins' notifyInfo/Warning/Error show as toasts in the window with the
+  // keyboard focus (else the first).
+  ExtNotify::GetHook() = [this](ExtNotify::Level level, const std::string &title, const std::string &message) {
+    if (this->windows.empty()) return;
+    RedactorWindow *target = this->windows[0].get();
+    SDL_Window *focused = SDL_GetKeyboardFocus();
+    for (auto &win : this->windows) {
+      if (win->sdl_window == focused) target = win.get();
+    }
+    Toast::Level toast_level = level == ExtNotify::Level::FAILED ? Toast::Level::FAILED
+                               : level == ExtNotify::Level::WARN ? Toast::Level::WARN : Toast::Level::INFO;
+    target->ShowToast(title.empty() ? message : message.empty() ? title : title + ": " + message, toast_level);
   };
 
   // Register built-in language extensions

@@ -11,6 +11,9 @@
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/Config.hpp"
 #include "Redactor/Toasts.hpp"
+#include "Ext/Notify.hpp"
+#include "Ext/UmkaRunner.hpp"
+#include "Ext/UmkaHostApi.hpp"
 #include "Redactor/FileIcons.hpp"
 #include "Redactor/FileTree.hpp"
 #include "Basics/FileWatcher.hpp"
@@ -1423,5 +1426,34 @@ void test_toast_queue()
   assert(queue.toasts.size() == ToastQueue::MAX_VISIBLE - 1 && queue.toasts[1].text == "t4");
 }
 
+void test_umka_notifications_reach_the_hook()
+{
+  struct Seen { ExtNotify::Level level; std::string title, message; };
+  std::vector<Seen> seen;
+  ExtNotify::GetHook() = [&](ExtNotify::Level level, const std::string &title, const std::string &message) {
+    seen.push_back({level, title, message});
+  };
+  UmkaRunner runner;
+  std::string script = R"(
+import "commands.um"
+
+fn run*() {
+  commands::notifyInfo("A", "one")
+  commands::notifyWarning("B", "two")
+  commands::notifyError("C", "three")
+}
+)";
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterCommandsModule(runner));
+  assert(runner.Compile());
+  assert(runner.CallEntry("run"));
+  ExtNotify::GetHook() = {};
+  assert(seen.size() == 3);
+  assert(seen[0].level == ExtNotify::Level::INFO && seen[0].title == "A" && seen[0].message == "one");
+  assert(seen[1].level == ExtNotify::Level::WARN && seen[1].title == "B");
+  assert(seen[2].level == ExtNotify::Level::FAILED && seen[2].message == "three");
+}
+
+REGISTER_TEST(test_umka_notifications_reach_the_hook);
 REGISTER_TEST(test_toast_queue);
 REGISTER_TEST(test_rank_paths);
