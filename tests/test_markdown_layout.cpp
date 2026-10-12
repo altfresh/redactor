@@ -127,6 +127,20 @@ void test_markdown_layout()
   assert(lines[4].segments[0].style == MD_PLAIN && lines[4].heading == 0);
 }
 
+void test_markdown_wraps()
+{
+  // A word-wrapped line continues the one before it; a line break in the text
+  // is a wrap too, marked as a hard break. A block's first line continues nothing.
+  auto lines = MdLayoutDoc(MdParse("aaa bbb ccc ddd"), 100, _MdMeasure); // 10 characters a line
+  assert(lines.size() == 2 && !lines[0].wrapped && lines[1].wrapped && !lines[1].hard_break);
+
+  lines = MdLayoutDoc(MdParse("one  \ntwo"), 200, _MdMeasure);
+  assert(lines.size() == 2 && lines[1].wrapped && lines[1].hard_break);
+
+  lines = MdLayoutDoc(MdParse("para\n\nnext"), 200, _MdMeasure);
+  assert(lines.size() == 2 && !lines[1].wrapped);
+}
+
 void test_markdown_source_lines()
 {
   // A block takes the line of its first text. A tight item's text makes its
@@ -243,4 +257,5 @@ REGISTER_TEST(test_markdown_code_origin);
 REGISTER_TEST(test_markdown_layout);
 REGISTER_TEST(test_markdown_stack);
 REGISTER_TEST(test_markdown_source_lines);
+REGISTER_TEST(test_markdown_wraps);
 REGISTER_TEST(test_markdown_heading_anchors);

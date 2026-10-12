@@ -5,8 +5,12 @@
 #include "Ext/Treesitter.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/TextEngine.hpp"
 #include "UI/Builder.hpp"
+#include "UI/Focus.hpp"
+#include <cmath>
 
 static constexpr Rgba MD_COLOR_DIM     = 0x8A8A8AFF;
 static constexpr Rgba MD_COLOR_TEXT    = 0xDDDDDDFF;
@@ -72,6 +76,58 @@ auto MarkdownView::ElementWidth(UiBuilder &ui, U8 style, std::string_view text) 
   return w;
 }
 
+static constexpr Rgba MD_COLOR_SELECTED = 0x3B5B8CFF;
+
+// A line's text as it's copied: its segments in order, a tab where a table's
+// cell starts, and a space where the layout leaves a gap (a list's bullet from
+// its text). `starts` gets where each segment begins in `text`.
+static void _MdFlatten(const MdLine &line, const MdMeasure &measure, std::string &text, std::vector<size_t> &starts)
+{
+  text.clear();
+  starts.clear();
+  size_t column = 0;
+  const MdSegment *prev = nullptr;
+  for (const MdSegment &seg : line.segments) {
+    if (!line.columns.empty()) {
+      size_t c = 0;
+      while (c + 2 < line.columns.size() && seg.x >= line.columns[c + 1]) c++;
+      if (c > column) {
+        text += '\t';
+        column = c;
+      }
+    } else if (prev && seg.x > prev->x + measure(prev->style, prev->text) + 0.5f) {
+      text += ' ';
+    }
+    starts.push_back(text.size());
+    text += seg.text;
+    prev = &seg;
+  }
+}
+
+// A stretch of a line's text, and whether the selection covers it.
+struct _MdRange
+{
+  size_t from, to;
+  bool selected;
+};
+
+// Splits [a, b) of line `line`'s text where the selection starts and ends.
+static void _MdSplitRange(const MdSelection &sel, int line, size_t a, size_t b, std::vector<_MdRange> &out)
+{
+  if (a >= b) return;
+  if (sel.empty() || line < sel.Start().line || line > sel.End().line) {
+    out.push_back({a, b, false});
+    return;
+  }
+  size_t lo = line == sel.Start().line ? sel.Start().at : 0;
+  size_t hi = line == sel.End().line ? sel.End().at : (size_t)-1;
+  size_t s = Math::Max(a, Math::Min(lo, b));
+  size_t e = Math::Max(a, Math::Min(hi, b));
+  if (s > a) out.push_back({a, s, false});
+  if (e > s) out.push_back({s, e, true});
+  if (b > e) out.push_back({e, b, false});
+}
+
 auto MarkdownView::Layout(RedactorWindow &window, UiBuilder &ui, U64 key, const std::string &text, F32 width,
                           bool dim) -> Cache &
 {
@@ -88,6 +144,13 @@ auto MarkdownView::Layout(RedactorWindow &window, UiBuilder &ui, U64 key, const 
     entry.width = width;
     entry.doc = MdParse(text);
     entry.lines = MdLayoutDoc(entry.doc, width, measure, {});
+    entry.line_text.clear();
+    std::string line_text;
+    std::vector<size_t> starts;
+    for (const MdLine &line : entry.lines) {
+      _MdFlatten(line, measure, line_text, starts);
+      entry.line_text.push_back(line_text);
+    }
     entry.code_colors.assign(entry.doc.blocks.size(), {});
     if (!dim) { // dimmed text stays plain
       for (size_t b = 0; b < entry.doc.blocks.size(); b++) {
@@ -163,6 +226,25 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
   MdLayoutStyle layout_style;
   Rgba color = options.color;
   bool dim = options.dim;
+  const MdSelection none;
+  const MdSelection &sel = options.selectable ? options.selection : none;
+  if (options.selectable) entry.pieces.clear();
+  size_t piece_n = 0; // numbers the pieces' IDs within this reply
+
+  // Opens a piece of line `l`'s text (bytes [from, to) of it) as a row of its
+  // own: it's found by clicks through its ID, and drawn selected if so. True
+  // if it opened one; the caller ends it.
+  auto open_piece = [&](size_t l, size_t from, size_t to, U8 style, bool selected) {
+    if (!options.selectable) return false;
+    ui.BeginRow();
+    ui.SetID(TempStringBuf::Fmt("mdp_%llx_%zu_%zu", (unsigned long long)key, l, piece_n).data);
+    // Not a hover target: a link under it keeps its hover and clicks.
+    ui.SetInteractive(false);
+    entry.pieces.push_back({ui.current->hash, (int)l, from, to, style});
+    piece_n++;
+    if (selected) ui.SetColor(MD_COLOR_SELECTED);
+    return true;
+  };
 
   size_t count = Math::Min(entry.lines.size(), options.max_lines);
   ui.BeginColumn();
@@ -214,7 +296,14 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
             size_t from = line.code_col, to = line.code_col + code.size();
             size_t at = from;
             auto put = [&](size_t a, size_t b, Rgba c) {
-              if (b > a) ui.MediaText(FontFor(MD_CODE), std::string_view(code).substr(a - from, b - a), c);
+              // Offsets in the line's text are the code's, from its start.
+              std::vector<_MdRange> parts;
+              _MdSplitRange(sel, (int)l, a - from, b - from, parts);
+              for (const _MdRange &part : parts) {
+                bool piece = open_piece(l, part.from, part.to, MD_CODE, part.selected);
+                ui.MediaText(FontFor(MD_CODE), std::string_view(code).substr(part.from, part.to - part.from), c);
+                if (piece) ui.End();
+              }
             };
             for (const CodeRun &run : *runs) {
               size_t a = Math::Max((size_t)run.start, at), b = Math::Min((size_t)run.end, to);
@@ -235,9 +324,37 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
           F32 line_ascent = 0;
           for (const MdSegment &seg : line.segments) line_ascent = Math::Max(line_ascent, _MdAscent(ui, seg.style));
 
-          F32 x = 0;
+          // The line's segments as drawn: each split where the selection
+          // starts and ends. `from` is where it starts in the line's text.
+          struct DrawnSeg
+          {
+            MdSegment seg;
+            size_t from;
+            bool selected;
+          };
+          std::vector<DrawnSeg> drawn;
+          std::string flat;
+          std::vector<size_t> starts;
+          MdMeasure measure = [&](U8 style, std::string_view t) { return this->Measure(ui, window.scale, style, t); };
+          _MdFlatten(line, measure, flat, starts);
+          std::vector<_MdRange> parts;
           for (size_t g = 0; g < line.segments.size(); g++) {
             const MdSegment &seg = line.segments[g];
+            size_t s0 = starts[g];
+            parts.clear();
+            _MdSplitRange(sel, (int)l, s0, s0 + seg.text.size(), parts);
+            for (const _MdRange &part : parts) {
+              MdSegment piece = seg;
+              size_t cut = part.from - s0;
+              piece.text = seg.text.substr(cut, part.to - part.from);
+              if (cut > 0) piece.x = seg.x + this->Measure(ui, window.scale, seg.style, std::string_view(seg.text).substr(0, cut));
+              drawn.push_back({piece, part.from, part.selected});
+            }
+          }
+
+          F32 x = 0;
+          for (size_t g = 0; g < drawn.size(); g++) {
+            const MdSegment &seg = drawn[g].seg;
             // x is where the UI builder has got to: elements are as wide as
             // the layout font says, which can fall short of seg.x.
             if (seg.x > x + 0.5f) ui.InsertGap(seg.x - x, 0);
@@ -253,6 +370,7 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
             bool link = seg.link >= 0 && options.on_link;
             F32 drop = line_ascent - _MdAscent(ui, seg.style);
             bool dropped = drop > 0.5f;
+            bool piece = open_piece(l, drawn[g].from, drawn[g].from + seg.text.size(), seg.style, drawn[g].selected);
             if (dropped) {
               ui.BeginColumn();
               ui.InsertGap(0, drop);
@@ -277,6 +395,7 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
               ui.MediaText(FontFor(seg.style), seg.text, seg_color);
             }
             if (dropped) ui.End();
+            if (piece) ui.End();
           }
           if (line.segments.empty()) ui.MediaText("font.ui", " ", color);
         ui.End();
@@ -284,6 +403,90 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
     }
   ui.End();
   return entry.lines.size();
+}
+
+auto MarkdownView::PositionAt(FocusManager &focus, ResourcePack &res, U64 key, Vector2f point, bool nearest)
+  -> std::optional<MdPos>
+{
+  auto it = this->cache.find(key);
+  if (it == this->cache.end()) return std::nullopt;
+  const Cache &entry = it->second;
+  auto inside = [](const Rect &r, Vector2f p) { return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h; };
+
+  // The piece holding the point; else, with `nearest`, the one closest to it
+  // (by rows first, so a drag past the text's end still lands on its line).
+  const Piece *found = nullptr;
+  Rect found_rect = {};
+  for (const Piece &piece : entry.pieces) {
+    FocusElement *elem = focus.Get(piece.hash);
+    if (elem && inside(elem->rect, point)) {
+      found = &piece;
+      found_rect = elem->rect;
+      break;
+    }
+  }
+  if (!found && nearest) {
+    F32 best_dy = 0, best_dx = 0;
+    for (const Piece &piece : entry.pieces) {
+      FocusElement *elem = focus.Get(piece.hash);
+      if (!elem) continue;
+      const Rect &r = elem->rect;
+      F32 dy = point.y < r.y ? r.y - point.y : (point.y > r.y + r.h ? point.y - (r.y + r.h) : 0);
+      F32 dx = point.x < r.x ? r.x - point.x : (point.x > r.x + r.w ? point.x - (r.x + r.w) : 0);
+      if (!found || dy < best_dy || (dy == best_dy && dx < best_dx)) {
+        found = &piece;
+        found_rect = r;
+        best_dy = dy;
+        best_dx = dx;
+      }
+    }
+  }
+  if (!found || found->line < 0 || (size_t)found->line >= entry.line_text.size()) return std::nullopt;
+
+  // The character boundary whose text is nearest the point's x.
+  std::string_view text = std::string_view(entry.line_text[found->line]).substr(found->from, found->to - found->from);
+  F32 rel = point.x - found_rect.x;
+  size_t best = 0;
+  F32 best_gap = std::fabs(rel);
+  for (size_t next = 1; next <= text.size(); next++) {
+    if (next < text.size() && ((U8)text[next] & 0xC0) == 0x80) continue; // inside a character
+    F32 width = GetTextSize(res, FontFor(found->style), text.substr(0, next)).x;
+    F32 gap = std::fabs(width - rel);
+    if (gap < best_gap) {
+      best_gap = gap;
+      best = next;
+    }
+  }
+  return MdPos{found->line, found->from + best};
+}
+
+auto MarkdownView::SelectedText(U64 key, const MdSelection &sel) const -> std::string
+{
+  auto it = this->cache.find(key);
+  if (it == this->cache.end() || sel.empty()) return "";
+  const Cache &entry = it->second;
+  MdPos from = sel.Start(), to = sel.End();
+  std::string out;
+  for (int l = from.line; l <= to.line && l < (int)entry.line_text.size(); l++) {
+    const std::string &text = entry.line_text[l];
+    size_t a = l == from.line ? Math::Min(from.at, text.size()) : 0;
+    size_t b = l == to.line ? Math::Min(to.at, text.size()) : text.size();
+    if (l > from.line) {
+      // A wrap joins the lines it split (the text had a space there, or not);
+      // code wrapped in the panel is one line; anything else is a line break.
+      const MdLine &line = entry.lines[l];
+      const std::string &before = entry.line_text[l - 1];
+      if (line.kind == MdLineKind::CODE && line.code_col > 0) {
+        // no separator
+      } else if (line.wrapped && !line.hard_break && line.kind != MdLineKind::TABLE_ROW) {
+        if (before.empty() || before.back() != ' ') out += ' ';
+      } else {
+        out += '\n';
+      }
+    }
+    if (b > a) out.append(text, a, b - a);
+  }
+  return out;
 }
 
 void MarkdownView::OpenLink(RedactorWindow &window, std::string href, const std::vector<std::string> &bases)

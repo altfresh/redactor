@@ -4,6 +4,7 @@
 // and laid out by UI/Markdown, cached per key (a reply, a popup), with code
 // blocks colored by their language's tree-sitter grammar and links clickable.
 
+#include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
 #include "TextEngine/MdCodeHighlight.hpp"
 #include "UI/Markdown.hpp"
@@ -15,10 +16,42 @@
 
 struct RedactorWindow;
 struct UiBuilder;
+struct FocusManager;
+struct ResourcePack;
+
+// A place in a reply's text: one of its laid-out lines, and a byte offset in
+// that line's text (see MarkdownView::Cache::line_text).
+struct MdPos
+{
+  int line = -1;
+  size_t at = 0;
+
+  bool operator==(const MdPos &o) const { return line == o.line && at == o.at; }
+  bool operator<(const MdPos &o) const { return line != o.line ? line < o.line : at < o.at; }
+};
+
+// The text selected in a reply: from anchor to cursor, in either order.
+struct MdSelection
+{
+  MdPos anchor, cursor; // anchor.line -1: none
+
+  bool empty() const { return anchor.line < 0 || anchor == cursor; }
+  MdPos Start() const { return anchor < cursor ? anchor : cursor; }
+  MdPos End() const { return anchor < cursor ? cursor : anchor; }
+};
 
 struct MarkdownView
 {
   using CodeRun = MdCodeRun;
+  // A piece of a line's text as drawn: bytes [from, to) of it, in `style`.
+  // Recorded by a selectable Put, for clicks on the text.
+  struct Piece
+  {
+    U64 hash;
+    int line;
+    size_t from, to;
+    U8 style;
+  };
   struct Cache
   {
     std::string text;
@@ -28,6 +61,10 @@ struct MarkdownView
     // Syntax colors of code blocks with a language Redactor knows: per block
     // (MdDoc::blocks index; empty for others), per code line, colored byte runs.
     std::vector<std::vector<std::vector<CodeRun>>> code_colors;
+    // Each line's text as it's copied: its segments in order, a tab between
+    // table cells. Offsets in MdPos and Piece refer to these.
+    std::vector<std::string> line_text;
+    std::vector<Piece> pieces; // as last drawn by a selectable Put
   };
   std::unordered_map<U64, Cache> cache;
   // Text widths by style and text: a streaming reply is laid out again on
@@ -43,6 +80,9 @@ struct MarkdownView
     size_t max_lines = (size_t)-1;
     // A link was clicked; null: links aren't clickable.
     std::function<void(const std::string &target)> on_link;
+    // Text can be selected: its pieces are recorded, and `selection` is drawn.
+    bool selectable = false;
+    MdSelection selection;
   };
 
   // Draws `text` wrapped to `width` (layout units). Returns how many lines it
@@ -55,6 +95,13 @@ struct MarkdownView
                     bool dim = false) -> F32;
   // About how tall Put draws it, for placing a popup before it's drawn.
   auto ContentHeight(UiBuilder &ui, U64 key, size_t max_lines = (size_t)-1) -> F32;
+  // The place in `key`'s text under `point` (pixels), as last put: inside one
+  // of its pieces, or with `nearest`, the closest piece's place. None if no
+  // piece is there (or the text isn't selectable).
+  auto PositionAt(FocusManager &focus, ResourcePack &res, U64 key, Vector2f point, bool nearest)
+      -> std::optional<MdPos>;
+  // The text of `key` from `sel`'s start to its end, lines joined by '\n'.
+  auto SelectedText(U64 key, const MdSelection &sel) const -> std::string;
   // How far down `key`'s text (as last put) the heading a "#slug" link
   // names starts (below the gap above it), measured like ContentHeight;
   // none if no heading has it.

@@ -433,6 +433,7 @@ struct MdFlow
   F32 x = 0;
   size_t keep = 0; // segments not to merge into (the marker)
   bool has_text = false;
+  bool next_hard = false; // the next Break is a line break in the text, not a wrap
 
   MdFlow(std::vector<MdLine> &lines_out, const MdMeasure &measure_fn, const MdLine &line_proto, F32 width)
     : out(lines_out), measure(measure_fn), proto(line_proto), line(line_proto), avail(width) {}
@@ -452,6 +453,9 @@ struct MdFlow
     this->line = this->proto;
     this->line.gap_before = 0;
     this->line.segments.clear();
+    this->line.wrapped = true;
+    this->line.hard_break = this->next_hard;
+    this->next_hard = false;
     this->x = this->hang;
     this->keep = 0;
     this->has_text = false;
@@ -493,6 +497,7 @@ struct MdFlow
       size_t i = 0;
       while (i < text.size()) {
         if (text[i] == '\n') {
+          this->next_hard = true;
           this->Break();
           i++;
         } else if (text[i] == ' ') {
