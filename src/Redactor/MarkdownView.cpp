@@ -19,15 +19,7 @@ static constexpr Rgba MD_COLOR_HOVER   = 0x444444FF;
 
 auto MarkdownView::FontFor(U8 style) -> const char *
 {
-  if (style & MD_CODE) return "font.ui.code";
-  switch (style & MD_HEADING_SIZE) {
-  case MD_H1: return "font.ui.h1";
-  case MD_H2: return "font.ui.h2";
-  case MD_H3: return "font.ui.h3";
-  }
-  if (style & MD_BOLD) return "font.ui.bold";
-  if (style & MD_ITALIC) return "font.ui.italic";
-  return "font.ui";
+  return MdFontId(style);
 }
 
 // How far above its baseline `style`'s font reaches: text is drawn from its

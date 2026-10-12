@@ -7,6 +7,7 @@
 #include "TextLayout.cpp"
 #include "DocDetect.cpp"
 #include "TableView.cpp"
+#include "MarkdownPreview.cpp"
 #include "Csv.cpp"
 #include "CsvIndex.cpp"
 #include "CsvEdits.cpp"

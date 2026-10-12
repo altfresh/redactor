@@ -126,6 +126,29 @@ void test_markdown_layout()
   assert(lines[4].segments[0].style == MD_PLAIN && lines[4].heading == 0);
 }
 
+void test_markdown_stack()
+{
+  // Stacked by their heights and gaps: a line's text starts after its gap.
+  // The gaps are those of test_markdown_layout's list: 0, 8, 2.
+  auto lines = MdLayoutDoc(MdParse("para\n\n- one\n- two\n"), 200, _MdMeasure);
+  MdLineHeights heights; // text 16
+  MdStack stack = MdStackLines(lines, heights);
+  assert(stack.tops.size() == 3 && stack.heights.size() == 3);
+  assert(stack.tops[0] == 0 && stack.tops[1] == 16 + 8 && stack.tops[2] == 16 + 8 + 16 + 2);
+  assert(stack.heights[0] == 16 && stack.heights[2] == 16);
+  assert(stack.total == 16 + 8 + 16 + 2 + 16);
+
+  // Headings and code take their own heights.
+  heights.heading[1] = 30;
+  heights.code = 20;
+  lines = MdLayoutDoc(MdParse("# Hi\n\n```\nx\n```"), 200, _MdMeasure);
+  stack = MdStackLines(lines, heights);
+  assert(lines.size() == 2 && lines[0].heading == 1 && lines[1].kind == MdLineKind::CODE);
+  assert(stack.heights[0] == 30 && stack.heights[1] == 20);
+  assert(stack.tops[1] == 30 + lines[1].gap_before);
+  assert(stack.total == 30 + lines[1].gap_before + 20);
+}
+
 void test_markdown_code_origin()
 {
   // Code lines know their block, line and column, wrapped pieces included.
@@ -201,4 +224,5 @@ REGISTER_TEST(test_markdown_parse);
 REGISTER_TEST(test_markdown_fence_language);
 REGISTER_TEST(test_markdown_code_origin);
 REGISTER_TEST(test_markdown_layout);
+REGISTER_TEST(test_markdown_stack);
 REGISTER_TEST(test_markdown_heading_anchors);

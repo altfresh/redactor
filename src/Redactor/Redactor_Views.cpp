@@ -1416,6 +1416,10 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                       window.app->editor_controller.LoadTableSettings(*window.GetEditor());
                     }
                   }
+                  if (window.GetEditor()->is_markdown) {
+                    Editor &md = *window.GetEditor();
+                    if (Button(ui, md.show_preview ? "Source" : "Preview")) md.show_preview = !md.show_preview;
+                  }
                   if (PutIconButton(ui, "img.icons.expand", 21, "expand", false, "Zoom In")) {
                     window.font_scale += 0.1;
                   }
@@ -3130,8 +3134,9 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
           }
         ui.End();
 
-        // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there
-        if (editor && !editor->IsSpecialTab() && !editor->is_table && window.minimap.show) {
+        // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there.
+        // Nor over a rendered markdown view: it maps the source text.
+        if (editor && !editor->IsSpecialTab() && !editor->is_table && !editor->show_preview && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);

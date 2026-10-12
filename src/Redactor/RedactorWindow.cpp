@@ -1150,7 +1150,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       int ei = leaf ? leaf->editor_index : -1;
       auto editor = window.app->editor_controller.GetEditorAt(ei);
       
-      if (editor && !editor->is_table) {
+      if (editor && !editor->is_table && !editor->show_preview) {
         if (leaf == window.dock.GetActiveLeaf()) {
           window.minimap.rect = obj->rect;
         }

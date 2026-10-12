@@ -816,6 +816,11 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
     if (input == MergeView::Input::HANDLED) return true;
   }
 
+  // The preview is read-only: it takes the wheel and the clicks, and no typing.
+  if (this->show_preview) {
+    return this->preview.Event(*this, event);
+  }
+
   // The table handles its own input; keys mustn't edit the hidden text.
   if (this->table_view) {
     return this->table_view->Event(*this, event, resources);
@@ -1917,9 +1922,12 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
   // Bars that aren't drawn mustn't keep their place for the mouse.
-  if (this->table_view || !this->show_vscrollbar) this->vscrollbar.Hide();
-  if (this->table_view || !this->show_hscrollbar) this->hscrollbar.Hide();
-  if (this->table_view) {
+  bool replaces_text = this->table_view || this->show_preview;
+  if (replaces_text || !this->show_vscrollbar) this->vscrollbar.Hide();
+  if (replaces_text || !this->show_hscrollbar) this->hscrollbar.Hide();
+  if (this->show_preview) {
+    this->preview.Draw(*this, this->rect, gfx, resources);
+  } else if (this->table_view) {
     this->table_view->Draw(*this, this->rect, gfx, resources);
   } else {
     this->UpdateGutterDiff();

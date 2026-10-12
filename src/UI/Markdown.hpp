@@ -122,6 +122,28 @@ struct MdLayoutStyle
 auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure,
                  const MdLayoutStyle &style = {}) -> std::vector<MdLine>;
 
+// The font id (see the UI's font resources) a run style is drawn in.
+auto MdFontId(U8 style) -> const char *;
+
+// How tall each kind of line is when drawn.
+struct MdLineHeights
+{
+  F32 text = 16;
+  F32 code = 18;
+  F32 rule = 9;
+  F32 heading[4] = {}; // by level, 1-3 (index 0 unused); other levels are text
+};
+
+// Where each line's text starts when the lines are stacked top to bottom,
+// after its gap above, how tall each line is, and how tall the stack is.
+struct MdStack
+{
+  std::vector<F32> tops;
+  std::vector<F32> heights;
+  F32 total = 0;
+};
+auto MdStackLines(const std::vector<MdLine> &lines, const MdLineHeights &heights) -> MdStack;
+
 // Plain `text` as markdown that reads the same: punctuation escaped, line
 // breaks kept (as hard breaks).
 auto MdEscape(std::string_view text) -> std::string;

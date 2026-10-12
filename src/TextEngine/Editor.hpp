@@ -13,6 +13,7 @@
 #include "Ext/ExtensionRegistry.hpp"
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
+#include "TextEngine/MarkdownPreview.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
@@ -55,6 +56,9 @@ struct Editor
   bool is_table;
   bool is_markdown=false; // set for .md / .markdown files
   std::vector<MdTableBlock> md_tables;
+  // The rendered markdown, read-only, shown in place of the text.
+  bool show_preview=false;
+  MarkdownPreview preview;
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;
