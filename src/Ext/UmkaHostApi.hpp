@@ -29,6 +29,11 @@ bool RegisterCommandsModule(UmkaRunner &runner);
 //   text := editor::getText()
 bool RegisterEditorModule(UmkaRunner &runner);
 
+// Every host module a plugin can import (commands, editor, ui): what a plugin's
+// runner gets, so a new module is added in one place. Call it once per
+// UmkaRunner, after Init() and before Compile().
+bool RegisterAllHostModules(UmkaRunner &runner);
+
 // One text edit: replace [from, to) with new_text. from == to is a pure
 // insert; new_text == "" is a pure removal. Coordinates are clamped to
 // the buffer by the same sanitization Buffer::Insert/Remove already do

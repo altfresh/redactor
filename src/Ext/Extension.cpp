@@ -166,9 +166,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       if (script_content) {
         auto runner = RefCnt<UmkaRunner>::Make();
         if (runner->Init(manifest->main_script, *script_content) &&
-            UmkaHostApi::RegisterCommandsModule(*runner) &&
-            UmkaHostApi::RegisterEditorModule(*runner) &&
-            UmkaHostApi::RegisterUiModule(*runner) &&
+            UmkaHostApi::RegisterAllHostModules(*runner) &&
             runner->Compile()) {
           for (const auto &cmd : manifest->commands) {
             std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
@@ -226,9 +224,7 @@ void ExtHost::PollForChanges()
         if (script_content) {
           auto runner = RefCnt<UmkaRunner>::Make();
           if (runner->Init(ext.manifest.main_script, *script_content) &&
-              UmkaHostApi::RegisterCommandsModule(*runner) &&
-              UmkaHostApi::RegisterEditorModule(*runner) &&
-              UmkaHostApi::RegisterUiModule(*runner) &&
+              UmkaHostApi::RegisterAllHostModules(*runner) &&
               runner->Compile()) {
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;

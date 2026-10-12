@@ -333,6 +333,13 @@ bool RegisterUiModule(UmkaRunner &runner)
   return ok;
 }
 
+bool RegisterAllHostModules(UmkaRunner &runner)
+{
+  return RegisterCommandsModule(runner) &&
+         RegisterEditorModule(runner) &&
+         RegisterUiModule(runner);
+}
+
 void SetActiveWindow(RedactorWindow *window,
     std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_modal,
     std::function<void(RedactorWindow *)> close_modal,
