@@ -38,3 +38,4 @@
 
 
 #include "ClaudeWiring.cpp"
+#include "GithubWiring.cpp"

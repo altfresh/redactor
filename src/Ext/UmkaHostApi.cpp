@@ -1,6 +1,7 @@
 #include "UmkaHostApi.hpp"
 #include "Doctor/Doctor.hpp"
 #include "UI/DeclarativeUi.hpp"
+#include "GithubHost.hpp"
 #include <algorithm>
 
 namespace {
@@ -229,9 +230,70 @@ void Umka_CloseModal(UmkaStackSlot */*params*/, UmkaStackSlot */*result*/)
   if (g_active_window && g_close_modal_fn) g_close_modal_fn(g_active_window);
 }
 
+// github.um. The host is set once by ExtHost; a script reaches it only through
+// these four functions, which take no program, argument or path.
+GithubHost *g_github = nullptr;
+
+void Umka_GithubAvailable(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = (g_github && g_github->Available()) ? 1 : 0;
+}
+
+void Umka_GithubPermitted(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  umkaGetResult(params, result)->intVal = (g_github && runner && g_github->Permitted(*runner)) ? 1 : 0;
+}
+
+void Umka_GithubListPulls(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  GithubRequest request;
+  request.kind = GithubRequest::LIST;
+  request.req_id = (int)umkaGetParam(params, 0)->intVal;
+  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  bool ok = g_github && runner && g_github->Submit(runner, g_active_window, std::move(request));
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_GithubPlanMerge(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  GithubRequest request;
+  request.kind = GithubRequest::PLAN;
+  request.req_id = (int)umkaGetParam(params, 0)->intVal;
+  request.upto = (int)umkaGetParam(params, 1)->intVal;
+  request.method = ParamStr(params, 2);
+  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  bool ok = g_github && runner && g_github->Submit(runner, g_active_window, std::move(request));
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
 } // namespace
 
 namespace UmkaHostApi {
+
+const char *GithubModuleSource()
+{
+  return
+    "fn available*(): bool\n"
+    "fn permitted*(): bool\n"
+    "fn listPulls*(reqId: int): bool\n"
+    "fn planMerge*(reqId: int, upto: int, method: str): bool\n";
+}
+
+bool RegisterGithubModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("github.um", GithubModuleSource());
+  ok = runner.AddFunc("available", &Umka_GithubAvailable) && ok;
+  ok = runner.AddFunc("permitted", &Umka_GithubPermitted) && ok;
+  ok = runner.AddFunc("listPulls", &Umka_GithubListPulls) && ok;
+  ok = runner.AddFunc("planMerge", &Umka_GithubPlanMerge) && ok;
+  return ok;
+}
+
+void SetGithubHost(GithubHost *host)
+{
+  g_github = host;
+}
 
 bool RegisterCommandsModule(UmkaRunner &runner)
 {
@@ -331,6 +393,14 @@ bool RegisterUiModule(UmkaRunner &runner)
   ok = runner.AddFunc("showModal", &Umka_ShowModal) && ok;
   ok = runner.AddFunc("closeModal", &Umka_CloseModal) && ok;
   return ok;
+}
+
+bool RegisterAllHostModules(UmkaRunner &runner)
+{
+  return RegisterCommandsModule(runner) &&
+         RegisterEditorModule(runner) &&
+         RegisterUiModule(runner) &&
+         RegisterGithubModule(runner);
 }
 
 void SetActiveWindow(RedactorWindow *window,

@@ -483,6 +483,7 @@ add_executable(unit_tests
   tests/test_terminal.cpp
   tests/test_git.cpp
   tests/test_pr_service.cpp
+  tests/test_github_host.cpp
   tests/test_search.cpp
   tests/test_crash_recovery.cpp
   tests/test_claude_bridge.cpp
@@ -532,6 +533,7 @@ add_executable(unit_tests
   src/Ext/WasmRunner.cpp
   src/Ext/UmkaRunner.cpp
   src/Ext/UmkaHostApi.cpp
+  src/Ext/GithubHost.cpp
   src/Ext/SqlExtension.cpp
   src/Gfx/Graphics.cpp
   src/Gfx/ResourcePack.cpp

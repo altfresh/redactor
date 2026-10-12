@@ -135,6 +135,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
 
   extern void WireClaudeBridge(RedactorApp &app);
   WireClaudeBridge(*this);
+  extern void WireGithubHost(RedactorApp &app);
+  WireGithubHost(*this);
   this->claude_bridge.Start(Paths::ResourceRoot().empty() ? "." : Paths::ResourceRoot());
 
 #ifndef REDACTOR_WEB

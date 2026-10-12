@@ -88,6 +88,13 @@ bool UmkaRunner::CallEntry(const std::string &fn_name)
 
 bool UmkaRunner::CallEntryWithStrArgs(const std::string &fn_name, const std::vector<std::string> &args)
 {
+  std::vector<UmkaArg> converted;
+  for (const std::string &arg : args) converted.push_back(UmkaArg::Str(arg));
+  return CallEntryWithArgs(fn_name, converted);
+}
+
+bool UmkaRunner::CallEntryWithArgs(const std::string &fn_name, const std::vector<UmkaArg> &args)
+{
   if (!umka || !compiled) {
     last_error = "script not compiled";
     return false;
@@ -115,7 +122,9 @@ bool UmkaRunner::CallEntryWithStrArgs(const std::string &fn_name, const std::vec
   }
 
   for (size_t i = 0; i < args.size(); i++) {
-    umkaGetParam(ctx.params, (int)i)->ptrVal = umkaMakeStr(umka, args[i].c_str());
+    UmkaStackSlot *slot = umkaGetParam(ctx.params, (int)i);
+    if (args[i].is_int) slot->intVal = args[i].i;
+    else slot->ptrVal = umkaMakeStr(umka, args[i].s.c_str());
   }
 
   int rc = umkaCall(umka, &ctx);

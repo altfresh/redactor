@@ -1414,6 +1414,7 @@ void RedactorWindow::IndexWorkspaceForAi(const std::string &root_path)
 
 RedactorWindow::~RedactorWindow()
 {
+  if (this->app) this->app->ext_host.github.ForgetWindow(this);
   if (this->app && this->app->lsp_service) {
     this->app->lsp_service->CancelRequests(&this->symbol_picker);
   }
@@ -2546,6 +2547,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->editor_controller.SetResources(this->res.pack);
   this->app->job_pool.ProcessMainThreadCallbacks();
   this->pr_view.Tick(*this);
+  this->app->ext_host.PumpGithub(this);
   this->app->dap.Update();
   FlushOpenFileQueue(*this);
   // Files made, moved or removed outside the editor: a terminal, an agent, git.
@@ -3089,7 +3091,7 @@ void RedactorWindow::ShowFind(bool replace)
 
 bool RedactorWindow::IsPopupOpen() const
 {
-  return this->pr_view.dialog.Open() || this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open;
+  return this->pr_view.dialog.Open() || this->github_consent.open || this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open;
 }
 
 bool RedactorWindow::HandlePopupEvent(SDL_Event &event)

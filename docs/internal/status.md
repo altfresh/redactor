@@ -182,7 +182,7 @@ exact `gh` commands, offers "Open in terminal" (typed, not run), and is the
 only code that can create the `PrConfirmed` token a run requires. Each merge
 is pinned to the PR's head commit, so a push after the dialog fails the merge
 instead of merging unseen code. The Claude Code bridge offers read-only
-`getPullRequests` and `planPrMerge`; no tool merges. An ACP agent that runs
+`getPullRequests` and `planPrMerge`; no tool merges. Umka plugins get `github.um` (`src/Ext/GithubHost.cpp`): read-only too, behind a manifest permission and a first-use consent popup, with no way to name a command. An ACP agent that runs
 `gh` itself is asked about it by the Agent panel's usual permission prompt
 (`src/Redactor/AgentView.cpp`).
 

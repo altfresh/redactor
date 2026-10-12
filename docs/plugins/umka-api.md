@@ -7,20 +7,25 @@ language support (variables, control flow, functions, structs, etc.), not
 a restricted subset.
 
 Each plugin script runs **sandboxed**: it cannot touch the real
-filesystem or load native libraries. The only way a script can affect
-Redactor or the outside world is through the host functions documented
-below.
+filesystem, start processes, use the network or load native libraries. The
+only way a script can affect Redactor or the outside world is through the
+host functions documented below. The one that reaches outside the editor,
+`github.um` (section 5), is narrow (it can only read the project's pull
+requests through `gh`, with commands the host builds) and needs a permission
+declared in the manifest and the user's consent.
 
 ---
 
 ## 1. Plugin Directory Structure
 
-Plugins are loaded automatically from an `extensions/` directory next
-to wherever Redactor was launched (i.e. `extensions/<plugin-name>/`
-relative to the process's working directory at startup — typically the
-project folder you ran `redactor` from). There's currently no separate
-global plugin directory (e.g. under `~/.config/`) — every plugin has to
-live in that one `extensions/` folder.
+Plugins are loaded automatically from the `extensions/` directory of
+Redactor's resource root, as `extensions/<plugin-name>/`. The resource
+root is the process's working directory when that holds `assets/icons2.png`
+(running from the source tree or an unpacked release), otherwise the
+directory of the executable, or the one above it (`Paths::Resource`, see
+`src/Basics/Paths.cpp`). It is *not* the project folder you opened, and
+there's no separate per-user plugin directory (e.g. under `~/.config/`):
+every plugin lives in that one `extensions/` folder.
 
 ### Minimal Plugin Layout
 
@@ -41,6 +46,7 @@ version = "1.0.0"
 description = "Adds a custom command"
 author = "Community"
 main = "main.um"
+permissions = []   # optional; the only name the host acts on is "github"
 
 [[commands]]
 id = "myplugin.sayHello"
@@ -49,6 +55,12 @@ category = "My Plugin"
 shortcut = "Ctrl+Shift+U"
 entry = "sayHello"
 ```
+
+`permissions` lists what the plugin asks to be allowed beyond editing
+text. Names the host doesn't know are ignored, and so are other unknown
+keys. `"github"` enables `github.um` (section 5); without it that module's
+functions refuse. A manifest alone never grants anything: the user is
+also asked the first time the plugin uses it in a session.
 
 `entry` names the Umka function this command calls. That function:
 - Must take **no parameters** and return **nothing** — this is the only
@@ -249,7 +261,54 @@ fn onDeleteResult*(widgetId: str, label: str) {
 
 ---
 
-## 5. Complete Example: Word Count Plugin
+## 5. Host API: `github.um`
+
+Reads the open GitHub pull requests of the project's repository, or asks
+for the commands that would merge a stack. The host runs the `gh` command
+line tool on a worker thread with arguments it builds itself: a script
+names no program, argument or path, and **nothing here merges anything**
+(merging is the user's, from the Pull Requests sidebar).
+
+```umka
+import "github.um"
+
+fn available*(): bool                                    // this build can use GitHub at all
+fn permitted*(): bool                                    // declared in the manifest, and not refused
+fn listPulls*(reqId: int): bool                          // ask for the open PRs
+fn planMerge*(reqId: int, upto: int, method: str): bool  // ask for the merge commands up to PR #upto
+```
+
+The two requests return at once (`false` when the plugin didn't declare
+`permissions = ["github"]`); the answer is a call to **one fixed function
+the plugin must export**, on the main thread, never from inside the call
+that asked:
+
+```umka
+fn onGithubResult*(kind: str, reqId: int, payload: str) { ... }
+```
+
+| `kind`     | `payload` |
+|------------|-----------|
+| `"pulls"`  | `repo owner/name`, then one line per PR: `number<TAB>head branch<TAB>base branch<TAB>draft (true/false)` — the paste format of `extensions/pr-stack` |
+| `"plan"`   | the `gh` commands that would merge the stack from its bottom PR up to `upto`, one per line (a `{uuid}` in a polling command is the id GitHub returns for that merge) |
+| `"error"`  | what went wrong: `gh` missing or not logged in, a PR that isn't in a linear stack, a conflict... |
+| `"denied"` | the user refused |
+
+`method` is `squash`, `merge` or `rebase`; empty uses `pr.merge_method`
+from the config.
+
+**Consent.** The first time a plugin that declared the permission calls
+`listPulls` or `planMerge` in a session, Redactor asks the user. Until they
+answer, nothing runs; a "no" is remembered until Redactor is closed (v1:
+nothing is saved to disk) and every later request is answered `"denied"`.
+A request outstanding when the plugin is hot-reloaded is dropped, since
+the new script didn't ask for it, and so is one whose plugin is gone.
+
+The `req_id` is yours: use it to match answers to requests.
+
+---
+
+## 6. Complete Example: Word Count Plugin
 
 `extensions/word-count/plugin.toml`:
 
@@ -317,7 +376,7 @@ fn uppercaseSelection*() {
 
 ---
 
-## 6. Reloading Changes
+## 7. Reloading Changes
 
 Redactor polls loaded plugins' `.um` files roughly once a second
 (`ExtHost::PollForChanges()`, called from `SDL_AppIterate`) and
@@ -328,7 +387,7 @@ Doctor log panel for the compile error.
 
 ---
 
-## 7. Not Yet Implemented
+## 8. Not Yet Implemented
 
 The following are **not available yet** — do not build a plugin that
 depends on them:
@@ -339,5 +398,9 @@ depends on them:
 - **Interactive text input, multi-step dialogs without a round-trip, and
   sized/styled dialogs.** See the limitations listed under `ui.um`
   (section 4).
+
+- **Merging from a plugin.** `github.um` reads and plans; only the
+  Pull Requests sidebar merges, after its own confirmation.
+- **Remembering a GitHub consent across sessions.**
 
 This document will be updated as they land.
