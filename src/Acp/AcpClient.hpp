@@ -152,6 +152,23 @@ struct AcpSlashCommand
   std::string hint; // what to type after it, e.g. "[issue description]"; empty: takes no input
 };
 
+// What the agent reported about the session's size and spend. Fields the agent
+// never sent stay 0 / empty, and the view skips them.
+struct AcpUsage
+{
+  U64 context_used = 0; // tokens in the context window now (usage_update)
+  U64 context_size = 0; // the window's capacity; 0: unknown
+  double cost = 0;
+  std::string currency; // empty: no cost reported
+  // Summed over the turns that reported them (the prompt response's usage).
+  U64 input_tokens = 0;
+  U64 output_tokens = 0;
+  U64 cached_tokens = 0; // read from the cache
+  U64 thought_tokens = 0;
+
+  auto Any() const -> bool { return context_used || input_tokens || output_tokens || !currency.empty(); }
+};
+
 struct AcpClientDelegates
 {
   // fs/read_text_file: the open editor's text when there is one, so the agent
@@ -198,6 +215,7 @@ struct AcpClient
   std::vector<AcpPlanEntry> plan; // latest plan; replaced as a whole on each update
   std::vector<AcpPermissionRequest> permissions;
   std::vector<AcpSlashCommand> commands;
+  AcpUsage usage;
 
   // Typed before the session was ready; sent as soon as it is.
   std::string queued_prompt;
@@ -278,6 +296,7 @@ private:
     std::string session_id;
     std::vector<AcpEntry> entries;
     std::vector<AcpConfigOption> config_options;
+    AcpUsage usage;
   };
   Stash before_load;
   auto HandleSessionUpdate(cJSON *update) -> void;

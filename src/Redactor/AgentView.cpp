@@ -575,6 +575,67 @@ static std::string _AgentTimeAgo(const std::string &iso)
 }
 
 // `text` on one line, cut to fit `width` with an ellipsis.
+// 950 -> "950", 48200 -> "48.2k", 1250000 -> "1.25M".
+static std::string _AgentCount(U64 n)
+{
+  if (n < 1000) return std::to_string(n);
+  if (n < 1000000) return TempStringBuf::Fmt("%.1fk", n / 1000.0).data;
+  return TempStringBuf::Fmt("%.2fM", n / 1000000.0).data;
+}
+
+static std::string _AgentCost(const AcpUsage &usage)
+{
+  const char *symbol = usage.currency == "USD" ? "$" : "";
+  return std::string(symbol) + TempStringBuf::Fmt("%.2f", usage.cost).data + (*symbol ? "" : " " + usage.currency);
+}
+
+// "48.2k / 200k (24%)  ·  $0.31": whatever the agent has reported.
+static std::string _AgentUsageSummary(const AcpUsage &usage)
+{
+  std::string out;
+  if (usage.context_used) {
+    out = _AgentCount(usage.context_used);
+    if (usage.context_size) {
+      out += " / " + _AgentCount(usage.context_size) +
+             TempStringBuf::Fmt(" (%d%%)", (int)(100.0 * usage.context_used / usage.context_size)).data;
+    } else {
+      out += " tokens";
+    }
+  } else if (usage.input_tokens || usage.output_tokens) {
+    out = _AgentCount(usage.input_tokens + usage.output_tokens) + " tokens";
+  }
+  if (!usage.currency.empty()) {
+    if (!out.empty()) out += "  \xC2\xB7  "; // ·
+    out += _AgentCost(usage);
+  }
+  return out;
+}
+
+// Amber from 80% full, red from 95%.
+static Rgba _AgentUsageColor(const AcpUsage &usage)
+{
+  if (!usage.context_size) return AGENT_DIM;
+  double fraction = (double)usage.context_used / usage.context_size;
+  return fraction >= 0.95 ? AGENT_ERROR : fraction >= 0.8 ? AGENT_NOTICE : AGENT_DIM;
+}
+
+// The breakdown the usage popup lists, one line each.
+static std::vector<std::string> _AgentUsageLines(const AcpUsage &usage)
+{
+  std::vector<std::string> lines;
+  if (usage.context_used) {
+    std::string line = "Context: " + _AgentCount(usage.context_used);
+    if (usage.context_size) line += " of " + _AgentCount(usage.context_size);
+    lines.push_back(line);
+  }
+  if (usage.input_tokens) lines.push_back("Input: " + _AgentCount(usage.input_tokens));
+  if (usage.cached_tokens) lines.push_back("Cached: " + _AgentCount(usage.cached_tokens));
+  if (usage.output_tokens) lines.push_back("Output: " + _AgentCount(usage.output_tokens));
+  if (usage.thought_tokens) lines.push_back("Thinking: " + _AgentCount(usage.thought_tokens));
+  if (!usage.currency.empty()) lines.push_back("Cost: " + _AgentCost(usage));
+  return lines;
+}
+
 static std::string _AgentTruncate(UiBuilder &ui, const char *font_id, std::string_view text, F32 width)
 {
   std::string line(text);
@@ -1233,6 +1294,9 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     } else if (agent.sessions.size() > shown || !agent.sessions_next_cursor.empty()) {
       picker_names.push_back("Show more");
     }
+  } else if (this->open_picker == PICKER_USAGE) {
+    picker_names = _AgentUsageLines(agent.usage);
+    if (picker_names.empty()) this->open_picker = PICKER_NONE;
   } else if (this->open_picker >= 0 && this->open_picker < (int)agent.config_options.size()) {
     const AcpConfigOption &option = agent.config_options[this->open_picker];
     for (size_t i = 0; i < option.options.size(); i++) {
@@ -1296,7 +1360,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           this->expanded.clear();
           this->follow = true;
         }
-      } else {
+      } else if (picker != PICKER_USAGE) {
         agent.SetConfigOption(picker, agent.config_options[picker].options[picked].value);
       }
     }
@@ -1406,6 +1470,19 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           ui.End();
         ui.End();
       }
+    ui.End();
+  }
+
+  // Usage: context fill and cost; click for the breakdown.
+  if (agent.usage.Any()) {
+    ui.InsertGap(0, 4);
+    ui.BeginRow();
+      ui.SetID("agent_usage");
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPointerCursor();
+      if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+      if (ui.IsClicked()) this->open_picker = this->open_picker == PICKER_USAGE ? PICKER_NONE : PICKER_USAGE;
+      ui.MediaText("font.ui", _AgentUsageSummary(agent.usage), _AgentUsageColor(agent.usage));
     ui.End();
   }
 
