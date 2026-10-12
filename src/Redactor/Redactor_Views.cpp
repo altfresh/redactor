@@ -57,6 +57,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.sqlite",      "sqlite",       SidebarViewKind::SQLITE,      "SQLite"},
         {"img.icons.doctor",      "debugger_tab", SidebarViewKind::DEBUGGER,    "Debugger"},
         {"img.icons.info",        "agent",        SidebarViewKind::AGENT,       "Agent"},
+        {"img.icons.git",         "pulls",        SidebarViewKind::PULLS,       "Pull Requests"},
       };
       for (auto &btn : sidebar_buttons) {
         bool is_active = (window.sidebar_view == btn.kind);
@@ -137,6 +138,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             break;
           case SidebarViewKind::AGENT:
             ui.MediaText("font.ui", "Agent", header_text_color);
+            break;
+          case SidebarViewKind::PULLS:
+            ui.MediaText("font.ui", "Pull Requests", header_text_color);
             break;
           case SidebarViewKind::SETTINGS:
             ui.MediaText("font.ui", "Settings", header_text_color);
@@ -949,6 +953,9 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
   case SidebarViewKind::AGENT:
     window.agent_view.Draw(window, ui);
     break;
+  case SidebarViewKind::PULLS:
+    window.pr_view.Draw(window, ui);
+    break;
   case SidebarViewKind::DEBUGGER: {
     ui.BeginColumn();
       ui.SetDims(ui.DimProp(1), ui.DimProp(1));
@@ -1609,6 +1616,9 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               status_bar.Add(window.git.info.current_branch);
             }
 
+            std::string pr_status = window.pr_view.StatusText();
+            if (!pr_status.empty()) status_bar.Add(pr_status);
+
             // Dirty status
             if (editor->is_dirty) {
               status_bar.Add("● Unsaved");
@@ -2091,6 +2101,8 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
     bool cancel = window.popup_nav.cancel_pressed;
     window.popup_nav.confirm_pressed = false;
     window.popup_nav.cancel_pressed = false;
+
+    window.pr_view.dialog.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel);
 
     if (window.unsaved.changes) {
       switch (Popup{

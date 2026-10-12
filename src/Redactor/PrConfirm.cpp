@@ -12,6 +12,28 @@ bool PrConfirmDialog::Request(PrPlan new_plan, std::string new_origin, std::stri
   return true;
 }
 
+// A command on as many lines as it takes, each but the last ending in " \\" as
+// a shell would take it, so a long one still fits the dialog.
+static auto pr_wrap_command(const std::string &line, size_t width) -> std::string
+{
+  std::string out;
+  size_t at = 0;
+  while (at < line.size()) {
+    size_t end = at + width;
+    if (end >= line.size()) {
+      end = line.size();
+    } else {
+      size_t space = line.rfind(' ', end);
+      if (space != std::string::npos && space > at) end = space;
+    }
+    out += (at == 0 ? "  " : "      ") + line.substr(at, end - at);
+    if (end < line.size()) out += " \\";
+    out += "\n";
+    at = end < line.size() && line[end] == ' ' ? end + 1 : end;
+  }
+  return out;
+}
+
 auto PrConfirmDialog::Message() const -> std::string
 {
   std::string msg = "Repository: " + plan.repo + "\n";
@@ -20,7 +42,7 @@ auto PrConfirmDialog::Message() const -> std::string
   msg += "Pull requests read: " + fetched_at + "\n\n";
   msg += "These commands will run, in this order:\n";
   for (const PrStep &step : plan.steps) {
-    msg += "  " + DisplayLine(step) + "\n";
+    msg += pr_wrap_command(DisplayLine(step), 72);
   }
   return msg;
 }
@@ -29,22 +51,27 @@ void PrConfirmDialog::Display(UiBuilder &ui, ResourcePack &res, IZ &focused, boo
 {
   if (!open) return;
   if (just_opened) {
-    focused = 1; // Cancel: Enter alone never merges
+    focused = on_terminal ? 2 : 1; // Cancel: Enter alone never merges
     just_opened = false;
   }
   std::string merge_label = "Merge " + std::to_string(plan.prs.size()) + (plan.prs.size() == 1 ? " PR" : " PRs");
-  switch (Popup{
+  std::vector<std::string> options = {merge_label};
+  if (on_terminal) options.push_back("Open in terminal");
+  options.push_back("Cancel");
+  I64 chosen = Popup{
     .icon = PopupIcon::WARNING,
     .title = "Merge pull requests",
     .msg = Message(),
-    .options = {merge_label, "Cancel"},
-  }.Display(ui, res, focused, confirm, cancel)) {
-  case 0:
+    .options = options,
+  }.Display(ui, res, focused, confirm, cancel);
+  if (chosen < 0) return;
+  if (chosen == 0) {
     Confirm();
-    break;
-  case 1:
+  } else if (on_terminal && chosen == 1) {
+    on_terminal(plan);
     Decline();
-    break;
+  } else {
+    Decline();
   }
 }
 

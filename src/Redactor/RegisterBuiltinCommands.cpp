@@ -473,6 +473,19 @@ void RegisterBuiltinCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "pr.openSidebar",
+    .title = "Open Pull Requests Sidebar",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->layout.show_sidebar = true;
+      ctx.window->layout.show_sidebar_panel = true;
+      ctx.window->sidebar_view = SidebarViewKind::PULLS;
+      return true;
+    }
+  });
+
+  reg.Register({
     .id = "git.stageAll",
     .title = "Stage All Changes",
     .category = "Git",

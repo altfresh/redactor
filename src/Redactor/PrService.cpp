@@ -477,6 +477,62 @@ auto ListPrs(IProcessRunner &runner, const PrConfig &cfg, const std::string &cwd
   return ParsePrs(result.output, out);
 }
 
+// ----------------------------------------------------- view model helpers
+
+auto PrBadges(const PrInfo &pr) -> std::vector<PrBadge>
+{
+  std::vector<PrBadge> badges;
+  if (pr.draft) badges.push_back({"draft", 0xAAAAAAFF});
+  switch (pr.checks) {
+  case PrChecks::NONE: break;
+  case PrChecks::PENDING: badges.push_back({"checks running", 0xFFCC66FF}); break;
+  case PrChecks::PASSING: badges.push_back({"checks pass", 0x9ECE6AFF}); break;
+  case PrChecks::FAILING: badges.push_back({"checks fail", 0xFF7777FF}); break;
+  }
+  if (pr.mergeable == PrMergeable::CONFLICTING) badges.push_back({"conflict", 0xFF7777FF});
+  if (pr.cross_repo) badges.push_back({"fork", 0xFF7777FF});
+  return badges;
+}
+
+auto PrBlockReason(const PrInfo &pr, bool stack_linear) -> std::string
+{
+  if (!stack_linear) return "the stack forks";
+  if (pr.cross_repo) return "comes from a fork";
+  if (pr.mergeable == PrMergeable::CONFLICTING) return "has merge conflicts";
+  if (pr.head_oid.empty()) return "has no known head commit";
+  return "";
+}
+
+auto PrAgeLabel(U64 seconds) -> std::string
+{
+  if (seconds < 5) return "just now";
+  if (seconds < 60) return std::to_string(seconds) + " s ago";
+  if (seconds < 3600) return std::to_string(seconds / 60) + " min ago";
+  return std::to_string(seconds / 3600) + " h ago";
+}
+
+auto PrTerminalCommand(const PrPlan &plan) -> std::string
+{
+  std::string command;
+  for (const PrStep &step : plan.steps) {
+    if (step.kind == PrStep::POLL) continue;
+    if (!command.empty()) command += " && ";
+    command += DisplayLine(step);
+  }
+  return command;
+}
+
+auto PrErrorHint(const PrError &err) -> std::string
+{
+  switch (err.kind) {
+  case PrError::NONE: return "";
+  case PrError::GH_MISSING: return "Install the GitHub CLI (https://cli.github.com) or set pr.gh_path in the config.";
+  case PrError::NOT_AUTHENTICATED: return "Run `gh auth login` in a terminal, then refresh.";
+  case PrError::FAILED: case PrError::BAD_OUTPUT: return err.message;
+  }
+  return "";
+}
+
 // ---------------------------------------------------------------- running
 
 struct PrCall

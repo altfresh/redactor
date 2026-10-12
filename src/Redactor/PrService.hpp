@@ -136,6 +136,25 @@ auto DetectRepo(IProcessRunner &runner, const PrConfig &cfg, const std::string &
 auto ListPrs(IProcessRunner &runner, const PrConfig &cfg, const std::string &cwd,
              const PrRepo &repo, std::vector<PrInfo> &out) -> PrError;
 
+// ----------------------------------------------------- view model helpers
+// What the sidebar says about the data above; no UI in these.
+
+struct PrBadge
+{
+  std::string text;
+  Rgba color;
+};
+
+auto PrBadges(const PrInfo &pr) -> std::vector<PrBadge>;
+// Why a PR in a stack can't be merged from the editor; empty when it can.
+auto PrBlockReason(const PrInfo &pr, bool stack_linear) -> std::string;
+// "just now", "40 s ago", "3 min ago"
+auto PrAgeLabel(U64 seconds) -> std::string;
+// The commands a terminal gets typed at its prompt: everything but the
+// polling, joined with &&.
+auto PrTerminalCommand(const PrPlan &plan) -> std::string;
+auto PrErrorHint(const PrError &err) -> std::string;
+
 // ---------------------------------------------------------------- running
 
 struct PrConfirmed;
