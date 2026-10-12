@@ -1212,6 +1212,51 @@ void test_lua_runner_reports_syntax_and_missing_entry()
   assert(!runner2.last_error.empty());
 }
 
+void test_lua_sandbox_hides_the_system()
+{
+  LuaRunner runner;
+  assert(runner.Init("sandbox"));
+  assert(runner.RegisterHostModules());
+  assert(runner.LoadScript("check.lua", R"(
+    function checks()
+      assert(io == nil and debug == nil, "io/debug are closed")
+      assert(dofile == nil and loadfile == nil, "no file loading")
+      assert(os.execute == nil and os.remove == nil and os.getenv == nil and os.exit == nil)
+      assert(type(os.time()) == "number" and type(os.clock()) == "number")
+      assert(package.loadlib == nil and package.path == "" and package.cpath == "")
+      assert(not pcall(require, "io"), "require finds no libraries")
+      assert(not pcall(require, "no.such.module"))
+      assert(require("redactor.editor") ~= nil, "host modules still load")
+      assert(load("return 1 + 1")() == 2)
+      assert(load(string.dump(function() end), "bytecode", "b") == nil, "bytecode is refused")
+      assert(string.upper("abc") == "ABC" and table.concat({"a", "b"}) == "ab" and math.max(1, 2) == 2)
+    end
+  )"));
+  assert(runner.CallEntry("checks"));
+}
+
+void test_lua_runaway_script_is_stopped()
+{
+  LuaRunner runner;
+  assert(runner.Init("runaway"));
+  runner.max_script_ms = 50;
+  assert(runner.LoadScript("spin.lua", R"(
+    function spin() while true do end end
+    function quick() return 1 end
+  )"));
+  assert(!runner.CallEntry("spin"));
+  assert(runner.last_error.find("ran for more than") != std::string::npos);
+  // The clock restarts with every call, and the state is still usable.
+  assert(runner.CallEntry("quick"));
+
+  // Also while the script loads.
+  LuaRunner top_level;
+  assert(top_level.Init("runaway-load"));
+  top_level.max_script_ms = 50;
+  assert(!top_level.LoadScript("loop.lua", "while true do end"));
+  assert(top_level.last_error.find("ran for more than") != std::string::npos);
+}
+
 void test_lua_editor_module_reads_and_edits()
 {
   Buffer buffer;
@@ -1427,6 +1472,8 @@ void test_lua_plugin_hot_reload()
 
 REGISTER_TEST(test_lua_runner_compiles_and_runs_real_code);
 REGISTER_TEST(test_lua_runner_reports_syntax_and_missing_entry);
+REGISTER_TEST(test_lua_sandbox_hides_the_system);
+REGISTER_TEST(test_lua_runaway_script_is_stopped);
 REGISTER_TEST(test_lua_editor_module_reads_and_edits);
 REGISTER_TEST(test_lua_ui_module_widgets_and_zoom);
 REGISTER_TEST(test_lua_plugin_end_to_end_from_disk);

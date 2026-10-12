@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <string>
 #include <vector>
 #include "Basics/RefCnt.hpp"
@@ -13,10 +14,17 @@ struct lua_State;
 //   runner.RegisterHostModules();
 //   runner.LoadScript("main.lua", script_source);
 //   runner.CallEntry("sortSelection");
+//
+// Plugins run sandboxed: no io/debug libraries, no dofile/loadfile, no way to
+// load native code, and os only has time/clock/date/difftime. Each call into
+// the script (loading it, an entry point) may run for max_script_ms of
+// wall-clock time; past that it stops with an error instead of freezing the UI.
 struct LuaRunner {
   lua_State *L = nullptr;
   std::string plugin_name;
   std::string last_error;
+  int max_script_ms = 2000;
+  std::chrono::steady_clock::time_point deadline;
 
   LuaRunner() = default;
   ~LuaRunner();
@@ -30,4 +38,7 @@ struct LuaRunner {
   bool IsAlive() const { return L != nullptr; }
 
   bool RegisterHostModules();
+
+  // Starts the clock for the next call into the script.
+  void ArmDeadline();
 };
