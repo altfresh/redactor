@@ -1639,6 +1639,26 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
             std::string pr_status = window.pr_view.StatusText();
             if (!pr_status.empty()) status_bar.Add(pr_status);
 
+            // Zoom indicator when non-default zoom is active (click to reset)
+            if (std::abs(window.font_scale - 1.0f) > 0.01f) {
+              if (status_bar.AddButton("status_zoom_editor", TempStringBuf::Fmt("Zoom: %d%%", (int)std::lround(window.font_scale * 100.0f)).c_str())) {
+                window.ZoomResetTarget("editor");
+              }
+            }
+            if (window.layout.show_term && std::abs(window.terminal_font_scale - 1.0f) > 0.01f) {
+              if (status_bar.AddButton("status_zoom_term", TempStringBuf::Fmt("Term: %d%%", (int)std::lround(window.terminal_font_scale * 100.0f)).c_str())) {
+                window.ZoomResetTarget("terminal");
+              }
+            }
+            if (window.layout.show_sidebar_panel) {
+              F32 sb_zoom = window.GetSidebarZoom(window.sidebar_view);
+              if (std::abs(sb_zoom - 1.0f) > 0.01f) {
+                if (status_bar.AddButton("status_zoom_sidebar", TempStringBuf::Fmt("Sidebar: %d%%", (int)std::lround(sb_zoom * 100.0f)).c_str())) {
+                  window.ZoomResetTarget("sidebar");
+                }
+              }
+            }
+
             // Dirty status
             if (editor->is_dirty) {
               status_bar.Add("● Unsaved");

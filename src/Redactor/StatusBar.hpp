@@ -10,4 +10,5 @@ struct StatusBar
   StatusBar(UiBuilder &ui);
   ~StatusBar();
   auto Add(std::string_view view) -> void;
+  auto AddButton(std::string_view id, std::string_view view) -> bool;
 };

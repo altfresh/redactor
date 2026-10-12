@@ -3605,6 +3605,13 @@ F32 RedactorWindow::GetTargetZoom(std::string_view target) const
   if (target == "editor") return this->font_scale;
   if (target == "terminal") return this->terminal_font_scale;
   if (target == "filetree" || target == "file_tree") return this->GetSidebarZoom(SidebarViewKind::FILE_TREE);
+  if (target == "git") return this->GetSidebarZoom(SidebarViewKind::GIT);
+  if (target == "search") return this->GetSidebarZoom(SidebarViewKind::SEARCH);
+  if (target == "doctor") return this->GetSidebarZoom(SidebarViewKind::DOCTOR);
+  if (target == "extensions") return this->GetSidebarZoom(SidebarViewKind::EXTENSIONS);
+  if (target == "sqlite") return this->GetSidebarZoom(SidebarViewKind::SQLITE);
+  if (target == "agent") return this->GetSidebarZoom(SidebarViewKind::AGENT);
+  if (target == "settings") return this->GetSidebarZoom(SidebarViewKind::SETTINGS);
   if (target == "sidebar") return this->GetSidebarZoom(this->sidebar_view);
   if (target == "global" || target == "window") return this->scale;
   if (target.empty() || target == "active") {
@@ -3627,6 +3634,34 @@ bool RedactorWindow::SetTargetZoom(std::string_view target, F32 factor)
   }
   if (target == "filetree" || target == "file_tree") {
     this->SetSidebarZoom(SidebarViewKind::FILE_TREE, clamped);
+    return true;
+  }
+  if (target == "git") {
+    this->SetSidebarZoom(SidebarViewKind::GIT, clamped);
+    return true;
+  }
+  if (target == "search") {
+    this->SetSidebarZoom(SidebarViewKind::SEARCH, clamped);
+    return true;
+  }
+  if (target == "doctor") {
+    this->SetSidebarZoom(SidebarViewKind::DOCTOR, clamped);
+    return true;
+  }
+  if (target == "extensions") {
+    this->SetSidebarZoom(SidebarViewKind::EXTENSIONS, clamped);
+    return true;
+  }
+  if (target == "sqlite") {
+    this->SetSidebarZoom(SidebarViewKind::SQLITE, clamped);
+    return true;
+  }
+  if (target == "agent") {
+    this->SetSidebarZoom(SidebarViewKind::AGENT, clamped);
+    return true;
+  }
+  if (target == "settings") {
+    this->SetSidebarZoom(SidebarViewKind::SETTINGS, clamped);
     return true;
   }
   if (target == "sidebar") {
