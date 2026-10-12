@@ -23,6 +23,12 @@ static auto _Str(const cJSON *obj, const char *key) -> std::string
   return value ? value : "";
 }
 
+static auto _Count(const cJSON *obj, const char *key) -> U64
+{
+  cJSON *value = cJSON_GetObjectItemCaseSensitive(obj, key);
+  return cJSON_IsNumber(value) && value->valuedouble > 0 ? (U64)value->valuedouble : 0;
+}
+
 static auto _ErrorMessage(const cJSON *error) -> std::string
 {
   std::string message = _Str(error, "message");
@@ -233,6 +239,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
       this->session_id = std::move(this->before_load.session_id);
       this->entries = std::move(this->before_load.entries);
       this->config_options = std::move(this->before_load.config_options);
+      this->usage = std::move(this->before_load.usage);
       this->AddNotice("Couldn't open that session: " + _ErrorMessage(msg.error));
     } else {
       this->ParseConfigOptions(msg.params);
@@ -257,6 +264,13 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     if (msg.error) {
       this->AddNotice("Error: " + _ErrorMessage(msg.error));
       return;
+    }
+    if (cJSON *used = cJSON_GetObjectItemCaseSensitive(msg.params, "usage")) {
+      this->usage.input_tokens += _Count(used, "inputTokens");
+      this->usage.output_tokens += _Count(used, "outputTokens");
+      this->usage.cached_tokens += _Count(used, "cachedReadTokens");
+      this->usage.thought_tokens += _Count(used, "thoughtTokens");
+      this->revision++;
     }
     std::string stop = _Str(msg.params, "stopReason");
     if (stop == "cancelled") {
@@ -498,8 +512,16 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
     if (AcpConfigOption *mode = this->FindConfigOption("mode")) {
       mode->value = _Str(update, "currentModeId");
     }
+  } else if (kind == "usage_update") {
+    this->usage.context_used = _Count(update, "used");
+    this->usage.context_size = _Count(update, "size");
+    if (cJSON *cost = cJSON_GetObjectItemCaseSensitive(update, "cost")) {
+      cJSON *amount = cJSON_GetObjectItemCaseSensitive(cost, "amount");
+      this->usage.cost = cJSON_IsNumber(amount) ? amount->valuedouble : 0;
+      this->usage.currency = _Str(cost, "currency");
+    }
   }
-  // Anything else (usage_update, session_info_update...) isn't shown yet.
+  // Anything else (session_info_update...) isn't shown yet.
   this->revision++;
 }
 
@@ -914,7 +936,8 @@ auto AcpClient::LoadSession(const std::string &id) -> bool
   if (!this->can_load_sessions || this->state != AcpState::READY || id.empty() || id == this->session_id) {
     return false;
   }
-  this->before_load = {this->session_id, std::move(this->entries), this->config_options};
+  this->before_load = {this->session_id, std::move(this->entries), this->config_options, std::move(this->usage)};
+  this->usage = {};
   this->entries.clear();
   this->plan.clear();
   this->edit_overrides.clear();

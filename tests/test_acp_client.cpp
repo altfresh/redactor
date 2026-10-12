@@ -679,6 +679,55 @@ void test_acp_session_pages()
   assert(client.sessions.size() == 1 && client.sessions[0].id == "z");
 }
 
+void test_acp_client_usage()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,
+    "agentCapabilities":{"loadSession":true}}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+  assert(!client.usage.Any());
+
+  // 1. usage_update: context and cost; the latest replaces the earlier.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"usage_update","used":1000,"size":200000,"cost":{"amount":0.25,"currency":"USD"}}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"usage_update","used":48200,"size":200000,"cost":{"amount":0.31,"currency":"USD"}}}})");
+  assert(client.usage.Any() && client.usage.context_used == 48200 && client.usage.context_size == 200000);
+  assert(client.usage.cost == 0.31 && client.usage.currency == "USD");
+
+  // 2. Each turn's token usage adds up; a response without it changes nothing.
+  for (int turn = 0; turn < 2; turn++) {
+    assert(client.SendPrompt("hi"));
+    sent = _AcpDrainSent(client);
+    int prompt_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+    _AcpFree(sent);
+    _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(prompt_id) +
+                         R"(,"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":20,
+      "totalTokens":120,"thoughtTokens":5,"cachedReadTokens":50}}})");
+  }
+  assert(client.usage.input_tokens == 200 && client.usage.output_tokens == 40);
+  assert(client.usage.thought_tokens == 10 && client.usage.cached_tokens == 100);
+  assert(client.SendPrompt("again"));
+  sent = _AcpDrainSent(client);
+  int prompt_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(prompt_id) + R"(,"result":{"stopReason":"end_turn"}})");
+  assert(client.usage.input_tokens == 200);
+
+  // 3. Loading another session starts from zero; a failed load puts it back.
+  assert(client.LoadSession("other"));
+  assert(!client.usage.Any());
+  sent = _AcpDrainSent(client);
+  int load_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(load_id) + R"(,"error":{"code":-32002,"message":"Not found"}})");
+  assert(client.usage.input_tokens == 200 && client.usage.context_used == 48200);
+}
+
+REGISTER_TEST(test_acp_client_usage);
 REGISTER_TEST(test_acp_client_session);
 REGISTER_TEST(test_acp_session_pages);
 REGISTER_TEST(test_acp_image_attachments);
