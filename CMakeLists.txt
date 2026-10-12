@@ -238,6 +238,47 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(umka PRIVATE dl)
 endif()
 
+add_library(lua STATIC
+  vendored/lua/lapi.c
+  vendored/lua/lauxlib.c
+  vendored/lua/lbaselib.c
+  vendored/lua/lcode.c
+  vendored/lua/lcorolib.c
+  vendored/lua/lctype.c
+  vendored/lua/ldblib.c
+  vendored/lua/ldebug.c
+  vendored/lua/ldo.c
+  vendored/lua/ldump.c
+  vendored/lua/lfunc.c
+  vendored/lua/lgc.c
+  vendored/lua/linit.c
+  vendored/lua/liolib.c
+  vendored/lua/llex.c
+  vendored/lua/lmathlib.c
+  vendored/lua/lmem.c
+  vendored/lua/loadlib.c
+  vendored/lua/lobject.c
+  vendored/lua/lopcodes.c
+  vendored/lua/loslib.c
+  vendored/lua/lparser.c
+  vendored/lua/lstate.c
+  vendored/lua/lstring.c
+  vendored/lua/lstrlib.c
+  vendored/lua/ltable.c
+  vendored/lua/ltablib.c
+  vendored/lua/ltm.c
+  vendored/lua/lundump.c
+  vendored/lua/lutf8lib.c
+  vendored/lua/lvm.c
+  vendored/lua/lzio.c)
+target_include_directories(lua PUBLIC vendored/lua)
+if(UNIX)
+  target_link_libraries(lua PRIVATE m)
+endif()
+if(UNIX AND NOT APPLE)
+  target_link_libraries(lua PRIVATE dl)
+endif()
+
 # Compiles a grammar's generated parser (plus its scanner, if it has one) into a
 # static library. Extra arguments are additional include directories.
 #
@@ -377,7 +418,9 @@ target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
   ${XDIFF_DIR}
   vendored/sqlite
   vendored/umka/src
+  vendored/lua
 )
+target_link_libraries(${PROJECT_NAME} PRIVATE lua)
 if(ONNXRUNTIME_FOUND)
   target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
 endif()
@@ -535,6 +578,8 @@ add_executable(unit_tests
   src/Ext/UmkaHostApi.cpp
   src/Ext/GithubHost.cpp
   src/Ext/SqlExtension.cpp
+  src/Ext/LuaRunner.cpp
+  src/Ext/LuaHostApi.cpp
   src/Gfx/Graphics.cpp
   src/Gfx/ResourcePack.cpp
   src/Gfx/FontFallback.cpp
@@ -613,7 +658,9 @@ target_include_directories(unit_tests SYSTEM PRIVATE
   vendored/sqlite
   ${WASM3_DIR}/source
   vendored/umka/src
+  vendored/lua
 )
+target_link_libraries(unit_tests PRIVATE lua)
 if(ONNXRUNTIME_FOUND)
   target_include_directories(unit_tests SYSTEM PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
 endif()

@@ -9,3 +9,5 @@
 #include "UmkaHostApi.cpp"
 #include "GithubHost.cpp"
 #include "SqlExtension.cpp"
+#include "LuaRunner.cpp"
+#include "LuaHostApi.cpp"

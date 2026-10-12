@@ -5,6 +5,9 @@
 #include "Ext/WasmRunner.hpp"
 #include "Ext/UmkaRunner.hpp"
 #include "Ext/UmkaHostApi.hpp"
+#include "Ext/LuaRunner.hpp"
+#include "Ext/LuaHostApi.hpp"
+#include "Ext/Notify.hpp"
 #include "Redactor/Config.hpp"
 #include "Basics/FS.hpp"
 #include "Redactor/CommandRegistry.hpp"
@@ -114,6 +117,8 @@ void test_bundled_plugin_commands_registered()
   assert(comment->GetDisplayLabel() == "Comment Toggle: Toggle Line Comment (Ctrl+/)");
 
   assert(registry.Get("vimTutorial.start") != nullptr);
+  assert(registry.Get("caseTransform.upper") != nullptr);
+  assert(registry.Get("caseTransform.lower") != nullptr);
 
   // A title that's only the category, or names another, stays as it is.
   auto manifest = ExtHost::ParseManifest(
@@ -1173,6 +1178,259 @@ void test_umka_runner_call_before_compile_fails()
   // Compile() was never called.
   assert(!runner.CallEntry("f"));
 }
+
+void test_lua_runner_compiles_and_runs_real_code()
+{
+  LuaRunner runner;
+  assert(runner.Init("test-sum"));
+  assert(runner.RegisterHostModules());
+  std::string script = R"(
+    function compute()
+      local total = 0
+      for i = 1, 10 do
+        total = total + i
+      end
+      return total
+    end
+  )";
+  assert(runner.LoadScript("main.lua", script));
+  assert(runner.CallEntry("compute"));
+}
+
+void test_lua_runner_reports_syntax_and_missing_entry()
+{
+  LuaRunner runner;
+  assert(runner.Init("test-err"));
+  // Invalid Lua syntax
+  assert(!runner.LoadScript("broken.lua", "function broken( end"));
+  assert(!runner.last_error.empty());
+
+  LuaRunner runner2;
+  assert(runner2.Init("test-missing"));
+  assert(runner2.LoadScript("ok.lua", "function valid() end"));
+  assert(!runner2.CallEntry("nonExistent"));
+  assert(!runner2.last_error.empty());
+}
+
+void test_lua_editor_module_reads_and_edits()
+{
+  Buffer buffer;
+  buffer.lines.clear();
+  buffer.lines.push_back({.data = "hello world"});
+  buffer.lines.push_back({.data = "second line"});
+
+  BufferCurs cur_a{0, 6};
+  BufferCurs cur_b{0, 11}; // "world" selected
+
+  std::vector<UmkaHostApi::BufferEdit> applied;
+  UmkaHostApi::SetActiveEditor(&buffer,
+      [&] { return cur_a; },
+      [&] { return cur_b; },
+      [&](std::vector<UmkaHostApi::BufferEdit> edits) {
+        applied = edits;
+      });
+
+  LuaRunner runner;
+  assert(runner.Init("editor-test"));
+  assert(runner.RegisterHostModules());
+
+  std::string script = R"(
+    local editor = require("redactor.editor")
+    local commands = require("redactor.commands")
+
+    function testEditor()
+      commands.logMessage("testing editor module")
+      assert(editor.getLineCount() == 2)
+      assert(editor.getLine(0) == "hello world")
+      assert(editor.hasSelection() == true)
+      assert(editor.getSelectionText() == "world")
+      assert(editor.getCursorLine() == 0)
+      assert(editor.getCursorCol() == 6)
+
+      editor.replaceSelection("Redactor")
+      editor.insertText(1, 0, "inserted: ")
+    end
+  )";
+
+  assert(runner.LoadScript("main.lua", script));
+  assert(runner.CallEntry("testEditor"));
+
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  assert(applied.size() > 0);
+}
+
+void test_lua_ui_module_widgets_and_zoom()
+{
+  LuaRunner runner;
+  assert(runner.Init("ui-test"));
+  assert(runner.RegisterHostModules());
+
+  std::string script = R"(
+    local ui = require("redactor.ui")
+
+    function testUi()
+      local m = ui.newModal("myModal")
+      local row = ui.newRow()
+      local t = ui.newText("Welcome to Redactor")
+      local b = ui.newButton("btn1", "Click Me")
+      ui.addChild(row, t)
+      ui.addChild(row, b)
+      ui.addChild(m, row)
+
+      assert(ui.getZoom("global") == 1.0)
+    end
+  )";
+
+  assert(runner.LoadScript("main.lua", script));
+  assert(runner.CallEntry("testUi"));
+}
+
+void test_lua_plugin_end_to_end_from_disk()
+{
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_lua_e2e";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "my-lua-plugin");
+
+  {
+    std::ofstream toml(root / "my-lua-plugin" / "plugin.toml");
+    toml << "[plugin]\n"
+            "name = \"my-lua-plugin\"\n"
+            "version = \"1.0.0\"\n"
+            "main = \"main.lua\"\n\n"
+            "[[commands]]\n"
+            "id = \"myLua.reverse\"\n"
+            "title = \"Reverse Selection\"\n"
+            "category = \"Text\"\n"
+            "entry = \"reverseSelection\"\n";
+  }
+
+  {
+    std::ofstream script(root / "my-lua-plugin" / "main.lua");
+    script << R"(
+      local editor = require("redactor.editor")
+      local commands = require("redactor.commands")
+
+      function reverseSelection()
+        if editor.hasSelection() then
+          local text = editor.getSelectionText()
+          local rev = string.reverse(text)
+          editor.replaceSelection(rev)
+          commands.notifyInfo("Reversed", rev)
+        end
+      end
+    )";
+  }
+
+  Buffer buffer;
+  buffer.lines.clear();
+  buffer.lines.push_back({.data = "abcdef"});
+  BufferCurs cur_a{0, 0};
+  BufferCurs cur_b{0, 6}; // "abcdef" selected
+
+  std::string replaced_text;
+  ExtHost host;
+  CommandRegistry registry;
+
+  host.get_active_editor = nullptr;
+  UmkaHostApi::SetActiveEditor(&buffer,
+      [&] { return cur_a; },
+      [&] { return cur_b; },
+      [&](std::vector<UmkaHostApi::BufferEdit> edits) {
+        if (!edits.empty()) replaced_text = edits[0].new_text;
+      });
+
+  host.LoadDirectoryWithRegistry(root.string(), &registry);
+
+  std::string notified;
+  ExtNotify::GetHook() = [&](ExtNotify::Level level, const std::string &title, const std::string &message) {
+    if (level == ExtNotify::Level::INFO) notified = title + "|" + message;
+  };
+  assert(host.ExecuteCommand("myLua.reverse"));
+  ExtNotify::GetHook() = {};
+  assert(replaced_text == "fedcba");
+  assert(notified == "Reversed|fedcba"); // Lua's notifyInfo reaches the hook too
+
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  std::filesystem::remove_all(root);
+}
+
+void test_lua_plugin_hot_reload()
+{
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_lua_reload";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "reload-lua");
+
+  std::filesystem::path toml_path = root / "reload-lua" / "plugin.toml";
+  std::filesystem::path script_path = root / "reload-lua" / "main.lua";
+
+  {
+    std::ofstream toml(toml_path);
+    toml << "[plugin]\n"
+            "name = \"reload-lua\"\n"
+            "version = \"1.0.0\"\n"
+            "main = \"main.lua\"\n\n"
+            "[[commands]]\n"
+            "id = \"reloadLua.run\"\n"
+            "title = \"Run\"\n"
+            "entry = \"run\"\n";
+  }
+
+  {
+    std::ofstream script(script_path);
+    script << R"(
+      local editor = require("redactor.editor")
+      function run()
+        editor.replaceSelection("v1")
+      end
+    )";
+  }
+
+  Buffer buffer;
+  buffer.lines.clear();
+  buffer.lines.push_back({.data = "initial"});
+  BufferCurs cur_a{0, 0};
+  BufferCurs cur_b{0, 7};
+
+  std::string result_text;
+  UmkaHostApi::SetActiveEditor(&buffer,
+      [&] { return cur_a; },
+      [&] { return cur_b; },
+      [&](std::vector<UmkaHostApi::BufferEdit> edits) {
+        if (!edits.empty()) result_text = edits[0].new_text;
+      });
+
+  ExtHost host;
+  host.LoadDirectory(root.string());
+  assert(host.ExecuteCommand("reloadLua.run"));
+  assert(result_text == "v1");
+
+  // Update script on disk
+  {
+    std::ofstream script(script_path);
+    script << R"(
+      local editor = require("redactor.editor")
+      function run()
+        editor.replaceSelection("v2_reloaded")
+      end
+    )";
+  }
+  std::filesystem::last_write_time(script_path,
+    std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
+
+  host.PollForChanges();
+  assert(host.ExecuteCommand("reloadLua.run"));
+  assert(result_text == "v2_reloaded");
+
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  std::filesystem::remove_all(root);
+}
+
+REGISTER_TEST(test_lua_runner_compiles_and_runs_real_code);
+REGISTER_TEST(test_lua_runner_reports_syntax_and_missing_entry);
+REGISTER_TEST(test_lua_editor_module_reads_and_edits);
+REGISTER_TEST(test_lua_ui_module_widgets_and_zoom);
+REGISTER_TEST(test_lua_plugin_end_to_end_from_disk);
+REGISTER_TEST(test_lua_plugin_hot_reload);
 REGISTER_TEST(test_umka_runner_compiles_and_runs_real_code);
 REGISTER_TEST(test_umka_runner_reports_compile_errors);
 REGISTER_TEST(test_umka_runner_reports_missing_entry);

@@ -1,6 +1,8 @@
 #include "Extension.hpp"
 #include "UmkaRunner.hpp"
 #include "UmkaHostApi.hpp"
+#include "LuaRunner.hpp"
+#include "LuaHostApi.hpp"
 #include "Basics/FS.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Redactor/CommandRegistry.hpp"
@@ -136,7 +138,9 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
               UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
             }
             UmkaHostApi::SetActiveWindow(ctx.window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+            LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
             bool ok = this->ExecuteCommand(cid);
+            LuaHostApi::SetShowModalFn({});
             UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
             UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
             return ok;
@@ -192,6 +196,38 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
           }
         } else {
           Doctor::LogError("Failed to load Umka plugin '%s': %s",
+              manifest->name.c_str(), runner->last_error.c_str());
+        }
+      }
+    }
+
+    // Wire Lua scripts
+    if (manifest->main_script.size() >= 4 &&
+        manifest->main_script.substr(manifest->main_script.size() - 4) == ".lua") {
+      script_path = entry.path + "/" + manifest->main_script;
+      if (auto mod = FS::GetFileModTime(script_path)) {
+        script_mod_time = *mod;
+      }
+      auto script_content = FS::ReadRawFileString(script_path);
+      if (script_content) {
+        auto runner = RefCnt<LuaRunner>::Make();
+        if (runner->Init(manifest->name) &&
+            runner->RegisterHostModules() &&
+            runner->LoadScript(manifest->main_script, *script_content)) {
+          for (const auto &cmd : manifest->commands) {
+            std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
+            std::string pname = manifest->name;
+            this->script_bindings[cmd.id] = [runner, entry_fn, pname]() {
+              LuaHostApi::SetActiveRunner(runner);
+              bool ok = runner->CallEntry(entry_fn);
+              LuaHostApi::SetActiveRunner({});
+              if (!ok) Doctor::LogError("Lua plugin '%s' entry '%s' failed: %s",
+                  pname.c_str(), entry_fn.c_str(), runner->last_error.c_str());
+              return ok;
+            };
+          }
+        } else {
+          Doctor::LogError("Failed to load Lua plugin '%s': %s",
               manifest->name.c_str(), runner->last_error.c_str());
         }
       }
@@ -254,6 +290,33 @@ void ExtHost::PollForChanges()
             }
           } else {
              Doctor::LogError("Failed to reload Umka plugin '%s': %s",
+                 ext.manifest.name.c_str(), runner->last_error.c_str());
+          }
+        }
+      }
+
+      if (ext.manifest.main_script.size() >= 4 &&
+          ext.manifest.main_script.substr(ext.manifest.main_script.size() - 4) == ".lua") {
+        auto script_content = FS::ReadRawFileString(script_path);
+        if (script_content) {
+          auto runner = RefCnt<LuaRunner>::Make();
+          if (runner->Init(ext.manifest.name) &&
+              runner->RegisterHostModules() &&
+              runner->LoadScript(ext.manifest.main_script, *script_content)) {
+            for (const auto &cmd : ext.manifest.commands) {
+              std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
+              std::string pname = ext.manifest.name;
+              this->script_bindings[cmd.id] = [runner, entry_fn, pname]() {
+                LuaHostApi::SetActiveRunner(runner);
+                bool ok = runner->CallEntry(entry_fn);
+                LuaHostApi::SetActiveRunner({});
+                if (!ok) Doctor::LogError("Lua plugin '%s' entry '%s' failed: %s",
+                    pname.c_str(), entry_fn.c_str(), runner->last_error.c_str());
+                return ok;
+              };
+            }
+          } else {
+             Doctor::LogError("Failed to reload Lua plugin '%s': %s",
                  ext.manifest.name.c_str(), runner->last_error.c_str());
           }
         }
@@ -352,6 +415,45 @@ void ExtHost::DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunn
   }
 
   UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+}
+
+void ExtHost::DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
+    const std::string &on_result_fn, const std::string &id, const std::string &value)
+{
+  RefCnt<LuaRunner> r = runner.Lock();
+  if (!r) {
+    Doctor::LogWarning("Lua plugin modal result '%s' dropped: plugin no longer loaded", on_result_fn.c_str());
+    return;
+  }
+
+  Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
+  if (ed) {
+    UmkaHostApi::SetActiveEditor(&ed->buffer,
+        [ed] { return ed->cursor_a; },
+        [ed] { return ed->cursor_b; },
+        [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
+          std::vector<LspTextEdit> lsp_edits;
+          lsp_edits.reserve(edits.size());
+          for (auto &e : edits) {
+            lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
+          }
+          ed->ApplyTextEdits(std::move(lsp_edits));
+        });
+  } else {
+    UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  }
+  UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+  LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
+  LuaHostApi::SetActiveRunner(runner);
+
+  if (!r->CallEntryWithStrArgs(on_result_fn, {id, value})) {
+    Doctor::LogError("Lua plugin modal result handler '%s' failed: %s", on_result_fn.c_str(), r->last_error.c_str());
+  }
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowModalFn({});
   UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
   UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
 }

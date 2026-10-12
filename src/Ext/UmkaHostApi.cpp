@@ -487,4 +487,37 @@ void SetActiveRunner(WeakRef<UmkaRunner> runner)
   g_active_runner = std::move(runner);
 }
 
+Buffer *GetActiveBuffer() { return g_active_buffer; }
+BufferCurs GetCursorA() { return CursorA(); }
+BufferCurs GetCursorB() { return CursorB(); }
+void ApplyEdits(std::vector<BufferEdit> edits) {
+  if (g_apply_edits) g_apply_edits(std::move(edits));
+}
+RedactorWindow *GetActiveWindow() { return g_active_window; }
+void CloseActiveModal() {
+  if (g_active_window && g_close_modal_fn) g_close_modal_fn(g_active_window);
+}
+void RequestOpenFile(const std::string &path) {
+  if (g_active_window && g_open_file_fn) g_open_file_fn(g_active_window, path);
+}
+void RequestNewBuffer(const std::string &content) {
+  if (g_active_window && g_new_buffer_fn) g_new_buffer_fn(g_active_window, content);
+}
+double QueryZoom(const std::string &target) {
+  return (g_active_window && g_get_zoom_fn) ? g_get_zoom_fn(g_active_window, target) : 1.0;
+}
+bool ApplyZoom(const std::string &target, double factor) {
+  return (g_active_window && g_set_zoom_fn) ? g_set_zoom_fn(g_active_window, target, factor) : false;
+}
+int PushWidget(DeclarativeWidget widget) {
+  return ::PushWidget(std::move(widget));
+}
+bool ValidHandle(int handle) {
+  return ::ValidHandle(handle);
+}
+DeclarativeWidget *GetWidget(int handle) {
+  return ::ValidHandle(handle) ? &g_widget_arena[handle] : nullptr;
+}
+
 } // namespace UmkaHostApi
+

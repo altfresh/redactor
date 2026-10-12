@@ -11,6 +11,7 @@
 #include "GithubHost.hpp"
 
 struct UmkaRunner;
+struct LuaRunner;
 struct DeclarativeWidget;
 
 struct PluginCommand
@@ -72,6 +73,7 @@ struct ExtHost
   // Left null in contexts without a real window (e.g. unit tests), in
   // which case ui::showModal just reports it couldn't show anything.
   std::function<void(RedactorWindow*, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_plugin_modal;
+  std::function<void(RedactorWindow*, DeclarativeWidget, WeakRef<LuaRunner>, std::string)> show_lua_plugin_modal;
   std::function<void(RedactorWindow*)> close_plugin_modal;
   std::function<void(RedactorWindow*, std::string)> open_file_fn;
   std::function<void(RedactorWindow*, std::string)> new_buffer_fn;
@@ -93,6 +95,9 @@ struct ExtHost
   // (e.g. the plugin was hot-reloaded or its window closed while the
   // modal was open) or the named function isn't found.
   void DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
+      const std::string &on_result_fn, const std::string &id, const std::string &value);
+
+  void DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
       const std::string &on_result_fn, const std::string &id, const std::string &value);
 
   // Delivers the GitHub answers waiting for `window` to the plugins that asked,
