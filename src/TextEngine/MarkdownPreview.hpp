@@ -8,6 +8,7 @@
 #include "Basics/Math.hpp"
 #include "Basics/Types.hpp"
 #include "Gfx/Graphics.hpp"
+#include "TextEngine/MdCodeHighlight.hpp"
 #include "UI/Markdown.hpp"
 #include <SDL3/SDL.h>
 #include <vector>
@@ -45,6 +46,9 @@ private:
   MdDoc doc;
   std::vector<MdLine> lines;
   MdStack stack;    // where each line sits, from the top of the document
+  // Syntax colors of code blocks in a language Redactor knows: per block
+  // (MdDoc::blocks index; empty for others), per code line.
+  std::vector<std::vector<std::vector<MdCodeRun>>> code_colors;
   int pending_line = -1;
   std::vector<LinkBox> link_boxes; // the links drawn by the last Draw
 

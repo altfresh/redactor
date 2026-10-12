@@ -5,6 +5,7 @@
 // blocks colored by their language's tree-sitter grammar and links clickable.
 
 #include "Basics/Types.hpp"
+#include "TextEngine/MdCodeHighlight.hpp"
 #include "UI/Markdown.hpp"
 #include <functional>
 #include <optional>
@@ -17,11 +18,7 @@ struct UiBuilder;
 
 struct MarkdownView
 {
-  struct CodeRun
-  {
-    U32 start, end;
-    Rgba color;
-  };
+  using CodeRun = MdCodeRun;
   struct Cache
   {
     std::string text;

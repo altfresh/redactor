@@ -48,6 +48,29 @@ auto MarkdownPreview::ScrollToBlock(int block) -> void
   }
 }
 
+// A highlighted code line: its text in colored pieces, each where it falls in
+// the line. `from` is the byte offset in the line the text starts at.
+static void _PvDrawCodeRuns(GfxBuilder &gfx, ResourcePack &res, const std::string &code, size_t from,
+                            const std::vector<MdCodeRun> &runs, F32 x, F32 y)
+{
+  const Rgba plain = Th(0xDDDDDDFF);
+  size_t to = from + code.size();
+  auto put = [&](size_t a, size_t b, Rgba color) {
+    if (b <= a) return;
+    F32 at = x + GetTextSize(res, MdFontId(MD_CODE), std::string_view(code).substr(0, a - from)).x;
+    gfx.AddText(MdFontId(MD_CODE), std::string_view(code).substr(a - from, b - a), color, {at, y, 0, 0});
+  };
+  size_t at = from;
+  for (const MdCodeRun &run : runs) {
+    size_t a = Math::Max((size_t)run.start, at), b = Math::Min((size_t)run.end, to);
+    if (b <= a) continue;
+    put(at, a, plain);
+    put(a, b, run.color);
+    at = b;
+  }
+  put(at, to, plain);
+}
+
 auto MarkdownPreview::SourceLineAtTop() const -> int
 {
   if (this->lines.empty()) return -1;
@@ -87,6 +110,13 @@ auto MarkdownPreview::Layout(Editor &editor, ResourcePack &res, F32 text_w) -> v
   MdMeasure measure = [&](U8 style, std::string_view t) { return GetTextSize(res, MdFontId(style), t).x; };
   this->doc = MdParse(text);
   this->lines = MdLayoutDoc(this->doc, text_w, measure, {});
+  this->code_colors.assign(this->doc.blocks.size(), {});
+  for (size_t b = 0; b < this->doc.blocks.size(); b++) {
+    const MdBlock &block = this->doc.blocks[b];
+    if (block.kind == MdBlockKind::CODE && !block.lang.empty()) {
+      this->code_colors[b] = MdHighlightCode(editor.hl, block.lang, MdCodeLines(block.code));
+    }
+  }
 
   MdLineHeights heights;
   heights.text = _PvFontHeight(res, "font.ui");
@@ -151,6 +181,16 @@ auto MarkdownPreview::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourceP
       left += CODE_PAD;
     }
     if (line.header_row) gfx.AddRect(Th(0x444444FF), {text_x, y + height - 1, text_w, 1});
+
+    const std::vector<MdCodeRun> *runs = nullptr;
+    if (line.kind == MdLineKind::CODE && line.code_block >= 0 && (size_t)line.code_block < this->code_colors.size() &&
+        line.code_line < this->code_colors[line.code_block].size() && !line.segments.empty()) {
+      runs = &this->code_colors[line.code_block][line.code_line];
+    }
+    if (runs && !runs->empty()) {
+      _PvDrawCodeRuns(gfx, res, line.segments[0].text, line.code_col, *runs, left, y);
+      continue;
+    }
 
     // Fonts of different sizes on one line share a baseline: each is drawn
     // lower by how much less it rises above the line's tallest.
