@@ -72,6 +72,11 @@ struct RedactorWindow
   SqliteView sqlite_view;
   AgentView agent_view;
   PrView pr_view;
+  // A plugin asking to use GitHub for the first time this session (see GithubHost).
+  struct GithubConsent {
+    bool open = false;
+    std::string plugin;
+  } github_consent;
   AiEditState ai_edit;
   MarkdownView hover_markdown; // the editor's hover popup
   Rect hover_popup_rect = {};  // where it is, in pixels; empty while it's closed

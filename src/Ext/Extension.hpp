@@ -8,6 +8,7 @@
 #include <filesystem>
 #include "Basics/RefCnt.hpp"
 #include "WasmRunner.hpp"
+#include "GithubHost.hpp"
 
 struct UmkaRunner;
 struct DeclarativeWidget;
@@ -28,6 +29,9 @@ struct PluginManifest
   std::string description = "";
   std::string author = "";
   std::string main_script = "";
+  // What the plugin asks to be allowed beyond editing text ("github"). Only
+  // names the host knows are acted on; the user is asked before first use.
+  std::vector<std::string> permissions;
   std::vector<PluginCommand> commands;
 };
 
@@ -49,6 +53,8 @@ struct ExtHost
   std::vector<Ext> extensions;
   std::unordered_map<std::string, std::function<bool()>> script_bindings;
   WasmRunner wasm_runner;
+  // What github.um reaches (see GithubHost.hpp); the app fills in its hooks.
+  GithubHost github;
 
   // Resolves the active editor for a command invocation, so plugin
   // commands' editor.* host API calls (see UmkaHostApi) see the right
@@ -86,6 +92,10 @@ struct ExtHost
   // modal was open) or the named function isn't found.
   void DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
       const std::string &on_result_fn, const std::string &id, const std::string &value);
+
+  // Delivers the GitHub answers waiting for `window` to the plugins that asked,
+  // as calls to their `onGithubResult`. Once per frame, main thread.
+  void PumpGithub(RedactorWindow *window);
 
   static std::optional<PluginManifest> ParseManifest(const std::string &toml_content);
 };

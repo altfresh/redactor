@@ -7,6 +7,7 @@
 
 struct RedactorWindow;
 struct DeclarativeWidget;
+struct GithubHost;
 
 // Host API exposed to real Umka plugin scripts. Each Register* function
 // declares an external module (a set of body-less `fn name*(...)`
@@ -28,6 +29,19 @@ bool RegisterCommandsModule(UmkaRunner &runner);
 //   import "editor.um"
 //   text := editor::getText()
 bool RegisterEditorModule(UmkaRunner &runner);
+
+// "github.um": read the project's open pull requests, or ask for the commands
+// that would merge a stack, through `gh`. The script names no program or
+// argument; the host builds every command (see GithubHost.hpp). Needs
+// `permissions = ["github"]` in the manifest and the user's consent.
+//   import "github.um"
+//   if github::permitted() { github::listPulls(1) }
+//   fn onGithubResult*(kind: str, reqId: int, payload: str) { ... }
+bool RegisterGithubModule(UmkaRunner &runner);
+// The module's declarations, as the script sees them.
+const char *GithubModuleSource();
+// The host github.um talks to; null (the default) means none: available() is false.
+void SetGithubHost(GithubHost *host);
 
 // Every host module a plugin can import (commands, editor, ui): what a plugin's
 // runner gets, so a new module is added in one place. Call it once per

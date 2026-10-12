@@ -29,6 +29,13 @@ std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_con
   manifest.author = TomlString(ext_tab, "author").value_or(manifest.author);
   manifest.main_script = TomlString(ext_tab, "main").value_or(manifest.main_script);
 
+  if (toml_array_t *perms = toml_table_array(ext_tab, "permissions")) {
+    int count = toml_array_len(perms);
+    for (int i = 0; i < count; i++) {
+      if (std::optional<std::string> perm = TomlString(perms, i)) manifest.permissions.push_back(*perm);
+    }
+  }
+
   // Parse [[commands]]
   toml_array_t *cmds = toml_table_array(toml, "commands");
   if (cmds) {
@@ -70,6 +77,7 @@ void ExtHost::LoadDirectory(std::string_view path)
 void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *reg)
 {
   Doctor::LogInfo("Loading extensions from: %.*s", (int)path.size(), path.data());
+  UmkaHostApi::SetGithubHost(&github);
 
   if (!FS::IsDir(path)) {
     Doctor::LogWarning("Not a directory: %.*s", (int)path.size(), path.data());
@@ -165,6 +173,8 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       auto script_content = FS::ReadRawFileString(script_path);
       if (script_content) {
         auto runner = RefCnt<UmkaRunner>::Make();
+        runner->plugin_name = manifest->name;
+        runner->permissions = manifest->permissions;
         if (runner->Init(manifest->main_script, *script_content) &&
             UmkaHostApi::RegisterAllHostModules(*runner) &&
             runner->Compile()) {
@@ -223,9 +233,13 @@ void ExtHost::PollForChanges()
         auto script_content = FS::ReadRawFileString(script_path);
         if (script_content) {
           auto runner = RefCnt<UmkaRunner>::Make();
+          runner->plugin_name = ext.manifest.name;
+          runner->permissions = ext.manifest.permissions;
           if (runner->Init(ext.manifest.main_script, *script_content) &&
               UmkaHostApi::RegisterAllHostModules(*runner) &&
               runner->Compile()) {
+            // answers still on their way were asked for by the old script
+            github.Reload(ext.manifest.name);
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
               std::string pname = ext.manifest.name;
@@ -261,6 +275,41 @@ bool ExtHost::ExecuteCommand(const std::string &command_id)
 void ExtHost::RegisterScriptFunction(const std::string &command_id, std::function<bool()> fn)
 {
   script_bindings[command_id] = std::move(fn);
+}
+
+// The same editor/window context a command runs with (see ExtHost::ExecuteCommand
+// above), for the GitHub answers: a plugin's onGithubResult may open a buffer.
+void ExtHost::PumpGithub(RedactorWindow *window)
+{
+  github.Pump(window, [&](const RefCnt<UmkaRunner> &runner, const GithubResult &result) {
+    Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
+    if (ed) {
+      UmkaHostApi::SetActiveEditor(&ed->buffer,
+          [ed] { return ed->cursor_a; },
+          [ed] { return ed->cursor_b; },
+          [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
+            std::vector<LspTextEdit> lsp_edits;
+            lsp_edits.reserve(edits.size());
+            for (auto &e : edits) {
+              lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
+            }
+            ed->ApplyTextEdits(std::move(lsp_edits));
+          });
+    } else {
+      UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+    }
+    UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn);
+    UmkaHostApi::SetActiveRunner(runner);
+
+    if (!runner->CallEntryWithArgs("onGithubResult",
+          {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)})) {
+      Doctor::LogError("Plugin '%s' onGithubResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+    }
+
+    UmkaHostApi::SetActiveRunner({});
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  });
 }
 
 void ExtHost::Destroy()

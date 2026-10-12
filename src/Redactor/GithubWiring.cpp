@@ -1,0 +1,26 @@
+#include "RedactorApp.hpp"
+#include "RedactorWindow.hpp"
+
+// github.um (see Ext/GithubHost.hpp): what a plugin that asked for GitHub needs
+// from the app, and how the user is asked.
+void WireGithubHost(RedactorApp &app) {
+    app.ext_host.github.config = &app.config.pr;
+    app.ext_host.github.pool = &app.job_pool;
+    app.ext_host.github.cwd_of = [](void *w) -> std::string {
+        RedactorWindow *window = (RedactorWindow *)w;
+        if (window && window->file_tree.has_value() && window->file_tree->GetRoot()) {
+            return window->file_tree->GetRoot()->path.string();
+        }
+        return ".";
+    };
+    app.ext_host.github.ask_consent = [&app](void *w, const std::string &plugin) {
+        RedactorWindow *window = (RedactorWindow *)w;
+        if (!window) { // nowhere to ask: that's a no
+            app.ext_host.github.Answer(plugin, false);
+            return;
+        }
+        window->github_consent.open = true;
+        window->github_consent.plugin = plugin;
+        window->popup_nav.selected = 1; // Deny
+    };
+}

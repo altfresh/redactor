@@ -2104,6 +2104,28 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
 
     window.pr_view.dialog.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel);
 
+    if (window.github_consent.open) {
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = "Allow GitHub access?",
+        .msg = "The plugin \"" + window.github_consent.plugin + "\" wants to read this project's open pull\n"
+               "requests from GitHub, using the gh tool. It can't run other commands\n"
+               "or merge anything. The permission lasts until Redactor is closed.",
+        .options = {"Allow", "Deny"},
+      }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel)) {
+      case 0:
+        window.github_consent.open = false;
+        window.popup_nav.selected = 1;
+        window.app->ext_host.github.Answer(window.github_consent.plugin, true);
+        break;
+      case 1:
+        window.github_consent.open = false;
+        window.popup_nav.selected = 1;
+        window.app->ext_host.github.Answer(window.github_consent.plugin, false);
+        break;
+      }
+    }
+
     if (window.unsaved.changes) {
       switch (Popup{
         .icon = PopupIcon::WARNING,

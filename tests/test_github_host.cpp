@@ -1,0 +1,383 @@
+#include "test_common.hpp"
+#include "Basics/FS.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "Ext/Extension.hpp"
+#include "Ext/GithubHost.hpp"
+#include "Ext/UmkaHostApi.hpp"
+#include "Ext/UmkaRunner.hpp"
+#include <thread>
+
+// A plugin script that asks, and writes down what comes back.
+static const char *GH_SCRIPT = R"(
+import (
+  "editor.um"
+  "github.um"
+)
+
+fn startList*() {
+  if github::listPulls(7) {
+    editor::newBuffer("accepted")
+  } else {
+    editor::newBuffer("refused")
+  }
+}
+
+fn startPlan*() {
+  github::planMerge(8, 2, "squash")
+}
+
+fn askPermitted*() {
+  if github::permitted() {
+    editor::newBuffer("permitted")
+  } else {
+    editor::newBuffer("not permitted")
+  }
+}
+
+fn onGithubResult*(kind: str, reqId: int, payload: str) {
+  editor::newBuffer(sprintf("%s|%d|%s", kind, reqId, payload))
+}
+)";
+
+struct GhFixture
+{
+  GithubHost host;
+  PrConfig cfg;
+  int reads = 0;
+  std::vector<std::string> asked;  // plugins the user was asked about
+  std::vector<std::string> buffers; // what scripts wrote with editor::newBuffer
+  int window_a = 0, window_b = 0;   // addresses stand for windows
+
+  GhFixture()
+  {
+    host.config = &cfg;
+    host.cwd_of = [](void *) { return std::string("."); };
+    host.ask_consent = [this](void *, const std::string &plugin) { asked.push_back(plugin); };
+    host.read = [this](const PrConfig &, const std::string &, PrRepo &repo, std::vector<PrInfo> &prs) {
+      reads++;
+      repo = {"o/r", "main"};
+      PrInfo one;
+      one.number = 1; one.head = "a"; one.base = "main"; one.head_oid = "sha1"; one.mergeable = PrMergeable::MERGEABLE;
+      PrInfo two;
+      two.number = 2; two.head = "b"; two.base = "a"; two.head_oid = "sha2"; two.draft = true; two.mergeable = PrMergeable::MERGEABLE;
+      prs = {one, two};
+      return PrError{};
+    };
+    UmkaHostApi::SetGithubHost(&host);
+  }
+  ~GhFixture()
+  {
+    UmkaHostApi::SetGithubHost(nullptr);
+  }
+
+  auto MakeRunner(const std::string &name, std::vector<std::string> permissions, const char *script = GH_SCRIPT)
+    -> RefCnt<UmkaRunner>
+  {
+    RefCnt<UmkaRunner> runner = RefCnt<UmkaRunner>::Make();
+    runner->plugin_name = name;
+    runner->permissions = std::move(permissions);
+    assert(runner->Init("main.um", script));
+    assert(UmkaHostApi::RegisterAllHostModules(*runner));
+    assert(runner->Compile());
+    return runner;
+  }
+
+  // Calls a script function the way a command does.
+  void Call(const RefCnt<UmkaRunner> &runner, const char *fn, void *window)
+  {
+    Enter(runner, window);
+    assert(runner->CallEntry(fn));
+    Leave();
+  }
+
+  void Enter(const RefCnt<UmkaRunner> &runner, void *window)
+  {
+    UmkaHostApi::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
+      [this](RedactorWindow *, std::string content) { buffers.push_back(content); });
+    UmkaHostApi::SetActiveRunner(runner);
+  }
+  void Leave()
+  {
+    UmkaHostApi::SetActiveRunner({});
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  }
+
+  // What ExtHost::PumpGithub does, with this fixture's window and buffers.
+  int Pump(void *window)
+  {
+    int delivered = 0;
+    host.Pump(window, [&](const RefCnt<UmkaRunner> &runner, const GithubResult &result) {
+      delivered++;
+      Enter(runner, window);
+      assert(runner->CallEntryWithArgs("onGithubResult",
+        {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)}));
+      Leave();
+    });
+    return delivered;
+  }
+};
+
+void test_github_manifest_permissions()
+{
+  auto manifest = ExtHost::ParseManifest("[plugin]\nname = \"p\"\nmain = \"main.um\"\npermissions = [\"github\", \"later\"]\n");
+  assert(manifest && manifest->permissions == (std::vector<std::string>{"github", "later"}));
+  manifest = ExtHost::ParseManifest("[plugin]\nname = \"p\"\n");
+  assert(manifest && manifest->permissions.empty());
+  manifest = ExtHost::ParseManifest("[plugin]\nname = \"p\"\npermissions = []\n");
+  assert(manifest && manifest->permissions.empty());
+
+  UmkaRunner runner;
+  runner.permissions = {"github"};
+  assert(runner.HasPermission("github") && !runner.HasPermission("Github") && !runner.HasPermission("fs"));
+}
+REGISTER_TEST(test_github_manifest_permissions);
+
+void test_github_consent_then_delivery()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("p", {"github"});
+  fx.Call(runner, "startList", &fx.window_a);
+
+  // the first use asks, once, and nothing has run yet
+  assert(fx.buffers == std::vector<std::string>{"accepted"});
+  assert(fx.asked == std::vector<std::string>{"p"});
+  assert(fx.reads == 0 && fx.Pump(&fx.window_a) == 0);
+  fx.Call(runner, "startList", &fx.window_a);
+  assert(fx.asked.size() == 1);
+
+  fx.host.Answer("p", true);
+  assert(fx.reads == 2);
+  fx.buffers.clear();
+  assert(fx.Pump(&fx.window_a) == 2);
+  assert(fx.buffers.size() == 2);
+  assert(fx.buffers[0] == "pulls|7|repo o/r\n1\ta\tmain\tfalse\n2\tb\ta\ttrue\n");
+
+  // granted: later requests run at once, and a plan is the commands
+  fx.buffers.clear();
+  fx.Call(runner, "startPlan", &fx.window_a);
+  assert(fx.reads == 3 && fx.asked.size() == 1);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 1 && fx.buffers[0].rfind("plan|8|", 0) == 0);
+  assert(fx.buffers[0].find("gh pr ready 2") != std::string::npos);
+  assert(fx.buffers[0].find("-f sha=sha1") != std::string::npos && fx.buffers[0].find("merge_method=squash") != std::string::npos);
+  assert(fx.Pump(&fx.window_a) == 0); // each answer once
+}
+REGISTER_TEST(test_github_consent_then_delivery);
+
+void test_github_denied_runs_nothing()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("p", {"github"});
+  fx.Call(runner, "startList", &fx.window_a);
+  fx.host.Answer("p", false);
+  assert(fx.reads == 0);
+  assert(fx.Pump(&fx.window_a) == 1 && fx.buffers.back().rfind("denied|7|", 0) == 0);
+
+  // and it stays no: not asked again, nothing runs, permitted() says so
+  fx.Call(runner, "startList", &fx.window_a);
+  fx.Call(runner, "startPlan", &fx.window_a);
+  assert(fx.asked.size() == 1 && fx.reads == 0);
+  assert(fx.Pump(&fx.window_a) == 2);
+  fx.Call(runner, "askPermitted", &fx.window_a);
+  assert(fx.buffers.back() == "not permitted");
+
+  // nobody to ask counts as no
+  GhFixture quiet;
+  quiet.host.ask_consent = nullptr;
+  auto other = quiet.MakeRunner("q", {"github"});
+  quiet.Call(other, "startList", &quiet.window_a);
+  assert(quiet.reads == 0 && quiet.Pump(&quiet.window_a) == 1 && quiet.buffers.back().rfind("denied|", 0) == 0);
+}
+REGISTER_TEST(test_github_denied_runs_nothing);
+
+void test_github_undeclared_plugin_is_refused()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("p", {});
+  fx.Call(runner, "startList", &fx.window_a);
+  assert(fx.buffers == std::vector<std::string>{"refused"});
+  fx.Call(runner, "askPermitted", &fx.window_a);
+  assert(fx.buffers.back() == "not permitted");
+  assert(fx.asked.empty() && fx.reads == 0 && fx.Pump(&fx.window_a) == 0);
+  // consent given to one plugin is not another's
+  auto declared = fx.MakeRunner("d", {"github"});
+  fx.Call(declared, "startList", &fx.window_a);
+  fx.host.Answer("d", true);
+  assert(fx.reads == 1);
+  fx.Call(runner, "startList", &fx.window_a);
+  assert(fx.buffers.back() == "refused" && fx.reads == 1);
+
+  // with no host at all (a build without it) the module reports nothing available
+  UmkaHostApi::SetGithubHost(nullptr);
+  fx.Call(runner, "askPermitted", &fx.window_a);
+  assert(fx.buffers.back() == "not permitted");
+  UmkaHostApi::SetGithubHost(&fx.host);
+}
+REGISTER_TEST(test_github_undeclared_plugin_is_refused);
+
+void test_github_reload_and_dead_runner_drop_answers()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("p", {"github"});
+  fx.host.Answer("p", true); // not asking: ignored
+  fx.Call(runner, "startList", &fx.window_a);
+  fx.host.Answer("p", true);
+  assert(fx.reads == 1);
+
+  // reload bumps the generation: the old script's answer is dropped
+  fx.host.Reload("p");
+  assert(fx.Pump(&fx.window_a) == 0);
+  // a request made after the reload is delivered
+  auto reloaded = fx.MakeRunner("p", {"github"});
+  fx.Call(reloaded, "startList", &fx.window_a);
+  assert(fx.Pump(&fx.window_a) == 1);
+
+  // the runner is gone before its answer arrives: nothing is called
+  fx.Call(reloaded, "startList", &fx.window_a);
+  reloaded = RefCnt<UmkaRunner>();
+  assert(fx.Pump(&fx.window_a) == 0);
+}
+REGISTER_TEST(test_github_reload_and_dead_runner_drop_answers);
+
+void test_github_answers_belong_to_their_window()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("p", {"github"});
+  fx.Call(runner, "startList", &fx.window_a);
+  fx.host.Answer("p", true);
+  assert(fx.Pump(&fx.window_b) == 0);
+  fx.host.ForgetWindow(&fx.window_a);
+  assert(fx.Pump(&fx.window_a) == 0);
+
+  // a window closed with the question open leaves it to be asked again
+  fx.Call(runner, "startList", &fx.window_a);
+  GhFixture other;
+  auto q = other.MakeRunner("q", {"github"});
+  other.Call(q, "startList", &other.window_a);
+  assert(other.host.GrantOf("q") == GithubHost::Grant::ASKING);
+  other.host.ForgetWindow(&other.window_a);
+  assert(other.host.GrantOf("q") == GithubHost::Grant::UNASKED);
+  assert(other.reads == 0);
+}
+REGISTER_TEST(test_github_answers_belong_to_their_window);
+
+void test_github_delivery_is_not_reentrant()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("p", {"github"});
+  fx.Call(runner, "startList", &fx.window_a);
+  fx.host.Answer("p", true);
+
+  int calls = 0;
+  fx.host.Pump(&fx.window_a, [&](const RefCnt<UmkaRunner> &, const GithubResult &) {
+    calls++;
+    // the handler asks again and pumps: neither is nested in this delivery
+    GithubRequest again;
+    again.req_id = 99;
+    assert(fx.host.Submit(runner, &fx.window_a, again));
+    fx.host.Pump(&fx.window_a, [&](const RefCnt<UmkaRunner> &, const GithubResult &) { calls += 100; });
+  });
+  assert(calls == 1);
+  // the new request's answer waits for the next pump
+  assert(fx.Pump(&fx.window_a) == 1);
+}
+REGISTER_TEST(test_github_delivery_is_not_reentrant);
+
+void test_github_reads_on_the_pool()
+{
+  GhFixture fx;
+  AsyncJobPool pool(1);
+  fx.host.pool = &pool;
+  auto runner = fx.MakeRunner("p", {"github"});
+  fx.Call(runner, "startList", &fx.window_a);
+  fx.host.Answer("p", true);
+  int delivered = 0;
+  for (int i = 0; i < 2000 && !delivered; i++) {
+    pool.ProcessMainThreadCallbacks();
+    delivered = fx.Pump(&fx.window_a);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  assert(delivered == 1 && fx.reads == 1 && fx.buffers.back().rfind("pulls|7|", 0) == 0);
+}
+REGISTER_TEST(test_github_reads_on_the_pool);
+
+// The module is a narrow door: four functions, none of which takes a program,
+// an argument list or a path.
+void test_github_module_has_no_exec_surface()
+{
+  std::string source = UmkaHostApi::GithubModuleSource();
+  std::vector<std::string> lines;
+  size_t at = 0;
+  while (at < source.size()) {
+    size_t end = source.find('\n', at);
+    lines.push_back(source.substr(at, end - at));
+    at = end + 1;
+  }
+  assert(lines == (std::vector<std::string>{
+    "fn available*(): bool",
+    "fn permitted*(): bool",
+    "fn listPulls*(reqId: int): bool",
+    "fn planMerge*(reqId: int, upto: int, method: str): bool",
+  }));
+  // a plan's method is the only string a script passes, and PlanMerge accepts three
+  GhFixture fx;
+  auto runner = fx.MakeRunner("p", {"github"});
+  fx.Call(runner, "startPlan", &fx.window_a);
+  fx.host.Answer("p", true);
+  GithubRequest bad;
+  bad.kind = GithubRequest::PLAN;
+  bad.upto = 2;
+  bad.method = "squash; rm -rf /";
+  assert(fx.host.Submit(runner, &fx.window_a, bad));
+  fx.buffers.clear();
+  fx.Pump(&fx.window_a);
+  assert(fx.buffers.size() == 2 && fx.buffers[0].rfind("plan|8|", 0) == 0);
+  assert(fx.buffers[1].rfind("error|0|", 0) == 0 && fx.buffers[1].find("rm -rf") == std::string::npos);
+}
+REGISTER_TEST(test_github_module_has_no_exec_surface);
+
+// extensions/pr-stack plans from GitHub when it may and from pasted text when it
+// can't, and the two make the same plan.
+void test_pr_stack_extension_in_both_modes()
+{
+  auto script = FS::ReadRawFileString("extensions/pr-stack/main.um");
+  auto toml = FS::ReadRawFileString("extensions/pr-stack/plugin.toml");
+  if (!script || !toml) return; // not run from the repository root
+  auto manifest = ExtHost::ParseManifest(*toml);
+  assert(manifest);
+  if (manifest->permissions != std::vector<std::string>{"github"}) return; // not the version that reads GitHub
+
+  // with GitHub: the plan arrives after the user agrees
+  GhFixture fx;
+  auto runner = fx.MakeRunner("pr-stack", manifest->permissions, script->c_str());
+  fx.Call(runner, "planMerge", &fx.window_a);
+  assert(fx.buffers.empty() && fx.asked == std::vector<std::string>{"pr-stack"});
+  fx.host.Answer("pr-stack", true);
+  assert(fx.Pump(&fx.window_a) == 1 && fx.buffers.size() == 1);
+  std::string from_github = fx.buffers[0];
+  assert(from_github.find("Merge plan for o/r") != std::string::npos);
+  assert(from_github.find("gh pr ready 2") != std::string::npos);
+
+  // refused: told how to paste instead, then it falls back to the pasted text
+  GhFixture refused;
+  auto again = refused.MakeRunner("pr-stack", manifest->permissions, script->c_str());
+  refused.Call(again, "planMerge", &refused.window_a);
+  refused.host.Answer("pr-stack", false);
+  assert(refused.Pump(&refused.window_a) == 1 && refused.buffers.empty());
+  Buffer pasted;
+  pasted.Insert({0, 0}, "repo o/r\n1\ta\tmain\tfalse\n2\tb\ta\ttrue");
+  UmkaHostApi::SetActiveEditor(&pasted, [] { return BufferCurs{}; }, [] { return BufferCurs{}; }, {});
+  refused.Call(again, "planMerge", &refused.window_a);
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  assert(refused.buffers.size() == 1 && refused.asked.size() == 1);
+  assert(refused.buffers[0] == from_github);
+
+  // without the permission: paste mode as before, nothing asked
+  GhFixture plain;
+  auto paste_only = plain.MakeRunner("pr-stack", {}, script->c_str());
+  UmkaHostApi::SetActiveEditor(&pasted, [] { return BufferCurs{}; }, [] { return BufferCurs{}; }, {});
+  plain.Call(paste_only, "planMerge", &plain.window_a);
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  assert(plain.asked.empty() && plain.reads == 0 && plain.buffers.size() == 1 && plain.buffers[0] == from_github);
+}
+REGISTER_TEST(test_pr_stack_extension_in_both_modes);
