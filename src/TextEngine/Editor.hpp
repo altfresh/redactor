@@ -13,6 +13,7 @@
 #include "Ext/ExtensionRegistry.hpp"
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
+#include "TextEngine/MarkdownPreview.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
@@ -55,6 +56,10 @@ struct Editor
   bool is_table;
   bool is_markdown=false; // set for .md / .markdown files
   std::vector<MdTableBlock> md_tables;
+  // The rendered markdown, read-only, shown in place of the text.
+  bool show_preview=false;
+  MarkdownPreview preview;
+  std::string preview_link_requested; // a link clicked in the preview: the window opens it
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;
@@ -248,6 +253,9 @@ struct Editor
   void Draw(GfxBuilder &gfx, ResourcePack &resources);
 
   void ToggleTableView(ResourcePack &resources);
+  // Shows the rendered markdown or the text, keeping the place: the preview
+  // opens at the cursor's block, and the text goes to the preview's top block.
+  void SetShowPreview(bool on);
   auto GetCursorRect(ResourcePack &res) -> Rect;
 
   // True if window-space point (x, y) falls on the fold chevron column, i.e.

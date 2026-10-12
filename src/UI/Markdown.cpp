@@ -30,6 +30,12 @@ struct MdParser
   bool in_cell = false;
   int bold = 0, italic = 0, code = 0, strike = 0;
   int link = -1;
+  // The source md4c parses: its text pointers point into it, and line_starts
+  // holds where each line begins.
+  const MD_CHAR *source = nullptr;
+  size_t source_size = 0;
+  std::vector<size_t> line_starts;
+  int next_line = -1; // a text block made later (a tight item's text) starts on this line
 
   auto Style() const -> U8
   {
@@ -50,6 +56,8 @@ struct MdParser
     }
     MdBlock block;
     block.kind = kind;
+    block.source_line = this->next_line;
+    this->next_line = -1;
     block.indent = (int)this->lists.size();
     block.quote = this->quote;
     block.tight = !this->lists.empty() && this->lists.back().tight;
@@ -63,6 +71,23 @@ struct MdParser
   auto Close() -> void
   {
     this->open = -1;
+  }
+
+  // Notes the line `text` starts on, if md4c handed out a pointer into the
+  // source (the text it made itself doesn't point there). A block's first
+  // text is where it starts.
+  auto Locate(const MD_CHAR *text) -> void
+  {
+    uintptr_t offset = (uintptr_t)text - (uintptr_t)this->source;
+    if (offset >= this->source_size) return;
+    int line = (int)(std::upper_bound(this->line_starts.begin(), this->line_starts.end(), (size_t)offset) -
+                     this->line_starts.begin()) - 1;
+    if (this->open >= 0) {
+      MdBlock &block = this->doc.blocks[this->open];
+      if (block.source_line < 0) block.source_line = line;
+    } else if (!this->in_cell && this->next_line < 0) {
+      this->next_line = line;
+    }
   }
 
   // Where inline text goes: the current table cell or text block.
@@ -305,6 +330,7 @@ int _MdText(MD_TEXTTYPE type, const MD_CHAR *text, MD_SIZE size, void *userdata)
 {
   MdParser &p = *(MdParser *)userdata;
   std::string_view view(text, size);
+  if (size > 0) p.Locate(text);
   if (p.in_code_block) {
     if (p.open >= 0) p.doc.blocks[p.open].code += view;
     return 0;
@@ -365,6 +391,12 @@ auto MdParse(std::string_view text) -> MdDoc
   md.enter_span = _MdEnterSpan;
   md.leave_span = _MdLeaveSpan;
   md.text = _MdText;
+  parser.source = text.data();
+  parser.source_size = text.size();
+  parser.line_starts.push_back(0);
+  for (size_t i = 0; i < text.size(); i++) {
+    if (text[i] == '\n') parser.line_starts.push_back(i + 1);
+  }
   md_parse(text.data(), (MD_SIZE)text.size(), &md, &parser);
   return std::move(parser.doc);
 }
@@ -590,10 +622,18 @@ auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const Md
       total += style.cell_padding * (columns > 0 ? columns - 1 : 0);
 
       if (total <= avail) {
+        std::vector<F32> edges;
+        F32 edge_x = 0;
+        for (F32 w : col_w) {
+          edges.push_back(edge_x);
+          edge_x += w + style.cell_padding;
+        }
+        edges.push_back(total);
         for (size_t r = 0; r < block.rows.size(); r++) {
           MdLine line = proto;
           line.kind = MdLineKind::TABLE_ROW;
           line.header_row = r == 0;
+          line.columns = edges;
           if (r > 0) line.gap_before = 2;
           F32 col_x = 0;
           for (size_t c = 0; c < block.rows[r].size(); c++) {
@@ -673,4 +713,42 @@ auto MdFindHeading(const MdDoc &doc, std::string_view slug) -> int
     if ((n == 0 ? base : base + "-" + std::to_string(n)) == slug) return (int)b;
   }
   return -1;
+}
+
+auto MdFontId(U8 style) -> const char *
+{
+  if (style & MD_CODE) return "font.ui.code";
+  switch (style & MD_HEADING_SIZE) {
+  case MD_H1: return "font.ui.h1";
+  case MD_H2: return "font.ui.h2";
+  case MD_H3: return "font.ui.h3";
+  }
+  if (style & MD_BOLD) return "font.ui.bold";
+  if (style & MD_ITALIC) return "font.ui.italic";
+  return "font.ui";
+}
+
+static F32 _MdLineHeight(const MdLine &line, const MdLineHeights &heights)
+{
+  if (line.kind == MdLineKind::RULE) return heights.rule;
+  if (line.kind == MdLineKind::CODE) return heights.code;
+  if (line.heading >= 1 && line.heading <= 3) return heights.heading[line.heading];
+  return heights.text;
+}
+
+auto MdStackLines(const std::vector<MdLine> &lines, const MdLineHeights &heights) -> MdStack
+{
+  MdStack stack;
+  stack.tops.reserve(lines.size());
+  stack.heights.reserve(lines.size());
+  F32 y = 0;
+  for (const MdLine &line : lines) {
+    F32 height = _MdLineHeight(line, heights);
+    y += line.gap_before;
+    stack.tops.push_back(y);
+    stack.heights.push_back(height);
+    y += height;
+  }
+  stack.total = y;
+  return stack;
 }

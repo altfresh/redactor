@@ -19,15 +19,7 @@ static constexpr Rgba MD_COLOR_HOVER   = 0x444444FF;
 
 auto MarkdownView::FontFor(U8 style) -> const char *
 {
-  if (style & MD_CODE) return "font.ui.code";
-  switch (style & MD_HEADING_SIZE) {
-  case MD_H1: return "font.ui.h1";
-  case MD_H2: return "font.ui.h2";
-  case MD_H3: return "font.ui.h3";
-  }
-  if (style & MD_BOLD) return "font.ui.bold";
-  if (style & MD_ITALIC) return "font.ui.italic";
-  return "font.ui";
+  return MdFontId(style);
 }
 
 // How far above its baseline `style`'s font reaches: text is drawn from its
@@ -80,37 +72,6 @@ auto MarkdownView::ElementWidth(UiBuilder &ui, U8 style, std::string_view text) 
   return w;
 }
 
-// One parser per language, made the first time a code block has it.
-static std::unordered_map<int, Box<TreeSitter>> s_md_highlighters;
-
-static std::vector<std::vector<MarkdownView::CodeRun>> _MdHighlightCode(
-  const HighlightScopes &hl, const std::string &lang, const std::vector<std::string> &lines)
-{
-  TreeSitter::Language language = TreeSitter::FindLanguageForFence(lang);
-  if (language == TreeSitter::Language::NONE) return {};
-  Box<TreeSitter> &ts = s_md_highlighters[(int)language];
-  if (!ts) ts = Box<TreeSitter>::Make(language);
-
-  std::string text;
-  for (size_t i = 0; i < lines.size(); i++) {
-    if (i > 0) text += '\n';
-    text += lines[i];
-  }
-  Buffer buf;
-  buf.Insert({0, 0}, text);
-  ts->Reparse(hl, buf);
-
-  std::vector<std::vector<MarkdownView::CodeRun>> colors(lines.size());
-  for (const TextLine &line : ts->GetSegments()) {
-    for (const TextSeg &seg : line.segments) {
-      size_t n = (size_t)seg.range.from.line;
-      if (n >= colors.size() || seg.range.to.line != seg.range.from.line) continue;
-      colors[n].push_back({(U32)seg.range.from.column, (U32)seg.range.to.column, seg.color});
-    }
-  }
-  return colors;
-}
-
 auto MarkdownView::Layout(RedactorWindow &window, UiBuilder &ui, U64 key, const std::string &text, F32 width,
                           bool dim) -> Cache &
 {
@@ -132,7 +93,7 @@ auto MarkdownView::Layout(RedactorWindow &window, UiBuilder &ui, U64 key, const 
       for (size_t b = 0; b < entry.doc.blocks.size(); b++) {
         const MdBlock &block = entry.doc.blocks[b];
         if (block.kind == MdBlockKind::CODE && !block.lang.empty()) {
-          entry.code_colors[b] = _MdHighlightCode(window.app->hl, block.lang, MdCodeLines(block.code));
+          entry.code_colors[b] = MdHighlightCode(window.app->hl, block.lang, MdCodeLines(block.code));
         }
       }
     }

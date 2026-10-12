@@ -47,6 +47,9 @@ enum class MdBlockKind
 struct MdBlock
 {
   MdBlockKind kind = MdBlockKind::PARAGRAPH;
+  // The source line it starts on (0-based), from its first text; -1 when it
+  // has none (a rule, an empty code block).
+  int source_line = -1;
   int heading = 0;    // HEADING: 1-6
   int indent = 0;     // list nesting depth
   int quote = 0;      // blockquote depth
@@ -94,6 +97,9 @@ struct MdLine
   int quote = 0;        // blockquote bars to draw in the margin
   int heading = 0;      // the line belongs to a heading of this level
   bool header_row = false;
+  // TABLE_ROW, when the table is laid out in columns: where each column starts
+  // (from the table's left), then the table's right edge. The same for every row.
+  std::vector<F32> columns;
   F32 gap_before = 0;   // space above: the first line of a block
   int block = -1;       // the MdDoc::blocks index it comes from
   std::vector<MdSegment> segments;
@@ -121,6 +127,28 @@ struct MdLayoutStyle
 
 auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure,
                  const MdLayoutStyle &style = {}) -> std::vector<MdLine>;
+
+// The font id (see the UI's font resources) a run style is drawn in.
+auto MdFontId(U8 style) -> const char *;
+
+// How tall each kind of line is when drawn.
+struct MdLineHeights
+{
+  F32 text = 16;
+  F32 code = 18;
+  F32 rule = 9;
+  F32 heading[4] = {}; // by level, 1-3 (index 0 unused); other levels are text
+};
+
+// Where each line's text starts when the lines are stacked top to bottom,
+// after its gap above, how tall each line is, and how tall the stack is.
+struct MdStack
+{
+  std::vector<F32> tops;
+  std::vector<F32> heights;
+  F32 total = 0;
+};
+auto MdStackLines(const std::vector<MdLine> &lines, const MdLineHeights &heights) -> MdStack;
 
 // Plain `text` as markdown that reads the same: punctuation escaped, line
 // breaks kept (as hard breaks).

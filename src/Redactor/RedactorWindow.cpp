@@ -1150,7 +1150,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       int ei = leaf ? leaf->editor_index : -1;
       auto editor = window.app->editor_controller.GetEditorAt(ei);
       
-      if (editor && !editor->is_table) {
+      if (editor && !editor->is_table && !editor->show_preview) {
         if (leaf == window.dock.GetActiveLeaf()) {
           window.minimap.rect = obj->rect;
         }
@@ -1811,6 +1811,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         TableHit hit = hover_editor->table_view->HitTest({mx, my});
         SDL_SetCursor(hit.kind == TableHit::Kind::COLUMN_BORDER || hover_editor->table_view->drag == TableView::Drag::RESIZE
                         ? this->cursor_ew_resize : this->cursor_default);
+      } else if (on_editor && hover_editor->show_preview && hover_editor->preview.OverLink({mx, my})) {
+        SDL_SetCursor(this->cursor_pointer);
       } else if (on_editor || on_terminal) {
         SDL_SetCursor(this->cursor_text);
       } else {
@@ -2426,8 +2428,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       SDL_FPoint mouse = {(F32)this->focus.mouse_x, (F32)this->focus.mouse_y};
       bool over_popup = is_mouse_event && event.type != SDL_EVENT_MOUSE_MOTION && this->hover_popup_rect.w > 0 &&
                         SDL_PointInRectFloat(&mouse, &this->hover_popup_rect);
-      if (over_popup) {
-        // the popup's
+      // The editor's buttons (Preview, Table View, zoom) are over its text too: a press on one isn't the text's.
+      FocusElement *tools = this->focus.Get(this->editor_tools_hash);
+      bool over_tools = is_mouse_event && event.type != SDL_EVENT_MOUSE_MOTION && tools &&
+                        SDL_PointInRectFloat(&mouse, &tools->rect);
+      if (over_popup || over_tools) {
+        // the popup's, or the buttons'
       } else if (is_mouse_event) {
         SDL_FPoint mp = mouse;
         for (auto *leaf : this->dock.GetAllLeaves()) {
@@ -2471,6 +2477,16 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         std::string path = ed->open_file_requested;
         ed->open_file_requested.clear();
         TryOpenFile(*this, path);
+      }
+      if (!ed->preview_link_requested.empty()) {
+        std::string link = ed->preview_link_requested;
+        ed->preview_link_requested.clear();
+        // Relative links are the file's own: from the folder it's in.
+        std::vector<std::string> bases;
+        if (ed->file_target.is_file) {
+          bases.push_back(std::filesystem::path(ed->file_target.filename).parent_path().string());
+        }
+        MarkdownView::OpenLink(*this, link, bases);
       }
     }
   }

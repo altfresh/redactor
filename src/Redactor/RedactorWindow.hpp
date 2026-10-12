@@ -73,6 +73,7 @@ struct RedactorWindow
   AiEditState ai_edit;
   MarkdownView hover_markdown; // the editor's hover popup
   Rect hover_popup_rect = {};  // where it is, in pixels; empty while it's closed
+  U64 editor_tools_hash = 0;   // the editor's buttons over its text (Preview, Table View, zoom); see PutEditorArea
   Keymap keymap;
   std::unordered_map<std::string, std::string> keymap_overrides; // what `keymap` was built with
   size_t keymap_commands = (size_t)-1;

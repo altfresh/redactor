@@ -2,4 +2,5 @@
 
 #include "UI/Builder.hpp"
 
-bool Button(UiBuilder &ui, std::string_view id, bool highlighted = false);
+// The label is drawn in `font` (a font resource id, see RedactorWindow's sizes).
+bool Button(UiBuilder &ui, std::string_view id, bool highlighted = false, std::string_view font = "font.ui");

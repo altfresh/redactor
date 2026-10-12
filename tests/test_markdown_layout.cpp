@@ -102,6 +102,7 @@ void test_markdown_layout()
   lines = MdLayoutDoc(MdParse("| a | bb |\n|---|---|\n| ccc | d |\n"), 200, _MdMeasure);
   assert(lines.size() == 2 && lines[0].kind == MdLineKind::TABLE_ROW && lines[0].header_row);
   assert(lines[1].segments[1].x == 30 + 16); // after the widest cell of column 1, plus padding
+  assert(lines[0].columns == std::vector<F32>({0, 30 + 16, 30 + 20 + 16}) && lines[1].columns == lines[0].columns);
   lines = MdLayoutDoc(MdParse("| a | bb |\n|---|---|\n| ccc | d |\n"), 40, _MdMeasure);
   assert(lines[0].kind == MdLineKind::TEXT);
 
@@ -124,6 +125,45 @@ void test_markdown_layout()
   assert(lines[2].segments[0].style == (MD_BOLD | MD_H3) && lines[2].gap_before == 16);
   assert(lines[3].segments[0].style == MD_BOLD && lines[3].gap_before == 8);
   assert(lines[4].segments[0].style == MD_PLAIN && lines[4].heading == 0);
+}
+
+void test_markdown_source_lines()
+{
+  // A block takes the line of its first text. A tight item's text makes its
+  // block late, and it still gets its own line. A code block's is its first
+  // line (below the fence); a rule has none.
+  MdDoc doc = MdParse("# Head\n\npara one\nstill para\n\n- item\n- item two\n\n```\ncode\n```\n\n---\n\nend");
+  assert(doc.blocks.size() == 7);
+  assert(doc.blocks[0].source_line == 0);
+  assert(doc.blocks[1].source_line == 2);
+  assert(doc.blocks[2].source_line == 5);
+  assert(doc.blocks[3].source_line == 6);
+  assert(doc.blocks[4].source_line == 9);
+  assert(doc.blocks[5].source_line == -1);
+  assert(doc.blocks[6].source_line == 14);
+}
+
+void test_markdown_stack()
+{
+  // Stacked by their heights and gaps: a line's text starts after its gap.
+  // The gaps are those of test_markdown_layout's list: 0, 8, 2.
+  auto lines = MdLayoutDoc(MdParse("para\n\n- one\n- two\n"), 200, _MdMeasure);
+  MdLineHeights heights; // text 16
+  MdStack stack = MdStackLines(lines, heights);
+  assert(stack.tops.size() == 3 && stack.heights.size() == 3);
+  assert(stack.tops[0] == 0 && stack.tops[1] == 16 + 8 && stack.tops[2] == 16 + 8 + 16 + 2);
+  assert(stack.heights[0] == 16 && stack.heights[2] == 16);
+  assert(stack.total == 16 + 8 + 16 + 2 + 16);
+
+  // Headings and code take their own heights.
+  heights.heading[1] = 30;
+  heights.code = 20;
+  lines = MdLayoutDoc(MdParse("# Hi\n\n```\nx\n```"), 200, _MdMeasure);
+  stack = MdStackLines(lines, heights);
+  assert(lines.size() == 2 && lines[0].heading == 1 && lines[1].kind == MdLineKind::CODE);
+  assert(stack.heights[0] == 30 && stack.heights[1] == 20);
+  assert(stack.tops[1] == 30 + lines[1].gap_before);
+  assert(stack.total == 30 + lines[1].gap_before + 20);
 }
 
 void test_markdown_code_origin()
@@ -201,4 +241,6 @@ REGISTER_TEST(test_markdown_parse);
 REGISTER_TEST(test_markdown_fence_language);
 REGISTER_TEST(test_markdown_code_origin);
 REGISTER_TEST(test_markdown_layout);
+REGISTER_TEST(test_markdown_stack);
+REGISTER_TEST(test_markdown_source_lines);
 REGISTER_TEST(test_markdown_heading_anchors);

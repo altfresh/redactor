@@ -1408,6 +1408,10 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                 ui.SetPadding(10, 10);
                 ui.SetAlign(1.0f, 1.0f);
                 ui.BeginRow();
+                  // Its rect is the window's, for clicks: they're the buttons', not the text's.
+                  // (Not "editor_": the window reads that prefix as a leaf id.)
+                  ui.SetID("tool_buttons");
+                  window.editor_tools_hash = ui.current->hash;
                   ui.SetColor(0x333333FF);
                   ui.SetBorder(0x444444FF);
                   if (window.GetEditor()->is_table) {
@@ -1415,6 +1419,10 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                       window.GetEditor()->ToggleTableView(window.res.pack);
                       window.app->editor_controller.LoadTableSettings(*window.GetEditor());
                     }
+                  }
+                  if (window.GetEditor()->is_markdown) {
+                    Editor &md = *window.GetEditor();
+                    if (Button(ui, md.show_preview ? "Source" : "Preview", false, "font.ui.h1")) md.SetShowPreview(!md.show_preview);
                   }
                   if (PutIconButton(ui, "img.icons.expand", 21, "expand", false, "Zoom In")) {
                     window.font_scale += 0.1;
@@ -3130,8 +3138,9 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
           }
         ui.End();
 
-        // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there
-        if (editor && !editor->IsSpecialTab() && !editor->is_table && window.minimap.show) {
+        // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there.
+        // Nor over a rendered markdown view: it maps the source text.
+        if (editor && !editor->IsSpecialTab() && !editor->is_table && !editor->show_preview && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);
