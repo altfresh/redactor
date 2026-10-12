@@ -1811,6 +1811,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         TableHit hit = hover_editor->table_view->HitTest({mx, my});
         SDL_SetCursor(hit.kind == TableHit::Kind::COLUMN_BORDER || hover_editor->table_view->drag == TableView::Drag::RESIZE
                         ? this->cursor_ew_resize : this->cursor_default);
+      } else if (on_editor && hover_editor->show_preview && hover_editor->preview.OverLink({mx, my})) {
+        SDL_SetCursor(this->cursor_pointer);
       } else if (on_editor || on_terminal) {
         SDL_SetCursor(this->cursor_text);
       } else {

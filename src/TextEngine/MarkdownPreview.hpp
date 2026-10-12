@@ -26,6 +26,8 @@ struct MarkdownPreview
   // Input while the preview shows: the wheel scrolls, and typing is swallowed
   // so it can't change the text behind the view. True if it was used.
   auto Event(Editor &editor, SDL_Event &event) -> bool;
+  // Whether `point` is over a link drawn by the last Draw.
+  auto OverLink(Vector2f point) const -> bool;
   // The source line (0-based) the block at the top of the view starts on, or
   // -1 when no block there has one. As of the last Draw.
   auto SourceLineAtTop() const -> int;
@@ -51,6 +53,7 @@ private:
   std::vector<std::vector<std::vector<MdCodeRun>>> code_colors;
   int pending_line = -1;
   std::vector<LinkBox> link_boxes; // the links drawn by the last Draw
+  Vector2f mouse = {-1, -1};       // where the pointer was at the last motion: its link is highlighted
 
   auto Layout(Editor &editor, ResourcePack &res, F32 width) -> void;
   auto ScrollToBlock(int block) -> void;

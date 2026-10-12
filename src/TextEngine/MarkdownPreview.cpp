@@ -87,10 +87,22 @@ auto MarkdownPreview::SourceLineAtTop() const -> int
   return -1;
 }
 
+static bool InRect(const Rect &rect, Vector2f point)
+{
+  return point.x >= rect.x && point.x < rect.x + rect.w && point.y >= rect.y && point.y < rect.y + rect.h;
+}
+
 auto MarkdownPreview::Contains(Vector2f point) const -> bool
 {
-  return point.x >= this->viewport.x && point.x < this->viewport.x + this->viewport.w &&
-         point.y >= this->viewport.y && point.y < this->viewport.y + this->viewport.h;
+  return InRect(this->viewport, point);
+}
+
+auto MarkdownPreview::OverLink(Vector2f point) const -> bool
+{
+  for (const LinkBox &box : this->link_boxes) {
+    if (InRect(box.rect, point)) return true;
+  }
+  return false;
 }
 
 auto MarkdownPreview::Layout(Editor &editor, ResourcePack &res, F32 text_w) -> void
@@ -203,7 +215,11 @@ auto MarkdownPreview::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourceP
       if (code_span || seg.link >= 0) {
         F32 w = GetTextSize(res, MdFontId(seg.style), seg.text).x;
         if (code_span) gfx.AddRect(Th(0x262626FF), {x, y, w, height});
-        if (seg.link >= 0) this->link_boxes.push_back({{x, y, w, height}, seg.link});
+        if (seg.link >= 0) {
+          Rect box = {x, y, w, height};
+          this->link_boxes.push_back({box, seg.link});
+          if (InRect(box, this->mouse)) gfx.AddRect(Th(0x444444FF), box); // the link under the pointer
+        }
       }
       F32 drop = line_ascent - _PvAscent(res, seg.style);
       gfx.AddText(MdFontId(seg.style), seg.text, _PvRunColor(line, seg), {x, y + drop, 0, 0});
@@ -223,6 +239,9 @@ auto MarkdownPreview::Event(Editor &editor, SDL_Event &event) -> bool
     this->scroll -= wy * WHEEL_STEP;
     return true;
   }
+  case SDL_EVENT_MOUSE_MOTION:
+    this->mouse = {event.motion.x, event.motion.y}; // the link under it is highlighted by the next Draw
+    return false;
   case SDL_EVENT_MOUSE_BUTTON_DOWN: {
     Vector2f at = {event.button.x, event.button.y};
     if (!this->Contains(at)) return false;
