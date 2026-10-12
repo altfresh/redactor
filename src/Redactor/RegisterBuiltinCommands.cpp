@@ -352,6 +352,133 @@ void RegisterBuiltinCommands(RedactorApp &app)
     }
   });
 
+  reg.Register({
+    .id = "terminal.action.zoomIn",
+    .title = "Terminal: Zoom In",
+    .category = "Terminal",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->terminal_font_scale = Math::Clamp(ctx.window->terminal_font_scale + 0.1f, 0.25f, 4.0f);
+      return true;
+    },
+    .in_terminal = true,
+  });
+
+  reg.Register({
+    .id = "terminal.action.zoomOut",
+    .title = "Terminal: Zoom Out",
+    .category = "Terminal",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->terminal_font_scale = Math::Clamp(ctx.window->terminal_font_scale - 0.1f, 0.25f, 4.0f);
+      return true;
+    },
+    .in_terminal = true,
+  });
+
+  reg.Register({
+    .id = "terminal.action.zoomReset",
+    .title = "Terminal: Reset Zoom",
+    .category = "Terminal",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->terminal_font_scale = 1.0f;
+      return true;
+    },
+    .in_terminal = true,
+  });
+
+  reg.Register({
+    .id = "fileTree.action.zoomIn",
+    .title = "File Tree: Zoom In",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      F32 cur = ctx.window->GetSidebarZoom(SidebarViewKind::FILE_TREE);
+      ctx.window->SetSidebarZoom(SidebarViewKind::FILE_TREE, cur + 0.1f);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "fileTree.action.zoomOut",
+    .title = "File Tree: Zoom Out",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      F32 cur = ctx.window->GetSidebarZoom(SidebarViewKind::FILE_TREE);
+      ctx.window->SetSidebarZoom(SidebarViewKind::FILE_TREE, cur - 0.1f);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "fileTree.action.zoomReset",
+    .title = "File Tree: Reset Zoom",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->SetSidebarZoom(SidebarViewKind::FILE_TREE, 1.0f);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "sidebar.action.zoomIn",
+    .title = "Sidebar: Zoom In",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      F32 cur = ctx.window->GetSidebarZoom(ctx.window->sidebar_view);
+      ctx.window->SetSidebarZoom(ctx.window->sidebar_view, cur + 0.1f);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "sidebar.action.zoomOut",
+    .title = "Sidebar: Zoom Out",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      F32 cur = ctx.window->GetSidebarZoom(ctx.window->sidebar_view);
+      ctx.window->SetSidebarZoom(ctx.window->sidebar_view, cur - 0.1f);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "sidebar.action.zoomReset",
+    .title = "Sidebar: Reset Zoom",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->SetSidebarZoom(ctx.window->sidebar_view, 1.0f);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.fontZoomIn",
+    .title = "Editor: Zoom In",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->font_scale = Math::Clamp(ctx.window->font_scale + 0.1f, 0.25f, 4.0f);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.fontZoomOut",
+    .title = "Editor: Zoom Out",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->font_scale = Math::Clamp(ctx.window->font_scale - 0.1f, 0.25f, 4.0f);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.fontZoomReset",
+    .title = "Editor: Reset Zoom",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->font_scale = 1.0f;
+      return true;
+    }
+  });
+
   // Through the active pane's tabs, wrapping around.
   for (bool next : {true, false}) {
     reg.Register({

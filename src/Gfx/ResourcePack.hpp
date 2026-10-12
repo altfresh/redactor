@@ -86,6 +86,8 @@ struct ResourcePack
   void SetFontPhase(FontPhase phase);
   // Resizes the RENDER handle. A no-op when the size is unchanged.
   void SetRenderFontSize(std::string_view id, F32 size);
+  // Resizes the LAYOUT handle. A no-op when the size is unchanged.
+  void SetLayoutFontSize(std::string_view id, F32 size);
   ResourceImage *GetImage(std::string_view id);
   // An image made while running (a decoded thumbnail, say); the pack owns the
   // texture from now on. RemoveTexture frees it again.

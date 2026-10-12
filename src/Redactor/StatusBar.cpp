@@ -18,6 +18,22 @@ auto StatusBar::Add(std::string_view view) -> void
   ui.End();
 }
 
+auto StatusBar::AddButton(std::string_view id, std::string_view view) -> bool
+{
+  ui.BeginRow();
+    ui.SetID(id);
+    ui.SetPointerCursor();
+    ui.SetPadding(20, 3);
+    ui.SetBorder(0, 0, 0, 0x444444FF);
+    if (ui.IsHovered()) {
+      ui.SetColor(0x444444FF);
+    }
+    bool clicked = ui.IsClicked();
+    ui.MediaText("font.ui", view, ui.IsHovered() ? 0xFFFFFFFF : 0xCCCCCCFF);
+  ui.End();
+  return clicked;
+}
+
 StatusBar::~StatusBar()
 {
   ui.End();

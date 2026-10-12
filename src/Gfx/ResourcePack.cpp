@@ -345,6 +345,15 @@ void ResourcePack::SetRenderFontSize(std::string_view id, F32 size)
   TTF_SetFontSize(file->font, size);
 }
 
+void ResourcePack::SetLayoutFontSize(std::string_view id, F32 size)
+{
+  auto* file = GetFileFromPack(this, id, ResPackFile::Type::FONT);
+  if (!file || !file->layout_font) return;
+  if (TTF_GetFontSize(file->layout_font) == size) return;
+  for (TTF_Font *fallback : file->layout_fallbacks) TTF_SetFontSize(fallback, size);
+  TTF_SetFontSize(file->layout_font, size);
+}
+
 auto ResourcePack::ReplaceFont(std::string_view id, std::string_view path, U32 style,
                                const std::vector<std::string> &fallbacks) -> bool
 {

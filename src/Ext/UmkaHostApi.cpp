@@ -366,6 +366,53 @@ void SetActiveEditor(Buffer *buffer,
   g_apply_edits = std::move(apply_edits);
 }
 
+std::function<double(RedactorWindow *, std::string)> g_get_zoom_fn;
+std::function<bool(RedactorWindow *, std::string, double)> g_set_zoom_fn;
+
+void Umka_GetZoom(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *target = ParamStr(params, 0);
+  double zoom = (g_active_window && g_get_zoom_fn) ? g_get_zoom_fn(g_active_window, target) : 1.0;
+  umkaGetResult(params, result)->realVal = zoom;
+}
+
+void Umka_SetZoom(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *target = ParamStr(params, 0);
+  double factor = umkaGetParam(params, 1)->realVal;
+  bool ok = (g_active_window && g_set_zoom_fn) ? g_set_zoom_fn(g_active_window, target, factor) : false;
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_ZoomIn(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *target = ParamStr(params, 0);
+  bool ok = false;
+  if (g_active_window && g_get_zoom_fn && g_set_zoom_fn) {
+    double z = g_get_zoom_fn(g_active_window, target);
+    ok = g_set_zoom_fn(g_active_window, target, z + 0.1);
+  }
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_ZoomOut(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *target = ParamStr(params, 0);
+  bool ok = false;
+  if (g_active_window && g_get_zoom_fn && g_set_zoom_fn) {
+    double z = g_get_zoom_fn(g_active_window, target);
+    ok = g_set_zoom_fn(g_active_window, target, z - 0.1);
+  }
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_ZoomReset(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *target = ParamStr(params, 0);
+  bool ok = (g_active_window && g_set_zoom_fn) ? g_set_zoom_fn(g_active_window, target, 1.0) : false;
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
 bool RegisterUiModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("ui.um",
@@ -379,7 +426,12 @@ bool RegisterUiModule(UmkaRunner &runner)
     "fn newModal*(id: str): int\n"
     "fn addChild*(parent: int, child: int)\n"
     "fn showModal*(modal: int, onResult: str): bool\n"
-    "fn closeModal*()\n");
+    "fn closeModal*()\n"
+    "fn getZoom*(target: str): real\n"
+    "fn setZoom*(target: str, factor: real): bool\n"
+    "fn zoomIn*(target: str): bool\n"
+    "fn zoomOut*(target: str): bool\n"
+    "fn zoomReset*(target: str): bool\n");
 
   ok = runner.AddFunc("newText", &Umka_NewText) && ok;
   ok = runner.AddFunc("newButton", &Umka_NewButton) && ok;
@@ -392,6 +444,11 @@ bool RegisterUiModule(UmkaRunner &runner)
   ok = runner.AddFunc("addChild", &Umka_AddChild) && ok;
   ok = runner.AddFunc("showModal", &Umka_ShowModal) && ok;
   ok = runner.AddFunc("closeModal", &Umka_CloseModal) && ok;
+  ok = runner.AddFunc("getZoom", &Umka_GetZoom) && ok;
+  ok = runner.AddFunc("setZoom", &Umka_SetZoom) && ok;
+  ok = runner.AddFunc("zoomIn", &Umka_ZoomIn) && ok;
+  ok = runner.AddFunc("zoomOut", &Umka_ZoomOut) && ok;
+  ok = runner.AddFunc("zoomReset", &Umka_ZoomReset) && ok;
   return ok;
 }
 
@@ -407,7 +464,9 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_modal,
     std::function<void(RedactorWindow *)> close_modal,
     std::function<void(RedactorWindow *, std::string)> open_file,
-    std::function<void(RedactorWindow *, std::string)> new_buffer)
+    std::function<void(RedactorWindow *, std::string)> new_buffer,
+    std::function<double(RedactorWindow *, std::string)> get_zoom,
+    std::function<bool(RedactorWindow *, std::string, double)> set_zoom)
 {
   g_widget_arena.clear();
   g_active_window = window;
@@ -415,6 +474,8 @@ void SetActiveWindow(RedactorWindow *window,
   g_close_modal_fn = std::move(close_modal);
   g_open_file_fn = std::move(open_file);
   g_new_buffer_fn = std::move(new_buffer);
+  g_get_zoom_fn = std::move(get_zoom);
+  g_set_zoom_fn = std::move(set_zoom);
 }
 
 void SetActiveRunner(WeakRef<UmkaRunner> runner)

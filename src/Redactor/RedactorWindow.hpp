@@ -104,7 +104,21 @@ struct RedactorWindow
   // Scaling
   F32 scale = 1.0;
   F32 font_scale = 1.0;
+  F32 terminal_font_scale = 1.0;
   F32 pixel_ratio = 1.0;
+  std::unordered_map<SidebarViewKind, F32> sidebar_zoom;
+
+  F32 GetSidebarZoom(SidebarViewKind kind) const {
+    auto it = sidebar_zoom.find(kind);
+    return it != sidebar_zoom.end() ? it->second : 1.0f;
+  }
+  void SetSidebarZoom(SidebarViewKind kind, F32 zoom);
+
+  F32 GetTargetZoom(std::string_view target) const;
+  bool SetTargetZoom(std::string_view target, F32 factor);
+  bool ZoomInTarget(std::string_view target);
+  bool ZoomOutTarget(std::string_view target);
+  bool ZoomResetTarget(std::string_view target);
 
   // Titlebar
   U64 titlebar_hash = 0;

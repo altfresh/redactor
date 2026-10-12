@@ -128,6 +128,12 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->ext_host.new_buffer_fn = [](RedactorWindow *w, std::string content) {
     if (w) TryOpenNewBuffer(*w, content);
   };
+  this->ext_host.get_zoom_fn = [](RedactorWindow *w, std::string target) -> double {
+    return w ? (double)w->GetTargetZoom(target) : 1.0;
+  };
+  this->ext_host.set_zoom_fn = [](RedactorWindow *w, std::string target, double factor) -> bool {
+    return w ? w->SetTargetZoom(target, (F32)factor) : false;
+  };
   // Register built-in commands, then the extensions' (a plugin's command can
   // take a built-in's id over)
   RegisterBuiltinCommands(*this);

@@ -38,10 +38,16 @@ auto _SendKeys(TerminalUI &tui, std::array<U8, N> data) -> void
   tui.Write(data);
 }
 
+static const char *_TermFont(ResourcePack &res)
+{
+  return res.GetFont("font.terminal") ? "font.terminal" : "font.code";
+}
+
 auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
 {
-  Vector2f chr_dims = this->m_chr_dims = GetTextSize(res, "font.code", "m");
-  Vector2i prev_chars = {(I64)floor(m_viewport.w/chr_dims.x), (I64)floor(m_viewport.h/chr_dims.y)};
+  const char *font_id = _TermFont(res);
+  Vector2f chr_dims = this->m_chr_dims = GetTextSize(res, font_id, "m");
+  Vector2i prev_chars = m_tty.Size();
   Vector2i curr_chars = {(I64)floor(rect.w/chr_dims.x), (I64)floor(rect.h/chr_dims.y)};
   this->m_viewport = rect;
   if (prev_chars == curr_chars || curr_chars.x <= 0 || curr_chars.y <= 0) {
@@ -526,7 +532,8 @@ int _EncodeUtf8(Rune r, char *buf)
 
 auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
-  Vector2f chr_dims = GetTextSize(res, "font.code", "m");
+  const char *font_id = _TermFont(res);
+  Vector2f chr_dims = GetTextSize(res, font_id, "m");
   Vector2i tty_size = m_tty.Size();
 
   gfx.AddRect(colorscheme.background, m_viewport);
@@ -643,13 +650,13 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           switch (m_vt.cursor_style) {
           case VtWindow::CursorStyle::Block:
             gfx.AddRect(colorscheme.default_text, r);
-            gfx.AddText("font.code", buf, colorscheme.background, r);
+            gfx.AddText(font_id, buf, colorscheme.background, r);
             break;
           case VtWindow::CursorStyle::Bar: {
             if (cell.bg.kind != TermColor::Kind::TEXT) {
               gfx.AddRect(colorscheme.Get(cell.bg), r);
             }
-            gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
+            gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r);
             Rect bar = {r.x, r.y, 3.0f, r.h};
             gfx.AddRect(colorscheme.default_text, bar);
             break;
@@ -658,7 +665,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
             if (cell.bg.kind != TermColor::Kind::TEXT) {
               gfx.AddRect(colorscheme.Get(cell.bg), r);
             }
-            gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
+            gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r);
             Rect underline = {r.x, r.y + r.h - 2.0f, r.w, 2.0f};
             gfx.AddRect(colorscheme.default_text, underline);
             break;
@@ -670,7 +677,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           if (cell.bg.kind != TermColor::Kind::TEXT) {
             gfx.AddRect(colorscheme.Get(cell.bg), r);
           }
-          gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
+          gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r);
           F32 bw = 1.0f;
           gfx.AddRect(colorscheme.default_text, {r.x, r.y, r.w, bw});
           gfx.AddRect(colorscheme.default_text, {r.x, r.y + r.h - bw, r.w, bw});
@@ -709,20 +716,20 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
         if (in_selected_search_match) {
           gfx.AddRect(0xFF8800EE, r);
-          gfx.AddText("font.code", buf, 0x000000FF, r);
+          gfx.AddText(font_id, buf, 0x000000FF, r);
         } else if (in_search_match) {
           gfx.AddRect(0xAA7700AA, r);
-          gfx.AddText("font.code", buf, 0xFFFFFFFF, r);
+          gfx.AddText(font_id, buf, 0xFFFFFFFF, r);
         } else if (selected) {
           gfx.AddRect(colorscheme.default_text, r);
-          gfx.AddText("font.code", buf, colorscheme.background, r);
+          gfx.AddText(font_id, buf, colorscheme.background, r);
         } else {
           if (is_url_hovered) {
              gfx.AddRect(Th(0x444444FF), r);
           } else if (cell.bg.kind != TermColor::Kind::TEXT) {
             gfx.AddRect(colorscheme.Get(cell.bg), r);
           }
-          gfx.AddText("font.code", buf, colorscheme.Get(cell.fg), r);
+          gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r);
           
           if (is_url_hovered) {
              Rect underline = {r.x, r.y + r.h - 1.0f, r.w, 1.0f};
@@ -749,7 +756,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
     snprintf(banner_buf, sizeof(banner_buf), "[Process completed (exit code %d) - Press Enter to restart]", exit_code);
     Rect banner_rect = {m_viewport.x + 8, m_viewport.y + m_viewport.h - chr_dims.y * 1.8f - 4, m_viewport.w - 16, chr_dims.y * 1.6f};
     gfx.AddRect(Th(0x331111EE), banner_rect);
-    gfx.AddText("font.code", banner_buf, Th(0xFFAAAAFF), banner_rect);
+    gfx.AddText(font_id, banner_buf, Th(0xFFAAAAFF), banner_rect);
   }
 
   // Search Bar Overlay
@@ -766,7 +773,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       : (!search_query.empty() ? " (0/0)" : "");
 
     std::string text_to_draw = "Find: " + search_query + match_info;
-    gfx.AddText("font.code", text_to_draw, Th(0xEEEEEEFF), {bar_x + 6, bar_y + 5, bar_w - 12, bar_h - 10});
+    gfx.AddText(font_id, text_to_draw, Th(0xEEEEEEFF), {bar_x + 6, bar_y + 5, bar_w - 12, bar_h - 10});
   }
 }
 
