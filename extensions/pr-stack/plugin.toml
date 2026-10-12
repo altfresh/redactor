@@ -1,0 +1,12 @@
+[plugin]
+name = "pr-stack"
+version = "1.0.0"
+description = "Plans a stacked PR merge from a pasted PR list"
+author = "Community"
+main = "main.um"
+
+[[commands]]
+id = "prStack.planMerge"
+title = "PR Stack: Plan Merge"
+category = "PR Stack"
+entry = "planMerge"
