@@ -2,7 +2,9 @@
 
 **PR Stack: Plan Merge** turns a pasted list of open PRs into a merge plan for a stack, bottom PR first.
 
-The sandbox can't call GitHub, so you paste the PR list into the focused buffer:
+**With GitHub access** (the `github` permission in `plugin.toml`; Redactor asks you the first time each session) the extension reads the open PRs of the project's repository itself, through `gh`, and opens the plan. Nothing to paste.
+
+**Without it** (you said no, or `gh` isn't set up) the sandbox can't call GitHub, so you paste the PR list into the focused buffer:
 
 ```text
 repo owner/name
