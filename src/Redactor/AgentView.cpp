@@ -293,6 +293,20 @@ void CloseAgentView(RedactorWindow &window, size_t index)
   }
 }
 
+// Brings the session's tab to the front, in the Agent panel.
+static void _AgentShow(RedactorWindow &window, U64 view_id)
+{
+  for (size_t i = 0; i < window.agent_views.size(); i++) {
+    if (window.agent_views[i]->id != view_id) continue;
+    window.active_agent = i;
+    window.agent_views[i]->finished_unseen = false;
+    window.agent_views[i]->prompt_input.focused = true;
+    window.layout.show_sidebar = true;
+    window.layout.show_sidebar_panel = true;
+    window.sidebar_view = SidebarViewKind::AGENT;
+  }
+}
+
 void UpdateAgentViews(RedactorWindow &window)
 {
   for (size_t i = 0; i < window.agent_views.size(); i++) {
@@ -300,9 +314,24 @@ void UpdateAgentViews(RedactorWindow &window)
     if (!view.client) continue;
     view.client->Update();
     bool busy = view.client->state == AcpState::PROMPTING;
-    // A turn that ended behind the user's back.
-    if (view.was_busy && !busy && i != window.active_agent) view.finished_unseen = true;
+    bool waiting = !view.client->permissions.empty();
+    // What happened behind the user's back: a turn ended, or it wants an answer.
+    bool shown = i == window.active_agent && window.sidebar_view == SidebarViewKind::AGENT &&
+                 window.layout.show_sidebar_panel;
+    if (!shown) {
+      U64 view_id = view.id;
+      auto open = [&window, view_id]() { _AgentShow(window, view_id); };
+      if (waiting && !view.was_waiting) {
+        window.ShowToast("\"" + view.Title() + "\" needs you", Toast::Level::WARN, open);
+      } else if (view.was_busy && !busy && !waiting) {
+        if (i != window.active_agent) view.finished_unseen = true;
+        bool failed = view.client->state == AcpState::FAILED || view.client->state == AcpState::EXITED;
+        window.ShowToast("\"" + view.Title() + (failed ? "\" stopped" : "\" finished"),
+                         failed ? Toast::Level::FAILED : Toast::Level::INFO, open);
+      }
+    }
     view.was_busy = busy;
+    view.was_waiting = waiting;
   }
 }
 
