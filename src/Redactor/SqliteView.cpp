@@ -644,7 +644,7 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
       ui.SetPadding(8, 6);
       ui.SetColor(0x441111FF);
       ui.SetBorder(0x883333FF);
-      ui.MediaText("font.ui", error_msg.c_str(), 0xFF8888FF);
+      ui.MediaText("font.sidebar", error_msg.c_str(), 0xFF8888FF);
     ui.End();
     ui.InsertGap(0, 4);
   }
@@ -657,7 +657,7 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
       ui.SetPadding(8, 6);
       ui.SetColor(0x1B382BFF);
       ui.SetBorder(0x2E6F40FF);
-      ui.MediaText("font.ui", status_msg.c_str(), 0x73D216FF);
+      ui.MediaText("font.sidebar", status_msg.c_str(), 0x73D216FF);
     ui.End();
     ui.InsertGap(0, 4);
   }
@@ -666,17 +666,16 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
     RefreshDiscoveredDatabases(window);
     if (!discovered_dbs.empty()) {
       ui.InsertGap(0, 8);
-      ui.MediaText("font.ui", "Discovered in Workspace:", 0xAAAAAAFF);
+      ui.MediaText("font.sidebar", "Discovered in Workspace:", 0xAAAAAAFF);
       ui.InsertGap(0, 4);
       for (const auto &disc_path : discovered_dbs) {
         std::string filename = std::filesystem::path(disc_path).filename().string();
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
           std::string disc_btn = "disc_" + disc_path;
-          if (Button(ui, disc_btn.c_str())) {
+          if (Button(ui, disc_btn, filename, false, "font.sidebar")) {
             Connect(disc_path);
           }
-          ui.MediaText("font.ui", filename.c_str(), 0x7AA2F7FF);
         ui.End();
         ui.InsertGap(0, 2);
       }
@@ -684,19 +683,18 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
 
     if (!recent_dbs.empty()) {
       ui.InsertGap(0, 8);
-      ui.MediaText("font.ui", "Recent Databases:", 0xAAAAAAFF);
+      ui.MediaText("font.sidebar", "Recent Databases:", 0xAAAAAAFF);
       ui.InsertGap(0, 4);
       for (const auto &rec_path : recent_dbs) {
         std::string filename = std::filesystem::path(rec_path).filename().string();
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
           std::string rec_btn = "rec_" + rec_path;
-          if (Button(ui, rec_btn.c_str())) {
+          if (Button(ui, rec_btn, filename, false, "font.sidebar")) {
             Connect(rec_path);
           }
-          ui.MediaText("font.ui", filename.c_str(), 0xBB9AF7FF);
           ui.InsertGap(6, 0);
-          ui.MediaText("font.ui", rec_path.c_str(), 0x666666FF);
+          ui.MediaText("font.sidebar", rec_path.c_str(), 0x666666FF);
         ui.End();
         ui.InsertGap(0, 2);
       }
@@ -724,7 +722,7 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
     if (!last_result_csv.empty()) {
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-        ui.MediaText("font.ui", "Export:", 0x888888FF);
+        ui.MediaText("font.sidebar", "Export:", 0x888888FF);
         ui.InsertGap(6, 0);
         if (Button(ui, "CSV")) {
           std::string default_out = (path_input.buf.empty() ? "query_result" : path_input.buf) + "_" + last_result_table + ".csv";
@@ -743,13 +741,15 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
     if (!query_history.empty()) {
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetID("toggle_hist");
         ui.SetPointerCursor();
-        std::string hist_chev = history_expanded ? "v " : "> ";
-        std::string hist_hdr = hist_chev + "Recent Queries (" + std::to_string(query_history.size()) + ")";
-        if (Button(ui, "toggle_hist")) {
+        if (ui.IsHovered()) ui.SetColor(0x2E3440FF);
+        if (ui.IsClicked()) {
           history_expanded = !history_expanded;
         }
-        ui.MediaText("font.ui", hist_hdr.c_str(), 0xAAAAAAFF);
+        std::string hist_chev = history_expanded ? "v " : "> ";
+        std::string hist_hdr = hist_chev + "Recent Queries (" + std::to_string(query_history.size()) + ")";
+        ui.MediaText("font.sidebar", hist_hdr.c_str(), 0xAAAAAAFF);
         ui.Spring(1);
         if (history_expanded && Button(ui, "Clear")) {
           query_history.clear();
@@ -766,20 +766,23 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
               ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
               ui.SetPadding(2, 2);
               if (h.success) {
-                ui.MediaText("font.ui", "✓ ", 0x73D216FF);
+                ui.MediaText("font.sidebar", "✓ ", 0x73D216FF);
               } else {
-                ui.MediaText("font.ui", "✗ ", 0xFF6666FF);
+                ui.MediaText("font.sidebar", "✗ ", 0xFF6666FF);
               }
               // Quick Run button
               std::string run_btn_id = "hrun_" + std::to_string(h_idx);
-              if (Button(ui, run_btn_id.c_str())) {
+              if (Button(ui, run_btn_id, "▶", false, "font.sidebar")) {
                 ExecuteQuery(window, h.sql);
               }
-              ui.MediaText("font.ui", "▶ ", 0x7AA2F7FF);
+              ui.InsertGap(4, 0);
 
               // Click to load into editor
               std::string load_btn_id = "hload_" + std::to_string(h_idx);
-              if (Button(ui, load_btn_id.c_str())) {
+              std::string preview = h.sql;
+              std::replace(preview.begin(), preview.end(), '\n', ' ');
+              if (preview.size() > 22) preview = preview.substr(0, 22) + "...";
+              if (Button(ui, load_btn_id, preview, false, "font.sidebar")) {
                 Editor *ed = window.GetEditor();
                 if (ed && ed->is_sql_scratch) {
                   ed->buffer.Remove(ed->buffer.GetWholeRange());
@@ -789,15 +792,11 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
                   OpenNewQueryTab(window, h.sql);
                 }
               }
-              std::string preview = h.sql;
-              std::replace(preview.begin(), preview.end(), '\n', ' ');
-              if (preview.size() > 22) preview = preview.substr(0, 22) + "...";
-              ui.MediaText("font.ui", preview.c_str(), 0xDDDDDDFF);
 
               ui.Spring(1);
               char dur_str[16];
               snprintf(dur_str, sizeof(dur_str), "%.1fms", h.duration_ms);
-              ui.MediaText("font.ui", dur_str, 0x666666FF);
+              ui.MediaText("font.sidebar", dur_str, 0x666666FF);
             ui.End();
             ui.InsertGap(0, 1);
           }
@@ -825,7 +824,7 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
     // Section Header
     ui.BeginRow();
       std::string tbl_hdr = "Objects (" + std::to_string(tables.size()) + "):";
-      ui.MediaText("font.ui", tbl_hdr.c_str(), 0xAAAAAAFF);
+      ui.MediaText("font.sidebar", tbl_hdr.c_str(), 0xAAAAAAFF);
       ui.Spring(1);
       if (Button(ui, "Refresh")) {
         LoadTables();
@@ -862,26 +861,25 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
           if (ui.IsClicked()) {
             table.expanded = !table.expanded;
           }
-          ui.MediaText("font.ui", chev_text.c_str(), 0x888888FF);
+          ui.MediaText("font.sidebar", chev_text.c_str(), 0x888888FF);
 
           // Table / View Badge
           if (table.is_view) {
-            ui.MediaText("font.ui", "[VIEW] ", 0xBB9AF7FF);
+            ui.MediaText("font.sidebar", "[VIEW] ", 0xBB9AF7FF);
           } else {
-            ui.MediaText("font.ui", "[TBL] ", 0x7AA2F7FF);
+            ui.MediaText("font.sidebar", "[TBL] ", 0x7AA2F7FF);
           }
 
           // Table Name Button (clicks to query top 1000)
           std::string tbl_btn_id = "tbl_" + table.name;
-          if (Button(ui, tbl_btn_id.c_str())) {
+          if (Button(ui, tbl_btn_id, table.name, false, "font.sidebar")) {
             ExecuteQuery(window, "SELECT * FROM \"" + table.name + "\" LIMIT 1000;");
           }
-          ui.MediaText("font.ui", table.name.c_str(), 0xEEEEEEFF);
 
           // Row Count Tag
           if (table.row_count >= 0) {
             std::string cnt_str = " (" + std::to_string(table.row_count) + ")";
-            ui.MediaText("font.ui", cnt_str.c_str(), 0x888888FF);
+            ui.MediaText("font.sidebar", cnt_str.c_str(), 0x888888FF);
           }
         ui.End();
 
@@ -893,44 +891,38 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
             ui.SetPadding(2, 2);
             ui.InsertGap(18, 0);
 
-            if (Button(ui, ("sel_" + table.name).c_str())) {
+            if (Button(ui, "sel_" + table.name, "Select 100", false, "font.sidebar")) {
               ExecuteQuery(window, "SELECT * FROM \"" + table.name + "\" LIMIT 100;");
             }
-            ui.MediaText("font.ui", "Select 100", 0x7AA2F7FF);
             ui.InsertGap(6, 0);
 
-            if (Button(ui, ("sch_" + table.name).c_str())) {
+            if (Button(ui, "sch_" + table.name, "Schema", false, "font.sidebar")) {
               ExecuteQuery(window, "PRAGMA table_info(\"" + table.name + "\");");
             }
-            ui.MediaText("font.ui", "Schema", 0xE0AF68FF);
             ui.InsertGap(6, 0);
 
             if (!table.is_view) {
-              if (Button(ui, ("ins_" + table.name).c_str())) {
+              if (Button(ui, "ins_" + table.name, "Insert", false, "font.sidebar")) {
                 InsertTemplateForTable(window, table);
               }
-              ui.MediaText("font.ui", "Insert", 0x9ECE6AFF);
               ui.InsertGap(6, 0);
             }
 
-            if (Button(ui, ("ddl_" + table.name).c_str())) {
+            if (Button(ui, "ddl_" + table.name, "DDL", false, "font.sidebar")) {
               CopyTableDdl(window, table);
             }
-            ui.MediaText("font.ui", "DDL", 0x7DCFFFFF);
             ui.InsertGap(6, 0);
 
             if (!table.is_view) {
-              if (Button(ui, ("exp_" + table.name).c_str())) {
+              if (Button(ui, "exp_" + table.name, "Export", false, "font.sidebar")) {
                 ExportTableData(window, table, false);
               }
-              ui.MediaText("font.ui", "Export", 0xF7768EFF);
               ui.InsertGap(6, 0);
             }
 
-            if (Button(ui, ("cnt_" + table.name).c_str())) {
+            if (Button(ui, "cnt_" + table.name, "Count", false, "font.sidebar")) {
               CountRowsForTable(table);
             }
-            ui.MediaText("font.ui", "Count", 0xBB9AF7FF);
           ui.End();
 
           ui.InsertGap(0, 4);
@@ -942,36 +934,36 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
               ui.InsertGap(20, 0); // Indent for column
 
               // Column name
-              ui.MediaText("font.ui", col.name.c_str(), 0xDDDDDDFF);
+              ui.MediaText("font.sidebar", col.name.c_str(), 0xDDDDDDFF);
               ui.InsertGap(6, 0);
 
               // Column type
-              ui.MediaText("font.ui", col.type.c_str(), 0x7DCFFFFF);
+              ui.MediaText("font.sidebar", col.type.c_str(), 0x7DCFFFFF);
 
               // PK badge
               if (col.is_pk) {
                 ui.InsertGap(4, 0);
-                ui.MediaText("font.ui", "[PK]", 0xE0AF68FF);
+                ui.MediaText("font.sidebar", "[PK]", 0xE0AF68FF);
               }
 
               // Not Null badge
               if (col.not_null) {
                 ui.InsertGap(4, 0);
-                ui.MediaText("font.ui", "[NN]", 0x7AA2F7FF);
+                ui.MediaText("font.sidebar", "[NN]", 0x7AA2F7FF);
               }
 
               // Foreign Key badge
               if (!col.fk_target.empty()) {
                 ui.InsertGap(4, 0);
                 std::string fk_str = "[FK -> " + col.fk_target + "]";
-                ui.MediaText("font.ui", fk_str.c_str(), 0xBB9AF7FF);
+                ui.MediaText("font.sidebar", fk_str.c_str(), 0xBB9AF7FF);
               }
 
               // Default value
               if (!col.default_val.empty()) {
                 ui.InsertGap(4, 0);
                 std::string def_text = "=" + col.default_val;
-                ui.MediaText("font.ui", def_text.c_str(), 0x666666FF);
+                ui.MediaText("font.sidebar", def_text.c_str(), 0x666666FF);
               }
             ui.End();
           }
@@ -985,10 +977,13 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
               ui.InsertGap(18, 0);
               std::string idx_chev_id = "idx_chev_" + table.name;
               std::string idx_chev = table.indexes_expanded ? "v " : "> ";
-              if (Button(ui, idx_chev_id.c_str())) {
+              ui.SetID(idx_chev_id.c_str());
+              ui.SetPointerCursor();
+              if (ui.IsHovered()) ui.SetColor(0x2E3440FF);
+              if (ui.IsClicked()) {
                 table.indexes_expanded = !table.indexes_expanded;
               }
-              ui.MediaText("font.ui", (idx_chev + "Indexes (" + std::to_string(table.indexes.size()) + ")").c_str(), 0x888888FF);
+              ui.MediaText("font.sidebar", (idx_chev + "Indexes (" + std::to_string(table.indexes.size()) + ")").c_str(), 0x888888FF);
             ui.End();
 
             if (table.indexes_expanded) {
@@ -998,11 +993,11 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
                   ui.SetPadding(2, 1);
                   ui.InsertGap(26, 0);
                   if (idx.is_unique) {
-                    ui.MediaText("font.ui", "[UNIQ] ", 0xE0AF68FF);
+                    ui.MediaText("font.sidebar", "[UNIQ] ", 0xE0AF68FF);
                   } else {
-                    ui.MediaText("font.ui", "[IDX] ", 0x7AA2F7FF);
+                    ui.MediaText("font.sidebar", "[IDX] ", 0x7AA2F7FF);
                   }
-                  ui.MediaText("font.ui", idx.name.c_str(), 0xCCCCCCFF);
+                  ui.MediaText("font.sidebar", idx.name.c_str(), 0xCCCCCCFF);
                   if (!idx.columns.empty()) {
                     std::string col_list = " (";
                     for (size_t c = 0; c < idx.columns.size(); c++) {
@@ -1010,7 +1005,7 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
                       if (c + 1 < idx.columns.size()) col_list += ", ";
                     }
                     col_list += ")";
-                    ui.MediaText("font.ui", col_list.c_str(), 0x666666FF);
+                    ui.MediaText("font.sidebar", col_list.c_str(), 0x666666FF);
                   }
                 ui.End();
               }
