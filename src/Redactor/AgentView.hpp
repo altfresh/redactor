@@ -5,6 +5,7 @@
 #include "Redactor/MarkdownView.hpp"
 #include "UI/Markdown.hpp"
 #include "UI/TextArea.hpp"
+#include "UI/TextInput.hpp"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -104,6 +105,9 @@ struct AgentView
   // scrolled up. Otherwise the transcript follows new output only while it's
   // already scrolled to the bottom.
   bool follow = true;
+  // Find in transcript: while open, only the entries containing the text show.
+  bool find_open = false;
+  TextInput find_input;
 
   // Thoughts and tool output start collapsed; keyed by entry index.
   std::unordered_map<size_t, bool> expanded;

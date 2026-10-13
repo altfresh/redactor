@@ -11,6 +11,8 @@
 #include "RedactorWindow.hpp"
 #include "TextEngine/Editor.hpp"
 #include "SDL3_ttf/SDL_ttf.h"
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -719,6 +721,54 @@ static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent
 }
 
 // "5 min ago" for an ISO 8601 UTC time ("2026-10-05T21:22:30.838Z"); empty if unreadable.
+static std::string _AgentLower(std::string_view text)
+{
+  std::string out(text);
+  for (char &c : out) c = (char)std::tolower((unsigned char)c);
+  return out;
+}
+
+// What Find matches an entry against: its words as shown, not its markup.
+static std::string _AgentEntrySearchText(const AcpEntry &entry)
+{
+  switch (entry.kind) {
+  case AcpEntryKind::USER:
+    return entry.text + "\n" + entry.prompt;
+  case AcpEntryKind::TOOL_CALL:
+    return entry.tool.title + "\n" + entry.tool.command + "\n" + entry.tool.text;
+  default:
+    return entry.text;
+  }
+}
+
+// The transcript as plain text, for pasting elsewhere. Thoughts are left out.
+static std::string _AgentTranscriptText(const AcpClient &agent)
+{
+  std::string out;
+  for (const AcpEntry &entry : agent.entries) {
+    std::string part;
+    switch (entry.kind) {
+    case AcpEntryKind::USER:
+      part = "You: " + (entry.prompt.empty() ? entry.text : entry.prompt);
+      break;
+    case AcpEntryKind::AGENT:
+    case AcpEntryKind::NOTICE:
+      part = entry.text;
+      break;
+    case AcpEntryKind::THOUGHT:
+      continue;
+    case AcpEntryKind::TOOL_CALL:
+      part = "Tool: " + (entry.tool.title.empty() ? entry.tool.kind : entry.tool.title);
+      if (!entry.tool.command.empty()) part += "\n$ " + entry.tool.command;
+      break;
+    }
+    if (part.empty()) continue;
+    if (!out.empty()) out += "\n\n";
+    out += part;
+  }
+  return out;
+}
+
 // How long a tool call has been running: "42s", then "3m".
 static std::string _AgentElapsed(std::chrono::steady_clock::time_point started)
 {
@@ -1255,6 +1305,7 @@ bool AgentView::HandleSelection(RedactorWindow &window, SDL_Event &event)
 bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
 {
   if (this->HandleSelection(window, event)) return true;
+  if (this->find_open && this->find_input.focused && this->find_input.HandleEvent(event)) return true;
   if (!this->prompt_input.focused) return false;
 
   // event.key.mod, not SDL_GetModState(): the keys held when it was pressed.
@@ -1440,6 +1491,13 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       }
       ui.InsertGap(6, 0);
     }
+    if (_AgentButton(ui, "Find", "agent_find", this->find_open ? AGENT_LINK : AGENT_TEXT)) {
+      this->find_open = !this->find_open;
+      this->find_input = TextInput{};
+      this->find_input.focused = this->find_open;
+      this->prompt_input.focused = !this->find_open;
+    }
+    ui.InsertGap(6, 0);
     // Summarizes the context in place: the transcript stays, so not mid-turn.
     bool offers_compact = std::any_of(agent.commands.begin(), agent.commands.end(),
                                       [](const AcpSlashCommand &command) { return command.name == "compact"; });
@@ -1596,6 +1654,32 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     }
   }
 
+  // Find bar: the filter, how many entries match, and a copy of the whole transcript.
+  std::string needle = this->find_open ? _AgentLower(this->find_input.buf) : std::string();
+  if (this->find_open) {
+    size_t found = 0;
+    if (!needle.empty()) {
+      for (const AcpEntry &entry : agent.entries) {
+        if (_AgentLower(_AgentEntrySearchText(entry)).find(needle) != std::string::npos) found++;
+      }
+    }
+    ui.InsertGap(0, 6);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      if (this->find_input.Render(ui, "Find in transcript")) this->prompt_input.focused = false;
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        if (!needle.empty()) {
+          ui.MediaText("font.ui", found == 0 ? "No matches" : std::to_string(found) + " matching", AGENT_DIM);
+        }
+        ui.InsertGap(6, 0);
+        if (_AgentButton(ui, "Copy transcript", "agent_copy_transcript", AGENT_LINK)) {
+          SDL_SetClipboardText(_AgentTranscriptText(agent).c_str());
+        }
+      ui.End();
+    ui.End();
+  }
+
   ui.InsertGap(0, 8);
 
   // Transcript.
@@ -1624,6 +1708,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     size_t rewind_to = (size_t)-1; // applied after the loop: it adds a notice to the entries being drawn
     for (size_t i = 0; i < agent.entries.size(); i++) {
       const AcpEntry &entry = agent.entries[i];
+      if (!needle.empty() && _AgentLower(_AgentEntrySearchText(entry)).find(needle) == std::string::npos) continue;
       if (i > 0) ui.InsertGap(0, 8);
       switch (entry.kind) {
       case AcpEntryKind::USER: {
