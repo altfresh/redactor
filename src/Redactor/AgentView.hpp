@@ -45,6 +45,9 @@ struct AgentView
   static constexpr int MAX_AUTO_RESTARTS = 3;
   int auto_restarts = 0;
   std::string resume_session;
+  // What happened when a restarted agent came back, shown above the transcript
+  // until the next prompt. The replay replaces the transcript, so this says why.
+  std::string recovery_note;
 
   // The tab's label: the first prompt, else the agent's name.
   std::string Title() const;

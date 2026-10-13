@@ -1117,6 +1117,7 @@ bool AgentView::Submit(RedactorWindow &window)
   if (text.find_first_not_of(" \t\n") == std::string::npos && this->attachments.empty()) return false;
   if (!this->client->SendPrompt(text, this->attachments)) return false;
   this->attachments.clear();
+  this->recovery_note.clear();
   if (this->history.empty() || this->history.back() != text) this->history.push_back(text);
   this->history_pos = -1;
   this->history_draft.clear();
@@ -1458,7 +1459,10 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     this->auto_restarts = 0;
     if (!this->resume_session.empty()) {
       // Refused when the agent can't load sessions; then the new one starts empty.
-      this->client->LoadSession(std::exchange(this->resume_session, std::string()));
+      bool reopened = this->client->LoadSession(std::exchange(this->resume_session, std::string()));
+      this->recovery_note = reopened
+        ? "The agent exited and restarted. Reopened the earlier session."
+        : "The agent exited and restarted. It can't reopen sessions, so this one starts empty.";
     }
   }
   if (this->client->state == AcpState::EXITED && this->auto_restarts < MAX_AUTO_RESTARTS) {
@@ -1733,6 +1737,16 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           SDL_SetClipboardText(_AgentTranscriptText(agent).c_str());
         }
       ui.End();
+    ui.End();
+  }
+
+  if (!this->recovery_note.empty()) {
+    ui.InsertGap(0, 6);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(8, 4);
+      ui.SetColor(AGENT_CARD_BG);
+      _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-4000, this->recovery_note, width - 16), AGENT_DIM);
     ui.End();
   }
 
