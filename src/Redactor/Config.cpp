@@ -267,6 +267,7 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
 
   for (auto [key, out] : {std::pair{"terminal_cmd", &into.terminal_cmd}, std::pair{"agent_cmd", &into.agent_cmd},
                           std::pair{"sidebar_hidden", &into.sidebar_hidden},
+                          std::pair{"agent_templates", &into.agent_templates},
                           std::pair{"font_fallback", &into.font_fallback}}) {
     if (std::optional<Error> error = _LoadStrings(toml, key, *out, key)) return error;
   }
@@ -541,6 +542,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(top, "ui_scale", ui_scale, defaults.ui_scale, _TomlFloat(ui_scale));
   line(top, "terminal_cmd", terminal_cmd, defaults.terminal_cmd, string_array(terminal_cmd));
   line(top, "agent_cmd", agent_cmd, defaults.agent_cmd, string_array(agent_cmd));
+  line(top, "agent_templates", agent_templates, defaults.agent_templates, string_array(agent_templates));
   line(top, "font_ui", font_ui, defaults.font_ui, _TomlString(font_ui));
   line(top, "font_code", font_code, defaults.font_code, _TomlString(font_code));
   line(top, "font_ui_bold", font_ui_bold, defaults.font_ui_bold, _TomlString(font_ui_bold));

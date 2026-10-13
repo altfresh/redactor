@@ -57,6 +57,8 @@ struct Config
   // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
   // Agent panel next to the built-in ones (Claude Code, OpenCode).
   std::vector<std::string> agent_cmd;
+  // Prompts saved from the Agent panel's Templates picker, oldest first.
+  std::vector<std::string> agent_templates;
   std::vector<std::string> enabled_contexts;
   // The fonts that come with Redactor.
   static constexpr const char *BUNDLED_FONT_UI = "assets/uifont.ttf";

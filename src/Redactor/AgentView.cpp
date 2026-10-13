@@ -1515,6 +1515,10 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       }
       ui.InsertGap(6, 0);
     }
+    if (_AgentButton(ui, "Templates", "agent_templates_btn", this->open_picker == PICKER_TEMPLATES ? AGENT_LINK : AGENT_TEXT)) {
+      this->open_picker = this->open_picker == PICKER_TEMPLATES ? PICKER_NONE : PICKER_TEMPLATES;
+    }
+    ui.InsertGap(6, 0);
     if (_AgentButton(ui, "Find", "agent_find", this->find_open ? AGENT_LINK : AGENT_TEXT)) {
       this->find_open = !this->find_open;
       this->find_input = TextInput{};
@@ -1592,6 +1596,12 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       picker_names.push_back(_AgentTruncate(ui, "font.ui", std::string(decision.allow ? "Auto-allowed: " : "Auto-rejected: ") + decision.title, width - 24));
     }
     if (picker_names.empty()) this->open_picker = PICKER_NONE;
+  } else if (this->open_picker == PICKER_TEMPLATES) {
+    for (const std::string &text : app.config.agent_templates) {
+      std::string first_line = text.substr(0, text.find('\n'));
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", first_line, width - 24));
+    }
+    picker_names.push_back("Save current prompt as a template");
   } else if (this->open_picker == PICKER_USAGE) {
     picker_names = _AgentUsageLines(agent.usage);
     if (picker_names.empty()) this->open_picker = PICKER_NONE;
@@ -1668,6 +1678,15 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
             FS::WriteRawFile(file.path, {(const U8 *)file.stub, strlen(file.stub)});
           }
           TryOpenFile(window, file.path);
+        }
+      } else if (picker == PICKER_TEMPLATES) {
+        const std::vector<std::string> &templates = app.config.agent_templates;
+        if ((size_t)picked < templates.size()) {
+          this->prompt_input.SetText(templates[picked]);
+          this->prompt_input.focused = true;
+        } else if (!this->prompt_input.buf.empty()) {
+          app.config.agent_templates.push_back(this->prompt_input.buf);
+          app.SaveConfig();
         }
       } else if (picker == PICKER_RULES) {
         if ((size_t)picked < agent.permission_rules.size()) agent.RemovePermissionRule(picked);
