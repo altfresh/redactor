@@ -1669,10 +1669,9 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       if (this->find_input.Render(ui, "Find in transcript")) this->prompt_input.focused = false;
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
-        if (!needle.empty()) {
-          ui.MediaText("font.ui", found == 0 ? "No matches" : std::to_string(found) + " matching", AGENT_DIM);
-        }
-        ui.InsertGap(6, 0);
+        // Always some text here, so the button stays on this row when nothing is searched.
+        ui.MediaText("font.ui", needle.empty() ? std::string(" ") : found == 0 ? "No matches" : std::to_string(found) + " matching", AGENT_DIM);
+        if (!needle.empty()) ui.InsertGap(6, 0);
         if (_AgentButton(ui, "Copy transcript", "agent_copy_transcript", AGENT_LINK)) {
           SDL_SetClipboardText(_AgentTranscriptText(agent).c_str());
         }
