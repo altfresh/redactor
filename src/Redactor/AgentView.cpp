@@ -769,6 +769,30 @@ static std::string _AgentTranscriptText(const AcpClient &agent)
   return out;
 }
 
+// The files the agent edited since the user's last prompt, in the order first
+// touched, with the lines added and removed across the turn's edits.
+static std::vector<std::pair<std::string, std::pair<size_t, size_t>>> _AgentTurnChanges(const AcpClient &agent)
+{
+  std::vector<std::pair<std::string, std::pair<size_t, size_t>>> files;
+  size_t start = agent.entries.size();
+  while (start > 0 && agent.entries[start - 1].kind != AcpEntryKind::USER) start--;
+  for (size_t i = start; i < agent.entries.size(); i++) {
+    const AcpEntry &entry = agent.entries[i];
+    if (entry.kind != AcpEntryKind::TOOL_CALL) continue;
+    for (const AcpToolDiff &diff : entry.tool.diffs) {
+      auto stat = _AgentDiffStat(diff.old_text, diff.new_text);
+      auto file = std::find_if(files.begin(), files.end(), [&](const auto &f) { return f.first == diff.path; });
+      if (file == files.end()) {
+        files.push_back({diff.path, {0, 0}});
+        file = files.end() - 1;
+      }
+      file->second.first += stat.first;
+      file->second.second += stat.second;
+    }
+  }
+  return files;
+}
+
 // How long a tool call has been running: "42s", then "3m".
 static std::string _AgentElapsed(std::chrono::steady_clock::time_point started)
 {
@@ -1793,6 +1817,35 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       if (agent.permissions.size() != before) break;
     }
   ui.End();
+
+  // Files changed this turn: a click opens one. Edits are reviewed in their tool cards.
+  auto turn_changes = _AgentTurnChanges(agent);
+  if (!turn_changes.empty()) {
+    const size_t shown = 8;
+    ui.InsertGap(0, 6);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(8, 4);
+      ui.SetColor(AGENT_CARD_BG);
+      ui.SetBorder(AGENT_BORDER);
+      ui.MediaText("font.ui", std::to_string(turn_changes.size()) + (turn_changes.size() == 1 ? " file changed" : " files changed"), AGENT_DIM);
+      for (size_t i = 0; i < turn_changes.size() && i < shown; i++) {
+        const auto &[path, lines] = turn_changes[i];
+        std::string label = _AgentRelPath(agent, path) + "  +" + std::to_string(lines.first) + " -" + std::to_string(lines.second);
+        ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("agent_turn_file_%zu", i).data);
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPointerCursor();
+          if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+          if (ui.IsClicked()) _AgentOpenLocation(window, {path, 0});
+          _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-3000 - i, label, width - 16), AGENT_LINK);
+        ui.End();
+      }
+      if (turn_changes.size() > shown) {
+        ui.MediaText("font.ui", std::to_string(turn_changes.size() - shown) + " more", AGENT_DIM);
+      }
+    ui.End();
+  }
 
   // Tool calls still running: long commands (also ones started in the background)
   // and subagents, with how long each has run. Read-only: the transcript holds the details.
