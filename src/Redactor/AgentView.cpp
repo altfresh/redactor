@@ -31,6 +31,9 @@ static constexpr Rgba AGENT_RUNNING    = 0xE0AF68FF;
 static constexpr Rgba AGENT_DONE       = 0x9ECE6AFF;
 static constexpr Rgba AGENT_FAILED     = 0xF7768EFF;
 
+void MaximizeOrRestore(SDL_Window *window);
+static void RequestCloseWindow(RedactorWindow &window);
+
 static constexpr int COLLAPSED_LINES = 4;
 
 static bool _AgentSamePath(const std::string &a, const std::string &b)
@@ -229,7 +232,9 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
   // The open folder; without one, the active file's folder (not Redactor's
   // own working directory, which may be anywhere).
   std::string root = ".";
-  if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
+  if (app.agent_only) {
+    root = app.agent_dir;
+  } else if (window.file_tree.has_value() && window.file_tree->GetRoot()) {
     root = window.file_tree->GetRoot()->path.string();
   } else if (Editor *ed = window.GetEditor(); ed && ed->file_target.is_file) {
     root = std::filesystem::path(ed->file_target.filename).parent_path().string();
@@ -2124,16 +2129,28 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 void DrawAgentPanel(RedactorWindow &window, UiBuilder &ui)
 {
   window.ActiveAgentView(); // makes sure there is a session
+  // Agent mode (--agent): the panel is the whole window, and its tab bar is
+  // the title bar (dragging, window buttons).
+  bool standalone = window.app->agent_only;
   F32 width = window.layout.sidebar_width - 44;
+  if (standalone) {
+    int win_w = 0, win_h = 0;
+    SDL_GetWindowSize(window.sdl_window, &win_w, &win_h);
+    width = (F32)win_w / window.scale - 150;
+  }
   size_t count = window.agent_views.size();
   F32 label_w = Math::Max(40.0f, (width - 40 - 26 * count) / count);
 
   int clicked = -1, closed = -1;
-  bool add = false;
+  bool add = false, close_window = false;
   ui.BeginColumn();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
     ui.SetPadding(10, 4);
     ui.BeginRow();
+      if (standalone) {
+        ui.SetID("agent_titlebar");
+        window.titlebar_hash = ui.current->hash;
+      }
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
       for (size_t i = 0; i < count; i++) {
         AgentView &view = *window.agent_views[i];
@@ -2179,10 +2196,35 @@ void DrawAgentPanel(RedactorWindow &window, UiBuilder &ui)
           ui.MediaText("font.ui", "+", AGENT_LINK);
         ui.End();
       }
+      if (standalone) {
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.End();
+        auto bar_button = [&](ConstCStr id, ConstCStr icon) -> bool {
+          bool hit = false;
+          ui.BeginRow();
+            ui.SetID(id);
+            ui.SetPointerCursor();
+            ui.SetPadding(6, 4);
+            ui.SetAlign(0.5f, 0.5f);
+            if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+            ui.MediaImage(icon, 12, AGENT_DIM);
+            hit = ui.IsClicked();
+          ui.End();
+          return hit;
+        };
+        if (bar_button("agent_minimize", "img.icons.minimize")) SDL_MinimizeWindow(window.sdl_window);
+        if (bar_button("agent_maximize", "img.icons.maximize")) MaximizeOrRestore(window.sdl_window);
+        if (bar_button("agent_close_window", "img.icons.close")) close_window = true;
+      }
     ui.End();
   ui.End();
 
   // Changing the tabs moves the views the rest of the frame would draw.
+  if (close_window || (standalone && closed >= 0 && count == 1)) {
+    RequestCloseWindow(window);
+    return;
+  }
   if (closed >= 0) {
     // Closing the only one leaves a fresh session in its place.
     CloseAgentView(window, (size_t)closed);

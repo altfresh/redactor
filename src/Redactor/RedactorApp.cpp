@@ -45,6 +45,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
       embed = true;
     } else if (a == "--terminal") {
       terminal_only = true;
+    } else if (a == "--agent") {
+      agent_only = true;
     } else if (a == "--smoke-test") {
       smoke_test_frames_remaining = 30;
     } else if (a.rfind("--smoke-test=", 0) == 0) {
@@ -184,6 +186,13 @@ RedactorApp::RedactorApp(std::span<char*> args)
 
   // Before the window exists: it starts its first terminal as it's created.
   if (this->terminal_only) this->terminal_dir = target_path;
+  if (this->agent_only) {
+    std::error_code ec;
+    std::filesystem::path dir = std::filesystem::absolute(target_path.empty() ? "." : target_path, ec).lexically_normal();
+    this->agent_dir = dir.string();
+    // ACP wants an absolute path without a trailing separator.
+    while (this->agent_dir.size() > 1 && (this->agent_dir.back() == '/' || this->agent_dir.back() == '\\')) this->agent_dir.pop_back();
+  }
 
   // Create the initial window
   RedactorWindow *first_window = this->CreateWindow("redactor", 1280, 720);
@@ -203,6 +212,10 @@ RedactorApp::RedactorApp(std::span<char*> args)
     SDL_SetWindowTitle(first_window->sdl_window, "Redactor Terminal");
     first_window->layout.show_term = true;
     first_window->GetActiveTerminal()->is_focused = true;
+  } else if (this->agent_only) {
+    SDL_SetWindowTitle(first_window->sdl_window, "Redactor Agent");
+    StartAgent(*first_window);
+    first_window->ActiveAgentView().prompt_input.focused = true;
   } else if (!target_path.empty()) {
     first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});
   } else {
