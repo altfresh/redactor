@@ -438,6 +438,7 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
       entry.kind = AcpEntryKind::TOOL_CALL;
       entry.tool.id = id;
       entry.tool.status = "pending";
+      entry.tool.started = std::chrono::steady_clock::now();
       this->entries.push_back(std::move(entry));
       call = &this->entries.back().tool;
     }
@@ -993,6 +994,17 @@ auto AcpClient::CheckpointForEntry(size_t entry) const -> const AcpCheckpoint *
     if (checkpoint.entry == entry) return &checkpoint;
   }
   return nullptr;
+}
+
+auto AcpClient::UnfinishedToolCalls() const -> std::vector<const AcpToolCall *>
+{
+  std::vector<const AcpToolCall *> calls;
+  for (const auto &entry : this->entries) {
+    if (entry.kind != AcpEntryKind::TOOL_CALL) continue;
+    if (entry.tool.status == "completed" || entry.tool.status == "failed") continue;
+    calls.push_back(&entry.tool);
+  }
+  return calls;
 }
 
 auto AcpClient::Rewind(size_t index) -> int

@@ -10,6 +10,7 @@
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
 #include "LSP/JsonRpc.hpp"
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <string>
@@ -50,6 +51,7 @@ struct AcpToolCall
   std::vector<AcpToolDiff> diffs;
   std::string command;     // what an execute call runs, from its raw input when the agent sends it
   std::string command_cwd; // where it runs, if the agent says (opencode does)
+  std::chrono::steady_clock::time_point started; // when the agent first sent it
 };
 
 enum class AcpEntryKind
@@ -321,6 +323,9 @@ struct AcpClient
   // Only between turns. Returns the number of files restored, -1 if not now.
   auto Rewind(size_t index) -> int;
   auto CheckpointForEntry(size_t entry) const -> const AcpCheckpoint *;
+  // Tool calls that haven't finished, oldest first. They can outlive the turn
+  // that started them (a command run in the background), so this is not the same as busy.
+  auto UnfinishedToolCalls() const -> std::vector<const AcpToolCall *>;
   // Rules are saved as they change. Adding the same rule again does nothing.
   auto AddPermissionRule(AcpPermissionRule rule) -> void;
   auto RemovePermissionRule(size_t index) -> void;

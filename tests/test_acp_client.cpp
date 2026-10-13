@@ -824,6 +824,39 @@ void test_acp_client_usage()
   assert(client.usage.input_tokens == 200 && client.usage.context_used == 48200);
 }
 
+void test_acp_unfinished_tool_calls()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+  assert(client.UnfinishedToolCalls().empty());
+
+  // A command and a subagent running; the first is still going after the turn ends.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call","toolCallId":"run","title":"Run tests","kind":"execute","status":"in_progress",
+    "rawInput":{"command":"make test"}}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call","toolCallId":"sub","title":"Explore subagent","kind":"think","status":"pending"}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call","toolCallId":"read","title":"Read main.cpp","kind":"read","status":"completed"}}})");
+
+  auto running = client.UnfinishedToolCalls();
+  assert(running.size() == 2);
+  assert(running[0]->id == "run" && running[0]->command == "make test");
+  assert(running[1]->id == "sub" && running[1]->status == "pending");
+  assert(running[0]->started != std::chrono::steady_clock::time_point{});
+
+  // Finished ones drop out, failed ones too.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call_update","toolCallId":"run","status":"failed"}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call_update","toolCallId":"sub","status":"completed"}}})");
+  assert(client.UnfinishedToolCalls().empty());
+}
+
 REGISTER_TEST(test_acp_client_usage);
 REGISTER_TEST(test_acp_client_session);
 REGISTER_TEST(test_acp_session_pages);
@@ -839,3 +872,4 @@ REGISTER_TEST(test_acp_client_older_models_api);
 REGISTER_TEST(test_acp_client_rewind);
 REGISTER_TEST(test_acp_client_permission_rules);
 REGISTER_TEST(test_acp_client_older_modes_api);
+REGISTER_TEST(test_acp_unfinished_tool_calls);

@@ -719,6 +719,14 @@ static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent
 }
 
 // "5 min ago" for an ISO 8601 UTC time ("2026-10-05T21:22:30.838Z"); empty if unreadable.
+// How long a tool call has been running: "42s", then "3m".
+static std::string _AgentElapsed(std::chrono::steady_clock::time_point started)
+{
+  auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
+  if (secs < 60) return std::to_string(secs) + "s";
+  return std::to_string(secs / 60) + "m";
+}
+
 static std::string _AgentTimeAgo(const std::string &iso)
 {
   struct tm tm = {};
@@ -1694,6 +1702,37 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       if (agent.permissions.size() != before) break;
     }
   ui.End();
+
+  // Tool calls still running: long commands (also ones started in the background)
+  // and subagents, with how long each has run. Read-only: the transcript holds the details.
+  std::vector<const AcpToolCall *> running = agent.UnfinishedToolCalls();
+  if (!running.empty()) {
+    ui.InsertGap(0, 6);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(8, 4);
+      ui.SetColor(AGENT_CARD_BG);
+      ui.SetBorder(AGENT_BORDER);
+      const size_t shown = 5;
+      for (size_t i = 0; i < running.size() && i < shown; i++) {
+        const AcpToolCall &tool = *running[i];
+        std::string label = tool.command.empty() ? (tool.title.empty() ? "Tool call" : tool.title) : "$ " + tool.command;
+        label += " · " + _AgentElapsed(tool.started);
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          _AgentDot(ui, AGENT_RUNNING);
+          ui.InsertGap(6, 0);
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-2000 - i, label, width - 30), AGENT_TEXT);
+          ui.End();
+        ui.End();
+      }
+      if (running.size() > shown) {
+        ui.MediaText("font.ui", std::to_string(running.size() - shown) + " more", AGENT_DIM);
+      }
+    ui.End();
+  }
 
   // Plan, once the agent has one for this turn.
   if (!agent.plan.empty()) {
