@@ -1440,6 +1440,13 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       }
       ui.InsertGap(6, 0);
     }
+    // Summarizes the context in place: the transcript stays, so not mid-turn.
+    bool offers_compact = std::any_of(agent.commands.begin(), agent.commands.end(),
+                                      [](const AcpSlashCommand &command) { return command.name == "compact"; });
+    if (offers_compact && agent.state == AcpState::READY) {
+      if (_AgentButton(ui, "Compact", "agent_compact")) agent.SendPrompt("/compact");
+      ui.InsertGap(6, 0);
+    }
     if (this->choice == "Claude Code") {
       if (_AgentButton(ui, "Config", "agent_config")) {
         this->open_picker = this->open_picker == PICKER_CONFIG ? PICKER_NONE : PICKER_CONFIG;
