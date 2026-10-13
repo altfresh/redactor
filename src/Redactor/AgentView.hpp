@@ -39,6 +39,12 @@ struct AgentView
   bool finished_unseen = false;
   bool was_busy = false;
   bool was_waiting = false; // had a permission question open last frame
+  // The agent exiting on its own: restarts in a row (it gives up after a few,
+  // so one that dies at startup doesn't loop), and the session to reopen once
+  // the restarted agent is ready.
+  static constexpr int MAX_AUTO_RESTARTS = 3;
+  int auto_restarts = 0;
+  std::string resume_session;
 
   // The tab's label: the first prompt, else the agent's name.
   std::string Title() const;

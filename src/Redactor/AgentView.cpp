@@ -16,6 +16,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <utility>
 
 static constexpr Rgba AGENT_TEXT       = 0xDDDDDDFF;
 static constexpr Rgba AGENT_DIM        = 0x8A8A8AFF;
@@ -1453,6 +1454,19 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 {
   RedactorApp &app = *window.app;
   if (!this->client) StartAgent(window);
+  if (this->client->state == AcpState::READY) {
+    this->auto_restarts = 0;
+    if (!this->resume_session.empty()) {
+      // Refused when the agent can't load sessions; then the new one starts empty.
+      this->client->LoadSession(std::exchange(this->resume_session, std::string()));
+    }
+  }
+  if (this->client->state == AcpState::EXITED && this->auto_restarts < MAX_AUTO_RESTARTS) {
+    this->auto_restarts++;
+    this->resume_session = this->client->session_id;
+    StartAgent(window);
+    return; // the client was replaced; draw it next frame
+  }
   AcpClient &agent = *this->client;
   this->finished_unseen = false;
   if (this->cache_owner != &agent) {
@@ -1964,6 +1978,8 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       if (_AgentButton(ui, "Stop", "agent_stop", AGENT_ERROR)) agent.Cancel();
     } else if (agent.state == AcpState::FAILED || agent.state == AcpState::EXITED) {
       if (_AgentButton(ui, "Restart", "agent_restart")) {
+        this->resume_session = agent.session_id;
+        this->auto_restarts = 0;
         StartAgent(window);
         ui.End();
         return;
