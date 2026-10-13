@@ -14,8 +14,68 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <dirent.h>
+#include <cstdlib>
+#if defined(__linux__)
+  #include <sys/syscall.h>
+#endif
 
 extern char **environ;
+
+static void CloseInheritedFds()
+{
+#if defined(__linux__)
+  #if defined(SYS_close_range)
+  if (syscall(SYS_close_range, 3, ~0U, 0) == 0) {
+    return;
+  }
+  #endif
+  DIR *dir = opendir("/proc/self/fd");
+  if (dir) {
+    int dfd = dirfd(dir);
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != nullptr) {
+      char *end = nullptr;
+      long fd = strtol(ent->d_name, &end, 10);
+      if (end && *end == '\0' && fd > 2 && fd != dfd) {
+        close((int)fd);
+      }
+    }
+    closedir(dir);
+    return;
+  }
+  int max_fd = (int)sysconf(_SC_OPEN_MAX);
+  if (max_fd < 0 || max_fd > 4096) max_fd = 1024;
+  for (int fd = 3; fd < max_fd; ++fd) {
+    close(fd);
+  }
+#elif defined(__APPLE__)
+  DIR *dir = opendir("/dev/fd");
+  if (dir) {
+    int dfd = dirfd(dir);
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != nullptr) {
+      char *end = nullptr;
+      long fd = strtol(ent->d_name, &end, 10);
+      if (end && *end == '\0' && fd > 2 && fd != dfd) {
+        close((int)fd);
+      }
+    }
+    closedir(dir);
+    return;
+  }
+  int max_fd = getdtablesize();
+  if (max_fd < 0 || max_fd > 4096) max_fd = 1024;
+  for (int fd = 3; fd < max_fd; ++fd) {
+    close(fd);
+  }
+#else
+  int max_fd = 1024;
+  for (int fd = 3; fd < max_fd; ++fd) {
+    close(fd);
+  }
+#endif
+}
 
 struct TeletypeImpl
 {
@@ -64,6 +124,9 @@ struct TeletypeImpl
       dup2(slave_fd, 2);
       close(slave_fd);
 
+      // Close all inherited file descriptors above stderr (#247).
+      CloseInheritedFds();
+
       if (!saved_cwd.empty()) {
         chdir(saved_cwd.c_str());
       }
@@ -83,28 +146,38 @@ struct TeletypeImpl
     Spawn();
   }
 
+  // Polls for the child to exit for up to tries * 2ms.
+  auto Reap(int tries) -> bool
+  {
+    int status = 0;
+    for (int i = 0; i < tries; i++) {
+      if (waitpid(child_pid, &status, WNOHANG) == child_pid) {
+        child_pid = -1;
+        return true;
+      }
+      usleep(2000);
+    }
+    return false;
+  }
+
   ~TeletypeImpl()
   {
-    if (child_pid > 0) {
-      kill(-child_pid, SIGHUP);
-      kill(-child_pid, SIGTERM);
-      int status = 0;
-      for (int i = 0; i < 10; i++) {
-        if (waitpid(child_pid, &status, WNOHANG) == child_pid) {
-          child_pid = -1;
-          break;
-        }
-        usleep(2000);
-      }
-      if (child_pid > 0) {
-        kill(-child_pid, SIGKILL);
-        waitpid(child_pid, &status, 0);
-        child_pid = -1;
-      }
-    }
+    // Close the master before waiting: on macOS a child with output nobody
+    // has read yet blocks in exit until it drains, even after SIGKILL, so
+    // waiting with the master open could hang forever (#155).
     if (master_fd >= 0) {
       close(master_fd);
       master_fd = -1;
+    }
+    if (child_pid > 0) {
+      kill(-child_pid, SIGHUP);
+      kill(-child_pid, SIGTERM);
+      if (!Reap(10)) {
+        kill(-child_pid, SIGKILL);
+        kill(child_pid, SIGKILL);
+        // Bounded: leaving a zombie behind beats hanging the editor.
+        Reap(250);
+      }
     }
   }
 
@@ -133,6 +206,7 @@ struct TeletypeImpl
       pid_t res = waitpid(child_pid, &status, WNOHANG);
       if (res > 0) {
         process_exited = true;
+        child_pid = -1;  // reaped: the pid may be reused, so never signal it again
         if (WIFEXITED(status)) {
           exit_code = WEXITSTATUS(status);
         } else if (WIFSIGNALED(status)) {
