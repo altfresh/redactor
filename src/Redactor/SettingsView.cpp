@@ -190,17 +190,11 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       ui.MediaText("font.ui", scale_buf, bright_color);
       ui.InsertGap(10, 0);
       if (Button(ui, "-")) {
-        config.ui_scale -= 0.05f;
-        if (config.ui_scale < 0.5f) config.ui_scale = 0.5f;
-        window.scale = config.ui_scale * window.pixel_ratio;
-        window.app->SaveConfig();
+        window.SetUiScale(config.ui_scale - 0.05f);
       }
       ui.InsertGap(5, 0);
       if (Button(ui, "+")) {
-        config.ui_scale += 0.05f;
-        if (config.ui_scale > 3.0f) config.ui_scale = 3.0f;
-        window.scale = config.ui_scale * window.pixel_ratio;
-        window.app->SaveConfig();
+        window.SetUiScale(config.ui_scale + 0.05f);
       }
     ui.End();
 
