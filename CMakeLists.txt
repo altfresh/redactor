@@ -406,9 +406,11 @@ if(EMSCRIPTEN)
   set(CMAKE_EXECUTABLE_SUFFIX ".html")
 endif()
 
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
-add_executable(${PROJECT_NAME} ${SOURCES})
+if(ANDROID)
+  add_library(${PROJECT_NAME} SHARED ${SOURCES})
+else()
+  add_executable(${PROJECT_NAME} ${SOURCES})
+endif()
 target_include_directories(${PROJECT_NAME} PRIVATE src)
 # SYSTEM: their headers' warnings aren't ours to fix (see REDACTOR_WARNING_FLAGS).
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
@@ -486,11 +488,13 @@ else()
     COMMAND ${CMAKE_COMMAND} -E copy
       "${CMAKE_SOURCE_DIR}/redactor.toml" "${CMAKE_BINARY_DIR}/redactor.toml"
   )
-  add_custom_command(
-    TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${PROJECT_NAME}>" "${CMAKE_BINARY_DIR}/redactor"
-    VERBATIM
-  )
+  if(NOT ANDROID)
+    add_custom_command(
+      TARGET ${PROJECT_NAME} POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${PROJECT_NAME}>" "${CMAKE_BINARY_DIR}/redactor"
+      VERBATIM
+    )
+  endif()
 endif()
 
 if(EMSCRIPTEN)
@@ -507,7 +511,11 @@ elseif(WIN32)
 else()
   set(COMMON_LIBRARIES
     SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON xdiff sqlite3 ixwebsocket md4c)
-  target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
+  if(ANDROID)
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m log)
+  else()
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
+  endif()
 endif()
 
 if(ONNXRUNTIME_FOUND)
@@ -529,8 +537,16 @@ add_executable(unit_tests
   tests/test_github_host.cpp
   tests/test_search.cpp
   tests/test_crash_recovery.cpp
+  tests/test_sessions.cpp
   tests/test_claude_bridge.cpp
   tests/test_redactor_server.cpp
+  tests/test_remote_client.cpp
+  tests/test_remote_lsp_dap.cpp
+  tests/test_remote_lsp_relay.cpp
+  tests/test_remote_vfs.cpp
+  tests/test_remote_git.cpp
+  tests/test_remote_terminal.cpp
+  tests/test_accessory_bar.cpp
   tests/test_llm_service.cpp
   tests/test_markdown_and_ext.cpp
   tests/test_basics_and_structures.cpp
@@ -595,9 +611,13 @@ add_executable(unit_tests
   src/Redactor/CommandRegistry.cpp
   src/Redactor/Keymap.cpp
   src/Redactor/DockTree.cpp
+  src/Redactor/SessionStorage.cpp
   src/Redactor/ContextRetriever.cpp
+  src/Redactor/RemoteClient.cpp
+  src/Redactor/RemoteVfs.cpp
   src/Terminal/TermColor.cpp
   src/Terminal/TerminalKey.cpp
+  src/Terminal/TerminalUI.cpp
   src/Terminal/VtWindow.cpp
   src/Terminal/Teletype.cpp
   src/TextEngine/Buffer.cpp
@@ -639,6 +659,7 @@ add_executable(unit_tests
   src/LSP/JsonRpc.cpp
   src/LSP/LspClient.cpp
   src/LSP/LspService.cpp
+  src/LSP/RemoteLspBridge.cpp
   src/Acp/AcpClient.cpp
   src/Redactor/CrashRecovery.cpp
   src/Redactor/EditorController.cpp

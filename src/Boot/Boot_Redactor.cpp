@@ -157,6 +157,17 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
         return window->Event(*event);
       }
     }
+  } else if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
+             event->type == SDL_EVENT_DID_ENTER_BACKGROUND) {
+    // Mobile lifecycle suspend: auto-save dirty buffers
+    app->crash_recovery.SaveDirtyBuffers(app->editor_controller);
+  } else if (event->type == SDL_EVENT_WILL_ENTER_FOREGROUND ||
+             event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+    // Mobile lifecycle resume: refresh files and reconnect remote client if needed
+    app->FilesChanged();
+    if (app->remote_client && !app->remote_client->IsConnected() && app->remote_client->port > 0) {
+      app->remote_client->Connect(app->remote_client->host, app->remote_client->port, app->remote_client->token);
+    }
   }
 
   return SDL_APP_CONTINUE;

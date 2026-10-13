@@ -1,4 +1,5 @@
 #include "Redactor/RedactorApp.hpp"
+#include "Redactor/GitService.hpp"
 #include "Ext/Notify.hpp"
 #include "Basics/Paths.hpp"
 #include "Redactor/RedactorWindow.hpp"
@@ -37,6 +38,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // a BMP and quit; used by the visual-regression workflow.
   std::string screenshot_path;
   std::string target_path;
+  std::string connect_url;
   for (UZ i = 1; i < args.size(); i++) {
     std::string_view a = args[i];
     if (a == "--embed") {
@@ -47,6 +49,10 @@ RedactorApp::RedactorApp(std::span<char*> args)
       smoke_test_frames_remaining = 30;
     } else if (a.rfind("--smoke-test=", 0) == 0) {
       smoke_test_frames_remaining = std::atoi(std::string(a.substr(13)).c_str());
+    } else if (a == "--connect" && i + 1 < args.size()) {
+      connect_url = args[++i];
+    } else if (a.rfind("--connect=", 0) == 0) {
+      connect_url = std::string(a.substr(10));
     } else if (a == "--screenshot-and-exit" && i + 1 < args.size()) {
       screenshot_path = args[++i];
     } else if (a.rfind("--screenshot-and-exit=", 0) == 0) {
@@ -189,17 +195,116 @@ RedactorApp::RedactorApp(std::span<char*> args)
     first_window->font_scale = 0.75f;
   }
   
+  if (!connect_url.empty()) {
+    this->ConnectRemote(connect_url);
+  }
+
   if (this->terminal_only) {
     SDL_SetWindowTitle(first_window->sdl_window, "Redactor Terminal");
     first_window->layout.show_term = true;
     first_window->GetActiveTerminal()->is_focused = true;
   } else if (!target_path.empty()) {
     first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});
+  } else {
+    this->session_storage.Init(".");
   }
+}
+
+bool RedactorApp::ConnectRemote(const std::string &url)
+{
+  std::string u = url;
+  // Parse ws://host:port/?token=... or http://... or host:port
+  if (u.rfind("ws://", 0) == 0) {
+    u = u.substr(5);
+  } else if (u.rfind("wss://", 0) == 0) {
+    u = u.substr(6);
+  } else if (u.rfind("http://", 0) == 0) {
+    u = u.substr(7);
+  } else if (u.rfind("https://", 0) == 0) {
+    u = u.substr(8);
+  }
+
+  std::string host_port = u;
+  std::string token;
+  auto qpos = u.find('?');
+  if (qpos != std::string::npos) {
+    host_port = u.substr(0, qpos);
+    std::string query = u.substr(qpos + 1);
+    auto tpos = query.find("token=");
+    if (tpos != std::string::npos) {
+      token = query.substr(tpos + 6);
+      auto amp = token.find('&');
+      if (amp != std::string::npos) {
+        token = token.substr(0, amp);
+      }
+    }
+  }
+
+  // Remove trailing slashes from host_port
+  while (!host_port.empty() && host_port.back() == '/') {
+    host_port.pop_back();
+  }
+
+  std::string host = "127.0.0.1";
+  int port = 8080;
+  auto cpos = host_port.rfind(':');
+  if (cpos != std::string::npos) {
+    host = host_port.substr(0, cpos);
+    port = std::atoi(host_port.substr(cpos + 1).c_str());
+  } else if (!host_port.empty()) {
+    host = host_port;
+  }
+
+  Doctor::LogInfo("Connecting to remote server: %s:%d (token: %s)", host.c_str(), port, token.empty() ? "(none)" : "provided");
+
+  this->remote_client = Box<RemoteClient>::Make();
+  this->remote_vfs = Box<RemoteVfs>::Make(this->remote_client.get());
+
+  this->remote_client->on_term_output = [this](const std::string &session_id, const std::string &bytes) {
+    for (auto &win : this->windows) {
+      for (auto &term : win->terminals) {
+        if (term && term->remote_session_id == session_id) {
+          term->OnRemoteOutput(bytes);
+        }
+      }
+    }
+  };
+
+  this->remote_client->on_term_exit = [this](const std::string &session_id, int exit_code) {
+    for (auto &win : this->windows) {
+      for (auto &term : win->terminals) {
+        if (term && term->remote_session_id == session_id) {
+          term->OnRemoteExit(exit_code);
+        }
+      }
+    }
+  };
+
+  bool ok = this->remote_client->Connect(host, port, token);
+  if (ok) {
+    FS::SetBackend(this->remote_vfs.get());
+    GitService::SetRemoteClient(this->remote_client.get());
+    if (this->lsp_service) this->lsp_service->SetRemoteClient(this->remote_client.get());
+    this->dap.SetRemoteClient(this->remote_client.get());
+    this->FilesChanged();
+  } else {
+    Doctor::LogWarning("Failed to connect to remote server at %s:%d", host.c_str(), port);
+  }
+  return ok;
 }
 
 RedactorApp::~RedactorApp()
 {
+  this->dap.SetRemoteClient(nullptr);
+  if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
+  GitService::SetRemoteClient(nullptr);
+  FS::ResetBackend();
+  this->remote_vfs = Box<RemoteVfs>();
+  if (this->remote_client) {
+    this->remote_client->Disconnect();
+    this->remote_client = Box<RemoteClient>();
+  }
+
   // Editors hold references to window ResourcePacks and LspService.
   // Destroy them first while those are still alive.
   this->editor_controller.editors.clear();

@@ -35,8 +35,8 @@ auto FindResourceRoot(std::string_view cwd, std::string_view exe_dir) -> std::st
 auto ResourceRoot() -> const std::string &
 {
   static const std::string root = []() -> std::string {
-#ifdef __EMSCRIPTEN__
-    return "";  // files are preloaded into the virtual filesystem's root
+#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
+    return "";  // files are bundled in the virtual filesystem / APK assets
 #else
     std::error_code ec;
     std::string cwd = fs::current_path(ec).string();

@@ -1,0 +1,134 @@
+#include "Redactor/RemoteVfs.hpp"
+#include <algorithm>
+
+RemoteVfs::RemoteVfs(RemoteClient *c) : client(c)
+{
+}
+
+RemoteVfs::~RemoteVfs()
+{
+}
+
+void RemoteVfs::SetClient(RemoteClient *c)
+{
+  std::lock_guard<std::mutex> lock(mtx);
+  this->client = c;
+  cache.clear();
+}
+
+std::string RemoteVfs::NormalizeRemotePath(std::string_view p)
+{
+  if (p.empty() || p == ".") return ".";
+
+  std::string s(p);
+  std::replace(s.begin(), s.end(), '\\', '/');
+
+  while (s.starts_with("./")) {
+    s = s.substr(2);
+  }
+
+  while (s.size() > 1 && s.ends_with('/')) {
+    s.pop_back();
+  }
+
+  return s.empty() ? "." : s;
+}
+
+bool RemoteVfs::IsDir(std::string_view path)
+{
+  if (!client) return false;
+  std::string norm = NormalizeRemotePath(path);
+  if (norm == ".") return true;
+
+  auto stat = client->FsStat(norm);
+  return stat.has_value() && stat->is_dir;
+}
+
+auto RemoteVfs::ListDir(std::string_view path) -> std::vector<FS::Entry>
+{
+  if (!client) return {};
+  std::string norm = NormalizeRemotePath(path);
+  auto entries = client->FsListDir(norm);
+  if (!entries) return {};
+
+  // Ensure entries retain path relative to directory if not already
+  std::vector<FS::Entry> result;
+  for (auto &e : *entries) {
+    std::string full_path = (norm == ".") ? e.path : (norm + "/" + e.path);
+    result.push_back(FS::Entry{
+      .path = full_path,
+      .is_dir = e.is_dir
+    });
+  }
+  return result;
+}
+
+auto RemoteVfs::ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>
+{
+  if (!client) return std::nullopt;
+  std::string norm = NormalizeRemotePath(path);
+
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    auto it = cache.find(norm);
+    if (it != cache.end()) {
+      return it->second;
+    }
+  }
+
+  auto bytes = client->FsReadFile(norm);
+  if (bytes) {
+    std::lock_guard<std::mutex> lock(mtx);
+    cache[norm] = *bytes;
+  }
+  return bytes;
+}
+
+auto RemoteVfs::ReadRawFileString(std::string_view path) -> std::optional<std::string>
+{
+  auto bytes = ReadRawFile(path);
+  if (!bytes) return std::nullopt;
+  return std::string(bytes->begin(), bytes->end());
+}
+
+bool RemoteVfs::WriteRawFile(std::string_view path, std::span<const U8> data)
+{
+  if (!client) return false;
+  std::string norm = NormalizeRemotePath(path);
+
+  bool ok = client->FsWriteFile(norm, data);
+  if (ok) {
+    std::lock_guard<std::mutex> lock(mtx);
+    cache[norm] = std::vector<U8>(data.begin(), data.end());
+  }
+  return ok;
+}
+
+auto RemoteVfs::GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>
+{
+  if (!client) return std::nullopt;
+  std::string norm = NormalizeRemotePath(path);
+  auto stat = client->FsStat(norm);
+  if (stat) {
+    return std::filesystem::file_time_type::clock::now();
+  }
+  return std::nullopt;
+}
+
+bool RemoteVfs::SamePath(std::string_view a, std::string_view b)
+{
+  return NormalizeRemotePath(a) == NormalizeRemotePath(b);
+}
+
+void RemoteVfs::InvalidateCache(std::string_view path)
+{
+  std::string norm = NormalizeRemotePath(path);
+  std::lock_guard<std::mutex> lock(mtx);
+  cache.erase(norm);
+}
+
+void RemoteVfs::ClearCache()
+{
+  std::lock_guard<std::mutex> lock(mtx);
+  cache.clear();
+}

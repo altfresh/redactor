@@ -1,4 +1,5 @@
 #include "TerminalUI.hpp"
+#include "Redactor/RemoteClient.hpp"
 #include <algorithm>
 #include <cmath>
 #include "UI/Theme.hpp"
@@ -32,6 +33,23 @@ TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c, c
 {
 }
 
+TerminalUI::TerminalUI(RemoteClient *client, const std::string &session_id, TermColorscheme c, int cols, int rows)
+  : m_tty({}, "", cols, rows), m_vt(cols, rows), colorscheme(c), remote_client(client), remote_session_id(session_id)
+{
+}
+
+void TerminalUI::OnRemoteOutput(std::string_view bytes)
+{
+  std::span<U8> span((U8*)bytes.data(), bytes.size());
+  m_vt.Write(span);
+}
+
+void TerminalUI::OnRemoteExit(int code)
+{
+  is_process_exited = true;
+  exit_code = code;
+}
+
 template <UZ N>
 auto _SendKeys(TerminalUI &tui, std::array<U8, N> data) -> void
 {
@@ -47,14 +65,18 @@ auto TerminalUI::SetViewport(Rect rect, ResourcePack &res) -> void
 {
   const char *font_id = _TermFont(res);
   Vector2f chr_dims = this->m_chr_dims = GetTextSize(res, font_id, "m");
-  Vector2i prev_chars = m_tty.Size();
+  Vector2i prev_chars = remote_client ? m_vt.screen_size : m_tty.Size();
   Vector2i curr_chars = {(I64)floor(rect.w/chr_dims.x), (I64)floor(rect.h/chr_dims.y)};
   this->m_viewport = rect;
   if (prev_chars == curr_chars || curr_chars.x <= 0 || curr_chars.y <= 0) {
     return;
   }
 
-  this->m_tty.Resize(curr_chars.x, curr_chars.y);
+  if (remote_client && !remote_session_id.empty()) {
+    remote_client->TermResize(remote_session_id, (int)curr_chars.x, (int)curr_chars.y);
+  } else {
+    this->m_tty.Resize(curr_chars.x, curr_chars.y);
+  }
   this->m_vt.Resize(curr_chars.x, curr_chars.y);
 }
 
@@ -534,26 +556,33 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 {
   const char *font_id = _TermFont(res);
   Vector2f chr_dims = GetTextSize(res, font_id, "m");
-  Vector2i tty_size = m_tty.Size();
+  Vector2i tty_size = remote_client ? m_vt.screen_size : m_tty.Size();
 
   gfx.AddRect(colorscheme.background, m_viewport);
 
-  for (;;) {
-    auto buf = std::array<U8, 1024>();
-    auto [ok, bytes_read] = m_tty.Read(buf.size(), buf.data());
+  if (remote_client) {
+    auto response = m_vt.Flush();
+    if (!response.empty()) {
+      Write(response);
+    }
+  } else {
+    for (;;) {
+      auto buf = std::array<U8, 1024>();
+      auto [ok, bytes_read] = m_tty.Read(buf.size(), buf.data());
 
-    if (ok && bytes_read>0) {
-      std::span span = buf;
-      m_vt.Write(span.subspan(0, bytes_read));
-      auto response = m_vt.Flush();
-      if (!response.empty()) {
-        auto [write_ok, _] = m_tty.Write(response.size(), response.data());
-        if (!write_ok) {
-          Doctor::LogWarning("TerminalUI: failed to write response to tty");
+      if (ok && bytes_read>0) {
+        std::span span = buf;
+        m_vt.Write(span.subspan(0, bytes_read));
+        auto response = m_vt.Flush();
+        if (!response.empty()) {
+          auto [write_ok, _] = m_tty.Write(response.size(), response.data());
+          if (!write_ok) {
+            Doctor::LogWarning("TerminalUI: failed to write response to tty");
+          }
         }
+      } else {
+        break;
       }
-    } else {
-      break;
     }
   }
 
@@ -623,8 +652,27 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       }
 
       Rect r = {x*chr_dims.x+m_viewport.x, y*chr_dims.y+m_viewport.y, chr_dims.x, chr_dims.y};
+      Rect r_text = r;
       char buf[5] = {};
-      _EncodeUtf8(cell.rune ? cell.rune : ' ', buf);
+      bool is_continuation = (cell.rune == 0);
+      if (!is_continuation) {
+        _EncodeUtf8(cell.rune ? cell.rune : ' ', buf);
+        if (x + 1 < tty_size.x) {
+          VtWindow::Cell next_cell = {};
+          if (logical_y < 0) {
+            int sb_idx = m_vt.scrollback.size() + logical_y;
+            if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
+              if (x + 1 < (I64)m_vt.scrollback[sb_idx].size()) next_cell = m_vt.scrollback[sb_idx][x + 1];
+            }
+          } else {
+            I64 next_idx = (x + 1) + logical_y * tty_size.x;
+            if (next_idx >= 0 && next_idx < (I64)m_vt.screen.size()) next_cell = m_vt.screen[next_idx];
+          }
+          if (next_cell.rune == 0 && cell.rune != 0 && cell.rune != ' ') {
+            r_text.w = chr_dims.x * 2.0f;
+          }
+        }
+      }
 
       bool selected = false;
       if (selecting || sel_start != sel_end) {
@@ -650,13 +698,13 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           switch (m_vt.cursor_style) {
           case VtWindow::CursorStyle::Block:
             gfx.AddRect(colorscheme.default_text, r);
-            gfx.AddText(font_id, buf, colorscheme.background, r);
+            if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.background, r_text);
             break;
           case VtWindow::CursorStyle::Bar: {
             if (cell.bg.kind != TermColor::Kind::TEXT) {
               gfx.AddRect(colorscheme.Get(cell.bg), r);
             }
-            gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r);
+            if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r_text);
             Rect bar = {r.x, r.y, 3.0f, r.h};
             gfx.AddRect(colorscheme.default_text, bar);
             break;
@@ -665,7 +713,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
             if (cell.bg.kind != TermColor::Kind::TEXT) {
               gfx.AddRect(colorscheme.Get(cell.bg), r);
             }
-            gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r);
+            if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r_text);
             Rect underline = {r.x, r.y + r.h - 2.0f, r.w, 2.0f};
             gfx.AddRect(colorscheme.default_text, underline);
             break;
@@ -677,7 +725,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           if (cell.bg.kind != TermColor::Kind::TEXT) {
             gfx.AddRect(colorscheme.Get(cell.bg), r);
           }
-          gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r);
+          if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r_text);
           F32 bw = 1.0f;
           gfx.AddRect(colorscheme.default_text, {r.x, r.y, r.w, bw});
           gfx.AddRect(colorscheme.default_text, {r.x, r.y + r.h - bw, r.w, bw});
@@ -716,20 +764,20 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
         if (in_selected_search_match) {
           gfx.AddRect(0xFF8800EE, r);
-          gfx.AddText(font_id, buf, 0x000000FF, r);
+          if (!is_continuation) gfx.AddText(font_id, buf, 0x000000FF, r_text);
         } else if (in_search_match) {
           gfx.AddRect(0xAA7700AA, r);
-          gfx.AddText(font_id, buf, 0xFFFFFFFF, r);
+          if (!is_continuation) gfx.AddText(font_id, buf, 0xFFFFFFFF, r_text);
         } else if (selected) {
           gfx.AddRect(colorscheme.default_text, r);
-          gfx.AddText(font_id, buf, colorscheme.background, r);
+          if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.background, r_text);
         } else {
           if (is_url_hovered) {
              gfx.AddRect(Th(0x444444FF), r);
           } else if (cell.bg.kind != TermColor::Kind::TEXT) {
             gfx.AddRect(colorscheme.Get(cell.bg), r);
           }
-          gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r);
+          if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r_text);
           
           if (is_url_hovered) {
              Rect underline = {r.x, r.y + r.h - 1.0f, r.w, 1.0f};
@@ -779,5 +827,10 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
 auto TerminalUI::Write(std::span<U8> bytes) -> void
 {
+  if (remote_client && !remote_session_id.empty()) {
+    std::string data((const char*)bytes.data(), bytes.size());
+    remote_client->TermWrite(remote_session_id, data);
+    return;
+  }
   this->m_tty.Write(bytes.size(), bytes.data());
 }

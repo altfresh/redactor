@@ -31,6 +31,8 @@
 #include "Redactor_Views.cpp"
 #include "ClaudeBridge.cpp"
 #include "RedactorServer.cpp"
+#include "RemoteClient.cpp"
+#include "RemoteVfs.cpp"
 #include "LlmService.cpp"
 #include "DockTree.cpp"
 #include "ContextRetriever.cpp"

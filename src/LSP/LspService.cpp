@@ -1,4 +1,5 @@
 #include "LspService.hpp"
+#include "Redactor/RemoteClient.hpp"
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
@@ -241,6 +242,22 @@ auto LspService::FormatOnSave(const std::string &path) const -> bool
 
 auto LspService::GetClient(const std::string &path) -> LspClient*
 {
+  if (this->remote_client && this->remote_client->IsConnected()) {
+    std::string key = "remote\n" + path;
+    auto it = this->_clients.find(key);
+    if (it == this->_clients.end()) {
+      auto client = Box<LspClient>::Make(std::vector<std::string>{}, "");
+      client->name = "remote-lsp";
+      client->apply_edit = [this](const LspWorkspaceEdit &edit) { return this->apply_edit && this->apply_edit(edit); };
+      it = this->_clients.emplace(key, std::move(client)).first;
+    }
+    // Also after the bridges went away with a previous connection.
+    if (!this->_bridges.contains(key)) {
+      this->_bridges.emplace(key, Box<RemoteLspBridge>::Make(it->second.get(), this->remote_client, path));
+    }
+    return it->second.get();
+  }
+
   auto cached = this->_client_keys.find(path);
   if (cached == this->_client_keys.end()) {
     ClientKey entry;
@@ -267,4 +284,19 @@ auto LspService::GetClient(const std::string &path) -> LspClient*
   if (it == this->_clients.end()) return nullptr;
   it->second->language_id = cached->second.language_id;
   return it->second.get();
+}
+
+void LspService::SetRemoteClient(RemoteClient *client)
+{
+  // The bridges use the old client (to say goodbye to its server): they go
+  // first, while it's still alive.
+  if (client != this->remote_client) this->_bridges.clear();
+  this->remote_client = client;
+}
+
+auto LspService::Update() -> void
+{
+  for (auto &pair : _clients) {
+    pair.second->Update();
+  }
 }

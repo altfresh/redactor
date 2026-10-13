@@ -513,6 +513,19 @@ void RegisterBuiltinCommands(RedactorApp &app)
     }
   });
 
+  reg.Register({
+    .id = "workbench.action.toggleAccessoryBar",
+    .title = "View: Toggle Virtual Accessory Bar",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      if (ctx.window) {
+        ctx.window->ToggleAccessoryBar();
+        return true;
+      }
+      return false;
+    }
+  });
+
   // Through the active pane's tabs, wrapping around.
   for (bool next : {true, false}) {
     reg.Register({

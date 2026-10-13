@@ -4,34 +4,42 @@
 #include "Terminal/TermColor.hpp"
 #include <cassert>
 
-// Scroll the scroll region up by one line (used for LF at bottom margin)
-static void _VtScrollRegionUp(VtWindow &self) {
+// Scroll the scroll region up by count lines (used for LF at bottom margin and SU)
+static void _VtScrollRegionUp(VtWindow &self, int count = 1) {
   int w = self.screen_size.x;
-  if (!self.alt_screen_active && self.scroll_top == 0 && self.scroll_bottom == self.screen_size.y - 1) {
-    std::vector<VtWindow::Cell> row(self.screen.begin() + self.scroll_top * w, self.screen.begin() + (self.scroll_top + 1) * w);
-    self.scrollback.push_back(std::move(row));
-    if (self.scrollback.size() > 5000) {
-      self.scrollback.pop_front();
+  if (w <= 0 || self.scroll_top > self.scroll_bottom) return;
+  count = Math::Clamp<int>(count, 1, (int)(self.scroll_bottom - self.scroll_top + 1));
+
+  for (int c = 0; c < count; c++) {
+    if (!self.alt_screen_active && self.scroll_top == 0 && self.scroll_bottom == self.screen_size.y - 1) {
+      std::vector<VtWindow::Cell> row(self.screen.begin() + self.scroll_top * w, self.screen.begin() + (self.scroll_top + 1) * w);
+      self.scrollback.push_back(std::move(row));
+      if (self.scrollback.size() > 5000) {
+        self.scrollback.pop_front();
+      }
     }
+    self.screen.erase(self.screen.begin() + self.scroll_top * w,
+                      self.screen.begin() + (self.scroll_top + 1) * w);
+    // Insert blank row at the bottom of the region (now at index scroll_bottom*w after the erase)
+    self.screen.insert(self.screen.begin() + self.scroll_bottom * w,
+                       w, VtWindow::Cell{});
   }
-  self.screen.erase(self.screen.begin() + self.scroll_top * w,
-                    self.screen.begin() + (self.scroll_top + 1) * w);
-  // Insert blank row at the bottom of the region (now at index scroll_bottom*w after the erase)
-  self.screen.insert(self.screen.begin() + self.scroll_bottom * w,
-                     w, VtWindow::Cell{});
 }
 
-// Scroll the scroll region down by one line (used for reverse-index at top margin)
-static
-void _VtScrollRegionDown(VtWindow &self)
-{
+// Scroll the scroll region down by count lines (used for reverse-index at top margin and SD)
+static void _VtScrollRegionDown(VtWindow &self, int count = 1) {
   I64 w = self.screen_size.x;
-  // Erase bottom row of region; rows above it stay, rows below shift up
-  self.screen.erase(self.screen.begin() + self.scroll_bottom * w,
-                    self.screen.begin() + (self.scroll_bottom + 1) * w);
-  // Insert blank row at the top of the region
-  self.screen.insert(self.screen.begin() + self.scroll_top * w,
-                     w, VtWindow::Cell{});
+  if (w <= 0 || self.scroll_top > self.scroll_bottom) return;
+  count = Math::Clamp<int>(count, 1, (int)(self.scroll_bottom - self.scroll_top + 1));
+
+  for (int c = 0; c < count; c++) {
+    // Erase bottom row of region; rows above it stay, rows below shift up
+    self.screen.erase(self.screen.begin() + self.scroll_bottom * w,
+                      self.screen.begin() + (self.scroll_bottom + 1) * w);
+    // Insert blank row at the top of the region
+    self.screen.insert(self.screen.begin() + self.scroll_top * w,
+                       w, VtWindow::Cell{});
+  }
 }
 
 static
@@ -43,6 +51,36 @@ Rune _DecodeUtf8(const U8 *buf, int len)
   return         ((buf[0] & 0x07) << 18) | ((buf[1] & 0x3F) << 12) | ((buf[2] & 0x3F) << 6) | (buf[3] & 0x3F);
 }
 
+static int _RuneWidth(Rune r)
+{
+  if (r == 0 || r < 0x20 || (r >= 0x7F && r < 0xA0)) return 0;
+  // Zero-width / combining characters
+  if (r >= 0x0300 && r <= 0x036F) return 0;
+  if (r >= 0x1DC0 && r <= 0x1DFF) return 0;
+  if (r >= 0x200B && r <= 0x200F) return 0;
+  if (r >= 0x202A && r <= 0x202E) return 0;
+  if (r >= 0x2060 && r <= 0x206F) return 0;
+  if (r >= 0xFE00 && r <= 0xFE0F) return 0;
+  if (r >= 0xE0100 && r <= 0xE01EF) return 0;
+
+  // Double-width ranges (CJK & Emojis)
+  if (r >= 0x1100 &&
+      (r <= 0x115F ||
+       r == 0x2329 || r == 0x232A ||
+       (r >= 0x2E80 && r <= 0xA4CF && r != 0x303F) ||
+       (r >= 0xAC00 && r <= 0xD7A3) ||
+       (r >= 0xF900 && r <= 0xFAFF) ||
+       (r >= 0xFE10 && r <= 0xFE19) ||
+       (r >= 0xFE30 && r <= 0xFE6F) ||
+       (r >= 0xFF01 && r <= 0xFF60) ||
+       (r >= 0xFFE0 && r <= 0xFFE6) ||
+       (r >= 0x1F000 && r <= 0x1FAFF) ||
+       (r >= 0x20000 && r <= 0x3FFFD))) {
+    return 2;
+  }
+  return 1;
+}
+
 static
 void _VtSetCell(VtWindow &self, Vector2i cursor, Rune rune)
 {
@@ -50,6 +88,63 @@ void _VtSetCell(VtWindow &self, Vector2i cursor, Rune rune)
   if (cursor.x < 0 || cursor.x >= self.screen_size.x) return;
 
   self.screen[cursor.x+cursor.y*self.screen_size.x] = {rune, self.bg, self.fg};
+}
+
+static
+void _VtPrintRune(VtWindow &self, Rune rune)
+{
+  int w = _RuneWidth(rune);
+  if (w == 0) return;
+
+  // Handle deferred autowrap
+  if (self.wrap_next) {
+    self.cursor.x = 0;
+    if (self.cursor.y == self.scroll_bottom) {
+      _VtScrollRegionUp(self);
+    } else {
+      self.cursor.y = Math::Min<I64>(self.cursor.y + 1, self.screen_size.y - 1);
+    }
+    self.wrap_next = false;
+  }
+
+  // If a double-width character doesn't fit in the last column, wrap first
+  if (w == 2 && self.cursor.x >= self.screen_size.x - 1) {
+    if (self.auto_wrap) {
+      _VtSetCell(self, self.cursor, ' ');
+      self.cursor.x = 0;
+      if (self.cursor.y == self.scroll_bottom) {
+        _VtScrollRegionUp(self);
+      } else {
+        self.cursor.y = Math::Min<I64>(self.cursor.y + 1, self.screen_size.y - 1);
+      }
+    }
+  }
+
+  _VtSetCell(self, self.cursor, rune);
+  self.last_printed_rune = rune;
+
+  if (w == 2) {
+    if (self.cursor.x + 1 < self.screen_size.x) {
+      _VtSetCell(self, {self.cursor.x + 1, self.cursor.y}, 0);
+    }
+    if (self.cursor.x + 2 >= self.screen_size.x) {
+      self.cursor.x = self.screen_size.x - 1;
+      if (self.auto_wrap) {
+        self.wrap_next = true;
+      }
+    } else {
+      self.cursor.x += 2;
+    }
+  } else {
+    if (self.cursor.x + 1 >= self.screen_size.x) {
+      self.cursor.x = self.screen_size.x - 1;
+      if (self.auto_wrap) {
+        self.wrap_next = true;
+      }
+    } else {
+      self.cursor.x += 1;
+    }
+  }
 }
 
 static
@@ -114,25 +209,28 @@ void _VtFlush(VtWindow &self)
 
   for (auto byte : self.feed) {
     if (byte == '\n') {
+      self.wrap_next = false;
       if (self.cursor.y == self.scroll_bottom) {
         _VtScrollRegionUp(self);
       } else {
         self.cursor.y = Math::Min<I64>(self.cursor.y + 1, self.screen_size.y - 1);
       }
     } else if (byte == '\r') {
+      self.wrap_next = false;
       self.cursor.x = 0;
     } else if (byte == '\t') {
-      self.cursor.x = Mem::AlignUp(self.cursor.x, 8);
+      self.wrap_next = false;
+      self.cursor.x = (self.cursor.x / 8 + 1) * 8;
+      if (self.cursor.x >= self.screen_size.x) {
+        self.cursor.x = self.screen_size.x - 1;
+      }
     } else if (byte >= ' ') {
-      _VtSetCell(self, self.cursor, byte);
-      self.cursor.x += 1;
+      _VtPrintRune(self, byte);
     } else if (byte == '\b') {
+      self.wrap_next = false;
       if (self.cursor.x > 0) {
         self.cursor.x -= 1;
-      } else {
-        self.cursor.x = self.screen_size.x-1;
       }
-      _VtSetCell(self, self.cursor, ' ');
     } else if (byte == '\x07') { /* bell */
       fputc(7, stderr);
     } else {
@@ -152,6 +250,7 @@ void _VtClearScreen(VtWindow &self)
   self.scroll_top = 0;
   self.scroll_bottom = self.screen_size.y - 1;
   self.cursor = {0, 0};
+  self.wrap_next = false;
 }
 
 static
@@ -231,8 +330,7 @@ void _VtFeed(VtWindow &self, U8 byte)
         self.utf8_buf[self.utf8_pos++] = byte;
         if (self.utf8_pos == self.utf8_len) {
           Rune r = _DecodeUtf8(self.utf8_buf, self.utf8_len);
-          _VtSetCell(self, self.cursor, r);
-          self.cursor.x += 1;
+          _VtPrintRune(self, r);
           self.utf8_pos = 0;
           self.utf8_len = 0;
         }
@@ -284,6 +382,24 @@ void _VtFeed(VtWindow &self, U8 byte)
       self.cursor = self.saved_cursor;
       if (self.cursor.x >= self.screen_size.x) self.cursor.x = self.screen_size.x - 1;
       if (self.cursor.y >= self.screen_size.y) self.cursor.y = self.screen_size.y - 1;
+      self.wrap_next = false;
+      _VtReset(self);
+    } else if (byte == 'D') { // Index (IND: scroll down or move cursor down)
+      if (self.cursor.y == self.scroll_bottom) {
+        _VtScrollRegionUp(self);
+      } else if (self.cursor.y < self.screen_size.y - 1) {
+        self.cursor.y++;
+      }
+      self.wrap_next = false;
+      _VtReset(self);
+    } else if (byte == 'E') { // Next Line (NEL: move to col 0 and down)
+      self.cursor.x = 0;
+      if (self.cursor.y == self.scroll_bottom) {
+        _VtScrollRegionUp(self);
+      } else if (self.cursor.y < self.screen_size.y - 1) {
+        self.cursor.y++;
+      }
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'M') { // Reverse Index (scroll up or move cursor up)
       if (self.cursor.y == self.scroll_top) {
@@ -291,6 +407,15 @@ void _VtFeed(VtWindow &self, U8 byte)
       } else if (self.cursor.y > 0) {
         self.cursor.y--;
       }
+      self.wrap_next = false;
+      _VtReset(self);
+    } else if (byte == 'c') { // Full Reset (RIS)
+      _VtClearScreen(self);
+      self.auto_wrap = true;
+      self.origin_mode = false;
+      self.wrap_next = false;
+      self.bg = {};
+      self.fg = {};
       _VtReset(self);
     } else if (byte == '\\') {
       /* ESC \ - String Terminator */
@@ -357,30 +482,35 @@ void _VtFeed(VtWindow &self, U8 byte)
       if (self.cursor.y < 0) self.cursor.y = 0;
       if (self.cursor.x > self.screen_size.x-1) self.cursor.x = self.screen_size.x-1;
       if (self.cursor.y > self.screen_size.y-1) self.cursor.y = self.screen_size.y-1;
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'E') { /* Cursor Next Line */
       if (self.state.n == 0) self.state.n = 1;
       self.cursor.x = 0;
       self.cursor.y += self.state.n;
       if (self.cursor.y > self.screen_size.y-1) self.cursor.y = self.screen_size.y-1;
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'F') { /* Cursor Previous Line */
       if (self.state.n == 0) self.state.n = 1;
       self.cursor.x = 0;
       self.cursor.y -= self.state.n;
       if (self.cursor.y < 0) self.cursor.y = 0;
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'G' || byte == '`') { /* Cursor Character Absolute (CHA) */
       if (self.state.n == 0) self.state.n = 1;
       self.cursor.x = (self.state.n - 1);
       if (self.cursor.x < 0) self.cursor.x = 0;
       if (self.cursor.x > self.screen_size.x - 1) self.cursor.x = self.screen_size.x - 1;
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'd') { /* Line Position Absolute (VPA) */
       if (self.state.n == 0) self.state.n = 1;
       self.cursor.y = (self.state.n - 1);
       if (self.cursor.y < 0) self.cursor.y = 0;
       if (self.cursor.y > self.screen_size.y - 1) self.cursor.y = self.screen_size.y - 1;
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'J') { /* erase display */ 
       switch (self.state.n) {
@@ -409,6 +539,7 @@ void _VtFeed(VtWindow &self, U8 byte)
         Doctor::LogWarning("VtWindow: Unhandled CSI %d J", (int)self.state.n);
         break;
       }
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'X') { /* erase rightward n */
       Doctor::LogInfo("VT: X %d", self.state.n);
@@ -419,6 +550,7 @@ void _VtFeed(VtWindow &self, U8 byte)
         }
         _VtSetCell(self, {self.cursor.x+i, self.cursor.y}, ' ');
       }
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'K') { /* erase in line */
       switch (self.state.n) {
@@ -438,7 +570,7 @@ void _VtFeed(VtWindow &self, U8 byte)
         } 
         break;
       }
-
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'P') { /* Delete Characters (DCH) */
       if (self.state.n == 0) self.state.n = 1;
@@ -451,6 +583,7 @@ void _VtFeed(VtWindow &self, U8 byte)
           self.screen[x + y * self.screen_size.x] = { ' ', self.bg, self.fg };
         }
       }
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == '@') { /* Insert Characters (ICH) */
       if (self.state.n == 0) self.state.n = 1;
@@ -463,27 +596,50 @@ void _VtFeed(VtWindow &self, U8 byte)
           self.screen[x + y * self.screen_size.x] = { ' ', self.bg, self.fg };
         }
       }
+      self.wrap_next = false;
+      _VtReset(self);
+    } else if (byte == 'b') { /* Repeat Preceding Character (REP) */
+      I64 count = (self.state.n == 0) ? 1 : self.state.n;
+      for (I64 i = 0; i < count; i++) {
+        _VtPrintRune(self, self.last_printed_rune);
+      }
+      _VtReset(self);
+    } else if (byte == 'S') { /* Scroll Up (SU) */
+      I64 count = (self.state.n == 0) ? 1 : self.state.n;
+      _VtScrollRegionUp(self, (int)count);
+      self.wrap_next = false;
+      _VtReset(self);
+    } else if (byte == 'T') { /* Scroll Down (SD) */
+      I64 count = (self.state.n == 0) ? 1 : self.state.n;
+      _VtScrollRegionDown(self, (int)count);
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'M') { /* Delete Lines (DL) */
-      if (self.state.n == 0) self.state.n = 1;
-      I64 count = self.state.n;
-      for (I64 i = 0; i < count; i++) {
-        if (self.cursor.y < self.screen_size.y) {
-          auto it = self.screen.begin() + self.cursor.y * self.screen_size.x;
-          self.screen.erase(it, it + self.screen_size.x);
-          self.screen.resize(self.screen_size.x * self.screen_size.y, VtWindow::Cell{});
+      if (self.cursor.y >= self.scroll_top && self.cursor.y <= self.scroll_bottom) {
+        I64 count = (self.state.n == 0) ? 1 : self.state.n;
+        count = Math::Clamp<I64>(count, 1, self.scroll_bottom - self.cursor.y + 1);
+        I64 w = self.screen_size.x;
+        for (I64 c = 0; c < count; c++) {
+          self.screen.erase(self.screen.begin() + self.cursor.y * w,
+                            self.screen.begin() + (self.cursor.y + 1) * w);
+          self.screen.insert(self.screen.begin() + self.scroll_bottom * w,
+                             w, VtWindow::Cell{});
         }
       }
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'H' || byte == 'f') { /* set cursor position (CUP / HVP) */
       if (self.state.n == 0) self.state.n = 1;
       if (self.state.m == 0) self.state.m = 1;
-      if (self.state.n > self.screen_size.y) self.state.n = self.screen_size.y;
-      if (self.state.m > self.screen_size.x) self.state.m = self.screen_size.x;
 
-      Doctor::LogInfo("VtWindow: set cursor position: %d %d", self.state.m, self.state.n);
+      I64 min_y = self.origin_mode ? self.scroll_top : 0;
+      I64 max_y = self.origin_mode ? self.scroll_bottom : self.screen_size.y - 1;
+      I64 y = (self.origin_mode ? self.scroll_top : 0) + (self.state.n - 1);
+      I64 x = self.state.m - 1;
 
-      self.cursor = {self.state.m-1, self.state.n-1};
+      self.cursor.y = Math::Clamp<I64>(y, min_y, max_y);
+      self.cursor.x = Math::Clamp<I64>(x, 0, self.screen_size.x - 1);
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'm') { /* SGR style / color */
       for (I64 i = 0; i <= self.state.nums_i; i++) {
@@ -495,11 +651,13 @@ void _VtFeed(VtWindow &self, U8 byte)
       _VtReset(self);
     } else if (byte == 's') { /* Save Cursor Position */
       self.saved_cursor = self.cursor;
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'u') { /* Restore Cursor Position */
       self.cursor = self.saved_cursor;
       if (self.cursor.x >= self.screen_size.x) self.cursor.x = self.screen_size.x - 1;
       if (self.cursor.y >= self.screen_size.y) self.cursor.y = self.screen_size.y - 1;
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'h') {
       if (self.state.is_private) {
@@ -520,6 +678,12 @@ void _VtFeed(VtWindow &self, U8 byte)
             self.mouse_reporting = true;
           } else if (arg == 1006) { /* SGR extended mouse on */
             self.mouse_sgr = true;
+          } else if (arg == 7) { /* CSI ? 7 h = autowrap on */
+            self.auto_wrap = true;
+          } else if (arg == 6) { /* CSI ? 6 h = origin mode on */
+            self.origin_mode = true;
+            self.cursor = {0, self.scroll_top};
+            self.wrap_next = false;
           }
         }
       }
@@ -542,6 +706,13 @@ void _VtFeed(VtWindow &self, U8 byte)
             self.mouse_reporting = false;
           } else if (arg == 1006) { /* SGR extended mouse off */
             self.mouse_sgr = false;
+          } else if (arg == 7) { /* CSI ? 7 l = autowrap off */
+            self.auto_wrap = false;
+            self.wrap_next = false;
+          } else if (arg == 6) { /* CSI ? 6 l = origin mode off */
+            self.origin_mode = false;
+            self.cursor = {0, 0};
+            self.wrap_next = false;
           }
         }
       }
@@ -585,20 +756,27 @@ void _VtFeed(VtWindow &self, U8 byte)
         if (top < bot) {
           self.scroll_top = top;
           self.scroll_bottom = bot;
+        } else {
+          self.scroll_top = 0;
+          self.scroll_bottom = self.screen_size.y - 1;
         }
-        self.cursor = {0, 0};
+        self.cursor = {0, self.origin_mode ? self.scroll_top : 0};
+        self.wrap_next = false;
       }
       _VtReset(self);
-    } else if (byte == 'L') { /* Insert Line */
-      if (self.state.n == 0) self.state.n = 1;
-      I64 count = self.state.n;
-      for (I64 i = 0; i < count; i++) {
-        if (self.cursor.y < self.screen_size.y) {
-          auto it = self.screen.begin() + self.cursor.y * self.screen_size.x;
-          self.screen.insert(it, self.screen_size.x, VtWindow::Cell{});
-          self.screen.resize(self.screen_size.x * self.screen_size.y);
+    } else if (byte == 'L') { /* Insert Line (IL) */
+      if (self.cursor.y >= self.scroll_top && self.cursor.y <= self.scroll_bottom) {
+        I64 count = (self.state.n == 0) ? 1 : self.state.n;
+        count = Math::Clamp<I64>(count, 1, self.scroll_bottom - self.cursor.y + 1);
+        I64 w = self.screen_size.x;
+        for (I64 c = 0; c < count; c++) {
+          self.screen.erase(self.screen.begin() + self.scroll_bottom * w,
+                            self.screen.begin() + (self.scroll_bottom + 1) * w);
+          self.screen.insert(self.screen.begin() + self.cursor.y * w,
+                             w, VtWindow::Cell{});
         }
       }
+      self.wrap_next = false;
       _VtReset(self);
     } else if (byte == 'c') { /* Device Attributes (DA) */
       if (self.state.is_gt) {
@@ -676,6 +854,7 @@ void VtWindow::Resize(I16 width, I16 height)
     this->scroll_top = 0;
     this->scroll_bottom = 0;
   }
+  this->wrap_next = false;
   this->screen = new_screen;
 }
 

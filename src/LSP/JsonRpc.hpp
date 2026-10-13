@@ -4,6 +4,7 @@
 #include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include "Basics/RefCnt.hpp"
+#include <functional>
 #include <atomic>
 #include <string>
 #include <algorithm>
@@ -96,6 +97,11 @@ struct JsonRpc
   std::vector<JsonRpcId> ids; // For tracking requests
   std::vector<JsonRpcPendingMsg> pending;
   bool is_locked = false;
+  // Seen by Recv with each received message body before it's parsed; true
+  // consumes it (Recv moves on to the next). For relaying answers to
+  // requests this JsonRpc didn't make itself, which Recv would reject as
+  // an unknown id. Runs on the caller's thread.
+  std::function<bool(std::string_view body)> raw_tap;
 
   // Empty args start no process: messages queue up in shared->msg_in and
   // replies can be fed through shared->msg_out, which is how tests drive it.

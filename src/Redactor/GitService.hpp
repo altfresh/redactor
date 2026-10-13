@@ -5,6 +5,8 @@
 #include <vector>
 #include <optional>
 
+struct RemoteClient;
+
 struct GitFileStatus
 {
   enum class State {
@@ -78,4 +80,26 @@ namespace GitService
   // in the file's current line order. Only meaningful for content that
   // matches what's on disk — callers should skip this for a dirty buffer.
   auto GetBlame(std::string_view repo_root, std::string_view rel_path) -> std::vector<GitBlameLine>;
+
+  // Host/Local direct git operations (bypasses any remote client to prevent loopback recursion)
+  namespace Local
+  {
+    auto DetectRepo(std::string_view search_path) -> std::optional<std::string>;
+    auto GetRepoInfo(std::string_view repo_root, std::string_view ref = "") -> GitRepoInfo;
+    auto GetStatus(std::string_view repo_root) -> std::vector<GitFileStatus>;
+    auto GetCommits(std::string_view repo_root, int max_count = 20, std::string_view ref = "") -> std::vector<GitCommitInfo>;
+    auto GetBranches(std::string_view repo_root, std::string &current_branch) -> std::vector<std::string>;
+    auto StageFile(std::string_view repo_root, std::string_view rel_path) -> bool;
+    auto UnstageFile(std::string_view repo_root, std::string_view rel_path) -> bool;
+    auto StageAll(std::string_view repo_root) -> bool;
+    auto Commit(std::string_view repo_root, std::string_view message) -> bool;
+    auto SwitchBranch(std::string_view repo_root, std::string_view branch_name) -> bool;
+    auto CreateBranch(std::string_view repo_root, std::string_view branch_name) -> bool;
+    auto GetCommitDiff(std::string_view repo_root, std::string_view hash) -> std::string;
+    auto GetFileDiff(std::string_view repo_root, std::string_view rel_path, bool staged = false) -> std::string;
+  }
+
+  // Remote forwarding
+  void SetRemoteClient(::RemoteClient *client);
+  auto GetRemoteClient() -> ::RemoteClient *;
 };

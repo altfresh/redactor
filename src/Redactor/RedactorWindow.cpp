@@ -1493,6 +1493,52 @@ RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int
   this->cursor_ns_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
   this->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
   this->cursor_pointer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+#if defined(__ANDROID__)
+  this->show_accessory_bar = true;
+#endif
+}
+
+void RedactorWindow::ToggleAccessoryBar()
+{
+  this->show_accessory_bar = !this->show_accessory_bar;
+}
+
+void RedactorWindow::PutAccessoryBar(UiBuilder &ui)
+{
+  ::PutAccessoryBar(*this, ui);
+}
+
+void RedactorWindow::HandleAccessoryKey(SDL_Keycode key, const char *text)
+{
+  SDL_Keymod mod = SDL_KMOD_NONE;
+  if (this->accessory_ctrl_latched) {
+    mod = (SDL_Keymod)(mod | SDL_KMOD_CTRL);
+    this->accessory_ctrl_latched = false;
+  }
+  if (this->accessory_alt_latched) {
+    mod = (SDL_Keymod)(mod | SDL_KMOD_ALT);
+    this->accessory_alt_latched = false;
+  }
+
+  if (text && (!mod || (mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) == 0)) {
+    SDL_Event ev = {};
+    ev.type = SDL_EVENT_TEXT_INPUT;
+    ev.text.windowID = SDL_GetWindowID(this->sdl_window);
+    ev.text.text = text;
+    this->Event(ev);
+  } else if (key != SDLK_UNKNOWN) {
+    SDL_Event ev = {};
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key.windowID = SDL_GetWindowID(this->sdl_window);
+    ev.key.key = key;
+    ev.key.mod = mod;
+    ev.key.down = true;
+    this->Event(ev);
+
+    ev.type = SDL_EVENT_KEY_UP;
+    ev.key.down = false;
+    this->Event(ev);
+  }
 }
 
 void RedactorWindow::IndexWorkspaceForAi(const std::string &root_path)
@@ -1782,6 +1828,17 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
   if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_TEXT_INPUT) {
     SDL_HideCursor();
+  }
+
+  if (event.type == SDL_EVENT_KEY_DOWN) {
+    if (this->accessory_ctrl_latched) {
+      event.key.mod = (SDL_Keymod)(event.key.mod | SDL_KMOD_CTRL);
+      this->accessory_ctrl_latched = false;
+    }
+    if (this->accessory_alt_latched) {
+      event.key.mod = (SDL_Keymod)(event.key.mod | SDL_KMOD_ALT);
+      this->accessory_alt_latched = false;
+    }
   }
 
   if (event.type == SDL_EVENT_MOUSE_MOTION) {
@@ -2802,8 +2859,10 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 
       if (this->app->embed) {
         PutEditorArea(*this, ui);
+        ::PutAccessoryBar(*this, ui);
       } else if (this->app->terminal_only) {
         PutTerminalArea(*this, ui);
+        ::PutAccessoryBar(*this, ui);
       } else {
         PutTitleBar(*this, ui);
 
@@ -2815,6 +2874,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
             ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
             PutEditorArea(*this, ui);
             PutTerminalArea(*this, ui);
+            ::PutAccessoryBar(*this, ui);
             PutStatusBar(*this, ui);
           ui.End();
         ui.End();
@@ -2861,6 +2921,16 @@ auto RedactorWindow::Frame() -> SDL_AppResult
       }
     }
     this->GetEditor()->AckFocus();
+
+    // Inform SDL IME / soft keyboard of the cursor area
+    Rect cur = this->GetEditor()->GetCursorRect(this->res.pack);
+    SDL_Rect sdl_rect = {
+      (int)cur.x,
+      (int)cur.y,
+      std::max(1, (int)cur.w),
+      std::max(1, (int)cur.h)
+    };
+    SDL_SetTextInputArea(this->sdl_window, &sdl_rect, 0);
   }
 
   ProcessCommands(*this);
@@ -2960,8 +3030,20 @@ TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
   if (std::holds_alternative<TermColorscheme>(term_colorscheme_result)) {
     term_colorscheme = std::get<TermColorscheme>(term_colorscheme_result);
   }
-  std::string cwd = !dir.empty() ? dir : this->app->terminal_dir.empty() ? GetProjectRoot(*this) : this->app->terminal_dir;
-  auto term = Box<TerminalUI>::Make(this->app->config.terminal_cmd, term_colorscheme, cwd);
+
+  Box<TerminalUI> term;
+  if (this->app->remote_client && this->app->remote_client->IsConnected()) {
+    auto sid = this->app->remote_client->TermStart(80, 25);
+    if (sid) {
+      term = Box<TerminalUI>::Make(this->app->remote_client.get(), *sid, term_colorscheme);
+    }
+  }
+
+  if (!term) {
+    std::string cwd = !dir.empty() ? dir : this->app->terminal_dir.empty() ? GetProjectRoot(*this) : this->app->terminal_dir;
+    term = Box<TerminalUI>::Make(this->app->config.terminal_cmd, term_colorscheme, cwd);
+  }
+
   term->title = "Terminal " + std::to_string(this->terminals.size() + 1);
   this->terminals.push_back(std::move(term));
   this->active_terminal_idx = this->terminals.size() - 1;
