@@ -186,6 +186,26 @@ struct AcpCheckpoint
   std::vector<AcpFileSnapshot> files;
 };
 
+// Answers a kind of permission question without asking: the user said "always"
+// (kept in the folder's .redactor/agent_permissions.json, so it outlives the
+// session). Matches a tool call of `kind`; `command` non-empty: only one
+// running exactly that command (or titled that), never a similar one.
+struct AcpPermissionRule
+{
+  std::string kind;
+  std::string command;
+  bool allow = true;
+
+  auto Describe() const -> std::string;
+};
+
+// A question a rule answered, for the user to look over.
+struct AcpAutoDecision
+{
+  std::string title;
+  bool allow = true;
+};
+
 struct AcpClientDelegates
 {
   // fs/read_text_file: the open editor's text when there is one, so the agent
@@ -233,6 +253,8 @@ struct AcpClient
   std::vector<AcpPermissionRequest> permissions;
   std::vector<AcpSlashCommand> commands;
   AcpUsage usage;
+  std::vector<AcpPermissionRule> permission_rules;
+  std::vector<AcpAutoDecision> auto_decisions; // this session's, oldest first
   // One per prompt sent in this session (not for replayed history), oldest first.
   std::vector<AcpCheckpoint> checkpoints;
 
@@ -298,6 +320,12 @@ struct AcpClient
   // Only between turns. Returns the number of files restored, -1 if not now.
   auto Rewind(size_t index) -> int;
   auto CheckpointForEntry(size_t entry) const -> const AcpCheckpoint *;
+  // Rules are saved as they change. Adding the same rule again does nothing.
+  auto AddPermissionRule(AcpPermissionRule rule) -> void;
+  auto RemovePermissionRule(size_t index) -> void;
+  // The rule for answering "always" about this question, or none (a kind
+  // that may do anything, like running commands, is limited to this exact call).
+  auto RuleForRequest(const AcpPermissionRequest &request, bool allow) const -> std::optional<AcpPermissionRule>;
   // Switches to an earlier session; only between turns. False if not now.
   auto LoadSession(const std::string &id) -> bool;
 
@@ -314,6 +342,10 @@ struct AcpClient
 private:
   auto AddNotice(std::string text) -> void;
   auto SnapshotToolPaths(const AcpToolCall &call) -> void;
+  auto RulesPath() const -> std::string;
+  auto LoadPermissionRules() -> void;
+  auto SavePermissionRules() const -> void;
+  auto MatchPermissionRule(const AcpToolCall &call, const std::string &title) const -> const AcpPermissionRule *;
   auto AppendChunk(AcpEntryKind kind, const std::string &text, const std::string &message_id) -> void;
 
   // What LoadSession replaced, put back if the load fails.

@@ -654,6 +654,23 @@ static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent
         return;
       }
     }
+    // Beyond the agent's own "always" options: a rule Redactor keeps for this
+    // folder, so it holds for every agent and session.
+    for (bool allow : {true, false}) {
+      std::optional<AcpPermissionRule> rule = agent.RuleForRequest(request, allow);
+      if (!rule) continue;
+      std::string label = std::string("Always ") + (allow ? "allow " : "reject ") + rule->kind +
+                          (rule->command.empty() ? " in this folder" : ": this command");
+      ui.InsertGap(0, 4);
+      if (_AgentButton(ui, label, TempStringBuf::Fmt("agent_rule_%zu_%d", index, (int)allow).data,
+                       allow ? AGENT_DONE : AGENT_ERROR)) {
+        std::string id = request.tool_call_id;
+        agent.AddPermissionRule(*rule);
+        agent.AnswerPermissionFor(id, allow);
+        ui.End();
+        return;
+      }
+    }
   ui.End();
 }
 
@@ -1371,6 +1388,12 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       }
       ui.InsertGap(6, 0);
     }
+    if (!agent.permission_rules.empty() || !agent.auto_decisions.empty()) {
+      if (_AgentButton(ui, "Rules", "agent_rules")) {
+        this->open_picker = this->open_picker == PICKER_RULES ? PICKER_NONE : PICKER_RULES;
+      }
+      ui.InsertGap(6, 0);
+    }
     if (_AgentButton(ui, "New", "agent_new")) {
       StartAgent(window);
       ui.End();
@@ -1408,6 +1431,15 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     } else if (agent.sessions.size() > shown || !agent.sessions_next_cursor.empty()) {
       picker_names.push_back("Show more");
     }
+  } else if (this->open_picker == PICKER_RULES) {
+    // Rules first (a pick removes one), then what this session's rules answered.
+    for (const auto &rule : agent.permission_rules) {
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", "Remove: " + rule.Describe(), width - 24));
+    }
+    for (const auto &decision : agent.auto_decisions) {
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", std::string(decision.allow ? "Auto-allowed: " : "Auto-rejected: ") + decision.title, width - 24));
+    }
+    if (picker_names.empty()) this->open_picker = PICKER_NONE;
   } else if (this->open_picker == PICKER_USAGE) {
     picker_names = _AgentUsageLines(agent.usage);
     if (picker_names.empty()) this->open_picker = PICKER_NONE;
@@ -1474,6 +1506,9 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           this->expanded.clear();
           this->follow = true;
         }
+      } else if (picker == PICKER_RULES) {
+        if ((size_t)picked < agent.permission_rules.size()) agent.RemovePermissionRule(picked);
+        this->open_picker = PICKER_RULES;
       } else if (picker != PICKER_USAGE) {
         agent.SetConfigOption(picker, agent.config_options[picker].options[picked].value);
       }

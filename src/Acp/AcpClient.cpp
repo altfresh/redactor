@@ -83,6 +83,7 @@ AcpClient::AcpClient(std::vector<std::string> args, std::string work_dir)
   }
 
   this->rpc = Box<JsonRpc>::Make(std::move(args), JsonRpcFraming::NEWLINE, this->cwd);
+  this->LoadPermissionRules();
 
   JsonWriter writer;
   writer.BeginObject();
@@ -334,6 +335,23 @@ auto AcpClient::HandleRequest(JsonRpcMsg &msg) -> void
                               this->FindToolCall(request.tool_call_id) ? "tool_call_update" : "tool_call");
       this->HandleSessionUpdate(update);
       cJSON_Delete(update);
+    }
+    // A rule the user made answers it.
+    if (const AcpToolCall *call = this->FindToolCall(request.tool_call_id)) {
+      if (const AcpPermissionRule *rule = this->MatchPermissionRule(*call, request.title)) {
+        bool allow = rule->allow;
+        std::string title = request.title.empty() ? call->title : request.title;
+        this->permissions.push_back(std::move(request));
+        if (this->AnswerPermissionFor(call->id, allow)) {
+          this->auto_decisions.push_back({std::move(title), allow});
+          this->revision++;
+          return;
+        }
+        // No option of that kind: ask after all.
+        AcpPermissionRequest asked = std::move(this->permissions.back());
+        this->permissions.pop_back();
+        request = std::move(asked);
+      }
     }
     this->permissions.push_back(std::move(request));
     this->revision++;
@@ -1014,6 +1032,96 @@ auto AcpClient::Rewind(size_t index) -> int
   return restored;
 }
 
+auto AcpPermissionRule::Describe() const -> std::string
+{
+  return std::string(allow ? "Allow " : "Reject ") + kind + (command.empty() ? " (all)" : ": " + command);
+}
+
+auto AcpClient::RulesPath() const -> std::string
+{
+  return this->cwd.empty() ? "" : this->cwd + "/.redactor/agent_permissions.json";
+}
+
+auto AcpClient::LoadPermissionRules() -> void
+{
+  std::string path = this->RulesPath();
+  if (path.empty()) return;
+  auto text = FS::ReadRawFileString(path);
+  if (!text) return;
+  cJSON *root = cJSON_Parse(text->c_str());
+  cJSON *rule;
+  cJSON_ArrayForEach(rule, root) {
+    AcpPermissionRule loaded{_Str(rule, "kind"), _Str(rule, "command"), _Str(rule, "decision") != "reject"};
+    if (!loaded.kind.empty()) this->permission_rules.push_back(std::move(loaded));
+  }
+  cJSON_Delete(root);
+}
+
+auto AcpClient::SavePermissionRules() const -> void
+{
+  std::string path = this->RulesPath();
+  if (path.empty()) return;
+  JsonWriter writer;
+  writer.BeginArray();
+  for (const auto &rule : this->permission_rules) {
+    writer.BeginObject();
+      writer.Key("kind").String(rule.kind);
+      writer.Key("command").String(rule.command);
+      writer.Key("decision").String(rule.allow ? "allow" : "reject");
+    writer.EndObject();
+  }
+  writer.EndArray();
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+  std::string data = writer.ToString();
+  FS::WriteRawFile(path, {(const U8 *)data.data(), data.size()});
+}
+
+auto AcpClient::AddPermissionRule(AcpPermissionRule rule) -> void
+{
+  for (const auto &existing : this->permission_rules) {
+    if (existing.kind == rule.kind && existing.command == rule.command) return;
+  }
+  this->permission_rules.push_back(std::move(rule));
+  this->SavePermissionRules();
+  this->revision++;
+}
+
+auto AcpClient::RemovePermissionRule(size_t index) -> void
+{
+  if (index >= this->permission_rules.size()) return;
+  this->permission_rules.erase(this->permission_rules.begin() + index);
+  this->SavePermissionRules();
+  this->revision++;
+}
+
+auto AcpClient::RuleForRequest(const AcpPermissionRequest &request, bool allow) const
+  -> std::optional<AcpPermissionRule>
+{
+  const AcpToolCall *call = nullptr;
+  for (const auto &entry : this->entries) {
+    if (entry.kind == AcpEntryKind::TOOL_CALL && entry.tool.id == request.tool_call_id) call = &entry.tool;
+  }
+  if (!call || call->kind.empty() || call->kind == "other") return std::nullopt;
+  AcpPermissionRule rule{call->kind, "", allow};
+  if (call->kind == "execute" || call->kind == "fetch") {
+    rule.command = !call->command.empty() ? call->command : request.title.empty() ? call->title : request.title;
+    if (rule.command.empty()) return std::nullopt;
+  }
+  return rule;
+}
+
+auto AcpClient::MatchPermissionRule(const AcpToolCall &call, const std::string &title) const
+  -> const AcpPermissionRule *
+{
+  for (const auto &rule : this->permission_rules) {
+    if (rule.kind != call.kind) continue;
+    if (rule.command.empty()) return &rule;
+    if (rule.command == call.command || rule.command == title || rule.command == call.title) return &rule;
+  }
+  return nullptr;
+}
+
 auto AcpClient::LoadSession(const std::string &id) -> bool
 {
   if (!this->can_load_sessions || this->state != AcpState::READY || id.empty() || id == this->session_id) {
@@ -1022,6 +1130,7 @@ auto AcpClient::LoadSession(const std::string &id) -> bool
   this->before_load = {this->session_id, std::move(this->entries), this->config_options, std::move(this->usage)};
   this->usage = {};
   this->checkpoints.clear();
+  this->auto_decisions.clear();
   this->entries.clear();
   this->plan.clear();
   this->edit_overrides.clear();

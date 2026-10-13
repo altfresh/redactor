@@ -91,6 +91,7 @@ struct AgentView
   static constexpr int PICKER_NONE = -1;
   static constexpr int PICKER_AGENT = -2;
   static constexpr int PICKER_SESSIONS = -3; // earlier sessions, to reopen
+  static constexpr int PICKER_RULES = -5;    // permission rules (a pick removes one) and what they answered
   static constexpr int PICKER_USAGE = -4;    // token and cost breakdown (not choices)
   // How many of them History shows; "Show more" adds a page (and has the
   // agent send its next page once the ones it sent run out).
