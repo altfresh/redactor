@@ -61,6 +61,32 @@ std::vector<AgentChoice> AgentChoices(const Config &config)
   return choices;
 }
 
+// Files Claude Code reads its memory, hooks, permissions and MCP servers from;
+// the Config picker opens them in tabs (creating a missing one).
+struct _AgentConfigFile
+{
+  const char *label;
+  std::string path;
+  const char *stub; // written when the file doesn't exist yet
+};
+
+static std::vector<_AgentConfigFile> _AgentConfigFiles(const std::string &cwd)
+{
+  std::string home;
+  if (const char *h = getenv("HOME")) home = h;
+  if (const char *h = getenv("USERPROFILE"); h && home.empty()) home = h;
+  std::vector<_AgentConfigFile> files = {
+    {"Project memory (CLAUDE.md)", cwd + "/CLAUDE.md", "# Project notes for Claude\n\n"},
+    {"Project settings (hooks, permissions)", cwd + "/.claude/settings.json", "{\n}\n"},
+    {"MCP servers (.mcp.json)", cwd + "/.mcp.json", "{\n  \"mcpServers\": {}\n}\n"},
+  };
+  if (!home.empty()) {
+    files.push_back({"Your memory (~/.claude/CLAUDE.md)", home + "/.claude/CLAUDE.md", "# Notes for Claude\n\n"});
+    files.push_back({"Your settings (~/.claude/settings.json)", home + "/.claude/settings.json", "{\n}\n"});
+  }
+  return files;
+}
+
 static std::string _AgentReviewPrefix(U64 view_id)
 {
   return "agent:" + std::to_string(view_id) + ":";
@@ -1406,6 +1432,12 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       }
       ui.InsertGap(6, 0);
     }
+    if (this->choice == "Claude Code") {
+      if (_AgentButton(ui, "Config", "agent_config")) {
+        this->open_picker = this->open_picker == PICKER_CONFIG ? PICKER_NONE : PICKER_CONFIG;
+      }
+      ui.InsertGap(6, 0);
+    }
     if (!agent.permission_rules.empty() || !agent.auto_decisions.empty()) {
       if (_AgentButton(ui, "Rules", "agent_rules")) {
         this->open_picker = this->open_picker == PICKER_RULES ? PICKER_NONE : PICKER_RULES;
@@ -1448,6 +1480,11 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       picker_names.push_back("Loading...");
     } else if (agent.sessions.size() > shown || !agent.sessions_next_cursor.empty()) {
       picker_names.push_back("Show more");
+    }
+  } else if (this->open_picker == PICKER_CONFIG) {
+    for (const auto &file : _AgentConfigFiles(agent.cwd)) {
+      std::error_code ec;
+      picker_names.push_back(std::string(file.label) + (std::filesystem::exists(file.path, ec) ? "" : " (new)"));
     }
   } else if (this->open_picker == PICKER_RULES) {
     // Rules first (a pick removes one), then what this session's rules answered.
@@ -1523,6 +1560,17 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           // A different conversation: per-entry state no longer applies.
           this->expanded.clear();
           this->follow = true;
+        }
+      } else if (picker == PICKER_CONFIG) {
+        std::vector<_AgentConfigFile> files = _AgentConfigFiles(agent.cwd);
+        if ((size_t)picked < files.size()) {
+          const _AgentConfigFile &file = files[picked];
+          std::error_code ec;
+          if (!std::filesystem::exists(file.path, ec)) {
+            std::filesystem::create_directories(std::filesystem::path(file.path).parent_path(), ec);
+            FS::WriteRawFile(file.path, {(const U8 *)file.stub, strlen(file.stub)});
+          }
+          TryOpenFile(window, file.path);
         }
       } else if (picker == PICKER_RULES) {
         if ((size_t)picked < agent.permission_rules.size()) agent.RemovePermissionRule(picked);
