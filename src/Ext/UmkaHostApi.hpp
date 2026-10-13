@@ -40,6 +40,40 @@ bool RegisterEditorModule(UmkaRunner &runner);
 bool RegisterGithubModule(UmkaRunner &runner);
 // The module's declarations, as the script sees them.
 const char *GithubModuleSource();
+
+// "storage.um": a plugin's own small text files, under
+// <project>/.redactor/plugins/<plugin>/<key>.txt. Needs `permissions = ["storage"]`
+// in the manifest. Keys are [A-Za-z0-9_-], 1 to 64 characters; anything else is
+// refused, so a script never names a path.
+//   import "storage.um"
+//   text := storage::readText("board")
+//   ok := storage::writeText("board", text)
+bool RegisterStorageModule(UmkaRunner &runner);
+// The project folder the active window belongs to, for storage.um. Set once by
+// the app; left unset (the default) storage.um refuses everything.
+void SetProjectRootFn(std::function<std::string(RedactorWindow *)> root_of);
+
+// "panel.um": the body of a sidebar panel the plugin declared in its manifest.
+// The panel's `render` function calls setRoot with a widget built through
+// ui.um; a button's click comes back to the plugin's
+// `fn onPanelEvent*(panel: str, id: str)`. Only buttons are interactive;
+// text input is display-only, as in ui.um.
+//   import "panel.um"
+//   fn renderBoard*(panel: str) { panel::setRoot(root) }
+bool RegisterPanelModule(UmkaRunner &runner);
+struct PanelEvent
+{
+  std::string panel; // "<plugin>/<panel id>", as ExtHost keys it
+  std::string id;    // the clicked button's id
+};
+// The panel whose render function is running; setRoot and the click callbacks
+// it builds use it. Set by ExtHost around each render call.
+void SetCurrentPanel(const std::string &key);
+// The root setRoot was given during the last render call, if it was given one.
+// Returns false when nothing was set.
+bool TakePanelRoot(DeclarativeWidget &out);
+// Clicks since the last call, in the order they happened.
+std::vector<PanelEvent> TakePanelEvents();
 // The host github.um talks to; null (the default) means none: available() is false.
 void SetGithubHost(GithubHost *host);
 

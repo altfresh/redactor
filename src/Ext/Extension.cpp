@@ -68,6 +68,22 @@ std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_con
     }
   }
 
+  // Parse [[panels]]
+  toml_array_t *panels = toml_table_array(toml, "panels");
+  if (panels) {
+    int count = toml_array_len(panels);
+    for (int i = 0; i < count; i++) {
+      toml_table_t *p_tab = toml_array_table(panels, i);
+      if (!p_tab) continue;
+      std::optional<std::string> p_id = TomlString(p_tab, "id");
+      std::optional<std::string> p_title = TomlString(p_tab, "title");
+      std::optional<std::string> p_render = TomlString(p_tab, "render");
+      if (p_id && p_title && p_render) {
+        manifest.panels.push_back(PluginPanel{*p_id, *p_title, *p_render});
+      }
+    }
+  }
+
   return manifest;
 }
 
@@ -182,6 +198,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
         if (runner->Init(manifest->main_script, *script_content) &&
             UmkaHostApi::RegisterAllHostModules(*runner) &&
             runner->Compile()) {
+          RegisterPanels(*manifest, runner);
           for (const auto &cmd : manifest->commands) {
             std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
             std::string pname = manifest->name;
@@ -244,6 +261,70 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
   }
 }
 
+void ExtHost::RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner)
+{
+  for (const PluginPanel &decl : manifest.panels) {
+    PanelState state;
+    state.decl = decl;
+    state.plugin = manifest.name;
+    state.runner = runner;
+    state.needs_render = true;
+    panels[manifest.name + "/" + decl.id] = std::move(state);
+  }
+}
+
+void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
+{
+  // Only the panel on screen is rendered. Coming on screen renders it again,
+  // so a panel first shown before a folder was open catches up.
+  std::string &was_shown = shown_panel[window];
+  if (shown != was_shown) {
+    auto it = panels.find(shown);
+    if (it != panels.end()) it->second.needs_render = true;
+    was_shown = shown;
+  }
+
+  // Clicks first: each may change what the panel shows.
+  for (const UmkaHostApi::PanelEvent &event : UmkaHostApi::TakePanelEvents()) {
+    auto it = panels.find(event.panel);
+    if (it == panels.end()) continue;
+    PanelState &state = it->second;
+    state.needs_render = true;
+    RefCnt<UmkaRunner> runner = state.runner;
+    if (!runner) continue;
+
+    UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+    UmkaHostApi::SetActiveRunner(runner);
+    UmkaHostApi::SetCurrentPanel(event.panel);
+    if (!runner->CallEntryWithStrArgs("onPanelEvent", {state.decl.id, event.id})) {
+      Doctor::LogError("Plugin '%s' onPanelEvent failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+    }
+    UmkaHostApi::SetCurrentPanel("");
+    UmkaHostApi::SetActiveRunner({});
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  }
+
+  for (auto &[key, state] : panels) {
+    if (key != shown || !state.needs_render || !state.runner) continue;
+    state.needs_render = false;
+
+    UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+    UmkaHostApi::SetActiveRunner(state.runner);
+    UmkaHostApi::SetCurrentPanel(key);
+    bool ok = state.runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id});
+    DeclarativeWidget root;
+    if (ok && UmkaHostApi::TakePanelRoot(root)) {
+      state.root = std::move(root);
+      state.has_root = true;
+    } else if (!ok) {
+      Doctor::LogError("Plugin '%s' panel '%s' render failed: %s", state.plugin.c_str(), state.decl.id.c_str(), state.runner->last_error.c_str());
+    }
+    UmkaHostApi::SetCurrentPanel("");
+    UmkaHostApi::SetActiveRunner({});
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  }
+}
+
 void ExtHost::PollForChanges()
 {
   for (auto &ext : extensions) {
@@ -276,6 +357,7 @@ void ExtHost::PollForChanges()
               runner->Compile()) {
             // answers still on their way were asked for by the old script
             github.Reload(ext.manifest.name);
+            RegisterPanels(ext.manifest, runner);
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
               std::string pname = ext.manifest.name;
@@ -329,7 +411,10 @@ bool ExtHost::ExecuteCommand(const std::string &command_id)
 {
   auto it = script_bindings.find(command_id);
   if (it != script_bindings.end() && it->second) {
-    return it->second();
+    bool ok = it->second();
+    // A command may have changed what a panel shows (say, added a card)
+    for (auto &[key, state] : panels) state.needs_render = true;
+    return ok;
   }
   Doctor::LogInfo("Executed plugin command: %s", command_id.c_str());
   return true;

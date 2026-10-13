@@ -1,5 +1,6 @@
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
+#include "Ext/UmkaHostApi.hpp"
 
 // github.um (see Ext/GithubHost.hpp): what a plugin that asked for GitHub needs
 // from the app, and how the user is asked.
@@ -13,6 +14,13 @@ void WireGithubHost(RedactorApp &app) {
         }
         return ".";
     };
+    // storage.um keeps a plugin's files in the project folder too.
+    UmkaHostApi::SetProjectRootFn([](RedactorWindow *window) -> std::string {
+        if (window && window->file_tree.has_value() && window->file_tree->GetRoot()) {
+            return window->file_tree->GetRoot()->path.string();
+        }
+        return "";
+    });
     app.ext_host.github.ask_consent = [&app](void *w, const std::string &plugin) {
         RedactorWindow *window = (RedactorWindow *)w;
         if (!window) { // nowhere to ask: that's a no
