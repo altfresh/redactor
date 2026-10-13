@@ -497,3 +497,72 @@ void test_terminal_vt_compatibility_suite()
 }
 REGISTER_TEST(test_terminal_vt_compatibility_suite);
 
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include "Terminal/Teletype.hpp"
+#include <fcntl.h>
+#include <unistd.h>
+#include <chrono>
+#include <future>
+#include <thread>
+
+void test_terminal_fds_not_inherited()
+{
+  int pipe_fds[2];
+  assert(pipe(pipe_fds) == 0);
+  // Ensure the fds don't have FD_CLOEXEC set, so we can verify Teletype child closes them (#247).
+  fcntl(pipe_fds[0], F_SETFD, 0);
+  fcntl(pipe_fds[1], F_SETFD, 0);
+
+  int probe_fd = pipe_fds[0];
+  std::string cmd = "test -e /proc/self/fd/" + std::to_string(probe_fd) + " && echo LEAK || echo OK";
+#if defined(__APPLE__)
+  cmd = "test -e /dev/fd/" + std::to_string(probe_fd) + " && echo LEAK || echo OK";
+#endif
+
+  Teletype tty(std::vector<std::string>{"/bin/sh", "-c", cmd}, "", 80, 25);
+  std::string output;
+  U8 buf[256];
+  for (int i = 0; i < 50; i++) {
+    auto [ok, n] = tty.Read(sizeof(buf), buf);
+    if (n > 0) output.append((char*)buf, n);
+    int exit_code = 0;
+    if (tty.HasExited(&exit_code)) {
+      // Drain any remaining output
+      auto [ok2, n2] = tty.Read(sizeof(buf), buf);
+      if (n2 > 0) output.append((char*)buf, n2);
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  close(pipe_fds[0]);
+  close(pipe_fds[1]);
+
+  assert(output.find("OK") != std::string::npos);
+  assert(output.find("LEAK") == std::string::npos);
+}
+REGISTER_TEST(test_terminal_fds_not_inherited);
+
+void test_teletype_teardown_with_unread_output()
+{
+  const char *scripts[] = {
+    "echo unread; sleep 100",                   // exits on SIGHUP
+    "trap '' HUP TERM; echo unread; sleep 100", // needs SIGKILL
+  };
+  for (const char *script : scripts) {
+    auto tty = Box<Teletype>::Make(std::vector<std::string>{"/bin/sh", "-c", script}, "", (I16)80, (I16)25);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // let it write; never Read()
+
+    auto start = std::chrono::steady_clock::now();
+    auto done = std::async(std::launch::async, [&tty] { tty = Box<Teletype>(); });
+    bool finished = done.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    if (!finished) {
+      fprintf(stderr, "Teletype teardown hung with unread output: %s\n", script);
+      std::abort();
+    }
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    assert(ms < 2000);
+  }
+}
+REGISTER_TEST(test_teletype_teardown_with_unread_output);
+#endif
+
