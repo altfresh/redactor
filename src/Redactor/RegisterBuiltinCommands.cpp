@@ -359,7 +359,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "Ctrl+=, Ctrl+Shift+=",
     .execute = [](CommandContext &ctx) {
-      ctx.window->scale += 0.1f;
+      ctx.window->SetUiScale(ctx.window->app->config.ui_scale + 0.1f);
       return true;
     }
   });
@@ -370,7 +370,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "Ctrl+-",
     .execute = [](CommandContext &ctx) {
-      if (ctx.window->scale > 0.35f) ctx.window->scale -= 0.1f;
+      ctx.window->SetUiScale(ctx.window->app->config.ui_scale - 0.1f);
       return true;
     }
   });
@@ -381,7 +381,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .category = "View",
     .default_shortcut = "Ctrl+0",
     .execute = [](CommandContext &ctx) {
-      ctx.window->scale = ctx.window->app->config.ui_scale * ctx.window->pixel_ratio;
+      ctx.window->SetUiScale(1.0f);
       return true;
     }
   });
@@ -715,6 +715,76 @@ void RegisterBuiltinCommands(RedactorApp &app)
           ctx.window->RefreshGitInfo(*repo, true, true);
           return true;
         }
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "git.fetch",
+    .title = "Git: Fetch",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (ctx.window) {
+        ctx.window->AsyncGitFetch();
+        return true;
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "git.pull",
+    .title = "Git: Pull",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (ctx.window) {
+        ctx.window->AsyncGitPull();
+        return true;
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "git.push",
+    .title = "Git: Push",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (ctx.window) {
+        ctx.window->AsyncGitPush();
+        return true;
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "git.stash",
+    .title = "Git: Stash Changes",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (ctx.window) {
+        ctx.window->GitStash();
+        return true;
+      }
+      return false;
+    }
+  });
+
+  reg.Register({
+    .id = "git.stashPop",
+    .title = "Git: Pop Latest Stash",
+    .category = "Git",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (ctx.window) {
+        ctx.window->GitStashPop();
+        return true;
       }
       return false;
     }

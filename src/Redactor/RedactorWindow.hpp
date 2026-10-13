@@ -62,6 +62,7 @@ struct RedactorWindow
   FocusManager focus;
   DockTree dock;
   SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
+  std::string plugin_panel; // "<plugin>/<panel id>" when sidebar_view is PLUGIN_PANEL
 
   // Per-window tab tracking relies entirely on DockTree::tabs now
 
@@ -121,6 +122,8 @@ struct RedactorWindow
   }
   void SetSidebarZoom(SidebarViewKind kind, F32 zoom);
 
+  // The app-wide UI scale: the Settings value, saved like a Settings edit.
+  void SetUiScale(F32 ui_scale);
   F32 GetTargetZoom(std::string_view target) const;
   bool SetTargetZoom(std::string_view target, F32 factor);
   bool ZoomInTarget(std::string_view target);
@@ -324,6 +327,11 @@ struct RedactorWindow
     std::string history_ref;
     TextInput history_ref_input;
     bool show_ref_input = false;
+    // Stash and Sync state
+    bool stashes_expanded = false;
+    TextInput stash_msg_input;
+    bool is_syncing = false;
+    std::string sync_status;
   } git;
 
   struct UnsavedState {
@@ -431,6 +439,12 @@ struct RedactorWindow
   // is at (x, y), in pixels.
   bool ScrollbarAt(F32 x, F32 y);
   void RefreshGitInfo(const std::string &repo_root, bool force = false, bool refresh_baselines = false);
+  void AsyncGitFetch(const std::string &remote = "");
+  void AsyncGitPull(const std::string &remote = "", const std::string &branch = "");
+  void AsyncGitPush(const std::string &remote = "", const std::string &branch = "", bool set_upstream = false);
+  void GitStash(const std::string &message = "");
+  void GitStashPop(const std::string &stash_ref = "");
+  void GitStashDrop(const std::string &stash_ref = "");
 
   // Terminal management
   TerminalUI* GetActiveTerminal();

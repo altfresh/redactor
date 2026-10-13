@@ -13,9 +13,6 @@
 #include <string>
 
 void MaximizeOrRestore(SDL_Window *window);
-bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id,
-                   bool selected, ConstCStr tooltip);
-
 static void OpenDiffWithFallback(RedactorWindow &window, const std::string &diff_str,
                                   const std::string &name, bool is_file)
 {
@@ -72,6 +69,21 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         }
         ui.InsertGap(0, 4);
       }
+      // Plugin panels (see Ext/Extension.hpp), in key order
+      for (auto &[key, panel] : window.app->ext_host.panels) {
+        bool is_active = (window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == key);
+        if (PutIconButton(ui, "img.icons.extensions", 21, key.c_str(),
+                          is_active && window.layout.show_sidebar_panel, panel.decl.title.c_str())) {
+          if (is_active) {
+            window.layout.show_sidebar_panel = !window.layout.show_sidebar_panel;
+          } else {
+            window.sidebar_view = SidebarViewKind::PLUGIN_PANEL;
+            window.plugin_panel = key;
+            window.layout.show_sidebar_panel = true;
+          }
+        }
+        ui.InsertGap(0, 4);
+      }
 
       // Push settings and terminal to the bottom of the activity bar
       ui.BeginColumn();
@@ -104,6 +116,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     if (window.layout.show_sidebar_panel) {
       ui.BeginColumn();
         ui.SetDims(ui.DimPx(window.layout.sidebar_width), ui.DimProp(1));
+        ui.SetID("sidebar_panel");
         ui.SetColor(0x333333FF);
         ui.SetBorder(0, 0, 0, 0x444444FF);
 
@@ -145,15 +158,20 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           case SidebarViewKind::SETTINGS:
             ui.MediaText("font.ui", "Settings", header_text_color);
             break;
+          case SidebarViewKind::PLUGIN_PANEL: {
+            auto it = window.app->ext_host.panels.find(window.plugin_panel);
+            ui.MediaText("font.ui", it != window.app->ext_host.panels.end() ? it->second.decl.title : std::string("Plugin"), header_text_color);
+            break;
+          }
           }
           ui.SetAlign(0.0f, 0.5f);
           ui.BeginRow();
             ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
           ui.End();
-          if (PutIconButton(ui, "img.icons.expand", 18, "sidebar_zoom_in", false, "Zoom In")) {
+          if (PutIconButton(ui, "img.icons.expand", 18, "sidebar_zoom_in", false, "Zoom In", true)) {
             window.SetSidebarZoom(view, window.GetSidebarZoom(view) + 0.1f);
           }
-          if (PutIconButton(ui, "img.icons.collapse", 18, "sidebar_zoom_out", false, "Zoom Out")) {
+          if (PutIconButton(ui, "img.icons.collapse", 18, "sidebar_zoom_out", false, "Zoom Out", true)) {
             window.SetSidebarZoom(view, window.GetSidebarZoom(view) - 0.1f);
           }
           ui.SetBorder(0, 0x444444FF, 0, 0);
@@ -208,19 +226,19 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 
       ui.MediaText(sfont, "Quick Actions", home_heading);
       ui.InsertGap(0, 8);
-      if (Button(ui, "New File")) {
+      if (Button(ui, "New File", false, sfont)) {
         OpenEmptyFile(window);
       }
       ui.InsertGap(0, 4);
-      if (Button(ui, "Open File...")) {
+      if (Button(ui, "Open File...", false, sfont)) {
         window.OpenFileDialog();
       }
       ui.InsertGap(0, 4);
-      if (Button(ui, "Open Folder...")) {
+      if (Button(ui, "Open Folder...", false, sfont)) {
         OpenFolderDialog(window);
       }
       ui.InsertGap(0, 4);
-      if (Button(ui, "Save Session")) {
+      if (Button(ui, "Save Session", false, sfont)) {
         auto captured = CaptureSession(window);
         window.app->session_storage.SaveSession(captured);
       }
@@ -297,9 +315,9 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     } else {
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
-        ui.MediaText("font.ui", "No project is open", 0xFFFFFFFF);
+        ui.MediaText(sfont, "No project is open", 0xFFFFFFFF);
         ui.Spring(1);
-        if (Button(ui, "Open something")) {
+        if (Button(ui, "Open something", false, sfont)) {
           OpenFolderDialog(window);
         }
       ui.End();
@@ -315,30 +333,30 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       lsp_client = window.GetEditor() ? window.GetEditor()->GetLSP() : nullptr;
       // print lsp diagnostics
       if (!lsp_client || lsp_client->diagnostics.empty()) {
-        ui.MediaText("font.ui", "No diagnostics available", 0xFFFFFFFF);
+        ui.MediaText(sfont, "No diagnostics available", 0xFFFFFFFF);
       } else {
         for (const auto & diag : lsp_client->diagnostics) {
           char diagnostic[1024];
           snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %s",
           diag.line_start + 1, diag.line_end + 1, diag.msg.c_str());
-          ui.MediaText("font.ui", diagnostic, 0xFFFFFFFF);
+          ui.MediaText(sfont, diagnostic, 0xFFFFFFFF);
         }
       }
 
-      ui.MediaText("font.ui", "Profiling", 0x999999FF);
+      ui.MediaText(sfont, "Profiling", 0x999999FF);
       Doctor::IterProfileStats([&](const Doctor::ProfileStat &stat) {
         char line[256];
         snprintf(line, sizeof(line), "%s: last %.2fms avg %.2fms max %.2fms (n=%zu)",
                  stat.name.c_str(), stat.last_us/1000.0, stat.avg_us/1000.0,
                  stat.max_us/1000.0, stat.count);
-        ui.MediaText("font.ui", line, 0xFFFFFFFF);
+        ui.MediaText(sfont, line, 0xFFFFFFFF);
       });
     ui.End();
     break;
   case SidebarViewKind::EXTENSIONS:
     if (window.app->ext_host.extensions.size() == 0) {
       ui.SetPadding(10, 10);
-      ui.MediaText("font.ui", "No extensions found", 0xFFFFFFFF);
+      ui.MediaText(sfont, "No extensions found", 0xFFFFFFFF);
     }
 
     for (Ext &ext : window.app->ext_host.extensions) {
@@ -367,9 +385,9 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.End();
         ui.BeginColumn();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-          ui.MediaText("font.ui", ext.name, ext.is_enabled ? 0xFFFFFFFF : 0x777777FF);
+          ui.MediaText(sfont, ext.name, ext.is_enabled ? 0xFFFFFFFF : 0x777777FF);
           ui.Spring(1.0f);
-          ui.MediaText("font.ui", ext.path, 0x999999FF);
+          ui.MediaText(sfont, ext.path, 0x999999FF);
         ui.End();
         ui.SetBorder(0, 0x444444FF, 0, 0);
       ui.End();
@@ -381,7 +399,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.SetPadding(10, 10);
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.MediaText("font.ui", "No folder open.", 0xAAAAAAFF);
+          ui.MediaText(sfont, "No folder open.", 0xAAAAAAFF);
         ui.End();
         break;
       }
@@ -391,7 +409,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.SetPadding(10, 10);
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.MediaText("font.ui", "Not a git repository", 0xAAAAAAFF);
+          ui.MediaText(sfont, "Not a git repository", 0xAAAAAAFF);
         ui.End();
       } else {
         std::string repo_root = *repo_opt;
@@ -416,11 +434,52 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
               window.git.branches_expanded = !window.git.branches_expanded;
             }
             std::string branch_chev = window.git.branches_expanded ? "\xe2\x96\xbe " : "\xe2\x96\xb8 ";
-            ui.MediaText("font.ui", branch_chev + "Branch: " + window.git.info.current_branch, 0x88CCFFFF);
+            std::string branch_text = branch_chev + "Branch: " + window.git.info.current_branch;
+            if (window.git.info.ahead_behind.has_upstream) {
+              if (window.git.info.ahead_behind.ahead > 0 || window.git.info.ahead_behind.behind > 0) {
+                branch_text += " (";
+                if (window.git.info.ahead_behind.ahead > 0) branch_text += "\xe2\x86\x91" + std::to_string(window.git.info.ahead_behind.ahead) + " ";
+                if (window.git.info.ahead_behind.behind > 0) branch_text += "\xe2\x86\x93" + std::to_string(window.git.info.ahead_behind.behind);
+                if (branch_text.back() == ' ') branch_text.pop_back();
+                branch_text += ")";
+              }
+            } else {
+              branch_text += " (no upstream)";
+            }
+            ui.MediaText(sfont, branch_text, 0x88CCFFFF);
             ui.Spring(1);
-            if (Button(ui, "Stage All")) {
+            if (Button(ui, "Stage All", false, sfont)) {
               GitService::StageAll(repo_root);
               window.RefreshGitInfo(repo_root, true);
+            }
+          ui.End();
+
+          // Sync toolbar row (Fetch, Pull, Push)
+          ui.BeginRow();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetPadding(4, 2);
+            if (window.git.is_syncing) {
+              ui.MediaText(sfont, window.git.sync_status.empty() ? "Syncing..." : window.git.sync_status, 0xE0AF68FF);
+            } else {
+              if (Button(ui, "git_fetch_btn", "Fetch", false, sfont)) {
+                window.AsyncGitFetch();
+              }
+              ui.InsertGap(6, 0);
+              if (Button(ui, "git_pull_btn", "Pull", false, sfont)) {
+                window.AsyncGitPull();
+              }
+              ui.InsertGap(6, 0);
+              std::string push_label = "Push";
+              if (window.git.info.ahead_behind.has_upstream && window.git.info.ahead_behind.ahead > 0) {
+                push_label = "Push (" + std::to_string(window.git.info.ahead_behind.ahead) + ")";
+              }
+              if (Button(ui, "git_push_btn", push_label, false, sfont)) {
+                window.AsyncGitPush();
+              }
+              ui.Spring(1);
+              if (Button(ui, "git_refresh_btn", "Refresh", false, sfont)) {
+                window.RefreshGitInfo(repo_root, true);
+              }
             }
           ui.End();
 
@@ -450,9 +509,9 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                   }
                   std::string prefix = is_current ? "* " : "  ";
                   uint32_t text_color = is_current ? 0x9ECE6AFF : (is_history_target ? 0xFFAA44FF : 0xCCCCCCFF);
-                  ui.MediaText("font.ui", prefix + branch_name, text_color);
+                  ui.MediaText(sfont, prefix + branch_name, text_color);
                   ui.Spring(1);
-                  if (Button(ui, is_history_target ? "Viewing" : "Log")) {
+                  if (Button(ui, is_history_target ? "Viewing" : "Log", false, sfont)) {
                     log_clicked = true;
                   }
                 ui.End();
@@ -485,7 +544,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                 ui.SetDims(ui.DimProp(1), ui.DimAuto());
                 ui.SetPadding(6, 4);
                 if (window.git.new_branch_input.Render(ui, "New branch name...", true)) {}
-                if (Button(ui, "Create")) {
+                if (Button(ui, "Create", false, sfont)) {
                   if (!window.git.new_branch_input.buf.empty()) {
                     if (GitService::CreateBranch(repo_root, window.git.new_branch_input.buf)) {
                       window.git.new_branch_input.buf.clear();
@@ -511,7 +570,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             ui.BeginRow();
               ui.SetDims(ui.DimProp(1), ui.DimAuto());
               ui.SetPadding(0, 4);
-              if (Button(ui, "Commit")) {
+              if (Button(ui, "Commit", false, sfont)) {
                 if (!window.git.commit_buf.buf.empty()) {
                   GitService::Commit(repo_root, window.git.commit_buf.buf.c_str());
                   window.git.commit_buf.buf.clear(); window.git.commit_buf.cursor = 0;
@@ -526,13 +585,13 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           ui.BeginColumn();
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             ui.SetPadding(0, 6);
-            ui.MediaText("font.ui", "Changes:", 0xFFFFFFFF);
+            ui.MediaText(sfont, "Changes:", 0xFFFFFFFF);
           ui.End();
 
           if (window.git.info.status_files.empty()) {
             ui.BeginRow();
               ui.SetPadding(4, 2);
-              ui.MediaText("font.ui", "Working tree clean", 0x88FF88FF);
+              ui.MediaText(sfont, "Working tree clean", 0x88FF88FF);
             ui.End();
           } else {
             ui.BeginColumn();
@@ -556,26 +615,26 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                   const char *prefix = is_conflicted ? "[C]" : (st.is_staged ? "[S]" : "[U]");
                   Rgba color = is_conflicted ? 0xFFA500FF :
                     (st.is_staged ? 0x88FF88FF : (st.state == GitFileStatus::State::UNTRACKED ? 0xFF8888FF : 0xFFFF88FF));
-                  ui.MediaText("font.ui", prefix, color);
+                  ui.MediaText(sfont, prefix, color);
                   ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
-                  ui.MediaText("font.ui", st.path, 0xFFFFFFFF);
+                  ui.MediaText(sfont, st.path, 0xFFFFFFFF);
                   ui.Spring(1);
 
-                  if (Button(ui, st.is_staged ? "-" : "+")) {
+                  if (Button(ui, st.is_staged ? "-" : "+", false, sfont)) {
                     stage_btn_clicked = true;
                   }
                   ui.BeginRow(); ui.SetDims(ui.DimPx(4), ui.DimAuto()); ui.End();
                   if (is_conflicted) {
-                    if (Button(ui, "Resolve")) {
+                    if (Button(ui, "Resolve", false, sfont)) {
                       resolve_btn_clicked = true;
                     }
                   } else {
-                    if (Button(ui, "Diff")) {
+                    if (Button(ui, "Diff", false, sfont)) {
                       diff_btn_clicked = true;
                     }
                   }
                   ui.BeginRow(); ui.SetDims(ui.DimPx(4), ui.DimAuto()); ui.End();
-                  if (Button(ui, "Revert")) {
+                  if (Button(ui, "Revert", false, sfont)) {
                     revert_btn_clicked = true;
                   }
                 ui.End();
@@ -631,6 +690,73 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             ui.End();
           }
 
+          // Stashes list
+          ui.BeginRow();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetPadding(0, 6);
+            std::string stash_header = std::string(window.git.stashes_expanded ? "▾ Stashes (" : "▸ Stashes (")
+              + std::to_string(window.git.info.stashes.size()) + "):";
+            if (Button(ui, "git_stashes_toggle_btn", stash_header, false, sfont)) {
+              window.git.stashes_expanded = !window.git.stashes_expanded;
+            }
+            ui.Spring(1);
+            if (Button(ui, "git_stash_btn", "Stash", false, sfont)) {
+              window.GitStash(window.git.stash_msg_input.buf);
+              window.git.stash_msg_input.buf.clear();
+              window.git.stash_msg_input.cursor = 0;
+            }
+            if (!window.git.info.stashes.empty()) {
+              ui.InsertGap(4, 0);
+              if (Button(ui, "git_stash_pop_btn", "Pop", false, sfont)) {
+                window.GitStashPop();
+              }
+            }
+          ui.End();
+
+          if (window.git.stashes_expanded) {
+            ui.BeginColumn();
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              ui.SetPadding(4, 2);
+
+              ui.BeginRow();
+                ui.SetDims(ui.DimProp(1), ui.DimAuto());
+                ui.SetPadding(2, 2);
+                window.git.stash_msg_input.Render(ui, "Stash message (optional)...", true);
+              ui.End();
+
+              if (window.git.info.stashes.empty()) {
+                ui.BeginRow();
+                  ui.SetPadding(4, 2);
+                  ui.MediaText(sfont, "No stashes found", 0x888888FF);
+                ui.End();
+              } else {
+                for (size_t s_idx = 0; s_idx < window.git.info.stashes.size(); s_idx++) {
+                  const auto &st = window.git.info.stashes[s_idx];
+                  ui.BeginRow();
+                    ui.SetID(TempStringBuf::Fmt("git_stash_row_%d", (int)s_idx));
+                    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+                    ui.SetPadding(4, 2);
+                    ui.BeginColumn();
+                      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+                      std::string title = st.index_str + ": " + st.message;
+                      ui.MediaText(sfont, title, 0xCCCCCCFF);
+                      if (!st.date.empty()) {
+                        ui.MediaText(sfont, st.date, 0x888888FF);
+                      }
+                    ui.End();
+                    if (Button(ui, TempStringBuf::Fmt("git_stash_pop_%d", (int)s_idx), "Pop", false, sfont)) {
+                      window.GitStashPop(st.index_str);
+                    }
+                    ui.InsertGap(4, 0);
+                    if (Button(ui, TempStringBuf::Fmt("git_stash_drop_%d", (int)s_idx), "Drop", false, sfont)) {
+                      window.GitStashDrop(st.index_str);
+                    }
+                  ui.End();
+                }
+              }
+            ui.End();
+          }
+
           // Recent commits list
           std::string active_history_ref = window.git.history_ref.empty() ? window.git.info.current_branch : window.git.history_ref;
           bool is_custom_history_ref = (!window.git.history_ref.empty() && window.git.history_ref != window.git.info.current_branch);
@@ -639,17 +765,17 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             ui.SetPadding(0, 8);
             std::string history_title = "History (" + (active_history_ref.empty() ? "HEAD" : active_history_ref) + "):";
-            ui.MediaText("font.ui", history_title, is_custom_history_ref ? 0xFFAA44FF : 0xFFFFFFFF);
+            ui.MediaText(sfont, history_title, is_custom_history_ref ? 0xFFAA44FF : 0xFFFFFFFF);
             ui.Spring(1);
             if (is_custom_history_ref) {
-              if (Button(ui, "Reset")) {
+              if (Button(ui, "Reset", false, sfont)) {
                 window.git.history_ref.clear();
                 window.git.commit_display_limit = 15;
                 window.RefreshGitInfo(repo_root, true);
               }
               ui.InsertGap(4, 0);
             }
-            if (Button(ui, window.git.show_ref_input ? "Close" : "Ref...")) {
+            if (Button(ui, window.git.show_ref_input ? "Close" : "Ref...", false, sfont)) {
               window.git.show_ref_input = !window.git.show_ref_input;
             }
           ui.End();
@@ -659,7 +785,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
               ui.SetDims(ui.DimProp(1), ui.DimAuto());
               ui.SetPadding(2, 4);
               bool submitted = window.git.history_ref_input.Render(ui, "Branch, tag, or ref...", true);
-              if (Button(ui, "Go") || submitted) {
+              if (Button(ui, "Go", false, sfont) || submitted) {
                 if (!window.git.history_ref_input.buf.empty()) {
                   window.git.history_ref = window.git.history_ref_input.buf;
                   window.git.commit_display_limit = 15;
@@ -673,7 +799,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           if (window.git.info.recent_commits.empty()) {
             ui.BeginRow();
               ui.SetPadding(4, 2);
-              ui.MediaText("font.ui", "No commits found for " + (active_history_ref.empty() ? "HEAD" : active_history_ref), 0x888888FF);
+              ui.MediaText(sfont, "No commits found for " + (active_history_ref.empty() ? "HEAD" : active_history_ref), 0x888888FF);
             ui.End();
           }
 
@@ -691,15 +817,15 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
               bool row_clicked = ui.IsClicked();
 
               ui.BeginRow();
-                ui.MediaText("font.ui", c.short_hash, 0xFFAA44FF);
+                ui.MediaText(sfont, c.short_hash, 0xFFAA44FF);
                 ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
-                if (Button(ui, "View")) {
+                if (Button(ui, "View", false, sfont)) {
                   view_clicked = true;
                 }
                 ui.Spring(1);
-                ui.MediaText("font.ui", c.date, 0x888888FF);
+                ui.MediaText(sfont, c.date, 0x888888FF);
               ui.End();
-              ui.MediaText("font.ui", c.summary, 0xCCCCCCFF);
+              ui.MediaText(sfont, c.summary, 0xCCCCCCFF);
             ui.End();
 
             if (row_clicked || view_clicked) {
@@ -721,7 +847,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             ui.BeginRow();
               ui.SetDims(ui.DimProp(1), ui.DimAuto());
               ui.SetPadding(4, 4);
-              if (Button(ui, "Load more")) {
+              if (Button(ui, "Load more", false, sfont)) {
                 window.git.commit_display_limit += 15;
                 window.RefreshGitInfo(repo_root, true);
               }
@@ -750,13 +876,13 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
               ui.BeginColumn();
                 ui.SetDims(ui.DimProp(1), ui.DimAuto());
                 ui.SetPadding(0, 8);
-                ui.MediaText("font.ui", "History for " + FS::GetFileName(active_abs) + ":", 0xFFFFFFFF);
+                ui.MediaText(sfont, "History for " + FS::GetFileName(active_abs) + ":", 0xFFFFFFFF);
               ui.End();
 
               if (window.git.file_history.empty()) {
                 ui.BeginRow();
                   ui.SetPadding(4, 2);
-                  ui.MediaText("font.ui", "No history found for this file", 0x888888FF);
+                  ui.MediaText(sfont, "No history found for this file", 0x888888FF);
                 ui.End();
               } else {
                 for (auto &c : window.git.file_history) {
@@ -773,15 +899,15 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                     bool row_clicked = ui.IsClicked();
 
                     ui.BeginRow();
-                      ui.MediaText("font.ui", c.short_hash, 0xFFAA44FF);
+                      ui.MediaText(sfont, c.short_hash, 0xFFAA44FF);
                       ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
-                      if (Button(ui, "View")) {
+                      if (Button(ui, "View", false, sfont)) {
                         view_clicked = true;
                       }
                       ui.Spring(1);
-                      ui.MediaText("font.ui", c.date, 0x888888FF);
+                      ui.MediaText(sfont, c.date, 0x888888FF);
                     ui.End();
-                    ui.MediaText("font.ui", c.summary, 0xCCCCCCFF);
+                    ui.MediaText(sfont, c.summary, 0xCCCCCCFF);
                   ui.End();
 
                   if (row_clicked || view_clicked) {
@@ -825,7 +951,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       ui.InsertGap(8, 0);
       if (sv.kind == SearchKind::SEMANTIC) {
         std::string stats = std::string(TempStringBuf::Fmt("%zu chunks", window.app->llm_service.retriever.GetChunkCount()).data);
-        ui.MediaText("font.ui", stats, 0x9ECE6AFF);
+        ui.MediaText(sfont, stats, 0x9ECE6AFF);
       }
     ui.End();
 
@@ -869,7 +995,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           sv.results.clear();
           sv.selected_result = -1;
         }
-        ui.MediaText("font.ui", "Clear path (search current file)", 0x888888FF);
+        ui.MediaText(sfont, "Clear path (search current file)", 0x888888FF);
       ui.End();
     }
     }
@@ -887,7 +1013,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
         ui.SetPadding(4, 2);
-        ui.MediaText("font.ui", count_text.data, 0x999999FF);
+        ui.MediaText(sfont, count_text.data, 0x999999FF);
       ui.End();
     }
 
@@ -957,7 +1083,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
               editor->Focus();
             }
           }
-          ui.MediaText("font.ui", result_text.data, 0xCCCCCCFF);
+          ui.MediaText(sfont, result_text.data, 0xCCCCCCFF);
         ui.End();
       }
     ui.End();
@@ -973,6 +1099,18 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
   case SidebarViewKind::PULLS:
     window.pr_view.Draw(window, ui);
     break;
+  case SidebarViewKind::PLUGIN_PANEL: {
+    auto it = window.app->ext_host.panels.find(window.plugin_panel);
+    if (it != window.app->ext_host.panels.end() && it->second.has_root) {
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+        ui.SetID(window.plugin_panel.c_str());
+        ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+        DeclarativeUiRenderer::Render(ui, it->second.root);
+      ui.End();
+    }
+    break;
+  }
   case SidebarViewKind::DEBUGGER: {
     ui.BeginColumn();
       ui.SetDims(ui.DimProp(1), ui.DimProp(1));
@@ -984,7 +1122,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
       ui.SetPadding(6, 2);
-      ui.MediaText("font.ui", "Target (compiled langs):", 0x999999FF);
+      ui.MediaText(sfont, "Target (compiled langs):", 0x999999FF);
     ui.End();
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
@@ -1055,7 +1193,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           break;
         case DapSessionState::STOPPED: st_str += "Stopped"; st_col = 0xF7768EFF; break;
       }
-      ui.MediaText("font.ui", st_str, st_col);
+      ui.MediaText(sfont, st_str, st_col);
     ui.End();
 
     // Call Stack Section
@@ -1063,7 +1201,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetPadding(6, 2);
-        ui.MediaText("font.ui", "CALL STACK", 0xAAAAAAFF);
+        ui.MediaText(sfont, "CALL STACK", 0xAAAAAAFF);
       ui.End();
       int f_idx = 0;
       for (const auto &frame : window.app->dap.stack_frames) {
@@ -1087,7 +1225,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           }
           std::string f_text = frame.name + " (" + FS::GetFileName(frame.file) + ":" + std::to_string(frame.line) + ")";
           U32 f_color = (frame.id == window.app->dap.active_frame_id) ? 0x7AA2F7FF : 0xCCCCCCFF;
-          ui.MediaText("font.ui", f_text, f_color);
+          ui.MediaText(sfont, f_text, f_color);
         ui.End();
       }
     }
@@ -1097,7 +1235,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.SetPadding(6, 2);
-        ui.MediaText("font.ui", "VARIABLES", 0xAAAAAAFF);
+        ui.MediaText(sfont, "VARIABLES", 0xAAAAAAFF);
       ui.End();
       for (const auto &var : window.app->dap.variables) {
         ui.BeginRow();
@@ -1105,7 +1243,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           ui.SetPadding(8, 2);
           std::string v_text = var.name + " = " + var.value;
           if (!var.type.empty()) v_text += " (" + var.type + ")";
-          ui.MediaText("font.ui", v_text, 0x9ECE6AFF);
+          ui.MediaText(sfont, v_text, 0x9ECE6AFF);
         ui.End();
       }
     }
@@ -1114,7 +1252,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
       ui.SetPadding(6, 2);
-      ui.MediaText("font.ui", "BREAKPOINTS", 0xAAAAAAFF);
+      ui.MediaText(sfont, "BREAKPOINTS", 0xAAAAAAFF);
     ui.End();
     int bp_idx = 0;
     for (const auto &[file, bps] : window.app->dap.breakpoints) {
@@ -1135,7 +1273,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             }
           }
           std::string bp_text = "● " + FS::GetFileName(file) + ":" + std::to_string(bp.line);
-          ui.MediaText("font.ui", bp_text, 0xF7768EFF);
+          ui.MediaText(sfont, bp_text, 0xF7768EFF);
         ui.End();
       }
     }
@@ -1144,7 +1282,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
       ui.SetPadding(6, 4);
-      ui.MediaText("font.ui", "DEBUG CONSOLE / REPL", 0xAAAAAAFF);
+      ui.MediaText(sfont, "DEBUG CONSOLE / REPL", 0xAAAAAAFF);
       ui.InsertGap(10, 0);
       if (PutTextBtn(ui, "Clear", "btn_dap_clear_console")) {
         window.app->dap.console_output.clear();
@@ -1448,10 +1586,10 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                     Editor &md = *window.GetEditor();
                     if (Button(ui, md.show_preview ? "Source" : "Preview", false, "font.ui.h1")) md.SetShowPreview(!md.show_preview);
                   }
-                  if (PutIconButton(ui, "img.icons.expand", 21, "expand", false, "Zoom In")) {
+                  if (PutIconButton(ui, "img.icons.expand", 21, "expand", false, "Zoom In", true)) {
                     window.font_scale += 0.1;
                   }
-                  if (PutIconButton(ui, "img.icons.collapse", 21, "collapse", false, "Zoom Out")) {
+                  if (PutIconButton(ui, "img.icons.collapse", 21, "collapse", false, "Zoom Out", true)) {
                     window.font_scale -= 0.1;
                   }
                   window.font_scale = Math::Clamp(window.font_scale, 0.25f, 4.0f);

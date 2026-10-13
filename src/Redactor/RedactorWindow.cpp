@@ -18,6 +18,7 @@
 #include "UI/Builder.hpp"
 #include "UI/Layout.hpp"
 #include "Button.hpp"
+#include "Basics/RefCnt.hpp"
 #include "TextEngine/Minimap.hpp"
 #include "Basics/StringSearch.hpp"
 #include "TextEngine/Diff.hpp"
@@ -884,8 +885,9 @@ static void CloseTab(RedactorWindow &window, uint64_t leaf_id, size_t tab_positi
   }
 }
 
+// compact: the text Button's vertical padding, so icons sit at the same height as labels in a bar.
 static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id,
-                          bool selected=false, ConstCStr tooltip=nullptr)
+                          bool selected=false, ConstCStr tooltip=nullptr, bool compact=false)
 {
   bool pressed = false;
 
@@ -897,7 +899,7 @@ static bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr i
     }
     ui.SetPointerCursor();
     pressed = ui.IsClicked();
-    ui.SetPadding(10, 10);
+    ui.SetPadding(10, compact ? 2 : 10);
     ui.MediaImage(res_id, size, 0xCCCCCCFF);
   ui.End();
 
@@ -1229,9 +1231,10 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 
         editor->Draw(gfx, window.res.pack);
       }
-      if (window.layout.show_sidebar) {
-        window.layout.sidebar_edge_x = obj->rect.x;
-      }
+    }
+    // The panel's right edge, not the editor's left: there's no editor on Home or with no file open.
+    if (window.layout.show_sidebar_panel && obj->element->id == "sidebar_panel") {
+      window.layout.sidebar_edge_x = obj->rect.x + obj->rect.w;
     }
     if (window.minimap.show && obj->element->id.starts_with("minimap_")) {
       uint64_t leaf_id = 0;
@@ -1864,7 +1867,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (this->gfx.target_w != output_w || this->gfx.target_h != output_h) {
     this->gfx.Resize();
   }
-      F32 new_width = mx / this->scale;
+      // Measured from the panel's left edge, which sits after the activity bar.
+      F32 panel_left = this->layout.sidebar_edge_x - this->layout.sidebar_width * this->scale;
+      F32 new_width = (mx - panel_left) / this->scale;
       F32 max_width = (output_w / this->scale) * MAX_FRACTION;
       F32 min_width = (output_w / this->scale) * MIN_FRACTION;
       if (new_width < min_width * 0.5f) {
@@ -1903,7 +1908,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       }
     } else {
       // Check hover over drag zones for cursor
-      bool on_sidebar_edge = this->layout.show_sidebar
+      bool on_sidebar_edge = this->layout.show_sidebar && this->layout.show_sidebar_panel
         && mx >= this->layout.sidebar_edge_x - DRAG_ZONE
         && mx <= this->layout.sidebar_edge_x + DRAG_ZONE;
       bool on_terminal_edge = this->layout.show_term
@@ -2028,7 +2033,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     F32 mx = event.button.x;
     F32 my = event.button.y;
 
-    bool on_sidebar_edge = this->layout.show_sidebar
+    bool on_sidebar_edge = this->layout.show_sidebar && this->layout.show_sidebar_panel
       && mx >= this->layout.sidebar_edge_x - DRAG_ZONE
       && mx <= this->layout.sidebar_edge_x + DRAG_ZONE;
     bool on_terminal_edge = this->layout.show_term
@@ -2520,6 +2525,26 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
+  // Route events to git stash input when focused
+  if (this->git.stash_msg_input.focused) {
+    if (this->git.stash_msg_input.HandleEvent(event)) {
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        this->GitStash(this->git.stash_msg_input.buf);
+        this->git.stash_msg_input.buf.clear();
+        this->git.stash_msg_input.cursor = 0;
+        this->git.stash_msg_input.focused = false;
+        return SDL_APP_CONTINUE;
+      }
+      if (event.key.key == SDLK_ESCAPE) {
+        this->git.stash_msg_input.focused = false;
+        return SDL_APP_CONTINUE;
+      }
+    }
+  }
+
   // Minimap click/drag handling
   bool minimap_handled = false;
 
@@ -2726,6 +2751,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->job_pool.ProcessMainThreadCallbacks();
   this->pr_view.Tick(*this);
   this->app->ext_host.PumpGithub(this);
+  bool panel_shown = this->sidebar_view == SidebarViewKind::PLUGIN_PANEL && this->layout.show_sidebar_panel;
+  this->app->ext_host.PumpPanels(this, panel_shown ? this->plugin_panel : std::string());
   this->app->dap.Update();
   FlushOpenFileQueue(*this);
   // Files made, moved or removed outside the editor: a terminal, an agent, git.
@@ -2976,6 +3003,152 @@ void RedactorWindow::RefreshGitInfo(const std::string &repo_root, bool force, bo
   }
 }
 
+void RedactorWindow::AsyncGitFetch(const std::string &remote)
+{
+  if (this->git.is_syncing) {
+    this->ShowToast("Git: Operation already in progress", Toast::Level::WARN);
+    return;
+  }
+  std::string repo_root = this->git.info.repo_root;
+  if (repo_root.empty()) return;
+  this->git.is_syncing = true;
+  this->git.sync_status = "Fetching...";
+  this->ShowToast("Git: Fetching...", Toast::Level::INFO);
+
+  auto result = RefCnt<std::pair<bool, std::string>>::Make();
+  this->app->job_pool.Enqueue(
+    [repo_root, remote, result]() {
+      *result = GitService::Fetch(repo_root, remote);
+    },
+    [this, repo_root, result]() {
+      this->git.is_syncing = false;
+      this->git.sync_status.clear();
+      if (result->first) {
+        this->ShowToast("Git: Fetch completed", Toast::Level::INFO);
+      } else {
+        std::string err = result->second.empty() ? "Fetch failed" : result->second;
+        this->ShowToast("Git Fetch Failed", Toast::Level::FAILED);
+        this->error_view.Error("Git Fetch", err);
+      }
+      this->RefreshGitInfo(repo_root, true);
+    }
+  );
+}
+
+void RedactorWindow::AsyncGitPull(const std::string &remote, const std::string &branch)
+{
+  if (this->git.is_syncing) {
+    this->ShowToast("Git: Operation already in progress", Toast::Level::WARN);
+    return;
+  }
+  std::string repo_root = this->git.info.repo_root;
+  if (repo_root.empty()) return;
+  this->git.is_syncing = true;
+  this->git.sync_status = "Pulling...";
+  this->ShowToast("Git: Pulling...", Toast::Level::INFO);
+
+  auto result = RefCnt<std::pair<bool, std::string>>::Make();
+  this->app->job_pool.Enqueue(
+    [repo_root, remote, branch, result]() {
+      *result = GitService::Pull(repo_root, remote, branch);
+    },
+    [this, repo_root, result]() {
+      this->git.is_syncing = false;
+      this->git.sync_status.clear();
+      if (result->first) {
+        this->ShowToast("Git: Pull completed", Toast::Level::INFO);
+        for (auto &ed : this->app->editor_controller.editors) {
+          if (ed && ed->file_target.is_file && !ed->is_diff && !ed->is_dirty) {
+            ed->ReloadFromFile();
+          }
+        }
+      } else {
+        std::string err = result->second.empty() ? "Pull failed" : result->second;
+        this->ShowToast("Git Pull Failed", Toast::Level::FAILED);
+        this->error_view.Error("Git Pull", err);
+      }
+      this->RefreshGitInfo(repo_root, true, true);
+    }
+  );
+}
+
+void RedactorWindow::AsyncGitPush(const std::string &remote, const std::string &branch, bool set_upstream)
+{
+  if (this->git.is_syncing) {
+    this->ShowToast("Git: Operation already in progress", Toast::Level::WARN);
+    return;
+  }
+  std::string repo_root = this->git.info.repo_root;
+  if (repo_root.empty()) return;
+  this->git.is_syncing = true;
+  this->git.sync_status = "Pushing...";
+  this->ShowToast("Git: Pushing...", Toast::Level::INFO);
+
+  bool auto_upstream = set_upstream || !this->git.info.ahead_behind.has_upstream;
+  std::string branch_to_push = branch.empty() ? this->git.info.current_branch : branch;
+
+  auto result = RefCnt<std::pair<bool, std::string>>::Make();
+  this->app->job_pool.Enqueue(
+    [repo_root, remote, branch_to_push, auto_upstream, result]() {
+      *result = GitService::Push(repo_root, remote, branch_to_push, auto_upstream);
+    },
+    [this, repo_root, result]() {
+      this->git.is_syncing = false;
+      this->git.sync_status.clear();
+      if (result->first) {
+        this->ShowToast("Git: Push completed", Toast::Level::INFO);
+      } else {
+        std::string err = result->second.empty() ? "Push failed" : result->second;
+        this->ShowToast("Git Push Failed", Toast::Level::FAILED);
+        this->error_view.Error("Git Push", err);
+      }
+      this->RefreshGitInfo(repo_root, true);
+    }
+  );
+}
+
+void RedactorWindow::GitStash(const std::string &message)
+{
+  std::string repo_root = this->git.info.repo_root;
+  if (repo_root.empty()) return;
+  auto [ok, out] = GitService::Stash(repo_root, message);
+  if (ok) {
+    this->ShowToast("Git: Stashed changes", Toast::Level::INFO);
+  } else {
+    this->ShowToast("Git Stash Failed", Toast::Level::FAILED);
+    this->error_view.Error("Git Stash", out.empty() ? "Failed to stash changes" : out);
+  }
+  this->RefreshGitInfo(repo_root, true, true);
+}
+
+void RedactorWindow::GitStashPop(const std::string &stash_ref)
+{
+  std::string repo_root = this->git.info.repo_root;
+  if (repo_root.empty()) return;
+  auto [ok, out] = GitService::StashPop(repo_root, stash_ref);
+  if (ok) {
+    this->ShowToast("Git: Applied and dropped stash", Toast::Level::INFO);
+  } else {
+    this->ShowToast("Git Stash Pop Failed", Toast::Level::FAILED);
+    this->error_view.Error("Git Stash Pop", out.empty() ? "Failed to pop stash" : out);
+  }
+  this->RefreshGitInfo(repo_root, true, true);
+}
+
+void RedactorWindow::GitStashDrop(const std::string &stash_ref)
+{
+  std::string repo_root = this->git.info.repo_root;
+  if (repo_root.empty()) return;
+  auto [ok, out] = GitService::StashDrop(repo_root, stash_ref);
+  if (ok) {
+    this->ShowToast("Git: Dropped stash", Toast::Level::INFO);
+  } else {
+    this->ShowToast("Git Stash Drop Failed", Toast::Level::FAILED);
+    this->error_view.Error("Git Stash Drop", out.empty() ? "Failed to drop stash" : out);
+  }
+  this->RefreshGitInfo(repo_root, true);
+}
+
 bool RedactorWindow::ScrollbarAt(F32 x, F32 y)
 {
   for (auto &[hash, elem] : this->focus.elements) {
@@ -3215,7 +3388,7 @@ bool RedactorWindow::TextFieldHasKeys()
          (this->search.show && (this->search.buf.focused || this->search.replace_buf.focused)) ||
          this->search_view.query_input.focused || this->search_view.path_input.focused ||
          this->sqlite_view.path_input.focused || this->sqlite_view.table_filter_input.focused ||
-         this->git.commit_input_active || this->ActiveAgentView().prompt_input.focused ||
+         this->git.commit_input_active || this->git.stash_msg_input.focused || this->ActiveAgentView().prompt_input.focused ||
          this->dap_repl_input.focused || this->dap_target_input.focused;
 }
 
@@ -3821,6 +3994,15 @@ void RedactorWindow::SetSidebarZoom(SidebarViewKind kind, F32 zoom)
   this->sidebar_zoom[kind] = Math::Clamp(zoom, 0.25f, 4.0f);
 }
 
+void RedactorWindow::SetUiScale(F32 ui_scale)
+{
+  // The range Settings offers; Settings and the Ctrl+ commands share it.
+  F32 clamped = Math::Clamp(ui_scale, 0.5f, 3.0f);
+  this->app->config.ui_scale = clamped;
+  this->scale = clamped * this->pixel_ratio;
+  this->app->SaveConfig();
+}
+
 F32 RedactorWindow::GetTargetZoom(std::string_view target) const
 {
   if (target == "editor") return this->font_scale;
@@ -3834,7 +4016,7 @@ F32 RedactorWindow::GetTargetZoom(std::string_view target) const
   if (target == "agent") return this->GetSidebarZoom(SidebarViewKind::AGENT);
   if (target == "settings") return this->GetSidebarZoom(SidebarViewKind::SETTINGS);
   if (target == "sidebar") return this->GetSidebarZoom(this->sidebar_view);
-  if (target == "global" || target == "window") return this->scale;
+  if (target == "global" || target == "window") return this->app->config.ui_scale;
   if (target.empty() || target == "active") {
     if (this->layout.show_term && this->terminal_ui && this->terminal_ui->is_focused) return this->terminal_font_scale;
     return this->font_scale;
@@ -3890,7 +4072,7 @@ bool RedactorWindow::SetTargetZoom(std::string_view target, F32 factor)
     return true;
   }
   if (target == "global" || target == "window") {
-    this->scale = clamped;
+    this->SetUiScale(clamped);
     return true;
   }
   if (target.empty() || target == "active") {
