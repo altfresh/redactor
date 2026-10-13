@@ -686,6 +686,7 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
   AcpEntry entry;
   entry.kind = AcpEntryKind::USER;
   entry.text = text;
+  entry.prompt = text;
   if (!attachments.empty()) {
     entry.text += "\n\nAttached:";
     for (const auto &attachment : attachments) entry.text += " " + attachment.Label(this->cwd);

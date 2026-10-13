@@ -417,6 +417,24 @@ static bool _AgentButton(UiBuilder &ui, std::string_view label, std::string_view
   return clicked;
 }
 
+// Copy / Edit / Retry under a message. `actions` are the buttons to show, in
+// order; returns the clicked one's name, else "".
+static std::string _AgentMessageActions(UiBuilder &ui, size_t index, std::initializer_list<const char *> actions)
+{
+  std::string clicked;
+  ui.InsertGap(0, 4);
+  ui.BeginRow();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    for (const char *action : actions) {
+      if (_AgentButton(ui, action, TempStringBuf::Fmt("agent_msg_%s_%zu", action, index).data, AGENT_DIM)) {
+        clicked = action;
+      }
+      ui.InsertGap(6, 0);
+    }
+  ui.End();
+  return clicked;
+}
+
 static void _AgentDot(UiBuilder &ui, Rgba color)
 {
   ui.BeginColumn();
@@ -1539,6 +1557,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-100, hint, width), AGENT_DIM);
     }
 
+    std::string retry_text; // sent after the loop, like the rewind
     size_t rewind_to = (size_t)-1; // applied after the loop: it adds a notice to the entries being drawn
     for (size_t i = 0; i < agent.entries.size(); i++) {
       const AcpEntry &entry = agent.entries[i];
@@ -1550,6 +1569,15 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           ui.SetPadding(8, 6);
           ui.SetColor(AGENT_USER_BG);
           _AgentPutLines(ui, _AgentLines(*this, ui, i * 8, entry.text, width - 16), AGENT_TEXT);
+          const std::string &typed = entry.prompt.empty() ? entry.text : entry.prompt;
+          bool last_user = true;
+          for (size_t j = i + 1; j < agent.entries.size(); j++) last_user = last_user && agent.entries[j].kind != AcpEntryKind::USER;
+          bool idle = agent.state == AcpState::READY;
+          std::string action = last_user && idle ? _AgentMessageActions(ui, i, {"Copy", "Edit", "Retry"})
+                                                 : _AgentMessageActions(ui, i, {"Copy", "Edit"});
+          if (action == "Copy") SDL_SetClipboardText(typed.c_str());
+          else if (action == "Edit") { this->prompt_input.SetText(typed); this->prompt_input.cursor = typed.size(); }
+          else if (action == "Retry") retry_text = typed;
           // Restore the files this prompt's edits changed (and those after it).
           const AcpCheckpoint *checkpoint = agent.CheckpointForEntry(i);
           if (checkpoint && !checkpoint->files.empty() && agent.state == AcpState::READY) {
@@ -1564,6 +1592,15 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       }
       case AcpEntryKind::AGENT:
         _AgentPutMarkdown(*this, window, ui, agent, i * 8, entry.text, width, AGENT_TEXT, (size_t)-1, true);
+        // Once per reply, after its last piece (and not while it streams).
+        if ((i + 1 == agent.entries.size() ? agent.state != AcpState::PROMPTING
+                                           : agent.entries[i + 1].kind != AcpEntryKind::AGENT)) {
+          std::string reply;
+          for (size_t j = i + 1; j-- > 0 && agent.entries[j].kind == AcpEntryKind::AGENT;) {
+            reply = agent.entries[j].text + reply;
+          }
+          if (_AgentMessageActions(ui, i, {"Copy"}) == "Copy") SDL_SetClipboardText(reply.c_str());
+        }
         break;
       case AcpEntryKind::THOUGHT: {
         bool is_expanded = this->expanded[i];
@@ -1589,6 +1626,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       }
     }
     if (rewind_to != (size_t)-1) agent.Rewind(rewind_to);
+    if (!retry_text.empty() && agent.SendPrompt(retry_text)) this->follow = true;
 
     if (!agent.queued_prompt.empty()) {
       ui.InsertGap(0, 8);

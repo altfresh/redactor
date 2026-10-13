@@ -65,6 +65,7 @@ struct AcpEntry
 {
   AcpEntryKind kind = AcpEntryKind::AGENT;
   std::string text; // all kinds but TOOL_CALL
+  std::string prompt; // USER, when sent from here: what was typed, without the "Attached:" line
   AcpToolCall tool; // TOOL_CALL
   std::string message_id; // chunks of one message share it; a new one starts a new entry
 };
