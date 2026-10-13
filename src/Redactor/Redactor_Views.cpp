@@ -196,7 +196,6 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 {
   LspClient *lsp_client;
   const char *sfont = window.res.pack.GetFont("font.sidebar") ? "font.sidebar" : "font.ui";
-  const char *sfont_sm = window.res.pack.GetFont("font.sidebar.small") ? "font.sidebar.small" : "font.ui.small";
   switch (view) {
   case SidebarViewKind::HOME: {
     ExactColor home_heading{window.app->hl.GetOr(window.app->hl.Map("editor.scope.keyword"), {0x88CCFFFF}).color};
@@ -1616,11 +1615,123 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
   }
 }
 
+void PutAccessoryBar(RedactorWindow &window, UiBuilder &ui)
+{
+  if (!window.show_accessory_bar) return;
+
+  ui.BeginRow();
+    ui.SetID("accessory_bar");
+    ui.SetDims(ui.DimProp(1.0f), ui.DimPx(34));
+    ui.SetColor(0x1E1E24FF);
+    ui.SetBorder(0x3A3A42FF);
+    ui.SetPadding(4, 2);
+    ui.SetAlign(0.0f, 0.5f);
+
+    auto KeyBtn = [&](const char *id, const char *label, bool active, auto on_click) {
+      ui.BeginRow();
+        ui.SetID(id);
+        ui.SetDims(ui.DimAuto(), ui.DimProp(1.0f));
+        ui.SetPadding(8, 2);
+        ui.SetPointerCursor();
+        ui.SetAlign(0.5f, 0.5f);
+        if (active) {
+          ui.SetColor(0x3B82F6FF);
+        } else if (ui.IsHovered()) {
+          ui.SetColor(0x32323DFF);
+        } else {
+          ui.SetColor(0x282830FF);
+        }
+        ui.SetBorder(0x40404FFF);
+        ui.MediaText("font.ui.small", label, active ? 0xFFFFFFFF : 0xDDDDDDFF);
+        if (ui.IsClicked()) {
+          on_click();
+        }
+      ui.End();
+      ui.InsertGap(3, 0);
+    };
+
+    // ESC
+    KeyBtn("acc_esc", "ESC", false, [&]() {
+      window.HandleAccessoryKey(SDLK_ESCAPE);
+    });
+
+    // TAB
+    KeyBtn("acc_tab", "TAB", false, [&]() {
+      window.HandleAccessoryKey(SDLK_TAB);
+    });
+
+    // CTRL (latching)
+    KeyBtn("acc_ctrl", "CTRL", window.accessory_ctrl_latched, [&]() {
+      window.accessory_ctrl_latched = !window.accessory_ctrl_latched;
+    });
+
+    // ALT (latching)
+    KeyBtn("acc_alt", "ALT", window.accessory_alt_latched, [&]() {
+      window.accessory_alt_latched = !window.accessory_alt_latched;
+    });
+
+    // Brackets and punctuation
+    const char *symbols[] = { "{", "}", "[", "]", "(", ")", "/", "\\", "|", "~", ":", ";", "\"", "'", "=" };
+    for (const char *sym : symbols) {
+      std::string btn_id = std::string("acc_sym_") + sym;
+      KeyBtn(btn_id.c_str(), sym, false, [&, sym]() {
+        window.HandleAccessoryKey(SDLK_UNKNOWN, sym);
+      });
+    }
+
+    // Directional arrows
+    KeyBtn("acc_left", "<", false, [&]() {
+      window.HandleAccessoryKey(SDLK_LEFT);
+    });
+    KeyBtn("acc_down", "v", false, [&]() {
+      window.HandleAccessoryKey(SDLK_DOWN);
+    });
+    KeyBtn("acc_up", "^", false, [&]() {
+      window.HandleAccessoryKey(SDLK_UP);
+    });
+    KeyBtn("acc_right", ">", false, [&]() {
+      window.HandleAccessoryKey(SDLK_RIGHT);
+    });
+
+    // Keyboard toggle button
+    KeyBtn("acc_kbd", "KBD", false, [&]() {
+      if (SDL_TextInputActive(window.sdl_window)) {
+        SDL_StopTextInput(window.sdl_window);
+      } else {
+        SDL_StartTextInput(window.sdl_window);
+      }
+    });
+
+  ui.End();
+}
+
 void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
 {
           if (window.GetEditor() && !window.GetEditor()->IsSpecialTab()) {
             auto *editor = window.GetEditor();
             StatusBar status_bar(ui);
+
+            // Remote Connection Badge
+            if (window.app && window.app->remote_client) {
+              auto r_state = window.app->remote_client->GetState();
+              switch (r_state) {
+              case RemoteConnectionState::Connected:
+                status_bar.Add("🌐 Remote: Connected");
+                break;
+              case RemoteConnectionState::Connecting:
+                status_bar.Add("🔄 Remote: Connecting…");
+                break;
+              case RemoteConnectionState::Reconnecting:
+                status_bar.Add("⚠️ Remote: Reconnecting…");
+                break;
+              case RemoteConnectionState::Failed:
+                status_bar.Add("❌ Remote: Failed");
+                break;
+              case RemoteConnectionState::Disconnected:
+                status_bar.Add("⭕ Remote: Disconnected");
+                break;
+              }
+            }
 
             // Vim Mode Badge
             if (editor->vim_mode) {

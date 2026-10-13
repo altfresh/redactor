@@ -404,6 +404,14 @@ struct RedactorWindow
     std::vector<LspCodeAction> actions;
   } lsp_code_actions;
 
+  // Mobile / Virtual Accessory Bar
+  bool show_accessory_bar = false;
+  bool accessory_ctrl_latched = false;
+  bool accessory_alt_latched = false;
+  void ToggleAccessoryBar();
+  void PutAccessoryBar(UiBuilder &ui);
+  void HandleAccessoryKey(SDL_Keycode key, const char *text = nullptr);
+
   // Constructor
   RedactorWindow(RedactorApp *app, const char *title, int w, int h);
   // Opens the fonts the config names now, in place of the ones open.

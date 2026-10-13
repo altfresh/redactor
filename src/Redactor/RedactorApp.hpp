@@ -15,6 +15,8 @@
 #include "Redactor/CrashRecovery.hpp"
 #include "Redactor/EditorController.hpp"
 #include "Redactor/LlmService.hpp"
+#include "Redactor/RemoteClient.hpp"
+#include "Redactor/RemoteVfs.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/SystemFonts.hpp"
 #include "SDL3/SDL_video.h"
@@ -81,6 +83,11 @@ struct RedactorApp
   // working directory), and the window closes with its last shell.
   bool terminal_only = false;
   std::string terminal_dir;
+
+  // Remote editing support
+  Box<RemoteClient> remote_client;
+  Box<RemoteVfs> remote_vfs;
+  bool ConnectRemote(const std::string &url);
 
   // Autosave tracking (global)
   Uint64 last_autosave_time = 0;

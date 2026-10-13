@@ -1,4 +1,6 @@
 #include "GitService.hpp"
+#include "Redactor/RemoteClient.hpp"
+#include "cJSON.h"
 #include "Doctor/Doctor.hpp"
 #include <sstream>
 #include <filesystem>
@@ -141,7 +143,32 @@ static bool IsPlainRevArg(std::string_view arg)
   return !arg.empty() && arg[0] != '-';
 }
 
-auto GitService::DetectRepo(std::string_view search_path) -> std::optional<std::string>
+static RemoteClient *g_remote_git_client = nullptr;
+
+void GitService::SetRemoteClient(RemoteClient *client)
+{
+  g_remote_git_client = client;
+}
+
+auto GitService::GetRemoteClient() -> RemoteClient *
+{
+  return g_remote_git_client;
+}
+
+static GitFileStatus::State ParseGitState(const std::string &st)
+{
+  if (st == "unmodified") return GitFileStatus::State::UNMODIFIED;
+  if (st == "modified")   return GitFileStatus::State::MODIFIED;
+  if (st == "staged")     return GitFileStatus::State::STAGED;
+  if (st == "untracked")  return GitFileStatus::State::UNTRACKED;
+  if (st == "deleted")    return GitFileStatus::State::DELETED;
+  if (st == "renamed")    return GitFileStatus::State::RENAMED;
+  if (st == "conflicted") return GitFileStatus::State::CONFLICTED;
+  if (st == "ignored")    return GitFileStatus::State::IGNORED;
+  return GitFileStatus::State::UNMODIFIED;
+}
+
+auto GitService::Local::DetectRepo(std::string_view search_path) -> std::optional<std::string>
 {
   if (search_path.empty()) return std::nullopt;
   std::string out = RunGitCmd(search_path, {"rev-parse", "--show-toplevel"});
@@ -154,7 +181,22 @@ auto GitService::DetectRepo(std::string_view search_path) -> std::optional<std::
   return std::nullopt;
 }
 
-auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileStatus>
+auto GitService::DetectRepo(std::string_view search_path) -> std::optional<std::string>
+{
+  if (g_remote_git_client) {
+    auto status_json = g_remote_git_client->GitStatus();
+    if (!status_json) return std::nullopt;
+    cJSON *doc = cJSON_Parse(status_json->c_str());
+    if (!doc) return std::nullopt;
+    cJSON *rr = cJSON_GetObjectItem(doc, "repoRoot");
+    std::string root = (rr && rr->valuestring) ? rr->valuestring : "";
+    cJSON_Delete(doc);
+    return root.empty() ? std::nullopt : std::optional<std::string>(root);
+  }
+  return Local::DetectRepo(search_path);
+}
+
+auto GitService::Local::GetStatus(std::string_view repo_root) -> std::vector<GitFileStatus>
 {
   std::vector<GitFileStatus> result;
   std::string raw = RunGitCmd(repo_root, {"status", "--porcelain", "--ignored"});
@@ -229,6 +271,35 @@ auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileSta
   return result;
 }
 
+auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileStatus>
+{
+  if (g_remote_git_client) {
+    std::vector<GitFileStatus> result;
+    auto status_json = g_remote_git_client->GitStatus();
+    if (!status_json) return result;
+    cJSON *doc = cJSON_Parse(status_json->c_str());
+    if (!doc) return result;
+    cJSON *files = cJSON_GetObjectItem(doc, "files");
+    if (files && cJSON_IsArray(files)) {
+      int count = cJSON_GetArraySize(files);
+      for (int i = 0; i < count; i++) {
+        cJSON *item = cJSON_GetArrayItem(files, i);
+        cJSON *p = cJSON_GetObjectItem(item, "path");
+        cJSON *s = cJSON_GetObjectItem(item, "state");
+        cJSON *st = cJSON_GetObjectItem(item, "staged");
+        result.push_back(GitFileStatus{
+          .path = (p && p->valuestring) ? p->valuestring : "",
+          .state = s ? ParseGitState(s->valuestring ? s->valuestring : "") : GitFileStatus::State::UNMODIFIED,
+          .is_staged = st ? (bool)cJSON_IsTrue(st) : false
+        });
+      }
+    }
+    cJSON_Delete(doc);
+    return result;
+  }
+  return Local::GetStatus(repo_root);
+}
+
 // Shared by GetCommits/GetFileHistory — both use the same "%H|%h|%an|%ar|%s"
 // --pretty=format, just with a different `git log` filter in front.
 static std::vector<GitCommitInfo> ParseCommitLog(const std::string &raw)
@@ -265,7 +336,7 @@ static std::vector<GitCommitInfo> ParseCommitLog(const std::string &raw)
   return commits;
 }
 
-auto GitService::GetCommits(std::string_view repo_root, int max_count, std::string_view ref) -> std::vector<GitCommitInfo>
+auto GitService::Local::GetCommits(std::string_view repo_root, int max_count, std::string_view ref) -> std::vector<GitCommitInfo>
 {
   std::vector<std::string> args = {"log", "-n", std::to_string(max_count), "--pretty=format:%H|%h|%an|%ar|%s"};
   if (!ref.empty()) {
@@ -276,11 +347,26 @@ auto GitService::GetCommits(std::string_view repo_root, int max_count, std::stri
   return ParseCommitLog(RunGitCmd(repo_root, args));
 }
 
+auto GitService::GetCommits(std::string_view repo_root, int max_count, std::string_view ref) -> std::vector<GitCommitInfo>
+{
+  if (g_remote_git_client) {
+    auto res = g_remote_git_client->GitCommits(max_count);
+    return res ? *res : std::vector<GitCommitInfo>{};
+  }
+  return Local::GetCommits(repo_root, max_count, ref);
+}
+
 auto GitService::GetFileHistory(std::string_view repo_root, std::string_view rel_path, int max_count) -> std::vector<GitCommitInfo>
 {
   std::string raw = RunGitCmd(repo_root, {"log", "--follow", "-n", std::to_string(max_count),
     "--pretty=format:%H|%h|%an|%ar|%s", "--", std::string(rel_path)});
   return ParseCommitLog(raw);
+}
+
+auto GitService::Local::GetCommitDiff(std::string_view repo_root, std::string_view hash) -> std::string
+{
+  if (!IsPlainRevArg(hash)) return "";
+  return RunGitCmd(repo_root, {"show", std::string(hash)});
 }
 
 auto GitService::GetCommitFileDiff(std::string_view repo_root, std::string_view hash, std::string_view rel_path) -> std::string
@@ -292,10 +378,6 @@ auto GitService::GetCommitFileDiff(std::string_view repo_root, std::string_view 
 auto GitService::GetBlame(std::string_view repo_root, std::string_view rel_path) -> std::vector<GitBlameLine>
 {
   std::vector<GitBlameLine> result;
-  // --line-porcelain repeats the full commit metadata for every single
-  // line (rather than only on a commit's first appearance, like plain -p),
-  // which is more verbose but means each entry can be parsed independently
-  // without tracking previously-seen commits across the whole file.
   std::string raw = RunGitCmd(repo_root, {"blame", "--line-porcelain", "--", std::string(rel_path)});
   std::istringstream stream(raw);
   std::string line;
@@ -314,7 +396,6 @@ auto GitService::GetBlame(std::string_view repo_root, std::string_view rel_path)
     }
 
     if (!have_header) {
-      // Header: "<40-char hash> <orig-line> <final-line> [<num-lines>]"
       std::istringstream hs(line);
       std::string hash_tok;
       hs >> hash_tok;
@@ -334,7 +415,7 @@ auto GitService::GetBlame(std::string_view repo_root, std::string_view rel_path)
   return result;
 }
 
-auto GitService::GetBranches(std::string_view repo_root, std::string &current_branch) -> std::vector<std::string>
+auto GitService::Local::GetBranches(std::string_view repo_root, std::string &current_branch) -> std::vector<std::string>
 {
   std::vector<std::string> branches;
   std::string raw = RunGitCmd(repo_root, {"branch", "--no-color"});
@@ -357,45 +438,88 @@ auto GitService::GetBranches(std::string_view repo_root, std::string &current_br
   return branches;
 }
 
-auto GitService::StageFile(std::string_view repo_root, std::string_view rel_path) -> bool
+auto GitService::GetBranches(std::string_view repo_root, std::string &current_branch) -> std::vector<std::string>
+{
+  if (g_remote_git_client) {
+    auto res = g_remote_git_client->GitBranches(current_branch);
+    return res ? *res : std::vector<std::string>{};
+  }
+  return Local::GetBranches(repo_root, current_branch);
+}
+
+auto GitService::Local::StageFile(std::string_view repo_root, std::string_view rel_path) -> bool
 {
   return RunGitAction(repo_root, {"add", "--", std::string(rel_path)});
 }
 
-auto GitService::UnstageFile(std::string_view repo_root, std::string_view rel_path) -> bool
+auto GitService::StageFile(std::string_view repo_root, std::string_view rel_path) -> bool
+{
+  if (g_remote_git_client) return g_remote_git_client->GitStage(std::string(rel_path));
+  return Local::StageFile(repo_root, rel_path);
+}
+
+auto GitService::Local::UnstageFile(std::string_view repo_root, std::string_view rel_path) -> bool
 {
   return RunGitAction(repo_root, {"restore", "--staged", "--", std::string(rel_path)});
 }
 
-auto GitService::StageAll(std::string_view repo_root) -> bool
+auto GitService::UnstageFile(std::string_view repo_root, std::string_view rel_path) -> bool
+{
+  if (g_remote_git_client) return g_remote_git_client->GitUnstage(std::string(rel_path));
+  return Local::UnstageFile(repo_root, rel_path);
+}
+
+auto GitService::Local::StageAll(std::string_view repo_root) -> bool
 {
   return RunGitAction(repo_root, {"add", "-A"});
 }
 
-auto GitService::Commit(std::string_view repo_root, std::string_view message) -> bool
+auto GitService::StageAll(std::string_view repo_root) -> bool
+{
+  if (g_remote_git_client) return g_remote_git_client->GitStageAll();
+  return Local::StageAll(repo_root);
+}
+
+auto GitService::Local::Commit(std::string_view repo_root, std::string_view message) -> bool
 {
   return RunGitAction(repo_root, {"commit", "-m", std::string(message)});
 }
 
-auto GitService::SwitchBranch(std::string_view repo_root, std::string_view branch_name) -> bool
+auto GitService::Commit(std::string_view repo_root, std::string_view message) -> bool
+{
+  if (g_remote_git_client) return g_remote_git_client->GitCommit(std::string(message));
+  return Local::Commit(repo_root, message);
+}
+
+auto GitService::Local::SwitchBranch(std::string_view repo_root, std::string_view branch_name) -> bool
 {
   if (!IsPlainRevArg(branch_name)) return false;
   return RunGitAction(repo_root, {"switch", std::string(branch_name)});
 }
 
-auto GitService::CreateBranch(std::string_view repo_root, std::string_view branch_name) -> bool
+auto GitService::SwitchBranch(std::string_view repo_root, std::string_view branch_name) -> bool
+{
+  if (g_remote_git_client) return g_remote_git_client->GitSwitchBranch(std::string(branch_name));
+  return Local::SwitchBranch(repo_root, branch_name);
+}
+
+auto GitService::Local::CreateBranch(std::string_view repo_root, std::string_view branch_name) -> bool
 {
   if (!IsPlainRevArg(branch_name)) return false;
   return RunGitAction(repo_root, {"branch", std::string(branch_name)});
 }
 
-auto GitService::GetCommitDiff(std::string_view repo_root, std::string_view hash) -> std::string
+auto GitService::CreateBranch(std::string_view repo_root, std::string_view branch_name) -> bool
 {
-  if (!IsPlainRevArg(hash)) return "";
-  return RunGitCmd(repo_root, {"show", std::string(hash)});
+  return Local::CreateBranch(repo_root, branch_name);
 }
 
-auto GitService::GetFileDiff(std::string_view repo_root, std::string_view rel_path, bool staged) -> std::string
+auto GitService::GetCommitDiff(std::string_view repo_root, std::string_view hash) -> std::string
+{
+  return Local::GetCommitDiff(repo_root, hash);
+}
+
+auto GitService::Local::GetFileDiff(std::string_view repo_root, std::string_view rel_path, bool staged) -> std::string
 {
   std::vector<std::string> args = {"diff"};
   if (staged) args.push_back("--staged");
@@ -406,6 +530,15 @@ auto GitService::GetFileDiff(std::string_view repo_root, std::string_view rel_pa
     out = RunGitCmd(repo_root, {"diff", "--no-index", "--", "/dev/null", std::string(rel_path)});
   }
   return out;
+}
+
+auto GitService::GetFileDiff(std::string_view repo_root, std::string_view rel_path, bool staged) -> std::string
+{
+  if (g_remote_git_client) {
+    auto res = g_remote_git_client->GitDiff(std::string(rel_path), staged);
+    return res ? *res : "";
+  }
+  return Local::GetFileDiff(repo_root, rel_path, staged);
 }
 
 auto GitService::RevertFile(std::string_view repo_root, std::string_view rel_path) -> bool

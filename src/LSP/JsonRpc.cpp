@@ -481,16 +481,20 @@ auto JsonRpc::Recv(JsonRpcMsg &req) -> bool
 
   cJSON *json;
  
-  {
+  for (;;) {
     MsgQue::Packet packet;
     if (!this->shared->msg_out.Peek(packet)) {
       return false;
     }
-    
+    if (this->raw_tap && this->raw_tap(std::string_view((const char*)packet.data(), packet.size()))) {
+      continue;
+    }
+
     json = cJSON_ParseWithLength((const char*)packet.data(), packet.size());
     if (!json) {
       return false;
     }
+    break;
   }
 
   req.doc = RefCnt<JsonDocument>::Make(json);

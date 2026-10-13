@@ -69,6 +69,10 @@ struct VtWindow
   bool alt_screen_active=false;
   bool mouse_reporting=false;  // CSI ? 1000/1002 h
   bool mouse_sgr=false;        // CSI ? 1006 h (SGR extended mouse)
+  bool auto_wrap=true;         // CSI ? 7 h / l (DECAWM)
+  bool origin_mode=false;       // CSI ? 6 h / l (DECOM)
+  bool wrap_next=false;         // Pending wrap state for deferred wrapping
+  Rune last_printed_rune=' ';   // For CSI b (REP)
 
   std::vector<Cell> screen;
   std::vector<Cell> alt_screen;

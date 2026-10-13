@@ -7,9 +7,17 @@
 #include <unordered_map>
 #include <vector>
 
+struct RemoteClient;
+
 struct DapService {
   Box<DapClient> client;
   DapSessionState state = DapSessionState::IDLE;
+
+  // Remote debugging client
+  RemoteClient *remote_client = nullptr;
+  std::string remote_session_id;
+
+  void SetRemoteClient(RemoteClient *rc);
 
   // File -> Breakpoint line list
   std::unordered_map<std::string, std::vector<DapBreakpoint>> breakpoints;

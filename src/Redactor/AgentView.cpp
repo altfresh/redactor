@@ -1408,9 +1408,9 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
   } else if (this->open_picker >= 0 && this->open_picker < (int)agent.config_options.size()) {
     const AcpConfigOption &option = agent.config_options[this->open_picker];
     for (size_t i = 0; i < option.options.size(); i++) {
-      const AcpSelectOption &choice = option.options[i];
-      picker_names.push_back(choice.name.empty() ? choice.value : choice.name);
-      if (choice.value == option.value) picker_current = (int)i;
+      const AcpSelectOption &opt = option.options[i];
+      picker_names.push_back(opt.name.empty() ? opt.value : opt.name);
+      if (opt.value == option.value) picker_current = (int)i;
     }
   } else {
     this->open_picker = PICKER_NONE;

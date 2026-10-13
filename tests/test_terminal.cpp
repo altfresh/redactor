@@ -337,3 +337,163 @@ void test_terminal_in_buffer_search_and_exit()
   assert(std::string(banner).find("exit code 127") != std::string::npos);
 }
 REGISTER_TEST(test_terminal_in_buffer_search_and_exit);
+
+void test_terminal_vt_compatibility_suite()
+{
+  // 1. Deferred Auto-wrap (DECAWM)
+  {
+    VtWindow vt(10, 4);
+    std::string text = "0123456789"; // 10 chars exactly fills row 0
+    vt.Write({(U8*)text.data(), text.size()});
+    assert(vt.cursor.x == 9 && vt.cursor.y == 0);
+    assert(vt.wrap_next == true);
+    assert(vt.screen[9].rune == '9');
+
+    // 11th character causes deferred wrap to row 1, col 0
+    std::string next = "A";
+    vt.Write({(U8*)next.data(), next.size()});
+    assert(vt.cursor.x == 1 && vt.cursor.y == 1);
+    assert(vt.wrap_next == false);
+    assert(vt.screen[10].rune == 'A');
+
+    // Test disabling auto-wrap (CSI ? 7 l)
+    std::string nowrap = "\x1b[?7l";
+    vt.Write({(U8*)nowrap.data(), nowrap.size()});
+    assert(vt.auto_wrap == false);
+    vt.cursor = {8, 2};
+    std::string overflow = "XYZ123";
+    vt.Write({(U8*)overflow.data(), overflow.size()});
+    // In no-wrap mode, characters at or past margin clamp to last column
+    assert(vt.cursor.y == 2);
+    assert(vt.cursor.x == 9);
+    assert(vt.screen[2 * 10 + 9].rune == '3');
+  }
+
+  // 2. Non-destructive Backspace (\b)
+  {
+    VtWindow vt(10, 2);
+    std::string s = "ABCD";
+    vt.Write({(U8*)s.data(), s.size()});
+    assert(vt.cursor.x == 4 && vt.cursor.y == 0);
+
+    // Backspace twice
+    std::string bs = "\b\b";
+    vt.Write({(U8*)bs.data(), bs.size()});
+    assert(vt.cursor.x == 2 && vt.cursor.y == 0);
+    // Glyphs 'C' and 'D' must NOT have been erased!
+    assert(vt.screen[2].rune == 'C');
+    assert(vt.screen[3].rune == 'D');
+
+    // Overwriting 'C' with 'Z' leaves 'D' intact
+    std::string z = "Z";
+    vt.Write({(U8*)z.data(), z.size()});
+    assert(vt.cursor.x == 3 && vt.cursor.y == 0);
+    assert(vt.screen[2].rune == 'Z');
+    assert(vt.screen[3].rune == 'D');
+  }
+
+  // 3. Scroll Regions (DECSTBM), SU (CSI S), SD (CSI T), IL (CSI L), DL (CSI M)
+  {
+    VtWindow vt(10, 6);
+    // Fill 6 lines with identifying letters
+    // Row 0: A..., Row 1: B..., Row 2: C..., Row 3: D..., Row 4: E..., Row 5: F...
+    for (int r = 0; r < 6; r++) {
+      std::string line(10, (char)('A' + r));
+      vt.Write({(U8*)line.data(), line.size()});
+      if (r < 5) vt.Write({(U8*)"\r\n", 2});
+    }
+
+    assert(vt.screen[0].rune == 'A');
+    assert(vt.screen[10].rune == 'B');
+    assert(vt.screen[20].rune == 'C');
+    assert(vt.screen[30].rune == 'D');
+    assert(vt.screen[40].rune == 'E');
+    assert(vt.screen[50].rune == 'F');
+
+    // Set scroll margins to rows 2..4 (1-indexed: 2..4 -> row indices 1..3)
+    std::string set_margins = "\x1b[2;4r";
+    vt.Write({(U8*)set_margins.data(), set_margins.size()});
+    assert(vt.scroll_top == 1 && vt.scroll_bottom == 3);
+
+    // Scroll Up 1 line inside region (CSI 1 S)
+    std::string su = "\x1b[1S";
+    vt.Write({(U8*)su.data(), su.size()});
+    // Row 0 ('A') must be unchanged
+    assert(vt.screen[0].rune == 'A');
+    // Region was [B, C, D] -> now [C, D, blank]
+    assert(vt.screen[10].rune == 'C');
+    assert(vt.screen[20].rune == 'D');
+    assert(vt.screen[30].rune == ' ');
+    // Rows 4 ('E') and 5 ('F') must be unchanged
+    assert(vt.screen[40].rune == 'E');
+    assert(vt.screen[50].rune == 'F');
+
+    // Delete Line at row 1 (CSI M)
+    vt.cursor = {0, 1};
+    std::string dl = "\x1b[M";
+    vt.Write({(U8*)dl.data(), dl.size()});
+    // Row 0 remains 'A'
+    assert(vt.screen[0].rune == 'A');
+    // Region was [C, D, blank] -> now [D, blank, blank]
+    assert(vt.screen[10].rune == 'D');
+    assert(vt.screen[20].rune == ' ');
+    assert(vt.screen[30].rune == ' ');
+    // Rows 4 and 5 untouched
+    assert(vt.screen[40].rune == 'E');
+    assert(vt.screen[50].rune == 'F');
+  }
+
+  // 4. Repeat Character (CSI b / REP)
+  {
+    VtWindow vt(20, 2);
+    std::string rep = "=" "\x1b[9b"; // '=' followed by 9 repeats
+    vt.Write({(U8*)rep.data(), rep.size()});
+    assert(vt.cursor.x == 10 && vt.cursor.y == 0);
+    for (int i = 0; i < 10; i++) {
+      assert(vt.screen[i].rune == '=');
+    }
+  }
+
+  // 5. Differential TUI Rewind Simulation (Bubbletea / Lipgloss / agy)
+  {
+    VtWindow vt(20, 5);
+    // TUI writes 3 lines
+    std::string initial = "Step 1: In progress\r\nSubtask A\r\nSubtask B";
+    vt.Write({(U8*)initial.data(), initial.size()});
+    assert(vt.cursor.y == 2);
+
+    // TUI rewinds 2 lines and clears to bottom to update status without overlay
+    std::string update = "\x1b[2F\x1b[0J" "Step 1: Finished!\r\nResult A\r\nResult B";
+    vt.Write({(U8*)update.data(), update.size()});
+
+    // Check Row 0
+    std::string row0;
+    for (int i = 0; i < 17; i++) row0 += (char)vt.screen[i].rune;
+    assert(row0 == "Step 1: Finished!");
+
+    // Check Row 1
+    std::string row1;
+    for (int i = 0; i < 8; i++) row1 += (char)vt.screen[20 + i].rune;
+    assert(row1 == "Result A");
+
+    // Check Row 2
+    std::string row2;
+    for (int i = 0; i < 8; i++) row2 += (char)vt.screen[40 + i].rune;
+    assert(row2 == "Result B");
+  }
+
+  // 6. Wide Rune / Unicode Cursor Advance
+  {
+    VtWindow vt(20, 2);
+    // Write wide character (e.g. U+4E2D '中' or emoji)
+    // UTF-8 for '中' is \xE4\xB8\xAD
+    std::string wide = "\xE4\xB8\xAD";
+    vt.Write({(U8*)wide.data(), wide.size()});
+    // Cursor must advance by 2 columns
+    assert(vt.cursor.x == 2 && vt.cursor.y == 0);
+    assert(vt.screen[0].rune == 0x4E2D);
+    assert(vt.screen[1].rune == 0); // continuation cell
+  }
+}
+REGISTER_TEST(test_terminal_vt_compatibility_suite);
+

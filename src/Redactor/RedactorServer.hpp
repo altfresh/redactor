@@ -6,6 +6,7 @@
 #include "Terminal/Teletype.hpp"
 #include <string>
 #include <mutex>
+#include <deque>
 #include <optional>
 #include <unordered_map>
 #include <chrono>
@@ -66,6 +67,13 @@ struct LspSession
   std::string uri;                   // NormalizePath(path) — how diagnostics come tagged
   LspClient *client = nullptr;       // owned by lsp_services[service_connection_id], not by this session
   bool orphaned = false;
+  // Relay mode (lsp.open "relay": true): the connected client's own LspClient
+  // speaks raw LSP through lsp.send/lsp.message instead of the typed
+  // lsp.hover/complete/... calls. See RedactorServer::LspSend.
+  bool relay = false;
+  bool relay_closed = false;                 // a relayed didClose was already forwarded
+  std::deque<std::string> relay_in;          // from the client, held until the server is initialized
+  std::deque<std::string> relay_out;         // answers for the client, until pushed or polled
   std::chrono::steady_clock::time_point orphaned_at;
 };
 
@@ -126,8 +134,17 @@ struct RedactorServer
   // M2: lsp.*. One LspService per connection (see LspSession's comment),
   // keyed by the connection id that created it, created lazily on that
   // connection's first lsp.open. Guarded by mtx, same as lsp_sessions.
+  // Optional override for tests/configurations; if empty, DefaultLspLaunches() is used.
+  std::vector<LspLaunch> custom_lsp_launches;
   std::unordered_map<std::string, Box<LspService>> lsp_services;
   std::unordered_map<std::string, Box<LspSession>> lsp_sessions;
+  // Relayed requests in flight: the id the language server saw (always
+  // >= kRelayIdBase, so it can't clash with the server's own LspClient ids)
+  // -> who asked and under which id. Guarded by mtx.
+  struct RelayPending { std::string session_id; double client_id = 0; };
+  std::unordered_map<UZ, RelayPending> relay_ids;
+  UZ relay_next_id = kRelayIdBase;
+  static constexpr UZ kRelayIdBase = 1000000000;
   static constexpr int kLspSessionGraceSeconds = 45;
   // How long a request/response call (lsp.complete, dap.evaluate, ...)
   // polls before giving up. Response draining happens on PumpSessions'
@@ -170,6 +187,7 @@ struct RedactorServer
   // connection_id scopes lsp.* session ownership (see LspSession); fs.*/
   // git.* ignore it entirely, so tests that don't care can omit it.
   std::string HandleJsonRpc(const std::string &raw_json, const std::string &connection_id = "");
+  std::string HandleBinary(const std::string &raw_binary);
 
   // Call regularly (e.g. once per boot-loop tick) regardless of socket
   // traffic: drains LspClient's response/diagnostics queues (LspService::
@@ -210,6 +228,9 @@ private:
   cJSON *GitStage(cJSON *params, cJSON *&error_out);
   cJSON *GitUnstage(cJSON *params, cJSON *&error_out);
   cJSON *GitCommit(cJSON *params, cJSON *&error_out);
+  cJSON *GitBranches(cJSON *params, cJSON *&error_out);
+  cJSON *GitSwitchBranch(cJSON *params, cJSON *&error_out);
+  cJSON *GitStageAll(cJSON *params, cJSON *&error_out);
 
   // lsp.*
   cJSON *LspOpen(cJSON *params, const std::string &connection_id, cJSON *&error_out);
@@ -221,6 +242,16 @@ private:
   cJSON *LspHover(cJSON *params, cJSON *&error_out);
   cJSON *LspDefinition(cJSON *params, cJSON *&error_out);
   cJSON *LspRename(cJSON *params, cJSON *&error_out);
+  // Relay mode: lsp.send queues one raw LSP message from the client for the
+  // session's language server; lsp.poll returns (and clears) the answers
+  // that couldn't be pushed as lsp.message notifications.
+  cJSON *LspSend(cJSON *params, cJSON *&error_out);
+  cJSON *LspPoll(cJSON *params, cJSON *&error_out);
+  // With mtx held: sends the session's held relay_in once its server is initialized.
+  void RelayFlush(LspSession &session);
+  // With mtx held: JsonRpc::raw_tap of a relay session's client; true if
+  // `body` was the answer to a relayed request (queued for its session).
+  bool RelayTap(std::string_view body);
 
   // Shared shape for lsp.complete/hover/definition/rename: looks up the
   // session, calls send_request(client) once under mtx, then waits for its

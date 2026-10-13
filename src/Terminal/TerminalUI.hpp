@@ -51,13 +51,20 @@ struct TerminalUI
   std::string pending_paste;
   Uint64 pending_paste_since = 0;
 
+  // Remote Terminal State
+  struct RemoteClient *remote_client = nullptr;
+  std::string remote_session_id;
+
   TerminalUI(const std::vector<std::string> &cmd, TermColorscheme colorscheme, const std::string &cwd = "");
+  TerminalUI(struct RemoteClient *client, const std::string &session_id, TermColorscheme colorscheme, int cols = 80, int rows = 25);
 
   auto SetViewport(Rect rect, ResourcePack &res) -> void;
   auto Event(SDL_Event &event) -> bool;
   auto ScrollbarEvent(SDL_Event &event) -> bool;
   auto Write(std::span<U8> bytes) -> void;
   auto Draw(ResourcePack &res, GfxBuilder &gfx) -> void;
+  void OnRemoteOutput(std::string_view bytes);
+  void OnRemoteExit(int code);
   auto GetSelectedText() -> std::string;
   auto CopyToClipboard() -> void;
   auto PasteFromClipboard() -> void;

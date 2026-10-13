@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LspClient.hpp"
+#include "RemoteLspBridge.hpp"
 #include "Basics/Box.hpp"
 #include <functional>
 #include <optional>
@@ -37,11 +38,17 @@ struct LspServerConfig
   bool operator==(const LspServerConfig &other) const = default;
 };
 
+struct RemoteClient;
+
 struct LspService
 {
   std::vector<LspLaunch> _launch;
   // One server process per server and project root.
   std::unordered_map<std::string, Box<LspClient>> _clients;
+  // Remote mode: carries each file's process-less client over the remote
+  // connection. After _clients on purpose: destroyed first, since a bridge
+  // still forwards what its client has queued.
+  std::unordered_map<std::string, Box<RemoteLspBridge>> _bridges;
   // File path -> its key in _clients (empty for none) and languageId, so
   // GetClient doesn't walk the folders above a file every time it's asked
   // (every frame).
@@ -51,6 +58,9 @@ struct LspService
     std::string language_id;
   };
   std::unordered_map<std::string, ClientKey> _client_keys;
+
+  RemoteClient *remote_client = nullptr;
+  void SetRemoteClient(RemoteClient *client);
 
   // [editor] format_on_save: for files whose server doesn't set its own.
   bool format_on_save = false;
@@ -68,12 +78,7 @@ struct LspService
   // Whether saving `path` formats it first: its server's format_on_save,
   // else the default. False for files no server serves.
   auto FormatOnSave(const std::string &path) const -> bool;
-  auto Update() -> void
-  {
-    for (auto &pair : _clients) {
-      pair.second->Update();
-    }
-  }
+  auto Update() -> void;
   // Every server's pending requests for `owner` (see LspClient), for an
   // owner going away.
   auto CancelRequests(const void *owner) -> void

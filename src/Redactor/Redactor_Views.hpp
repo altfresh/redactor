@@ -10,6 +10,7 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui);
 struct DockNode;
 void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node);
 void PutTerminalArea(RedactorWindow &window, UiBuilder &ui);
+void PutAccessoryBar(RedactorWindow &window, UiBuilder &ui);
 void PutStatusBar(RedactorWindow &window, UiBuilder &ui);
 void PutCompletions(RedactorWindow &window, UiBuilder &ui);
 void PutContextMenu(RedactorWindow &window, UiBuilder &ui);
