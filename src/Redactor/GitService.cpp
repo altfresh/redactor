@@ -21,10 +21,10 @@ extern char **environ;
 // split or unquoted on the way. Returns true when git exited with status 0;
 // `out`, if given, receives stdout whatever the exit status (`git diff
 // --no-index` exits 1 when the files differ, with the diff on stdout).
-static bool RunGit(std::string_view repo_root, const std::vector<std::string> &args, std::string *out)
+static bool RunGit(std::string_view repo_root, const std::vector<std::string> &args, std::string *out, bool capture_stderr = false)
 {
 #if defined(__EMSCRIPTEN__)
-  (void)repo_root; (void)args; (void)out;
+  (void)repo_root; (void)args; (void)out; (void)capture_stderr;
   return false;
 #else
   std::vector<std::string> full = {"git", "-C", std::string(repo_root)};
@@ -39,7 +39,7 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
   SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, out ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
-  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, (out && capture_stderr) ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
   SDL_Process *proc = SDL_CreateProcessWithProperties(props);
   SDL_DestroyProperties(props);
   if (!proc) return false;
@@ -78,16 +78,23 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
   if (out && pipe2(pipe_fds, O_CLOEXEC) != 0) return false;
 #endif
 
+  setenv("GIT_TERMINAL_PROMPT", "0", 1);
+
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
   posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-  posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
   if (out) {
     posix_spawn_file_actions_adddup2(&actions, pipe_fds[1], STDOUT_FILENO);
+    if (capture_stderr) {
+      posix_spawn_file_actions_adddup2(&actions, pipe_fds[1], STDERR_FILENO);
+    } else {
+      posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    }
     posix_spawn_file_actions_addclose(&actions, pipe_fds[0]);
     posix_spawn_file_actions_addclose(&actions, pipe_fds[1]);
   } else {
     posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
   }
 
   pid_t pid = -1;
@@ -568,6 +575,164 @@ auto GitService::GetFileAtHead(std::string_view repo_root, std::string_view rel_
   return RunGitCmd(repo_root, {"show", spec});
 }
 
+auto GitService::Local::GetAheadBehind(std::string_view repo_root) -> GitAheadBehind
+{
+  GitAheadBehind ab;
+  std::string upstream = RunGitCmd(repo_root, {"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"});
+  while (!upstream.empty() && (upstream.back() == '\n' || upstream.back() == '\r')) {
+    upstream.pop_back();
+  }
+  if (!upstream.empty()) {
+    ab.has_upstream = true;
+    ab.upstream_branch = upstream;
+    std::string counts = RunGitCmd(repo_root, {"rev-list", "--left-right", "--count", "HEAD...@{u}"});
+    std::istringstream iss(counts);
+    iss >> ab.ahead >> ab.behind;
+  }
+  return ab;
+}
+
+auto GitService::GetAheadBehind(std::string_view repo_root) -> GitAheadBehind
+{
+  return Local::GetAheadBehind(repo_root);
+}
+
+auto GitService::Local::GetStashes(std::string_view repo_root) -> std::vector<GitStashEntry>
+{
+  std::vector<GitStashEntry> stashes;
+  std::string raw = RunGitCmd(repo_root, {"stash", "list", "--format=%gd%x09%gs%x09%cr"});
+  std::istringstream stream(raw);
+  std::string line;
+  while (std::getline(stream, line)) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    if (line.empty()) continue;
+    size_t tab1 = line.find('\t');
+    if (tab1 == std::string::npos) continue;
+    size_t tab2 = line.find('\t', tab1 + 1);
+    GitStashEntry entry;
+    entry.index_str = line.substr(0, tab1);
+    if (tab2 != std::string::npos) {
+      entry.message = line.substr(tab1 + 1, tab2 - tab1 - 1);
+      entry.date = line.substr(tab2 + 1);
+    } else {
+      entry.message = line.substr(tab1 + 1);
+    }
+    stashes.push_back(std::move(entry));
+  }
+  return stashes;
+}
+
+auto GitService::GetStashes(std::string_view repo_root) -> std::vector<GitStashEntry>
+{
+  return Local::GetStashes(repo_root);
+}
+
+auto GitService::Local::Stash(std::string_view repo_root, std::string_view message) -> std::pair<bool, std::string>
+{
+  std::vector<std::string> args = {"stash", "push"};
+  if (!message.empty()) {
+    args.push_back("-m");
+    args.push_back(std::string(message));
+  }
+  std::string out;
+  bool ok = RunGit(repo_root, args, &out, true);
+  return {ok, out};
+}
+
+auto GitService::Stash(std::string_view repo_root, std::string_view message) -> std::pair<bool, std::string>
+{
+  return Local::Stash(repo_root, message);
+}
+
+auto GitService::Local::StashPop(std::string_view repo_root, std::string_view stash_ref) -> std::pair<bool, std::string>
+{
+  std::vector<std::string> args = {"stash", "pop"};
+  if (!stash_ref.empty()) {
+    args.push_back(std::string(stash_ref));
+  }
+  std::string out;
+  bool ok = RunGit(repo_root, args, &out, true);
+  return {ok, out};
+}
+
+auto GitService::StashPop(std::string_view repo_root, std::string_view stash_ref) -> std::pair<bool, std::string>
+{
+  return Local::StashPop(repo_root, stash_ref);
+}
+
+auto GitService::Local::StashDrop(std::string_view repo_root, std::string_view stash_ref) -> std::pair<bool, std::string>
+{
+  std::vector<std::string> args = {"stash", "drop"};
+  if (!stash_ref.empty()) {
+    args.push_back(std::string(stash_ref));
+  }
+  std::string out;
+  bool ok = RunGit(repo_root, args, &out, true);
+  return {ok, out};
+}
+
+auto GitService::StashDrop(std::string_view repo_root, std::string_view stash_ref) -> std::pair<bool, std::string>
+{
+  return Local::StashDrop(repo_root, stash_ref);
+}
+
+auto GitService::Local::Fetch(std::string_view repo_root, std::string_view remote) -> std::pair<bool, std::string>
+{
+  std::vector<std::string> args = {"fetch"};
+  if (!remote.empty()) {
+    args.push_back(std::string(remote));
+  }
+  std::string out;
+  bool ok = RunGit(repo_root, args, &out, true);
+  return {ok, out};
+}
+
+auto GitService::Fetch(std::string_view repo_root, std::string_view remote) -> std::pair<bool, std::string>
+{
+  return Local::Fetch(repo_root, remote);
+}
+
+auto GitService::Local::Pull(std::string_view repo_root, std::string_view remote, std::string_view branch) -> std::pair<bool, std::string>
+{
+  std::vector<std::string> args = {"pull"};
+  if (!remote.empty()) {
+    args.push_back(std::string(remote));
+    if (!branch.empty()) {
+      args.push_back(std::string(branch));
+    }
+  }
+  std::string out;
+  bool ok = RunGit(repo_root, args, &out, true);
+  return {ok, out};
+}
+
+auto GitService::Pull(std::string_view repo_root, std::string_view remote, std::string_view branch) -> std::pair<bool, std::string>
+{
+  return Local::Pull(repo_root, remote, branch);
+}
+
+auto GitService::Local::Push(std::string_view repo_root, std::string_view remote, std::string_view branch, bool set_upstream) -> std::pair<bool, std::string>
+{
+  std::vector<std::string> args = {"push"};
+  if (set_upstream) {
+    args.push_back("-u");
+  }
+  if (!remote.empty()) {
+    args.push_back(std::string(remote));
+    if (!branch.empty()) {
+      args.push_back(std::string(branch));
+    }
+  }
+  std::string out;
+  bool ok = RunGit(repo_root, args, &out, true);
+  return {ok, out};
+}
+
+auto GitService::Push(std::string_view repo_root, std::string_view remote, std::string_view branch, bool set_upstream) -> std::pair<bool, std::string>
+{
+  return Local::Push(repo_root, remote, branch, set_upstream);
+}
+
 auto GitService::GetRepoInfo(std::string_view repo_root, std::string_view ref) -> GitRepoInfo
 {
   GitRepoInfo info;
@@ -576,5 +741,8 @@ auto GitService::GetRepoInfo(std::string_view repo_root, std::string_view ref) -
   info.branches = GetBranches(repo_root, info.current_branch);
   info.status_files = GetStatus(repo_root);
   info.recent_commits = GetCommits(repo_root, 15, ref);
+  info.ahead_behind = GetAheadBehind(repo_root);
+  info.stashes = GetStashes(repo_root);
   return info;
 }
+

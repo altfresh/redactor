@@ -594,3 +594,230 @@ void test_git_conflict_status_diff3()
   fs::remove_all(repo);
 }
 REGISTER_TEST(test_git_conflict_status_diff3);
+
+void test_git_stash()
+{
+  namespace fs = std::filesystem;
+  fs::path repo = fs::temp_directory_path() / "redactor_git_test_stash";
+  fs::remove_all(repo);
+  fs::create_directories(repo);
+
+#ifdef _WIN32
+  const char *discard_output = " >nul 2>&1";
+#else
+  const char *discard_output = " >/dev/null 2>&1";
+#endif
+
+  auto sh = [&](const std::string &args) {
+    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
+    assert(rc == 0);
+  };
+  auto write = [&](const std::string &rel, const std::string &content) {
+    std::ofstream(repo / rel, std::ios::binary) << content;
+  };
+  auto read = [&](const std::string &rel) {
+    std::ifstream in(repo / rel, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+
+  sh("init -q -b main");
+  sh("config user.email test@example.com");
+  sh("config user.name Test");
+  sh("config commit.gpgsign false");
+
+  std::string root = repo.string();
+
+  write("hello.txt", "initial\n");
+  sh("add hello.txt");
+  sh("commit -q -m init");
+
+  auto stashes = GitService::GetStashes(root);
+  assert(stashes.empty());
+
+  // Modify file and stash
+  write("hello.txt", "modified\n");
+  auto [stash_ok, stash_out] = GitService::Stash(root, "my WIP stash");
+  assert(stash_ok);
+  assert(read("hello.txt") == "initial\n");
+
+  stashes = GitService::GetStashes(root);
+  assert(stashes.size() == 1);
+  assert(stashes[0].index_str == "stash@{0}");
+  assert(stashes[0].message.find("my WIP stash") != std::string::npos);
+
+  // Stash another change
+  write("hello.txt", "second mod\n");
+  auto [stash_ok2, stash_out2] = GitService::Stash(root, "second stash");
+  assert(stash_ok2);
+
+  stashes = GitService::GetStashes(root);
+  assert(stashes.size() == 2);
+
+  // Pop latest stash
+  auto [pop_ok, pop_out] = GitService::StashPop(root, "");
+  assert(pop_ok);
+  assert(read("hello.txt") == "second mod\n");
+
+  stashes = GitService::GetStashes(root);
+  assert(stashes.size() == 1);
+  assert(stashes[0].message.find("my WIP stash") != std::string::npos);
+
+  // Drop remaining stash
+  auto [drop_ok, drop_out] = GitService::StashDrop(root, "stash@{0}");
+  assert(drop_ok);
+
+  stashes = GitService::GetStashes(root);
+  assert(stashes.empty());
+
+  fs::remove_all(repo);
+}
+REGISTER_TEST(test_git_stash);
+
+void test_git_ahead_behind_and_sync()
+{
+  namespace fs = std::filesystem;
+  fs::path remote = fs::temp_directory_path() / "redactor_git_test_remote.git";
+  fs::path local1 = fs::temp_directory_path() / "redactor_git_test_local1";
+  fs::path local2 = fs::temp_directory_path() / "redactor_git_test_local2";
+
+  fs::remove_all(remote);
+  fs::remove_all(local1);
+  fs::remove_all(local2);
+
+  fs::create_directories(remote);
+  fs::create_directories(local1);
+
+#ifdef _WIN32
+  const char *discard_output = " >nul 2>&1";
+#else
+  const char *discard_output = " >/dev/null 2>&1";
+#endif
+
+  auto sh_cmd = [&](const std::string &cmd) {
+    int rc = std::system((cmd + discard_output).c_str());
+    assert(rc == 0);
+  };
+
+  sh_cmd("git -C \"" + remote.string() + "\" init -q --bare -b main");
+  sh_cmd("git -C \"" + local1.string() + "\" init -q -b main");
+  sh_cmd("git -C \"" + local1.string() + "\" config user.email test@example.com");
+  sh_cmd("git -C \"" + local1.string() + "\" config user.name Test");
+  sh_cmd("git -C \"" + local1.string() + "\" config commit.gpgsign false");
+
+  auto write1 = [&](const std::string &rel, const std::string &content) {
+    std::ofstream(local1 / rel, std::ios::binary) << content;
+  };
+
+  write1("f.txt", "v1\n");
+  sh_cmd("git -C \"" + local1.string() + "\" add f.txt");
+  sh_cmd("git -C \"" + local1.string() + "\" commit -q -m v1");
+
+  // Before upstream is set: no upstream
+  auto ab = GitService::GetAheadBehind(local1.string());
+  assert(!ab.has_upstream);
+  assert(ab.ahead == 0);
+  assert(ab.behind == 0);
+
+  // Add remote and set upstream
+  sh_cmd("git -C \"" + local1.string() + "\" remote add origin \"" + remote.string() + "\"");
+  sh_cmd("git -C \"" + local1.string() + "\" push -q -u origin main");
+
+  ab = GitService::GetAheadBehind(local1.string());
+  assert(ab.has_upstream);
+  assert(ab.ahead == 0);
+  assert(ab.behind == 0);
+  assert(ab.upstream_branch.find("origin/main") != std::string::npos);
+
+  // Commit locally in local1: ahead = 1
+  write1("f.txt", "v2\n");
+  sh_cmd("git -C \"" + local1.string() + "\" add f.txt");
+  sh_cmd("git -C \"" + local1.string() + "\" commit -q -m v2");
+
+  ab = GitService::GetAheadBehind(local1.string());
+  assert(ab.has_upstream);
+  assert(ab.ahead == 1);
+  assert(ab.behind == 0);
+
+  // Push to remote
+  auto [push_ok, push_out] = GitService::Push(local1.string());
+  assert(push_ok);
+
+  ab = GitService::GetAheadBehind(local1.string());
+  assert(ab.has_upstream);
+  assert(ab.ahead == 0);
+  assert(ab.behind == 0);
+
+  // Clone to local2
+  sh_cmd("git clone -q -b main \"" + remote.string() + "\" \"" + local2.string() + "\"");
+  sh_cmd("git -C \"" + local2.string() + "\" config user.email test@example.com");
+  sh_cmd("git -C \"" + local2.string() + "\" config user.name Test");
+  sh_cmd("git -C \"" + local2.string() + "\" config commit.gpgsign false");
+
+  auto ab2 = GitService::GetAheadBehind(local2.string());
+  assert(ab2.has_upstream);
+  assert(ab2.ahead == 0);
+  assert(ab2.behind == 0);
+
+  // In local1, make 2 more commits and push
+  write1("f.txt", "v3\n");
+  sh_cmd("git -C \"" + local1.string() + "\" add f.txt");
+  sh_cmd("git -C \"" + local1.string() + "\" commit -q -m v3");
+
+  write1("f.txt", "v4\n");
+  sh_cmd("git -C \"" + local1.string() + "\" add f.txt");
+  sh_cmd("git -C \"" + local1.string() + "\" commit -q -m v4");
+
+  auto [push_ok2, push_out2] = GitService::Push(local1.string());
+  assert(push_ok2);
+
+  // local2 before fetch still thinks behind is 0
+  ab2 = GitService::GetAheadBehind(local2.string());
+  assert(ab2.behind == 0);
+
+  // Fetch in local2
+  auto [fetch_ok, fetch_out] = GitService::Fetch(local2.string());
+  assert(fetch_ok);
+
+  ab2 = GitService::GetAheadBehind(local2.string());
+  assert(ab2.has_upstream);
+  assert(ab2.ahead == 0);
+  assert(ab2.behind == 2);
+
+  // Pull in local2
+  auto [pull_ok, pull_out] = GitService::Pull(local2.string());
+  assert(pull_ok);
+
+  ab2 = GitService::GetAheadBehind(local2.string());
+  assert(ab2.has_upstream);
+  assert(ab2.ahead == 0);
+  assert(ab2.behind == 0);
+
+  // Test both ahead and behind simultaneously
+  auto write2 = [&](const std::string &rel, const std::string &content) {
+    std::ofstream(local2 / rel, std::ios::binary) << content;
+  };
+
+  write2("local2_only.txt", "hello\n");
+  sh_cmd("git -C \"" + local2.string() + "\" add local2_only.txt");
+  sh_cmd("git -C \"" + local2.string() + "\" commit -q -m local2_commit");
+
+  write1("local1_only.txt", "world\n");
+  sh_cmd("git -C \"" + local1.string() + "\" add local1_only.txt");
+  sh_cmd("git -C \"" + local1.string() + "\" commit -q -m local1_commit");
+  auto [push_ok3, push_out3] = GitService::Push(local1.string());
+  assert(push_ok3);
+
+  // Fetch in local2: should now be ahead 1 (local2_commit) and behind 1 (local1_commit)
+  auto [fetch_ok2, fetch_out2] = GitService::Fetch(local2.string());
+  assert(fetch_ok2);
+
+  ab2 = GitService::GetAheadBehind(local2.string());
+  assert(ab2.has_upstream);
+  assert(ab2.ahead == 1);
+  assert(ab2.behind == 1);
+
+  fs::remove_all(remote);
+  fs::remove_all(local1);
+  fs::remove_all(local2);
+}
+REGISTER_TEST(test_git_ahead_behind_and_sync);
