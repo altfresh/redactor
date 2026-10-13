@@ -1,3 +1,6 @@
+#include "Basics/FS.hpp"
+#include <fstream>
+#include <filesystem>
 #include "test_common.hpp"
 #include "Acp/AcpClient.hpp"
 #include "cJSON.h"
@@ -291,6 +294,49 @@ void test_acp_client_auth_failure()
   assert(client.status.find("Authentication required") != std::string::npos);
   assert(client.status.find("Run `agent login`") != std::string::npos);
   assert(!client.SendPrompt("hi"));
+}
+
+void test_acp_client_rewind()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor_acp_rewind";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  std::string kept = (dir / "kept.txt").string(), made = (dir / "made.txt").string();
+  { std::ofstream(kept) << "one"; }
+
+  AcpClient client({}, dir.string());
+  std::vector<std::string> changed;
+  client.delegates.fileChanged = [&](const std::string &path) { changed.push_back(path); };
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+
+  assert(client.SendPrompt("edit"));
+  _AcpFree(sent = _AcpDrainSent(client));
+  int prompt_id = 3;
+  // The agent announces its edits (before touching the files), then does them.
+  for (const std::string &path : {kept, made}) {
+    _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+      "sessionUpdate":"tool_call","toolCallId":")" + path + R"(","kind":"edit","status":"in_progress",
+      "locations":[{"path":")" + path + R"("}]}}})");
+  }
+  { std::ofstream(kept) << "two"; }
+  { std::ofstream(made) << "new"; }
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(prompt_id) + ",\"result\":{\"stopReason\":\"end_turn\"}}");
+  assert(client.state == AcpState::READY);
+  assert(client.checkpoints.size() == 1 && client.checkpoints[0].files.size() == 2);
+  assert(client.CheckpointForEntry(0) == &client.checkpoints[0]);
+
+  assert(client.Rewind(0) == 2);
+  assert(FS::ReadRawFileString(kept).value() == "one");
+  assert(!fs::exists(made));
+  assert(client.checkpoints.empty() && changed.size() == 2);
+  assert(client.context_notes.size() == 1);
+  assert(client.Rewind(0) == -1);
+  fs::remove_all(dir);
 }
 
 void test_acp_client_older_models_api()
@@ -739,4 +785,5 @@ REGISTER_TEST(test_acp_apply_diffs);
 REGISTER_TEST(test_acp_client_edit_review);
 REGISTER_TEST(test_acp_client_auth_failure);
 REGISTER_TEST(test_acp_client_older_models_api);
+REGISTER_TEST(test_acp_client_rewind);
 REGISTER_TEST(test_acp_client_older_modes_api);

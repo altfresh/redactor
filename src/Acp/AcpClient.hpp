@@ -169,6 +169,23 @@ struct AcpUsage
   auto Any() const -> bool { return context_used || input_tokens || output_tokens || !currency.empty(); }
 };
 
+// A file as it was before the agent first touched it in a turn.
+struct AcpFileSnapshot
+{
+  std::string path;
+  bool existed = true; // false: the agent created it, so rewinding deletes it
+  std::string content;
+};
+
+// What a prompt is about to change: the files its edit tool calls touched, as
+// they were before. Rewinding to it restores them. Files changed by shell
+// commands aren't tracked (the agent doesn't say which).
+struct AcpCheckpoint
+{
+  size_t entry = 0; // index of the prompt's USER entry
+  std::vector<AcpFileSnapshot> files;
+};
+
 struct AcpClientDelegates
 {
   // fs/read_text_file: the open editor's text when there is one, so the agent
@@ -216,6 +233,8 @@ struct AcpClient
   std::vector<AcpPermissionRequest> permissions;
   std::vector<AcpSlashCommand> commands;
   AcpUsage usage;
+  // One per prompt sent in this session (not for replayed history), oldest first.
+  std::vector<AcpCheckpoint> checkpoints;
 
   // Typed before the session was ready; sent as soon as it is.
   std::string queued_prompt;
@@ -274,6 +293,11 @@ struct AcpClient
   // Asks for this folder's earlier sessions (into `sessions`); `more`: the
   // next page (if there is one), added to the end.
   auto ListSessions(bool more = false) -> void;
+  // Puts the files back as they were before the prompt `checkpoints[index]`
+  // and forgets it and the later ones; the agent is told with the next prompt.
+  // Only between turns. Returns the number of files restored, -1 if not now.
+  auto Rewind(size_t index) -> int;
+  auto CheckpointForEntry(size_t entry) const -> const AcpCheckpoint *;
   // Switches to an earlier session; only between turns. False if not now.
   auto LoadSession(const std::string &id) -> bool;
 
@@ -289,6 +313,7 @@ struct AcpClient
 
 private:
   auto AddNotice(std::string text) -> void;
+  auto SnapshotToolPaths(const AcpToolCall &call) -> void;
   auto AppendChunk(AcpEntryKind kind, const std::string &text, const std::string &message_id) -> void;
 
   // What LoadSession replaced, put back if the load fails.

@@ -5,6 +5,8 @@
 #include "cJSON.h"
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
+#include "Basics/FS.hpp"
 
 static Doctor::LogContext _ACPAt()
 {
@@ -473,6 +475,8 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
       }
     }
 
+    if (call->status != "completed" && call->status != "failed") this->SnapshotToolPaths(*call);
+
     bool finished = call->status == "completed" || call->status == "failed";
     bool was_finished = old_status == "completed" || old_status == "failed";
     if (finished && !was_finished) {
@@ -669,6 +673,7 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
     for (const auto &attachment : attachments) entry.text += " " + attachment.Label(this->cwd);
   }
   this->entries.push_back(std::move(entry));
+  this->checkpoints.push_back({this->entries.size() - 1, {}});
   this->plan.clear();
 
   JsonWriter writer;
@@ -931,6 +936,84 @@ auto AcpClient::ListSessions(bool more) -> void
   this->revision++;
 }
 
+// Bigger files aren't kept (a rewind would leave them as they are).
+static constexpr size_t CHECKPOINT_MAX_FILE = 8 << 20;
+
+auto AcpClient::SnapshotToolPaths(const AcpToolCall &call) -> void
+{
+  if (this->state != AcpState::PROMPTING || this->checkpoints.empty()) return;
+  if (call.kind != "edit" && call.kind != "delete" && call.kind != "move") return;
+  std::vector<std::string> paths;
+  for (const auto &diff : call.diffs) paths.push_back(diff.path);
+  for (const auto &location : call.locations) paths.push_back(location.path);
+  AcpCheckpoint &checkpoint = this->checkpoints.back();
+  for (const auto &path : paths) {
+    if (path.empty()) continue;
+    bool seen = false;
+    for (const auto &file : checkpoint.files) seen = seen || file.path == path;
+    if (seen) continue;
+    AcpFileSnapshot snapshot;
+    snapshot.path = path;
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+      snapshot.existed = false;
+    } else {
+      auto size = std::filesystem::file_size(path, ec);
+      if (ec || size > CHECKPOINT_MAX_FILE) continue;
+      auto data = FS::ReadRawFileString(path);
+      if (!data) continue;
+      snapshot.content = std::move(*data);
+    }
+    checkpoint.files.push_back(std::move(snapshot));
+  }
+}
+
+auto AcpClient::CheckpointForEntry(size_t entry) const -> const AcpCheckpoint *
+{
+  for (const auto &checkpoint : this->checkpoints) {
+    if (checkpoint.entry == entry) return &checkpoint;
+  }
+  return nullptr;
+}
+
+auto AcpClient::Rewind(size_t index) -> int
+{
+  if (this->state != AcpState::READY || index >= this->checkpoints.size()) return -1;
+  int restored = 0;
+  std::vector<std::string> names;
+  // Latest first, so each file ends up as the earliest snapshot had it.
+  for (size_t i = this->checkpoints.size(); i-- > index;) {
+    for (const auto &file : this->checkpoints[i].files) {
+      std::error_code ec;
+      bool ok;
+      if (file.existed) {
+        std::filesystem::create_directories(std::filesystem::path(file.path).parent_path(), ec);
+        ok = FS::WriteRawFile(file.path, {(const U8 *)file.content.data(), file.content.size()});
+      } else {
+        std::filesystem::remove(file.path, ec);
+        ok = !ec;
+      }
+      if (!ok) {
+        this->AddNotice("Couldn't restore " + file.path);
+        continue;
+      }
+      restored++;
+      if (std::find(names.begin(), names.end(), file.path) == names.end()) names.push_back(file.path);
+      if (this->delegates.fileChanged) this->delegates.fileChanged(file.path);
+    }
+  }
+  std::string note = "The user rewound the project's files to before an earlier prompt";
+  if (!names.empty()) {
+    note += "; restored:";
+    for (const auto &name : names) note += " " + name;
+  }
+  note += ". Your edits since then are undone on disk.";
+  this->context_notes.push_back(std::move(note));
+  this->checkpoints.resize(index);
+  this->AddNotice("Rewound " + std::to_string(names.size()) + " file(s) to before that prompt.");
+  return restored;
+}
+
 auto AcpClient::LoadSession(const std::string &id) -> bool
 {
   if (!this->can_load_sessions || this->state != AcpState::READY || id.empty() || id == this->session_id) {
@@ -938,6 +1021,7 @@ auto AcpClient::LoadSession(const std::string &id) -> bool
   }
   this->before_load = {this->session_id, std::move(this->entries), this->config_options, std::move(this->usage)};
   this->usage = {};
+  this->checkpoints.clear();
   this->entries.clear();
   this->plan.clear();
   this->edit_overrides.clear();

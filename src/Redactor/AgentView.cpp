@@ -1504,18 +1504,29 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-100, hint, width), AGENT_DIM);
     }
 
+    size_t rewind_to = (size_t)-1; // applied after the loop: it adds a notice to the entries being drawn
     for (size_t i = 0; i < agent.entries.size(); i++) {
       const AcpEntry &entry = agent.entries[i];
       if (i > 0) ui.InsertGap(0, 8);
       switch (entry.kind) {
-      case AcpEntryKind::USER:
+      case AcpEntryKind::USER: {
         ui.BeginColumn();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
           ui.SetPadding(8, 6);
           ui.SetColor(AGENT_USER_BG);
           _AgentPutLines(ui, _AgentLines(*this, ui, i * 8, entry.text, width - 16), AGENT_TEXT);
+          // Restore the files this prompt's edits changed (and those after it).
+          const AcpCheckpoint *checkpoint = agent.CheckpointForEntry(i);
+          if (checkpoint && !checkpoint->files.empty() && agent.state == AcpState::READY) {
+            ui.InsertGap(0, 4);
+            if (_AgentButton(ui, TempStringBuf::Fmt("Rewind files (%zu)", checkpoint->files.size()).data,
+                             TempStringBuf::Fmt("agent_rewind_%zu", i).data, AGENT_DIM)) {
+              rewind_to = (size_t)(checkpoint - agent.checkpoints.data());
+            }
+          }
         ui.End();
         break;
+      }
       case AcpEntryKind::AGENT:
         _AgentPutMarkdown(*this, window, ui, agent, i * 8, entry.text, width, AGENT_TEXT, (size_t)-1, true);
         break;
@@ -1542,6 +1553,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         break;
       }
     }
+    if (rewind_to != (size_t)-1) agent.Rewind(rewind_to);
 
     if (!agent.queued_prompt.empty()) {
       ui.InsertGap(0, 8);
