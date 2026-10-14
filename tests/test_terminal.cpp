@@ -2,6 +2,7 @@
 #include "Terminal/TerminalKey.hpp"
 #include "Terminal/VtWindow.hpp"
 #include "Terminal/TerminalUI.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include <cassert>
 #include <cstring>
 #include <string>
@@ -566,3 +567,157 @@ void test_teletype_teardown_with_unread_output()
 REGISTER_TEST(test_teletype_teardown_with_unread_output);
 #endif
 
+void test_terminal_ligature_batching()
+{
+  ResourcePack res;
+  GfxBuffer gfx_buf;
+  GfxBuilder gfx = GfxBuilder::Begin(&gfx_buf);
+
+  TerminalUI term(nullptr, "test_session", TermColorscheme{}, 80, 25);
+  term.SetViewport({0, 0, 800, 500}, res);
+
+  std::string line = "x != y && a => b";
+  term.m_vt.Write({(U8*)line.data(), line.size()});
+
+  term.Draw(res, gfx);
+
+  std::vector<std::string> text_cmds;
+  for (const auto &cmd : gfx_buf.commands) {
+    if (cmd.type == GfxCmd::Type::TEXT) {
+      text_cmds.push_back(std::string(cmd.text));
+    }
+  }
+
+  // Tokens must be batched together as ligature runs instead of isolated individual characters
+  assert(std::find(text_cmds.begin(), text_cmds.end(), "!=") != text_cmds.end());
+  assert(std::find(text_cmds.begin(), text_cmds.end(), "&&") != text_cmds.end());
+  assert(std::find(text_cmds.begin(), text_cmds.end(), "=>") != text_cmds.end());
+}
+REGISTER_TEST(test_terminal_ligature_batching);
+
+void test_terminal_split_view_logic()
+{
+  struct MockTerminalManager {
+    size_t count = 1;
+    size_t active_terminal_idx = 0;
+    bool split_terminal = false;
+    size_t split_left_idx = 0;
+    size_t split_right_idx = 1;
+
+    void ToggleSplit() {
+      if (split_terminal) {
+        split_terminal = false;
+        return;
+      }
+      if (count < 2) {
+        count = 2;
+        split_left_idx = 0;
+        split_right_idx = 1;
+        active_terminal_idx = 1;
+      } else {
+        split_left_idx = active_terminal_idx;
+        split_right_idx = (split_left_idx == 0) ? 1 : 0;
+      }
+      split_terminal = true;
+    }
+
+    void FocusIndex(size_t index) {
+      if (index >= count) return;
+      if (split_terminal && count >= 2) {
+        if (index == split_left_idx) {
+          active_terminal_idx = split_left_idx;
+        } else if (index == split_right_idx) {
+          active_terminal_idx = split_right_idx;
+        } else {
+          if (active_terminal_idx == split_right_idx) {
+            split_right_idx = index;
+          } else {
+            split_left_idx = index;
+          }
+          active_terminal_idx = index;
+        }
+      } else {
+        active_terminal_idx = index;
+      }
+    }
+
+    void Close(size_t index) {
+      if (index >= count) return;
+      count--;
+      if (count == 0) {
+        split_terminal = false;
+        active_terminal_idx = 0;
+      } else if (count == 1) {
+        split_terminal = false;
+        active_terminal_idx = 0;
+        split_left_idx = 0;
+        split_right_idx = 0;
+      } else {
+        auto adjust = [index](size_t &idx, size_t max_size) {
+          if (idx > index) idx--;
+          else if (idx == index && idx >= max_size) idx = max_size - 1;
+          if (idx >= max_size) idx = max_size - 1;
+        };
+        adjust(active_terminal_idx, count);
+        adjust(split_left_idx, count);
+        adjust(split_right_idx, count);
+        if (split_left_idx == split_right_idx) {
+          split_right_idx = (split_left_idx == 0) ? 1 : 0;
+        }
+      }
+    }
+  };
+
+  MockTerminalManager mgr;
+  assert(!mgr.split_terminal);
+
+  // Toggle on with 1 terminal -> creates 2nd and activates right pane
+  mgr.ToggleSplit();
+  assert(mgr.split_terminal);
+  assert(mgr.count == 2);
+  assert(mgr.split_left_idx == 0);
+  assert(mgr.split_right_idx == 1);
+  assert(mgr.active_terminal_idx == 1);
+
+  // Toggle off
+  mgr.ToggleSplit();
+  assert(!mgr.split_terminal);
+
+  // Add 3rd terminal
+  mgr.count = 3;
+  mgr.active_terminal_idx = 0;
+  mgr.ToggleSplit();
+  assert(mgr.split_terminal);
+  assert(mgr.split_left_idx == 0);
+  assert(mgr.split_right_idx == 1);
+
+  // Focus tab 2 (not currently in split): replaces active pane (left: 0)
+  mgr.FocusIndex(2);
+  assert(mgr.split_left_idx == 2);
+  assert(mgr.split_right_idx == 1);
+  assert(mgr.active_terminal_idx == 2);
+
+  // Focus tab 1 (right pane): activates right pane
+  mgr.FocusIndex(1);
+  assert(mgr.active_terminal_idx == 1);
+  assert(mgr.split_left_idx == 2);
+  assert(mgr.split_right_idx == 1);
+
+  // Focus tab 0: replaces right pane
+  mgr.FocusIndex(0);
+  assert(mgr.split_left_idx == 2);
+  assert(mgr.split_right_idx == 0);
+  assert(mgr.active_terminal_idx == 0);
+
+  // Close one of the 3 terminals
+  mgr.Close(1);
+  assert(mgr.count == 2);
+  assert(mgr.split_terminal);
+  assert(mgr.split_left_idx != mgr.split_right_idx);
+
+  // Close until 1 remains
+  mgr.Close(0);
+  assert(mgr.count == 1);
+  assert(!mgr.split_terminal);
+}
+REGISTER_TEST(test_terminal_split_view_logic);

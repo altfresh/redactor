@@ -1641,6 +1641,9 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
         for (size_t i = 0; i < window.terminals.size(); i++) {
           auto &term = window.terminals[i];
           bool is_active = (i == window.active_terminal_idx);
+          bool is_split_other = (window.split_terminal && window.terminals.size() >= 2 &&
+                                 ((window.active_terminal_idx == window.split_left_idx && i == window.split_right_idx) ||
+                                  (window.active_terminal_idx == window.split_right_idx && i == window.split_left_idx)));
           std::string title = !term->m_vt.title.empty() ? term->m_vt.title : term->title;
 
           ui.BeginRow();
@@ -1654,6 +1657,9 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
             if (is_active) {
               ui.SetColor(0x2D2D2DFF);
               ui.SetBorder(0, 0, 0x007ACCFF, 0);
+            } else if (is_split_other) {
+              ui.SetColor(0x252528FF);
+              ui.SetBorder(0, 0, 0x666666FF, 0);
             } else if (ui.IsHovered()) {
               ui.SetColor(0x252526FF);
             }
@@ -1676,9 +1682,7 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
             }
 
             if (ui.IsClicked()) {
-              window.active_terminal_idx = i;
-              window.terminal_ui = window.terminals[i].get();
-              window.terminal_ui->is_focused = true;
+              window.FocusTerminalIndex(i);
               dragged = (int)i;
             }
           ui.End();
@@ -1717,6 +1721,19 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
         ui.End();
 
+        ui.BeginRow();
+          ui.SetID("term_split_btn");
+          ui.SetPointerCursor();
+          ui.SetPadding(6, 4);
+          ui.SetAlign(0.5f, 0.5f);
+          if (window.split_terminal) ui.SetColor(0x007ACC66);
+          else if (ui.IsHovered()) ui.SetColor(0x333333FF);
+          ui.MediaText("font.ui", "||", window.split_terminal ? 0xFFFFFFFF : 0xAAAAAAFF);
+          if (ui.IsClicked()) {
+            window.ToggleSplitTerminal();
+          }
+        ui.End();
+
         if (PutIconButton(ui, "img.icons.expand", 18, "term_zoom_in", false, "Zoom In")) {
           window.terminal_font_scale = Math::Clamp(window.terminal_font_scale + 0.1f, 0.25f, 4.0f);
         }
@@ -1752,10 +1769,28 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
       ui.BeginRow();
         ui.SetPadding(6, 6);
         ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-        ui.BeginRow();
-          ui.SetID("term");
-          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-        ui.End();
+        if (!window.split_terminal || window.terminals.size() < 2) {
+          ui.BeginRow();
+            ui.SetID("term");
+            ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+          ui.End();
+        } else {
+          // Left pane
+          ui.BeginRow();
+            ui.SetID("term");
+            ui.SetDims(ui.DimProp(0.5f), ui.DimProp(1.0f));
+          ui.End();
+          // Split divider
+          ui.BeginRow();
+            ui.SetDims(ui.DimPx(2), ui.DimProp(1.0f));
+            ui.SetColor(0x333333FF);
+          ui.End();
+          // Right pane
+          ui.BeginRow();
+            ui.SetID("term_split");
+            ui.SetDims(ui.DimProp(0.5f), ui.DimProp(1.0f));
+          ui.End();
+        }
       ui.End();
     ui.End();
   }

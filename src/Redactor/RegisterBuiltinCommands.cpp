@@ -258,6 +258,18 @@ void RegisterBuiltinCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "workbench.action.splitTerminal",
+    .title = "Terminal: Split View (Side by Side)",
+    .category = "Terminal",
+    .default_shortcut = "Ctrl+Shift+5",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->ToggleSplitTerminal();
+      return true;
+    },
+    .in_terminal = true,
+  });
+
+  reg.Register({
     .id = "workbench.action.toggleFuzzySwitcher",
     .title = "Switch File (Fuzzy Finder)",
     .category = "Navigation",

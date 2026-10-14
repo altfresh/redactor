@@ -101,6 +101,9 @@ struct RedactorWindow
   TerminalUI *terminal_ui = nullptr;
   std::vector<Box<TerminalUI>> terminals;
   size_t active_terminal_idx = 0;
+  bool split_terminal = false;
+  size_t split_left_idx = 0;
+  size_t split_right_idx = 1;
 
   // File operations
   MsgQue open_file_que;
@@ -464,13 +467,17 @@ struct RedactorWindow
 
   // Terminal management
   TerminalUI* GetActiveTerminal();
+  TerminalUI* GetLeftTerminal();
+  TerminalUI* GetRightTerminal();
   // A new terminal tab, in `cwd` (empty: the project folder).
   TerminalUI* CreateTerminal(const std::string &cwd = "");
   // Shows the terminal panel and gives `term` the keyboard: the editor and
   // every text field let go, as on a click in the terminal.
   void FocusTerminal(TerminalUI *term);
+  void FocusTerminalIndex(size_t index);
   void CloseTerminal(size_t index);
   void MoveTerminal(size_t from, size_t to);
+  void ToggleSplitTerminal();
 
   // File picker
   void OpenFilePicker(FilePickerMode mode, std::string initial_dir = "");

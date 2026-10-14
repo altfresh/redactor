@@ -635,6 +635,22 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       }
     }
 
+    std::string run_text;
+    I64 run_start_x = -1;
+    I64 run_cols = 0;
+    Rgba run_color = 0;
+
+    auto FlushRun = [&]() {
+      if (run_start_x >= 0 && !run_text.empty()) {
+        Rect r_run = {run_start_x * chr_dims.x + m_viewport.x, y * chr_dims.y + m_viewport.y,
+                      (F32)run_cols * chr_dims.x, chr_dims.y};
+        gfx.AddText(font_id, run_text, run_color, r_run);
+        run_text.clear();
+        run_start_x = -1;
+        run_cols = 0;
+      }
+    };
+
     for (I64 x=0; x<tty_size.x; x++) {
       VtWindow::Cell cell = {};
       if (logical_y < 0) {
@@ -652,25 +668,21 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
       }
 
       Rect r = {x*chr_dims.x+m_viewport.x, y*chr_dims.y+m_viewport.y, chr_dims.x, chr_dims.y};
-      Rect r_text = r;
-      char buf[5] = {};
       bool is_continuation = (cell.rune == 0);
-      if (!is_continuation) {
-        _EncodeUtf8(cell.rune ? cell.rune : ' ', buf);
-        if (x + 1 < tty_size.x) {
-          VtWindow::Cell next_cell = {};
-          if (logical_y < 0) {
-            int sb_idx = m_vt.scrollback.size() + logical_y;
-            if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
-              if (x + 1 < (I64)m_vt.scrollback[sb_idx].size()) next_cell = m_vt.scrollback[sb_idx][x + 1];
-            }
-          } else {
-            I64 next_idx = (x + 1) + logical_y * tty_size.x;
-            if (next_idx >= 0 && next_idx < (I64)m_vt.screen.size()) next_cell = m_vt.screen[next_idx];
+      bool is_wide = false;
+      if (!is_continuation && x + 1 < tty_size.x) {
+        VtWindow::Cell next_cell = {};
+        if (logical_y < 0) {
+          int sb_idx = m_vt.scrollback.size() + logical_y;
+          if (sb_idx >= 0 && sb_idx < (int)m_vt.scrollback.size()) {
+            if (x + 1 < (I64)m_vt.scrollback[sb_idx].size()) next_cell = m_vt.scrollback[sb_idx][x + 1];
           }
-          if (next_cell.rune == 0 && cell.rune != 0 && cell.rune != ' ') {
-            r_text.w = chr_dims.x * 2.0f;
-          }
+        } else {
+          I64 next_idx = (x + 1) + logical_y * tty_size.x;
+          if (next_idx >= 0 && next_idx < (I64)m_vt.screen.size()) next_cell = m_vt.screen[next_idx];
+        }
+        if (next_cell.rune == 0 && cell.rune != 0 && cell.rune != ' ') {
+          is_wide = true;
         }
       }
 
@@ -692,19 +704,20 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         }
       }
 
+      Rgba text_color = colorscheme.Get(cell.fg);
+
       bool is_cursor_cell = (x == m_vt.cursor.x && logical_y == m_vt.cursor.y);
       if (is_cursor_cell && (m_vt.show_cursor || is_focused)) {
         if (m_vt.show_cursor) {
           switch (m_vt.cursor_style) {
           case VtWindow::CursorStyle::Block:
             gfx.AddRect(colorscheme.default_text, r);
-            if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.background, r_text);
+            text_color = colorscheme.background;
             break;
           case VtWindow::CursorStyle::Bar: {
             if (cell.bg.kind != TermColor::Kind::TEXT) {
               gfx.AddRect(colorscheme.Get(cell.bg), r);
             }
-            if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r_text);
             Rect bar = {r.x, r.y, 3.0f, r.h};
             gfx.AddRect(colorscheme.default_text, bar);
             break;
@@ -713,7 +726,6 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
             if (cell.bg.kind != TermColor::Kind::TEXT) {
               gfx.AddRect(colorscheme.Get(cell.bg), r);
             }
-            if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r_text);
             Rect underline = {r.x, r.y + r.h - 2.0f, r.w, 2.0f};
             gfx.AddRect(colorscheme.default_text, underline);
             break;
@@ -725,7 +737,6 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           if (cell.bg.kind != TermColor::Kind::TEXT) {
             gfx.AddRect(colorscheme.Get(cell.bg), r);
           }
-          if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r_text);
           F32 bw = 1.0f;
           gfx.AddRect(colorscheme.default_text, {r.x, r.y, r.w, bw});
           gfx.AddRect(colorscheme.default_text, {r.x, r.y + r.h - bw, r.w, bw});
@@ -764,20 +775,19 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
         if (in_selected_search_match) {
           gfx.AddRect(0xFF8800EE, r);
-          if (!is_continuation) gfx.AddText(font_id, buf, 0x000000FF, r_text);
+          text_color = 0x000000FF;
         } else if (in_search_match) {
           gfx.AddRect(0xAA7700AA, r);
-          if (!is_continuation) gfx.AddText(font_id, buf, 0xFFFFFFFF, r_text);
+          text_color = 0xFFFFFFFF;
         } else if (selected) {
           gfx.AddRect(colorscheme.default_text, r);
-          if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.background, r_text);
+          text_color = colorscheme.background;
         } else {
           if (is_url_hovered) {
              gfx.AddRect(Th(0x444444FF), r);
           } else if (cell.bg.kind != TermColor::Kind::TEXT) {
             gfx.AddRect(colorscheme.Get(cell.bg), r);
           }
-          if (!is_continuation) gfx.AddText(font_id, buf, colorscheme.Get(cell.fg), r_text);
           
           if (is_url_hovered) {
              Rect underline = {r.x, r.y + r.h - 1.0f, r.w, 1.0f};
@@ -785,7 +795,34 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
           }
         }
       }
+
+      // Text rendering: batch non-wide, non-space glyphs into runs for HarfBuzz ligature shaping
+      if (is_continuation || cell.rune == 0 || cell.rune == ' ') {
+        FlushRun();
+      } else if (is_wide) {
+        FlushRun();
+        char buf[5] = {};
+        _EncodeUtf8(cell.rune, buf);
+        Rect r_wide = {r.x, r.y, chr_dims.x * 2.0f, chr_dims.y};
+        gfx.AddText(font_id, buf, text_color, r_wide);
+      } else {
+        if (run_start_x >= 0 && run_color == text_color && run_start_x + run_cols == x) {
+          char buf[5] = {};
+          int n = _EncodeUtf8(cell.rune, buf);
+          run_text.append(buf, n);
+          run_cols++;
+        } else {
+          FlushRun();
+          char buf[5] = {};
+          int n = _EncodeUtf8(cell.rune, buf);
+          run_text.append(buf, n);
+          run_start_x = x;
+          run_cols = 1;
+          run_color = text_color;
+        }
+      }
     }
+    FlushRun();
   }
 
   // The scrollbar, over the scrollback: its offset counts lines from the top.
