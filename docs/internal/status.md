@@ -346,8 +346,8 @@ Edit points also pass character columns where tree-sitter expects bytes
 
 ### 3.3 LSP
 
-- Not implemented: `documentSymbol` / `workspace/symbol` (outline, go to
-  symbol -- in progress in #143), inlay hints and semantic tokens (#144).
+- Not implemented: inlay hints and semantic tokens (#144). Symbols are
+  done: the outline sidebar, Go to Symbol in Editor and in Workspace (#143).
 - The Doctor sidebar lists diagnostics as plain text: entries can't be
   clicked to jump to the location and have no severity icons or colors.
 - Formatting exists as a command only; there is no format on save (#141).
@@ -418,7 +418,7 @@ Remaining before a public release:
 |------|--------|
 | Custom keybindings and presets actually applied (§3.1) | Done (#152) |
 | macOS/Windows CI running automatically | Manual only (#149) |
-| Symbol navigation (§3.3) | In progress (#143) |
+| Symbol navigation (§3.3) | Done (#143) |
 | More language servers, or a setting to add them (§2.5) | Done |
 
 ---
