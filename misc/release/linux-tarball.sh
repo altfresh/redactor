@@ -14,13 +14,11 @@ NAME="redactor-linux-x86_64"
 BUILD=/tmp/build
 STAGE="/tmp/$NAME"
 
-# ONNX is off: it would add ~45 MB (runtime + model) for semantic code search,
-# which falls back to hash-based embeddings without it.
 # Makefiles, not Ninja: in a fresh build dir Ninja treats the tree-sitter
 # grammars' committed parser.c as stale and runs the tree-sitter CLI to
 # regenerate it, which isn't installed (or needed).
 cmake -S "$SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-  -DCMAKE_PREFIX_PATH=/opt/sdl -DREDACTOR_ENABLE_ONNX=OFF
+  -DCMAKE_PREFIX_PATH=/opt/sdl
 cmake --build "$BUILD" --target redactor -j"$(nproc)"
 
 rm -rf "$STAGE" && mkdir -p "$STAGE/lib"

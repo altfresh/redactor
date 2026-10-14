@@ -126,52 +126,6 @@ if(NOT EMSCRIPTEN)
   set(USE_WS_TEST OFF CACHE BOOL "" FORCE)
   set(USE_ZLIB OFF CACHE BOOL "" FORCE)
   FetchContent_MakeAvailable(ixwebsocket)
-
-  option(REDACTOR_ENABLE_ONNX "Enable ONNX Runtime for ML embeddings" ON)
-  if(REDACTOR_ENABLE_ONNX)
-    set(ONNX_URL "")
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-      if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
-        set(ONNX_URL "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-linux-x64-1.20.1.tgz")
-      elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-        set(ONNX_URL "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-linux-aarch64-1.20.1.tgz")
-      endif()
-    elseif(APPLE)
-      if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64")
-        set(ONNX_URL "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-osx-arm64-1.20.1.tgz")
-      else()
-        set(ONNX_URL "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-osx-x86_64-1.20.1.tgz")
-      endif()
-    elseif(WIN32)
-      if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
-        set(ONNX_URL "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-win-x64-1.20.1.zip")
-      endif()
-    endif()
-
-    if(ONNX_URL)
-      FetchContent_Declare(
-        onnxruntime_prebuilt
-        URL ${ONNX_URL}
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-        SOURCE_SUBDIR ""
-      )
-      FetchContent_MakeAvailable(onnxruntime_prebuilt)
-
-      if(EXISTS "${onnxruntime_prebuilt_SOURCE_DIR}/include")
-        set(ONNXRUNTIME_INCLUDE_DIR "${onnxruntime_prebuilt_SOURCE_DIR}/include")
-        if(WIN32)
-          set(ONNXRUNTIME_LIB "${onnxruntime_prebuilt_SOURCE_DIR}/lib/onnxruntime.lib")
-        elseif(APPLE)
-          set(ONNXRUNTIME_LIB "${onnxruntime_prebuilt_SOURCE_DIR}/lib/libonnxruntime.dylib")
-        else()
-          set(ONNXRUNTIME_LIB "${onnxruntime_prebuilt_SOURCE_DIR}/lib/libonnxruntime.so")
-        endif()
-        set(ONNXRUNTIME_FOUND TRUE)
-        add_compile_definitions(REDACTOR_HAS_ONNX=1)
-        message(STATUS "ONNX Runtime enabled: ${ONNXRUNTIME_LIB}")
-      endif()
-    endif()
-  endif()
 endif()
 
 # SDL3, SDL3_ttf, SDL3_image: use Emscripten ports or system/vendored packages
@@ -428,9 +382,6 @@ target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
   vendored/lua
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE lua)
-if(ONNXRUNTIME_FOUND)
-  target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
-endif()
 target_compile_options(${PROJECT_NAME} PRIVATE ${REDACTOR_WARNING_FLAGS})
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
@@ -482,10 +433,6 @@ else()
   )
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink
-      "${CMAKE_SOURCE_DIR}/models" "${CMAKE_BINARY_DIR}/models"
-  )
-  execute_process(
-    COMMAND ${CMAKE_COMMAND} -E create_symlink
       "${CMAKE_BINARY_DIR}/compile_commands.json" "${CMAKE_SOURCE_DIR}/compile_commands.json"
   )
   # The default settings; the app saves the user's to their own config folder.
@@ -523,11 +470,6 @@ else()
   else()
     target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m)
   endif()
-endif()
-
-if(ONNXRUNTIME_FOUND)
-  target_link_libraries(${PROJECT_NAME} PRIVATE ${ONNXRUNTIME_LIB})
-  set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY BUILD_RPATH "${onnxruntime_prebuilt_SOURCE_DIR}/lib;$ORIGIN")
 endif()
 
 add_executable(unit_tests
@@ -674,7 +616,6 @@ add_executable(unit_tests
   src/Redactor/ClaudeBridge.cpp
   src/Redactor/RedactorServer.cpp
   src/Redactor/LlmService.cpp
-  src/Redactor/WordPieceTokenizer.cpp
   src/Redactor/EmbeddingEngine.cpp
 )
 target_include_directories(unit_tests PRIVATE src)
@@ -689,9 +630,6 @@ target_include_directories(unit_tests SYSTEM PRIVATE
   vendored/lua
 )
 target_link_libraries(unit_tests PRIVATE lua)
-if(ONNXRUNTIME_FOUND)
-  target_include_directories(unit_tests SYSTEM PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
-endif()
 target_compile_options(unit_tests PRIVATE ${REDACTOR_WARNING_FLAGS})
 if (USE_ASAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)
@@ -720,11 +658,6 @@ elseif(APPLE)
   target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES} m "-framework CoreServices" "-framework CoreFoundation")
 else()
   target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES} m)
-endif()
-
-if(ONNXRUNTIME_FOUND)
-  target_link_libraries(unit_tests PRIVATE ${ONNXRUNTIME_LIB})
-  set_property(TARGET unit_tests APPEND PROPERTY BUILD_RPATH "${onnxruntime_prebuilt_SOURCE_DIR}/lib;$ORIGIN")
 endif()
 
 add_custom_target(run_tests

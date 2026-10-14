@@ -29,8 +29,7 @@ client, an integrated terminal emulator, git integration, and plugins written
 in Umka (or compiled to WebAssembly).
 
 **Tech stack**: C++20, CMake 3.30+, SDL3/SDL3_ttf/SDL3_image, Tree-sitter,
-Umka, wasm3, cJSON, toml-c, xdiff, md4c, SQLite, IXWebSocket, and optionally
-ONNX Runtime (`REDACTOR_ENABLE_ONNX`).
+Umka, wasm3, cJSON, toml-c, xdiff, md4c, SQLite, and IXWebSocket.
 
 **Codebase size**: ~220 source files, ~40,000 lines of C++ in `src/`
 (excluding `vendored/`).
@@ -201,11 +200,9 @@ instead of merging unseen code. The Claude Code bridge offers read-only
   subprocess), case-insensitive, skips binary files and symlinks
   (`src/Redactor/SearchView.cpp`). No regex and no replace-in-files.
 - **Semantic code search** (from the command palette): SQLite FTS5 (BM25) combined with
-  vector similarity. Embeddings come from ONNX Runtime with
-  all-MiniLM-L6-v2 when the model is present under `models/`, otherwise from a
-  hashing fallback (`src/Redactor/EmbeddingEngine.cpp`,
-  `src/Redactor/ContextRetriever.cpp`). Embeddings are not persisted and
-  search is brute force -- see #110.
+  vector similarity. Embeddings use lightweight FNV-1a hash projection
+  (`src/Redactor/EmbeddingEngine.cpp`, `src/Redactor/ContextRetriever.cpp`).
+  Embeddings are not persisted and search is brute force -- see #110.
 
 ### 2.10 AI
 

@@ -89,13 +89,6 @@ jobs:
           cmake -B build "-DCMAKE_PREFIX_PATH=$env:SDL_PREFIX_PATH"
           cmake --build build --config Release --parallel
 
-      # onnxruntime.dll has to sit next to the executables to load.
-      - name: Copy ONNX Runtime DLL
-        shell: pwsh
-        run: |
-          $dll = Get-ChildItem build/_deps -Recurse -Filter onnxruntime.dll | Select-Object -First 1
-          if ($dll) { Copy-Item $dll.FullName build/Release/ } else { Write-Host 'ONNX Runtime not enabled' }
-
       - name: Run Unit Tests
         shell: pwsh
         working-directory: build

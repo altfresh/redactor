@@ -30,7 +30,7 @@ Redactor is built for the AI era:
 - **Inline Completions:** Get ghost-text suggestions from local or cloud LLMs.
 - **Agent Panel:** Chat with a coding agent (like Claude) directly in the editor. The agent can read your files, understand the context, and propose changes.
 - **Diff & Review:** AI edits are presented in a beautiful 3-pane merge editor or review tab. Accept or reject changes hunk-by-hunk.
-- **Semantic Code Search:** Fast embedding-based code search using ONNX runtime and SQLite FTS5.
+- **Semantic Code Search:** Fast embedding-based code search using fast hash projection and SQLite FTS5.
 
 ## Debugging (DAP)
 A built-in Debug Adapter Protocol client allows you to step through code, set breakpoints (`F9`), and inspect variables directly in the editor. (Supports `lldb-dap`, `debugpy`, `dlv`, etc.)

@@ -16,8 +16,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments "-DANDROID_STL=c++_shared",
-                          "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
-                          "-DREDACTOR_ENABLE_ONNX=OFF"
+                          "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
                 targets "redactor"
                 abiFilters "arm64-v8a", "x86_64"
             }
