@@ -1182,3 +1182,132 @@ void test_markdown_inline_highlights_layer_over_blocks()
   assert(HighlightColorAt(ts.GetSegments(), 2, 4) == 0x11111111);  // first
 }
 REGISTER_TEST(test_markdown_inline_highlights_layer_over_blocks);
+
+static void _AssertSegmentsMatchFresh(TreeSitter &ts, const HighlightScopes &hl, const Buffer &buf, TreeSitter::Language lang)
+{
+  TreeSitter fresh(lang);
+  fresh.Reparse(hl, buf);
+
+  const auto &got = ts.GetSegments();
+  const auto &want = fresh.GetSegments();
+
+  assert(got.size() == want.size());
+  for (size_t i = 0; i < got.size(); i++) {
+    if (got[i].segments.size() != want[i].segments.size()) {
+      std::cout << "Line " << i << " segment count mismatch: got " << got[i].segments.size()
+                << ", want " << want[i].segments.size() << "\n";
+      std::cout << "Got segments on line " << i << ":\n";
+      for (auto &s : got[i].segments) {
+        std::cout << "  col [" << s.range.from.column << ", " << s.range.to.column << "] color " << std::hex << s.color << std::dec << "\n";
+      }
+      std::cout << "Want segments on line " << i << ":\n";
+      for (auto &s : want[i].segments) {
+        std::cout << "  col [" << s.range.from.column << ", " << s.range.to.column << "] color " << std::hex << s.color << std::dec << "\n";
+      }
+    }
+    assert(got[i].segments.size() == want[i].segments.size());
+    for (size_t j = 0; j < got[i].segments.size(); j++) {
+      const auto &g = got[i].segments[j];
+      const auto &w = want[i].segments[j];
+      assert(g.color == w.color);
+      assert(g.range.from.line == w.range.from.line);
+      assert(g.range.from.column == w.range.from.column);
+      assert(g.range.to.line == w.range.to.line);
+      assert(g.range.to.column == w.range.to.column);
+    }
+  }
+}
+
+void test_treesitter_incremental_rehighlight_matches_fresh()
+{
+  HighlightScopes hl;
+  hl.Register("ui.text", {0xCCCCCCFF});
+  hl.Register("editor.scope.keyword", {0xFF0000FF});
+  hl.Register("editor.scope.type", {0x00FF00FF});
+  hl.Register("editor.scope.function", {0x0000FFFF});
+  hl.Register("editor.scope.variable", {0xFFFF00FF});
+  hl.Register("editor.scope.number", {0x00FFFFFF});
+
+  TreeSitter ts(TreeSitter::Language::CPP);
+  Buffer buf;
+  buf.Insert({0, 0},
+    "#include <vector>\n"
+    "\n"
+    "int add(int a, int b) {\n"
+    "    return a + b;\n"
+    "}\n"
+    "\n"
+    "int main() {\n"
+    "    int x = add(1, 2);\n"
+    "    return x;\n"
+    "}\n"
+  );
+  ts.Reparse(hl, buf);
+  _AssertSegmentsMatchFresh(ts, hl, buf, TreeSitter::Language::CPP);
+
+  // 1. Single-line edit: add "_fast" to function name on line 2
+  {
+    BufferCurs from = {2, 7};
+    BufferCurs to = buf.Insert(from, "_fast");
+    ts.Edit(hl, buf, {.kind = TextEdit::Kind::INSERT, .range = {from, to}, .value = "_fast"});
+    _AssertSegmentsMatchFresh(ts, hl, buf, TreeSitter::Language::CPP);
+  }
+
+  // 2. Multi-line insert: add a whole new function before main()
+  {
+    std::string new_func =
+      "int sub(int a, int b) {\n"
+      "    return a - b;\n"
+      "}\n"
+      "\n";
+    BufferCurs from = {6, 0};
+    BufferCurs to = buf.Insert(from, new_func);
+    ts.Edit(hl, buf, {.kind = TextEdit::Kind::INSERT, .range = {from, to}, .value = new_func});
+    _AssertSegmentsMatchFresh(ts, hl, buf, TreeSitter::Language::CPP);
+  }
+
+  // 3. Multi-line remove: delete the function just inserted
+  {
+    BufferRange range = {{6, 0}, {10, 0}};
+    std::string removed = buf.GetRange(range);
+    buf.Remove(range);
+    ts.Edit(hl, buf, {.kind = TextEdit::Kind::REMOVE, .range = range, .value = removed});
+    _AssertSegmentsMatchFresh(ts, hl, buf, TreeSitter::Language::CPP);
+  }
+
+  // 4. Single-line remove: remove "_fast"
+  {
+    BufferRange range = {{2, 7}, {2, 12}};
+    std::string removed = buf.GetRange(range);
+    buf.Remove(range);
+    ts.Edit(hl, buf, {.kind = TextEdit::Kind::REMOVE, .range = range, .value = removed});
+    _AssertSegmentsMatchFresh(ts, hl, buf, TreeSitter::Language::CPP);
+  }
+
+  // 5. Injections: Markdown with injected C++ code block
+  {
+    TreeSitter md_ts(TreeSitter::Language::MARKDOWN);
+    Buffer md_buf;
+    md_buf.Insert({0, 0},
+      "# Section\n"
+      "\n"
+      "```cpp\n"
+      "int foo = 42;\n"
+      "```\n"
+      "\n"
+      "Footer text\n"
+    );
+    md_ts.Reparse(hl, md_buf);
+    _AssertSegmentsMatchFresh(md_ts, hl, md_buf, TreeSitter::Language::MARKDOWN);
+
+    // Edit inside the injected block
+    BufferCurs from = {3, 4};
+    BufferCurs to = md_buf.Insert(from, "bar_");
+    md_ts.Edit(hl, md_buf, {.kind = TextEdit::Kind::INSERT, .range = {from, to}, .value = "bar_"});
+    _AssertSegmentsMatchFresh(md_ts, hl, md_buf, TreeSitter::Language::MARKDOWN);
+  }
+}
+REGISTER_TEST(test_treesitter_incremental_rehighlight_matches_fresh);
+
+
+
