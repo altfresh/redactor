@@ -145,7 +145,7 @@ struct IssueInfo
   std::string author; // login; empty for a deleted account
   std::vector<std::string> labels;
   std::string url;
-  U64 updated_at_s = 0; // Unix seconds, UTC
+  U64 updated_at_s = 0; // Unix seconds, UTC; 0 when gh's date is missing or unreadable
 };
 
 auto ParseIssues(std::string_view json, std::vector<IssueInfo> &out) -> PrError;
@@ -154,8 +154,6 @@ auto ListIssues(IProcessRunner &runner, const PrConfig &cfg, const std::string &
 auto IssueReadWithGh(const PrConfig &cfg, const std::string &cwd, PrRepo &repo, std::vector<IssueInfo> &out) -> PrError;
 // "2026-10-14T12:34:56Z" to Unix seconds. False for any other shape.
 auto ParseUtcSeconds(std::string_view iso, U64 &out) -> bool;
-// Unix seconds to "2026-10-14", in UTC.
-auto FormatUtcDate(U64 epoch_s) -> std::string;
 
 // ----------------------------------------------------- view model helpers
 // What the sidebar says about the data above; no UI in these.

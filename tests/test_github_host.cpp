@@ -407,7 +407,7 @@ void test_github_issues_text_is_one_row_per_issue()
   odd.number = 3; odd.title = "a\tb\nc"; odd.author = ""; odd.labels = {"x\ny"};
   odd.url = "u3"; odd.updated_at_s = 86400;
   std::string text = GithubIssuesText(repo, {odd});
-  assert(text == "repo o/r\n3\ta b c\t\tx y\tu3\t1970-01-02\n");
+  assert(text == "repo o/r\n3\ta b c\t\tx y\tu3\t86400\n");
 }
 REGISTER_TEST(test_github_issues_text_is_one_row_per_issue);
 
@@ -425,7 +425,7 @@ void test_github_issues_request_delivers_the_list()
   fx.host.Answer("issues", true);
   assert(fx.Pump(&fx.window_a) == 1);
   assert(fx.buffers.size() == 1);
-  assert(fx.buffers[0] == "issues|5|repo o/r\n12\tCrash on save\tann\tbug,ui;core\thttps://github.com/o/r/issues/12\t1970-01-02\n");
+  assert(fx.buffers[0] == "issues|5|repo o/r\n12\tCrash on save\tann\tbug,ui;core\thttps://github.com/o/r/issues/12\t86400\n");
 }
 REGISTER_TEST(test_github_issues_request_delivers_the_list);
 

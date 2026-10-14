@@ -492,20 +492,6 @@ static auto pr_days_from_civil(long y, unsigned m, unsigned d) -> long
   return era * 146097 + (long)doe - 719468;
 }
 
-static auto pr_civil_from_days(long z, long &y, unsigned &m, unsigned &d) -> void
-{
-  z += 719468;
-  long era = (z >= 0 ? z : z - 146096) / 146097;
-  unsigned doe = (unsigned)(z - era * 146097);
-  unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-  y = (long)yoe + era * 400;
-  unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-  unsigned mp = (5 * doy + 2) / 153;
-  d = doy - (153 * mp + 2) / 5 + 1;
-  m = mp < 10 ? mp + 3 : mp - 9;
-  y += m <= 2;
-}
-
 auto ParseUtcSeconds(std::string_view iso, U64 &out) -> bool
 {
   std::string text(iso);
@@ -517,16 +503,6 @@ auto ParseUtcSeconds(std::string_view iso, U64 &out) -> bool
   if (days < 0) return false;
   out = (U64)days * 86400 + (U64)h * 3600 + (U64)mi * 60 + (U64)s;
   return true;
-}
-
-auto FormatUtcDate(U64 epoch_s) -> std::string
-{
-  long y = 0;
-  unsigned m = 0, d = 0;
-  pr_civil_from_days((long)(epoch_s / 86400), y, m, d);
-  char buf[32];
-  std::snprintf(buf, sizeof buf, "%04ld-%02u-%02u", y, m, d);
-  return buf;
 }
 
 auto ParseIssues(std::string_view json, std::vector<IssueInfo> &out) -> PrError
@@ -541,11 +517,14 @@ auto ParseIssues(std::string_view json, std::vector<IssueInfo> &out) -> PrError
   cJSON_ArrayForEach(item, root) {
     const cJSON *number = cJSON_GetObjectItemCaseSensitive(item, "number");
     IssueInfo issue;
-    if (!cJSON_IsNumber(number) || !ParseUtcSeconds(pr_str(item, "updatedAt"), issue.updated_at_s)) {
+    if (!cJSON_IsNumber(number)) {
       cJSON_Delete(root);
       out.clear();
-      return {PrError::BAD_OUTPUT, "gh answered with an issue this version can't read"};
+      return {PrError::BAD_OUTPUT, "an issue in gh's answer lacks its number"};
     }
+    // The date only labels the row: a missing or unreadable one leaves it unknown (0)
+    // rather than hiding the issue and the rest of the list.
+    if (!ParseUtcSeconds(pr_str(item, "updatedAt"), issue.updated_at_s)) issue.updated_at_s = 0;
     issue.number = number->valueint;
     issue.title = pr_str(item, "title");
     issue.url = pr_str(item, "url");
