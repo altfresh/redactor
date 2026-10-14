@@ -120,6 +120,7 @@ if(NOT EMSCRIPTEN)
   )
   set(USE_TLS OFF CACHE BOOL "" FORCE)
   set(USE_WS_TEST OFF CACHE BOOL "" FORCE)
+  set(USE_ZLIB OFF CACHE BOOL "" FORCE)
   FetchContent_MakeAvailable(ixwebsocket)
 
   option(REDACTOR_ENABLE_ONNX "Enable ONNX Runtime for ML embeddings" ON)
