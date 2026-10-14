@@ -24,6 +24,7 @@ static const char *SidebarKindToString(SidebarViewKind kind) {
     case SidebarViewKind::SQLITE: return "sqlite";
     case SidebarViewKind::DEBUGGER: return "debugger";
     case SidebarViewKind::AGENT: return "agent";
+    case SidebarViewKind::OUTLINE: return "outline";
     case SidebarViewKind::PULLS: return "pulls";
     case SidebarViewKind::SETTINGS: return "settings";
   }
@@ -40,6 +41,7 @@ static SidebarViewKind StringToSidebarKind(const std::string &str) {
   if (str == "sqlite") return SidebarViewKind::SQLITE;
   if (str == "debugger") return SidebarViewKind::DEBUGGER;
   if (str == "agent") return SidebarViewKind::AGENT;
+  if (str == "outline") return SidebarViewKind::OUTLINE;
   if (str == "pulls") return SidebarViewKind::PULLS;
   if (str == "settings") return SidebarViewKind::SETTINGS;
   return SidebarViewKind::FILE_TREE;

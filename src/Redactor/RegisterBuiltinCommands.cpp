@@ -328,6 +328,19 @@ void RegisterBuiltinCommands(RedactorApp &app)
   });
 
   reg.Register({
+    .id = "outline.focus",
+    .title = "Focus on Outline View",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->layout.show_sidebar = true;
+      ctx.window->layout.show_sidebar_panel = true;
+      ctx.window->sidebar_view = SidebarViewKind::OUTLINE;
+      return true;
+    }
+  });
+
+  reg.Register({
     .id = "editor.action.insertColor",
     .title = "Insert Color...",
     .category = "Edit",

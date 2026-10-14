@@ -1560,6 +1560,7 @@ RedactorWindow::~RedactorWindow()
   if (this->app) this->app->ext_host.github.ForgetWindow(this);
   if (this->app && this->app->lsp_service) {
     this->app->lsp_service->CancelRequests(&this->symbol_picker);
+    this->app->lsp_service->CancelRequests(&this->outline);
   }
 
   // Clean up editors that are only referenced by this window.
@@ -2027,6 +2028,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->search.buf.focused = false;
     this->search.replace_buf.focused = false;
     this->keybindings_view.filter_input.focused = false;
+    this->outline.filter.focused = false;
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
@@ -2382,6 +2384,17 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     if (this->keybindings_view.filter_input.HandleEvent(event)) return SDL_APP_CONTINUE;
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
       this->keybindings_view.filter_input.focused = false;
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  // Route events to outline filter input when focused
+  if (this->outline.filter.focused) {
+    if (this->outline.filter.HandleEvent(event)) {
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->outline.filter.focused = false;
       return SDL_APP_CONTINUE;
     }
   }
@@ -2767,6 +2780,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->lsp_service->Update();
   this->app->editor_controller.SaveTableSettings();
   this->UpdateSymbolPicker();
+  this->UpdateOutline();
 
   // The current editor's language-server answers (each editor keeps its
   // own until it's current again).
@@ -3194,6 +3208,7 @@ void RedactorWindow::FocusTerminal(TerminalUI *term)
   this->search.buf.focused = false;
   this->search.replace_buf.focused = false;
   this->keybindings_view.filter_input.focused = false;
+  this->outline.filter.focused = false;
 }
 
 TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
@@ -3387,6 +3402,7 @@ bool RedactorWindow::TextFieldHasKeys()
          this->lsp_rename.open || (this->ai_edit.open && this->ai_edit.input.focused) ||
          (this->search.show && (this->search.buf.focused || this->search.replace_buf.focused)) ||
          this->search_view.query_input.focused || this->search_view.path_input.focused ||
+         this->outline.filter.focused ||
          this->sqlite_view.path_input.focused || this->sqlite_view.table_filter_input.focused ||
          this->git.commit_input_active || this->git.stash_msg_input.focused || this->ActiveAgentView().prompt_input.focused ||
          this->dap_repl_input.focused || this->dap_target_input.focused;
@@ -3706,6 +3722,94 @@ void RedactorWindow::UpdateSymbolPicker()
   }
 }
 
+void RedactorWindow::RefreshOutline()
+{
+  auto *ed = this->GetEditor();
+  std::string cur_path = (ed && ed->file_target.is_file) ? ed->file_target.filename : "";
+  if (cur_path.empty()) {
+    this->outline.source_path.clear();
+    this->outline.symbols.clear();
+    this->outline.has_server = false;
+    this->outline.loading = false;
+    return;
+  }
+
+  LspClient *lsp = this->app->lsp_service ? this->app->lsp_service->GetClient(cur_path) : nullptr;
+  this->outline.has_server = (lsp != nullptr);
+  if (!lsp) {
+    this->outline.source_path = cur_path;
+    this->outline.symbols.clear();
+    this->outline.loading = false;
+    return;
+  }
+
+  this->outline.source_path = cur_path;
+  this->outline.requested_version = lsp->Version(cur_path);
+  this->outline.last_version_seen = this->outline.requested_version;
+  this->outline.loading = true;
+
+  this->app->lsp_service->CancelRequests(&this->outline);
+  lsp->SendReqDocumentSymbol({.text_document_uri = cur_path}, &this->outline, [this, cur_path](std::vector<LspSymbol> symbols) {
+    if (this->outline.source_path == cur_path) {
+      this->outline.symbols = std::move(symbols);
+      this->outline.loading = false;
+    }
+  });
+}
+
+void RedactorWindow::UpdateOutline()
+{
+  if (this->outline.pending_jump) {
+    LspSymbol symbol = std::move(*this->outline.pending_jump);
+    this->outline.pending_jump.reset();
+    this->GoToSymbol(symbol);
+  }
+
+  if (this->sidebar_view != SidebarViewKind::OUTLINE || !this->layout.show_sidebar_panel) {
+    return;
+  }
+
+  auto *ed = this->GetEditor();
+  std::string cur_path = (ed && ed->file_target.is_file) ? ed->file_target.filename : "";
+  if (cur_path.empty()) {
+    if (!this->outline.source_path.empty()) {
+      this->outline.source_path.clear();
+      this->outline.symbols.clear();
+      this->outline.has_server = false;
+      this->outline.loading = false;
+    }
+    return;
+  }
+
+  LspClient *lsp = this->app->lsp_service ? this->app->lsp_service->GetClient(cur_path) : nullptr;
+  this->outline.has_server = (lsp != nullptr);
+  if (!lsp) {
+    if (this->outline.source_path != cur_path || !this->outline.symbols.empty()) {
+      this->outline.source_path = cur_path;
+      this->outline.symbols.clear();
+      this->outline.loading = false;
+    }
+    return;
+  }
+
+  UZ ver = lsp->Version(cur_path);
+  Uint64 now = SDL_GetTicks();
+
+  if (cur_path != this->outline.source_path) {
+    this->RefreshOutline();
+  } else if (ver != this->outline.requested_version) {
+    if (ver != this->outline.last_version_seen) {
+      this->outline.last_version_seen = ver;
+      this->outline.last_change_ticks = now;
+    } else if (now - this->outline.last_change_ticks >= 200) {
+      this->RefreshOutline();
+    }
+  } else if (this->outline.symbols.empty() && !this->outline.loading && lsp->state == LspState::INIT_DONE &&
+             this->outline.requested_version == 0) {
+    this->RefreshOutline();
+  }
+}
+
 void RedactorWindow::GoToSymbol(const LspSymbol &symbol)
 {
   if (symbol.path.empty()) return;
@@ -4015,6 +4119,7 @@ F32 RedactorWindow::GetTargetZoom(std::string_view target) const
   if (target == "sqlite") return this->GetSidebarZoom(SidebarViewKind::SQLITE);
   if (target == "agent") return this->GetSidebarZoom(SidebarViewKind::AGENT);
   if (target == "settings") return this->GetSidebarZoom(SidebarViewKind::SETTINGS);
+  if (target == "outline") return this->GetSidebarZoom(SidebarViewKind::OUTLINE);
   if (target == "sidebar") return this->GetSidebarZoom(this->sidebar_view);
   if (target == "global" || target == "window") return this->app->config.ui_scale;
   if (target.empty() || target == "active") {
@@ -4065,6 +4170,10 @@ bool RedactorWindow::SetTargetZoom(std::string_view target, F32 factor)
   }
   if (target == "settings") {
     this->SetSidebarZoom(SidebarViewKind::SETTINGS, clamped);
+    return true;
+  }
+  if (target == "outline") {
+    this->SetSidebarZoom(SidebarViewKind::OUTLINE, clamped);
     return true;
   }
   if (target == "sidebar") {
