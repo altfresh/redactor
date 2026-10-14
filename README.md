@@ -2,7 +2,19 @@
 
 ![Redactor](misc/screenshot.png)
 
-Redactor is a blazingly fast, lightweight text editor written in C++20 using SDL3. It features a custom immediate-mode UI, custom RAII memory primitives, embedded Umka scripting, and a built-in terminal. It is designed to be highly extensible, cross-platform, and an excellent codebase for learning systems programming and editor architecture.
+Redactor is a blazingly fast, lightweight text editor written in C++20 using SDL3. It features a custom immediate-mode UI, custom RAII memory primitives, embedded Umka and Lua scripting, and a built-in terminal. It is designed to be highly extensible, cross-platform, and an excellent codebase for learning systems programming and editor architecture.
+
+## Highlights
+
+- **Editing:** multiple cursors, split panes, a fuzzy file switcher (`Ctrl+P`), a command palette (`Ctrl+Shift+P`), Vim mode, and tree-sitter highlighting for many languages.
+- **Language servers:** completion, hover, go to definition, rename, code actions, diagnostics, format on save, and progress in the status bar. Servers start automatically when installed and can be configured in `redactor.toml`.
+- **Terminal:** a full terminal emulator with tabs, 24-bit color, and scrollback search.
+- **Git and pull requests:** a source control sidebar for staging, committing, diffs, history, and blame, plus a Pull Requests sidebar that shows GitHub stacks and can merge a linear stack (via `gh`).
+- **Agent panel:** work with a coding agent over the Agent Client Protocol. Claude Code and OpenCode are built in, and any other ACP agent can be added. Agent edits show up as accept/reject hunks in a review tab.
+- **Plugins:** Umka and Lua plugins can add commands, panels, and toasts, with permissions granted per plugin.
+- **Platforms:** Linux, Windows, macOS, a web build, and an Android app.
+
+See [Editor Features](docs/user/features.md) for the full list.
 
 ## Building & Running
 
@@ -31,10 +43,11 @@ cmake --build .
 For a debug build (no optimizations, useful when stepping in a debugger), pass
 `-DCMAKE_BUILD_TYPE=Debug` to the `cmake ..` step.
 
-To use Redactor's terminal on its own, without the editor, run
-`./redactor --terminal [dir]`. Ctrl+Shift+T opens a tab, Ctrl+Shift+W closes
-one, Ctrl+PageUp/PageDown switch between them, and every other key goes to the
-shell. The window closes when its last shell exits.
+### Command-line options
+
+- `redactor [file-or-dir]` opens the editor, with the given file or folder.
+- `redactor --terminal [dir]` opens only the terminal, without the editor. Ctrl+Shift+T opens a tab, Ctrl+Shift+W closes one, Ctrl+PageUp/PageDown switch between them, and every other key goes to the shell. The window closes when its last shell exits.
+- `redactor --agent [dir]` opens only the agent panel.
 
 ## Building for Web
 
@@ -48,6 +61,11 @@ emmake make
 ```bash
 firefox redactor.html
 ```
+
+## Other Targets
+
+- **Android:** see [android/README.md](android/README.md) for the SDL3 Native Activity app and NDK setup.
+- **Cloud IDE:** see [cloud/README.md](cloud/README.md) for running `redactor --serve` in Docker, one workspace per container.
 
 ## Documentation
 
