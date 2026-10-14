@@ -36,7 +36,6 @@
 #include "LlmService.cpp"
 #include "DockTree.cpp"
 #include "ContextRetriever.cpp"
-#include "WordPieceTokenizer.cpp"
 #include "EmbeddingEngine.cpp"
 
 
