@@ -469,6 +469,35 @@ void test_file_watcher()
     printf("  (skipping: no file watcher on this platform)\n");
     return;
   }
+
+  auto poll_event = [&](U64 t, int timeout_ms = 500) -> bool {
+    auto start = std::chrono::steady_clock::now();
+    for (;;) {
+      if (watcher.Poll(t)) return true;
+      if (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count() >= timeout_ms) {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+  };
+
+  auto check_no_event = [&](U64 t) {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    assert(!watcher.Poll(t));
+#else
+    assert(!poll_event(t, 40));
+#endif
+  };
+
+  auto wait_event = [&](U64 t) -> bool {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    return watcher.Poll(t);
+#else
+    return poll_event(t, 1000);
+#endif
+  };
+
   namespace fs = std::filesystem;
   fs::path dir = fs::temp_directory_path() / "redactor file watcher";
   fs::remove_all(dir);
@@ -480,25 +509,26 @@ void test_file_watcher()
   assert(!watcher.Poll(now));
 
   std::ofstream(dir / "b.txt") << "b";
-  assert(watcher.Poll(now));
+  assert(wait_event(now));
   assert(!watcher.Poll(now));
 
   // Another change right away waits out the interval.
   fs::rename(dir / "b.txt", dir / "sub" / "b.txt");
   assert(!watcher.Poll(now + 10));
-  assert(watcher.Poll(now + FileWatcher::MIN_INTERVAL_MS));
+  assert(wait_event(now + FileWatcher::MIN_INTERVAL_MS));
   now += FileWatcher::MIN_INTERVAL_MS * 2;
 
   // Writing to a file that's there isn't a change to the tree.
   std::ofstream(dir / "a.txt", std::ios::app) << "more";
-  assert(!watcher.Poll(now));
+  check_no_event(now);
 
   // SQLite's per-transaction files come and go without a change.
   std::ofstream(dir / "x.db-journal") << "j";
   fs::remove(dir / "x.db-journal");
-  assert(!watcher.Poll(now));
+  check_no_event(now);
 
-  // Only the folders given are watched.
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+  // Only the folders given are watched on inotify.
   std::ofstream(dir / "sub" / "unwatched" / "x.txt") << "x";
   assert(!watcher.Poll(now));
 
@@ -508,10 +538,69 @@ void test_file_watcher()
   assert(!watcher.Poll(now));
   fs::remove(dir / "a.txt");
   assert(watcher.Poll(now));
+#else
+  // Recursive backends watch from the root, but skip changes inside excluded folders.
+  fs::create_directories(dir / ".git");
+  fs::create_directories(dir / "build");
+  fs::create_directories(dir / "node_modules");
+  std::ofstream(dir / ".git" / "HEAD") << "ref";
+  check_no_event(now);
+  std::ofstream(dir / "build" / "temp.o") << "o";
+  check_no_event(now);
+  std::ofstream(dir / "node_modules" / "pkg.json") << "{}";
+  check_no_event(now);
+  fs::remove(dir / "a.txt");
+  assert(wait_event(now));
+#endif
 
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_file_watcher);
+
+void test_file_watcher_filters()
+{
+  // Transient SQLite files
+  assert(FileWatcher::IsTransient("history.db-journal"));
+  assert(FileWatcher::IsTransient("data.db-wal"));
+  assert(FileWatcher::IsTransient("cache.db-shm"));
+  assert(!FileWatcher::IsTransient("history.db"));
+  assert(!FileWatcher::IsTransient("my-wal-file.txt"));
+  assert(!FileWatcher::IsTransient("journal.md"));
+
+  // Excluded folders
+  assert(FileWatcher::IsPathExcluded(".git"));
+  assert(FileWatcher::IsPathExcluded(".git/HEAD"));
+  assert(FileWatcher::IsPathExcluded(".git/objects/1a/2b"));
+  assert(FileWatcher::IsPathExcluded("node_modules"));
+  assert(FileWatcher::IsPathExcluded("node_modules/lodash/index.js"));
+  assert(FileWatcher::IsPathExcluded("target"));
+  assert(FileWatcher::IsPathExcluded("target/debug/app"));
+  assert(FileWatcher::IsPathExcluded("build"));
+  assert(FileWatcher::IsPathExcluded("build/unit_tests"));
+  assert(FileWatcher::IsPathExcluded("vendor"));
+  assert(FileWatcher::IsPathExcluded("vendor/bundle"));
+  assert(FileWatcher::IsPathExcluded("vendored"));
+  assert(FileWatcher::IsPathExcluded("vendored/lua/lua.h"));
+  assert(FileWatcher::IsPathExcluded(".cache"));
+  assert(FileWatcher::IsPathExcluded(".cache/thumbnails"));
+
+  // Non-excluded folders and files with substrings
+  assert(!FileWatcher::IsPathExcluded("src/main.cpp"));
+  assert(!FileWatcher::IsPathExcluded("src/builder.cpp"));
+  assert(!FileWatcher::IsPathExcluded("src/target_code.cpp"));
+  assert(!FileWatcher::IsPathExcluded("src/vendor_utils.cpp"));
+  assert(!FileWatcher::IsPathExcluded("src/git_status.cpp"));
+  assert(!FileWatcher::IsPathExcluded("docs/build_instructions.md"));
+
+  // Relative path excluded check
+  assert(FileWatcher::IsRelativePathExcluded("/workspace/project/.git/HEAD", "/workspace/project"));
+  assert(FileWatcher::IsRelativePathExcluded("/workspace/project/build/app", "/workspace/project"));
+  assert(!FileWatcher::IsRelativePathExcluded("/workspace/project/src/app.cpp", "/workspace/project"));
+  // When project root itself contains an excluded folder name, relative check doesn't falsely exclude files
+  assert(!FileWatcher::IsRelativePathExcluded("/workspace/build/src/app.cpp", "/workspace/build"));
+  assert(FileWatcher::IsRelativePathExcluded("/workspace/build/build/app.o", "/workspace/build"));
+}
+REGISTER_TEST(test_file_watcher_filters);
 
 void test_json_writer_and_reader()
 {
