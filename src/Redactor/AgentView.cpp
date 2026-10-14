@@ -32,7 +32,7 @@ static constexpr Rgba AGENT_DONE       = 0x9ECE6AFF;
 static constexpr Rgba AGENT_FAILED     = 0xF7768EFF;
 
 void MaximizeOrRestore(SDL_Window *window);
-static void RequestCloseWindow(RedactorWindow &window);
+void RequestCloseWindow(RedactorWindow &window);
 
 static constexpr int COLLAPSED_LINES = 4;
 
