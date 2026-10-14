@@ -266,6 +266,7 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
   }
 
   for (auto [key, out] : {std::pair{"terminal_cmd", &into.terminal_cmd}, std::pair{"agent_cmd", &into.agent_cmd},
+                          std::pair{"sidebar_hidden", &into.sidebar_hidden},
                           std::pair{"font_fallback", &into.font_fallback}}) {
     if (std::optional<Error> error = _LoadStrings(toml, key, *out, key)) return error;
   }
@@ -294,6 +295,13 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     } else if (_HasKey(toml, key)) {
       return "invalid value for " + std::string(key);
     }
+  }
+
+  if (std::optional<std::string> side = TomlString(toml, "sidebar_side")) {
+    if (*side != "left" && *side != "right") return "invalid value for sidebar_side (left or right)";
+    into.sidebar_side = *side;
+  } else if (_HasKey(toml, "sidebar_side")) {
+    return "invalid value for sidebar_side (left or right)";
   }
 
   if (toml_table_t *lsp = toml_table_table(toml, "lsp")) {
@@ -539,6 +547,8 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(top, "font_ui_italic", font_ui_italic, defaults.font_ui_italic, _TomlString(font_ui_italic));
   line(top, "font_fallback", font_fallback, defaults.font_fallback, string_array(font_fallback));
   line(top, "vim_mode", vim_mode, defaults.vim_mode, flag(vim_mode));
+  line(top, "sidebar_side", sidebar_side, defaults.sidebar_side, _TomlString(sidebar_side));
+  line(top, "sidebar_hidden", sidebar_hidden, defaults.sidebar_hidden, string_array(sidebar_hidden));
   if (!top.empty()) toml += "\n" + top;
 
   std::string debug;
