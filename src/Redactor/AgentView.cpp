@@ -11,9 +11,12 @@
 #include "RedactorWindow.hpp"
 #include "TextEngine/Editor.hpp"
 #include "SDL3_ttf/SDL_ttf.h"
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <utility>
 
 static constexpr Rgba AGENT_TEXT       = 0xDDDDDDFF;
 static constexpr Rgba AGENT_DIM        = 0x8A8A8AFF;
@@ -59,6 +62,32 @@ std::vector<AgentChoice> AgentChoices(const Config &config)
     choices.insert(choices.begin(), {"Custom", config.agent_cmd});
   }
   return choices;
+}
+
+// Files Claude Code reads its memory, hooks, permissions and MCP servers from;
+// the Config picker opens them in tabs (creating a missing one).
+struct _AgentConfigFile
+{
+  const char *label;
+  std::string path;
+  const char *stub; // written when the file doesn't exist yet
+};
+
+static std::vector<_AgentConfigFile> _AgentConfigFiles(const std::string &cwd)
+{
+  std::string home;
+  if (const char *h = getenv("HOME")) home = h;
+  if (const char *h = getenv("USERPROFILE"); h && home.empty()) home = h;
+  std::vector<_AgentConfigFile> files = {
+    {"Project memory (CLAUDE.md)", cwd + "/CLAUDE.md", "# Project notes for Claude\n\n"},
+    {"Project settings (hooks, permissions)", cwd + "/.claude/settings.json", "{\n}\n"},
+    {"MCP servers (.mcp.json)", cwd + "/.mcp.json", "{\n  \"mcpServers\": {}\n}\n"},
+  };
+  if (!home.empty()) {
+    files.push_back({"Your memory (~/.claude/CLAUDE.md)", home + "/.claude/CLAUDE.md", "# Notes for Claude\n\n"});
+    files.push_back({"Your settings (~/.claude/settings.json)", home + "/.claude/settings.json", "{\n}\n"});
+  }
+  return files;
 }
 
 static std::string _AgentReviewPrefix(U64 view_id)
@@ -417,6 +446,24 @@ static bool _AgentButton(UiBuilder &ui, std::string_view label, std::string_view
   return clicked;
 }
 
+// Copy / Edit / Retry under a message. `actions` are the buttons to show, in
+// order; returns the clicked one's name, else "".
+static std::string _AgentMessageActions(UiBuilder &ui, size_t index, std::initializer_list<const char *> actions)
+{
+  std::string clicked;
+  ui.InsertGap(0, 4);
+  ui.BeginRow();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    for (const char *action : actions) {
+      if (_AgentButton(ui, action, TempStringBuf::Fmt("agent_msg_%s_%zu", action, index).data, AGENT_DIM)) {
+        clicked = action;
+      }
+      ui.InsertGap(6, 0);
+    }
+  ui.End();
+  return clicked;
+}
+
 static void _AgentDot(UiBuilder &ui, Rgba color)
 {
   ui.BeginColumn();
@@ -654,10 +701,107 @@ static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent
         return;
       }
     }
+    // Beyond the agent's own "always" options: a rule Redactor keeps for this
+    // folder, so it holds for every agent and session.
+    for (bool allow : {true, false}) {
+      std::optional<AcpPermissionRule> rule = agent.RuleForRequest(request, allow);
+      if (!rule) continue;
+      std::string label = std::string("Always ") + (allow ? "allow " : "reject ") + rule->kind +
+                          (rule->command.empty() ? " in this folder" : ": this command");
+      ui.InsertGap(0, 4);
+      if (_AgentButton(ui, label, TempStringBuf::Fmt("agent_rule_%zu_%d", index, (int)allow).data,
+                       allow ? AGENT_DONE : AGENT_ERROR)) {
+        std::string id = request.tool_call_id;
+        agent.AddPermissionRule(*rule);
+        agent.AnswerPermissionFor(id, allow);
+        ui.End();
+        return;
+      }
+    }
   ui.End();
 }
 
 // "5 min ago" for an ISO 8601 UTC time ("2026-10-05T21:22:30.838Z"); empty if unreadable.
+static std::string _AgentLower(std::string_view text)
+{
+  std::string out(text);
+  for (char &c : out) c = (char)std::tolower((unsigned char)c);
+  return out;
+}
+
+// What Find matches an entry against: its words as shown, not its markup.
+static std::string _AgentEntrySearchText(const AcpEntry &entry)
+{
+  switch (entry.kind) {
+  case AcpEntryKind::USER:
+    return entry.text + "\n" + entry.prompt;
+  case AcpEntryKind::TOOL_CALL:
+    return entry.tool.title + "\n" + entry.tool.command + "\n" + entry.tool.text;
+  default:
+    return entry.text;
+  }
+}
+
+// The transcript as plain text, for pasting elsewhere. Thoughts are left out.
+static std::string _AgentTranscriptText(const AcpClient &agent)
+{
+  std::string out;
+  for (const AcpEntry &entry : agent.entries) {
+    std::string part;
+    switch (entry.kind) {
+    case AcpEntryKind::USER:
+      part = "You: " + (entry.prompt.empty() ? entry.text : entry.prompt);
+      break;
+    case AcpEntryKind::AGENT:
+    case AcpEntryKind::NOTICE:
+      part = entry.text;
+      break;
+    case AcpEntryKind::THOUGHT:
+      continue;
+    case AcpEntryKind::TOOL_CALL:
+      part = "Tool: " + (entry.tool.title.empty() ? entry.tool.kind : entry.tool.title);
+      if (!entry.tool.command.empty()) part += "\n$ " + entry.tool.command;
+      break;
+    }
+    if (part.empty()) continue;
+    if (!out.empty()) out += "\n\n";
+    out += part;
+  }
+  return out;
+}
+
+// The files the agent edited since the user's last prompt, in the order first
+// touched, with the lines added and removed across the turn's edits.
+static std::vector<std::pair<std::string, std::pair<size_t, size_t>>> _AgentTurnChanges(const AcpClient &agent)
+{
+  std::vector<std::pair<std::string, std::pair<size_t, size_t>>> files;
+  size_t start = agent.entries.size();
+  while (start > 0 && agent.entries[start - 1].kind != AcpEntryKind::USER) start--;
+  for (size_t i = start; i < agent.entries.size(); i++) {
+    const AcpEntry &entry = agent.entries[i];
+    if (entry.kind != AcpEntryKind::TOOL_CALL) continue;
+    for (const AcpToolDiff &diff : entry.tool.diffs) {
+      auto stat = _AgentDiffStat(diff.old_text, diff.new_text);
+      auto file = std::find_if(files.begin(), files.end(), [&](const auto &f) { return f.first == diff.path; });
+      if (file == files.end()) {
+        files.push_back({diff.path, {0, 0}});
+        file = files.end() - 1;
+      }
+      file->second.first += stat.first;
+      file->second.second += stat.second;
+    }
+  }
+  return files;
+}
+
+// How long a tool call has been running: "42s", then "3m".
+static std::string _AgentElapsed(std::chrono::steady_clock::time_point started)
+{
+  auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
+  if (secs < 60) return std::to_string(secs) + "s";
+  return std::to_string(secs / 60) + "m";
+}
+
 static std::string _AgentTimeAgo(const std::string &iso)
 {
   struct tm tm = {};
@@ -973,6 +1117,7 @@ bool AgentView::Submit(RedactorWindow &window)
   if (text.find_first_not_of(" \t\n") == std::string::npos && this->attachments.empty()) return false;
   if (!this->client->SendPrompt(text, this->attachments)) return false;
   this->attachments.clear();
+  this->recovery_note.clear();
   if (this->history.empty() || this->history.back() != text) this->history.push_back(text);
   this->history_pos = -1;
   this->history_draft.clear();
@@ -1186,6 +1331,7 @@ bool AgentView::HandleSelection(RedactorWindow &window, SDL_Event &event)
 bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
 {
   if (this->HandleSelection(window, event)) return true;
+  if (this->find_open && this->find_input.focused && this->find_input.HandleEvent(event)) return true;
   if (!this->prompt_input.focused) return false;
 
   // event.key.mod, not SDL_GetModState(): the keys held when it was pressed.
@@ -1309,6 +1455,22 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 {
   RedactorApp &app = *window.app;
   if (!this->client) StartAgent(window);
+  if (this->client->state == AcpState::READY) {
+    this->auto_restarts = 0;
+    if (!this->resume_session.empty()) {
+      // Refused when the agent can't load sessions; then the new one starts empty.
+      bool reopened = this->client->LoadSession(std::exchange(this->resume_session, std::string()));
+      this->recovery_note = reopened
+        ? "The agent exited and restarted. Reopened the earlier session."
+        : "The agent exited and restarted. It can't reopen sessions, so this one starts empty.";
+    }
+  }
+  if (this->client->state == AcpState::EXITED && this->auto_restarts < MAX_AUTO_RESTARTS) {
+    this->auto_restarts++;
+    this->resume_session = this->client->session_id;
+    StartAgent(window);
+    return; // the client was replaced; draw it next frame
+  }
   AcpClient &agent = *this->client;
   this->finished_unseen = false;
   if (this->cache_owner != &agent) {
@@ -1371,6 +1533,36 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       }
       ui.InsertGap(6, 0);
     }
+    if (_AgentButton(ui, "Templates", "agent_templates_btn", this->open_picker == PICKER_TEMPLATES ? AGENT_LINK : AGENT_TEXT)) {
+      this->open_picker = this->open_picker == PICKER_TEMPLATES ? PICKER_NONE : PICKER_TEMPLATES;
+    }
+    ui.InsertGap(6, 0);
+    if (_AgentButton(ui, "Find", "agent_find", this->find_open ? AGENT_LINK : AGENT_TEXT)) {
+      this->find_open = !this->find_open;
+      this->find_input = TextInput{};
+      this->find_input.focused = this->find_open;
+      this->prompt_input.focused = !this->find_open;
+    }
+    ui.InsertGap(6, 0);
+    // Summarizes the context in place: the transcript stays, so not mid-turn.
+    bool offers_compact = std::any_of(agent.commands.begin(), agent.commands.end(),
+                                      [](const AcpSlashCommand &command) { return command.name == "compact"; });
+    if (offers_compact && agent.state == AcpState::READY) {
+      if (_AgentButton(ui, "Compact", "agent_compact")) agent.SendPrompt("/compact");
+      ui.InsertGap(6, 0);
+    }
+    if (this->choice == "Claude Code") {
+      if (_AgentButton(ui, "Config", "agent_config")) {
+        this->open_picker = this->open_picker == PICKER_CONFIG ? PICKER_NONE : PICKER_CONFIG;
+      }
+      ui.InsertGap(6, 0);
+    }
+    if (!agent.permission_rules.empty() || !agent.auto_decisions.empty()) {
+      if (_AgentButton(ui, "Rules", "agent_rules")) {
+        this->open_picker = this->open_picker == PICKER_RULES ? PICKER_NONE : PICKER_RULES;
+      }
+      ui.InsertGap(6, 0);
+    }
     if (_AgentButton(ui, "New", "agent_new")) {
       StartAgent(window);
       ui.End();
@@ -1408,6 +1600,26 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     } else if (agent.sessions.size() > shown || !agent.sessions_next_cursor.empty()) {
       picker_names.push_back("Show more");
     }
+  } else if (this->open_picker == PICKER_CONFIG) {
+    for (const auto &file : _AgentConfigFiles(agent.cwd)) {
+      std::error_code ec;
+      picker_names.push_back(std::string(file.label) + (std::filesystem::exists(file.path, ec) ? "" : " (new)"));
+    }
+  } else if (this->open_picker == PICKER_RULES) {
+    // Rules first (a pick removes one), then what this session's rules answered.
+    for (const auto &rule : agent.permission_rules) {
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", "Remove: " + rule.Describe(), width - 24));
+    }
+    for (const auto &decision : agent.auto_decisions) {
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", std::string(decision.allow ? "Auto-allowed: " : "Auto-rejected: ") + decision.title, width - 24));
+    }
+    if (picker_names.empty()) this->open_picker = PICKER_NONE;
+  } else if (this->open_picker == PICKER_TEMPLATES) {
+    for (const std::string &text : app.config.agent_templates) {
+      std::string first_line = text.substr(0, text.find('\n'));
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", first_line, width - 24));
+    }
+    picker_names.push_back("Save current prompt as a template");
   } else if (this->open_picker == PICKER_USAGE) {
     picker_names = _AgentUsageLines(agent.usage);
     if (picker_names.empty()) this->open_picker = PICKER_NONE;
@@ -1474,10 +1686,68 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           this->expanded.clear();
           this->follow = true;
         }
+      } else if (picker == PICKER_CONFIG) {
+        std::vector<_AgentConfigFile> files = _AgentConfigFiles(agent.cwd);
+        if ((size_t)picked < files.size()) {
+          const _AgentConfigFile &file = files[picked];
+          std::error_code ec;
+          if (!std::filesystem::exists(file.path, ec)) {
+            std::filesystem::create_directories(std::filesystem::path(file.path).parent_path(), ec);
+            FS::WriteRawFile(file.path, {(const U8 *)file.stub, strlen(file.stub)});
+          }
+          TryOpenFile(window, file.path);
+        }
+      } else if (picker == PICKER_TEMPLATES) {
+        const std::vector<std::string> &templates = app.config.agent_templates;
+        if ((size_t)picked < templates.size()) {
+          this->prompt_input.SetText(templates[picked]);
+          this->prompt_input.focused = true;
+        } else if (!this->prompt_input.buf.empty()) {
+          app.config.agent_templates.push_back(this->prompt_input.buf);
+          app.SaveConfig();
+        }
+      } else if (picker == PICKER_RULES) {
+        if ((size_t)picked < agent.permission_rules.size()) agent.RemovePermissionRule(picked);
+        this->open_picker = PICKER_RULES;
       } else if (picker != PICKER_USAGE) {
         agent.SetConfigOption(picker, agent.config_options[picker].options[picked].value);
       }
     }
+  }
+
+  // Find bar: the filter, how many entries match, and a copy of the whole transcript.
+  std::string needle = this->find_open ? _AgentLower(this->find_input.buf) : std::string();
+  if (this->find_open) {
+    size_t found = 0;
+    if (!needle.empty()) {
+      for (const AcpEntry &entry : agent.entries) {
+        if (_AgentLower(_AgentEntrySearchText(entry)).find(needle) != std::string::npos) found++;
+      }
+    }
+    ui.InsertGap(0, 6);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      if (this->find_input.Render(ui, "Find in transcript")) this->prompt_input.focused = false;
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        // Always some text here, so the button stays on this row when nothing is searched.
+        ui.MediaText("font.ui", needle.empty() ? std::string(" ") : found == 0 ? "No matches" : std::to_string(found) + " matching", AGENT_DIM);
+        if (!needle.empty()) ui.InsertGap(6, 0);
+        if (_AgentButton(ui, "Copy transcript", "agent_copy_transcript", AGENT_LINK)) {
+          SDL_SetClipboardText(_AgentTranscriptText(agent).c_str());
+        }
+      ui.End();
+    ui.End();
+  }
+
+  if (!this->recovery_note.empty()) {
+    ui.InsertGap(0, 6);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(8, 4);
+      ui.SetColor(AGENT_CARD_BG);
+      _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-4000, this->recovery_note, width - 16), AGENT_DIM);
+    ui.End();
   }
 
   ui.InsertGap(0, 8);
@@ -1504,20 +1774,51 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-100, hint, width), AGENT_DIM);
     }
 
+    std::string retry_text; // sent after the loop, like the rewind
+    size_t rewind_to = (size_t)-1; // applied after the loop: it adds a notice to the entries being drawn
     for (size_t i = 0; i < agent.entries.size(); i++) {
       const AcpEntry &entry = agent.entries[i];
+      if (!needle.empty() && _AgentLower(_AgentEntrySearchText(entry)).find(needle) == std::string::npos) continue;
       if (i > 0) ui.InsertGap(0, 8);
       switch (entry.kind) {
-      case AcpEntryKind::USER:
+      case AcpEntryKind::USER: {
         ui.BeginColumn();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
           ui.SetPadding(8, 6);
           ui.SetColor(AGENT_USER_BG);
           _AgentPutLines(ui, _AgentLines(*this, ui, i * 8, entry.text, width - 16), AGENT_TEXT);
+          const std::string &typed = entry.prompt.empty() ? entry.text : entry.prompt;
+          bool last_user = true;
+          for (size_t j = i + 1; j < agent.entries.size(); j++) last_user = last_user && agent.entries[j].kind != AcpEntryKind::USER;
+          bool idle = agent.state == AcpState::READY;
+          std::string action = last_user && idle ? _AgentMessageActions(ui, i, {"Copy", "Edit", "Retry"})
+                                                 : _AgentMessageActions(ui, i, {"Copy", "Edit"});
+          if (action == "Copy") SDL_SetClipboardText(typed.c_str());
+          else if (action == "Edit") { this->prompt_input.SetText(typed); this->prompt_input.cursor = typed.size(); }
+          else if (action == "Retry") retry_text = typed;
+          // Restore the files this prompt's edits changed (and those after it).
+          const AcpCheckpoint *checkpoint = agent.CheckpointForEntry(i);
+          if (checkpoint && !checkpoint->files.empty() && agent.state == AcpState::READY) {
+            ui.InsertGap(0, 4);
+            if (_AgentButton(ui, TempStringBuf::Fmt("Rewind files (%zu)", checkpoint->files.size()).data,
+                             TempStringBuf::Fmt("agent_rewind_%zu", i).data, AGENT_DIM)) {
+              rewind_to = (size_t)(checkpoint - agent.checkpoints.data());
+            }
+          }
         ui.End();
         break;
+      }
       case AcpEntryKind::AGENT:
         _AgentPutMarkdown(*this, window, ui, agent, i * 8, entry.text, width, AGENT_TEXT, (size_t)-1, true);
+        // Once per reply, after its last piece (and not while it streams).
+        if ((i + 1 == agent.entries.size() ? agent.state != AcpState::PROMPTING
+                                           : agent.entries[i + 1].kind != AcpEntryKind::AGENT)) {
+          std::string reply;
+          for (size_t j = i + 1; j-- > 0 && agent.entries[j].kind == AcpEntryKind::AGENT;) {
+            reply = agent.entries[j].text + reply;
+          }
+          if (_AgentMessageActions(ui, i, {"Copy"}) == "Copy") SDL_SetClipboardText(reply.c_str());
+        }
         break;
       case AcpEntryKind::THOUGHT: {
         bool is_expanded = this->expanded[i];
@@ -1542,6 +1843,8 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         break;
       }
     }
+    if (rewind_to != (size_t)-1) agent.Rewind(rewind_to);
+    if (!retry_text.empty() && agent.SendPrompt(retry_text)) this->follow = true;
 
     if (!agent.queued_prompt.empty()) {
       ui.InsertGap(0, 8);
@@ -1561,6 +1864,66 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       if (agent.permissions.size() != before) break;
     }
   ui.End();
+
+  // Files changed this turn: a click opens one. Edits are reviewed in their tool cards.
+  auto turn_changes = _AgentTurnChanges(agent);
+  if (!turn_changes.empty()) {
+    const size_t shown = 8;
+    ui.InsertGap(0, 6);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(8, 4);
+      ui.SetColor(AGENT_CARD_BG);
+      ui.SetBorder(AGENT_BORDER);
+      ui.MediaText("font.ui", std::to_string(turn_changes.size()) + (turn_changes.size() == 1 ? " file changed" : " files changed"), AGENT_DIM);
+      for (size_t i = 0; i < turn_changes.size() && i < shown; i++) {
+        const auto &[path, lines] = turn_changes[i];
+        std::string label = _AgentRelPath(agent, path) + "  +" + std::to_string(lines.first) + " -" + std::to_string(lines.second);
+        ui.BeginRow();
+          ui.SetID(TempStringBuf::Fmt("agent_turn_file_%zu", i).data);
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPointerCursor();
+          if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+          if (ui.IsClicked()) _AgentOpenLocation(window, {path, 0});
+          _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-3000 - i, label, width - 16), AGENT_LINK);
+        ui.End();
+      }
+      if (turn_changes.size() > shown) {
+        ui.MediaText("font.ui", std::to_string(turn_changes.size() - shown) + " more", AGENT_DIM);
+      }
+    ui.End();
+  }
+
+  // Tool calls still running: long commands (also ones started in the background)
+  // and subagents, with how long each has run. Read-only: the transcript holds the details.
+  std::vector<const AcpToolCall *> running = agent.UnfinishedToolCalls();
+  if (!running.empty()) {
+    ui.InsertGap(0, 6);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(8, 4);
+      ui.SetColor(AGENT_CARD_BG);
+      ui.SetBorder(AGENT_BORDER);
+      const size_t shown = 5;
+      for (size_t i = 0; i < running.size() && i < shown; i++) {
+        const AcpToolCall &tool = *running[i];
+        std::string label = tool.command.empty() ? (tool.title.empty() ? "Tool call" : tool.title) : "$ " + tool.command;
+        label += " · " + _AgentElapsed(tool.started);
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          _AgentDot(ui, AGENT_RUNNING);
+          ui.InsertGap(6, 0);
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-2000 - i, label, width - 30), AGENT_TEXT);
+          ui.End();
+        ui.End();
+      }
+      if (running.size() > shown) {
+        ui.MediaText("font.ui", std::to_string(running.size() - shown) + " more", AGENT_DIM);
+      }
+    ui.End();
+  }
 
   // Plan, once the agent has one for this turn.
   if (!agent.plan.empty()) {
@@ -1629,6 +1992,8 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       if (_AgentButton(ui, "Stop", "agent_stop", AGENT_ERROR)) agent.Cancel();
     } else if (agent.state == AcpState::FAILED || agent.state == AcpState::EXITED) {
       if (_AgentButton(ui, "Restart", "agent_restart")) {
+        this->resume_session = agent.session_id;
+        this->auto_restarts = 0;
         StartAgent(window);
         ui.End();
         return;

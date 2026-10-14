@@ -5,6 +5,7 @@
 #include "Redactor/MarkdownView.hpp"
 #include "UI/Markdown.hpp"
 #include "UI/TextArea.hpp"
+#include "UI/TextInput.hpp"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -38,6 +39,15 @@ struct AgentView
   bool finished_unseen = false;
   bool was_busy = false;
   bool was_waiting = false; // had a permission question open last frame
+  // The agent exiting on its own: restarts in a row (it gives up after a few,
+  // so one that dies at startup doesn't loop), and the session to reopen once
+  // the restarted agent is ready.
+  static constexpr int MAX_AUTO_RESTARTS = 3;
+  int auto_restarts = 0;
+  std::string resume_session;
+  // What happened when a restarted agent came back, shown above the transcript
+  // until the next prompt. The replay replaces the transcript, so this says why.
+  std::string recovery_note;
 
   // The tab's label: the first prompt, else the agent's name.
   std::string Title() const;
@@ -91,7 +101,10 @@ struct AgentView
   static constexpr int PICKER_NONE = -1;
   static constexpr int PICKER_AGENT = -2;
   static constexpr int PICKER_SESSIONS = -3; // earlier sessions, to reopen
+  static constexpr int PICKER_RULES = -5;    // permission rules (a pick removes one) and what they answered
+  static constexpr int PICKER_CONFIG = -6;   // the agent's memory / settings / MCP files, to open in tabs
   static constexpr int PICKER_USAGE = -4;    // token and cost breakdown (not choices)
+  static constexpr int PICKER_TEMPLATES = -7; // saved prompts (a pick fills the prompt); the last row saves it
   // How many of them History shows; "Show more" adds a page (and has the
   // agent send its next page once the ones it sent run out).
   static constexpr size_t SESSIONS_PAGE = 30;
@@ -102,6 +115,9 @@ struct AgentView
   // scrolled up. Otherwise the transcript follows new output only while it's
   // already scrolled to the bottom.
   bool follow = true;
+  // Find in transcript: while open, only the entries containing the text show.
+  bool find_open = false;
+  TextInput find_input;
 
   // Thoughts and tool output start collapsed; keyed by entry index.
   std::unordered_map<size_t, bool> expanded;

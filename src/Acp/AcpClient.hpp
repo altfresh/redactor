@@ -10,6 +10,7 @@
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
 #include "LSP/JsonRpc.hpp"
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <string>
@@ -50,6 +51,7 @@ struct AcpToolCall
   std::vector<AcpToolDiff> diffs;
   std::string command;     // what an execute call runs, from its raw input when the agent sends it
   std::string command_cwd; // where it runs, if the agent says (opencode does)
+  std::chrono::steady_clock::time_point started; // when the agent first sent it
 };
 
 enum class AcpEntryKind
@@ -65,6 +67,7 @@ struct AcpEntry
 {
   AcpEntryKind kind = AcpEntryKind::AGENT;
   std::string text; // all kinds but TOOL_CALL
+  std::string prompt; // USER, when sent from here: what was typed, without the "Attached:" line
   AcpToolCall tool; // TOOL_CALL
   std::string message_id; // chunks of one message share it; a new one starts a new entry
 };
@@ -169,6 +172,43 @@ struct AcpUsage
   auto Any() const -> bool { return context_used || input_tokens || output_tokens || !currency.empty(); }
 };
 
+// A file as it was before the agent first touched it in a turn.
+struct AcpFileSnapshot
+{
+  std::string path;
+  bool existed = true; // false: the agent created it, so rewinding deletes it
+  std::string content;
+};
+
+// What a prompt is about to change: the files its edit tool calls touched, as
+// they were before. Rewinding to it restores them. Files changed by shell
+// commands aren't tracked (the agent doesn't say which).
+struct AcpCheckpoint
+{
+  size_t entry = 0; // index of the prompt's USER entry
+  std::vector<AcpFileSnapshot> files;
+};
+
+// Answers a kind of permission question without asking: the user said "always"
+// (kept in the folder's .redactor/agent_permissions.json, so it outlives the
+// session). Matches a tool call of `kind`; `command` non-empty: only one
+// running exactly that command (or titled that), never a similar one.
+struct AcpPermissionRule
+{
+  std::string kind;
+  std::string command;
+  bool allow = true;
+
+  auto Describe() const -> std::string;
+};
+
+// A question a rule answered, for the user to look over.
+struct AcpAutoDecision
+{
+  std::string title;
+  bool allow = true;
+};
+
 struct AcpClientDelegates
 {
   // fs/read_text_file: the open editor's text when there is one, so the agent
@@ -216,6 +256,10 @@ struct AcpClient
   std::vector<AcpPermissionRequest> permissions;
   std::vector<AcpSlashCommand> commands;
   AcpUsage usage;
+  std::vector<AcpPermissionRule> permission_rules;
+  std::vector<AcpAutoDecision> auto_decisions; // this session's, oldest first
+  // One per prompt sent in this session (not for replayed history), oldest first.
+  std::vector<AcpCheckpoint> checkpoints;
 
   // Typed before the session was ready; sent as soon as it is.
   std::string queued_prompt;
@@ -274,6 +318,20 @@ struct AcpClient
   // Asks for this folder's earlier sessions (into `sessions`); `more`: the
   // next page (if there is one), added to the end.
   auto ListSessions(bool more = false) -> void;
+  // Puts the files back as they were before the prompt `checkpoints[index]`
+  // and forgets it and the later ones; the agent is told with the next prompt.
+  // Only between turns. Returns the number of files restored, -1 if not now.
+  auto Rewind(size_t index) -> int;
+  auto CheckpointForEntry(size_t entry) const -> const AcpCheckpoint *;
+  // Tool calls that haven't finished, oldest first. They can outlive the turn
+  // that started them (a command run in the background), so this is not the same as busy.
+  auto UnfinishedToolCalls() const -> std::vector<const AcpToolCall *>;
+  // Rules are saved as they change. Adding the same rule again does nothing.
+  auto AddPermissionRule(AcpPermissionRule rule) -> void;
+  auto RemovePermissionRule(size_t index) -> void;
+  // The rule for answering "always" about this question, or none (a kind
+  // that may do anything, like running commands, is limited to this exact call).
+  auto RuleForRequest(const AcpPermissionRequest &request, bool allow) const -> std::optional<AcpPermissionRule>;
   // Switches to an earlier session; only between turns. False if not now.
   auto LoadSession(const std::string &id) -> bool;
 
@@ -289,6 +347,11 @@ struct AcpClient
 
 private:
   auto AddNotice(std::string text) -> void;
+  auto SnapshotToolPaths(const AcpToolCall &call) -> void;
+  auto RulesPath() const -> std::string;
+  auto LoadPermissionRules() -> void;
+  auto SavePermissionRules() const -> void;
+  auto MatchPermissionRule(const AcpToolCall &call, const std::string &title) const -> const AcpPermissionRule *;
   auto AppendChunk(AcpEntryKind kind, const std::string &text, const std::string &message_id) -> void;
 
   // What LoadSession replaced, put back if the load fails.

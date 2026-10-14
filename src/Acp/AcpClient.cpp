@@ -5,6 +5,8 @@
 #include "cJSON.h"
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
+#include "Basics/FS.hpp"
 
 static Doctor::LogContext _ACPAt()
 {
@@ -81,6 +83,7 @@ AcpClient::AcpClient(std::vector<std::string> args, std::string work_dir)
   }
 
   this->rpc = Box<JsonRpc>::Make(std::move(args), JsonRpcFraming::NEWLINE, this->cwd);
+  this->LoadPermissionRules();
 
   JsonWriter writer;
   writer.BeginObject();
@@ -333,6 +336,23 @@ auto AcpClient::HandleRequest(JsonRpcMsg &msg) -> void
       this->HandleSessionUpdate(update);
       cJSON_Delete(update);
     }
+    // A rule the user made answers it.
+    if (const AcpToolCall *call = this->FindToolCall(request.tool_call_id)) {
+      if (const AcpPermissionRule *rule = this->MatchPermissionRule(*call, request.title)) {
+        bool allow = rule->allow;
+        std::string title = request.title.empty() ? call->title : request.title;
+        this->permissions.push_back(std::move(request));
+        if (this->AnswerPermissionFor(call->id, allow)) {
+          this->auto_decisions.push_back({std::move(title), allow});
+          this->revision++;
+          return;
+        }
+        // No option of that kind: ask after all.
+        AcpPermissionRequest asked = std::move(this->permissions.back());
+        this->permissions.pop_back();
+        request = std::move(asked);
+      }
+    }
     this->permissions.push_back(std::move(request));
     this->revision++;
     if (this->delegates.permissionAsked) {
@@ -418,6 +438,7 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
       entry.kind = AcpEntryKind::TOOL_CALL;
       entry.tool.id = id;
       entry.tool.status = "pending";
+      entry.tool.started = std::chrono::steady_clock::now();
       this->entries.push_back(std::move(entry));
       call = &this->entries.back().tool;
     }
@@ -472,6 +493,8 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
         }
       }
     }
+
+    if (call->status != "completed" && call->status != "failed") this->SnapshotToolPaths(*call);
 
     bool finished = call->status == "completed" || call->status == "failed";
     bool was_finished = old_status == "completed" || old_status == "failed";
@@ -664,11 +687,13 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
   AcpEntry entry;
   entry.kind = AcpEntryKind::USER;
   entry.text = text;
+  entry.prompt = text;
   if (!attachments.empty()) {
     entry.text += "\n\nAttached:";
     for (const auto &attachment : attachments) entry.text += " " + attachment.Label(this->cwd);
   }
   this->entries.push_back(std::move(entry));
+  this->checkpoints.push_back({this->entries.size() - 1, {}});
   this->plan.clear();
 
   JsonWriter writer;
@@ -931,6 +956,185 @@ auto AcpClient::ListSessions(bool more) -> void
   this->revision++;
 }
 
+// Bigger files aren't kept (a rewind would leave them as they are).
+static constexpr size_t CHECKPOINT_MAX_FILE = 8 << 20;
+
+auto AcpClient::SnapshotToolPaths(const AcpToolCall &call) -> void
+{
+  if (this->state != AcpState::PROMPTING || this->checkpoints.empty()) return;
+  if (call.kind != "edit" && call.kind != "delete" && call.kind != "move") return;
+  std::vector<std::string> paths;
+  for (const auto &diff : call.diffs) paths.push_back(diff.path);
+  for (const auto &location : call.locations) paths.push_back(location.path);
+  AcpCheckpoint &checkpoint = this->checkpoints.back();
+  for (const auto &path : paths) {
+    if (path.empty()) continue;
+    bool seen = false;
+    for (const auto &file : checkpoint.files) seen = seen || file.path == path;
+    if (seen) continue;
+    AcpFileSnapshot snapshot;
+    snapshot.path = path;
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+      snapshot.existed = false;
+    } else {
+      auto size = std::filesystem::file_size(path, ec);
+      if (ec || size > CHECKPOINT_MAX_FILE) continue;
+      auto data = FS::ReadRawFileString(path);
+      if (!data) continue;
+      snapshot.content = std::move(*data);
+    }
+    checkpoint.files.push_back(std::move(snapshot));
+  }
+}
+
+auto AcpClient::CheckpointForEntry(size_t entry) const -> const AcpCheckpoint *
+{
+  for (const auto &checkpoint : this->checkpoints) {
+    if (checkpoint.entry == entry) return &checkpoint;
+  }
+  return nullptr;
+}
+
+auto AcpClient::UnfinishedToolCalls() const -> std::vector<const AcpToolCall *>
+{
+  std::vector<const AcpToolCall *> calls;
+  for (const auto &entry : this->entries) {
+    if (entry.kind != AcpEntryKind::TOOL_CALL) continue;
+    if (entry.tool.status == "completed" || entry.tool.status == "failed") continue;
+    calls.push_back(&entry.tool);
+  }
+  return calls;
+}
+
+auto AcpClient::Rewind(size_t index) -> int
+{
+  if (this->state != AcpState::READY || index >= this->checkpoints.size()) return -1;
+  int restored = 0;
+  std::vector<std::string> names;
+  // Latest first, so each file ends up as the earliest snapshot had it.
+  for (size_t i = this->checkpoints.size(); i-- > index;) {
+    for (const auto &file : this->checkpoints[i].files) {
+      std::error_code ec;
+      bool ok;
+      if (file.existed) {
+        std::filesystem::create_directories(std::filesystem::path(file.path).parent_path(), ec);
+        ok = FS::WriteRawFile(file.path, {(const U8 *)file.content.data(), file.content.size()});
+      } else {
+        std::filesystem::remove(file.path, ec);
+        ok = !ec;
+      }
+      if (!ok) {
+        this->AddNotice("Couldn't restore " + file.path);
+        continue;
+      }
+      restored++;
+      if (std::find(names.begin(), names.end(), file.path) == names.end()) names.push_back(file.path);
+      if (this->delegates.fileChanged) this->delegates.fileChanged(file.path);
+    }
+  }
+  std::string note = "The user rewound the project's files to before an earlier prompt";
+  if (!names.empty()) {
+    note += "; restored:";
+    for (const auto &name : names) note += " " + name;
+  }
+  note += ". Your edits since then are undone on disk.";
+  this->context_notes.push_back(std::move(note));
+  this->checkpoints.resize(index);
+  this->AddNotice("Rewound " + std::to_string(names.size()) + " file(s) to before that prompt.");
+  return restored;
+}
+
+auto AcpPermissionRule::Describe() const -> std::string
+{
+  return std::string(allow ? "Allow " : "Reject ") + kind + (command.empty() ? " (all)" : ": " + command);
+}
+
+auto AcpClient::RulesPath() const -> std::string
+{
+  return this->cwd.empty() ? "" : this->cwd + "/.redactor/agent_permissions.json";
+}
+
+auto AcpClient::LoadPermissionRules() -> void
+{
+  std::string path = this->RulesPath();
+  if (path.empty()) return;
+  auto text = FS::ReadRawFileString(path);
+  if (!text) return;
+  cJSON *root = cJSON_Parse(text->c_str());
+  cJSON *rule;
+  cJSON_ArrayForEach(rule, root) {
+    AcpPermissionRule loaded{_Str(rule, "kind"), _Str(rule, "command"), _Str(rule, "decision") != "reject"};
+    if (!loaded.kind.empty()) this->permission_rules.push_back(std::move(loaded));
+  }
+  cJSON_Delete(root);
+}
+
+auto AcpClient::SavePermissionRules() const -> void
+{
+  std::string path = this->RulesPath();
+  if (path.empty()) return;
+  JsonWriter writer;
+  writer.BeginArray();
+  for (const auto &rule : this->permission_rules) {
+    writer.BeginObject();
+      writer.Key("kind").String(rule.kind);
+      writer.Key("command").String(rule.command);
+      writer.Key("decision").String(rule.allow ? "allow" : "reject");
+    writer.EndObject();
+  }
+  writer.EndArray();
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+  std::string data = writer.ToString();
+  FS::WriteRawFile(path, {(const U8 *)data.data(), data.size()});
+}
+
+auto AcpClient::AddPermissionRule(AcpPermissionRule rule) -> void
+{
+  for (const auto &existing : this->permission_rules) {
+    if (existing.kind == rule.kind && existing.command == rule.command) return;
+  }
+  this->permission_rules.push_back(std::move(rule));
+  this->SavePermissionRules();
+  this->revision++;
+}
+
+auto AcpClient::RemovePermissionRule(size_t index) -> void
+{
+  if (index >= this->permission_rules.size()) return;
+  this->permission_rules.erase(this->permission_rules.begin() + index);
+  this->SavePermissionRules();
+  this->revision++;
+}
+
+auto AcpClient::RuleForRequest(const AcpPermissionRequest &request, bool allow) const
+  -> std::optional<AcpPermissionRule>
+{
+  const AcpToolCall *call = nullptr;
+  for (const auto &entry : this->entries) {
+    if (entry.kind == AcpEntryKind::TOOL_CALL && entry.tool.id == request.tool_call_id) call = &entry.tool;
+  }
+  if (!call || call->kind.empty() || call->kind == "other") return std::nullopt;
+  AcpPermissionRule rule{call->kind, "", allow};
+  if (call->kind == "execute" || call->kind == "fetch") {
+    rule.command = !call->command.empty() ? call->command : request.title.empty() ? call->title : request.title;
+    if (rule.command.empty()) return std::nullopt;
+  }
+  return rule;
+}
+
+auto AcpClient::MatchPermissionRule(const AcpToolCall &call, const std::string &title) const
+  -> const AcpPermissionRule *
+{
+  for (const auto &rule : this->permission_rules) {
+    if (rule.kind != call.kind) continue;
+    if (rule.command.empty()) return &rule;
+    if (rule.command == call.command || rule.command == title || rule.command == call.title) return &rule;
+  }
+  return nullptr;
+}
+
 auto AcpClient::LoadSession(const std::string &id) -> bool
 {
   if (!this->can_load_sessions || this->state != AcpState::READY || id.empty() || id == this->session_id) {
@@ -938,6 +1142,8 @@ auto AcpClient::LoadSession(const std::string &id) -> bool
   }
   this->before_load = {this->session_id, std::move(this->entries), this->config_options, std::move(this->usage)};
   this->usage = {};
+  this->checkpoints.clear();
+  this->auto_decisions.clear();
   this->entries.clear();
   this->plan.clear();
   this->edit_overrides.clear();

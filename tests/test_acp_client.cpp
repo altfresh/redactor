@@ -1,3 +1,6 @@
+#include "Basics/FS.hpp"
+#include <fstream>
+#include <filesystem>
 #include "test_common.hpp"
 #include "Acp/AcpClient.hpp"
 #include "cJSON.h"
@@ -291,6 +294,100 @@ void test_acp_client_auth_failure()
   assert(client.status.find("Authentication required") != std::string::npos);
   assert(client.status.find("Run `agent login`") != std::string::npos);
   assert(!client.SendPrompt("hi"));
+}
+
+void test_acp_client_rewind()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor_acp_rewind";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  std::string kept = (dir / "kept.txt").string(), made = (dir / "made.txt").string();
+  { std::ofstream(kept) << "one"; }
+
+  AcpClient client({}, dir.string());
+  std::vector<std::string> changed;
+  client.delegates.fileChanged = [&](const std::string &path) { changed.push_back(path); };
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+
+  assert(client.SendPrompt("edit"));
+  _AcpFree(sent = _AcpDrainSent(client));
+  int prompt_id = 3;
+  // The agent announces its edits (before touching the files), then does them.
+  for (const std::string &path : {kept, made}) {
+    _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+      "sessionUpdate":"tool_call","toolCallId":")" + path + R"(","kind":"edit","status":"in_progress",
+      "locations":[{"path":")" + path + R"("}]}}})");
+  }
+  { std::ofstream(kept) << "two"; }
+  { std::ofstream(made) << "new"; }
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(prompt_id) + ",\"result\":{\"stopReason\":\"end_turn\"}}");
+  assert(client.state == AcpState::READY);
+  assert(client.checkpoints.size() == 1 && client.checkpoints[0].files.size() == 2);
+  assert(client.CheckpointForEntry(0) == &client.checkpoints[0]);
+
+  assert(client.Rewind(0) == 2);
+  assert(FS::ReadRawFileString(kept).value() == "one");
+  assert(!fs::exists(made));
+  assert(client.checkpoints.empty() && changed.size() == 2);
+  assert(client.context_notes.size() == 1);
+  assert(client.Rewind(0) == -1);
+  fs::remove_all(dir);
+}
+
+void test_acp_client_permission_rules()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor_acp_rules";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  auto ask = [](AcpClient &client, int rpc_id, const std::string &call, const std::string &cmd) {
+    _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(rpc_id) + R"(,"method":"session/request_permission","params":{
+      "sessionId":"s","toolCall":{"toolCallId":")" + call + R"(","title":")" + cmd + R"(","kind":"execute","rawInput":{"command":")" + cmd + R"("}},
+      "options":[{"optionId":"y","name":"Yes","kind":"allow_once"},{"optionId":"n","name":"No","kind":"reject_once"}]}})");
+  };
+  {
+    AcpClient client({}, dir.string());
+    auto sent = _AcpDrainSent(client);
+    _AcpFree(sent);
+    _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+    _AcpFree(sent = _AcpDrainSent(client));
+    _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+    assert(client.SendPrompt("go"));
+    _AcpFree(sent = _AcpDrainSent(client));
+
+    ask(client, 10, "c1", "git status");
+    assert(client.permissions.size() == 1);
+    auto rule = client.RuleForRequest(client.permissions[0], true);
+    assert(rule && rule->kind == "execute" && rule->command == "git status");
+    client.AddPermissionRule(*rule);
+    client.AddPermissionRule(*rule);
+    assert(client.permission_rules.size() == 1);
+    assert(client.AnswerPermissionFor("c1", true));
+    _AcpFree(sent = _AcpDrainSent(client));
+
+    // The same command is answered without asking; a similar one is not.
+    ask(client, 11, "c2", "git status");
+    assert(client.permissions.empty() && client.auto_decisions.size() == 1);
+    sent = _AcpDrainSent(client);
+    assert(sent.size() == 1 && _AcpStr(cJSON_GetObjectItemCaseSensitive(_AcpResult(sent[0]), "outcome"), "optionId") == "y");
+    _AcpFree(sent);
+    ask(client, 12, "c3", "git status; rm -rf /");
+    assert(client.permissions.size() == 1 && client.auto_decisions.size() == 1);
+  }
+  {
+    // Rules outlive the client.
+    AcpClient client({}, dir.string());
+    assert(client.permission_rules.size() == 1 && client.permission_rules[0].command == "git status");
+    client.RemovePermissionRule(0);
+  }
+  AcpClient client({}, dir.string());
+  assert(client.permission_rules.empty());
+  fs::remove_all(dir);
 }
 
 void test_acp_client_older_models_api()
@@ -727,6 +824,39 @@ void test_acp_client_usage()
   assert(client.usage.input_tokens == 200 && client.usage.context_used == 48200);
 }
 
+void test_acp_unfinished_tool_calls()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+  assert(client.UnfinishedToolCalls().empty());
+
+  // A command and a subagent running; the first is still going after the turn ends.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call","toolCallId":"run","title":"Run tests","kind":"execute","status":"in_progress",
+    "rawInput":{"command":"make test"}}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call","toolCallId":"sub","title":"Explore subagent","kind":"think","status":"pending"}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call","toolCallId":"read","title":"Read main.cpp","kind":"read","status":"completed"}}})");
+
+  auto running = client.UnfinishedToolCalls();
+  assert(running.size() == 2);
+  assert(running[0]->id == "run" && running[0]->command == "make test");
+  assert(running[1]->id == "sub" && running[1]->status == "pending");
+  assert(running[0]->started != std::chrono::steady_clock::time_point{});
+
+  // Finished ones drop out, failed ones too.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call_update","toolCallId":"run","status":"failed"}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call_update","toolCallId":"sub","status":"completed"}}})");
+  assert(client.UnfinishedToolCalls().empty());
+}
+
 REGISTER_TEST(test_acp_client_usage);
 REGISTER_TEST(test_acp_client_session);
 REGISTER_TEST(test_acp_session_pages);
@@ -739,4 +869,7 @@ REGISTER_TEST(test_acp_apply_diffs);
 REGISTER_TEST(test_acp_client_edit_review);
 REGISTER_TEST(test_acp_client_auth_failure);
 REGISTER_TEST(test_acp_client_older_models_api);
+REGISTER_TEST(test_acp_client_rewind);
+REGISTER_TEST(test_acp_client_permission_rules);
 REGISTER_TEST(test_acp_client_older_modes_api);
+REGISTER_TEST(test_acp_unfinished_tool_calls);
