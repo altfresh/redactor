@@ -668,3 +668,70 @@ void test_pr_run_retries_a_refused_merge()
   assert(run2.State() == PrRunState::MERGED && fake2.calls.size() == 3 && fake2.calls[0] == fake2.calls[1]);
 }
 REGISTER_TEST(test_pr_run_retries_a_refused_merge);
+
+void test_parse_issues_reads_gh_json()
+{
+  std::vector<IssueInfo> issues;
+  PrError err = ParseIssues(R"([
+    {"number":12,"title":"Crash on save","author":{"login":"ann"},
+     "labels":[{"name":"bug"},{"name":"ui"}],"url":"https://github.com/o/r/issues/12",
+     "updatedAt":"2026-10-14T12:34:56Z"},
+    {"number":13,"title":"Typo","author":null,"labels":[],"url":"https://github.com/o/r/issues/13",
+     "updatedAt":"2026-10-01T00:00:00Z"}])", issues);
+  assert(!err);
+  assert(issues.size() == 2);
+  assert(issues[0].number == 12 && issues[0].title == "Crash on save");
+  assert(issues[0].author == "ann");
+  assert((issues[0].labels == std::vector<std::string>{"bug", "ui"}));
+  assert(issues[0].url == "https://github.com/o/r/issues/12");
+  assert(FormatUtcDate(issues[0].updated_at_s) == "2026-10-14");
+  // a deleted account (null author) and no labels are fine
+  assert(issues[1].author.empty() && issues[1].labels.empty());
+}
+REGISTER_TEST(test_parse_issues_reads_gh_json);
+
+void test_parse_issues_rejects_bad_output()
+{
+  std::vector<IssueInfo> issues;
+  assert(ParseIssues("not json", issues).kind == PrError::BAD_OUTPUT);
+  assert(ParseIssues(R"({"number":1})", issues).kind == PrError::BAD_OUTPUT);
+  assert(ParseIssues(R"([{"title":"no number","updatedAt":"2026-10-14T00:00:00Z"}])", issues).kind == PrError::BAD_OUTPUT);
+  assert(ParseIssues(R"([{"number":1,"title":"t","updatedAt":"yesterday"}])", issues).kind == PrError::BAD_OUTPUT);
+  assert(!ParseIssues("[]", issues) && issues.empty());
+}
+REGISTER_TEST(test_parse_issues_rejects_bad_output);
+
+void test_list_issues_asks_gh_for_open_issues()
+{
+  PrFakeRunner runner;
+  runner.Say(0, R"([{"number":7,"title":"t","author":{"login":"a"},"labels":[],"url":"u","updatedAt":"2026-10-14T00:00:00Z"}])");
+  PrRepo repo{"o/r", "main"};
+  std::vector<IssueInfo> issues;
+  assert(!ListIssues(runner, PrConfig{}, ".", repo, issues));
+  assert(issues.size() == 1 && issues[0].number == 7);
+  const std::vector<std::string> want = {"gh", "issue", "list", "-R", "o/r", "--state", "open", "--limit", "200", "--json",
+    "number,title,author,labels,url,updatedAt"};
+  assert(runner.calls.size() == 1 && runner.calls[0] == want);
+}
+REGISTER_TEST(test_list_issues_asks_gh_for_open_issues);
+
+void test_list_issues_reports_not_logged_in()
+{
+  PrFakeRunner runner;
+  runner.Say(1, "To get started with GitHub CLI, please run:  gh auth login");
+  PrRepo repo{"o/r", "main"};
+  std::vector<IssueInfo> issues;
+  assert(ListIssues(runner, PrConfig{}, ".", repo, issues).kind == PrError::NOT_AUTHENTICATED);
+}
+REGISTER_TEST(test_list_issues_reports_not_logged_in);
+
+void test_utc_dates_round_trip()
+{
+  U64 t = 0;
+  assert(ParseUtcSeconds("1970-01-02T00:00:00Z", t) && t == 86400);
+  assert(FormatUtcDate(t) == "1970-01-02");
+  assert(ParseUtcSeconds("2000-02-29T23:59:59Z", t));
+  assert(FormatUtcDate(t) == "2000-02-29");
+  assert(!ParseUtcSeconds("2000-02-29 23:59:59", t));
+}
+REGISTER_TEST(test_utc_dates_round_trip);

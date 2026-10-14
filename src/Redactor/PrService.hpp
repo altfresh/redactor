@@ -136,6 +136,27 @@ auto DetectRepo(IProcessRunner &runner, const PrConfig &cfg, const std::string &
 auto ListPrs(IProcessRunner &runner, const PrConfig &cfg, const std::string &cwd,
              const PrRepo &repo, std::vector<PrInfo> &out) -> PrError;
 
+// ---------------------------------------------------------------- issues
+// An open issue as `gh issue list` describes it. The body is not read.
+struct IssueInfo
+{
+  int number = 0;
+  std::string title;
+  std::string author; // login; empty for a deleted account
+  std::vector<std::string> labels;
+  std::string url;
+  U64 updated_at_s = 0; // Unix seconds, UTC
+};
+
+auto ParseIssues(std::string_view json, std::vector<IssueInfo> &out) -> PrError;
+auto ListIssues(IProcessRunner &runner, const PrConfig &cfg, const std::string &cwd,
+                const PrRepo &repo, std::vector<IssueInfo> &out) -> PrError;
+auto IssueReadWithGh(const PrConfig &cfg, const std::string &cwd, PrRepo &repo, std::vector<IssueInfo> &out) -> PrError;
+// "2026-10-14T12:34:56Z" to Unix seconds. False for any other shape.
+auto ParseUtcSeconds(std::string_view iso, U64 &out) -> bool;
+// Unix seconds to "2026-10-14", in UTC.
+auto FormatUtcDate(U64 epoch_s) -> std::string;
+
 // ----------------------------------------------------- view model helpers
 // What the sidebar says about the data above; no UI in these.
 
