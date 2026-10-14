@@ -263,6 +263,15 @@ void SqliteView::ExecuteActiveEditorQuery(RedactorWindow &window) {
   Editor *editor = window.GetEditor();
   std::string sql_to_run;
 
+  // A "[SQL] name" tab holds a result set as CSV, not SQL; running it would only produce a syntax error
+  if (editor && editor->is_table && editor->file_target.filename.rfind("[SQL", 0) == 0) {
+    window.layout.show_sidebar = true;
+    window.layout.show_sidebar_panel = true;
+    window.sidebar_view = SidebarViewKind::SQLITE;
+    error_msg = "Switch to a query tab to run SQL.";
+    return;
+  }
+
   if (editor) {
     if (editor->cursor_a != editor->cursor_b) {
       BufferRange r = { editor->cursor_b, editor->cursor_a };
