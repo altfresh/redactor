@@ -552,6 +552,15 @@ static std::pair<size_t, size_t> _AgentDiffStat(const std::string &old_text, con
   return {new_lines.size() - head - tail, old_lines.size() - head - tail};
 }
 
+// The line (1-based) where an edit first changes the file: where a click on it opens.
+static int _AgentFirstDiffLine(const std::string &old_text, const std::string &new_text)
+{
+  auto old_lines = _AgentSplitLines(old_text), new_lines = _AgentSplitLines(new_text);
+  size_t head = 0;
+  while (head < old_lines.size() && head < new_lines.size() && old_lines[head] == new_lines[head]) head++;
+  return (int)head + 1;
+}
+
 // Opens a terminal tab in the command's folder with the command typed at the
 // prompt, not run: the agent ran it already, and running it again (a commit,
 // say) is the user's call.
@@ -648,7 +657,7 @@ static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder
         ui.SetPointerCursor();
         ui.SetPadding(14, 1);
         if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
-        if (ui.IsClicked()) _AgentOpenLocation(window, {diff.path, 0});
+        if (ui.IsClicked()) _AgentOpenLocation(window, {diff.path, _AgentFirstDiffLine(diff.old_text, diff.new_text)});
         ui.MediaText("font.ui", label, AGENT_LINK);
       ui.End();
     }
