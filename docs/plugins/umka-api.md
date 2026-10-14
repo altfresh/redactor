@@ -318,6 +318,67 @@ The `req_id` is yours: use it to match answers to requests.
 
 ---
 
+## 5b. Host API: `storage.um`
+
+A plugin's own small text files, kept in the project:
+`<project>/.redactor/plugins/<plugin>/<key>.txt`. Needs `permissions = ["storage"]`
+in the manifest. There's no consent prompt: the files stay in the folder the user
+has open, and the plugin can't name a path.
+
+```umka
+import "storage.um"
+
+fn readText*(key: str): str              // "" if the file doesn't exist
+fn writeText*(key: str, text: str): bool // false if refused or too big (1 MB)
+```
+
+Keys are 1 to 64 letters, digits, `_` or `-`; any other key is refused. A plugin
+can only reach its own folder.
+
+---
+
+## 5c. Sidebar panels (`[[panels]]`)
+
+A panel is a view in the sidebar's activity bar, with a button of its own. Declare
+one in the manifest:
+
+```toml
+[[panels]]
+id = "board"
+title = "Kanban"
+render = "renderBoard"
+```
+
+The `render` function runs each time the panel comes on screen, after each click on
+it, and after any plugin command runs. Only the panel on screen is rendered. It builds a widget tree with `ui.um` and
+hands the root to `panel.um`:
+
+```umka
+import (
+  "panel.um"
+  "ui.um"
+)
+
+fn renderBoard*(panel: str) {
+  root := ui::newColumn()
+  ui::addChild(root, ui::newText("Hello"))
+  ui::addChild(root, ui::newButton("hi", "Say hi"))
+  panel::setRoot(root)   // false if there's no root or no panel being rendered
+}
+
+fn onPanelEvent*(panel: str, id: str) {
+  // a button with id "hi" was clicked
+}
+```
+
+- Buttons are the only interactive widgets. `ui::newTextInput` shows its text but
+  takes no typing, so a panel can't ask for text yet.
+- Clicks run after the frame, not inside the drawing code, so `onPanelEvent` can
+  change the view safely.
+- A panel that never calls `setRoot` shows nothing.
+
+---
+
 ## 6. Complete Example: Word Count Plugin
 
 `extensions/word-count/plugin.toml`:

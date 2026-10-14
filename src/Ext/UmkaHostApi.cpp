@@ -3,7 +3,10 @@
 #include "Doctor/Doctor.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "GithubHost.hpp"
+#include "Basics/FS.hpp"
 #include <algorithm>
+#include <cctype>
+#include <filesystem>
 
 namespace {
 
@@ -299,6 +302,105 @@ void SetGithubHost(GithubHost *host)
   g_github = host;
 }
 
+// storage.um. A plugin's files live under the project folder, in a folder named
+// for the plugin, so one plugin cannot name another's. The script gives only a
+// key; the path is built here.
+constexpr size_t kMaxStorageBytes = 1024 * 1024;
+std::function<std::string(RedactorWindow *)> g_project_root_fn;
+
+bool ValidStorageName(const std::string &name)
+{
+  if (name.empty() || name.size() > 64) return false;
+  for (char c : name) {
+    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') return false;
+  }
+  return true;
+}
+
+// Empty when the call must be refused: no permission, no window, no folder,
+// or a bad key.
+std::string StoragePath(const std::string &key)
+{
+  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  if (!runner || !g_active_window || !g_project_root_fn) {
+    Doctor::LogWarning("storage.um: no plugin or window to store in");
+    return "";
+  }
+  if (!runner->HasPermission("storage")) {
+    Doctor::LogWarning("storage.um: plugin '%s' didn't declare permissions = [\"storage\"]", runner->plugin_name.c_str());
+    return "";
+  }
+  if (!ValidStorageName(key) || !ValidStorageName(runner->plugin_name)) {
+    Doctor::LogWarning("storage.um: refused key '%s' from plugin '%s'", key.c_str(), runner->plugin_name.c_str());
+    return "";
+  }
+  std::string root = g_project_root_fn(g_active_window);
+  if (root.empty()) {
+    Doctor::LogWarning("storage.um: no project folder is open");
+    return "";
+  }
+  return root + "/.redactor/plugins/" + runner->plugin_name + "/" + key + ".txt";
+}
+
+void Umka_ReadText(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::string text;
+  std::string path = StoragePath(ParamStr(params, 0));
+  if (!path.empty()) {
+    if (auto content = FS::ReadRawFileString(path)) text = std::move(*content);
+  }
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
+}
+
+void Umka_WriteText(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  std::string path = StoragePath(ParamStr(params, 0));
+  std::string text = ParamStr(params, 1);
+  bool ok = false;
+  if (!path.empty() && text.size() <= kMaxStorageBytes) {
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    if (!ec) {
+      std::vector<U8> bytes(text.begin(), text.end());
+      ok = FS::WriteRawFile(path, bytes);
+    }
+  }
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+// panel.um. The render function builds a widget tree with ui.um and hands its
+// root to setRoot. The tree is copied, and each button in it is wired to queue a
+// click; the queue is drained by ExtHost::PumpPanels, never run from inside a
+// draw, so a click can't replace the tree it came from.
+std::string g_current_panel;
+bool g_have_panel_root = false;
+DeclarativeWidget g_panel_root;
+std::vector<PanelEvent> g_panel_events;
+
+void WireClicks(DeclarativeWidget &w, const std::string &panel)
+{
+  if (w.kind == WidgetKind::BUTTON) {
+    w.on_click = [panel](const std::string &id, const std::string &) {
+      g_panel_events.push_back({panel, id});
+    };
+  }
+  for (DeclarativeWidget &child : w.children) WireClicks(child, panel);
+}
+
+void Umka_SetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  int handle = (int)umkaGetParam(params, 0)->intVal;
+  bool ok = ValidHandle(handle) && !g_current_panel.empty();
+  if (ok) {
+    DeclarativeWidget root = g_widget_arena[handle];
+    WireClicks(root, g_current_panel);
+    g_panel_root = std::move(root);
+    g_have_panel_root = true;
+  }
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
 bool RegisterCommandsModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("commands.um",
@@ -456,12 +558,36 @@ bool RegisterUiModule(UmkaRunner &runner)
   return ok;
 }
 
+bool RegisterStorageModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("storage.um",
+      "fn readText*(key: str): str\n"
+      "fn writeText*(key: str, text: str): bool\n");
+  ok = runner.AddFunc("readText", &Umka_ReadText) && ok;
+  ok = runner.AddFunc("writeText", &Umka_WriteText) && ok;
+  return ok;
+}
+
+void SetProjectRootFn(std::function<std::string(RedactorWindow *)> root_of)
+{
+  g_project_root_fn = std::move(root_of);
+}
+
+bool RegisterPanelModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("panel.um", "fn setRoot*(root: int): bool\n");
+  ok = runner.AddFunc("setRoot", &Umka_SetRoot) && ok;
+  return ok;
+}
+
 bool RegisterAllHostModules(UmkaRunner &runner)
 {
   return RegisterCommandsModule(runner) &&
          RegisterEditorModule(runner) &&
          RegisterUiModule(runner) &&
-         RegisterGithubModule(runner);
+         RegisterGithubModule(runner) &&
+         RegisterStorageModule(runner) &&
+         RegisterPanelModule(runner);
 }
 
 void SetActiveWindow(RedactorWindow *window,
@@ -517,6 +643,22 @@ bool ValidHandle(int handle) {
 }
 DeclarativeWidget *GetWidget(int handle) {
   return ::ValidHandle(handle) ? &g_widget_arena[handle] : nullptr;
+}
+
+void SetCurrentPanel(const std::string &key) {
+  g_current_panel = key;
+  g_have_panel_root = false;
+}
+bool TakePanelRoot(DeclarativeWidget &out) {
+  if (!g_have_panel_root) return false;
+  out = std::move(g_panel_root);
+  g_have_panel_root = false;
+  return true;
+}
+std::vector<PanelEvent> TakePanelEvents() {
+  std::vector<PanelEvent> events;
+  events.swap(g_panel_events);
+  return events;
 }
 
 } // namespace UmkaHostApi

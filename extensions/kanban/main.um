@@ -1,0 +1,192 @@
+// Kanban board: a sidebar panel with three columns. Cards are saved in the
+// project, in .redactor/plugins/kanban/board.txt, one card per line: the column
+// (0 To do, 1 Doing, 2 Done), a space, then the title.
+//
+// Typing isn't available in plugin panels yet, so cards come from the editor:
+// the selection, or the line the cursor is on. Buttons move and delete cards.
+//   - storage.um  the board file
+//   - panel.um    the sidebar view, and its clicks
+//   - ui.um       the widgets the view is built from
+
+import (
+  "commands.um"
+  "editor.um"
+  "panel.um"
+  "storage.um"
+  "ui.um"
+)
+
+const boardKey = "board"
+const maxTitle = 200
+
+var columnNames: []str = []str{"To do", "Doing", "Done"}
+
+// editor.um has no split/join helpers, so these are the same ones sort-lines uses.
+fn splitLines(s: str): []str {
+  var lines: []str
+  start := 0
+  for i := 0; i < len(s); i++ {
+    if s[i] == '\n' {
+      lines = append(lines, slice(s, start, i))
+      start = i + 1
+    }
+  }
+  lines = append(lines, slice(s, start))
+  return lines
+}
+
+fn joinLines(lines: []str): str {
+  result := ""
+  for i := 0; i < len(lines); i++ {
+    if i > 0 {
+      result += "\n"
+    }
+    result += lines[i]
+  }
+  return result
+}
+
+// A card's title must stay on one line, and fit in the file's format.
+fn oneLine(s: str): str {
+  result := ""
+  for i := 0; i < len(s); i++ {
+    if s[i] == '\n' || s[i] == '\r' || s[i] == '\t' {
+      result += " "
+    } else {
+      result += slice(s, i, i+1)
+    }
+  }
+  start := 0
+  end := len(result)
+  for start < end && result[start] == ' ' {
+    start++
+  }
+  for end > start && result[end-1] == ' ' {
+    end--
+  }
+  trimmed := slice(result, start, end)
+  if len(trimmed) > maxTitle {
+    trimmed = slice(trimmed, 0, maxTitle)
+  }
+  return trimmed
+}
+
+fn parseIndex(s: str): int {
+  n := 0
+  for i := 0; i < len(s); i++ {
+    n = n*10 + int(s[i]) - int('0')
+  }
+  return n
+}
+
+// Cards are lines; empty lines (a blank file, a trailing newline) are not cards.
+fn loadCards(): []str {
+  var cards: []str
+  lines := splitLines(storage::readText(boardKey))
+  for i := 0; i < len(lines); i++ {
+    if len(lines[i]) >= 2 {
+      cards = append(cards, lines[i])
+    }
+  }
+  return cards
+}
+
+fn saveCards(cards: []str) {
+  if !storage::writeText(boardKey, joinLines(cards)) {
+    commands::notifyError("Kanban", "Couldn't save the board: open a project folder first")
+  }
+}
+
+fn columnOf(card: str): int {
+  return int(card[0]) - int('0')
+}
+
+fn titleOf(card: str): str {
+  return slice(card, 2)
+}
+
+fn makeCard(column: int, title: str): str {
+  return sprintf("%d", column) + " " + title
+}
+
+fn renderBoard*(panel: str) {
+  cards := loadCards()
+  root := ui::newColumn()
+  for col := 0; col < len(columnNames); col++ {
+    section := ui::newColumn()
+    ui::addChild(section, ui::newText(columnNames[col]))
+    for i := 0; i < len(cards); i++ {
+      if columnOf(cards[i]) != col {
+        continue
+      }
+      card := ui::newColumn()
+      ui::addChild(card, ui::newText(titleOf(cards[i])))
+      buttons := ui::newRow()
+      if col > 0 {
+        ui::addChild(buttons, ui::newButton("left:" + sprintf("%d", i), "<"))
+      }
+      if col < len(columnNames)-1 {
+        ui::addChild(buttons, ui::newButton("right:" + sprintf("%d", i), ">"))
+      }
+      ui::addChild(buttons, ui::newButton("del:" + sprintf("%d", i), "x"))
+      ui::addChild(card, buttons)
+      ui::addChild(section, card)
+    }
+    ui::addChild(root, section)
+  }
+  panel::setRoot(root)
+}
+
+// The button ids are "<action>:<card index>", built by renderBoard.
+fn onPanelEvent*(panel: str, id: str) {
+  colon := 0
+  for colon < len(id) && id[colon] != ':' {
+    colon++
+  }
+  if colon >= len(id) {
+    return
+  }
+  action := slice(id, 0, colon)
+  index := parseIndex(slice(id, colon+1))
+  cards := loadCards()
+  if index >= len(cards) {
+    return
+  }
+  column := columnOf(cards[index])
+  title := titleOf(cards[index])
+
+  if action == "left" && column > 0 {
+    cards[index] = makeCard(column-1, title)
+  } else if action == "right" && column < len(columnNames)-1 {
+    cards[index] = makeCard(column+1, title)
+  } else if action == "del" {
+    var kept: []str
+    for i := 0; i < len(cards); i++ {
+      if i != index {
+        kept = append(kept, cards[i])
+      }
+    }
+    cards = kept
+  } else {
+    return
+  }
+  saveCards(cards)
+}
+
+// Adds the selection, or the cursor's line, to To do.
+fn addCard*() {
+  text := ""
+  if editor::hasSelection() {
+    text = editor::getSelectionText()
+  } else {
+    text = editor::getLine(editor::getCursorLine())
+  }
+  title := oneLine(text)
+  if len(title) == 0 {
+    commands::notifyWarning("Kanban", "Select some text, or put the cursor on a line, first")
+    return
+  }
+  cards := loadCards()
+  cards = append(cards, makeCard(0, title))
+  saveCards(cards)
+}

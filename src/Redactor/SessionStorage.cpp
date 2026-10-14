@@ -27,6 +27,7 @@ static const char *SidebarKindToString(SidebarViewKind kind) {
     case SidebarViewKind::OUTLINE: return "outline";
     case SidebarViewKind::PULLS: return "pulls";
     case SidebarViewKind::SETTINGS: return "settings";
+    case SidebarViewKind::PLUGIN_PANEL: return "file_tree"; // plugin panels aren't restored
   }
   return "file_tree";
 }

@@ -3,15 +3,27 @@
 #include <vector>
 #include <string_view>
 #include <optional>
+#include <map>
 #include <unordered_map>
 #include <functional>
 #include <filesystem>
 #include "Basics/RefCnt.hpp"
 #include "WasmRunner.hpp"
 #include "GithubHost.hpp"
+#include "UI/DeclarativeUi.hpp"
 
 struct UmkaRunner;
 struct LuaRunner;
+
+// A sidebar view a plugin adds: `[[panels]]` in its manifest. The plugin's
+// `render` function builds the view with ui.um's widget builders and hands
+// the root to panel.um's setRoot; clicks come back to `onPanelEvent`.
+struct PluginPanel
+{
+  std::string id;
+  std::string title;
+  std::string render_fn;
+};
 struct DeclarativeWidget;
 
 struct PluginCommand
@@ -34,6 +46,7 @@ struct PluginManifest
   // names the host knows are acted on; the user is asked before first use.
   std::vector<std::string> permissions;
   std::vector<PluginCommand> commands;
+  std::vector<PluginPanel> panels;
 };
 
 struct Ext
@@ -103,6 +116,27 @@ struct ExtHost
   // Delivers the GitHub answers waiting for `window` to the plugins that asked,
   // as calls to their `onGithubResult`. Once per frame, main thread.
   void PumpGithub(RedactorWindow *window);
+
+  // Plugin sidebar panels, keyed "<plugin>/<panel id>". A panel is re-rendered
+  // when it has never been rendered, when its plugin was reloaded, and after
+  // each click on it; PumpPanels does that once per frame, main thread.
+  struct PanelState
+  {
+    PluginPanel decl;
+    std::string plugin;
+    // Strong: a plugin with panels but no commands has no other holder.
+    RefCnt<UmkaRunner> runner;
+    DeclarativeWidget root;
+    bool has_root = false;
+    bool needs_render = true;
+  };
+  std::map<std::string, PanelState> panels;
+  // The panel each window showed last frame ("" for none): a panel is rendered
+  // again each time it comes on screen, since the folder may have changed.
+  std::unordered_map<const RedactorWindow *, std::string> shown_panel;
+  // `shown` is the panel on screen in `window`, or "" for none.
+  void PumpPanels(RedactorWindow *window, const std::string &shown);
+  void RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner);
 
   static std::optional<PluginManifest> ParseManifest(const std::string &toml_content);
 };

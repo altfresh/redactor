@@ -1752,3 +1752,22 @@ void test_tab_size_default()
   assert(Config{}.editor.tab_size == 4);
 }
 REGISTER_TEST(test_tab_size_default);
+
+// [[panels]] need an id, a title and a render function; a panel missing one is
+// skipped, the way a command without an id is.
+void test_plugin_manifest_panels()
+{
+  auto manifest = ExtHost::ParseManifest(
+    "[plugin]\nname = \"kanban\"\npermissions = [\"storage\"]\n"
+    "[[panels]]\nid = \"board\"\ntitle = \"Kanban\"\nrender = \"renderBoard\"\n"
+    "[[panels]]\nid = \"nameless\"\nrender = \"renderNone\"\n");
+  assert(manifest);
+  assert(manifest->permissions.size() == 1 && manifest->permissions[0] == "storage");
+  assert(manifest->panels.size() == 1);
+  assert(manifest->panels[0].id == "board");
+  assert(manifest->panels[0].title == "Kanban");
+  assert(manifest->panels[0].render_fn == "renderBoard");
+
+  assert(ExtHost::ParseManifest("[plugin]\nname = \"x\"\n")->panels.empty());
+}
+REGISTER_TEST(test_plugin_manifest_panels);
