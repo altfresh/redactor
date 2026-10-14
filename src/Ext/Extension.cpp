@@ -294,8 +294,14 @@ bool ExtHost::HasPanelFocus(const std::string &panel_key) const
 std::string ExtHost::GetPanelInputText(const std::string &panel_key, const std::string &input_id) const
 {
   auto it = panels.find(panel_key);
-  if (it == panels.end()) return "";
-  return it->second.ui_state.GetText(input_id);
+  if (it != panels.end()) return it->second.ui_state.GetText(input_id);
+  for (const auto &[key, state] : panels) {
+    if (state.plugin == panel_key) {
+      std::string val = state.ui_state.GetText(input_id);
+      if (!val.empty()) return val;
+    }
+  }
+  return "";
 }
 
 void ExtHost::SetPanelInputText(const std::string &panel_key, const std::string &input_id, const std::string &text)
@@ -303,6 +309,12 @@ void ExtHost::SetPanelInputText(const std::string &panel_key, const std::string 
   auto it = panels.find(panel_key);
   if (it != panels.end()) {
     it->second.ui_state.SetText(input_id, text);
+    return;
+  }
+  for (auto &[key, state] : panels) {
+    if (state.plugin == panel_key) {
+      state.ui_state.SetText(input_id, text);
+    }
   }
 }
 

@@ -1001,6 +1001,11 @@ std::string GetDeclarativeInputText(const std::string &id) {
   if (!g_current_panel.empty() && g_get_panel_text) {
     return g_get_panel_text(g_current_panel, id);
   }
+  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  if (runner && g_get_panel_text) {
+    std::string text = g_get_panel_text(runner->plugin_name, id);
+    if (!text.empty()) return text;
+  }
   if (g_active_window && g_get_modal_text) {
     return g_get_modal_text(g_active_window, id);
   }
@@ -1010,6 +1015,10 @@ std::string GetDeclarativeInputText(const std::string &id) {
 bool SetDeclarativeInputText(const std::string &id, const std::string &text) {
   if (!g_current_panel.empty() && g_set_panel_text) {
     return g_set_panel_text(g_current_panel, id, text);
+  }
+  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  if (runner && g_set_panel_text) {
+    if (g_set_panel_text(runner->plugin_name, id, text)) return true;
   }
   if (g_active_window && g_set_modal_text) {
     return g_set_modal_text(g_active_window, id, text);

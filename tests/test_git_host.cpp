@@ -444,3 +444,148 @@ void test_git_host_async_job_pool()
   assert(fix.buffers.back().rfind("status|101|branch\tmain", 0) == 0);
 }
 REGISTER_TEST(test_git_host_async_job_pool);
+
+void test_git_extension()
+{
+  auto script = FS::ReadRawFileString("extensions/git/main.um");
+  auto toml = FS::ReadRawFileString("extensions/git/plugin.toml");
+  if (!script || !toml) return; // not run from repo root
+  auto manifest = ExtHost::ParseManifest(*toml);
+  assert(manifest);
+  assert(manifest->permissions == std::vector<std::string>{"git"});
+  assert(manifest->panels.size() == 1 && manifest->panels[0].id == "git");
+  assert(manifest->panels[0].render_fn == "renderGitPanel");
+
+  GitFixture fx;
+  auto runner = fx.MakeRunner("git", manifest->permissions, script->c_str());
+
+  // 1. Initial refresh triggers consent request
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "refresh"}));
+  fx.Leave();
+  assert(fx.asked == std::vector<std::string>{"git"});
+
+  // 2. Grant consent and pump result
+  fx.host.Answer("git", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+
+  // 3. Render panel with status view
+  fx.Enter(runner, &fx.window_a);
+  UmkaHostApi::SetCurrentPanel("git/git");
+  assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
+  DeclarativeWidget root;
+  assert(UmkaHostApi::TakePanelRoot(root));
+  UmkaHostApi::SetCurrentPanel("");
+  fx.Leave();
+
+  // Root should be a column with header and commit form and staged/unstaged
+  assert(root.kind == WidgetKind::COLUMN);
+  assert(!root.children.empty());
+
+  // 4. Test stage file event
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "stage:src/main.cpp"}));
+  fx.Leave();
+  // Delivering stage result triggers refresh() which queues status in synchronous mode
+  assert(fx.Pump(&fx.window_a) == 1); // stage result delivered
+  assert(fx.Pump(&fx.window_a) == 1); // follow-up refresh status delivered
+
+  // 5. Test switch to branches view
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "mode_branches"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // branches result delivered
+
+  // Render branches view
+  fx.Enter(runner, &fx.window_a);
+  UmkaHostApi::SetCurrentPanel("git/git");
+  assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
+  assert(UmkaHostApi::TakePanelRoot(root));
+  UmkaHostApi::SetCurrentPanel("");
+  fx.Leave();
+
+  // 6. Test diff request opens a buffer
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "diff_s:README.md"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(!fx.buffers.empty());
+  assert(fx.buffers.back().find("diff --git") != std::string::npos);
+
+  // 7. Test commit with input text
+  std::map<std::pair<std::string, std::string>, std::string> panel_text_store;
+  auto norm = [](const std::string &panel, const std::string &id) {
+    std::string p = (panel == "git" || panel == "git/git") ? "git" : panel;
+    return std::pair{p, id};
+  };
+  UmkaHostApi::SetPanelTextAccessors(
+    [&](const std::string &panel, const std::string &id) {
+      return panel_text_store[norm(panel, id)];
+    },
+    [&](const std::string &panel, const std::string &id, const std::string &text) {
+      panel_text_store[norm(panel, id)] = text;
+      return true;
+    }
+  );
+
+  panel_text_store[norm("git", "commit_msg")] = "feat: initial commit";
+  fx.Enter(runner, &fx.window_a);
+  UmkaHostApi::SetCurrentPanel("git/git");
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "commit"}));
+  UmkaHostApi::SetCurrentPanel("");
+  fx.Leave();
+
+  assert(fx.Pump(&fx.window_a) == 1); // commit result delivered -> clears input and triggers refresh
+  assert((panel_text_store[norm("git", "commit_msg")].empty()));
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  // 8. Test branch switch
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "switch:dev"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // switch_branch result delivered -> triggers refresh
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  // 9. Test stashes view and stash pop
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "mode_stashes"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // stashes result delivered
+
+  // Render stashes view
+  fx.Enter(runner, &fx.window_a);
+  UmkaHostApi::SetCurrentPanel("git/git");
+  assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
+  assert(UmkaHostApi::TakePanelRoot(root));
+  UmkaHostApi::SetCurrentPanel("");
+  fx.Leave();
+
+  // Pop stash
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "pop_stash:stash@{0}"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // stash_pop delivered -> triggers refresh
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  // 10. Test fetch, pull, push
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "fetch"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // fetch delivered -> triggers refresh
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "pull"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // pull delivered -> triggers refresh
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "push"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // push delivered -> triggers refresh
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  UmkaHostApi::SetPanelTextAccessors(nullptr, nullptr);
+}
+REGISTER_TEST(test_git_extension);
