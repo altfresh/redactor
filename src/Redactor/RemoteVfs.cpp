@@ -57,7 +57,8 @@ auto RemoteVfs::ListDir(std::string_view path) -> std::vector<FS::Entry>
     std::string full_path = (norm == ".") ? e.path : (norm + "/" + e.path);
     result.push_back(FS::Entry{
       .path = full_path,
-      .is_dir = e.is_dir
+      .is_dir = e.is_dir,
+      .is_symlink = e.is_symlink
     });
   }
   return result;

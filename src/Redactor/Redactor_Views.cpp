@@ -3555,10 +3555,18 @@ void PutPluginModal(RedactorWindow &window, UiBuilder &ui)
 void ClickFileTreeItem(RedactorWindow &window, const std::string &path)
 {
   if (!window.file_tree.has_value()) return;
-  for (auto &node : window.file_tree->nodes) {
-    if (node.path.string() != path) continue;
-    if (node.is_directory) {
-      node.is_open = !node.is_open;
+  for (size_t i = 0; i < window.file_tree->nodes.size(); ++i) {
+    if (window.file_tree->nodes[i].path.string() != path) continue;
+    if (window.file_tree->nodes[i].is_directory) {
+      if (!window.file_tree->nodes[i].is_open && !window.file_tree->nodes[i].children_populated) {
+        window.file_tree->PopulateChildren((FileTree::ID)(i + 1));
+        std::vector<std::string> dirs;
+        for (const auto &n : window.file_tree->nodes) {
+          if (n.is_directory) dirs.push_back(n.path.string());
+        }
+        window.file_watcher.SetDirs(dirs);
+      }
+      window.file_tree->nodes[i].is_open = !window.file_tree->nodes[i].is_open;
     } else {
       window.open_file_que.Send({(U8*)path.data(), path.size()});
     }
@@ -3566,10 +3574,15 @@ void ClickFileTreeItem(RedactorWindow &window, const std::string &path)
   }
 }
 
-void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
+void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree::ID node_id)
 {
-  std::string name = node.path.filename().string();
-  std::string path = node.path.string();
+  FileTree::Node *node_ptr = tree.GetNode(node_id);
+  if (!node_ptr) return;
+
+  std::string name = node_ptr->path.filename().string();
+  std::string path = node_ptr->path.string();
+  bool is_dir = node_ptr->is_directory;
+  bool is_open = node_ptr->is_open;
   F32 ft_zoom = window.GetSidebarZoom(SidebarViewKind::FILE_TREE);
 
   bool is_dragged = (window.file_tree_drag.is_dragging && window.file_tree_drag.drag_path == path);
@@ -3600,18 +3613,18 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
     // Dropping on a folder moves into it; dropping on a file moves next to it.
     if (ui.IsHovered() && window.file_tree_drag.is_dragging) {
       window.file_tree_drag.over_row = true;
-      std::string target = node.is_directory ? path : node.path.parent_path().string();
+      std::string target = is_dir ? path : std::filesystem::path(path).parent_path().string();
       if (FileTree::CanMove(window.file_tree_drag.drag_path, target)) {
         window.file_tree_drag.drop_target = target;
       }
     }
 
-    const char *icon = node.is_open ? "img.icons.collapse" : "img.icons.expand";
-    if (node.is_directory) {
+    const char *icon = is_open ? "img.icons.collapse" : "img.icons.expand";
+    if (is_dir) {
       ui.MediaImage(icon, 12.0f * ft_zoom, 0xAAAAAAFF);
     }
 
-    FileIconInfo file_icon = GetFileIcon(name, node.is_directory, node.is_open);
+    FileIconInfo file_icon = GetFileIcon(name, is_dir, is_open);
     ui.MediaImage(file_icon.icon_id, 12.0f * ft_zoom, file_icon.color);
 
     ui.BeginRow();
@@ -3653,22 +3666,41 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
     const char *font_id = window.res.pack.GetFont("font.filetree") ? "font.filetree" : "font.ui.small";
     if (is_ignored) {
       ui.MediaText(font_id, name, 0x666666FF);
-    } else if (node.is_directory) {
+    } else if (is_dir) {
       ui.MediaText(font_id, name, 0xFFFFFFFF);
     } else {
       ui.MediaText(font_id, name, 0xDDDDDDFF);
     }
   ui.End();
+
+  // Re-fetch node after potential ClickFileTreeItem reallocations
+  node_ptr = tree.GetNode(node_id);
+  if (!node_ptr) {
+    ui.End();
+    return;
+  }
+
   ui.BeginColumn();
     ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
     ui.SetPadding(11.0f * ft_zoom, 0);
-    if (node.is_open) {
-      for (auto *child = tree.GetChild(node); child; child = tree.GetSibling(*child)) {
-        PutFileTree(window, ui, tree, *child);
+    if (node_ptr->is_open) {
+      FileTree::ID child_id = node_ptr->first_child;
+      while (child_id != 0) {
+        FileTree::Node *child = tree.GetNode(child_id);
+        if (!child) break;
+        FileTree::ID next_child_id = child->next_sibling;
+        PutFileTree(window, ui, tree, child_id);
+        child_id = next_child_id;
       }
     }
   ui.End();
   ui.End();
+}
+
+void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree::Node &node)
+{
+  FileTree::ID id = (FileTree::ID)(&node - tree.nodes.data() + 1);
+  PutFileTree(window, ui, tree, id);
 }
 
 static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)

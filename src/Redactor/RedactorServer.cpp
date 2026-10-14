@@ -457,6 +457,7 @@ cJSON *RedactorServer::FsListDir(cJSON *params, cJSON *&error_out)
     std::string rel = fs::path(e.path).lexically_relative(canon_root).generic_string();
     cJSON_AddStringToObject(entry, "path", rel.c_str());
     cJSON_AddBoolToObject(entry, "isDir", e.is_dir);
+    cJSON_AddBoolToObject(entry, "isSymlink", e.is_symlink);
     cJSON_AddItemToArray(entries, entry);
   }
   cJSON_AddItemToObject(result, "entries", entries);
@@ -514,6 +515,7 @@ cJSON *RedactorServer::FsStat(cJSON *params, cJSON *&error_out)
   cJSON_AddBoolToObject(result, "exists", exists);
   if (exists) {
     cJSON_AddBoolToObject(result, "isDir", FS::Local::IsDir(*resolved));
+    cJSON_AddBoolToObject(result, "isSymlink", fs::is_symlink(fs::symlink_status(*resolved, ec)));
     if (auto mtime = FS::Local::GetFileModTime(*resolved)) {
       cJSON_AddNumberToObject(result, "mtimeMs", (double)FileTimeToEpochMillis(*mtime));
     } else {

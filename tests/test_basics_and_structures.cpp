@@ -313,6 +313,153 @@ void test_file_tree_order()
 }
 REGISTER_TEST(test_file_tree_order);
 
+void test_symlinks_in_fs_and_file_tree()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor_symlink_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir / "target_dir");
+  
+  std::ofstream(dir / "target_file.txt") << "content from target file\n";
+  std::ofstream(dir / "target_dir" / "nested.txt") << "nested content\n";
+
+  std::error_code ec;
+  // 1. Symlinked file
+  fs::create_symlink(dir / "target_file.txt", dir / "sym_file.txt", ec);
+  assert(!ec);
+
+  // 2. Symlinked directory
+  fs::create_directory_symlink(dir / "target_dir", dir / "sym_dir", ec);
+  assert(!ec);
+
+  // 3. Broken symlink
+  fs::create_symlink(dir / "does_not_exist.txt", dir / "broken_link.txt", ec);
+  assert(!ec);
+
+  // 4. Recursive symlink cycle back to dir root
+  fs::create_directory_symlink(dir, dir / "cycle_to_root", ec);
+  assert(!ec);
+
+  // Test FS::Local::ListDir
+  std::vector<FS::Entry> entries = FS::Local::ListDir(dir.string());
+  std::unordered_map<std::string, FS::Entry> entry_map;
+  for (const auto &e : entries) {
+    entry_map[fs::path(e.path).filename().string()] = e;
+  }
+
+  // target_file.txt: regular file
+  assert(entry_map.contains("target_file.txt"));
+  assert(!entry_map["target_file.txt"].is_dir);
+  assert(!entry_map["target_file.txt"].is_symlink);
+
+  // target_dir: regular directory
+  assert(entry_map.contains("target_dir"));
+  assert(entry_map["target_dir"].is_dir);
+  assert(!entry_map["target_dir"].is_symlink);
+
+  // sym_file.txt: symlinked file
+  assert(entry_map.contains("sym_file.txt"));
+  assert(!entry_map["sym_file.txt"].is_dir);
+  assert(entry_map["sym_file.txt"].is_symlink);
+
+  // sym_dir: symlinked directory
+  assert(entry_map.contains("sym_dir"));
+  assert(entry_map["sym_dir"].is_dir);
+  assert(entry_map["sym_dir"].is_symlink);
+
+  // broken_link.txt: broken symlink
+  assert(entry_map.contains("broken_link.txt"));
+  assert(!entry_map["broken_link.txt"].is_dir);
+  assert(entry_map["broken_link.txt"].is_symlink);
+
+  // cycle_to_root: directory symlink cycle
+  assert(entry_map.contains("cycle_to_root"));
+  assert(entry_map["cycle_to_root"].is_dir);
+  assert(entry_map["cycle_to_root"].is_symlink);
+
+  // Test FileTree
+  FileTree tree(dir.string());
+  assert(tree.GetRoot() != nullptr);
+
+  // Verify FileTree does NOT get stuck in infinite recursion on cycle_to_root
+  FileTree::Node *sym_file_node = nullptr;
+  FileTree::Node *sym_dir_node = nullptr;
+  FileTree::Node *cycle_node = nullptr;
+  FileTree::ID sym_dir_id = 0;
+  FileTree::ID cycle_id = 0;
+
+  for (size_t i = 0; i < tree.nodes.size(); ++i) {
+    auto &n = tree.nodes[i];
+    std::string fname = n.path.filename().string();
+    if (fname == "sym_file.txt") {
+      sym_file_node = &n;
+    } else if (fname == "sym_dir") {
+      sym_dir_node = &n;
+      sym_dir_id = (FileTree::ID)(i + 1);
+    } else if (fname == "cycle_to_root") {
+      cycle_node = &n;
+      cycle_id = (FileTree::ID)(i + 1);
+    }
+  }
+
+  // Symlinked file is in tree, not a directory, marked is_symlink
+  assert(sym_file_node != nullptr);
+  assert(!sym_file_node->is_directory);
+  assert(sym_file_node->is_symlink);
+
+  // Reading the symlinked file through FS returns the target's content
+  auto file_str = FS::ReadRawFileString(sym_file_node->path.string());
+  assert(file_str.has_value());
+  assert(*file_str == "content from target file\n");
+
+  // Symlinked directory is in tree, is a directory, marked is_symlink, children not yet populated
+  assert(sym_dir_node != nullptr);
+  assert(sym_dir_node->is_directory);
+  assert(sym_dir_node->is_symlink);
+  assert(!sym_dir_node->children_populated);
+  assert(sym_dir_node->first_child == 0);
+
+  // Populate children of sym_dir on demand
+  assert(sym_dir_id != 0);
+  tree.PopulateChildren(sym_dir_id);
+  sym_dir_node = tree.GetNode(sym_dir_id);
+  assert(sym_dir_node->children_populated);
+  assert(sym_dir_node->first_child != 0);
+
+  // Check that nested.txt is now a child of sym_dir
+  FileTree::Node *child = tree.GetChild(*sym_dir_node);
+  assert(child != nullptr);
+  assert(child->path.filename().string() == "nested.txt");
+  assert(!child->is_directory);
+
+  // Test cycle avoidance: cycle_to_root points to dir (its ancestor)
+  assert(cycle_node != nullptr);
+  assert(cycle_id != 0);
+  assert(!cycle_node->children_populated);
+  tree.PopulateChildren(cycle_id);
+  cycle_node = tree.GetNode(cycle_id);
+  // Cycle was detected: children not added
+  assert(cycle_node->first_child == 0);
+
+  // Test Refresh preserves open populated state
+  sym_dir_node->is_open = true;
+  tree.Refresh();
+  sym_dir_node = nullptr;
+  for (auto &n : tree.nodes) {
+    if (n.path.filename().string() == "sym_dir") {
+      sym_dir_node = &n;
+      break;
+    }
+  }
+  assert(sym_dir_node != nullptr);
+  assert(sym_dir_node->is_open);
+  assert(sym_dir_node->children_populated);
+  assert(sym_dir_node->first_child != 0);
+
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_symlinks_in_fs_and_file_tree);
+
 // Names coming and going in watched folders are reported, at most once per
 // MIN_INTERVAL_MS; contents changing and unwatched subfolders aren't.
 void test_file_watcher()

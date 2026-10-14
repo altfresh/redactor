@@ -292,3 +292,40 @@ void test_fuzzy_file_switcher()
   assert(res_conf[1] == "src/App/Config.hpp");
 }
 REGISTER_TEST(test_fuzzy_file_switcher);
+
+void test_search_skips_symlinks()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor_search_symlink_test";
+  fs::remove_all(root);
+  fs::create_directories(root / "real_dir");
+
+  WriteTestFile(root / "real_dir" / "regular.txt", "found regular needle here\n");
+  WriteTestFile(root / "target.txt", "found target needle in target file\n");
+
+  std::error_code ec;
+  fs::create_symlink(root / "target.txt", root / "symlink_file.txt", ec);
+  assert(!ec);
+  fs::create_directory_symlink(root / "real_dir", root / "symlink_dir", ec);
+  assert(!ec);
+
+  SearchView sv;
+  sv.path_input.buf = root.string();
+  sv.query_input.buf = "needle";
+  sv.SearchInPath();
+
+  // Only real_dir/regular.txt and target.txt should match; symlink_file.txt and symlink_dir must be skipped
+  std::vector<std::string> found;
+  for (const SearchResult &r : sv.results) {
+    found.push_back(fs::path(r.file).lexically_relative(root).generic_string());
+  }
+  std::sort(found.begin(), found.end());
+  std::vector<std::string> expected = {
+    "real_dir/regular.txt",
+    "target.txt"
+  };
+  assert(found == expected);
+
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_search_skips_symlinks);

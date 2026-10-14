@@ -16,6 +16,8 @@ struct FileTree
     bool is_directory;
     bool is_open;
     bool is_ignored = false;
+    bool is_symlink = false;
+    bool children_populated = false;
     ID parent;
     ID first_child;
     ID last_child;
@@ -32,6 +34,8 @@ struct FileTree
   auto GetRoot() -> Node*;
   auto GetChild(Node &node) -> Node*;
   auto GetSibling(Node &node) -> Node*;
+  auto GetNode(ID id) -> Node*;
+  auto PopulateChildren(ID parent_id) -> void;
   auto Refresh() -> void;
 
   // The file operations of the tree's context menu and drag and drop. Each

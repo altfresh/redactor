@@ -23,12 +23,15 @@ auto _AllocNode(FileTree &tree, FileTree::Node node) -> FileTree::ID
 }
 
 static
-auto _AddNode(FileTree &tree, FileTree::ID parent, std::filesystem::path path, bool is_directory) -> FileTree::ID
+auto _AddNode(FileTree &tree, FileTree::ID parent, std::filesystem::path path, bool is_directory, bool is_symlink = false) -> FileTree::ID
 {
   FileTree::Node node = {
     .path = std::filesystem::absolute(path),
     .is_directory = is_directory,
     .is_open = false,
+    .is_ignored = false,
+    .is_symlink = is_symlink,
+    .children_populated = !is_directory,
     .parent = parent,
     .first_child = 0,
     .last_child = 0,
@@ -60,6 +63,9 @@ auto _OpenDir(FileTree &tree, FileTree::ID parent_id, std::string_view path) -> 
   }
 
   FileTree::ID my_id = _AddNode(tree, parent_id, path, true);
+  if (auto *n = _GetNode(tree, my_id)) {
+    n->children_populated = true;
+  }
 
   try {
     std::vector<FS::Entry> list = FS::ListDir(path);
@@ -84,9 +90,13 @@ auto _OpenDir(FileTree &tree, FileTree::ID parent_id, std::string_view path) -> 
       if (excluded) continue;
 
       if (entry.is_dir) {
-        _OpenDir(tree, my_id, std::move(entry.path));
+        if (entry.is_symlink) {
+          _AddNode(tree, my_id, std::move(entry.path), true, /*is_symlink=*/true);
+        } else {
+          _OpenDir(tree, my_id, std::move(entry.path));
+        }
       } else {
-        _AddNode(tree, my_id, std::move(entry.path), false);
+        _AddNode(tree, my_id, std::move(entry.path), false, entry.is_symlink);
       }
     }
   } catch (const std::exception &e) {
@@ -122,6 +132,68 @@ auto FileTree::GetSibling(FileTree::Node &node) -> Node*
   return _GetNode(*this, node.next_sibling);
 }
 
+auto FileTree::GetNode(FileTree::ID id) -> Node*
+{
+  return _GetNode(*this, id);
+}
+
+auto FileTree::PopulateChildren(FileTree::ID parent_id) -> void
+{
+  Node *parent = _GetNode(*this, parent_id);
+  if (!parent || !parent->is_directory || parent->children_populated) {
+    return;
+  }
+
+  parent->children_populated = true;
+
+  // Cycle check: verify whether parent resolves to an ancestor's canonical path
+  std::error_code ec;
+  auto parent_canon = std::filesystem::canonical(parent->path, ec);
+  if (ec) {
+    Doctor::LogWarning("Cannot resolve canonical path for %s: %s", parent->path.string().c_str(), ec.message().c_str());
+    return;
+  }
+
+  ID cur_anc = parent->parent;
+  while (cur_anc != 0) {
+    Node *anc = _GetNode(*this, cur_anc);
+    if (!anc) break;
+    std::error_code a_ec;
+    auto anc_canon = std::filesystem::canonical(anc->path, a_ec);
+    if (!a_ec && (anc_canon == parent_canon || std::filesystem::equivalent(parent_canon, anc_canon, a_ec))) {
+      Doctor::LogWarning("Cycle detected in file tree: %s loops to ancestor %s", parent->path.string().c_str(), anc->path.string().c_str());
+      return;
+    }
+    cur_anc = anc->parent;
+  }
+
+  try {
+    std::vector<FS::Entry> list = FS::ListDir(parent->path.string());
+    auto key = [](const FS::Entry &e) {
+      std::string name = std::filesystem::path(e.path).filename().string();
+      std::string folded = name;
+      for (char &c : folded) c = (char)std::tolower((unsigned char)c);
+      return std::tuple(!e.is_dir, folded, name);
+    };
+    std::sort(list.begin(), list.end(), [&](const FS::Entry &a, const FS::Entry &b) { return key(a) < key(b); });
+    for (auto &entry : list) {
+      bool excluded = false;
+      std::string filename = std::filesystem::path(entry.path).filename().string();
+      for (const auto &ex : this->exclude_dirs) {
+        if (filename == ex) {
+          excluded = true;
+          break;
+        }
+      }
+      if (excluded) continue;
+
+      _AddNode(*this, parent_id, std::move(entry.path), entry.is_dir, entry.is_symlink);
+    }
+  } catch (const std::exception &e) {
+    Doctor::LogError("Failed listing directory %s: %s", parent->path.string().c_str(), e.what());
+  }
+}
+
 auto FileTree::Refresh() -> void
 {
   std::unordered_set<std::string> open_paths;
@@ -134,9 +206,12 @@ auto FileTree::Refresh() -> void
   nodes.clear();
   root = _OpenDir(*this, 0, root_path);
 
-  for (auto &n : nodes) {
-    if (n.is_directory && open_paths.contains(n.path.string())) {
-      n.is_open = true;
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    if (nodes[i].is_directory && open_paths.contains(nodes[i].path.string())) {
+      nodes[i].is_open = true;
+      if (!nodes[i].children_populated) {
+        PopulateChildren((ID)(i + 1));
+      }
     }
   }
 }
@@ -215,7 +290,8 @@ auto FileTree::Copy(std::string_view src, std::string_view dst_dir) -> OpResult
   std::filesystem::path from = _Normalize(src);
   std::filesystem::path to_dir = _Normalize(dst_dir);
   std::error_code ec;
-  if (!std::filesystem::exists(from, ec)) {
+  bool from_exists = std::filesystem::exists(from, ec) || std::filesystem::is_symlink(std::filesystem::symlink_status(from, ec));
+  if (!from_exists) {
     return {.error = from.filename().string() + " no longer exists"};
   }
   if (_IsWithin(to_dir, from)) {
@@ -237,7 +313,8 @@ auto FileTree::CanMove(std::string_view src, std::string_view dst_dir) -> bool
   std::error_code ec;
   std::filesystem::path from = _Normalize(src);
   std::filesystem::path to_dir = _Normalize(dst_dir);
-  if (!std::filesystem::exists(from, ec) || !std::filesystem::is_directory(to_dir, ec)) return false;
+  bool from_exists = std::filesystem::exists(from, ec) || std::filesystem::is_symlink(std::filesystem::symlink_status(from, ec));
+  if (!from_exists || !std::filesystem::is_directory(to_dir, ec)) return false;
   if (to_dir == from.parent_path()) return false;
 
   if (_IsWithin(to_dir, from)) return false;  // into itself or one of its subfolders
