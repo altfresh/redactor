@@ -684,7 +684,8 @@ void test_parse_issues_reads_gh_json()
   assert(issues[0].author == "ann");
   assert((issues[0].labels == std::vector<std::string>{"bug", "ui"}));
   assert(issues[0].url == "https://github.com/o/r/issues/12");
-  assert(FormatUtcDate(issues[0].updated_at_s) == "2026-10-14");
+  U64 when = 0;
+  assert(ParseUtcSeconds("2026-10-14T12:34:56Z", when) && issues[0].updated_at_s == when);
   // a deleted account (null author) and no labels are fine
   assert(issues[1].author.empty() && issues[1].labels.empty());
 }
@@ -696,7 +697,8 @@ void test_parse_issues_rejects_bad_output()
   assert(ParseIssues("not json", issues).kind == PrError::BAD_OUTPUT);
   assert(ParseIssues(R"({"number":1})", issues).kind == PrError::BAD_OUTPUT);
   assert(ParseIssues(R"([{"title":"no number","updatedAt":"2026-10-14T00:00:00Z"}])", issues).kind == PrError::BAD_OUTPUT);
-  assert(ParseIssues(R"([{"number":1,"title":"t","updatedAt":"yesterday"}])", issues).kind == PrError::BAD_OUTPUT);
+  // a bad date only leaves the row undated; the issue stays in the list
+  assert(!ParseIssues(R"([{"number":1,"title":"t","updatedAt":"yesterday"}])", issues) && issues.size() == 1 && issues[0].updated_at_s == 0);
   assert(!ParseIssues("[]", issues) && issues.empty());
 }
 REGISTER_TEST(test_parse_issues_rejects_bad_output);
@@ -725,13 +727,11 @@ void test_list_issues_reports_not_logged_in()
 }
 REGISTER_TEST(test_list_issues_reports_not_logged_in);
 
-void test_utc_dates_round_trip()
+void test_utc_dates_parse()
 {
   U64 t = 0;
   assert(ParseUtcSeconds("1970-01-02T00:00:00Z", t) && t == 86400);
-  assert(FormatUtcDate(t) == "1970-01-02");
   assert(ParseUtcSeconds("2000-02-29T23:59:59Z", t));
-  assert(FormatUtcDate(t) == "2000-02-29");
   assert(!ParseUtcSeconds("2000-02-29 23:59:59", t));
 }
-REGISTER_TEST(test_utc_dates_round_trip);
+REGISTER_TEST(test_utc_dates_parse);

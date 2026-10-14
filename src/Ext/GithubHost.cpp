@@ -44,7 +44,7 @@ auto GithubIssuesText(const PrRepo &repo, const std::vector<IssueInfo> &issues) 
     }
     text += std::to_string(issue.number) + "\t" + one_line(issue.title, '\0', ' ') + "\t" +
             one_line(issue.author, '\0', ' ') + "\t" + labels + "\t" + issue.url + "\t" +
-            FormatUtcDate(issue.updated_at_s) + "\n";
+            std::to_string(issue.updated_at_s) + "\n";
   }
   return text;
 }

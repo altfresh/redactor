@@ -301,7 +301,7 @@ fn onGithubResult*(kind: str, reqId: int, payload: str) { ... }
 | `kind`     | `payload` |
 |------------|-----------|
 | `"pulls"`  | `repo owner/name`, then one line per PR: `number<TAB>head branch<TAB>base branch<TAB>draft (true/false)` — the paste format of `extensions/pr-stack` |
-| `"issues"` | `repo owner/name`, then one line per open issue: `number<TAB>title<TAB>author login<TAB>labels (comma-joined)<TAB>url<TAB>updated date (YYYY-MM-DD, UTC)`. Tabs and newlines in a title become spaces; a comma in a label becomes `;`. At most 200 issues. Read-only: nothing is written to GitHub |
+| `"issues"` | `repo owner/name`, then one line per open issue: `number<TAB>title<TAB>author login<TAB>labels (comma-joined)<TAB>url<TAB>last updated (Unix seconds, UTC; 0 when GitHub's date is unreadable)`. Tabs and newlines in a title become spaces; a comma in a label becomes `;`. At most 200 issues. Read-only: nothing is written to GitHub |
 | `"plan"`   | the `gh` commands that would merge the stack from its bottom PR up to `upto`, one per line (a `{uuid}` in a polling command is the id GitHub returns for that merge) |
 | `"error"`  | what went wrong: `gh` missing or not logged in, a PR that isn't in a linear stack, a conflict... |
 | `"denied"` | the user refused |
