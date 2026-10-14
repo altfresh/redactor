@@ -131,6 +131,9 @@ struct ExtHost
     bool needs_render = true;
   };
   std::map<std::string, PanelState> panels;
+  // A GitHub answer for `plugin` arrived: its panels show data that has just
+  // changed, so they are rendered again on their next frame.
+  static void MarkPanelsStale(std::map<std::string, PanelState> &panels, const std::string &plugin);
   // The panel each window showed last frame ("" for none): a panel is rendered
   // again each time it comes on screen, since the folder may have changed.
   std::unordered_map<const RedactorWindow *, std::string> shown_panel;

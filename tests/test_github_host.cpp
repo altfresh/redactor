@@ -481,3 +481,16 @@ void test_github_module_refuses_issues_without_permission()
   assert(fx.asked.empty());
 }
 REGISTER_TEST(test_github_module_refuses_issues_without_permission);
+
+void test_github_answer_marks_plugin_panels_stale()
+{
+  std::map<std::string, ExtHost::PanelState> panels;
+  panels["github-issues/issues"].plugin = "github-issues";
+  panels["github-issues/issues"].needs_render = false;
+  panels["other/board"].plugin = "other";
+  panels["other/board"].needs_render = false;
+  ExtHost::MarkPanelsStale(panels, "github-issues");
+  assert(panels["github-issues/issues"].needs_render);
+  assert(!panels["other/board"].needs_render);
+}
+REGISTER_TEST(test_github_answer_marks_plugin_panels_stale);

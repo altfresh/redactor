@@ -425,6 +425,13 @@ void ExtHost::RegisterScriptFunction(const std::string &command_id, std::functio
   script_bindings[command_id] = std::move(fn);
 }
 
+void ExtHost::MarkPanelsStale(std::map<std::string, PanelState> &panels, const std::string &plugin)
+{
+  for (auto &[key, state] : panels) {
+    if (state.plugin == plugin) state.needs_render = true;
+  }
+}
+
 // The same editor/window context a command runs with (see ExtHost::ExecuteCommand
 // above), for the GitHub answers: a plugin's onGithubResult may open a buffer.
 void ExtHost::PumpGithub(RedactorWindow *window)
@@ -453,6 +460,7 @@ void ExtHost::PumpGithub(RedactorWindow *window)
           {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)})) {
       Doctor::LogError("Plugin '%s' onGithubResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
     }
+    MarkPanelsStale(panels, runner->plugin_name);
 
     UmkaHostApi::SetActiveRunner({});
     UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
