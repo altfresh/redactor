@@ -63,6 +63,15 @@ struct GhFixture
       prs = {one, two};
       return PrError{};
     };
+    host.read_issues = [](const PrConfig &, const std::string &, PrRepo &repo, std::vector<IssueInfo> &issues) {
+      repo = {"o/r", "main"};
+      IssueInfo bug;
+      bug.number = 12; bug.title = "Crash\ton save"; bug.author = "ann";
+      bug.labels = {"bug", "ui,core"}; bug.url = "https://github.com/o/r/issues/12";
+      bug.updated_at_s = 86400;
+      issues = {bug};
+      return PrError{};
+    };
     UmkaHostApi::SetGithubHost(&host);
   }
   ~GhFixture()
@@ -381,3 +390,62 @@ void test_pr_stack_extension_in_both_modes()
   assert(plain.asked.empty() && plain.reads == 0 && plain.buffers.size() == 1 && plain.buffers[0] == from_github);
 }
 REGISTER_TEST(test_pr_stack_extension_in_both_modes);
+
+void test_github_issues_text_is_one_row_per_issue()
+{
+  PrRepo repo{"o/r", "main"};
+  IssueInfo odd;
+  odd.number = 3; odd.title = "a\tb\nc"; odd.author = ""; odd.labels = {"x\ny"};
+  odd.url = "u3"; odd.updated_at_s = 86400;
+  std::string text = GithubIssuesText(repo, {odd});
+  assert(text == "repo o/r\n3\ta b c\t\tx y\tu3\t1970-01-02\n");
+}
+REGISTER_TEST(test_github_issues_text_is_one_row_per_issue);
+
+void test_github_issues_request_delivers_the_list()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("issues", {"github"});
+  GithubRequest request;
+  request.kind = GithubRequest::ISSUES;
+  request.req_id = 5;
+  fx.Enter(runner, &fx.window_a);
+  assert(fx.host.Submit(runner, &fx.window_a, request));
+  fx.Leave();
+  assert(fx.asked == std::vector<std::string>{"issues"});
+  fx.host.Answer("issues", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 1);
+  assert(fx.buffers[0] == "issues|5|repo o/r\n12\tCrash on save\tann\tbug,ui;core\thttps://github.com/o/r/issues/12\t1970-01-02\n");
+}
+REGISTER_TEST(test_github_issues_request_delivers_the_list);
+
+void test_github_issues_denied_and_failed()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("issues", {"github"});
+  GithubRequest request;
+  request.kind = GithubRequest::ISSUES;
+  request.req_id = 6;
+  fx.Enter(runner, &fx.window_a);
+  fx.host.Submit(runner, &fx.window_a, request);
+  fx.Leave();
+  fx.host.Answer("issues", false);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 1 && fx.buffers[0].rfind("denied|6|", 0) == 0);
+
+  // A granted plugin whose gh fails gets the error, not a denial. A new
+  // fixture, because this one's grant is now DENIED for good.
+  GhFixture failing;
+  failing.host.read_issues = [](const PrConfig &, const std::string &, PrRepo &, std::vector<IssueInfo> &) {
+    return PrError{PrError::NOT_AUTHENTICATED, "gh is not logged in; run `gh auth login`"};
+  };
+  auto again = failing.MakeRunner("issues", {"github"});
+  failing.Enter(again, &failing.window_a);
+  failing.host.Submit(again, &failing.window_a, request);
+  failing.Leave();
+  failing.host.Answer("issues", true);
+  assert(failing.Pump(&failing.window_a) == 1);
+  assert(failing.buffers.size() == 1 && failing.buffers[0].rfind("error|6|", 0) == 0);
+}
+REGISTER_TEST(test_github_issues_denied_and_failed);

@@ -2464,7 +2464,7 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
         .icon = PopupIcon::WARNING,
         .title = "Allow GitHub access?",
         .msg = "The plugin \"" + window.github_consent.plugin + "\" wants to read this project's open pull\n"
-               "requests from GitHub, using the gh tool. It can't run other commands\n"
+               "requests and issues from GitHub, using the gh tool. It can't run other commands\n"
                "or merge anything. The permission lasts until Redactor is closed.",
         .options = {"Allow", "Deny"},
       }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel)) {
