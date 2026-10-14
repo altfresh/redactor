@@ -1325,7 +1325,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 
   // Header: which agent (a picker), its settings (one picker each), new session.
   std::vector<AgentChoice> choices = AgentChoices(app.config);
-  ui.BeginRow();
+  ui.BeginColumn();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
     ui.BeginColumn();
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -1355,6 +1355,10 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         ui.End();
       }
     ui.End();
+    // Its own row under the name, so a long name can't run into the buttons; scrolls sideways when narrow.
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetOverflow(UiOverflow::SCROLL, UiOverflow::CLIP);
     if (agent.can_list_sessions && agent.can_load_sessions) {
       // Reopening a session replaces the transcript, so not mid-turn.
       bool idle = agent.state == AcpState::READY;
@@ -1370,8 +1374,10 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     if (_AgentButton(ui, "New", "agent_new")) {
       StartAgent(window);
       ui.End();
+      ui.End();
       return; // the client was replaced; draw it next frame
     }
+    ui.End();
   ui.End();
 
   // The open picker's choices.
