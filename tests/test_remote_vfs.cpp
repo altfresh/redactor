@@ -70,6 +70,30 @@ void test_remote_vfs_basic_dispatch()
   // Root should have children: greeting.txt, folder, new_remote.txt
   assert(tree.nodes.size() >= 3);
 
+  // 6. Test symlinks over RemoteVFS
+  std::error_code sym_ec;
+  fs::create_symlink(root / "greeting.txt", root / "sym_greeting.txt", sym_ec);
+  assert(!sym_ec);
+  fs::create_directory_symlink(root / "folder", root / "sym_folder", sym_ec);
+  assert(!sym_ec);
+
+  auto list_entries = FS::ListDir(".");
+  bool found_sym_file = false;
+  bool found_sym_dir = false;
+  for (const auto &e : list_entries) {
+    if (e.path.ends_with("sym_greeting.txt")) {
+      assert(e.is_symlink);
+      assert(!e.is_dir);
+      found_sym_file = true;
+    } else if (e.path.ends_with("sym_folder")) {
+      assert(e.is_symlink);
+      assert(e.is_dir);
+      found_sym_dir = true;
+    }
+  }
+  assert(found_sym_file);
+  assert(found_sym_dir);
+
   // Reset to default backend
   FS::ResetBackend();
   assert(FS::GetBackend() != &remote_vfs);

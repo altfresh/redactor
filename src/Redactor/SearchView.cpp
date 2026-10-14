@@ -122,7 +122,7 @@ static void SearchFileForQuery(const std::string &path, std::string_view lower_q
 }
 
 // Depth-first walk in sorted order, so results are stable between runs.
-// Like `grep -r`, symlinks are not followed (FS::ListDir skips them), and
+// Like `grep -r`, symlinks are not followed, and
 // `.git` and `build*` directories are pruned.
 static void SearchTreeForQuery(const std::string &dir, std::string_view lower_query, std::vector<SearchResult> &results)
 {
@@ -133,6 +133,7 @@ static void SearchTreeForQuery(const std::string &dir, std::string_view lower_qu
 
   for (const FS::Entry &entry : entries) {
     if (results.size() >= kMaxPathSearchResults) return;
+    if (entry.is_symlink) continue;
 
     if (entry.is_dir) {
       std::string name = FS::GetFileName(entry.path);

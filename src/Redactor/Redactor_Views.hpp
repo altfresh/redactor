@@ -5,6 +5,7 @@
 
 // RedactorWindow view functions
 void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree::Node &node);
+void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree::ID node_id);
 void PutTitleBar(RedactorWindow &window, UiBuilder &ui);
 void PutEditorArea(RedactorWindow &window, UiBuilder &ui);
 struct DockNode;

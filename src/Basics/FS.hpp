@@ -16,6 +16,7 @@ struct Entry
 {
   std::string path;
   bool is_dir;
+  bool is_symlink = false;
 };
 
 struct EntryList

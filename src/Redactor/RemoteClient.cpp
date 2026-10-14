@@ -299,10 +299,12 @@ auto RemoteClient::FsListDir(const std::string &path) -> std::optional<std::vect
     cJSON *item = cJSON_GetArrayItem(entries, i);
     cJSON *p = cJSON_GetObjectItem(item, "path");
     cJSON *is_dir = cJSON_GetObjectItem(item, "isDir");
+    cJSON *is_sym = cJSON_GetObjectItem(item, "isSymlink");
     if (p && p->valuestring) {
       list.push_back(FS::Entry{
         .path = p->valuestring,
-        .is_dir = is_dir ? (bool)cJSON_IsTrue(is_dir) : false
+        .is_dir = is_dir ? (bool)cJSON_IsTrue(is_dir) : false,
+        .is_symlink = is_sym ? (bool)cJSON_IsTrue(is_sym) : false
       });
     }
   }
@@ -399,9 +401,11 @@ auto RemoteClient::FsStat(const std::string &path) -> std::optional<FS::Entry>
   if (!exists || !cJSON_IsTrue(exists)) return std::nullopt;
 
   cJSON *is_dir = cJSON_GetObjectItem(result, "isDir");
+  cJSON *is_sym = cJSON_GetObjectItem(result, "isSymlink");
   return FS::Entry{
     .path = path,
-    .is_dir = is_dir ? (bool)cJSON_IsTrue(is_dir) : false
+    .is_dir = is_dir ? (bool)cJSON_IsTrue(is_dir) : false,
+    .is_symlink = is_sym ? (bool)cJSON_IsTrue(is_sym) : false
   };
 }
 

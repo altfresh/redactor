@@ -25,13 +25,14 @@ struct LocalVFS : public IVFS
     for (const auto &entry : std::filesystem::directory_iterator(path, ec)) {
       if (ec) break;
       std::error_code entry_ec;
-      if (entry.is_symlink(entry_ec)) {
-        continue;
-      }
+      bool is_sym = entry.is_symlink(entry_ec);
+      std::error_code dir_ec;
+      bool is_dir = entry.is_directory(dir_ec);
 
       entries.push_back(Entry{
         .path = entry.path().string(),
-        .is_dir = entry.is_directory(entry_ec)
+        .is_dir = is_dir,
+        .is_symlink = is_sym
       });
     }
 
