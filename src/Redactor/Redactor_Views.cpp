@@ -33,15 +33,22 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     return;
   }
 
-  ui.BeginRow();
-    ui.SetDims(ui.DimAuto(), ui.DimProp(1));
+  // The side setting decides which side of the editor each part goes on.
+  bool right_side = window.app->config.sidebar_side == "right";
+  // The separator sits between the panel and the editor, and between the panel and the activity bar.
+  Rgba separator_side_border = 0x444444FF;
 
-    // Vertical activity bar — one icon per view, stacked top to bottom
-    // instead of squeezed into the header row alongside the title.
+  // Vertical activity bar — one icon per view, stacked top to bottom
+  // instead of squeezed into the header row alongside the title.
+  auto put_activity_bar = [&]() {
     ui.BeginColumn();
       ui.SetDims(ui.DimAuto(), ui.DimProp(1));
       ui.SetColor(0x2A2A2AFF);
-      ui.SetBorder(0, 0, 0, 0x444444FF);
+      if (right_side) {
+        ui.SetBorder(0, 0, separator_side_border, 0);
+      } else {
+        ui.SetBorder(0, 0, 0, separator_side_border);
+      }
       ui.SetPadding(4, 6);
 
       struct SidebarButton { const char *icon; const char *id; SidebarViewKind kind; const char *tooltip; };
@@ -58,6 +65,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.git",         "pulls",        SidebarViewKind::PULLS,       "Pull Requests"},
       };
       for (auto &btn : sidebar_buttons) {
+        // Views hidden in Settings get no icon.
+        const auto &hidden = window.app->config.sidebar_hidden;
+        if (std::find(hidden.begin(), hidden.end(), SidebarKindToString(btn.kind)) != hidden.end()) continue;
         bool is_active = (window.sidebar_view == btn.kind);
         if (PutIconButton(ui, btn.icon, 21, btn.id,
                           is_active && window.layout.show_sidebar_panel, btn.tooltip)) {
@@ -113,13 +123,19 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         }
       }
     ui.End();
+  };
 
+  auto put_panel = [&]() {
     if (window.layout.show_sidebar_panel) {
       ui.BeginColumn();
         ui.SetDims(ui.DimPx(window.layout.sidebar_width), ui.DimProp(1));
         ui.SetID("sidebar_panel");
         ui.SetColor(0x333333FF);
-        ui.SetBorder(0, 0, 0, 0x444444FF);
+        if (right_side) {
+          ui.SetBorder(0, 0, separator_side_border, 0);
+        } else {
+          ui.SetBorder(0, 0, 0, separator_side_border);
+        }
 
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
@@ -168,16 +184,6 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             break;
           }
           }
-          ui.SetAlign(0.0f, 0.5f);
-          ui.BeginRow();
-            ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
-          ui.End();
-          if (PutIconButton(ui, "img.icons.expand", 18, "sidebar_zoom_in", false, "Zoom In", true)) {
-            window.SetSidebarZoom(view, window.GetSidebarZoom(view) + 0.1f);
-          }
-          if (PutIconButton(ui, "img.icons.collapse", 18, "sidebar_zoom_out", false, "Zoom Out", true)) {
-            window.SetSidebarZoom(view, window.GetSidebarZoom(view) - 0.1f);
-          }
           ui.SetBorder(0, 0x444444FF, 0, 0);
         ui.End();
 
@@ -186,6 +192,17 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           PutSidebarView(window, ui, view);
         ui.End();
       ui.End();
+    }
+  };
+
+  ui.BeginRow();
+    ui.SetDims(ui.DimAuto(), ui.DimProp(1));
+    if (right_side) {
+      put_panel();
+      put_activity_bar();
+    } else {
+      put_activity_bar();
+      put_panel();
     }
   ui.End();
 }
@@ -1947,13 +1964,14 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
                 window.ZoomResetTarget("terminal");
               }
             }
+            // Sidebar zoom lives here, not in each view's header: - / level (click to reset) / +
             if (window.layout.show_sidebar_panel) {
               F32 sb_zoom = window.GetSidebarZoom(window.sidebar_view);
-              if (std::abs(sb_zoom - 1.0f) > 0.01f) {
-                if (status_bar.AddButton("status_zoom_sidebar", TempStringBuf::Fmt("Sidebar: %d%%", (int)std::lround(sb_zoom * 100.0f)).c_str())) {
-                  window.ZoomResetTarget("sidebar");
-                }
+              if (status_bar.AddButton("status_zoom_sidebar_out", "-")) window.ZoomOutTarget("sidebar");
+              if (status_bar.AddButton("status_zoom_sidebar", TempStringBuf::Fmt("Sidebar: %d%%", (int)std::lround(sb_zoom * 100.0f)).c_str())) {
+                window.ZoomResetTarget("sidebar");
               }
+              if (status_bar.AddButton("status_zoom_sidebar_in", "+")) window.ZoomInTarget("sidebar");
             }
 
             // Dirty status

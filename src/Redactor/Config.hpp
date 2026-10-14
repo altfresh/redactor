@@ -71,6 +71,10 @@ struct Config
   // system's own fallbacks (symbols, CJK, emoji).
   std::vector<std::string> font_fallback;
   bool vim_mode = false;
+  // Which side of the window the sidebar is on: "left" or "right".
+  std::string sidebar_side = "left";
+  // Sidebar views left off the activity bar, by the names session.json uses.
+  std::vector<std::string> sidebar_hidden = {"doctor", "debugger", "pulls", "extensions", "sqlite"};
   LlmConfig llm;
   EditorConfig editor;
   PrConfig pr;

@@ -1232,9 +1232,9 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
         editor->Draw(gfx, window.res.pack);
       }
     }
-    // The panel's right edge, not the editor's left: there's no editor on Home or with no file open.
+    // The panel's edge that faces the editor, not the editor's: there's no editor on Home or with no file open.
     if (window.layout.show_sidebar_panel && obj->element->id == "sidebar_panel") {
-      window.layout.sidebar_edge_x = obj->rect.x + obj->rect.w;
+      window.layout.sidebar_edge_x = window.app->config.sidebar_side == "right" ? obj->rect.x : obj->rect.x + obj->rect.w;
     }
     if (window.minimap.show && obj->element->id.starts_with("minimap_")) {
       uint64_t leaf_id = 0;
@@ -1882,9 +1882,15 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (this->gfx.target_w != output_w || this->gfx.target_h != output_h) {
     this->gfx.Resize();
   }
-      // Measured from the panel's left edge, which sits after the activity bar.
-      F32 panel_left = this->layout.sidebar_edge_x - this->layout.sidebar_width * this->scale;
-      F32 new_width = (mx - panel_left) / this->scale;
+      // The width runs from the panel's far edge to the mouse: on the left the far edge is its left side, on the right its right side.
+      F32 new_width;
+      if (this->app->config.sidebar_side == "right") {
+        F32 panel_right = this->layout.sidebar_edge_x + this->layout.sidebar_width * this->scale;
+        new_width = (panel_right - mx) / this->scale;
+      } else {
+        F32 panel_left = this->layout.sidebar_edge_x - this->layout.sidebar_width * this->scale;
+        new_width = (mx - panel_left) / this->scale;
+      }
       F32 max_width = (output_w / this->scale) * MAX_FRACTION;
       F32 min_width = (output_w / this->scale) * MIN_FRACTION;
       if (new_width < min_width * 0.5f) {
@@ -2013,7 +2019,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
                      mx >= this->layout.terminal_left_x && mx <= this->layout.terminal_right_x &&
                      my >= this->layout.terminal_edge_y && my <= this->layout.terminal_bottom_y;
       bool on_sidebar = this->layout.show_sidebar && this->layout.show_sidebar_panel &&
-                        mx <= (this->layout.sidebar_edge_x + this->layout.sidebar_width);
+                        (this->app->config.sidebar_side == "right"
+                           ? mx >= this->layout.sidebar_edge_x && mx <= this->layout.sidebar_edge_x + this->layout.sidebar_width * this->scale
+                           : mx <= (this->layout.sidebar_edge_x + this->layout.sidebar_width));
       if (on_term) {
         this->terminal_font_scale = Math::Clamp(this->terminal_font_scale + delta, 0.25f, 4.0f);
         return SDL_APP_CONTINUE;
@@ -2946,10 +2954,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
       } else {
         PutTitleBar(*this, ui);
 
-        ui.BeginRow();
-          ui.SetColor(0x222222FF);
-          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-          PutSidebar(*this, ui, this->sidebar_view);
+        // The sidebar goes left of the editor, or right of it when the setting says so.
+        auto put_editor = [&]() {
           ui.BeginColumn();
             ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
             PutEditorArea(*this, ui);
@@ -2957,6 +2963,17 @@ auto RedactorWindow::Frame() -> SDL_AppResult
             ::PutAccessoryBar(*this, ui);
             PutStatusBar(*this, ui);
           ui.End();
+        };
+        ui.BeginRow();
+          ui.SetColor(0x222222FF);
+          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+          if (this->app->config.sidebar_side == "right") {
+            put_editor();
+            PutSidebar(*this, ui, this->sidebar_view);
+          } else {
+            PutSidebar(*this, ui, this->sidebar_view);
+            put_editor();
+          }
         ui.End();
       }
     ui.End();

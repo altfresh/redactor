@@ -317,6 +317,48 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
 
     ui.InsertGap(0, 25);
 
+    // Sidebar: its side, and which views get an icon on the activity bar
+    ui.MediaText("font.ui", "SIDEBAR", heading_color);
+    ui.InsertGap(0, 10);
+
+    PutSettingsRow(ui, "On the right side", text_color);
+      if (PutToggle(ui, "toggle_sidebar_right", config.sidebar_side == "right")) {
+        config.sidebar_side = config.sidebar_side == "right" ? "left" : "right";
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    struct SidebarToggle { SidebarViewKind kind; const char *label; };
+    static constexpr SidebarToggle sidebar_toggles[] = {
+      {SidebarViewKind::FILE_TREE, "File Tree"},
+      {SidebarViewKind::OUTLINE, "Outline"},
+      {SidebarViewKind::GIT, "Source Control"},
+      {SidebarViewKind::SEARCH, "Search"},
+      {SidebarViewKind::AGENT, "Agent"},
+      {SidebarViewKind::DOCTOR, "Diagnostics"},
+      {SidebarViewKind::EXTENSIONS, "Extensions"},
+      {SidebarViewKind::SQLITE, "SQLite"},
+      {SidebarViewKind::DEBUGGER, "Debugger"},
+      {SidebarViewKind::PULLS, "Pull Requests"},
+    };
+    for (const auto &toggle : sidebar_toggles) {
+      const char *name = SidebarKindToString(toggle.kind);
+      auto &hidden = config.sidebar_hidden;
+      bool shown = std::find(hidden.begin(), hidden.end(), name) == hidden.end();
+      PutSettingsRow(ui, toggle.label, text_color);
+        if (PutToggle(ui, TempStringBuf::Fmt("toggle_sidebar_view_%s", name).data, shown)) {
+          if (shown) {
+            hidden.push_back(name);
+          } else {
+            hidden.erase(std::find(hidden.begin(), hidden.end(), name));
+          }
+          window.app->SaveConfig();
+        }
+      ui.End();
+    }
+
+    ui.InsertGap(0, 25);
+
     // 5. Keymap Presets
     ui.MediaText("font.ui", "KEYMAP PRESETS", heading_color);
     ui.InsertGap(0, 10);

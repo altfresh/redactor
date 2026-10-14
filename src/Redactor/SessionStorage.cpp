@@ -10,10 +10,8 @@
 #include <iomanip>
 #include <sstream>
 
-namespace Sessions {
-
-
-static const char *SidebarKindToString(SidebarViewKind kind) {
+// Outside the namespace: RedactorCommon.hpp declares it globally, for the activity bar and Settings too.
+const char *SidebarKindToString(SidebarViewKind kind) {
   switch (kind) {
     case SidebarViewKind::HOME: return "home";
     case SidebarViewKind::FILE_TREE: return "file_tree";
@@ -31,6 +29,9 @@ static const char *SidebarKindToString(SidebarViewKind kind) {
   }
   return "file_tree";
 }
+
+namespace Sessions {
+
 
 static SidebarViewKind StringToSidebarKind(const std::string &str) {
   if (str == "home") return SidebarViewKind::HOME;
@@ -146,7 +147,7 @@ std::string SessionStorage::SerializeToJson(const SessionData &session) {
   cJSON_AddBoolToObject(layout, "show_term", session.show_term);
   cJSON_AddNumberToObject(layout, "sidebar_width", (double)session.sidebar_width);
   cJSON_AddNumberToObject(layout, "terminal_height", (double)session.terminal_height);
-  cJSON_AddStringToObject(layout, "sidebar_view", SidebarKindToString(session.sidebar_view));
+  cJSON_AddStringToObject(layout, "sidebar_view", ::SidebarKindToString(session.sidebar_view));
 
   // Zoom
   cJSON *zoom = cJSON_AddObjectToObject(root, "zoom");
@@ -154,7 +155,7 @@ std::string SessionStorage::SerializeToJson(const SessionData &session) {
   cJSON_AddNumberToObject(zoom, "terminal_font_scale", (double)session.terminal_font_scale);
   cJSON *sb_zoom = cJSON_AddObjectToObject(zoom, "sidebar_zoom");
   for (const auto &[kind, val] : session.sidebar_zoom) {
-    cJSON_AddNumberToObject(sb_zoom, SidebarKindToString(kind), (double)val);
+    cJSON_AddNumberToObject(sb_zoom, ::SidebarKindToString(kind), (double)val);
   }
 
   // Terminals
