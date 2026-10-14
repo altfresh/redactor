@@ -196,3 +196,20 @@ void test_session_sqlite_storage()
   std::remove(test_db.c_str());
 }
 REGISTER_TEST(test_session_sqlite_storage);
+
+void test_session_outline_sidebar()
+{
+  Sessions::SessionData session;
+  session.id = "outline-session";
+  session.sidebar_view = SidebarViewKind::OUTLINE;
+  session.sidebar_zoom[SidebarViewKind::OUTLINE] = 1.2f;
+
+  std::string json_str = Sessions::SessionStorage::SerializeToJson(session);
+  assert(json_str.find("\"sidebar_view\":\"outline\"") != std::string::npos);
+
+  auto restored = Sessions::SessionStorage::DeserializeFromJson(json_str);
+  assert(restored.has_value());
+  assert(restored->sidebar_view == SidebarViewKind::OUTLINE);
+  assert(restored->sidebar_zoom[SidebarViewKind::OUTLINE] == 1.2f);
+}
+REGISTER_TEST(test_session_outline_sidebar);

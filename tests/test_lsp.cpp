@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <thread>
+#include <unordered_set>
 
 void test_lsp_json_rpc_formatting()
 {
@@ -806,6 +807,121 @@ void test_lsp_workspace_symbols()
   assert(LspParseWorkspaceSymbols(nullptr).empty());
 }
 REGISTER_TEST(test_lsp_workspace_symbols);
+
+void test_lsp_outline_and_picker_scroll()
+{
+  // 1. Symbol picker scroll calculation logic
+  const float row_h = 38.0f;
+  const float viewport = 200.0f; // fits ~5 rows
+
+  auto calc_scroll = [row_h, viewport](int row, float current_scroll_y) -> float {
+    float scroll_y = current_scroll_y;
+    float target_y = (row == 0) ? 0.0f : (row + 1) * row_h;
+    float row_bottom = (row + 2) * row_h;
+    if (-scroll_y > target_y) {
+      scroll_y = -target_y;
+    } else if (-scroll_y + viewport < row_bottom) {
+      scroll_y = -(row_bottom - viewport);
+    }
+    return scroll_y;
+  };
+
+  // Initially scrolled to top (scroll_y = 0). Row 0 is visible.
+  assert(calc_scroll(0, 0.0f) == 0.0f);
+  // Row 1 starts at 76, ends at 114. Still within viewport [0, 200].
+  assert(calc_scroll(1, 0.0f) == 0.0f);
+  // Row 2 ends at 152. Within viewport [0, 200].
+  assert(calc_scroll(2, 0.0f) == 0.0f);
+  // Row 3 ends at 190. Within viewport [0, 200].
+  assert(calc_scroll(3, 0.0f) == 0.0f);
+  // Row 4 ends at 228 > 200. Must scroll down so row 4 bottom touches 200.
+  // -scroll_y + 200 < 228 -> scroll_y = -(228 - 200) = -28.
+  assert(calc_scroll(4, 0.0f) == -28.0f);
+
+  // Scrolled down at -28. Row 4 stays visible.
+  assert(calc_scroll(4, -28.0f) == -28.0f);
+
+  // Moving down to row 10: target_y = 11*38 = 418, bottom = 12*38 = 456.
+  // -(456 - 200) = -256.
+  float s10 = calc_scroll(10, -28.0f);
+  assert(s10 == -256.0f);
+
+  // Moving up from row 10 to row 5 while at -256:
+  // target_y for row 5 is 6*38 = 228. Since -(-256) = 256 > 228,
+  // it scrolls up to -228.
+  float s5 = calc_scroll(5, s10);
+  assert(s5 == -228.0f);
+
+  // Selecting row 0 resets to 0 (top of picker with search input visible)
+  assert(calc_scroll(0, s5) == 0.0f);
+
+  // 2. Outline collapsing logic
+  const char *hier_json = "["
+    "{\"name\":\"ClassA\",\"kind\":5,"
+     "\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":10,\"character\":1}},"
+     "\"selectionRange\":{\"start\":{\"line\":1,\"character\":6},\"end\":{\"line\":1,\"character\":12}},"
+     "\"children\":["
+       "{\"name\":\"method1\",\"kind\":6,"
+        "\"range\":{\"start\":{\"line\":2,\"character\":2},\"end\":{\"line\":4,\"character\":3}},"
+        "\"selectionRange\":{\"start\":{\"line\":2,\"character\":7},\"end\":{\"line\":2,\"character\":14}}},"
+       "{\"name\":\"method2\",\"kind\":6,"
+        "\"range\":{\"start\":{\"line\":5,\"character\":2},\"end\":{\"line\":7,\"character\":3}},"
+        "\"selectionRange\":{\"start\":{\"line\":5,\"character\":7},\"end\":{\"line\":5,\"character\":14}}}"
+     "]},"
+    "{\"name\":\"funcGlobal\",\"kind\":12,"
+     "\"range\":{\"start\":{\"line\":12,\"character\":0},\"end\":{\"line\":15,\"character\":1}},"
+     "\"selectionRange\":{\"start\":{\"line\":12,\"character\":4},\"end\":{\"line\":12,\"character\":14}}}"
+  "]";
+
+  cJSON *hier = cJSON_Parse(hier_json);
+  assert(hier);
+  auto symbols = LspParseDocumentSymbols(hier, "/test/file.cpp");
+  cJSON_Delete(hier);
+
+  assert(symbols.size() == 4);
+  assert(symbols[0].name == "ClassA" && symbols[0].depth == 0);
+  assert(symbols[1].name == "method1" && symbols[1].depth == 1);
+  assert(symbols[2].name == "method2" && symbols[2].depth == 1);
+  assert(symbols[3].name == "funcGlobal" && symbols[3].depth == 0);
+
+  // Simulate rendering with ClassA collapsed
+  std::unordered_set<std::string> collapsed;
+  std::string key = symbols[0].container + "::" + symbols[0].name + ":" + std::to_string(symbols[0].line);
+  collapsed.insert(key);
+
+  std::vector<std::string> visible;
+  for (size_t i = 0; i < symbols.size(); i++) {
+    visible.push_back(symbols[i].name);
+    std::string k = symbols[i].container + "::" + symbols[i].name + ":" + std::to_string(symbols[i].line);
+    if (collapsed.count(k)) {
+      int parent_depth = symbols[i].depth;
+      while (i + 1 < symbols.size() && symbols[i + 1].depth > parent_depth) {
+        i++;
+      }
+    }
+  }
+
+  // Children method1 and method2 should be skipped
+  assert(visible.size() == 2);
+  assert(visible[0] == "ClassA");
+  assert(visible[1] == "funcGlobal");
+
+  // Expanding ClassA shows all 4 symbols
+  collapsed.erase(key);
+  visible.clear();
+  for (size_t i = 0; i < symbols.size(); i++) {
+    visible.push_back(symbols[i].name);
+    std::string k = symbols[i].container + "::" + symbols[i].name + ":" + std::to_string(symbols[i].line);
+    if (collapsed.count(k)) {
+      int parent_depth = symbols[i].depth;
+      while (i + 1 < symbols.size() && symbols[i + 1].depth > parent_depth) {
+        i++;
+      }
+    }
+  }
+  assert(visible.size() == 4);
+}
+REGISTER_TEST(test_lsp_outline_and_picker_scroll);
 
 // Every form a hover's contents come in, as markdown.
 void test_lsp_hover_markdown()

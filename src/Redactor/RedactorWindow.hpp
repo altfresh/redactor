@@ -36,6 +36,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 struct RedactorApp;
@@ -191,6 +192,21 @@ struct RedactorWindow
     // Frame, like Go to Definition, not halfway through drawing.
     std::optional<LspSymbol> pending_jump;
   } symbol_picker;
+
+  // Outline sidebar view: lists symbols of the active document using
+  // textDocument/documentSymbol, updated when file or version changes.
+  struct OutlineState {
+    std::string source_path;
+    UZ requested_version = 0;
+    UZ last_version_seen = 0;
+    Uint64 last_change_ticks = 0;
+    bool has_server = false;
+    bool loading = false;
+    std::vector<LspSymbol> symbols;
+    std::optional<LspSymbol> pending_jump;
+    TextInput filter;
+    std::unordered_set<std::string> collapsed;
+  } outline;
 
   // Insert Color: grids of hues and shades to pick from, and the picked
   // color's hex, which can be typed too. Enter or Insert puts it in the
@@ -480,6 +496,8 @@ struct RedactorWindow
   void OpenSymbolPicker(bool workspace);
   void OpenColorPicker();
   void UpdateSymbolPicker();
+  void UpdateOutline();
+  void RefreshOutline();
   void GoToSymbol(const LspSymbol &symbol);
 
   // Keyboard shortcuts

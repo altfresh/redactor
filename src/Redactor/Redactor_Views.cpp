@@ -47,6 +47,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       struct SidebarButton { const char *icon; const char *id; SidebarViewKind kind; const char *tooltip; };
       static constexpr SidebarButton sidebar_buttons[] = {
         {"img.icons.file_tree",   "file_tree",    SidebarViewKind::FILE_TREE,   "File Tree"},
+        {"img.icons.autocomplete","outline",      SidebarViewKind::OUTLINE,     "Outline"},
         {"img.icons.git",         "git_sidebar",  SidebarViewKind::GIT,         "Source Control"},
         {"img.icons.doctor",      "doctor",       SidebarViewKind::DOCTOR,      "Diagnostics"},
         {"img.icons.extensions",  "extensions",   SidebarViewKind::EXTENSIONS,  "Extensions"},
@@ -130,6 +131,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             break;
           case SidebarViewKind::FILE_TREE:
             ui.MediaText("font.ui", "File Tree", header_text_color);
+            break;
+          case SidebarViewKind::OUTLINE:
+            ui.MediaText("font.ui", "Outline", header_text_color);
             break;
           case SidebarViewKind::GIT:
             ui.MediaText("font.ui", "Source Control", header_text_color);
@@ -1335,6 +1339,10 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     // Settings can be open in a tab at the same time.
     UiIdScope scope(ui, "sidebar");
     window.settings_view.Draw(window, ui);
+    break;
+  }
+  case SidebarViewKind::OUTLINE: {
+    PutOutlineView(window, ui);
     break;
   }
   }
@@ -2731,6 +2739,18 @@ void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
       IZ item_idx = 0;
       for (const auto *cmd : matching_cmds) {
         bool is_sel = (item_idx == window.action_menu.selected);
+        if (is_sel) {
+          if (auto *elem = window.focus.Get(ui.current->hash)) {
+            float target_y = (item_idx == 0) ? 0.0f : (item_idx + 1) * row_h;
+            float viewport = elem->rect.h > 0 ? elem->rect.h : menu_h;
+            float row_bottom = (item_idx + 2) * row_h;
+            if (-elem->scroll.y > target_y) {
+              elem->scroll.y = -target_y;
+            } else if (-elem->scroll.y + viewport < row_bottom) {
+              elem->scroll.y = -(row_bottom - viewport);
+            }
+          }
+        }
         std::string label = cmd->category.empty() ? cmd->title : cmd->category + ": " + cmd->title;
         std::string shortcut = window.Keys().ShortcutText(cmd->id);
         if (!shortcut.empty()) label += " (" + shortcut + ")";
@@ -2842,6 +2862,18 @@ void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
       IZ item_idx = 0;
       for (auto &item : matching_files) {
         bool is_sel = (item_idx == window.file_switcher.selected);
+        if (is_sel) {
+          if (auto *elem = window.focus.Get(ui.current->hash)) {
+            float target_y = (item_idx == 0) ? 0.0f : (item_idx + 1) * row_h;
+            float viewport = elem->rect.h > 0 ? elem->rect.h : menu_h;
+            float row_bottom = (item_idx + 2) * row_h;
+            if (-elem->scroll.y > target_y) {
+              elem->scroll.y = -target_y;
+            } else if (-elem->scroll.y + viewport < row_bottom) {
+              elem->scroll.y = -(row_bottom - viewport);
+            }
+          }
+        }
         std::string target_path = item.full_path;
         if (file_menu.PutAction(item.display_name, [&window, target_path]() {
           OpenFile(window, target_path);
@@ -2937,6 +2969,18 @@ void PutSymbolPicker(RedactorWindow &window, UiBuilder &ui)
   for (IZ row = 0; row < (IZ)matching.size(); row++) {
     const LspSymbol &sym = picker.symbols[matching[row]];
     bool is_sel = (row == picker.selected);
+    if (is_sel) {
+      if (auto *elem = window.focus.Get(ui.current->hash)) {
+        float target_y = (row == 0) ? 0.0f : (row + 1) * row_h;
+        float viewport = elem->rect.h > 0 ? elem->rect.h : menu_h;
+        float row_bottom = (row + 2) * row_h;
+        if (-elem->scroll.y > target_y) {
+          elem->scroll.y = -target_y;
+        } else if (-elem->scroll.y + viewport < row_bottom) {
+          elem->scroll.y = -(row_bottom - viewport);
+        }
+      }
+    }
 
     std::string name = (picker.workspace || !query.empty()) ? sym.name : std::string(sym.depth * 2, ' ') + sym.name;
     std::string info = LspSymbolKindName(sym.kind);
@@ -2988,6 +3032,177 @@ void PutSymbolPicker(RedactorWindow &window, UiBuilder &ui)
   if (chosen) {
     picker.pending_jump = std::move(chosen);
   }
+}
+
+void PutOutlineView(RedactorWindow &window, UiBuilder &ui)
+{
+  F32 zoom = window.GetSidebarZoom(SidebarViewKind::OUTLINE);
+  const char *sfont = window.res.pack.GetFont("font.sidebar") ? "font.sidebar" : "font.ui";
+  const char *sfont_small = window.res.pack.GetFont("font.sidebar.small") ? "font.sidebar.small" : "font.ui.small";
+
+  ui.SetPadding(8, 8);
+  ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.SetID("outline_sidebar_scroll");
+    ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+    ui.SetInteractive(false);
+
+    window.outline.filter.Render(ui, "Filter symbols...", true);
+    ui.InsertGap(0, 6.0f * zoom);
+
+    auto *ed = window.GetEditor();
+    std::string cur_path = (ed && ed->file_target.is_file) ? ed->file_target.filename : "";
+
+    if (cur_path.empty()) {
+      ui.MediaText(sfont, "No active file", 0x888888FF);
+      ui.End();
+      return;
+    }
+
+    if (!window.outline.has_server) {
+      ui.MediaText(sfont, "No language server for this file", 0x888888FF);
+      ui.End();
+      return;
+    }
+
+    if (window.outline.loading && window.outline.symbols.empty()) {
+      ui.MediaText(sfont, "Loading symbols...", 0x888888FF);
+      ui.End();
+      return;
+    }
+
+    if (window.outline.symbols.empty()) {
+      ui.MediaText(sfont, "No symbols found in file", 0x888888FF);
+      ui.End();
+      return;
+    }
+
+    std::string filter_str = window.outline.filter.buf;
+    for (char &c : filter_str) c = (char)std::tolower((unsigned char)c);
+
+    auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
+      if (needle.empty()) return true;
+      size_t i = 0;
+      for (char c : text) {
+        if (std::tolower((unsigned char)c) == (unsigned char)needle[i]) {
+          i++;
+          if (i == needle.size()) return true;
+        }
+      }
+      return false;
+    };
+
+    auto get_symbol_color = [](int kind) -> Rgba {
+      switch (kind) {
+        case 5:  // Class
+        case 11: // Interface
+        case 23: // Struct
+        case 26: // TypeParameter
+          return 0xE5C07BFF; // Yellow / Gold
+        case 6:  // Method
+        case 9:  // Constructor
+        case 12: // Function
+          return 0x61AFEFFF; // Blue
+        case 7:  // Property
+        case 8:  // Field
+        case 13: // Variable
+        case 14: // Constant
+          return 0x98C379FF; // Green
+        case 10: // Enum
+        case 22: // EnumMember
+          return 0xC678DDFF; // Purple
+        case 2:  // Module
+        case 3:  // Namespace
+        case 4:  // Package
+          return 0x56B6C2FF; // Cyan
+        default:
+          return 0xCCCCCCFF;
+      }
+    };
+
+    const auto &symbols = window.outline.symbols;
+    size_t count = symbols.size();
+    size_t rendered_count = 0;
+
+    for (size_t i = 0; i < count; i++) {
+      const auto &sym = symbols[i];
+
+      bool has_children = (i + 1 < count && symbols[i + 1].depth > sym.depth);
+      std::string key = sym.container + "::" + sym.name + ":" + std::to_string(sym.line);
+      bool is_collapsed = window.outline.collapsed.count(key) > 0;
+
+      if (!filter_str.empty()) {
+        if (!fuzzy_match(filter_str, sym.name)) {
+          continue;
+        }
+      }
+
+      rendered_count++;
+
+      ui.BeginRow();
+        ui.SetID(TempStringBuf::Fmt("outl_row_%zu", i).data);
+        ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+        ui.SetPadding(4.0f * zoom, 3.0f * zoom);
+        ui.SetPointerCursor();
+        if (ui.IsHovered()) {
+          ui.SetColor(0x444444FF);
+        }
+
+        F32 indent = (filter_str.empty() ? (sym.depth * 14.0f) : 0.0f) * zoom;
+        if (indent > 0) {
+          ui.InsertGap(indent, 0);
+        }
+
+        bool toggle_clicked = false;
+        if (has_children && filter_str.empty()) {
+          const char *chevron = is_collapsed ? "img.icons.expand" : "img.icons.collapse";
+          ui.BeginRow();
+            ui.SetID(TempStringBuf::Fmt("outl_ch_%zu", i).data);
+            ui.SetPointerCursor();
+            ui.SetPadding(2, 2);
+            ui.MediaImage(chevron, 10.0f * zoom, 0xAAAAAAFF);
+            if (ui.IsClicked()) {
+              toggle_clicked = true;
+              if (is_collapsed) window.outline.collapsed.erase(key);
+              else window.outline.collapsed.insert(key);
+            }
+          ui.End();
+          ui.InsertGap(4.0f * zoom, 0);
+        } else if (filter_str.empty()) {
+          ui.InsertGap(14.0f * zoom, 0);
+        }
+
+        ui.MediaImage("img.icons.autocomplete", 12.0f * zoom, get_symbol_color(sym.kind));
+        ui.InsertGap(6.0f * zoom, 0);
+
+        ui.MediaText(sfont, sym.name, 0xFFFFFFFF);
+
+        if (!sym.detail.empty()) {
+          ui.InsertGap(6.0f * zoom, 0);
+          ui.MediaText(sfont_small, sym.detail, 0x888888FF);
+        }
+
+        ui.Spring(1.0f);
+
+        ui.MediaText(sfont_small, ":" + std::to_string(sym.line + 1), 0x777777FF);
+
+        if (ui.IsClicked() && !toggle_clicked) {
+          window.outline.pending_jump = sym;
+        }
+      ui.End();
+
+      if (is_collapsed && filter_str.empty()) {
+        while (i + 1 < count && symbols[i + 1].depth > sym.depth) {
+          i++;
+        }
+      }
+    }
+
+    if (rendered_count == 0 && !filter_str.empty()) {
+      ui.MediaText(sfont, "No matching symbols", 0x888888FF);
+    }
+
+  ui.End();
 }
 
 // Insert Color: a row of hues, the shades of the picked one, its preview and
