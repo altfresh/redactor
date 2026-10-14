@@ -1263,7 +1263,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       window.layout.terminal_edge_y = obj->rect.y;
     }
     if (window.layout.show_term && obj->element->id == "term") {
-      auto *term = window.GetActiveTerminal();
+      auto *term = window.GetLeftTerminal();
       if (term) {
         if (term->focus_requested) {
           window.focus.focused_element_hash = obj->element->hash;
@@ -1275,6 +1275,20 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       }
       window.layout.terminal_bottom_y = obj->rect.y + obj->rect.h;
       window.layout.terminal_left_x = obj->rect.x;
+      window.layout.terminal_right_x = obj->rect.x + obj->rect.w;
+    }
+    if (window.layout.show_term && obj->element->id == "term_split") {
+      auto *term = window.GetRightTerminal();
+      if (term) {
+        if (term->focus_requested) {
+          window.focus.focused_element_hash = obj->element->hash;
+          term->focus_requested = false;
+        }
+        term->is_focused = window.focus.IsFocused(obj->element->hash);
+        term->SetViewport(obj->rect, window.res.pack);
+        term->Draw(window.res.pack, gfx);
+      }
+      window.layout.terminal_bottom_y = obj->rect.y + obj->rect.h;
       window.layout.terminal_right_x = obj->rect.x + obj->rect.w;
     }
     if (obj->element->id == "statusbar") {
@@ -2631,8 +2645,33 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       !(this->context_menu.open && (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_MOTION))) {
 
     bool term_consumed = false;
-    if (this->layout.show_term && this->GetActiveTerminal()) {
-      term_consumed = this->GetActiveTerminal()->Event(event);
+    if (this->layout.show_term) {
+      if (this->split_terminal && this->GetLeftTerminal() && this->GetRightTerminal()) {
+        auto *left = this->GetLeftTerminal();
+        auto *right = this->GetRightTerminal();
+        bool is_mouse = (event.type == SDL_EVENT_MOUSE_MOTION || 
+                         event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || 
+                         event.type == SDL_EVENT_MOUSE_BUTTON_UP || 
+                         event.type == SDL_EVENT_MOUSE_WHEEL);
+        if (is_mouse) {
+          SDL_FPoint mouse = {(F32)this->focus.mouse_x, (F32)this->focus.mouse_y};
+          if (SDL_PointInRectFloat(&mouse, &right->m_viewport) || right->scrollbar.Dragging()) {
+            term_consumed = right->Event(event);
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+              this->FocusTerminal(right);
+            }
+          } else if (SDL_PointInRectFloat(&mouse, &left->m_viewport) || left->scrollbar.Dragging()) {
+            term_consumed = left->Event(event);
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+              this->FocusTerminal(left);
+            }
+          }
+        } else if (this->GetActiveTerminal()) {
+          term_consumed = this->GetActiveTerminal()->Event(event);
+        }
+      } else if (this->GetActiveTerminal()) {
+        term_consumed = this->GetActiveTerminal()->Event(event);
+      }
     }
 
     if (!term_consumed) {
@@ -3174,8 +3213,13 @@ bool RedactorWindow::ScrollbarAt(F32 x, F32 y)
     if (ed->vscrollbar.Contains(x, y) || ed->hscrollbar.Contains(x, y)) return true;
     if (ed->table_view && (ed->table_view->vscrollbar.Contains(x, y) || ed->table_view->hscrollbar.Contains(x, y))) return true;
   }
-  if (this->layout.show_term && this->active_terminal_idx < this->terminals.size()) {
-    if (this->terminals[this->active_terminal_idx]->scrollbar.Contains(x, y)) return true;
+  if (this->layout.show_term) {
+    if (this->split_terminal && this->GetRightTerminal() && this->GetRightTerminal()->scrollbar.Contains(x, y)) {
+      return true;
+    }
+    if (this->active_terminal_idx < this->terminals.size()) {
+      if (this->terminals[this->active_terminal_idx]->scrollbar.Contains(x, y)) return true;
+    }
   }
   return false;
 }
@@ -3192,10 +3236,34 @@ TerminalUI* RedactorWindow::GetActiveTerminal()
   return this->terminal_ui;
 }
 
+TerminalUI* RedactorWindow::GetLeftTerminal()
+{
+  if (this->terminals.empty()) return nullptr;
+  if (!this->split_terminal || this->terminals.size() < 2) return this->GetActiveTerminal();
+  if (this->split_left_idx >= this->terminals.size()) this->split_left_idx = 0;
+  return this->terminals[this->split_left_idx].get();
+}
+
+TerminalUI* RedactorWindow::GetRightTerminal()
+{
+  if (!this->split_terminal || this->terminals.size() < 2) return nullptr;
+  if (this->split_right_idx >= this->terminals.size() || this->split_right_idx == this->split_left_idx) {
+    this->split_right_idx = (this->split_left_idx == 0) ? 1 : 0;
+  }
+  return this->terminals[this->split_right_idx].get();
+}
+
 void RedactorWindow::FocusTerminal(TerminalUI *term)
 {
   if (!term) return;
   this->layout.show_term = true;
+  for (size_t i = 0; i < this->terminals.size(); i++) {
+    if (this->terminals[i].get() == term) {
+      this->active_terminal_idx = i;
+      this->terminal_ui = term;
+      break;
+    }
+  }
   term->is_focused = true;
   term->focus_requested = true;
   if (Editor *ed = this->GetEditor()) ed->is_focused = false;
@@ -3209,6 +3277,52 @@ void RedactorWindow::FocusTerminal(TerminalUI *term)
   this->search.replace_buf.focused = false;
   this->keybindings_view.filter_input.focused = false;
   this->outline.filter.focused = false;
+}
+
+void RedactorWindow::FocusTerminalIndex(size_t index)
+{
+  if (index >= this->terminals.size()) return;
+  if (this->split_terminal && this->terminals.size() >= 2) {
+    if (index == this->split_left_idx) {
+      this->active_terminal_idx = this->split_left_idx;
+    } else if (index == this->split_right_idx) {
+      this->active_terminal_idx = this->split_right_idx;
+    } else {
+      if (this->active_terminal_idx == this->split_right_idx) {
+        this->split_right_idx = index;
+      } else {
+        this->split_left_idx = index;
+      }
+      this->active_terminal_idx = index;
+    }
+  } else {
+    this->active_terminal_idx = index;
+  }
+  this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+  this->FocusTerminal(this->terminal_ui);
+}
+
+void RedactorWindow::ToggleSplitTerminal()
+{
+  if (this->split_terminal) {
+    this->split_terminal = false;
+    return;
+  }
+  if (this->terminals.empty()) {
+    this->CreateTerminal();
+  }
+  if (this->terminals.size() < 2) {
+    this->CreateTerminal();
+    this->split_left_idx = 0;
+    this->split_right_idx = 1;
+    this->active_terminal_idx = 1;
+  } else {
+    this->split_left_idx = this->active_terminal_idx;
+    this->split_right_idx = (this->split_left_idx == 0) ? 1 : 0;
+  }
+  this->split_terminal = true;
+  this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+  this->FocusTerminal(this->terminal_ui);
 }
 
 TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
@@ -3236,6 +3350,9 @@ TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
   this->terminals.push_back(std::move(term));
   this->active_terminal_idx = this->terminals.size() - 1;
   this->terminal_ui = this->terminals[this->active_terminal_idx].get();
+  if (this->split_terminal) {
+    this->split_right_idx = this->active_terminal_idx;
+  }
   return this->terminal_ui;
 }
 
@@ -3247,10 +3364,27 @@ void RedactorWindow::CloseTerminal(size_t index)
     this->layout.show_term = false;
     this->terminal_ui = nullptr;
     this->active_terminal_idx = 0;
+    this->split_terminal = false;
+    this->split_left_idx = 0;
+    this->split_right_idx = 0;
     if (this->GetEditor()) this->GetEditor()->is_focused = true;
+  } else if (this->terminals.size() == 1) {
+    this->split_terminal = false;
+    this->active_terminal_idx = 0;
+    this->split_left_idx = 0;
+    this->split_right_idx = 0;
+    this->terminal_ui = this->terminals[0].get();
   } else {
-    if (this->active_terminal_idx >= this->terminals.size()) {
-      this->active_terminal_idx = this->terminals.size() - 1;
+    auto adjust = [index](size_t &idx, size_t max_size) {
+      if (idx > index) idx--;
+      else if (idx == index && idx >= max_size) idx = max_size - 1;
+      if (idx >= max_size) idx = max_size - 1;
+    };
+    adjust(this->active_terminal_idx, this->terminals.size());
+    adjust(this->split_left_idx, this->terminals.size());
+    adjust(this->split_right_idx, this->terminals.size());
+    if (this->split_left_idx == this->split_right_idx) {
+      this->split_right_idx = (this->split_left_idx == 0) ? 1 : 0;
     }
     this->terminal_ui = this->terminals[this->active_terminal_idx].get();
   }
@@ -3262,6 +3396,8 @@ void RedactorWindow::MoveTerminal(size_t from, size_t to)
 {
   if (from >= this->terminals.size() || to >= this->terminals.size() || from == to) return;
   TerminalUI *active = this->terminals[this->active_terminal_idx].get();
+  TerminalUI *left = (this->split_left_idx < this->terminals.size()) ? this->terminals[this->split_left_idx].get() : nullptr;
+  TerminalUI *right = (this->split_right_idx < this->terminals.size()) ? this->terminals[this->split_right_idx].get() : nullptr;
   auto first = this->terminals.begin();
   if (from < to) {
     std::rotate(first + from, first + from + 1, first + to + 1);
@@ -3270,6 +3406,8 @@ void RedactorWindow::MoveTerminal(size_t from, size_t to)
   }
   for (size_t i = 0; i < this->terminals.size(); i++) {
     if (this->terminals[i].get() == active) this->active_terminal_idx = i;
+    if (this->terminals[i].get() == left) this->split_left_idx = i;
+    if (this->terminals[i].get() == right) this->split_right_idx = i;
   }
 }
 
