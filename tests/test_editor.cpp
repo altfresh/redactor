@@ -608,3 +608,64 @@ void test_box_selection_from_drag_start()
   assert((all[1].anchor == BufferCurs{1, 4} && all[1].active == BufferCurs{1, 6}));
 }
 REGISTER_TEST(test_box_selection_from_drag_start);
+
+void test_editor_semantic_tokens_and_inlay_hints_integration()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  hl.Register("editor.text", {{0xEEEEEEFF}});
+  hl.Register("editor.scope.keyword", {{0xFF0000FF}});
+  hl.Register("editor.scope.variable", {{0x00FF00FF}});
+  hl.Register("editor.scope.macro", {{0x0000FFFF}});
+
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.buffer.Insert({0, 0}, "int my_var = 123;");
+
+  // 1. Initially, no semantic tokens: plain segments are used
+  const auto &initial_hl = ed.GetHighlights();
+  assert(initial_hl.size() == 1);
+  assert(initial_hl[0].segments.size() == 1);
+  assert(initial_hl[0].segments[0].color == 0xEEEEEEFF);
+
+  // 2. Set semantic tokens matching buffer.revision
+  ed.lsp_semantic_tokens = {
+    { .line = 0, .start_col = 0, .end_col = 3, .token_type = "keyword", .token_modifiers = {} },
+    { .line = 0, .start_col = 4, .end_col = 10, .token_type = "variable", .token_modifiers = {} },
+  };
+  ed.lsp_semantic_tokens_revision = ed.buffer.revision;
+  ed.semantic_highlight_valid = false;
+
+  const auto &sem_hl = ed.GetHighlights();
+  assert(sem_hl.size() == 1);
+  // Segments should be split and colored:
+  // [0, 3): keyword (0xFF0000FF)
+  // [3, 4): base (0xEEEEEEFF, space)
+  // [4, 10): variable (0x00FF00FF)
+  // [10, 17): base (0xEEEEEEFF, " = 123;")
+  assert(sem_hl[0].segments.size() == 4);
+  assert(sem_hl[0].segments[0].range.from.column == 0 && sem_hl[0].segments[0].range.to.column == 3);
+  assert(sem_hl[0].segments[0].color == 0xFF0000FF);
+  assert(sem_hl[0].segments[1].range.from.column == 3 && sem_hl[0].segments[1].range.to.column == 4);
+  assert(sem_hl[0].segments[1].color == 0xEEEEEEFF);
+  assert(sem_hl[0].segments[2].range.from.column == 4 && sem_hl[0].segments[2].range.to.column == 10);
+  assert(sem_hl[0].segments[2].color == 0x00FF00FF);
+  assert(sem_hl[0].segments[3].range.from.column == 10 && sem_hl[0].segments[3].range.to.column == 17);
+  assert(sem_hl[0].segments[3].color == 0xEEEEEEFF);
+
+  // 3. Edit buffer -> revision increases -> falls back to base highlights until updated
+  ed.buffer.Insert({0, 17}, "\nmore code");
+  assert(ed.buffer.revision != ed.lsp_semantic_tokens_revision);
+  const auto &fallback_hl = ed.GetHighlights();
+  assert(fallback_hl.size() == 2);
+  assert(fallback_hl[0].segments.size() == 1 && fallback_hl[0].segments[0].color == 0xEEEEEEFF);
+
+  // 4. Inlay hints presence in Editor
+  ed.lsp_inlay_hints = {
+    { .line = 0, .column = 10, .label = ": int", .kind = LspInlayHint::Kind::TYPE }
+  };
+  assert(ed.lsp_inlay_hints.size() == 1);
+  assert(ed.lsp_inlay_hints[0].label == ": int");
+}
+REGISTER_TEST(test_editor_semantic_tokens_and_inlay_hints_integration);

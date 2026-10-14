@@ -3,6 +3,7 @@
 #include "LSP/JsonWriter.hpp"
 #include "LSP/JsonReader.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/TextEngine.hpp"
 #include "Redactor/ClaudeBridge.hpp"
 #include "cJSON.h"
 #include <cassert>
@@ -1664,3 +1665,248 @@ void test_lsp_document_highlight()
   fs::remove_all(dir);
 }
 REGISTER_TEST(test_lsp_document_highlight);
+
+// ---- semanticTokens: capabilities, legend parsing, and delta decoding
+
+void test_lsp_semantic_tokens()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp semantic tokens";
+  fs::create_directories(dir);
+  std::string path = (dir / "test.cpp").string();
+  const char *text = "\xF0\x9F\x98\x80 foo = bar;\nint baz = 42;"; // 😀 foo = bar;\nint baz = 42;
+  std::ofstream(path, std::ios::binary) << text;
+
+  // 1. Capability advertisement in initialize
+  {
+    LspClient client({});
+    auto sent = _LspDrainSent(client);
+    cJSON *capability = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(
+      cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "textDocument"), "semanticTokens");
+    assert(cJSON_IsObject(capability));
+    cJSON *requests = cJSON_GetObjectItem(capability, "requests");
+    assert(requests && cJSON_IsObject(requests));
+    cJSON *full = cJSON_GetObjectItem(requests, "full");
+    assert(full && cJSON_IsObject(full));
+    _LspFree(sent);
+  }
+
+  // 2. Server response with semanticTokensProvider and legend
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{\"capabilities\":{\"semanticTokensProvider\":{"
+                        "\"legend\":{"
+                          "\"tokenTypes\":[\"keyword\",\"variable\",\"function\",\"number\"],"
+                          "\"tokenModifiers\":[\"declaration\",\"readonly\"]"
+                        "},\"full\":true}}}");
+  assert(client.can_semantic_tokens);
+  assert(client.semantic_tokens_legend.token_types.size() == 4);
+  assert(client.semantic_tokens_legend.token_types[0] == "keyword");
+  assert(client.semantic_tokens_legend.token_types[1] == "variable");
+  assert(client.semantic_tokens_legend.token_modifiers.size() == 2);
+  assert(client.semantic_tokens_legend.token_modifiers[0] == "declaration");
+
+  client.SendOpenFile({.path = path, .file = text});
+
+  // 3. Request and parse semantic tokens
+  std::optional<std::vector<LspSemanticToken>> tokens;
+  UZ id = client.SendReqSemanticTokensFull(path, nullptr,
+    [&tokens](std::vector<LspSemanticToken> got) { tokens = std::move(got); });
+
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *request = _LspSentMethod(sent, "textDocument/semanticTokens/full");
+    assert(request);
+    _LspFree(sent);
+  }
+
+  // Line 0: "😀 foo = bar;"
+  // emoji 😀 is at UTF-16 [0, 2), code point column 0.
+  // "foo" starts at UTF-16 offset 3 (deltaStart 3), code point column 2, length 3.
+  // "bar" starts at UTF-16 offset 9 (deltaStart 6), code point column 8, length 3.
+  // Line 1: "int baz = 42;"
+  // deltaLine: 1, deltaStart: 0, length: 3 ("int", keyword)
+  // deltaLine: 0, deltaStart: 4, length: 3 ("baz", variable, declaration: mod 1)
+  // deltaLine: 0, deltaStart: 6, length: 2 ("42", number, readonly: mod 2)
+  _LspAnswer(client, id, "{\"data\":["
+                         "0, 3, 3, 1, 0,"
+                         "0, 6, 3, 1, 0,"
+                         "1, 0, 3, 0, 0,"
+                         "0, 4, 3, 1, 1,"
+                         "0, 6, 2, 3, 2"
+                         "]}");
+
+  assert(tokens && tokens->size() == 5);
+  // Token 0: "foo"
+  assert((*tokens)[0].line == 0);
+  assert((*tokens)[0].start_col == 2);
+  assert((*tokens)[0].end_col == 5);
+  assert((*tokens)[0].token_type == "variable");
+  assert((*tokens)[0].token_modifiers.empty());
+
+  // Token 1: "bar"
+  assert((*tokens)[1].line == 0);
+  assert((*tokens)[1].start_col == 8);
+  assert((*tokens)[1].end_col == 11);
+  assert((*tokens)[1].token_type == "variable");
+
+  // Token 2: "int"
+  assert((*tokens)[2].line == 1);
+  assert((*tokens)[2].start_col == 0);
+  assert((*tokens)[2].end_col == 3);
+  assert((*tokens)[2].token_type == "keyword");
+
+  // Token 3: "baz" with modifier "declaration" (bit 0 = 1)
+  assert((*tokens)[3].line == 1);
+  assert((*tokens)[3].start_col == 4);
+  assert((*tokens)[3].end_col == 7);
+  assert((*tokens)[3].token_type == "variable");
+  assert((*tokens)[3].token_modifiers.size() == 1 && (*tokens)[3].token_modifiers[0] == "declaration");
+
+  // Token 4: "42" with modifier "readonly" (bit 1 = 2)
+  assert((*tokens)[4].line == 1);
+  assert((*tokens)[4].start_col == 10);
+  assert((*tokens)[4].end_col == 12);
+  assert((*tokens)[4].token_type == "number");
+  assert((*tokens)[4].token_modifiers.size() == 1 && (*tokens)[4].token_modifiers[0] == "readonly");
+
+  auto sent = _LspDrainSent(client);
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_semantic_tokens);
+
+// ---- inlayHint: capabilities and parsing
+
+void test_lsp_inlay_hints()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor lsp inlay hints";
+  fs::create_directories(dir);
+  std::string path = (dir / "test.cpp").string();
+  const char *text = "int x = 42;\nfoo(10);";
+  std::ofstream(path, std::ios::binary) << text;
+
+  // 1. Client capability in initialize
+  {
+    LspClient client({});
+    auto sent = _LspDrainSent(client);
+    cJSON *capability = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(
+      cJSON_GetObjectItem(sent[0], "params"), "capabilities"), "textDocument"), "inlayHint");
+    assert(cJSON_IsObject(capability));
+    _LspFree(sent);
+  }
+
+  // 2. Server response
+  LspClient client({});
+  {
+    auto sent = _LspDrainSent(client);
+    _LspFree(sent);
+  }
+  _LspAnswer(client, 1, "{\"capabilities\":{\"inlayHintProvider\":true}}");
+  assert(client.can_inlay_hints);
+
+  client.SendOpenFile({.path = path, .file = text});
+
+  // 3. Request and parse inlay hints
+  std::optional<std::vector<LspInlayHint>> hints;
+  UZ id = client.SendReqInlayHint({.text_document_uri = path, .start_line = 0, .start_column = 0, .end_line = 1, .end_column = 0},
+    nullptr, [&hints](std::vector<LspInlayHint> got) { hints = std::move(got); });
+
+  {
+    auto sent = _LspDrainSent(client);
+    cJSON *request = _LspSentMethod(sent, "textDocument/inlayHint");
+    assert(request);
+    _LspFree(sent);
+  }
+
+  _LspAnswer(client, id, "["
+                         "{\"position\":{\"line\":0,\"character\":5},\"label\":\": int\",\"kind\":1,\"paddingLeft\":false,\"paddingRight\":true},"
+                         "{\"position\":{\"line\":1,\"character\":4},\"label\":[{\"value\":\"arg:\"}],\"kind\":2,\"paddingLeft\":true,\"paddingRight\":false}"
+                         "]");
+
+  assert(hints && hints->size() == 2);
+  assert((*hints)[0].line == 0 && (*hints)[0].column == 5);
+  assert((*hints)[0].label == ": int");
+  assert((*hints)[0].kind == LspInlayHint::Kind::TYPE);
+  assert(!(*hints)[0].padding_left && (*hints)[0].padding_right);
+
+  assert((*hints)[1].line == 1 && (*hints)[1].column == 4);
+  assert((*hints)[1].label == "arg:");
+  assert((*hints)[1].kind == LspInlayHint::Kind::PARAMETER);
+  assert((*hints)[1].padding_left && !(*hints)[1].padding_right);
+
+  auto sent = _LspDrainSent(client);
+  _LspFree(sent);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_lsp_inlay_hints);
+
+// ---- OverlaySegments: interval merging and slicing
+
+void test_overlay_segments()
+{
+  Rgba col_base = 0x111111FF;
+  Rgba col_overlay = 0x222222FF;
+  Rgba col_third = 0x333333FF;
+
+  // 1. Overlay strictly inside base segment
+  {
+    std::vector<TextSeg> base = {{{{0, 0}, {0, 20}}, col_base}};
+    std::vector<TextSeg> ov   = {{{{0, 5}, {0, 10}}, col_overlay}};
+    auto res = OverlaySegments(base, ov);
+    assert(res.size() == 3);
+    assert(res[0].range.from.column == 0 && res[0].range.to.column == 5 && res[0].color == col_base);
+    assert(res[1].range.from.column == 5 && res[1].range.to.column == 10 && res[1].color == col_overlay);
+    assert(res[2].range.from.column == 10 && res[2].range.to.column == 20 && res[2].color == col_base);
+  }
+
+  // 2. Overlay overlapping boundary of two base segments
+  {
+    std::vector<TextSeg> base = {{{{0, 0}, {0, 10}}, col_base}, {{{0, 10}, {0, 20}}, col_third}};
+    std::vector<TextSeg> ov   = {{{{0, 5}, {0, 15}}, col_overlay}};
+    auto res = OverlaySegments(base, ov);
+    assert(res.size() == 3);
+    assert(res[0].range.from.column == 0 && res[0].range.to.column == 5 && res[0].color == col_base);
+    assert(res[1].range.from.column == 5 && res[1].range.to.column == 15 && res[1].color == col_overlay);
+    assert(res[2].range.from.column == 15 && res[2].range.to.column == 20 && res[2].color == col_third);
+  }
+
+  // 3. Overlay completely covering multiple base segments
+  {
+    std::vector<TextSeg> base = {{{{0, 0}, {0, 4}}, col_base},
+                                 {{{0, 4}, {0, 8}}, col_third},
+                                 {{{0, 8}, {0, 12}}, col_base},
+                                 {{{0, 12}, {0, 16}}, col_third}};
+    std::vector<TextSeg> ov   = {{{{0, 2}, {0, 14}}, col_overlay}};
+    auto res = OverlaySegments(base, ov);
+    assert(res.size() == 3);
+    assert(res[0].range.from.column == 0 && res[0].range.to.column == 2 && res[0].color == col_base);
+    assert(res[1].range.from.column == 2 && res[1].range.to.column == 14 && res[1].color == col_overlay);
+    assert(res[2].range.from.column == 14 && res[2].range.to.column == 16 && res[2].color == col_third);
+  }
+
+  // 4. Adjacent segments with matching colors merge
+  {
+    std::vector<TextSeg> base = {{{{0, 0}, {0, 5}}, col_base}};
+    std::vector<TextSeg> ov   = {{{{0, 5}, {0, 10}}, col_base}};
+    auto res = OverlaySegments(base, ov);
+    assert(res.size() == 1);
+    assert(res[0].range.from.column == 0 && res[0].range.to.column == 10 && res[0].color == col_base);
+  }
+
+  // 5. Empty base or empty overlays
+  {
+    std::vector<TextSeg> base = {{{{0, 0}, {0, 5}}, col_base}};
+    std::vector<TextSeg> empty_ov;
+    auto res1 = OverlaySegments(base, empty_ov);
+    assert(res1.size() == 1 && res1[0].range.to.column == 5);
+
+    auto res2 = OverlaySegments(empty_ov, base);
+    assert(res2.size() == 1 && res2[0].range.to.column == 5);
+  }
+}
+REGISTER_TEST(test_overlay_segments);

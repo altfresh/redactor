@@ -264,6 +264,51 @@ auto LspParseDocumentSymbols(cJSON *result, std::string_view path) -> std::vecto
 // Parse a workspace/symbol result: SymbolInformation[] or WorkspaceSymbol[].
 auto LspParseWorkspaceSymbols(cJSON *result) -> std::vector<LspSymbol>;
 
+// Semantic tokens legend returned by server
+struct LspSemanticTokensLegend
+{
+  std::vector<std::string> token_types;
+  std::vector<std::string> token_modifiers;
+};
+
+// One semantic token decoded from textDocument/semanticTokens
+struct LspSemanticToken
+{
+  I64 line = 0;
+  I64 start_col = 0;
+  I64 end_col = 0;
+  std::string token_type;
+  std::vector<std::string> token_modifiers;
+};
+
+// Parse a textDocument/semanticTokens result
+auto LspParseSemanticTokens(cJSON *result, const LspSemanticTokensLegend &legend,
+                            std::function<std::string_view(I64 line)> get_line) -> std::vector<LspSemanticToken>;
+
+// Inlay hint from textDocument/inlayHint
+struct LspInlayHint
+{
+  enum class Kind { NONE = 0, TYPE = 1, PARAMETER = 2 };
+  I64 line = 0;
+  I64 column = 0;
+  std::string label;
+  Kind kind = Kind::NONE;
+  bool padding_left = false;
+  bool padding_right = false;
+};
+
+struct LspClientMsgReqInlayHint
+{
+  std::string_view text_document_uri;
+  I64 start_line = 0;
+  I64 start_column = 0;
+  I64 end_line = 0;
+  I64 end_column = 0;
+};
+
+// Parse a textDocument/inlayHint result
+auto LspParseInlayHints(cJSON *result) -> std::vector<LspInlayHint>;
+
 struct LspDefinitionResult
 {
   std::string path;
@@ -353,6 +398,11 @@ struct LspClient
   bool wants_save_text = false;
   // Whether it answers documentHighlight (documentHighlightProvider).
   bool can_highlight = false;
+  // Whether it answers semantic tokens (semanticTokensProvider) and the legend.
+  bool can_semantic_tokens = false;
+  LspSemanticTokensLegend semantic_tokens_legend;
+  // Whether it answers inlay hints (inlayHintProvider).
+  bool can_inlay_hints = false;
 
   std::string name;        // the server's, for showing (LspLaunch::label)
   std::string root;        // the project folder it was started for; empty: none
@@ -405,6 +455,10 @@ struct LspClient
                              LspOnResult<std::vector<LspSymbol>> on_result) -> UZ;
   auto SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg, const void *owner,
                               LspOnResult<std::vector<LspSymbol>> on_result) -> UZ;
+  auto SendReqSemanticTokensFull(std::string_view path, const void *owner,
+                                 LspOnResult<std::vector<LspSemanticToken>> on_result) -> UZ;
+  auto SendReqInlayHint(const LspClientMsgReqInlayHint &msg, const void *owner,
+                        LspOnResult<std::vector<LspInlayHint>> on_result) -> UZ;
   // Runs a code action's command. Its answer isn't used: what it changes
   // comes as workspace/applyEdit.
   auto SendReqExecuteCommand(const LspCommand &command) -> UZ;

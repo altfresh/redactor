@@ -1130,6 +1130,31 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
     }
   }
 
+  // Render LSP Inlay Hints
+  if (this->inlay_hints && !this->inlay_hints->empty()) {
+    auto style_hint_fg = this->hl.GetOr(this->hl.Map("editor.inlay_hint.text"), { 0x888888FF });
+    auto style_hint_bg = this->hl.GetOr(this->hl.Map("editor.inlay_hint.background"), { 0x33333388 });
+    const char *hfont = res.GetFont("font.ui") ? "font.ui" : this->font_id.data();
+    for (const auto &hint : *this->inlay_hints) {
+      if (hint.line < 0 || hint.line >= (I32)buffer.lines.size() || IsLineFolded(*this, (I32)hint.line)) continue;
+      if (!word_wrap && (hint.line < draw_info.line_from || hint.line > draw_info.line_to)) continue;
+
+      Rect cur_r = CursorRect(res, {(int)hint.line, (int)hint.column});
+      if (cur_r.y + cur_r.h < this->view_box.y || cur_r.y > this->view_box.y + this->view_box.h) continue;
+
+      std::string label = (hint.padding_left ? " " : "") + hint.label + (hint.padding_right ? " " : "");
+      Vector2f hint_size = GetTextSize(res, hfont, label);
+      F32 badge_w = hint_size.x + 6.0f;
+      F32 badge_h = cur_r.h - 4.0f;
+      F32 badge_x = cur_r.x;
+      F32 badge_y = cur_r.y + 2.0f;
+
+      gfx.AddRect(style_hint_bg.color, {badge_x, badge_y, badge_w, badge_h});
+      DrawTextAligned(gfx, res, hfont, label, style_hint_fg.color,
+                      {badge_x + 3.0f, badge_y, hint_size.x, badge_h}, 0.0f, 0.5f);
+    }
+  }
+
   // Render ghost text completion if present at cursor
   if (!this->ghost_text.empty() && orig_cursor_a.line == this->ghost_cursor.line && orig_cursor_a.column == this->ghost_cursor.column) {
     Rect cur_r = CursorRect(res, orig_cursor_a);
