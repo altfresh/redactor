@@ -761,7 +761,8 @@ void SqliteView::Draw(RedactorWindow &window, UiBuilder &ui, ResourcePack &/*res
         ui.BeginColumn();
           ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
           for (size_t h_idx = 0; h_idx < std::min(query_history.size(), (size_t)8); h_idx++) {
-            const auto &h = query_history[h_idx];
+            // Copy, not a reference: ExecuteQuery inserts into query_history, which can reallocate and move entries
+            const SqliteHistoryEntry h = query_history[h_idx];
             ui.BeginRow();
               ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
               ui.SetPadding(2, 2);
