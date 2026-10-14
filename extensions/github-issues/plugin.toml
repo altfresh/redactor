@@ -1,0 +1,18 @@
+[plugin]
+name = "github-issues"
+version = "1.0.0"
+description = "Lists the open GitHub issues of the project's repository in a sidebar panel"
+author = "Community"
+main = "main.um"
+permissions = ["github"]
+
+[[commands]]
+id = "githubIssues.refresh"
+title = "GitHub Issues: Refresh"
+category = "GitHub Issues"
+entry = "refresh"
+
+[[panels]]
+id = "issues"
+title = "Issues"
+render = "renderIssues"

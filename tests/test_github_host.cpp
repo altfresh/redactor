@@ -494,3 +494,45 @@ void test_github_answer_marks_plugin_panels_stale()
   assert(!panels["other/board"].needs_render);
 }
 REGISTER_TEST(test_github_answer_marks_plugin_panels_stale);
+
+// extensions/github-issues: Refresh asks GitHub, the answer fills the panel's
+// list, and a row opens a buffer with the issue's details.
+void test_github_issues_extension()
+{
+  auto script = FS::ReadRawFileString("extensions/github-issues/main.um");
+  auto toml = FS::ReadRawFileString("extensions/github-issues/plugin.toml");
+  if (!script || !toml) return; // not run from the repository root
+  auto manifest = ExtHost::ParseManifest(*toml);
+  assert(manifest);
+  assert(manifest->permissions == std::vector<std::string>{"github"});
+  assert(manifest->panels.size() == 1 && manifest->panels[0].id == "issues");
+  assert(manifest->panels[0].render_fn == "renderIssues");
+
+  GhFixture fx;
+  auto runner = fx.MakeRunner("github-issues", manifest->permissions, script->c_str());
+
+  // Refresh asks the user first, then the answer is held until they agree.
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"issues", "refresh"}));
+  fx.Leave();
+  assert(fx.asked == std::vector<std::string>{"github-issues"});
+  fx.host.Answer("github-issues", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+
+  // A row opens the issue's details in a new buffer.
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"issues", "open:0"}));
+  fx.Leave();
+  assert(fx.buffers.size() == 1);
+  assert(fx.buffers[0].find("#12 Crash on save") != std::string::npos);
+  assert(fx.buffers[0].find("Author: ann") != std::string::npos);
+  assert(fx.buffers[0].find("Labels: bug,ui;core") != std::string::npos);
+  assert(fx.buffers[0].find("https://github.com/o/r/issues/12") != std::string::npos);
+
+  // A row past the end opens nothing.
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"issues", "open:5"}));
+  fx.Leave();
+  assert(fx.buffers.size() == 1);
+}
+REGISTER_TEST(test_github_issues_extension);
