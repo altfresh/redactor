@@ -127,7 +127,12 @@ bool EmbeddingEngine::Init(const std::string &model_path, const std::string &voc
     session_options.SetIntraOpNumThreads(2);
     session_options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 
+#ifdef _WIN32
+    std::wstring wmodel = std::filesystem::path(resolved_model).wstring();
+    session = Box<Ort::Session>::Make(*env, wmodel.c_str(), session_options);
+#else
     session = Box<Ort::Session>::Make(*env, resolved_model.c_str(), session_options);
+#endif
     mem_info = Box<Ort::MemoryInfo>::Make(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault));
 
     ml_active = true;

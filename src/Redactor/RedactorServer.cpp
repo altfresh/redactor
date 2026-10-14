@@ -57,7 +57,7 @@ static cJSON *MakeError(int code, const std::string &message)
 
 static I64 FileTimeToEpochMillis(fs::file_time_type ft)
 {
-  auto sys = std::chrono::file_clock::to_sys(ft);
+  auto sys = std::chrono::clock_cast<std::chrono::system_clock>(ft);
   return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
 }
 

@@ -42,6 +42,10 @@ else()
   set(REDACTOR_WARNING_FLAGS)
 endif()
 
+if(WIN32)
+  add_compile_definitions(NOMINMAX)
+endif()
+
 if(EMSCRIPTEN)
   set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries for Emscripten" FORCE)
 endif()
@@ -120,6 +124,7 @@ if(NOT EMSCRIPTEN)
   )
   set(USE_TLS OFF CACHE BOOL "" FORCE)
   set(USE_WS_TEST OFF CACHE BOOL "" FORCE)
+  set(USE_ZLIB OFF CACHE BOOL "" FORCE)
   FetchContent_MakeAvailable(ixwebsocket)
 
   option(REDACTOR_ENABLE_ONNX "Enable ONNX Runtime for ML embeddings" ON)
