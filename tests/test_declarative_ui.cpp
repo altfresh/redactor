@@ -138,3 +138,61 @@ void test_color_picker_math()
   assert(blue.h == 240 && blue.s == 1 && blue.v == 1);
 }
 REGISTER_TEST(test_color_picker_math);
+
+void test_declarative_ui_state()
+{
+  DeclarativeUiState state;
+  assert(!state.HasFocus());
+  assert(state.GetText("msg") == "");
+
+  state.SetText("msg", "Initial message");
+  assert(state.GetText("msg") == "Initial message");
+
+  TextInput *input = state.GetTextInput("msg");
+  assert(input != nullptr);
+  input->focused = true;
+  state.focused_input_id = "msg";
+  assert(state.HasFocus());
+
+  // Handle typing event
+  SDL_Event text_ev = {};
+  text_ev.type = SDL_EVENT_TEXT_INPUT;
+  char text_bytes[] = " added";
+  text_ev.text.text = text_bytes;
+  assert(state.HandleEvent(text_ev));
+  assert(state.GetText("msg") == "Initial message added");
+
+  // Handle backspace event
+  SDL_Event bs_ev = {};
+  bs_ev.type = SDL_EVENT_KEY_DOWN;
+  bs_ev.key.key = SDLK_BACKSPACE;
+  assert(state.HandleEvent(bs_ev));
+  assert(state.GetText("msg") == "Initial message adde");
+
+  // Handle Enter (submit)
+  std::string submitted_id;
+  state.on_submit = [&](const std::string &id) {
+    submitted_id = id;
+  };
+  SDL_Event enter_ev = {};
+  enter_ev.type = SDL_EVENT_KEY_DOWN;
+  enter_ev.key.key = SDLK_RETURN;
+  assert(state.HandleEvent(enter_ev));
+  assert(submitted_id == "msg");
+  assert(state.HasFocus()); // still focused after submit
+
+  // Handle Escape (unfocus)
+  SDL_Event esc_ev = {};
+  esc_ev.type = SDL_EVENT_KEY_DOWN;
+  esc_ev.key.key = SDLK_ESCAPE;
+  assert(state.HandleEvent(esc_ev));
+  assert(!state.HasFocus());
+  assert(!input->focused);
+
+  // Clear
+  state.Clear();
+  assert(state.GetText("msg") == "");
+  assert(state.GetTextInput("msg") == nullptr);
+}
+REGISTER_TEST(test_declarative_ui_state);
+

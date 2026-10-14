@@ -87,6 +87,11 @@ struct RedactorWindow
     bool open = false;
     std::string plugin;
   } github_consent;
+  // A plugin asking to use Git for the first time this session (see GitHost).
+  struct GitConsent {
+    bool open = false;
+    std::string plugin;
+  } git_consent;
   AiEditState ai_edit;
   MarkdownView hover_markdown; // the editor's hover popup
   Rect hover_popup_rect = {};  // where it is, in pixels; empty while it's closed
@@ -156,8 +161,10 @@ struct RedactorWindow
   struct PluginModalState {
     bool open = false;
     DeclarativeWidget widget;
+    DeclarativeUiState ui_state;
     std::function<void(const std::string &id, const std::string &value)> dispatch_result;
   } plugin_modal;
+
 
   struct FileSwitcherState {
     bool open = false;

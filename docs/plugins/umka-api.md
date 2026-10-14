@@ -46,7 +46,7 @@ version = "1.0.0"
 description = "Adds a custom command"
 author = "Community"
 main = "main.um"
-permissions = []   # optional; the only name the host acts on is "github"
+permissions = []   # optional; e.g. ["git", "github", "storage"]
 
 [[commands]]
 id = "myplugin.sayHello"
@@ -57,10 +57,10 @@ entry = "sayHello"
 ```
 
 `permissions` lists what the plugin asks to be allowed beyond editing
-text. Names the host doesn't know are ignored, and so are other unknown
-keys. `"github"` enables `github.um` (section 5); without it that module's
-functions refuse. A manifest alone never grants anything: the user is
-also asked the first time the plugin uses it in a session.
+text. `"git"` enables `git.um` (section 5b), `"github"` enables `github.um`
+(section 5), and `"storage"` enables `storage.um` (section 5c); without them
+those modules' functions refuse. A manifest alone never grants Git or GitHub access:
+the user is also asked the first time the plugin uses them in a session.
 
 `entry` names the Umka function this command calls. That function:
 - Must take **no parameters** and return **nothing** — this is the only
@@ -179,6 +179,8 @@ import "ui.um"
 fn newText*(content: str): int
 fn newButton*(id: str, label: str): int
 fn newTextInput*(id: str, placeholder: str, value: str): int
+fn getInputText*(id: str): str
+fn setInputText*(id: str, value: str): bool
 fn newGap*(width: real, height: real): int
 fn newSpacer*(): int
 fn newRow*(): int
@@ -198,7 +200,9 @@ fn zoomReset*(target: str): bool
 | :--- | :--- |
 | `ui::newText(content)` | A static text label. |
 | `ui::newButton(id, label)` | A clickable button. |
-| `ui::newTextInput(id, placeholder, value)` | Displays a value/placeholder — **not interactive** (see limitations below). |
+| `ui::newTextInput(id, placeholder, value)` | An interactive single-line text input with cursor, selection, and keyboard support. |
+| `ui::getInputText(id)` | Reads the current text content of a text input by its `id` in the active modal or sidebar panel. |
+| `ui::setInputText(id, value)` | Sets the text content and cursor of a text input by its `id`. |
 | `ui::newGap(width, height)` | Fixed pixel spacing. |
 | `ui::newSpacer()` | Elastic space that pushes siblings apart. |
 | `ui::newRow()` / `ui::newColumn()` | A container laying its children out horizontally/vertically. |
@@ -263,9 +267,8 @@ fn onDeleteResult*(widgetId: str, label: str) {
 - Only one plugin modal can be open at a time (per window).
 - Clicking *any* button closes the modal, then calls `onResult` — there's
   no way to keep it open across a click. Build a multi-step flow by
-  calling `showModal` again from `onResult`.
-- `newTextInput` is display-only — there's no keyboard/typing support
-  yet, so `on_change`-style callbacks aren't available.
+  calling `showModal` again from `onResult`. The user's input text can be
+  read inside `onResult` using `ui::getInputText(id)`.
 - Dialogs auto-size to their content; there's no way to set an explicit
   width/height.
 
@@ -320,7 +323,81 @@ The `req_id` is yours: use it to match answers to requests.
 
 ---
 
-## 5b. Host API: `storage.um`
+## 5b. Host API: `git.um`
+
+For inspecting and controlling the project's Git repository. Runs all operations
+on background worker threads without blocking the editor UI. Needs
+`permissions = ["git"]` in the manifest and the user's consent.
+
+```umka
+import "git.um"
+
+fn available*(): bool
+fn permitted*(): bool
+
+// Status and query operations
+fn getStatus*(reqId: int): bool
+fn getBranches*(reqId: int): bool
+fn getCommits*(reqId: int, maxCount: int, ref: str): bool
+fn getStashes*(reqId: int): bool
+fn getDiff*(reqId: int, path: str, staged: bool): bool
+
+// Staging and commit operations
+fn stageFile*(reqId: int, path: str): bool
+fn unstageFile*(reqId: int, path: str): bool
+fn stageAll*(reqId: int): bool
+fn commit*(reqId: int, message: str): bool
+
+// Branch and stash operations
+fn switchBranch*(reqId: int, branch: str): bool
+fn createBranch*(reqId: int, branch: str): bool
+fn stash*(reqId: int, message: str): bool
+fn stashPop*(reqId: int, stashRef: str): bool
+fn stashDrop*(reqId: int, stashRef: str): bool
+
+// Sync and remote operations
+fn fetch*(reqId: int, remote: str): bool
+fn pull*(reqId: int, remote: str, branch: str): bool
+fn push*(reqId: int, remote: str, branch: str, setUpstream: bool): bool
+```
+
+The requests return immediately (`false` if the plugin didn't declare
+`permissions = ["git"]`); results are delivered asynchronously via
+**one fixed function the plugin must export**, on the main thread:
+
+```umka
+fn onGitResult*(kind: str, reqId: int, payload: str) { ... }
+```
+
+| `kind`            | `payload` |
+|-------------------|-----------|
+| `"status"`        | Line 1: `branch<TAB>current_branch<TAB>ahead<TAB>behind<TAB>upstream_branch`. Subsequent lines: `file<TAB>is_staged (0 or 1)<TAB>state<TAB>path` (state: `unmodified`, `modified`, `staged`, `untracked`, `deleted`, `renamed`, `conflicted`, `ignored`) |
+| `"branches"`      | Line 1: `current<TAB>current_branch`. Subsequent lines: `branch<TAB>name` |
+| `"commits"`       | One line per commit: `hash<TAB>short_hash<TAB>author<TAB>date<TAB>summary` |
+| `"stashes"`       | One line per stash: `stash@{index}<TAB>date<TAB>message` |
+| `"diff"`          | Raw unified diff text |
+| `"stage"`         | `"ok"` on success |
+| `"unstage"`       | `"ok"` on success |
+| `"stage_all"`     | `"ok"` on success |
+| `"commit"`        | `"ok"` on success |
+| `"switch_branch"` | `"ok"` on success |
+| `"create_branch"` | `"ok"` on success |
+| `"stash"`         | Git message or `"ok"` on success |
+| `"stash_pop"`     | Git message or `"ok"` on success |
+| `"stash_drop"`    | Git message or `"ok"` on success |
+| `"fetch"`         | Git message or `"ok"` on success |
+| `"pull"`          | Git message or `"ok"` on success |
+| `"push"`          | Git message or `"ok"` on success |
+| `"error"`         | What went wrong (e.g. `"Not a git repository"`, conflict, execution failure) |
+| `"denied"`        | The user refused Git access |
+
+**Consent.** The first time a plugin calls any `git.um` function in a session,
+Redactor asks the user with an interactive dialog. If approved, requests execute;
+if refused, `"denied"` is returned for current and future requests until Redactor is restarted.
+
+---
+
+## 5c. Host API: `storage.um`
 
 A plugin's own small text files, kept in the project:
 `<project>/.redactor/plugins/<plugin>/<key>.txt`. Needs `permissions = ["storage"]`
@@ -339,7 +416,7 @@ can only reach its own folder.
 
 ---
 
-## 5c. Sidebar panels (`[[panels]]`)
+## 5d. Sidebar panels (`[[panels]]`)
 
 A panel is a view in the sidebar's activity bar, with a button of its own. Declare
 one in the manifest:
@@ -468,9 +545,8 @@ depends on them:
 - **Moving the cursor / changing the selection.** `editor.um` can read
   and edit text (section 3), but nothing sets the cursor position or
   selection.
-- **Interactive text input, multi-step dialogs without a round-trip, and
-  sized/styled dialogs.** See the limitations listed under `ui.um`
-  (section 4).
+- **Multi-step dialogs without a round-trip, and sized/styled dialogs.** See
+  the limitations listed under `ui.um` (section 4).
 
 - **Merging from a plugin.** `github.um` reads and plans; only the
   Pull Requests sidebar merges, after its own confirmation.

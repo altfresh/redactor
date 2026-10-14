@@ -1,0 +1,171 @@
+#pragma once
+
+#include "Basics/AsyncJobPool.hpp"
+#include "Basics/RefCnt.hpp"
+#include "Basics/Types.hpp"
+#include "Redactor/GitService.hpp"
+#include "UmkaRunner.hpp"
+#include <functional>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// What git.um gives a plugin: query and control the git repository of the
+// project, run on a worker thread via AsyncJobPool.
+//
+// A plugin must declare `permissions = ["git"]` and, the first time it asks
+// in a session, the user must agree (Consent). Results come back as one call to
+// the plugin's `fn onGitResult*(kind: str, reqId: int, payload: str)` on the
+// main thread, never from inside the call that asked, so a script is never
+// re-entered. Worker threads never touch an Umka heap.
+
+struct GitRequest
+{
+  enum class Kind {
+    STATUS,
+    BRANCHES,
+    COMMITS,
+    STAGE,
+    UNSTAGE,
+    STAGE_ALL,
+    COMMIT,
+    SWITCH_BRANCH,
+    CREATE_BRANCH,
+    STASH,
+    STASH_POP,
+    STASH_DROP,
+    FETCH,
+    PULL,
+    PUSH,
+    DIFF,
+    STASHES
+  };
+
+  Kind kind = Kind::STATUS;
+  int req_id = 0;
+  std::string path;          // STAGE, UNSTAGE, DIFF
+  std::string message;       // COMMIT, STASH
+  std::string branch;        // SWITCH_BRANCH, CREATE_BRANCH, PULL, PUSH
+  std::string remote;        // FETCH, PULL, PUSH
+  std::string ref;           // COMMITS ("HEAD" or ref), STASH_POP ("stash@{0}")
+  int max_count = 20;        // COMMITS
+  bool staged = false;       // DIFF
+  bool set_upstream = false; // PUSH
+};
+
+// What goes back to the script. kind is "status", "branches", "commits",
+// "stashes", "diff", "stage", "unstage", "stage_all", "commit", "switch_branch",
+// "create_branch", "stash", "stash_pop", "stash_drop", "fetch", "pull", "push",
+// "error" (a message) or "denied" (the user refused permission).
+struct GitResult
+{
+  std::string kind;
+  int req_id = 0;
+  std::string payload;
+};
+
+struct GitHost
+{
+  enum class Grant { UNASKED, ASKING, GRANTED, DENIED };
+
+  // Function hooks for git operations so tests can mock them; default to GitService calls.
+  using DetectRepoFn = std::function<std::optional<std::string>(std::string_view search_path)>;
+  using GetStatusFn = std::function<std::vector<GitFileStatus>(std::string_view repo_root)>;
+  using GetCommitsFn = std::function<std::vector<GitCommitInfo>(std::string_view repo_root, int max_count, std::string_view ref)>;
+  using GetBranchesFn = std::function<std::vector<std::string>(std::string_view repo_root, std::string &current_branch)>;
+  using StageFileFn = std::function<bool(std::string_view repo_root, std::string_view rel_path)>;
+  using UnstageFileFn = std::function<bool(std::string_view repo_root, std::string_view rel_path)>;
+  using StageAllFn = std::function<bool(std::string_view repo_root)>;
+  using CommitFn = std::function<bool(std::string_view repo_root, std::string_view message)>;
+  using SwitchBranchFn = std::function<bool(std::string_view repo_root, std::string_view branch_name)>;
+  using CreateBranchFn = std::function<bool(std::string_view repo_root, std::string_view branch_name)>;
+  using StashFn = std::function<std::pair<bool, std::string>(std::string_view repo_root, std::string_view message)>;
+  using StashPopFn = std::function<std::pair<bool, std::string>(std::string_view repo_root, std::string_view stash_ref)>;
+  using StashDropFn = std::function<std::pair<bool, std::string>(std::string_view repo_root, std::string_view stash_ref)>;
+  using FetchFn = std::function<std::pair<bool, std::string>(std::string_view repo_root, std::string_view remote)>;
+  using PullFn = std::function<std::pair<bool, std::string>(std::string_view repo_root, std::string_view remote, std::string_view branch)>;
+  using PushFn = std::function<std::pair<bool, std::string>(std::string_view repo_root, std::string_view remote, std::string_view branch, bool set_upstream)>;
+  using GetFileDiffFn = std::function<std::string(std::string_view repo_root, std::string_view rel_path, bool staged)>;
+  using GetAheadBehindFn = std::function<GitAheadBehind(std::string_view repo_root)>;
+  using GetStashesFn = std::function<std::vector<GitStashEntry>(std::string_view repo_root)>;
+
+  DetectRepoFn detect_repo;
+  GetStatusFn get_status;
+  GetCommitsFn get_commits;
+  GetBranchesFn get_branches;
+  StageFileFn stage_file;
+  UnstageFileFn unstage_file;
+  StageAllFn stage_all;
+  CommitFn commit_fn;
+  SwitchBranchFn switch_branch;
+  CreateBranchFn create_branch;
+  StashFn stash_fn;
+  StashPopFn stash_pop;
+  StashDropFn stash_drop;
+  FetchFn fetch_fn;
+  PullFn pull_fn;
+  PushFn push_fn;
+  GetFileDiffFn get_file_diff;
+  GetAheadBehindFn get_ahead_behind;
+  GetStashesFn get_stashes;
+
+  AsyncJobPool *pool = nullptr; // null: run inline (tests)
+  std::function<std::string(void *window)> cwd_of;
+  // Shows the user "plugin X wants to access Git"; answer comes back through Answer().
+  std::function<void(void *window, const std::string &plugin)> ask_consent;
+
+  GitHost();
+  ~GitHost();
+
+  // All on the main thread.
+  bool Available() const { return true; }
+  // Declared in the manifest and not refused by the user.
+  bool Permitted(const UmkaRunner &runner) const;
+  // False when the plugin hasn't declared the permission (nothing is queued).
+  bool Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest request);
+  void Answer(const std::string &plugin, bool granted);
+  // The plugin was reloaded: answers still on their way are for the old script.
+  void Reload(const std::string &plugin);
+  void ForgetWindow(void *window);
+  auto GrantOf(const std::string &plugin) const -> Grant;
+
+  using Deliver = std::function<void(const RefCnt<UmkaRunner> &, const GitResult &)>;
+  void Pump(void *window, const Deliver &deliver);
+
+private:
+  struct Pending
+  {
+    WeakRef<UmkaRunner> runner;
+    std::string plugin;
+    U64 generation = 0;
+    void *window = nullptr;
+    GitRequest request;
+  };
+  struct Answered
+  {
+    Pending from;
+    GitResult result;
+  };
+  struct Queue
+  {
+    std::vector<Answered> answered;
+  };
+
+  RefCnt<Queue> queue;
+  std::vector<Pending> waiting_for_consent;
+  std::unordered_map<std::string, Grant> grants;
+  std::unordered_map<std::string, U64> generations;
+  bool delivering = false;
+
+  void Start(Pending pending);
+  void Finish(Pending pending, GitResult result);
+  auto Generation(const std::string &plugin) const -> U64;
+};
+
+// Serialization helpers
+auto GitFileStateStr(GitFileStatus::State state) -> std::string;
+auto GitStatusText(const std::string &branch, const GitAheadBehind &ab, const std::vector<GitFileStatus> &files) -> std::string;
+auto GitBranchesText(const std::string &current_branch, const std::vector<std::string> &branches) -> std::string;
+auto GitCommitsText(const std::vector<GitCommitInfo> &commits) -> std::string;
+auto GitStashesText(const std::vector<GitStashEntry> &stashes) -> std::string;

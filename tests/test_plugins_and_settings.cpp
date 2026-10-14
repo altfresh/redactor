@@ -985,6 +985,9 @@ void test_shipped_example_plugins_load_and_run()
   UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
   assert(comment_buf.GetRange(comment_buf.GetWholeRange()) == "// hello world");
 
+  // hello-world: notifyInfo is a headless-safe no-op without a toast sink, so it runs with no editor set.
+  assert(host.ExecuteCommand("helloWorld.sayHello"));
+
   // zoom plugin: check independent zoom commands execute and affect zoom values
   assert(std::filesystem::exists(extensions_dir / "zoom" / "main.um"));
   std::unordered_map<std::string, double> zoom_state = {
@@ -1773,3 +1776,87 @@ void test_plugin_manifest_panels()
   assert(ExtHost::ParseManifest("[plugin]\nname = \"x\"\n")->panels.empty());
 }
 REGISTER_TEST(test_plugin_manifest_panels);
+
+void test_umka_ui_module_input_text()
+{
+  std::unordered_map<std::string, std::string> mock_store;
+  UmkaHostApi::SetPanelTextAccessors(
+    [&mock_store](const std::string &panel, const std::string &id) -> std::string {
+      auto it = mock_store.find(panel + "/" + id);
+      return it != mock_store.end() ? it->second : "";
+    },
+    [&mock_store](const std::string &panel, const std::string &id, const std::string &text) -> bool {
+      mock_store[panel + "/" + id] = text;
+      return true;
+    }
+  );
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "ui.um"
+  "report.um"
+)
+
+fn testInputs*() {
+  report::reportBool(ui::setInputText("commit_box", "feat: initial commit"))
+  report::reportStr(ui::getInputText("commit_box"))
+}
+)";
+  g_test_log.clear();
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterUiModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  UmkaHostApi::SetCurrentPanel("git/main");
+  assert(runner.CallEntry("testInputs"));
+  UmkaHostApi::SetCurrentPanel("");
+
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "true");
+  assert(g_test_log[1] == "feat: initial commit");
+  assert(mock_store["git/main/commit_box"] == "feat: initial commit");
+}
+REGISTER_TEST(test_umka_ui_module_input_text);
+
+void test_lua_ui_module_input_text()
+{
+  std::unordered_map<std::string, std::string> mock_store;
+  UmkaHostApi::SetPanelTextAccessors(
+    [&mock_store](const std::string &panel, const std::string &id) -> std::string {
+      auto it = mock_store.find(panel + "/" + id);
+      return it != mock_store.end() ? it->second : "";
+    },
+    [&mock_store](const std::string &panel, const std::string &id, const std::string &text) -> bool {
+      mock_store[panel + "/" + id] = text;
+      return true;
+    }
+  );
+
+  LuaRunner runner;
+  assert(runner.Init("ui-inputs"));
+  assert(runner.RegisterHostModules());
+
+  std::string script = R"(
+    local ui = require("redactor.ui")
+    function run()
+      local ok = ui.setInputText("msg", "hello from lua")
+      local val = ui.getInputText("msg")
+      local alias_val = ui.getText("msg")
+      assert(ok == true, "setInputText failed")
+      assert(val == "hello from lua", "getInputText mismatch")
+      assert(alias_val == "hello from lua", "getText alias mismatch")
+    end
+  )";
+
+  assert(runner.LoadScript("main.lua", script));
+
+  UmkaHostApi::SetCurrentPanel("lua_plugin/panel");
+  assert(runner.CallEntry("run"));
+  UmkaHostApi::SetCurrentPanel("");
+
+  assert(mock_store["lua_plugin/panel/msg"] == "hello from lua");
+}
+REGISTER_TEST(test_lua_ui_module_input_text);
+

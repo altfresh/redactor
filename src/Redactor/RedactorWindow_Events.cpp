@@ -852,6 +852,20 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
+  // Route events to plugin modal text inputs when focused
+  if (this->plugin_modal.open) {
+    if (this->plugin_modal.ui_state.HandleEvent(event)) {
+      return SDL_APP_CONTINUE;
+    }
+  }
+
+  // Route events to plugin sidebar panel text inputs when focused
+  if (this->layout.show_sidebar && this->sidebar_view == SidebarViewKind::PLUGIN_PANEL) {
+    if (this->app->ext_host.HandlePanelInputEvent(this->plugin_panel, event)) {
+      return SDL_APP_CONTINUE;
+    }
+  }
+
   // Route events to git commit input when focused
   if (this->git.commit_input_active) {
     if (this->git.commit_buf.HandleEvent(event)) {
@@ -1131,7 +1145,9 @@ bool RedactorWindow::TextFieldHasKeys()
          this->outline.filter.focused ||
          this->sqlite_view.path_input.focused || this->sqlite_view.table_filter_input.focused ||
          this->git.commit_input_active || this->git.stash_msg_input.focused || this->ActiveAgentView().prompt_input.focused ||
-         this->dap_repl_input.focused || this->dap_target_input.focused;
+         this->dap_repl_input.focused || this->dap_target_input.focused ||
+         (this->plugin_modal.open && this->plugin_modal.ui_state.HasFocus()) ||
+         (this->layout.show_sidebar && this->sidebar_view == SidebarViewKind::PLUGIN_PANEL && this->app->ext_host.HasPanelFocus(this->plugin_panel));
 }
 
 bool RedactorWindow::EditorHasKeys()
@@ -1188,8 +1204,9 @@ bool RedactorWindow::DispatchKey(const SDL_KeyboardEvent &key)
 
 bool RedactorWindow::IsPopupOpen() const
 {
-  return this->pr_view.dialog.Open() || this->github_consent.open || this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open;
+  return this->pr_view.dialog.Open() || this->github_consent.open || this->git_consent.open || this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open;
 }
+
 
 bool RedactorWindow::HandlePopupEvent(SDL_Event &event)
 {

@@ -10,6 +10,7 @@
 #include "Basics/RefCnt.hpp"
 #include "WasmRunner.hpp"
 #include "GithubHost.hpp"
+#include "GitHost.hpp"
 #include "UI/DeclarativeUi.hpp"
 
 struct UmkaRunner;
@@ -69,6 +70,8 @@ struct ExtHost
   WasmRunner wasm_runner;
   // What github.um reaches (see GithubHost.hpp); the app fills in its hooks.
   GithubHost github;
+  // What git.um reaches (see GitHost.hpp); the app fills in its hooks.
+  GitHost git;
 
   // Resolves the active editor for a command invocation, so plugin
   // commands' editor.* host API calls (see UmkaHostApi) see the right
@@ -93,6 +96,7 @@ struct ExtHost
   std::function<double(RedactorWindow*, std::string)> get_zoom_fn;
   std::function<bool(RedactorWindow*, std::string, double)> set_zoom_fn;
 
+  ExtHost();
   void Destroy();
   void LoadDirectory(std::string_view path);
   void LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *reg);
@@ -117,6 +121,10 @@ struct ExtHost
   // as calls to their `onGithubResult`. Once per frame, main thread.
   void PumpGithub(RedactorWindow *window);
 
+  // Delivers the Git answers waiting for `window` to the plugins that asked,
+  // as calls to their `onGitResult`. Once per frame, main thread.
+  void PumpGit(RedactorWindow *window);
+
   // Plugin sidebar panels, keyed "<plugin>/<panel id>". A panel is re-rendered
   // when it has never been rendered, when its plugin was reloaded, and after
   // each click on it; PumpPanels does that once per frame, main thread.
@@ -127,10 +135,15 @@ struct ExtHost
     // Strong: a plugin with panels but no commands has no other holder.
     RefCnt<UmkaRunner> runner;
     DeclarativeWidget root;
+    DeclarativeUiState ui_state;
     bool has_root = false;
     bool needs_render = true;
   };
   std::map<std::string, PanelState> panels;
+  bool HandlePanelInputEvent(const std::string &panel_key, SDL_Event &event);
+  bool HasPanelFocus(const std::string &panel_key) const;
+  std::string GetPanelInputText(const std::string &panel_key, const std::string &input_id) const;
+  void SetPanelInputText(const std::string &panel_key, const std::string &input_id, const std::string &text);
   // A GitHub answer for `plugin` arrived: its panels show data that has just
   // changed, so they are rendered again on their next frame.
   static void MarkPanelsStale(std::map<std::string, PanelState> &panels, const std::string &plugin);
@@ -143,3 +156,4 @@ struct ExtHost
 
   static std::optional<PluginManifest> ParseManifest(const std::string &toml_content);
 };
+

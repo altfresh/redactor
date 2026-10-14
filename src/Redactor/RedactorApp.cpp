@@ -7,6 +7,7 @@
 #include "Ext/TreeSitterExtension.hpp"
 #include "Ext/UmkaExtension.hpp"
 #include "Ext/Extension.hpp"
+#include "Ext/UmkaHostApi.hpp"
 #include "Redactor/SqliteView.hpp"
 #include "Gfx/FontFallback.hpp"
 #include "SDL3/SDL.h"
@@ -137,6 +138,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
       WeakRef<UmkaRunner> runner, std::string on_result_fn) {
     if (!w) return;
     w->plugin_modal.open = true;
+    w->plugin_modal.ui_state.Clear();
     w->plugin_modal.widget = std::move(widget);
     w->plugin_modal.dispatch_result = [w, runner, on_result_fn](const std::string &id, const std::string &value) {
       w->app->ext_host.DispatchPluginModalResult(w, runner, on_result_fn, id, value);
@@ -146,6 +148,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
       WeakRef<LuaRunner> runner, std::string on_result_fn) {
     if (!w) return;
     w->plugin_modal.open = true;
+    w->plugin_modal.ui_state.Clear();
     w->plugin_modal.widget = std::move(widget);
     w->plugin_modal.dispatch_result = [w, runner, on_result_fn](const std::string &id, const std::string &value) {
       w->app->ext_host.DispatchLuaPluginModalResult(w, runner, on_result_fn, id, value);
@@ -166,6 +169,16 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->ext_host.set_zoom_fn = [](RedactorWindow *w, std::string target, double factor) -> bool {
     return w ? w->SetTargetZoom(target, (F32)factor) : false;
   };
+  UmkaHostApi::SetModalTextAccessors(
+    [](RedactorWindow *w, const std::string &id) -> std::string {
+      return w ? w->plugin_modal.ui_state.GetText(id) : "";
+    },
+    [](RedactorWindow *w, const std::string &id, const std::string &text) -> bool {
+      if (!w) return false;
+      w->plugin_modal.ui_state.SetText(id, text);
+      return true;
+    }
+  );
   // Register built-in commands, then the extensions' (a plugin's command can
   // take a built-in's id over)
   RegisterBuiltinCommands(*this);
@@ -175,6 +188,8 @@ RedactorApp::RedactorApp(std::span<char*> args)
   WireClaudeBridge(*this);
   extern void WireGithubHost(RedactorApp &app);
   WireGithubHost(*this);
+  extern void WireGitHost(RedactorApp &app);
+  WireGitHost(*this);
   this->claude_bridge.Start(Paths::ResourceRoot().empty() ? "." : Paths::ResourceRoot());
 
 #ifndef REDACTOR_WEB
