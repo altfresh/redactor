@@ -145,29 +145,29 @@ void PrView::Draw(RedactorWindow &window, UiBuilder &ui)
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
       ui.SetPadding(0, 4);
-      ui.MediaText("font.ui", repo.name.empty() ? "Pull requests" : repo.name, 0x88CCFFFF);
+      ui.MediaText("font.sidebar", repo.name.empty() ? "Pull requests" : repo.name, 0x88CCFFFF);
       ui.Spring(1);
       if (load == Load::LOADING) {
-        ui.MediaText("font.ui", "Loading...", 0xAAAAAAFF);
+        ui.MediaText("font.sidebar", "Loading...", 0xAAAAAAFF);
       } else if (Button(ui, "Refresh")) {
         Refresh(window);
       }
     ui.End();
 
     if (fetched_ms) {
-      ui.MediaText("font.ui.small", "Read " + PrAgeLabel((PrNowMs() - fetched_ms) / 1000), 0x888888FF);
+      ui.MediaText("font.sidebar.small", "Read " + PrAgeLabel((PrNowMs() - fetched_ms) / 1000), 0x888888FF);
     }
 
     if (load == Load::FAILED) {
       ui.InsertGap(0, 6);
-      ui.MediaText("font.ui", error.kind == PrError::GH_MISSING ? "GitHub CLI not found"
+      ui.MediaText("font.sidebar", error.kind == PrError::GH_MISSING ? "GitHub CLI not found"
                             : error.kind == PrError::NOT_AUTHENTICATED ? "Not signed in to GitHub"
                             : "Could not read pull requests", 0xFF7777FF);
-      ui.MediaText("font.ui.small", PrErrorHint(error), 0xAAAAAAFF);
+      ui.MediaText("font.sidebar.small", PrErrorHint(error), 0xAAAAAAFF);
     }
     if (!notice.empty()) {
       ui.InsertGap(0, 6);
-      ui.MediaText("font.ui.small", notice, 0xFFCC66FF);
+      ui.MediaText("font.sidebar.small", notice, 0xFFCC66FF);
     }
 
     // A merge in progress, or how the last one ended
@@ -177,8 +177,8 @@ void PrView::Draw(RedactorWindow &window, UiBuilder &ui)
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
         ui.SetPadding(6, 4);
         ui.SetBorder(0x555555FF);
-        ui.MediaText("font.ui", run.Active() ? "Merging..." : "Merge finished", 0xFFFFFFFF);
-        ui.MediaText("font.ui.small", run.Message(), 0xCCCCCCFF);
+        ui.MediaText("font.sidebar", run.Active() ? "Merging..." : "Merge finished", 0xFFFFFFFF);
+        ui.MediaText("font.sidebar.small", run.Message(), 0xCCCCCCFF);
         if (run.Active() && Button(ui, "Cancel merge")) run.Cancel();
       ui.End();
     }
@@ -187,7 +187,7 @@ void PrView::Draw(RedactorWindow &window, UiBuilder &ui)
     for (const PrStack &stack : stacks.stacks) {
       stack_no++;
       ui.InsertGap(0, 8);
-      ui.MediaText("font.ui", "Stack " + std::to_string(stack_no) + (stack.linear ? "" : "  (forks: merge by hand)"),
+      ui.MediaText("font.sidebar", "Stack " + std::to_string(stack_no) + (stack.linear ? "" : "  (forks: merge by hand)"),
                    stack.linear ? 0xCCCCCCFF : 0xFFAA44FF);
       for (const PrInfo &pr : stack.prs) {
         bool is_selected = selected == pr.number;
@@ -201,13 +201,13 @@ void PrView::Draw(RedactorWindow &window, UiBuilder &ui)
           else if (ui.IsHovered()) ui.SetColor(0x3A3A3AFF);
           if (ui.IsClicked()) selected = is_selected ? 0 : pr.number;
           ui.BeginRow();
-            ui.MediaText("font.ui", "#" + std::to_string(pr.number) + "  " + pr.title, 0xEEEEEEFF);
+            ui.MediaText("font.sidebar", "#" + std::to_string(pr.number) + "  " + pr.title, 0xEEEEEEFF);
           ui.End();
           ui.BeginRow();
-            ui.MediaText("font.ui.small", pr.head + " \xe2\x86\x92 " + pr.base, 0x888888FF);
+            ui.MediaText("font.sidebar.small", pr.head + " \xe2\x86\x92 " + pr.base, 0x888888FF);
             for (const PrBadge &badge : PrBadges(pr)) {
               ui.InsertGap(6, 0);
-              ui.MediaText("font.ui.small", badge.text, badge.color);
+              ui.MediaText("font.sidebar.small", badge.text, badge.color);
             }
           ui.End();
         ui.End();
@@ -218,7 +218,7 @@ void PrView::Draw(RedactorWindow &window, UiBuilder &ui)
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             ui.SetPadding(14, 2);
             if (!why.empty()) {
-              ui.MediaText("font.ui.small", "Manual: " + why, 0xFF7777FF);
+              ui.MediaText("font.sidebar.small", "Manual: " + why, 0xFF7777FF);
             } else {
               ui.BeginRow();
                 if (Button(ui, "Plan")) {
@@ -236,10 +236,10 @@ void PrView::Draw(RedactorWindow &window, UiBuilder &ui)
             }
             if (!plan_shown.steps.empty() || !plan_shown.blocked.empty()) {
               if (!plan_shown.blocked.empty()) {
-                ui.MediaText("font.ui.small", "Blocked: " + plan_shown.blocked, 0xFF7777FF);
+                ui.MediaText("font.sidebar.small", "Blocked: " + plan_shown.blocked, 0xFF7777FF);
               }
               for (const PrStep &step : plan_shown.steps) {
-                ui.MediaText("font.ui.small", DisplayLine(step), 0xBBBBBBFF);
+                ui.MediaText("font.sidebar.small", DisplayLine(step), 0xBBBBBBFF);
               }
             }
           ui.End();
@@ -249,19 +249,19 @@ void PrView::Draw(RedactorWindow &window, UiBuilder &ui)
 
     if (!stacks.orphans.empty()) {
       ui.InsertGap(0, 8);
-      ui.MediaText("font.ui", "Not in a stack (manual)", 0xAAAAAAFF);
+      ui.MediaText("font.sidebar", "Not in a stack (manual)", 0xAAAAAAFF);
       for (const PrInfo &pr : stacks.orphans) {
         ui.BeginRow();
           ui.SetPadding(6, 2);
-          ui.MediaText("font.ui", "#" + std::to_string(pr.number) + "  " + pr.title, 0xAAAAAAFF);
+          ui.MediaText("font.sidebar", "#" + std::to_string(pr.number) + "  " + pr.title, 0xAAAAAAFF);
           ui.InsertGap(6, 0);
-          ui.MediaText("font.ui.small", "base " + pr.base + " has no open PR", 0xFFAA44FF);
+          ui.MediaText("font.sidebar.small", "base " + pr.base + " has no open PR", 0xFFAA44FF);
         ui.End();
       }
     }
     if (load == Load::READY && stacks.stacks.empty() && stacks.orphans.empty()) {
       ui.InsertGap(0, 8);
-      ui.MediaText("font.ui", "No open pull requests.", 0xAAAAAAFF);
+      ui.MediaText("font.sidebar", "No open pull requests.", 0xAAAAAAFF);
     }
   ui.End();
 }
