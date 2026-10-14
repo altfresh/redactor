@@ -84,6 +84,12 @@ struct RedactorApp
   bool terminal_only = false;
   std::string terminal_dir;
 
+  // Set by "--agent [dir]": the window is only the agent panel, its tab bar
+  // doubling as the title bar. Every agent runs in `agent_dir` (else the
+  // working directory), and the window closes with its last agent tab.
+  bool agent_only = false;
+  std::string agent_dir;
+
   // Remote editing support
   Box<RemoteClient> remote_client;
   Box<RemoteVfs> remote_vfs;

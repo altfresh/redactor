@@ -2951,6 +2951,8 @@ auto RedactorWindow::Frame() -> SDL_AppResult
       } else if (this->app->terminal_only) {
         PutTerminalArea(*this, ui);
         ::PutAccessoryBar(*this, ui);
+      } else if (this->app->agent_only) {
+        DrawAgentPanel(*this, ui);
       } else {
         PutTitleBar(*this, ui);
 
