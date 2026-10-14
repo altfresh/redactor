@@ -26,6 +26,14 @@ fn startPlan*() {
   github::planMerge(8, 2, "squash")
 }
 
+fn startIssues*() {
+  if github::listIssues(9) {
+    editor::newBuffer("issues accepted")
+  } else {
+    editor::newBuffer("issues refused")
+  }
+}
+
 fn askPermitted*() {
   if github::permitted() {
     editor::newBuffer("permitted")
@@ -61,6 +69,15 @@ struct GhFixture
       PrInfo two;
       two.number = 2; two.head = "b"; two.base = "a"; two.head_oid = "sha2"; two.draft = true; two.mergeable = PrMergeable::MERGEABLE;
       prs = {one, two};
+      return PrError{};
+    };
+    host.read_issues = [](const PrConfig &, const std::string &, PrRepo &repo, std::vector<IssueInfo> &issues) {
+      repo = {"o/r", "main"};
+      IssueInfo bug;
+      bug.number = 12; bug.title = "Crash\ton save"; bug.author = "ann";
+      bug.labels = {"bug", "ui,core"}; bug.url = "https://github.com/o/r/issues/12";
+      bug.updated_at_s = 86400;
+      issues = {bug};
       return PrError{};
     };
     UmkaHostApi::SetGithubHost(&host);
@@ -317,6 +334,7 @@ void test_github_module_has_no_exec_surface()
     "fn available*(): bool",
     "fn permitted*(): bool",
     "fn listPulls*(reqId: int): bool",
+    "fn listIssues*(reqId: int): bool",
     "fn planMerge*(reqId: int, upto: int, method: str): bool",
   }));
   // a plan's method is the only string a script passes, and PlanMerge accepts three
@@ -381,3 +399,140 @@ void test_pr_stack_extension_in_both_modes()
   assert(plain.asked.empty() && plain.reads == 0 && plain.buffers.size() == 1 && plain.buffers[0] == from_github);
 }
 REGISTER_TEST(test_pr_stack_extension_in_both_modes);
+
+void test_github_issues_text_is_one_row_per_issue()
+{
+  PrRepo repo{"o/r", "main"};
+  IssueInfo odd;
+  odd.number = 3; odd.title = "a\tb\nc"; odd.author = ""; odd.labels = {"x\ny"};
+  odd.url = "u3"; odd.updated_at_s = 86400;
+  std::string text = GithubIssuesText(repo, {odd});
+  assert(text == "repo o/r\n3\ta b c\t\tx y\tu3\t1970-01-02\n");
+}
+REGISTER_TEST(test_github_issues_text_is_one_row_per_issue);
+
+void test_github_issues_request_delivers_the_list()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("issues", {"github"});
+  GithubRequest request;
+  request.kind = GithubRequest::ISSUES;
+  request.req_id = 5;
+  fx.Enter(runner, &fx.window_a);
+  assert(fx.host.Submit(runner, &fx.window_a, request));
+  fx.Leave();
+  assert(fx.asked == std::vector<std::string>{"issues"});
+  fx.host.Answer("issues", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 1);
+  assert(fx.buffers[0] == "issues|5|repo o/r\n12\tCrash on save\tann\tbug,ui;core\thttps://github.com/o/r/issues/12\t1970-01-02\n");
+}
+REGISTER_TEST(test_github_issues_request_delivers_the_list);
+
+void test_github_issues_denied_and_failed()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("issues", {"github"});
+  GithubRequest request;
+  request.kind = GithubRequest::ISSUES;
+  request.req_id = 6;
+  fx.Enter(runner, &fx.window_a);
+  fx.host.Submit(runner, &fx.window_a, request);
+  fx.Leave();
+  fx.host.Answer("issues", false);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 1 && fx.buffers[0].rfind("denied|6|", 0) == 0);
+
+  // A granted plugin whose gh fails gets the error, not a denial. A new
+  // fixture, because this one's grant is now DENIED for good.
+  GhFixture failing;
+  failing.host.read_issues = [](const PrConfig &, const std::string &, PrRepo &, std::vector<IssueInfo> &) {
+    return PrError{PrError::NOT_AUTHENTICATED, "gh is not logged in; run `gh auth login`"};
+  };
+  auto again = failing.MakeRunner("issues", {"github"});
+  failing.Enter(again, &failing.window_a);
+  failing.host.Submit(again, &failing.window_a, request);
+  failing.Leave();
+  failing.host.Answer("issues", true);
+  assert(failing.Pump(&failing.window_a) == 1);
+  assert(failing.buffers.size() == 1 && failing.buffers[0].rfind("error|6|", 0) == 0);
+}
+REGISTER_TEST(test_github_issues_denied_and_failed);
+
+void test_github_module_lists_issues()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("issues-plugin", {"github"});
+  fx.Call(runner, "startIssues", &fx.window_a);
+  assert(fx.asked == std::vector<std::string>{"issues-plugin"});
+  fx.host.Answer("issues-plugin", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 2 && fx.buffers[0] == "issues accepted");
+  assert(fx.buffers[1].rfind("issues|9|repo o/r\n", 0) == 0);
+}
+REGISTER_TEST(test_github_module_lists_issues);
+
+void test_github_module_refuses_issues_without_permission()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("no-permission", {});
+  fx.Call(runner, "startIssues", &fx.window_a);
+  assert(fx.buffers == std::vector<std::string>{"issues refused"});
+  assert(fx.asked.empty());
+}
+REGISTER_TEST(test_github_module_refuses_issues_without_permission);
+
+void test_github_answer_marks_plugin_panels_stale()
+{
+  std::map<std::string, ExtHost::PanelState> panels;
+  panels["github-issues/issues"].plugin = "github-issues";
+  panels["github-issues/issues"].needs_render = false;
+  panels["other/board"].plugin = "other";
+  panels["other/board"].needs_render = false;
+  ExtHost::MarkPanelsStale(panels, "github-issues");
+  assert(panels["github-issues/issues"].needs_render);
+  assert(!panels["other/board"].needs_render);
+}
+REGISTER_TEST(test_github_answer_marks_plugin_panels_stale);
+
+// extensions/github-issues: Refresh asks GitHub, the answer fills the panel's
+// list, and a row opens a buffer with the issue's details.
+void test_github_issues_extension()
+{
+  auto script = FS::ReadRawFileString("extensions/github-issues/main.um");
+  auto toml = FS::ReadRawFileString("extensions/github-issues/plugin.toml");
+  if (!script || !toml) return; // not run from the repository root
+  auto manifest = ExtHost::ParseManifest(*toml);
+  assert(manifest);
+  assert(manifest->permissions == std::vector<std::string>{"github"});
+  assert(manifest->panels.size() == 1 && manifest->panels[0].id == "issues");
+  assert(manifest->panels[0].render_fn == "renderIssues");
+
+  GhFixture fx;
+  auto runner = fx.MakeRunner("github-issues", manifest->permissions, script->c_str());
+
+  // Refresh asks the user first, then the answer is held until they agree.
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"issues", "refresh"}));
+  fx.Leave();
+  assert(fx.asked == std::vector<std::string>{"github-issues"});
+  fx.host.Answer("github-issues", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+
+  // A row opens the issue's details in a new buffer.
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"issues", "open:0"}));
+  fx.Leave();
+  assert(fx.buffers.size() == 1);
+  assert(fx.buffers[0].find("#12 Crash on save") != std::string::npos);
+  assert(fx.buffers[0].find("Author: ann") != std::string::npos);
+  assert(fx.buffers[0].find("Labels: bug,ui;core") != std::string::npos);
+  assert(fx.buffers[0].find("https://github.com/o/r/issues/12") != std::string::npos);
+
+  // A row past the end opens nothing.
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"issues", "open:5"}));
+  fx.Leave();
+  assert(fx.buffers.size() == 1);
+}
+REGISTER_TEST(test_github_issues_extension);

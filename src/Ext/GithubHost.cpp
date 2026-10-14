@@ -7,6 +7,9 @@ GithubHost::GithubHost()
   read = [](const PrConfig &cfg, const std::string &cwd, PrRepo &repo, std::vector<PrInfo> &out) {
     return PrReadWithGh(cfg, cwd, repo, out);
   };
+  read_issues = [](const PrConfig &cfg, const std::string &cwd, PrRepo &repo, std::vector<IssueInfo> &out) {
+    return IssueReadWithGh(cfg, cwd, repo, out);
+  };
 }
 
 GithubHost::~GithubHost() = default;
@@ -17,6 +20,31 @@ auto GithubPullsText(const PrRepo &repo, const std::vector<PrInfo> &prs) -> std:
   std::string text = "repo " + repo.name + "\n";
   for (const PrInfo &pr : prs) {
     text += std::to_string(pr.number) + "\t" + pr.head + "\t" + pr.base + "\t" + (pr.draft ? "true" : "false") + "\n";
+  }
+  return text;
+}
+
+auto GithubIssuesText(const PrRepo &repo, const std::vector<IssueInfo> &issues) -> std::string
+{
+  // A tab or newline in a title would split the row, so it becomes a space;
+  // a comma in a label would split the label list, so it becomes a semicolon.
+  auto one_line = [](std::string s, char bad, char with) {
+    for (char &c : s) {
+      if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+      else if (c == bad) c = with;
+    }
+    return s;
+  };
+  std::string text = "repo " + repo.name + "\n";
+  for (const IssueInfo &issue : issues) {
+    std::string labels;
+    for (const std::string &label : issue.labels) {
+      if (!labels.empty()) labels += ",";
+      labels += one_line(label, ',', ';');
+    }
+    text += std::to_string(issue.number) + "\t" + one_line(issue.title, '\0', ' ') + "\t" +
+            one_line(issue.author, '\0', ' ') + "\t" + labels + "\t" + issue.url + "\t" +
+            FormatUtcDate(issue.updated_at_s) + "\n";
   }
   return text;
 }
@@ -131,14 +159,27 @@ void GithubHost::Start(Pending pending)
   std::string cwd = cwd_of ? cwd_of(pending.window) : ".";
   GithubRequest request = pending.request;
   Reader reader = read;
+  IssueReader issue_reader = read_issues;
 
   RefCnt<GithubJob> job = RefCnt<GithubJob>::Make();
-  auto work = [job, cfg, cwd, request, reader]() {
+  auto work = [job, cfg, cwd, request, reader, issue_reader]() {
+    GithubResult &out = job->result;
+    out.req_id = request.req_id;
+    if (request.kind == GithubRequest::ISSUES) {
+      PrRepo repo;
+      std::vector<IssueInfo> issues;
+      if (PrError err = issue_reader(cfg, cwd, repo, issues)) {
+        out.kind = "error";
+        out.payload = err.message;
+        return;
+      }
+      out.kind = "issues";
+      out.payload = GithubIssuesText(repo, issues);
+      return;
+    }
     PrRepo repo;
     std::vector<PrInfo> prs;
     PrError err = reader(cfg, cwd, repo, prs);
-    GithubResult &out = job->result;
-    out.req_id = request.req_id;
     if (err) {
       out.kind = "error";
       out.payload = err.message;

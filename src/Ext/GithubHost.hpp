@@ -24,7 +24,7 @@
 
 struct GithubRequest
 {
-  enum Kind { LIST, PLAN };
+  enum Kind { LIST, PLAN, ISSUES };
   Kind kind = LIST;
   int req_id = 0;
   int upto = 0;        // PLAN: the PR to merge up to
@@ -46,12 +46,15 @@ struct GithubHost
   using Reader = std::function<PrError(const PrConfig &, const std::string &cwd, PrRepo &, std::vector<PrInfo> &)>;
   enum class Grant { UNASKED, ASKING, GRANTED, DENIED };
 
+  using IssueReader = std::function<PrError(const PrConfig &, const std::string &cwd, PrRepo &, std::vector<IssueInfo> &)>;
+
   // gh and where to run it; the real thing unless a test sets its own.
   Reader read;
+  IssueReader read_issues;
   const PrConfig *config = nullptr;
   AsyncJobPool *pool = nullptr; // null: run the reads inline (tests)
   std::function<std::string(void *window)> cwd_of;
-  // Shows the user "plugin X wants to read your pull requests"; the answer
+  // Shows the user "plugin X wants to read this project's pull requests and issues"; the answer
   // comes back through Answer(). Left null, nobody is asking and nothing runs.
   std::function<void(void *window, const std::string &plugin)> ask_consent;
 
@@ -107,3 +110,6 @@ private:
 
 // What the script gets as the payload of a "pulls" answer, and of a "plan".
 auto GithubPullsText(const PrRepo &repo, const std::vector<PrInfo> &prs) -> std::string;
+// What the script gets as the payload of an "issues" answer: the repo line,
+// then one tab-separated line per issue (see docs/plugins/umka-api.md).
+auto GithubIssuesText(const PrRepo &repo, const std::vector<IssueInfo> &issues) -> std::string;

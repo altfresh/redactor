@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <deque>
 #include <set>
 
@@ -476,6 +477,107 @@ auto ListPrs(IProcessRunner &runner, const PrConfig &cfg, const std::string &cwd
   ProcessResult result = pr_run_logged(runner, spec);
   if (PrError err = pr_classify(result)) return err;
   return ParsePrs(result.output, out);
+}
+
+// ----------------------------------------------------------------- issues
+
+// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
+static auto pr_days_from_civil(long y, unsigned m, unsigned d) -> long
+{
+  y -= m <= 2;
+  long era = (y >= 0 ? y : y - 399) / 400;
+  unsigned yoe = (unsigned)(y - era * 400);
+  unsigned doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+  unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + (long)doe - 719468;
+}
+
+static auto pr_civil_from_days(long z, long &y, unsigned &m, unsigned &d) -> void
+{
+  z += 719468;
+  long era = (z >= 0 ? z : z - 146096) / 146097;
+  unsigned doe = (unsigned)(z - era * 146097);
+  unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  y = (long)yoe + era * 400;
+  unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  unsigned mp = (5 * doy + 2) / 153;
+  d = doy - (153 * mp + 2) / 5 + 1;
+  m = mp < 10 ? mp + 3 : mp - 9;
+  y += m <= 2;
+}
+
+auto ParseUtcSeconds(std::string_view iso, U64 &out) -> bool
+{
+  std::string text(iso);
+  int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+  char z = 0;
+  if (std::sscanf(text.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%c", &y, &mo, &d, &h, &mi, &s, &z) != 7 || z != 'Z') return false;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  long days = pr_days_from_civil(y, (unsigned)mo, (unsigned)d);
+  if (days < 0) return false;
+  out = (U64)days * 86400 + (U64)h * 3600 + (U64)mi * 60 + (U64)s;
+  return true;
+}
+
+auto FormatUtcDate(U64 epoch_s) -> std::string
+{
+  long y = 0;
+  unsigned m = 0, d = 0;
+  pr_civil_from_days((long)(epoch_s / 86400), y, m, d);
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%04ld-%02u-%02u", y, m, d);
+  return buf;
+}
+
+auto ParseIssues(std::string_view json, std::vector<IssueInfo> &out) -> PrError
+{
+  out.clear();
+  cJSON *root = cJSON_ParseWithLength(json.data(), json.size());
+  if (!cJSON_IsArray(root)) {
+    cJSON_Delete(root);
+    return {PrError::BAD_OUTPUT, "gh did not answer with a list of issues"};
+  }
+  const cJSON *item;
+  cJSON_ArrayForEach(item, root) {
+    const cJSON *number = cJSON_GetObjectItemCaseSensitive(item, "number");
+    IssueInfo issue;
+    if (!cJSON_IsNumber(number) || !ParseUtcSeconds(pr_str(item, "updatedAt"), issue.updated_at_s)) {
+      cJSON_Delete(root);
+      out.clear();
+      return {PrError::BAD_OUTPUT, "gh answered with an issue this version can't read"};
+    }
+    issue.number = number->valueint;
+    issue.title = pr_str(item, "title");
+    issue.url = pr_str(item, "url");
+    if (const cJSON *author = cJSON_GetObjectItemCaseSensitive(item, "author")) issue.author = pr_str(author, "login");
+    const cJSON *labels = cJSON_GetObjectItemCaseSensitive(item, "labels");
+    if (cJSON_IsArray(labels)) {
+      const cJSON *label;
+      cJSON_ArrayForEach(label, labels) issue.labels.push_back(pr_str(label, "name"));
+    }
+    out.push_back(std::move(issue));
+  }
+  cJSON_Delete(root);
+  return {};
+}
+
+auto ListIssues(IProcessRunner &runner, const PrConfig &cfg, const std::string &cwd,
+                const PrRepo &repo, std::vector<IssueInfo> &out) -> PrError
+{
+  ProcessSpec spec;
+  spec.argv = {cfg.gh_path, "issue", "list", "-R", repo.name, "--state", "open", "--limit", "200", "--json",
+    "number,title,author,labels,url,updatedAt"};
+  spec.cwd = cwd;
+  ProcessResult result = pr_run_logged(runner, spec);
+  if (PrError err = pr_classify(result)) return err;
+  return ParseIssues(result.output, out);
+}
+
+auto IssueReadWithGh(const PrConfig &cfg, const std::string &cwd, PrRepo &repo, std::vector<IssueInfo> &out) -> PrError
+{
+  IProcessRunner &runner = RealProcessRunner();
+  if (PrError err = DetectRepo(runner, cfg, cwd, repo)) return err;
+  return ListIssues(runner, cfg, cwd, repo, out);
 }
 
 // ----------------------------------------------------- view model helpers

@@ -238,7 +238,7 @@ void Umka_CloseModal(UmkaStackSlot */*params*/, UmkaStackSlot */*result*/)
 }
 
 // github.um. The host is set once by ExtHost; a script reaches it only through
-// these four functions, which take no program, argument or path.
+// these functions, which take no program, argument or path.
 GithubHost *g_github = nullptr;
 
 void Umka_GithubAvailable(UmkaStackSlot *params, UmkaStackSlot *result)
@@ -256,6 +256,16 @@ void Umka_GithubListPulls(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   GithubRequest request;
   request.kind = GithubRequest::LIST;
+  request.req_id = (int)umkaGetParam(params, 0)->intVal;
+  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  bool ok = g_github && runner && g_github->Submit(runner, g_active_window, std::move(request));
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_GithubListIssues(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  GithubRequest request;
+  request.kind = GithubRequest::ISSUES;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   RefCnt<UmkaRunner> runner = g_active_runner.Lock();
   bool ok = g_github && runner && g_github->Submit(runner, g_active_window, std::move(request));
@@ -284,6 +294,7 @@ const char *GithubModuleSource()
     "fn available*(): bool\n"
     "fn permitted*(): bool\n"
     "fn listPulls*(reqId: int): bool\n"
+    "fn listIssues*(reqId: int): bool\n"
     "fn planMerge*(reqId: int, upto: int, method: str): bool\n";
 }
 
@@ -293,6 +304,7 @@ bool RegisterGithubModule(UmkaRunner &runner)
   ok = runner.AddFunc("available", &Umka_GithubAvailable) && ok;
   ok = runner.AddFunc("permitted", &Umka_GithubPermitted) && ok;
   ok = runner.AddFunc("listPulls", &Umka_GithubListPulls) && ok;
+  ok = runner.AddFunc("listIssues", &Umka_GithubListIssues) && ok;
   ok = runner.AddFunc("planMerge", &Umka_GithubPlanMerge) && ok;
   return ok;
 }
