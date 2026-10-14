@@ -555,3 +555,33 @@ void CloseFinishedReviews(RedactorApp &app);
 void TryOpenNewBuffer(RedactorWindow &window, std::string_view initial_content);
 Sessions::SessionData CaptureSession(RedactorWindow &window, const std::string &name = "");
 bool RestoreSession(RedactorWindow &window, const Sessions::SessionData &session);
+
+// Tab and dock operations (implemented in RedactorWindow_Tabs.cpp)
+void EnsureEditorInTabs(RedactorWindow &window, int editor_index);
+void ReorderTab(RedactorWindow &window, uint64_t from_leaf_id, int from_pos, uint64_t to_leaf_id, int to_pos);
+std::string GetProjectRoot(RedactorWindow &window);
+void OpenFile(RedactorWindow &window, std::string_view file);
+void OpenFileCallback(void *userdata, const char *const *filelist, int filter);
+void ForceCloseTab(RedactorWindow &window, IZ i);
+void ForceCloseTabInstance(RedactorWindow &window, uint64_t leaf_id, size_t tab_position);
+void CloseTab(RedactorWindow &window, uint64_t leaf_id, size_t tab_position);
+int FindFirstDirtyTab(RedactorWindow &window);
+void RequestCloseWindow(RedactorWindow &window);
+void OpenEmptyFile(RedactorWindow &window);
+void SaveFile(RedactorWindow &window);
+void OpenDiffEditor(RedactorWindow &window, Buffer buf,
+                    std::vector<TextLine> segments,
+                    const std::string &filename,
+                    bool is_file = true);
+void WatchFileTree(RedactorWindow &window);
+void FlushOpenFileQueue(RedactorWindow &window);
+void RetargetEditors(RedactorApp &app, const std::string &from, const std::string &to);
+void MoveFileTreeItem(RedactorWindow &window, const std::string &src, const std::string &dst_dir);
+void TargetEditorAt(RedactorWindow &window, F32 x, F32 y);
+
+// Dialog and UI helpers
+void OpenFolderDialog(RedactorWindow &window);
+bool PutIconButton(UiBuilder &ui, ConstCStr res_id, F32 size, ConstCStr id,
+                   bool selected = false, ConstCStr tooltip = nullptr, bool compact = false);
+void MaximizeOrRestore(SDL_Window *window);
+
