@@ -445,6 +445,126 @@ auto LspParseWorkspaceSymbols(cJSON *result) -> std::vector<LspSymbol>
   return symbols;
 }
 
+auto LspParseSemanticTokens(cJSON *result, const LspSemanticTokensLegend &legend,
+                            std::function<std::string_view(I64 line)> get_line) -> std::vector<LspSemanticToken>
+{
+  std::vector<LspSemanticToken> tokens;
+  if (!result || !cJSON_IsObject(result)) return tokens;
+
+  cJSON *data = cJSON_GetObjectItem(result, "data");
+  if (!data || !cJSON_IsArray(data)) return tokens;
+
+  I64 current_line = 0;
+  I64 current_utf16_col = 0;
+
+  cJSON *it = data->child;
+  while (it) {
+    if (!it || !it->next || !it->next->next || !it->next->next->next || !it->next->next->next->next) break;
+    cJSON *c_dline = it;
+    cJSON *c_dstart = it->next;
+    cJSON *c_len = it->next->next;
+    cJSON *c_type = it->next->next->next;
+    cJSON *c_mods = it->next->next->next->next;
+    it = c_mods->next;
+
+    if (!cJSON_IsNumber(c_dline) || !cJSON_IsNumber(c_dstart) || !cJSON_IsNumber(c_len) ||
+        !cJSON_IsNumber(c_type) || !cJSON_IsNumber(c_mods)) {
+      continue;
+    }
+
+    I64 delta_line = (I64)c_dline->valuedouble;
+    I64 delta_start = (I64)c_dstart->valuedouble;
+    I64 length = (I64)c_len->valuedouble;
+    UZ type_idx = (UZ)c_type->valuedouble;
+    U32 mod_bits = (U32)c_mods->valuedouble;
+
+    if (delta_line > 0) {
+      current_line += delta_line;
+      current_utf16_col = delta_start;
+    } else {
+      current_utf16_col += delta_start;
+    }
+
+    std::string_view line_text = get_line ? get_line(current_line) : "";
+    I64 start_col = LspCodepointColumn(line_text, current_utf16_col);
+    I64 end_col = LspCodepointColumn(line_text, current_utf16_col + length);
+
+    LspSemanticToken tok;
+    tok.line = current_line;
+    tok.start_col = start_col;
+    tok.end_col = end_col;
+
+    if (type_idx < legend.token_types.size()) {
+      tok.token_type = legend.token_types[type_idx];
+    }
+
+    for (UZ m = 0; m < legend.token_modifiers.size(); m++) {
+      if (mod_bits & (1u << m)) {
+        tok.token_modifiers.push_back(legend.token_modifiers[m]);
+      }
+    }
+
+    tokens.push_back(std::move(tok));
+  }
+
+  return tokens;
+}
+
+auto LspParseInlayHints(cJSON *result) -> std::vector<LspInlayHint>
+{
+  std::vector<LspInlayHint> hints;
+  if (!result || !cJSON_IsArray(result)) return hints;
+
+  for (cJSON *it = result->child; it; it = it->next) {
+    if (!cJSON_IsObject(it)) continue;
+
+    cJSON *pos = cJSON_GetObjectItem(it, "position");
+    if (!pos || !cJSON_IsObject(pos)) continue;
+
+    cJSON *c_line = cJSON_GetObjectItem(pos, "line");
+    cJSON *c_col = cJSON_GetObjectItem(pos, "character");
+    if (!cJSON_IsNumber(c_line) || !cJSON_IsNumber(c_col)) continue;
+
+    LspInlayHint hint;
+    hint.line = (I64)c_line->valuedouble;
+    hint.column = (I64)c_col->valuedouble;
+
+    cJSON *label = cJSON_GetObjectItem(it, "label");
+    if (cJSON_IsString(label)) {
+      hint.label = label->valuestring ? label->valuestring : "";
+    } else if (cJSON_IsArray(label)) {
+      // InlayHintLabelPart[]
+      for (cJSON *part = label->child; part; part = part->next) {
+        if (cJSON_IsObject(part)) {
+          cJSON *val = cJSON_GetObjectItem(part, "value");
+          if (cJSON_IsString(val) && val->valuestring) {
+            hint.label += val->valuestring;
+          }
+        }
+      }
+    }
+
+    if (hint.label.empty()) continue;
+
+    cJSON *kind = cJSON_GetObjectItem(it, "kind");
+    if (cJSON_IsNumber(kind)) {
+      int k = kind->valueint;
+      if (k == 1) hint.kind = LspInlayHint::Kind::TYPE;
+      else if (k == 2) hint.kind = LspInlayHint::Kind::PARAMETER;
+    }
+
+    cJSON *pad_left = cJSON_GetObjectItem(it, "paddingLeft");
+    if (cJSON_IsTrue(pad_left)) hint.padding_left = true;
+
+    cJSON *pad_right = cJSON_GetObjectItem(it, "paddingRight");
+    if (cJSON_IsTrue(pad_right)) hint.padding_right = true;
+
+    hints.push_back(std::move(hint));
+  }
+
+  return hints;
+}
+
 // `text` as a fenced code block, with a fence longer than any run of
 // backticks in it.
 static std::string _FenceCode(std::string_view text, std::string_view lang)
@@ -600,6 +720,33 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
     client.wants_save_text = cJSON_IsTrue(cJSON_GetObjectItem(save, "includeText"));
     cJSON *highlight = cJSON_GetObjectItem(capabilities, "documentHighlightProvider");
     client.can_highlight = cJSON_IsTrue(highlight) || cJSON_IsObject(highlight);
+    cJSON *sem = cJSON_GetObjectItem(capabilities, "semanticTokensProvider");
+    client.can_semantic_tokens = cJSON_IsTrue(sem) || cJSON_IsObject(sem);
+    if (sem && cJSON_IsObject(sem)) {
+      cJSON *legend = cJSON_GetObjectItem(sem, "legend");
+      if (legend && cJSON_IsObject(legend)) {
+        client.semantic_tokens_legend.token_types.clear();
+        cJSON *types = cJSON_GetObjectItem(legend, "tokenTypes");
+        if (types && cJSON_IsArray(types)) {
+          for (cJSON *it = types->child; it; it = it->next) {
+            if (cJSON_IsString(it) && it->valuestring) {
+              client.semantic_tokens_legend.token_types.emplace_back(it->valuestring);
+            }
+          }
+        }
+        client.semantic_tokens_legend.token_modifiers.clear();
+        cJSON *mods = cJSON_GetObjectItem(legend, "tokenModifiers");
+        if (mods && cJSON_IsArray(mods)) {
+          for (cJSON *it = mods->child; it; it = it->next) {
+            if (cJSON_IsString(it) && it->valuestring) {
+              client.semantic_tokens_legend.token_modifiers.emplace_back(it->valuestring);
+            }
+          }
+        }
+      }
+    }
+    cJSON *inlay = cJSON_GetObjectItem(capabilities, "inlayHintProvider");
+    client.can_inlay_hints = cJSON_IsTrue(inlay) || cJSON_IsObject(inlay);
     JsonWriter writer;
     client.json_rpc.SendNow(JsonRpcMsg::Kind::NOTIFICATION, "initialized", writer);
     client.json_rpc.Unlock();
@@ -1448,6 +1595,54 @@ auto LspClient::SendReqWorkspaceSymbol(const LspClientMsgReqWorkspaceSymbol &msg
     });
 }
 
+auto LspClient::SendReqSemanticTokensFull(std::string_view path, const void *owner,
+                                          LspOnResult<std::vector<LspSemanticToken>> on_result) -> UZ
+{
+  std::string uri = NormalizePath(path);
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(uri);
+    writer.EndObject();
+  writer.EndObject();
+
+  return this->Request("textDocument/semanticTokens/full", path, owner, writer,
+    [this, on_result = std::move(on_result), uri](cJSON *result) {
+      _DocLines lines{*this, {}};
+      auto get_line = [&](I64 l) { return lines.Line(uri, l); };
+      std::vector<LspSemanticToken> tokens = LspParseSemanticTokens(result, this->semantic_tokens_legend, get_line);
+      on_result(std::move(tokens));
+    });
+}
+
+auto LspClient::SendReqInlayHint(const LspClientMsgReqInlayHint &msg, const void *owner,
+                                 LspOnResult<std::vector<LspInlayHint>> on_result) -> UZ
+{
+  std::string uri = NormalizePath(msg.text_document_uri);
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key("textDocument").BeginObject();
+      writer.Key("uri").String(uri);
+    writer.EndObject();
+    writer.Key("range").BeginObject();
+      writer.Key("start").BeginObject();
+        writer.Key("line").Number(msg.start_line);
+        writer.Key("character").Number(_ServerColumn(*this, msg.text_document_uri, msg.start_line, msg.start_column));
+      writer.EndObject();
+      writer.Key("end").BeginObject();
+        writer.Key("line").Number(msg.end_line);
+        writer.Key("character").Number(_ServerColumn(*this, msg.text_document_uri, msg.end_line, msg.end_column));
+      writer.EndObject();
+    writer.EndObject();
+  writer.EndObject();
+
+  return this->Request("textDocument/inlayHint", msg.text_document_uri, owner, writer,
+    [on_result = std::move(on_result)](cJSON *result) {
+      std::vector<LspInlayHint> hints = LspParseInlayHints(result);
+      on_result(std::move(hints));
+    });
+}
+
 auto LspClient::SendReqExecuteCommand(const LspCommand &command) -> UZ
 {
   JsonWriter writer;
@@ -1579,6 +1774,41 @@ LspClient::LspClient(const std::vector<std::string> &args, const std::string &ro
               }
             writer.EndArray();
           writer.EndObject();
+        writer.EndObject();
+        writer.Key("semanticTokens").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
+          writer.Key("requests").BeginObject();
+            writer.Key("range").Bool(false);
+            writer.Key("full").BeginObject();
+              writer.Key("delta").Bool(false);
+            writer.EndObject();
+          writer.EndObject();
+          writer.Key("tokenTypes").BeginArray();
+            for (const char *type : {
+              "type", "class", "enum", "interface", "struct", "typeParameter",
+              "parameter", "variable", "property", "enumMember", "event",
+              "function", "method", "macro", "keyword", "modifier", "comment",
+              "string", "number", "regexp", "operator", "decorator", "namespace"
+            }) {
+              writer.String(type);
+            }
+          writer.EndArray();
+          writer.Key("tokenModifiers").BeginArray();
+            for (const char *mod : {
+              "declaration", "definition", "readonly", "static", "deprecated",
+              "abstract", "async", "modification", "documentation", "defaultLibrary"
+            }) {
+              writer.String(mod);
+            }
+          writer.EndArray();
+          writer.Key("formats").BeginArray();
+            writer.String("relative");
+          writer.EndArray();
+          writer.Key("overlappingTokenSupport").Bool(false);
+          writer.Key("multilineTokenSupport").Bool(false);
+        writer.EndObject();
+        writer.Key("inlayHint").BeginObject();
+          writer.Key("dynamicRegistration").Bool(false);
         writer.EndObject();
       writer.EndObject();
       writer.Key("workspace").BeginObject();

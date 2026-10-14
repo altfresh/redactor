@@ -115,28 +115,182 @@ auto _EdMakeDocInfo(Editor &editor) -> DocumentInfo
   };
 }
 
-auto Editor::GetHighlights() -> const std::vector<TextLine> &
+auto OverlaySegments(const std::vector<TextSeg> &base, const std::vector<TextSeg> &overlays) -> std::vector<TextSeg>
 {
-  if (!this->is_diff && this->extension && this->ext_state) {
-    auto doc = _EdMakeDocInfo(*this);
-    return this->extension->GetHighlights(*this->ext_state, doc);
-  }
-  if (this->is_diff) return this->diff_segments;
+  if (overlays.empty()) return base;
+  if (base.empty()) return overlays;
 
-  // Build plain text segments for files without syntax highlighting
-  Rgba text_color = this->hl.GetOr(this->hl.Map("editor.text"), {0xEEEEEEFF}).color;
-  this->plain_segments.resize(this->buffer.lines.size());
-  for (I32 i = 0; i < (I32)this->buffer.lines.size(); i++) {
-    auto &tl = this->plain_segments[i];
-    tl.style = TextLine::Style::DEFAULT;
-    I32 col_end = (I32)this->buffer.lines[i].length;
-    if (col_end > 0) {
-      tl.segments = {{{{i, 0}, {i, col_end}}, text_color}};
+  std::vector<TextSeg> result;
+  result.reserve(base.size() + overlays.size());
+
+  size_t b_idx = 0;
+  std::optional<TextSeg> cur_base;
+  if (b_idx < base.size()) cur_base = base[b_idx++];
+
+  auto emit = [&](TextSeg seg) {
+    if (seg.range.from.column >= seg.range.to.column) return;
+    if (!result.empty() &&
+        result.back().color == seg.color &&
+        result.back().range.to == seg.range.from) {
+      result.back().range.to = seg.range.to;
     } else {
-      tl.segments.clear();
+      result.push_back(seg);
+    }
+  };
+
+  for (const auto &ov : overlays) {
+    if (ov.range.from.column >= ov.range.to.column) continue;
+
+    // Consume all base segments that end before or at ov.range.from.column
+    while (cur_base && cur_base->range.to.column <= ov.range.from.column) {
+      emit(*cur_base);
+      if (b_idx < base.size()) cur_base = base[b_idx++];
+      else cur_base = std::nullopt;
+    }
+
+    // If cur_base partially starts before ov.range.from.column, emit the leading part
+    if (cur_base && cur_base->range.from.column < ov.range.from.column) {
+      TextSeg lead = *cur_base;
+      lead.range.to.column = ov.range.from.column;
+      emit(lead);
+      cur_base->range.from.column = ov.range.from.column;
+    }
+
+    // Emit the overlay segment
+    emit(ov);
+
+    // Skip/trim base segments that fall inside or overlap the overlay segment
+    while (cur_base && cur_base->range.to.column <= ov.range.to.column) {
+      if (b_idx < base.size()) cur_base = base[b_idx++];
+      else cur_base = std::nullopt;
+    }
+
+    // If cur_base extends past the overlay, trim its start to ov.range.to.column
+    if (cur_base && cur_base->range.from.column < ov.range.to.column) {
+      cur_base->range.from.column = ov.range.to.column;
     }
   }
-  return this->plain_segments;
+
+  // Emit remaining base segments
+  if (cur_base) emit(*cur_base);
+  while (b_idx < base.size()) emit(base[b_idx++]);
+
+  return result;
+}
+
+static Rgba _EdResolveSemanticColor(const Editor &editor, std::string_view token_type)
+{
+  std::string scope_name = "editor.scope." + std::string(token_type);
+  auto id = editor.hl.Map(scope_name);
+  if (id != 0) {
+    if (auto style = editor.hl.Get(id)) return style->color;
+  }
+
+  // Fallback mappings according to standard LSP semantic token types
+  const char *fallback_scope = nullptr;
+  if (token_type == "class" || token_type == "struct" || token_type == "interface" ||
+      token_type == "enum" || token_type == "typeParameter" || token_type == "namespace") {
+    fallback_scope = "editor.scope.type";
+  } else if (token_type == "method") {
+    fallback_scope = "editor.scope.function";
+  } else if (token_type == "property" || token_type == "parameter") {
+    fallback_scope = "editor.scope.variable";
+  } else if (token_type == "enumMember" || token_type == "number") {
+    fallback_scope = "editor.scope.constant";
+  } else if (token_type == "macro") {
+    fallback_scope = "editor.scope.constant";
+  } else if (token_type == "modifier") {
+    fallback_scope = "editor.scope.keyword";
+  } else if (token_type == "regexp") {
+    fallback_scope = "editor.scope.string";
+  }
+
+  if (fallback_scope) {
+    auto fid = editor.hl.Map(fallback_scope);
+    if (fid != 0) {
+      if (auto style = editor.hl.Get(fid)) return style->color;
+    }
+  }
+
+  return editor.hl.GetOr(editor.hl.Map("ui.text"), {0xCCCCCCFF}).color;
+}
+
+void Editor::RebuildSemanticHighlights(const std::vector<TextLine> &base_lines)
+{
+  this->semantic_highlight_lines = base_lines;
+  this->semantic_highlight_revision = this->buffer.revision;
+  this->semantic_highlight_valid = true;
+
+  if (this->lsp_semantic_tokens.empty()) return;
+
+  size_t tok_idx = 0;
+  size_t num_tokens = this->lsp_semantic_tokens.size();
+
+  for (size_t line_idx = 0; line_idx < this->semantic_highlight_lines.size() && tok_idx < num_tokens; line_idx++) {
+    if (this->lsp_semantic_tokens[tok_idx].line < (I64)line_idx) {
+      while (tok_idx < num_tokens && this->lsp_semantic_tokens[tok_idx].line < (I64)line_idx) {
+        tok_idx++;
+      }
+      if (tok_idx >= num_tokens) break;
+    }
+    if (this->lsp_semantic_tokens[tok_idx].line > (I64)line_idx) {
+      continue;
+    }
+
+    std::vector<TextSeg> line_overlays;
+    while (tok_idx < num_tokens && this->lsp_semantic_tokens[tok_idx].line == (I64)line_idx) {
+      const auto &tok = this->lsp_semantic_tokens[tok_idx++];
+      if (tok.start_col >= tok.end_col) continue;
+
+      Rgba color = _EdResolveSemanticColor(*this, tok.token_type);
+      line_overlays.push_back({
+        .range = {
+          .from = { (int)line_idx, (int)tok.start_col },
+          .to   = { (int)line_idx, (int)tok.end_col }
+        },
+        .color = color
+      });
+    }
+
+    if (line_overlays.empty()) continue;
+
+    this->semantic_highlight_lines[line_idx].segments =
+      OverlaySegments(this->semantic_highlight_lines[line_idx].segments, line_overlays);
+  }
+}
+
+auto Editor::GetHighlights() -> const std::vector<TextLine> &
+{
+  const std::vector<TextLine> *base_lines = nullptr;
+  if (!this->is_diff && this->extension && this->ext_state) {
+    auto doc = _EdMakeDocInfo(*this);
+    base_lines = &this->extension->GetHighlights(*this->ext_state, doc);
+  } else if (this->is_diff) {
+    return this->diff_segments;
+  } else {
+    // Build plain text segments for files without syntax highlighting
+    Rgba text_color = this->hl.GetOr(this->hl.Map("editor.text"), {0xEEEEEEFF}).color;
+    this->plain_segments.resize(this->buffer.lines.size());
+    for (I32 i = 0; i < (I32)this->buffer.lines.size(); i++) {
+      auto &tl = this->plain_segments[i];
+      tl.style = TextLine::Style::DEFAULT;
+      I32 col_end = (I32)this->buffer.lines[i].length;
+      if (col_end > 0) {
+        tl.segments = {{{{i, 0}, {i, col_end}}, text_color}};
+      } else {
+        tl.segments.clear();
+      }
+    }
+    base_lines = &this->plain_segments;
+  }
+
+  if (!this->lsp_semantic_tokens.empty() && this->lsp_semantic_tokens_revision == this->buffer.revision) {
+    if (!this->semantic_highlight_valid || this->semantic_highlight_revision != this->buffer.revision) {
+      this->RebuildSemanticHighlights(*base_lines);
+    }
+    return this->semantic_highlight_lines;
+  }
+  return *base_lines;
 }
 
 static
@@ -174,6 +328,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .matching_bracket_b = mb_b,
     .diagnostics = lsp ? &lsp->diagnostics : nullptr,
     .symbol_highlights = &editor.lsp_highlights,
+    .inlay_hints = &editor.lsp_inlay_hints,
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
     .breakpoints = &editor.breakpoints,
@@ -1932,6 +2087,10 @@ void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
   } else {
     this->UpdateGutterDiff();
     this->UpdateSymbolHighlights(SDL_GetTicks());
+    this->UpdateSemanticTokens(SDL_GetTicks());
+    I32 top = std::max<I32>(0, (I32)(view.scroll / 16.0f));
+    I32 bot = top + (I32)(rect.h / 16.0f) + 10;
+    this->UpdateInlayHints(SDL_GetTicks(), top, bot);
     view.scroll += (target_scroll - view.scroll) / 2.0f;
     view.scroll_x += (target_scroll_x - view.scroll_x) / 2.0f;
     auto vi = _EdGetViewInfo(*this);
@@ -2663,6 +2822,77 @@ void Editor::UpdateSymbolHighlights(U64 now)
       .cursor_column = cursor_a.column,
     }, this, [this, revision = buffer.revision](std::vector<LspHighlight> highlights) {
       if (buffer.revision == revision) this->lsp_highlights = std::move(highlights);
+    });
+  }
+}
+
+void Editor::UpdateSemanticTokens(U64 now)
+{
+  auto &state = this->semantic_tokens_state;
+  LspClient *lsp_client = this->GetLSP();
+  bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_semantic_tokens &&
+                this->file_target.is_file && !this->is_diff;
+  if (!wanted) {
+    this->lsp_semantic_tokens.clear();
+    this->semantic_highlight_valid = false;
+    state.asked = false;
+    return;
+  }
+
+  if (buffer.revision != state.revision) {
+    state.revision = buffer.revision;
+    state.since = now;
+    state.asked = false;
+  }
+
+  if (!state.asked && now - state.since >= semantic_tokens_delay_ms) {
+    state.asked = true;
+    lsp_client->SendReqSemanticTokensFull(file_target.filename, this,
+      [this, revision = buffer.revision](std::vector<LspSemanticToken> tokens) {
+        if (buffer.revision == revision) {
+          this->lsp_semantic_tokens = std::move(tokens);
+          this->lsp_semantic_tokens_revision = revision;
+          this->semantic_highlight_valid = false;
+        }
+      });
+  }
+}
+
+void Editor::UpdateInlayHints(U64 now, I64 visible_top_line, I64 visible_bot_line)
+{
+  auto &state = this->inlay_hints_state;
+  LspClient *lsp_client = this->GetLSP();
+  bool wanted = lsp_client && lsp_client->state == LspState::INIT_DONE && lsp_client->can_inlay_hints &&
+                this->file_target.is_file && !this->is_diff;
+  if (!wanted) {
+    this->lsp_inlay_hints.clear();
+    state.asked = false;
+    return;
+  }
+
+  if (buffer.revision != state.revision ||
+      visible_top_line != state.top_line ||
+      visible_bot_line != state.bot_line) {
+    state.revision = buffer.revision;
+    state.top_line = visible_top_line;
+    state.bot_line = visible_bot_line;
+    state.since = now;
+    state.asked = false;
+  }
+
+  if (!state.asked && now - state.since >= inlay_hints_delay_ms) {
+    state.asked = true;
+    lsp_client->SendReqInlayHint({
+      .text_document_uri = file_target.filename,
+      .start_line = std::max<I64>(0, visible_top_line - 10),
+      .start_column = 0,
+      .end_line = visible_bot_line + 10,
+      .end_column = 0,
+    }, this, [this, revision = buffer.revision](std::vector<LspInlayHint> hints) {
+      if (buffer.revision == revision) {
+        this->lsp_inlay_hints = std::move(hints);
+        this->lsp_inlay_hints_revision = revision;
+      }
     });
   }
 }

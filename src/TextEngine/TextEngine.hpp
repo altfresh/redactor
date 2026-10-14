@@ -48,6 +48,9 @@ struct TextLine
   std::vector<TextSeg> segments;
 };
 
+// Layer overlay segments on top of base segments, preserving base colors outside overlays
+auto OverlaySegments(const std::vector<TextSeg> &base, const std::vector<TextSeg> &overlays) -> std::vector<TextSeg>;
+
 struct CursorMappingResult
 {
   bool is_out_of_bounds;
@@ -121,6 +124,8 @@ struct TextViewInfo
   const std::vector<struct LspDiagnostic> *diagnostics = nullptr;
   // Uses of the symbol under the cursor (documentHighlight), behind the text
   const std::vector<struct LspHighlight> *symbol_highlights = nullptr;
+  // LSP Inlay Hints
+  const std::vector<struct LspInlayHint> *inlay_hints = nullptr;
 
   // Multi-cursor support
   const std::vector<CursorPair> *extra_cursors = nullptr;

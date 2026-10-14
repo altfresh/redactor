@@ -317,6 +317,36 @@ struct Editor
     U64 since = 0;      // when the cursor or text last changed
     bool asked = false; // about this cursor and text
   } highlight_state;
+
+  // LSP Semantic Tokens
+  static constexpr U64 semantic_tokens_delay_ms = 150;
+  std::vector<LspSemanticToken> lsp_semantic_tokens;
+  U64 lsp_semantic_tokens_revision = 0;
+  std::vector<TextLine> semantic_highlight_lines;
+  U64 semantic_highlight_revision = 0;
+  bool semantic_highlight_valid = false;
+  struct
+  {
+    U64 revision = 0;
+    U64 since = 0;
+    bool asked = false;
+  } semantic_tokens_state;
+  void UpdateSemanticTokens(U64 now);
+  void RebuildSemanticHighlights(const std::vector<TextLine> &base_lines);
+
+  // LSP Inlay Hints
+  static constexpr U64 inlay_hints_delay_ms = 200;
+  std::vector<LspInlayHint> lsp_inlay_hints;
+  U64 lsp_inlay_hints_revision = 0;
+  struct
+  {
+    U64 revision = 0;
+    U64 since = 0;
+    bool asked = false;
+    I64 top_line = -1;
+    I64 bot_line = -1;
+  } inlay_hints_state;
+  void UpdateInlayHints(U64 now, I64 visible_top_line, I64 visible_bot_line);
   void ApplyTextEdits(std::vector<LspTextEdit> edits);
   // Ranged edits (in buffer positions) as one undo step; nothing when read-only.
   void ApplyEditsAsOneStep(std::vector<LspTextEdit> edits);
