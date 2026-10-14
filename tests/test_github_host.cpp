@@ -26,6 +26,14 @@ fn startPlan*() {
   github::planMerge(8, 2, "squash")
 }
 
+fn startIssues*() {
+  if github::listIssues(9) {
+    editor::newBuffer("issues accepted")
+  } else {
+    editor::newBuffer("issues refused")
+  }
+}
+
 fn askPermitted*() {
   if github::permitted() {
     editor::newBuffer("permitted")
@@ -326,6 +334,7 @@ void test_github_module_has_no_exec_surface()
     "fn available*(): bool",
     "fn permitted*(): bool",
     "fn listPulls*(reqId: int): bool",
+    "fn listIssues*(reqId: int): bool",
     "fn planMerge*(reqId: int, upto: int, method: str): bool",
   }));
   // a plan's method is the only string a script passes, and PlanMerge accepts three
@@ -449,3 +458,26 @@ void test_github_issues_denied_and_failed()
   assert(failing.buffers.size() == 1 && failing.buffers[0].rfind("error|6|", 0) == 0);
 }
 REGISTER_TEST(test_github_issues_denied_and_failed);
+
+void test_github_module_lists_issues()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("issues-plugin", {"github"});
+  fx.Call(runner, "startIssues", &fx.window_a);
+  assert(fx.asked == std::vector<std::string>{"issues-plugin"});
+  fx.host.Answer("issues-plugin", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 2 && fx.buffers[0] == "issues accepted");
+  assert(fx.buffers[1].rfind("issues|9|repo o/r\n", 0) == 0);
+}
+REGISTER_TEST(test_github_module_lists_issues);
+
+void test_github_module_refuses_issues_without_permission()
+{
+  GhFixture fx;
+  auto runner = fx.MakeRunner("no-permission", {});
+  fx.Call(runner, "startIssues", &fx.window_a);
+  assert(fx.buffers == std::vector<std::string>{"issues refused"});
+  assert(fx.asked.empty());
+}
+REGISTER_TEST(test_github_module_refuses_issues_without_permission);
