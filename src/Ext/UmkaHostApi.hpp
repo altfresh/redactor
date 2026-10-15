@@ -100,6 +100,7 @@ void SetModalTextAccessors(
 void SetGithubHost(GithubHost *host);
 // The host git.um talks to; null (the default) means none: available() is false.
 void SetGitHost(GitHost *host);
+GitHost *GetGitHost();
 
 
 // Every host module a plugin can import (commands, editor, ui): what a plugin's

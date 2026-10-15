@@ -22,6 +22,11 @@ struct lua_State;
 struct LuaRunner {
   lua_State *L = nullptr;
   std::string plugin_name;
+  std::vector<std::string> permissions;
+  bool HasPermission(const std::string &name) const {
+    for (const std::string &p : permissions) if (p == name) return true;
+    return false;
+  }
   std::string last_error;
   int max_script_ms = 2000;
   std::chrono::steady_clock::time_point deadline;
@@ -35,6 +40,7 @@ struct LuaRunner {
   bool LoadScript(const std::string &file_name, const std::string &source);
   bool CallEntry(const std::string &fn_name);
   bool CallEntryWithStrArgs(const std::string &fn_name, const std::vector<std::string> &args);
+  bool CallGitResult(const std::string &kind, int req_id, const std::string &payload);
   bool IsAlive() const { return L != nullptr; }
 
   bool RegisterHostModules();

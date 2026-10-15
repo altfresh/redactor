@@ -1,4 +1,5 @@
 #include "GitHost.hpp"
+#include "LuaRunner.hpp"
 #include <filesystem>
 #include "Doctor/Doctor.hpp"
 
@@ -113,6 +114,48 @@ bool GitHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest 
 
   Pending pending;
   pending.runner = runner;
+  pending.plugin = runner->plugin_name;
+  pending.generation = Generation(pending.plugin);
+  pending.window = window;
+  pending.request = std::move(request);
+
+  switch (GrantOf(pending.plugin)) {
+  case Grant::GRANTED:
+    Start(std::move(pending));
+    break;
+  case Grant::DENIED: {
+    int id = pending.request.req_id;
+    Finish(std::move(pending), {"denied", id, "The user did not allow this plugin to use Git"});
+    break;
+  }
+  case Grant::UNASKED:
+    if (!ask_consent) {
+      int id = pending.request.req_id;
+      Finish(std::move(pending), {"denied", id, "No way to ask the user"});
+      break;
+    }
+    grants[pending.plugin] = Grant::ASKING;
+    waiting_for_consent.push_back(pending);
+    ask_consent(window, pending.plugin);
+    break;
+  case Grant::ASKING:
+    waiting_for_consent.push_back(std::move(pending));
+    break;
+  }
+  return true;
+}
+
+bool GitHost::Permitted(const LuaRunner &runner) const
+{
+  return Available() && runner.HasPermission("git") && GrantOf(runner.plugin_name) != Grant::DENIED;
+}
+
+bool GitHost::Submit(const RefCnt<LuaRunner> &runner, void *window, GitRequest request)
+{
+  if (!runner || !Available() || !runner->HasPermission("git")) return false;
+
+  Pending pending;
+  pending.lua_runner = runner;
   pending.plugin = runner->plugin_name;
   pending.generation = Generation(pending.plugin);
   pending.window = window;
@@ -436,7 +479,7 @@ void GitHost::Start(Pending pending)
   }
 }
 
-void GitHost::Pump(void *window, const Deliver &deliver)
+void GitHost::Pump(void *window, const Deliver &deliver, const DeliverLua &deliver_lua)
 {
   if (delivering) return;
   delivering = true;
@@ -451,12 +494,21 @@ void GitHost::Pump(void *window, const Deliver &deliver)
     }
   }
   for (Answered &answer : mine) {
-    RefCnt<UmkaRunner> runner = answer.from.runner.Lock();
-    if (!runner || answer.from.generation != Generation(answer.from.plugin)) {
+    if (answer.from.generation != Generation(answer.from.plugin)) {
       Doctor::LogWarning("Git answer for plugin '%s' dropped: plugin was reloaded or is gone", answer.from.plugin.c_str());
       continue;
     }
-    deliver(runner, answer.result);
+    RefCnt<UmkaRunner> runner = answer.from.runner.Lock();
+    if (runner) {
+      if (deliver) deliver(runner, answer.result);
+      continue;
+    }
+    RefCnt<LuaRunner> lua_runner = answer.from.lua_runner.Lock();
+    if (lua_runner) {
+      if (deliver_lua) deliver_lua(lua_runner, answer.result);
+      continue;
+    }
+    Doctor::LogWarning("Git answer for plugin '%s' dropped: plugin runner is gone", answer.from.plugin.c_str());
   }
   delivering = false;
 }
