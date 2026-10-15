@@ -504,6 +504,11 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
         call->command += arg->valuestring;
       }
     }
+    // claude-agent-acp tags a subagent's calls with the parent Task call; later updates may omit it.
+    cJSON *meta_claude = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(update, "_meta"), "claudeCode");
+    if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(meta_claude, "parentToolUseId"))) {
+      call->parent_id = _Str(meta_claude, "parentToolUseId");
+    }
     if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(update, "kind"))) call->kind = _Str(update, "kind");
     if (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(update, "status"))) call->status = _Str(update, "status");
 
@@ -1053,6 +1058,15 @@ auto AcpClient::UnfinishedToolCalls() const -> std::vector<const AcpToolCall *>
     calls.push_back(&entry.tool);
   }
   return calls;
+}
+
+auto AcpClient::ToolCallChildCount(const std::string &parent_id) const -> size_t
+{
+  size_t count = 0;
+  for (const auto &entry : this->entries) {
+    if (entry.kind == AcpEntryKind::TOOL_CALL && entry.tool.parent_id == parent_id) count++;
+  }
+  return count;
 }
 
 // Puts a file back as its snapshot had it: its content, or gone if the agent created it.

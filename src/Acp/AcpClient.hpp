@@ -52,6 +52,7 @@ struct AcpToolCall
   std::vector<AcpToolDiff> diffs;
   std::string command;     // what an execute call runs, from its raw input when the agent sends it
   std::string command_cwd; // where it runs, if the agent says (opencode does)
+  std::string parent_id;   // the subagent (Task) call this one runs inside, when the agent tags it (claude-agent-acp)
   std::chrono::steady_clock::time_point started; // when the agent first sent it
 };
 
@@ -340,6 +341,7 @@ struct AcpClient
   // Tool calls that haven't finished, oldest first. They can outlive the turn
   // that started them (a command run in the background), so this is not the same as busy.
   auto UnfinishedToolCalls() const -> std::vector<const AcpToolCall *>;
+  auto ToolCallChildCount(const std::string &parent_id) const -> size_t; // calls tagged as run inside parent_id
   // Rules are saved as they change. Adding the same rule again does nothing.
   auto AddPermissionRule(AcpPermissionRule rule) -> void;
   auto RemovePermissionRule(size_t index) -> void;

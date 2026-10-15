@@ -2011,7 +2011,16 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         break;
       }
       case AcpEntryKind::TOOL_CALL:
-        _AgentPutToolCall(*this, window, ui, agent, i, entry.tool, width);
+        if (entry.tool.parent_id.empty()) {
+          _AgentPutToolCall(*this, window, ui, agent, i, entry.tool, width);
+        } else {
+          // A subagent's call: nested under its parent Task call.
+          ui.BeginRow();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.InsertGap(14, 0);
+            _AgentPutToolCall(*this, window, ui, agent, i, entry.tool, width - 14);
+          ui.End();
+        }
         break;
       case AcpEntryKind::NOTICE:
         _AgentPutLines(ui, _AgentLines(*this, ui, i * 8, entry.text, width), AGENT_NOTICE);
@@ -2089,23 +2098,49 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       ui.SetPadding(8, 4);
       ui.SetColor(AGENT_CARD_BG);
       ui.SetBorder(AGENT_BORDER);
-      const size_t shown = 5;
-      for (size_t i = 0; i < running.size() && i < shown; i++) {
-        const AcpToolCall &tool = *running[i];
-        std::string label = tool.command.empty() ? (tool.title.empty() ? "Tool call" : tool.title) : "$ " + tool.command;
-        label += " · " + _AgentElapsed(tool.started);
-        ui.BeginRow();
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          _AgentDot(ui, AGENT_RUNNING);
-          ui.InsertGap(6, 0);
-          ui.BeginColumn();
-            ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-2000 - i, label, width - 30), AGENT_TEXT);
-          ui.End();
-        ui.End();
+      // A subagent's calls nest under their running parent, which counts them; they don't count toward the row limit.
+      std::vector<const AcpToolCall *> rows;
+      for (const AcpToolCall *tool : running) {
+        bool nested = false;
+        if (!tool->parent_id.empty()) {
+          for (const AcpToolCall *other : running) nested = nested || other->id == tool->parent_id;
+        }
+        if (!nested) rows.push_back(tool);
       }
-      if (running.size() > shown) {
-        ui.MediaText("font.ui", std::to_string(running.size() - shown) + " more", AGENT_DIM);
+      const size_t shown = 5;
+      const size_t shown_children = 3;
+      for (size_t i = 0; i < rows.size() && i < shown; i++) {
+        const AcpToolCall &tool = *rows[i];
+        std::vector<const AcpToolCall *> children;
+        for (const AcpToolCall *other : running) {
+          if (other->parent_id == tool.id) children.push_back(other);
+        }
+        size_t child_total = agent.ToolCallChildCount(tool.id);
+        for (size_t row = 0; row <= std::min(children.size(), shown_children); row++) {
+          const AcpToolCall &item = row == 0 ? tool : *children[row - 1];
+          std::string label = item.command.empty() ? (item.title.empty() ? "Tool call" : item.title) : "$ " + item.command;
+          label += " · " + _AgentElapsed(item.started);
+          if (row == 0 && child_total > 0) label += " · " + std::to_string(child_total) + (child_total == 1 ? " tool call" : " tool calls");
+          ui.BeginRow();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            if (row > 0) ui.InsertGap(14, 0);
+            _AgentDot(ui, AGENT_RUNNING);
+            ui.InsertGap(6, 0);
+            ui.BeginColumn();
+              ui.SetDims(ui.DimProp(1), ui.DimAuto());
+              _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-2000 - i * 8 - row, label, width - 30 - (row > 0 ? 14 : 0)), AGENT_TEXT);
+            ui.End();
+          ui.End();
+        }
+        if (children.size() > shown_children) {
+          ui.BeginRow();
+            ui.InsertGap(28, 0);
+            ui.MediaText("font.ui", std::to_string(children.size() - shown_children) + " more", AGENT_DIM);
+          ui.End();
+        }
+      }
+      if (rows.size() > shown) {
+        ui.MediaText("font.ui", std::to_string(rows.size() - shown) + " more", AGENT_DIM);
       }
     ui.End();
   }
