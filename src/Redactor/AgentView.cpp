@@ -1,6 +1,7 @@
 #include "AgentView.hpp"
 #include "Acp/AcpClient.hpp"
 #include "Acp/UsageHistory.hpp"
+#include "Acp/ClaudeCodeConfig.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Paths.hpp"
@@ -95,6 +96,22 @@ static std::vector<_AgentConfigFile> _AgentConfigFiles(const std::string &cwd)
     files.push_back({"Your settings (~/.claude/settings.json)", home + "/.claude/settings.json", "{\n}\n"});
   }
   return files;
+}
+
+// The hooks, skills and subagents Claude Code loads, listed after the files in
+// the Config picker (a row opens the file it comes from).
+static std::vector<ClaudeConfigEntry> _AgentConfigEntries(const std::string &cwd)
+{
+  std::string home;
+  if (const char *h = getenv("HOME")) home = h;
+  if (const char *h = getenv("USERPROFILE"); h && home.empty()) home = h;
+  return ScanClaudeConfig(home, cwd);
+}
+
+static std::string _AgentConfigEntryLabel(const ClaudeConfigEntry &entry)
+{
+  const char *kind = entry.kind == ClaudeConfigEntry::Kind::HOOK ? "Hook" : entry.kind == ClaudeConfigEntry::Kind::SKILL ? "Skill" : "Subagent";
+  return std::string(kind) + " (" + entry.source + "): " + entry.text;
 }
 
 static std::string _AgentReviewPrefix(U64 view_id)
@@ -1787,6 +1804,9 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       std::error_code ec;
       picker_names.push_back(std::string(file.label) + (std::filesystem::exists(file.path, ec) ? "" : " (new)"));
     }
+    for (const auto &entry : _AgentConfigEntries(agent.cwd)) {
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", _AgentConfigEntryLabel(entry), width - 24));
+    }
   } else if (this->open_picker == PICKER_RULES) {
     // Rules first (a pick edits one), then what this session's rules answered.
     for (const auto &rule : agent.permission_rules) {
@@ -1907,6 +1927,9 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
             FS::WriteRawFile(file.path, {(const U8 *)file.stub, strlen(file.stub)});
           }
           TryOpenFile(window, file.path);
+        } else if (std::vector<ClaudeConfigEntry> entries = _AgentConfigEntries(agent.cwd); (size_t)picked - files.size() < entries.size()) {
+          const ClaudeConfigEntry &entry = entries[(size_t)picked - files.size()];
+          _AgentOpenLocation(window, {entry.path, entry.line + 1});
         }
       } else if (picker == PICKER_TEMPLATES) {
         const std::vector<std::string> &templates = app.config.agent_templates;
