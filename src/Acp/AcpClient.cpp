@@ -557,11 +557,19 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
         this->delegates.fileChanged(paths[i]);
       }
     }
-  } else if (kind == "plan") {
-    this->plan.clear();
-    cJSON *entry;
-    cJSON_ArrayForEach(entry, cJSON_GetObjectItemCaseSensitive(update, "entries")) {
-      this->plan.push_back({_Str(entry, "content"), _Str(entry, "priority"), _Str(entry, "status")});
+  } else if (kind == "plan" || kind == "plan_update" || kind == "plan_removed") {
+    // `plan_update` carries a typed body; only the "items" kind maps onto entries (markdown and file
+    // plans have no steps). One session plan, so a removal clears it whatever its planId.
+    cJSON *source = update;
+    if (kind == "plan_update") source = cJSON_GetObjectItemCaseSensitive(update, "plan");
+    if (kind == "plan_removed") {
+      this->plan.clear();
+    } else if (cJSON_IsObject(source) && (kind == "plan" || _Str(source, "type") == "items")) {
+      this->plan.clear();
+      cJSON *entry;
+      cJSON_ArrayForEach(entry, cJSON_GetObjectItemCaseSensitive(source, "entries")) {
+        this->plan.push_back({_Str(entry, "content"), _Str(entry, "priority"), _Str(entry, "status")});
+      }
     }
   } else if (kind == "available_commands_update") {
     this->commands.clear();
@@ -742,7 +750,9 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
   }
   this->entries.push_back(std::move(entry));
   this->checkpoints.push_back({this->entries.size() - 1, {}});
-  this->plan.clear();
+  // The plan is the to-do list for the whole task, so a follow-up ("continue",
+  // "fix step 3") keeps it; the agent's next plan replaces it. /clear starts over.
+  if (text == "/clear") this->plan.clear();
 
   JsonWriter writer;
   writer.BeginObject();

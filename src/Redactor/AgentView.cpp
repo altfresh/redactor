@@ -19,6 +19,7 @@
 #include <functional>
 #include <utility>
 
+static constexpr size_t PLAN_FOLD_DONE = 3; // more completed plan steps than this fold into one row
 static constexpr Rgba AGENT_TEXT       = 0xDDDDDDFF;
 static constexpr Rgba AGENT_DIM        = 0x8A8A8AFF;
 static constexpr Rgba AGENT_NOTICE     = 0xE0AF68FF;
@@ -2118,17 +2119,45 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       ui.SetPadding(8, 4);
       ui.SetColor(AGENT_CARD_BG);
       ui.SetBorder(AGENT_BORDER);
+      size_t done = 0;
+      for (const AcpPlanEntry &step : agent.plan) done += step.status == "completed";
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.MediaText("font.ui.bold", "Plan", AGENT_TEXT);
+        ui.InsertGap(8, 0);
+        ui.MediaText("font.ui", TempStringBuf::Fmt("%zu/%zu done", done, agent.plan.size()).data, AGENT_DIM);
+      ui.End();
+      // Many completed steps fold into one row so the open work stays in view.
+      const bool fold = done > PLAN_FOLD_DONE && !plan_done_open;
+      if (done > PLAN_FOLD_DONE) {
+        ui.BeginRow();
+          ui.SetID("agent_plan_done");
+          ui.SetPointerCursor();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          if (ui.IsClicked()) plan_done_open = !plan_done_open;
+          _AgentDot(ui, AGENT_DONE);
+          ui.InsertGap(6, 0);
+          ui.MediaText("font.ui", TempStringBuf::Fmt("%zu completed%s", done, plan_done_open ? " (hide)" : "").data, AGENT_LINK);
+        ui.End();
+      }
       for (size_t i = 0; i < agent.plan.size(); i++) {
         const AcpPlanEntry &step = agent.plan[i];
-        Rgba color = step.status == "completed" ? AGENT_DONE : step.status == "in_progress" ? AGENT_RUNNING : AGENT_DIM;
+        const bool completed = step.status == "completed";
+        const bool active = step.status == "in_progress";
+        if (completed && fold) continue;
+        Rgba color = completed ? AGENT_DONE : active ? AGENT_RUNNING : AGENT_DIM;
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          if (active) {
+            ui.SetColor(AGENT_HOVER);
+            ui.SetPadding(4, 2);
+          }
           _AgentDot(ui, color);
           ui.InsertGap(6, 0);
           ui.BeginColumn();
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-1000 - i, step.content, width - 30),
-                           step.status == "completed" ? AGENT_DIM : AGENT_TEXT);
+            _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-1000 - i, step.content, width - (active ? 38 : 30)),
+                           completed ? AGENT_DIM : active ? AGENT_RUNNING : AGENT_TEXT);
           ui.End();
         ui.End();
       }
