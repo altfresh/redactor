@@ -155,9 +155,11 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
         assert(font != nullptr);
 
         TTF_Text *text = TTF_CreateText(TextEngine, font, command->text.data(), command->text.size());
-        TTF_SetTextColor(text, r, g, b, a);
-        TTF_DrawRendererText(text, command->rect.x, command->rect.y);
-        TTF_DestroyText(text);
+        if (text) {
+          TTF_SetTextColor(text, r, g, b, a);
+          TTF_DrawRendererText(text, command->rect.x, command->rect.y);
+          TTF_DestroyText(text);
+        }
       }
       break;
     case GfxCmd::Type::RECT:
