@@ -231,12 +231,8 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     app->last_plugin_poll_time = now;
   }
 
-  // A save that made a new file (Save As, or a buffer whose file was
-  // deleted) shows it in every window's file tree.
-  for (auto &editor : app->editor_controller.editors) {
-    if (editor->created_file) app->FilesChanged();
-    editor->created_file = false;
-  }
+  // Requests the editors raised (close, split, open, a save that made a file).
+  app->DrainEditorEvents();
 
   // Iterate by index — Frame() may call CreateWindow() which push_back's
   // to the vector, invalidating range-for iterators. Index-based loop is

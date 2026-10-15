@@ -570,21 +570,21 @@ static void ExecuteCommand(Editor &editor, const std::string &cmd) {
   if (cmd == "w" || cmd == "write") {
     editor.SaveFormatted();
   } else if (cmd == "q" || cmd == "quit") {
-    editor.close_requested = true;
+    editor.Raise(EditorEvent::Kind::Close);
   } else if (cmd == "wq" || cmd == "x") {
     editor.SaveFormatted();
-    editor.close_requested = true;
+    editor.Raise(EditorEvent::Kind::Close);
   } else if (cmd == "sp" || cmd == "split") {
-    editor.split_requested = 1;
+    editor.Raise(EditorEvent::Kind::SplitHorizontal);
   } else if (cmd == "vsp" || cmd == "vsplit") {
-    editor.split_requested = 2;
+    editor.Raise(EditorEvent::Kind::SplitVertical);
   } else if (cmd.rfind("e ", 0) == 0 || cmd.rfind("edit ", 0) == 0) {
     size_t space_pos = cmd.find(' ');
     std::string path = cmd.substr(space_pos + 1);
     while (!path.empty() && path.front() == ' ') path.erase(0, 1);
     while (!path.empty() && path.back() == ' ') path.pop_back();
     if (!path.empty()) {
-      editor.open_file_requested = path;
+      editor.Raise(EditorEvent::Kind::OpenFile, path);
     }
   } else if (cmd == "noh" || cmd == "nohlsearch") {
     editor.vim_state.search_query.clear();

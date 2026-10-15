@@ -1063,25 +1063,6 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
     if (this->GetEditor()) {
       auto *ed = this->GetEditor();
-      if (ed->close_requested) {
-        ed->close_requested = false;
-        DockNode *leaf = this->dock.GetActiveLeaf();
-        if (leaf && leaf->editor_index >= 0) CloseTab(*this, leaf->id, leaf->active_tab_index);
-      } else if (ed->split_requested == 1) {
-        ed->split_requested = 0;
-        auto *leaf = this->dock.FindNode(this->dock.active_leaf_id);
-        if (leaf) leaf->editor_index = (int)this->dock.GetActiveLeaf()->editor_index;
-        this->dock.Split(this->dock.active_leaf_id, DockSplitDirection::HORIZONTAL);
-      } else if (ed->split_requested == 2) {
-        ed->split_requested = 0;
-        auto *leaf = this->dock.FindNode(this->dock.active_leaf_id);
-        if (leaf) leaf->editor_index = (int)this->dock.GetActiveLeaf()->editor_index;
-        this->dock.Split(this->dock.active_leaf_id, DockSplitDirection::VERTICAL);
-      } else if (!ed->open_file_requested.empty()) {
-        std::string path = ed->open_file_requested;
-        ed->open_file_requested.clear();
-        TryOpenFile(*this, path);
-      }
       if (!ed->preview_link_requested.empty()) {
         std::string link = ed->preview_link_requested;
         ed->preview_link_requested.clear();
@@ -1098,6 +1079,31 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   return SDL_APP_CONTINUE;
 }
 
+
+void RedactorWindow::HandleEditorEvent(const EditorEvent &event)
+{
+  switch (event.kind) {
+    case EditorEvent::Kind::Close: {
+      DockNode *leaf = this->dock.GetActiveLeaf();
+      if (leaf && leaf->editor_index >= 0) CloseTab(*this, leaf->id, leaf->active_tab_index);
+      break;
+    }
+    case EditorEvent::Kind::SplitHorizontal:
+    case EditorEvent::Kind::SplitVertical: {
+      auto *leaf = this->dock.FindNode(this->dock.active_leaf_id);
+      if (leaf) leaf->editor_index = (int)this->dock.GetActiveLeaf()->editor_index;
+      this->dock.Split(this->dock.active_leaf_id, event.kind == EditorEvent::Kind::SplitHorizontal
+                                                      ? DockSplitDirection::HORIZONTAL
+                                                      : DockSplitDirection::VERTICAL);
+      break;
+    }
+    case EditorEvent::Kind::OpenFile:
+      TryOpenFile(*this, event.path);
+      break;
+    case EditorEvent::Kind::CreatedFile:
+      break; // the app's: see RedactorApp::DrainEditorEvents
+  }
+}
 
 bool RedactorWindow::HandleActionMenuEvent(SDL_Event &event)
 {

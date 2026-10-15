@@ -25,6 +25,20 @@
 #include <vector>
 #include <stdexcept>
 
+// A request an editor raises for the window or app to carry out. Editors are
+// shared across windows, so they only queue; RedactorApp drains the queues.
+struct EditorEvent {
+  enum class Kind {
+    Close,           // close the tab (":q")
+    SplitHorizontal, // ":sp"
+    SplitVertical,   // ":vsp"
+    OpenFile,        // ":e path"
+    CreatedFile,     // Save() wrote a file that wasn't on disk: file trees are stale
+  };
+  Kind kind;
+  std::string path; // OpenFile
+};
+
 struct MergeView; // TextEngine/MergeView.hpp
 
 // Thrown when opening a file that isn't text (an image, a PDF...).
@@ -89,10 +103,11 @@ struct Editor
   // Vim Mode
   bool vim_mode=false;
   VimState vim_state;
-  bool close_requested = false;
-  int split_requested = 0; // 1 = horizontal, 2 = vertical
-  std::string open_file_requested;
-  bool created_file = false; // Save() wrote a file that wasn't on disk: file trees are stale
+
+  // What the editor asks of its surroundings (see EditorEvent). Raised here,
+  // drained once per frame by RedactorApp::DrainEditorEvents().
+  std::vector<EditorEvent> events;
+  void Raise(EditorEvent::Kind kind, std::string path = {}) { this->events.push_back({kind, std::move(path)}); }
 
 
   // Code folding

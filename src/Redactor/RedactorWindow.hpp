@@ -465,6 +465,9 @@ struct RedactorWindow
   // Get the currently active editor in this window
   auto GetEditor() -> Editor*;
 
+  // Carries out a window-level request of the active editor (close, split, open).
+  void HandleEditorEvent(const EditorEvent &event);
+
   // Helpers
   OutputSize GetOutputSize() const;
   // Whether a scrollbar (the UI's, an editor's, a table's or the terminal's)

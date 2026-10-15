@@ -421,6 +421,34 @@ void RedactorApp::CloseWindow(SDL_WindowID window_id)
   }
 }
 
+void RedactorApp::DrainEditorEvents()
+{
+  // Index loops: handling an event can open a tab or window.
+  for (size_t e = 0; e < this->editor_controller.editors.size(); e++) {
+    Editor *editor = this->editor_controller.editors[e].get();
+    if (editor->events.empty()) continue;
+    std::vector<EditorEvent> events = std::move(editor->events);
+    editor->events.clear();
+
+    // The window that acts on it: the focused one showing this editor as its
+    // active tab, else any window with it active. An editor that is no
+    // window's active tab (a background tab) has its window requests dropped.
+    RedactorWindow *target = nullptr;
+    for (auto &win : this->windows) {
+      if (win->GetEditor() != editor) continue;
+      if (!target || SDL_GetKeyboardFocus() == win->sdl_window) target = win.get();
+    }
+
+    for (auto &event : events) {
+      if (event.kind == EditorEvent::Kind::CreatedFile) {
+        this->FilesChanged(); // every window's file tree
+      } else if (target) {
+        target->HandleEditorEvent(event);
+      }
+    }
+  }
+}
+
 RedactorWindow* RedactorApp::GetWindowByID(SDL_WindowID window_id)
 {
   for (auto &win : this->windows) {
