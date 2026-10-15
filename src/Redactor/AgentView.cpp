@@ -1870,8 +1870,10 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     }
   ui.End();
 
-  // Files changed this turn: a click opens one. Edits are reviewed in their tool cards.
+  // Files changed this turn: a click opens one, Revert puts it back as it was before
+  // the turn. Edits are reviewed in their tool cards.
   auto turn_changes = _AgentTurnChanges(agent);
+  std::string revert_path; // applied after the list: it adds a notice to the agent
   if (!turn_changes.empty()) {
     const size_t shown = 8;
     ui.InsertGap(0, 6);
@@ -1884,13 +1886,20 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       for (size_t i = 0; i < turn_changes.size() && i < shown; i++) {
         const auto &[path, lines] = turn_changes[i];
         std::string label = _AgentRelPath(agent, path) + "  +" + std::to_string(lines.first) + " -" + std::to_string(lines.second);
+        bool can_revert = agent.CanRevertFile(path);
         ui.BeginRow();
-          ui.SetID(TempStringBuf::Fmt("agent_turn_file_%zu", i).data);
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.SetPointerCursor();
-          if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
-          if (ui.IsClicked()) _AgentOpenLocation(window, {path, 0});
-          _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-3000 - i, label, width - 16), AGENT_LINK);
+          ui.BeginRow();
+            ui.SetID(TempStringBuf::Fmt("agent_turn_file_%zu", i).data);
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetPointerCursor();
+            if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+            if (ui.IsClicked()) _AgentOpenLocation(window, {path, 0});
+            _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-3000 - i, label, width - (can_revert ? 96 : 16)), AGENT_LINK);
+          ui.End();
+          if (can_revert && _AgentButton(ui, "Revert", TempStringBuf::Fmt("agent_turn_revert_%zu", i).data, AGENT_DIM)) {
+            revert_path = path;
+          }
         ui.End();
       }
       if (turn_changes.size() > shown) {
@@ -1898,6 +1907,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       }
     ui.End();
   }
+  if (!revert_path.empty()) agent.RevertFile(revert_path);
 
   // Tool calls still running: long commands (also ones started in the background)
   // and subagents, with how long each has run. Read-only: the transcript holds the details.

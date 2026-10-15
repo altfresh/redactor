@@ -322,6 +322,10 @@ struct AcpClient
   // and forgets it and the later ones; the agent is told with the next prompt.
   // Only between turns. Returns the number of files restored, -1 if not now.
   auto Rewind(size_t index) -> int;
+  // Puts one file back as it was before the newest prompt's edits, and forgets
+  // that file's snapshot. Only the newest checkpoint, between turns.
+  auto CanRevertFile(const std::string &path) const -> bool;
+  auto RevertFile(const std::string &path) -> bool;
   auto CheckpointForEntry(size_t entry) const -> const AcpCheckpoint *;
   // Tool calls that haven't finished, oldest first. They can outlive the turn
   // that started them (a command run in the background), so this is not the same as busy.

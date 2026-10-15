@@ -339,6 +339,51 @@ void test_acp_client_rewind()
   fs::remove_all(dir);
 }
 
+void test_acp_client_revert_file()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor_acp_revert_file";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  std::string kept = (dir / "kept.txt").string(), made = (dir / "made.txt").string();
+  { std::ofstream(kept) << "one"; }
+
+  AcpClient client({}, dir.string());
+  std::vector<std::string> changed;
+  client.delegates.fileChanged = [&](const std::string &path) { changed.push_back(path); };
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+
+  assert(client.SendPrompt("edit"));
+  _AcpFree(sent = _AcpDrainSent(client));
+  for (const std::string &path : {kept, made}) {
+    _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+      "sessionUpdate":"tool_call","toolCallId":")" + path + R"(","kind":"edit","status":"in_progress",
+      "locations":[{"path":")" + path + R"("}]}}})");
+  }
+  { std::ofstream(kept) << "two"; }
+  { std::ofstream(made) << "new"; }
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
+  assert(client.state == AcpState::READY);
+
+  assert(!client.CanRevertFile((dir / "other.txt").string()));
+  assert(!client.RevertFile((dir / "other.txt").string()));
+  assert(client.CanRevertFile(kept));
+  assert(client.RevertFile(kept));
+  assert(FS::ReadRawFileString(kept).value() == "one");
+  assert(changed.size() == 1 && changed[0] == kept);
+  assert(client.checkpoints[0].files.size() == 1);
+  assert(!client.CanRevertFile(kept));
+  // The reverted file's snapshot is gone, so a rewind only undoes the other file.
+  assert(client.Rewind(0) == 1);
+  assert(FS::ReadRawFileString(kept).value() == "one");
+  assert(!fs::exists(made));
+  fs::remove_all(dir);
+}
+
 void test_acp_client_permission_rules()
 {
   namespace fs = std::filesystem;

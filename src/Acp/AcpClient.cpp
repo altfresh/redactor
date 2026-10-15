@@ -1007,6 +1007,46 @@ auto AcpClient::UnfinishedToolCalls() const -> std::vector<const AcpToolCall *>
   return calls;
 }
 
+// Puts a file back as its snapshot had it: its content, or gone if the agent created it.
+static bool _RestoreSnapshot(const AcpFileSnapshot &file)
+{
+  std::error_code ec;
+  if (file.existed) {
+    std::filesystem::create_directories(std::filesystem::path(file.path).parent_path(), ec);
+    return FS::WriteRawFile(file.path, {(const U8 *)file.content.data(), file.content.size()});
+  }
+  std::filesystem::remove(file.path, ec);
+  return !ec;
+}
+
+auto AcpClient::CanRevertFile(const std::string &path) const -> bool
+{
+  // Only the newest checkpoint: an older one's snapshots would bring back edits from later turns.
+  if (this->state != AcpState::READY || this->checkpoints.empty()) return false;
+  for (const auto &file : this->checkpoints.back().files) {
+    if (file.path == path) return true;
+  }
+  return false;
+}
+
+auto AcpClient::RevertFile(const std::string &path) -> bool
+{
+  if (!this->CanRevertFile(path)) return false;
+  auto &files = this->checkpoints.back().files;
+  auto file = std::find_if(files.begin(), files.end(), [&](const AcpFileSnapshot &f) { return f.path == path; });
+  if (!_RestoreSnapshot(*file)) {
+    this->AddNotice("Couldn't restore " + path);
+    return false;
+  }
+  if (this->delegates.fileChanged) this->delegates.fileChanged(path);
+  this->context_notes.push_back("The user reverted " + path + " to how it was before the last prompt's edits. "
+                                "Your edits to it are undone on disk.");
+  // Now that file is as it was before this turn, so a later rewind must not put it back.
+  files.erase(file);
+  this->AddNotice("Reverted " + path + ".");
+  return true;
+}
+
 auto AcpClient::Rewind(size_t index) -> int
 {
   if (this->state != AcpState::READY || index >= this->checkpoints.size()) return -1;
@@ -1015,16 +1055,7 @@ auto AcpClient::Rewind(size_t index) -> int
   // Latest first, so each file ends up as the earliest snapshot had it.
   for (size_t i = this->checkpoints.size(); i-- > index;) {
     for (const auto &file : this->checkpoints[i].files) {
-      std::error_code ec;
-      bool ok;
-      if (file.existed) {
-        std::filesystem::create_directories(std::filesystem::path(file.path).parent_path(), ec);
-        ok = FS::WriteRawFile(file.path, {(const U8 *)file.content.data(), file.content.size()});
-      } else {
-        std::filesystem::remove(file.path, ec);
-        ok = !ec;
-      }
-      if (!ok) {
+      if (!_RestoreSnapshot(file)) {
         this->AddNotice("Couldn't restore " + file.path);
         continue;
       }
