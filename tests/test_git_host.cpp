@@ -287,6 +287,27 @@ void test_git_host_consent_workflow()
 }
 REGISTER_TEST(test_git_host_consent_workflow);
 
+void test_git_host_trusted_plugin_skips_consent()
+{
+  GitFixture fix;
+  fix.host.trusted_plugins.insert("git-plugin");
+  auto runner = fix.MakeRunner("git-plugin", {"git"});
+
+  fix.Call(runner, "callGetStatus", &fix.window_a);
+  assert(fix.asked.empty());
+  assert(fix.host.GrantOf("git-plugin") == GitHost::Grant::GRANTED);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back().rfind("status|101|", 0) == 0);
+
+  // A refusal can't revoke a bundled plugin, and an untrusted plugin still asks.
+  fix.host.Answer("git-plugin", false);
+  assert(fix.host.GrantOf("git-plugin") == GitHost::Grant::GRANTED);
+  auto other = fix.MakeRunner("other-plugin", {"git"});
+  fix.Call(other, "callGetStatus", &fix.window_a);
+  assert(fix.asked.size() == 1 && fix.asked[0] == "other-plugin");
+}
+REGISTER_TEST(test_git_host_trusted_plugin_skips_consent);
+
 void test_git_host_granted_and_all_operations()
 {
   GitFixture fix;

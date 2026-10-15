@@ -6,6 +6,8 @@
 // from the app, and how the user is asked.
 void WireGitHost(RedactorApp &app)
 {
+  // The Source Control panel ships with Redactor, so it isn't asked about.
+  app.ext_host.git.trusted_plugins = {"git"};
   app.ext_host.git.pool = &app.job_pool;
   app.ext_host.git.cwd_of = [](void *w) -> std::string {
     RedactorWindow *window = (RedactorWindow *)w;

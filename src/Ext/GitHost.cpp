@@ -88,6 +88,7 @@ GitHost::~GitHost() = default;
 
 auto GitHost::GrantOf(const std::string &plugin) const -> Grant
 {
+  if (trusted_plugins.contains(plugin)) return Grant::GRANTED;
   auto it = grants.find(plugin);
   return it == grants.end() ? Grant::UNASKED : it->second;
 }

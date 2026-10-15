@@ -7,6 +7,7 @@
 #include "UmkaRunner.hpp"
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -114,6 +115,8 @@ struct GitHost
   std::function<std::string(void *window)> cwd_of;
   // Shows the user "plugin X wants to access Git"; answer comes back through Answer().
   std::function<void(void *window, const std::string &plugin)> ask_consent;
+  // Plugins that ship with the app: granted without asking (they still need the manifest permission).
+  std::set<std::string> trusted_plugins;
 
   GitHost();
   ~GitHost();

@@ -391,8 +391,9 @@ fn onGitResult*(kind: str, reqId: int, payload: str) { ... }
 | `"error"`         | What went wrong (e.g. `"Not a git repository"`, conflict, execution failure) |
 | `"denied"`        | The user refused Git access |
 
-**Consent.** The first time a plugin calls any `git.um` function in a session,
-Redactor asks the user with an interactive dialog. If approved, requests execute;
+**Consent.** The Source Control extension that ships with Redactor is trusted and
+never asked. For any other plugin, the first time it calls any `git.um` function in
+a session, Redactor asks the user with an interactive dialog. If approved, requests execute;
 if refused, `"denied"` is returned for current and future requests until Redactor is restarted.
 
 ---
