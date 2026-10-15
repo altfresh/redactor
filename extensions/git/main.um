@@ -326,9 +326,10 @@ fn renderStatusView(root: int) {
     addLine(root, sprintf("MERGE CONFLICTS (%d)", len(conflictPaths)))
     for i := 0; i < len(conflictPaths); i++ {
       row := ui::newRow()
-      ui::addChild(row, ui::newButton("open:" + conflictPaths[i], conflictPaths[i] + " [conflicted]"))
-      ui::addChild(row, ui::newButton("diff_u:" + conflictPaths[i], "Diff"))
+      // Buttons first: a long path then only clips its own label, not the buttons.
       ui::addChild(row, ui::newButton("stage:" + conflictPaths[i], "+"))
+      ui::addChild(row, ui::newButton("diff_u:" + conflictPaths[i], "Diff"))
+      ui::addChild(row, ui::newButton("open:" + conflictPaths[i], conflictPaths[i] + " [conflicted]"))
       ui::addChild(root, row)
     }
     ui::addChild(root, ui::newGap(0.0, 8.0))
@@ -341,8 +342,8 @@ fn renderStatusView(root: int) {
     row := ui::newRow()
     path := stagedPaths[i]
     state := stagedStates[i]
-    ui::addChild(row, ui::newButton("diff_s:" + path, path + " [" + state + "]"))
     ui::addChild(row, ui::newButton("unstage:" + path, "−"))
+    ui::addChild(row, ui::newButton("diff_s:" + path, path + " [" + state + "]"))
     ui::addChild(root, row)
   }
 
@@ -355,13 +356,13 @@ fn renderStatusView(root: int) {
     row := ui::newRow()
     path := unstagedPaths[i]
     state := unstagedStates[i]
-    ui::addChild(row, ui::newButton("diff_u:" + path, path + " [" + state + "]"))
     ui::addChild(row, ui::newButton("stage:" + path, "+"))
     if discardArmed == path {
       ui::addChild(row, ui::newButton("discard:" + path, "Discard? click again"))
     } else {
       ui::addChild(row, ui::newButton("discard:" + path, "✕"))
     }
+    ui::addChild(row, ui::newButton("diff_u:" + path, path + " [" + state + "]"))
     ui::addChild(root, row)
   }
 
