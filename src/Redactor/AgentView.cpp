@@ -1648,7 +1648,6 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     std::vector<HeaderButton> buttons;
     bool restart = false;
     auto toggle_picker = [this](int picker) { this->open_picker = this->open_picker == picker ? PICKER_NONE : picker; };
-    auto picker_color = [this](int picker) { return this->open_picker == picker ? AGENT_LINK : AGENT_TEXT; };
     if (agent.can_list_sessions && agent.can_load_sessions) {
       // Reopening a session replaces the transcript, so not mid-turn.
       bool idle = agent.state == AcpState::READY;
@@ -2139,18 +2138,18 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       ui.SetColor(AGENT_CARD_BG);
       ui.SetBorder(AGENT_BORDER);
       // A subagent's calls nest under their running parent, which counts them; they don't count toward the row limit.
-      std::vector<const AcpToolCall *> rows;
+      std::vector<const AcpToolCall *> top_tools;
       for (const AcpToolCall *tool : running) {
         bool nested = false;
         if (!tool->parent_id.empty()) {
           for (const AcpToolCall *other : running) nested = nested || other->id == tool->parent_id;
         }
-        if (!nested) rows.push_back(tool);
+        if (!nested) top_tools.push_back(tool);
       }
       const size_t shown = 5;
       const size_t shown_children = 3;
-      for (size_t i = 0; i < rows.size() && i < shown; i++) {
-        const AcpToolCall &tool = *rows[i];
+      for (size_t i = 0; i < top_tools.size() && i < shown; i++) {
+        const AcpToolCall &tool = *top_tools[i];
         std::vector<const AcpToolCall *> children;
         for (const AcpToolCall *other : running) {
           if (other->parent_id == tool.id) children.push_back(other);
@@ -2179,8 +2178,8 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           ui.End();
         }
       }
-      if (rows.size() > shown) {
-        ui.MediaText("font.ui", std::to_string(rows.size() - shown) + " more", AGENT_DIM);
+      if (top_tools.size() > shown) {
+        ui.MediaText("font.ui", std::to_string(top_tools.size() - shown) + " more", AGENT_DIM);
       }
     ui.End();
   }
