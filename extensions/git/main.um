@@ -30,6 +30,7 @@ var (
   loaded: bool = false
   unstagePending: int = 0
   discardArmed: str = ""
+  diffTitle: str = "Diff"
 )
 
 fn nextReq(): int {
@@ -208,7 +209,7 @@ fn onGitResult*(kind: str, reqId: int, payload: str) {
     viewMode = "stashes"
   } else if kind == "diff" {
     if payload != "" {
-      editor::newBuffer(payload)
+      editor::openDiff(diffTitle, payload)
     } else {
       commands::notifyInfo("Git", "No diff available for this file.")
     }
@@ -289,12 +290,15 @@ fn onPanelEvent*(panel: str, id: str) {
   } else if startsWith(id, "open:") {
     git::openFile(slice(id, 5))
   } else if startsWith(id, "show:") {
+    diffTitle = "Commit " + slice(id, 5, 12)
     git::showCommit(nextReq(), slice(id, 5))
   } else if startsWith(id, "unstage:") {
     git::unstageFile(nextReq(), slice(id, 8))
   } else if startsWith(id, "diff_s:") {
+    diffTitle = slice(id, 7) + " (staged)"
     git::getDiff(nextReq(), slice(id, 7), true)
   } else if startsWith(id, "diff_u:") {
+    diffTitle = slice(id, 7)
     git::getDiff(nextReq(), slice(id, 7), false)
   } else if startsWith(id, "switch:") {
     git::switchBranch(nextReq(), slice(id, 7))

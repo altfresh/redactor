@@ -580,6 +580,8 @@ void OpenDiffEditor(RedactorWindow &window, Buffer buf,
                     std::vector<TextLine> segments,
                     const std::string &filename,
                     bool is_file = true);
+// A unified diff as text, in the diff viewer (raw lines if it doesn't parse), in a tab named `name`.
+void OpenDiffFromText(RedactorWindow &window, const std::string &diff, const std::string &name);
 void WatchFileTree(RedactorWindow &window);
 void FlushOpenFileQueue(RedactorWindow &window);
 void RetargetEditors(RedactorApp &app, const std::string &from, const std::string &to);

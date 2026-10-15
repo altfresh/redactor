@@ -134,6 +134,7 @@ fn remove*(fromLine: int, fromCol: int, toLine: int, toCol: int): bool
 fn replaceSelection*(text: str): bool
 fn openFile*(path: str)
 fn newBuffer*(content: str)
+fn openDiff*(title: str, patch: str)
 ```
 
 | Function | Description |
@@ -149,6 +150,7 @@ fn newBuffer*(content: str)
 | `editor::replaceSelection(text)` | Replaces the current selection with `text`; no-op (returns `false`) if there's no selection. |
 | `editor::openFile(path)` | Opens a file at the given absolute path in a new editor tab. |
 | `editor::newBuffer(content)` | Opens a new scratch buffer initialized with `content`. |
+| `editor::openDiff(title, patch)` | Shows the unified diff `patch` in the built-in diff viewer, in a tab named `title` (opening the same title again updates that tab). Text that isn't a parseable diff is shown line by line. |
 
 `insertText`/`remove`/`replaceSelection` return `true` if the edit was
 applied, `false` if it was a no-op (no active editor, or —

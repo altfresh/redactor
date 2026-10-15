@@ -96,6 +96,8 @@ void SetModalTextAccessors(
   std::function<std::string(RedactorWindow *, const std::string &)> get_text,
   std::function<bool(RedactorWindow *, const std::string &, const std::string &)> set_text
 );
+// What editor::openDiff does: shows a unified diff in the built-in diff viewer, in a tab named `title`.
+void SetOpenDiffFn(std::function<void(RedactorWindow *, std::string title, std::string patch)> fn);
 // The host github.um talks to; null (the default) means none: available() is false.
 void SetGithubHost(GithubHost *host);
 // The host git.um talks to; null (the default) means none: available() is false.

@@ -113,6 +113,7 @@ struct GitFixture
   GitHost host;
   std::vector<std::string> asked;
   std::vector<std::string> buffers;
+  std::vector<std::pair<std::string, std::string>> diffs; // (title, patch) from editor::openDiff
   int window_a = 0, window_b = 0;
 
   GitFixture()
@@ -125,6 +126,8 @@ struct GitFixture
       cur = "main";
       return std::vector<std::string>{"main", "dev"};
     };
+
+    host.get_commit_diff = [](std::string_view, std::string_view hash) { return "commit " + std::string(hash) + "\n"; };
 
     host.get_ahead_behind = [](std::string_view) {
       GitAheadBehind ab;
@@ -168,6 +171,9 @@ struct GitFixture
     host.get_file_diff = [](std::string_view, std::string_view path, bool /*staged*/) {
       return "diff --git a/" + std::string(path) + " b/" + std::string(path) + "\n+new line";
     };
+    host.get_commit_diff = [](std::string_view, std::string_view h) {
+      return "commit " + std::string(h) + "\n+new line";
+    };
 
     host.stage_file = [](std::string_view, std::string_view) { return true; };
     host.unstage_file = [](std::string_view, std::string_view) { return true; };
@@ -183,11 +189,15 @@ struct GitFixture
     host.push_fn = [](std::string_view, std::string_view, std::string_view, bool) { return std::pair{true, "Everything up-to-date"}; };
 
     UmkaHostApi::SetGitHost(&host);
+    UmkaHostApi::SetOpenDiffFn([this](RedactorWindow *, std::string title, std::string patch) {
+      diffs.emplace_back(std::move(title), std::move(patch));
+    });
   }
 
   ~GitFixture()
   {
     UmkaHostApi::SetGitHost(nullptr);
+    UmkaHostApi::SetOpenDiffFn(nullptr);
   }
 
   auto MakeRunner(const std::string &name, std::vector<std::string> permissions, const char *script = GIT_SCRIPT)
@@ -650,13 +660,22 @@ void test_git_extension()
   UmkaHostApi::SetCurrentPanel("");
   fx.Leave();
 
-  // 6. Test diff request opens a buffer
+  // 6. A diff request opens the diff viewer, in a tab named for the file
   fx.Enter(runner, &fx.window_a);
   assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "diff_s:README.md"}));
   fx.Leave();
   assert(fx.Pump(&fx.window_a) == 1);
-  assert(!fx.buffers.empty());
-  assert(fx.buffers.back().find("diff --git") != std::string::npos);
+  assert(fx.diffs.size() == 1);
+  assert(fx.diffs.back().first == "README.md (staged)");
+  assert(fx.diffs.back().second.find("diff --git") != std::string::npos);
+
+  // ...and a commit in one named for its short hash
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "show:0123456789abcdef0123"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.diffs.size() == 2);
+  assert(fx.diffs.back().first == "Commit 0123456");
 
   // 7. Test commit with input text
   std::map<std::pair<std::string, std::string>, std::string> panel_text_store;
