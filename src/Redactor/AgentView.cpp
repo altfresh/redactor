@@ -1478,9 +1478,8 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
     }
   }
 
-  // Ctrl+V with an image (and no text) on the clipboard: attach the image.
-  if (key_down && event.key.key == SDLK_V && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) &&
-      !SDL_HasClipboardText()) {
+  // Ctrl+V with an image on the clipboard: attach the image.
+  if (key_down && event.key.key == SDLK_V && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
     for (const char *mime : {"image/png", "image/jpeg", "image/gif", "image/webp"}) {
       if (!SDL_HasClipboardData(mime)) continue;
       size_t size = 0;
@@ -1491,10 +1490,45 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
         image.mime_type = mime;
         image.data.assign((const char *)bytes, size);
         image.id = this->next_attachment_id++;
+
+        const char *ext = ".png";
+        if (strcmp(mime, "image/jpeg") == 0) ext = ".jpg";
+        else if (strcmp(mime, "image/gif") == 0) ext = ".gif";
+        else if (strcmp(mime, "image/webp") == 0) ext = ".webp";
+
+        std::error_code ec;
+        auto tmp_dir = std::filesystem::temp_directory_path(ec);
+        if (!ec) {
+          auto saved_path = tmp_dir / TempStringBuf::Fmt("redactor_pasted_%llu%s",
+            (unsigned long long)std::chrono::system_clock::now().time_since_epoch().count(), ext).data;
+          if (FS::WriteRawFile(saved_path.string(), {(const U8 *)bytes, size})) {
+            image.path = saved_path.string();
+          }
+        }
+
         this->attachments.push_back(std::move(image));
+        SDL_free(bytes);
+        return true;
       }
       SDL_free(bytes);
-      return true;
+    }
+
+    // If clipboard has text that is an image file path or file:// URL, attach the image
+    if (SDL_HasClipboardText()) {
+      char *clip_text = SDL_GetClipboardText();
+      if (clip_text) {
+        std::string path(clip_text);
+        SDL_free(clip_text);
+        if (path.starts_with("file://")) path = path.substr(7);
+        while (!path.empty() && (path.back() == '\r' || path.back() == '\n' || path.back() == ' ')) path.pop_back();
+        while (!path.empty() && path.front() == ' ') path.erase(path.begin());
+        std::error_code ec;
+        if (!path.empty() && std::filesystem::is_regular_file(path, ec) && _AgentImageType(path)) {
+          if (this->AttachFile(*window.app, path)) {
+            return true;
+          }
+        }
+      }
     }
   }
 
@@ -2212,7 +2246,14 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         if (!it->second.res_id.empty() && it->second.w > 0 && it->second.h > 0) {
           // Fits a THUMBNAIL square, keeping its shape (MediaImage takes the width).
           F32 w = it->second.w >= it->second.h ? THUMBNAIL : THUMBNAIL * it->second.w / it->second.h;
-          ui.MediaImage(it->second.res_id, w, ExactColor{0xFFFFFFFF}); // in its own colors
+          ui.BeginRow();
+            ui.SetID(TempStringBuf::Fmt("agent_attach_thumb_%zu", i).data);
+            if (!this->attachments[i].path.empty()) {
+              ui.SetPointerCursor();
+              if (ui.IsClicked()) TryOpenFile(window, this->attachments[i].path);
+            }
+            ui.MediaImage(it->second.res_id, w, ExactColor{0xFFFFFFFF}); // in its own colors
+          ui.End();
           ui.InsertGap(8, 0);
         }
       }
@@ -2226,7 +2267,13 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         label += "  (link)";
       }
       ui.BeginColumn();
+        ui.SetID(TempStringBuf::Fmt("agent_attach_label_%zu", i).data);
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        if (!attachment.path.empty()) {
+          ui.SetPointerCursor();
+          if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+          if (ui.IsClicked()) TryOpenFile(window, attachment.path);
+        }
         ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", label, width - 40), AGENT_LINK);
       ui.End();
       ui.BeginRow();

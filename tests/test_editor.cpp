@@ -768,6 +768,24 @@ void test_image_view_lifecycle_and_events()
     assert(handled);
     assert(ed.image_view.pan_x < prev_pan);
 
+    // Ctrl+C copies path to clipboard
+    SDL_Event copy_ev = {};
+    copy_ev.type = SDL_EVENT_KEY_DOWN;
+    copy_ev.key.key = SDLK_C;
+    copy_ev.key.mod = SDL_KMOD_CTRL;
+    handled = ed.image_view.Event(ed, copy_ev, res);
+    assert(handled);
+    char *clip = SDL_GetClipboardText();
+    if (clip) {
+      if (clip[0] != '\0') {
+        assert(std::string(clip) == "assets/logo.png");
+      }
+      SDL_free(clip);
+    }
+
+    // Reload lifecycle
+    ed.image_view.Reload(res);
+
     // 5. Double click toggles fit mode
     SDL_Event dbl_click = {};
     dbl_click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;

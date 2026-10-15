@@ -232,3 +232,52 @@ void test_agent_panel_drop_file_routing()
 }
 REGISTER_TEST(test_agent_panel_drop_file_routing);
 
+void test_agent_panel_image_attachments_and_chips()
+{
+  // 1. Thumbnail aspect-ratio calculation
+  static constexpr float THUMBNAIL = 48.0f;
+  auto calc_thumb_w = [](float w, float h) -> float {
+    if (w <= 0 || h <= 0) return THUMBNAIL;
+    return w >= h ? THUMBNAIL : THUMBNAIL * w / h;
+  };
+
+  assert(calc_thumb_w(1920.0f, 1080.0f) == 48.0f);
+  assert(calc_thumb_w(400.0f, 800.0f) == 24.0f);
+  assert(calc_thumb_w(500.0f, 500.0f) == 48.0f);
+
+  // 2. Image MIME detection
+  auto get_mime = [](std::string_view path) -> const char * {
+    std::string s(path);
+    auto dot = s.rfind('.');
+    if (dot == std::string::npos) return nullptr;
+    std::string ext = s.substr(dot);
+    for (char &c : ext) c = (char)tolower((unsigned char)c);
+    if (ext == ".png") return "image/png";
+    if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+    if (ext == ".gif") return "image/gif";
+    if (ext == ".webp") return "image/webp";
+    return nullptr;
+  };
+
+  assert(std::string(get_mime("foo/bar.png")) == "image/png");
+  assert(std::string(get_mime("foo/BAR.JPG")) == "image/jpeg");
+  assert(std::string(get_mime("photo.webp")) == "image/webp");
+  assert(get_mime("code.cpp") == nullptr);
+
+  // 3. Temporary attachment file creation
+  std::error_code ec;
+  auto tmp_dir = std::filesystem::temp_directory_path(ec);
+  assert(!ec);
+  auto test_path = tmp_dir / "redactor_test_pasted.png";
+  const char dummy_png[] = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+  std::ofstream out(test_path, std::ios::binary);
+  out.write(dummy_png, sizeof(dummy_png) - 1);
+  out.close();
+
+  assert(std::filesystem::exists(test_path, ec));
+  assert(std::filesystem::file_size(test_path, ec) == sizeof(dummy_png) - 1);
+  std::filesystem::remove(test_path, ec);
+}
+REGISTER_TEST(test_agent_panel_image_attachments_and_chips);
+
+

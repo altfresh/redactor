@@ -33,6 +33,7 @@ auto ImageView::Open(Editor &editor, ResourcePack &resources, std::string_view p
   this->file_size = std::filesystem::file_size(this->file_path, ec);
   if (ec) this->file_size = 0;
 
+  this->last_mod_time = std::filesystem::last_write_time(this->file_path, ec);
   this->image_res_id = TempStringBuf::Fmt("img.view.%016llx", (unsigned long long)this).data;
 
   SDL_Texture *texture = resources.LoadTexture(this->file_path);
@@ -56,10 +57,36 @@ auto ImageView::Close(ResourcePack &resources) -> void
   }
 }
 
+auto ImageView::Reload(ResourcePack &resources) -> bool
+{
+  std::error_code ec;
+  if (!std::filesystem::exists(this->file_path, ec) || ec) return false;
+  this->last_mod_time = std::filesystem::last_write_time(this->file_path, ec);
+  this->file_size = std::filesystem::file_size(this->file_path, ec);
+
+  SDL_Texture *texture = resources.LoadTexture(this->file_path);
+  if (texture) {
+    SDL_GetTextureSize(texture, &this->image_w, &this->image_h);
+    resources.RemoveTexture(this->image_res_id);
+    resources.AddTexture(this->image_res_id, texture);
+    this->loaded = true;
+    return true;
+  }
+  return false;
+}
+
 auto ImageView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &res) -> void
 {
   (void)editor;
-  (void)res;
+
+  // Poll for external file modifications periodically
+  if (++this->poll_counter % 60 == 0) {
+    std::error_code ec;
+    auto cur_time = std::filesystem::last_write_time(this->file_path, ec);
+    if (!ec && cur_time != this->last_mod_time) {
+      this->Reload(res);
+    }
+  }
 
   // Background
   gfx.AddRect(0x181818FF, view);
@@ -81,6 +108,13 @@ auto ImageView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
     if (this->zoom > 1.0f) this->zoom = 1.0f;
     this->pan_x = 0;
     this->pan_y = -10.0f; // slight offset above bottom HUD bar
+  }
+
+  // Toggle Nearest-Neighbor filtering for pixel art / high zoom inspection
+  if (ResourceImage *img = res.GetImage(this->image_res_id)) {
+    if (img->texture) {
+      SDL_SetTextureScaleMode(img->texture, this->zoom >= 3.0f ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+    }
   }
 
   F32 drawn_w = this->image_w * this->zoom;
@@ -121,6 +155,22 @@ auto ImageView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
   // Draw image
   gfx.AddImage(this->image_res_id, dest_rect, 0xFFFFFFFF);
 
+  // Pixel grid overlay at high zoom for pixel art inspection
+  if (this->zoom >= 10.0f && this->image_w <= 512 && this->image_h <= 512) {
+    for (int px = 1; px < (int)this->image_w; px++) {
+      F32 gx = dest_rect.x + px * this->zoom;
+      if (gx >= view.x && gx <= view.x + view.w) {
+        gfx.AddRect(0xFFFFFF15, {gx, dest_rect.y, 1.0f, dest_rect.h});
+      }
+    }
+    for (int py = 1; py < (int)this->image_h; py++) {
+      F32 gy = dest_rect.y + py * this->zoom;
+      if (gy >= view.y && gy <= view.y + view.h) {
+        gfx.AddRect(0xFFFFFF15, {dest_rect.x, gy, dest_rect.w, 1.0f});
+      }
+    }
+  }
+
   // Border around image
   gfx.AddRectLine(0x444444FF, dest_rect);
 
@@ -139,8 +189,8 @@ auto ImageView::Draw(Editor &editor, Rect view, GfxBuilder &gfx, ResourcePack &r
       _FormatSize(this->file_size).c_str()).data;
     gfx.AddText("font.ui", info, 0xDDDDDDFF, {hud.x + 10, hud.y + 5, 0, 0});
 
-    if (hud.w > 520) {
-      gfx.AddText("font.ui", "Scroll: Zoom  |  Drag: Pan  |  0: Fit  |  1: 100%", 0x888888FF, {hud.x + hud.w - 330, hud.y + 5, 0, 0});
+    if (hud.w > 560) {
+      gfx.AddText("font.ui", "Scroll: Zoom  |  Drag: Pan  |  0: Fit  |  1: 100%  |  Ctrl+C: Copy", 0x888888FF, {hud.x + hud.w - 380, hud.y + 5, 0, 0});
     }
   }
 }
@@ -194,10 +244,11 @@ auto ImageView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
     if (!editor.is_hovered) return false;
     F32 wy = event.wheel.y;
     if (wy != 0) {
+      Vector2f mouse = {event.wheel.mouse_x, event.wheel.mouse_y};
       if (wy > 0) {
-        this->ZoomIn();
+        this->ZoomIn(mouse, editor.rect);
       } else {
-        this->ZoomOut();
+        this->ZoomOut(mouse, editor.rect);
       }
       return true;
     }
@@ -206,11 +257,16 @@ auto ImageView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
   case SDL_EVENT_KEY_DOWN: {
     if (!editor.is_focused) return false;
     SDL_Keycode key = event.key.key;
-    if (key == SDLK_EQUALS || key == SDLK_PLUS || key == SDLK_KP_PLUS) {
-      this->ZoomIn();
+    if (key == SDLK_C && (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+      if (!this->file_path.empty()) {
+        SDL_SetClipboardText(this->file_path.c_str());
+        return true;
+      }
+    } else if (key == SDLK_EQUALS || key == SDLK_PLUS || key == SDLK_KP_PLUS) {
+      this->ZoomIn({}, editor.rect);
       return true;
     } else if (key == SDLK_MINUS || key == SDLK_KP_MINUS) {
-      this->ZoomOut();
+      this->ZoomOut({}, editor.rect);
       return true;
     } else if (key == SDLK_0 || key == SDLK_KP_0) {
       this->SetFitMode(true);
@@ -246,16 +302,66 @@ auto ImageView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
   return false;
 }
 
-auto ImageView::ZoomIn(Vector2f) -> void
+auto ImageView::ZoomIn(Vector2f center, Rect view_rect) -> void
 {
+  F32 old_zoom = this->zoom;
+  if (this->fit_mode) {
+    if (view_rect.w > 0 && view_rect.h > 0 && this->image_w > 0 && this->image_h > 0) {
+      F32 avail_w = Math::Max(32.0f, view_rect.w - 32.0f);
+      F32 avail_h = Math::Max(32.0f, view_rect.h - 56.0f);
+      F32 scale_x = avail_w / this->image_w;
+      F32 scale_y = avail_h / this->image_h;
+      old_zoom = Math::Min(scale_x, scale_y);
+      if (old_zoom > 1.0f) old_zoom = 1.0f;
+    }
+    this->pan_x = 0;
+    this->pan_y = -10.0f;
+    this->fit_mode = false;
+  }
+
+  F32 new_zoom = Math::Clamp(old_zoom * 1.25f, 0.05f, 50.0f);
+  if ((center.x > 0 || center.y > 0) && view_rect.w > 0 && view_rect.h > 0) {
+    F32 cx = view_rect.x + view_rect.w * 0.5f;
+    F32 cy = view_rect.y + view_rect.h * 0.5f;
+    F32 ratio = new_zoom / old_zoom;
+    F32 dx = center.x - cx;
+    F32 dy = center.y - cy;
+    this->pan_x = dx - (dx - this->pan_x) * ratio;
+    this->pan_y = dy - (dy - this->pan_y) * ratio;
+  }
+  this->zoom = new_zoom;
   this->fit_mode = false;
-  this->zoom = Math::Clamp(this->zoom * 1.25f, 0.05f, 50.0f);
 }
 
-auto ImageView::ZoomOut(Vector2f) -> void
+auto ImageView::ZoomOut(Vector2f center, Rect view_rect) -> void
 {
+  F32 old_zoom = this->zoom;
+  if (this->fit_mode) {
+    if (view_rect.w > 0 && view_rect.h > 0 && this->image_w > 0 && this->image_h > 0) {
+      F32 avail_w = Math::Max(32.0f, view_rect.w - 32.0f);
+      F32 avail_h = Math::Max(32.0f, view_rect.h - 56.0f);
+      F32 scale_x = avail_w / this->image_w;
+      F32 scale_y = avail_h / this->image_h;
+      old_zoom = Math::Min(scale_x, scale_y);
+      if (old_zoom > 1.0f) old_zoom = 1.0f;
+    }
+    this->pan_x = 0;
+    this->pan_y = -10.0f;
+    this->fit_mode = false;
+  }
+
+  F32 new_zoom = Math::Clamp(old_zoom / 1.25f, 0.05f, 50.0f);
+  if ((center.x > 0 || center.y > 0) && view_rect.w > 0 && view_rect.h > 0) {
+    F32 cx = view_rect.x + view_rect.w * 0.5f;
+    F32 cy = view_rect.y + view_rect.h * 0.5f;
+    F32 ratio = new_zoom / old_zoom;
+    F32 dx = center.x - cx;
+    F32 dy = center.y - cy;
+    this->pan_x = dx - (dx - this->pan_x) * ratio;
+    this->pan_y = dy - (dy - this->pan_y) * ratio;
+  }
+  this->zoom = new_zoom;
   this->fit_mode = false;
-  this->zoom = Math::Clamp(this->zoom / 1.25f, 0.05f, 50.0f);
 }
 
 auto ImageView::SetFitMode(bool fit) -> void

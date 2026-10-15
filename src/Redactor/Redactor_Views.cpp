@@ -1976,106 +1976,131 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               if (status_bar.AddButton("status_zoom_sidebar_in", "+")) window.ZoomInTarget("sidebar");
             }
 
-            // Dirty status
-            if (editor->is_dirty) {
-              status_bar.Add("● Unsaved");
-            } else {
-              status_bar.Add("Saved");
-            }
-
-            // Line Endings
-            switch (editor->doc_info.line_ending) {
-            case DocLineEndings::CR: status_bar.Add("CR"); break;
-            case DocLineEndings::CRLF: status_bar.Add("CRLF"); break;
-            case DocLineEndings::LF: status_bar.Add("LF"); break;
-            case DocLineEndings::UNKNOWN: status_bar.Add("UNK"); break;
-            }
-
-            // Indentation
-            switch (editor->doc_info.indent_style) {
-            case DocIndentStyle::TABS:
-              status_bar.Add("Tabs");
-              break;
-            case DocIndentStyle::SPACES:
-              status_bar.Add(TempStringBuf::Fmt("Spaces: %u", editor->doc_info.indent_size));
-              break;
-            case DocIndentStyle::UNKNOWN:
-              status_bar.Add("Unknown Indent");
-              break;
-            }
-
-            // Cursor & Selection Info
-            char sel_buf[64] = "";
-            if (editor->cursor_a.line != editor->cursor_b.line || editor->cursor_a.column != editor->cursor_b.column) {
-              BufferRange range = editor->buffer.NormalizeRange({editor->cursor_b, editor->cursor_a});
-              if (range.from.line == range.to.line) {
-                snprintf(sel_buf, sizeof(sel_buf), " (%d sel)", range.to.column - range.from.column);
-              } else {
-                snprintf(sel_buf, sizeof(sel_buf), " (%d lines sel)", range.to.line - range.from.line + 1);
-              }
-            }
-
-            // Diagnostics Summary
-            if (auto *lsp = editor->GetLSP(); lsp && !lsp->diagnostics.empty()) {
-              int error_count = 0;
-              int warning_count = 0;
-              for (const auto &diag : lsp->diagnostics) {
-                if (diag.severity == 1) error_count++;
-                else if (diag.severity == 2) warning_count++;
-              }
-              if (error_count > 0 || warning_count > 0) {
-                std::string diag_str;
-                if (error_count > 0) diag_str += TempStringBuf::Fmt("✕ %d ", error_count).c_str();
-                if (warning_count > 0) diag_str += TempStringBuf::Fmt("⚠ %d", warning_count).c_str();
-                status_bar.Add(diag_str);
-              }
-            }
-
-            // The file's language server, whether it's working yet, and what
-            // it reports doing (indexing...).
-            if (auto *lsp = editor->GetLSP()) {
-              std::string state = lsp->json_rpc.HasExited() ? " (stopped)"
-                                  : lsp->state != LspState::INIT_DONE ? " (starting)"
-                                  : !lsp->progress.empty() ? " (" + LspProgressText(lsp->progress.front()) + ")"
-                                  : "";
-              status_bar.Add(lsp->name + state);
-            }
-
-            status_bar.Add(TempStringBuf::Fmt("Ln %u/%u, Col %u%s",
-              (unsigned)(editor->cursor_a.line + 1),
-              (unsigned)editor->buffer.lines.size(),
-              (unsigned)(editor->cursor_a.column + 1),
-              sel_buf));
-
-            // Current-line blame. Only meaningful when the buffer matches
-            // what's on disk — line numbers in a dirty buffer don't line up
-            // with `git blame`'s view of the file, so skip it while dirty
-            // (and force a re-blame once it's saved again).
-            if (editor->file_target.is_file && !editor->is_diff) {
-              if (editor->is_dirty) {
-                window.git.blame_was_dirty = true;
-              } else {
-                std::error_code ec;
-                std::string abs_path = std::filesystem::absolute(editor->file_target.filename, ec).string();
-                if (abs_path != window.git.blame_path || window.git.blame_was_dirty) {
-                  window.git.blame.clear();
-                  if (auto repo = GitService::DetectRepo(std::filesystem::path(abs_path).parent_path().string())) {
-                    std::string rel = std::filesystem::relative(abs_path, *repo, ec).string();
-                    window.git.blame = GitService::GetBlame(*repo, rel);
+            if (editor->is_image) {
+              const auto &iv = editor->image_view;
+              if (iv.loaded) {
+                status_bar.Add(TempStringBuf::Fmt("%dx%d px", (int)iv.image_w, (int)iv.image_h).data);
+                std::string zoom_str = TempStringBuf::Fmt("Zoom: %.0f%%%s", iv.zoom * 100.0f, iv.fit_mode ? " (Fit)" : "").data;
+                if (status_bar.AddButton("status_image_zoom", zoom_str)) {
+                  if (editor->image_view.fit_mode) {
+                    editor->image_view.SetZoom100();
+                  } else {
+                    editor->image_view.SetFitMode(true);
                   }
-                  window.git.blame_path = abs_path;
-                  window.git.blame_was_dirty = false;
                 }
+                if (iv.file_size > 0) {
+                  std::string sz;
+                  if (iv.file_size < 1024) sz = std::to_string(iv.file_size) + " B";
+                  else if (iv.file_size < 1024 * 1024) sz = TempStringBuf::Fmt("%.1f KB", iv.file_size / 1024.0f).data;
+                  else sz = TempStringBuf::Fmt("%.2f MB", iv.file_size / (1024.0f * 1024.0f)).data;
+                  status_bar.Add(sz);
+                }
+                status_bar.Add("Image");
+              } else if (!iv.error_msg.empty()) {
+                status_bar.Add("Image: " + iv.error_msg);
+              }
+            } else {
+              // Dirty status
+              if (editor->is_dirty) {
+                status_bar.Add("● Unsaved");
+              } else {
+                status_bar.Add("Saved");
+              }
 
-                int line = editor->cursor_a.line;
-                if (line >= 0 && line < (int)window.git.blame.size()) {
-                  const auto &bl = window.git.blame[line];
-                  if (bl.uncommitted) {
-                    status_bar.Add("Uncommitted change");
-                  } else if (!bl.hash.empty()) {
-                    std::string summary = bl.summary;
-                    if (summary.size() > 50) summary = summary.substr(0, 47) + "...";
-                    status_bar.Add(bl.short_hash + " " + bl.author + ": " + summary);
+              // Line Endings
+              switch (editor->doc_info.line_ending) {
+              case DocLineEndings::CR: status_bar.Add("CR"); break;
+              case DocLineEndings::CRLF: status_bar.Add("CRLF"); break;
+              case DocLineEndings::LF: status_bar.Add("LF"); break;
+              case DocLineEndings::UNKNOWN: status_bar.Add("UNK"); break;
+              }
+
+              // Indentation
+              switch (editor->doc_info.indent_style) {
+              case DocIndentStyle::TABS:
+                status_bar.Add("Tabs");
+                break;
+              case DocIndentStyle::SPACES:
+                status_bar.Add(TempStringBuf::Fmt("Spaces: %u", editor->doc_info.indent_size));
+                break;
+              case DocIndentStyle::UNKNOWN:
+                status_bar.Add("Unknown Indent");
+                break;
+              }
+
+              // Cursor & Selection Info
+              char sel_buf[64] = "";
+              if (editor->cursor_a.line != editor->cursor_b.line || editor->cursor_a.column != editor->cursor_b.column) {
+                BufferRange range = editor->buffer.NormalizeRange({editor->cursor_b, editor->cursor_a});
+                if (range.from.line == range.to.line) {
+                  snprintf(sel_buf, sizeof(sel_buf), " (%d sel)", range.to.column - range.from.column);
+                } else {
+                  snprintf(sel_buf, sizeof(sel_buf), " (%d lines sel)", range.to.line - range.from.line + 1);
+                }
+              }
+
+              // Diagnostics Summary
+              if (auto *lsp = editor->GetLSP(); lsp && !lsp->diagnostics.empty()) {
+                int error_count = 0;
+                int warning_count = 0;
+                for (const auto &diag : lsp->diagnostics) {
+                  if (diag.severity == 1) error_count++;
+                  else if (diag.severity == 2) warning_count++;
+                }
+                if (error_count > 0 || warning_count > 0) {
+                  std::string diag_str;
+                  if (error_count > 0) diag_str += TempStringBuf::Fmt("✕ %d ", error_count).c_str();
+                  if (warning_count > 0) diag_str += TempStringBuf::Fmt("⚠ %d", warning_count).c_str();
+                  status_bar.Add(diag_str);
+                }
+              }
+
+              // The file's language server, whether it's working yet, and what
+              // it reports doing (indexing...).
+              if (auto *lsp = editor->GetLSP()) {
+                std::string state = lsp->json_rpc.HasExited() ? " (stopped)"
+                                    : lsp->state != LspState::INIT_DONE ? " (starting)"
+                                    : !lsp->progress.empty() ? " (" + LspProgressText(lsp->progress.front()) + ")"
+                                    : "";
+                status_bar.Add(lsp->name + state);
+              }
+
+              status_bar.Add(TempStringBuf::Fmt("Ln %u/%u, Col %u%s",
+                (unsigned)(editor->cursor_a.line + 1),
+                (unsigned)editor->buffer.lines.size(),
+                (unsigned)(editor->cursor_a.column + 1),
+                sel_buf));
+
+              // Current-line blame. Only meaningful when the buffer matches
+              // what's on disk — line numbers in a dirty buffer don't line up
+              // with `git blame`'s view of the file, so skip it while dirty
+              // (and force a re-blame once it's saved again).
+              if (editor->file_target.is_file && !editor->is_diff) {
+                if (editor->is_dirty) {
+                  window.git.blame_was_dirty = true;
+                } else {
+                  std::error_code ec;
+                  std::string abs_path = std::filesystem::absolute(editor->file_target.filename, ec).string();
+                  if (abs_path != window.git.blame_path || window.git.blame_was_dirty) {
+                    window.git.blame.clear();
+                    if (auto repo = GitService::DetectRepo(std::filesystem::path(abs_path).parent_path().string())) {
+                      std::string rel = std::filesystem::relative(abs_path, *repo, ec).string();
+                      window.git.blame = GitService::GetBlame(*repo, rel);
+                    }
+                    window.git.blame_path = abs_path;
+                    window.git.blame_was_dirty = false;
+                  }
+
+                  int line = editor->cursor_a.line;
+                  if (line >= 0 && line < (int)window.git.blame.size()) {
+                    const auto &bl = window.git.blame[line];
+                    if (bl.uncommitted) {
+                      status_bar.Add("Uncommitted change");
+                    } else if (!bl.hash.empty()) {
+                      std::string summary = bl.summary;
+                      if (summary.size() > 50) summary = summary.substr(0, 47) + "...";
+                      status_bar.Add(bl.short_hash + " " + bl.author + ": " + summary);
+                    }
                   }
                 }
               }
