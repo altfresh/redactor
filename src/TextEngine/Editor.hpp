@@ -14,6 +14,7 @@
 #include "TableView.hpp"
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/MarkdownPreview.hpp"
+#include "TextEngine/ImageView.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
@@ -60,6 +61,8 @@ struct Editor
   bool show_preview=false;
   MarkdownPreview preview;
   std::string preview_link_requested; // a link clicked in the preview: the window opens it
+  bool is_image=false;
+  ImageView image_view;
   bool enable_completions=false;
   int completion_selected=0;
   bool is_dragging=false;

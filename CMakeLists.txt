@@ -584,6 +584,7 @@ add_executable(unit_tests
   src/TextEngine/TextLayout.cpp
   src/TextEngine/TableView.cpp
   src/TextEngine/MarkdownPreview.cpp
+  src/TextEngine/ImageView.cpp
   src/TextEngine/MdCodeHighlight.cpp
   src/TextEngine/Csv.cpp
   src/TextEngine/CsvIndex.cpp

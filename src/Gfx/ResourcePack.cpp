@@ -173,6 +173,7 @@ static void _CloseFont(ResPackFile *file)
 
 void ResLoader::Load(SDL_Renderer *renderer)
 {
+  pack.renderer = renderer;
   for (UZ i = 0; i < pack.files.size(); i++) {
     ResPackFile *file = &pack.files[i];
     switch (file->type) {
@@ -233,8 +234,9 @@ void ResLoader::Load(SDL_Renderer *renderer)
 }
 
 ResourcePack::ResourcePack(ResourcePack &&other) noexcept
-  : str_buf(std::move(other.str_buf)), files(std::move(other.files)), font_phase(other.font_phase), ligatures(other.ligatures), tab_width(other.tab_width)
+  : renderer(other.renderer), str_buf(std::move(other.str_buf)), files(std::move(other.files)), font_phase(other.font_phase), ligatures(other.ligatures), tab_width(other.tab_width)
 {
+  other.renderer = nullptr;
   other.str_buf.data = nullptr;
   other.str_buf.size = 0;
   other.str_buf.capacity = 0;
@@ -246,11 +248,13 @@ ResourcePack &ResourcePack::operator=(ResourcePack &&other) noexcept
     if (str_buf.data) {
       str_buf.Destroy();
     }
+    renderer = other.renderer;
     str_buf = std::move(other.str_buf);
     files = std::move(other.files);
     font_phase = other.font_phase;
     ligatures = other.ligatures;
     tab_width = other.tab_width;
+    other.renderer = nullptr;
     other.str_buf.data = nullptr;
     other.str_buf.size = 0;
     other.str_buf.capacity = 0;
@@ -313,6 +317,18 @@ SDL_Texture *LoadTextureFromMemory(SDL_Renderer *renderer, const void *data, siz
   if (!renderer || !data || size == 0) return nullptr;
   SDL_IOStream *io = SDL_IOFromConstMem(data, size);
   return io ? IMG_LoadTexture_IO(renderer, io, true) : nullptr;
+#endif
+}
+
+SDL_Texture *ResourcePack::LoadTexture(std::string_view path)
+{
+  if (!this->renderer) return nullptr;
+#ifdef REDACTOR_WEB
+  (void)path;
+  return nullptr;
+#else
+  std::string p(path);
+  return IMG_LoadTexture(this->renderer, p.c_str());
 #endif
 }
 

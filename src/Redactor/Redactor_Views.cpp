@@ -3941,7 +3941,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
 
         // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there.
         // Nor over a rendered markdown view: it maps the source text.
-        if (editor && !editor->IsSpecialTab() && !editor->is_table && !editor->show_preview && window.minimap.show) {
+        if (editor && !editor->IsSpecialTab() && !editor->is_table && !editor->show_preview && !editor->is_image && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);

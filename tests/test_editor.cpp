@@ -694,3 +694,126 @@ void test_markdown_preview_bounds_check()
   assert(ed.preview_link_requested.empty());
 }
 REGISTER_TEST(test_markdown_preview_bounds_check);
+
+void test_image_view_lifecycle_and_events()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+
+  // 1. Open an existing image file
+  {
+    Editor ed(lsp, hl, res, registry, "assets/logo.png");
+    ed.rect = {0, 0, 800, 600};
+    ed.is_hovered = true;
+    ed.is_focused = true;
+
+    assert(ed.is_image);
+    assert(ed.image_view.file_path == "assets/logo.png");
+    assert(ed.image_view.file_size > 0);
+    assert(ed.image_view.fit_mode);
+    assert(ed.image_view.zoom == 1.0f);
+    assert(ed.image_view.pan_x == 0.0f && ed.image_view.pan_y == 0.0f);
+
+    // 2. Zoom operations
+    ed.image_view.ZoomIn();
+    assert(!ed.image_view.fit_mode);
+    assert(ed.image_view.zoom > 1.0f);
+
+    float zoomed_in = ed.image_view.zoom;
+    ed.image_view.ZoomOut();
+    assert(ed.image_view.zoom < zoomed_in);
+
+    ed.image_view.SetZoom100();
+    assert(!ed.image_view.fit_mode);
+    assert(ed.image_view.zoom == 1.0f);
+    assert(ed.image_view.pan_x == 0.0f && ed.image_view.pan_y == 0.0f);
+
+    ed.image_view.SetFitMode(true);
+    assert(ed.image_view.fit_mode);
+
+    // 3. Wheel event zooms in
+    SDL_Event wheel_ev = {};
+    wheel_ev.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel_ev.wheel.y = 1.0f;
+    wheel_ev.wheel.mouse_x = 100;
+    wheel_ev.wheel.mouse_y = 100;
+    bool handled = ed.image_view.Event(ed, wheel_ev, res);
+    assert(handled);
+    assert(!ed.image_view.fit_mode);
+    assert(ed.image_view.zoom > 1.0f);
+
+    // 4. Keyboard shortcuts (0: fit, 1: 100%, arrows: pan)
+    SDL_Event key_0 = {};
+    key_0.type = SDL_EVENT_KEY_DOWN;
+    key_0.key.key = SDLK_0;
+    handled = ed.image_view.Event(ed, key_0, res);
+    assert(handled);
+    assert(ed.image_view.fit_mode);
+
+    SDL_Event key_1 = {};
+    key_1.type = SDL_EVENT_KEY_DOWN;
+    key_1.key.key = SDLK_1;
+    handled = ed.image_view.Event(ed, key_1, res);
+    assert(handled);
+    assert(!ed.image_view.fit_mode);
+    assert(ed.image_view.zoom == 1.0f);
+
+    float prev_pan = ed.image_view.pan_x;
+    SDL_Event key_right = {};
+    key_right.type = SDL_EVENT_KEY_DOWN;
+    key_right.key.key = SDLK_RIGHT;
+    handled = ed.image_view.Event(ed, key_right, res);
+    assert(handled);
+    assert(ed.image_view.pan_x < prev_pan);
+
+    // 5. Double click toggles fit mode
+    SDL_Event dbl_click = {};
+    dbl_click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    dbl_click.button.button = SDL_BUTTON_LEFT;
+    dbl_click.button.clicks = 2;
+    dbl_click.button.x = 200;
+    dbl_click.button.y = 200;
+    handled = ed.image_view.Event(ed, dbl_click, res);
+    assert(handled);
+    assert(ed.image_view.fit_mode);
+
+    // 6. Mouse dragging
+    SDL_Event mdown = {};
+    mdown.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    mdown.button.button = SDL_BUTTON_LEFT;
+    mdown.button.clicks = 1;
+    mdown.button.x = 100;
+    mdown.button.y = 100;
+    handled = ed.image_view.Event(ed, mdown, res);
+    assert(handled);
+    assert(ed.image_view.is_panning);
+
+    SDL_Event mmove = {};
+    mmove.type = SDL_EVENT_MOUSE_MOTION;
+    mmove.motion.x = 150;
+    mmove.motion.y = 120;
+    handled = ed.image_view.Event(ed, mmove, res);
+    assert(handled);
+    assert(ed.image_view.pan_x == 50.0f); // pan_start (0) + (150 - 100) = 50
+    assert(ed.image_view.pan_y == 20.0f);
+
+    SDL_Event mup = {};
+    mup.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    mup.button.button = SDL_BUTTON_LEFT;
+    handled = ed.image_view.Event(ed, mup, res);
+    assert(handled);
+    assert(!ed.image_view.is_panning);
+  }
+
+  // 7. Non-existent image handled gracefully
+  {
+    Editor ed_missing(lsp, hl, res, registry, "non_existent_image.png");
+    assert(ed_missing.is_image);
+    assert(!ed_missing.image_view.loaded);
+    assert(!ed_missing.image_view.error_msg.empty());
+  }
+}
+REGISTER_TEST(test_image_view_lifecycle_and_events);
+

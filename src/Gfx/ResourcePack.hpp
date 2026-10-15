@@ -65,6 +65,7 @@ struct ResPackFile
 
 struct ResourcePack
 {
+  SDL_Renderer *renderer = nullptr;
   StrBuf str_buf;
   std::vector<ResPackFile> files;
   FontPhase font_phase = FontPhase::RENDER;
@@ -93,6 +94,7 @@ struct ResourcePack
   // texture from now on. RemoveTexture frees it again.
   void AddTexture(std::string_view id, SDL_Texture *texture);
   void RemoveTexture(std::string_view id);
+  SDL_Texture *LoadTexture(std::string_view path);
   void SetLigatures(bool enable);
   // Opens font `id` from another file in place, at its size: what draws with
   // it changes at once. False, and the font as it was, if the file won't open.

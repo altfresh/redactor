@@ -780,6 +780,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   this->file_target.is_file = false;
   this->is_table = false;
   this->is_markdown = false;
+  this->is_image = false;
   this->extension = ext_registry.fallback;
   if (this->extension) {
     auto doc = _EdMakeDocInfo(*this);
@@ -801,6 +802,21 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
   }
 
   std::string ext = std::filesystem::path(filename).extension().string();
+  static auto is_img = [](std::string_view ext_str) -> bool {
+    std::string s(ext_str);
+    for (char &c : s) c = (char)tolower((unsigned char)c);
+    return s == ".png" || s == ".jpg" || s == ".jpeg" || s == ".gif" ||
+           s == ".webp" || s == ".bmp" || s == ".ico" || s == ".tga" ||
+           s == ".tiff" || s == ".tif" || s == ".svg";
+  };
+  if (is_img(ext)) {
+    this->is_image = true;
+    this->is_dirty = false;
+    this->enable_completions = false;
+    this->image_view.Open(*this, resources, filename);
+    return;
+  }
+
   if (ext == ".csv") {  // not .tsv yet: the buffer turns tabs into spaces (#234)
     this->is_table = true;
   }
@@ -892,6 +908,10 @@ bool Editor::Save()
 
 Editor::~Editor()
 {
+  if (this->is_image) {
+    this->image_view.Close(this->res);
+  }
+
   // Their answers would be written into this editor.
   this->lsp_service.CancelRequests(this);
 
@@ -969,6 +989,10 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
       return true;
     }
     if (input == MergeView::Input::HANDLED) return true;
+  }
+
+  if (this->is_image) {
+    return this->image_view.Event(*this, event, resources);
   }
 
   // The preview is read-only: it takes the wheel and the clicks, and no typing.
@@ -2077,10 +2101,12 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
   // Bars that aren't drawn mustn't keep their place for the mouse.
-  bool replaces_text = this->table_view || this->show_preview;
+  bool replaces_text = this->table_view || this->show_preview || this->is_image;
   if (replaces_text || !this->show_vscrollbar) this->vscrollbar.Hide();
   if (replaces_text || !this->show_hscrollbar) this->hscrollbar.Hide();
-  if (this->show_preview) {
+  if (this->is_image) {
+    this->image_view.Draw(*this, this->rect, gfx, resources);
+  } else if (this->show_preview) {
     this->preview.Draw(*this, this->rect, gfx, resources);
   } else if (this->table_view) {
     this->table_view->Draw(*this, this->rect, gfx, resources);
