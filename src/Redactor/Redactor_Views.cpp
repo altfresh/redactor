@@ -82,6 +82,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       }
       // Plugin panels (see Ext/Extension.hpp), in key order
       for (auto &[key, panel] : window.app->ext_host.panels) {
+        if (!window.app->ext_host.IsPluginEnabled(panel.plugin)) continue;
         bool is_active = (window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == key);
         if (PutIconButton(ui, "img.icons.extensions", 21, key.c_str(),
                           is_active && window.layout.show_sidebar_panel, panel.decl.title.c_str())) {
@@ -180,7 +181,8 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
             break;
           case SidebarViewKind::PLUGIN_PANEL: {
             auto it = window.app->ext_host.panels.find(window.plugin_panel);
-            ui.MediaText("font.ui", it != window.app->ext_host.panels.end() ? it->second.decl.title : std::string("Plugin"), header_text_color);
+            bool enabled = (it != window.app->ext_host.panels.end() && window.app->ext_host.IsPluginEnabled(it->second.plugin));
+            ui.MediaText("font.ui", enabled ? it->second.decl.title : std::string("Plugin"), header_text_color);
             break;
           }
           }
@@ -1122,7 +1124,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     break;
   case SidebarViewKind::PLUGIN_PANEL: {
     auto it = window.app->ext_host.panels.find(window.plugin_panel);
-    if (it != window.app->ext_host.panels.end() && it->second.has_root) {
+    if (it != window.app->ext_host.panels.end() && window.app->ext_host.IsPluginEnabled(it->second.plugin) && it->second.has_root) {
       ui.BeginColumn();
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
         ui.SetID(window.plugin_panel.c_str());

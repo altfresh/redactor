@@ -25,6 +25,20 @@ inline auto TomlString(const toml_array_t *array, int index) -> std::optional<st
   return TomlString(toml_array_string(array, index));
 }
 
+inline auto TomlBool(const toml_table_t *table, const char *key) -> std::optional<bool>
+{
+  toml_value_t value = toml_table_bool(table, key);
+  if (!value.ok) return std::nullopt;
+  return value.u.b;
+}
+
+inline auto TomlBool(const toml_array_t *array, int index) -> std::optional<bool>
+{
+  toml_value_t value = toml_array_bool(array, index);
+  if (!value.ok) return std::nullopt;
+  return value.u.b;
+}
+
 // A document from toml_parse, freed (with every table and array it handed out)
 // when this goes.
 struct TomlDoc

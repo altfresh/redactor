@@ -47,6 +47,7 @@ description = "Adds a custom command"
 author = "Community"
 main = "main.um"
 permissions = []   # optional; e.g. ["git", "github", "storage"]
+enabled = true     # optional; true by default, set false to deactivate by default
 
 [[commands]]
 id = "myplugin.sayHello"

@@ -42,6 +42,9 @@ void ExtensionView::Draw(RedactorWindow &window, UiBuilder &ui, Editor &editor, 
         ui.Spring(1.0f);
         if (ext && Button(ui, ext->is_enabled ? "Deactivate" : "Activate")) {
           ext->is_enabled = !ext->is_enabled;
+          if (ext->is_enabled) {
+            ExtHost::MarkPanelsStale(window.app->ext_host.panels, ext->name);
+          }
         }
       ui.End();
       ui.SetBorder(0, 0, 0, 0x444444FF);

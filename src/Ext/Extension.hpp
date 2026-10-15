@@ -43,6 +43,7 @@ struct PluginManifest
   std::string description = "";
   std::string author = "";
   std::string main_script = "";
+  bool enabled = true;
   // What the plugin asks to be allowed beyond editing text ("github"). Only
   // names the host knows are acted on; the user is asked before first use.
   std::vector<std::string> permissions;
@@ -153,6 +154,8 @@ struct ExtHost
   // `shown` is the panel on screen in `window`, or "" for none.
   void PumpPanels(RedactorWindow *window, const std::string &shown);
   void RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner);
+
+  bool IsPluginEnabled(const std::string &plugin_name) const;
 
   static std::optional<PluginManifest> ParseManifest(const std::string &toml_content);
 };
