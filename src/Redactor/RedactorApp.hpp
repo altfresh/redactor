@@ -123,6 +123,8 @@ struct RedactorApp
   // Files or folders were made, moved or removed on disk: every window's file
   // tree re-reads its folder, once, at its next frame.
   void FilesChanged() { this->files_generation++; }
+  // Carries out what the editors queued (EditorEvent), once per frame.
+  void DrainEditorEvents();
   // Writes the settings changed from the defaults to the user's config file.
   void SaveConfig();
   // The user's config file for editing by hand; made if it isn't there yet.

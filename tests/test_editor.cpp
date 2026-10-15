@@ -444,6 +444,10 @@ REGISTER_TEST(test_editor_frees_table_view);
 // over an existing one doesn't.
 void test_save_flags_created_file()
 {
+  auto has_created = [](Editor &ed) {
+    for (auto &e : ed.events) if (e.kind == EditorEvent::Kind::CreatedFile) return true;
+    return false;
+  };
   namespace fs = std::filesystem;
   fs::path dir = fs::temp_directory_path() / "redactor save created";
   fs::remove_all(dir);
@@ -463,17 +467,17 @@ void test_save_flags_created_file()
 
   controller.SaveAs(0, file.string());
   assert(fs::exists(file));
-  assert(controller.editors[0]->created_file);
+  assert(has_created(*controller.editors[0]));
 
-  controller.editors[0]->created_file = false;
+  controller.editors[0]->events.clear();
   controller.editors[0]->Insert("!");
   assert(controller.editors[0]->Save());
-  assert(!controller.editors[0]->created_file);
+  assert(!has_created(*controller.editors[0]));
 
   // Deleted behind the editor's back: saving makes it again.
   fs::remove(file);
   assert(controller.editors[0]->Save());
-  assert(controller.editors[0]->created_file);
+  assert(has_created(*controller.editors[0]));
 
   fs::remove_all(dir);
 }

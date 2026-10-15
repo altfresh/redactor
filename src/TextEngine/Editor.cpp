@@ -886,7 +886,7 @@ bool Editor::Save()
       return false;
     }
     this->is_dirty = false;
-    this->created_file |= !existed;
+    if (!existed) this->Raise(EditorEvent::Kind::CreatedFile);
     if (LspClient *lsp_client = this->GetLSP()) {
       lsp_client->SendSaveFile({.path = this->file_target.filename, .file = buf});
     }
