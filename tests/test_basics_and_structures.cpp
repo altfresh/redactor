@@ -7,6 +7,7 @@
 #include "Ext/HighlightScopes.hpp"
 #include "Ext/ExtensionRegistry.hpp"
 #include "Basics/StrBuf.hpp"
+#include "Basics/ScratchArena.hpp"
 #include "Basics/StringSearch.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/Config.hpp"
@@ -1678,3 +1679,59 @@ fn run*() {
 REGISTER_TEST(test_umka_notifications_reach_the_hook);
 REGISTER_TEST(test_toast_queue);
 REGISTER_TEST(test_rank_paths);
+
+void test_scratch_arena_dynamic_chunks()
+{
+  // 1. Initial small capacity (64 bytes)
+  ScratchArena arena(64);
+  assert(arena.chunks.size() == 1);
+  assert(arena.size == 64);
+
+  // Allocate 32 bytes and write marker
+  U8 *p1 = arena.Alloc(32);
+  assert(p1 != nullptr);
+  assert(((uintptr_t)p1 % 16) == 0);
+  std::memset(p1, 0xAA, 32);
+
+  // Allocate another 32 bytes (fits in chunk 0)
+  U8 *p2 = arena.Alloc(32);
+  assert(p2 != nullptr);
+  assert(((uintptr_t)p2 % 16) == 0);
+  assert(p2 != p1);
+  std::memset(p2, 0xBB, 32);
+
+  // Now chunk 0 is exhausted. Allocating 32 bytes forces a new chunk (#333)
+  U8 *p3 = arena.Alloc(32);
+  assert(p3 != nullptr);
+  assert(((uintptr_t)p3 % 16) == 0);
+  assert(arena.chunks.size() > 1);
+  std::memset(p3, 0xCC, 32);
+
+  // Verify p1 and p2 contents remained completely intact
+  for (int i = 0; i < 32; i++) {
+    assert(p1[i] == 0xAA);
+    assert(p2[i] == 0xBB);
+    assert(p3[i] == 0xCC);
+  }
+
+  // Large allocation far exceeding normal chunk size (256 KB)
+  U8 *p_large = arena.Alloc(256 * 1024);
+  assert(p_large != nullptr);
+  assert(((uintptr_t)p_large % 16) == 0);
+  std::memset(p_large, 0xDD, 256 * 1024);
+  assert(p1[0] == 0xAA);
+  assert(p_large[256 * 1024 - 1] == 0xDD);
+
+  // Move semantics
+  ScratchArena moved_arena(std::move(arena));
+  assert(moved_arena.chunks.size() >= 2);
+  assert(arena.chunks.empty());
+
+  // Reset retains first chunk capacity
+  moved_arena.Reset();
+  assert(moved_arena.chunks.size() == 1);
+  assert(moved_arena.used == 0);
+  U8 *p_fresh = moved_arena.Alloc(16);
+  assert(p_fresh != nullptr);
+}
+REGISTER_TEST(test_scratch_arena_dynamic_chunks);
