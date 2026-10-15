@@ -174,6 +174,18 @@ void test_acp_client_session()
     {"content":"Write","priority":"high","status":"in_progress"}]}}})");
   assert(client.plan.size() == 2 && client.plan[1].status == "in_progress");
 
+  // Draft plan operations: an items body replaces the plan, markdown leaves it, removal clears it.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1",
+    "update":{"sessionUpdate":"plan_update","plan":{"type":"items","planId":"p","entries":[
+    {"content":"A","priority":"high","status":"pending"}]}}}})");
+  assert(client.plan.size() == 1 && client.plan[0].content == "A");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1",
+    "update":{"sessionUpdate":"plan_update","plan":{"type":"markdown","planId":"q","content":"# x"}}}})");
+  assert(client.plan.size() == 1);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1",
+    "update":{"sessionUpdate":"plan_removed","planId":"p"}}})");
+  assert(client.plan.empty());
+
   // 7. fs/read_text_file: 1-based line and a limit, with a string request id.
   _AcpFeed(client, R"({"jsonrpc":"2.0","id":"r1","method":"fs/read_text_file",
     "params":{"sessionId":"ses_1","path":"/work/project/a.txt","line":2,"limit":1}})");
@@ -231,7 +243,11 @@ void test_acp_client_session()
   assert(client.state == AcpState::READY);
 
   // 12. Cancelling: pending permissions are answered "cancelled", then session/cancel.
+  // The plan outlives a follow-up prompt.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1",
+    "update":{"sessionUpdate":"plan","entries":[{"content":"Fix","priority":"high","status":"pending"}]}}})");
   assert(client.SendPrompt("Do it"));
+  assert(client.plan.size() == 1);
   sent = _AcpDrainSent(client);
   int second_prompt_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
   _AcpFree(sent);

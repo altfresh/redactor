@@ -134,6 +134,8 @@ struct AgentView
 
   // Thoughts and tool output start collapsed; keyed by entry index.
   std::unordered_map<size_t, bool> expanded;
+  // The plan card's folded-away completed steps are showing.
+  bool plan_done_open = false;
 
   // Wrapped lines, keyed by entry index and part, rebuilt when the text or
   // the panel's width changes (measuring every line every frame adds up).
