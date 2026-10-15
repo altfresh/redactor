@@ -1595,6 +1595,17 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 
   // Header: which agent (a picker), its settings (one picker each), new session.
   std::vector<AgentChoice> choices = AgentChoices(app.config);
+  // The rarely used pickers live behind "More"; a row there opens the picker.
+  struct MoreEntry
+  {
+    const char *label;
+    int picker;
+  };
+  std::vector<MoreEntry> more_entries;
+  more_entries.push_back({"Templates", PICKER_TEMPLATES});
+  more_entries.push_back({"Context", PICKER_CONTEXT});
+  if (this->choice == "Claude Code") more_entries.push_back({"Config", PICKER_CONFIG});
+  if (!agent.permission_rules.empty() || !agent.auto_decisions.empty()) more_entries.push_back({"Rules", PICKER_RULES});
   ui.BeginColumn();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
     ui.BeginColumn();
@@ -1649,8 +1660,6 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         }
       }});
     }
-    buttons.push_back({"Templates", "agent_templates_btn", picker_color(PICKER_TEMPLATES),
-                       [toggle_picker]() { toggle_picker(PICKER_TEMPLATES); }});
     buttons.push_back({"Find", "agent_find", this->find_open ? AGENT_LINK : AGENT_TEXT, [this]() {
       this->find_open = !this->find_open;
       this->find_input = TextInput{};
@@ -1673,19 +1682,17 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
         this->follow = true;
       }});
     }
-    buttons.push_back({"Context", "agent_context", picker_color(PICKER_CONTEXT),
-                       [toggle_picker]() { toggle_picker(PICKER_CONTEXT); }});
+    // Stays in the header while there are errors to see (red), else it has nothing to show.
     if (!this->error_log.empty()) {
       buttons.push_back({"Log", "agent_error_log", this->open_picker == PICKER_ERRORS ? AGENT_LINK : AGENT_ERROR,
                          [toggle_picker]() { toggle_picker(PICKER_ERRORS); }});
     }
-    if (this->choice == "Claude Code") {
-      buttons.push_back({"Config", "agent_config", AGENT_TEXT, [toggle_picker]() { toggle_picker(PICKER_CONFIG); }});
-    }
-    if (!agent.permission_rules.empty() || !agent.auto_decisions.empty()) {
-      buttons.push_back({"Rules", "agent_rules", AGENT_TEXT, [toggle_picker]() { toggle_picker(PICKER_RULES); }});
-    }
     buttons.push_back({"New", "agent_new", AGENT_TEXT, [&restart]() { restart = true; }});
+    // Lit while it or one of the pickers it opens is showing.
+    bool more_active = this->open_picker == PICKER_MORE;
+    for (const MoreEntry &entry : more_entries) more_active = more_active || this->open_picker == entry.picker;
+    buttons.push_back({"More", "agent_more", more_active ? AGENT_LINK : AGENT_TEXT,
+                       [toggle_picker]() { toggle_picker(PICKER_MORE); }});
 
     // Each button is its label, the button's padding and border, and the gap after it.
     constexpr F32 BUTTON_EXTRA = 16 + 2 + 6;
@@ -1768,6 +1775,8 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       picker_names.push_back(_AgentTruncate(ui, "font.ui", first_line, width - 24));
     }
     picker_names.push_back("Save current prompt as a template");
+  } else if (this->open_picker == PICKER_MORE) {
+    for (const MoreEntry &entry : more_entries) picker_names.push_back(entry.label);
   } else if (this->open_picker == PICKER_USAGE) {
     picker_names = _AgentUsageLines(agent.usage);
     if (picker_names.empty()) this->open_picker = PICKER_NONE;
@@ -1833,6 +1842,8 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           StartAgent(window, choices[picked].name);
           return; // the client was replaced; draw it next frame
         }
+      } else if (picker == PICKER_MORE) {
+        if ((size_t)picked < more_entries.size()) this->open_picker = more_entries[picked].picker;
       } else if (picker == PICKER_SESSIONS) {
         size_t shown = Math::Min(this->sessions_shown, agent.sessions.size());
         if ((size_t)picked == shown && shown > 0) {
