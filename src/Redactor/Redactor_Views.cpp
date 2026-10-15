@@ -2416,6 +2416,7 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
       ui.SetPadding(window.context_menu.pos.x/window.scale, window.context_menu.pos.y/window.scale);
       {
         ContextMenu context_menu(ui);
+        window.context_menu.hash = context_menu.hash;
         switch (window.context_menu.zone) {
         case RedactorWindow::ContextZone::FILE_TREE: {
           bool is_root = (window.context_menu.target_path == GetProjectRoot(window));

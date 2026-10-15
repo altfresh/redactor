@@ -5,6 +5,7 @@
 struct ContextMenu
 {
   UiBuilder& ui;
+  U64 hash = 0; // the menu's element, so a click can be tested against its rect
   
   ContextMenu(UiBuilder& ui);
   ~ContextMenu();
