@@ -620,6 +620,11 @@ void SetGitHost(GitHost *host)
   g_git = host;
 }
 
+GitHost *GetGitHost()
+{
+  return g_git;
+}
+
 // storage.um. A plugin's files live under the project folder, in a folder named
 // for the plugin, so one plugin cannot name another's. The script gives only a
 // key; the path is built here.

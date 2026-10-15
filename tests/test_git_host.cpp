@@ -5,6 +5,8 @@
 #include "Ext/GitHost.hpp"
 #include "Ext/UmkaHostApi.hpp"
 #include "Ext/UmkaRunner.hpp"
+#include "Ext/LuaRunner.hpp"
+#include "Ext/LuaHostApi.hpp"
 #include <thread>
 
 static const char *GIT_SCRIPT = R"(
@@ -220,16 +222,55 @@ struct GitFixture
     UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
   }
 
+  auto MakeLuaRunner(const std::string &name, std::vector<std::string> permissions, const std::string &script)
+    -> RefCnt<LuaRunner>
+  {
+    RefCnt<LuaRunner> runner = RefCnt<LuaRunner>::Make();
+    runner->plugin_name = name;
+    runner->permissions = std::move(permissions);
+    assert(runner->Init(name));
+    assert(runner->RegisterHostModules());
+    assert(runner->LoadScript("main.lua", script));
+    return runner;
+  }
+
+  void CallLua(const RefCnt<LuaRunner> &runner, const char *fn, void *window)
+  {
+    EnterLua(runner, window);
+    assert(runner->CallEntry(fn));
+    LeaveLua();
+  }
+
+  void EnterLua(const RefCnt<LuaRunner> &runner, void *window)
+  {
+    UmkaHostApi::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
+      [this](RedactorWindow *, std::string content) { buffers.push_back(content); });
+    LuaHostApi::SetActiveRunner(runner);
+  }
+
+  void LeaveLua()
+  {
+    LuaHostApi::SetActiveRunner({});
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  }
+
   int Pump(void *window)
   {
     int delivered = 0;
-    host.Pump(window, [&](const RefCnt<UmkaRunner> &runner, const GitResult &result) {
-      delivered++;
-      Enter(runner, window);
-      assert(runner->CallEntryWithArgs("onGitResult",
-        {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)}));
-      Leave();
-    });
+    host.Pump(window,
+      [&](const RefCnt<UmkaRunner> &runner, const GitResult &result) {
+        delivered++;
+        Enter(runner, window);
+        assert(runner->CallEntryWithArgs("onGitResult",
+          {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)}));
+        Leave();
+      },
+      [&](const RefCnt<LuaRunner> &runner, const GitResult &result) {
+        delivered++;
+        EnterLua(runner, window);
+        assert(runner->CallGitResult(result.kind, result.req_id, result.payload));
+        LeaveLua();
+      });
     return delivered;
   }
 };
@@ -645,3 +686,246 @@ void test_git_extension()
   UmkaHostApi::SetPanelTextAccessors(nullptr, nullptr);
 }
 REGISTER_TEST(test_git_extension);
+
+void test_lua_git_manifest_permissions()
+{
+  LuaRunner runner;
+  runner.permissions = {"git"};
+  assert(runner.HasPermission("git") && !runner.HasPermission("Git") && !runner.HasPermission("github"));
+}
+REGISTER_TEST(test_lua_git_manifest_permissions);
+
+void test_lua_git_host_availability_and_permission()
+{
+  GitFixture fix;
+
+  static const char *SCRIPT = R"(
+    local git = require("redactor.git")
+    local editor = require("redactor.editor")
+
+    function askAvailable()
+      if git.available() then
+        editor.newBuffer("available")
+      else
+        editor.newBuffer("not available")
+      end
+    end
+
+    function askPermitted()
+      if git.permitted() then
+        editor.newBuffer("permitted")
+      else
+        editor.newBuffer("not permitted")
+      end
+    end
+  )";
+
+  auto unpriv = fix.MakeLuaRunner("unpriv-lua", {}, SCRIPT);
+  fix.CallLua(unpriv, "askAvailable", &fix.window_a);
+  assert(!fix.buffers.empty() && fix.buffers.back() == "available");
+  fix.CallLua(unpriv, "askPermitted", &fix.window_a);
+  assert(!fix.buffers.empty() && fix.buffers.back() == "not permitted");
+
+  auto priv = fix.MakeLuaRunner("priv-lua", {"git"}, SCRIPT);
+  fix.CallLua(priv, "askPermitted", &fix.window_a);
+  assert(!fix.buffers.empty() && fix.buffers.back() == "permitted");
+}
+REGISTER_TEST(test_lua_git_host_availability_and_permission);
+
+void test_lua_git_host_consent_workflow()
+{
+  GitFixture fix;
+
+  static const char *SCRIPT = R"(
+    local git = require("redactor.git")
+    local editor = require("redactor.editor")
+
+    function callGetStatus()
+      if git.getStatus(201) then
+        editor.newBuffer("status queued")
+      else
+        editor.newBuffer("status refused")
+      end
+    end
+
+    function onGitResult(kind, reqId, payload)
+      editor.newBuffer(kind .. "|" .. tostring(reqId) .. "|" .. payload)
+    end
+  )";
+
+  auto runner = fix.MakeLuaRunner("git-lua-plugin", {"git"}, SCRIPT);
+
+  // 1. Submit triggers consent prompt
+  fix.CallLua(runner, "callGetStatus", &fix.window_a);
+  assert(fix.buffers.back() == "status queued");
+  assert(fix.asked.size() == 1 && fix.asked[0] == "git-lua-plugin");
+  assert(fix.host.GrantOf("git-lua-plugin") == GitHost::Grant::ASKING);
+
+  // 2. Deny consent
+  fix.host.Answer("git-lua-plugin", false);
+  assert(fix.host.GrantOf("git-lua-plugin") == GitHost::Grant::DENIED);
+
+  int delivered = fix.Pump(&fix.window_a);
+  assert(delivered == 1);
+  assert(fix.buffers.back().rfind("denied|201|", 0) == 0);
+
+  // 3. Subsequent submit when denied finishes immediately
+  fix.CallLua(runner, "callGetStatus", &fix.window_a);
+  delivered = fix.Pump(&fix.window_a);
+  assert(delivered == 1);
+  assert(fix.buffers.back().rfind("denied|201|", 0) == 0);
+}
+REGISTER_TEST(test_lua_git_host_consent_workflow);
+
+void test_lua_git_host_all_operations_and_parsers()
+{
+  GitFixture fix;
+
+  static const char *SCRIPT = R"(
+    local git = require("redactor.git")
+    local editor = require("redactor.editor")
+
+    function runAll()
+      assert(git.getStatus(301))
+      assert(git.getBranches(302))
+      assert(git.getCommits(303, 5, "HEAD"))
+      assert(git.getStashes(304))
+      assert(git.getDiff(305, "file.txt", false))
+      assert(git.stageFile(306, "file.txt"))
+      assert(git.unstageFile(307, "file.txt"))
+      assert(git.discardFile(308, "file.txt"))
+      assert(git.showCommit(309, "abcdef"))
+      assert(git.stageAll(310))
+      assert(git.commit(311, "test commit"))
+      assert(git.switchBranch(312, "dev"))
+      assert(git.createBranch(313, "feature"))
+      assert(git.stash(314, "wip"))
+      assert(git.stashPop(315, "stash@{0}"))
+      assert(git.stashDrop(316, "stash@{0}"))
+      assert(git.fetch(317, "origin"))
+      assert(git.pull(318, "origin", "main"))
+      assert(git.push(319, "origin", "main", true))
+    end
+
+    function onGitResult(kind, reqId, payload)
+      if kind == "status" then
+        local s = git.parseStatus(payload)
+        assert(s.branch == "main")
+        assert(s.ahead == 1)
+        assert(s.behind == 2)
+        assert(s.upstream == "origin/main")
+        assert(#s.files == 2)
+        assert(s.files[1].path == "src/main.cpp")
+        assert(s.files[1].staged == false)
+        assert(s.files[2].path == "README.md")
+        assert(s.files[2].staged == true)
+        editor.newBuffer("status_parsed")
+      elseif kind == "branches" then
+        local b = git.parseBranches(payload)
+        assert(b.current == "main")
+        assert(#b.branches == 2)
+        assert(b.branches[1] == "main")
+        assert(b.branches[2] == "dev")
+        editor.newBuffer("branches_parsed")
+      elseif kind == "commits" then
+        local c = git.parseCommits(payload)
+        assert(#c == 1)
+        assert(c[1].hash == "abcdef1234567890")
+        assert(c[1].shortHash == "abcdef1")
+        assert(c[1].author == "Alice")
+        assert(c[1].summary == "Fix bug")
+        editor.newBuffer("commits_parsed")
+      elseif kind == "stashes" then
+        local st = git.parseStashes(payload)
+        assert(#st == 1)
+        assert(st[1].index == "stash@{0}")
+        assert(st[1].message == "WIP changes")
+        editor.newBuffer("stashes_parsed")
+      elseif kind == "diff" then
+        if reqId == 309 then
+          assert(payload == "commit abcdef")
+          editor.newBuffer("show_commit|ok")
+        else
+          editor.newBuffer("diff|ok")
+        end
+      else
+        editor.newBuffer(kind .. "|ok")
+      end
+    end
+  )";
+
+  fix.host.discard_file = [](std::string_view, std::string_view) { return true; };
+  fix.host.get_commit_diff = [](std::string_view, std::string_view h) { return "commit " + std::string(h); };
+
+  auto runner = fix.MakeLuaRunner("git-all-lua", {"git"}, SCRIPT);
+
+  fix.CallLua(runner, "runAll", &fix.window_a);
+  assert(fix.asked.size() == 1 && fix.asked[0] == "git-all-lua");
+
+  fix.host.Answer("git-all-lua", true);
+  int delivered = fix.Pump(&fix.window_a);
+  assert(delivered == 19);
+
+  // Verify parser callbacks and operation results were logged
+  bool has_status = false, has_branches = false, has_commits = false, has_stashes = false;
+  bool has_stage = false, has_unstage = false, has_discard = false, has_show_commit = false;
+  bool has_stage_all = false, has_commit = false, has_switch = false, has_create = false;
+  bool has_stash = false, has_stash_pop = false, has_stash_drop = false;
+  bool has_fetch = false, has_pull = false, has_push = false, has_diff = false;
+
+  for (const auto &b : fix.buffers) {
+    if (b == "status_parsed") has_status = true;
+    if (b == "branches_parsed") has_branches = true;
+    if (b == "commits_parsed") has_commits = true;
+    if (b == "stashes_parsed") has_stashes = true;
+    if (b == "stage|ok") has_stage = true;
+    if (b == "unstage|ok") has_unstage = true;
+    if (b == "discard|ok") has_discard = true;
+    if (b == "show_commit|ok") has_show_commit = true;
+    if (b == "stage_all|ok") has_stage_all = true;
+    if (b == "commit|ok") has_commit = true;
+    if (b == "switch_branch|ok") has_switch = true;
+    if (b == "create_branch|ok") has_create = true;
+    if (b == "stash|ok") has_stash = true;
+    if (b == "stash_pop|ok") has_stash_pop = true;
+    if (b == "stash_drop|ok") has_stash_drop = true;
+    if (b == "fetch|ok") has_fetch = true;
+    if (b == "pull|ok") has_pull = true;
+    if (b == "push|ok") has_push = true;
+    if (b == "diff|ok") has_diff = true;
+  }
+
+  assert(has_status && has_branches && has_commits && has_stashes);
+  assert(has_stage && has_unstage && has_discard && has_show_commit);
+  assert(has_stage_all && has_commit && has_switch && has_create);
+  assert(has_stash && has_stash_pop && has_stash_drop);
+  assert(has_fetch && has_pull && has_push && has_diff);
+}
+REGISTER_TEST(test_lua_git_host_all_operations_and_parsers);
+
+void test_lua_git_host_reload()
+{
+  GitFixture fix;
+  static const char *SCRIPT = R"(
+    local git = require("redactor.git")
+    local editor = require("redactor.editor")
+
+    function callGetStatus()
+      git.getStatus(401)
+    end
+
+    function onGitResult(kind, reqId, payload)
+      editor.newBuffer("received")
+    end
+  )";
+
+  auto runner = fix.MakeLuaRunner("lua-reload-test", {"git"}, SCRIPT);
+  fix.CallLua(runner, "callGetStatus", &fix.window_a);
+  fix.host.Answer("lua-reload-test", true);
+
+  // Reload before pump: pending result should be dropped due to generation mismatch
+  fix.host.Reload("lua-reload-test");
+  int delivered = fix.Pump(&fix.window_a);
+  assert(delivered == 0);
+}
+REGISTER_TEST(test_lua_git_host_reload);

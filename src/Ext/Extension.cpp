@@ -229,6 +229,8 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       auto script_content = FS::ReadRawFileString(script_path);
       if (script_content) {
         auto runner = RefCnt<LuaRunner>::Make();
+        runner->plugin_name = manifest->name;
+        runner->permissions = manifest->permissions;
         if (runner->Init(manifest->name) &&
             runner->RegisterHostModules() &&
             runner->LoadScript(manifest->main_script, *script_content)) {
@@ -444,9 +446,12 @@ void ExtHost::PollForChanges()
         auto script_content = FS::ReadRawFileString(script_path);
         if (script_content) {
           auto runner = RefCnt<LuaRunner>::Make();
+          runner->plugin_name = ext.manifest.name;
+          runner->permissions = ext.manifest.permissions;
           if (runner->Init(ext.manifest.name) &&
               runner->RegisterHostModules() &&
               runner->LoadScript(ext.manifest.main_script, *script_content)) {
+            git.Reload(ext.manifest.name);
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
               std::string pname = ext.manifest.name;
@@ -532,36 +537,68 @@ void ExtHost::PumpGithub(RedactorWindow *window)
 
 void ExtHost::PumpGit(RedactorWindow *window)
 {
-  git.Pump(window, [&](const RefCnt<UmkaRunner> &runner, const GitResult &result) {
-    Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
-    if (ed) {
-      UmkaHostApi::SetActiveEditor(&ed->buffer,
-          [ed] { return ed->cursor_a; },
-          [ed] { return ed->cursor_b; },
-          [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
-            std::vector<LspTextEdit> lsp_edits;
-            lsp_edits.reserve(edits.size());
-            for (auto &e : edits) {
-              lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
-            }
-            ed->ApplyTextEdits(std::move(lsp_edits));
-          });
-    } else {
+  git.Pump(window,
+    [&](const RefCnt<UmkaRunner> &runner, const GitResult &result) {
+      Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
+      if (ed) {
+        UmkaHostApi::SetActiveEditor(&ed->buffer,
+            [ed] { return ed->cursor_a; },
+            [ed] { return ed->cursor_b; },
+            [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
+              std::vector<LspTextEdit> lsp_edits;
+              lsp_edits.reserve(edits.size());
+              for (auto &e : edits) {
+                lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
+              }
+              ed->ApplyTextEdits(std::move(lsp_edits));
+            });
+      } else {
+        UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+      }
+      UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn);
+      UmkaHostApi::SetActiveRunner(runner);
+
+      if (!runner->CallEntryWithArgs("onGitResult",
+            {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)})) {
+        Doctor::LogError("Plugin '%s' onGitResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+      }
+      MarkPanelsStale(panels, runner->plugin_name);
+
+      UmkaHostApi::SetActiveRunner({});
+      UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
       UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
-    }
-    UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn);
-    UmkaHostApi::SetActiveRunner(runner);
+    },
+    [&](const RefCnt<LuaRunner> &runner, const GitResult &result) {
+      Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
+      if (ed) {
+        UmkaHostApi::SetActiveEditor(&ed->buffer,
+            [ed] { return ed->cursor_a; },
+            [ed] { return ed->cursor_b; },
+            [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
+              std::vector<LspTextEdit> lsp_edits;
+              lsp_edits.reserve(edits.size());
+              for (auto &e : edits) {
+                lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
+              }
+              ed->ApplyTextEdits(std::move(lsp_edits));
+            });
+      } else {
+        UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+      }
+      UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+      LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
+      LuaHostApi::SetActiveRunner(runner);
 
-    if (!runner->CallEntryWithArgs("onGitResult",
-          {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)})) {
-      Doctor::LogError("Plugin '%s' onGitResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
-    }
-    MarkPanelsStale(panels, runner->plugin_name);
+      if (!runner->CallGitResult(result.kind, result.req_id, result.payload)) {
+        Doctor::LogError("Lua plugin '%s' onGitResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+      }
+      MarkPanelsStale(panels, runner->plugin_name);
 
-    UmkaHostApi::SetActiveRunner({});
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-    UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
-  });
+      LuaHostApi::SetActiveRunner({});
+      LuaHostApi::SetShowModalFn({});
+      UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+      UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+    });
 }
 
 void ExtHost::Destroy()

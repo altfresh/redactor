@@ -4,7 +4,9 @@
 #include "Doctor/Doctor.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "GitHost.hpp"
 #include <algorithm>
+#include <charconv>
 
 extern "C" {
 #include "lua.h"
@@ -452,6 +454,590 @@ bool RegisterUiModule(LuaRunner &runner)
   luaL_requiref(runner.L, "redactor.ui", luaopen_ui, 1);
   lua_pop(runner.L, 1);
   luaL_requiref(runner.L, "ui", luaopen_ui, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
+// ==================== git module ====================
+
+static int Lua_GitAvailable(lua_State *L)
+{
+  GitHost *git = UmkaHostApi::GetGitHost();
+  lua_pushboolean(L, git && git->Available());
+  return 1;
+}
+
+static int Lua_GitPermitted(lua_State *L)
+{
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  lua_pushboolean(L, git && runner && git->Permitted(*runner));
+  return 1;
+}
+
+static int Lua_GitGetStatus(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::STATUS;
+  req.req_id = req_id;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitGetBranches(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::BRANCHES;
+  req.req_id = req_id;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitGetCommits(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  int max_count = (int)luaL_optinteger(L, 2, 20);
+  const char *ref = luaL_optstring(L, 3, "HEAD");
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::COMMITS;
+  req.req_id = req_id;
+  req.max_count = max_count;
+  req.ref = ref;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitGetStashes(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::STASHES;
+  req.req_id = req_id;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitGetDiff(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *path = luaL_checkstring(L, 2);
+  bool staged = lua_toboolean(L, 3) != 0;
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::DIFF;
+  req.req_id = req_id;
+  req.path = path;
+  req.staged = staged;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitStageFile(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *path = luaL_checkstring(L, 2);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::STAGE;
+  req.req_id = req_id;
+  req.path = path;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitUnstageFile(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *path = luaL_checkstring(L, 2);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::UNSTAGE;
+  req.req_id = req_id;
+  req.path = path;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitDiscardFile(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *path = luaL_checkstring(L, 2);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::DISCARD;
+  req.req_id = req_id;
+  req.path = path;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitShowCommit(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *ref = luaL_checkstring(L, 2);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::SHOW_COMMIT;
+  req.req_id = req_id;
+  req.ref = ref;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitStageAll(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::STAGE_ALL;
+  req.req_id = req_id;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitCommit(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *msg = luaL_checkstring(L, 2);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::COMMIT;
+  req.req_id = req_id;
+  req.message = msg;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitSwitchBranch(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *branch = luaL_checkstring(L, 2);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::SWITCH_BRANCH;
+  req.req_id = req_id;
+  req.branch = branch;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitCreateBranch(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *branch = luaL_checkstring(L, 2);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::CREATE_BRANCH;
+  req.req_id = req_id;
+  req.branch = branch;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitStash(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *msg = luaL_optstring(L, 2, "");
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::STASH;
+  req.req_id = req_id;
+  req.message = msg;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitStashPop(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *stash_ref = luaL_optstring(L, 2, "");
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::STASH_POP;
+  req.req_id = req_id;
+  req.ref = stash_ref;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitStashDrop(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *stash_ref = luaL_optstring(L, 2, "");
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::STASH_DROP;
+  req.req_id = req_id;
+  req.ref = stash_ref;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitFetch(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *rem = luaL_optstring(L, 2, "");
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::FETCH;
+  req.req_id = req_id;
+  req.remote = rem;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitPull(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *rem = luaL_optstring(L, 2, "");
+  const char *branch = luaL_optstring(L, 3, "");
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::PULL;
+  req.req_id = req_id;
+  req.remote = rem;
+  req.branch = branch;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitPush(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *rem = luaL_optstring(L, 2, "");
+  const char *branch = luaL_optstring(L, 3, "");
+  bool up = lua_toboolean(L, 4) != 0;
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::PUSH;
+  req.req_id = req_id;
+  req.remote = rem;
+  req.branch = branch;
+  req.set_upstream = up;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+// Serialization parsers for Lua plugins
+static int Lua_GitParseStatus(lua_State *L)
+{
+  const char *payload = luaL_optstring(L, 1, "");
+  lua_newtable(L);
+
+  lua_newtable(L);
+  int files_idx = lua_gettop(L);
+
+  std::string_view text(payload);
+  size_t start = 0;
+  int file_counter = 1;
+
+  while (start < text.size()) {
+    size_t end = text.find('\n', start);
+    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
+    start = (end == std::string_view::npos) ? text.size() : end + 1;
+
+    if (line.empty()) continue;
+
+    std::vector<std::string_view> cols;
+    size_t col_start = 0;
+    while (col_start < line.size()) {
+      size_t col_end = line.find('\t', col_start);
+      if (col_end == std::string_view::npos) {
+        cols.push_back(line.substr(col_start));
+        break;
+      }
+      cols.push_back(line.substr(col_start, col_end - col_start));
+      col_start = col_end + 1;
+    }
+
+    if (cols.empty()) continue;
+
+    if (cols[0] == "branch" && cols.size() >= 5) {
+      lua_pushlstring(L, cols[1].data(), cols[1].size());
+      lua_setfield(L, -3, "branch");
+
+      int ahead = 0, behind = 0;
+      std::from_chars(cols[2].data(), cols[2].data() + cols[2].size(), ahead);
+      std::from_chars(cols[3].data(), cols[3].data() + cols[3].size(), behind);
+
+      lua_pushinteger(L, ahead);
+      lua_setfield(L, -3, "ahead");
+
+      lua_pushinteger(L, behind);
+      lua_setfield(L, -3, "behind");
+
+      lua_pushlstring(L, cols[4].data(), cols[4].size());
+      lua_setfield(L, -3, "upstream");
+    } else if (cols[0] == "file" && cols.size() >= 4) {
+      lua_newtable(L);
+      bool staged = (cols[1] == "1");
+      lua_pushboolean(L, staged);
+      lua_setfield(L, -2, "staged");
+
+      lua_pushlstring(L, cols[2].data(), cols[2].size());
+      lua_setfield(L, -2, "state");
+
+      lua_pushlstring(L, cols[3].data(), cols[3].size());
+      lua_setfield(L, -2, "path");
+
+      lua_rawseti(L, files_idx, file_counter++);
+    }
+  }
+
+  lua_pushvalue(L, files_idx);
+  lua_setfield(L, -3, "files");
+  lua_pop(L, 1);
+
+  return 1;
+}
+
+static int Lua_GitParseBranches(lua_State *L)
+{
+  const char *payload = luaL_optstring(L, 1, "");
+  lua_newtable(L);
+
+  lua_newtable(L);
+  int branches_idx = lua_gettop(L);
+
+  std::string_view text(payload);
+  size_t start = 0;
+  int branch_counter = 1;
+
+  while (start < text.size()) {
+    size_t end = text.find('\n', start);
+    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
+    start = (end == std::string_view::npos) ? text.size() : end + 1;
+
+    if (line.empty()) continue;
+
+    size_t tab = line.find('\t');
+    if (tab == std::string_view::npos) continue;
+
+    std::string_view key = line.substr(0, tab);
+    std::string_view val = line.substr(tab + 1);
+
+    if (key == "current") {
+      lua_pushlstring(L, val.data(), val.size());
+      lua_setfield(L, -3, "current");
+    } else if (key == "branch") {
+      lua_pushlstring(L, val.data(), val.size());
+      lua_rawseti(L, branches_idx, branch_counter++);
+    }
+  }
+
+  lua_pushvalue(L, branches_idx);
+  lua_setfield(L, -3, "branches");
+  lua_pop(L, 1);
+
+  return 1;
+}
+
+static int Lua_GitParseCommits(lua_State *L)
+{
+  const char *payload = luaL_optstring(L, 1, "");
+  lua_newtable(L);
+  int arr_idx = lua_gettop(L);
+
+  std::string_view text(payload);
+  size_t start = 0;
+  int count = 1;
+
+  while (start < text.size()) {
+    size_t end = text.find('\n', start);
+    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
+    start = (end == std::string_view::npos) ? text.size() : end + 1;
+
+    if (line.empty()) continue;
+
+    std::vector<std::string_view> cols;
+    size_t col_start = 0;
+    while (col_start < line.size()) {
+      size_t col_end = line.find('\t', col_start);
+      if (col_end == std::string_view::npos) {
+        cols.push_back(line.substr(col_start));
+        break;
+      }
+      cols.push_back(line.substr(col_start, col_end - col_start));
+      col_start = col_end + 1;
+    }
+
+    if (cols.size() >= 5) {
+      lua_newtable(L);
+      lua_pushlstring(L, cols[0].data(), cols[0].size());
+      lua_setfield(L, -2, "hash");
+
+      lua_pushlstring(L, cols[1].data(), cols[1].size());
+      lua_setfield(L, -2, "short_hash");
+      lua_pushlstring(L, cols[1].data(), cols[1].size());
+      lua_setfield(L, -2, "shortHash");
+
+      lua_pushlstring(L, cols[2].data(), cols[2].size());
+      lua_setfield(L, -2, "author");
+
+      lua_pushlstring(L, cols[3].data(), cols[3].size());
+      lua_setfield(L, -2, "date");
+
+      lua_pushlstring(L, cols[4].data(), cols[4].size());
+      lua_setfield(L, -2, "summary");
+
+      lua_rawseti(L, arr_idx, count++);
+    }
+  }
+
+  return 1;
+}
+
+static int Lua_GitParseStashes(lua_State *L)
+{
+  const char *payload = luaL_optstring(L, 1, "");
+  lua_newtable(L);
+  int arr_idx = lua_gettop(L);
+
+  std::string_view text(payload);
+  size_t start = 0;
+  int count = 1;
+
+  while (start < text.size()) {
+    size_t end = text.find('\n', start);
+    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
+    start = (end == std::string_view::npos) ? text.size() : end + 1;
+
+    if (line.empty()) continue;
+
+    std::vector<std::string_view> cols;
+    size_t col_start = 0;
+    while (col_start < line.size()) {
+      size_t col_end = line.find('\t', col_start);
+      if (col_end == std::string_view::npos) {
+        cols.push_back(line.substr(col_start));
+        break;
+      }
+      cols.push_back(line.substr(col_start, col_end - col_start));
+      col_start = col_end + 1;
+    }
+
+    if (cols.size() >= 3) {
+      lua_newtable(L);
+      lua_pushlstring(L, cols[0].data(), cols[0].size());
+      lua_setfield(L, -2, "index");
+
+      lua_pushlstring(L, cols[1].data(), cols[1].size());
+      lua_setfield(L, -2, "date");
+
+      lua_pushlstring(L, cols[2].data(), cols[2].size());
+      lua_setfield(L, -2, "message");
+
+      lua_rawseti(L, arr_idx, count++);
+    }
+  }
+
+  return 1;
+}
+
+static const luaL_Reg git_funcs[] = {
+  {"available", Lua_GitAvailable},
+  {"permitted", Lua_GitPermitted},
+  {"getStatus", Lua_GitGetStatus},
+  {"getBranches", Lua_GitGetBranches},
+  {"getCommits", Lua_GitGetCommits},
+  {"getStashes", Lua_GitGetStashes},
+  {"getDiff", Lua_GitGetDiff},
+  {"stageFile", Lua_GitStageFile},
+  {"unstageFile", Lua_GitUnstageFile},
+  {"discardFile", Lua_GitDiscardFile},
+  {"showCommit", Lua_GitShowCommit},
+  {"stageAll", Lua_GitStageAll},
+  {"commit", Lua_GitCommit},
+  {"switchBranch", Lua_GitSwitchBranch},
+  {"createBranch", Lua_GitCreateBranch},
+  {"stash", Lua_GitStash},
+  {"stashPop", Lua_GitStashPop},
+  {"stashDrop", Lua_GitStashDrop},
+  {"fetch", Lua_GitFetch},
+  {"pull", Lua_GitPull},
+  {"push", Lua_GitPush},
+  {"parseStatus", Lua_GitParseStatus},
+  {"parseBranches", Lua_GitParseBranches},
+  {"parseCommits", Lua_GitParseCommits},
+  {"parseStashes", Lua_GitParseStashes},
+  {nullptr, nullptr}
+};
+
+static int luaopen_git(lua_State *L)
+{
+  luaL_newlib(L, git_funcs);
+  return 1;
+}
+
+bool RegisterGitModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.git", luaopen_git, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "git", luaopen_git, 1);
   lua_pop(runner.L, 1);
   return true;
 }

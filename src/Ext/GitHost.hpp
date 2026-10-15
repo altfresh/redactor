@@ -5,6 +5,8 @@
 #include "Basics/Types.hpp"
 #include "Redactor/GitService.hpp"
 #include "UmkaRunner.hpp"
+
+struct LuaRunner;
 #include <functional>
 #include <optional>
 #include <set>
@@ -131,8 +133,10 @@ struct GitHost
   bool Available() const { return true; }
   // Declared in the manifest and not refused by the user.
   bool Permitted(const UmkaRunner &runner) const;
+  bool Permitted(const LuaRunner &runner) const;
   // False when the plugin hasn't declared the permission (nothing is queued).
   bool Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest request);
+  bool Submit(const RefCnt<LuaRunner> &runner, void *window, GitRequest request);
   void Answer(const std::string &plugin, bool granted);
   // The plugin was reloaded: answers still on their way are for the old script.
   void Reload(const std::string &plugin);
@@ -140,12 +144,14 @@ struct GitHost
   auto GrantOf(const std::string &plugin) const -> Grant;
 
   using Deliver = std::function<void(const RefCnt<UmkaRunner> &, const GitResult &)>;
-  void Pump(void *window, const Deliver &deliver);
+  using DeliverLua = std::function<void(const RefCnt<LuaRunner> &, const GitResult &)>;
+  void Pump(void *window, const Deliver &deliver, const DeliverLua &deliver_lua = {});
 
 private:
   struct Pending
   {
     WeakRef<UmkaRunner> runner;
+    WeakRef<LuaRunner> lua_runner;
     std::string plugin;
     U64 generation = 0;
     void *window = nullptr;

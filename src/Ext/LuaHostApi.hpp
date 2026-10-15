@@ -16,5 +16,6 @@ void SetShowModalFn(std::function<void(RedactorWindow *, DeclarativeWidget, Weak
 bool RegisterCommandsModule(LuaRunner &runner);
 bool RegisterEditorModule(LuaRunner &runner);
 bool RegisterUiModule(LuaRunner &runner);
+bool RegisterGitModule(LuaRunner &runner);
 
 } // namespace LuaHostApi
