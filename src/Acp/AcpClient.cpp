@@ -1187,6 +1187,20 @@ auto AcpClient::RemovePermissionRule(size_t index) -> void
   this->revision++;
 }
 
+auto AcpClient::UpdatePermissionRule(size_t index, AcpPermissionRule rule) -> void
+{
+  if (index >= this->permission_rules.size()) return;
+  for (size_t i = this->permission_rules.size(); i-- > 0;) {
+    if (i != index && this->permission_rules[i].kind == rule.kind && this->permission_rules[i].command == rule.command) {
+      this->permission_rules.erase(this->permission_rules.begin() + i);
+      if (i < index) index--;
+    }
+  }
+  this->permission_rules[index] = std::move(rule);
+  this->SavePermissionRules();
+  this->revision++;
+}
+
 auto AcpClient::RuleForRequest(const AcpPermissionRequest &request, bool allow) const
   -> std::optional<AcpPermissionRule>
 {
