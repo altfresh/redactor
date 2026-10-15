@@ -48,6 +48,8 @@ extern "C"
 const TSLanguage *tree_sitter_rust(void);
 extern "C"
 const TSLanguage *tree_sitter_go(void);
+extern "C"
+const TSLanguage *tree_sitter_diff(void);
 
 
 static bool _TS_EvalPredicates(const TSQuery *query, const TSQueryMatch &match, std::string_view data, std::string_view *fixed_language);
@@ -469,6 +471,7 @@ auto TreeSitter::Languages() -> const std::vector<LanguageInfo> &
     {Language::BASH,            "bash",            tree_sitter_bash,            "bash",            {".sh", ".bash"}},
     {Language::RUST,            "rust",            tree_sitter_rust,            "rust",            {".rs"}},
     {Language::GO,              "go",              tree_sitter_go,              "go",              {".go"}},
+    {Language::DIFF,            "diff",            tree_sitter_diff,            "diff",            {".patch"}}, // .diff files open in the built-in diff viewer
     {Language::MARKDOWN,        "markdown",        tree_sitter_markdown,        "markdown",        {".md", ".markdown"}},
     {Language::MARKDOWN_INLINE, "markdown-inline", tree_sitter_markdown_inline, "markdown-inline", {}},
   };

@@ -299,6 +299,7 @@ add_tree_sitter_grammar(tree-sitter-scss  ${CMAKE_SOURCE_DIR}/vendored/tree-sitt
 add_tree_sitter_grammar(tree-sitter-bash  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-bash/src)
 add_tree_sitter_grammar(tree-sitter-rust  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-rust/src)
 add_tree_sitter_grammar(tree-sitter-go    ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-go/src)
+add_tree_sitter_grammar(tree-sitter-diff  ${CMAKE_SOURCE_DIR}/vendored/tree-sitter-diff/src)
 
 # Every grammar the app links.
 set(TREE_SITTER_GRAMMARS
@@ -317,7 +318,8 @@ set(TREE_SITTER_GRAMMARS
   tree-sitter-scss
   tree-sitter-bash
   tree-sitter-rust
-  tree-sitter-go)
+  tree-sitter-go
+  tree-sitter-diff)
 
 add_library(toml STATIC
   vendored/toml-c/toml.c)

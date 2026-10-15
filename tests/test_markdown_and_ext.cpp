@@ -1104,6 +1104,36 @@ void test_treesitter_bash_rust_go()
 
 REGISTER_TEST(test_treesitter_bash_rust_go);
 
+void test_treesitter_diff()
+{
+  // Added and removed lines get their own colors, the hunk header isn't either of them.
+  HighlightScopes hl;
+  hl.Register("ui.text", {0x111111FF});
+  hl.Register("editor.scope.diff.plus", {0x222222FF});
+  hl.Register("editor.scope.diff.minus", {0x333333FF});
+  hl.Register("editor.scope.diff.delta", {0x444444FF});
+  TreeSitter ts(TreeSitter::Language::DIFF);
+  assert(ts.query != nullptr);
+  Buffer buf;
+  buf.Insert({0, 0},
+    "diff --git a/f.txt b/f.txt\n"
+    "--- a/f.txt\n"
+    "+++ b/f.txt\n"
+    "@@ -1,2 +1,2 @@\n"
+    " keep\n"
+    "-old line\n"
+    "+new line\n");
+  ts.Reparse(hl, buf);
+  assert(_ColorAt(ts, 5, 3) == Rgba(0x333333FF));
+  assert(_ColorAt(ts, 6, 3) == Rgba(0x222222FF));
+  assert(_ColorAt(ts, 4, 2) != Rgba(0x222222FF) && _ColorAt(ts, 4, 2) != Rgba(0x333333FF));
+
+  assert(TreeSitter::FindLanguageForFence("diff") == TreeSitter::Language::DIFF);
+  assert(TreeSitter::FindLanguageForFence("patch") == TreeSitter::Language::DIFF);
+}
+
+REGISTER_TEST(test_treesitter_diff);
+
 // A segment that runs past a newline (a markdown paragraph, a block comment) is split
 // per line; each piece must run forward, or the minimap, which skips empty and
 // reversed ranges, draws nothing for it.
