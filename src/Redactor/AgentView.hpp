@@ -49,6 +49,12 @@ struct AgentView
   // What happened when a restarted agent came back, shown above the transcript
   // until the next prompt. The replay replaces the transcript, so this says why.
   std::string recovery_note;
+  // Timestamped failures (errors, the agent exiting), oldest first. The
+  // transcript's notices are replaced by a restart; this isn't.
+  static constexpr size_t MAX_ERROR_LOG = 200;
+  std::vector<std::string> error_log;
+  // Moves the client's new failures into error_log.
+  void CollectErrors();
 
   // The tab's label: the first prompt, else the agent's name.
   std::string Title() const;
@@ -107,6 +113,8 @@ struct AgentView
   static constexpr int PICKER_CONFIG = -6;   // the agent's memory / settings / MCP files, to open in tabs
   static constexpr int PICKER_USAGE = -4;    // token and cost breakdown (not choices)
   static constexpr int PICKER_TEMPLATES = -7; // saved prompts (a pick fills the prompt); the last row saves it
+  static constexpr int PICKER_ERRORS = -8;   // what went wrong, kept across restarts; the last row clears it
+  static constexpr int PICKER_CONTEXT = -9;  // what the next prompt carries (not choices)
   // How many of them History shows; "Show more" adds a page (and has the
   // agent send its next page once the ones it sent run out).
   static constexpr size_t SESSIONS_PAGE = 30;

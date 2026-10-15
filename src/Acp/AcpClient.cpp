@@ -129,10 +129,12 @@ auto AcpClient::Update() -> void
     this->state = AcpState::FAILED;
     this->status = "Couldn't start `" + this->command + "`. Is it installed and on PATH? "
                    "Set agent_cmd in redactor.toml to use another agent.";
+    this->new_errors.push_back(this->status);
     this->revision++;
   } else if (this->rpc->HasExited()) {
     this->state = AcpState::EXITED;
     this->status = "The agent exited.";
+    this->new_errors.push_back(this->status);
     this->ClearPermissions();
     this->edit_overrides.clear(); // nothing applied them; don't write over the files later
     this->AddNotice(this->status);
@@ -165,6 +167,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     if (msg.error) {
       this->state = AcpState::FAILED;
       this->status = "The agent refused to start: " + _ErrorMessage(msg.error);
+      this->new_errors.push_back(this->status);
       this->revision++;
       return;
     }
@@ -208,6 +211,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
       if (_ErrorCode(msg.error) == ACP_AUTH_REQUIRED && !this->auth_hint.empty()) {
         this->status += ". " + this->auth_hint;
       }
+      this->new_errors.push_back(this->status);
       this->revision++;
       return;
     }
@@ -243,7 +247,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
       this->entries = std::move(this->before_load.entries);
       this->config_options = std::move(this->before_load.config_options);
       this->usage = std::move(this->before_load.usage);
-      this->AddNotice("Couldn't open that session: " + _ErrorMessage(msg.error));
+      this->AddError("Couldn't open that session: " + _ErrorMessage(msg.error));
     } else {
       this->ParseConfigOptions(msg.params);
     }
@@ -265,7 +269,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     // Edits the user changed but whose tool call never reported finishing.
     this->ApplyEditOverrides("");
     if (msg.error) {
-      this->AddNotice("Error: " + _ErrorMessage(msg.error));
+      this->AddError("Error: " + _ErrorMessage(msg.error));
       return;
     }
     if (cJSON *used = cJSON_GetObjectItemCaseSensitive(msg.params, "usage")) {
@@ -298,7 +302,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
           if (option.id == pending->option_id) option.value = pending->old_value;
         }
       }
-      this->AddNotice("Couldn't change the setting: " + _ErrorMessage(msg.error));
+      this->AddError("Couldn't change the setting: " + _ErrorMessage(msg.error));
     } else {
       // set_config_option answers with every option, as some depend on others
       // (a model's effort levels).
@@ -636,6 +640,12 @@ auto AcpClient::FindToolCall(const std::string &id) -> AcpToolCall *
     }
   }
   return nullptr;
+}
+
+auto AcpClient::AddError(std::string text) -> void
+{
+  this->new_errors.push_back(text);
+  this->AddNotice(std::move(text));
 }
 
 auto AcpClient::AddNotice(std::string text) -> void
