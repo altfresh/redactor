@@ -8,6 +8,9 @@
 #include "Ext/LuaRunner.hpp"
 #include "Ext/LuaHostApi.hpp"
 #include "Ext/Notify.hpp"
+extern "C" {
+#include "lua.h"
+}
 #include "Redactor/Config.hpp"
 #include "Basics/FS.hpp"
 #include "Redactor/CommandRegistry.hpp"
@@ -1950,3 +1953,63 @@ void test_plugin_command_registry_is_enabled()
 }
 REGISTER_TEST(test_plugin_command_registry_is_enabled);
 
+
+// A Lua plugin can have a sidebar panel: its render function builds the tree for
+// panel.setRoot, clicks and an input's Enter reach its onPanelEvent, and ui.setInputText
+// finds the panel's input from inside that call.
+void test_lua_plugin_sidebar_panel()
+{
+  auto manifest = ExtHost::ParseManifest(
+    "[plugin]\nname = \"p\"\nmain = \"main.lua\"\n"
+    "[[panels]]\nid = \"x\"\ntitle = \"X\"\nrender = \"renderIt\"\n");
+  assert(manifest.has_value() && manifest->panels.size() == 1);
+
+  static const char *SCRIPT = R"(
+    local ui = require("redactor.ui")
+    local panel = require("redactor.panel")
+    events = {}
+    function renderIt(panelId)
+      local root = ui.newColumn()
+      ui.addChild(root, ui.newTextInput("msg", "placeholder", ""))
+      ui.addChild(root, ui.newButton("go", "Go"))
+      panel.setRoot(root)
+    end
+    function onPanelEvent(panelId, eventId)
+      events[#events + 1] = panelId .. ":" .. eventId .. ":" .. ui.getInputText("msg")
+      ui.setInputText("msg", "")
+    end
+  )";
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->plugin_name = "p";
+  assert(runner->Init("p"));
+  assert(runner->RegisterHostModules());
+  assert(runner->LoadScript("main.lua", SCRIPT));
+
+  ExtHost host;
+  host.RegisterPanels(*manifest, runner);
+  assert(host.panels.contains("p/x"));
+  auto &state = host.panels["p/x"];
+  assert(!state.runner && state.lua_runner);
+
+  host.PumpPanels(nullptr, "p/x");
+  assert(state.has_root);
+  assert(state.root.children.size() == 2);
+
+  // The user types, then clicks the button and presses Enter in the input.
+  state.ui_state.SetText("msg", "hello");
+  assert(state.root.children[1].on_click);
+  state.root.children[1].on_click("go", "Go");
+  state.ui_state.on_submit("msg");
+  host.PumpPanels(nullptr, "p/x");
+
+  lua_getglobal(runner->L, "events");
+  assert(lua_rawlen(runner->L, -1) == 2);
+  lua_rawgeti(runner->L, -1, 1);
+  assert(std::string(lua_tostring(runner->L, -1)) == "x:go:hello");
+  lua_pop(runner->L, 1);
+  lua_rawgeti(runner->L, -1, 2);
+  assert(std::string(lua_tostring(runner->L, -1)) == "x:submit:msg:");
+  lua_pop(runner->L, 2);
+  assert(state.ui_state.GetText("msg").empty());
+}
+REGISTER_TEST(test_lua_plugin_sidebar_panel);

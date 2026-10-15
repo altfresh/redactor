@@ -22,6 +22,9 @@ static std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<LuaRunner
 void SetActiveRunner(WeakRef<LuaRunner> runner)
 {
   g_active_lua_runner = std::move(runner);
+  // Lets ui.getInputText / setInputText find this plugin's panel inputs outside a panel call.
+  RefCnt<LuaRunner> active = g_active_lua_runner.Lock();
+  UmkaHostApi::SetActiveLuaPlugin(active ? active->plugin_name : "");
 }
 
 WeakRef<LuaRunner> GetActiveRunner()
@@ -1053,6 +1056,36 @@ static int luaopen_git(lua_State *L)
 {
   luaL_newlib(L, git_funcs);
   return 1;
+}
+
+// ==================== panel module ====================
+
+static int Lua_PanelSetRoot(lua_State *L)
+{
+  int handle = (int)luaL_checkinteger(L, 1);
+  lua_pushboolean(L, UmkaHostApi::SetPanelRoot(handle) ? 1 : 0);
+  return 1;
+}
+
+static const luaL_Reg panel_funcs[] = {
+  {"setRoot", Lua_PanelSetRoot},
+  {nullptr, nullptr}
+};
+
+static int luaopen_panel(lua_State *L)
+{
+  luaL_newlib(L, panel_funcs);
+  return 1;
+}
+
+bool RegisterPanelModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.panel", luaopen_panel, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "panel", luaopen_panel, 1);
+  lua_pop(runner.L, 1);
+  return true;
 }
 
 bool RegisterGitModule(LuaRunner &runner)

@@ -128,11 +128,52 @@ local ui = require("redactor.ui")
 function onResult(widgetId, label) ... end
 ```
 
-Text inputs are only usable in modals from Lua: sidebar panels, `onPanelEvent` and the Enter-to-submit event are not available to Lua plugins yet (see #345).
+Text inputs also work in sidebar panels (next section).
 
 ---
 
-## 6. `redactor.git` API
+## 6. Sidebar panels and `redactor.panel`
+
+A panel is a view in the sidebar's activity bar, with a button of its own. Declare one in the manifest, exactly as for Umka plugins:
+
+```toml
+[[panels]]
+id = "board"
+title = "Board"
+render = "renderBoard"
+```
+
+The `render` function (a global function, or one returned in the module table) runs each time the panel comes on screen, after each click on it, and after any plugin command runs. Only the panel on screen is rendered. It builds a widget tree with `redactor.ui` and hands the root to `redactor.panel`:
+
+```lua
+local ui = require("redactor.ui")
+local panel = require("redactor.panel")
+
+function renderBoard(panelId)
+  local root = ui.newColumn()
+  ui.addChild(root, ui.newTextInput("note", "Type a note (Enter to add)", ""))
+  ui.addChild(root, ui.newButton("clear", "Clear"))
+  panel.setRoot(root)   -- false if there is no panel being rendered
+end
+
+function onPanelEvent(panelId, eventId)
+  if eventId == "clear" then
+    -- the button with id "clear" was clicked
+  elseif eventId == "submit:note" then
+    local text = ui.getInputText("note")
+    ui.setInputText("note", "")
+  end
+end
+```
+
+- `panel.setRoot(handle) -> boolean` makes the widget the panel's root. A panel that never calls it shows nothing.
+- A click on a button calls `onPanelEvent(panelId, buttonId)`. Pressing Enter in a text input calls it with `"submit:" .. inputId`, so it can't be mistaken for a button with the same id.
+- `ui.getInputText(id)` and `ui.setInputText(id, value)` work inside `render`, `onPanelEvent`, and a `onGitResult` handler (they find the panel of the running plugin).
+- Events run after the frame, not inside the drawing code, so `onPanelEvent` can change the view safely.
+
+---
+
+## 7. `redactor.git` API
 
 The `redactor.git` module gives plugins the ability to query and control the Git repository of the current project asynchronously.
 
@@ -275,7 +316,7 @@ Convenience parsers are provided to transform raw tab-delimited Git payloads int
 
 ---
 
-## 7. Complete Example
+## 8. Complete Example
 
 ```lua
 local git = require("redactor.git")
