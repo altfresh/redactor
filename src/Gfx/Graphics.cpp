@@ -152,7 +152,10 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
     case GfxCmd::Type::TEXT:
       {
         TTF_Font *font = res->GetFont(command->resource_path);
-        assert(font != nullptr);
+        // GetFont() returns NULL for an id the pack doesn't have; skip the text like Render() does.
+        if (font == nullptr) {
+          break;
+        }
 
         TTF_Text *text = TTF_CreateText(TextEngine, font, command->text.data(), command->text.size());
         if (text) {
