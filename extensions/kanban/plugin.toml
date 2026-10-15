@@ -5,6 +5,7 @@ description = "A kanban board in the sidebar, saved in the project"
 author = "Community"
 main = "main.um"
 permissions = ["storage"]
+enabled = false
 
 [[commands]]
 id = "kanban.addCard"

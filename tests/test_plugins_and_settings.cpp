@@ -1860,3 +1860,93 @@ void test_lua_ui_module_input_text()
 }
 REGISTER_TEST(test_lua_ui_module_input_text);
 
+void test_plugin_manifest_enabled()
+{
+  auto manifest_default = ExtHost::ParseManifest("[plugin]\nname = \"def\"\n");
+  assert(manifest_default && manifest_default->enabled == true);
+
+  auto manifest_disabled = ExtHost::ParseManifest("[plugin]\nname = \"dis\"\nenabled = false\n");
+  assert(manifest_disabled && manifest_disabled->enabled == false);
+
+  auto manifest_enabled = ExtHost::ParseManifest("[plugin]\nname = \"en\"\nenabled = true\n");
+  assert(manifest_enabled && manifest_enabled->enabled == true);
+}
+REGISTER_TEST(test_plugin_manifest_enabled);
+
+void test_kanban_extension_disabled_by_default()
+{
+  std::string toml_path = "extensions/kanban/plugin.toml";
+  auto content = FS::ReadRawFileString(toml_path);
+  assert(content.has_value());
+  auto manifest = ExtHost::ParseManifest(*content);
+  assert(manifest.has_value());
+  assert(manifest->name == "kanban");
+  assert(manifest->enabled == false);
+
+  ExtHost host;
+  Ext ext{
+    .name = manifest->name,
+    .path = "extensions/kanban",
+    .is_enabled = manifest->enabled,
+    .manifest = *manifest,
+    .last_modified = {},
+  };
+  host.extensions.push_back(std::move(ext));
+
+  assert(!host.IsPluginEnabled("kanban"));
+  assert(host.IsPluginEnabled("other_plugin"));
+
+  bool executed = false;
+  host.RegisterScriptFunction("kanban.addCard", [&executed]() {
+    executed = true;
+    return true;
+  });
+  assert(!host.ExecuteCommand("kanban.addCard"));
+  assert(!executed);
+
+  host.extensions[0].is_enabled = true;
+  assert(host.IsPluginEnabled("kanban"));
+  assert(host.ExecuteCommand("kanban.addCard"));
+  assert(executed);
+}
+REGISTER_TEST(test_kanban_extension_disabled_by_default);
+
+void test_plugin_command_registry_is_enabled()
+{
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_disabled_plugin";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "test-dis");
+
+  std::ofstream(root / "test-dis" / "plugin.toml") <<
+    "[plugin]\nname = \"test-dis\"\nenabled = false\nmain = \"main.um\"\n"
+    "[[commands]]\nid = \"testdis.cmd\"\ntitle = \"Test Dis Cmd\"\n";
+  std::ofstream(root / "test-dis" / "main.um") << "fn testdis_cmd*(): bool { return true; }\n";
+
+  ExtHost host;
+  CommandRegistry registry;
+  host.LoadDirectoryWithRegistry(root.string(), &registry);
+
+  assert(host.extensions.size() == 1);
+  assert(host.extensions[0].is_enabled == false);
+  assert(!host.IsPluginEnabled("test-dis"));
+
+  CommandContext dummy_ctx{};
+  auto matches = registry.FindMatching("", dummy_ctx);
+  bool found = false;
+  for (const auto *cmd : matches) {
+    if (cmd->id == "testdis.cmd") found = true;
+  }
+  assert(!found);
+
+  host.extensions[0].is_enabled = true;
+  matches = registry.FindMatching("", dummy_ctx);
+  found = false;
+  for (const auto *cmd : matches) {
+    if (cmd->id == "testdis.cmd") found = true;
+  }
+  assert(found);
+
+  std::filesystem::remove_all(root);
+}
+REGISTER_TEST(test_plugin_command_registry_is_enabled);
+

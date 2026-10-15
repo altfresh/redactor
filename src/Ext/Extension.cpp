@@ -30,6 +30,7 @@ std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_con
   manifest.description = TomlString(ext_tab, "description").value_or(manifest.description);
   manifest.author = TomlString(ext_tab, "author").value_or(manifest.author);
   manifest.main_script = TomlString(ext_tab, "main").value_or(manifest.main_script);
+  manifest.enabled = TomlBool(ext_tab, "enabled").value_or(manifest.enabled);
 
   if (toml_array_t *perms = toml_table_array(ext_tab, "permissions")) {
     int count = toml_array_len(perms);
@@ -132,6 +133,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
     if (reg) {
       for (const auto &cmd : manifest->commands) {
         std::string cid = cmd.id;
+        std::string pname = manifest->name;
         reg->Register({
           .id = cmd.id,
           .title = cmd.title,
@@ -161,6 +163,9 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
             UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
             UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
             return ok;
+          },
+          .is_enabled = [this, pname](const CommandContext &) {
+            return this->IsPluginEnabled(pname);
           }
         });
       }
@@ -256,12 +261,20 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
     Ext ext{
       .name = manifest->name,
       .path = entry.path,
-      .is_enabled = true,
+      .is_enabled = manifest->enabled,
       .manifest = *manifest,
       .last_modified = script_mod_time
     };
     extensions.push_back(std::move(ext));
   }
+}
+
+bool ExtHost::IsPluginEnabled(const std::string &plugin_name) const
+{
+  for (const auto &ext : extensions) {
+    if (ext.name == plugin_name) return ext.is_enabled;
+  }
+  return true;
 }
 
 ExtHost::ExtHost()
@@ -350,7 +363,7 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
   // Clicks first: each may change what the panel shows.
   for (const UmkaHostApi::PanelEvent &event : UmkaHostApi::TakePanelEvents()) {
     auto it = panels.find(event.panel);
-    if (it == panels.end()) continue;
+    if (it == panels.end() || !IsPluginEnabled(it->second.plugin)) continue;
     PanelState &state = it->second;
     state.needs_render = true;
     RefCnt<UmkaRunner> runner = state.runner;
@@ -368,7 +381,7 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
   }
 
   for (auto &[key, state] : panels) {
-    if (key != shown || !state.needs_render || !state.runner) continue;
+    if (key != shown || !state.needs_render || !state.runner || !IsPluginEnabled(state.plugin)) continue;
     state.needs_render = false;
 
     UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
@@ -476,6 +489,18 @@ void ExtHost::PollForChanges()
 
 bool ExtHost::ExecuteCommand(const std::string &command_id)
 {
+  for (const auto &ext : extensions) {
+    for (const auto &cmd : ext.manifest.commands) {
+      if (cmd.id == command_id) {
+        if (!ext.is_enabled) {
+          Doctor::LogInfo("Plugin '%s' is deactivated; command '%s' ignored", ext.name.c_str(), command_id.c_str());
+          return false;
+        }
+        break;
+      }
+    }
+  }
+
   auto it = script_bindings.find(command_id);
   if (it != script_bindings.end() && it->second) {
     bool ok = it->second();
