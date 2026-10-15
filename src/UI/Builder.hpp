@@ -58,6 +58,7 @@ struct UiBuilderElement
   UiOverflow overflow_x;
   UiOverflow overflow_y;
   bool no_scrollbar; // scrolls without showing a scrollbar
+  bool ignore_content_size; // a proportional dimension takes only its share of the room, not its content's size on top of it
 
   Rgba color;
 
@@ -134,6 +135,7 @@ struct UiBuilder
   // A scrolling element that shows no scrollbar: a one-line text input
   // scrolled to its caret.
   auto HideScrollbar() -> void;
+  auto IgnoreContentSize() -> void;
   auto SetPointerCursor() -> void;
   auto InsertGap(F32 w, F32 h) -> void;
 

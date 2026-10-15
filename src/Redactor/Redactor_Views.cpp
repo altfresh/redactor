@@ -2416,6 +2416,7 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
       ui.SetPadding(window.context_menu.pos.x/window.scale, window.context_menu.pos.y/window.scale);
       {
         ContextMenu context_menu(ui);
+        window.context_menu.hash = context_menu.hash;
         switch (window.context_menu.zone) {
         case RedactorWindow::ContextZone::FILE_TREE: {
           bool is_root = (window.context_menu.target_path == GetProjectRoot(window));
@@ -3929,6 +3930,9 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
           // Fills the row; the editor (or view) column inside sizes itself
           // as a fraction of this, so an auto-sized wrapper collapses it to 0x0.
           ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+          // The view's own size (the home pane's wide button row) must not
+          // push the other pane of a split down to a sliver.
+          ui.IgnoreContentSize();
           int ei = node->editor_index;
           Editor *editor = window.app->editor_controller.GetEditorAt(ei);
           if (!editor || (editor->is_home)) {
@@ -3973,6 +3977,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
 
       ui.BeginRow();
         ui.SetDims(ui.DimProp(node->ratio), ui.DimProp(1.0f));
+        ui.IgnoreContentSize();
         PutDockNode(window, ui, node->first.get());
       ui.End();
 
@@ -3986,6 +3991,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
 
       ui.BeginRow();
         ui.SetDims(ui.DimProp(1.0f - node->ratio), ui.DimProp(1.0f));
+        ui.IgnoreContentSize();
         PutDockNode(window, ui, node->second.get());
       ui.End();
     ui.End();
@@ -3995,6 +4001,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
 
       ui.BeginColumn();
         ui.SetDims(ui.DimProp(1.0f), ui.DimProp(node->ratio));
+        ui.IgnoreContentSize();
         PutDockNode(window, ui, node->first.get());
       ui.End();
 
@@ -4008,6 +4015,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
 
       ui.BeginColumn();
         ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f - node->ratio));
+        ui.IgnoreContentSize();
         PutDockNode(window, ui, node->second.get());
       ui.End();
     ui.End();

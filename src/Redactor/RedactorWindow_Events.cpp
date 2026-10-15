@@ -590,6 +590,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT) {
     // Resolved against the zones registered last frame (RegisterContextZone).
     // If none contains the click, PutContextMenu shows no menu.
+    // A click on the open menu itself is not a click on what lies under it.
+    FocusElement *menu_fe = this->context_menu.open && this->context_menu.hash ? this->focus.Get(this->context_menu.hash) : nullptr;
+    SDL_FPoint click = {event.button.x, event.button.y};
+    if (menu_fe && SDL_PointInRectFloat(&click, &menu_fe->rect)) return SDL_APP_CONTINUE;
     this->context_menu = {};
     this->context_menu.open = true;
     this->context_menu.pos = Vector2f{event.button.x, event.button.y};

@@ -217,6 +217,12 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
     if (element->h.type == UiDimension::Type::PX) my_dimensions.y.content = Math::Max(my_dimensions.y.content, children.y);
   }
 
+  // See UiBuilder::IgnoreContentSize; `content` (above) still has the children.
+  if (element->ignore_content_size) {
+    if (element->w.type == UiDimension::Type::PROPORTION) my_dimensions.x.size = my_dimensions.x.min_size;
+    if (element->h.type == UiDimension::Type::PROPORTION) my_dimensions.y.size = my_dimensions.y.min_size;
+  }
+
   my_dimensions.x.size += element->padding_x * 2;
   my_dimensions.y.size += element->padding_y * 2;
 

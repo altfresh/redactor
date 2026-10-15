@@ -261,6 +261,7 @@ struct RedactorWindow
     uint64_t leaf_id = 0;           // TAB, EDITOR: the pane
     int tab_pos = -1;               // TAB: position in the pane's tab bar
     bool closing = false;           // left button released: close after this frame
+    U64 hash = 0;                   // the menu element (set by PutContextMenu): a right-click on the menu itself opens no new one
   } context_menu;
 
   struct FileOpsState {
