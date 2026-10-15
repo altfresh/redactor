@@ -116,13 +116,24 @@ bool GitHost::IsInsideRepo(std::string_view rel_path)
   return inside;
 }
 
-std::string GitHost::RepoFilePath(const UmkaRunner &runner, void *window, std::string_view rel_path) const
+// The path under the repository root, for a plugin that was allowed Git.
+static std::string _RepoFile(const GitHost &host, const std::string &plugin, void *window, std::string_view rel_path)
 {
-  if (!Permitted(runner) || GrantOf(runner.plugin_name) != Grant::GRANTED || !IsInsideRepo(rel_path)) return "";
-  if (!cwd_of || !detect_repo) return "";
-  auto root = detect_repo(cwd_of(window));
+  if (host.GrantOf(plugin) != GitHost::Grant::GRANTED || !GitHost::IsInsideRepo(rel_path)) return "";
+  if (!host.cwd_of || !host.detect_repo) return "";
+  auto root = host.detect_repo(host.cwd_of(window));
   if (!root) return "";
   return (std::filesystem::path(*root) / rel_path).string();
+}
+
+std::string GitHost::RepoFilePath(const UmkaRunner &runner, void *window, std::string_view rel_path) const
+{
+  return Permitted(runner) ? _RepoFile(*this, runner.plugin_name, window, rel_path) : "";
+}
+
+std::string GitHost::RepoFilePath(const LuaRunner &runner, void *window, std::string_view rel_path) const
+{
+  return Permitted(runner) ? _RepoFile(*this, runner.plugin_name, window, rel_path) : "";
 }
 
 bool GitHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest request)

@@ -997,6 +997,9 @@ void RequestOpenFile(const std::string &path) {
 void RequestNewBuffer(const std::string &content) {
   if (g_active_window && g_new_buffer_fn) g_new_buffer_fn(g_active_window, content);
 }
+void RequestOpenDiff(const std::string &title, const std::string &patch) {
+  if (g_active_window && g_open_diff_fn) g_open_diff_fn(g_active_window, title, patch);
+}
 double QueryZoom(const std::string &target) {
   return (g_active_window && g_get_zoom_fn) ? g_get_zoom_fn(g_active_window, target) : 1.0;
 }

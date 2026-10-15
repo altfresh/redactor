@@ -216,6 +216,14 @@ static int Lua_NewBuffer(lua_State *L)
   return 0;
 }
 
+static int Lua_OpenDiff(lua_State *L)
+{
+  const char *title = luaL_checkstring(L, 1);
+  const char *patch = luaL_checkstring(L, 2);
+  UmkaHostApi::RequestOpenDiff(title ? title : "", patch ? patch : "");
+  return 0;
+}
+
 static const luaL_Reg editor_funcs[] = {
   {"getText", Lua_GetText},
   {"getLineCount", Lua_GetLineCount},
@@ -229,6 +237,7 @@ static const luaL_Reg editor_funcs[] = {
   {"replaceSelection", Lua_ReplaceSelection},
   {"openFile", Lua_OpenFile},
   {"newBuffer", Lua_NewBuffer},
+  {"openDiff", Lua_OpenDiff},
   {nullptr, nullptr}
 };
 
@@ -598,6 +607,19 @@ static int Lua_GitDiscardFile(lua_State *L)
   req.path = path;
   bool ok = git && runner && git->Submit(runner, win, std::move(req));
   lua_pushboolean(L, ok);
+  return 1;
+}
+
+// Synchronous: opens a repository file in the editor now (no answer to wait for).
+static int Lua_GitOpenFile(lua_State *L)
+{
+  const char *rel = luaL_checkstring(L, 1);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  std::string path = (git && runner && win) ? git->RepoFilePath(*runner, win, rel ? rel : "") : "";
+  if (!path.empty()) UmkaHostApi::RequestOpenFile(path);
+  lua_pushboolean(L, path.empty() ? 0 : 1);
   return 1;
 }
 
@@ -1009,6 +1031,7 @@ static const luaL_Reg git_funcs[] = {
   {"unstageFile", Lua_GitUnstageFile},
   {"discardFile", Lua_GitDiscardFile},
   {"showCommit", Lua_GitShowCommit},
+  {"openFile", Lua_GitOpenFile},
   {"stageAll", Lua_GitStageAll},
   {"commit", Lua_GitCommit},
   {"switchBranch", Lua_GitSwitchBranch},
