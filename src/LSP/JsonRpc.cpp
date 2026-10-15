@@ -240,6 +240,49 @@ auto JsonRpcReadMessage(SDL_IOStream *stream, JsonRpcFraming framing, std::vecto
   return JsonRpcReadPacket(stream, hdr, data);
 }
 
+auto JsonRpcShared::PushStderr(std::string_view bytes) -> void
+{
+  std::lock_guard<std::mutex> lock(this->stderr_mux);
+  auto finish_line = [this]() {
+    while (!this->stderr_partial.empty() && this->stderr_partial.back() == '\r') {
+      this->stderr_partial.pop_back();
+    }
+    if (this->stderr_skipping) {
+      this->stderr_partial += "...";
+    }
+    if (!this->stderr_partial.empty()) {
+      if (this->stderr_lines.size() >= STDERR_MAX_LINES) {
+        this->stderr_lines.pop_front();
+        this->stderr_dropped++;
+      }
+      this->stderr_lines.push_back(std::move(this->stderr_partial));
+    }
+    this->stderr_partial.clear();
+    this->stderr_skipping = false;
+  };
+  for (char c : bytes) {
+    if (c == '\n') {
+      finish_line();
+    } else if (this->stderr_partial.size() < STDERR_MAX_LINE) {
+      this->stderr_partial += c;
+    } else {
+      this->stderr_skipping = true;
+    }
+  }
+}
+
+auto JsonRpcShared::TakeStderr(std::vector<std::string> &lines) -> UZ
+{
+  std::lock_guard<std::mutex> lock(this->stderr_mux);
+  for (std::string &line : this->stderr_lines) {
+    lines.push_back(std::move(line));
+  }
+  this->stderr_lines.clear();
+  UZ dropped = this->stderr_dropped;
+  this->stderr_dropped = 0;
+  return dropped;
+}
+
 #ifndef REDACTOR_WEB
 // Kills the process if it's still running and waits for it to exit (SDL_DestroyProcess
 // doesn't), so it isn't left a zombie until we quit, then frees it.
@@ -270,7 +313,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
     if (!rpc->cwd.empty()) {
       SDL_SetStringProperty(propid, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, rpc->cwd.c_str());
     }
-    // SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(propid, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
   }
@@ -302,6 +345,20 @@ static auto JsonRpcThreadHandler(void *data) -> int
     return 1;
   }
 
+  // Not fatal if missing: the process just runs without anyone reading its stderr.
+  SDL_IOStream *err_stream = (SDL_IOStream *)SDL_GetPointerProperty(
+    SDL_GetProcessProperties(proc), SDL_PROP_PROCESS_STDERR_POINTER, nullptr);
+  // Reads what's there on stderr, without waiting for more.
+  auto drain_stderr = [&]() {
+    if (!err_stream) return;
+    char chunk[4096];
+    for (;;) {
+      UZ n = SDL_ReadIO(err_stream, chunk, sizeof(chunk));
+      if (n == 0) break;
+      rpc->PushStderr({chunk, n});
+    }
+  };
+
   _RPCAt().Info("JsonRpc: starting");
 
   while(!rpc->should_stop) {
@@ -322,6 +379,8 @@ static auto JsonRpcThreadHandler(void *data) -> int
       }
     }
 
+    drain_stderr();
+
     std::vector<U8> packet_data;
     while (JsonRpcReadMessage(out_stream, rpc->framing, packet_data)) {
       rpc->msg_out.Send({packet_data.data(), packet_data.size()});
@@ -329,6 +388,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
 
     int exit_code = 0;
     if (!rpc->has_exited && SDL_WaitProcess(proc, false, &exit_code)) {
+      drain_stderr(); // its last words, before anyone is told it's gone
       rpc->has_exited = true;
       _RPCAt().Info("JsonRpc: process exited with code %d", exit_code);
     }

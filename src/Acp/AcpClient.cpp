@@ -115,7 +115,45 @@ AcpClient::~AcpClient()
   }
 }
 
+// The agent's stderr is mostly routine noise, so it only reaches the error log
+// (and turns the Log button red) next to a failure: the recent lines go in just
+// before the failures that are waiting in new_errors, or after the agent is gone.
+auto AcpClient::CollectStderr() -> void
+{
+  std::vector<std::string> lines;
+  UZ dropped = this->rpc->shared->TakeStderr(lines);
+  this->stderr_tail.insert(this->stderr_tail.end(), std::make_move_iterator(lines.begin()),
+                           std::make_move_iterator(lines.end()));
+  this->stderr_dropped += dropped;
+  while (this->stderr_tail.size() > STDERR_TAIL_LINES) {
+    this->stderr_tail.pop_front();
+    this->stderr_dropped++;
+  }
+
+  bool gone = this->state == AcpState::FAILED || this->state == AcpState::EXITED;
+  if (this->stderr_tail.empty() || (this->new_errors.empty() && !gone)) {
+    return;
+  }
+  std::vector<std::string> report;
+  if (this->stderr_dropped > 0) {
+    report.push_back("stderr: (" + std::to_string(this->stderr_dropped) + " earlier lines skipped)");
+  }
+  for (std::string &line : this->stderr_tail) {
+    report.push_back("stderr: " + std::move(line));
+  }
+  this->stderr_tail.clear();
+  this->stderr_dropped = 0;
+  this->new_errors.insert(this->new_errors.begin(), std::make_move_iterator(report.begin()),
+                          std::make_move_iterator(report.end()));
+}
+
 auto AcpClient::Update() -> void
+{
+  this->UpdateState();
+  this->CollectStderr();
+}
+
+auto AcpClient::UpdateState() -> void
 {
   JsonRpcMsg msg;
   while (this->rpc->Recv(msg)) {

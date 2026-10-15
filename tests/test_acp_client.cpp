@@ -929,6 +929,53 @@ void test_acp_client_error_log()
   assert(failing.new_errors.size() == 1 && failing.new_errors[0] == failing.status);
 }
 
+void test_acp_client_stderr()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  JsonRpcShared &shared = *client.rpc->shared;
+
+  // Lines are split across chunks, \r\n is trimmed, long lines are cut.
+  shared.PushStderr("warn: one\r\nwarn: tw");
+  shared.PushStderr("o\n\n");
+  shared.PushStderr(std::string(JsonRpcShared::STDERR_MAX_LINE + 500, 'x') + "\n");
+  std::vector<std::string> lines;
+  assert(shared.TakeStderr(lines) == 0);
+  assert(lines.size() == 3);
+  assert(lines[0] == "warn: one" && lines[1] == "warn: two");
+  assert(lines[2].size() == JsonRpcShared::STDERR_MAX_LINE + 3 && lines[2].ends_with("..."));
+
+  // Only the newest lines are kept.
+  for (UZ i = 0; i < JsonRpcShared::STDERR_MAX_LINES + 5; i++) {
+    shared.PushStderr("line " + std::to_string(i) + "\n");
+  }
+  lines.clear();
+  assert(shared.TakeStderr(lines) == 5);
+  assert(lines.size() == JsonRpcShared::STDERR_MAX_LINES && lines[0] == "line 5");
+
+  // Routine noise stays out of the error log...
+  shared.PushStderr("debug chatter\n");
+  client.Update();
+  assert(client.new_errors.empty());
+
+  // ...but comes along, marked and ahead of it, when something fails.
+  shared.PushStderr("Traceback: boom\n");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"No"}})");
+  assert(client.state == AcpState::FAILED);
+  assert(client.new_errors.size() == 3);
+  assert(client.new_errors[0] == "stderr: debug chatter");
+  assert(client.new_errors[1] == "stderr: Traceback: boom");
+  assert(client.new_errors[2] == client.status);
+
+  // Once the agent is gone, whatever it still said is reported on its own.
+  client.new_errors.clear();
+  shared.PushStderr("late words\n");
+  client.Update();
+  assert(client.new_errors.size() == 1 && client.new_errors[0] == "stderr: late words");
+}
+
+REGISTER_TEST(test_acp_client_stderr);
 REGISTER_TEST(test_acp_client_error_log);
 REGISTER_TEST(test_acp_client_usage);
 REGISTER_TEST(test_acp_client_session);

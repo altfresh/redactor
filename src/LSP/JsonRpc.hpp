@@ -8,6 +8,8 @@
 #include <atomic>
 #include <string>
 #include <algorithm>
+#include <deque>
+#include <mutex>
 
 struct JsonDocument
 {
@@ -87,6 +89,24 @@ struct JsonRpcShared
   MsgQue msg_out;
   std::vector<std::string> args; // Arguments for the process
   std::string cwd; // empty: inherit ours
+
+  // What the process wrote to stderr, split into lines. Filled by the I/O thread,
+  // bounded so a chatty process can't grow it: a line is cut at STDERR_MAX_LINE
+  // bytes and only the newest STDERR_MAX_LINES are kept (older ones are counted
+  // in stderr_dropped).
+  static constexpr UZ STDERR_MAX_LINE = 2000;
+  static constexpr UZ STDERR_MAX_LINES = 200;
+  std::mutex stderr_mux;
+  std::deque<std::string> stderr_lines;
+  UZ stderr_dropped = 0;
+  std::string stderr_partial; // the unfinished last line
+  bool stderr_skipping = false; // past STDERR_MAX_LINE in the current line
+
+  // Takes bytes as they arrive from the pipe; a line is complete at its '\n'.
+  auto PushStderr(std::string_view bytes) -> void;
+  // Moves the collected lines out (oldest first) and returns how many were dropped
+  // before them since the last call.
+  auto TakeStderr(std::vector<std::string> &lines) -> UZ;
 };
 
 struct JsonRpc
