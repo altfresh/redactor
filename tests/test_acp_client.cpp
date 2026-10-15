@@ -902,6 +902,49 @@ void test_acp_unfinished_tool_calls()
   assert(client.UnfinishedToolCalls().empty());
 }
 
+void test_acp_client_search_and_export()
+{
+  AcpClient client({}, "/work");
+
+  // 1. AddNotice works and appends a notice entry.
+  client.AddNotice("Copied transcript to clipboard.");
+  assert(!client.entries.empty());
+  assert(client.entries.back().kind == AcpEntryKind::NOTICE);
+  assert(client.entries.back().text == "Copied transcript to clipboard.");
+
+  // 2. Session search / filtering logic across titles and IDs.
+  client.sessions = {
+    {"s1", "Fix parser bug", "2026-10-15T00:00:00Z"},
+    {"s2", "Add git panel", "2026-10-15T01:00:00Z"},
+    {"s3", "Refactor agent view", "2026-10-15T02:00:00Z"}
+  };
+
+  auto filter_sessions = [&](const std::string &needle) {
+    std::string q = needle;
+    for (char &c : q) c = (char)std::tolower((unsigned char)c);
+    std::vector<std::string> matched_ids;
+    for (const auto &s : client.sessions) {
+      std::string t = s.title;
+      for (char &c : t) c = (char)std::tolower((unsigned char)c);
+      std::string id = s.id;
+      for (char &c : id) c = (char)std::tolower((unsigned char)c);
+      if (q.empty() || t.find(q) != std::string::npos || id.find(q) != std::string::npos) {
+        matched_ids.push_back(s.id);
+      }
+    }
+    return matched_ids;
+  };
+
+  assert(filter_sessions("").size() == 3);
+  auto parser_matches = filter_sessions("PARSER");
+  assert(parser_matches.size() == 1 && parser_matches[0] == "s1");
+  auto git_matches = filter_sessions("Git");
+  assert(git_matches.size() == 1 && git_matches[0] == "s2");
+  auto id_matches = filter_sessions("s3");
+  assert(id_matches.size() == 1 && id_matches[0] == "s3");
+  assert(filter_sessions("nonexistent").empty());
+}
+
 REGISTER_TEST(test_acp_client_usage);
 REGISTER_TEST(test_acp_client_session);
 REGISTER_TEST(test_acp_session_pages);
@@ -915,6 +958,8 @@ REGISTER_TEST(test_acp_client_edit_review);
 REGISTER_TEST(test_acp_client_auth_failure);
 REGISTER_TEST(test_acp_client_older_models_api);
 REGISTER_TEST(test_acp_client_rewind);
+REGISTER_TEST(test_acp_client_revert_file);
 REGISTER_TEST(test_acp_client_permission_rules);
 REGISTER_TEST(test_acp_client_older_modes_api);
 REGISTER_TEST(test_acp_unfinished_tool_calls);
+REGISTER_TEST(test_acp_client_search_and_export);

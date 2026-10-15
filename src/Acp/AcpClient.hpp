@@ -348,9 +348,9 @@ struct AcpClient
   auto FindToolCall(const std::string &id) -> AcpToolCall *;
 
   auto HandleMessage(JsonRpcMsg &msg) -> void;
+  auto AddNotice(std::string text) -> void;
 
 private:
-  auto AddNotice(std::string text) -> void;
   auto SnapshotToolPaths(const AcpToolCall &call) -> void;
   auto RulesPath() const -> std::string;
   auto LoadPermissionRules() -> void;

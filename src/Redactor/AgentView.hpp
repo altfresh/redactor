@@ -118,6 +118,7 @@ struct AgentView
   // Find in transcript: while open, only the entries containing the text show.
   bool find_open = false;
   TextInput find_input;
+  TextInput session_search;
 
   // Thoughts and tool output start collapsed; keyed by entry index.
   std::unordered_map<size_t, bool> expanded;
