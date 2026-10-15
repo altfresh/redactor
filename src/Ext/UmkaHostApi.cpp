@@ -149,6 +149,7 @@ std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<UmkaRunner>, std
 std::function<void(RedactorWindow *)> g_close_modal_fn;
 std::function<void(RedactorWindow *, std::string)> g_open_file_fn;
 std::function<void(RedactorWindow *, std::string)> g_new_buffer_fn;
+std::function<void(RedactorWindow *, std::string, std::string)> g_open_diff_fn;
 WeakRef<UmkaRunner> g_active_runner;
 
 bool ValidHandle(int h) { return h >= 0 && h < (int)g_widget_arena.size(); }
@@ -766,6 +767,13 @@ void Umka_NewBuffer(UmkaStackSlot *params, UmkaStackSlot */*result*/)
   }
 }
 
+void Umka_OpenDiff(UmkaStackSlot *params, UmkaStackSlot */*result*/)
+{
+  if (g_active_window && g_open_diff_fn) {
+    g_open_diff_fn(g_active_window, ParamStr(params, 0), ParamStr(params, 1));
+  }
+}
+
 bool RegisterEditorModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("editor.um",
@@ -780,7 +788,8 @@ bool RegisterEditorModule(UmkaRunner &runner)
     "fn remove*(fromLine: int, fromCol: int, toLine: int, toCol: int): bool\n"
     "fn replaceSelection*(text: str): bool\n"
     "fn openFile*(path: str)\n"
-    "fn newBuffer*(content: str)\n");
+    "fn newBuffer*(content: str)\n"
+    "fn openDiff*(title: str, patch: str)\n");
 
   ok = runner.AddFunc("getText", &Umka_GetText) && ok;
   ok = runner.AddFunc("getLineCount", &Umka_GetLineCount) && ok;
@@ -794,6 +803,7 @@ bool RegisterEditorModule(UmkaRunner &runner)
   ok = runner.AddFunc("replaceSelection", &Umka_ReplaceSelection) && ok;
   ok = runner.AddFunc("openFile", &Umka_OpenFile) && ok;
   ok = runner.AddFunc("newBuffer", &Umka_NewBuffer) && ok;
+  ok = runner.AddFunc("openDiff", &Umka_OpenDiff) && ok;
   return ok;
 }
 
@@ -1033,6 +1043,10 @@ void SetPanelTextAccessors(
 ) {
   g_get_panel_text = std::move(get_text);
   g_set_panel_text = std::move(set_text);
+}
+
+void SetOpenDiffFn(std::function<void(RedactorWindow *, std::string, std::string)> fn) {
+  g_open_diff_fn = std::move(fn);
 }
 
 void SetModalTextAccessors(

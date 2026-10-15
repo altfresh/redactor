@@ -115,6 +115,18 @@ void OpenDiffEditor(RedactorWindow &window, Buffer buf,
   EnsureEditorInTabs(window, (int)window.app->editor_controller.editors.size() - 1);
 }
 
+void OpenDiffFromText(RedactorWindow &window, const std::string &diff, const std::string &name)
+{
+  try {
+    auto parsed = DiffParse(diff);
+    auto [buf, ds] = DiffVisualize(parsed);
+    OpenDiffEditor(window, std::move(buf), std::move(ds), name, false);
+  } catch (...) {
+    auto [buf, ds] = DiffVisualizeRaw(diff);
+    OpenDiffEditor(window, std::move(buf), std::move(ds), name, false);
+  }
+}
+
 void OpenFile(RedactorWindow &window, std::string_view file)
 {
   window.open_file_que.Send({(U8*)file.data(), file.size()});

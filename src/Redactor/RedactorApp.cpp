@@ -169,6 +169,9 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->ext_host.set_zoom_fn = [](RedactorWindow *w, std::string target, double factor) -> bool {
     return w ? w->SetTargetZoom(target, (F32)factor) : false;
   };
+  UmkaHostApi::SetOpenDiffFn([](RedactorWindow *w, std::string title, std::string patch) {
+    if (w) OpenDiffFromText(*w, patch, title);
+  });
   UmkaHostApi::SetModalTextAccessors(
     [](RedactorWindow *w, const std::string &id) -> std::string {
       return w ? w->plugin_modal.ui_state.GetText(id) : "";
