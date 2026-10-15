@@ -346,6 +346,8 @@ fn getDiff*(reqId: int, path: str, staged: bool): bool
 fn stageFile*(reqId: int, path: str): bool
 fn unstageFile*(reqId: int, path: str): bool
 fn stageAll*(reqId: int): bool
+fn discardFile*(reqId: int, path: str): bool   // throws the file's changes away; path must be inside the repo
+fn showCommit*(reqId: int, hash: str): bool    // answered as "diff"
 fn commit*(reqId: int, message: str): bool
 
 // Branch and stash operations
@@ -375,7 +377,8 @@ fn onGitResult*(kind: str, reqId: int, payload: str) { ... }
 | `"branches"`      | Line 1: `current<TAB>current_branch`. Subsequent lines: `branch<TAB>name` |
 | `"commits"`       | One line per commit: `hash<TAB>short_hash<TAB>author<TAB>date<TAB>summary` |
 | `"stashes"`       | One line per stash: `stash@{index}<TAB>date<TAB>message` |
-| `"diff"`          | Raw unified diff text |
+| `"diff"`          | Raw unified diff text (also the answer to `showCommit`) |
+| `"discard"`       | `"ok"` on success |
 | `"stage"`         | `"ok"` on success |
 | `"unstage"`       | `"ok"` on success |
 | `"stage_all"`     | `"ok"` on success |

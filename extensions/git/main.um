@@ -20,6 +20,7 @@ var (
   stagedStates: []str
   unstagedPaths: []str
   unstagedStates: []str
+  conflictPaths: []str
   branches: []str
   commits: []str
   stashes: []str
@@ -28,6 +29,7 @@ var (
   reqSeq: int = 100
   loaded: bool = false
   unstagePending: int = 0
+  discardArmed: str = ""
 )
 
 fn nextReq(): int {
@@ -135,7 +137,7 @@ fn stashPop*() {
 fn onGitResult*(kind: str, reqId: int, payload: str) {
   if kind == "status" {
     lines := splitBy(payload, newline)
-    var newStagedP, newStagedS, newUnstagedP, newUnstagedS: []str
+    var newStagedP, newStagedS, newUnstagedP, newUnstagedS, newConflicts: []str
     for i := 0; i < len(lines); i++ {
       line := lines[i]
       if line == "" {
@@ -153,7 +155,9 @@ fn onGitResult*(kind: str, reqId: int, payload: str) {
         isStaged := parts[1]
         state := parts[2]
         path := parts[3]
-        if isStaged == "1" {
+        if state == "conflicted" {
+          newConflicts = append(newConflicts, path)
+        } else if isStaged == "1" {
           newStagedP = append(newStagedP, path)
           newStagedS = append(newStagedS, state)
         } else {
@@ -166,6 +170,8 @@ fn onGitResult*(kind: str, reqId: int, payload: str) {
     stagedStates = newStagedS
     unstagedPaths = newUnstagedP
     unstagedStates = newUnstagedS
+    conflictPaths = newConflicts
+    discardArmed = ""
     statusMessage = ""
   } else if kind == "branches" {
     lines := splitBy(payload, newline)
@@ -211,7 +217,7 @@ fn onGitResult*(kind: str, reqId: int, payload: str) {
     if unstagePending == 0 {
       refresh()
     }
-  } else if kind == "stage" || kind == "unstage" || kind == "stage_all" {
+  } else if kind == "stage" || kind == "unstage" || kind == "stage_all" || kind == "discard" {
     refresh()
   } else if kind == "commit" {
     ui::setInputText("commit_msg", "")
@@ -271,6 +277,17 @@ fn onPanelEvent*(panel: str, id: str) {
     stashPop()
   } else if startsWith(id, "stage:") {
     git::stageFile(nextReq(), slice(id, 6))
+  } else if startsWith(id, "discard:") {
+    path := slice(id, 8)
+    if discardArmed == path {
+      statusMessage = "Discarding..."
+      discardArmed = ""
+      git::discardFile(nextReq(), path)
+    } else {
+      discardArmed = path
+    }
+  } else if startsWith(id, "show:") {
+    git::showCommit(nextReq(), slice(id, 5))
   } else if startsWith(id, "unstage:") {
     git::unstageFile(nextReq(), slice(id, 8))
   } else if startsWith(id, "diff_s:") {
@@ -298,6 +315,18 @@ fn renderStatusView(root: int) {
 
   ui::addChild(root, ui::newGap(0.0, 8.0))
 
+  // Merge conflicts first: nothing else can be committed until they are resolved
+  if len(conflictPaths) > 0 {
+    addLine(root, sprintf("MERGE CONFLICTS (%d) - resolve in the editor, then stage", len(conflictPaths)))
+    for i := 0; i < len(conflictPaths); i++ {
+      row := ui::newRow()
+      ui::addChild(row, ui::newButton("diff_u:" + conflictPaths[i], conflictPaths[i] + " [conflicted]"))
+      ui::addChild(row, ui::newButton("stage:" + conflictPaths[i], "+"))
+      ui::addChild(root, row)
+    }
+    ui::addChild(root, ui::newGap(0.0, 8.0))
+  }
+
   // Staged files section
   stagedCount := len(stagedPaths)
   addLine(root, sprintf("STAGED CHANGES (%d)", stagedCount))
@@ -321,10 +350,15 @@ fn renderStatusView(root: int) {
     state := unstagedStates[i]
     ui::addChild(row, ui::newButton("diff_u:" + path, path + " [" + state + "]"))
     ui::addChild(row, ui::newButton("stage:" + path, "+"))
+    if discardArmed == path {
+      ui::addChild(row, ui::newButton("discard:" + path, "Discard? click again"))
+    } else {
+      ui::addChild(row, ui::newButton("discard:" + path, "✕"))
+    }
     ui::addChild(root, row)
   }
 
-  if stagedCount == 0 && unstagedCount == 0 && statusMessage == "" {
+  if stagedCount == 0 && unstagedCount == 0 && len(conflictPaths) == 0 && statusMessage == "" {
     addLine(root, "Working tree clean.")
   }
 }
@@ -357,7 +391,9 @@ fn renderCommitsView(root: int) {
       shortSha := parts[1]
       author := parts[2]
       summary := parts[4]
-      addLine(root, shortSha + " " + summary + " (" + author + ")")
+      row := ui::newRow()
+      ui::addChild(row, ui::newButton("show:" + parts[0], shortSha + " " + summary + " (" + author + ")"))
+      ui::addChild(root, row)
     }
   }
 }

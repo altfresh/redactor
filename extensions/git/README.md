@@ -1,7 +1,8 @@
 # Git (Source Control)
 
 A Source Control panel for the project's Git repository: changed files with
-stage/unstage and diff, commit, branches (switch, create), recent history,
+stage/unstage, discard (click ✕ twice) and diff, merge conflicts listed
+separately, commit, branches (switch, create), recent history (click a commit to see it),
 stashes, and fetch/pull/push.
 
 It ships with Redactor, so it is trusted to use `git.um` without a consent

@@ -308,6 +308,38 @@ void test_git_host_trusted_plugin_skips_consent()
 }
 REGISTER_TEST(test_git_host_trusted_plugin_skips_consent);
 
+void test_git_host_discard_and_show_commit()
+{
+  GitFixture fix;
+  fix.host.trusted_plugins.insert("git-plugin");
+  std::vector<std::string> discarded;
+  fix.host.discard_file = [&](std::string_view, std::string_view p) { discarded.emplace_back(p); return true; };
+  fix.host.get_commit_diff = [](std::string_view, std::string_view h) { return "commit " + std::string(h); };
+  auto runner = fix.MakeRunner("git-plugin", {"git"}, R"(
+import (
+  "editor.um"
+  "git.um"
+)
+fn go*(path: str) { git::discardFile(1, path) }
+fn show*(hash: str) { git::showCommit(2, hash) }
+fn onGitResult*(kind: str, reqId: int, payload: str) { editor::newBuffer(sprintf("%s|%d|%s", kind, reqId, payload)) }
+)");
+
+  fix.Enter(runner, &fix.window_a);
+  assert(runner->CallEntryWithStrArgs("go", {"src/a.cpp"}));
+  assert(runner->CallEntryWithStrArgs("go", {"../outside"}));
+  assert(runner->CallEntryWithStrArgs("go", {"/etc/passwd"}));
+  assert(runner->CallEntryWithStrArgs("show", {"abc123"}));
+  fix.Leave();
+  assert(fix.Pump(&fix.window_a) == 4);
+  assert(discarded == std::vector<std::string>{"src/a.cpp"}); // paths outside the repo never reach git
+  assert(fix.buffers[fix.buffers.size() - 4] == "discard|1|ok");
+  assert(fix.buffers[fix.buffers.size() - 3].rfind("error|1|", 0) == 0);
+  assert(fix.buffers[fix.buffers.size() - 2].rfind("error|1|", 0) == 0);
+  assert(fix.buffers.back() == "diff|2|commit abc123");
+}
+REGISTER_TEST(test_git_host_discard_and_show_commit);
+
 void test_git_host_granted_and_all_operations()
 {
   GitFixture fix;
