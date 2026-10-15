@@ -588,14 +588,20 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT) {
-    // The text area is found by position here; file tree rows and tabs match
-    // target_hash while the UI is built (PutFileTree, PutPaneTabBar). If
-    // nothing claims the click, PutContextMenu shows no menu.
+    // Resolved against the zones registered last frame (RegisterContextZone).
+    // If none contains the click, PutContextMenu shows no menu.
     this->context_menu = {};
     this->context_menu.open = true;
     this->context_menu.pos = Vector2f{event.button.x, event.button.y};
-    this->context_menu.target_hash = this->focus.GetImmediateHoverHash({event.button.x, event.button.y});
-    TargetEditorAt(*this, event.button.x, event.button.y);
+    if (const ContextZoneEntry *z = this->FindContextZone(this->context_menu.pos)) {
+      this->context_menu.zone = z->zone;
+      this->context_menu.target_path = z->target_path;
+      this->context_menu.leaf_id = z->leaf_id;
+      this->context_menu.tab_pos = z->tab_pos;
+      // Moving the cursor / table selection has to happen with this press,
+      // before the editors see it, so it is not deferred to the build.
+      if (z->zone == ContextZone::EDITOR) TargetEditorAt(*this, z->leaf_id, event.button.x, event.button.y);
+    }
   }
 
   // Double-clicking empty titlebar space toggles fullscreen, matching the

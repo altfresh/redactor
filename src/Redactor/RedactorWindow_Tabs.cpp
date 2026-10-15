@@ -497,36 +497,27 @@ void MoveFileTreeItem(RedactorWindow &window, const std::string &src, const std:
   window.app->FilesChanged();
 }
 
-// A right-click in a pane's text area: that pane becomes the active one, and
-// the cursor moves to the click unless it landed inside the selection, so
-// Copy still copies the selection and the line actions apply to the clicked
-// line.
-void TargetEditorAt(RedactorWindow &window, F32 x, F32 y)
+// A right-click in a pane's text area (the EDITOR zone): that pane becomes the
+// active one, and the cursor moves to the click unless it landed inside the
+// selection, so Copy still copies the selection and the line actions apply to
+// the clicked line.
+void TargetEditorAt(RedactorWindow &window, uint64_t leaf_id, F32 x, F32 y)
 {
-  SDL_FPoint p = {x, y};
-  for (DockNode *leaf : window.dock.GetAllLeaves()) {
-    Editor *ed = window.app->editor_controller.GetEditorAt(leaf->editor_index);
-    if (!ed || ed->IsSpecialTab()) continue;
-    if (!SDL_PointInRectFloat(&p, &ed->rect)) continue;
-    if (ed->table_view) {
-      // The window keeps this press from the editors while the menu is open, so
-      // the table selects what was clicked here; its text cursor stays.
-      ed->table_view->SelectForMenu(*ed, {x, y});
-      window.dock.active_leaf_id = leaf->id;
-      window.context_menu.zone = RedactorWindow::ContextZone::EDITOR;
-      window.context_menu.leaf_id = leaf->id;
-      return;
-    }
-
-    window.dock.active_leaf_id = leaf->id;
-    BufferCurs at = ed->CursorAt(window.res.pack, x, y);
-    BufferCurs lo = std::min(ed->cursor_a, ed->cursor_b), hi = std::max(ed->cursor_a, ed->cursor_b);
-    if (!ed->extra_cursors.empty() || at < lo || at > hi) {
-      ed->extra_cursors.clear();
-      ed->cursor_a = ed->cursor_b = at;
-    }
-    window.context_menu.zone = RedactorWindow::ContextZone::EDITOR;
-    window.context_menu.leaf_id = leaf->id;
+  DockNode *leaf = window.dock.FindNode(leaf_id);
+  if (!leaf) return;
+  Editor *ed = window.app->editor_controller.GetEditorAt(leaf->editor_index);
+  if (!ed || ed->IsSpecialTab()) return;
+  window.dock.active_leaf_id = leaf->id;
+  if (ed->table_view) {
+    // The window keeps this press from the editors while the menu is open, so
+    // the table selects what was clicked here; its text cursor stays.
+    ed->table_view->SelectForMenu(*ed, {x, y});
     return;
+  }
+  BufferCurs at = ed->CursorAt(window.res.pack, x, y);
+  BufferCurs lo = std::min(ed->cursor_a, ed->cursor_b), hi = std::max(ed->cursor_a, ed->cursor_b);
+  if (!ed->extra_cursors.empty() || at < lo || at > hi) {
+    ed->extra_cursors.clear();
+    ed->cursor_a = ed->cursor_b = at;
   }
 }

@@ -314,6 +314,10 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         window.file_tree_drag.shown_target = std::move(window.file_tree_drag.drop_target);
         window.file_tree_drag.drop_target.clear();
         window.file_tree_drag.over_row = false;
+        // Empty space in the tree is the root's menu (Create File, Paste);
+        // registered before the rows, which sit on top of it.
+        window.RegisterContextZone({.zone = RedactorWindow::ContextZone::FILE_TREE, .hash = ui.current->hash,
+                                    .target_path = window.file_tree->GetRoot()->path.string()});
         PutFileTree(window, ui, *window.file_tree, *window.file_tree->GetRoot());
         // Empty space below the rows is the project root: how things get
         // moved out of folders without hunting for the root row.
@@ -323,15 +327,6 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           std::string root = window.file_tree->GetRoot()->path.string();
           if (fe && SDL_PointInRectFloat(&mp, &fe->rect) && FileTree::CanMove(window.file_tree_drag.drag_path, root)) {
             window.file_tree_drag.drop_target = root;
-          }
-        }
-        // Same for a right-click there: the root's menu (Create File, Paste).
-        if (window.context_menu.open && window.context_menu.zone == RedactorWindow::ContextZone::NONE) {
-          FocusElement *fe = window.focus.Get(ui.current->hash);
-          SDL_FPoint cp = {window.context_menu.pos.x, window.context_menu.pos.y};
-          if (fe && SDL_PointInRectFloat(&cp, &fe->rect)) {
-            window.context_menu.zone = RedactorWindow::ContextZone::FILE_TREE;
-            window.context_menu.target_path = window.file_tree->GetRoot()->path.string();
           }
         }
       ui.End();
@@ -3700,10 +3695,7 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
     ui.SetPadding(4.0f * ft_zoom, 1.5f * ft_zoom);
     ui.SetAlign(0.0f, 0.5f);
 
-    if (window.context_menu.open && window.context_menu.target_hash == ui.current->hash) {
-      window.context_menu.zone = RedactorWindow::ContextZone::FILE_TREE;
-      window.context_menu.target_path = path;
-    }
+    window.RegisterContextZone({.zone = RedactorWindow::ContextZone::FILE_TREE, .hash = ui.current->hash, .exact = true, .target_path = path});
 
     if (is_drop_target) {
       ui.SetColor(0x2B4E7EFF); // Drop target highlight
@@ -3869,12 +3861,8 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
       bool is_selected = (editor_index == active_editor_index);
       auto action = tab_view.Put(title, is_selected, icon_info.icon_id, icon_info.color);
 
-      if (window.context_menu.open && window.context_menu.zone == RedactorWindow::ContextZone::NONE &&
-          window.context_menu.target_hash == tab_view.last_hash) {
-        window.context_menu.zone = RedactorWindow::ContextZone::TAB;
-        window.context_menu.leaf_id = leaf->id;
-        window.context_menu.tab_pos = tab_pos;
-      }
+      window.RegisterContextZone({.zone = RedactorWindow::ContextZone::TAB, .hash = tab_view.last_hash, .exact = true,
+                                  .leaf_id = leaf->id, .tab_pos = tab_pos});
 
       // Record drop zone for drag reordering
       FocusElement *fe = window.focus.Get(tab_view.last_hash);
