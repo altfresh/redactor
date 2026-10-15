@@ -902,6 +902,34 @@ void test_acp_unfinished_tool_calls()
   assert(client.UnfinishedToolCalls().empty());
 }
 
+void test_acp_client_error_log()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+  assert(client.new_errors.empty());
+
+  // A failed prompt is a notice in the transcript and a line in the log.
+  assert(client.SendPrompt("hi"));
+  sent = _AcpDrainSent(client);
+  int prompt_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(prompt_id) + R"(,"error":{"code":-32000,"message":"Overloaded"}})");
+  assert(client.new_errors.size() == 1);
+  assert(client.new_errors[0].find("Overloaded") != std::string::npos);
+
+  // A session that can't open is a failure too.
+  AcpClient failing({}, "/work");
+  _AcpFree(sent = _AcpDrainSent(failing));
+  _AcpFeed(failing, R"({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"No"}})");
+  assert(failing.state == AcpState::FAILED);
+  assert(failing.new_errors.size() == 1 && failing.new_errors[0] == failing.status);
+}
+
+REGISTER_TEST(test_acp_client_error_log);
 REGISTER_TEST(test_acp_client_usage);
 REGISTER_TEST(test_acp_client_session);
 REGISTER_TEST(test_acp_session_pages);

@@ -286,6 +286,10 @@ struct AcpClient
   };
   std::vector<PendingChange> pending_changes;
 
+  // Failures since the view last took them (the view keeps the log: the
+  // transcript is replaced when a session loads or the agent restarts).
+  std::vector<std::string> new_errors;
+
   // Bumped on every change, so the view can follow new output.
   U64 revision = 0;
 
@@ -351,6 +355,7 @@ struct AcpClient
 
 private:
   auto AddNotice(std::string text) -> void;
+  auto AddError(std::string text) -> void; // a notice that is also recorded in new_errors
   auto SnapshotToolPaths(const AcpToolCall &call) -> void;
   auto RulesPath() const -> std::string;
   auto LoadPermissionRules() -> void;
