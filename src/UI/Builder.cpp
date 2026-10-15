@@ -225,6 +225,12 @@ auto UiBuilder::SetOverflow(UiOverflow x, UiOverflow y) -> void
   current->overflow_y = y;
 }
 
+auto UiBuilder::IgnoreContentSize() -> void
+{
+  assert(current != nullptr);
+  current->ignore_content_size = true;
+}
+
 auto UiBuilder::KeepScroll() -> void
 {
   assert(current != nullptr);
