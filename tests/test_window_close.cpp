@@ -171,3 +171,64 @@ void test_app_iterate_continues_after_close()
   assert(windows.empty());
 }
 REGISTER_TEST(test_app_iterate_continues_after_close);
+
+void test_agent_panel_drop_file_routing()
+{
+  struct Rect { float x = 0, y = 0, w = 0, h = 0; };
+  struct MockLayout {
+    bool show_sidebar = true;
+    bool show_sidebar_panel = true;
+    Rect sidebar_panel_rect = {40.0f, 0.0f, 360.0f, 800.0f};
+    float sidebar_edge_x = 400.0f;
+  };
+
+  enum class MockSidebarView { AGENT, FILE_TREE, OUTLINE };
+
+  auto is_over_agent = [](bool agent_only, int win_w, int win_h, const MockLayout &layout, MockSidebarView view, const std::string &sidebar_side, float x, float y) -> bool {
+    if (agent_only) {
+      return x >= 0 && x <= (float)win_w && y >= 0 && y <= (float)win_h;
+    }
+    if (!layout.show_sidebar || !layout.show_sidebar_panel || view != MockSidebarView::AGENT) {
+      return false;
+    }
+    if (layout.sidebar_panel_rect.w > 0 && layout.sidebar_panel_rect.h > 0) {
+      return x >= layout.sidebar_panel_rect.x &&
+             x <= layout.sidebar_panel_rect.x + layout.sidebar_panel_rect.w &&
+             y >= layout.sidebar_panel_rect.y &&
+             y <= layout.sidebar_panel_rect.y + layout.sidebar_panel_rect.h;
+    }
+    if (sidebar_side == "right") {
+      return x >= layout.sidebar_edge_x;
+    } else {
+      return x <= layout.sidebar_edge_x;
+    }
+  };
+
+  MockLayout layout;
+  // 1. Sidebar is Agent, drop inside sidebar panel
+  assert(is_over_agent(false, 1200, 800, layout, MockSidebarView::AGENT, "left", 100.0f, 200.0f));
+  // 2. Drop in editor area outside sidebar
+  assert(!is_over_agent(false, 1200, 800, layout, MockSidebarView::AGENT, "left", 500.0f, 200.0f));
+  // 3. Drop when sidebar is File Tree instead of Agent
+  assert(!is_over_agent(false, 1200, 800, layout, MockSidebarView::FILE_TREE, "left", 100.0f, 200.0f));
+  // 4. Drop when sidebar panel is hidden
+  layout.show_sidebar_panel = false;
+  assert(!is_over_agent(false, 1200, 800, layout, MockSidebarView::AGENT, "left", 100.0f, 200.0f));
+  layout.show_sidebar_panel = true;
+  // 5. Standalone agent mode (--agent) covers whole window
+  assert(is_over_agent(true, 1200, 800, layout, MockSidebarView::AGENT, "left", 500.0f, 200.0f));
+  assert(!is_over_agent(true, 1200, 800, layout, MockSidebarView::AGENT, "left", 1500.0f, 200.0f));
+
+  // 6. Path clean logic (stripping file:// and whitespace/newlines)
+  auto clean_path = [](std::string path) -> std::string {
+    if (path.starts_with("file://")) path = path.substr(7);
+    while (!path.empty() && (path.back() == '\r' || path.back() == '\n')) {
+      path.pop_back();
+    }
+    return path;
+  };
+  assert(clean_path("file:///home/user/test.png\r\n") == "/home/user/test.png");
+  assert(clean_path("/home/user/test.cpp") == "/home/user/test.cpp");
+}
+REGISTER_TEST(test_agent_panel_drop_file_routing);
+

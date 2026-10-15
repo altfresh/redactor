@@ -407,8 +407,35 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
+  if (event.type == SDL_EVENT_DROP_BEGIN) {
+    this->file_drop_in_progress = true;
+    this->file_drop_x = 0;
+    this->file_drop_y = 0;
+  }
+
+  if (event.type == SDL_EVENT_DROP_POSITION) {
+    this->file_drop_in_progress = true;
+    this->file_drop_x = event.drop.x;
+    this->file_drop_y = event.drop.y;
+  }
+
+  if (event.type == SDL_EVENT_DROP_COMPLETE) {
+    this->file_drop_in_progress = false;
+  }
+
   if (event.type == SDL_EVENT_DROP_FILE) {
+    this->file_drop_in_progress = false;
     if (event.drop.data) {
+      if (this->IsOverAgentPanel(event.drop.x, event.drop.y)) {
+#ifdef REDACTOR_WEB
+        std::string dropped = ImportDroppedFile(GetProjectRoot(*this), event.drop.data);
+        this->app->FilesChanged();
+        this->ActiveAgentView().AttachFile(*this->app, dropped);
+#else
+        this->ActiveAgentView().AttachFile(*this->app, event.drop.data);
+#endif
+        return SDL_APP_CONTINUE;
+      }
 #ifdef REDACTOR_WEB
       // SDL writes dropped files to a scratch dir in MEMFS, which isn't
       // persisted. Copy the file into the open project (the IndexedDB-backed

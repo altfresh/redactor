@@ -621,6 +621,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
     // The panel's edge that faces the editor, not the editor's: there's no editor on Home or with no file open.
     if (window.layout.show_sidebar_panel && obj->element->id == "sidebar_panel") {
       window.layout.sidebar_edge_x = window.app->config.sidebar_side == "right" ? obj->rect.x : obj->rect.x + obj->rect.w;
+      window.layout.sidebar_panel_rect = obj->rect;
     }
     if (window.minimap.show && obj->element->id.starts_with("minimap_")) {
       uint64_t leaf_id = 0;
@@ -1342,5 +1343,27 @@ bool RedactorWindow::ScrollbarAt(F32 x, F32 y)
     }
   }
   return false;
+}
+
+bool RedactorWindow::IsOverAgentPanel(F32 x, F32 y) const
+{
+  if (this->app->agent_only) {
+    auto [w, h] = this->GetOutputSize();
+    return x >= 0 && x <= (F32)w && y >= 0 && y <= (F32)h;
+  }
+  if (!this->layout.show_sidebar || !this->layout.show_sidebar_panel || this->sidebar_view != SidebarViewKind::AGENT) {
+    return false;
+  }
+  if (this->layout.sidebar_panel_rect.w > 0 && this->layout.sidebar_panel_rect.h > 0) {
+    return x >= this->layout.sidebar_panel_rect.x &&
+           x <= this->layout.sidebar_panel_rect.x + this->layout.sidebar_panel_rect.w &&
+           y >= this->layout.sidebar_panel_rect.y &&
+           y <= this->layout.sidebar_panel_rect.y + this->layout.sidebar_panel_rect.h;
+  }
+  if (this->app->config.sidebar_side == "right") {
+    return x >= this->layout.sidebar_edge_x;
+  } else {
+    return x <= this->layout.sidebar_edge_x;
+  }
 }
 

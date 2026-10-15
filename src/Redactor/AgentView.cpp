@@ -1051,13 +1051,26 @@ static AcpAttachment _AgentFileAttachment(RedactorApp &app, const std::string &p
   return attachment;
 }
 
+bool AgentView::AttachFile(RedactorApp &app, const std::string &path)
+{
+  std::string clean = path;
+  if (clean.starts_with("file://")) clean = clean.substr(7);
+  while (!clean.empty() && (clean.back() == '\r' || clean.back() == '\n')) {
+    clean.pop_back();
+  }
+  if (clean.empty()) return false;
+  std::error_code ec;
+  if (!std::filesystem::exists(clean, ec) || ec) return false;
+  _AgentAttach(*this, _AgentFileAttachment(app, clean));
+  return true;
+}
+
 bool AgentView::AddCurrentFile(RedactorWindow &window)
 {
   ClaudeSelectionInfo info = GetClaudeSelectionInfo(window);
   Editor *ed = window.GetEditor();
   if (!info.has_file || !ed || !ed->file_target.is_file) return false;
-  _AgentAttach(*this, _AgentFileAttachment(*window.app, info.file));
-  return true;
+  return this->AttachFile(*window.app, info.file);
 }
 
 bool AgentView::AddSelection(RedactorWindow &window)
@@ -2048,6 +2061,16 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 
   // What goes with the prompt: attached files and selections, and buttons to add them.
   ui.InsertGap(0, 6);
+  if (window.file_drop_in_progress && window.IsOverAgentPanel(window.file_drop_x, window.file_drop_y)) {
+    ui.BeginRow();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.SetPadding(8, 6);
+      ui.SetColor(0x2B4E7EFF);
+      ui.SetBorder(0x5B8ECFFF);
+      ui.MediaText("font.ui.bold", "Drop file or image here to attach", 0xFFFFFFFF);
+    ui.End();
+    ui.InsertGap(0, 4);
+  }
   // Thumbnails whose image is no longer attached (removed, or sent). Freed
   // here, before this frame draws any: freeing one this frame has drawn
   // already would leave the renderer an image that's gone.

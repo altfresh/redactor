@@ -147,15 +147,21 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
     // SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE is disabled — we handle
     // last-window termination ourselves via windows.empty() in iterate.
     app->quit = true;
-  } else if (event->type == SDL_EVENT_DROP_FILE) {
-    // Drop file - route to window with mouse focus
-    SDL_Window *focused = SDL_GetMouseFocus();
-    if (focused) {
-      SDL_WindowID id = SDL_GetWindowID(focused);
-      RedactorWindow *window = app->GetWindowByID(id);
-      if (window) {
-        return window->Event(*event);
+  } else if (event->type == SDL_EVENT_DROP_FILE ||
+             event->type == SDL_EVENT_DROP_POSITION ||
+             event->type == SDL_EVENT_DROP_BEGIN ||
+             event->type == SDL_EVENT_DROP_COMPLETE) {
+    // Drop file/position - route to window with mouse focus or drop windowID
+    SDL_WindowID id = event->drop.windowID;
+    RedactorWindow *window = id ? app->GetWindowByID(id) : nullptr;
+    if (!window) {
+      SDL_Window *focused = SDL_GetMouseFocus();
+      if (focused) {
+        window = app->GetWindowByID(SDL_GetWindowID(focused));
       }
+    }
+    if (window) {
+      return window->Event(*event);
     }
   } else if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
              event->type == SDL_EVENT_DID_ENTER_BACKGROUND) {

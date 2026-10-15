@@ -269,6 +269,7 @@ struct RedactorWindow
     bool dragging_dock_divider = false;
     uint64_t dock_drag_node_id = 0;
     F32 sidebar_edge_x = 0;
+    SDL_FRect sidebar_panel_rect = {};
     F32 terminal_edge_y = 0;
     F32 terminal_bottom_y = 0;
     F32 terminal_left_x = 0;
@@ -330,6 +331,11 @@ struct RedactorWindow
   // Drag-to-reorder for the terminal panel's tabs (see PutTerminalArea):
   // the tab held under the mouse button, -1 when none.
   int term_tab_drag = -1;
+
+  // OS file drag and drop state
+  bool file_drop_in_progress = false;
+  F32 file_drop_x = 0;
+  F32 file_drop_y = 0;
 
   struct GitState {
     GitRepoInfo info;
@@ -464,6 +470,8 @@ struct RedactorWindow
   // Whether a scrollbar (the UI's, an editor's, a table's or the terminal's)
   // is at (x, y), in pixels.
   bool ScrollbarAt(F32 x, F32 y);
+  // Whether a point (x, y) is over the visible Agent Panel
+  bool IsOverAgentPanel(F32 x, F32 y) const;
   void RefreshGitInfo(const std::string &repo_root, bool force = false, bool refresh_baselines = false);
   void AsyncGitFetch(const std::string &remote = "");
   void AsyncGitPull(const std::string &remote = "", const std::string &branch = "");

@@ -11,6 +11,7 @@
 #include <vector>
 
 struct Config;
+struct RedactorApp;
 struct RedactorWindow;
 struct UiBuilder;
 struct AcpClient;
@@ -65,6 +66,7 @@ struct AgentView
   // The active editor's file / selected lines. False if there's none.
   bool AddCurrentFile(RedactorWindow &window);
   bool AddSelection(RedactorWindow &window);
+  bool AttachFile(RedactorApp &app, const std::string &path);
 
   // Sent prompts, oldest first. Up on the prompt's first line steps back
   // through them, Down forward again to what was being typed.
