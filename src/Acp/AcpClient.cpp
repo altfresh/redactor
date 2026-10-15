@@ -7,6 +7,8 @@
 #include <cctype>
 #include <filesystem>
 #include "Basics/FS.hpp"
+#include "UsageHistory.hpp"
+#include <ctime>
 
 static Doctor::LogContext _ACPAt()
 {
@@ -317,6 +319,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
       this->usage.thought_tokens += _Count(used, "thoughtTokens");
       this->revision++;
     }
+    this->RecordUsage(UsageHistory::DateOf(std::time(nullptr)));
     std::string stop = _Str(msg.params, "stopReason");
     if (stop == "cancelled") {
       this->AddNotice("Stopped.");
@@ -1250,6 +1253,37 @@ auto AcpClient::MatchPermissionRule(const AcpToolCall &call, const std::string &
     if (rule.command == call.command || rule.command == title || rule.command == call.title) return &rule;
   }
   return nullptr;
+}
+
+auto AcpClient::RecordUsage(const std::string &today) -> void
+{
+  if (this->usage_history_path.empty() || this->session_id.empty()) return;
+  AcpUsage::Saved &saved = this->usage.saved;
+  UsageRecord delta{this->session_id, this->agent_name, today};
+  delta.input_tokens = this->usage.input_tokens - std::min(this->usage.input_tokens, saved.input_tokens);
+  delta.output_tokens = this->usage.output_tokens - std::min(this->usage.output_tokens, saved.output_tokens);
+  delta.cached_tokens = this->usage.cached_tokens - std::min(this->usage.cached_tokens, saved.cached_tokens);
+  delta.thought_tokens = this->usage.thought_tokens - std::min(this->usage.thought_tokens, saved.thought_tokens);
+  if (!this->usage.currency.empty()) {
+    // The cost is the agent process's running total (Claude Code's total_cost_usd), so a
+    // session loaded after a restart starts again from 0 and the difference is its new spend.
+    delta.cost = std::max(0.0, this->usage.cost - saved.cost);
+    delta.currency = this->usage.currency;
+  }
+  if (!delta.input_tokens && !delta.output_tokens && !delta.cached_tokens && !delta.thought_tokens && !delta.cost) {
+    return;
+  }
+  // Read-modify-write, so another running Redactor's turns aren't lost.
+  UsageHistory history = UsageHistory::Load(this->usage_history_path);
+  history.Add(delta);
+  history.Prune(today);
+  this->usage_history = history;
+  if (!history.Save(this->usage_history_path)) {
+    _ACPAt().Error("couldn't save %s", this->usage_history_path.c_str());
+    return;
+  }
+  saved = {this->usage.input_tokens, this->usage.output_tokens, this->usage.cached_tokens,
+           this->usage.thought_tokens, this->usage.currency.empty() ? 0 : this->usage.cost};
 }
 
 auto AcpClient::LoadSession(const std::string &id) -> bool

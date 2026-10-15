@@ -515,6 +515,7 @@ add_executable(unit_tests
   tests/test_review_hunks.cpp
   tests/test_merge_align.cpp
   tests/test_acp_client.cpp
+  tests/test_usage_history.cpp
   tests/test_markdown_layout.cpp
   tests/test_text_area.cpp
   tests/test_scrollbar.cpp
@@ -615,6 +616,7 @@ add_executable(unit_tests
   src/LSP/LspService.cpp
   src/LSP/RemoteLspBridge.cpp
   src/Acp/AcpClient.cpp
+  src/Acp/UsageHistory.cpp
   src/Redactor/CrashRecovery.cpp
   src/Redactor/EditorController.cpp
   src/Redactor/SearchView.cpp

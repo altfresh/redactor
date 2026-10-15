@@ -10,6 +10,7 @@
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
 #include "LSP/JsonRpc.hpp"
+#include "UsageHistory.hpp"
 #include <chrono>
 #include <deque>
 #include <functional>
@@ -170,6 +171,16 @@ struct AcpUsage
   U64 output_tokens = 0;
   U64 cached_tokens = 0; // read from the cache
   U64 thought_tokens = 0;
+  // What the usage history file already holds for this session (see
+  // AcpClient::RecordUsage); only the difference gets added next time.
+  struct Saved
+  {
+    U64 input_tokens = 0;
+    U64 output_tokens = 0;
+    U64 cached_tokens = 0;
+    U64 thought_tokens = 0;
+    double cost = 0;
+  } saved;
 
   auto Any() const -> bool { return context_used || input_tokens || output_tokens || !currency.empty(); }
 };
@@ -258,6 +269,16 @@ struct AcpClient
   std::vector<AcpPermissionRequest> permissions;
   std::vector<AcpSlashCommand> commands;
   AcpUsage usage;
+  // The per-user file every session's usage is added to when a turn ends.
+  // Empty: not recorded (the app sets it; tests leave it alone).
+  std::string usage_history_path;
+  // A copy of the file for drawing (no file I/O there): read by LoadUsageHistory,
+  // refreshed by each RecordUsage.
+  UsageHistory usage_history;
+  auto LoadUsageHistory() -> void { this->usage_history = UsageHistory::Load(this->usage_history_path); }
+  // Adds what `usage` gained since the last call to the history file, under
+  // `today` ("YYYY-MM-DD"). Called at the end of each turn.
+  auto RecordUsage(const std::string &today) -> void;
   std::vector<AcpPermissionRule> permission_rules;
   std::vector<AcpAutoDecision> auto_decisions; // this session's, oldest first
   // One per prompt sent in this session (not for replayed history), oldest first.

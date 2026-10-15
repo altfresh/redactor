@@ -1,7 +1,9 @@
 #include "AgentView.hpp"
 #include "Acp/AcpClient.hpp"
+#include "Acp/UsageHistory.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/Paths.hpp"
 #include "Basics/StringSearch.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Ext/HighlightScopes.hpp"
@@ -248,6 +250,8 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
   while (cwd.size() > 1 && (cwd.back() == '/' || cwd.back() == '\\')) cwd.pop_back();
 
   view.client = Box<AcpClient>::Make(chosen->cmd, cwd);
+  view.client->usage_history_path = Paths::UserStateFile("agent_usage.json");
+  view.client->LoadUsageHistory();
   view.was_busy = false;
   view.finished_unseen = false;
   AcpClientDelegates &delegates = view.client->delegates;
@@ -867,10 +871,15 @@ static std::string _AgentCount(U64 n)
   return TempStringBuf::Fmt("%.2fM", n / 1000000.0).data;
 }
 
+static std::string _AgentCost(double cost, const std::string &currency)
+{
+  const char *symbol = currency == "USD" ? "$" : "";
+  return std::string(symbol) + TempStringBuf::Fmt("%.2f", cost).data + (*symbol ? "" : " " + currency);
+}
+
 static std::string _AgentCost(const AcpUsage &usage)
 {
-  const char *symbol = usage.currency == "USD" ? "$" : "";
-  return std::string(symbol) + TempStringBuf::Fmt("%.2f", usage.cost).data + (*symbol ? "" : " " + usage.currency);
+  return _AgentCost(usage.cost, usage.currency);
 }
 
 // "48.2k / 200k (24%)  ·  $0.31": whatever the agent has reported.
@@ -933,8 +942,17 @@ static std::vector<std::string> _AgentContextLines(const AcpClient &agent)
   return lines;
 }
 
+// "Today: 38.4k tokens · $0.62", for a session that has used nothing yet.
+static std::string _AgentHistorySummary(const UsageHistory &history)
+{
+  UsageTotals totals = history.Since(UsageHistory::DateOf(std::time(nullptr)), 1);
+  std::string out = "Today: " + _AgentCount(totals.Tokens()) + " tokens";
+  if (!totals.currency.empty()) out += "  ·  " + _AgentCost(totals.cost, totals.currency);
+  return out;
+}
+
 // The breakdown the usage popup lists, one line each.
-static std::vector<std::string> _AgentUsageLines(const AcpUsage &usage)
+static std::vector<std::string> _AgentUsageLines(const AcpUsage &usage, const UsageHistory &history)
 {
   std::vector<std::string> lines;
   if (usage.context_used) {
@@ -947,6 +965,15 @@ static std::vector<std::string> _AgentUsageLines(const AcpUsage &usage)
   if (usage.output_tokens) lines.push_back("Output: " + _AgentCount(usage.output_tokens));
   if (usage.thought_tokens) lines.push_back("Thinking: " + _AgentCount(usage.thought_tokens));
   if (!usage.currency.empty()) lines.push_back("Cost: " + _AgentCost(usage));
+  // Across sessions and days (the per-user history file).
+  std::string today = UsageHistory::DateOf(std::time(nullptr));
+  if (!history.Since(today, UsageHistory::KEEP_DAYS).sessions) return lines;
+  for (auto [label, days] : {std::pair{"Today", 1}, {"Last 7 days", 7}, {"Last 30 days", 30}}) {
+    UsageTotals totals = history.Since(today, days);
+    std::string line = std::string(label) + ": " + _AgentCount(totals.Tokens()) + " tokens";
+    if (!totals.currency.empty()) line += ", " + _AgentCost(totals.cost, totals.currency) + (totals.mixed_currency ? "+" : "");
+    lines.push_back(line);
+  }
   return lines;
 }
 
@@ -1790,7 +1817,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
   } else if (this->open_picker == PICKER_MORE) {
     for (const MoreEntry &entry : more_entries) picker_names.push_back(entry.label);
   } else if (this->open_picker == PICKER_USAGE) {
-    picker_names = _AgentUsageLines(agent.usage);
+    picker_names = _AgentUsageLines(agent.usage, agent.usage_history);
     if (picker_names.empty()) this->open_picker = PICKER_NONE;
   } else if (this->open_picker == PICKER_CONTEXT) {
     for (const std::string &line : _AgentContextLines(agent)) {
@@ -2238,7 +2265,9 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
   }
 
   // Usage: context fill and cost; click for the breakdown.
-  if (agent.usage.Any()) {
+  // Also shown with nothing used yet in this session, so the history stays reachable after a restart.
+  bool has_history = agent.usage_history.Since(UsageHistory::DateOf(std::time(nullptr)), 30).sessions > 0;
+  if (agent.usage.Any() || has_history) {
     ui.InsertGap(0, 4);
     ui.BeginRow();
       ui.SetID("agent_usage");
@@ -2246,7 +2275,8 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       ui.SetPointerCursor();
       if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
       if (ui.IsClicked()) this->open_picker = this->open_picker == PICKER_USAGE ? PICKER_NONE : PICKER_USAGE;
-      ui.MediaText("font.ui", _AgentUsageSummary(agent.usage), _AgentUsageColor(agent.usage));
+      ui.MediaText("font.ui", agent.usage.Any() ? _AgentUsageSummary(agent.usage) : _AgentHistorySummary(agent.usage_history),
+                   agent.usage.Any() ? _AgentUsageColor(agent.usage) : AGENT_DIM);
     ui.End();
   }
 

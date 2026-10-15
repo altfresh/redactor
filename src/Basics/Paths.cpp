@@ -90,4 +90,11 @@ auto UserConfigFile() -> std::string
   return (dir / "redactor.toml").string();
 }
 
+auto UserStateFile(std::string_view name) -> std::string
+{
+  std::string config = UserConfigFile();
+  if (config.empty()) return "";
+  return (fs::path(config).parent_path() / name).string();
+}
+
 }
