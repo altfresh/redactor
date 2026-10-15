@@ -1761,14 +1761,26 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
       picker_names.push_back(std::string(file.label) + (std::filesystem::exists(file.path, ec) ? "" : " (new)"));
     }
   } else if (this->open_picker == PICKER_RULES) {
-    // Rules first (a pick removes one), then what this session's rules answered.
+    // Rules first (a pick edits one), then what this session's rules answered.
     for (const auto &rule : agent.permission_rules) {
-      picker_names.push_back(_AgentTruncate(ui, "font.ui", "Remove: " + rule.Describe(), width - 24));
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", "Edit: " + rule.Describe(), width - 24));
     }
     for (const auto &decision : agent.auto_decisions) {
       picker_names.push_back(_AgentTruncate(ui, "font.ui", std::string(decision.allow ? "Auto-allowed: " : "Auto-rejected: ") + decision.title, width - 24));
     }
     if (picker_names.empty()) this->open_picker = PICKER_NONE;
+  } else if (this->open_picker == PICKER_RULE_EDIT) {
+    // Row 0 names the rule (not a choice); each action saves at once.
+    if (this->rule_edit >= agent.permission_rules.size()) {
+      this->open_picker = PICKER_NONE;
+    } else {
+      const AcpPermissionRule &rule = agent.permission_rules[this->rule_edit];
+      picker_names.push_back(_AgentTruncate(ui, "font.ui", rule.Describe(), width - 24));
+      picker_names.push_back(rule.allow ? "Change to: always reject" : "Change to: always allow");
+      if (!rule.command.empty()) picker_names.push_back("Widen to every " + rule.kind + " call");
+      picker_names.push_back("Remove rule");
+      picker_names.push_back("Back");
+    }
   } else if (this->open_picker == PICKER_TEMPLATES) {
     for (const std::string &text : app.config.agent_templates) {
       std::string first_line = text.substr(0, text.find('\n'));
@@ -1879,8 +1891,35 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
           app.SaveConfig();
         }
       } else if (picker == PICKER_RULES) {
-        if ((size_t)picked < agent.permission_rules.size()) agent.RemovePermissionRule(picked);
-        this->open_picker = PICKER_RULES;
+        if ((size_t)picked < agent.permission_rules.size()) {
+          this->rule_edit = picked;
+          this->open_picker = PICKER_RULE_EDIT;
+        } else {
+          this->open_picker = PICKER_RULES;
+        }
+      } else if (picker == PICKER_RULE_EDIT) {
+        if (this->rule_edit < agent.permission_rules.size()) {
+          AcpPermissionRule rule = agent.permission_rules[this->rule_edit];
+          bool can_widen = !rule.command.empty();
+          int remove_row = can_widen ? 3 : 2;
+          this->open_picker = PICKER_RULE_EDIT;
+          if (picked == 0) {
+            // the rule's name: nothing to do
+          } else if (picked == 1) {
+            rule.allow = !rule.allow;
+            agent.UpdatePermissionRule(this->rule_edit, rule);
+          } else if (can_widen && picked == 2) {
+            rule.command.clear();
+            agent.UpdatePermissionRule(this->rule_edit, rule);
+          } else if (picked == remove_row) {
+            agent.RemovePermissionRule(this->rule_edit);
+            this->open_picker = PICKER_RULES;
+          } else {
+            this->open_picker = PICKER_RULES;
+          }
+        } else {
+          this->open_picker = PICKER_RULES;
+        }
       } else if (picker == PICKER_ERRORS) {
         if ((size_t)picked == this->error_log.size()) this->error_log.clear();
         else this->open_picker = PICKER_ERRORS; // a line: nothing to do, keep the list open

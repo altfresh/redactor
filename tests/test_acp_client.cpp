@@ -428,6 +428,22 @@ void test_acp_client_permission_rules()
     // Rules outlive the client.
     AcpClient client({}, dir.string());
     assert(client.permission_rules.size() == 1 && client.permission_rules[0].command == "git status");
+    // An edit (flip the decision, widen the scope) is saved too.
+    AcpPermissionRule edited = client.permission_rules[0];
+    edited.allow = false;
+    client.UpdatePermissionRule(0, edited);
+    client.AddPermissionRule({"execute", "ls", true});
+    edited.command.clear();
+    client.UpdatePermissionRule(1, edited);
+    assert(client.permission_rules.size() == 2 && !client.permission_rules[1].allow && client.permission_rules[1].command.empty());
+    edited = client.permission_rules[1];
+    edited.command = "git status"; // collides with rule 0: that one is dropped
+    client.UpdatePermissionRule(1, edited);
+    assert(client.permission_rules.size() == 1 && client.permission_rules[0].command == "git status");
+  }
+  {
+    AcpClient client({}, dir.string());
+    assert(client.permission_rules.size() == 1 && !client.permission_rules[0].allow);
     client.RemovePermissionRule(0);
   }
   AcpClient client({}, dir.string());

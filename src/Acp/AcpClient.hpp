@@ -343,6 +343,9 @@ struct AcpClient
   // Rules are saved as they change. Adding the same rule again does nothing.
   auto AddPermissionRule(AcpPermissionRule rule) -> void;
   auto RemovePermissionRule(size_t index) -> void;
+  // Replaces a rule (flip its decision, widen its scope). If another rule already
+  // has the new kind and command, that one is dropped so there are no duplicates.
+  auto UpdatePermissionRule(size_t index, AcpPermissionRule rule) -> void;
   // The rule for answering "always" about this question, or none (a kind
   // that may do anything, like running commands, is limited to this exact call).
   auto RuleForRequest(const AcpPermissionRequest &request, bool allow) const -> std::optional<AcpPermissionRule>;
