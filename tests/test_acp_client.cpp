@@ -725,6 +725,18 @@ void test_acp_tool_command()
     "rawInput":{"command":["git","status","--short"]}}}})");
   assert(client.FindToolCall("b2")->command == "git status --short");
   assert(client.FindToolCall("b2")->command_cwd.empty());
+
+  // claude-agent-acp: a subagent's calls carry the parent Task call in _meta; updates may omit it.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call","toolCallId":"task1","title":"Task","kind":"think","status":"in_progress"}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call","toolCallId":"c1","title":"Read a.cpp","kind":"read","status":"in_progress",
+    "_meta":{"claudeCode":{"toolName":"Read","parentToolUseId":"task1"}}}}})");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+    "sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}}})");
+  assert(client.FindToolCall("task1")->parent_id.empty());
+  assert(client.FindToolCall("c1")->parent_id == "task1");
+  assert(client.ToolCallChildCount("task1") == 1);
 }
 
 void test_acp_prompt_attachments()
