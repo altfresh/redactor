@@ -1,7 +1,7 @@
 # Git (Source Control)
 
 A Source Control panel for the project's Git repository: changed files with
-stage/unstage, discard (click ✕ twice) and diff, merge conflicts listed
+stage/unstage, discard (click ✕ twice) and diff, merge conflicts listed (click one to open it, then stage it)
 separately, commit, branches (switch, create), recent history (click a commit to see it),
 stashes, and fetch/pull/push.
 

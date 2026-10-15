@@ -398,6 +398,16 @@ void Umka_GitShowCommit(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+// Synchronous: opens a repository file in the editor, so a script need not know the repo root.
+void Umka_GitOpenFile(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  std::string path = (g_git && runner && g_active_window && g_open_file_fn)
+    ? g_git->RepoFilePath(*runner, g_active_window, ParamStr(params, 0)) : "";
+  if (!path.empty()) g_open_file_fn(g_active_window, path);
+  umkaGetResult(params, result)->intVal = path.empty() ? 0 : 1;
+}
+
 void Umka_GitStageAll(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   GitRequest request;
@@ -554,6 +564,7 @@ const char *GitModuleSource()
     "fn __git_unstageFile(reqId: int, path: str): bool\n"
     "fn __git_discardFile(reqId: int, path: str): bool\n"
     "fn __git_showCommit(reqId: int, hash: str): bool\n"
+    "fn __git_openFile(path: str): bool\n"
     "fn __git_stageAll(reqId: int): bool\n"
     "fn __git_commit(reqId: int, message: str): bool\n"
     "fn __git_switchBranch(reqId: int, branch: str): bool\n"
@@ -576,6 +587,7 @@ const char *GitModuleSource()
     "fn unstageFile*(reqId: int, path: str): bool { return __git_unstageFile(reqId, path) }\n"
     "fn discardFile*(reqId: int, path: str): bool { return __git_discardFile(reqId, path) }\n"
     "fn showCommit*(reqId: int, hash: str): bool { return __git_showCommit(reqId, hash) }\n"
+    "fn openFile*(path: str): bool { return __git_openFile(path) }\n"
     "fn stageAll*(reqId: int): bool { return __git_stageAll(reqId) }\n"
     "fn commit*(reqId: int, message: str): bool { return __git_commit(reqId, message) }\n"
     "fn switchBranch*(reqId: int, branch: str): bool { return __git_switchBranch(reqId, branch) }\n"
@@ -602,6 +614,7 @@ bool RegisterGitModule(UmkaRunner &runner)
   ok = runner.AddFunc("__git_unstageFile", &Umka_GitUnstageFile) && ok;
   ok = runner.AddFunc("__git_discardFile", &Umka_GitDiscardFile) && ok;
   ok = runner.AddFunc("__git_showCommit", &Umka_GitShowCommit) && ok;
+  ok = runner.AddFunc("__git_openFile", &Umka_GitOpenFile) && ok;
   ok = runner.AddFunc("__git_stageAll", &Umka_GitStageAll) && ok;
   ok = runner.AddFunc("__git_commit", &Umka_GitCommit) && ok;
   ok = runner.AddFunc("__git_switchBranch", &Umka_GitSwitchBranch) && ok;

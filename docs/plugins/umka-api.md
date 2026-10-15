@@ -348,6 +348,7 @@ fn unstageFile*(reqId: int, path: str): bool
 fn stageAll*(reqId: int): bool
 fn discardFile*(reqId: int, path: str): bool   // throws the file's changes away; path must be inside the repo
 fn showCommit*(reqId: int, hash: str): bool    // answered as "diff"
+fn openFile*(path: str): bool                  // opens a repo-relative file in the editor now (no answer); false if refused
 fn commit*(reqId: int, message: str): bool
 
 // Branch and stash operations
