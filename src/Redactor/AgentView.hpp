@@ -115,6 +115,7 @@ struct AgentView
   static constexpr int PICKER_TEMPLATES = -7; // saved prompts (a pick fills the prompt); the last row saves it
   static constexpr int PICKER_ERRORS = -8;   // what went wrong, kept across restarts; the last row clears it
   static constexpr int PICKER_CONTEXT = -9;  // what the next prompt carries (not choices)
+  static constexpr int PICKER_MORE = -10;    // the rarely used header buttons; a pick opens that picker
   // How many of them History shows; "Show more" adds a page (and has the
   // agent send its next page once the ones it sent run out).
   static constexpr size_t SESSIONS_PAGE = 30;
