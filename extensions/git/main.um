@@ -286,6 +286,8 @@ fn onPanelEvent*(panel: str, id: str) {
     } else {
       discardArmed = path
     }
+  } else if startsWith(id, "open:") {
+    git::openFile(slice(id, 5))
   } else if startsWith(id, "show:") {
     git::showCommit(nextReq(), slice(id, 5))
   } else if startsWith(id, "unstage:") {
@@ -317,10 +319,11 @@ fn renderStatusView(root: int) {
 
   // Merge conflicts first: nothing else can be committed until they are resolved
   if len(conflictPaths) > 0 {
-    addLine(root, sprintf("MERGE CONFLICTS (%d) - resolve in the editor, then stage", len(conflictPaths)))
+    addLine(root, sprintf("MERGE CONFLICTS (%d)", len(conflictPaths)))
     for i := 0; i < len(conflictPaths); i++ {
       row := ui::newRow()
-      ui::addChild(row, ui::newButton("diff_u:" + conflictPaths[i], conflictPaths[i] + " [conflicted]"))
+      ui::addChild(row, ui::newButton("open:" + conflictPaths[i], conflictPaths[i] + " [conflicted]"))
+      ui::addChild(row, ui::newButton("diff_u:" + conflictPaths[i], "Diff"))
       ui::addChild(row, ui::newButton("stage:" + conflictPaths[i], "+"))
       ui::addChild(root, row)
     }

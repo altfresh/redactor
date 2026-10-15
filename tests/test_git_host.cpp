@@ -381,6 +381,55 @@ fn onGitResult*(kind: str, reqId: int, payload: str) { editor::newBuffer(sprintf
 }
 REGISTER_TEST(test_git_host_discard_and_show_commit);
 
+void test_git_host_open_file_resolves_against_the_repo()
+{
+  GitFixture fix;
+  fix.host.trusted_plugins.insert("git-plugin");
+  auto runner = fix.MakeRunner("git-plugin", {"git"}, R"(
+import (
+  "editor.um"
+  "git.um"
+)
+fn open*(path: str) {
+  if git::openFile(path) {
+    editor::newBuffer(path + "|true")
+  } else {
+    editor::newBuffer(path + "|false")
+  }
+}
+)");
+  std::vector<std::string> opened;
+  UmkaHostApi::SetActiveWindow((RedactorWindow *)&fix.window_a, nullptr, nullptr,
+    [&](RedactorWindow *, std::string p) { opened.push_back(p); },
+    [&](RedactorWindow *, std::string c) { fix.buffers.push_back(c); });
+  UmkaHostApi::SetActiveRunner(runner);
+  assert(runner->CallEntryWithStrArgs("open", {"src/a.cpp"}));
+  assert(runner->CallEntryWithStrArgs("open", {"../x"}));
+  assert(runner->CallEntryWithStrArgs("open", {"/etc/passwd"}));
+  fix.Leave();
+  assert(opened == std::vector<std::string>{"/fake/repo/src/a.cpp"});
+  assert(fix.buffers[fix.buffers.size() - 3] == "src/a.cpp|true");
+  assert(fix.buffers[fix.buffers.size() - 2] == "../x|false");
+  assert(fix.buffers.back() == "/etc/passwd|false");
+
+  // An unasked plugin gets nothing
+  GitFixture other;
+  auto stranger = other.MakeRunner("git-plugin", {"git"}, R"(
+import (
+  "git.um"
+)
+fn open*() { git::openFile("a.txt") }
+)");
+  opened.clear();
+  UmkaHostApi::SetActiveWindow((RedactorWindow *)&other.window_a, nullptr, nullptr,
+    [&](RedactorWindow *, std::string p) { opened.push_back(p); }, nullptr);
+  UmkaHostApi::SetActiveRunner(stranger);
+  assert(stranger->CallEntryWithStrArgs("open", {}));
+  other.Leave();
+  assert(opened.empty());
+}
+REGISTER_TEST(test_git_host_open_file_resolves_against_the_repo);
+
 void test_git_host_granted_and_all_operations()
 {
   GitFixture fix;

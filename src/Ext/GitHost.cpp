@@ -108,6 +108,23 @@ bool GitHost::Permitted(const UmkaRunner &runner) const
   return Available() && runner.HasPermission("git") && GrantOf(runner.plugin_name) != Grant::DENIED;
 }
 
+bool GitHost::IsInsideRepo(std::string_view rel_path)
+{
+  std::filesystem::path rel(rel_path);
+  bool inside = !rel_path.empty() && rel.is_relative();
+  for (const auto &part : rel) inside = inside && part != "..";
+  return inside;
+}
+
+std::string GitHost::RepoFilePath(const UmkaRunner &runner, void *window, std::string_view rel_path) const
+{
+  if (!Permitted(runner) || GrantOf(runner.plugin_name) != Grant::GRANTED || !IsInsideRepo(rel_path)) return "";
+  if (!cwd_of || !detect_repo) return "";
+  auto root = detect_repo(cwd_of(window));
+  if (!root) return "";
+  return (std::filesystem::path(*root) / rel_path).string();
+}
+
 bool GitHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest request)
 {
   if (!runner || !Available() || !runner->HasPermission("git")) return false;
@@ -320,10 +337,7 @@ void GitHost::Start(Pending pending)
     }
     case GitRequest::Kind::DISCARD: {
       // Throws away work, so only a path inside the repository is accepted.
-      std::filesystem::path rel(request.path);
-      bool inside = !request.path.empty() && rel.is_relative();
-      for (const auto &part : rel) inside = inside && part != "..";
-      bool ok = inside && discard_fn && discard_fn(root, request.path);
+      bool ok = IsInsideRepo(request.path) && discard_fn && discard_fn(root, request.path);
       if (ok) {
         out.kind = "discard";
         out.payload = "ok";
