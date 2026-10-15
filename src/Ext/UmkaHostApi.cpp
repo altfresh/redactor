@@ -726,9 +726,8 @@ void WireClicks(DeclarativeWidget &w, const std::string &panel, int depth = 0)
   for (DeclarativeWidget &child : w.children) WireClicks(child, panel, depth + 1);
 }
 
-void Umka_SetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
+bool SetRootOfCurrentPanel(int handle)
 {
-  int handle = (int)umkaGetParam(params, 0)->intVal;
   bool ok = ValidHandle(handle) && !g_current_panel.empty();
   if (ok) {
     DeclarativeWidget root = g_widget_arena[handle];
@@ -736,7 +735,12 @@ void Umka_SetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
     g_panel_root = std::move(root);
     g_have_panel_root = true;
   }
-  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+  return ok;
+}
+
+void Umka_SetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = SetRootOfCurrentPanel((int)umkaGetParam(params, 0)->intVal) ? 1 : 0;
 }
 
 bool RegisterCommandsModule(UmkaRunner &runner)
@@ -1016,6 +1020,15 @@ DeclarativeWidget *GetWidget(int handle) {
   return ::ValidHandle(handle) ? &g_widget_arena[handle] : nullptr;
 }
 
+bool SetPanelRoot(int handle) {
+  return SetRootOfCurrentPanel(handle);
+}
+
+static std::string g_active_lua_plugin;
+void SetActiveLuaPlugin(const std::string &plugin) {
+  g_active_lua_plugin = plugin;
+}
+
 void SetCurrentPanel(const std::string &key) {
   g_current_panel = key;
   g_have_panel_root = false;
@@ -1066,8 +1079,9 @@ std::string GetDeclarativeInputText(const std::string &id) {
     return g_get_panel_text(g_current_panel, id);
   }
   RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  if (runner && g_get_panel_text) {
-    std::string text = g_get_panel_text(runner->plugin_name, id);
+  const std::string &plugin = runner ? runner->plugin_name : g_active_lua_plugin;
+  if (!plugin.empty() && g_get_panel_text) {
+    std::string text = g_get_panel_text(plugin, id);
     if (!text.empty()) return text;
   }
   if (g_active_window && g_get_modal_text) {
@@ -1081,8 +1095,9 @@ bool SetDeclarativeInputText(const std::string &id, const std::string &text) {
     return g_set_panel_text(g_current_panel, id, text);
   }
   RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  if (runner && g_set_panel_text) {
-    if (g_set_panel_text(runner->plugin_name, id, text)) return true;
+  const std::string &plugin = runner ? runner->plugin_name : g_active_lua_plugin;
+  if (!plugin.empty() && g_set_panel_text) {
+    if (g_set_panel_text(plugin, id, text)) return true;
   }
   if (g_active_window && g_set_modal_text) {
     return g_set_modal_text(g_active_window, id, text);

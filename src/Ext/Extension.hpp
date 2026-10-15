@@ -12,6 +12,7 @@
 #include "GithubHost.hpp"
 #include "GitHost.hpp"
 #include "UI/DeclarativeUi.hpp"
+#include "LuaRunner.hpp"
 
 struct UmkaRunner;
 struct LuaRunner;
@@ -135,6 +136,8 @@ struct ExtHost
     std::string plugin;
     // Strong: a plugin with panels but no commands has no other holder.
     RefCnt<UmkaRunner> runner;
+    // The same for a plugin written in Lua: exactly one of the two is set.
+    RefCnt<LuaRunner> lua_runner;
     DeclarativeWidget root;
     DeclarativeUiState ui_state;
     bool has_root = false;
@@ -154,6 +157,7 @@ struct ExtHost
   // `shown` is the panel on screen in `window`, or "" for none.
   void PumpPanels(RedactorWindow *window, const std::string &shown);
   void RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner);
+  void RegisterPanels(const PluginManifest &manifest, const RefCnt<LuaRunner> &runner);
 
   bool IsPluginEnabled(const std::string &plugin_name) const;
 

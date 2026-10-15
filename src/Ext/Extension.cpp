@@ -239,6 +239,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
         if (runner->Init(manifest->name) &&
             runner->RegisterHostModules() &&
             runner->LoadScript(manifest->main_script, *script_content)) {
+          RegisterPanels(*manifest, runner);
           for (const auto &cmd : manifest->commands) {
             std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
             std::string pname = manifest->name;
@@ -333,20 +334,33 @@ void ExtHost::SetPanelInputText(const std::string &panel_key, const std::string 
   }
 }
 
-void ExtHost::RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner)
+static void RegisterPanelStates(ExtHost &host, const PluginManifest &manifest,
+    const RefCnt<UmkaRunner> &runner, const RefCnt<LuaRunner> &lua_runner)
 {
   for (const PluginPanel &decl : manifest.panels) {
-    PanelState state;
+    ExtHost::PanelState state;
     state.decl = decl;
     state.plugin = manifest.name;
     state.runner = runner;
+    state.lua_runner = lua_runner;
     state.needs_render = true;
     std::string key = manifest.name + "/" + decl.id;
     state.ui_state.on_submit = [key](const std::string &input_id) {
-      UmkaHostApi::QueuePanelEvent(key, input_id);
+      // "submit:" so an input's Enter can't be taken for a button with the same id.
+      UmkaHostApi::QueuePanelEvent(key, "submit:" + input_id);
     };
-    panels[key] = std::move(state);
+    host.panels[key] = std::move(state);
   }
+}
+
+void ExtHost::RegisterPanels(const PluginManifest &manifest, const RefCnt<LuaRunner> &runner)
+{
+  RegisterPanelStates(*this, manifest, {}, runner);
+}
+
+void ExtHost::RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner)
+{
+  RegisterPanelStates(*this, manifest, runner, {});
 }
 
 void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
@@ -367,36 +381,43 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
     PanelState &state = it->second;
     state.needs_render = true;
     RefCnt<UmkaRunner> runner = state.runner;
-    if (!runner) continue;
+    RefCnt<LuaRunner> lua_runner = state.lua_runner;
+    if (!runner && !lua_runner) continue;
 
     UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
-    UmkaHostApi::SetActiveRunner(runner);
+    if (runner) UmkaHostApi::SetActiveRunner(runner); else LuaHostApi::SetActiveRunner(lua_runner);
     UmkaHostApi::SetCurrentPanel(event.panel);
-    if (!runner->CallEntryWithStrArgs("onPanelEvent", {state.decl.id, event.id})) {
-      Doctor::LogError("Plugin '%s' onPanelEvent failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+    if (runner) {
+      if (!runner->CallEntryWithStrArgs("onPanelEvent", {state.decl.id, event.id})) {
+        Doctor::LogError("Plugin '%s' onPanelEvent failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+      }
+    } else if (!lua_runner->CallEntryWithStrArgs("onPanelEvent", {state.decl.id, event.id})) {
+      Doctor::LogError("Lua plugin '%s' onPanelEvent failed: %s", lua_runner->plugin_name.c_str(), lua_runner->last_error.c_str());
     }
     UmkaHostApi::SetCurrentPanel("");
-    UmkaHostApi::SetActiveRunner({});
+    if (runner) UmkaHostApi::SetActiveRunner({}); else LuaHostApi::SetActiveRunner({});
     UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
   }
 
   for (auto &[key, state] : panels) {
-    if (key != shown || !state.needs_render || !state.runner || !IsPluginEnabled(state.plugin)) continue;
+    if (key != shown || !state.needs_render || (!state.runner && !state.lua_runner) || !IsPluginEnabled(state.plugin)) continue;
     state.needs_render = false;
 
     UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
-    UmkaHostApi::SetActiveRunner(state.runner);
+    if (state.runner) UmkaHostApi::SetActiveRunner(state.runner); else LuaHostApi::SetActiveRunner(state.lua_runner);
     UmkaHostApi::SetCurrentPanel(key);
-    bool ok = state.runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id});
+    bool ok = state.runner ? state.runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id})
+                           : state.lua_runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id});
     DeclarativeWidget root;
     if (ok && UmkaHostApi::TakePanelRoot(root)) {
       state.root = std::move(root);
       state.has_root = true;
     } else if (!ok) {
-      Doctor::LogError("Plugin '%s' panel '%s' render failed: %s", state.plugin.c_str(), state.decl.id.c_str(), state.runner->last_error.c_str());
+      Doctor::LogError("Plugin '%s' panel '%s' render failed: %s", state.plugin.c_str(), state.decl.id.c_str(),
+          (state.runner ? state.runner->last_error : state.lua_runner->last_error).c_str());
     }
     UmkaHostApi::SetCurrentPanel("");
-    UmkaHostApi::SetActiveRunner({});
+    if (state.runner) UmkaHostApi::SetActiveRunner({}); else LuaHostApi::SetActiveRunner({});
     UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
   }
 }
@@ -465,6 +486,7 @@ void ExtHost::PollForChanges()
               runner->RegisterHostModules() &&
               runner->LoadScript(ext.manifest.main_script, *script_content)) {
             git.Reload(ext.manifest.name);
+            RegisterPanels(ext.manifest, runner);
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
               std::string pname = ext.manifest.name;

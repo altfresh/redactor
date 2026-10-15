@@ -458,8 +458,10 @@ fn onPanelEvent*(panel: str, id: str) {
 }
 ```
 
-- Buttons are the only interactive widgets. `ui::newTextInput` shows its text but
-  takes no typing, so a panel can't ask for text yet.
+- Buttons and text inputs are interactive. Read what was typed with
+  `ui::getInputText(id)` (and set it with `ui::setInputText(id, value)`); pressing
+  Enter in an input calls `onPanelEvent(panel, "submit:" + id)`, so it can't be
+  mistaken for a button with the same id.
 - Clicks run after the frame, not inside the drawing code, so `onPanelEvent` can
   change the view safely.
 - A panel that never calls `setRoot` shows nothing.
