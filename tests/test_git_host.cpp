@@ -480,9 +480,11 @@ void test_git_extension()
   GitFixture fx;
   auto runner = fx.MakeRunner("git", manifest->permissions, script->c_str());
 
-  // 1. Initial refresh triggers consent request
+  // 1. Opening the panel loads status by itself, which triggers the consent request
   fx.Enter(runner, &fx.window_a);
-  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "refresh"}));
+  UmkaHostApi::SetCurrentPanel("git/git");
+  assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
+  UmkaHostApi::SetCurrentPanel("");
   fx.Leave();
   assert(fx.asked == std::vector<std::string>{"git"});
 
@@ -490,7 +492,7 @@ void test_git_extension()
   fx.host.Answer("git", true);
   assert(fx.Pump(&fx.window_a) == 1);
 
-  // 3. Render panel with status view
+  // 3. Render panel with status view (already loaded: no second request)
   fx.Enter(runner, &fx.window_a);
   UmkaHostApi::SetCurrentPanel("git/git");
   assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
@@ -502,6 +504,7 @@ void test_git_extension()
   // Root should be a column with header and commit form and staged/unstaged
   assert(root.kind == WidgetKind::COLUMN);
   assert(!root.children.empty());
+  assert(fx.Pump(&fx.window_a) == 0);
 
   // 4. Test stage file event
   fx.Enter(runner, &fx.window_a);

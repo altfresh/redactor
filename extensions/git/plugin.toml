@@ -24,6 +24,12 @@ category = "Git"
 entry = "stageAll"
 
 [[commands]]
+id = "git.unstageAll"
+title = "Git: Unstage All Changes"
+category = "Git"
+entry = "unstageAll"
+
+[[commands]]
 id = "git.commit"
 title = "Git: Commit Changes"
 category = "Git"
