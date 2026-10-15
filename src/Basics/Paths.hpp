@@ -37,4 +37,8 @@ auto DefaultConfigFile() -> std::string;
 //   web: /config, kept only until the page is closed
 auto UserConfigFile() -> std::string;
 
+// Another per-user file of the app's, next to redactor.toml (state that isn't
+// a setting, such as the agent usage history). Empty when UserConfigFile is.
+auto UserStateFile(std::string_view name) -> std::string;
+
 }
