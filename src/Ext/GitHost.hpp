@@ -7,6 +7,7 @@
 #include "UmkaRunner.hpp"
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -39,23 +40,25 @@ struct GitRequest
     PULL,
     PUSH,
     DIFF,
-    STASHES
+    STASHES,
+    DISCARD,
+    SHOW_COMMIT
   };
 
   Kind kind = Kind::STATUS;
   int req_id = 0;
-  std::string path;          // STAGE, UNSTAGE, DIFF
+  std::string path;          // STAGE, UNSTAGE, DIFF, DISCARD
   std::string message;       // COMMIT, STASH
   std::string branch;        // SWITCH_BRANCH, CREATE_BRANCH, PULL, PUSH
   std::string remote;        // FETCH, PULL, PUSH
-  std::string ref;           // COMMITS ("HEAD" or ref), STASH_POP ("stash@{0}")
+  std::string ref;           // COMMITS ("HEAD" or ref), STASH_POP ("stash@{0}"), SHOW_COMMIT (hash)
   int max_count = 20;        // COMMITS
   bool staged = false;       // DIFF
   bool set_upstream = false; // PUSH
 };
 
 // What goes back to the script. kind is "status", "branches", "commits",
-// "stashes", "diff", "stage", "unstage", "stage_all", "commit", "switch_branch",
+// "stashes", "diff" (also the answer to showing a commit), "discard", "stage", "unstage", "stage_all", "commit", "switch_branch",
 // "create_branch", "stash", "stash_pop", "stash_drop", "fetch", "pull", "push",
 // "error" (a message) or "denied" (the user refused permission).
 struct GitResult
@@ -88,6 +91,8 @@ struct GitHost
   using PushFn = std::function<std::pair<bool, std::string>(std::string_view repo_root, std::string_view remote, std::string_view branch, bool set_upstream)>;
   using GetFileDiffFn = std::function<std::string(std::string_view repo_root, std::string_view rel_path, bool staged)>;
   using GetAheadBehindFn = std::function<GitAheadBehind(std::string_view repo_root)>;
+  using DiscardFileFn = std::function<bool(std::string_view repo_root, std::string_view rel_path)>;
+  using GetCommitDiffFn = std::function<std::string(std::string_view repo_root, std::string_view hash)>;
   using GetStashesFn = std::function<std::vector<GitStashEntry>(std::string_view repo_root)>;
 
   DetectRepoFn detect_repo;
@@ -109,11 +114,15 @@ struct GitHost
   GetFileDiffFn get_file_diff;
   GetAheadBehindFn get_ahead_behind;
   GetStashesFn get_stashes;
+  DiscardFileFn discard_file;
+  GetCommitDiffFn get_commit_diff;
 
   AsyncJobPool *pool = nullptr; // null: run inline (tests)
   std::function<std::string(void *window)> cwd_of;
   // Shows the user "plugin X wants to access Git"; answer comes back through Answer().
   std::function<void(void *window, const std::string &plugin)> ask_consent;
+  // Plugins that ship with the app: granted without asking (they still need the manifest permission).
+  std::set<std::string> trusted_plugins;
 
   GitHost();
   ~GitHost();

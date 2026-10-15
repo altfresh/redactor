@@ -376,6 +376,28 @@ void Umka_GitUnstageFile(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+void Umka_GitDiscardFile(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  GitRequest request;
+  request.kind = GitRequest::Kind::DISCARD;
+  request.req_id = (int)umkaGetParam(params, 0)->intVal;
+  request.path = ParamStr(params, 1);
+  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_GitShowCommit(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  GitRequest request;
+  request.kind = GitRequest::Kind::SHOW_COMMIT;
+  request.req_id = (int)umkaGetParam(params, 0)->intVal;
+  request.ref = ParamStr(params, 1);
+  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
 void Umka_GitStageAll(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   GitRequest request;
@@ -530,6 +552,8 @@ const char *GitModuleSource()
     "fn __git_getDiff(reqId: int, path: str, staged: bool): bool\n"
     "fn __git_stageFile(reqId: int, path: str): bool\n"
     "fn __git_unstageFile(reqId: int, path: str): bool\n"
+    "fn __git_discardFile(reqId: int, path: str): bool\n"
+    "fn __git_showCommit(reqId: int, hash: str): bool\n"
     "fn __git_stageAll(reqId: int): bool\n"
     "fn __git_commit(reqId: int, message: str): bool\n"
     "fn __git_switchBranch(reqId: int, branch: str): bool\n"
@@ -550,6 +574,8 @@ const char *GitModuleSource()
     "fn getDiff*(reqId: int, path: str, staged: bool): bool { return __git_getDiff(reqId, path, staged) }\n"
     "fn stageFile*(reqId: int, path: str): bool { return __git_stageFile(reqId, path) }\n"
     "fn unstageFile*(reqId: int, path: str): bool { return __git_unstageFile(reqId, path) }\n"
+    "fn discardFile*(reqId: int, path: str): bool { return __git_discardFile(reqId, path) }\n"
+    "fn showCommit*(reqId: int, hash: str): bool { return __git_showCommit(reqId, hash) }\n"
     "fn stageAll*(reqId: int): bool { return __git_stageAll(reqId) }\n"
     "fn commit*(reqId: int, message: str): bool { return __git_commit(reqId, message) }\n"
     "fn switchBranch*(reqId: int, branch: str): bool { return __git_switchBranch(reqId, branch) }\n"
@@ -574,6 +600,8 @@ bool RegisterGitModule(UmkaRunner &runner)
   ok = runner.AddFunc("__git_getDiff", &Umka_GitGetDiff) && ok;
   ok = runner.AddFunc("__git_stageFile", &Umka_GitStageFile) && ok;
   ok = runner.AddFunc("__git_unstageFile", &Umka_GitUnstageFile) && ok;
+  ok = runner.AddFunc("__git_discardFile", &Umka_GitDiscardFile) && ok;
+  ok = runner.AddFunc("__git_showCommit", &Umka_GitShowCommit) && ok;
   ok = runner.AddFunc("__git_stageAll", &Umka_GitStageAll) && ok;
   ok = runner.AddFunc("__git_commit", &Umka_GitCommit) && ok;
   ok = runner.AddFunc("__git_switchBranch", &Umka_GitSwitchBranch) && ok;

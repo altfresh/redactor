@@ -1,4 +1,5 @@
 #include "GitHost.hpp"
+#include <filesystem>
 #include "Doctor/Doctor.hpp"
 
 auto GitFileStateStr(GitFileStatus::State state) -> std::string
@@ -79,6 +80,8 @@ GitHost::GitHost()
   fetch_fn = [](std::string_view r, std::string_view rem) { return GitService::Fetch(r, rem); };
   pull_fn = [](std::string_view r, std::string_view rem, std::string_view b) { return GitService::Pull(r, rem, b); };
   push_fn = [](std::string_view r, std::string_view rem, std::string_view b, bool up) { return GitService::Push(r, rem, b, up); };
+  discard_file = [](std::string_view r, std::string_view p) { return GitService::RevertFile(r, p); };
+  get_commit_diff = [](std::string_view r, std::string_view h) { return GitService::GetCommitDiff(r, h); };
   get_file_diff = [](std::string_view r, std::string_view p, bool st) { return GitService::GetFileDiff(r, p, st); };
   get_ahead_behind = [](std::string_view r) { return GitService::GetAheadBehind(r); };
   get_stashes = [](std::string_view r) { return GitService::GetStashes(r); };
@@ -88,6 +91,7 @@ GitHost::~GitHost() = default;
 
 auto GitHost::GrantOf(const std::string &plugin) const -> Grant
 {
+  if (trusted_plugins.contains(plugin)) return Grant::GRANTED;
   auto it = grants.find(plugin);
   return it == grants.end() ? Grant::UNASKED : it->second;
 }
@@ -212,11 +216,13 @@ void GitHost::Start(Pending pending)
   auto diff_fn = get_file_diff;
   auto ab_fn = get_ahead_behind;
   auto stashes_fn = get_stashes;
+  auto discard_fn = discard_file;
+  auto commit_diff_fn = get_commit_diff;
 
   RefCnt<GitJob> job = RefCnt<GitJob>::Make();
   auto work = [job, cwd, request, detect, status_fn, commits_fn, branches_fn,
                stage_f, unstage_f, stage_a, com_fn, sw_branch, cr_branch,
-               st_fn, st_pop, st_drop, f_fn, p_fn, pu_fn, diff_fn, ab_fn, stashes_fn]() {
+               st_fn, st_pop, st_drop, f_fn, p_fn, pu_fn, diff_fn, ab_fn, stashes_fn, discard_fn, commit_diff_fn]() {
     GitResult &out = job->result;
     out.req_id = request.req_id;
 
@@ -262,6 +268,26 @@ void GitHost::Start(Pending pending)
       std::string diff = diff_fn ? diff_fn(root, request.path, request.staged) : "";
       out.kind = "diff";
       out.payload = std::move(diff);
+      return;
+    }
+    case GitRequest::Kind::SHOW_COMMIT: {
+      out.kind = "diff";
+      out.payload = commit_diff_fn ? commit_diff_fn(root, request.ref) : "";
+      return;
+    }
+    case GitRequest::Kind::DISCARD: {
+      // Throws away work, so only a path inside the repository is accepted.
+      std::filesystem::path rel(request.path);
+      bool inside = !request.path.empty() && rel.is_relative();
+      for (const auto &part : rel) inside = inside && part != "..";
+      bool ok = inside && discard_fn && discard_fn(root, request.path);
+      if (ok) {
+        out.kind = "discard";
+        out.payload = "ok";
+      } else {
+        out.kind = "error";
+        out.payload = "Failed to discard changes: " + request.path;
+      }
       return;
     }
     case GitRequest::Kind::STAGE: {

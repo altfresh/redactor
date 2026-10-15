@@ -20,12 +20,16 @@ var (
   stagedStates: []str
   unstagedPaths: []str
   unstagedStates: []str
+  conflictPaths: []str
   branches: []str
   commits: []str
   stashes: []str
-  statusMessage: str = "Press Refresh to load status."
+  statusMessage: str = "Loading status..."
   viewMode: str = "status"
   reqSeq: int = 100
+  loaded: bool = false
+  unstagePending: int = 0
+  discardArmed: str = ""
 )
 
 fn nextReq(): int {
@@ -73,6 +77,27 @@ fn stageAll*() {
   git::stageAll(nextReq())
 }
 
+// There is no host call for it: unstage each staged file, then refresh once the last one answers.
+fn unstageAll*() {
+  if len(stagedPaths) == 0 {
+    return
+  }
+  statusMessage = "Unstaging all..."
+  unstagePending = len(stagedPaths)
+  for i := 0; i < len(stagedPaths); i++ {
+    git::unstageFile(nextReq(), stagedPaths[i])
+  }
+}
+
+fn createBranchNamed() {
+  name := ui::getInputText("new_branch")
+  if name == "" {
+    commands::notifyWarning("Git", "Please enter a branch name.")
+    return
+  }
+  git::createBranch(nextReq(), name)
+}
+
 fn commitCurrent*() {
   msg := ui::getInputText("commit_msg")
   if msg == "" {
@@ -112,7 +137,7 @@ fn stashPop*() {
 fn onGitResult*(kind: str, reqId: int, payload: str) {
   if kind == "status" {
     lines := splitBy(payload, newline)
-    var newStagedP, newStagedS, newUnstagedP, newUnstagedS: []str
+    var newStagedP, newStagedS, newUnstagedP, newUnstagedS, newConflicts: []str
     for i := 0; i < len(lines); i++ {
       line := lines[i]
       if line == "" {
@@ -126,11 +151,13 @@ fn onGitResult*(kind: str, reqId: int, payload: str) {
           behindCount = parts[3]
           upstreamName = parts[4]
         }
-      } else if len(parts) >= 4 && parts[0] == "file" {
+      } else if len(parts) >= 4 && parts[0] == "file" && parts[2] != "ignored" {
         isStaged := parts[1]
         state := parts[2]
         path := parts[3]
-        if isStaged == "1" {
+        if state == "conflicted" {
+          newConflicts = append(newConflicts, path)
+        } else if isStaged == "1" {
           newStagedP = append(newStagedP, path)
           newStagedS = append(newStagedS, state)
         } else {
@@ -143,6 +170,8 @@ fn onGitResult*(kind: str, reqId: int, payload: str) {
     stagedStates = newStagedS
     unstagedPaths = newUnstagedP
     unstagedStates = newUnstagedS
+    conflictPaths = newConflicts
+    discardArmed = ""
     statusMessage = ""
   } else if kind == "branches" {
     lines := splitBy(payload, newline)
@@ -183,15 +212,25 @@ fn onGitResult*(kind: str, reqId: int, payload: str) {
     } else {
       commands::notifyInfo("Git", "No diff available for this file.")
     }
-  } else if kind == "stage" || kind == "unstage" || kind == "stage_all" {
+  } else if kind == "unstage" && unstagePending > 0 {
+    unstagePending--
+    if unstagePending == 0 {
+      refresh()
+    }
+  } else if kind == "stage" || kind == "unstage" || kind == "stage_all" || kind == "discard" {
     refresh()
   } else if kind == "commit" {
     ui::setInputText("commit_msg", "")
     commands::notifyInfo("Git", "Changes committed.")
     refresh()
   } else if kind == "switch_branch" || kind == "create_branch" {
+    ui::setInputText("new_branch", "")
     viewMode = "status"
-    commands::notifyInfo("Git", "Branch switched.")
+    if kind == "create_branch" {
+      commands::notifyInfo("Git", "Branch created.")
+    } else {
+      commands::notifyInfo("Git", "Branch switched.")
+    }
     refresh()
   } else if kind == "stash" || kind == "stash_pop" || kind == "stash_drop" {
     commands::notifyInfo("Git", payload)
@@ -200,7 +239,7 @@ fn onGitResult*(kind: str, reqId: int, payload: str) {
     commands::notifyInfo("Git", payload)
     refresh()
   } else if kind == "error" {
-    statusMessage = payload
+    statusMessage = splitBy(payload, newline)[0]
     commands::notifyError("Git", payload)
   } else if kind == "denied" {
     statusMessage = "Git access was refused."
@@ -212,6 +251,10 @@ fn onPanelEvent*(panel: str, id: str) {
     refresh()
   } else if id == "stage_all" {
     stageAll()
+  } else if id == "unstage_all" {
+    unstageAll()
+  } else if id == "create_branch" || id == "submit:new_branch" {
+    createBranchNamed()
   } else if id == "commit" || id == "submit:commit_msg" {
     commitCurrent()
   } else if id == "fetch" {
@@ -234,6 +277,17 @@ fn onPanelEvent*(panel: str, id: str) {
     stashPop()
   } else if startsWith(id, "stage:") {
     git::stageFile(nextReq(), slice(id, 6))
+  } else if startsWith(id, "discard:") {
+    path := slice(id, 8)
+    if discardArmed == path {
+      statusMessage = "Discarding..."
+      discardArmed = ""
+      git::discardFile(nextReq(), path)
+    } else {
+      discardArmed = path
+    }
+  } else if startsWith(id, "show:") {
+    git::showCommit(nextReq(), slice(id, 5))
   } else if startsWith(id, "unstage:") {
     git::unstageFile(nextReq(), slice(id, 8))
   } else if startsWith(id, "diff_s:") {
@@ -256,9 +310,22 @@ fn renderStatusView(root: int) {
   btnRow := ui::newRow()
   ui::addChild(btnRow, ui::newButton("commit", "Commit"))
   ui::addChild(btnRow, ui::newButton("stage_all", "Stage All"))
+  ui::addChild(btnRow, ui::newButton("unstage_all", "Unstage All"))
   ui::addChild(root, btnRow)
 
   ui::addChild(root, ui::newGap(0.0, 8.0))
+
+  // Merge conflicts first: nothing else can be committed until they are resolved
+  if len(conflictPaths) > 0 {
+    addLine(root, sprintf("MERGE CONFLICTS (%d) - resolve in the editor, then stage", len(conflictPaths)))
+    for i := 0; i < len(conflictPaths); i++ {
+      row := ui::newRow()
+      ui::addChild(row, ui::newButton("diff_u:" + conflictPaths[i], conflictPaths[i] + " [conflicted]"))
+      ui::addChild(row, ui::newButton("stage:" + conflictPaths[i], "+"))
+      ui::addChild(root, row)
+    }
+    ui::addChild(root, ui::newGap(0.0, 8.0))
+  }
 
   // Staged files section
   stagedCount := len(stagedPaths)
@@ -283,15 +350,25 @@ fn renderStatusView(root: int) {
     state := unstagedStates[i]
     ui::addChild(row, ui::newButton("diff_u:" + path, path + " [" + state + "]"))
     ui::addChild(row, ui::newButton("stage:" + path, "+"))
+    if discardArmed == path {
+      ui::addChild(row, ui::newButton("discard:" + path, "Discard? click again"))
+    } else {
+      ui::addChild(row, ui::newButton("discard:" + path, "✕"))
+    }
     ui::addChild(root, row)
   }
 
-  if stagedCount == 0 && unstagedCount == 0 && statusMessage == "" {
+  if stagedCount == 0 && unstagedCount == 0 && len(conflictPaths) == 0 && statusMessage == "" {
     addLine(root, "Working tree clean.")
   }
 }
 
 fn renderBranchesView(root: int) {
+  ui::addChild(root, ui::newTextInput("new_branch", "New branch name (Enter to create)", ""))
+  newRow := ui::newRow()
+  ui::addChild(newRow, ui::newButton("create_branch", "Create Branch"))
+  ui::addChild(root, newRow)
+  ui::addChild(root, ui::newGap(0.0, 8.0))
   addLine(root, "BRANCHES")
   for i := 0; i < len(branches); i++ {
     b := branches[i]
@@ -314,7 +391,9 @@ fn renderCommitsView(root: int) {
       shortSha := parts[1]
       author := parts[2]
       summary := parts[4]
-      addLine(root, shortSha + " " + summary + " (" + author + ")")
+      row := ui::newRow()
+      ui::addChild(row, ui::newButton("show:" + parts[0], shortSha + " " + summary + " (" + author + ")"))
+      ui::addChild(root, row)
     }
   }
 }
@@ -344,6 +423,10 @@ fn renderStashesView(root: int) {
 }
 
 fn renderGitPanel*(panel: str) {
+  if !loaded {
+    loaded = true
+    refresh()
+  }
   root := ui::newColumn()
 
   // Top header: Branch & Sync row
@@ -354,11 +437,14 @@ fn renderGitPanel*(panel: str) {
   }
   ui::addChild(headerRow, ui::newGap(6.0, 0.0))
   ui::addChild(headerRow, ui::newText(syncInfo))
-  ui::addChild(headerRow, ui::newButton("refresh", "↻"))
-  ui::addChild(headerRow, ui::newButton("fetch", "Fetch"))
-  ui::addChild(headerRow, ui::newButton("pull", "Pull"))
-  ui::addChild(headerRow, ui::newButton("push", "Push"))
   ui::addChild(root, headerRow)
+
+  syncRow := ui::newRow()
+  ui::addChild(syncRow, ui::newButton("refresh", "↻"))
+  ui::addChild(syncRow, ui::newButton("fetch", "Fetch"))
+  ui::addChild(syncRow, ui::newButton("pull", "Pull"))
+  ui::addChild(syncRow, ui::newButton("push", "Push"))
+  ui::addChild(root, syncRow)
 
   // Status message
   if statusMessage != "" {
