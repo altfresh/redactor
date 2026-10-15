@@ -139,6 +139,7 @@ struct GitHost
   // A relative path inside the repository as one the editor can open. "" when the plugin
   // isn't allowed Git, the path leaves the repository, or there is no repository.
   std::string RepoFilePath(const UmkaRunner &runner, void *window, std::string_view rel_path) const;
+  std::string RepoFilePath(const LuaRunner &runner, void *window, std::string_view rel_path) const;
   // Relative, with no ".." part: safe to join onto the repository root.
   static bool IsInsideRepo(std::string_view rel_path);
   bool Submit(const RefCnt<LuaRunner> &runner, void *window, GitRequest request);

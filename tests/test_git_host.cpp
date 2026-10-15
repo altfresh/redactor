@@ -800,6 +800,52 @@ void test_lua_git_host_availability_and_permission()
 }
 REGISTER_TEST(test_lua_git_host_availability_and_permission);
 
+void test_lua_git_open_file_and_editor_open_diff()
+{
+  GitFixture fix;
+  fix.host.trusted_plugins.insert("lua-git");
+  static const char *SCRIPT = R"(
+    local git = require("redactor.git")
+    local editor = require("redactor.editor")
+
+    function openInside() editor.newBuffer(tostring(git.openFile("src/a.cpp"))) end
+    function openOutside() editor.newBuffer(tostring(git.openFile("../x"))) end
+    function openAbsolute() editor.newBuffer(tostring(git.openFile("/etc/passwd"))) end
+    function showDiff() editor.openDiff("My diff", "diff --git a/f b/f\n") end
+  )";
+  std::vector<std::string> opened;
+  auto run = [&](const RefCnt<LuaRunner> &runner, const char *fn) {
+    UmkaHostApi::SetActiveWindow((RedactorWindow *)&fix.window_a, nullptr, nullptr,
+      [&](RedactorWindow *, std::string p) { opened.push_back(p); },
+      [&](RedactorWindow *, std::string c) { fix.buffers.push_back(c); });
+    LuaHostApi::SetActiveRunner(runner);
+    assert(runner->CallEntry(fn));
+    LuaHostApi::SetActiveRunner({});
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  };
+
+  auto trusted = fix.MakeLuaRunner("lua-git", {"git"}, SCRIPT);
+  run(trusted, "openInside");
+  assert(opened == std::vector<std::string>{"/fake/repo/src/a.cpp"});
+  assert(fix.buffers.back() == "true");
+  run(trusted, "openOutside");
+  assert(fix.buffers.back() == "false");
+  run(trusted, "openAbsolute");
+  assert(fix.buffers.back() == "false");
+  assert(opened.size() == 1);
+
+  run(trusted, "showDiff");
+  assert(fix.diffs.size() == 1 && fix.diffs.back().first == "My diff");
+  assert(fix.diffs.back().second == "diff --git a/f b/f\n");
+
+  // A plugin that was never allowed Git opens nothing
+  auto stranger = fix.MakeLuaRunner("lua-stranger", {"git"}, SCRIPT);
+  run(stranger, "openInside");
+  assert(fix.buffers.back() == "false");
+  assert(opened.size() == 1);
+}
+REGISTER_TEST(test_lua_git_open_file_and_editor_open_diff);
+
 void test_lua_git_host_consent_workflow()
 {
   GitFixture fix;

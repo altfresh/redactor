@@ -61,7 +61,78 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 
 ---
 
-## 3. `redactor.git` API
+## 3. `redactor.commands` API
+
+```lua
+local commands = require("redactor.commands")
+```
+
+- `commands.logMessage(title, message)`: writes to the Redactor log.
+- `commands.notifyInfo(title, message)` / `commands.notifyWarning(title, message)` / `commands.notifyError(title, message)`: shows a toast.
+
+---
+
+## 4. `redactor.editor` API
+
+Reads and edits the focused editor, through the same edit pipeline LSP formatting uses, so every change is one undo step. Lines and columns are 0-based and out-of-range values are clamped. With no focused editor (or no window, as in a test) every function returns its empty/zero/`false` value.
+
+```lua
+local editor = require("redactor.editor")
+```
+
+| Function | Description |
+| :--- | :--- |
+| `editor.getText() -> string` | The whole buffer. |
+| `editor.getLineCount() -> integer` | Number of lines. |
+| `editor.getLine(line) -> string` | One line, without its line ending. |
+| `editor.getCursorLine() -> integer` / `editor.getCursorCol() -> integer` | The cursor position (live: sees edits made earlier in the same command). |
+| `editor.hasSelection() -> boolean` | Whether there is a selection. |
+| `editor.getSelectionText() -> string` | The selected text, `""` if none. |
+| `editor.insertText(line, col, text) -> boolean` | Inserts `text`; `false` if it was a no-op. |
+| `editor.remove(fromLine, fromCol, toLine, toCol) -> boolean` | Deletes a range; `false` if it was a no-op. |
+| `editor.replaceSelection(text) -> boolean` | Replaces the selection; `false` if there is none. |
+| `editor.openFile(path)` | Opens a file in a new editor tab (an absolute path). |
+| `editor.newBuffer(content)` | Opens a new scratch buffer with `content`. |
+| `editor.openDiff(title, patch)` | Shows the unified diff `patch` in the built-in diff viewer, in a tab named `title` (opening the same title again updates that tab). Text that isn't a parseable diff is shown line by line. |
+
+---
+
+## 5. `redactor.ui` API
+
+Builds a small widget tree and shows it as a modal. Each `newXxx()` returns an integer handle, and `addChild` attaches one built widget to a container. Handles are only valid for the command that created them: don't keep one for a later run.
+
+```lua
+local ui = require("redactor.ui")
+```
+
+| Function | Description |
+| :--- | :--- |
+| `ui.newText(content) -> handle` | A static text label. |
+| `ui.newButton(id, label) -> handle` | A clickable button. |
+| `ui.newTextInput(id, placeholder, value) -> handle` | A single-line text input with cursor, selection and keyboard support. |
+| `ui.getInputText(id) -> string` | The current text of the input with that `id` in the open modal. `ui.getText` is an alias. |
+| `ui.setInputText(id, value) -> boolean` | Sets an input's text and cursor. `ui.setText` is an alias. |
+| `ui.newGap(width, height) -> handle` | Fixed spacing, in pixels. |
+| `ui.newSpacer() -> handle` | Elastic space that pushes siblings apart. |
+| `ui.newRow() -> handle` / `ui.newColumn() -> handle` | A container laying its children out horizontally / vertically. |
+| `ui.newModal(id) -> handle` | A styled container meant to be passed to `showModal`. |
+| `ui.addChild(parent, child)` | Appends `child` to `parent`. No-op if either handle is invalid or `parent` isn't a container. |
+| `ui.showModal(modal, onResult) -> boolean` | Shows `modal` over the window that ran the command. `false` if there is no window. |
+| `ui.closeModal()` | Closes the open plugin modal, if any. |
+| `ui.getZoom(target) -> number` | The zoom factor of `"filetree"`, `"terminal"`, `"editor"`, `"sidebar"` or `"global"` (default `"global"`). |
+| `ui.setZoom(target, factor) -> boolean` | Sets it (clamped to 0.25-4.0). `ui.zoomIn` / `ui.zoomOut` change it by 0.1, `ui.zoomReset` sets 1.0. |
+
+**Handling the result.** When the user clicks a button the modal closes, and Redactor calls the global function named by `onResult` with the clicked button's id and label:
+
+```lua
+function onResult(widgetId, label) ... end
+```
+
+Text inputs are only usable in modals from Lua: sidebar panels, `onPanelEvent` and the Enter-to-submit event are not available to Lua plugins yet (see #345).
+
+---
+
+## 6. `redactor.git` API
 
 The `redactor.git` module gives plugins the ability to query and control the Git repository of the current project asynchronously.
 
@@ -122,6 +193,9 @@ end
 
 - `git.showCommit(reqId: integer, hash: string) -> boolean`
   Shows commit diff for a given commit hash. Result delivers `kind = "diff"`.
+
+- `git.openFile(path: string) -> boolean`
+  Opens a repo-relative file in the editor now (no `onGitResult` call). Returns `false` if the plugin isn't allowed Git, the path is absolute or contains `..`, or there is no repository.
 
 - `git.stageAll(reqId: integer) -> boolean`
   Stages all unstaged changes. Result delivers `kind = "stage_all"`.
@@ -201,7 +275,7 @@ Convenience parsers are provided to transform raw tab-delimited Git payloads int
 
 ---
 
-## 4. Complete Example
+## 7. Complete Example
 
 ```lua
 local git = require("redactor.git")

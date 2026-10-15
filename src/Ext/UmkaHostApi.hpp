@@ -202,6 +202,7 @@ RedactorWindow *GetActiveWindow();
 void CloseActiveModal();
 void RequestOpenFile(const std::string &path);
 void RequestNewBuffer(const std::string &content);
+void RequestOpenDiff(const std::string &title, const std::string &patch);
 double QueryZoom(const std::string &target);
 bool ApplyZoom(const std::string &target, double factor);
 int PushWidget(DeclarativeWidget widget);
