@@ -180,8 +180,10 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
     case GfxCmd::Type::IMAGE:
       {
         ResourceImage *image = res->GetImage(command->resource_path);
-        assert(image != nullptr);
-        assert(image->texture != nullptr);
+        // Same for an image id that isn't in the pack (a thumbnail removed by RemoveTexture(), say).
+        if (image == nullptr || image->texture == nullptr) {
+          break;
+        }
 
         SDL_SetTextureColorMod(image->texture, r, g, b);
         SDL_SetTextureAlphaMod(image->texture, a);
