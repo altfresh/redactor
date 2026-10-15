@@ -81,10 +81,29 @@ struct DeclarativeWidget {
   static DeclarativeWidget Spacer(float flex = 1.0f);
 };
 
+#include "UI/TextInput.hpp"
+#include <unordered_set>
+
+struct DeclarativeUiState {
+  std::unordered_map<std::string, TextInput> text_inputs;
+  std::unordered_set<std::string> initialized_inputs;
+  std::string focused_input_id;
+  std::function<void(const std::string &id)> on_submit = nullptr;
+
+  TextInput *GetTextInput(const std::string &id);
+  const TextInput *GetTextInput(const std::string &id) const;
+  bool HasFocus() const;
+  std::string GetText(const std::string &id) const;
+  void SetText(const std::string &id, const std::string &text);
+  bool HandleEvent(SDL_Event &event);
+  void Clear();
+};
+
 class DeclarativeUiRenderer {
 public:
-  static void Render(UiBuilder &ui, const DeclarativeWidget &widget, std::unordered_map<std::string, std::string> *state = nullptr);
+  static void Render(UiBuilder &ui, const DeclarativeWidget &widget, DeclarativeUiState *state = nullptr);
 
   // Parse Umka / DSL markup into DeclarativeWidget tree
   static DeclarativeWidget ParseDSL(const std::string &dsl_script);
 };
+

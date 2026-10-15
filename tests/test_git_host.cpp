@@ -1,0 +1,591 @@
+#include "test_common.hpp"
+#include "Basics/FS.hpp"
+#include "TextEngine/Buffer.hpp"
+#include "Ext/Extension.hpp"
+#include "Ext/GitHost.hpp"
+#include "Ext/UmkaHostApi.hpp"
+#include "Ext/UmkaRunner.hpp"
+#include <thread>
+
+static const char *GIT_SCRIPT = R"(
+import (
+  "editor.um"
+  "git.um"
+)
+
+fn askAvailable*() {
+  if git::available() {
+    editor::newBuffer("available")
+  } else {
+    editor::newBuffer("not available")
+  }
+}
+
+fn askPermitted*() {
+  if git::permitted() {
+    editor::newBuffer("permitted")
+  } else {
+    editor::newBuffer("not permitted")
+  }
+}
+
+fn callGetStatus*() {
+  if git::getStatus(101) {
+    editor::newBuffer("status queued")
+  } else {
+    editor::newBuffer("status refused")
+  }
+}
+
+fn callGetBranches*() {
+  git::getBranches(102)
+}
+
+fn callGetCommits*() {
+  git::getCommits(103, 5, "HEAD")
+}
+
+fn callGetStashes*() {
+  git::getStashes(104)
+}
+
+fn callGetDiff*() {
+  git::getDiff(105, "file.txt", false)
+}
+
+fn callStageFile*() {
+  git::stageFile(106, "file.txt")
+}
+
+fn callUnstageFile*() {
+  git::unstageFile(107, "file.txt")
+}
+
+fn callStageAll*() {
+  git::stageAll(108)
+}
+
+fn callCommit*() {
+  git::commit(109, "test commit")
+}
+
+fn callSwitchBranch*() {
+  git::switchBranch(110, "dev")
+}
+
+fn callCreateBranch*() {
+  git::createBranch(111, "feature")
+}
+
+fn callStash*() {
+  git::stash(112, "wip")
+}
+
+fn callStashPop*() {
+  git::stashPop(113, "stash@{0}")
+}
+
+fn callStashDrop*() {
+  git::stashDrop(114, "stash@{0}")
+}
+
+fn callFetch*() {
+  git::fetch(115, "origin")
+}
+
+fn callPull*() {
+  git::pull(116, "origin", "main")
+}
+
+fn callPush*() {
+  git::push(117, "origin", "main", true)
+}
+
+fn onGitResult*(kind: str, reqId: int, payload: str) {
+  editor::newBuffer(sprintf("%s|%d|%s", kind, reqId, payload))
+}
+)";
+
+struct GitFixture
+{
+  GitHost host;
+  std::vector<std::string> asked;
+  std::vector<std::string> buffers;
+  int window_a = 0, window_b = 0;
+
+  GitFixture()
+  {
+    host.cwd_of = [](void *) { return std::string("."); };
+    host.ask_consent = [this](void *, const std::string &plugin) { asked.push_back(plugin); };
+    host.detect_repo = [](std::string_view) { return std::optional<std::string>("/fake/repo"); };
+
+    host.get_branches = [](std::string_view, std::string &cur) {
+      cur = "main";
+      return std::vector<std::string>{"main", "dev"};
+    };
+
+    host.get_ahead_behind = [](std::string_view) {
+      GitAheadBehind ab;
+      ab.ahead = 1;
+      ab.behind = 2;
+      ab.upstream_branch = "origin/main";
+      ab.has_upstream = true;
+      return ab;
+    };
+
+    host.get_status = [](std::string_view) {
+      GitFileStatus s1;
+      s1.path = "src/main.cpp";
+      s1.state = GitFileStatus::State::MODIFIED;
+      s1.is_staged = false;
+      GitFileStatus s2;
+      s2.path = "README.md";
+      s2.state = GitFileStatus::State::STAGED;
+      s2.is_staged = true;
+      return std::vector<GitFileStatus>{s1, s2};
+    };
+
+    host.get_commits = [](std::string_view, int, std::string_view) {
+      GitCommitInfo c;
+      c.hash = "abcdef1234567890";
+      c.short_hash = "abcdef1";
+      c.author = "Alice";
+      c.date = "2026-10-14";
+      c.summary = "Fix bug";
+      return std::vector<GitCommitInfo>{c};
+    };
+
+    host.get_stashes = [](std::string_view) {
+      GitStashEntry s;
+      s.index_str = "stash@{0}";
+      s.date = "2026-10-14";
+      s.message = "WIP changes";
+      return std::vector<GitStashEntry>{s};
+    };
+
+    host.get_file_diff = [](std::string_view, std::string_view path, bool /*staged*/) {
+      return "diff --git a/" + std::string(path) + " b/" + std::string(path) + "\n+new line";
+    };
+
+    host.stage_file = [](std::string_view, std::string_view) { return true; };
+    host.unstage_file = [](std::string_view, std::string_view) { return true; };
+    host.stage_all = [](std::string_view) { return true; };
+    host.commit_fn = [](std::string_view, std::string_view) { return true; };
+    host.switch_branch = [](std::string_view, std::string_view) { return true; };
+    host.create_branch = [](std::string_view, std::string_view) { return true; };
+    host.stash_fn = [](std::string_view, std::string_view) { return std::pair{true, "Saved working directory"}; };
+    host.stash_pop = [](std::string_view, std::string_view) { return std::pair{true, "Dropped stash@{0}"}; };
+    host.stash_drop = [](std::string_view, std::string_view) { return std::pair{true, "Dropped stash@{0}"}; };
+    host.fetch_fn = [](std::string_view, std::string_view) { return std::pair{true, "fetch ok"}; };
+    host.pull_fn = [](std::string_view, std::string_view, std::string_view) { return std::pair{true, "Already up to date."}; };
+    host.push_fn = [](std::string_view, std::string_view, std::string_view, bool) { return std::pair{true, "Everything up-to-date"}; };
+
+    UmkaHostApi::SetGitHost(&host);
+  }
+
+  ~GitFixture()
+  {
+    UmkaHostApi::SetGitHost(nullptr);
+  }
+
+  auto MakeRunner(const std::string &name, std::vector<std::string> permissions, const char *script = GIT_SCRIPT)
+    -> RefCnt<UmkaRunner>
+  {
+    RefCnt<UmkaRunner> runner = RefCnt<UmkaRunner>::Make();
+    runner->plugin_name = name;
+    runner->permissions = std::move(permissions);
+    assert(runner->Init("main.um", script));
+    assert(UmkaHostApi::RegisterAllHostModules(*runner));
+    assert(runner->Compile());
+    return runner;
+  }
+
+  void Call(const RefCnt<UmkaRunner> &runner, const char *fn, void *window)
+  {
+    Enter(runner, window);
+    assert(runner->CallEntry(fn));
+    Leave();
+  }
+
+  void Enter(const RefCnt<UmkaRunner> &runner, void *window)
+  {
+    UmkaHostApi::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
+      [this](RedactorWindow *, std::string content) { buffers.push_back(content); });
+    UmkaHostApi::SetActiveRunner(runner);
+  }
+
+  void Leave()
+  {
+    UmkaHostApi::SetActiveRunner({});
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  }
+
+  int Pump(void *window)
+  {
+    int delivered = 0;
+    host.Pump(window, [&](const RefCnt<UmkaRunner> &runner, const GitResult &result) {
+      delivered++;
+      Enter(runner, window);
+      assert(runner->CallEntryWithArgs("onGitResult",
+        {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)}));
+      Leave();
+    });
+    return delivered;
+  }
+};
+
+void test_git_manifest_permissions()
+{
+  auto manifest = ExtHost::ParseManifest("[plugin]\nname = \"p\"\nmain = \"main.um\"\npermissions = [\"git\", \"github\"]\n");
+  assert(manifest && (manifest->permissions == std::vector<std::string>{"git", "github"}));
+
+  UmkaRunner runner;
+  runner.permissions = {"git"};
+  assert(runner.HasPermission("git") && !runner.HasPermission("Git") && !runner.HasPermission("fs"));
+}
+REGISTER_TEST(test_git_manifest_permissions);
+
+void test_git_host_availability_and_permission()
+{
+  GitFixture fix;
+  auto unprivileged = fix.MakeRunner("unpriv", {});
+  fix.Call(unprivileged, "askAvailable", &fix.window_a);
+  assert(!fix.buffers.empty() && fix.buffers.back() == "available");
+  fix.Call(unprivileged, "askPermitted", &fix.window_a);
+  assert(!fix.buffers.empty() && fix.buffers.back() == "not permitted");
+
+  auto privileged = fix.MakeRunner("priv", {"git"});
+  fix.Call(privileged, "askPermitted", &fix.window_a);
+  assert(!fix.buffers.empty() && fix.buffers.back() == "permitted");
+}
+REGISTER_TEST(test_git_host_availability_and_permission);
+
+void test_git_host_consent_workflow()
+{
+  GitFixture fix;
+  auto runner = fix.MakeRunner("git-plugin", {"git"});
+
+  // 1. Submit when unasked triggers ask_consent
+  fix.Call(runner, "callGetStatus", &fix.window_a);
+  assert(fix.buffers.back() == "status queued");
+  assert(fix.asked.size() == 1 && fix.asked[0] == "git-plugin");
+  assert(fix.host.GrantOf("git-plugin") == GitHost::Grant::ASKING);
+
+  // 2. Deny consent
+  fix.host.Answer("git-plugin", false);
+  assert(fix.host.GrantOf("git-plugin") == GitHost::Grant::DENIED);
+
+  int delivered = fix.Pump(&fix.window_a);
+  assert(delivered == 1);
+  assert(fix.buffers.back().rfind("denied|101|", 0) == 0);
+
+  // 3. Subsequent submit when denied finishes immediately with denied
+  fix.Call(runner, "callGetStatus", &fix.window_a);
+  delivered = fix.Pump(&fix.window_a);
+  assert(delivered == 1);
+  assert(fix.buffers.back().rfind("denied|101|", 0) == 0);
+}
+REGISTER_TEST(test_git_host_consent_workflow);
+
+void test_git_host_granted_and_all_operations()
+{
+  GitFixture fix;
+  auto runner = fix.MakeRunner("git-plugin", {"git"});
+
+  // Call status, prompt consent, and grant it
+  fix.Call(runner, "callGetStatus", &fix.window_a);
+  fix.host.Answer("git-plugin", true);
+  assert(fix.host.GrantOf("git-plugin") == GitHost::Grant::GRANTED);
+
+  int delivered = fix.Pump(&fix.window_a);
+  assert(delivered == 1);
+  std::string status_result = fix.buffers.back();
+  assert(status_result.rfind("status|101|branch\tmain\t1\t2\torigin/main\n", 0) == 0);
+  assert(status_result.find("file\t0\tmodified\tsrc/main.cpp\n") != std::string::npos);
+  assert(status_result.find("file\t1\tstaged\tREADME.md\n") != std::string::npos);
+
+  // Test branches
+  fix.Call(runner, "callGetBranches", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "branches|102|current\tmain\nbranch\tmain\nbranch\tdev\n");
+
+  // Test commits
+  fix.Call(runner, "callGetCommits", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "commits|103|abcdef1234567890\tabcdef1\tAlice\t2026-10-14\tFix bug\n");
+
+  // Test stashes
+  fix.Call(runner, "callGetStashes", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "stashes|104|stash@{0}\t2026-10-14\tWIP changes\n");
+
+  // Test diff
+  fix.Call(runner, "callGetDiff", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "diff|105|diff --git a/file.txt b/file.txt\n+new line");
+
+  // Test stage file
+  fix.Call(runner, "callStageFile", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "stage|106|ok");
+
+  // Test unstage file
+  fix.Call(runner, "callUnstageFile", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "unstage|107|ok");
+
+  // Test stage all
+  fix.Call(runner, "callStageAll", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "stage_all|108|ok");
+
+  // Test commit
+  fix.Call(runner, "callCommit", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "commit|109|ok");
+
+  // Test switch branch
+  fix.Call(runner, "callSwitchBranch", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "switch_branch|110|ok");
+
+  // Test create branch
+  fix.Call(runner, "callCreateBranch", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "create_branch|111|ok");
+
+  // Test stash
+  fix.Call(runner, "callStash", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "stash|112|Saved working directory");
+
+  // Test stash pop
+  fix.Call(runner, "callStashPop", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "stash_pop|113|Dropped stash@{0}");
+
+  // Test stash drop
+  fix.Call(runner, "callStashDrop", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "stash_drop|114|Dropped stash@{0}");
+
+  // Test fetch
+  fix.Call(runner, "callFetch", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "fetch|115|fetch ok");
+
+  // Test pull
+  fix.Call(runner, "callPull", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "pull|116|Already up to date.");
+
+  // Test push
+  fix.Call(runner, "callPush", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "push|117|Everything up-to-date");
+}
+REGISTER_TEST(test_git_host_granted_and_all_operations);
+
+void test_git_host_not_a_repo()
+{
+  GitFixture fix;
+  fix.host.detect_repo = [](std::string_view) { return std::nullopt; };
+  auto runner = fix.MakeRunner("git-plugin", {"git"});
+
+  fix.Call(runner, "callGetStatus", &fix.window_a);
+  fix.host.Answer("git-plugin", true);
+
+  int delivered = fix.Pump(&fix.window_a);
+  assert(delivered == 1);
+  assert(fix.buffers.back() == "error|101|Not a git repository");
+}
+REGISTER_TEST(test_git_host_not_a_repo);
+
+void test_git_host_reload_and_forget_window()
+{
+  GitFixture fix;
+  auto runner = fix.MakeRunner("git-plugin", {"git"});
+  fix.Call(runner, "callGetStatus", &fix.window_a);
+  assert(fix.host.GrantOf("git-plugin") == GitHost::Grant::ASKING);
+
+  // Forget window removes pending requests and resets asking grant if no other window waits
+  fix.host.ForgetWindow(&fix.window_a);
+  assert(fix.host.GrantOf("git-plugin") == GitHost::Grant::UNASKED);
+  assert(fix.Pump(&fix.window_a) == 0);
+
+  // Reload invalidates old generations
+  fix.Call(runner, "callGetStatus", &fix.window_a);
+  fix.host.Reload("git-plugin");
+  fix.host.Answer("git-plugin", true);
+  // Old generation result was queued with gen 0, Reload bumped gen to 1
+  assert(fix.Pump(&fix.window_a) == 0);
+}
+REGISTER_TEST(test_git_host_reload_and_forget_window);
+
+void test_git_host_async_job_pool()
+{
+  GitFixture fix;
+  AsyncJobPool pool(2);
+  fix.host.pool = &pool;
+
+  auto runner = fix.MakeRunner("async-plugin", {"git"});
+  fix.Call(runner, "callGetStatus", &fix.window_a);
+  fix.host.Answer("async-plugin", true);
+
+  // Wait for job pool to complete background worker thread task
+  int attempts = 0;
+  while (attempts++ < 100) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    pool.ProcessMainThreadCallbacks();
+    if (fix.Pump(&fix.window_a) > 0) break;
+  }
+
+  assert(!fix.buffers.empty());
+  assert(fix.buffers.back().rfind("status|101|branch\tmain", 0) == 0);
+}
+REGISTER_TEST(test_git_host_async_job_pool);
+
+void test_git_extension()
+{
+  auto script = FS::ReadRawFileString("extensions/git/main.um");
+  auto toml = FS::ReadRawFileString("extensions/git/plugin.toml");
+  if (!script || !toml) return; // not run from repo root
+  auto manifest = ExtHost::ParseManifest(*toml);
+  assert(manifest);
+  assert(manifest->permissions == std::vector<std::string>{"git"});
+  assert(manifest->panels.size() == 1 && manifest->panels[0].id == "git");
+  assert(manifest->panels[0].render_fn == "renderGitPanel");
+
+  GitFixture fx;
+  auto runner = fx.MakeRunner("git", manifest->permissions, script->c_str());
+
+  // 1. Initial refresh triggers consent request
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "refresh"}));
+  fx.Leave();
+  assert(fx.asked == std::vector<std::string>{"git"});
+
+  // 2. Grant consent and pump result
+  fx.host.Answer("git", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+
+  // 3. Render panel with status view
+  fx.Enter(runner, &fx.window_a);
+  UmkaHostApi::SetCurrentPanel("git/git");
+  assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
+  DeclarativeWidget root;
+  assert(UmkaHostApi::TakePanelRoot(root));
+  UmkaHostApi::SetCurrentPanel("");
+  fx.Leave();
+
+  // Root should be a column with header and commit form and staged/unstaged
+  assert(root.kind == WidgetKind::COLUMN);
+  assert(!root.children.empty());
+
+  // 4. Test stage file event
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "stage:src/main.cpp"}));
+  fx.Leave();
+  // Delivering stage result triggers refresh() which queues status in synchronous mode
+  assert(fx.Pump(&fx.window_a) == 1); // stage result delivered
+  assert(fx.Pump(&fx.window_a) == 1); // follow-up refresh status delivered
+
+  // 5. Test switch to branches view
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "mode_branches"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // branches result delivered
+
+  // Render branches view
+  fx.Enter(runner, &fx.window_a);
+  UmkaHostApi::SetCurrentPanel("git/git");
+  assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
+  assert(UmkaHostApi::TakePanelRoot(root));
+  UmkaHostApi::SetCurrentPanel("");
+  fx.Leave();
+
+  // 6. Test diff request opens a buffer
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "diff_s:README.md"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(!fx.buffers.empty());
+  assert(fx.buffers.back().find("diff --git") != std::string::npos);
+
+  // 7. Test commit with input text
+  std::map<std::pair<std::string, std::string>, std::string> panel_text_store;
+  auto norm = [](const std::string &panel, const std::string &id) {
+    std::string p = (panel == "git" || panel == "git/git") ? "git" : panel;
+    return std::pair{p, id};
+  };
+  UmkaHostApi::SetPanelTextAccessors(
+    [&](const std::string &panel, const std::string &id) {
+      return panel_text_store[norm(panel, id)];
+    },
+    [&](const std::string &panel, const std::string &id, const std::string &text) {
+      panel_text_store[norm(panel, id)] = text;
+      return true;
+    }
+  );
+
+  panel_text_store[norm("git", "commit_msg")] = "feat: initial commit";
+  fx.Enter(runner, &fx.window_a);
+  UmkaHostApi::SetCurrentPanel("git/git");
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "commit"}));
+  UmkaHostApi::SetCurrentPanel("");
+  fx.Leave();
+
+  assert(fx.Pump(&fx.window_a) == 1); // commit result delivered -> clears input and triggers refresh
+  assert((panel_text_store[norm("git", "commit_msg")].empty()));
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  // 8. Test branch switch
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "switch:dev"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // switch_branch result delivered -> triggers refresh
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  // 9. Test stashes view and stash pop
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "mode_stashes"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // stashes result delivered
+
+  // Render stashes view
+  fx.Enter(runner, &fx.window_a);
+  UmkaHostApi::SetCurrentPanel("git/git");
+  assert(runner->CallEntryWithStrArgs("renderGitPanel", {"git"}));
+  assert(UmkaHostApi::TakePanelRoot(root));
+  UmkaHostApi::SetCurrentPanel("");
+  fx.Leave();
+
+  // Pop stash
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "pop_stash:stash@{0}"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // stash_pop delivered -> triggers refresh
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  // 10. Test fetch, pull, push
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "fetch"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // fetch delivered -> triggers refresh
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "pull"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // pull delivered -> triggers refresh
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  fx.Enter(runner, &fx.window_a);
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "push"}));
+  fx.Leave();
+  assert(fx.Pump(&fx.window_a) == 1); // push delivered -> triggers refresh
+  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+
+  UmkaHostApi::SetPanelTextAccessors(nullptr, nullptr);
+}
+REGISTER_TEST(test_git_extension);

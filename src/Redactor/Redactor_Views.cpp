@@ -1127,7 +1127,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
         ui.SetID(window.plugin_panel.c_str());
         ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
-        DeclarativeUiRenderer::Render(ui, it->second.root);
+        DeclarativeUiRenderer::Render(ui, it->second.root, &it->second.ui_state);
       ui.End();
     }
     break;
@@ -2481,6 +2481,28 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
       }
     }
 
+    if (window.git_consent.open) {
+      switch (Popup{
+        .icon = PopupIcon::WARNING,
+        .title = "Allow Git access?",
+        .msg = "The plugin \"" + window.git_consent.plugin + "\" wants to access this project's Git\n"
+               "repository to view status, stage, commit, or manage branches and stashes.\n"
+               "The permission lasts until Redactor is closed.",
+        .options = {"Allow", "Deny"},
+      }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel)) {
+      case 0:
+        window.git_consent.open = false;
+        window.popup_nav.selected = 1;
+        window.app->ext_host.git.Answer(window.git_consent.plugin, true);
+        break;
+      case 1:
+        window.git_consent.open = false;
+        window.popup_nav.selected = 1;
+        window.app->ext_host.git.Answer(window.git_consent.plugin, false);
+        break;
+      }
+    }
+
     if (window.unsaved.changes) {
       switch (Popup{
         .icon = PopupIcon::WARNING,
@@ -3598,7 +3620,7 @@ void PutPluginModal(RedactorWindow &window, UiBuilder &ui)
       window.plugin_modal.open = false;
     }
 
-    DeclarativeUiRenderer::Render(ui, widget_copy, nullptr);
+    DeclarativeUiRenderer::Render(ui, widget_copy, &window.plugin_modal.ui_state);
   ui.End();
 }
 

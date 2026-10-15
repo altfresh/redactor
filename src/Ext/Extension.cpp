@@ -96,6 +96,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
 {
   Doctor::LogInfo("Loading extensions from: %.*s", (int)path.size(), path.data());
   UmkaHostApi::SetGithubHost(&github);
+  UmkaHostApi::SetGitHost(&git);
 
   if (!FS::IsDir(path)) {
     Doctor::LogWarning("Not a directory: %.*s", (int)path.size(), path.data());
@@ -261,6 +262,62 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
   }
 }
 
+ExtHost::ExtHost()
+{
+  UmkaHostApi::SetGithubHost(&github);
+  UmkaHostApi::SetGitHost(&git);
+  UmkaHostApi::SetPanelTextAccessors(
+    [this](const std::string &panel, const std::string &id) -> std::string {
+      return this->GetPanelInputText(panel, id);
+    },
+    [this](const std::string &panel, const std::string &id, const std::string &text) -> bool {
+      this->SetPanelInputText(panel, id, text);
+      return true;
+    }
+  );
+}
+
+bool ExtHost::HandlePanelInputEvent(const std::string &panel_key, SDL_Event &event)
+{
+  auto it = panels.find(panel_key);
+  if (it == panels.end()) return false;
+  return it->second.ui_state.HandleEvent(event);
+}
+
+bool ExtHost::HasPanelFocus(const std::string &panel_key) const
+{
+  auto it = panels.find(panel_key);
+  if (it == panels.end()) return false;
+  return it->second.ui_state.HasFocus();
+}
+
+std::string ExtHost::GetPanelInputText(const std::string &panel_key, const std::string &input_id) const
+{
+  auto it = panels.find(panel_key);
+  if (it != panels.end()) return it->second.ui_state.GetText(input_id);
+  for (const auto &[key, state] : panels) {
+    if (state.plugin == panel_key) {
+      std::string val = state.ui_state.GetText(input_id);
+      if (!val.empty()) return val;
+    }
+  }
+  return "";
+}
+
+void ExtHost::SetPanelInputText(const std::string &panel_key, const std::string &input_id, const std::string &text)
+{
+  auto it = panels.find(panel_key);
+  if (it != panels.end()) {
+    it->second.ui_state.SetText(input_id, text);
+    return;
+  }
+  for (auto &[key, state] : panels) {
+    if (state.plugin == panel_key) {
+      state.ui_state.SetText(input_id, text);
+    }
+  }
+}
+
 void ExtHost::RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner)
 {
   for (const PluginPanel &decl : manifest.panels) {
@@ -269,7 +326,11 @@ void ExtHost::RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRu
     state.plugin = manifest.name;
     state.runner = runner;
     state.needs_render = true;
-    panels[manifest.name + "/" + decl.id] = std::move(state);
+    std::string key = manifest.name + "/" + decl.id;
+    state.ui_state.on_submit = [key](const std::string &input_id) {
+      UmkaHostApi::QueuePanelEvent(key, input_id);
+    };
+    panels[key] = std::move(state);
   }
 }
 
@@ -357,6 +418,7 @@ void ExtHost::PollForChanges()
               runner->Compile()) {
             // answers still on their way were asked for by the old script
             github.Reload(ext.manifest.name);
+            git.Reload(ext.manifest.name);
             RegisterPanels(ext.manifest, runner);
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
@@ -459,6 +521,40 @@ void ExtHost::PumpGithub(RedactorWindow *window)
     if (!runner->CallEntryWithArgs("onGithubResult",
           {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)})) {
       Doctor::LogError("Plugin '%s' onGithubResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+    }
+    MarkPanelsStale(panels, runner->plugin_name);
+
+    UmkaHostApi::SetActiveRunner({});
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  });
+}
+
+void ExtHost::PumpGit(RedactorWindow *window)
+{
+  git.Pump(window, [&](const RefCnt<UmkaRunner> &runner, const GitResult &result) {
+    Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
+    if (ed) {
+      UmkaHostApi::SetActiveEditor(&ed->buffer,
+          [ed] { return ed->cursor_a; },
+          [ed] { return ed->cursor_b; },
+          [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
+            std::vector<LspTextEdit> lsp_edits;
+            lsp_edits.reserve(edits.size());
+            for (auto &e : edits) {
+              lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
+            }
+            ed->ApplyTextEdits(std::move(lsp_edits));
+          });
+    } else {
+      UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+    }
+    UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn);
+    UmkaHostApi::SetActiveRunner(runner);
+
+    if (!runner->CallEntryWithArgs("onGitResult",
+          {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)})) {
+      Doctor::LogError("Plugin '%s' onGitResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
     }
     MarkPanelsStale(panels, runner->plugin_name);
 

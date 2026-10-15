@@ -957,7 +957,10 @@ void RedactorWindow::IndexWorkspaceForAi(const std::string &root_path)
 
 RedactorWindow::~RedactorWindow()
 {
-  if (this->app) this->app->ext_host.github.ForgetWindow(this);
+  if (this->app) {
+    this->app->ext_host.github.ForgetWindow(this);
+    this->app->ext_host.git.ForgetWindow(this);
+  }
   if (this->app && this->app->lsp_service) {
     this->app->lsp_service->CancelRequests(&this->symbol_picker);
     this->app->lsp_service->CancelRequests(&this->outline);
@@ -1075,6 +1078,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->job_pool.ProcessMainThreadCallbacks();
   this->pr_view.Tick(*this);
   this->app->ext_host.PumpGithub(this);
+  this->app->ext_host.PumpGit(this);
   bool panel_shown = this->sidebar_view == SidebarViewKind::PLUGIN_PANEL && this->layout.show_sidebar_panel;
   this->app->ext_host.PumpPanels(this, panel_shown ? this->plugin_panel : std::string());
   this->app->dap.Update();

@@ -399,10 +399,31 @@ static int Lua_ZoomReset(lua_State *L)
   return 1;
 }
 
+static int Lua_UiGetText(lua_State *L)
+{
+  const char *id = luaL_checkstring(L, 1);
+  std::string text = UmkaHostApi::GetDeclarativeInputText(id ? id : "");
+  lua_pushstring(L, text.c_str());
+  return 1;
+}
+
+static int Lua_UiSetText(lua_State *L)
+{
+  const char *id = luaL_checkstring(L, 1);
+  const char *text = luaL_optstring(L, 2, "");
+  bool ok = UmkaHostApi::SetDeclarativeInputText(id ? id : "", text ? text : "");
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
 static const luaL_Reg ui_funcs[] = {
   {"newText", Lua_NewText},
   {"newButton", Lua_NewButton},
   {"newTextInput", Lua_NewTextInput},
+  {"getInputText", Lua_UiGetText},
+  {"setInputText", Lua_UiSetText},
+  {"getText", Lua_UiGetText},
+  {"setText", Lua_UiSetText},
   {"newGap", Lua_NewGap},
   {"newSpacer", Lua_NewSpacer},
   {"newRow", Lua_NewRow},

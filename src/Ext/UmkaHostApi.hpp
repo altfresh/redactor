@@ -8,6 +8,7 @@
 struct RedactorWindow;
 struct DeclarativeWidget;
 struct GithubHost;
+struct GitHost;
 
 // Host API exposed to real Umka plugin scripts. Each Register* function
 // declares an external module (a set of body-less `fn name*(...)`
@@ -40,6 +41,14 @@ bool RegisterEditorModule(UmkaRunner &runner);
 bool RegisterGithubModule(UmkaRunner &runner);
 // The module's declarations, as the script sees them.
 const char *GithubModuleSource();
+
+// "git.um": inspect and control the project's git repository.
+// Needs `permissions = ["git"]` in the manifest and the user's consent.
+//   import "git.um"
+//   if git::permitted() { git::getStatus(1) }
+//   fn onGitResult*(kind: str, reqId: int, payload: str) { ... }
+bool RegisterGitModule(UmkaRunner &runner);
+const char *GitModuleSource();
 
 // "storage.um": a plugin's own small text files, under
 // <project>/.redactor/plugins/<plugin>/<key>.txt. Needs `permissions = ["storage"]`
@@ -74,8 +83,24 @@ void SetCurrentPanel(const std::string &key);
 bool TakePanelRoot(DeclarativeWidget &out);
 // Clicks since the last call, in the order they happened.
 std::vector<PanelEvent> TakePanelEvents();
+// Queues a panel event (e.g. on Enter key press in a text input)
+void QueuePanelEvent(const std::string &panel, const std::string &id);
+// Reads/writes the text of a declarative input by id in the active modal or panel
+std::string GetDeclarativeInputText(const std::string &id);
+bool SetDeclarativeInputText(const std::string &id, const std::string &text);
+void SetPanelTextAccessors(
+  std::function<std::string(const std::string &panel, const std::string &id)> get_text,
+  std::function<bool(const std::string &panel, const std::string &id, const std::string &text)> set_text
+);
+void SetModalTextAccessors(
+  std::function<std::string(RedactorWindow *, const std::string &)> get_text,
+  std::function<bool(RedactorWindow *, const std::string &, const std::string &)> set_text
+);
 // The host github.um talks to; null (the default) means none: available() is false.
 void SetGithubHost(GithubHost *host);
+// The host git.um talks to; null (the default) means none: available() is false.
+void SetGitHost(GitHost *host);
+
 
 // Every host module a plugin can import (commands, editor, ui): what a plugin's
 // runner gets, so a new module is added in one place. Call it once per
