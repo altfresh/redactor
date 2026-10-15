@@ -70,6 +70,10 @@ temperature = 0.2
 "editor.scope.punctuation.delimiter" = "#888888"
 "editor.scope.string.escape"         = "#FFFF77"
 
+"editor.scope.diff.plus"             = "#75e15c"
+"editor.scope.diff.minus"            = "#FF7777"
+"editor.scope.diff.delta"            = "#FFCC77"
+
 "editor.gutter.border"       = "#444444"
 "editor.gutter.text"         = "#BBBBBB"
 "editor.cursor"              = "#8888FF"

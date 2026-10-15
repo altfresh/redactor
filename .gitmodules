@@ -64,3 +64,6 @@
 [submodule "vendored/lua"]
 	path = vendored/lua
 	url = https://github.com/lua/lua.git
+[submodule "vendored/tree-sitter-diff"]
+	path = vendored/tree-sitter-diff
+	url = https://github.com/tree-sitter-grammars/tree-sitter-diff

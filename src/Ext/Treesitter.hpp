@@ -29,6 +29,7 @@ struct TreeSitter
     BASH,
     RUST,
     GO,
+    DIFF,
     MARKDOWN,
     MARKDOWN_INLINE
   };

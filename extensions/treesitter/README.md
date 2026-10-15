@@ -10,6 +10,7 @@ Syntax highlighting with [Tree-sitter](https://tree-sitter.github.io/). Each fil
 | TypeScript / JavaScript | `.ts` `.tsx` `.mts` `.js` `.jsx` `.mjs` |
 | Python | `.py` `.pyw` `.pyi` |
 | Rust | `.rs` |
+| Diff / patch | `.patch`, and `diff` code blocks in Markdown (`.diff` files open in the built-in diff viewer) |
 | Go | `.go` |
 | PHP | `.php` `.phtml` `.phps` `.php3`-`.php8` |
 | Bash | `.sh` `.bash` |
