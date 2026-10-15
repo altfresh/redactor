@@ -235,10 +235,27 @@ struct RedactorWindow
   // bar, status bar, terminal...) gets none.
   enum class ContextZone { NONE, FILE_TREE, TAB, EDITOR };
 
+  // A place that owns a context menu. Registered while the UI is built (and
+  // while the editors are laid out); a right-click picks the last one
+  // registered whose rect contains the point, from the previous frame's list.
+  // Register outer zones before the ones nested in them.
+  struct ContextZoneEntry {
+    ContextZone zone = ContextZone::NONE;
+    U64 hash = 0;                   // the element whose rect it is (looked up at click time, so it follows scrolling) ...
+    Rect rect = {};                 // ... or, with hash 0, this rect
+    bool exact = false;             // with a hash: only when it is also the smallest interactive element under the click (so what is drawn over it shadows it)
+    std::string target_path = "";   // FILE_TREE
+    uint64_t leaf_id = 0;           // TAB, EDITOR
+    int tab_pos = -1;               // TAB
+  };
+  std::vector<ContextZoneEntry> context_zones;       // being built this frame
+  std::vector<ContextZoneEntry> context_zones_prev;  // last frame's: what a click resolves against
+  void RegisterContextZone(ContextZoneEntry entry) { this->context_zones.push_back(std::move(entry)); }
+  const ContextZoneEntry *FindContextZone(Vector2f pos);
+
   struct ContextMenuState {
     bool open = false;
     Vector2f pos = Vector2f{0, 0};
-    U64 target_hash = 0;
     ContextZone zone = ContextZone::NONE;
     std::string target_path = "";  // FILE_TREE: the row's path
     uint64_t leaf_id = 0;           // TAB, EDITOR: the pane
@@ -597,7 +614,7 @@ void WatchFileTree(RedactorWindow &window);
 void FlushOpenFileQueue(RedactorWindow &window);
 void RetargetEditors(RedactorApp &app, const std::string &from, const std::string &to);
 void MoveFileTreeItem(RedactorWindow &window, const std::string &src, const std::string &dst_dir);
-void TargetEditorAt(RedactorWindow &window, F32 x, F32 y);
+void TargetEditorAt(RedactorWindow &window, uint64_t leaf_id, F32 x, F32 y);
 
 // Dialog and UI helpers
 void OpenFolderDialog(RedactorWindow &window);

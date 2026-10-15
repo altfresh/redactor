@@ -441,8 +441,26 @@ void MaximizeOrRestore(SDL_Window *window)
   }
 }
 
+const RedactorWindow::ContextZoneEntry *RedactorWindow::FindContextZone(Vector2f pos)
+{
+  for (auto it = this->context_zones_prev.rbegin(); it != this->context_zones_prev.rend(); ++it) {
+    Rect rect = it->rect;
+    if (it->hash) {
+      if (it->exact && this->focus.GetImmediateHoverHash(pos) != it->hash) continue;
+      FocusElement *fe = this->focus.Get(it->hash);
+      if (!fe) continue;
+      rect = fe->rect;
+    }
+    SDL_FPoint p = {pos.x, pos.y};
+    if (SDL_PointInRectFloat(&p, &rect)) return &*it;
+  }
+  return nullptr;
+}
+
 static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 {
+  window.context_zones_prev = std::move(window.context_zones);
+  window.context_zones.clear();
   window.res.pack.SetRenderFontSize("font.ui", window.scale*20);
   window.res.pack.SetRenderFontSize("font.ui.small", window.scale*15);
   window.res.pack.SetRenderFontSize("font.ui.bold", window.scale*20);
@@ -529,6 +547,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       if (editor && !editor->IsSpecialTab()) {
         editor->is_hovered = window.focus.IsHovered(obj->element->hash);
         editor->SetRect(obj->rect);
+        window.RegisterContextZone({.zone = RedactorWindow::ContextZone::EDITOR, .rect = editor->rect, .leaf_id = leaf_id});
         editor->vim_mode = window.app->config.vim_mode;
         // The minimap is its scrollbar (tables have none: see PutDockNode).
         editor->show_vscrollbar = (!window.minimap.show || editor->is_table) && !editor->is_image;
