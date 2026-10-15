@@ -266,13 +266,15 @@ auto MarkdownPreview::Event(Editor &editor, SDL_Event &event) -> bool
       if (at.x < box.rect.x || at.x >= box.rect.x + box.rect.w || at.y < box.rect.y || at.y >= box.rect.y + box.rect.h) {
         continue;
       }
-      const std::string &target = this->doc.links[box.link];
-      if (target.size() > 1 && target[0] == '#') {
-        // A heading in this document: scroll to it. The editor's window opens anything else.
-        int block = MdFindHeading(this->doc, std::string_view(target).substr(1));
-        if (block >= 0) this->ScrollToBlock(block);
-      } else {
-        editor.preview_link_requested = target;
+      if (box.link >= 0 && (size_t)box.link < this->doc.links.size()) {
+        const std::string &target = this->doc.links[box.link];
+        if (target.size() > 1 && target[0] == '#') {
+          // A heading in this document: scroll to it. The editor's window opens anything else.
+          int block = MdFindHeading(this->doc, std::string_view(target).substr(1));
+          if (block >= 0) this->ScrollToBlock(block);
+        } else {
+          editor.preview_link_requested = target;
+        }
       }
       break;
     }

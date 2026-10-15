@@ -17,8 +17,8 @@ auto MdHighlightCode(const HighlightScopes &hl, const std::string &lang, const s
 
   std::string text;
   for (size_t i = 0; i < lines.size(); i++) {
-    if (i > 0) text += '\n';
     text += lines[i];
+    text += '\n';
   }
   Buffer buf;
   buf.Insert({0, 0}, text);

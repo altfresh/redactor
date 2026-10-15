@@ -715,14 +715,15 @@ bool g_have_panel_root = false;
 DeclarativeWidget g_panel_root;
 std::vector<PanelEvent> g_panel_events;
 
-void WireClicks(DeclarativeWidget &w, const std::string &panel)
+void WireClicks(DeclarativeWidget &w, const std::string &panel, int depth = 0)
 {
+  if (depth >= DeclarativeUiRenderer::MAX_NESTING_DEPTH) return;
   if (w.kind == WidgetKind::BUTTON) {
     w.on_click = [panel](const std::string &id, const std::string &) {
       g_panel_events.push_back({panel, id});
     };
   }
-  for (DeclarativeWidget &child : w.children) WireClicks(child, panel);
+  for (DeclarativeWidget &child : w.children) WireClicks(child, panel, depth + 1);
 }
 
 void Umka_SetRoot(UmkaStackSlot *params, UmkaStackSlot *result)

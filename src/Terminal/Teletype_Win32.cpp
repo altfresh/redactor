@@ -128,8 +128,9 @@ struct TeletypeImpl
   void Resize(I16 x, I16 y)
   {
     Doctor::LogInfo("Resize pty: %d %d", x, y);
+    if (!conpty) return;
     if (FAILED(ResizePseudoConsole(conpty, {x, y}))) {
-      Doctor::Fatal("TeletypeImpl[Win32]: Failed to resize PTY\n");
+      Doctor::LogError("TeletypeImpl[Win32]: Failed to resize PTY\n");
     }
   }
 

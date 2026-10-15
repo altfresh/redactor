@@ -3585,8 +3585,9 @@ void PutAiEditModal(RedactorWindow &window, UiBuilder &ui)
   }
 }
 
-static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window)
+static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window, int depth = 0)
 {
+  if (depth >= DeclarativeUiRenderer::MAX_NESTING_DEPTH) return;
   if (w.kind == WidgetKind::BUTTON) {
     w.on_click = [&window](const std::string &id, const std::string &label) {
       auto dispatch = window.plugin_modal.dispatch_result;
@@ -3595,7 +3596,7 @@ static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window)
     };
   }
   for (auto &child : w.children) {
-    WirePluginModalButtons(child, window);
+    WirePluginModalButtons(child, window, depth + 1);
   }
 }
 

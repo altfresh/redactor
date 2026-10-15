@@ -680,6 +680,41 @@ void test_structures_and_fold_detection()
   md_buf.Insert({0, 0}, "# Header 1\nLine 1\nLine 2\n\n## Header 2\nLine 3\nLine 4\n");
   auto md_folds = DetectFoldRanges(md_buf);
   assert(!md_folds.empty());
+
+  // 4. Test Indentation-based Fold Detection (#331)
+  Buffer py_buf;
+  py_buf.Insert({0, 0},
+    "def outer():\n"
+    "    if True:\n"
+    "        x = 1\n"
+    "        y = 2\n"
+    "\n"
+    "    return x\n"
+    "print('done')\n");
+  auto py_folds = DetectFoldRanges(py_buf);
+  bool found_outer = false, found_inner = false;
+  for (const auto &fr : py_folds) {
+    if (fr.start_line == 0 && fr.end_line == 5) found_outer = true;
+    if (fr.start_line == 1 && fr.end_line == 3) found_inner = true;
+  }
+  assert(found_outer);
+  assert(found_inner);
+
+  // Performance test for #331: single-pass O(N) fold detection on large buffer
+  Buffer large_buf;
+  std::string large_content;
+  for (int i = 0; i < 5000; i++) {
+    large_content += "def func_" + std::to_string(i) + "():\n";
+    large_content += "    x = 1\n";
+    large_content += "    y = 2\n";
+  }
+  large_buf.Insert({0, 0}, large_content);
+  auto t_start = std::chrono::high_resolution_clock::now();
+  auto large_folds = DetectFoldRanges(large_buf);
+  auto t_end = std::chrono::high_resolution_clock::now();
+  double elapsed_ms = std::chrono::duration<double, std::milli>(t_end - t_start).count();
+  assert(large_folds.size() >= 5000);
+  assert(elapsed_ms < 200.0); // O(N) executes in a few milliseconds
 }
 REGISTER_TEST(test_structures_and_fold_detection);
 

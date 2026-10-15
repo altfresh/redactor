@@ -196,3 +196,23 @@ void test_declarative_ui_state()
 }
 REGISTER_TEST(test_declarative_ui_state);
 
+void test_declarative_nesting_depth_limit()
+{
+  DeclarativeWidget root = DeclarativeWidget::Column();
+  DeclarativeWidget *curr = &root;
+  for (int i = 0; i < 100; i++) {
+    curr->children.push_back(DeclarativeWidget::Column());
+    curr = &curr->children[0];
+  }
+  curr->children.push_back(DeclarativeWidget::Text("Deep text"));
+
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 400.0f, 400.0f);
+  // Renders safely without stack overflow, stopping at MAX_NESTING_DEPTH (64)
+  DeclarativeUiRenderer::Render(ui, root);
+  ui.End();
+  UiBuilderResult ui_res = ui.Leak();
+  assert(DeclarativeUiRenderer::MAX_NESTING_DEPTH == 64);
+}
+REGISTER_TEST(test_declarative_nesting_depth_limit);
+

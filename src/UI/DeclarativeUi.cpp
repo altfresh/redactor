@@ -174,8 +174,10 @@ void DeclarativeUiState::Clear()
   focused_input_id.clear();
 }
 
-void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, DeclarativeUiState *state)
+void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, DeclarativeUiState *state, int depth)
 {
+  if (depth >= MAX_NESTING_DEPTH) return;
+
   switch (w.kind) {
     case WidgetKind::ROW: {
       ui.BeginRow();
@@ -187,7 +189,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
       if (w.style.border_color != 0) ui.SetBorder(w.style.border_color);
 
       for (const auto &child : w.children) {
-        Render(ui, child, state);
+        Render(ui, child, state, depth + 1);
       }
       ui.End();
       break;
@@ -204,7 +206,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
       if (w.style.border_color != 0) ui.SetBorder(w.style.border_color);
 
       for (const auto &child : w.children) {
-        Render(ui, child, state);
+        Render(ui, child, state, depth + 1);
       }
       ui.End();
       break;
@@ -299,7 +301,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
     default: {
       ui.BeginColumn();
       for (const auto &child : w.children) {
-        Render(ui, child, state);
+        Render(ui, child, state, depth + 1);
       }
       ui.End();
       break;

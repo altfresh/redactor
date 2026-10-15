@@ -114,33 +114,48 @@ auto DetectFoldRanges(const Buffer &buf) -> std::vector<FoldRange>
   // When a line's indent increases, track the block until indent returns.
   // Emit if the block is >= 3 lines.
   {
-    for (I32 l = 0; l < n - 2; l++) {
+    struct IndentBlock {
+      I32 start_line;
+      int indent;
+    };
+    std::vector<IndentBlock> stack;
+
+    I32 prev_line = -1;
+    int prev_indent = 0;
+
+    for (I32 l = 0; l < n; l++) {
       if (LineIsBlank(buf, l)) continue;
-      int ch = LineFirstChar(buf, l);
-      // Skip lines that already have brace-based blocks
-      // Check if next non-blank line is more indented
-      I32 next = l + 1;
-      while (next < n && LineIsBlank(buf, next)) next++;
-      if (next >= n) break;
 
-      int indent_cur  = LineIndent(buf, l);
-      int indent_next = LineIndent(buf, next);
-      if (indent_next <= indent_cur) continue;
-      // Skip brace-based languages ('{' on same or next line)
-      if (ch == '{' || ch == '}') continue;
+      int indent = LineIndent(buf, l);
 
-      // Find where the block ends (first line with indent <= indent_cur)
-      I32 end = next;
-      for (I32 l2 = next + 1; l2 < n; l2++) {
-        if (LineIsBlank(buf, l2)) continue;
-        if (LineIndent(buf, l2) > indent_cur) {
-          end = l2;
+      if (prev_line != -1) {
+        if (indent > prev_indent) {
+          int prev_ch = LineFirstChar(buf, prev_line);
+          if (prev_ch != '{' && prev_ch != '}') {
+            stack.push_back({prev_line, prev_indent});
+          }
         } else {
-          break;
+          while (!stack.empty() && stack.back().indent >= indent) {
+            IndentBlock top = stack.back();
+            stack.pop_back();
+            if (prev_line > top.start_line + 1) {
+              ranges.push_back({top.start_line, prev_line});
+            }
+          }
         }
       }
-      if (end > l + 1) {
-        ranges.push_back({l, end});
+
+      prev_line = l;
+      prev_indent = indent;
+    }
+
+    if (prev_line != -1) {
+      while (!stack.empty()) {
+        IndentBlock top = stack.back();
+        stack.pop_back();
+        if (prev_line > top.start_line + 1) {
+          ranges.push_back({top.start_line, prev_line});
+        }
       }
     }
   }

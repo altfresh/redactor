@@ -101,7 +101,8 @@ struct DeclarativeUiState {
 
 class DeclarativeUiRenderer {
 public:
-  static void Render(UiBuilder &ui, const DeclarativeWidget &widget, DeclarativeUiState *state = nullptr);
+  static constexpr int MAX_NESTING_DEPTH = 64;
+  static void Render(UiBuilder &ui, const DeclarativeWidget &widget, DeclarativeUiState *state = nullptr, int depth = 0);
 
   // Parse Umka / DSL markup into DeclarativeWidget tree
   static DeclarativeWidget ParseDSL(const std::string &dsl_script);
