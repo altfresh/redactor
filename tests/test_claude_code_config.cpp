@@ -39,14 +39,45 @@ void test_claude_code_config_scan()
     ]
   }
 })");
-  _CccWrite(project / ".claude/settings.local.json", R"({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "local.sh"}]}]}})");
+  _CccWrite(project / ".claude/settings.local.json", R"({
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "local.sh"}]}]
+  },
+  "mcp": {
+    "servers": {
+      "fetch": {
+        "command": "uvx",
+        "args": ["mcp-server-fetch"]
+      }
+    }
+  }
+})");
   _CccWrite(home / ".claude/skills/pdf/SKILL.md", "---\nname: pdf\ndescription: Work with PDFs\n---\nbody\n");
   _CccWrite(project / ".claude/skills/nofront/SKILL.md", "just text\n");
   _CccWrite(project / ".claude/skills/empty/notes.txt", "no SKILL.md here\n");
   _CccWrite(project / ".claude/agents/reviewer.md", "---\nname: reviewer\ndescription: Reviews code\n---\nprompt\n");
+  _CccWrite(home / ".claude.json", R"({
+  "mcpServers": {
+    "git": {
+      "command": "uvx",
+      "args": ["mcp-server-git"]
+    }
+  }
+})");
+  _CccWrite(project / ".mcp.json", R"({
+  "mcpServers": {
+    "memory": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-memory"]
+    },
+    "remote": {
+      "url": "http://localhost:8000/sse"
+    }
+  }
+})");
 
   auto entries = ScanClaudeConfig(home.string(), project.string());
-  assert(entries.size() == 7);
+  assert(entries.size() == 11);
   const char *dot = " \xC2\xB7 ";
   assert(entries[0].kind == ClaudeConfigEntry::Kind::HOOK);
   assert(entries[0].text == std::string("PreToolUse") + dot + "Bash" + dot + "check.sh");
@@ -65,6 +96,26 @@ void test_claude_code_config_scan()
   assert(entries[6].kind == ClaudeConfigEntry::Kind::AGENT);
   assert(entries[6].text == std::string("reviewer") + dot + "Reviews code");
   assert(entries[6].path == (project / ".claude/agents/reviewer.md").string());
+  assert(entries[7].kind == ClaudeConfigEntry::Kind::MCP);
+  assert(entries[7].text == std::string("git") + dot + "uvx mcp-server-git");
+  assert(entries[7].source == "user");
+  assert(entries[7].path == (home / ".claude.json").string());
+  assert(entries[7].line == 2);
+  assert(entries[8].kind == ClaudeConfigEntry::Kind::MCP);
+  assert(entries[8].text == std::string("memory") + dot + "npx -y @modelcontextprotocol/server-memory");
+  assert(entries[8].source == "project");
+  assert(entries[8].path == (project / ".mcp.json").string());
+  assert(entries[8].line == 2);
+  assert(entries[9].kind == ClaudeConfigEntry::Kind::MCP);
+  assert(entries[9].text == std::string("remote") + dot + "http://localhost:8000/sse");
+  assert(entries[9].source == "project");
+  assert(entries[9].path == (project / ".mcp.json").string());
+  assert(entries[9].line == 6);
+  assert(entries[10].kind == ClaudeConfigEntry::Kind::MCP);
+  assert(entries[10].text == std::string("fetch") + dot + "uvx mcp-server-fetch");
+  assert(entries[10].source == "local");
+  assert(entries[10].path == (project / ".claude/settings.local.json").string());
+  assert(entries[10].line == 6);
 
   // Nothing there: nothing listed, no crash.
   assert(ScanClaudeConfig((dir / "none").string(), "").empty());

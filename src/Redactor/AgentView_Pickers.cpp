@@ -40,17 +40,18 @@ static std::vector<_AgentConfigFile> _AgentConfigFiles(const std::string &cwd)
   std::vector<_AgentConfigFile> files = {
     {"Project memory (CLAUDE.md)", cwd + "/CLAUDE.md", "# Project notes for Claude\n\n"},
     {"Project settings (hooks, permissions)", cwd + "/.claude/settings.json", "{\n}\n"},
-    {"MCP servers (.mcp.json)", cwd + "/.mcp.json", "{\n  \"mcpServers\": {}\n}\n"},
+    {"Project MCP (.mcp.json)", cwd + "/.mcp.json", "{\n  \"mcpServers\": {}\n}\n"},
   };
   if (!home.empty()) {
     files.push_back({"Your memory (~/.claude/CLAUDE.md)", home + "/.claude/CLAUDE.md", "# Notes for Claude\n\n"});
     files.push_back({"Your settings (~/.claude/settings.json)", home + "/.claude/settings.json", "{\n}\n"});
+    files.push_back({"Your MCP (~/.claude.json)", home + "/.claude.json", "{\n  \"mcpServers\": {}\n}\n"});
   }
   return files;
 }
 
-// The hooks, skills and subagents Claude Code loads, listed after the files in
-// the Config picker (a row opens the file it comes from).
+// The hooks, skills, subagents and MCP servers Claude Code loads, listed after
+// the files in the Config picker (a row opens the file it comes from).
 static std::vector<ClaudeConfigEntry> _AgentConfigEntries(const std::string &cwd)
 {
   std::string home;
@@ -61,7 +62,10 @@ static std::vector<ClaudeConfigEntry> _AgentConfigEntries(const std::string &cwd
 
 static std::string _AgentConfigEntryLabel(const ClaudeConfigEntry &entry)
 {
-  const char *kind = entry.kind == ClaudeConfigEntry::Kind::HOOK ? "Hook" : entry.kind == ClaudeConfigEntry::Kind::SKILL ? "Skill" : "Subagent";
+  const char *kind = entry.kind == ClaudeConfigEntry::Kind::HOOK ? "Hook"
+                   : entry.kind == ClaudeConfigEntry::Kind::SKILL ? "Skill"
+                   : entry.kind == ClaudeConfigEntry::Kind::MCP ? "MCP"
+                   : "Subagent";
   return std::string(kind) + " (" + entry.source + "): " + entry.text;
 }
 static std::string _AgentTimeAgo(const std::string &iso)

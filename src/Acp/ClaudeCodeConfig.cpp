@@ -67,10 +67,11 @@ auto ParseClaudeFrontmatter(const std::string &text) -> ClaudeFrontmatter
   return fm;
 }
 
-// 0-based line of the first `"key"` in the text, 0 if not found.
-static int _LineOfKey(const std::string &text, const std::string &key)
+// 0-based line of the first `"key"` in the text (starting at `from`), 0 if not found.
+static int _LineOfKey(const std::string &text, const std::string &key, size_t from = 0)
 {
-  size_t at = text.find("\"" + key + "\"");
+  size_t at = text.find("\"" + key + "\"", from);
+  if (at == std::string::npos && from > 0) at = text.find("\"" + key + "\"");
   if (at == std::string::npos) return 0;
   return (int)std::count(text.begin(), text.begin() + at, '\n');
 }
@@ -104,6 +105,61 @@ static void _ScanHooks(const std::string &path, const char *source, std::vector<
         out.push_back({ClaudeConfigEntry::Kind::HOOK, std::string(event->string) + _DOT + matcher_text + _DOT + what,
                        source, path, line});
       }
+    }
+  }
+  cJSON_Delete(root);
+}
+
+static void _ScanMcpServers(const std::string &path, const char *source, std::vector<ClaudeConfigEntry> &out)
+{
+  auto text = FS::ReadRawFileString(path);
+  if (!text) return;
+  cJSON *root = cJSON_Parse(text->c_str());
+  if (!root) return;
+  cJSON *servers = cJSON_GetObjectItemCaseSensitive(root, "mcpServers");
+  if (!servers) {
+    cJSON *mcp = cJSON_GetObjectItemCaseSensitive(root, "mcp");
+    if (mcp) servers = cJSON_GetObjectItemCaseSensitive(mcp, "servers");
+  }
+  if (servers && cJSON_IsObject(servers)) {
+    size_t search_pos = text->find("\"mcpServers\"");
+    if (search_pos == std::string::npos) search_pos = text->find("\"servers\"");
+    if (search_pos == std::string::npos) search_pos = 0;
+
+    cJSON *server;
+    cJSON_ArrayForEach(server, servers) {
+      if (!server->string) continue;
+      std::string name = server->string;
+      size_t key_at = text->find("\"" + name + "\"", search_pos);
+      int line = 0;
+      if (key_at != std::string::npos) {
+        line = (int)std::count(text->begin(), text->begin() + key_at, '\n');
+        search_pos = key_at + name.size() + 2;
+      } else {
+        line = _LineOfKey(*text, name);
+      }
+
+      std::string what;
+      cJSON *cmd = cJSON_GetObjectItemCaseSensitive(server, "command");
+      cJSON *args = cJSON_GetObjectItemCaseSensitive(server, "args");
+      cJSON *url = cJSON_GetObjectItemCaseSensitive(server, "url");
+      if (cJSON_IsString(cmd) && cmd->valuestring && cmd->valuestring[0]) {
+        what = cmd->valuestring;
+        if (cJSON_IsArray(args)) {
+          cJSON *arg;
+          cJSON_ArrayForEach(arg, args) {
+            if (cJSON_IsString(arg) && arg->valuestring) {
+              if (!what.empty()) what += ' ';
+              what += arg->valuestring;
+            }
+          }
+        }
+      } else if (cJSON_IsString(url) && url->valuestring && url->valuestring[0]) {
+        what = url->valuestring;
+      }
+      if (what.empty()) continue;
+      std::replace(what.begin(), what.end(), '\n', ' ');
+      out.push_back({ClaudeConfigEntry::Kind::MCP, name + _DOT + what, source, path, line});
     }
   }
   cJSON_Delete(root);
@@ -162,5 +218,15 @@ auto ScanClaudeConfig(const std::string &home, const std::string &cwd) -> std::v
   }
   for (const Scope &scope : scopes) _ScanSkills(scope.base + "/skills", scope.source, out);
   for (const Scope &scope : scopes) _ScanAgents(scope.base + "/agents", scope.source, out);
+  if (!home.empty()) {
+    _ScanMcpServers(home + "/.mcp.json", "user", out);
+    _ScanMcpServers(home + "/.claude.json", "user", out);
+    _ScanMcpServers(home + "/.claude/settings.json", "user", out);
+  }
+  if (!cwd.empty()) {
+    _ScanMcpServers(cwd + "/.mcp.json", "project", out);
+    _ScanMcpServers(cwd + "/.claude/settings.json", "project", out);
+    _ScanMcpServers(cwd + "/.claude/settings.local.json", "local", out);
+  }
   return out;
 }
