@@ -37,6 +37,7 @@
 #include "AgentView_Pickers.cpp"
 #include "AgentView_Transcript.cpp"
 #include "AgentView_Prompt.cpp"
+#include "AgentFeature.cpp"
 #include "Redactor_Views.cpp"
 #include "ClaudeBridge.cpp"
 #include "RedactorServer.cpp"

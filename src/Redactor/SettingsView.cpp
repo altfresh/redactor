@@ -344,10 +344,16 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
     for (const auto &toggle : sidebar_toggles) {
       const char *name = SidebarKindToString(toggle.kind);
       auto &hidden = config.sidebar_hidden;
-      bool shown = std::find(hidden.begin(), hidden.end(), name) == hidden.end();
+      bool is_agent = toggle.kind == SidebarViewKind::AGENT;
+      bool shown = std::find(hidden.begin(), hidden.end(), name) == hidden.end() && (!is_agent || config.agent_enabled);
       PutSettingsRow(ui, toggle.label, text_color);
         if (PutToggle(ui, TempStringBuf::Fmt("toggle_sidebar_view_%s", name).data, shown)) {
-          if (shown) {
+          if (is_agent) {
+            // Not just hidden: off stops the agents and removes the panel and its commands.
+            config.agent_enabled = !shown;
+            if (config.agent_enabled) hidden.erase(std::remove(hidden.begin(), hidden.end(), name), hidden.end());
+            AgentApplyEnabled(*window.app);
+          } else if (shown) {
             hidden.push_back(name);
           } else {
             hidden.erase(std::find(hidden.begin(), hidden.end(), name));

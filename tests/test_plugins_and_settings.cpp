@@ -1587,6 +1587,7 @@ void test_config_loads_string_settings()
   assert(cfg.font_ui_bold == "bold.ttf" && cfg.font_ui_italic == "italic.ttf");
   assert((cfg.font_fallback == std::vector<std::string>{"a.ttf", "b.ttf"}));
   assert((cfg.terminal_cmd == std::vector<std::string>{"zsh", "-l"}));
+  assert(cfg.agent_enabled);
   assert((cfg.agent_cmd == std::vector<std::string>{"agent"}));
   assert(cfg.claude_acp_package == "pkg@1");
   assert((cfg.agent_templates == std::vector<std::string>{"review", "write tests"}));
@@ -1649,6 +1650,12 @@ void test_config_user_file_over_defaults()
   assert(saved.find("vim_mode = true") != std::string::npos);
   assert(saved.find("tab_size = 8") != std::string::npos);
   assert(saved.find("terminal_cmd = []") != std::string::npos);
+  assert(saved.find("agent_enabled") == std::string::npos);
+  changed.agent_enabled = false;
+  assert(changed.Save(user_path, defaults));
+  assert(FS::ReadRawFileString(user_path)->find("agent_enabled = false") != std::string::npos);
+  Config agent_off = defaults;
+  assert(defaults.agent_enabled && !Config::LoadOver(agent_off, user_path) && !agent_off.agent_enabled);
   assert(saved.find("ui_scale") == std::string::npos);
   assert(saved.find("font_ui") == std::string::npos);
   assert(saved.find("enabled_contexts") == std::string::npos);

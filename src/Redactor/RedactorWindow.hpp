@@ -6,6 +6,7 @@
 #include "Gfx/Graphics.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Redactor/AgentView.hpp"
+#include "Redactor/AgentFeature.hpp"
 #include "Redactor/Toasts.hpp"
 #include "Redactor/ColorPicker.hpp"
 #include "Redactor/DockTree.hpp"

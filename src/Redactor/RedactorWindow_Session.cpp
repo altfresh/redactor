@@ -319,6 +319,9 @@ bool RestoreSession(RedactorWindow &window, const Sessions::SessionData &session
   window.layout.sidebar_width = session.sidebar_width;
   window.layout.terminal_height = session.terminal_height;
   window.sidebar_view = session.sidebar_view;
+  if (window.sidebar_view == SidebarViewKind::AGENT && !AgentEnabled(*window.app)) {
+    window.sidebar_view = SidebarViewKind::FILE_TREE;
+  }
 
   window.font_scale = session.font_scale;
   window.terminal_font_scale = session.terminal_font_scale;
