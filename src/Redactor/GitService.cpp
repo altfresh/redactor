@@ -37,13 +37,14 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
 
 #if defined(_WIN32)
   SDL_PropertiesID props = SDL_CreateProperties();
+  Defer free_props([&]{ SDL_DestroyProperties(props); });
   SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, out ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, (out && capture_stderr) ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
   SDL_Process *proc = SDL_CreateProcessWithProperties(props);
-  SDL_DestroyProperties(props);
   if (!proc) return false;
+  Defer free_proc([&]{ SDL_DestroyProcess(proc); });
 
   if (out) {
     size_t size = 0;
@@ -55,7 +56,6 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
   }
   int exit_code = -1;
   SDL_WaitProcess(proc, true, &exit_code);
-  SDL_DestroyProcess(proc);
   return exit_code == 0;
 #else
   // posix_spawnp rather than SDL_CreateProcess: SDL's POSIX backend walks

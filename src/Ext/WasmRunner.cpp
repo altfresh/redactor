@@ -1,5 +1,6 @@
 #include "WasmRunner.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/Defer.hpp"
 #include "Doctor/Doctor.hpp"
 
 WasmPlugin::~WasmPlugin()
@@ -49,21 +50,25 @@ bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &nam
     return false;
   }
 
-  M3Result result = m3_ParseModule(plugin->env, &plugin->module,
+  IM3Module parsed_module = nullptr;
+  M3Result result = m3_ParseModule(plugin->env, &parsed_module,
                                    file_data->data(), file_data->size());
   if (result) {
     Doctor::LogError("WasmRunner: m3_ParseModule: %s", result);
     return false;
   }
+  Defer free_module([&] {
+    if (parsed_module) m3_FreeModule(parsed_module);
+  });
 
-  result = m3_LoadModule(plugin->runtime, plugin->module);
+  result = m3_LoadModule(plugin->runtime, parsed_module);
   if (result) {
     Doctor::LogError("WasmRunner: m3_LoadModule: %s", result);
-    // Module was not loaded, free it manually
-    m3_FreeModule(plugin->module);
-    plugin->module = nullptr;
     return false;
   }
+  // Ownership transferred to runtime; disarm the defer cleanup
+  plugin->module = parsed_module;
+  parsed_module = nullptr;
 
   // Link host functions
   m3_LinkRawFunction(plugin->module, "env", "log", "i(i*)", &wasm_env_log);

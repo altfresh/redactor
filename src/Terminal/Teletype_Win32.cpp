@@ -18,7 +18,7 @@ HRESULT _InitStartupInfoEx(
 
   siex->StartupInfo.cb = sizeof(STARTUPINFOEXW);
   InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-  attr_list = ArrayBox<BYTE>((BYTE*)malloc(size));
+  attr_list = ArrayBox<BYTE>::Make(size);
   siex->lpAttributeList = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(attr_list.ptr);
   bool is_success = InitializeProcThreadAttributeList(siex->lpAttributeList, 1, 0, (PSIZE_T)&size);
 

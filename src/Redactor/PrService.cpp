@@ -53,13 +53,14 @@ struct PrRealRunner : IProcessRunner
     argv.push_back(nullptr);
 
     SDL_PropertiesID props = SDL_CreateProperties();
+    Defer free_props([&]{ SDL_DestroyProperties(props); });
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
     SDL_Process *proc = SDL_CreateProcessWithProperties(props);
-    SDL_DestroyProperties(props);
     if (!proc) return result;
+    Defer free_proc([&]{ SDL_DestroyProcess(proc); });
     result.started = true;
 
     size_t size = 0;
@@ -68,7 +69,6 @@ struct PrRealRunner : IProcessRunner
       Defer free_data([&]{ SDL_free(data); });
       result.output.assign((const char *)data, size);
     }
-    SDL_DestroyProcess(proc);
     return result;
   }
 };

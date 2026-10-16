@@ -1,6 +1,7 @@
 #include "JsonRpc.hpp"
 #include "Basics/ScratchArena.hpp"
 #include "Basics/MsgQue.hpp"
+#include "Basics/Defer.hpp"
 #include "Doctor/Doctor.hpp"
 #include "LSP/JsonReader.hpp"
 #include "LSP/JsonWriter.hpp"
@@ -305,7 +306,8 @@ static auto JsonRpcThreadHandler(void *data) -> int
   return 0;
 #else
   ScratchArena arena(1<<16);
-  SDL_PropertiesID propid=SDL_CreateProperties();
+  SDL_PropertiesID propid = SDL_CreateProperties();
+  Defer free_props([&] { SDL_DestroyProperties(propid); });
 
   {
     char **args = _VectorToCStrParams(arena, rpc->args);
@@ -319,26 +321,25 @@ static auto JsonRpcThreadHandler(void *data) -> int
   }
 
   SDL_Process *proc = SDL_CreateProcessWithProperties(propid);
-  if (proc==nullptr) {
+  if (proc == nullptr) {
     rpc->is_thread_alive = false;
     rpc->is_command_valid = false;
     rpc->has_exited = true; // never started: as good as ended, for whoever waits on it
     _RPCAt().Error("Can't create IO process: %s", SDL_GetError());
     return 1;
   }
+  Defer end_proc([&] { JsonRpcEndProcess(proc); });
 
-  SDL_IOStream *in_stream=SDL_GetProcessInput(proc);
-  if (in_stream==nullptr) {
-    JsonRpcEndProcess(proc);
+  SDL_IOStream *in_stream = SDL_GetProcessInput(proc);
+  if (in_stream == nullptr) {
     rpc->is_thread_alive = false;
     rpc->has_exited = true;
     _RPCAt().Error("Can't open IO in-stream: %s", SDL_GetError());
     return 1;
   }
 
-  SDL_IOStream *out_stream=SDL_GetProcessOutput(proc);
-  if (out_stream==nullptr) {
-    JsonRpcEndProcess(proc);
+  SDL_IOStream *out_stream = SDL_GetProcessOutput(proc);
+  if (out_stream == nullptr) {
     rpc->is_thread_alive = false;
     rpc->has_exited = true;
     _RPCAt().Error("Can't open IO out-stream: %s", SDL_GetError());
@@ -397,8 +398,6 @@ static auto JsonRpcThreadHandler(void *data) -> int
   }
 
   _RPCAt().Info("JsonRpc: ending");
-
-  JsonRpcEndProcess(proc);
 
   return 0;
 #endif

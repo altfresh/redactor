@@ -2,6 +2,7 @@
 #include "Gfx/FontFallback.hpp"
 #include "UI/PixelScale.hpp"
 #include "Basics/Paths.hpp"
+#include "Basics/Defer.hpp"
 #include "RedactorApp.hpp"
 #include "Ext/TreeSitterExtension.hpp"
 #include "Redactor/RegisterBuiltinCommands.hpp"
@@ -714,8 +715,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   if (!window.screenshot_and_exit_path.empty()) {
     SDL_Surface *surface = SDL_RenderReadPixels(window.sdl_renderer, NULL);
     if (surface) {
+      Defer free_surface([&] { SDL_DestroySurface(surface); });
       SDL_SaveBMP(surface, window.screenshot_and_exit_path.c_str());
-      SDL_DestroySurface(surface);
     }
     window.app->quit = true;
     return;

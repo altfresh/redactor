@@ -34,6 +34,7 @@
 #include "Redactor/EmbeddingEngine.hpp"
 #include "Redactor/SqliteStmt.hpp"
 #include "Basics/Clipboard.hpp"
+#include "Basics/TomlValue.hpp"
 #include <cassert>
 #include <cstring>
 #include <filesystem>
@@ -1917,5 +1918,57 @@ void test_ui_arena_frame_recycling()
   assert(arena.element_count == 0);
 }
 REGISTER_TEST(test_ui_arena_frame_recycling);
+
+void test_c_library_raii_wrappers()
+{
+  // 1. ArrayBox Make
+  {
+    auto arr = ArrayBox<uint8_t>::Make(64);
+    assert(arr.get() != nullptr);
+    assert(arr);
+    for (size_t i = 0; i < 64; i++) {
+      assert(arr[i] == 0); // calloc zeroed
+      arr[i] = (uint8_t)(i & 0xFF);
+    }
+    assert(arr[10] == 10);
+    // move semantics
+    ArrayBox<uint8_t> moved = std::move(arr);
+    assert(arr.get() == nullptr);
+    assert(moved.get() != nullptr);
+    assert(moved[10] == 10);
+  }
+
+  // 2. TomlRawString RAII wrapper
+  {
+    char *s = (char *)malloc(32);
+    strcpy(s, "hello_toml");
+    {
+      TomlRawString raw(s);
+      assert(raw);
+      assert(strcmp(raw.c_str(), "hello_toml") == 0);
+      TomlRawString moved = std::move(raw);
+      assert(!raw);
+      assert(moved);
+      assert(strcmp(moved.c_str(), "hello_toml") == 0);
+    } // freed here
+
+    // TomlString conversion
+    toml_value_t val = {};
+    val.ok = 1;
+    val.u.s = (char *)malloc(32);
+    strcpy(val.u.s, "test_val");
+    auto res = TomlString(val);
+    assert(res.has_value());
+    assert(*res == "test_val");
+
+    // Invalid toml_value_t
+    toml_value_t invalid_val = {};
+    invalid_val.ok = 0;
+    invalid_val.u.s = nullptr;
+    auto no_res = TomlString(invalid_val);
+    assert(!no_res.has_value());
+  }
+}
+REGISTER_TEST(test_c_library_raii_wrappers);
 
 

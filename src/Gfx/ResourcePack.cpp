@@ -2,6 +2,7 @@
 #include "Doctor/Doctor.hpp"
 #include "Basics/Fnv64.hpp"
 #include "Basics/Paths.hpp"
+#include "Basics/Defer.hpp"
 #ifdef REDACTOR_WEB
 #include <emscripten.h>
 #else
@@ -196,18 +197,18 @@ void ResLoader::Load(SDL_Renderer *renderer)
           int width = 0, height = 0;
           char *pixels = emscripten_get_preloaded_image_data(path.c_str(), &width, &height);
           if (pixels) {
+            Defer free_pixels([&] { free(pixels); });
             SDL_Surface *surface = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32, pixels, width * 4);
             if (surface) {
+              Defer free_surface([&] { SDL_DestroySurface(surface); });
               image->texture = SDL_CreateTextureFromSurface(renderer, surface);
-              SDL_DestroySurface(surface);
             }
-            free(pixels);
           }
           if (!image->texture) {
             SDL_Surface *surface = SDL_LoadBMP(path.c_str());
             if (surface) {
+              Defer free_surface([&] { SDL_DestroySurface(surface); });
               image->texture = SDL_CreateTextureFromSurface(renderer, surface);
-              SDL_DestroySurface(surface);
             }
           }
 #else

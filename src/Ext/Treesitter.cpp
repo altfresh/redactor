@@ -1,5 +1,6 @@
 #include "Treesitter.hpp"
 #include "Basics/Paths.hpp"
+#include "Basics/Defer.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/FS.hpp"
@@ -12,6 +13,114 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <regex>
+#include <tuple>
+#include <unordered_map>
+
+// RAII wrapper for TSQueryCursor
+struct TsQueryCursor
+{
+  TSQueryCursor *ptr = nullptr;
+
+  TsQueryCursor() : ptr(ts_query_cursor_new()) {}
+  ~TsQueryCursor() { if (ptr) ts_query_cursor_delete(ptr); }
+
+  TsQueryCursor(const TsQueryCursor &) = delete;
+  TsQueryCursor &operator=(const TsQueryCursor &) = delete;
+
+  TsQueryCursor(TsQueryCursor &&other) noexcept : ptr(other.ptr) {
+    other.ptr = nullptr;
+  }
+  TsQueryCursor &operator=(TsQueryCursor &&other) noexcept {
+    if (this != &other) {
+      if (ptr) ts_query_cursor_delete(ptr);
+      ptr = other.ptr;
+      other.ptr = nullptr;
+    }
+    return *this;
+  }
+
+  TSQueryCursor *get() const { return ptr; }
+  operator TSQueryCursor *() const { return ptr; }
+  explicit operator bool() const { return ptr != nullptr; }
+};
+
+// RAII wrapper for TSTree
+struct TsTree
+{
+  TSTree *ptr = nullptr;
+
+  TsTree() = default;
+  explicit TsTree(TSTree *p) : ptr(p) {}
+  ~TsTree() { if (ptr) ts_tree_delete(ptr); }
+
+  TsTree(const TsTree &) = delete;
+  TsTree &operator=(const TsTree &) = delete;
+
+  TsTree(TsTree &&other) noexcept : ptr(other.ptr) {
+    other.ptr = nullptr;
+  }
+  TsTree &operator=(TsTree &&other) noexcept {
+    if (this != &other) {
+      if (ptr) ts_tree_delete(ptr);
+      ptr = other.ptr;
+      other.ptr = nullptr;
+    }
+    return *this;
+  }
+
+  TSTree *get() const { return ptr; }
+  operator TSTree *() const { return ptr; }
+  explicit operator bool() const { return ptr != nullptr; }
+
+  TSTree *Release() {
+    TSTree *p = ptr;
+    ptr = nullptr;
+    return p;
+  }
+
+  void Reset(TSTree *p = nullptr) {
+    if (ptr) ts_tree_delete(ptr);
+    ptr = p;
+  }
+};
+
+// RAII wrapper for TSRange buffer returned by ts_tree_get_changed_ranges
+struct TsChangedRanges
+{
+  TSRange *ranges = nullptr;
+  uint32_t count = 0;
+
+  TsChangedRanges(const TSTree *old_tree, const TSTree *new_tree) {
+    ranges = ts_tree_get_changed_ranges(old_tree, new_tree, &count);
+  }
+  ~TsChangedRanges() {
+    if (ranges) free(ranges);
+  }
+
+  TsChangedRanges(const TsChangedRanges &) = delete;
+  TsChangedRanges &operator=(const TsChangedRanges &) = delete;
+
+  TsChangedRanges(TsChangedRanges &&other) noexcept : ranges(other.ranges), count(other.count) {
+    other.ranges = nullptr;
+    other.count = 0;
+  }
+  TsChangedRanges &operator=(TsChangedRanges &&other) noexcept {
+    if (this != &other) {
+      if (ranges) free(ranges);
+      ranges = other.ranges;
+      count = other.count;
+      other.ranges = nullptr;
+      other.count = 0;
+    }
+    return *this;
+  }
+
+  const TSRange *get() const { return ranges; }
+  const TSRange &operator[](size_t i) const { return ranges[i]; }
+  uint32_t size() const { return count; }
+  explicit operator bool() const { return ranges != nullptr; }
+};
 #include <regex>
 #include <tuple>
 #include <unordered_map>
@@ -92,7 +201,7 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
     if (map_id != 0) capture_colors[i] = hl.GetOr(map_id, { default_color }).color;
   }
 
-  TSQueryCursor *query_cursor = ts_query_cursor_new();
+  TsQueryCursor query_cursor;
   if (range_start > 0 || range_end < UINT32_MAX) {
     uint32_t q_start = (range_start > offset) ? range_start - offset : 0;
     uint32_t q_end = (range_end > offset) ? std::min((uint32_t)(range_end - offset), (uint32_t)data.size()) : 0;
@@ -125,7 +234,6 @@ static void _TS_PaintCaptures(TSQuery *query, const HighlightScopes &hl, Rgba de
       });
     }
   }
-  ts_query_cursor_delete(query_cursor);
 
   // Stable: within one pattern, matches keep their document order.
   std::stable_sort(paints.begin(), paints.end(),
@@ -289,7 +397,7 @@ static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, T
   }
   if (content_id == UINT32_MAX) return;
 
-  TSQueryCursor *cursor = ts_query_cursor_new();
+  TsQueryCursor cursor;
   if (range_start > 0 || range_end < UINT32_MAX) {
     ts_query_cursor_set_byte_range(cursor, range_start, range_end);
   }
@@ -335,7 +443,6 @@ static void _TS_CollectInjections(const TreeSitter &ts, std::string_view data, T
     }
     if (!claimed) out.push_back(candidate);
   }
-  ts_query_cursor_delete(cursor);
 }
 
 // Parses each injected range with its own language and paints the captures over the
@@ -357,13 +464,12 @@ static void _TS_PaintInjections(const TreeSitter &ts, const HighlightScopes &hl,
     TreeSitter *inner = ts.GetInjected(injection.language->language);
     std::string_view text = data.substr(injection.start, injection.end - injection.start);
 
-    TSTree *inner_tree = ts_parser_parse_string(inner->parser, nullptr, text.data(), (U32)text.size());
+    TsTree inner_tree(ts_parser_parse_string(inner->parser, nullptr, text.data(), (U32)text.size()));
     if (!inner_tree) continue;
     _TS_PaintCaptures(inner->query, hl, default_color, seg, ts_tree_root_node(inner_tree),
                       offset + injection.start, text, range_start, range_end);
     _TS_PaintInjections(*inner, hl, default_color, text, seg, inner_tree,
                         offset + injection.start, range_start, range_end);
-    ts_tree_delete(inner_tree);
   }
 }
 
@@ -667,25 +773,23 @@ auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEd
   ts_tree_edit(tree, &ts_edit);
 
   std::string buf_data = buf.GetRange(buf.GetWholeRange());
-  TSTree *new_tree = ts_parser_parse_string(parser, tree, buf_data.data(), buf_data.size());
+  TsTree new_tree(ts_parser_parse_string(parser, tree, buf_data.data(), buf_data.size()));
   if (!new_tree) {
     Reparse(hl, buf);
     return;
   }
 
-  uint32_t range_count = 0;
-  TSRange *ts_ranges = ts_tree_get_changed_ranges(tree, new_tree, &range_count);
+  TsChangedRanges ts_ranges(tree, new_tree);
 
   uint32_t min_start = ts_edit.start_byte;
   uint32_t max_end = std::max(ts_edit.start_byte, ts_edit.new_end_byte);
-  for (uint32_t i = 0; i < range_count; i++) {
+  for (uint32_t i = 0; i < ts_ranges.size(); i++) {
     min_start = std::min(min_start, ts_ranges[i].start_byte);
     max_end = std::max(max_end, ts_ranges[i].end_byte);
   }
-  if (ts_ranges) free(ts_ranges);
 
   ts_tree_delete(tree);
-  tree = new_tree;
+  tree = new_tree.Release();
 
   int old_lines_count = (int)this->lines.size();
   int new_lines_count = (int)buf.lines.size();
