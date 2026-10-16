@@ -245,6 +245,12 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
       if (key.rfind(prefix, 0) == 0) view.client->wanted_options[key.substr(prefix.size())] = value;
     }
   }
+  // A new tab has no model of its own yet; ReapplyChosenModel only applies the
+  // model through chosen_model, so seed it from the remembered pick.
+  if (view.client->chosen_model.empty()) {
+    auto it = view.client->wanted_options.find("model");
+    if (it != view.client->wanted_options.end()) view.client->chosen_model = it->second;
+  }
   view.client->usage_history_path = Paths::UserStateFile("agent_usage.json");
   view.client->LoadUsageHistory();
   view.was_busy = false;
