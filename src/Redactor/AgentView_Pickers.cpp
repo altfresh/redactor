@@ -502,10 +502,10 @@ bool AgentView::HandlePick(RedactorWindow &window, AcpClient &agent, const std::
         // the rule's name: nothing to do
       } else if (picked == 1) {
         rule.allow = !rule.allow;
-        agent.UpdatePermissionRule(this->rule_edit, rule);
+        this->rule_edit = agent.UpdatePermissionRule(this->rule_edit, rule); // an earlier duplicate may be dropped
       } else if (can_widen && picked == 2) {
         rule.command.clear();
-        agent.UpdatePermissionRule(this->rule_edit, rule);
+        this->rule_edit = agent.UpdatePermissionRule(this->rule_edit, rule); // an earlier duplicate may be dropped
       } else if (picked == remove_row) {
         agent.RemovePermissionRule(this->rule_edit);
         this->open_picker = PICKER_RULES;

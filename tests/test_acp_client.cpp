@@ -454,8 +454,10 @@ void test_acp_client_permission_rules()
     assert(client.permission_rules.size() == 2 && !client.permission_rules[1].allow && client.permission_rules[1].command.empty());
     edited = client.permission_rules[1];
     edited.command = "git status"; // collides with rule 0: that one is dropped
-    client.UpdatePermissionRule(1, edited);
+    assert(client.UpdatePermissionRule(1, edited) == 0); // the edited rule moved down to index 0
     assert(client.permission_rules.size() == 1 && client.permission_rules[0].command == "git status");
+    assert(client.UpdatePermissionRule(0, edited) == 0); // no collision: stays
+    assert(client.UpdatePermissionRule(5, edited) == 5 && client.permission_rules.size() == 1); // out of range: unchanged
   }
   {
     AcpClient client({}, dir.string());
