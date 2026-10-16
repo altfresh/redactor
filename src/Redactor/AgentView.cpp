@@ -1247,6 +1247,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 
   this->DrawTranscript(window, ui, agent, needle, width);
   this->BeginBottomCards(window, ui);
+    this->DrawPermissions(window, ui, agent, width);
     this->DrawTurnChanges(window, ui, agent, width);
     this->DrawRunning(ui, agent, width);
     this->DrawPlan(ui, agent, width);
