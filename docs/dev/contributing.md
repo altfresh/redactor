@@ -71,3 +71,8 @@ The project strictly follows RAII principles. Standard memory allocations must u
 ## Handling tasks
 
 Assign GitHub issues before solving them, if it doesn't exist, create it, and assign to yourself. You can use `todo.txt` as a local scratchpad to track local progress, this file is in gitignore by default. 
+## Tests
+
+`build/unit_tests` runs everything offline (`--test=<substring>` filters, `--list` lists). The ACP checks use a fake agent.
+
+`tests/real_agent.sh [build-dir]` is an opt-in contract test against the real Claude Code ACP adapter (`tests/test_real_agent.cpp`): initialize, session/new, a file-creating prompt, cancel, session/load. It needs network and a `claude` login and costs a few cents on Haiku. It is skipped unless `REDACTOR_REAL_AGENT=1`, which the script sets, along with a scratch npm cache under `<build-dir>/real-agent/` (never `~/.npm`). Run it before bumping the pinned adapter version (`Config::DEFAULT_CLAUDE_ACP_PACKAGE`); `REDACTOR_AGENT_PACKAGE=<pkg>@<version>` tries a candidate without changing the pin.
