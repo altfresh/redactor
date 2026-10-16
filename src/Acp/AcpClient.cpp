@@ -878,19 +878,33 @@ auto AcpClient::AnswerPermission(size_t index, const std::string &option_id) -> 
 
 auto AcpClient::ReapplyChosenModel() -> void
 {
-  if (this->chosen_model.empty()) return;
-  for (size_t i = 0; i < this->config_options.size(); i++) {
-    AcpConfigOption &opt = this->config_options[i];
-    if (opt.id == "model" || opt.category == "model" || opt.api == AcpConfigOption::Api::SET_MODEL) {
-      if (opt.value != this->chosen_model) {
-        for (const auto &choice : opt.options) {
-          if (choice.value == this->chosen_model) {
-            this->SetConfigOption(i, this->chosen_model);
-            return;
+  if (!this->chosen_model.empty()) {
+    for (size_t i = 0; i < this->config_options.size(); i++) {
+      AcpConfigOption &opt = this->config_options[i];
+      if (opt.id == "model" || opt.category == "model" || opt.api == AcpConfigOption::Api::SET_MODEL) {
+        if (opt.value != this->chosen_model) {
+          for (const auto &choice : opt.options) {
+            if (choice.value == this->chosen_model) {
+              this->SetConfigOption(i, this->chosen_model);
+              break;
+            }
           }
         }
+        break;
       }
-      return;
+    }
+  }
+  // The other picks (mode, effort...). Copy: SetConfigOption records into wanted_options.
+  std::map<std::string, std::string> wanted = this->wanted_options;
+  for (const auto &[id, value] : wanted) {
+    for (size_t i = 0; i < this->config_options.size(); i++) {
+      const AcpConfigOption &opt = this->config_options[i];
+      if (opt.id != id || opt.value == value) continue;
+      if (opt.id == "model" || opt.category == "model" || opt.api == AcpConfigOption::Api::SET_MODEL) break;
+      bool offered = false;
+      for (const auto &choice : opt.options) offered = offered || choice.value == value;
+      if (offered) this->SetConfigOption(i, value);
+      break;
     }
   }
 }
@@ -902,6 +916,7 @@ auto AcpClient::SetConfigOption(size_t index, const std::string &value) -> void
   if (option.id == "model" || option.category == "model" || option.api == AcpConfigOption::Api::SET_MODEL) {
     this->chosen_model = value;
   }
+  this->wanted_options[option.id] = value;
   if (value == option.value) return;
 
   const char *method = "session/set_config_option";

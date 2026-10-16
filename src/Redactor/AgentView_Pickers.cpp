@@ -528,6 +528,7 @@ bool AgentView::HandlePick(RedactorWindow &window, AcpClient &agent, const std::
     const AcpConfigOption &option = agent.config_options[picker];
     if ((size_t)picked < option.options.size()) {
       agent.SetConfigOption(picker, option.options[picked].value);
+      window.app->agent_option_prefs[window.ActiveAgentView().choice + "/" + option.id] = option.options[picked].value;
       if (option.id == "model" || option.category == "model" || option.api == AcpConfigOption::Api::SET_MODEL) {
         this->chosen_model = option.options[picked].value;
       }

@@ -15,6 +15,7 @@
 #include <deque>
 #include <functional>
 #include <optional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -264,6 +265,9 @@ struct AcpClient
 
   std::vector<AcpConfigOption> config_options;
   std::string chosen_model; // User's preferred model, re-applied across session/new and session/load
+  // Option id -> value the user last picked (model, mode, effort...). Re-applied
+  // after session/new and session/load, and copied into new sessions of the same agent.
+  std::map<std::string, std::string> wanted_options;
   auto ReapplyChosenModel() -> void;
 
   std::vector<AcpEntry> entries;

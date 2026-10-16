@@ -239,6 +239,12 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
   if (!view.chosen_model.empty()) {
     view.client->chosen_model = view.chosen_model;
   }
+  if (view.client->wanted_options.empty()) {
+    const std::string prefix = chosen->name + "/";
+    for (const auto &[key, value] : app.agent_option_prefs) {
+      if (key.rfind(prefix, 0) == 0) view.client->wanted_options[key.substr(prefix.size())] = value;
+    }
+  }
   view.client->usage_history_path = Paths::UserStateFile("agent_usage.json");
   view.client->LoadUsageHistory();
   view.was_busy = false;
