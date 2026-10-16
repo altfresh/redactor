@@ -287,6 +287,10 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     into.theme = *theme;
   }
 
+  if (std::optional<std::string> package = TomlString(toml, "claude_acp_package")) {
+    into.claude_acp_package = *package;
+  }
+
   toml_value_t ui_scale = toml_table_double(toml, "ui_scale");
   if (ui_scale.ok) {
     into.ui_scale = ui_scale.u.d;
@@ -545,6 +549,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(top, "ui_scale", ui_scale, defaults.ui_scale, _TomlFloat(ui_scale));
   line(top, "terminal_cmd", terminal_cmd, defaults.terminal_cmd, string_array(terminal_cmd));
   line(top, "agent_cmd", agent_cmd, defaults.agent_cmd, string_array(agent_cmd));
+  line(top, "claude_acp_package", claude_acp_package, defaults.claude_acp_package, _TomlString(claude_acp_package));
   line(top, "agent_templates", agent_templates, defaults.agent_templates, string_array(agent_templates));
   line(top, "font_ui", font_ui, defaults.font_ui, _TomlString(font_ui));
   line(top, "font_code", font_code, defaults.font_code, _TomlString(font_code));

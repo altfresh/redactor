@@ -61,9 +61,15 @@ static Editor *_AgentFindEditor(RedactorApp &app, const std::string &path)
 
 std::vector<AgentChoice> AgentChoices(const Config &config)
 {
+  // The adapter's behaviour changes between releases (0.66 -> 0.90 in five
+  // weeks), so the default is pinned (Config::DEFAULT_CLAUDE_ACP_PACKAGE).
+  // To bump it: run `REDACTOR_AGENT_PACKAGE=<pkg>@<new> tests/real_agent.sh`
+  // first, then change the default in Config.hpp and the redactor.toml comment.
+  std::string claude_package =
+    config.claude_acp_package.empty() ? Config::DEFAULT_CLAUDE_ACP_PACKAGE : config.claude_acp_package;
   std::vector<AgentChoice> choices = {
     // Claude Code through its ACP adapter, which uses the `claude` login.
-    {"Claude Code", {"npx", "-y", "@agentclientprotocol/claude-agent-acp"}},
+    {"Claude Code", {"npx", "-y", claude_package}},
     {"OpenCode", {"opencode", "acp"}},
   };
   if (!config.agent_cmd.empty()) {
