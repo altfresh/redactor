@@ -5,6 +5,7 @@
 #include "LSP/LspService.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/DocDetect.hpp"
+#include "TextEngine/DiskSync.hpp"
 #include "TextEngine/TxtActionLog.hpp"
 #include "TextEngine/TextEngine.hpp"
 #include "Gfx/Graphics.hpp"
@@ -34,6 +35,7 @@ struct EditorEvent {
     SplitVertical,   // ":vsp"
     OpenFile,        // ":e path"
     CreatedFile,     // Save() wrote a file that wasn't on disk: file trees are stale
+    SaveConflict,    // ":w" would overwrite someone else's version: ask first
   };
   Kind kind;
   std::string path; // OpenFile
@@ -187,7 +189,28 @@ struct Editor
 
   void RefreshGitBaseline();
   void UpdateGutterDiff();
+  // Takes the file's text from disk as one undoable edit of only the lines
+  // that differ, keeping the cursor and scroll; then the buffer is saved.
   bool ReloadFromFile();
+
+  // Keeping in step with the file when something else writes it (an agent, a
+  // terminal, git). `disk` is what the buffer last matched there: set on
+  // load, save and reload (see DiskSync).
+  DiskRecord disk;
+  enum class DiskNotice { NONE, CHANGED, DELETED };
+  DiskNotice disk_notice = DiskNotice::NONE; // shown above the text until settled
+  // A text editor on a local file (not a diff, review, image or scratch tab).
+  bool TracksDisk() const;
+  // Looks at the file (a stat; the bytes only if that changed): a buffer
+  // without unsaved changes takes a new text, one with them is left as it
+  // is and flagged (disk_notice). Returns what it found.
+  auto CheckDisk() -> DiskAction;
+  // Whether saving now would replace a text someone else wrote that this
+  // buffer never took (not for a deleted file: saving brings it back).
+  bool SaveWouldOverwrite();
+  // "Keep mine": the file as it is now counts as seen, so saving over it
+  // doesn't ask; the buffer stays as it is.
+  void KeepMine();
 
   // DAP Breakpoints & Stepping
   std::vector<int>            breakpoints;

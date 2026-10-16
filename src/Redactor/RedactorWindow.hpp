@@ -398,6 +398,11 @@ struct RedactorWindow
     size_t pending_tab_position = 0;
   } unsaved;
 
+  // A save that would overwrite a version someone else wrote: asks first
+  // (Overwrite / Reload / Cancel). Checked against the open editors before
+  // use: the tab may have closed meanwhile.
+  Editor *save_conflict = nullptr;
+
   // Keyboard navigation for the Popup dialogs drawn by PutPopups (unsaved
   // changes, errors, delete confirmation). Only one such modal is ever open
   // at a time, so a single shared selection index is enough.
@@ -605,7 +610,14 @@ void CloseTab(RedactorWindow &window, uint64_t leaf_id, size_t tab_position);
 int FindFirstDirtyTab(RedactorWindow &window);
 void RequestCloseWindow(RedactorWindow &window);
 void OpenEmptyFile(RedactorWindow &window);
+// The user's save of the current tab: asks first (AskSaveOverwrite) if it
+// would overwrite a version someone else wrote.
 void SaveFile(RedactorWindow &window);
+// Saves the current tab without that check (Save As if it can't be written).
+void SaveEditorNow(RedactorWindow &window);
+void AskSaveOverwrite(RedactorWindow &window, Editor &editor);
+// The file on disk against the tab's text, in the diff viewer.
+void OpenDiskDiff(RedactorWindow &window, Editor &editor);
 void OpenDiffEditor(RedactorWindow &window, Buffer buf,
                     std::vector<TextLine> segments,
                     const std::string &filename,

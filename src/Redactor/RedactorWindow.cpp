@@ -1106,6 +1106,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   // Files made, moved or removed outside the editor: a terminal, an agent, git.
   if (this->file_watcher.Poll(SDL_GetTicks())) {
     this->app->FilesChanged();
+    this->app->disk_check_due = true; // a file written by renaming over it, or removed
   }
   if (this->file_tree.has_value() && this->file_tree_generation != this->app->files_generation) {
     this->file_tree->Refresh();

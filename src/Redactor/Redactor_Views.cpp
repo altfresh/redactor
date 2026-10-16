@@ -545,11 +545,8 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
                   window.RefreshGitInfo(repo_root, true);
                 } else if (switch_clicked) {
                   if (GitService::SwitchBranch(repo_root, branch_name)) {
-                    for (auto &ed : window.app->editor_controller.editors) {
-                      if (ed && ed->file_target.is_file && !ed->is_diff) {
-                        ed->ReloadFromFile();
-                      }
-                    }
+                    // Tabs with unsaved changes are flagged, not overwritten.
+                    for (auto &ed : window.app->editor_controller.editors) ed->CheckDisk();
                     window.git.branches_expanded = false;
                     window.git.history_ref.clear();
                     window.RefreshGitInfo(repo_root, true, true);
@@ -2573,6 +2570,37 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
       }
     }
 
+    if (window.save_conflict) {
+      Editor *ed = nullptr;
+      for (auto &open : window.app->editor_controller.editors) {
+        if (open.get() == window.save_conflict) ed = open.get();
+      }
+      if (!ed) {
+        window.save_conflict = nullptr; // closed meanwhile
+      } else {
+        I64 chosen = Popup{
+          .icon = PopupIcon::WARNING,
+          .title = "Changed on disk",
+          .msg = FS::GetFileName(ed->file_target.filename) + " was changed on disk since you opened or saved it.\n"
+                 "Overwrite it with your version, or reload it and lose your changes?",
+          .options = {"Overwrite", "Reload", "Cancel"},
+        }.Display(ui, window.res.pack, window.popup_nav.selected, confirm, cancel);
+        if (chosen >= 0) {
+          window.save_conflict = nullptr;
+          window.popup_nav.selected = 1;
+        }
+        if (chosen == 0) {
+          if (window.GetEditor() == ed) {
+            SaveEditorNow(window);
+          } else {
+            ed->SaveFormatted();
+          }
+        } else if (chosen == 1) {
+          ed->ReloadFromFile();
+        }
+      }
+    }
+
     if (window.error_view.errors.size()) {
       ErrorPopup &first = window.error_view.errors[0];
       switch (Popup{
@@ -3911,6 +3939,32 @@ static void PutPaneTabBar(RedactorWindow &window, UiBuilder &ui, DockNode *leaf)
   ui.End();
 }
 
+// Above a tab whose file changed on disk under its unsaved changes, or went
+// away (see Editor::CheckDisk): what happened, and what to do about it.
+static void PutDiskNotice(RedactorWindow &window, UiBuilder &ui, Editor &editor, U64 leaf_id)
+{
+  bool deleted = editor.disk_notice == Editor::DiskNotice::DELETED;
+  ui.BeginRow();
+    ui.SetID("disk_notice_" + std::to_string(leaf_id));
+    ui.SetDims(ui.DimProp(1.0f), ui.DimAuto());
+    ui.SetAlign(0.0f, 0.5f);
+    ui.SetPadding(8, 4);
+    ui.SetColor(0x4A3A12FF);
+    ui.SetBorder(0, 0x7A6020FF, 0, 0);
+    ui.MediaText("font.ui", deleted ? "Deleted on disk. Saving creates it again." : "Changed on disk.", 0xF0E0A0FF);
+    ui.InsertGap(12, 0);
+    if (deleted) {
+      if (Button(ui, "Dismiss")) editor.KeepMine();
+    } else {
+      if (Button(ui, "Reload (discard mine)")) editor.ReloadFromFile();
+      ui.InsertGap(6, 0);
+      if (Button(ui, "Keep mine")) editor.KeepMine();
+      ui.InsertGap(6, 0);
+      if (Button(ui, "Compare")) OpenDiskDiff(window, editor);
+    }
+  ui.End();
+}
+
 void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
 {
   if (!node) return;
@@ -3922,6 +3976,8 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
       ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
       
       if (!window.app->embed) PutPaneTabBar(window, ui, node);
+      Editor *shown = window.app->editor_controller.GetEditorAt(node->editor_index);
+      if (shown && shown->disk_notice != Editor::DiskNotice::NONE) PutDiskNotice(window, ui, *shown, node->id);
       
       std::string leaf_id = "editor_" + std::to_string(node->id);
       ui.BeginRow();

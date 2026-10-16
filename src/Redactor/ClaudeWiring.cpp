@@ -205,11 +205,11 @@ void WireClaudeBridge(RedactorApp &app) {
                 reply({"DIFF_REJECTED"});
                 return;
             }
-            // Tabs showing the file pick up the new contents, unless they have
-            // unsaved changes of their own.
+            // Tabs showing the file pick up the new contents, or are flagged
+            // if they have unsaved changes of their own.
             for (auto &other : app.editor_controller.editors) {
-                if (other->file_target.is_file && !other->is_dirty && _SamePath(other->file_target.filename, path)) {
-                    other->ReloadFromFile();
+                if (other->file_target.is_file && _SamePath(other->file_target.filename, path)) {
+                    other->CheckDisk();
                 }
             }
             reply({"FILE_SAVED", written});

@@ -115,6 +115,28 @@ void OpenDiffEditor(RedactorWindow &window, Buffer buf,
   EnsureEditorInTabs(window, (int)window.app->editor_controller.editors.size() - 1);
 }
 
+void OpenDiskDiff(RedactorWindow &window, Editor &editor)
+{
+  if (!editor.file_target.is_file || editor.file_target.filename.empty()) return;
+  auto disk_content = FS::ReadRawFileString(editor.file_target.filename);
+  if (!disk_content.has_value()) return;
+  std::string current_content = editor.buffer.GetRange(editor.buffer.GetWholeRange());
+  std::string diff_str = DiffComputeUnified(*disk_content, current_content,
+    editor.file_target.filename + " (disk)",
+    editor.file_target.filename + " (working)");
+  if (diff_str.empty()) {
+    window.error_view.Error("Diff", "No differences found between buffer and disk file.");
+    return;
+  }
+  try {
+    auto diff = DiffParse(diff_str);
+    auto [buf, ds] = DiffVisualize(diff);
+    OpenDiffEditor(window, std::move(buf), std::move(ds), editor.file_target.filename);
+  } catch (const std::exception &e) {
+    window.error_view.Error("Diff Error", e.what());
+  }
+}
+
 void OpenDiffFromText(RedactorWindow &window, const std::string &diff, const std::string &name)
 {
   try {
@@ -207,7 +229,23 @@ void SaveFileDialog(RedactorWindow &window)
 #endif
 }
 
+void AskSaveOverwrite(RedactorWindow &window, Editor &editor)
+{
+  window.save_conflict = &editor;
+  window.popup_nav.selected = 2; // Cancel: an accidental Enter overwrites nothing
+}
+
 void SaveFile(RedactorWindow &window)
+{
+  Editor *editor = window.GetEditor();
+  if (editor && editor->SaveWouldOverwrite()) {
+    AskSaveOverwrite(window, *editor);
+    return;
+  }
+  SaveEditorNow(window);
+}
+
+void SaveEditorNow(RedactorWindow &window)
 {
   if (window.GetEditor()) {
     if (!window.GetEditor()->SaveFormatted()) {

@@ -34,6 +34,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !this->file_watcher.Available()) {
     this->app->FilesChanged();
   }
+  // And when open files may have been written elsewhere.
+  if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+    this->app->disk_check_due = true;
+  }
 
   // Terminal mode: keys go to the shell, not to the editor's shortcuts
   // (Ctrl+W, Ctrl+S, F5... mean something to the programs running there).
@@ -1110,6 +1114,9 @@ void RedactorWindow::HandleEditorEvent(const EditorEvent &event)
       break;
     case EditorEvent::Kind::CreatedFile:
       break; // the app's: see RedactorApp::DrainEditorEvents
+    case EditorEvent::Kind::SaveConflict:
+      if (Editor *ed = this->GetEditor()) AskSaveOverwrite(*this, *ed);
+      break;
   }
 }
 
@@ -1245,7 +1252,7 @@ bool RedactorWindow::DispatchKey(const SDL_KeyboardEvent &key)
 
 bool RedactorWindow::IsPopupOpen() const
 {
-  return this->pr_view.dialog.Open() || this->github_consent.open || this->git_consent.open || this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open;
+  return this->pr_view.dialog.Open() || this->github_consent.open || this->git_consent.open || this->unsaved.changes || !this->error_view.errors.empty() || this->file_ops.remove_open || this->save_conflict;
 }
 
 

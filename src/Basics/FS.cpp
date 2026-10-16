@@ -152,8 +152,27 @@ void ResetBackend()
   s_backend = &s_local_vfs;
 }
 
+bool IsBackendLocal()
+{
+  return s_backend == &s_local_vfs;
+}
+
 namespace Local
 {
+  auto GetFileStamp(std::string_view path) -> std::optional<FileStamp>
+  {
+    std::error_code ec;
+    std::filesystem::path p(path);
+    auto time = std::filesystem::last_write_time(p, ec);
+    if (ec) return std::nullopt;
+    auto size = std::filesystem::file_size(p, ec);
+    if (ec) return std::nullopt;
+    return FileStamp{
+      .mtime = (I64)std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count(),
+      .size = (U64)size,
+    };
+  }
+
   bool IsDir(std::string_view path) { return s_local_vfs.IsDir(path); }
   auto ListDir(std::string_view path) -> std::vector<Entry> { return s_local_vfs.ListDir(path); }
   auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>> { return s_local_vfs.ReadRawFile(path); }

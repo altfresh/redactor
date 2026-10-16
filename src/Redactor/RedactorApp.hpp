@@ -125,6 +125,16 @@ struct RedactorApp
   void FilesChanged() { this->files_generation++; }
   // Carries out what the editors queued (EditorEvent), once per frame.
   void DrainEditorEvents();
+
+  // Open files written by something else (an agent, a terminal, git): every
+  // editor looks at its file (Editor::CheckDisk) once a second, and at the
+  // next frame after disk_check_due is set (window focus, the file watcher).
+  // The watcher alone isn't enough: it sees names change, not contents, and
+  // only in the file tree's folders.
+  static constexpr Uint64 DISK_CHECK_INTERVAL_MS = 1000;
+  bool disk_check_due = false;
+  Uint64 last_disk_check_time = 0;
+  void CheckFilesOnDisk(Uint64 now);
   // Writes the settings changed from the defaults to the user's config file.
   void SaveConfig();
   // The user's config file for editing by hand; made if it isn't there yet.

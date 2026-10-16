@@ -264,12 +264,11 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
     }
     return "";
   };
-  // Agents that edit the disk themselves (opencode does): show their edits in
-  // open tabs, unless the tab has unsaved changes of its own.
+  // Agents that edit the disk themselves (Claude Code, opencode): open tabs
+  // look now rather than at the next check (Editor::CheckDisk reloads, or
+  // flags a tab with unsaved changes of its own).
   delegates.fileChanged = [&app](const std::string &path) {
-    if (Editor *ed = _AgentFindEditor(app, path); ed && !ed->is_dirty) {
-      ed->ReloadFromFile();
-    }
+    if (Editor *ed = _AgentFindEditor(app, path)) ed->CheckDisk();
   };
   delegates.permissionAsked = [&window, view_id](const AcpPermissionRequest &request, const AcpToolCall *tool) {
     _AgentOpenEditReview(window, view_id, request, tool);

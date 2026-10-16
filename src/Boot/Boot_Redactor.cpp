@@ -231,6 +231,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     app->last_plugin_poll_time = now;
   }
 
+  // Open files changed on disk by something else.
+  app->CheckFilesOnDisk(now);
+
   // Requests the editors raised (close, split, open, a save that made a file).
   app->DrainEditorEvents();
 
