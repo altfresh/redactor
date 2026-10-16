@@ -299,7 +299,8 @@ static std::vector<std::pair<std::string, std::pair<size_t, size_t>>> _AgentTurn
   while (start > 0 && agent.entries[start - 1].kind != AcpEntryKind::USER) start--;
   for (size_t i = start; i < agent.entries.size(); i++) {
     const AcpEntry &entry = agent.entries[i];
-    if (entry.kind != AcpEntryKind::TOOL_CALL) continue;
+    // Only a completed call changed the file; a rejected or failed one left it alone.
+    if (entry.kind != AcpEntryKind::TOOL_CALL || entry.tool.status != "completed") continue;
     for (const AcpToolDiff &diff : entry.tool.diffs) {
       auto stat = _AgentDiffStat(diff.old_text, diff.new_text);
       auto file = std::find_if(files.begin(), files.end(), [&](const auto &f) { return f.first == diff.path; });
