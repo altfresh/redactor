@@ -65,6 +65,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.git",         "pulls",        SidebarViewKind::PULLS,       "Pull Requests"},
       };
       for (auto &btn : sidebar_buttons) {
+        if (btn.kind == SidebarViewKind::AGENT && !AgentEnabled(*window.app)) continue;
         // Views hidden in Settings get no icon.
         const auto &hidden = window.app->config.sidebar_hidden;
         if (std::find(hidden.begin(), hidden.end(), SidebarKindToString(btn.kind)) != hidden.end()) continue;

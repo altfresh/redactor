@@ -1,6 +1,7 @@
 #include "RegisterBuiltinCommands.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
+#include "AgentFeature.hpp"
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
 #include "Doctor/Doctor.hpp"
@@ -1024,68 +1025,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     }
   });
 
-  reg.Register({
-    .id = "agent.open",
-    .title = "Open Agent",
-    .category = "Agent",
-    .execute = [](CommandContext &ctx) {
-      ctx.window->layout.show_sidebar = true;
-      ctx.window->layout.show_sidebar_panel = true;
-      ctx.window->sidebar_view = SidebarViewKind::AGENT;
-      ctx.window->ActiveAgentView().prompt_input.focused = true;
-      if (Editor *ed = ctx.window->GetEditor()) ed->is_focused = false;
-      return true;
-    }
-  });
-
-  // From the editor: put the file or selection in the Agent panel's next prompt.
-  for (bool selection : {false, true}) {
-    reg.Register({
-      .id = selection ? "agent.addSelection" : "agent.addFile",
-      .title = selection ? "Add Selection to Prompt" : "Add File to Prompt",
-      .category = "Agent",
-      .execute = [selection](CommandContext &ctx) {
-        RedactorWindow &window = *ctx.window;
-        bool added = selection ? window.ActiveAgentView().AddSelection(window) : window.ActiveAgentView().AddCurrentFile(window);
-        if (!added) return false;
-        window.layout.show_sidebar = true;
-        window.layout.show_sidebar_panel = true;
-        window.sidebar_view = SidebarViewKind::AGENT;
-        window.ActiveAgentView().prompt_input.focused = true;
-        if (Editor *ed = window.GetEditor()) ed->is_focused = false;
-        return true;
-      }
-    });
-  }
-
-  reg.Register({
-    .id = "agent.newSession",
-    .title = "New Session",
-    .category = "Agent",
-    .execute = [](CommandContext &ctx) {
-      if (!NewAgentView(*ctx.window)) StartAgent(*ctx.window);
-      ctx.window->layout.show_sidebar = true;
-      ctx.window->layout.show_sidebar_panel = true;
-      ctx.window->sidebar_view = SidebarViewKind::AGENT;
-      ctx.window->ActiveAgentView().prompt_input.focused = true;
-      return true;
-    }
-  });
-
-  reg.Register({
-    .id = "agent.stop",
-    .title = "Stop",
-    .category = "Agent",
-    .execute = [](CommandContext &ctx) {
-      if (AcpClient *agent = ctx.window->ActiveAgentView().client.get()) agent->Cancel();
-      return true;
-    },
-    .is_enabled = [](const CommandContext &ctx) {
-      if (!ctx.window || ctx.window->agent_views.empty()) return false;
-      AcpClient *agent = ctx.window->ActiveAgentView().client.get();
-      return agent && agent->IsBusy();
-    }
-  });
+  RegisterAgentCommands(app);
 
   // 4. Editor & LSP Commands
   reg.Register({

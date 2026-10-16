@@ -342,9 +342,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->search_view.path_input.focused = false;
     this->sqlite_view.path_input.focused = false;
     this->sqlite_view.table_filter_input.focused = false;
-    if (!this->ActiveAgentView().KeepsPromptFocus(this->focus.hovered_element_hash)) {
-      this->ActiveAgentView().prompt_input.focused = false;
-    }
+    AgentBlur(*this, this->focus.hovered_element_hash);
     this->git.commit_input_active = false;
     this->search.buf.focused = false;
     this->search.replace_buf.focused = false;
@@ -426,13 +424,13 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_DROP_FILE) {
     this->file_drop_in_progress = false;
     if (event.drop.data) {
-      if (this->IsOverAgentPanel(event.drop.x, event.drop.y)) {
+      if (AgentDropTarget(*this, event.drop.x, event.drop.y)) {
 #ifdef REDACTOR_WEB
         std::string dropped = ImportDroppedFile(GetProjectRoot(*this), event.drop.data);
         this->app->FilesChanged();
-        this->ActiveAgentView().AttachFile(*this->app, dropped);
+        AgentAttachFile(*this, dropped);
 #else
-        this->ActiveAgentView().AttachFile(*this->app, event.drop.data);
+        AgentAttachFile(*this, event.drop.data);
 #endif
         return SDL_APP_CONTINUE;
       }
@@ -724,7 +722,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   }
 
   // Route events to the Agent panel's prompt when focused
-  if (this->ActiveAgentView().HandleEvent(*this, event)) {
+  if (AgentHandleEvent(*this, event)) {
     return SDL_APP_CONTINUE;
   }
 
@@ -1187,7 +1185,7 @@ bool RedactorWindow::TextFieldHasKeys()
          this->search_view.query_input.focused || this->search_view.path_input.focused ||
          this->outline.filter.focused ||
          this->sqlite_view.path_input.focused || this->sqlite_view.table_filter_input.focused ||
-         this->git.commit_input_active || this->git.stash_msg_input.focused || this->ActiveAgentView().prompt_input.focused ||
+         this->git.commit_input_active || this->git.stash_msg_input.focused || AgentWantsKeyboard(*this) ||
          this->dap_repl_input.focused || this->dap_target_input.focused ||
          (this->plugin_modal.open && this->plugin_modal.ui_state.HasFocus()) ||
          (this->layout.show_sidebar && this->sidebar_view == SidebarViewKind::PLUGIN_PANEL && this->app->ext_host.HasPanelFocus(this->plugin_panel));

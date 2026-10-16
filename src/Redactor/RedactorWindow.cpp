@@ -1190,7 +1190,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   }
 
   CloseFinishedReviews(*this->app);
-  UpdateAgentViews(*this);
+  AgentTick(*this);
   if (this->app->claude_bridge.running) {
     this->app->claude_bridge.Update();
     ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*this);

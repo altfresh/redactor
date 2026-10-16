@@ -56,6 +56,8 @@ struct Config
   std::vector<std::string> terminal_cmd;
   // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
   // Agent panel next to the built-in ones (Claude Code, OpenCode).
+  // Whether the Agent panel exists at all: its icon, commands and sessions.
+  bool agent_enabled = true;
   std::vector<std::string> agent_cmd;
   // The npm package (with version) `npx` runs for the built-in Claude Code agent.
   // Pinned: the adapter's behaviour changes between releases.

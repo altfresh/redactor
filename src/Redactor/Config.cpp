@@ -345,6 +345,11 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     into.vim_mode = vim_mode_val.u.b;
   }
 
+  toml_value_t agent_enabled_val = toml_table_bool(toml, "agent_enabled");
+  if (agent_enabled_val.ok) {
+    into.agent_enabled = agent_enabled_val.u.b;
+  }
+
   toml_table_t *llm_tab = toml_table_table(toml, "llm");
   if (llm_tab) {
     toml_value_t enabled = toml_table_bool(llm_tab, "enabled");
@@ -548,6 +553,7 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(top, "theme", theme, defaults.theme, _TomlString(theme));
   line(top, "ui_scale", ui_scale, defaults.ui_scale, _TomlFloat(ui_scale));
   line(top, "terminal_cmd", terminal_cmd, defaults.terminal_cmd, string_array(terminal_cmd));
+  line(top, "agent_enabled", agent_enabled, defaults.agent_enabled, flag(agent_enabled));
   line(top, "agent_cmd", agent_cmd, defaults.agent_cmd, string_array(agent_cmd));
   line(top, "claude_acp_package", claude_acp_package, defaults.claude_acp_package, _TomlString(claude_acp_package));
   line(top, "agent_templates", agent_templates, defaults.agent_templates, string_array(agent_templates));
