@@ -18,8 +18,15 @@ bool AgentEnabled(const RedactorApp &app);
 // Per frame: advances the sessions' clients.
 void AgentTick(RedactorWindow &window);
 
-// Whether the prompt box has the keyboard.
+// Whether the panel has the keyboard: the prompt box, the Find bar, or an
+// open picker.
 bool AgentWantsKeyboard(const RedactorWindow &window);
+
+// Before the shortcuts: the keys an open picker (or the Find bar) uses. True when taken.
+bool AgentHandlePickerKey(RedactorWindow &window, SDL_Event &event);
+
+// A press outside an open picker closes it; true when it did (the press goes no further).
+bool AgentPressOutsidePicker(RedactorWindow &window, F32 x, F32 y);
 
 // Takes the keyboard from the prompt box, unless `hovered_hash` is part of it.
 void AgentBlur(RedactorWindow &window, U64 hovered_hash);

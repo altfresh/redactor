@@ -1009,7 +1009,12 @@ bool AgentView::HandleSelection(RedactorWindow &window, SDL_Event &event)
 bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
 {
   if (this->HandleSelection(window, event)) return true;
+  // An open picker or the focused Find bar keeps every key (and the text they
+  // type) from the prompt and the editor; HandlePickerKey had the ones it uses.
+  bool keys = event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_TEXT_INPUT;
+  if (keys && this->PickerShown(window)) return true;
   if (this->find_open && this->find_input.focused && this->find_input.HandleEvent(event)) return true;
+  if (keys && this->OwnsKeyboard(window)) return true;
   if (!this->prompt_input.focused) return false;
 
   // event.key.mod, not SDL_GetModState(): the keys held when it was pressed.

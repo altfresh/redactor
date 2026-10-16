@@ -17,7 +17,20 @@ void AgentTick(RedactorWindow &window)
 bool AgentWantsKeyboard(const RedactorWindow &window)
 {
   if (!AgentEnabled(*window.app) || window.agent_views.empty()) return false;
-  return window.agent_views[std::min(window.active_agent, window.agent_views.size() - 1)]->prompt_input.focused;
+  const AgentView &view = *window.agent_views[std::min(window.active_agent, window.agent_views.size() - 1)];
+  return view.prompt_input.focused || view.OwnsKeyboard(window);
+}
+
+bool AgentHandlePickerKey(RedactorWindow &window, SDL_Event &event)
+{
+  if (!AgentEnabled(*window.app) || window.agent_views.empty()) return false;
+  return window.ActiveAgentView().HandlePickerKey(window, event);
+}
+
+bool AgentPressOutsidePicker(RedactorWindow &window, F32 x, F32 y)
+{
+  if (!AgentEnabled(*window.app) || window.agent_views.empty()) return false;
+  return window.ActiveAgentView().PressOutsidePicker(window, x, y);
 }
 
 void AgentBlur(RedactorWindow &window, U64 hovered_hash)
