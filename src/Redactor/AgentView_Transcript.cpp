@@ -299,7 +299,8 @@ static std::vector<std::pair<std::string, std::pair<size_t, size_t>>> _AgentTurn
   while (start > 0 && agent.entries[start - 1].kind != AcpEntryKind::USER) start--;
   for (size_t i = start; i < agent.entries.size(); i++) {
     const AcpEntry &entry = agent.entries[i];
-    if (entry.kind != AcpEntryKind::TOOL_CALL) continue;
+    // Only a completed call changed the file; a rejected or failed one left it alone.
+    if (entry.kind != AcpEntryKind::TOOL_CALL || entry.tool.status != "completed") continue;
     for (const AcpToolDiff &diff : entry.tool.diffs) {
       auto stat = _AgentDiffStat(diff.old_text, diff.new_text);
       auto file = std::find_if(files.begin(), files.end(), [&](const auto &f) { return f.first == diff.path; });
@@ -367,7 +368,6 @@ void AgentView::DrawRecoveryNote(UiBuilder &ui, F32 width)
 
 void AgentView::DrawTranscript(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, const std::string &needle, F32 width)
 {
-  RedactorApp &app = *window.app;
   // Transcript.
   ui.BeginColumn();
     ui.SetID("agent_transcript");
@@ -471,15 +471,27 @@ void AgentView::DrawTranscript(RedactorWindow &window, UiBuilder &ui, AcpClient 
     }
     if (rewind_to != (size_t)-1) agent.Rewind(rewind_to);
     if (!retry_text.empty() && agent.SendPrompt(retry_text)) this->follow = true;
-
-    for (size_t i = 0; i < agent.permissions.size(); i++) {
-      ui.InsertGap(0, 8);
-      size_t before = agent.permissions.size();
-      _AgentPutPermission(*this, ui, agent, i, width,
-                          _AgentFindReview(app, this->id, agent.permissions[i].tool_call_id) != nullptr);
-      if (agent.permissions.size() != before) break;
-    }
   ui.End();
+}
+
+// The agent's open questions: the first of the cards under the transcript, so
+// they don't take the transcript's minimum height (a card with a few options
+// is taller than that) and the box scrolls them when it's capped.
+void AgentView::DrawPermissions(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width)
+{
+  // A new question shows from its top, even if the box was scrolled down; an
+  // answered one puts the box back at its top (the cards scrolled past for it).
+  if (agent.permissions.size() != this->permissions_shown) {
+    if (FocusElement *box = window.focus.Get(this->bottom_hash)) box->scroll.y = 0;
+  }
+  this->permissions_shown = agent.permissions.size();
+  for (size_t i = 0; i < agent.permissions.size(); i++) {
+    ui.InsertGap(0, 8);
+    size_t before = agent.permissions.size();
+    _AgentPutPermission(*this, ui, agent, i, width,
+                        _AgentFindReview(*window.app, this->id, agent.permissions[i].tool_call_id) != nullptr);
+    if (agent.permissions.size() != before) break;
+  }
 }
 
 void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width)

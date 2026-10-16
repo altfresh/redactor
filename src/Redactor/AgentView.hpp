@@ -156,13 +156,14 @@ struct AgentView
   // scrolled up. Otherwise the transcript follows new output only while it's
   // already scrolled to the bottom.
   bool follow = true;
-  // The cards under the transcript (changed files, running, plan, usage) scroll in
-  // a box of their own once they'd squeeze the transcript below MIN_TRANSCRIPT_H.
-  // bottom_cap is that box's height (0: as tall as the cards), kept from frame to
-  // frame; the hashes find last frame's sizes.
+  // The cards under the transcript (permission questions, changed files, running,
+  // plan, usage) scroll in a box of their own once they'd squeeze the transcript
+  // below MIN_TRANSCRIPT_H. bottom_cap is that box's height (0: as tall as the
+  // cards), kept from frame to frame; the hashes find last frame's sizes.
   F32 bottom_cap = 0;
   U64 transcript_hash = 0;
   U64 bottom_hash = 0;
+  size_t permissions_shown = 0; // questions drawn last frame: one more or fewer scrolls the box to the top
   // Find in transcript: while open, only the entries containing the text show.
   bool find_open = false;
   TextInput find_input;
@@ -211,6 +212,7 @@ struct AgentView
   std::string DrawFindBar(UiBuilder &ui, const AcpClient &agent); // the lowercased filter
   void DrawRecoveryNote(UiBuilder &ui, F32 width);
   void DrawTranscript(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, const std::string &needle, F32 width);
+  void DrawPermissions(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawRunning(UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawPlan(UiBuilder &ui, AcpClient &agent, F32 width);
