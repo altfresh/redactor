@@ -524,6 +524,7 @@ add_executable(unit_tests
   tests/test_keymap.cpp
   tests/test_fonts.cpp
   tests/test_lsp_service.cpp
+  tests/test_disk_sync.cpp
   src/Basics/StrBuf.cpp
   src/Basics/ScratchArena.cpp
   src/Basics/FS.cpp
@@ -593,6 +594,7 @@ add_executable(unit_tests
   src/TextEngine/CsvIndex.cpp
   src/TextEngine/CsvEdits.cpp
   src/TextEngine/Editor.cpp
+  src/TextEngine/DiskSync.cpp
   src/TextEngine/FoldDetector.cpp
   src/TextEngine/MdTableParser.cpp
   src/TextEngine/MergeConflict.cpp

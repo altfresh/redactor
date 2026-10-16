@@ -40,9 +40,23 @@ struct IVFS
 void SetBackend(IVFS *backend);
 IVFS *GetBackend();
 void ResetBackend();
+// Whether files are this machine's (no remote backend set).
+bool IsBackendLocal();
+
+// A file's modification time (file clock nanoseconds) and size: cheap to
+// read, and changed by any write (or a touch).
+struct FileStamp
+{
+  I64 mtime = 0;
+  U64 size = 0;
+
+  bool operator==(const FileStamp &) const = default;
+};
 
 namespace Local
 {
+  // nullopt if there's no such file.
+  auto GetFileStamp(std::string_view path) -> std::optional<FileStamp>;
   bool IsDir(std::string_view path);
   auto ListDir(std::string_view path) -> std::vector<Entry>;
   auto ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>;
