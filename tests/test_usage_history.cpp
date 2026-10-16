@@ -7,7 +7,10 @@
 
 static UsageRecord _UsageRec(const char *session, const char *date, U64 in, U64 out, double cost = 0)
 {
-  UsageRecord r{session, "agent", date};
+  UsageRecord r;
+  r.session = session;
+  r.agent = "agent";
+  r.date = date;
   r.input_tokens = in;
   r.output_tokens = out;
   if (cost > 0) {
@@ -43,6 +46,9 @@ void test_usage_history_aggregation()
   // Prune drops what is 90 or more days old.
   history.Prune("2026-10-15");
   assert(history.records.size() == 4);
+  assert(std::fabs(history.SessionCost("a") - 1.75) < 1e-9);
+  assert(std::fabs(history.SessionCost("c") - 2.0) < 1e-9);
+  assert(history.SessionCost("unknown") == 0);
 
   // Other currencies are flagged, not mixed in.
   UsageRecord eur = _UsageRec("e", "2026-10-15", 1, 1, 4.0);
@@ -91,21 +97,37 @@ void test_usage_history_file_and_resume()
   assert(!fs::exists(path + ".tmp"));
 
   {
-    // The app restarts and resumes s1 the same day: its fresh counters add to
-    // the one record rather than starting another.
+    // The app restarts and resumes s1 the same day: cumulative cost 1.0 (0.8 prior + 0.2 new spend)
+    // should not double-count prior 0.8 spend.
     AcpClient client({}, "/work");
     client.usage_history_path = path;
     client.session_id = "s1";
+    client.usage.currency = "USD";
+    client.usage.cost = 1.0;
     client.usage.input_tokens = 40;
     client.RecordUsage("2026-10-15");
     // Another day is another record for the same session.
     client.usage.input_tokens = 50;
+    client.usage.cost = 1.25;
     client.RecordUsage("2026-10-16");
   }
   history = UsageHistory::Load(path);
   assert(history.records.size() == 2);
   assert(history.Since("2026-10-15", 1).input_tokens == 200);
+  assert(std::fabs(history.records[0].cost - 1.0) < 1e-9);
   assert(history.Since("2026-10-16", 2).input_tokens == 210);
+  assert(std::fabs(history.SessionCost("s1") - 1.25) < 1e-9);
+
+  // LoadSession initializes saved baseline from history
+  {
+    AcpClient loader({}, "/work");
+    loader.usage_history_path = path;
+    loader.can_load_sessions = true;
+    loader.state = AcpState::READY;
+    loader.usage_history = UsageHistory::Load(path);
+    assert(loader.LoadSession("s1"));
+    assert(std::fabs(loader.usage.saved.cost - 1.25) < 1e-9);
+  }
 
   // No path or no session: nothing is written.
   AcpClient quiet({}, "/work");

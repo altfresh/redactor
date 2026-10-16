@@ -221,8 +221,12 @@ void test_acp_client_session()
   assert(client.permissions[0].title == "Run make");
   assert(client.permissions[0].options.size() == 2);
   assert(client.FindToolCall("t2") != nullptr); // shown in the transcript too
+  AcpToolCall *call = client.FindToolCall("t2");
+  call->started -= std::chrono::seconds(10);
+  auto started_before = call->started;
   assert(_AcpDrainSent(client).empty());
   client.AnswerPermission(0, "once");
+  assert(call->started > started_before);
   assert(client.permissions.empty());
   sent = _AcpDrainSent(client);
   assert(sent.size() == 1);
@@ -688,9 +692,13 @@ void test_acp_client_sessions()
   // A second agent message right after the first stays separate.
   _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old","update":{
     "sessionUpdate":"agent_message_chunk","messageId":"a2","content":{"type":"text","text":"Also this."}}}})");
-  assert(client.entries.size() == 3);
+  // An interrupted request during replay is mapped to a "Stopped." notice instead of a user bubble.
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old","update":{
+    "sessionUpdate":"user_message_chunk","messageId":"u2","content":{"type":"text","text":"[Request interrupted by user for tool use]"}}}})");
+  assert(client.entries.size() == 4);
   assert(client.entries[0].kind == AcpEntryKind::USER && client.entries[0].text == "Why?");
   assert(client.entries[2].text == "Also this.");
+  assert(client.entries[3].kind == AcpEntryKind::NOTICE && client.entries[3].text == "Stopped.");
   _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(load_id) + R"(,"result":{"configOptions":[
     {"id":"model","name":"Model","category":"model","type":"select","currentValue":"m","options":[{"value":"m","name":"M"}]}]}})");
   assert(client.FindConfigOption("model") != nullptr);
@@ -1021,6 +1029,65 @@ void test_acp_client_stderr()
   assert(client.new_errors.size() == 1 && client.new_errors[0] == "stderr: late words");
 }
 
+void test_acp_client_chosen_model_reapplied()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,
+    "agentCapabilities":{"loadSession":true}}})");
+  assert(client.can_load_sessions);
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","configOptions":[
+    {"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus",
+     "options":[{"value":"opus","name":"Opus"},{"value":"haiku","name":"Haiku"}]}]}})");
+  assert(client.state == AcpState::READY);
+  assert(client.chosen_model.empty());
+
+  // User selects haiku
+  client.SetConfigOption(0, "haiku");
+  assert(client.chosen_model == "haiku");
+  sent = _AcpDrainSent(client);
+  assert(sent.size() == 1 && _AcpMethod(sent[0]) == "session/set_config_option");
+  _AcpFree(sent);
+
+  // Loading an old session defaults back to opus, and re-applies haiku
+  assert(client.LoadSession("s3"));
+  sent = _AcpDrainSent(client);
+  assert(sent.size() == 1 && _AcpMethod(sent[0]) == "session/load");
+  int load_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(load_id) + R"(,"result":{"sessionId":"s3","configOptions":[
+    {"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus",
+     "options":[{"value":"opus","name":"Opus"},{"value":"haiku","name":"Haiku"}]}]}})");
+  assert(client.state == AcpState::READY);
+  sent = _AcpDrainSent(client);
+  assert(sent.size() == 1 && _AcpMethod(sent[0]) == "session/set_config_option");
+  assert(_AcpStr(_AcpParams(sent[0]), "configId") == "model");
+  assert(_AcpStr(_AcpParams(sent[0]), "value") == "haiku");
+  _AcpFree(sent);
+
+  // A fresh client started with chosen_model re-applies it on session/new
+  AcpClient client2({}, "/work");
+  client2.chosen_model = "haiku";
+  sent = _AcpDrainSent(client2);
+  _AcpFree(sent);
+  _AcpFeed(client2, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  sent = _AcpDrainSent(client2);
+  assert(sent.size() == 1 && _AcpMethod(sent[0]) == "session/new");
+  int new_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client2, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(new_id) + R"(,"result":{"sessionId":"s4","configOptions":[
+    {"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus",
+     "options":[{"value":"opus","name":"Opus"},{"value":"haiku","name":"Haiku"}]}]}})");
+  assert(client2.state == AcpState::READY);
+  sent = _AcpDrainSent(client2);
+  assert(sent.size() == 1 && _AcpMethod(sent[0]) == "session/set_config_option");
+  assert(_AcpStr(_AcpParams(sent[0]), "configId") == "model");
+  assert(_AcpStr(_AcpParams(sent[0]), "value") == "haiku");
+  _AcpFree(sent);
+}
+
 REGISTER_TEST(test_acp_client_stderr);
 REGISTER_TEST(test_acp_client_error_log);
 REGISTER_TEST(test_acp_client_usage);
@@ -1039,3 +1106,5 @@ REGISTER_TEST(test_acp_client_rewind);
 REGISTER_TEST(test_acp_client_permission_rules);
 REGISTER_TEST(test_acp_client_older_modes_api);
 REGISTER_TEST(test_acp_unfinished_tool_calls);
+REGISTER_TEST(test_acp_client_chosen_model_reapplied);
+

@@ -526,7 +526,12 @@ bool AgentView::HandlePick(RedactorWindow &window, AcpClient &agent, const std::
   } else if (picker >= 0 && (size_t)picker < agent.config_options.size()) {
     // The agent may have changed its options since the frame that drew this list: ignore a stale pick.
     const AcpConfigOption &option = agent.config_options[picker];
-    if ((size_t)picked < option.options.size()) agent.SetConfigOption(picker, option.options[picked].value);
+    if ((size_t)picked < option.options.size()) {
+      agent.SetConfigOption(picker, option.options[picked].value);
+      if (option.id == "model" || option.category == "model" || option.api == AcpConfigOption::Api::SET_MODEL) {
+        this->chosen_model = option.options[picked].value;
+      }
+    }
   }
   return false;
 }

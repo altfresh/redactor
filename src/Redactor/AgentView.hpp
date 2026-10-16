@@ -36,6 +36,7 @@ struct AgentView
   U64 id = 0;                // unique per window; names its review tabs
   Box<AcpClient> client;     // null until started
   std::string choice;        // AgentChoice::name it runs
+  std::string chosen_model;  // User's preferred model, re-applied across sessions
   // A background turn finished since the tab was last shown.
   bool finished_unseen = false;
   bool was_busy = false;

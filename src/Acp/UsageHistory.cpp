@@ -92,6 +92,15 @@ auto UsageHistory::Since(const std::string &today, int days) const -> UsageTotal
   return totals;
 }
 
+auto UsageHistory::SessionCost(const std::string &session_id) const -> double
+{
+  double total = 0;
+  for (const UsageRecord &r : this->records) {
+    if (r.session == session_id) total += r.cost;
+  }
+  return total;
+}
+
 auto UsageHistory::ToJson() const -> std::string
 {
   JsonWriter writer;

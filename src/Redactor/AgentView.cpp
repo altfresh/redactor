@@ -230,7 +230,13 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
   // ACP wants an absolute path without a trailing separator.
   while (cwd.size() > 1 && (cwd.back() == '/' || cwd.back() == '\\')) cwd.pop_back();
 
+  if (view.client && !view.client->chosen_model.empty()) {
+    view.chosen_model = view.client->chosen_model;
+  }
   view.client = Box<AcpClient>::Make(chosen->cmd, cwd);
+  if (!view.chosen_model.empty()) {
+    view.client->chosen_model = view.chosen_model;
+  }
   view.client->usage_history_path = Paths::UserStateFile("agent_usage.json");
   view.client->LoadUsageHistory();
   view.was_busy = false;

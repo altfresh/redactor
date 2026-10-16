@@ -263,6 +263,8 @@ struct AcpClient
   std::string sessions_next_cursor; // where the next page starts; empty: no more
 
   std::vector<AcpConfigOption> config_options;
+  std::string chosen_model; // User's preferred model, re-applied across session/new and session/load
+  auto ReapplyChosenModel() -> void;
 
   std::vector<AcpEntry> entries;
   std::vector<AcpPlanEntry> plan; // latest plan; replaced as a whole on each update

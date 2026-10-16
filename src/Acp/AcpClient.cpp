@@ -257,6 +257,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     }
     this->session_id = _Str(msg.params, "sessionId");
     this->ParseConfigOptions(msg.params);
+    this->ReapplyChosenModel();
     this->state = AcpState::READY;
     this->revision++;
     if (!this->queued_prompt.empty()) {
@@ -290,6 +291,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
       this->AddError("Couldn't open that session: " + _ErrorMessage(msg.error));
     } else {
       this->ParseConfigOptions(msg.params);
+      this->ReapplyChosenModel();
     }
     this->before_load = {};
     this->state = AcpState::READY;
@@ -473,7 +475,12 @@ auto AcpClient::HandleSessionUpdate(cJSON *update) -> void
   } else if (kind == "user_message_chunk") {
     // Our own prompt is already in the transcript; this is for replays.
     if (this->state != AcpState::PROMPTING) {
-      this->AppendChunk(AcpEntryKind::USER, AcpContentText(content), _Str(update, "messageId"));
+      std::string text = AcpContentText(content);
+      if (text.find("[Request interrupted by user") != std::string::npos) {
+        this->AddNotice("Stopped.");
+      } else {
+        this->AppendChunk(AcpEntryKind::USER, text, _Str(update, "messageId"));
+      }
     }
   } else if (kind == "tool_call" || kind == "tool_call_update") {
     std::string id = _Str(update, "toolCallId");
@@ -850,6 +857,9 @@ auto AcpClient::AnswerPermission(size_t index, const std::string &option_id) -> 
   if (this->delegates.permissionSettled) {
     this->delegates.permissionSettled(request.tool_call_id);
   }
+  if (AcpToolCall *call = this->FindToolCall(request.tool_call_id)) {
+    call->started = std::chrono::steady_clock::now();
+  }
 
   JsonWriter writer;
   writer.BeginObject();
@@ -866,10 +876,32 @@ auto AcpClient::AnswerPermission(size_t index, const std::string &option_id) -> 
   this->revision++;
 }
 
+auto AcpClient::ReapplyChosenModel() -> void
+{
+  if (this->chosen_model.empty()) return;
+  for (size_t i = 0; i < this->config_options.size(); i++) {
+    AcpConfigOption &opt = this->config_options[i];
+    if (opt.id == "model" || opt.category == "model" || opt.api == AcpConfigOption::Api::SET_MODEL) {
+      if (opt.value != this->chosen_model) {
+        for (const auto &choice : opt.options) {
+          if (choice.value == this->chosen_model) {
+            this->SetConfigOption(i, this->chosen_model);
+            return;
+          }
+        }
+      }
+      return;
+    }
+  }
+}
+
 auto AcpClient::SetConfigOption(size_t index, const std::string &value) -> void
 {
   if (this->session_id.empty() || index >= this->config_options.size()) return;
   AcpConfigOption &option = this->config_options[index];
+  if (option.id == "model" || option.category == "model" || option.api == AcpConfigOption::Api::SET_MODEL) {
+    this->chosen_model = value;
+  }
   if (value == option.value) return;
 
   const char *method = "session/set_config_option";
@@ -1259,23 +1291,29 @@ auto AcpClient::MatchPermissionRule(const AcpToolCall &call, const std::string &
 auto AcpClient::RecordUsage(const std::string &today) -> void
 {
   if (this->usage_history_path.empty() || this->session_id.empty()) return;
+  // Read-modify-write, so another running Redactor's turns aren't lost.
+  UsageHistory history = UsageHistory::Load(this->usage_history_path);
   AcpUsage::Saved &saved = this->usage.saved;
-  UsageRecord delta{this->session_id, this->agent_name, today};
+  // If saved.cost is 0 (e.g. after restart or session reload), initialize baseline
+  // from whatever was already recorded for this session in history.
+  if (saved.cost <= 0.0 && !this->usage.currency.empty()) {
+    saved.cost = history.SessionCost(this->session_id);
+  }
+  UsageRecord delta;
+  delta.session = this->session_id;
+  delta.agent = this->agent_name;
+  delta.date = today;
   delta.input_tokens = this->usage.input_tokens - std::min(this->usage.input_tokens, saved.input_tokens);
   delta.output_tokens = this->usage.output_tokens - std::min(this->usage.output_tokens, saved.output_tokens);
   delta.cached_tokens = this->usage.cached_tokens - std::min(this->usage.cached_tokens, saved.cached_tokens);
   delta.thought_tokens = this->usage.thought_tokens - std::min(this->usage.thought_tokens, saved.thought_tokens);
   if (!this->usage.currency.empty()) {
-    // The cost is the agent process's running total (Claude Code's total_cost_usd), so a
-    // session loaded after a restart starts again from 0 and the difference is its new spend.
     delta.cost = std::max(0.0, this->usage.cost - saved.cost);
     delta.currency = this->usage.currency;
   }
   if (!delta.input_tokens && !delta.output_tokens && !delta.cached_tokens && !delta.thought_tokens && !delta.cost) {
     return;
   }
-  // Read-modify-write, so another running Redactor's turns aren't lost.
-  UsageHistory history = UsageHistory::Load(this->usage_history_path);
   history.Add(delta);
   history.Prune(today);
   this->usage_history = history;
@@ -1294,6 +1332,7 @@ auto AcpClient::LoadSession(const std::string &id) -> bool
   }
   this->before_load = {this->session_id, std::move(this->entries), this->config_options, std::move(this->usage)};
   this->usage = {};
+  this->usage.saved.cost = this->usage_history.SessionCost(id);
   this->checkpoints.clear();
   this->auto_decisions.clear();
   this->entries.clear();

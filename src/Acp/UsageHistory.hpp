@@ -47,6 +47,8 @@ struct UsageHistory
   auto Prune(const std::string &today) -> void;
   // The last `days` days including today (1: today only).
   auto Since(const std::string &today, int days) const -> UsageTotals;
+  // Total cost recorded across all days for one session id.
+  auto SessionCost(const std::string &session_id) const -> double;
 
   auto ToJson() const -> std::string;
   static auto FromJson(const std::string &text) -> UsageHistory;
