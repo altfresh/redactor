@@ -371,6 +371,7 @@ void AgentView::DrawTranscript(RedactorWindow &window, UiBuilder &ui, AcpClient 
   // Transcript.
   ui.BeginColumn();
     ui.SetID("agent_transcript");
+    this->transcript_hash = ui.current->hash;
     ui.SetDims(ui.DimProp(1), ui.DimProp(1));
     ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
     ui.SetInteractive(false);
