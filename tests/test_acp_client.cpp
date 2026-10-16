@@ -549,8 +549,15 @@ void test_acp_client_edit_review()
     asked.push_back(request.tool_call_id);
   };
   client.delegates.permissionSettled = [&](const std::string &id) { settled.push_back(id); };
-  client.delegates.writeTextFile = [&](const std::string &path, const std::string &content) -> std::string {
+  client.delegates.writeTextFile = [&](const std::string &, const std::string &) -> std::string {
+    assert(!"an override goes through overrideEdit, which keeps unsaved changes");
+    return "";
+  };
+  bool unsaved = false;
+  client.delegates.overrideEdit = [&](const std::string &path, const std::string &content,
+                                      bool &unsaved_kept) -> std::string {
     writes.push_back({path, content});
+    unsaved_kept = unsaved;
     return "";
   };
 
@@ -589,6 +596,7 @@ void test_acp_client_edit_review()
   assert(client.edit_overrides.empty());
   assert(client.context_notes.size() == 1);
   assert(client.entries.back().kind == AcpEntryKind::NOTICE);
+  assert(client.entries.back().text == "Saved your reviewed version of a.py in place of the agent's edit.");
 
   // 3. Rejected from a review: the one-time reject.
   _AcpFeed(client, std::string(ask).replace(std::string(ask).find("\"id\":20"), 7, "\"id\":21"));
@@ -613,6 +621,22 @@ void test_acp_client_edit_review()
   assert(_AcpStr(cJSON_GetArrayItem(prompt, 1), "text") == "next");
   assert(client.context_notes.empty());
   _AcpFree(sent);
+
+  // 6. The file's tab had unsaved changes: they stay, only the disk gets the
+  // user's version, and the notice says so.
+  unsaved = true;
+  writes.clear();
+  std::string ask2 = std::string(ask).replace(std::string(ask).find("\"id\":20"), 7, "\"id\":23");
+  ask2.replace(ask2.find("\"e1\""), 4, "\"e2\"");
+  _AcpFeed(client, ask2);
+  assert(client.AnswerPermissionFor("e2", true));
+  _AcpFree(sent = _AcpDrainSent(client));
+  client.OverrideEditResult("e2", "/work/a.py", "user version\n");
+  _AcpFeed(client, R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s",
+    "update":{"sessionUpdate":"tool_call_update","toolCallId":"e2","status":"completed"}}})");
+  assert(writes.size() == 1);
+  assert(client.entries.back().text == "Wrote your reviewed version of a.py to disk in place of the agent's edit; "
+                                       "its tab keeps your unsaved changes.");
 }
 
 void test_acp_slash_commands()

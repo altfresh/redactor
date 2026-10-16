@@ -301,6 +301,54 @@ void test_disk_sync_deleted_file()
 }
 REGISTER_TEST(test_disk_sync_deleted_file);
 
+// The user's version of an agent's edit put back over it (an ACP edit the
+// user changed before allowing it): a clean tab takes it and saves; unsaved
+// changes are never written over: only the file gets it, and the tab sees
+// that as any other write from outside.
+void test_disk_sync_replace_file_text()
+{
+  {
+    DiskSyncFixture fx("replace clean", "one\ntwo\n");
+    Editor ed(fx.lsp, fx.hl, fx.res, fx.registry, fx.file.string());
+    _Write(fx.file, "one\nagent\n"); // the agent's own edit
+    assert(ed.ReplaceFileText("one\nmine\n"));
+    assert(_Text(ed) == "one\nmine\n");
+    assert(!ed.is_dirty);
+    assert(_Read(fx.file) == "one\nmine\n");
+    assert(ed.disk_notice == Editor::DiskNotice::NONE);
+  }
+  {
+    // Every hunk rejected: the file goes back to what the tab was opened
+    // from, and the unsaved text stays, with nothing to settle.
+    DiskSyncFixture fx("replace dirty", "one\ntwo\n");
+    Editor ed(fx.lsp, fx.hl, fx.res, fx.registry, fx.file.string());
+    ed.cursor_a = ed.cursor_b = {1, 3};
+    ed.Insert(" UNSAVED");
+    _Write(fx.file, "one\nagent\n");
+    assert(ed.ReplaceFileText("one\ntwo\n"));
+    assert(_Text(ed) == "one\ntwo UNSAVED\n");
+    assert(ed.is_dirty);
+    assert(_Read(fx.file) == "one\ntwo\n");
+    assert(ed.disk_notice == Editor::DiskNotice::NONE);
+    assert(!ed.SaveWouldOverwrite());
+  }
+  {
+    // Some hunks kept: the file differs from what the tab has, so it's flagged.
+    DiskSyncFixture fx("replace dirty partial", "one\ntwo\n");
+    Editor ed(fx.lsp, fx.hl, fx.res, fx.registry, fx.file.string());
+    ed.cursor_a = ed.cursor_b = {1, 3};
+    ed.Insert(" UNSAVED");
+    _Write(fx.file, "one\nagent\n");
+    assert(ed.ReplaceFileText("one\nmine\n"));
+    assert(_Text(ed) == "one\ntwo UNSAVED\n");
+    assert(ed.is_dirty);
+    assert(_Read(fx.file) == "one\nmine\n");
+    assert(ed.disk_notice == Editor::DiskNotice::CHANGED);
+    assert(ed.SaveWouldOverwrite());
+  }
+}
+REGISTER_TEST(test_disk_sync_replace_file_text);
+
 // Tabs that aren't a file on disk are never checked.
 void test_disk_sync_skips_non_files()
 {
