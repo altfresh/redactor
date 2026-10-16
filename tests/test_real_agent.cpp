@@ -10,7 +10,6 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
-#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -66,7 +65,7 @@ struct RealAgentRun
   std::vector<std::string> args;
   std::string dir;
   RealLog log;
-  std::unique_ptr<AcpClient> client;
+  Box<AcpClient> client;
   int permissions_answered = 0;
 
   auto Fail(const std::string &why) -> void
@@ -84,7 +83,7 @@ struct RealAgentRun
 
   auto Start() -> void
   {
-    this->client = std::make_unique<AcpClient>(this->args, this->dir);
+    this->client = Box<AcpClient>::Make(this->args, this->dir);
     this->client->rpc->raw_tap = [this](std::string_view body) { return this->log.Tap(body); };
   }
 

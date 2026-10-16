@@ -1,5 +1,6 @@
 #include "TextInput.hpp"
 #include "TextEngine/TextEngine.hpp"
+#include "Basics/Clipboard.hpp"
 #include <cstring>
 #include <algorithm>
 
@@ -49,8 +50,8 @@ bool TextInput::HandleEvent(SDL_Event &event)
         return true;
       }
       if (key == SDLK_V) {
-        char *cb = SDL_GetClipboardText();
-        if (cb) {
+        std::string cb = Clipboard::GetText();
+        if (!cb.empty()) {
           if (sel_start != (size_t)-1 && sel_start != cursor) {
             size_t a = std::min(sel_start, cursor);
             size_t b = std::max(sel_start, cursor);
@@ -59,8 +60,7 @@ bool TextInput::HandleEvent(SDL_Event &event)
             sel_start = (size_t)-1;
           }
           buf.insert(cursor, cb);
-          cursor += strlen(cb);
-          SDL_free(cb);
+          cursor += cb.size();
         }
         return true;
       }

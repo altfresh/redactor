@@ -2,7 +2,7 @@
 #include "Redactor/EditorController.hpp"
 #include "TextEngine/Editor.hpp"
 #include "Doctor/Doctor.hpp"
-#include "sqlite3.h"
+#include "Redactor/SqliteStmt.hpp"
 #include <chrono>
 #include <iostream>
 
@@ -56,11 +56,10 @@ bool CrashRecovery::InitWithDbPath(const std::string &explicit_db_path) {
     "  value TEXT"
     ");";
 
-  char *err_msg = nullptr;
-  rc = sqlite3_exec((sqlite3*)sqlite_db, sql, nullptr, nullptr, &err_msg);
+  SqliteErrMsg err_msg;
+  rc = sqlite3_exec((sqlite3*)sqlite_db, sql, nullptr, nullptr, err_msg.ptr());
   if (rc != SQLITE_OK) {
-    Doctor::LogError("Failed to create history tables: %s", err_msg);
-    sqlite3_free(err_msg);
+    Doctor::LogError("Failed to create history tables: %s", err_msg.get());
     return false;
   }
 
@@ -72,14 +71,13 @@ void CrashRecovery::SaveBufferSnapshot(const std::string &filepath, const std::s
 
   const char *sql = "INSERT OR REPLACE INTO unsaved_files (filepath, contents, cursor_line, cursor_col) "
                     "VALUES (?, ?, ?, ?);";
-  sqlite3_stmt *stmt;
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 2, contents.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt, 3, line);
     sqlite3_bind_int(stmt, 4, col);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    stmt.Step();
   }
 }
 
@@ -99,11 +97,10 @@ void CrashRecovery::ClearBuffer(const std::string &filepath) {
   if (!sqlite_db || filepath.empty()) return;
 
   const char *sql = "DELETE FROM unsaved_files WHERE filepath = ?;";
-  sqlite3_stmt *stmt;
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    stmt.Step();
   }
 }
 
@@ -116,13 +113,13 @@ std::optional<CrashRecovery::UnsavedData> CrashRecovery::LoadBuffer(const std::s
   if (!sqlite_db || filepath.empty()) return std::nullopt;
 
   const char *sql = "SELECT filepath, contents, cursor_line, cursor_col FROM unsaved_files WHERE filepath = ?;";
-  sqlite3_stmt *stmt;
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
   std::optional<UnsavedData> result;
 
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
 
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
+    if (stmt.Step() == SQLITE_ROW) {
       UnsavedData data;
       const unsigned char *path_text = sqlite3_column_text(stmt, 0);
       if (path_text) data.filepath = (const char *)path_text;
@@ -134,7 +131,6 @@ std::optional<CrashRecovery::UnsavedData> CrashRecovery::LoadBuffer(const std::s
       data.cursor_col = sqlite3_column_int(stmt, 3);
       result = data;
     }
-    sqlite3_finalize(stmt);
   }
 
   return result;
@@ -145,9 +141,9 @@ std::vector<CrashRecovery::UnsavedData> CrashRecovery::GetUnsavedFiles() {
   if (!sqlite_db) return list;
 
   const char *sql = "SELECT filepath, contents, cursor_line, cursor_col FROM unsaved_files ORDER BY filepath ASC;";
-  sqlite3_stmt *stmt;
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  if (stmt) {
+    while (stmt.Step() == SQLITE_ROW) {
       UnsavedData data;
       const unsigned char *path_text = sqlite3_column_text(stmt, 0);
       if (path_text) data.filepath = (const char *)path_text;
@@ -159,7 +155,6 @@ std::vector<CrashRecovery::UnsavedData> CrashRecovery::GetUnsavedFiles() {
       data.cursor_col = sqlite3_column_int(stmt, 3);
       list.push_back(std::move(data));
     }
-    sqlite3_finalize(stmt);
   }
 
   return list;
@@ -172,20 +167,18 @@ bool CrashRecovery::RecordHistory(const std::string &filepath, const std::string
     std::chrono::system_clock::now().time_since_epoch()).count();
 
   const char *sql = "INSERT INTO file_history (filepath, timestamp, contents, change_summary) VALUES (?, ?, ?, ?);";
-  sqlite3_stmt *stmt;
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
   bool ok = false;
-  int rc = sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr);
-  if (rc == SQLITE_OK) {
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(stmt, 2, (sqlite3_int64)now);
     sqlite3_bind_text(stmt, 3, contents.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 4, summary.c_str(), -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt) == SQLITE_DONE) {
+    if (stmt.Step() == SQLITE_DONE) {
       ok = true;
     } else {
       Doctor::LogError("RecordHistory step failed: %s", sqlite3_errmsg((sqlite3*)sqlite_db));
     }
-    sqlite3_finalize(stmt);
   } else {
     Doctor::LogError("RecordHistory prepare error: %s", sqlite3_errmsg((sqlite3*)sqlite_db));
   }
@@ -202,13 +195,12 @@ std::vector<CrashRecovery::HistoryEntry> CrashRecovery::GetHistory(const std::st
 
   const char *sql = "SELECT id, filepath, timestamp, contents, change_summary FROM file_history "
                     "WHERE filepath = ? ORDER BY timestamp DESC, id DESC LIMIT ?;";
-  sqlite3_stmt *stmt;
-  int rc = sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr);
-  if (rc == SQLITE_OK) {
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt, 2, limit > 0 ? limit : 50);
 
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
+    while (stmt.Step() == SQLITE_ROW) {
       HistoryEntry entry;
       entry.id = sqlite3_column_int64(stmt, 0);
       const unsigned char *path_text = sqlite3_column_text(stmt, 1);
@@ -221,7 +213,6 @@ std::vector<CrashRecovery::HistoryEntry> CrashRecovery::GetHistory(const std::st
 
       list.push_back(std::move(entry));
     }
-    sqlite3_finalize(stmt);
   }
 
   return list;
@@ -231,12 +222,12 @@ std::optional<CrashRecovery::HistoryEntry> CrashRecovery::GetHistoryEntry(int64_
   if (!sqlite_db || id <= 0) return std::nullopt;
 
   const char *sql = "SELECT id, filepath, timestamp, contents, change_summary FROM file_history WHERE id = ?;";
-  sqlite3_stmt *stmt;
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
   std::optional<HistoryEntry> result;
 
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+  if (stmt) {
     sqlite3_bind_int64(stmt, 1, (sqlite3_int64)id);
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
+    if (stmt.Step() == SQLITE_ROW) {
       HistoryEntry entry;
       entry.id = sqlite3_column_int64(stmt, 0);
       const unsigned char *path_text = sqlite3_column_text(stmt, 1);
@@ -248,7 +239,6 @@ std::optional<CrashRecovery::HistoryEntry> CrashRecovery::GetHistoryEntry(int64_
       if (summary_text) entry.change_summary = (const char *)summary_text;
       result = entry;
     }
-    sqlite3_finalize(stmt);
   }
 
   return result;
@@ -262,17 +252,15 @@ bool CrashRecovery::PruneHistory(const std::string &filepath, int keep_count) {
                     "    SELECT id FROM file_history WHERE filepath = ? ORDER BY timestamp DESC, id DESC LIMIT ?"
                     "  )"
                     ");";
-  sqlite3_stmt *stmt;
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
   bool ok = false;
-  int rc = sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr);
-  if (rc == SQLITE_OK) {
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 2, filepath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt, 3, keep_count);
-    if (sqlite3_step(stmt) == SQLITE_DONE) {
+    if (stmt.Step() == SQLITE_DONE) {
       ok = true;
     }
-    sqlite3_finalize(stmt);
   } else {
     Doctor::LogError("PruneHistory error: %s", sqlite3_errmsg((sqlite3*)sqlite_db));
   }
@@ -283,15 +271,14 @@ bool CrashRecovery::SetSessionState(const std::string &key, const std::string &v
   if (!sqlite_db || key.empty()) return false;
 
   const char *sql = "INSERT OR REPLACE INTO session_state (key, value) VALUES (?, ?);";
-  sqlite3_stmt *stmt;
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
   bool ok = false;
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 2, value.c_str(), -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt) == SQLITE_DONE) {
+    if (stmt.Step() == SQLITE_DONE) {
       ok = true;
     }
-    sqlite3_finalize(stmt);
   }
   return ok;
 }
@@ -300,17 +287,16 @@ std::optional<std::string> CrashRecovery::GetSessionState(const std::string &key
   if (!sqlite_db || key.empty()) return std::nullopt;
 
   const char *sql = "SELECT value FROM session_state WHERE key = ?;";
-  sqlite3_stmt *stmt;
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
   std::optional<std::string> result;
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
+    if (stmt.Step() == SQLITE_ROW) {
       const unsigned char *val = sqlite3_column_text(stmt, 0);
       if (val) {
         result = (const char *)val;
       }
     }
-    sqlite3_finalize(stmt);
   }
   return result;
 }
@@ -319,14 +305,13 @@ bool CrashRecovery::RemoveSessionState(const std::string &key) {
   if (!sqlite_db || key.empty()) return false;
 
   const char *sql = "DELETE FROM session_state WHERE key = ?;";
-  sqlite3_stmt *stmt;
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
   bool ok = false;
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(stmt) == SQLITE_DONE) {
+    if (stmt.Step() == SQLITE_DONE) {
       ok = true;
     }
-    sqlite3_finalize(stmt);
   }
   return ok;
 }

@@ -2,6 +2,7 @@
 #include "Redactor/RemoteClient.hpp"
 #include "cJSON.h"
 #include "Doctor/Doctor.hpp"
+#include "Basics/Defer.hpp"
 #include <sstream>
 #include <filesystem>
 
@@ -48,8 +49,8 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
     size_t size = 0;
     void *data = SDL_ReadProcess(proc, &size, nullptr);
     if (data) {
+      Defer free_data([&]{ SDL_free(data); });
       out->assign((const char *)data, size);
-      SDL_free(data);
     }
   }
   int exit_code = -1;

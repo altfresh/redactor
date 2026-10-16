@@ -2,6 +2,7 @@
 #include "Redactor/GitService.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/Base64.hpp"
+#include "LSP/JsonWriter.hpp"
 
 #if !defined(REDACTOR_WEB)
 #include <ixwebsocket/IXWebSocket.h>
@@ -113,9 +114,7 @@ std::string RemoteClient::BuildRequestJson(UZ id, const std::string &method, cJS
     cJSON_AddItemToObject(root, "params", params);
   }
 
-  char *printed = cJSON_PrintUnformatted(root);
-  std::string result = printed ? printed : "";
-  if (printed) free(printed);
+  std::string result = JsonPrint(root).value_or("");
   cJSON_Delete(root);
   return result;
 }
@@ -417,10 +416,7 @@ auto RemoteClient::GitStatus() -> std::optional<std::string>
   if (!doc || !doc->root) return std::nullopt;
   cJSON *result = cJSON_GetObjectItem(doc->root, "result");
   if (!result) return std::nullopt;
-  char *printed = cJSON_PrintUnformatted(result);
-  std::string s = printed ? printed : "";
-  if (printed) free(printed);
-  return s;
+  return JsonPrint(result);
 }
 
 auto RemoteClient::GitDiff(const std::string &path, bool staged) -> std::optional<std::string>

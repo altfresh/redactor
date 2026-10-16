@@ -4,6 +4,8 @@
 #include "TextEngine/TextEngine.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "UI/Theme.hpp"
+#include "Basics/Clipboard.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include <algorithm>
 #include <cmath>
@@ -455,9 +457,9 @@ auto TableView::Event(Editor &editor, SDL_Event &event, ResourcePack &res) -> bo
       return true;
     case SDLK_V:
       if (ctrl && editable) {
-        if (char *clip = SDL_GetClipboardText()) {
+        std::string clip = Clipboard::GetText();
+        if (!clip.empty()) {
           this->Paste(editor, clip);
-          SDL_free(clip);
         }
         return true;
       }
@@ -699,9 +701,7 @@ auto TableView::SettingsJson() const -> std::string
   for (I32 c : this->hidden) cJSON_AddItemToArray(hidden_json, cJSON_CreateNumber(c));
   cJSON *widths = cJSON_AddObjectToObject(root, "widths");
   for (const auto &[col, w] : this->manual_w) cJSON_AddNumberToObject(widths, std::to_string(col).c_str(), w);
-  char *text = cJSON_PrintUnformatted(root);
-  std::string out = text ? text : "{}";
-  cJSON_free(text);
+  std::string out = JsonPrint(root).value_or("{}");
   cJSON_Delete(root);
   return out;
 }

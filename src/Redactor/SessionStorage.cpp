@@ -3,6 +3,8 @@
 #include "RedactorApp.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/FS.hpp"
+#include "LSP/JsonWriter.hpp"
+#include "SqliteStmt.hpp"
 #include "cJSON.h"
 #include "sqlite3.h"
 #include <chrono>
@@ -185,9 +187,7 @@ std::string SessionStorage::SerializeToJson(const SessionData &session) {
   // Dock Tree
   cJSON_AddItemToObject(root, "dock_tree", DockNodeToJson(session.dock_root));
 
-  char *rendered = cJSON_PrintUnformatted(root);
-  std::string result = rendered ? rendered : "";
-  if (rendered) cJSON_free(rendered);
+  std::string result = JsonPrint(root).value_or("");
   cJSON_Delete(root);
 
   return result;
@@ -196,7 +196,8 @@ std::string SessionStorage::SerializeToJson(const SessionData &session) {
 std::optional<SessionData> SessionStorage::DeserializeFromJson(const std::string &json_str) {
   if (json_str.empty()) return std::nullopt;
 
-  cJSON *root = cJSON_ParseWithLength(json_str.data(), json_str.size());
+  JsonDocument doc(cJSON_ParseWithLength(json_str.data(), json_str.size()));
+  cJSON *root = doc.root;
   if (!root) return std::nullopt;
 
   SessionData session;
@@ -308,7 +309,6 @@ std::optional<SessionData> SessionStorage::DeserializeFromJson(const std::string
     session.dock_root = JsonToDockNode(dt_item);
   }
 
-  cJSON_Delete(root);
   return session;
 }
 
@@ -377,11 +377,10 @@ bool SessionStorage::InitWithDbPath(const std::string &explicit_db_path) {
     ");"
     "CREATE INDEX IF NOT EXISTS idx_sessions_ws ON sessions(workspace_path, updated_at DESC);";
 
-  char *err_msg = nullptr;
-  rc = sqlite3_exec((sqlite3*)sqlite_db, sql, nullptr, nullptr, &err_msg);
+  SqliteErrMsg err_msg;
+  rc = sqlite3_exec((sqlite3*)sqlite_db, sql, nullptr, nullptr, err_msg.ptr());
   if (rc != SQLITE_OK) {
-    Doctor::LogError("Failed to initialize sessions schema: %s", err_msg ? err_msg : "unknown error");
-    sqlite3_free(err_msg);
+    Doctor::LogError("Failed to initialize sessions schema: %s", err_msg.get());
     Close();
     return false;
   }
@@ -403,10 +402,8 @@ bool SessionStorage::SaveSession(const SessionData &session) {
     "INSERT OR REPLACE INTO sessions (id, name, workspace_path, created_at, updated_at, active_file, tab_count, state_json) "
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?);";
 
-  sqlite3_stmt *stmt = nullptr;
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-    return false;
-  }
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  if (!stmt) return false;
 
   sqlite3_bind_text(stmt, 1, session.id.c_str(), -1, SQLITE_STATIC);
   sqlite3_bind_text(stmt, 2, session.name.c_str(), -1, SQLITE_STATIC);
@@ -417,32 +414,25 @@ bool SessionStorage::SaveSession(const SessionData &session) {
   sqlite3_bind_int(stmt, 7, tab_count);
   sqlite3_bind_text(stmt, 8, json_payload.c_str(), -1, SQLITE_STATIC);
 
-  int rc = sqlite3_step(stmt);
-  sqlite3_finalize(stmt);
-  return (rc == SQLITE_DONE);
+  return (stmt.Step() == SQLITE_DONE);
 }
 
 std::optional<SessionData> SessionStorage::LoadSession(const std::string &session_id) {
   if (!sqlite_db || session_id.empty()) return std::nullopt;
 
   const char *sql = "SELECT state_json FROM sessions WHERE id = ?;";
-  sqlite3_stmt *stmt = nullptr;
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-    return std::nullopt;
-  }
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  if (!stmt) return std::nullopt;
 
   sqlite3_bind_text(stmt, 1, session_id.c_str(), -1, SQLITE_STATIC);
-  std::optional<SessionData> result = std::nullopt;
-
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
+  if (stmt.Step() == SQLITE_ROW) {
     const unsigned char *json_text = sqlite3_column_text(stmt, 0);
     if (json_text) {
-      result = DeserializeFromJson((const char*)json_text);
+      return DeserializeFromJson((const char*)json_text);
     }
   }
 
-  sqlite3_finalize(stmt);
-  return result;
+  return std::nullopt;
 }
 
 std::vector<SessionHeader> SessionStorage::ListSessions(const std::string &workspace_path, int limit) {
@@ -459,10 +449,8 @@ std::vector<SessionHeader> SessionStorage::ListSessions(const std::string &works
           "ORDER BY updated_at DESC LIMIT ?;";
   }
 
-  sqlite3_stmt *stmt = nullptr;
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return list;
-  }
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql.c_str());
+  if (!stmt) return list;
 
   int bind_idx = 1;
   if (filter_ws) {
@@ -470,7 +458,7 @@ std::vector<SessionHeader> SessionStorage::ListSessions(const std::string &works
   }
   sqlite3_bind_int(stmt, bind_idx++, limit);
 
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
+  while (stmt.Step() == SQLITE_ROW) {
     SessionHeader h;
     const unsigned char *id = sqlite3_column_text(stmt, 0);
     const unsigned char *name = sqlite3_column_text(stmt, 1);
@@ -487,7 +475,6 @@ std::vector<SessionHeader> SessionStorage::ListSessions(const std::string &works
     list.push_back(std::move(h));
   }
 
-  sqlite3_finalize(stmt);
   return list;
 }
 
@@ -495,15 +482,11 @@ bool SessionStorage::DeleteSession(const std::string &session_id) {
   if (!sqlite_db || session_id.empty()) return false;
 
   const char *sql = "DELETE FROM sessions WHERE id = ?;";
-  sqlite3_stmt *stmt = nullptr;
-  if (sqlite3_prepare_v2((sqlite3*)sqlite_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-    return false;
-  }
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
+  if (!stmt) return false;
 
   sqlite3_bind_text(stmt, 1, session_id.c_str(), -1, SQLITE_STATIC);
-  int rc = sqlite3_step(stmt);
-  sqlite3_finalize(stmt);
-  return (rc == SQLITE_DONE);
+  return (stmt.Step() == SQLITE_DONE);
 }
 
 } // namespace Sessions

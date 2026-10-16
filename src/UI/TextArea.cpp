@@ -1,4 +1,5 @@
 #include "TextArea.hpp"
+#include "Basics/Clipboard.hpp"
 #include "Basics/Math.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "SDL3_ttf/SDL_ttf.h"
@@ -298,12 +299,13 @@ bool TextArea::HandleEvent(SDL_Event &event)
         if (key == SDLK_X) this->DeleteSelection();
       }
       return true;
-    case SDLK_V:
-      if (char *clip = SDL_GetClipboardText()) {
+    case SDLK_V: {
+      std::string clip = Clipboard::GetText();
+      if (!clip.empty()) {
         this->Insert(clip);
-        SDL_free(clip);
       }
       return true;
+    }
     default:
       break;
     }

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <filesystem>
 #include <string>
+#include "Basics/Clipboard.hpp"
 
 void MaximizeOrRestore(SDL_Window *window);
 static void OpenDiffWithFallback(RedactorWindow &window, const std::string &diff_str,
@@ -2348,10 +2349,10 @@ static void PutTableContextMenu(RedactorWindow &window, ContextMenu &menu, Edito
   if (menu.AddButton("Copy")) SDL_SetClipboardText(tv.CopyText(editor).c_str());
   bool editable = !editor.read_only;
   if (editable) {
-    if (menu.AddButton("Paste", SDL_HasClipboardText())) {
-      if (char *clip = SDL_GetClipboardText()) {
+    if (menu.AddButton("Paste", Clipboard::HasText())) {
+      std::string clip = Clipboard::GetText();
+      if (!clip.empty()) {
         tv.Paste(editor, clip);
-        SDL_free(clip);
       }
     }
     if (menu.AddButton("Clear")) tv.ClearSelection(editor);

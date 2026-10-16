@@ -11,30 +11,6 @@
 #include <deque>
 #include <mutex>
 
-struct JsonDocument
-{
-  cJSON *root = nullptr;
-  JsonDocument(cJSON *r = nullptr) : root(r) {}
-  ~JsonDocument() {
-    if (root) {
-      cJSON_Delete(root);
-    }
-  }
-  // Prevent copy
-  JsonDocument(const JsonDocument&) = delete;
-  JsonDocument& operator=(const JsonDocument&) = delete;
-  // Allow move
-  JsonDocument(JsonDocument&& other) noexcept : root(other.root) { other.root = nullptr; }
-  JsonDocument& operator=(JsonDocument&& other) noexcept {
-    if (this != &other) {
-      if (root) cJSON_Delete(root);
-      root = other.root;
-      other.root = nullptr;
-    }
-    return *this;
-  }
-};
-
 struct JsonRpcMsg
 {
   enum class Kind {

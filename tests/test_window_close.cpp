@@ -1,6 +1,6 @@
 #include "test_common.hpp"
+#include "Basics/Box.hpp"
 #include <vector>
-#include <memory>
 #include <algorithm>
 #include <cassert>
 
@@ -17,7 +17,7 @@ struct MockWindow {
 };
 
 // Simulate the pending_close erase loop from SDL_AppIterate
-static void ProcessPendingCloses(std::vector<std::unique_ptr<MockWindow>> &windows) {
+static void ProcessPendingCloses(std::vector<Box<MockWindow>> &windows) {
   for (auto it = windows.begin(); it != windows.end(); ) {
     if ((*it)->pending_close) {
       it = windows.erase(it);
@@ -29,10 +29,10 @@ static void ProcessPendingCloses(std::vector<std::unique_ptr<MockWindow>> &windo
 
 void test_pending_close_erases_only_flagged_window()
 {
-  std::vector<std::unique_ptr<MockWindow>> windows;
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{1}));
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{2}));
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{3}));
+  std::vector<Box<MockWindow>> windows;
+  windows.push_back(Box<MockWindow>::Make(MockWindow{1}));
+  windows.push_back(Box<MockWindow>::Make(MockWindow{2}));
+  windows.push_back(Box<MockWindow>::Make(MockWindow{3}));
 
   // Mark only window 2 for closing
   windows[1]->pending_close = true;
@@ -47,10 +47,10 @@ REGISTER_TEST(test_pending_close_erases_only_flagged_window);
 
 void test_pending_close_multiple_windows()
 {
-  std::vector<std::unique_ptr<MockWindow>> windows;
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{1}));
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{2}));
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{3}));
+  std::vector<Box<MockWindow>> windows;
+  windows.push_back(Box<MockWindow>::Make(MockWindow{1}));
+  windows.push_back(Box<MockWindow>::Make(MockWindow{2}));
+  windows.push_back(Box<MockWindow>::Make(MockWindow{3}));
 
   // Mark first and last for closing
   windows[0]->pending_close = true;
@@ -65,8 +65,8 @@ REGISTER_TEST(test_pending_close_multiple_windows);
 
 void test_pending_close_last_window_empties_vector()
 {
-  std::vector<std::unique_ptr<MockWindow>> windows;
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{1}));
+  std::vector<Box<MockWindow>> windows;
+  windows.push_back(Box<MockWindow>::Make(MockWindow{1}));
 
   windows[0]->pending_close = true;
 
@@ -78,9 +78,9 @@ REGISTER_TEST(test_pending_close_last_window_empties_vector);
 
 void test_pending_close_no_flags_keeps_all()
 {
-  std::vector<std::unique_ptr<MockWindow>> windows;
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{1}));
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{2}));
+  std::vector<Box<MockWindow>> windows;
+  windows.push_back(Box<MockWindow>::Make(MockWindow{1}));
+  windows.push_back(Box<MockWindow>::Make(MockWindow{2}));
 
   ProcessPendingCloses(windows);
 
@@ -152,9 +152,9 @@ void test_app_iterate_continues_after_close()
   // SDL_APP_SUCCESS only when ALL windows are gone.
   // Simulates the logic from Boot_Redactor.cpp.
 
-  std::vector<std::unique_ptr<MockWindow>> windows;
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{1}));
-  windows.push_back(std::make_unique<MockWindow>(MockWindow{2}));
+  std::vector<Box<MockWindow>> windows;
+  windows.push_back(Box<MockWindow>::Make(MockWindow{1}));
+  windows.push_back(Box<MockWindow>::Make(MockWindow{2}));
 
   // Close one window
   windows[0]->pending_close = true;

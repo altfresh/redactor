@@ -8,6 +8,7 @@
 #include "Gfx/ResourcePack.hpp"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_keycode.h"
+#include "Basics/Clipboard.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "Terminal/Teletype.hpp"
 #include "Terminal/TermColor.hpp"
@@ -136,12 +137,9 @@ auto TerminalUI::CopyToClipboard() -> void
 
 auto TerminalUI::PasteFromClipboard() -> void
 {
-  if (SDL_HasClipboardText()) {
-    char *text = SDL_GetClipboardText();
-    if (text) {
-      Paste(text);
-      SDL_free(text);
-    }
+  std::string text = Clipboard::GetText();
+  if (!text.empty()) {
+    Paste(text);
   }
 }
 

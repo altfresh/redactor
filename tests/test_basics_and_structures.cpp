@@ -32,6 +32,8 @@
 #include "sqlite3.h"
 #include "Ext/SqlExtension.hpp"
 #include "Redactor/EmbeddingEngine.hpp"
+#include "Redactor/SqliteStmt.hpp"
+#include "Basics/Clipboard.hpp"
 #include <cassert>
 #include <cstring>
 #include <filesystem>
@@ -1735,3 +1737,102 @@ void test_scratch_arena_dynamic_chunks()
   assert(p_fresh != nullptr);
 }
 REGISTER_TEST(test_scratch_arena_dynamic_chunks);
+
+void test_sqlite_stmt_raii()
+{
+  sqlite3 *db = nullptr;
+  int rc = sqlite3_open(":memory:", &db);
+  assert(rc == SQLITE_OK && db != nullptr);
+
+  // 1. Test SqliteErrMsg on invalid SQL
+  {
+    SqliteErrMsg err;
+    int err_rc = sqlite3_exec(db, "SELECT * FROM non_existent_table_xyz;", nullptr, nullptr, err.ptr());
+    assert(err_rc != SQLITE_OK);
+    assert(err.get() != nullptr);
+    assert(std::string(err.get()).find("no such table") != std::string::npos);
+    assert((bool)err);
+  }
+
+  // 2. Test SqliteStmt factory Prepare with invalid SQL
+  {
+    SqliteStmt bad_stmt = SqliteStmt::Prepare(db, "SYNTAX ERROR INVALID SQL;");
+    assert(!bad_stmt);
+    assert(bad_stmt.get() == nullptr);
+  }
+
+  // 3. Test SqliteStmt execution, step, reset, bindings
+  {
+    SqliteStmt create_stmt = SqliteStmt::Prepare(db, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);");
+    assert(create_stmt);
+    assert(create_stmt.Step() == SQLITE_DONE);
+  }
+
+  {
+    SqliteStmt insert_stmt = SqliteStmt::Prepare(db, "INSERT INTO items (id, name) VALUES (?, ?);");
+    assert(insert_stmt);
+
+    sqlite3_bind_int(insert_stmt, 1, 42);
+    sqlite3_bind_text(insert_stmt, 2, "hammer", -1, SQLITE_STATIC);
+    assert(insert_stmt.Step() == SQLITE_DONE);
+
+    assert(insert_stmt.Reset() == SQLITE_OK);
+    assert(insert_stmt.ClearBindings() == SQLITE_OK);
+
+    sqlite3_bind_int(insert_stmt, 1, 99);
+    sqlite3_bind_text(insert_stmt, 2, "drill", -1, SQLITE_STATIC);
+    assert(insert_stmt.Step() == SQLITE_DONE);
+  }
+
+  // 4. Test move semantics
+  {
+    SqliteStmt stmt1 = SqliteStmt::Prepare(db, "SELECT name FROM items ORDER BY id;");
+    assert(stmt1);
+    SqliteStmt stmt2(std::move(stmt1));
+    assert(!stmt1);
+    assert(stmt2);
+    assert(stmt2.Step() == SQLITE_ROW);
+    assert(std::string((const char*)sqlite3_column_text(stmt2, 0)) == "hammer");
+
+    SqliteStmt stmt3;
+    stmt3 = std::move(stmt2);
+    assert(!stmt2);
+    assert(stmt3);
+    assert(stmt3.Step() == SQLITE_ROW);
+    assert(std::string((const char*)sqlite3_column_text(stmt3, 0)) == "drill");
+    assert(stmt3.Step() == SQLITE_DONE);
+  }
+
+  // 5. ptr() method finalizes existing statement
+  {
+    SqliteStmt stmt;
+    sqlite3_prepare_v2(db, "SELECT 1;", -1, stmt.ptr(), nullptr);
+    assert(stmt);
+    assert(stmt.Step() == SQLITE_ROW);
+    // Preparing a new query via ptr() finalizes the old one
+    sqlite3_prepare_v2(db, "SELECT 2;", -1, stmt.ptr(), nullptr);
+    assert(stmt);
+    assert(stmt.Step() == SQLITE_ROW);
+    assert(sqlite3_column_int(stmt, 0) == 2);
+  }
+
+  sqlite3_close(db);
+}
+REGISTER_TEST(test_sqlite_stmt_raii);
+
+void test_clipboard_raii()
+{
+  // Test safe Null / Empty handling
+  std::string original = Clipboard::GetText();
+  bool set_ok = Clipboard::SetText("redactor_test_123");
+  if (set_ok) {
+    assert(Clipboard::HasText());
+    assert(Clipboard::GetText() == "redactor_test_123");
+  }
+  // Restore original if there was any
+  if (!original.empty()) {
+    Clipboard::SetText(original);
+  }
+}
+REGISTER_TEST(test_clipboard_raii);
+

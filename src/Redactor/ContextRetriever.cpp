@@ -1,6 +1,6 @@
 #include "ContextRetriever.hpp"
 #include "Basics/FS.hpp"
-#include "sqlite3.h"
+#include "Redactor/SqliteStmt.hpp"
 #include <sstream>
 #include <cctype>
 #include <unordered_set>
@@ -42,10 +42,9 @@ bool ContextRetriever::InitFts(const std::string &db_path)
     "  end_line INTEGER"
     ");";
 
-  char *err = nullptr;
-  rc = sqlite3_exec(fts_db, sql, nullptr, nullptr, &err);
+  SqliteErrMsg err;
+  rc = sqlite3_exec(fts_db, sql, nullptr, nullptr, err.ptr());
   if (rc != SQLITE_OK) {
-    if (err) sqlite3_free(err);
     sqlite3_close(fts_db);
     fts_db = nullptr;
     return false;
@@ -68,25 +67,23 @@ void ContextRetriever::InsertChunkFts(const CodeChunk &chunk, int chunk_id)
 
   // Insert into chunk_meta first to get the rowid
   const char *meta_sql = "INSERT INTO chunk_meta (rowid, file_path, start_line, end_line) VALUES (?, ?, ?, ?)";
-  sqlite3_stmt *stmt = nullptr;
-  if (sqlite3_prepare_v2(fts_db, meta_sql, -1, &stmt, nullptr) == SQLITE_OK) {
+  SqliteStmt stmt = SqliteStmt::Prepare(fts_db, meta_sql);
+  if (stmt) {
     sqlite3_bind_int(stmt, 1, chunk_id);
     sqlite3_bind_text(stmt, 2, chunk.file_path.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt, 3, chunk.start_line);
     sqlite3_bind_int(stmt, 4, chunk.end_line);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    stmt.Step();
   }
 
   // Insert into FTS5 table with matching rowid
   const char *fts_sql = "INSERT INTO fts_chunks (rowid, file_path, content) VALUES (?, ?, ?)";
-  stmt = nullptr;
-  if (sqlite3_prepare_v2(fts_db, fts_sql, -1, &stmt, nullptr) == SQLITE_OK) {
+  stmt = SqliteStmt::Prepare(fts_db, fts_sql);
+  if (stmt) {
     sqlite3_bind_int(stmt, 1, chunk_id);
     sqlite3_bind_text(stmt, 2, chunk.file_path.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 3, chunk.content.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    stmt.Step();
   }
 }
 
@@ -95,19 +92,17 @@ void ContextRetriever::DeleteFileFts(const std::string &file_path)
   if (!fts_db) return;
 
   const char *del_fts = "DELETE FROM fts_chunks WHERE rowid IN (SELECT rowid FROM chunk_meta WHERE file_path = ?)";
-  sqlite3_stmt *stmt = nullptr;
-  if (sqlite3_prepare_v2(fts_db, del_fts, -1, &stmt, nullptr) == SQLITE_OK) {
+  SqliteStmt stmt = SqliteStmt::Prepare(fts_db, del_fts);
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, file_path.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    stmt.Step();
   }
 
   const char *del_meta = "DELETE FROM chunk_meta WHERE file_path = ?";
-  stmt = nullptr;
-  if (sqlite3_prepare_v2(fts_db, del_meta, -1, &stmt, nullptr) == SQLITE_OK) {
+  stmt = SqliteStmt::Prepare(fts_db, del_meta);
+  if (stmt) {
     sqlite3_bind_text(stmt, 1, file_path.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    stmt.Step();
   }
 }
 
@@ -234,12 +229,11 @@ void ContextRetriever::IndexFile(const std::string &file_path, const std::string
     // Determine next rowid for FTS tables
     int next_id = 1;
     if (fts_db) {
-      sqlite3_stmt *stmt = nullptr;
-      if (sqlite3_prepare_v2(fts_db, "SELECT COALESCE(MAX(rowid), 0) + 1 FROM chunk_meta", -1, &stmt, nullptr) == SQLITE_OK) {
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
+      SqliteStmt stmt = SqliteStmt::Prepare(fts_db, "SELECT COALESCE(MAX(rowid), 0) + 1 FROM chunk_meta");
+      if (stmt) {
+        if (stmt.Step() == SQLITE_ROW) {
           next_id = sqlite3_column_int(stmt, 0);
         }
-        sqlite3_finalize(stmt);
       }
     }
 
@@ -371,8 +365,8 @@ std::vector<ScoredChunk> ContextRetriever::Query(const std::string &query_text, 
     " ORDER BY score"
     " LIMIT ?";
 
-  sqlite3_stmt *stmt = nullptr;
-  if (sqlite3_prepare_v2(fts_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+  SqliteStmt stmt = SqliteStmt::Prepare(fts_db, sql);
+  if (!stmt) {
     return {};
   }
 
@@ -380,7 +374,7 @@ std::vector<ScoredChunk> ContextRetriever::Query(const std::string &query_text, 
   sqlite3_bind_int(stmt, 2, (int)top_k);
 
   std::vector<ScoredChunk> results;
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
+  while (stmt.Step() == SQLITE_ROW) {
     ScoredChunk sc;
     const char *fp = (const char *)sqlite3_column_text(stmt, 1);
     sc.chunk.file_path = fp ? fp : "";
@@ -406,7 +400,6 @@ std::vector<ScoredChunk> ContextRetriever::Query(const std::string &query_text, 
     results.push_back(std::move(sc));
   }
 
-  sqlite3_finalize(stmt);
   return results;
 }
 

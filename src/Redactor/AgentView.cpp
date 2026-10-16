@@ -3,6 +3,8 @@
 #include "Acp/UsageHistory.hpp"
 #include "Acp/ClaudeCodeConfig.hpp"
 #include "Basics/Box.hpp"
+#include "Basics/Clipboard.hpp"
+#include "Basics/Defer.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Paths.hpp"
 #include "Basics/StringSearch.hpp"
@@ -1060,7 +1062,9 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
       if (!SDL_HasClipboardData(mime)) continue;
       size_t size = 0;
       void *bytes = SDL_GetClipboardData(mime, &size);
-      if (bytes && size > 0 && size <= MAX_IMAGE_BYTES) {
+      if (!bytes) continue;
+      Defer free_bytes([&]{ SDL_free(bytes); });
+      if (size > 0 && size <= MAX_IMAGE_BYTES) {
         AcpAttachment image;
         image.name = "Pasted image";
         image.mime_type = mime;
@@ -1083,26 +1087,20 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
         }
 
         this->attachments.push_back(std::move(image));
-        SDL_free(bytes);
         return true;
       }
-      SDL_free(bytes);
     }
 
     // If clipboard has text that is an image file path or file:// URL, attach the image
-    if (SDL_HasClipboardText()) {
-      char *clip_text = SDL_GetClipboardText();
-      if (clip_text) {
-        std::string path(clip_text);
-        SDL_free(clip_text);
-        if (path.starts_with("file://")) path = path.substr(7);
-        while (!path.empty() && (path.back() == '\r' || path.back() == '\n' || path.back() == ' ')) path.pop_back();
-        while (!path.empty() && path.front() == ' ') path.erase(path.begin());
-        std::error_code ec;
-        if (!path.empty() && std::filesystem::is_regular_file(path, ec) && _AgentImageType(path)) {
-          if (this->AttachFile(*window.app, path)) {
-            return true;
-          }
+    if (Clipboard::HasText()) {
+      std::string path = Clipboard::GetText();
+      if (path.starts_with("file://")) path = path.substr(7);
+      while (!path.empty() && (path.back() == '\r' || path.back() == '\n' || path.back() == ' ')) path.pop_back();
+      while (!path.empty() && path.front() == ' ') path.erase(path.begin());
+      std::error_code ec;
+      if (!path.empty() && std::filesystem::is_regular_file(path, ec) && _AgentImageType(path)) {
+        if (this->AttachFile(*window.app, path)) {
+          return true;
         }
       }
     }

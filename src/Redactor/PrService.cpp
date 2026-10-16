@@ -1,6 +1,8 @@
 #include "PrService.hpp"
 #include "PrConfirm.hpp"
 #include "Basics/Fnv64.hpp"
+#include "Basics/Defer.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "Doctor/Doctor.hpp"
 #include "cJSON.h"
 #include <algorithm>
@@ -63,8 +65,8 @@ struct PrRealRunner : IProcessRunner
     size_t size = 0;
     void *data = SDL_ReadProcess(proc, &size, &result.exit);
     if (data) {
+      Defer free_data([&]{ SDL_free(data); });
       result.output.assign((const char *)data, size);
-      SDL_free(data);
     }
     SDL_DestroyProcess(proc);
     return result;
@@ -635,9 +637,7 @@ static auto pr_json_pr(const PrInfo &pr, bool linear) -> cJSON *
 
 static auto pr_json_print(cJSON *root) -> std::string
 {
-  char *text = cJSON_PrintUnformatted(root);
-  std::string out = text ? text : "{}";
-  cJSON_free(text);
+  std::string out = JsonPrint(root).value_or("{}");
   cJSON_Delete(root);
   return out;
 }

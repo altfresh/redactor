@@ -8,6 +8,7 @@
 #include "Gfx/ResourcePack.hpp"
 #include "LSP/LspClient.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/Clipboard.hpp"
 #include "SDL3/SDL_clipboard.h"
 #include "SDL3/SDL_events.h"
 #include "SDL3/SDL_mouse.h"
@@ -503,9 +504,9 @@ auto _EdRedo(Editor &editor)
 static
 auto _EdPaste(Editor &editor) -> void
 {
-  char *clipboard = SDL_GetClipboardText();
+  std::string clip_str = Clipboard::GetText();
+  if (clip_str.empty()) return;
   if (!editor.extra_cursors.empty()) {
-    std::string clip_str(clipboard);
     // Split clipboard by newline
     std::vector<std::string> lines;
     size_t start = 0;
@@ -540,12 +541,11 @@ auto _EdPaste(Editor &editor) -> void
       _EdFocusCursor(editor);
     } else {
       // Line count doesn't match cursor count — paste full text at every cursor
-      editor.Insert(clipboard);
+      editor.Insert(clip_str);
     }
   } else {
-    editor.Insert(clipboard);
+    editor.Insert(clip_str);
   }
-  SDL_free(clipboard);
 }
 
 static

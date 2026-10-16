@@ -3,12 +3,12 @@
 #include "RedactorApp.hpp"
 #include "UI/Builder.hpp"
 #include "Button.hpp"
-#include "sqlite3.h"
+#include "Redactor/SqliteStmt.hpp"
+#include "Basics/Clipboard.hpp"
 #include <chrono>
 #include <cctype>
 #include <algorithm>
 #include <fstream>
-#include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_timer.h>
 #include "TextEngine/Csv.hpp"
 
@@ -73,9 +73,9 @@ void SqliteView::LoadTables() {
   if (!db) return;
   
   const char *sql = "SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name;";
-  sqlite3_stmt *stmt = nullptr;
-  if (sqlite3_prepare_v2((sqlite3*)db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)db, sql);
+  if (stmt) {
+    while (stmt.Step() == SQLITE_ROW) {
       const unsigned char *type_txt = sqlite3_column_text(stmt, 0);
       const unsigned char *name_txt = sqlite3_column_text(stmt, 1);
       const unsigned char *sql_txt  = sqlite3_column_text(stmt, 2);
@@ -87,7 +87,6 @@ void SqliteView::LoadTables() {
         tables.push_back(std::move(tbl));
       }
     }
-    sqlite3_finalize(stmt);
   } else {
     error_msg = sqlite3_errmsg((sqlite3*)db);
     return;
@@ -98,20 +97,19 @@ void SqliteView::LoadTables() {
     // 1. Row count (for tables)
     if (!table.is_view) {
       std::string count_sql = "SELECT COUNT(*) FROM \"" + table.name + "\";";
-      sqlite3_stmt *cnt_stmt = nullptr;
-      if (sqlite3_prepare_v2((sqlite3*)db, count_sql.c_str(), -1, &cnt_stmt, nullptr) == SQLITE_OK) {
-        if (sqlite3_step(cnt_stmt) == SQLITE_ROW) {
+      SqliteStmt cnt_stmt = SqliteStmt::Prepare((sqlite3*)db, count_sql.c_str());
+      if (cnt_stmt) {
+        if (cnt_stmt.Step() == SQLITE_ROW) {
           table.row_count = sqlite3_column_int(cnt_stmt, 0);
         }
-        sqlite3_finalize(cnt_stmt);
       }
     }
 
     // 2. Column schema via PRAGMA table_info
     std::string pragma_sql = "PRAGMA table_info(\"" + table.name + "\");";
-    sqlite3_stmt *p_stmt = nullptr;
-    if (sqlite3_prepare_v2((sqlite3*)db, pragma_sql.c_str(), -1, &p_stmt, nullptr) == SQLITE_OK) {
-      while (sqlite3_step(p_stmt) == SQLITE_ROW) {
+    SqliteStmt p_stmt = SqliteStmt::Prepare((sqlite3*)db, pragma_sql.c_str());
+    if (p_stmt) {
+      while (p_stmt.Step() == SQLITE_ROW) {
         SqliteColumn col;
         const unsigned char *cname = sqlite3_column_text(p_stmt, 1);
         const unsigned char *ctype = sqlite3_column_text(p_stmt, 2);
@@ -127,14 +125,13 @@ void SqliteView::LoadTables() {
 
         table.columns.push_back(std::move(col));
       }
-      sqlite3_finalize(p_stmt);
     }
 
     // 3. Foreign Keys via PRAGMA foreign_key_list
     std::string fk_sql = "PRAGMA foreign_key_list(\"" + table.name + "\");";
-    sqlite3_stmt *fk_stmt = nullptr;
-    if (sqlite3_prepare_v2((sqlite3*)db, fk_sql.c_str(), -1, &fk_stmt, nullptr) == SQLITE_OK) {
-      while (sqlite3_step(fk_stmt) == SQLITE_ROW) {
+    SqliteStmt fk_stmt = SqliteStmt::Prepare((sqlite3*)db, fk_sql.c_str());
+    if (fk_stmt) {
+      while (fk_stmt.Step() == SQLITE_ROW) {
         const unsigned char *to_tbl = sqlite3_column_text(fk_stmt, 2);
         const unsigned char *from_c = sqlite3_column_text(fk_stmt, 3);
         const unsigned char *to_c   = sqlite3_column_text(fk_stmt, 4);
@@ -152,14 +149,13 @@ void SqliteView::LoadTables() {
           }
         }
       }
-      sqlite3_finalize(fk_stmt);
     }
 
     // 4. Indexes via PRAGMA index_list
     std::string idx_sql = "PRAGMA index_list(\"" + table.name + "\");";
-    sqlite3_stmt *idx_stmt = nullptr;
-    if (sqlite3_prepare_v2((sqlite3*)db, idx_sql.c_str(), -1, &idx_stmt, nullptr) == SQLITE_OK) {
-      while (sqlite3_step(idx_stmt) == SQLITE_ROW) {
+    SqliteStmt idx_stmt = SqliteStmt::Prepare((sqlite3*)db, idx_sql.c_str());
+    if (idx_stmt) {
+      while (idx_stmt.Step() == SQLITE_ROW) {
         const unsigned char *iname = sqlite3_column_text(idx_stmt, 1);
         int uniq = sqlite3_column_int(idx_stmt, 2);
         if (iname) {
@@ -169,20 +165,18 @@ void SqliteView::LoadTables() {
 
           // Get columns in this index via PRAGMA index_info
           std::string info_sql = "PRAGMA index_info(\"" + index.name + "\");";
-          sqlite3_stmt *info_stmt = nullptr;
-          if (sqlite3_prepare_v2((sqlite3*)db, info_sql.c_str(), -1, &info_stmt, nullptr) == SQLITE_OK) {
-            while (sqlite3_step(info_stmt) == SQLITE_ROW) {
+          SqliteStmt info_stmt = SqliteStmt::Prepare((sqlite3*)db, info_sql.c_str());
+          if (info_stmt) {
+            while (info_stmt.Step() == SQLITE_ROW) {
               const unsigned char *col_name = sqlite3_column_text(info_stmt, 2);
               if (col_name) {
                 index.columns.push_back((const char*)col_name);
               }
             }
-            sqlite3_finalize(info_stmt);
           }
           table.indexes.push_back(std::move(index));
         }
       }
-      sqlite3_finalize(idx_stmt);
     }
   }
 }
@@ -239,13 +233,12 @@ void SqliteView::OpenNewQueryTab(RedactorWindow &window, const std::string &init
 void SqliteView::CountRowsForTable(SqliteTable &table) {
   if (!db) return;
   std::string sql = "SELECT COUNT(*) FROM \"" + table.name + "\";";
-  sqlite3_stmt *stmt = nullptr;
-  if (sqlite3_prepare_v2((sqlite3*)db, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
+  SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)db, sql.c_str());
+  if (stmt) {
+    if (stmt.Step() == SQLITE_ROW) {
       table.row_count = sqlite3_column_int(stmt, 0);
       status_msg = "✓ Table \"" + table.name + "\" has " + std::to_string(table.row_count) + " rows";
     }
-    sqlite3_finalize(stmt);
   } else {
     error_msg = sqlite3_errmsg((sqlite3*)db);
   }
@@ -320,12 +313,11 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
     }
     if (!*tail) break;
 
-    sqlite3_stmt *stmt = nullptr;
+    SqliteStmt stmt;
     const char *next_tail = nullptr;
-    int rc = sqlite3_prepare_v2((sqlite3*)db, tail, -1, &stmt, &next_tail);
+    int rc = sqlite3_prepare_v2((sqlite3*)db, tail, -1, stmt.ptr(), &next_tail);
     if (rc != SQLITE_OK) {
       error_msg = sqlite3_errmsg((sqlite3*)db);
-      if (stmt) sqlite3_finalize(stmt);
       return;
     }
 
@@ -336,8 +328,8 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
     int cols = sqlite3_column_count(stmt);
 
     if (cols == 0) {
-      int step_rc = sqlite3_step(stmt);
-      sqlite3_finalize(stmt);
+      int step_rc = stmt.Step();
+      stmt.Finalize();
 
       if (step_rc != SQLITE_DONE && step_rc != SQLITE_ROW && step_rc != SQLITE_OK) {
         error_msg = sqlite3_errmsg((sqlite3*)db);
@@ -369,7 +361,7 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
       }
       csv_result += "\n";
 
-      while (sqlite3_step(stmt) == SQLITE_ROW) {
+      while (stmt.Step() == SQLITE_ROW) {
         if (last_select_rows > 0) json_result += ",\n";
         json_result += "  {";
 
@@ -388,7 +380,7 @@ void SqliteView::ExecuteQuery(RedactorWindow &window, const std::string &query_t
         last_select_rows++;
       }
       json_result += "\n]\n";
-      sqlite3_finalize(stmt);
+      stmt.Finalize();
 
       std::string upper_q = query_text;
       for (char &c : upper_q) c = (char)std::toupper((unsigned char)c);
@@ -554,7 +546,7 @@ void SqliteView::CopyTableDdl(RedactorWindow &window, const SqliteTable &table) 
     return;
   }
   std::string full_ddl = table.ddl_sql + ";\n";
-  SDL_SetClipboardText(full_ddl.c_str());
+  Clipboard::SetText(full_ddl.c_str());
 
   // Also insert or append to query.sql editor
   Editor *editor = window.GetEditor();

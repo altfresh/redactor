@@ -3,6 +3,7 @@
 #include "Redactor/RemoteClient.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/RefCnt.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include <chrono>
 
@@ -26,10 +27,7 @@ void _BridgeReplaceAll(std::string &text, const std::string &from, const std::st
 
 auto _BridgePrint(cJSON *json) -> std::string
 {
-  char *printed = cJSON_PrintUnformatted(json);
-  std::string out = printed ? printed : "";
-  if (printed) cJSON_free(printed);
-  return out;
+  return JsonPrint(json).value_or("");
 }
 
 auto _BridgeWithSlash(std::string uri) -> std::string
