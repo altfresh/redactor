@@ -567,7 +567,11 @@ static void SearchJump(Editor &editor, bool forward) {
 static void ExecuteCommand(Editor &editor, const std::string &cmd) {
   if (cmd.empty()) return;
 
-  if (cmd == "w" || cmd == "write") {
+  // Over a version someone else wrote, the window asks first (and :wq
+  // doesn't close).
+  if ((cmd == "w" || cmd == "write" || cmd == "wq" || cmd == "x") && editor.SaveWouldOverwrite()) {
+    editor.Raise(EditorEvent::Kind::SaveConflict);
+  } else if (cmd == "w" || cmd == "write") {
     editor.SaveFormatted();
   } else if (cmd == "q" || cmd == "quit") {
     editor.Raise(EditorEvent::Kind::Close);

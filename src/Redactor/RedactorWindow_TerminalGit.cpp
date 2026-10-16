@@ -84,11 +84,7 @@ void RedactorWindow::AsyncGitPull(const std::string &remote, const std::string &
       this->git.sync_status.clear();
       if (result->first) {
         this->ShowToast("Git: Pull completed", Toast::Level::INFO);
-        for (auto &ed : this->app->editor_controller.editors) {
-          if (ed && ed->file_target.is_file && !ed->is_diff && !ed->is_dirty) {
-            ed->ReloadFromFile();
-          }
-        }
+        this->app->disk_check_due = true; // open files the pull changed
       } else {
         std::string err = result->second.empty() ? "Pull failed" : result->second;
         this->ShowToast("Git Pull Failed", Toast::Level::FAILED);

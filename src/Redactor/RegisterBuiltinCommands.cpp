@@ -823,26 +823,7 @@ void RegisterBuiltinCommands(RedactorApp &app)
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
-      if (editor && editor->file_target.is_file && !editor->file_target.filename.empty()) {
-        auto disk_content = FS::ReadRawFileString(editor->file_target.filename);
-        if (disk_content.has_value()) {
-          std::string current_content = editor->buffer.GetRange(editor->buffer.GetWholeRange());
-          std::string diff_str = DiffComputeUnified(*disk_content, current_content,
-            editor->file_target.filename + " (disk)",
-            editor->file_target.filename + " (working)");
-          if (diff_str.empty()) {
-            ctx.window->error_view.Error("Diff", "No differences found between buffer and disk file.");
-          } else {
-            try {
-              auto diff = DiffParse(diff_str);
-              auto [buf, ds] = DiffVisualize(diff);
-              OpenDiffEditor(*ctx.window, std::move(buf), std::move(ds), editor->file_target.filename);
-            } catch (const std::exception &e) {
-              ctx.window->error_view.Error("Diff Error", e.what());
-            }
-          }
-        }
-      }
+      if (editor) OpenDiskDiff(*ctx.window, *editor);
       return true;
     }
   });

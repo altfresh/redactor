@@ -449,6 +449,16 @@ void RedactorApp::DrainEditorEvents()
   }
 }
 
+void RedactorApp::CheckFilesOnDisk(Uint64 now)
+{
+  if (!this->disk_check_due && now - this->last_disk_check_time < DISK_CHECK_INTERVAL_MS) return;
+  this->disk_check_due = false;
+  this->last_disk_check_time = now;
+  for (auto &editor : this->editor_controller.editors) {
+    editor->CheckDisk();
+  }
+}
+
 RedactorWindow* RedactorApp::GetWindowByID(SDL_WindowID window_id)
 {
   for (auto &win : this->windows) {
