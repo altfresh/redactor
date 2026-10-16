@@ -1,0 +1,213 @@
+#pragma once
+#include "RegisterBuiltinCommands.hpp"
+#include "RedactorApp.hpp"
+#include "RedactorWindow.hpp"
+
+void RegisterEditorCommands(RedactorApp &app)
+{
+  auto &reg = app.commands;
+
+  // 4. Editor & LSP Commands
+  reg.Register({
+    .id = "editor.action.find",
+    .title = "Find in File",
+    .category = "Editor",
+    .default_shortcut = "Ctrl+F",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->ShowFind(false);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.replace",
+    .title = "Find and Replace",
+    .category = "Editor",
+    .default_shortcut = "Ctrl+H",
+    .execute = [](CommandContext &ctx) {
+      ctx.window->ShowFind(true);
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.undo",
+    .title = "Undo",
+    .category = "Editor",
+    .default_shortcut = "Ctrl+Z",
+    .execute = [](CommandContext &ctx) {
+      Editor *ed = ctx.window->GetEditor();
+      if (!ed) return false;
+      ed->Undo();
+      return true;
+    },
+    .when = _EditorHasKeys,
+  });
+
+  reg.Register({
+    .id = "editor.action.redo",
+    .title = "Redo",
+    .category = "Editor",
+    .default_shortcut = "Ctrl+Shift+Z, Ctrl+Y",
+    .execute = [](CommandContext &ctx) {
+      Editor *ed = ctx.window->GetEditor();
+      if (!ed) return false;
+      ed->Redo();
+      return true;
+    },
+    .when = _EditorHasKeys,
+  });
+
+  reg.Register({
+    .id = "editor.action.format",
+    .title = "Format Document",
+    .category = "LSP",
+    .default_shortcut = "Shift+Alt+F",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.window->GetEditor()) {
+        ed->RequestFormatting();
+        return true;
+      }
+      return false;
+    },
+    .when = _EditorHasKeys,
+  });
+
+  reg.Register({
+    .id = "editor.action.hover",
+    .title = "Show Hover Information",
+    .category = "LSP",
+    .default_shortcut = "Ctrl+K Ctrl+I",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.window->GetEditor()) {
+        if (ed->show_hover) ed->show_hover = false;
+        else ed->RequestHover();
+        return true;
+      }
+      return false;
+    },
+    .when = _EditorHasKeys,
+  });
+
+  reg.Register({
+    .id = "editor.action.signatureHelp",
+    .title = "Trigger Parameter Hints / Signature Help",
+    .category = "LSP",
+    .default_shortcut = "Ctrl+Shift+Space",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.window->GetEditor()) {
+        ed->RequestSignatureHelp();
+        return true;
+      }
+      return false;
+    },
+    .when = _EditorHasKeys,
+  });
+
+  reg.Register({
+    .id = "editor.action.goToDefinition",
+    .title = "Go to Definition",
+    .category = "LSP",
+    .default_shortcut = "F12",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.window->GetEditor()) {
+        ed->RequestDefinition();
+        return true;
+      }
+      return false;
+    },
+    .when = _EditorHasKeys,
+  });
+  reg.Register({
+    .id = "editor.action.goToDeclaration",
+    .title = "Go to Declaration",
+    .category = "LSP",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.window->GetEditor()) {
+        ed->RequestDeclaration();
+        return true;
+      }
+      return false;
+    },
+    .when = _EditorHasKeys,
+  });
+  reg.Register({
+    .id = "editor.action.goToImplementation",
+    .title = "Go to Implementation",
+    .category = "LSP",
+    .default_shortcut = "Ctrl+F12",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.window->GetEditor()) {
+        ed->RequestImplementation();
+        return true;
+      }
+      return false;
+    },
+    .when = _EditorHasKeys,
+  });
+  reg.Register({
+    .id = "editor.action.goToTypeDefinition",
+    .title = "Go to Type Definition",
+    .category = "LSP",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.window->GetEditor()) {
+        ed->RequestTypeDefinition();
+        return true;
+      }
+      return false;
+    },
+    .when = _EditorHasKeys,
+  });
+
+  reg.Register({
+    .id = "editor.action.findReferences",
+    .title = "Find All References",
+    .category = "LSP",
+    .default_shortcut = "Shift+F12",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.window->GetEditor()) {
+        ed->RequestReferences();
+        return true;
+      }
+      return false;
+    },
+    .when = _EditorHasKeys,
+  });
+
+  reg.Register({
+    .id = "editor.action.rename",
+    .title = "Rename Symbol",
+    .category = "LSP",
+    .default_shortcut = "F2",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.window->GetEditor()) {
+        ctx.window->lsp_rename.open = true;
+        std::string word = ed->GetWordAtCursor();
+        ctx.window->lsp_rename.new_name_input.buf = word;
+        ctx.window->lsp_rename.new_name_input.cursor = word.size();
+        ctx.window->lsp_rename.new_name_input.focused = true;
+        return true;
+      }
+      return false;
+    },
+    .when = _EditorHasKeys,
+  });
+
+  reg.Register({
+    .id = "editor.action.codeActions",
+    .title = "Quick Fix / Code Actions",
+    .category = "LSP",
+    .default_shortcut = "Ctrl+.",
+    .execute = [](CommandContext &ctx) {
+      if (auto *ed = ctx.window->GetEditor()) {
+        ed->RequestCodeActions();
+        return true;
+      }
+      return false;
+    },
+    .when = _EditorHasKeys,
+  });
+
+}
