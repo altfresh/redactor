@@ -2305,6 +2305,18 @@ void Editor::KeepMine()
   this->disk_notice = DiskNotice::NONE;
 }
 
+bool Editor::ReplaceFileText(const std::string &text)
+{
+  if (!this->is_dirty) {
+    BufferCurs end = this->buffer.GetEndCursor();
+    this->ApplyTextEdits({LspTextEdit{0, 0, end.line, end.column, text}});
+    return this->Save();
+  }
+  if (!FS::WriteRawFile(this->file_target.filename, {(U8*)text.data(), text.size()})) return false;
+  this->CheckDisk();
+  return true;
+}
+
 void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 {
   if (this->merge_view) {

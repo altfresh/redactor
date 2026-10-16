@@ -211,6 +211,12 @@ struct Editor
   // "Keep mine": the file as it is now counts as seen, so saving over it
   // doesn't ask; the buffer stays as it is.
   void KeepMine();
+  // Puts `text` (the file's bytes) in the file in place of whatever is there.
+  // Without unsaved changes the buffer takes it too (one undoable edit) and
+  // is saved; unsaved changes are never written over: only the file gets
+  // `text`, and the tab sees it as any other outside write (CheckDisk).
+  // Returns false if the file couldn't be written.
+  bool ReplaceFileText(const std::string &text);
 
   // DAP Breakpoints & Stepping
   std::vector<int>            breakpoints;

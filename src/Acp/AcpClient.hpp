@@ -231,6 +231,12 @@ struct AcpClientDelegates
   std::function<std::optional<std::string>(const std::string &path)> readTextFile;
   // fs/write_text_file: returns an error message, empty on success.
   std::function<std::string(const std::string &path, const std::string &content)> writeTextFile;
+  // The user's version of an edit they changed before allowing it
+  // (OverrideEditResult), in place of the agent's. Unlike writeTextFile it
+  // never writes over unsaved changes in an open tab (the review was made
+  // from the file, not from them): only the file gets it then, and
+  // `unsaved_kept` is set. Returns an error message, empty on success.
+  std::function<std::string(const std::string &path, const std::string &content, bool &unsaved_kept)> overrideEdit;
   // A tool call that edits files finished: these may have changed on disk
   // behind Redactor's back (agents that don't write through the client).
   std::function<void(const std::string &path)> fileChanged;

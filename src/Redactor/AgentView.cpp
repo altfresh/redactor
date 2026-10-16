@@ -111,7 +111,9 @@ static std::string _AgentWithoutCR(std::string_view text)
 // Shows an edit the agent asks permission for as Accept/Reject hunks in a
 // review tab (as the Claude Code bridge does). Saving there allows the edit;
 // if the user rejected hunks or changed the text first, their version
-// replaces the agent's once it's applied. Rejecting rejects it. Closing the
+// replaces the agent's once it's applied (never over unsaved changes in the
+// file's tab: the review is of the file, which is what the agent edits).
+// Rejecting rejects it, as does saving with nothing of it kept. Closing the
 // tab leaves the question to the panel's buttons.
 static void _AgentOpenEditReview(RedactorWindow &window, U64 view_id, const AcpPermissionRequest &request,
                                  const AcpToolCall *tool)
@@ -130,14 +132,17 @@ static void _AgentOpenEditReview(RedactorWindow &window, U64 view_id, const AcpP
   ed->StartReview(path, _AgentReviewTabName(view_id, request.tool_call_id), app.ext_registry.FindByPath(path),
                   original, *proposed);
   ed->review->write_file = false; // the agent applies its own edit once allowed
-  ed->review->on_finish = [&window, view_id, tool_call_id = request.tool_call_id,
-                           path, proposed = _AgentWithoutCR(*proposed)](ReviewOutcome outcome, const std::string &written) {
+  ed->review->on_finish = [&window, view_id, tool_call_id = request.tool_call_id, path,
+                           original = _AgentWithoutCR(original),
+                           proposed = _AgentWithoutCR(*proposed)](ReviewOutcome outcome, const std::string &written) {
     // Closed undecided: the panel still asks. Also skip reviews left over
     // from a session that has since been closed.
     AgentView *view = window.FindAgentView(view_id);
     if (outcome == ReviewOutcome::CLOSED || !view || !view->client) return;
     AcpClient &agent = *view->client;
-    if (outcome == ReviewOutcome::REJECTED) {
+    // Saved with every hunk rejected: nothing of the edit is wanted, so it's
+    // rejected rather than allowed and then written back over.
+    if (outcome == ReviewOutcome::REJECTED || _AgentWithoutCR(written) == original) {
       agent.AnswerPermissionFor(tool_call_id, false);
       return;
     }
@@ -283,6 +288,15 @@ void StartAgent(RedactorWindow &window, const std::string &choice)
       return "Couldn't write " + path;
     }
     return "";
+  };
+  // The review was made from the file, so an open tab's unsaved changes
+  // aren't in the user's version: they stay (Editor::ReplaceFileText).
+  delegates.overrideEdit = [&app, write = delegates.writeTextFile](const std::string &path, const std::string &content,
+                                                                  bool &unsaved_kept) -> std::string {
+    Editor *ed = _AgentFindEditor(app, path);
+    if (!ed) return write(path, content);
+    unsaved_kept = ed->is_dirty;
+    return ed->ReplaceFileText(content) ? "" : "Couldn't save " + path;
   };
   // Agents that edit the disk themselves (Claude Code, opencode): open tabs
   // look now rather than at the next check (Editor::CheckDisk reloads, or

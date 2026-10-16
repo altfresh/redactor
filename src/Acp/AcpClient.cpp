@@ -986,8 +986,9 @@ auto AcpClient::ApplyEditOverrides(const std::string &tool_call_id) -> void
       i++;
       continue;
     }
-    std::string error = this->delegates.writeTextFile
-      ? this->delegates.writeTextFile(edit.path, edit.text)
+    bool unsaved_kept = false;
+    std::string error = this->delegates.overrideEdit
+      ? this->delegates.overrideEdit(edit.path, edit.text, unsaved_kept)
       : "Writing files isn't supported";
     std::string shown = edit.path;
     if (shown.size() > this->cwd.size() + 1 && shown.compare(0, this->cwd.size(), this->cwd) == 0 &&
@@ -995,12 +996,15 @@ auto AcpClient::ApplyEditOverrides(const std::string &tool_call_id) -> void
       shown.erase(0, this->cwd.size() + 1);
     }
     if (error.empty()) {
-      this->AddNotice("Kept your version of " + shown + ".");
+      this->AddNotice(unsaved_kept
+        ? "Wrote your reviewed version of " + shown + " to disk in place of the agent's edit; "
+          "its tab keeps your unsaved changes."
+        : "Saved your reviewed version of " + shown + " in place of the agent's edit.");
       this->context_notes.push_back("The user changed your edit to " + edit.path +
                                     " before accepting it, so the file differs from what you wrote. "
                                     "Read it again before editing it further.");
     } else {
-      this->AddNotice("Couldn't keep your version of " + shown + ": " + error);
+      this->AddNotice("Couldn't write your reviewed version of " + shown + ": " + error);
     }
     this->edit_overrides.erase(this->edit_overrides.begin() + i);
   }
