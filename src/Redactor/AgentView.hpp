@@ -64,6 +64,11 @@ struct AgentView
   TextArea prompt_input;
   // Files and selections to send with the next prompt.
   std::vector<AcpAttachment> attachments;
+  // Why the last send didn't join the queued prompt; shown under it.
+  std::string queue_note;
+  // Puts the client's queued prompt and its attachments back in the box
+  // (ahead of what's typed there), so it isn't sent.
+  void UnqueuePrompt(AcpClient &agent);
   U64 next_attachment_id = 1;
   // Thumbnails of attached images, by attachment id: a texture in the
   // window's resource pack, made when first drawn and freed once the
@@ -190,6 +195,7 @@ struct AgentView
   void DrawUsageLine(UiBuilder &ui, AcpClient &agent);
   void BeginBottomCards(RedactorWindow &window, UiBuilder &ui);
   bool DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
+  void DrawQueuedPrompt(UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawCompletionPopups(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawPromptRow(RedactorWindow &window, UiBuilder &ui);

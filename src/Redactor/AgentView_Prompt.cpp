@@ -52,7 +52,12 @@ bool AgentView::DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &age
       }
     ui.End();
     if (agent.state == AcpState::PROMPTING || !agent.queued_prompt.empty()) {
-      if (_AgentButton(ui, "Stop", "agent_stop", AGENT_ERROR)) agent.Cancel();
+      // What was queued isn't sent after a Stop; it goes back in the box instead.
+      if (_AgentButton(ui, "Stop", "agent_stop", AGENT_ERROR)) {
+        if (!agent.queued_prompt.empty()) this->prompt_input.focused = true;
+        this->UnqueuePrompt(agent);
+        agent.Cancel();
+      }
     } else if (agent.state == AcpState::FAILED || agent.state == AcpState::EXITED) {
       if (_AgentButton(ui, "Restart", "agent_restart")) {
         this->resume_session = agent.session_id;
@@ -64,6 +69,61 @@ bool AgentView::DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &age
     }
   ui.End();
   return false;
+}
+
+// A prompt sent while the agent was busy, waiting to go when the turn ends.
+// The x takes it back into the box.
+void AgentView::DrawQueuedPrompt(UiBuilder &ui, AcpClient &agent, F32 width)
+{
+  if (this->prompt_input.buf.empty()) this->queue_note.clear(); // nothing left it's about
+  if (agent.queued_prompt.empty()) {
+    this->queue_note.clear();
+    return;
+  }
+  ui.InsertGap(0, 6);
+  ui.BeginRow();
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.SetPadding(8, 4);
+    ui.SetColor(AGENT_USER_BG);
+    std::string text = agent.queued_prompt;
+    if (!agent.queued_attachments.empty()) {
+      text += TempStringBuf::Fmt("  (+%zu attached)", agent.queued_attachments.size()).data;
+    }
+    ui.MediaText("font.ui.bold", "Queued: ", AGENT_DIM);
+    ui.BeginColumn();
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", text, width - 30 -
+                   _AgentElementWidth(*this, ui, MD_BOLD, "Queued: ")), AGENT_TEXT);
+    ui.End();
+    ui.BeginRow();
+      ui.SetID("agent_unqueue");
+      ui.SetPointerCursor();
+      ui.SetPadding(6, 0);
+      if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
+      bool clicked = ui.IsClicked();
+      ui.MediaText("font.ui", "x", AGENT_DIM);
+    ui.End();
+  ui.End();
+  if (!this->queue_note.empty()) {
+    ui.InsertGap(0, 2);
+    _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-103, this->queue_note, width), AGENT_NOTICE);
+  }
+  if (clicked) {
+    this->UnqueuePrompt(agent);
+    this->prompt_input.focused = true;
+  }
+}
+
+void AgentView::UnqueuePrompt(AcpClient &agent)
+{
+  if (agent.queued_prompt.empty() && agent.queued_attachments.empty()) return;
+  std::string text = agent.queued_prompt;
+  if (!this->prompt_input.buf.empty()) text += "\n\n" + this->prompt_input.buf;
+  this->prompt_input.SetText(text);
+  this->prompt_input.cursor = text.size();
+  this->attachments.insert(this->attachments.begin(), agent.queued_attachments.begin(), agent.queued_attachments.end());
+  agent.DropQueuedPrompt();
+  this->queue_note.clear();
 }
 
 void AgentView::DrawCompletionPopups(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width)

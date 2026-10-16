@@ -793,9 +793,16 @@ bool AgentView::Submit(RedactorWindow &window)
   if (!this->client) StartAgent(window);
   const std::string &text = this->prompt_input.buf;
   if (text.find_first_not_of(" \t\n") == std::string::npos && this->attachments.empty()) return false;
-  if (!this->client->SendPrompt(text, this->attachments)) return false;
+  if (!this->client->SendPrompt(text, this->attachments)) {
+    // Kept in the box; say why when it's the queue that refused it.
+    if (!this->client->queued_prompt.empty()) {
+      this->queue_note = "Commands aren't added to a queued prompt.";
+    }
+    return false;
+  }
   this->attachments.clear();
   this->recovery_note.clear();
+  this->queue_note.clear();
   if (this->history.empty() || this->history.back() != text) this->history.push_back(text);
   this->history_pos = -1;
   this->history_draft.clear();
@@ -1162,6 +1169,10 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
 void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
 {
   if (!this->client) StartAgent(window);
+  // The agent is gone with a prompt queued: back in the box, not lost with it.
+  if (this->client->state == AcpState::FAILED || this->client->state == AcpState::EXITED) {
+    this->UnqueuePrompt(*this->client);
+  }
   if (this->client->state == AcpState::READY) {
     this->auto_restarts = 0;
     if (!this->resume_session.empty()) {
@@ -1215,6 +1226,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     this->DrawUsageLine(ui, agent);
   ui.End();
   if (this->DrawStatus(window, ui, agent, width)) return; // the client was replaced
+  this->DrawQueuedPrompt(ui, agent, width);
   this->DrawCompletionPopups(window, ui, agent, width);
   this->DrawAttachments(window, ui, agent, width);
   this->DrawPromptRow(window, ui);

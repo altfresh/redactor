@@ -296,7 +296,8 @@ struct AcpClient
   // One per prompt sent in this session (not for replayed history), oldest first.
   std::vector<AcpCheckpoint> checkpoints;
 
-  // Typed before the session was ready; sent as soon as it is.
+  // Sent while the agent couldn't take it (starting, opening a session, or
+  // mid-turn); sent as soon as it can. Cancel() drops it.
   std::string queued_prompt;
   std::vector<AcpAttachment> queued_attachments;
 
@@ -347,11 +348,14 @@ struct AcpClient
   // Handles everything the agent sent since the last call. Main thread.
   auto Update() -> void;
 
-  // Returns false when the agent can't take a prompt now (one is in flight,
-  // or the agent is gone).
+  // Sent now when the agent is ready, else queued (a second one joins the
+  // queued prompt). Returns false when the agent is gone, or when the queued
+  // prompt or this one is a command: those aren't merged.
   auto SendPrompt(const std::string &text, std::vector<AcpAttachment> attachments = {}) -> bool;
-  // Stops the current turn; pending permission requests are answered cancelled.
+  // Stops the current turn and drops the queued prompt; pending permission
+  // requests are answered cancelled.
   auto Cancel() -> void;
+  auto DropQueuedPrompt() -> void;
   // option_id empty: cancelled.
   auto AnswerPermission(size_t index, const std::string &option_id) -> void;
   // Answers the request about this tool call with its first allow (or reject)
@@ -425,6 +429,7 @@ private:
   auto ClearPermissions() -> void;
   auto ApplyEditOverrides(const std::string &tool_call_id) -> void; // empty: all
   auto StartPrompt(const std::string &text, const std::vector<AcpAttachment> &attachments) -> void;
+  auto SendQueuedPrompt() -> void;
 };
 
 // Text of an ACP content block: the text itself, or a short placeholder for
