@@ -110,7 +110,9 @@ static void _ScanHooks(const std::string &path, const char *source, std::vector<
   cJSON_Delete(root);
 }
 
-static void _ScanMcpServers(const std::string &path, const char *source, std::vector<ClaudeConfigEntry> &out)
+static void _ScanMcpServers(const std::string &path, const char *source,
+                            const std::vector<std::string> &needs_auth,
+                            std::vector<ClaudeConfigEntry> &out)
 {
   auto text = FS::ReadRawFileString(path);
   if (!text) return;
@@ -159,6 +161,13 @@ static void _ScanMcpServers(const std::string &path, const char *source, std::ve
       }
       if (what.empty()) continue;
       std::replace(what.begin(), what.end(), '\n', ' ');
+      for (const auto &k : needs_auth) {
+        if (k == name || k.find(":" + name + ":") != std::string::npos ||
+            (k.size() > name.size() && k.rfind(":" + name) == k.size() - name.size() - 1)) {
+          what += std::string(_DOT) + "needs auth";
+          break;
+        }
+      }
       out.push_back({ClaudeConfigEntry::Kind::MCP, name + _DOT + what, source, path, line});
     }
   }
@@ -205,28 +214,158 @@ static void _ScanAgents(const std::string &dir, const char *source, std::vector<
   }
 }
 
+auto ReadClaudeAccount(const std::string &home) -> ClaudeAccount
+{
+  ClaudeAccount acc;
+  if (!home.empty()) {
+    std::string c_path = home + "/.claude.json";
+    if (auto text = FS::ReadRawFileString(c_path)) {
+      cJSON *root = cJSON_Parse(text->c_str());
+      if (root) {
+        cJSON *oa = cJSON_GetObjectItemCaseSensitive(root, "oauthAccount");
+        if (oa && cJSON_IsObject(oa)) {
+          cJSON *email = cJSON_GetObjectItemCaseSensitive(oa, "emailAddress");
+          cJSON *org = cJSON_GetObjectItemCaseSensitive(oa, "organizationName");
+          cJSON *tier = cJSON_GetObjectItemCaseSensitive(oa, "seatTier");
+          if (cJSON_IsString(email) && email->valuestring && email->valuestring[0]) acc.email = email->valuestring;
+          if (cJSON_IsString(org) && org->valuestring && org->valuestring[0]) acc.organization = org->valuestring;
+          if (cJSON_IsString(tier) && tier->valuestring && tier->valuestring[0]) acc.subscription = tier->valuestring;
+          if (!acc.email.empty()) {
+            acc.logged_in = true;
+            acc.auth_method = "claude.ai";
+            acc.path = c_path;
+            acc.line = _LineOfKey(*text, "oauthAccount");
+          }
+        }
+        cJSON_Delete(root);
+      }
+    }
+
+    std::string cred_path = home + "/.claude/.credentials.json";
+    if (auto text = FS::ReadRawFileString(cred_path)) {
+      cJSON *root = cJSON_Parse(text->c_str());
+      if (root) {
+        cJSON *co = cJSON_GetObjectItemCaseSensitive(root, "claudeAiOauth");
+        if (co && cJSON_IsObject(co)) {
+          cJSON *sub = cJSON_GetObjectItemCaseSensitive(co, "subscriptionType");
+          cJSON *token = cJSON_GetObjectItemCaseSensitive(co, "accessToken");
+          if (acc.subscription.empty() && cJSON_IsString(sub) && sub->valuestring && sub->valuestring[0]) {
+            acc.subscription = sub->valuestring;
+          }
+          if (cJSON_IsString(token) && token->valuestring && token->valuestring[0]) {
+            acc.logged_in = true;
+            if (acc.auth_method.empty()) acc.auth_method = "claude.ai";
+            if (acc.path.empty()) {
+              acc.path = cred_path;
+              acc.line = _LineOfKey(*text, "claudeAiOauth");
+            }
+          }
+        }
+        cJSON_Delete(root);
+      }
+    }
+
+    if (!acc.logged_in) {
+      std::string s_path = home + "/.claude/settings.json";
+      if (auto text = FS::ReadRawFileString(s_path)) {
+        cJSON *root = cJSON_Parse(text->c_str());
+        if (root) {
+          cJSON *key = cJSON_GetObjectItemCaseSensitive(root, "apiKey");
+          if (cJSON_IsString(key) && key->valuestring && key->valuestring[0]) {
+            acc.logged_in = true;
+            acc.auth_method = "apiKey";
+            std::string k = key->valuestring;
+            acc.email = k.size() > 14 ? k.substr(0, 10) + "..." : "API Key";
+            acc.path = s_path;
+            acc.line = _LineOfKey(*text, "apiKey");
+          }
+          cJSON_Delete(root);
+        }
+      }
+    }
+  }
+
+  if (!acc.logged_in) {
+    if (const char *env_key = getenv("ANTHROPIC_API_KEY"); env_key && env_key[0]) {
+      acc.logged_in = true;
+      acc.auth_method = "apiKey";
+      std::string k = env_key;
+      acc.email = k.size() > 14 ? k.substr(0, 10) + "..." : "API Key";
+    }
+  }
+
+  if (!acc.logged_in && !home.empty()) {
+    acc.path = home + "/.claude.json";
+  }
+
+  return acc;
+}
+
 auto ScanClaudeConfig(const std::string &home, const std::string &cwd) -> std::vector<ClaudeConfigEntry>
 {
+  std::vector<ClaudeConfigEntry> out;
+  if (!home.empty()) {
+    ClaudeAccount acc = ReadClaudeAccount(home);
+    std::error_code ec;
+    if (acc.logged_in || (!acc.path.empty() && std::filesystem::exists(acc.path, ec))) {
+      std::string what;
+      if (acc.logged_in) {
+        if (acc.auth_method == "apiKey") {
+          what = "API Key" + std::string(_DOT) + acc.email;
+        } else {
+          what = acc.email.empty() ? "Logged in" : acc.email;
+          if (!acc.subscription.empty()) {
+            std::string sub = acc.subscription;
+            sub[0] = (char)toupper(sub[0]);
+            what += _DOT + sub;
+          }
+          if (!acc.organization.empty() && acc.organization.find(acc.email) == std::string::npos) {
+            what += " (" + acc.organization + ")";
+          } else if (!acc.auth_method.empty()) {
+            what += " (" + acc.auth_method + ")";
+          }
+        }
+      } else {
+        what = "Not logged in" + std::string(_DOT) + "run 'claude login'";
+      }
+      const char *source = (acc.auth_method == "apiKey" && acc.path.empty()) ? "env" : "user";
+      out.push_back({ClaudeConfigEntry::Kind::ACCOUNT, what, source, acc.path, acc.line});
+    }
+  }
+
   struct Scope { const char *source; std::string base; };
   std::vector<Scope> scopes;
   if (!home.empty()) scopes.push_back({"user", home + "/.claude"});
   if (!cwd.empty()) scopes.push_back({"project", cwd + "/.claude"});
-  std::vector<ClaudeConfigEntry> out;
   for (const Scope &scope : scopes) {
     _ScanHooks(scope.base + "/settings.json", scope.source, out);
     if (std::string(scope.source) == "project") _ScanHooks(scope.base + "/settings.local.json", "local", out);
   }
   for (const Scope &scope : scopes) _ScanSkills(scope.base + "/skills", scope.source, out);
   for (const Scope &scope : scopes) _ScanAgents(scope.base + "/agents", scope.source, out);
+
+  std::vector<std::string> needs_auth;
   if (!home.empty()) {
-    _ScanMcpServers(home + "/.mcp.json", "user", out);
-    _ScanMcpServers(home + "/.claude.json", "user", out);
-    _ScanMcpServers(home + "/.claude/settings.json", "user", out);
+    if (auto text = FS::ReadRawFileString(home + "/.claude/mcp-needs-auth-cache.json")) {
+      cJSON *root = cJSON_Parse(text->c_str());
+      if (root) {
+        cJSON *item;
+        cJSON_ArrayForEach(item, root) {
+          if (item->string) needs_auth.push_back(item->string);
+        }
+        cJSON_Delete(root);
+      }
+    }
+  }
+  if (!home.empty()) {
+    _ScanMcpServers(home + "/.mcp.json", "user", needs_auth, out);
+    _ScanMcpServers(home + "/.claude.json", "user", needs_auth, out);
+    _ScanMcpServers(home + "/.claude/settings.json", "user", needs_auth, out);
   }
   if (!cwd.empty()) {
-    _ScanMcpServers(cwd + "/.mcp.json", "project", out);
-    _ScanMcpServers(cwd + "/.claude/settings.json", "project", out);
-    _ScanMcpServers(cwd + "/.claude/settings.local.json", "local", out);
+    _ScanMcpServers(cwd + "/.mcp.json", "project", needs_auth, out);
+    _ScanMcpServers(cwd + "/.claude/settings.json", "project", needs_auth, out);
+    _ScanMcpServers(cwd + "/.claude/settings.local.json", "local", needs_auth, out);
   }
   return out;
 }

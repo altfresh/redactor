@@ -62,7 +62,8 @@ static std::vector<ClaudeConfigEntry> _AgentConfigEntries(const std::string &cwd
 
 static std::string _AgentConfigEntryLabel(const ClaudeConfigEntry &entry)
 {
-  const char *kind = entry.kind == ClaudeConfigEntry::Kind::HOOK ? "Hook"
+  const char *kind = entry.kind == ClaudeConfigEntry::Kind::ACCOUNT ? "Account"
+                   : entry.kind == ClaudeConfigEntry::Kind::HOOK ? "Hook"
                    : entry.kind == ClaudeConfigEntry::Kind::SKILL ? "Skill"
                    : entry.kind == ClaudeConfigEntry::Kind::MCP ? "MCP"
                    : "Subagent";
@@ -478,7 +479,7 @@ bool AgentView::HandlePick(RedactorWindow &window, AcpClient &agent, const std::
       TryOpenFile(window, file.path);
     } else if (std::vector<ClaudeConfigEntry> entries = _AgentConfigEntries(agent.cwd); (size_t)picked - files.size() < entries.size()) {
       const ClaudeConfigEntry &entry = entries[(size_t)picked - files.size()];
-      _AgentOpenLocation(window, {entry.path, entry.line + 1});
+      if (!entry.path.empty()) _AgentOpenLocation(window, {entry.path, entry.line + 1});
     }
   } else if (picker == PICKER_TEMPLATES) {
     const std::vector<std::string> &templates = app.config.agent_templates;
