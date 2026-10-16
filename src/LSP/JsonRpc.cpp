@@ -310,7 +310,9 @@ static auto JsonRpcThreadHandler(void *data) -> int
   Defer free_props([&] { SDL_DestroyProperties(propid); });
 
   {
-    char **args = _VectorToCStrParams(arena, rpc->args);
+    static const std::vector<std::string> empty_args;
+    const std::vector<std::string> &v = rpc->args ? *rpc->args : empty_args;
+    char **args = _VectorToCStrParams(arena, v);
     SDL_SetPointerProperty(propid, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
     if (!rpc->cwd.empty()) {
       SDL_SetStringProperty(propid, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, rpc->cwd.c_str());
@@ -466,13 +468,13 @@ auto JsonRpcMakePacket(JsonRpc &json_rpc, JsonRpcMsg::Kind kind, std::string met
   return payload;
 }
 
-JsonRpc::JsonRpc(std::vector<std::string> args, JsonRpcFraming framing, std::string cwd)
+JsonRpc::JsonRpc(RefCnt<std::vector<std::string>> args, JsonRpcFraming framing, std::string cwd)
 {
   this->id_last = 0;
   this->shared = RefCnt<JsonRpcShared>::Make();
   this->shared->framing = framing;
   this->shared->cwd = std::move(cwd);
-  this->shared->is_command_valid = !args.empty();
+  this->shared->is_command_valid = args && !args->empty();
   this->shared->is_thread_alive = false;
   this->shared->args = std::move(args);
   JsonRpcRestartThread(*this);

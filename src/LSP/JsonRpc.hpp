@@ -63,7 +63,7 @@ struct JsonRpcShared
   JsonRpcFraming framing = JsonRpcFraming::CONTENT_LENGTH;
   MsgQue msg_in;
   MsgQue msg_out;
-  std::vector<std::string> args; // Arguments for the process
+  RefCnt<std::vector<std::string>> args; // Arguments for the process
   std::string cwd; // empty: inherit ours
 
   // What the process wrote to stderr, split into lines. Filled by the I/O thread,
@@ -101,7 +101,7 @@ struct JsonRpc
 
   // Empty args start no process: messages queue up in shared->msg_in and
   // replies can be fed through shared->msg_out, which is how tests drive it.
-  JsonRpc(std::vector<std::string> args, JsonRpcFraming framing = JsonRpcFraming::CONTENT_LENGTH,
+  JsonRpc(RefCnt<std::vector<std::string>> args, JsonRpcFraming framing = JsonRpcFraming::CONTENT_LENGTH,
           std::string cwd = "");
   ~JsonRpc();
 

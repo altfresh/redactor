@@ -13,7 +13,7 @@ struct LspLaunch
 {
   std::string name;
   std::unordered_map<std::string, std::string> lang_ids; // extension (".py") -> LSP languageId
-  std::vector<std::string> args;                         // the command line
+  RefCnt<std::vector<std::string>> args;                 // the command line
   std::string label; // for showing: the program ("pyright-langserver"); empty: name
   // Files or folders marking a project's root folder ("Cargo.toml", ".git"):
   // the nearest folder above a file holding one is the root its server gets.

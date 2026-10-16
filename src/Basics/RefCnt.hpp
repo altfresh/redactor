@@ -3,6 +3,10 @@
 #include <cstdlib>
 #include <atomic>
 #include <new>
+#include <initializer_list>
+#include <type_traits>
+#include <vector>
+#include <string>
 
 // The counts at the head of every RefCnt's block. They don't depend on T, so a
 // WeakRef can be copied and destroyed where T is only declared.
@@ -66,6 +70,38 @@ struct RefCnt {
     return *this;
   }
 
+  // Value semantics
+  RefCnt(T val) : cb(nullptr) {
+    *this = Make(std::move(val));
+  }
+
+  template <typename E, typename = std::enable_if_t<std::is_constructible_v<T, std::initializer_list<E>>>>
+  RefCnt(std::initializer_list<E> list) : cb(nullptr) {
+    *this = Make(list);
+  }
+
+  template <typename U = T, typename = std::enable_if_t<std::is_same_v<U, std::vector<std::string>>>>
+  RefCnt(std::initializer_list<const char*> list) : cb(nullptr) {
+    *this = Make(std::vector<std::string>(list.begin(), list.end()));
+  }
+
+  RefCnt& operator=(T val) {
+    *this = Make(std::move(val));
+    return *this;
+  }
+
+  template <typename E, typename = std::enable_if_t<std::is_constructible_v<T, std::initializer_list<E>>>>
+  RefCnt& operator=(std::initializer_list<E> list) {
+    *this = Make(list);
+    return *this;
+  }
+
+  template <typename U = T, typename = std::enable_if_t<std::is_same_v<U, std::vector<std::string>>>>
+  RefCnt& operator=(std::initializer_list<const char*> list) {
+    *this = Make(std::vector<std::string>(list.begin(), list.end()));
+    return *this;
+  }
+
   ~RefCnt() {
     Release();
   }
@@ -85,6 +121,28 @@ struct RefCnt {
   T& operator*() const { return *get(); }
 
   operator bool() const { return cb != nullptr; }
+
+  friend bool operator==(const RefCnt<T>& a, const RefCnt<T>& b) {
+    if (a.get() == b.get()) return true;
+    if (!a.get() || !b.get()) return false;
+    return *a == *b;
+  }
+  friend bool operator!=(const RefCnt<T>& a, const RefCnt<T>& b) {
+    return !(a == b);
+  }
+  friend bool operator==(const RefCnt<T>& a, const T& b) {
+    if (!a.get()) return false;
+    return *a == b;
+  }
+  friend bool operator!=(const RefCnt<T>& a, const T& b) {
+    return !(a == b);
+  }
+  friend bool operator==(const T& a, const RefCnt<T>& b) {
+    return b == a;
+  }
+  friend bool operator!=(const T& a, const RefCnt<T>& b) {
+    return !(b == a);
+  }
 
   // Factory function
   template <typename... Args>

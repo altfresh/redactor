@@ -183,16 +183,16 @@ auto LspLaunches(const std::vector<LspServerConfig> &config,
     if (changes) launch.format_on_save = changes->format_on_save;
 
     if (changes && !changes->command.empty()) {
-      launch.args = changes->command;
+      launch.args = RefCnt<std::vector<std::string>>::Make(changes->command);
     } else {
       for (const auto &command : server.commands) {
         std::string resolved = find(command[0]);
         if (resolved.empty()) continue;
-        launch.args = _CommandLine(resolved, std::vector<std::string>(command.begin(), command.end()));
+        launch.args = RefCnt<std::vector<std::string>>::Make(_CommandLine(resolved, std::vector<std::string>(command.begin(), command.end())));
         break;
       }
     }
-    if (launch.args.empty()) continue; // not installed
+    if (!launch.args || launch.args->empty()) continue; // not installed
     (changes ? user : builtin).push_back(std::move(launch));
   }
 
@@ -202,7 +202,7 @@ auto LspLaunches(const std::vector<LspServerConfig> &config,
     if (is_builtin || !server.enabled || server.command.empty() || server.extensions.empty()) continue;
     LspLaunch launch;
     launch.name = server.name;
-    launch.args = server.command;
+    launch.args = RefCnt<std::vector<std::string>>::Make(server.command);
     launch.lang_ids = lang_ids(server.extensions, server.language_id);
     launch.root_markers = server.root_markers.empty() ? std::vector<std::string>{".git"} : server.root_markers;
     launch.format_on_save = server.format_on_save;
@@ -212,8 +212,10 @@ auto LspLaunches(const std::vector<LspServerConfig> &config,
   user.insert(user.end(), std::make_move_iterator(builtin.begin()), std::make_move_iterator(builtin.end()));
   for (LspLaunch &launch : user) {
     // The program, past a "cmd /C" (Windows .cmd shims) and without its folder or ".exe".
-    size_t program = launch.args.size() > 2 && launch.args[0] == "cmd" && launch.args[1] == "/C" ? 2 : 0;
-    launch.label = std::filesystem::path(launch.args[program]).stem().string();
+    size_t program = launch.args && launch.args->size() > 2 && (*launch.args)[0] == "cmd" && (*launch.args)[1] == "/C" ? 2 : 0;
+    launch.label = launch.args && !launch.args->empty()
+        ? std::filesystem::path((*launch.args)[program]).stem().string()
+        : "";
   }
   return user;
 }
@@ -246,7 +248,7 @@ auto LspService::GetClient(const std::string &path) -> LspClient*
     std::string key = "remote\n" + path;
     auto it = this->_clients.find(key);
     if (it == this->_clients.end()) {
-      auto client = Box<LspClient>::Make(std::vector<std::string>{}, "");
+      auto client = Box<LspClient>::Make(RefCnt<std::vector<std::string>>{}, "");
       client->name = "remote-lsp";
       client->apply_edit = [this](const LspWorkspaceEdit &edit) { return this->apply_edit && this->apply_edit(edit); };
       it = this->_clients.emplace(key, std::move(client)).first;

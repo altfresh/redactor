@@ -131,13 +131,14 @@ void WireClaudeBridge(RedactorApp &app) {
         if (app.lsp_service) {
             for (const auto &client : app.lsp_service->_clients) {
                 for (const auto &[uri, diags] : client.second->diagnostics_by_uri) {
+                    if (!diags) continue;
                     std::string path = UriToPath(uri);
                     if (!filter_path.empty() && path != filter_path) continue;
 
                     cJSON *file = cJSON_CreateObject();
                     cJSON_AddStringToObject(file, "uri", ("file://" + path).c_str());
                     cJSON *arr = cJSON_CreateArray();
-                    for (const auto &d : diags) {
+                    for (const auto &d : *diags) {
                         cJSON *diag = cJSON_CreateObject();
                         cJSON_AddStringToObject(diag, "message", d.msg.c_str());
                         int sev = (d.severity >= 1 && d.severity <= 4) ? d.severity : 1;

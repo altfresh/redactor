@@ -1971,4 +1971,50 @@ void test_c_library_raii_wrappers()
 }
 REGISTER_TEST(test_c_library_raii_wrappers);
 
+void test_lsp_jsonrpc_refcnt_semantics()
+{
+  // 1. RefCnt equality operators
+  {
+    auto rc1 = RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{"foo", "bar"});
+    auto rc2 = RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{"foo", "bar"});
+    auto rc3 = RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{"other"});
+    std::vector<std::string> val{"foo", "bar"};
+
+    assert(rc1 == rc2);
+    assert(rc1 == val);
+    assert(val == rc1);
+    assert(rc1 != rc3);
+    assert(rc3 != val);
+    assert(val != rc3);
+  }
+
+  // 2. JsonRpc constructor with RefCnt args (trivial copy)
+  {
+    auto args = RefCnt<std::vector<std::string>>::Make(std::vector<std::string>{});
+    JsonRpc rpc(args);
+    assert(rpc.shared->args == args);
+    assert(rpc.shared->args.get() == args.get()); // shared ownership, no deep copy!
+  }
+
+  // 3. LspClient diagnostics_by_uri with RefCnt
+  {
+    std::unordered_map<std::string, RefCnt<std::vector<LspDiagnostic>>> diags_by_uri;
+    std::vector<LspDiagnostic> diags;
+    LspDiagnostic d;
+    d.msg = "test warning";
+    d.severity = 2;
+    diags.push_back(d);
+
+    auto ref = RefCnt<std::vector<LspDiagnostic>>::Make(diags);
+    diags_by_uri["file:///test.cpp"] = ref;
+
+    assert(diags_by_uri.count("file:///test.cpp") == 1);
+    assert(diags_by_uri["file:///test.cpp"].get() == ref.get());
+    assert(diags_by_uri["file:///test.cpp"]->size() == 1);
+    assert((*diags_by_uri["file:///test.cpp"])[0].msg == "test warning");
+  }
+}
+REGISTER_TEST(test_lsp_jsonrpc_refcnt_semantics);
+
+
 

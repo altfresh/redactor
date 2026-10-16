@@ -807,7 +807,7 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
       if (client.diagnostics.empty()) {
         client.diagnostics_by_uri.erase(uri);
       } else {
-        client.diagnostics_by_uri[uri] = client.diagnostics;
+        client.diagnostics_by_uri[uri] = RefCnt<std::vector<LspDiagnostic>>::Make(client.diagnostics);
       }
     });
 
@@ -1480,8 +1480,8 @@ auto LspClient::SendReqCodeAction(const LspClientMsgReqCodeAction &msg, const vo
       // diagnostics named here (clangd offers none otherwise).
       writer.Key("diagnostics").BeginArray();
         auto file_diagnostics = this->diagnostics_by_uri.find(NormalizePath(msg.text_document_uri));
-        if (file_diagnostics != this->diagnostics_by_uri.end()) {
-          for (const LspDiagnostic &diagnostic : file_diagnostics->second) {
+        if (file_diagnostics != this->diagnostics_by_uri.end() && file_diagnostics->second) {
+          for (const LspDiagnostic &diagnostic : *file_diagnostics->second) {
             if (!diagnostic.json.empty() && (I64)diagnostic.line_start <= msg.end_line &&
                 (I64)diagnostic.line_end >= msg.start_line) {
               writer.Raw(diagnostic.json);
@@ -1656,8 +1656,8 @@ auto LspClient::SendReqExecuteCommand(const LspCommand &command) -> UZ
   return this->Request("workspace/executeCommand", "", nullptr, writer, [](cJSON *) {});
 }
 
-LspClient::LspClient(const std::vector<std::string> &args, const std::string &root_dir)
-  : json_rpc(args, JsonRpcFraming::CONTENT_LENGTH, root_dir), root(root_dir)
+LspClient::LspClient(RefCnt<std::vector<std::string>> args, const std::string &root_dir)
+  : json_rpc(std::move(args), JsonRpcFraming::CONTENT_LENGTH, root_dir), root(root_dir)
 {
   _LSPAt().Info("LSP: Initializing LSP client");
 
@@ -1839,6 +1839,7 @@ LspClient::LspClient(const std::vector<std::string> &args, const std::string &ro
   this->json_rpc.Lock();
   this->state = LspState::INIT_SENT;
 }
+
 
 auto LspClient::Update() -> void
 {

@@ -375,7 +375,7 @@ struct LspClient
   ErrCtx errors;
   JsonRpc json_rpc;
   std::vector<LspDiagnostic> diagnostics;
-  std::unordered_map<std::string, std::vector<LspDiagnostic>> diagnostics_by_uri;
+  std::unordered_map<std::string, RefCnt<std::vector<LspDiagnostic>>> diagnostics_by_uri;
   std::unordered_map<UZ, LspPendingRequest> requests; // by JSON-RPC id
   // Each open document's version (by URI): bumped by every didOpen/didChange,
   // gone on didClose.
@@ -414,7 +414,7 @@ struct LspClient
 
   // `root`: the project folder, sent as the workspace and the server's
   // working directory; empty for none.
-  LspClient(const std::vector<std::string> &args, const std::string &root = "");
+  LspClient(RefCnt<std::vector<std::string>> args, const std::string &root = "");
   ~LspClient();
 
   auto Update() -> void;
