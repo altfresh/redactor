@@ -304,7 +304,16 @@ bool AgentView::DrawHeader(UiBuilder &ui, AcpClient &agent, const std::vector<Mo
       buttons.push_back({"Log", "agent_error_log", this->open_picker == PICKER_ERRORS ? AGENT_LINK : AGENT_ERROR,
                          [toggle_picker]() { toggle_picker(PICKER_ERRORS); }});
     }
-    buttons.push_back({"New", "agent_new", AGENT_TEXT, [&restart]() { restart = true; }});
+    buttons.push_back({"New", "agent_new", AGENT_TEXT, [this, &restart]() {
+      // A clean panel: the recovery note and the resume belong to the old session,
+      // and the tab's title is its first prompt (history.front()).
+      this->recovery_note.clear();
+      this->resume_session.clear();
+      this->history.clear();
+      this->history_pos = -1;
+      this->history_draft.clear();
+      restart = true;
+    }});
     // Lit while it or one of the pickers it opens is showing.
     bool more_active = this->open_picker == PICKER_MORE;
     for (const MoreEntry &entry : more_entries) more_active = more_active || this->open_picker == entry.picker;
