@@ -96,6 +96,26 @@ void test_temp_string_buf()
   } catch (const std::runtime_error& e) {
     // Passed TempStringBuf overflow check
   }
+
+  // Test size, empty, view, Fmt, append, operator+=
+  TempStringBuf empty_buf;
+  assert(empty_buf.empty());
+  assert(empty_buf.size() == 0);
+
+  auto formatted = TempStringBuf::Fmt("Value: %d, Str: %s", 42, "test");
+  assert(!formatted.empty());
+  assert(formatted.size() == 20);
+  assert(formatted == "Value: 42, Str: test");
+  assert(formatted.view() == "Value: 42, Str: test");
+
+  formatted += " [appended]";
+  assert(formatted == "Value: 42, Str: test [appended]");
+  assert(formatted.size() == 31);
+
+  formatted.clear();
+  assert(formatted.empty());
+  assert(formatted.size() == 0);
+  assert(formatted == "");
 }
 REGISTER_TEST(test_temp_string_buf);
 
