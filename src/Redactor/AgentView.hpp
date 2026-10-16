@@ -129,6 +129,13 @@ struct AgentView
   // scrolled up. Otherwise the transcript follows new output only while it's
   // already scrolled to the bottom.
   bool follow = true;
+  // The cards under the transcript (changed files, running, plan, usage) scroll in
+  // a box of their own once they'd squeeze the transcript below MIN_TRANSCRIPT_H.
+  // bottom_cap is that box's height (0: as tall as the cards), kept from frame to
+  // frame; the hashes find last frame's sizes.
+  F32 bottom_cap = 0;
+  U64 transcript_hash = 0;
+  U64 bottom_hash = 0;
   // Find in transcript: while open, only the entries containing the text show.
   bool find_open = false;
   TextInput find_input;
@@ -181,6 +188,7 @@ struct AgentView
   void DrawRunning(UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawPlan(UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawUsageLine(UiBuilder &ui, AcpClient &agent);
+  void BeginBottomCards(RedactorWindow &window, UiBuilder &ui);
   bool DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawCompletionPopups(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);

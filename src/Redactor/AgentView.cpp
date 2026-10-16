@@ -1184,14 +1184,50 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
   ui.InsertGap(0, 8);
 
   this->DrawTranscript(window, ui, agent, needle, width);
-  this->DrawTurnChanges(window, ui, agent, width);
-  this->DrawRunning(ui, agent, width);
-  this->DrawPlan(ui, agent, width);
-  this->DrawUsageLine(ui, agent);
+  this->BeginBottomCards(window, ui);
+    this->DrawTurnChanges(window, ui, agent, width);
+    this->DrawRunning(ui, agent, width);
+    this->DrawPlan(ui, agent, width);
+    this->DrawUsageLine(ui, agent);
+  ui.End();
   if (this->DrawStatus(window, ui, agent, width)) return; // the client was replaced
   this->DrawCompletionPopups(window, ui, agent, width);
   this->DrawAttachments(window, ui, agent, width);
   this->DrawPromptRow(window, ui);
+}
+
+// Opens the box around the cards under the transcript; the caller closes it.
+// The transcript is a proportional column that gets what the auto-sized rows
+// leave, so a tall stack of cards would squeeze it to nothing, and the engine
+// has no minimum size. So the box is as tall as its cards (auto) until last
+// frame's transcript came out shorter than MIN_TRANSCRIPT_H; then it's a fixed
+// height that takes the shortfall off, and its cards scroll. A fixed-height
+// element scrolls through all its children, and its scroll_max says how much
+// of them don't fit, which tells when it can grow again or go back to auto.
+void AgentView::BeginBottomCards(RedactorWindow &window, UiBuilder &ui)
+{
+  const F32 MIN_TRANSCRIPT_H = 160;
+  const F32 MIN_BOX_H = 48;
+  const FocusElement *transcript = window.focus.Get(this->transcript_hash);
+  const FocusElement *box = this->bottom_hash ? window.focus.Get(this->bottom_hash) : nullptr;
+  if (transcript && box && window.scale > 0) {
+    F32 transcript_h = transcript->rect.h / window.scale;
+    F32 box_h = box->rect.h / window.scale;
+    F32 hidden = box->scroll_max.y;
+    if (transcript_h < MIN_TRANSCRIPT_H - 0.5f) {
+      F32 shortfall = MIN_TRANSCRIPT_H - transcript_h;
+      this->bottom_cap = Math::Max(MIN_BOX_H, (this->bottom_cap > 0 ? this->bottom_cap : box_h) - shortfall);
+    } else if (this->bottom_cap > 0) {
+      if (hidden > 0.5f) this->bottom_cap += Math::Min(hidden, transcript_h - MIN_TRANSCRIPT_H);
+      else this->bottom_cap = 0;
+    }
+  }
+
+  ui.BeginColumn();
+    ui.SetID("agent_bottom");
+    this->bottom_hash = ui.current->hash;
+    ui.SetDims(ui.DimProp(1), this->bottom_cap > 0 ? ui.DimPx(this->bottom_cap) : ui.DimAuto());
+    ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
 }
 
 // The tab strip: a tab per session, and "+" for another. A dot shows what a
