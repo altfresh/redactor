@@ -57,6 +57,10 @@ struct Config
   // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
   // Agent panel next to the built-in ones (Claude Code, OpenCode).
   std::vector<std::string> agent_cmd;
+  // The npm package (with version) `npx` runs for the built-in Claude Code agent.
+  // Pinned: the adapter's behaviour changes between releases.
+  static constexpr const char *DEFAULT_CLAUDE_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp@0.90.0";
+  std::string claude_acp_package = DEFAULT_CLAUDE_ACP_PACKAGE;
   // Prompts saved from the Agent panel's Templates picker, oldest first.
   std::vector<std::string> agent_templates;
   std::vector<std::string> enabled_contexts;

@@ -1571,7 +1571,7 @@ void test_config_loads_string_settings()
            "font_ui = \"ui.ttf\"\nfont_code = \"code.ttf\"\n"
            "font_ui_bold = \"bold.ttf\"\nfont_ui_italic = \"italic.ttf\"\n"
            "font_fallback = [\"a.ttf\", \"b.ttf\"]\n"
-           "terminal_cmd = [\"zsh\", \"-l\"]\nagent_cmd = [\"agent\"]\n"
+           "terminal_cmd = [\"zsh\", \"-l\"]\nagent_cmd = [\"agent\"]\nclaude_acp_package = \"pkg@1\"\n"
            "agent_templates = [\"review\", \"write tests\"]\n"
            "[debug]\nenabled_contexts = [\"LSP\"]\n"
            "[lsp.ra]\ncommand = [\"rust-analyzer\"]\nextensions = [\".rs\"]\nroot_markers = [\"Cargo.toml\"]\n"
@@ -1588,6 +1588,7 @@ void test_config_loads_string_settings()
   assert((cfg.font_fallback == std::vector<std::string>{"a.ttf", "b.ttf"}));
   assert((cfg.terminal_cmd == std::vector<std::string>{"zsh", "-l"}));
   assert((cfg.agent_cmd == std::vector<std::string>{"agent"}));
+  assert(cfg.claude_acp_package == "pkg@1");
   assert((cfg.agent_templates == std::vector<std::string>{"review", "write tests"}));
   assert((cfg.enabled_contexts == std::vector<std::string>{"LSP"}));
   assert(cfg.lsp.size() == 1 && cfg.lsp[0].name == "ra" && cfg.lsp[0].language_id == "rust");

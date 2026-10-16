@@ -8,6 +8,8 @@
 ui_scale = 1.25
 # you can put a custom terminal command
 # terminal_cmd = ["powershell"]
+# npm package (with version) npx runs for the built-in Claude Code agent
+# claude_acp_package = "@agentclientprotocol/claude-agent-acp@0.90.0"
 font_ui = "assets/uifont.ttf"
 font_code = "assets/d2coding.ttf"
 
