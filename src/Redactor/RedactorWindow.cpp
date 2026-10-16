@@ -1223,7 +1223,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
 
   this->focus.Clear();
 
-  UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, output_w/this->scale, output_h/this->scale);
+  UiBuilder ui = UiBuilder::BeginRoot(&this->focus, &this->res.pack, output_w/this->scale, output_h/this->scale, &this->ui_arena);
     ui.BeginScreen();
     ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
     if (!this->app->embed) {

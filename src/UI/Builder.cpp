@@ -9,53 +9,188 @@
 #define UI_BUILDER_STRING_BUFFER_SIZE (1<<16)
 
 
-UiBuilderResult AllocResultMalloc()
+UiArena::~UiArena()
 {
-  UiBuilderResult result = {};
-  result.chunks = Box<UiBuilderChunk>::Make();
-  if (!result.chunks) throw std::runtime_error("UI Builder: malloc failed");
-  result.strbuf = StrBuf::Create(UI_BUILDER_STRING_BUFFER_SIZE);
-  return result;
+  Destroy();
 }
 
-UiBuilderElement *AllocElement(UiBuilderResult *result)
+UiArena::UiArena(UiArena &&other) noexcept
+  : chunks(std::move(other.chunks)),
+    current_chunk(other.current_chunk),
+    current_chunk_idx(other.current_chunk_idx),
+    strbuf(std::move(other.strbuf)),
+    element_count(other.element_count)
 {
-  UZ chunk_idx = result->element_count / UI_BUILDER_CHUNK_SIZE;
-  UZ elem_idx = result->element_count % UI_BUILDER_CHUNK_SIZE;
+  other.current_chunk = nullptr;
+  other.current_chunk_idx = 0;
+  other.element_count = 0;
+}
 
-  // We can optimize this by keeping track of the current chunk,
-  // but since element_count only ever increases sequentially during Builder usage,
-  // we can just traverse to the end or keep a pointer in UiBuilderResult.
-  // Wait, traversing is fast enough for typical UI sizes, but let's just do it cleanly.
-  UiBuilderChunk *curr = result->chunks.get();
-  for (UZ i = 0; i < chunk_idx; i++) {
-    if (!curr->next) {
-      curr->next = Box<UiBuilderChunk>::Make();
-      if (!curr->next) throw std::runtime_error("UI Builder: chunk malloc failed");
-    }
-    curr = curr->next.get();
+UiArena &UiArena::operator=(UiArena &&other) noexcept
+{
+  if (this != &other) {
+    Destroy();
+    chunks = std::move(other.chunks);
+    current_chunk = other.current_chunk;
+    current_chunk_idx = other.current_chunk_idx;
+    strbuf = std::move(other.strbuf);
+    element_count = other.element_count;
+    other.current_chunk = nullptr;
+    other.current_chunk_idx = 0;
+    other.element_count = 0;
+  }
+  return *this;
+}
+
+void UiArena::EnsureInitialized()
+{
+  if (!chunks) {
+    chunks = Box<UiBuilderChunk>::Make();
+    if (!chunks) throw std::runtime_error("UI Builder: chunk malloc failed");
+    current_chunk = chunks.get();
+    current_chunk_idx = 0;
+  }
+  if (strbuf.chunks.empty()) {
+    strbuf = StrBuf::Create(UI_BUILDER_STRING_BUFFER_SIZE);
+  }
+}
+
+void UiArena::Reset()
+{
+  element_count = 0;
+  current_chunk = chunks.get();
+  current_chunk_idx = 0;
+  strbuf.Reset();
+}
+
+void UiArena::Destroy()
+{
+  element_count = 0;
+  current_chunk = nullptr;
+  current_chunk_idx = 0;
+  strbuf.Destroy();
+  chunks = Box<UiBuilderChunk>();
+}
+
+UiBuilderResult::UiBuilderResult(UiBuilderResult &&other) noexcept
+  : root(other.root),
+    element_count(other.element_count),
+    owned_arena(std::move(other.owned_arena)),
+    arena(other.arena == &other.owned_arena ? nullptr : other.arena)
+{
+  if (arena == nullptr) {
+    arena = &owned_arena;
+  }
+  other.root = nullptr;
+  other.element_count = 0;
+  other.arena = nullptr;
+}
+
+UiBuilderResult &UiBuilderResult::operator=(UiBuilderResult &&other) noexcept
+{
+  if (this != &other) {
+    root = other.root;
+    element_count = other.element_count;
+    owned_arena = std::move(other.owned_arena);
+    arena = (other.arena == &other.owned_arena) ? &owned_arena : other.arena;
+    other.root = nullptr;
+    other.element_count = 0;
+    other.arena = nullptr;
+  }
+  return *this;
+}
+
+void UiBuilderResult::Free()
+{
+  if (arena == &owned_arena) {
+    owned_arena.Destroy();
+  }
+}
+
+UiBuilder::UiBuilder(UiBuilder &&other) noexcept
+  : res(other.res),
+    focus(other.focus),
+    result(std::move(other.result)),
+    arena(other.arena == &other.owned_arena ? nullptr : other.arena),
+    owned_arena(std::move(other.owned_arena)),
+    current(other.current),
+    id_scope(other.id_scope)
+{
+  if (arena == nullptr) {
+    arena = &owned_arena;
+  }
+  other.res = nullptr;
+  other.focus = nullptr;
+  other.arena = nullptr;
+  other.current = nullptr;
+}
+
+UiBuilder &UiBuilder::operator=(UiBuilder &&other) noexcept
+{
+  if (this != &other) {
+    res = other.res;
+    focus = other.focus;
+    result = std::move(other.result);
+    owned_arena = std::move(other.owned_arena);
+    arena = (other.arena == &other.owned_arena) ? &owned_arena : other.arena;
+    current = other.current;
+    id_scope = other.id_scope;
+    other.res = nullptr;
+    other.focus = nullptr;
+    other.arena = nullptr;
+    other.current = nullptr;
+  }
+  return *this;
+}
+
+UiBuilderElement *AllocElement(UiArena *arena)
+{
+  arena->EnsureInitialized();
+
+  UZ chunk_idx = arena->element_count / UI_BUILDER_CHUNK_SIZE;
+  UZ elem_idx = arena->element_count % UI_BUILDER_CHUNK_SIZE;
+
+  if (arena->current_chunk == nullptr) {
+    arena->current_chunk = arena->chunks.get();
+    arena->current_chunk_idx = 0;
   }
 
-  UiBuilderElement *element = &curr->elements[elem_idx];
-  result->element_count++;
+  while (arena->current_chunk_idx < chunk_idx) {
+    if (!arena->current_chunk->next) {
+      arena->current_chunk->next = Box<UiBuilderChunk>::Make();
+      if (!arena->current_chunk->next) throw std::runtime_error("UI Builder: chunk malloc failed");
+    }
+    arena->current_chunk = arena->current_chunk->next.get();
+    arena->current_chunk_idx++;
+  }
+
+  UiBuilderElement *element = &arena->current_chunk->elements[elem_idx];
+  arena->element_count++;
   *element = {};
   return element;
 }
 
 UiBuilderElement *EnterElement(UiBuilder *builder)
 {
-  UiBuilderElement *element = AllocElement(&builder->result);
+  UiBuilderElement *element = AllocElement(builder->GetArena());
   if (builder->current != nullptr) {
     element->parent = builder->current;
     // Child
     if (builder->current->child == nullptr) {
       builder->current->child = element;
+      builder->current->last_child = element;
     } else {
-      UiBuilderElement *Current = builder->current->child;
-      while (Current->next != nullptr) {
-        Current = Current->next;
+      if (builder->current->last_child != nullptr) {
+        builder->current->last_child->next = element;
+        builder->current->last_child = element;
+      } else {
+        UiBuilderElement *Current = builder->current->child;
+        while (Current->next != nullptr) {
+          Current = Current->next;
+        }
+        Current->next = element;
+        builder->current->last_child = element;
       }
-      Current->next = element;
     }
     builder->current->child_count++;
   } else {
@@ -71,17 +206,27 @@ void ExitElement(UiBuilder *builder)
   builder->current = builder->current->parent;
 }
 
-UiBuilder UiBuilder::BeginRoot(FocusManager *focus, ResourcePack *res, F32 w, F32 h)
+UiBuilder UiBuilder::BeginRoot(FocusManager *focus, ResourcePack *res, F32 w, F32 h, UiArena *arena)
 {
   UiBuilder builder = {};
-  builder.result = AllocResultMalloc();
+  if (arena) {
+    builder.arena = arena;
+    arena->EnsureInitialized();
+    arena->Reset();
+  } else {
+    builder.owned_arena.EnsureInitialized();
+    builder.arena = &builder.owned_arena;
+  }
   builder.res = res;
   builder.focus = focus;
+  builder.current = nullptr;
   UiBuilderElement *root = EnterElement(&builder);
   root->hash = Fnv64::HashInit();
   root->w = builder.DimPx(w);
   root->h = builder.DimPx(h);
   root->layout_type = UiLayoutType::ROW;
+  builder.result.root = root;
+  builder.result.arena = builder.arena;
   return builder;
 }
 
@@ -168,7 +313,7 @@ void UiBuilder::SetID(IZ id)
 void UiBuilder::SetID(std::string_view id)
 {
   assert(current != nullptr);
-  current->id = result.strbuf.AddStr(id);
+  current->id = GetArena()->strbuf.AddStr(id);
   if (current->parent != nullptr) {
     if (current->parent->hash == 0) {
       current->hash = Fnv64::HashStr(this->IdSeed(), current->id);
@@ -305,7 +450,7 @@ UiBuilderElement *PlaceMedia(UiBuilder *builder, UiMediaType media_type, std::st
   builder->BeginRow();
   UiBuilderElement *element = builder->current;
   builder->SetDims(builder->DimPx(w), builder->DimPx(h));
-  element->resource = builder->result.strbuf.AddStr(resource);
+  element->resource = builder->GetArena()->strbuf.AddStr(resource);
   element->media_type = media_type;
   builder->End();
   return element;
@@ -351,7 +496,7 @@ void UiBuilder::MediaText(std::string_view resource, std::string_view text, Exac
   TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
   UiBuilderElement *element = PlaceMedia(this, UiMediaType::TEXT, resource, w, TTF_GetFontHeight(font));
   element->color = color.rgba;
-  element->text = result.strbuf.AddStr(text);
+  element->text = GetArena()->strbuf.AddStr(text);
 }
 
 UiBuilderResult UiBuilder::Leak()
@@ -360,6 +505,13 @@ UiBuilderResult UiBuilder::Leak()
     assert(false && "Unclosed element somewhere");
   }
 
+  result.element_count = GetArena()->element_count;
+  if (arena == &owned_arena) {
+    result.owned_arena = std::move(owned_arena);
+    result.arena = &result.owned_arena;
+  } else {
+    result.arena = arena;
+  }
   return std::move(result);
 }
 
@@ -409,6 +561,7 @@ auto UiBuilder::InsertGap(F32 w, F32 h) -> void
 
 void UiBuilder::Free()
 {
-  result.strbuf.Destroy();
-  result.chunks = Box<UiBuilderChunk>();
+  if (arena == &owned_arena) {
+    owned_arena.Destroy();
+  }
 }

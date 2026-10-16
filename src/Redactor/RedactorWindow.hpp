@@ -30,6 +30,7 @@
 #include "SDL3_ttf/SDL_ttf.h"
 #include "Terminal/TerminalUI.hpp"
 #include "TextEngine/Editor.hpp"
+#include "UI/Builder.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "UI/Focus.hpp"
 #include "UI/TextInput.hpp"
@@ -41,7 +42,6 @@
 #include <vector>
 
 struct RedactorApp;
-struct UiBuilder;
 
 struct OutputSize { int w, h; };
 
@@ -65,6 +65,7 @@ struct RedactorWindow
   DockTree dock;
   SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
   std::string plugin_panel; // "<plugin>/<panel id>" when sidebar_view is PLUGIN_PANEL
+  UiArena ui_arena; // Recycled linear arena for UI elements across frames (#112)
 
   // Per-window tab tracking relies entirely on DockTree::tabs now
 

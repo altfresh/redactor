@@ -49,6 +49,7 @@ struct UiBuilderElement
   UiDimension h;
   UiBuilderElement *parent;
   UiBuilderElement *child;
+  UiBuilderElement *last_child;
   UiBuilderElement *next;
   UZ child_count;
   F32 padding_x;
@@ -85,27 +86,76 @@ struct UiBuilderChunk
   Box<UiBuilderChunk> next;
 };
 
+// Reusable linear arena for UI elements and temporary layout strings.
+// Eliminates per-frame allocation churn by retaining chunks across frames.
+struct UiArena
+{
+  Box<UiBuilderChunk> chunks;
+  UiBuilderChunk *current_chunk = nullptr;
+  UZ current_chunk_idx = 0;
+  StrBuf strbuf;
+  UZ element_count = 0;
+
+  UiArena() = default;
+  ~UiArena();
+
+  UiArena(UiArena &&other) noexcept;
+  UiArena &operator=(UiArena &&other) noexcept;
+  UiArena(const UiArena &) = delete;
+  UiArena &operator=(const UiArena &) = delete;
+
+  void EnsureInitialized();
+  void Reset();
+  void Destroy();
+};
+
 struct UiBuilderResult
 {
-  UiBuilderElement *root;
-  Box<UiBuilderChunk> chunks;
-  UZ element_count;
-  StrBuf strbuf;
+  UiBuilderElement *root = nullptr;
+  UZ element_count = 0;
+  UiArena owned_arena;
+  UiArena *arena = nullptr;
+
+  UiBuilderResult() = default;
+  ~UiBuilderResult() = default;
+
+  UiBuilderResult(UiBuilderResult &&other) noexcept;
+  UiBuilderResult &operator=(UiBuilderResult &&other) noexcept;
+  UiBuilderResult(const UiBuilderResult &) = delete;
+  UiBuilderResult &operator=(const UiBuilderResult &) = delete;
+
+  UiArena *GetArena() { return arena ? arena : &owned_arena; }
+  const UiArena *GetArena() const { return arena ? arena : &owned_arena; }
+  void Free();
 };
 
 struct UiBuilder
 {
-  ResourcePack *res;
-  FocusManager *focus;
+  ResourcePack *res = nullptr;
+  FocusManager *focus = nullptr;
   UiBuilderResult result;
-  UiBuilderElement *current;
+  UiArena *arena = nullptr;
+  UiArena owned_arena;
+  UiBuilderElement *current = nullptr;
+
+  UiBuilder() = default;
+  ~UiBuilder() = default;
+
+  UiBuilder(UiBuilder &&other) noexcept;
+  UiBuilder &operator=(UiBuilder &&other) noexcept;
+  UiBuilder(const UiBuilder &) = delete;
+  UiBuilder &operator=(const UiBuilder &) = delete;
+
+  UiArena *GetArena() { return arena ? arena : &owned_arena; }
+  const UiArena *GetArena() const { return arena ? arena : &owned_arena; }
+
   // What the ID of an element whose parent has none starts from (see
   // UiIdScope); 0: the plain hash.
   U64 id_scope = 0;
   U64 IdSeed() const { return this->id_scope ? this->id_scope : Fnv64::HashInit(); }
 
   // Element creation
-  static auto BeginRoot(FocusManager *focus, ResourcePack *res, F32 width, F32 height) -> UiBuilder;
+  static auto BeginRoot(FocusManager *focus, ResourcePack *res, F32 width, F32 height, UiArena *arena = nullptr) -> UiBuilder;
   auto BeginRow() -> void;
   auto BeginColumn() -> void;
   auto BeginTable(UZ columns, UZ rows) -> void;

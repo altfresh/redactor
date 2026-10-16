@@ -1836,3 +1836,86 @@ void test_clipboard_raii()
 }
 REGISTER_TEST(test_clipboard_raii);
 
+void test_ui_arena_frame_recycling()
+{
+  FocusManager focus = FocusManager::Create();
+  UiArena arena;
+  assert(arena.chunks.get() == nullptr);
+  assert(arena.element_count == 0);
+
+  // Frame 1: Build a UI that allocates across chunk boundaries (> 1024 elements)
+  UiBuilderChunk *first_chunk_ptr = nullptr;
+  UiBuilderChunk *second_chunk_ptr = nullptr;
+  {
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 800.0f, 600.0f, &arena);
+    assert(arena.chunks.get() != nullptr);
+    first_chunk_ptr = arena.chunks.get();
+
+    ui.BeginColumn();
+    // Add 1200 rows to cross the 1024 element chunk boundary
+    for (int i = 0; i < 1200; i++) {
+      ui.BeginRow();
+      ui.SetID("row_" + std::to_string(i));
+      ui.SetDims(ui.DimPx(100.0f), ui.DimPx(20.0f));
+      ui.End();
+    }
+    ui.End();
+    ui.End();
+
+    assert(arena.element_count > 1200);
+    assert(arena.chunks->next.get() != nullptr);
+    second_chunk_ptr = arena.chunks->next.get();
+
+    UiBuilderResult res = ui.Leak();
+    assert(res.element_count == arena.element_count);
+    assert(res.root != nullptr);
+    assert(res.root->child_count > 0);
+  }
+
+  // Chunks remain allocated after Frame 1 completes and ui/res leave scope
+  assert(arena.chunks.get() == first_chunk_ptr);
+  assert(arena.chunks->next.get() == second_chunk_ptr);
+
+  // Frame 2: Re-run with arena - should reuse the existing chunks with 0 new chunk allocations
+  {
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 800.0f, 600.0f, &arena);
+    assert(arena.element_count == 1); // just root
+    assert(arena.chunks.get() == first_chunk_ptr);
+    assert(arena.chunks->next.get() == second_chunk_ptr);
+
+    ui.BeginColumn();
+    for (int i = 0; i < 500; i++) {
+      ui.BeginRow();
+      ui.SetID("row_" + std::to_string(i));
+      ui.End();
+    }
+    ui.End();
+    ui.End();
+
+    UiBuilderResult res = ui.Leak();
+    assert(res.element_count > 500 && res.element_count < 1000);
+    // Chunk pointers must be identical (reused from Frame 1)
+    assert(arena.chunks.get() == first_chunk_ptr);
+    assert(arena.chunks->next.get() == second_chunk_ptr);
+  }
+
+  // Frame 3: Standalone UiBuilder (arena == nullptr) should work with owned_arena
+  {
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 400.0f, 300.0f);
+    ui.BeginRow();
+    ui.SetID("standalone");
+    ui.End();
+    ui.End();
+    UiBuilderResult res = ui.Leak();
+    assert(res.element_count > 0);
+    assert(res.root != nullptr);
+  }
+
+  // Test manual arena destroy
+  arena.Destroy();
+  assert(arena.chunks.get() == nullptr);
+  assert(arena.element_count == 0);
+}
+REGISTER_TEST(test_ui_arena_frame_recycling);
+
+
