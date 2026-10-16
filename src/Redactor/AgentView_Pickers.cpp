@@ -518,8 +518,10 @@ bool AgentView::HandlePick(RedactorWindow &window, AcpClient &agent, const std::
   } else if (picker == PICKER_ERRORS) {
     if ((size_t)picked == this->error_log.size()) this->error_log.clear();
     else this->open_picker = PICKER_ERRORS; // a line: nothing to do, keep the list open
-  } else if (picker != PICKER_USAGE && picker != PICKER_CONTEXT) {
-    agent.SetConfigOption(picker, agent.config_options[picker].options[picked].value);
+  } else if (picker >= 0 && (size_t)picker < agent.config_options.size()) {
+    // The agent may have changed its options since the frame that drew this list: ignore a stale pick.
+    const AcpConfigOption &option = agent.config_options[picker];
+    if ((size_t)picked < option.options.size()) agent.SetConfigOption(picker, option.options[picked].value);
   }
   return false;
 }
