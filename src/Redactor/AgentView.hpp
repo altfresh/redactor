@@ -129,6 +129,28 @@ struct AgentView
   static constexpr size_t SESSIONS_PAGE = 30;
   size_t sessions_shown = SESSIONS_PAGE;
   int open_picker = PICKER_NONE;
+  // The open picker has the keyboard (nothing behind the panel gets keys):
+  // Up/Down and Tab/Shift+Tab move picker_highlight, Enter picks that row (on
+  // the next frame, which knows the rows), Escape goes back a level
+  // (PickerParent). The highlight starts on the current row; it's drawn only
+  // once a key has moved it, so the mouse sees the list as before.
+  int picker_highlight = 0;
+  int highlight_for = PICKER_NONE; // the picker picker_highlight is a row of
+  bool highlight_shown = false;
+  bool highlight_scroll = false;   // moved by a key: scroll it into view
+  bool pick_highlighted = false;   // Enter was pressed
+  size_t picker_row_count = 0;     // rows drawn last frame
+  U64 picker_box_hash = 0;         // a press outside it closes the picker
+  static int PickerParent(int picker);
+  // The panel is on screen with a picker open / with a picker or the
+  // focused Find bar, which then take every key.
+  bool PickerShown(const RedactorWindow &window) const;
+  bool OwnsKeyboard(const RedactorWindow &window) const;
+  // Before the shortcuts: the keys that move through, pick from and close the
+  // open picker, and Escape for the Find bar. True if used.
+  bool HandlePickerKey(RedactorWindow &window, SDL_Event &event);
+  // A press outside the open picker closes it, and goes no further. True if so.
+  bool PressOutsidePicker(RedactorWindow &window, F32 x, F32 y);
 
   // Set when the user sends a prompt: scroll down to it even if they had
   // scrolled up. Otherwise the transcript follows new output only while it's

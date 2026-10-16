@@ -537,6 +537,90 @@ bool AgentView::HandlePick(RedactorWindow &window, AcpClient &agent, const std::
   return false;
 }
 
+// Escape's way back: the rule editor to its list, a picker More opened to More.
+int AgentView::PickerParent(int picker)
+{
+  switch (picker) {
+  case PICKER_RULE_EDIT: return PICKER_RULES;
+  case PICKER_RULES:
+  case PICKER_TEMPLATES:
+  case PICKER_CONTEXT:
+  case PICKER_CONFIG: return PICKER_MORE;
+  default: return PICKER_NONE;
+  }
+}
+
+static bool _AgentPanelShown(const RedactorWindow &window)
+{
+  if (window.app->agent_only) return true;
+  return window.layout.show_sidebar && window.layout.show_sidebar_panel && window.sidebar_view == SidebarViewKind::AGENT;
+}
+
+bool AgentView::PickerShown(const RedactorWindow &window) const
+{
+  return this->open_picker != PICKER_NONE && _AgentPanelShown(window);
+}
+
+bool AgentView::OwnsKeyboard(const RedactorWindow &window) const
+{
+  return _AgentPanelShown(window) && (this->open_picker != PICKER_NONE || (this->find_open && this->find_input.focused));
+}
+
+bool AgentView::HandlePickerKey(RedactorWindow &window, SDL_Event &event)
+{
+  if (event.type != SDL_EVENT_KEY_DOWN || !this->OwnsKeyboard(window)) return false;
+  // Shortcuts (Ctrl+S, Ctrl+Shift+P...) still work; HandleEvent keeps the
+  // rest of the keys from the editor.
+  if (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return false;
+  SDL_Keycode key = event.key.key;
+  if (this->open_picker == PICKER_NONE) {
+    // The Find bar: Escape closes it, as its button does.
+    if (key != SDLK_ESCAPE) return false;
+    this->find_open = false;
+    this->find_input = TextInput{};
+    this->prompt_input.focused = true;
+    return true;
+  }
+  int count = (int)this->picker_row_count;
+  int step = 0;
+  bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
+  switch (key) {
+  case SDLK_ESCAPE:
+    this->open_picker = PickerParent(this->open_picker);
+    return true;
+  case SDLK_RETURN:
+  case SDLK_KP_ENTER:
+    this->pick_highlighted = true; // DrawPicker picks it, as a click
+    return true;
+  case SDLK_UP: step = -1; break;
+  case SDLK_DOWN: step = 1; break;
+  case SDLK_TAB: step = shift ? -1 : 1; break;
+  case SDLK_HOME:
+  case SDLK_END: break;
+  default:
+    return false;
+  }
+  if (count > 0) {
+    if (key == SDLK_HOME) this->picker_highlight = 0;
+    else if (key == SDLK_END) this->picker_highlight = count - 1;
+    else this->picker_highlight = (this->picker_highlight + step + count) % count;
+    this->highlight_shown = true;
+    this->highlight_scroll = true;
+  }
+  return true;
+}
+
+bool AgentView::PressOutsidePicker(RedactorWindow &window, F32 x, F32 y)
+{
+  if (!this->PickerShown(window)) return false;
+  if (const FocusElement *box = window.focus.Get(this->picker_box_hash)) {
+    SDL_FPoint at = {x, y};
+    if (SDL_PointInRectFloat(&at, &box->rect)) return false;
+  }
+  this->open_picker = PICKER_NONE;
+  return true;
+}
+
 // The open picker's box of rows, and what a click on one does.
 // True when the agent was replaced (the caller stops drawing it this frame).
 bool AgentView::DrawPicker(RedactorWindow &window, UiBuilder &ui, AcpClient &agent,
@@ -547,33 +631,56 @@ bool AgentView::DrawPicker(RedactorWindow &window, UiBuilder &ui, AcpClient &age
   std::vector<std::string> picker_names;
   int picker_current = -1;
   this->PickerRows(app, ui, agent, choices, more_entries, width, picker_names, picker_current);
+  // Another picker (or this one opened again): the highlight starts on its current row.
+  if (picker_names.empty() || this->highlight_for != this->open_picker) {
+    this->highlight_for = picker_names.empty() ? PICKER_NONE : this->open_picker;
+    this->picker_highlight = Math::Max(picker_current, 0);
+    this->highlight_shown = false;
+    if (picker_names.empty()) this->pick_highlighted = false;
+  }
+  this->picker_row_count = picker_names.size();
   if (!picker_names.empty()) {
+    this->picker_highlight = Math::Min(this->picker_highlight, (int)picker_names.size() - 1);
     int picked = -1;
+    if (std::exchange(this->pick_highlighted, false)) picked = this->picker_highlight;
     ui.InsertGap(0, 4);
     // A fixed-height box around a proportional scroll column: layout clamps a
     // fixed-height element's content to its height, so it couldn't scroll.
     ui.BeginColumn();
+      ui.SetID("agent_picker_box");
+      this->picker_box_hash = ui.current->hash;
+      ui.SetInteractive(false);
       ui.SetDims(ui.DimProp(1), ui.DimPx(Math::Min(240.0f, 32.0f * picker_names.size() + 8)));
       ui.SetColor(AGENT_CARD_BG);
       ui.SetBorder(AGENT_BORDER);
       ui.SetPadding(2, 2);
     ui.BeginColumn();
       ui.SetID("agent_picker");
+      FocusElement *list = window.focus.Get(ui.current->hash);
       ui.SetDims(ui.DimProp(1), ui.DimProp(1));
       ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
       ui.SetInteractive(false);
+      F32 row_h = 0; // last frame's; the rows are one line each
       for (size_t i = 0; i < picker_names.size(); i++) {
         ui.BeginRow();
           ui.SetID(TempStringBuf::Fmt("agent_pick_%zu", i).data);
+          if (const FocusElement *row = window.focus.Get(ui.current->hash)) row_h = Math::Max(row_h, row->rect.h);
           ui.SetDims(ui.DimProp(1), ui.DimAuto());
           ui.SetPointerCursor();
           ui.SetPadding(6, 2);
           bool current = (int)i == picker_current;
-          if (ui.IsHovered() || current) ui.SetColor(AGENT_HOVER);
+          bool highlighted = this->highlight_shown ? (int)i == this->picker_highlight : current;
+          if (ui.IsHovered() || highlighted) ui.SetColor(AGENT_HOVER);
           if (ui.IsClicked()) picked = (int)i;
           ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", picker_names[i], width - 16),
                        current ? AGENT_LINK : AGENT_TEXT);
         ui.End();
+      }
+      // A key moved the highlight: scroll the list to show it.
+      if (std::exchange(this->highlight_scroll, false) && list && row_h > 0) {
+        F32 top = this->picker_highlight * row_h, bottom = top + row_h;
+        if (-list->scroll.y > top) list->scroll.y = -top;
+        else if (-list->scroll.y + list->rect.h < bottom) list->scroll.y = -(bottom - list->rect.h);
       }
     ui.End();
     ui.End();

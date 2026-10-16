@@ -29,6 +29,15 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     return SDL_APP_CONTINUE;
   }
 
+  // A press outside the Agent panel's open picker only closes it: it doesn't
+  // also move the editor's cursor or press a button. Not under the popups and
+  // menus drawn over the panel, which keep their clicks.
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !this->IsPopupOpen() && !this->action_menu.open &&
+      !this->file_switcher.open && !this->symbol_picker.open && !this->color_picker.open && !this->context_menu.open &&
+      AgentPressOutsidePicker(*this, event.button.x, event.button.y)) {
+    return SDL_APP_CONTINUE;
+  }
+
   // Without a file watcher, coming back to the window is when files changed
   // elsewhere (a terminal, another program) show up in the tree.
   if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !this->file_watcher.Available()) {
@@ -674,6 +683,10 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (HandleLspRenameEvent(event)) return SDL_APP_CONTINUE;
 
   if (HandleLspCodeActionsEvent(event)) return SDL_APP_CONTINUE;
+
+  // The Agent panel's open picker: Escape, Enter, Tab and the arrows are its
+  // (it keeps the other keys from the editor in AgentHandleEvent).
+  if (AgentHandlePickerKey(*this, event)) return SDL_APP_CONTINUE;
 
   // Shortcuts: after the popups and modal inputs above (which keep the keys
   // they use, like Escape and Enter), before the editor and the text fields
