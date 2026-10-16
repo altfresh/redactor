@@ -292,7 +292,7 @@ void FlushOpenFileQueue(RedactorWindow &window)
   while (window.open_file_que.Peek(msg)) {
     std::string_view fname((char*)msg.data(), msg.size());
     if (FS::IsDir(std::string(fname))) {
-      Doctor::LogInfo("Root dir: %s\n", fname.data());
+      Doctor::LogInfo("Root dir: %.*s\n", (int)fname.size(), fname.data());
       window.file_tree = FileTree(std::string(fname), window.app->config.editor.file_exclude);
       WatchFileTree(window);
       window.app->crash_recovery.Init(std::string(fname));
