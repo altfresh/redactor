@@ -472,16 +472,6 @@ void AgentView::DrawTranscript(RedactorWindow &window, UiBuilder &ui, AcpClient 
     if (rewind_to != (size_t)-1) agent.Rewind(rewind_to);
     if (!retry_text.empty() && agent.SendPrompt(retry_text)) this->follow = true;
 
-    if (!agent.queued_prompt.empty()) {
-      ui.InsertGap(0, 8);
-      ui.BeginColumn();
-        ui.SetDims(ui.DimProp(1), ui.DimAuto());
-        ui.SetPadding(8, 6);
-        ui.SetColor(AGENT_USER_BG);
-        _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-101, agent.queued_prompt, width - 16), AGENT_DIM);
-      ui.End();
-    }
-
     for (size_t i = 0; i < agent.permissions.size(); i++) {
       ui.InsertGap(0, 8);
       size_t before = agent.permissions.size();

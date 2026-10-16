@@ -260,13 +260,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     this->ReapplyChosenModel();
     this->state = AcpState::READY;
     this->revision++;
-    if (!this->queued_prompt.empty()) {
-      std::string text = std::move(this->queued_prompt);
-      std::vector<AcpAttachment> attachments = std::move(this->queued_attachments);
-      this->queued_prompt.clear();
-      this->queued_attachments.clear();
-      this->StartPrompt(text, attachments);
-    }
+    this->SendQueuedPrompt();
   } else if (msg.method == "session/list") {
     this->sessions_loading = false;
     if (msg.error) {
@@ -296,13 +290,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     this->before_load = {};
     this->state = AcpState::READY;
     this->revision++;
-    if (!this->queued_prompt.empty()) {
-      std::string text = std::move(this->queued_prompt);
-      std::vector<AcpAttachment> attachments = std::move(this->queued_attachments);
-      this->queued_prompt.clear();
-      this->queued_attachments.clear();
-      this->StartPrompt(text, attachments);
-    }
+    this->SendQueuedPrompt();
   } else if (msg.method == "session/prompt") {
     if (this->state == AcpState::PROMPTING) {
       this->state = AcpState::READY;
@@ -312,6 +300,7 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
     this->ApplyEditOverrides("");
     if (msg.error) {
       this->AddError("Error: " + _ErrorMessage(msg.error));
+      this->SendQueuedPrompt();
       return;
     }
     if (cJSON *used = cJSON_GetObjectItemCaseSensitive(msg.params, "usage")) {
@@ -333,6 +322,8 @@ auto AcpClient::HandleResponse(JsonRpcMsg &msg) -> void
       this->AddNotice("The agent refused to continue.");
     }
     this->revision++;
+    // Stop dropped what was queued before it, so this was sent after.
+    this->SendQueuedPrompt();
   } else if (msg.method == "session/set_config_option" || msg.method == "session/set_model" ||
              msg.method == "session/set_mode") {
     // Each change was shown right away; put back the old value if refused.
@@ -740,9 +731,16 @@ auto AcpClient::SendPrompt(const std::string &text, std::vector<AcpAttachment> a
   case AcpState::STARTING:
   case AcpState::CREATING_SESSION:
   case AcpState::LOADING:
-    if (!this->queued_prompt.empty()) return false;
-    this->queued_prompt = text;
-    this->queued_attachments = std::move(attachments);
+  case AcpState::PROMPTING:
+    if (this->queued_prompt.empty()) {
+      this->queued_prompt = text;
+    } else {
+      // A command is the whole prompt ("/compact" plus text is its input).
+      if (text[0] == '/' || this->queued_prompt[0] == '/') return false;
+      this->queued_prompt += "\n\n" + text;
+    }
+    this->queued_attachments.insert(this->queued_attachments.end(), std::make_move_iterator(attachments.begin()),
+                                    std::make_move_iterator(attachments.end()));
     this->revision++;
     return true;
   case AcpState::READY:
@@ -830,12 +828,27 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
   this->revision++;
 }
 
+auto AcpClient::SendQueuedPrompt() -> void
+{
+  if (this->state != AcpState::READY || this->queued_prompt.empty()) return;
+  std::string text = std::move(this->queued_prompt);
+  std::vector<AcpAttachment> attachments = std::move(this->queued_attachments);
+  this->queued_prompt.clear();
+  this->queued_attachments.clear();
+  this->StartPrompt(text, attachments);
+}
+
+auto AcpClient::DropQueuedPrompt() -> void
+{
+  if (this->queued_prompt.empty() && this->queued_attachments.empty()) return;
+  this->queued_prompt.clear();
+  this->queued_attachments.clear();
+  this->revision++;
+}
+
 auto AcpClient::Cancel() -> void
 {
-  if (!this->queued_prompt.empty()) {
-    this->queued_prompt.clear();
-    this->revision++;
-  }
+  this->DropQueuedPrompt();
   if (this->state != AcpState::PROMPTING) return;
 
   while (!this->permissions.empty()) {

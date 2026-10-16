@@ -258,8 +258,10 @@ void test_acp_client_session()
   _AcpFeed(client, R"({"jsonrpc":"2.0","id":12,"method":"session/request_permission",
     "params":{"sessionId":"ses_1","toolCall":{"toolCallId":"t3"},
     "options":[{"optionId":"once","name":"Allow once","kind":"allow_once"}]}})");
-  assert(!client.SendPrompt("Again")); // one turn at a time
-  client.Cancel();
+  assert(client.SendPrompt("Again")); // waits for the turn
+  assert(client.queued_prompt == "Again");
+  client.Cancel(); // and goes with it
+  assert(client.queued_prompt.empty());
   sent = _AcpDrainSent(client);
   assert(sent.size() == 2);
   assert(_AcpStr(cJSON_GetObjectItemCaseSensitive(_AcpResult(sent[0]), "outcome"), "outcome") == "cancelled");
@@ -947,6 +949,95 @@ void test_acp_client_usage()
   assert(client.usage.input_tokens == 200 && client.usage.context_used == 48200);
 }
 
+// The id of the one session/prompt among `sent`, or -1.
+static int _AcpPromptId(const std::vector<cJSON *> &sent)
+{
+  int id = -1;
+  for (cJSON *msg : sent) {
+    if (_AcpMethod(msg) != "session/prompt") continue;
+    assert(id == -1);
+    id = cJSON_GetObjectItemCaseSensitive(msg, "id")->valueint;
+  }
+  return id;
+}
+
+static std::string _AcpPromptText(cJSON *msg)
+{
+  return _AcpStr(cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(_AcpParams(msg), "prompt"), 0), "text");
+}
+
+void test_acp_prompt_queued_during_turn()
+{
+  AcpClient client({}, "/work");
+  auto sent = _AcpDrainSent(client);
+  _AcpFree(sent);
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  _AcpFree(sent = _AcpDrainSent(client));
+  _AcpFeed(client, R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}})");
+
+  // 1. A prompt sent mid-turn waits, attachments and all; it isn't sent yet.
+  assert(client.SendPrompt("first"));
+  sent = _AcpDrainSent(client);
+  int first_id = _AcpPromptId(sent);
+  _AcpFree(sent);
+  AcpAttachment file{"/work/a.txt", 0, 0, "a\n"};
+  assert(client.SendPrompt("second", {file}));
+  assert(client.state == AcpState::PROMPTING);
+  assert(client.queued_prompt == "second");
+  assert(client.queued_attachments.size() == 1);
+  assert(_AcpDrainSent(client).empty());
+  size_t users = 0;
+  for (const AcpEntry &entry : client.entries) users += entry.kind == AcpEntryKind::USER;
+  assert(users == 1); // not in the transcript until it goes
+
+  // 2. Another one joins it; a command isn't merged into it (or it into one).
+  assert(client.SendPrompt("and third"));
+  assert(client.queued_prompt == "second\n\nand third");
+  assert(!client.SendPrompt("/compact"));
+  assert(client.queued_prompt == "second\n\nand third");
+
+  // 3. The turn ends: it's sent, once, as the next turn.
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(first_id) + R"(,"result":{"stopReason":"end_turn"}})");
+  assert(client.queued_prompt.empty() && client.queued_attachments.empty());
+  assert(client.state == AcpState::PROMPTING);
+  sent = _AcpDrainSent(client);
+  assert(sent.size() == 1 && _AcpMethod(sent[0]) == "session/prompt");
+  assert(_AcpPromptText(sent[0]) == "second\n\nand third");
+  assert(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(_AcpParams(sent[0]), "prompt")) == 2); // the file
+  int second_id = _AcpPromptId(sent);
+  _AcpFree(sent);
+  assert(client.entries.back().kind == AcpEntryKind::USER && client.entries.back().prompt == "second\n\nand third");
+
+  // 4. After a failed turn it still goes.
+  assert(client.SendPrompt("after the error"));
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(second_id) + R"(,"error":{"code":-32000,"message":"Overloaded"}})");
+  sent = _AcpDrainSent(client);
+  assert(sent.size() == 1 && _AcpPromptText(sent[0]) == "after the error");
+  int third_id = _AcpPromptId(sent);
+  _AcpFree(sent);
+
+  // 5. Stop drops what was queued before it: nothing goes after the cancelled turn.
+  assert(client.SendPrompt("never sent", {file}));
+  client.Cancel();
+  assert(client.queued_prompt.empty() && client.queued_attachments.empty());
+  sent = _AcpDrainSent(client);
+  assert(sent.size() == 1 && _AcpMethod(sent[0]) == "session/cancel");
+  _AcpFree(sent);
+  // But one queued after Stop, while the agent winds down, is sent when it has.
+  assert(client.state == AcpState::PROMPTING);
+  assert(client.SendPrompt("after stop"));
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(third_id) + R"(,"result":{"stopReason":"cancelled"}})");
+  sent = _AcpDrainSent(client);
+  assert(sent.size() == 1 && _AcpPromptText(sent[0]) == "after stop");
+  int fourth_id = _AcpPromptId(sent);
+  _AcpFree(sent);
+
+  // 6. Nothing queued: the turn just ends.
+  _AcpFeed(client, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(fourth_id) + R"(,"result":{"stopReason":"end_turn"}})");
+  assert(client.state == AcpState::READY);
+  assert(_AcpDrainSent(client).empty());
+}
+
 void test_acp_unfinished_tool_calls()
 {
   AcpClient client({}, "/work");
@@ -1148,5 +1239,6 @@ REGISTER_TEST(test_acp_client_rewind);
 REGISTER_TEST(test_acp_client_permission_rules);
 REGISTER_TEST(test_acp_client_older_modes_api);
 REGISTER_TEST(test_acp_unfinished_tool_calls);
+REGISTER_TEST(test_acp_prompt_queued_during_turn);
 REGISTER_TEST(test_acp_client_chosen_model_reapplied);
 
