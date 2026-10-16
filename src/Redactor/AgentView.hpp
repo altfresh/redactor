@@ -158,6 +158,32 @@ struct AgentView
   const AcpClient *cache_owner = nullptr;
 
   void Draw(RedactorWindow &window, UiBuilder &ui);
+  // The pieces Draw is made of, top to bottom (AgentView_Pickers.cpp,
+  // AgentView_Transcript.cpp, AgentView_Prompt.cpp). Those returning bool say
+  // the agent was replaced: Draw stops there and draws the new one next frame.
+  struct MoreEntry
+  {
+    const char *label;
+    int picker;
+  };
+  std::vector<MoreEntry> MoreEntries(const AcpClient &agent) const;
+  bool DrawHeader(UiBuilder &ui, AcpClient &agent, const std::vector<MoreEntry> &more_entries, F32 width); // true: "New"
+  bool DrawPicker(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, const std::vector<MoreEntry> &more_entries, F32 width);
+  void PickerRows(RedactorApp &app, UiBuilder &ui, const AcpClient &agent, const std::vector<AgentChoice> &choices,
+                  const std::vector<MoreEntry> &more_entries, F32 width, std::vector<std::string> &picker_names, int &picker_current);
+  bool HandlePick(RedactorWindow &window, AcpClient &agent, const std::vector<AgentChoice> &choices,
+                  const std::vector<MoreEntry> &more_entries, int picked, int picker_current);
+  std::string DrawFindBar(UiBuilder &ui, const AcpClient &agent); // the lowercased filter
+  void DrawRecoveryNote(UiBuilder &ui, F32 width);
+  void DrawTranscript(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, const std::string &needle, F32 width);
+  void DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
+  void DrawRunning(UiBuilder &ui, AcpClient &agent, F32 width);
+  void DrawPlan(UiBuilder &ui, AcpClient &agent, F32 width);
+  void DrawUsageLine(UiBuilder &ui, AcpClient &agent);
+  bool DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
+  void DrawCompletionPopups(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
+  void DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
+  void DrawPromptRow(RedactorWindow &window, UiBuilder &ui);
   // Sends the prompt box's text. Returns false when it couldn't be sent.
   bool Submit(RedactorWindow &window);
   // Keys and text for the prompt while it has focus. True if used.
