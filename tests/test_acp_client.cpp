@@ -1086,6 +1086,24 @@ void test_acp_client_chosen_model_reapplied()
   assert(_AcpStr(_AcpParams(sent[0]), "configId") == "model");
   assert(_AcpStr(_AcpParams(sent[0]), "value") == "haiku");
   _AcpFree(sent);
+
+  // Other picks (mode here) that the user made in an earlier session are re-applied to a new one.
+  AcpClient client3({}, "/work");
+  client3.wanted_options["mode"] = "plan";
+  sent = _AcpDrainSent(client3);
+  _AcpFree(sent);
+  _AcpFeed(client3, R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}})");
+  sent = _AcpDrainSent(client3);
+  new_id = cJSON_GetObjectItemCaseSensitive(sent[0], "id")->valueint;
+  _AcpFree(sent);
+  _AcpFeed(client3, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(new_id) + R"(,"result":{"sessionId":"s5","configOptions":[
+    {"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"default",
+     "options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]}]}})");
+  sent = _AcpDrainSent(client3);
+  assert(sent.size() == 1 && _AcpMethod(sent[0]) == "session/set_config_option");
+  assert(_AcpStr(_AcpParams(sent[0]), "configId") == "mode");
+  assert(_AcpStr(_AcpParams(sent[0]), "value") == "plan");
+  _AcpFree(sent);
 }
 
 REGISTER_TEST(test_acp_client_stderr);

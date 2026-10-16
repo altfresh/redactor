@@ -57,6 +57,8 @@ struct RedactorApp
   // The agent last chosen (AgentChoice::name): new sessions start with it.
   // The sessions themselves live on each window (agent_views).
   std::string agent_choice;
+  // Config picks (model, mode, effort) by "agent/option id": a new session of that agent starts with them.
+  std::map<std::string, std::string> agent_option_prefs;
   LlmService llm_service;
   DapService dap;
   HighlightScopes hl;
