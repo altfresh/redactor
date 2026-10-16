@@ -836,6 +836,27 @@ static constexpr size_t MAX_MENTION_FILES = 20000;
 
 // The project's files, relative to `root`: the file tree's when it shows that
 // folder, else a scan of it that skips the editor's excluded folders.
+// A folder the mention list leaves out: a hidden one (.redactor holds the
+// app's own databases) or one of the editor's excluded names.
+static bool _AgentMentionSkipsDir(std::string_view name, const std::vector<std::string> &exclude)
+{
+  return (!name.empty() && name[0] == '.') || std::find(exclude.begin(), exclude.end(), name) != exclude.end();
+}
+
+// Whether a file's relative path (with '/') is left out: it sits under a
+// folder the list skips, or it is the app's own crash-recovery database
+// (.redactor_history.db next to the project's files).
+static bool _AgentMentionSkipped(std::string_view rel_path, const std::vector<std::string> &exclude)
+{
+  size_t name_start = rel_path.rfind('/');
+  name_start = name_start == std::string_view::npos ? 0 : name_start + 1;
+  if (rel_path.substr(name_start).starts_with(".redactor")) return true;
+  for (size_t start = 0, slash; (slash = rel_path.find('/', start)) != std::string_view::npos; start = slash + 1) {
+    if (_AgentMentionSkipsDir(rel_path.substr(start, slash - start), exclude)) return true;
+  }
+  return false;
+}
+
 static std::vector<std::string> _AgentProjectFiles(RedactorWindow &window, const std::string &root)
 {
   std::vector<std::string> files;
@@ -843,24 +864,25 @@ static std::vector<std::string> _AgentProjectFiles(RedactorWindow &window, const
   auto relative = [&](const std::filesystem::path &path) {
     return std::filesystem::relative(path, root, ec).generic_string();
   };
+  const auto &exclude = window.app->config.editor.file_exclude;
   if (window.file_tree.has_value() && window.file_tree->GetRoot() &&
       std::filesystem::equivalent(window.file_tree->GetRoot()->path, root, ec)) {
     for (const auto &node : window.file_tree->nodes) {
-      if (!node.is_directory && !node.is_ignored) files.push_back(relative(node.path));
+      if (node.is_directory || node.is_ignored) continue;
+      std::string rel = relative(node.path);
+      if (!_AgentMentionSkipped(rel, exclude)) files.push_back(std::move(rel));
     }
     return files;
   }
-  const auto &exclude = window.app->config.editor.file_exclude;
   std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, ec);
   for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
     std::string name = it->path().filename().string();
     if (it->is_directory(ec)) {
-      if (std::find(exclude.begin(), exclude.end(), name) != exclude.end() || (!name.empty() && name[0] == '.')) {
-        it.disable_recursion_pending();
-      }
+      if (_AgentMentionSkipsDir(name, exclude)) it.disable_recursion_pending();
       continue;
     }
-    files.push_back(relative(it->path()));
+    std::string rel = relative(it->path());
+    if (!_AgentMentionSkipped(rel, exclude)) files.push_back(std::move(rel));
     if (files.size() >= MAX_MENTION_FILES) break;
   }
   return files;
