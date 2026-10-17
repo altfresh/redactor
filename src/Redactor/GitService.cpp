@@ -79,7 +79,17 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
   if (out && pipe2(pipe_fds, O_CLOEXEC) != 0) return false;
 #endif
 
-  setenv("GIT_TERMINAL_PROMPT", "0", 1);
+  // The child gets its own copy of the environment. setenv would rewrite the
+  // process's `environ` while git jobs on other threads are reading it to spawn.
+  std::vector<std::string> env_strings;
+  for (char **e = environ; *e; e++) {
+    if (std::string_view(*e).starts_with("GIT_TERMINAL_PROMPT=")) continue;
+    env_strings.emplace_back(*e);
+  }
+  env_strings.push_back("GIT_TERMINAL_PROMPT=0");
+  std::vector<char *> envp;
+  for (std::string &s : env_strings) envp.push_back(s.data());
+  envp.push_back(nullptr);
 
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
@@ -99,7 +109,7 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
   }
 
   pid_t pid = -1;
-  int spawn_result = posix_spawnp(&pid, "git", &actions, nullptr, argv.data(), environ);
+  int spawn_result = posix_spawnp(&pid, "git", &actions, nullptr, argv.data(), envp.data());
   posix_spawn_file_actions_destroy(&actions);
 
   if (out) close(pipe_fds[1]);
@@ -558,13 +568,9 @@ auto GitService::RevertFile(std::string_view repo_root, std::string_view rel_pat
     ok = RunGitAction(repo_root, {"checkout", "--", std::string(rel_path)});
   }
   if (!ok) {
-    // Untracked file: clean it
+    // Untracked file: clean it. Git refuses paths outside the repo, so this can't
+    // touch another file; a failed revert just reports the error.
     ok = RunGitAction(repo_root, {"clean", "-f", "--", std::string(rel_path)});
-  }
-  if (!ok) {
-    std::error_code ec;
-    std::filesystem::path full = std::filesystem::path(repo_root) / rel_path;
-    ok = std::filesystem::remove(full, ec);
   }
   return ok;
 }

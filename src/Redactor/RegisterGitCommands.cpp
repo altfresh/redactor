@@ -63,10 +63,11 @@ void RegisterGitCommands(RedactorApp &app)
       if (!editor || !editor->file_target.is_file || editor->file_target.filename.empty() || editor->is_diff) {
         return false;
       }
-      std::string search_dir = GetProjectRoot(*ctx.window);
-      auto repo = GitService::DetectRepo(search_dir);
+      // The file's own repo first: the project may be a different one (or none),
+      // and a path relative to the wrong repo points outside it.
+      auto repo = GitService::DetectRepo(std::filesystem::path(editor->file_target.filename).parent_path().string());
       if (!repo.has_value()) {
-        repo = GitService::DetectRepo(std::filesystem::path(editor->file_target.filename).parent_path().string());
+        repo = GitService::DetectRepo(GetProjectRoot(*ctx.window));
       }
       if (repo.has_value()) {
         std::error_code ec;
