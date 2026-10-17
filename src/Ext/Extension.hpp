@@ -39,6 +39,15 @@ struct PluginCommand
   std::string script_entry = "";
 };
 
+struct PluginConfigItem
+{
+  std::string name;
+  std::string title;
+  std::string type = "string"; // "string", "boolean", "integer", "number"
+  std::string default_value;
+  std::string description;
+};
+
 struct PluginManifest
 {
   std::string name;
@@ -52,6 +61,7 @@ struct PluginManifest
   std::vector<std::string> permissions;
   std::vector<PluginCommand> commands;
   std::vector<PluginPanel> panels;
+  std::vector<PluginConfigItem> configuration;
 };
 
 struct Ext

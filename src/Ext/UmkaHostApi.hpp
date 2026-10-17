@@ -11,6 +11,7 @@ struct RedactorWindow;
 struct DeclarativeWidget;
 struct GithubHost;
 struct GitHost;
+struct LuaRunner;
 
 // Host API exposed to real Umka plugin scripts. Each Register* function
 // declares an external module (a set of body-less `fn name*(...)`
@@ -69,6 +70,22 @@ std::string StorageReadText(const std::string &plugin_name, bool has_permission,
 bool StorageWriteText(const std::string &plugin_name, bool has_permission, const std::string &key, const std::string &text, RedactorWindow *win);
 bool StorageDeleteKey(const std::string &plugin_name, bool has_permission, const std::string &key, RedactorWindow *win);
 std::vector<std::string> StorageListKeys(const std::string &plugin_name, bool has_permission, RedactorWindow *win);
+
+// "config.um": query and update extension settings declared in plugin.toml
+// [[configuration]]. Changes trigger the optional exported callback
+// `fn onConfigChanged*(key: str, value: str)`.
+bool RegisterConfigModule(UmkaRunner &runner);
+
+bool ConfigSet(const std::string &plugin_name, const std::string &key, const std::string &value, RedactorWindow *win);
+std::string ConfigGet(const std::string &plugin_name, const std::string &key, const std::string &default_val, RedactorWindow *win);
+bool ConfigHas(const std::string &plugin_name, const std::string &key, RedactorWindow *win);
+void SetManifestConfigDefault(const std::string &plugin_name, const std::string &key, const std::string &val);
+std::string GetManifestConfigDefault(const std::string &plugin_name, const std::string &key);
+void SetManifestConfigType(const std::string &plugin_name, const std::string &key, const std::string &type);
+std::string GetManifestConfigType(const std::string &plugin_name, const std::string &key);
+void ClearConfigCache();
+void RegisterUmkaRunner(const std::string &plugin_name, WeakRef<UmkaRunner> runner);
+void RegisterLuaRunner(const std::string &plugin_name, WeakRef<LuaRunner> runner);
 
 // "panel.um": the body of a sidebar panel the plugin declared in its manifest.
 // The panel's `render` function calls setRoot with a widget built through

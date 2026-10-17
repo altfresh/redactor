@@ -81,7 +81,8 @@ bool LuaRunner::RegisterHostModules()
          LuaHostApi::RegisterWorkspaceModule(*this) &&
          LuaHostApi::RegisterWindowModule(*this) &&
          LuaHostApi::RegisterDiagnosticsModule(*this) &&
-         LuaHostApi::RegisterStorageModule(*this);
+         LuaHostApi::RegisterStorageModule(*this) &&
+         LuaHostApi::RegisterConfigModule(*this);
 }
 
 bool LuaRunner::LoadScript(const std::string &file_name, const std::string &source)

@@ -87,6 +87,47 @@ std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_con
     }
   }
 
+  // Parse [[configuration]] and [[settings]]
+  for (const char *section : {"configuration", "settings"}) {
+    toml_array_t *configs = toml_table_array(toml, section);
+    if (!configs) continue;
+    int count = toml_array_len(configs);
+    for (int i = 0; i < count; i++) {
+      toml_table_t *cfg_tab = toml_array_table(configs, i);
+      if (!cfg_tab) continue;
+      std::optional<std::string> cfg_name = TomlString(cfg_tab, "name");
+      if (!cfg_name) cfg_name = TomlString(cfg_tab, "id");
+      if (!cfg_name) cfg_name = TomlString(cfg_tab, "key");
+      if (!cfg_name) continue;
+
+      PluginConfigItem item;
+      item.name = *cfg_name;
+      item.title = TomlString(cfg_tab, "title").value_or(item.name);
+      item.type = TomlString(cfg_tab, "type").value_or("string");
+      item.description = TomlString(cfg_tab, "description").value_or("");
+
+      if (auto s = TomlString(cfg_tab, "default")) {
+        item.default_value = *s;
+      } else {
+        toml_value_t b = toml_table_bool(cfg_tab, "default");
+        if (b.ok) {
+          item.default_value = b.u.b ? "true" : "false";
+        } else {
+          toml_value_t iv = toml_table_int(cfg_tab, "default");
+          if (iv.ok) {
+            item.default_value = std::to_string(iv.u.i);
+          } else {
+            toml_value_t dv = toml_table_double(cfg_tab, "default");
+            if (dv.ok) {
+              item.default_value = std::to_string(dv.u.d);
+            }
+          }
+        }
+      }
+      manifest.configuration.push_back(std::move(item));
+    }
+  }
+
   return manifest;
 }
 
@@ -269,6 +310,11 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
             UmkaHostApi::RegisterAllHostModules(*runner) &&
             runner->Compile()) {
           RegisterPanels(*manifest, runner);
+          UmkaHostApi::RegisterUmkaRunner(manifest->name, runner);
+          for (const auto &item : manifest->configuration) {
+            UmkaHostApi::SetManifestConfigDefault(manifest->name, item.name, item.default_value);
+            UmkaHostApi::SetManifestConfigType(manifest->name, item.name, item.type);
+          }
           for (const auto &cmd : manifest->commands) {
             std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
             std::string pname = manifest->name;
@@ -305,6 +351,11 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
             runner->RegisterHostModules() &&
             runner->LoadScript(manifest->main_script, *script_content)) {
           RegisterPanels(*manifest, runner);
+          UmkaHostApi::RegisterLuaRunner(manifest->name, runner);
+          for (const auto &item : manifest->configuration) {
+            UmkaHostApi::SetManifestConfigDefault(manifest->name, item.name, item.default_value);
+            UmkaHostApi::SetManifestConfigType(manifest->name, item.name, item.type);
+          }
           for (const auto &cmd : manifest->commands) {
             std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
             std::string pname = manifest->name;

@@ -64,6 +64,7 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 - `require("redactor.github")` (or `require("github")`)
 - `require("redactor.diagnostics")` (or `require("diagnostics")`)
 - `require("redactor.storage")` (or `require("storage")`)
+- `require("redactor.config")` (or `require("config")`)
 
 ---
 
@@ -650,7 +651,60 @@ return M
 
 ---
 
-## 13. Complete Example
+## 13. `redactor.config` API
+
+The configuration module manages per-workspace settings stored under `<project>/.redactor/plugins/<plugin>/config.toml`.
+Does not require special permissions. Manifest declarations in `[[configuration]]` or `[[settings]]` in `plugin.toml` define default values and expected types (`"string"`, `"boolean"`, `"integer"`, `"number"`).
+
+Resolution hierarchy for `get`:
+1. Workspace saved configuration (`config.toml`)
+2. Manifest default value
+3. Fallback parameter passed to `config.get(key, default)`
+4. `nil` if neither exists
+
+```lua
+local config = require("redactor.config") -- or require("config")
+```
+
+### Functions & Synonyms
+
+| Function | Synonyms | Description |
+| :--- | :--- | :--- |
+| `config.get(key, [default])` | - | Returns typed value (boolean, number, string) or `default` (or `nil` if absent). |
+| `config.set(key, value)` | - | Sets `key` to `value` (string, boolean, or number), persists to `config.toml`, and triggers `onConfigChanged`. |
+| `config.has(key)` | `config.has_key`, `config.hasKey` | Returns `true` if `key` is defined in persisted config or manifest defaults. |
+
+### `onConfigChanged` Callback
+
+A plugin can define `function onConfigChanged(key, value)` or return `onConfigChanged` in its exports table. It is called whenever any config key changes. Re-entrant calls to `config.set` from within `onConfigChanged` are automatically protected against recursion.
+
+### Example
+
+```lua
+local config = require("redactor.config")
+local commands = require("redactor.commands")
+
+local M = {}
+
+function onConfigChanged(key, value)
+  commands.notifyInfo("Config Changed", string.format("%s = %s", key, tostring(value)))
+end
+
+function M.applySettings()
+  local tab_size = config.get("editor.tabSize", 4)
+  local wrap_lines = config.get("editor.wordWrap", true)
+  commands.notifyInfo("Settings", string.format("Tab Size: %d, Wrap: %s", tab_size, tostring(wrap_lines)))
+
+  -- Update a setting
+  config.set("editor.tabSize", 2)
+end
+
+return M
+```
+
+---
+
+## 14. Complete Example
 
 ```lua
 local git = require("redactor.git")

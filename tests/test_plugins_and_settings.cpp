@@ -3621,3 +3621,325 @@ void test_lua_storage_module()
 }
 REGISTER_TEST(test_lua_storage_module);
 
+void test_plugin_config_manifest_parsing()
+{
+  std::string toml_data =
+    "[plugin]\n"
+    "name = \"config-test-plugin\"\n"
+    "version = \"1.0.0\"\n"
+    "description = \"Config test\"\n\n"
+    "[[configuration]]\n"
+    "name = \"editor.tabSize\"\n"
+    "title = \"Tab Size\"\n"
+    "type = \"integer\"\n"
+    "default = \"4\"\n"
+    "description = \"Number of spaces per indentation level\"\n\n"
+    "[[configuration]]\n"
+    "key = \"editor.wordWrap\"\n"
+    "title = \"Word Wrap\"\n"
+    "type = \"boolean\"\n"
+    "default = \"true\"\n"
+    "description = \"Wrap lines\"\n\n"
+    "[[settings]]\n"
+    "id = \"linter.executable\"\n"
+    "title = \"Linter Path\"\n"
+    "type = \"string\"\n"
+    "default = \"/usr/bin/linter\"\n"
+    "description = \"Path to linter\"\n\n"
+    "[[configuration]]\n"
+    "name = \"ui.scale\"\n"
+    "title = \"UI Scale\"\n"
+    "type = \"number\"\n"
+    "default = \"1.25\"\n"
+    "description = \"UI Scaling factor\"\n";
+
+  auto manifest = ExtHost::ParseManifest(toml_data);
+  assert(manifest.has_value());
+  assert(manifest->configuration.size() == 4);
+
+  assert(manifest->configuration[0].name == "editor.tabSize");
+  assert(manifest->configuration[0].title == "Tab Size");
+  assert(manifest->configuration[0].type == "integer");
+  assert(manifest->configuration[0].default_value == "4");
+  assert(manifest->configuration[0].description == "Number of spaces per indentation level");
+
+  assert(manifest->configuration[1].name == "editor.wordWrap");
+  assert(manifest->configuration[1].title == "Word Wrap");
+  assert(manifest->configuration[1].type == "boolean");
+  assert(manifest->configuration[1].default_value == "true");
+
+  assert(manifest->configuration[2].name == "ui.scale");
+  assert(manifest->configuration[2].title == "UI Scale");
+  assert(manifest->configuration[2].type == "number");
+  assert(manifest->configuration[2].default_value == "1.25");
+
+  assert(manifest->configuration[3].name == "linter.executable");
+  assert(manifest->configuration[3].title == "Linter Path");
+  assert(manifest->configuration[3].type == "string");
+  assert(manifest->configuration[3].default_value == "/usr/bin/linter");
+}
+REGISTER_TEST(test_plugin_config_manifest_parsing);
+
+void test_umka_config_module()
+{
+  std::filesystem::path temp_dir = std::filesystem::temp_directory_path() / "redactor_test_config_umka";
+  std::filesystem::remove_all(temp_dir);
+  std::filesystem::create_directories(temp_dir);
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  UmkaHostApi::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
+  UmkaHostApi::ClearConfigCache();
+
+  std::string plugin = "test_config_umka";
+  UmkaHostApi::SetManifestConfigDefault(plugin, "editor.tabSize", "4");
+  UmkaHostApi::SetManifestConfigType(plugin, "editor.tabSize", "integer");
+  UmkaHostApi::SetManifestConfigDefault(plugin, "editor.wordWrap", "true");
+  UmkaHostApi::SetManifestConfigType(plugin, "editor.wordWrap", "boolean");
+
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = plugin;
+  UmkaHostApi::SetActiveRunner(runner);
+  UmkaHostApi::RegisterUmkaRunner(plugin, runner);
+
+  std::string script = R"(
+import (
+  "config.um"
+  "report.um"
+)
+
+fn onConfigChanged*(key: str, value: str) {
+  report::reportStr("onConfigChanged:" + key + "=" + value)
+  // Test re-entrancy prevention: setting inside callback should not recurse
+  if key == "trigger_reentrant" {
+    config::set("reentrant_done", "1")
+  }
+}
+
+fn runTests*() {
+  // 1. Initial / manifest defaults
+  report::reportBool(config::has("editor.tabSize"))
+  report::reportStr(config::get("editor.tabSize", "2"))
+  report::reportBool(config::has("editor.wordWrap"))
+  report::reportBool(config::getBool("editor.wordWrap", false))
+
+  // 2. Missing key fallbacks
+  report::reportBool(config::has("missing.key"))
+  report::reportStr(config::get("missing.key", "fallback"))
+  report::reportBool(config::getBool("missing.flag", true))
+
+  // 3. Set and get
+  report::reportBool(config::set("custom.option", "custom_val"))
+  report::reportBool(config::has("custom.option"))
+  report::reportStr(config::get("custom.option", ""))
+
+  report::reportBool(config::setBool("editor.wordWrap", false))
+  report::reportBool(config::getBool("editor.wordWrap", true))
+
+  // 4. Invalid key validation
+  report::reportBool(config::set("../bad", "val"))
+  report::reportBool(config::set("bad key", "val"))
+  report::reportBool(config::set("", "val"))
+
+  // 5. Trigger re-entrancy test
+  report::reportBool(config::set("trigger_reentrant", "yes"))
+}
+)";
+
+  assert(runner->Init("main.um", script));
+  assert(UmkaHostApi::RegisterConfigModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  g_test_log.clear();
+  assert(runner->CallEntry("runTests"));
+
+  std::vector<std::string> expected = {
+    // 1. Manifest defaults
+    "true",
+    "4",
+    "true",
+    "true",
+    // 2. Missing
+    "false",
+    "fallback",
+    "true",
+    // 3. Set and get
+    "onConfigChanged:custom.option=custom_val",
+    "true",
+    "true",
+    "custom_val",
+    "onConfigChanged:editor.wordWrap=false",
+    "true",
+    "false",
+    // 4. Invalid keys
+    "false",
+    "false",
+    "false",
+    // 5. Re-entrant
+    "onConfigChanged:trigger_reentrant=yes",
+    "true"
+  };
+
+  assert(g_test_log.size() == expected.size());
+  for (size_t i = 0; i < expected.size(); ++i) {
+    assert(g_test_log[i] == expected[i]);
+  }
+
+  // Persistence check: config.toml exists on disk
+  std::filesystem::path cfg_file = temp_dir / ".redactor" / "plugins" / plugin / "config.toml";
+  assert(std::filesystem::exists(cfg_file));
+  auto file_content = FS::ReadRawFileString(cfg_file.string());
+  assert(file_content.has_value());
+  assert(file_content->find("custom.option = \"custom_val\"") != std::string::npos);
+  assert(file_content->find("editor.wordWrap = \"false\"") != std::string::npos);
+  assert(file_content->find("reentrant_done = \"1\"") != std::string::npos);
+
+  // Clear memory cache and ensure values reload from disk
+  UmkaHostApi::ClearConfigCache();
+  assert(UmkaHostApi::ConfigGet(plugin, "custom.option", "", fake_win) == "custom_val");
+  assert(UmkaHostApi::ConfigGet(plugin, "editor.wordWrap", "", fake_win) == "false");
+  assert(UmkaHostApi::ConfigGet(plugin, "reentrant_done", "", fake_win) == "1");
+
+  // Cleanup
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  UmkaHostApi::SetProjectRootFn({});
+  std::filesystem::remove_all(temp_dir);
+}
+REGISTER_TEST(test_umka_config_module);
+
+void test_lua_config_module()
+{
+  std::filesystem::path temp_dir = std::filesystem::temp_directory_path() / "redactor_test_config_lua";
+  std::filesystem::remove_all(temp_dir);
+  std::filesystem::create_directories(temp_dir);
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  UmkaHostApi::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
+  UmkaHostApi::ClearConfigCache();
+
+  std::string plugin = "lua_config_plugin";
+  UmkaHostApi::SetManifestConfigDefault(plugin, "enable_lint", "true");
+  UmkaHostApi::SetManifestConfigType(plugin, "enable_lint", "boolean");
+  UmkaHostApi::SetManifestConfigDefault(plugin, "max_lines", "500");
+  UmkaHostApi::SetManifestConfigType(plugin, "max_lines", "integer");
+  UmkaHostApi::SetManifestConfigDefault(plugin, "ratio", "3.14");
+  UmkaHostApi::SetManifestConfigType(plugin, "ratio", "number");
+
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init(plugin));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+
+  std::string script = R"(
+    local c1 = require("redactor.config")
+    local c2 = require("config")
+
+    events = {}
+
+    function onConfigChanged(key, value)
+      table.insert(events, key .. "=" .. tostring(value))
+      if key == "reentrant_key" then
+        c1.set("nested", "nested_val")
+      end
+    end
+
+    function runTests()
+      -- 1. Check has / has_key / hasKey
+      assert(c1.has("enable_lint") == true)
+      assert(c2.has_key("max_lines") == true)
+      assert(c1.hasKey("ratio") == true)
+      assert(c1.has("nonexistent") == false)
+
+      -- 2. Manifest typed defaults
+      assert(c1.get("enable_lint") == true)
+      assert(type(c1.get("enable_lint")) == "boolean")
+      assert(c2.get("max_lines") == 500)
+      assert(type(c2.get("max_lines")) == "number")
+      assert(math.abs(c1.get("ratio") - 3.14) < 0.001)
+
+      -- 3. Missing keys & fallbacks
+      assert(c1.get("nonexistent") == nil)
+      assert(c1.get("nonexistent", "fallback") == "fallback")
+      assert(c1.get("nonexistent", 42) == 42)
+      assert(c1.get("nonexistent", false) == false)
+
+      -- 4. Set values (different types)
+      assert(c1.set("enable_lint", false) == true)
+      assert(c1.get("enable_lint") == false)
+
+      assert(c2.set("max_lines", 1000) == true)
+      assert(c2.get("max_lines") == 1000)
+
+      assert(c1.set("user_title", "My Project") == true)
+      assert(c1.get("user_title") == "My Project")
+
+      -- 5. Invalid keys
+      assert(c1.set("../evil", "val") == false)
+      assert(c1.set("bad space", "val") == false)
+      assert(c1.set("", "val") == false)
+
+      -- 6. Re-entrant callback trigger
+      assert(c1.set("reentrant_key", "trigger") == true)
+
+      return true
+    end
+
+    function getEvents()
+      return events
+    end
+  )";
+
+  assert(runner->LoadScript("test_config.lua", script));
+  assert(runner->CallEntry("runTests"));
+
+  // Check callback events
+  lua_getglobal(runner->L, "getEvents");
+  assert(lua_pcall(runner->L, 0, 1, 0) == LUA_OK);
+  assert(lua_istable(runner->L, -1));
+  int len = (int)lua_rawlen(runner->L, -1);
+  std::vector<std::string> events;
+  for (int i = 1; i <= len; ++i) {
+    lua_rawgeti(runner->L, -1, i);
+    events.push_back(lua_tostring(runner->L, -1));
+    lua_pop(runner->L, 1);
+  }
+  lua_pop(runner->L, 1);
+
+  std::vector<std::string> expected_events = {
+    "enable_lint=false",
+    "max_lines=1000",
+    "user_title=My Project",
+    "reentrant_key=trigger"
+  };
+  assert(events.size() == expected_events.size());
+  for (size_t i = 0; i < expected_events.size(); ++i) {
+    assert(events[i] == expected_events[i]);
+  }
+
+  // Persistence check: config.toml exists on disk
+  std::filesystem::path cfg_file = temp_dir / ".redactor" / "plugins" / plugin / "config.toml";
+  assert(std::filesystem::exists(cfg_file));
+  auto file_content = FS::ReadRawFileString(cfg_file.string());
+  assert(file_content.has_value());
+  assert(file_content->find("enable_lint = \"false\"") != std::string::npos);
+  assert(file_content->find("max_lines = \"1000\"") != std::string::npos);
+  assert(file_content->find("user_title = \"My Project\"") != std::string::npos);
+  assert(file_content->find("nested = \"nested_val\"") != std::string::npos);
+
+  // Clear memory cache and reload
+  UmkaHostApi::ClearConfigCache();
+  assert(UmkaHostApi::ConfigGet(plugin, "user_title", "", fake_win) == "My Project");
+  assert(UmkaHostApi::ConfigGet(plugin, "nested", "", fake_win) == "nested_val");
+
+  // Cleanup
+  LuaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  UmkaHostApi::SetProjectRootFn({});
+  std::filesystem::remove_all(temp_dir);
+}
+REGISTER_TEST(test_lua_config_module);
+
