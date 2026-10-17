@@ -98,6 +98,14 @@ void _EnterSandbox(const fs::path &dir)
   setenv("XDG_STATE_HOME", (home / ".local/state").c_str(), 1);
   setenv("XDG_CACHE_HOME", (home / ".cache").c_str(), 1);
   setenv("GIT_CONFIG_NOSYSTEM", "1", 1);
+  // git may reach local repositories only: a test that ends up in a real
+  // checkout can't push, pull or fetch over the network.
+  setenv("GIT_CONFIG_COUNT", "2", 1);
+  setenv("GIT_CONFIG_KEY_0", "protocol.allow", 1);
+  setenv("GIT_CONFIG_VALUE_0", "never", 1);
+  setenv("GIT_CONFIG_KEY_1", "protocol.file.allow", 1);
+  setenv("GIT_CONFIG_VALUE_1", "always", 1);
+  setenv("GIT_TERMINAL_PROMPT", "0", 1);
   // Nothing a test does may reach the developer's desktop: a native file
   // dialog goes through the session bus to the desktop portal (and stays open
   // on screen after the test), and a window would open on the real display.

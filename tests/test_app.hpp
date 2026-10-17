@@ -24,9 +24,13 @@ struct TestApp
 
   using Files = std::vector<std::pair<std::string, std::string>>;  // path, text
 
-  // Writes `files` into a fresh workspace dir, then starts the app on
-  // `target` there (a file or folder; empty is the workspace itself).
-  explicit TestApp(const Files &files = {}, const std::string &target = "", std::vector<std::string> extra_args = {})
+  // Writes `files` into a fresh workspace dir, starts the app on that folder,
+  // then opens `open` (a file in it) if given.
+  //
+  // The workspace is always the project: with no folder open the app falls
+  // back to the working directory, the source checkout, and its git commands
+  // would stash and pop the developer's own changes.
+  explicit TestApp(const Files &files = {}, const std::string &open = "", std::vector<std::string> extra_args = {})
   {
     this->workspace = std::filesystem::canonical(TestTempDir("workspace"));
     for (const auto &[rel, text] : files) {
@@ -40,10 +44,15 @@ struct TestApp
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
     std::vector<std::string> args = {"redactor"};
     for (std::string &a : extra_args) args.push_back(std::move(a));
-    args.push_back((this->workspace / target).string());
+    args.push_back(this->workspace.string());
     this->argv_storage = args;
     for (std::string &a : this->argv_storage) this->argv.push_back(a.data());
     this->app = Box<RedactorApp>::Make(std::span<char *>{this->argv.data(), this->argv.size()});
+
+    bool is_project = this->FramesUntil([&] { return GetProjectRoot(this->Window()) == this->workspace.string(); });
+    if (!is_project) printf("project root: %s\n", GetProjectRoot(this->Window()).c_str());
+    assert(is_project && "the app must work in the scratch workspace, never the checkout");
+    if (!open.empty()) OpenFile(this->Window(), (this->workspace / open).string());
   }
 
   RedactorWindow &Window(size_t index = 0)

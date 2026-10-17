@@ -736,3 +736,19 @@ void test_git_ahead_behind_and_sync()
   fs::remove_all(local2);
 }
 REGISTER_TEST(test_git_ahead_behind_and_sync);
+
+// The test runner lets git reach local repositories only (test_runner.cpp's
+// sandbox), so a test that ends up in a real checkout can't push or pull.
+void test_git_network_blocked_in_tests()
+{
+#ifdef _WIN32
+  TestSkip("no sandbox on Windows");
+#endif
+  std::filesystem::path dir = TestTempDir("git network");
+  auto start = std::chrono::steady_clock::now();
+  assert(TestGitStatus(dir, "ls-remote https://github.com/git/git.git") != 0);
+  assert(TestGitStatus(dir, "ls-remote git@github.com:git/git.git") != 0);
+  // Refused outright, not timed out on a network that isn't there.
+  assert(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+}
+REGISTER_TEST(test_git_network_blocked_in_tests);

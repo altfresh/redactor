@@ -1,6 +1,7 @@
 // The real app and window, driven headlessly (see test_app.hpp): what a user
 // does, through the same event routing and main loop the app runs.
 #include "test_app.hpp"
+#include "test_git_repo.hpp"
 #include "Redactor/Command.hpp"
 
 #include <set>
@@ -256,22 +257,27 @@ void test_app_views_open_and_draw()
 REGISTER_TEST(test_app_views_open_and_draw);
 
 // Every registered command, run from the palette against a real window with
-// a file open, then a few frames drawn: none may bring the app down. Left
-// out: what reaches outside the machine or the test (agents and LLMs over the
-// network, GitHub, a debugger) and what ends the app. Native file dialogs are
-// off in TestApp, so those commands show the built-in picker.
+// a file open in a git repository, then a few frames drawn: none may bring
+// the app down. Left out: what reaches outside the machine or the test
+// (agents and LLMs over the network, GitHub, git's push/pull/fetch, a
+// debugger) and what ends the app. Native file dialogs are off in TestApp, so
+// those commands show the built-in picker.
 // Split in shards that run side by side: every `shards`th command from `shard`.
 static void _RunEveryCommand(size_t shard, size_t shards)
 {
   TestApp t({{"notes.txt", "hello\nworld\n"}, {"README.md", "# Title\n"}}, "notes.txt");
+  TestGit(t.workspace, "init -q -b main");
+  TestGit(t.workspace, "add -A");
+  TestGit(t.workspace, "commit -q -m init");
   _OpenNotes(t);
+  t.Type("an uncommitted change ");
   auto skipped = [](std::string_view id) {
     for (std::string_view prefix : {"agent.", "ai.", "llm.", "claude.", "githubIssues.", "pr.", "prStack.",
                                     "workbench.action.debug.start", "workbench.action.debug.restart"}) {
       if (id.starts_with(prefix)) return true;
     }
     for (std::string_view exact : {"editor.action.aiEdit", "workbench.action.aiSearch", "workbench.action.exit",
-                                   "workbench.action.closeWindow"}) {
+                                   "workbench.action.closeWindow", "git.push", "git.pull", "git.fetch"}) {
       if (id == exact) return true;
     }
     return false;
