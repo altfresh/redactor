@@ -1,0 +1,209 @@
+// Language server features on a real window (test_app.hpp), against the
+// offline fake server in fake_lsp_server.py, set up for ".fake" files.
+#include "test_app.hpp"
+#include "Basics/Paths.hpp"
+
+#include <cstdlib>
+
+namespace {
+
+namespace fs = std::filesystem;
+
+const char *kSource =
+  "fn add(a, b)\n"
+  "let total = 42\n"
+  "add(total, 1)\n"
+  "TODO: tidy up\n"
+  "fn main()\n";
+
+// Points the user config at the fake server for .fake files. Before the app
+// starts: it reads its language servers then.
+void _UseFakeServer()
+{
+  if (std::system("python3 --version > /dev/null 2>&1") != 0) TestSkip("no python3 for the fake language server");
+  fs::path script = fs::path(__FILE__).parent_path() / "fake_lsp_server.py";
+  fs::path config = Paths::UserConfigFile();
+  fs::create_directories(config.parent_path());
+  std::ofstream(config) << "[lsp.fake]\n"
+                        << "command = [\"python3\", \"-I\", \"" << script.string() << "\"]\n"
+                        << "extensions = [\".fake\"]\n"
+                        << "language_id = \"fake\"\n";
+}
+
+// Opens main.fake and waits until its server has answered (its diagnostic is in).
+Editor *_Open(TestApp &t)
+{
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *editor = t.ActiveEditor();
+  editor->is_focused = true;
+  bool diagnosed = t.FramesUntil([&] {
+    const std::vector<LspDiagnostic> *diags = editor->GetDiagnostics();
+    return diags && !diags->empty();
+  }, 3000);
+  assert(diagnosed);
+  return editor;
+}
+
+void _At(Editor *editor, int line, int column)
+{
+  editor->cursor_a = {line, column};
+  editor->cursor_b = editor->cursor_a;
+}
+
+} // namespace
+
+// A diagnostic per TODO comes in on open, and follows the text as it changes.
+void test_app_lsp_diagnostics()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  const std::vector<LspDiagnostic> *diags = editor->GetDiagnostics();
+  assert(diags->size() == 1 && (*diags)[0].msg == "Something to do here");
+  assert((*diags)[0].line_start == 3 && (*diags)[0].source == "fake");
+  _At(editor, 0, 0);
+  t.Type("TODO ");
+  assert(t.FramesUntil([&] { return editor->GetDiagnostics()->size() == 2; }, 3000));
+  t.Frames(3);  // drawn: squiggles, gutter marks
+}
+REGISTER_TEST(test_app_lsp_diagnostics);
+
+// Completions: asked for with Ctrl+Space, chosen with the arrows, inserted with Enter.
+void test_app_lsp_completion()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  _At(editor, 4, 9);  // end of "fn main()"
+  t.Key(SDLK_RETURN);
+  t.Type("al");
+  t.Key(SDLK_SPACE, SDL_KMOD_CTRL);
+  assert(t.FramesUntil([&] { return !editor->lsp_completions.empty(); }, 3000));
+  t.Frames(2);  // the popup drawn
+  t.Key(SDLK_DOWN);  // "alphabet"
+  t.Key(SDLK_RETURN);
+  t.Frames(1);
+  assert(TestApp::Text(*editor).find("\nalphabet") != std::string::npos);
+}
+REGISTER_TEST(test_app_lsp_completion);
+
+// Hover and signature help show the server's answers in popups.
+void test_app_lsp_hover_and_signature()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  _At(editor, 1, 6);  // in "total"
+  assert(t.Command("editor.action.hover"));
+  assert(t.FramesUntil([&] { return editor->show_hover; }, 3000));
+  t.Frames(3);
+  t.Key(SDLK_ESCAPE);
+  assert(!editor->show_hover);
+
+  _At(editor, 2, 11);  // after "add(total, "
+  assert(t.Command("editor.action.signatureHelp"));
+  assert(t.FramesUntil([&] { return editor->lsp_signature_help.has_value() && editor->show_signature_help; }, 3000));
+  assert(editor->lsp_signature_help->active_parameter == 1);
+  t.Frames(3);
+  t.Key(SDLK_ESCAPE);
+  assert(!editor->show_signature_help);
+}
+REGISTER_TEST(test_app_lsp_hover_and_signature);
+
+// Go to definition jumps to the first line with the word; back returns.
+void test_app_lsp_definition_and_back()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  _At(editor, 2, 1);  // "add" in the call
+  assert(t.Command("editor.action.goToDefinition"));
+  assert(t.FramesUntil([&] { return t.ActiveEditor()->cursor_a.line == 0; }, 3000));
+  assert(t.Command("workbench.action.navigateBack"));
+  t.Frames(2);
+  assert(t.ActiveEditor()->cursor_a.line == 2);
+  assert(t.Command("workbench.action.navigateForward"));
+  t.Frames(2);
+  assert(t.ActiveEditor()->cursor_a.line == 0);
+}
+REGISTER_TEST(test_app_lsp_definition_and_back);
+
+// Rename: a prompt for the new name, then the server's edit applied everywhere.
+void test_app_lsp_rename()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  _At(editor, 1, 6);  // "total"
+  assert(t.Command("editor.action.rename"));
+  assert(t.FramesUntil([&] { return t.Window().lsp_rename.open; }, 3000));
+  t.Window().lsp_rename.new_name_input.buf.clear();
+  t.Window().lsp_rename.new_name_input.cursor = 0;
+  t.Type("sum");
+  t.Key(SDLK_RETURN);
+  assert(t.FramesUntil([&] { return TestApp::Text(*editor).find("total") == std::string::npos; }, 3000));
+  std::string text = TestApp::Text(*editor);
+  assert(text.find("let sum = 42") != std::string::npos && text.find("add(sum, 1)") != std::string::npos);
+}
+REGISTER_TEST(test_app_lsp_rename);
+
+// Code actions: a menu of the server's fixes; picking one applies its edit.
+void test_app_lsp_code_actions()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  _At(editor, 1, 6);  // "total"
+  assert(t.Command("editor.action.codeActions"));
+  assert(t.FramesUntil([&] { return t.Window().lsp_code_actions.open; }, 3000));
+  assert(t.Window().lsp_code_actions.actions.size() == 2);
+  t.Frames(2);
+  t.Key(SDLK_RETURN);  // "Uppercase the word"
+  assert(t.FramesUntil([&] { return TestApp::Text(*editor).find("let TOTAL = 42") != std::string::npos; }, 3000));
+
+  // The one that runs a command closes the menu too.
+  assert(t.Command("editor.action.codeActions"));
+  assert(t.FramesUntil([&] { return t.Window().lsp_code_actions.open; }, 3000));
+  t.Key(SDLK_DOWN);
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(!t.Window().lsp_code_actions.open);
+}
+REGISTER_TEST(test_app_lsp_code_actions);
+
+// References list every use; formatting takes trailing spaces off.
+void test_app_lsp_references_and_format()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", "let total = 1   \ntotal  \n"}}, "main.fake");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *editor = t.ActiveEditor();
+  editor->is_focused = true;
+  t.Frames(20);
+  _At(editor, 0, 5);
+  assert(t.Command("editor.action.findReferences"));
+  t.Frames(20);
+  assert(t.Command("editor.action.format"));
+  assert(t.FramesUntil([&] { return TestApp::Text(*editor) == "let total = 1\ntotal\n"; }, 3000));
+}
+REGISTER_TEST(test_app_lsp_references_and_format);
+
+// The outline from the server's symbols, and its inlay hints drawn.
+void test_app_lsp_symbols_and_inlay_hints()
+{
+  _UseFakeServer();
+  TestApp t({{"main.fake", kSource}}, "main.fake");
+  Editor *editor = _Open(t);
+  assert(t.Command("outline.focus"));
+  t.Frames(10);
+  assert(t.FramesUntil([&] { return !editor->lsp_inlay_hints.empty(); }, 3000));
+  assert(editor->lsp_inlay_hints[0].label == ": int");
+  assert(t.Command("workbench.action.gotoSymbol"));
+  t.Frames(10);
+  assert(t.Window().symbol_picker.open);
+  t.Type("main");
+  t.Frames(3);
+  t.Key(SDLK_RETURN);
+  assert(t.FramesUntil([&] { return t.ActiveEditor()->cursor_a.line == 4; }, 1000));
+}
+REGISTER_TEST(test_app_lsp_symbols_and_inlay_hints);
