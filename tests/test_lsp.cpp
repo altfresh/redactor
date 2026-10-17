@@ -1487,10 +1487,7 @@ REGISTER_TEST(test_lsp_code_actions);
 // an edit, and a refactoring's command comes back as workspace/applyEdit.
 void test_lsp_code_actions_with_clangd()
 {
-  if (std::system("clangd --version > /dev/null 2>&1") != 0) {
-    printf("  (skipped: clangd not installed)\n");
-    return;
-  }
+  if (std::system("clangd --version > /dev/null 2>&1") != 0) TestSkip("clangd not installed");
   namespace fs = std::filesystem;
   fs::path dir = fs::temp_directory_path() / "redactor lsp code actions clangd";
   fs::remove_all(dir);

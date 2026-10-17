@@ -506,7 +506,7 @@ void test_pr_real_runner_only_where_allowed()
 {
   namespace fs = std::filesystem;
   fs::path dir = fs::path(__FILE__).parent_path().parent_path() / "src";
-  if (!fs::exists(dir)) return; // tests run away from the sources
+  if (!fs::exists(dir)) TestSkip("sources not found next to the test files");
   for (const auto &entry : fs::recursive_directory_iterator(dir)) {
     if (!entry.is_regular_file()) continue;
     std::string name = entry.path().filename().string();

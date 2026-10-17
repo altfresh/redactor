@@ -476,6 +476,7 @@ endif()
 
 add_executable(unit_tests
   tests/main_test.cpp
+  tests/test_runner.cpp
   tests/test_buffer.cpp
   tests/test_editor.cpp
   tests/test_csv.cpp
@@ -672,10 +673,12 @@ else()
   target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 
+# From the source root: some tests read extensions/ and assets/ relative to it
+# (and skip when they can't).
 add_custom_target(run_tests
   COMMAND $<TARGET_FILE:unit_tests>
   DEPENDS unit_tests
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Running unit tests"
 )
 

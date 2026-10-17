@@ -1,4 +1,5 @@
 #include "test_common.hpp"
+#include "test_git_repo.hpp"
 #include "Redactor/GitService.hpp"
 #include "Redactor/RemoteClient.hpp"
 #include "Redactor/RedactorServer.hpp"
@@ -10,21 +11,11 @@
 void test_remote_git_forwarding()
 {
   namespace fs = std::filesystem;
-  fs::path root = fs::temp_directory_path() / "test_remote_git_forwarding";
-  fs::remove_all(root);
-  fs::create_directories(root);
-
-  // Initialize a real git repo locally in temp directory
-  std::system(("git -C \"" + root.string() + "\" init").c_str());
-  std::system(("git -C \"" + root.string() + "\" config user.name \"Tester\"").c_str());
-  std::system(("git -C \"" + root.string() + "\" config user.email \"tester@example.com\"").c_str());
-
-  // Create initial commit
-  {
-    std::ofstream(root / "initial.txt") << "initial commit\n";
-    std::system(("git -C \"" + root.string() + "\" add initial.txt").c_str());
-    std::system(("git -C \"" + root.string() + "\" commit -m \"Initial commit\"").c_str());
-  }
+  // A real git repo locally in a temp directory, with an initial commit
+  fs::path root = TestGitInit("test_remote_git_forwarding");
+  std::ofstream(root / "initial.txt") << "initial commit\n";
+  TestGit(root, "add initial.txt");
+  TestGit(root, "commit -q -m \"Initial commit\"");
 
   RedactorServer server;
   server.workspace_dir = fs::weakly_canonical(root).string();

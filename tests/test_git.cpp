@@ -1,4 +1,5 @@
 #include "test_common.hpp"
+#include "test_git_repo.hpp"
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
 #include "TextEngine/Buffer.hpp"
@@ -240,22 +241,8 @@ void test_git_service()
   // reverting in this one would throw away whatever uncommitted edits the
   // file had.
   namespace fs = std::filesystem;
-  fs::path scratch = fs::temp_directory_path() / "redactor git test revert";
-  fs::remove_all(scratch);
-  fs::create_directories(scratch);
-#ifdef _WIN32
-  const char *discard_output = " >nul 2>&1";
-#else
-  const char *discard_output = " >/dev/null 2>&1";
-#endif
-  auto sh = [&](const std::string &args) {
-    int rc = std::system(("git -C \"" + scratch.string() + "\" " + args + discard_output).c_str());
-    assert(rc == 0);
-  };
-  sh("init -q");
-  sh("config user.email test@example.com");
-  sh("config user.name Test");
-  sh("config commit.gpgsign false");
+  fs::path scratch = TestGitInit("redactor git test revert");
+  auto sh = [&](const std::string &args) { TestGit(scratch, args); };
   std::ofstream(scratch / "notes.md", std::ios::binary) << "first line\nsecond line\n";
   sh("add notes.md");
   sh("commit -q -m notes");
@@ -307,18 +294,7 @@ REGISTER_TEST(test_git_service);
 void test_git_service_hostile_input()
 {
   namespace fs = std::filesystem;
-  fs::path repo = fs::temp_directory_path() / "redactor git test";
-  fs::remove_all(repo);
-  fs::create_directories(repo);
-#ifdef _WIN32
-  const char *discard_output = " >nul 2>&1";
-#else
-  const char *discard_output = " >/dev/null 2>&1";
-#endif
-  auto sh = [&](const std::string &args) {
-    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-    assert(rc == 0);
-  };
+  fs::path repo = TestGitInit("redactor git test");
   auto write = [&](const fs::path &rel, const std::string &content) {
     fs::create_directories((repo / rel).parent_path());
     std::ofstream(repo / rel, std::ios::binary) << content;
@@ -327,11 +303,6 @@ void test_git_service_hostile_input()
     std::ifstream in(repo / rel, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(in), {});
   };
-
-  sh("init -q");
-  sh("config user.email test@example.com");
-  sh("config user.name Test");
-  sh("config commit.gpgsign false");
 
   // A repo root containing a space
   auto detected = GitService::DetectRepo(repo.string());
@@ -452,21 +423,9 @@ REGISTER_TEST(test_git_pipe_not_inherited);
 void test_git_conflict_status()
 {
   namespace fs = std::filesystem;
-  fs::path repo = fs::temp_directory_path() / "redactor git test conflict";
-  fs::remove_all(repo);
-  fs::create_directories(repo);
-#ifdef _WIN32
-  const char *discard_output = " >nul 2>&1";
-#else
-  const char *discard_output = " >/dev/null 2>&1";
-#endif
-  auto sh = [&](const std::string &args) {
-    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-    assert(rc == 0);
-  };
-  auto sh_allow_fail = [&](const std::string &args) {
-    return std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-  };
+  fs::path repo = TestGitInit("redactor git test conflict");
+  auto sh = [&](const std::string &args) { TestGit(repo, args); };
+  auto sh_allow_fail = [&](const std::string &args) { return TestGitStatus(repo, args); };
   auto write = [&](const std::string &rel, const std::string &content) {
     std::ofstream(repo / rel, std::ios::binary) << content;
   };
@@ -474,11 +433,6 @@ void test_git_conflict_status()
     std::ifstream in(repo / rel, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(in), {});
   };
-
-  sh("init -q -b main");
-  sh("config user.email test@example.com");
-  sh("config user.name Test");
-  sh("config commit.gpgsign false");
 
   // A textbook "both modified" (UU) conflict: same line changed differently
   // on two branches.
@@ -530,21 +484,9 @@ REGISTER_TEST(test_git_conflict_status);
 void test_git_conflict_status_diff3()
 {
   namespace fs = std::filesystem;
-  fs::path repo = fs::temp_directory_path() / "redactor git test conflict diff3";
-  fs::remove_all(repo);
-  fs::create_directories(repo);
-#ifdef _WIN32
-  const char *discard_output = " >nul 2>&1";
-#else
-  const char *discard_output = " >/dev/null 2>&1";
-#endif
-  auto sh = [&](const std::string &args) {
-    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-    assert(rc == 0);
-  };
-  auto sh_allow_fail = [&](const std::string &args) {
-    return std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-  };
+  fs::path repo = TestGitInit("redactor git test conflict diff3");
+  auto sh = [&](const std::string &args) { TestGit(repo, args); };
+  auto sh_allow_fail = [&](const std::string &args) { return TestGitStatus(repo, args); };
   auto write = [&](const std::string &rel, const std::string &content) {
     std::ofstream(repo / rel, std::ios::binary) << content;
   };
@@ -553,10 +495,6 @@ void test_git_conflict_status_diff3()
     return std::string(std::istreambuf_iterator<char>(in), {});
   };
 
-  sh("init -q -b main");
-  sh("config user.email test@example.com");
-  sh("config user.name Test");
-  sh("config commit.gpgsign false");
   sh("config merge.conflictStyle diff3");
 
   write("shared.txt", "one\ntwo\nthree\n");
@@ -598,20 +536,8 @@ REGISTER_TEST(test_git_conflict_status_diff3);
 void test_git_stash()
 {
   namespace fs = std::filesystem;
-  fs::path repo = fs::temp_directory_path() / "redactor_git_test_stash";
-  fs::remove_all(repo);
-  fs::create_directories(repo);
-
-#ifdef _WIN32
-  const char *discard_output = " >nul 2>&1";
-#else
-  const char *discard_output = " >/dev/null 2>&1";
-#endif
-
-  auto sh = [&](const std::string &args) {
-    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-    assert(rc == 0);
-  };
+  fs::path repo = TestGitInit("redactor_git_test_stash");
+  auto sh = [&](const std::string &args) { TestGit(repo, args); };
   auto write = [&](const std::string &rel, const std::string &content) {
     std::ofstream(repo / rel, std::ios::binary) << content;
   };
@@ -619,11 +545,6 @@ void test_git_stash()
     std::ifstream in(repo / rel, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(in), {});
   };
-
-  sh("init -q -b main");
-  sh("config user.email test@example.com");
-  sh("config user.name Test");
-  sh("config commit.gpgsign false");
 
   std::string root = repo.string();
 
@@ -687,14 +608,8 @@ void test_git_ahead_behind_and_sync()
   fs::create_directories(remote);
   fs::create_directories(local1);
 
-#ifdef _WIN32
-  const char *discard_output = " >nul 2>&1";
-#else
-  const char *discard_output = " >/dev/null 2>&1";
-#endif
-
   auto sh_cmd = [&](const std::string &cmd) {
-    int rc = std::system((cmd + discard_output).c_str());
+    int rc = TestRun(cmd);
     assert(rc == 0);
   };
 

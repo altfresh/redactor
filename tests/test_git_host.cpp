@@ -619,7 +619,7 @@ void test_git_extension()
 {
   auto script = FS::ReadRawFileString("extensions/git/main.um");
   auto toml = FS::ReadRawFileString("extensions/git/plugin.toml");
-  if (!script || !toml) return; // not run from repo root
+  if (!script || !toml) TestSkip("not run from the repository root");
   auto manifest = ExtHost::ParseManifest(*toml);
   assert(manifest);
   assert(manifest->permissions == std::vector<std::string>{"git"});

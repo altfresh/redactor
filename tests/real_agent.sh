@@ -20,4 +20,6 @@ export npm_config_cache="$work/npm-cache"
 export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 
 cd "$build"
-exec ./unit_tests --test=test_real_agent_contract
+# The first run downloads the package: allow more than the default timeout,
+# and show the [real-agent] progress lines.
+exec ./unit_tests --test=test_real_agent_contract --timeout=900 --verbose

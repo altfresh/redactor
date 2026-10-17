@@ -130,10 +130,7 @@ void test_lsp_config_round_trip()
 void test_lsp_service_sends_root()
 {
   std::string python = LspFindExecutable("python3");
-  if (python.empty()) {
-    printf("  (skipped: no python3 for the fake language server)\n");
-    return;
-  }
+  if (python.empty()) TestSkip("no python3 for the fake language server");
   fs::path dir = fs::temp_directory_path() / "redactor_lsp_root_test";
   fs::remove_all(dir);
   fs::create_directories(dir / "proj" / "src");

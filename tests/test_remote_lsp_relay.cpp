@@ -54,7 +54,7 @@ static bool _PumpUntil(RedactorServer &server, LspService &service, int seconds,
 void test_remote_lsp_relay_hover()
 {
 #ifndef _WIN32
-  if (std::system("python3 --version > /dev/null 2>&1") != 0) return; // nothing to fake a server with
+  if (std::system("python3 --version > /dev/null 2>&1") != 0) TestSkip("no python3 for the fake language server");
 
   namespace fs = std::filesystem;
   fs::path root = fs::temp_directory_path() / "test_remote_lsp_relay_hover";

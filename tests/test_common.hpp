@@ -47,6 +47,32 @@ struct TestRegistrar
 #define REGISTER_TEST(func_name) \
   static TestRegistrar _registrar_##func_name(#func_name, func_name)
 
+// Thrown by TestSkip. Not a std::exception, so a test's own
+// `catch (const std::exception &)` doesn't swallow it.
+struct TestSkipped
+{
+  std::string reason;
+};
+
+// Ends the current test as skipped (counted as such, not as a pass), e.g.
+// when an optional tool like clangd isn't installed.
+[[noreturn]] inline void TestSkip(const std::string &reason)
+{
+  throw TestSkipped{reason};
+}
+
+#include <filesystem>
+
+// A fresh, empty directory `name` under the temp directory. The runner gives
+// every test its own TMPDIR, so the name only has to be unique within a test.
+inline std::filesystem::path TestTempDir(const std::string &name)
+{
+  std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  return dir;
+}
+
 #ifdef __linux__
 #include <cstdio>
 #include <filesystem>
