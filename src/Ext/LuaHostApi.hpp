@@ -31,5 +31,6 @@ bool RegisterGitModule(LuaRunner &runner);
 bool RegisterPanelModule(LuaRunner &runner);
 bool RegisterWorkspaceModule(LuaRunner &runner);
 bool RegisterWindowModule(LuaRunner &runner);
+bool RegisterDiagnosticsModule(LuaRunner &runner);
 
 } // namespace LuaHostApi

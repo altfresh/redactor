@@ -402,4 +402,11 @@ struct Editor
 
   void MoveLineUp();
   void MoveLineDown();
+
+  // Diagnostics (LSP and plugin/ext-provided)
+  std::vector<LspDiagnostic> plugin_diagnostics;
+  mutable std::vector<LspDiagnostic> combined_diagnostics;
+  void SetPluginDiagnostics(std::vector<LspDiagnostic> diags);
+  void ClearPluginDiagnostics();
+  const std::vector<LspDiagnostic>* GetDiagnostics() const;
 };

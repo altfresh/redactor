@@ -5,6 +5,7 @@
 #include "CrashRecovery.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Ext/Extension.hpp"
+#include "Ext/UmkaHostApi.hpp"
 #include "Basics/FS.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -68,6 +69,7 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
           }
         }
       }
+      editor->SetPluginDiagnostics(UmkaHostApi::GetDiagnostics(std::string(path)));
       editor->Focus();
       editors.push_back(std::move(editor));
     } catch(const BinaryFileError &) {

@@ -75,6 +75,8 @@ struct LspDiagnostic
   // As the server sent it (its positions in UTF-16): code action requests
   // hand it back.
   std::string json = {};
+  std::string source = {};
+  std::string code = {};
 };
 
 struct LspCompletion

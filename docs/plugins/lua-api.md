@@ -61,6 +61,7 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 - `require("redactor.ui")` (or `require("ui")`)
 - `require("redactor.panel")` (or `require("panel")`)
 - `require("redactor.git")` (or `require("git")`)
+- `require("redactor.diagnostics")` (or `require("diagnostics")`)
 
 ---
 
@@ -382,39 +383,7 @@ Convenience parsers are provided to transform raw tab-delimited Git payloads int
 
 ---
 
-## 8. Complete Example
-
-```lua
-local git = require("redactor.git")
-local commands = require("redactor.commands")
-
-local M = {}
-
-function M.checkRepo()
-  if not git.permitted() then
-    commands.notifyWarning("Git", "Git access not permitted")
-    return
-  end
-
-  git.getStatus(1001)
-end
-
-function onGitResult(kind, reqId, payload)
-  if kind == "status" then
-    local status = git.parseStatus(payload)
-    commands.notifyInfo("Git Status",
-      string.format("Branch %s: %d modified files", status.branch, #status.files))
-  elseif kind == "error" or kind == "denied" then
-    commands.notifyError("Git Error", payload)
-  end
-end
-
-return M
-```
-
----
-
-## 7. `redactor.workspace` API
+## 8. `redactor.workspace` API
 
 Queries the current workspace / project root and open files:
 
@@ -431,7 +400,7 @@ local workspace = require("redactor.workspace")
 
 ---
 
-## 8. `redactor.window` API
+## 9. `redactor.window` API
 
 Manages custom status bar items, window dimensions/focus state, and modal action prompts:
 
@@ -482,5 +451,114 @@ window.showQuickPick({
     commands.notifyInfo("Task", "Quick pick cancelled")
   end
 end)
+```
+
+---
+
+## 10. `redactor.diagnostics` API
+
+Publishes or clears linting, compiler, or analyzer diagnostics (errors, warnings, info, hints) for files in the workspace. These appear as squiggly underlines in the editor, gutter icons (`✕`, `⚠`, `ℹ`, `💡`), cursor hover popups, in the status bar diagnostics summary, and in the sidebar Doctor diagnostics view.
+
+```lua
+local diagnostics = require("redactor.diagnostics")
+-- or: local diagnostics = require("diagnostics")
+```
+
+### Severity Constants
+
+```lua
+diagnostics.ERROR       = 1  -- or diagnostics.Severity.Error
+diagnostics.WARNING     = 2  -- or diagnostics.Severity.Warning
+diagnostics.INFORMATION = 3  -- or diagnostics.Severity.Information (also INFO)
+diagnostics.HINT        = 4  -- or diagnostics.Severity.Hint
+```
+
+Severity fields in diagnostic items accept:
+- Integer constants (`1`, `2`, `3`, `4`)
+- Case-insensitive string names: `"error"`, `"warning"`, `"info"`, `"information"`, `"hint"`
+
+### Diagnostic Table Format
+
+Each diagnostic item in a table can specify:
+- `startLine` (or `start_line`): 0-based start line (default `0`)
+- `startCol` (or `start_col`): 0-based start column (default `0`)
+- `endLine` (or `end_line`): 0-based end line (defaults to `startLine`)
+- `endCol` (or `end_col`): 0-based end column (defaults to `startCol`)
+- `message`: error/warning description string
+- `severity`: integer or string severity (default `1` / Error)
+- `source`: optional analyzer name (e.g. `"eslint"`, `"luacheck"`)
+- `code`: optional rule or error code (e.g. `"W211"`, `"E01"`)
+
+### Functions
+
+| Function | Description |
+| :--- | :--- |
+| `diagnostics.set(file, [collectionId], diags) -> boolean` | Sets diagnostics for `file`. `collectionId` is optional (defaults to `"default"`). If `diags` is empty or omitted, clears that collection. |
+| `diagnostics.clear(file, [collectionId]) -> boolean` | Clears diagnostics for `file` under `collectionId` (defaults to `"default"`). |
+| `diagnostics.clearAll([collectionId]) -> boolean` | Clears all diagnostics under `collectionId` across all files. Pass `""` or omit `collectionId` to clear all collections. |
+| `diagnostics.get(file, [collectionId]) -> table` | Returns an array of diagnostic tables for `file`. If `collectionId` is omitted, returns all diagnostics across all collections. |
+
+### Example
+
+```lua
+local diagnostics = require("redactor.diagnostics")
+local editor = require("redactor.editor")
+local commands = require("redactor.commands")
+
+local M = {}
+
+function M.lint()
+  local path = editor.getFilePath()
+  if not path or path == "" then return end
+
+  diagnostics.set(path, "my-linter", {
+    {
+      start_line = 0,
+      start_col = 0,
+      end_line = 0,
+      end_col = 15,
+      message = "Unused local variable",
+      severity = diagnostics.WARNING,
+      source = "my-linter",
+      code = "W101"
+    }
+  })
+
+  commands.notifyInfo("Linter", "Diagnostics published")
+end
+
+return M
+```
+
+---
+
+## 11. Complete Example
+
+```lua
+local git = require("redactor.git")
+local commands = require("redactor.commands")
+
+local M = {}
+
+function M.checkRepo()
+  if not git.permitted() then
+    commands.notifyWarning("Git", "Git access not permitted")
+    return
+  end
+
+  git.getStatus(1001)
+end
+
+function onGitResult(kind, reqId, payload)
+  if kind == "status" then
+    local status = git.parseStatus(payload)
+    commands.notifyInfo("Git Status",
+      string.format("Branch %s: %d modified files", status.branch, #status.files))
+  elseif kind == "error" or kind == "denied" then
+    commands.notifyError("Git Error", payload)
+  end
+end
+
+return M
 ```
 

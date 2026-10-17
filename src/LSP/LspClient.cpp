@@ -796,6 +796,19 @@ void HandleMethod(LspClient &client, JsonRpcMsg &rpc_msg)
           diagnostic.severity = (int)severity;
           diagnostic.uri = uri;
           diagnostic.json = json;
+          if (diag.HasKey("source")) {
+            diag.Key("source").GetString(diagnostic.source);
+          }
+          if (diag.HasKey("code")) {
+            cJSON *code_item = cJSON_GetObjectItemCaseSensitive(diag.root, "code");
+            if (code_item) {
+              if (cJSON_IsString(code_item) && code_item->valuestring) {
+                diagnostic.code = code_item->valuestring;
+              } else if (cJSON_IsNumber(code_item)) {
+                diagnostic.code = std::to_string((long long)code_item->valuedouble);
+              }
+            }
+          }
           client.diagnostics.push_back(diagnostic);
         });       
 

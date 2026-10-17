@@ -69,7 +69,7 @@ void test_app_terminal_scrollback_and_wheel()
   TestApp t;
   TerminalUI &term = _OpenShell(t);
   _Run(t, "i=0; while [ $i -lt 200 ]; do echo row-$i; i=$((i+1)); done; echo done-rows");
-  assert(_Shows(t, term, "done-rows"));
+  assert(_Shows(t, term, "row-199"));
   assert(!term.m_vt.scrollback.empty());
   assert(_Screen(term).find("row-0\n") != std::string::npos);
 

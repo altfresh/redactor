@@ -2104,4 +2104,245 @@ bool RegisterWindowModule(LuaRunner &runner)
   return true;
 }
 
+// ==================== diagnostics module ====================
+
+static int Lua_DiagnosticsSet(lua_State *L)
+{
+  const char *file_path = luaL_optstring(L, 1, "");
+  std::string collection_id = "default";
+  int table_idx = 2;
+
+  if (lua_istable(L, 2) && (lua_isnoneornil(L, 3))) {
+    table_idx = 2;
+  } else {
+    if (lua_isstring(L, 2)) {
+      collection_id = lua_tostring(L, 2);
+    }
+    table_idx = 3;
+  }
+
+  std::vector<LspDiagnostic> diags;
+  if (lua_istable(L, table_idx)) {
+    lua_Integer n = luaL_len(L, table_idx);
+    for (lua_Integer i = 1; i <= n; ++i) {
+      lua_rawgeti(L, table_idx, i);
+      if (lua_istable(L, -1)) {
+        LspDiagnostic d;
+
+        // startLine / start_line / line
+        lua_getfield(L, -1, "startLine");
+        if (lua_isnil(L, -1)) {
+          lua_pop(L, 1);
+          lua_getfield(L, -1, "start_line");
+          if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "line");
+          }
+        }
+        lua_Integer sl = lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        d.line_start = (UZ)(sl >= 0 ? sl : 0);
+
+        // startCol / start_col / col / column
+        lua_getfield(L, -1, "startCol");
+        if (lua_isnil(L, -1)) {
+          lua_pop(L, 1);
+          lua_getfield(L, -1, "start_col");
+          if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "col");
+            if (lua_isnil(L, -1)) {
+              lua_pop(L, 1);
+              lua_getfield(L, -1, "column");
+            }
+          }
+        }
+        lua_Integer sc = lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        d.col_start = (UZ)(sc >= 0 ? sc : 0);
+
+        // endLine / end_line
+        lua_getfield(L, -1, "endLine");
+        if (lua_isnil(L, -1)) {
+          lua_pop(L, 1);
+          lua_getfield(L, -1, "end_line");
+        }
+        if (!lua_isnil(L, -1)) {
+          lua_Integer el = lua_tointeger(L, -1);
+          d.line_end = (UZ)(el >= 0 ? el : d.line_start);
+        } else {
+          d.line_end = d.line_start;
+        }
+        lua_pop(L, 1);
+
+        // endCol / end_col
+        lua_getfield(L, -1, "endCol");
+        if (lua_isnil(L, -1)) {
+          lua_pop(L, 1);
+          lua_getfield(L, -1, "end_col");
+        }
+        if (!lua_isnil(L, -1)) {
+          lua_Integer ec = lua_tointeger(L, -1);
+          d.col_end = (UZ)(ec >= 0 ? ec : d.col_start);
+        } else {
+          d.col_end = d.col_start;
+        }
+        lua_pop(L, 1);
+
+        // message / msg
+        lua_getfield(L, -1, "message");
+        if (lua_isnil(L, -1)) {
+          lua_pop(L, 1);
+          lua_getfield(L, -1, "msg");
+        }
+        if (const char *msg = lua_tostring(L, -1)) {
+          d.msg = msg;
+        }
+        lua_pop(L, 1);
+
+        // severity: number or string ("error", "warning", "warn", "info", "hint")
+        lua_getfield(L, -1, "severity");
+        if (lua_isnumber(L, -1)) {
+          d.severity = (int)lua_tointeger(L, -1);
+        } else if (lua_isstring(L, -1)) {
+          std::string sev_str = lua_tostring(L, -1);
+          std::transform(sev_str.begin(), sev_str.end(), sev_str.begin(), ::tolower);
+          if (sev_str == "error" || sev_str == "err") d.severity = 1;
+          else if (sev_str == "warning" || sev_str == "warn") d.severity = 2;
+          else if (sev_str == "info" || sev_str == "information") d.severity = 3;
+          else if (sev_str == "hint") d.severity = 4;
+          else d.severity = 1;
+        } else {
+          d.severity = 1;
+        }
+        if (d.severity < 1 || d.severity > 4) d.severity = 1;
+        lua_pop(L, 1);
+
+        // source
+        lua_getfield(L, -1, "source");
+        if (const char *src = lua_tostring(L, -1)) {
+          d.source = src;
+        }
+        lua_pop(L, 1);
+
+        // code
+        lua_getfield(L, -1, "code");
+        if (!lua_isnil(L, -1)) {
+          if (const char *code_str = lua_tostring(L, -1)) {
+            d.code = code_str;
+          }
+        }
+        lua_pop(L, 1);
+
+        diags.push_back(std::move(d));
+      }
+      lua_pop(L, 1);
+    }
+  }
+
+  bool ok = UmkaHostApi::SetDiagnostics(file_path, collection_id, diags);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_DiagnosticsClear(lua_State *L)
+{
+  if (lua_isnoneornil(L, 1)) {
+    bool ok = UmkaHostApi::ClearAllDiagnostics();
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+  }
+  const char *file_path = luaL_optstring(L, 1, "");
+  const char *collection_id = luaL_optstring(L, 2, "");
+  bool ok = UmkaHostApi::ClearDiagnostics(file_path, collection_id);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_DiagnosticsClearAll(lua_State *L)
+{
+  bool ok = UmkaHostApi::ClearAllDiagnostics();
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_DiagnosticsGet(lua_State *L)
+{
+  const char *file_path = luaL_optstring(L, 1, "");
+  const char *collection_id = luaL_optstring(L, 2, "");
+  std::vector<LspDiagnostic> diags = UmkaHostApi::GetDiagnostics(file_path, collection_id);
+
+  lua_createtable(L, (int)diags.size(), 0);
+  for (size_t i = 0; i < diags.size(); ++i) {
+    const auto &d = diags[i];
+    lua_createtable(L, 0, 8);
+    lua_pushinteger(L, (lua_Integer)d.line_start);
+    lua_setfield(L, -2, "startLine");
+    lua_pushinteger(L, (lua_Integer)d.col_start);
+    lua_setfield(L, -2, "startCol");
+    lua_pushinteger(L, (lua_Integer)d.line_end);
+    lua_setfield(L, -2, "endLine");
+    lua_pushinteger(L, (lua_Integer)d.col_end);
+    lua_setfield(L, -2, "endCol");
+    lua_pushstring(L, d.msg.c_str());
+    lua_setfield(L, -2, "message");
+    lua_pushinteger(L, d.severity);
+    lua_setfield(L, -2, "severity");
+    lua_pushstring(L, d.source.c_str());
+    lua_setfield(L, -2, "source");
+    lua_pushstring(L, d.code.c_str());
+    lua_setfield(L, -2, "code");
+
+    lua_rawseti(L, -2, (lua_Integer)(i + 1));
+  }
+  return 1;
+}
+
+static const luaL_Reg diagnostics_funcs[] = {
+  {"set", Lua_DiagnosticsSet},
+  {"clear", Lua_DiagnosticsClear},
+  {"clearAll", Lua_DiagnosticsClearAll},
+  {"get", Lua_DiagnosticsGet},
+  {nullptr, nullptr}
+};
+
+static int luaopen_diagnostics(lua_State *L)
+{
+  luaL_newlib(L, diagnostics_funcs);
+
+  // Constants
+  lua_createtable(L, 0, 4);
+  lua_pushinteger(L, 1);
+  lua_setfield(L, -2, "ERROR");
+  lua_pushinteger(L, 2);
+  lua_setfield(L, -2, "WARNING");
+  lua_pushinteger(L, 3);
+  lua_setfield(L, -2, "INFO");
+  lua_pushinteger(L, 4);
+  lua_setfield(L, -2, "HINT");
+  lua_setfield(L, -2, "Severity");
+
+  lua_pushinteger(L, 1);
+  lua_setfield(L, -2, "ERROR");
+  lua_pushinteger(L, 2);
+  lua_setfield(L, -2, "WARNING");
+  lua_pushinteger(L, 3);
+  lua_setfield(L, -2, "INFO");
+  lua_pushinteger(L, 4);
+  lua_setfield(L, -2, "HINT");
+
+  return 1;
+}
+
+bool RegisterDiagnosticsModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.diagnostics", luaopen_diagnostics, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "diagnostics", luaopen_diagnostics, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
 } // namespace LuaHostApi
+

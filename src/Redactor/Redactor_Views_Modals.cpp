@@ -71,13 +71,17 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
         }
       }
 
-      // 2. LSP Diagnostics
-      if (ed->GetLSP()) {
-        for (const auto &diag : ed->GetLSP()->diagnostics) {
+      // 2. Diagnostics (LSP and plugin)
+      if (auto *diags = ed->GetDiagnostics()) {
+        for (const auto &diag : *diags) {
           if ((UZ)ed->cursor_a.line >= diag.line_start && (UZ)ed->cursor_a.line <= diag.line_end) {
-            const char *prefix = diag.severity == 1 ? "**Error** " : diag.severity == 2 ? "**Warning** " : "**Info** ";
+            const char *prefix = diag.severity == 1 ? "**Error** " : diag.severity == 2 ? "**Warning** " : diag.severity == 4 ? "**Hint** " : "**Info** ";
             if (!hover_md.empty()) hover_md += "\n\n";
-            hover_md += prefix + MdEscape(diag.msg);
+            std::string msg = diag.msg;
+            if (!diag.source.empty()) {
+              msg = "[" + diag.source + "] " + msg;
+            }
+            hover_md += prefix + MdEscape(msg);
           }
         }
       }

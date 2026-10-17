@@ -3095,3 +3095,250 @@ void test_lua_window_quick_pick()
 }
 REGISTER_TEST(test_lua_window_quick_pick);
 
+void test_umka_diagnostics_module()
+{
+  UmkaHostApi::ClearAllDiagnostics();
+
+  UmkaRunner runner;
+  std::string script = R"(
+    import "diagnostics.um"
+
+    fn runTests*(): bool {
+      diags := make([]diagnostics::Diagnostic, 2)
+      diags[0] = diagnostics::Diagnostic{
+        startLine: 1,
+        startCol: 2,
+        endLine: 1,
+        endCol: 8,
+        message: "Type error: expected int",
+        severity: diagnostics::DiagnosticSeverity.ERROR,
+        source: "typechecker",
+        code: "E001"
+      }
+      diags[1] = diagnostics::Diagnostic{
+        startLine: 4,
+        startCol: 0,
+        endLine: 4,
+        endCol: 5,
+        message: "Unused variable 'x'",
+        severity: diagnostics::DiagnosticSeverity.WARNING,
+        source: "linter",
+        code: "W002"
+      }
+      return diagnostics::set("test_file.um", "my_linter", diags)
+    }
+
+    fn checkCounts*(): int {
+      diags := diagnostics::get("test_file.um", "my_linter")
+      return len(diags)
+    }
+
+    fn addSecondCollection*(): bool {
+      diags := make([]diagnostics::Diagnostic, 1)
+      diags[0] = diagnostics::Diagnostic{
+        startLine: 10,
+        startCol: 0,
+        endLine: 10,
+        endCol: 1,
+        message: "Style suggestion",
+        severity: diagnostics::DiagnosticSeverity.HINT,
+        source: "style",
+        code: "S003"
+      }
+      return diagnostics::set("test_file.um", "style_checker", diags)
+    }
+
+    fn checkAllCount*(): int {
+      diags := diagnostics::getAll("test_file.um")
+      return len(diags)
+    }
+
+    fn clearFirstCollection*(): bool {
+      return diagnostics::clear("test_file.um", "my_linter")
+    }
+
+    fn clearEverything*(): bool {
+      return diagnostics::clearAll()
+    }
+  )";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterAllHostModules(runner));
+  assert(runner.Compile());
+  assert(runner.CallEntry("runTests"));
+
+  // Check C++ query matches
+  auto diags = UmkaHostApi::GetDiagnostics("test_file.um", "my_linter");
+  assert(diags.size() == 2);
+  assert(diags[0].line_start == 1);
+  assert(diags[0].col_start == 2);
+  assert(diags[0].line_end == 1);
+  assert(diags[0].col_end == 8);
+  assert(diags[0].msg == "Type error: expected int");
+  assert(diags[0].severity == 1);
+  assert(diags[0].source == "typechecker");
+  assert(diags[0].code == "E001");
+
+  assert(diags[1].line_start == 4);
+  assert(diags[1].col_start == 0);
+  assert(diags[1].line_end == 4);
+  assert(diags[1].col_end == 5);
+  assert(diags[1].msg == "Unused variable 'x'");
+  assert(diags[1].severity == 2);
+  assert(diags[1].source == "linter");
+  assert(diags[1].code == "W002");
+
+  assert(runner.CallEntry("checkCounts"));
+
+  // Add second collection
+  assert(runner.CallEntry("addSecondCollection"));
+  assert(runner.CallEntry("checkAllCount"));
+  auto all_diags = UmkaHostApi::GetDiagnostics("test_file.um");
+  assert(all_diags.size() == 3);
+
+  // Clear first collection: style_checker should remain
+  assert(runner.CallEntry("clearFirstCollection"));
+  diags = UmkaHostApi::GetDiagnostics("test_file.um", "my_linter");
+  assert(diags.empty());
+  diags = UmkaHostApi::GetDiagnostics("test_file.um", "style_checker");
+  assert(diags.size() == 1);
+  assert(diags[0].severity == 4);
+
+  // Clear all
+  assert(runner.CallEntry("clearEverything"));
+  all_diags = UmkaHostApi::GetDiagnostics("test_file.um");
+  assert(all_diags.empty());
+}
+REGISTER_TEST(test_umka_diagnostics_module);
+
+void test_lua_diagnostics_module()
+{
+  UmkaHostApi::ClearAllDiagnostics();
+
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("diagnostics_test.lua"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local diag = require("redactor.diagnostics")
+    local d_alias = require("diagnostics")
+
+    assert(diag.ERROR == 1)
+    assert(diag.WARNING == 2)
+    assert(diag.INFO == 3)
+    assert(diag.HINT == 4)
+    assert(diag.Severity.ERROR == 1)
+    assert(d_alias.ERROR == 1)
+    assert(d_alias.set ~= nil)
+
+    function runSet()
+      return diag.set("test_lua.lua", "luacheck", {
+        {
+          startLine = 2,
+          startCol = 5,
+          endLine = 2,
+          endCol = 15,
+          message = "syntax error",
+          severity = "error",
+          source = "luacheck",
+          code = "111"
+        },
+        {
+          start_line = 6,
+          start_col = 0,
+          end_line = 6,
+          end_col = 4,
+          message = "unused variable 'y'",
+          severity = "warning",
+          source = "luacheck",
+          code = 211
+        },
+        {
+          line = 8,
+          col = 1,
+          message = "consider using local",
+          severity = "info"
+        },
+        {
+          line = 12,
+          column = 0,
+          message = "hint message",
+          severity = "hint"
+        }
+      })
+    end
+
+    function runGet()
+      local items = diag.get("test_lua.lua", "luacheck")
+      assert(#items == 4)
+      assert(items[1].startLine == 2)
+      assert(items[1].severity == 1)
+      assert(items[1].message == "syntax error")
+      assert(items[2].severity == 2)
+      assert(items[3].severity == 3)
+      assert(items[4].severity == 4)
+      return #items
+    end
+
+    function runClearCollection()
+      return diag.clear("test_lua.lua", "luacheck")
+    end
+  )";
+
+  assert(runner->LoadScript("diagnostics_test.lua", script));
+  assert(runner->CallEntry("runSet"));
+
+  auto diags = UmkaHostApi::GetDiagnostics("test_lua.lua", "luacheck");
+  assert(diags.size() == 4);
+  assert(diags[0].line_start == 2);
+  assert(diags[0].col_start == 5);
+  assert(diags[0].line_end == 2);
+  assert(diags[0].col_end == 15);
+  assert(diags[0].msg == "syntax error");
+  assert(diags[0].severity == 1);
+  assert(diags[0].source == "luacheck");
+  assert(diags[0].code == "111");
+
+  assert(diags[1].line_start == 6);
+  assert(diags[1].severity == 2);
+  assert(diags[1].code == "211");
+
+  assert(diags[2].line_start == 8);
+  assert(diags[2].col_start == 1);
+  assert(diags[2].severity == 3);
+
+  assert(diags[3].line_start == 12);
+  assert(diags[3].severity == 4);
+
+  assert(runner->CallEntry("runGet"));
+
+  // Add another collection using default 2-argument form
+  std::string script2 = R"(
+    local diag = require("diagnostics")
+    diag.set("test_lua.lua", {
+      { line = 20, col = 0, message = "default collection error", severity = 1 }
+    })
+  )";
+  assert(runner->LoadScript("script2.lua", script2));
+  auto all = UmkaHostApi::GetDiagnostics("test_lua.lua");
+  assert(all.size() == 5); // 4 from luacheck + 1 from default
+
+  // Clear luacheck
+  assert(runner->CallEntry("runClearCollection"));
+  auto remaining = UmkaHostApi::GetDiagnostics("test_lua.lua");
+  assert(remaining.size() == 1);
+  assert(remaining[0].msg == "default collection error");
+
+  // Clear all for file
+  std::string script3 = R"(
+    local diag = require("diagnostics")
+    diag.clear("test_lua.lua")
+  )";
+  assert(runner->LoadScript("script3.lua", script3));
+  assert(UmkaHostApi::GetDiagnostics("test_lua.lua").empty());
+
+  UmkaHostApi::ClearAllDiagnostics();
+}
+REGISTER_TEST(test_lua_diagnostics_module);
+

@@ -260,7 +260,6 @@ static bool PutTextBtn(UiBuilder &ui, const char *label, const char *id)
 // RedactorWindow overload for PutSidebarView
 void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 {
-  LspClient *lsp_client;
   const char *sfont = window.res.pack.GetFont("font.sidebar") ? "font.sidebar" : "font.ui";
   switch (view) {
   case SidebarViewKind::HOME: {
@@ -366,22 +365,25 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       ui.End();
     }
     break;
-  case SidebarViewKind::DOCTOR:
+  case SidebarViewKind::DOCTOR: {
     ui.SetPadding(10, 10);
     ui.BeginColumn();
       ui.SetDims(ui.DimProp(1), ui.DimProp(1));
       ui.SetID("Doctor");
       ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
 
-      lsp_client = window.GetEditor() ? window.GetEditor()->GetLSP() : nullptr;
-      // print lsp diagnostics
-      if (!lsp_client || lsp_client->diagnostics.empty()) {
+      const auto *diags = window.GetEditor() ? window.GetEditor()->GetDiagnostics() : nullptr;
+      // print diagnostics
+      if (!diags || diags->empty()) {
         ui.MediaText(sfont, "No diagnostics available", 0xFFFFFFFF);
       } else {
-        for (const auto & diag : lsp_client->diagnostics) {
+        for (const auto & diag : *diags) {
           char diagnostic[1024];
-          snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %s",
-          diag.line_start + 1, diag.line_end + 1, diag.msg.c_str());
+          snprintf(diagnostic, sizeof(diagnostic), "(%zu-%zu): %s%s%s",
+          diag.line_start + 1, diag.line_end + 1,
+          diag.source.empty() ? "" : ("[" + diag.source + "] ").c_str(),
+          diag.msg.c_str(),
+          diag.code.empty() ? "" : (" (" + diag.code + ")").c_str());
           ui.MediaText(sfont, diagnostic, 0xFFFFFFFF);
         }
       }
@@ -396,6 +398,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       });
     ui.End();
     break;
+  }
   case SidebarViewKind::EXTENSIONS:
     if (window.app->ext_host.extensions.size() == 0) {
       ui.SetPadding(10, 10);

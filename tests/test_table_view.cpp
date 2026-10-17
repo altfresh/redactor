@@ -616,3 +616,39 @@ void test_table_active_cell_leaves_hidden_columns()
   assert(!tv.IsHidden(tv.active_col));                 // so they're shown again
 }
 REGISTER_TEST(test_table_active_cell_leaves_hidden_columns);
+
+void test_editor_diagnostics_integration()
+{
+  TableFixture f("hello world\n");
+  Editor &ed = f.ed;
+
+  // Initially no diagnostics
+  assert(ed.GetDiagnostics() == nullptr);
+
+  // Set plugin diagnostics
+  std::vector<LspDiagnostic> plugin_diags;
+  LspDiagnostic d1;
+  d1.line_start = 0;
+  d1.col_start = 0;
+  d1.line_end = 0;
+  d1.col_end = 5;
+  d1.msg = "Plugin warning";
+  d1.severity = 2;
+  d1.source = "test-plugin";
+  d1.code = "W100";
+  plugin_diags.push_back(d1);
+
+  ed.SetPluginDiagnostics(plugin_diags);
+  const auto *res1 = ed.GetDiagnostics();
+  assert(res1 != nullptr);
+  assert(res1->size() == 1);
+  assert((*res1)[0].msg == "Plugin warning");
+  assert((*res1)[0].source == "test-plugin");
+  assert((*res1)[0].code == "W100");
+
+  // Clear plugin diagnostics
+  ed.ClearPluginDiagnostics();
+  assert(ed.GetDiagnostics() == nullptr);
+}
+REGISTER_TEST(test_editor_diagnostics_integration);
+
