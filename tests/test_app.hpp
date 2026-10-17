@@ -112,8 +112,10 @@ struct TestApp
     this->Frames(1);
   }
 
-  // A left click at window coordinates, then a frame.
-  void Click(float x, float y)
+  // A left click at window coordinates (`clicks` 2 for a double click), then
+  // a frame. The pointer moves there a frame before, as a real one would: what
+  // it's over is worked out while drawing.
+  void Click(float x, float y, int clicks = 1)
   {
     SDL_Event move{};
     move.type = SDL_EVENT_MOUSE_MOTION;
@@ -121,13 +123,14 @@ struct TestApp
     move.motion.x = x;
     move.motion.y = y;
     this->Send(move);
+    this->Frames(1);
     for (bool down : {true, false}) {
       SDL_Event e{};
       e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
       e.button.windowID = this->WindowID();
       e.button.button = SDL_BUTTON_LEFT;
       e.button.down = down;
-      e.button.clicks = 1;
+      e.button.clicks = (Uint8)clicks;
       e.button.x = x;
       e.button.y = y;
       this->Send(e);
