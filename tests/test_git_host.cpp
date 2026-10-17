@@ -457,6 +457,31 @@ fn open*() { git::openFile("a.txt") }
 }
 REGISTER_TEST(test_git_host_open_file_resolves_against_the_repo);
 
+// A window with no folder open has no project: its git requests are refused,
+// instead of running in whatever folder the app was started from.
+void test_git_host_refused_without_a_folder()
+{
+  GitFixture fix;
+  int git_calls = 0;
+  fix.host.cwd_of = [](void *) { return std::string(); };
+  fix.host.detect_repo = [&](std::string_view) {
+    git_calls++;
+    return std::optional<std::string>("/fake/repo");
+  };
+  fix.host.stage_all = [&](std::string_view) {
+    git_calls++;
+    return true;
+  };
+  auto runner = fix.MakeRunner("git-plugin", {"git"});
+  fix.Call(runner, "callStageAll", &fix.window_a);
+  fix.host.Answer("git-plugin", true);
+  assert(fix.Pump(&fix.window_a) == 1);
+  assert(fix.buffers.back() == "error|108|No folder is open");
+  assert(fix.host.RepoFilePath(*runner, &fix.window_a, "README.md").empty());
+  assert(git_calls == 0);
+}
+REGISTER_TEST(test_git_host_refused_without_a_folder);
+
 void test_git_host_granted_and_all_operations()
 {
   GitFixture fix;

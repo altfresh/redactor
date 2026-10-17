@@ -127,6 +127,9 @@ struct GitHost
   GetCommitFileDiffFn get_commit_file_diff;
 
   AsyncJobPool *pool = nullptr; // null: run inline (tests)
+  // The folder open in the window, where its repository is looked for. ""
+  // (or unset) when none is: then every request is refused with "No folder
+  // is open" and git isn't run.
   std::function<std::string(void *window)> cwd_of;
   // The repo-relative path of the file in the window's active editor, "" when there is none
   // (a real file inside the window's repository). Must be cheap: the app answers from state it has.
