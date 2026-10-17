@@ -1,4 +1,5 @@
 #include "test_common.hpp"
+#include "benchmark_runner.hpp"
 #include "Redactor/Keymap.hpp"
 #include <algorithm>
 #include "Ext/Extension.hpp"
@@ -4819,6 +4820,49 @@ void test_lua_sqlite_module()
   }
 }
 REGISTER_TEST(test_lua_sqlite_module);
+
+void test_benchmark_harness_registry_and_math()
+{
+  // 1. Verify BenchmarkState recording and percentiles
+  BenchmarkState state(5);
+  state.RecordIterationMs(10.0);
+  state.RecordIterationMs(20.0);
+  state.RecordIterationMs(30.0);
+  state.RecordIterationMs(40.0);
+  state.RecordIterationMs(50.0);
+
+  BenchmarkResult res = state.ComputeResult("test_math");
+  assert(res.name == "test_math");
+  assert(res.iterations == 5);
+  assert(std::abs(res.total_ms - 150.0) < 0.001);
+  assert(std::abs(res.mean_ms - 30.0) < 0.001);
+  assert(std::abs(res.min_ms - 10.0) < 0.001);
+  assert(std::abs(res.max_ms - 50.0) < 0.001);
+  assert(std::abs(res.p50_ms - 30.0) < 0.001);
+  assert(res.p95_ms > 45.0 && res.p95_ms <= 50.0);
+
+  // 2. Verify Throughput and Custom Metrics
+  state.SetThroughput(1000.0, "items/s");
+  state.SetMetric("cache_misses", 42.0);
+  BenchmarkResult res2 = state.ComputeResult("test_metrics");
+  assert(std::abs(res2.throughput_value - 1000.0) < 0.001);
+  assert(res2.throughput_unit == "items/s");
+  assert(res2.custom_metrics.count("cache_misses") == 1);
+  assert(std::abs(res2.custom_metrics["cache_misses"] - 42.0) < 0.001);
+
+  // 3. Verify Registry lookup
+  const auto *bench = BenchmarkRegistry::Instance().Find("Buffer_Insertion_10k_Lines");
+  assert(bench != nullptr);
+  assert(bench->name == "Buffer_Insertion_10k_Lines");
+
+  // 4. Verify Options filtering
+  BenchmarkOptions opts;
+  opts.list_only = true;
+  opts.filter = "Buffer";
+  assert(RunBenchmarks(opts) == 0);
+}
+REGISTER_TEST(test_benchmark_harness_registry_and_math);
+
 
 
 

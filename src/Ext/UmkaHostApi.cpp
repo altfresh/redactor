@@ -2283,7 +2283,7 @@ void Umka_SqliteOpen(UmkaStackSlot *params, UmkaStackSlot *result)
   Umka *umka = umkaGetInstance(result);
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   const char *path = ParamStr(params, 0);
-  const char **err_ptr = (const char **)params[1].ptrVal;
+  const char **err_ptr = (const char **)umkaGetParam(params, 1)->ptrVal;
   if (!runner || !SqliteHostApi::Permitted(*runner)) {
     if (err_ptr) *err_ptr = umkaMakeStr(umka, "Permission denied: 'sqlite' or 'database' required");
     umkaGetResult(params, result)->intVal = -1;
@@ -2298,14 +2298,14 @@ void Umka_SqliteOpen(UmkaStackSlot *params, UmkaStackSlot *result)
 
 void Umka_SqliteClose(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  int handle = (int)params[0].intVal;
+  int handle = (int)umkaGetParam(params, 0)->intVal;
   bool ok = SqliteHostApi::Close(handle);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 void Umka_SqliteIsOpen(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  int handle = (int)params[0].intVal;
+  int handle = (int)umkaGetParam(params, 0)->intVal;
   bool ok = SqliteHostApi::IsOpen(handle);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -2313,7 +2313,7 @@ void Umka_SqliteIsOpen(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_SqliteLastError(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  int handle = (int)params[0].intVal;
+  int handle = (int)umkaGetParam(params, 0)->intVal;
   std::string err = SqliteHostApi::GetLastError(handle);
   umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, err.c_str());
 }
@@ -2322,11 +2322,11 @@ void Umka_SqliteExecute(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  int handle = (int)params[0].intVal;
+  int handle = (int)umkaGetParam(params, 0)->intVal;
   const char *sql = ParamStr(params, 1);
-  int *rows_ptr = (int *)params[2].ptrVal;
-  int *last_id_ptr = (int *)params[3].ptrVal;
-  const char **err_ptr = (const char **)params[4].ptrVal;
+  int *rows_ptr = (int *)umkaGetParam(params, 2)->ptrVal;
+  int *last_id_ptr = (int *)umkaGetParam(params, 3)->ptrVal;
+  const char **err_ptr = (const char **)umkaGetParam(params, 4)->ptrVal;
 
   if (!runner || !SqliteHostApi::Permitted(*runner)) {
     if (rows_ptr) *rows_ptr = 0;
@@ -2347,9 +2347,9 @@ void Umka_SqliteQueryJson(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  int handle = (int)params[0].intVal;
+  int handle = (int)umkaGetParam(params, 0)->intVal;
   const char *sql = ParamStr(params, 1);
-  const char **err_ptr = (const char **)params[2].ptrVal;
+  const char **err_ptr = (const char **)umkaGetParam(params, 2)->ptrVal;
 
   if (!runner || !SqliteHostApi::Permitted(*runner)) {
     if (err_ptr) *err_ptr = umkaMakeStr(umka, "Permission denied: 'sqlite' or 'database' required");
@@ -2366,7 +2366,7 @@ void Umka_SqliteQueryJson(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_SqliteGetTables(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  int handle = (int)params[0].intVal;
+  int handle = (int)umkaGetParam(params, 0)->intVal;
   std::vector<std::string> tbls = SqliteHostApi::GetTables(handle);
   typedef UmkaDynArray(const char *) StrArray;
   StrArray *array = (StrArray *)umkaGetResult(params, result)->ptrVal;
@@ -2380,7 +2380,7 @@ void Umka_SqliteGetTables(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_SqliteGetTableSchema(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  int handle = (int)params[0].intVal;
+  int handle = (int)umkaGetParam(params, 0)->intVal;
   const char *table = ParamStr(params, 1);
   std::string ddl = SqliteHostApi::GetTableSchema(handle, table ? table : "");
   umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, ddl.c_str());
