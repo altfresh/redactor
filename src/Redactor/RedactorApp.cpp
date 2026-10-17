@@ -154,6 +154,62 @@ RedactorApp::RedactorApp(std::span<char*> args)
       w->app->ext_host.DispatchLuaPluginModalResult(w, runner, on_result_fn, id, value);
     };
   };
+  this->ext_host.show_plugin_quick_pick = [](RedactorWindow *w, std::vector<UmkaHostApi::QuickPickItem> items,
+      std::string placeholder, WeakRef<UmkaRunner> runner, std::string on_result_fn) {
+    if (!w) return;
+    if (w->plugin_quick_pick.open && w->plugin_quick_pick.on_select) {
+      w->plugin_quick_pick.on_select(nullptr);
+    }
+    w->plugin_quick_pick.open = true;
+    w->plugin_quick_pick.selected = 0;
+    w->plugin_quick_pick.item_count = (IZ)items.size();
+    w->plugin_quick_pick.execute = false;
+    w->plugin_quick_pick.hovered = false;
+    w->plugin_quick_pick.search.buf.clear();
+    w->plugin_quick_pick.search.cursor = 0;
+    w->plugin_quick_pick.search.sel_start = (size_t)-1;
+    w->plugin_quick_pick.placeholder = std::move(placeholder);
+    w->plugin_quick_pick.items.clear();
+    w->plugin_quick_pick.items.reserve(items.size());
+    for (auto &item : items) {
+      w->plugin_quick_pick.items.push_back({std::move(item.id), std::move(item.label), std::move(item.description)});
+    }
+    w->plugin_quick_pick.on_select = [w, runner, on_result_fn](const RedactorWindow::PluginQuickPickItem *item) {
+      UmkaHostApi::QuickPickItem host_item;
+      if (item) {
+        host_item = {item->id, item->label, item->description};
+      }
+      w->app->ext_host.DispatchPluginQuickPickResult(w, runner, on_result_fn, item ? &host_item : nullptr);
+    };
+  };
+  this->ext_host.show_lua_plugin_quick_pick = [](RedactorWindow *w, std::vector<UmkaHostApi::QuickPickItem> items,
+      std::string placeholder, WeakRef<LuaRunner> runner, std::string on_result_fn) {
+    if (!w) return;
+    if (w->plugin_quick_pick.open && w->plugin_quick_pick.on_select) {
+      w->plugin_quick_pick.on_select(nullptr);
+    }
+    w->plugin_quick_pick.open = true;
+    w->plugin_quick_pick.selected = 0;
+    w->plugin_quick_pick.item_count = (IZ)items.size();
+    w->plugin_quick_pick.execute = false;
+    w->plugin_quick_pick.hovered = false;
+    w->plugin_quick_pick.search.buf.clear();
+    w->plugin_quick_pick.search.cursor = 0;
+    w->plugin_quick_pick.search.sel_start = (size_t)-1;
+    w->plugin_quick_pick.placeholder = std::move(placeholder);
+    w->plugin_quick_pick.items.clear();
+    w->plugin_quick_pick.items.reserve(items.size());
+    for (auto &item : items) {
+      w->plugin_quick_pick.items.push_back({std::move(item.id), std::move(item.label), std::move(item.description)});
+    }
+    w->plugin_quick_pick.on_select = [w, runner, on_result_fn](const RedactorWindow::PluginQuickPickItem *item) {
+      UmkaHostApi::QuickPickItem host_item;
+      if (item) {
+        host_item = {item->id, item->label, item->description};
+      }
+      w->app->ext_host.DispatchLuaPluginQuickPickResult(w, runner, on_result_fn, item ? &host_item : nullptr);
+    };
+  };
   this->ext_host.close_plugin_modal = [](RedactorWindow *w) {
     if (w) w->plugin_modal.open = false;
   };

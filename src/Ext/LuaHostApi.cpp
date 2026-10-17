@@ -39,6 +39,13 @@ void SetShowModalFn(std::function<void(RedactorWindow *, DeclarativeWidget, Weak
   g_show_lua_modal_fn = std::move(show_modal);
 }
 
+static std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> g_show_lua_quick_pick_fn;
+
+void SetShowQuickPickFn(std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_quick_pick)
+{
+  g_show_lua_quick_pick_fn = std::move(show_quick_pick);
+}
+
 // ==================== commands module ====================
 
 static int Lua_LogMessage(lua_State *L)
@@ -1991,6 +1998,78 @@ static int Lua_WindowShowActionPrompt(lua_State *L)
   return 1;
 }
 
+static int Lua_WindowShowQuickPick(lua_State *L)
+{
+  std::vector<UmkaHostApi::QuickPickItem> items;
+  if (lua_istable(L, 1)) {
+    int n = (int)lua_rawlen(L, 1);
+    for (int i = 1; i <= n; ++i) {
+      lua_rawgeti(L, 1, i);
+      if (lua_isstring(L, -1)) {
+        const char *s = lua_tostring(L, -1);
+        if (s) items.push_back({s, s, ""});
+      } else if (lua_istable(L, -1)) {
+        std::string id, label, desc;
+        lua_getfield(L, -1, "id");
+        if (lua_isstring(L, -1)) id = lua_tostring(L, -1);
+        lua_pop(L, 1);
+
+        lua_getfield(L, -1, "label");
+        if (lua_isstring(L, -1)) label = lua_tostring(L, -1);
+        lua_pop(L, 1);
+
+        lua_getfield(L, -1, "description");
+        if (lua_isstring(L, -1)) desc = lua_tostring(L, -1);
+        lua_pop(L, 1);
+
+        if (id.empty() && !label.empty()) id = label;
+        if (label.empty() && !id.empty()) label = id;
+
+        items.push_back({std::move(id), std::move(label), std::move(desc)});
+      }
+      lua_pop(L, 1);
+    }
+  }
+
+  std::string placeholder = "Select an item...";
+  int cb_idx = 2;
+  if (lua_isstring(L, 2) && (lua_isfunction(L, 3) || lua_isstring(L, 3))) {
+    placeholder = lua_tostring(L, 2);
+    cb_idx = 3;
+  } else if (lua_istable(L, 2) && (lua_isfunction(L, 3) || lua_isstring(L, 3))) {
+    lua_getfield(L, 2, "placeholder");
+    if (lua_isstring(L, -1)) placeholder = lua_tostring(L, -1);
+    lua_pop(L, 1);
+    cb_idx = 3;
+  }
+
+  static uint64_t g_lua_quick_pick_cb_counter = 0;
+  std::string on_result;
+  if (lua_isfunction(L, cb_idx)) {
+    on_result = "_redactor_quick_pick_cb_" + std::to_string(++g_lua_quick_pick_cb_counter);
+    lua_pushvalue(L, cb_idx);
+    lua_setglobal(L, on_result.c_str());
+  } else if (lua_isstring(L, cb_idx)) {
+    on_result = lua_tostring(L, cb_idx);
+  }
+
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  if (!win || !g_show_lua_quick_pick_fn) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+
+  WeakRef<LuaRunner> runner_ref = g_active_lua_runner;
+  if (!runner_ref.Lock()) {
+    RefCnt<LuaRunner> cur = GetCurrentRunner(L);
+    if (cur) runner_ref = cur->self_ref;
+  }
+
+  g_show_lua_quick_pick_fn(win, std::move(items), placeholder, runner_ref, on_result);
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
 static const luaL_Reg window_funcs[] = {
   {"setStatusBarItem", Lua_WindowSetStatusBarItem},
   {"setStatusBarButton", Lua_WindowSetStatusBarButton},
@@ -2000,6 +2079,7 @@ static const luaL_Reg window_funcs[] = {
   {"getHeight", Lua_WindowGetHeight},
   {"isFocused", Lua_WindowIsFocused},
   {"showActionPrompt", Lua_WindowShowActionPrompt},
+  {"showQuickPick", Lua_WindowShowQuickPick},
   {nullptr, nullptr}
 };
 

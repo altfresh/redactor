@@ -1503,6 +1503,119 @@ void PutPluginModal(RedactorWindow &window, UiBuilder &ui)
   ui.End();
 }
 
+void PutPluginQuickPick(RedactorWindow &window, UiBuilder &ui)
+{
+  auto &picker = window.plugin_quick_pick;
+  if (!picker.open) return;
+
+  std::string query = picker.search.buf;
+  for (auto &c : query) c = (char)std::tolower((unsigned char)c);
+
+  auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
+    if (needle.empty()) return true;
+    size_t i = 0;
+    for (char c : text) {
+      if ((char)std::tolower((unsigned char)c) == needle[i]) {
+        i++;
+        if (i == needle.size()) return true;
+      }
+    }
+    return false;
+  };
+
+  std::vector<IZ> matching;
+  for (IZ i = 0; i < (IZ)picker.items.size(); i++) {
+    const auto &item = picker.items[i];
+    std::string search_target = item.label;
+    if (!item.description.empty()) {
+      search_target += " " + item.description;
+    }
+    if (fuzzy_match(query, search_target)) {
+      matching.push_back(i);
+      if (matching.size() >= 100) break;
+    }
+  }
+
+  auto [out_w, out_h] = window.sdl_renderer ? window.GetOutputSize() : OutputSize{1280, 720};
+  F32 max_allowed_h = (F32)(out_h / window.scale) * 0.70f;
+  const F32 row_h = 38.0f;
+  size_t row_count = 1 + (matching.empty() ? 1 : matching.size());
+  F32 menu_w = 550.0f;
+  F32 menu_h = Math::Min((F32)row_count * row_h, max_allowed_h);
+  if (menu_h < row_h) menu_h = row_h;
+
+  ActionMenu menu(ui, menu_w, menu_h);
+  bool exec_trigger = picker.execute;
+  picker.execute = false;
+  bool any_hovered = false;
+  std::optional<RedactorWindow::PluginQuickPickItem> chosen;
+
+  picker.search.Render(ui, picker.placeholder.empty() ? "Select an item..." : picker.placeholder.c_str(), true);
+
+  if (matching.empty()) {
+    ui.BeginRow();
+    ui.SetID("quick_pick_no_matches");
+    ui.SetPadding(10, 10);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.MediaText("font.ui", "No matching items", 0x888888FF);
+    ui.End();
+  } else {
+    for (IZ row = 0; row < (IZ)matching.size(); row++) {
+      const auto &item = picker.items[matching[row]];
+      bool is_sel = (row == picker.selected);
+      if (is_sel) {
+        if (auto *elem = window.focus.Get(ui.current->hash)) {
+          float target_y = (row == 0) ? 0.0f : (row + 1) * row_h;
+          float viewport = elem->rect.h > 0 ? elem->rect.h : menu_h;
+          float row_bottom = (row + 2) * row_h;
+          if (-elem->scroll.y > target_y) {
+            elem->scroll.y = -target_y;
+          } else if (-elem->scroll.y + viewport < row_bottom) {
+            elem->scroll.y = -(row_bottom - viewport);
+          }
+        }
+      }
+
+      ui.BeginRow();
+      ui.SetID((IZ)row);
+      ui.SetPadding(10, 10);
+      ui.SetBorder(0, 0x444444FF, 0, 0);
+      ui.SetAlign(0.0f, 0.5f);
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      bool hovered = ui.IsHovered();
+      ui.SetPointerCursor();
+      ui.SetColor((is_sel || hovered) ? 0x555555FF : 0x333333FF);
+      ui.MediaText("font.ui", item.label, 0xFFFFFFFF);
+      if (!item.description.empty()) {
+        ui.InsertGap(12, 12);
+        ui.MediaText("font.ui.small", item.description, 0x999999FF);
+      }
+      if (ui.IsClicked() || (is_sel && exec_trigger)) {
+        chosen = item;
+      }
+      ui.End();
+      if (hovered) any_hovered = true;
+    }
+  }
+
+  IZ count = (IZ)matching.size();
+  if (picker.selected >= count) {
+    picker.selected = count > 0 ? count - 1 : 0;
+  }
+
+  if (!menu.open || chosen.has_value()) {
+    picker.open = false;
+    auto cb = std::move(picker.on_select);
+    picker.on_select = nullptr;
+    if (cb) {
+      cb(chosen.has_value() ? &*chosen : nullptr);
+    }
+  } else {
+    picker.hovered = any_hovered;
+    picker.item_count = count;
+  }
+}
+
 
 // A file tree row was pressed and released without dragging: open the file
 // or toggle the folder.

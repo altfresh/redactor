@@ -205,6 +205,14 @@ bool IsWindowFocused();
 
 bool ShowActionPrompt(const std::string &title, const std::string &message, const std::vector<std::string> &actions, const std::string &on_result);
 
+struct QuickPickItem {
+  std::string id;
+  std::string label;
+  std::string description;
+};
+
+bool ShowQuickPick(const std::vector<QuickPickItem> &items, const std::string &placeholder, const std::string &on_result);
+
 // Sets the window ui::showModal/closeModal act on for the duration of
 // the current plugin command call, and how to actually display/dismiss
 // a modal there — both real operations, injected the same way
@@ -228,7 +236,8 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<std::vector<std::string>(RedactorWindow *, std::string)> find_files = nullptr,
     std::function<int(RedactorWindow *)> get_width = nullptr,
     std::function<int(RedactorWindow *)> get_height = nullptr,
-    std::function<bool(RedactorWindow *)> is_focused = nullptr);
+    std::function<bool(RedactorWindow *)> is_focused = nullptr,
+    std::function<void(RedactorWindow *, std::vector<QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_quick_pick = nullptr);
 
 // The runner ui::showModal hands to SetActiveWindow's show_modal
 // callback as the target for the result dispatch. Set by ExtHost around

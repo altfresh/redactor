@@ -203,6 +203,7 @@ std::function<std::vector<std::string>(RedactorWindow *, std::string)> g_find_fi
 static std::function<int(RedactorWindow *)> g_get_window_width_fn;
 static std::function<int(RedactorWindow *)> g_get_window_height_fn;
 static std::function<bool(RedactorWindow *)> g_is_window_focused_fn;
+static std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> g_show_quick_pick_fn;
 static std::vector<UmkaHostApi::StatusBarItem> g_status_bar_items;
 WeakRef<UmkaRunner> g_active_runner;
 
@@ -309,6 +310,52 @@ void Umka_WindowShowActionPrompt(UmkaStackSlot *params, UmkaStackSlot *result)
   }
   const char *on_result = ParamStr(params, 3);
   bool ok = UmkaHostApi::ShowActionPrompt(title ? title : "", msg ? msg : "", actions, on_result ? on_result : "");
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_WindowShowQuickPick(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  typedef UmkaDynArray(const char *) StrArray;
+  StrArray *array = (StrArray *)umkaGetParam(params, 0);
+  int count = array ? umkaGetDynArrayLen(array) : 0;
+  std::vector<UmkaHostApi::QuickPickItem> items;
+  if (array && array->data) {
+    for (int i = 0; i < count; ++i) {
+      const char *s = array->data[i];
+      if (s) items.push_back({s, s, ""});
+    }
+  }
+  const char *placeholder = ParamStr(params, 1);
+  const char *on_result = ParamStr(params, 2);
+  bool ok = UmkaHostApi::ShowQuickPick(items, placeholder ? placeholder : "", on_result ? on_result : "");
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+struct UmkaQuickPickItem {
+  const char *id;
+  const char *label;
+  const char *description;
+};
+
+void Umka_WindowShowQuickPickItems(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  typedef UmkaDynArray(UmkaQuickPickItem) ItemArray;
+  ItemArray *array = (ItemArray *)umkaGetParam(params, 0);
+  int count = array ? umkaGetDynArrayLen(array) : 0;
+  std::vector<UmkaHostApi::QuickPickItem> items;
+  if (array && array->data) {
+    for (int i = 0; i < count; ++i) {
+      const auto &it = array->data[i];
+      items.push_back({
+        it.id ? it.id : "",
+        it.label ? it.label : "",
+        it.description ? it.description : ""
+      });
+    }
+  }
+  const char *placeholder = ParamStr(params, 1);
+  const char *on_result = ParamStr(params, 2);
+  bool ok = UmkaHostApi::ShowQuickPick(items, placeholder ? placeholder : "", on_result ? on_result : "");
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -1208,6 +1255,11 @@ bool RegisterWorkspaceModule(UmkaRunner &runner)
 bool RegisterWindowModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("window.um",
+    "type QuickPickItem* = struct {\n"
+    "  id: str\n"
+    "  label: str\n"
+    "  description: str\n"
+    "}\n\n"
     "fn setStatusBarItem*(id: str, text: str): bool\n"
     "fn setStatusBarButton*(id: str, text: str, commandId: str): bool\n"
     "fn getStatusBarItem*(id: str): str\n"
@@ -1215,7 +1267,9 @@ bool RegisterWindowModule(UmkaRunner &runner)
     "fn getWidth*(): int\n"
     "fn getHeight*(): int\n"
     "fn isFocused*(): bool\n"
-    "fn showActionPrompt*(title: str, message: str, actions: []str, onResult: str): bool\n");
+    "fn showActionPrompt*(title: str, message: str, actions: []str, onResult: str): bool\n"
+    "fn showQuickPick*(items: []str, placeholder: str, onResult: str): bool\n"
+    "fn showQuickPickItems*(items: []QuickPickItem, placeholder: str, onResult: str): bool\n");
   ok = runner.AddFunc("setStatusBarItem", &Umka_WindowSetStatusBarItem) && ok;
   ok = runner.AddFunc("setStatusBarButton", &Umka_WindowSetStatusBarButton) && ok;
   ok = runner.AddFunc("getStatusBarItem", &Umka_WindowGetStatusBarItem) && ok;
@@ -1224,6 +1278,8 @@ bool RegisterWindowModule(UmkaRunner &runner)
   ok = runner.AddFunc("getHeight", &Umka_WindowGetHeight) && ok;
   ok = runner.AddFunc("isFocused", &Umka_WindowIsFocused) && ok;
   ok = runner.AddFunc("showActionPrompt", &Umka_WindowShowActionPrompt) && ok;
+  ok = runner.AddFunc("showQuickPick", &Umka_WindowShowQuickPick) && ok;
+  ok = runner.AddFunc("showQuickPickItems", &Umka_WindowShowQuickPickItems) && ok;
   return ok;
 }
 
@@ -1252,7 +1308,8 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<std::vector<std::string>(RedactorWindow *, std::string)> find_files,
     std::function<int(RedactorWindow *)> get_width,
     std::function<int(RedactorWindow *)> get_height,
-    std::function<bool(RedactorWindow *)> is_focused)
+    std::function<bool(RedactorWindow *)> is_focused,
+    std::function<void(RedactorWindow *, std::vector<QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_quick_pick)
 {
   g_widget_arena.clear();
   g_active_window = window;
@@ -1268,6 +1325,7 @@ void SetActiveWindow(RedactorWindow *window,
   g_get_window_width_fn = std::move(get_width);
   g_get_window_height_fn = std::move(get_height);
   g_is_window_focused_fn = std::move(is_focused);
+  g_show_quick_pick_fn = std::move(show_quick_pick);
 }
 
 void SetActiveRunner(WeakRef<UmkaRunner> runner)
@@ -1413,6 +1471,12 @@ bool ShowActionPrompt(const std::string &title, const std::string &message, cons
   prompt.children.push_back(DeclarativeWidget::Row(std::move(row_children)));
 
   g_show_modal_fn(g_active_window, std::move(prompt), g_active_runner, on_result);
+  return true;
+}
+
+bool ShowQuickPick(const std::vector<QuickPickItem> &items, const std::string &placeholder, const std::string &on_result) {
+  if (!g_active_window || !g_show_quick_pick_fn) return false;
+  g_show_quick_pick_fn(g_active_window, items, placeholder, g_active_runner, on_result);
   return true;
 }
 int PushWidget(DeclarativeWidget widget) {

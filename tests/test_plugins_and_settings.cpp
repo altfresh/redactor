@@ -2858,3 +2858,240 @@ void test_lua_window_metrics_and_prompt()
 }
 REGISTER_TEST(test_lua_window_metrics_and_prompt);
 
+void test_umka_window_quick_pick()
+{
+  auto runner = RefCnt<UmkaRunner>::Make();
+  std::string script = R"(
+import (
+  "window.um"
+  "report.um"
+)
+
+var lastPickId: str
+var lastPickLabel: str
+
+fn onPickStr*(item: str) {
+  lastPickId = item
+  lastPickLabel = item
+}
+
+fn onPickItem*(id: str, label: str) {
+  lastPickId = id
+  lastPickLabel = label
+}
+
+fn runSimple*() {
+  items := [3]str{"apple", "banana", "cherry"}
+  report::reportBool(window::showQuickPick(items, "Choose fruit", "onPickStr"))
+}
+
+fn runStructured*() {
+  items := [2]window::QuickPickItem{
+    window::QuickPickItem{id: "id_test", label: "Test Label", description: "Test Desc"},
+    window::QuickPickItem{id: "id_build", label: "Build Label", description: "Build Desc"}
+  }
+  report::reportBool(window::showQuickPickItems(items, "Select Task", "onPickItem"))
+}
+
+fn checkResult*() {
+  report::reportStr(lastPickId)
+  report::reportStr(lastPickLabel)
+}
+)";
+
+  assert(runner->Init("main.um", script));
+  assert(UmkaHostApi::RegisterWindowModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  bool shown = false;
+  std::vector<UmkaHostApi::QuickPickItem> captured_items;
+  std::string captured_placeholder;
+  std::string captured_on_result;
+  WeakRef<UmkaRunner> captured_runner;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  auto wire = [&]() {
+    UmkaHostApi::SetActiveWindow(fake_win,
+      {}, {}, {}, {},
+      nullptr, nullptr, nullptr, nullptr, nullptr,
+      nullptr, nullptr, nullptr,
+      [&](RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem> items, std::string placeholder, WeakRef<UmkaRunner> r, std::string on_result) {
+        shown = true;
+        captured_items = std::move(items);
+        captured_placeholder = std::move(placeholder);
+        captured_runner = r;
+        captured_on_result = std::move(on_result);
+      });
+    UmkaHostApi::SetActiveRunner(runner);
+  };
+
+  wire();
+
+  // Test simple strings
+  g_test_log.clear();
+  assert(runner->CallEntry("runSimple"));
+  assert(g_test_log.size() == 1);
+  assert(g_test_log[0] == "true");
+  assert(shown);
+  assert(captured_placeholder == "Choose fruit");
+  assert(captured_on_result == "onPickStr");
+  assert(captured_items.size() == 3);
+  assert(captured_items[0].id == "apple");
+  assert(captured_items[0].label == "apple");
+  assert(captured_items[1].id == "banana");
+  assert(captured_items[2].id == "cherry");
+
+  // Dispatch selection via ExtHost
+  ExtHost host;
+  UmkaHostApi::QuickPickItem chosen_fruit = captured_items[1];
+  host.DispatchPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen_fruit);
+
+  g_test_log.clear();
+  assert(runner->CallEntry("checkResult"));
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "banana");
+  assert(g_test_log[1] == "banana");
+
+  // Test structured items
+  shown = false;
+  captured_items.clear();
+  g_test_log.clear();
+  wire();
+  assert(runner->CallEntry("runStructured"));
+  assert(g_test_log.size() == 1);
+  assert(g_test_log[0] == "true");
+  assert(shown);
+  assert(captured_placeholder == "Select Task");
+  assert(captured_on_result == "onPickItem");
+  assert(captured_items.size() == 2);
+  assert(captured_items[0].id == "id_test");
+  assert(captured_items[0].label == "Test Label");
+  assert(captured_items[0].description == "Test Desc");
+  assert(captured_items[1].id == "id_build");
+
+  UmkaHostApi::QuickPickItem chosen_task = captured_items[0];
+  host.DispatchPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen_task);
+
+  g_test_log.clear();
+  assert(runner->CallEntry("checkResult"));
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "id_test");
+  assert(g_test_log[1] == "Test Label");
+
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_umka_window_quick_pick);
+
+void test_lua_window_quick_pick()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("main.lua"));
+  assert(runner->RegisterHostModules());
+
+  bool shown = false;
+  std::vector<UmkaHostApi::QuickPickItem> captured_items;
+  std::string captured_placeholder;
+  std::string captured_on_result;
+  WeakRef<LuaRunner> captured_runner;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  auto wire = [&]() {
+    UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+    LuaHostApi::SetActiveRunner(runner);
+    LuaHostApi::SetShowQuickPickFn([&](RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem> items, std::string placeholder, WeakRef<LuaRunner> r, std::string on_result) {
+      shown = true;
+      captured_items = std::move(items);
+      captured_placeholder = std::move(placeholder);
+      captured_runner = r;
+      captured_on_result = std::move(on_result);
+    });
+  };
+
+  std::string script = R"(
+    local window = require("redactor.window")
+    selected_id = nil
+    selected_label = nil
+    cancelled = false
+
+    function pickFruit()
+      return window.showQuickPick({"apple", "banana", "cherry"}, "Choose a fruit", function(id, label)
+        if id == nil then
+          cancelled = true
+        else
+          selected_id = id
+          selected_label = label
+        end
+      end)
+    end
+
+    function pickItem()
+      return window.showQuickPick({
+        { id = "item1", label = "Item 1", description = "Desc 1" },
+        { id = "item2", label = "Item 2", description = "Desc 2" }
+      }, { placeholder = "Select an item" }, function(id, label)
+        if id == nil then
+          cancelled = true
+        else
+          selected_id = id
+          selected_label = label
+        end
+      end)
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  // Test 1: Simple strings
+  wire();
+  assert(runner->CallEntry("pickFruit"));
+  assert(shown);
+  assert(captured_placeholder == "Choose a fruit");
+  assert(captured_items.size() == 3);
+  assert(captured_items[1].id == "banana");
+  assert(captured_items[1].label == "banana");
+
+  ExtHost host;
+  UmkaHostApi::QuickPickItem chosen = captured_items[1];
+  host.DispatchLuaPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen);
+
+  std::string verify_script = "assert(selected_id == 'banana' and selected_label == 'banana' and cancelled == false)";
+  assert(runner->LoadScript("verify1.lua", verify_script));
+
+  // Test 2: Structured items
+  shown = false;
+  captured_items.clear();
+  wire();
+  assert(runner->CallEntry("pickItem"));
+  assert(shown);
+  assert(captured_placeholder == "Select an item");
+  assert(captured_items.size() == 2);
+  assert(captured_items[0].id == "item1");
+  assert(captured_items[0].label == "Item 1");
+  assert(captured_items[0].description == "Desc 1");
+
+  UmkaHostApi::QuickPickItem chosen_struct = captured_items[0];
+  host.DispatchLuaPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen_struct);
+
+  std::string verify_script2 = "assert(selected_id == 'item1' and selected_label == 'Item 1')";
+  assert(runner->LoadScript("verify2.lua", verify_script2));
+
+  // Test 3: Cancellation (nullptr item)
+  shown = false;
+  captured_items.clear();
+  wire();
+  assert(runner->CallEntry("pickItem"));
+  assert(shown);
+  host.DispatchLuaPluginQuickPickResult(fake_win, captured_runner, captured_on_result, nullptr);
+
+  std::string verify_script3 = "assert(cancelled == true)";
+  assert(runner->LoadScript("verify3.lua", verify_script3));
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowQuickPickFn({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_window_quick_pick);
+

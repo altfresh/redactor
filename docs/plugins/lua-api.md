@@ -449,6 +449,7 @@ local window = require("redactor.window")
 | `window.getHeight() -> integer` | Returns the height of the active window in pixels (`0` if no active window). |
 | `window.isFocused() -> boolean` | Returns `true` if the active window currently has keyboard focus. |
 | `window.showActionPrompt(title, message, actions, callback) -> boolean` | Displays a modal action prompt with `title`, `message`, and a row of action buttons (`actions` table). When an action button is clicked, `callback(action, label)` is called and the modal dismisses. |
+| `window.showQuickPick(items, [options], callback) -> boolean` | Displays a fuzzy-searchable list picker palette. `items` can be an array of strings or structured tables `{ {id = "...", label = "...", description = "..."} }`. `options` can be a placeholder string or `{ placeholder = "..." }`. When selected, `callback(id, label)` is invoked. When cancelled or dismissed, `callback(nil)` is invoked. |
 
 ### Example
 
@@ -466,6 +467,19 @@ window.setStatusBarButton("build_btn", "🔨 Build", "project.build")
 window.showActionPrompt("Confirm Build", "Run build for active workspace?", {"Build", "Cancel"}, function(action)
   if action == "Build" then
     commands.notifyInfo("Build", "Starting build...")
+  end
+end)
+
+-- Show a fuzzy quick pick palette
+window.showQuickPick({
+  { id = "build", label = "Build Project", description = "Compile all targets" },
+  { id = "test",  label = "Run Tests",    description = "Execute unit test suite" },
+  { id = "clean", label = "Clean",        description = "Remove build artifacts" }
+}, "Select task to run...", function(id, label)
+  if id then
+    commands.notifyInfo("Task", "Running task: " .. label)
+  else
+    commands.notifyInfo("Task", "Quick pick cancelled")
   end
 end)
 ```

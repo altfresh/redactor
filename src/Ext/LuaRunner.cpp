@@ -225,3 +225,10 @@ bool LuaRunner::CallGitResult(const std::string &kind, int req_id, const std::st
 
   return true;
 }
+
+void LuaRunner::ClearGlobal(const std::string &name)
+{
+  if (!L) return;
+  lua_pushnil(L);
+  lua_setglobal(L, name.c_str());
+}

@@ -167,6 +167,24 @@ struct RedactorWindow
     std::function<void(const std::string &id, const std::string &value)> dispatch_result;
   } plugin_modal;
 
+  struct PluginQuickPickItem {
+    std::string id;
+    std::string label;
+    std::string description;
+  };
+
+  struct PluginQuickPickState {
+    bool open = false;
+    IZ selected = 0;
+    IZ item_count = 0;
+    bool execute = false;
+    bool hovered = false;
+    TextInput search;
+    std::string placeholder;
+    std::vector<PluginQuickPickItem> items;
+    std::function<void(const PluginQuickPickItem *)> on_select;
+  } plugin_quick_pick;
+
 
   struct FileSwitcherState {
     bool open = false;
@@ -561,6 +579,7 @@ struct RedactorWindow
   bool HandleActionMenuEvent(SDL_Event &event);
   bool HandleFileSwitcherEvent(SDL_Event &event);
   bool HandleSymbolPickerEvent(SDL_Event &event);
+  bool HandlePluginQuickPickEvent(SDL_Event &event);
   bool HandleColorPickerEvent(SDL_Event &event);
   bool HandleFilePickerEvent(SDL_Event &event);
   bool HandlePopupEvent(SDL_Event &event);

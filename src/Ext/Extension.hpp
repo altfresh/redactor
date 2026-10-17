@@ -13,6 +13,7 @@
 #include "GitHost.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "LuaRunner.hpp"
+#include "UmkaHostApi.hpp"
 
 struct UmkaRunner;
 struct LuaRunner;
@@ -92,6 +93,8 @@ struct ExtHost
   // which case ui::showModal just reports it couldn't show anything.
   std::function<void(RedactorWindow*, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_plugin_modal;
   std::function<void(RedactorWindow*, DeclarativeWidget, WeakRef<LuaRunner>, std::string)> show_lua_plugin_modal;
+  std::function<void(RedactorWindow*, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_plugin_quick_pick;
+  std::function<void(RedactorWindow*, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_lua_plugin_quick_pick;
   std::function<void(RedactorWindow*)> close_plugin_modal;
   std::function<void(RedactorWindow*, std::string)> open_file_fn;
   std::function<void(RedactorWindow*, std::string)> new_buffer_fn;
@@ -124,6 +127,12 @@ struct ExtHost
 
   void DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
       const std::string &on_result_fn, const std::string &id, const std::string &value);
+
+  void DispatchPluginQuickPickResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
+      const std::string &on_result_fn, const UmkaHostApi::QuickPickItem *item);
+
+  void DispatchLuaPluginQuickPickResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
+      const std::string &on_result_fn, const UmkaHostApi::QuickPickItem *item);
 
   // Delivers the GitHub answers waiting for `window` to the plugins that asked,
   // as calls to their `onGithubResult`. Once per frame, main thread.

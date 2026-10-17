@@ -137,6 +137,7 @@ static void WireActiveWindow(ExtHost &host, RedactorWindow *w)
 {
   if (!w) {
     UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    LuaHostApi::SetShowQuickPickFn({});
     return;
   }
   UmkaHostApi::SetActiveWindow(w,
@@ -151,7 +152,9 @@ static void WireActiveWindow(ExtHost &host, RedactorWindow *w)
       host.find_files_fn,
       host.get_window_width_fn,
       host.get_window_height_fn,
-      host.is_window_focused_fn);
+      host.is_window_focused_fn,
+      host.show_plugin_quick_pick);
+  LuaHostApi::SetShowQuickPickFn(host.show_lua_plugin_quick_pick);
 }
 
 void ExtHost::LoadDirectory(std::string_view path)
@@ -210,8 +213,10 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
             WireActiveEditor(ed);
             WireActiveWindow(*this, ctx.window);
             LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
+            LuaHostApi::SetShowQuickPickFn(this->show_lua_plugin_quick_pick);
             bool ok = this->ExecuteCommand(cid);
             LuaHostApi::SetShowModalFn({});
+            LuaHostApi::SetShowQuickPickFn({});
             WireActiveWindow(*this, nullptr);
             WireActiveEditor(nullptr);
             return ok;
@@ -633,6 +638,7 @@ void ExtHost::CallLuaOnWindow(RedactorWindow *window, const RefCnt<LuaRunner> &r
   SetCallEditor(this->get_active_editor ? this->get_active_editor(window) : nullptr);
   WireActiveWindow(*this, window);
   LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
+  LuaHostApi::SetShowQuickPickFn(this->show_lua_plugin_quick_pick);
   LuaHostApi::SetActiveRunner(runner);
 
   call();
@@ -640,6 +646,7 @@ void ExtHost::CallLuaOnWindow(RedactorWindow *window, const RefCnt<LuaRunner> &r
 
   LuaHostApi::SetActiveRunner({});
   LuaHostApi::SetShowModalFn({});
+  LuaHostApi::SetShowQuickPickFn({});
   WireActiveWindow(*this, nullptr);
   UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
 }
@@ -748,6 +755,76 @@ void ExtHost::DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRu
 
   LuaHostApi::SetActiveRunner({});
   LuaHostApi::SetShowModalFn({});
+  WireActiveWindow(*this, nullptr);
+  WireActiveEditor(nullptr);
+}
+
+void ExtHost::DispatchPluginQuickPickResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
+    const std::string &on_result_fn, const UmkaHostApi::QuickPickItem *item)
+{
+  RefCnt<UmkaRunner> r = runner.Lock();
+  if (!r) {
+    Doctor::LogWarning("Plugin quick pick result '%s' dropped: plugin no longer loaded", on_result_fn.c_str());
+    return;
+  }
+
+  Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
+  WireActiveEditor(ed);
+  WireActiveWindow(*this, window);
+  UmkaHostApi::SetActiveRunner(runner);
+
+  UmkaFuncContext ctx = {};
+  if (umkaGetFunc(r->umka, nullptr, on_result_fn.c_str(), &ctx)) {
+    std::vector<std::string> args;
+    if (umkaGetParam(ctx.params, 1) != nullptr) {
+      args = {item ? item->id : "", item ? item->label : ""};
+    } else if (umkaGetParam(ctx.params, 0) != nullptr) {
+      args = {item ? item->id : ""};
+    }
+    if (!r->CallEntryWithStrArgs(on_result_fn, args)) {
+      Doctor::LogError("Plugin quick pick result handler '%s' failed: %s", on_result_fn.c_str(), r->last_error.c_str());
+    }
+  } else {
+    Doctor::LogWarning("Plugin quick pick callback '%s' not found", on_result_fn.c_str());
+  }
+
+  UmkaHostApi::SetActiveRunner({});
+  WireActiveWindow(*this, nullptr);
+  WireActiveEditor(nullptr);
+}
+
+void ExtHost::DispatchLuaPluginQuickPickResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
+    const std::string &on_result_fn, const UmkaHostApi::QuickPickItem *item)
+{
+  RefCnt<LuaRunner> r = runner.Lock();
+  if (!r) {
+    Doctor::LogWarning("Lua plugin quick pick result '%s' dropped: plugin no longer loaded", on_result_fn.c_str());
+    return;
+  }
+
+  Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
+  WireActiveEditor(ed);
+  WireActiveWindow(*this, window);
+  LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
+  LuaHostApi::SetShowQuickPickFn(this->show_lua_plugin_quick_pick);
+  LuaHostApi::SetActiveRunner(runner);
+
+  std::vector<std::string> args;
+  if (item) {
+    args = {item->id, item->label};
+  }
+
+  if (!r->CallEntryWithStrArgs(on_result_fn, args)) {
+    Doctor::LogError("Lua plugin quick pick result handler '%s' failed: %s", on_result_fn.c_str(), r->last_error.c_str());
+  }
+
+  if (on_result_fn.rfind("_redactor_quick_pick_cb_", 0) == 0) {
+    r->ClearGlobal(on_result_fn);
+  }
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowModalFn({});
+  LuaHostApi::SetShowQuickPickFn({});
   WireActiveWindow(*this, nullptr);
   WireActiveEditor(nullptr);
 }
