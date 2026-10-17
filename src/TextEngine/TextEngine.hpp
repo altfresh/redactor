@@ -167,5 +167,3 @@ struct TextViewInfo
   auto GetWrapRows(ResourcePack &res, F32 max_w, F32 line_height) const -> const std::vector<WrapRow>&;
   auto GetMaxLineWidth(ResourcePack &res) -> F32;
 };
-
-Vector2f GetTextSize(ResourcePack &resources, std::string_view font_id, std::string_view text);

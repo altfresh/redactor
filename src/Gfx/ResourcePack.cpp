@@ -18,6 +18,22 @@
 
 #define MAX_FILES 1024
 
+Vector2f GetTextSize(ResourcePack &res, std::string_view font_id, std::string_view text)
+{
+  TTF_Font *font = res.GetFont(font_id);
+  if (!font) {
+    return {(float)(text.size() * 8), 16.0f};
+  }
+
+  if (text.size() == 0) {
+    return {0, TTF_GetFontSize(font)};
+  }
+
+  int w;
+  TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
+  return {(float)w, TTF_GetFontSize(font)};
+}
+
 static void InitResourcePack(ResourcePack *pack)
 {
   pack->str_buf = StrBuf::Create(1<<16);

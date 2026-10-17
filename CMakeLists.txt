@@ -528,6 +528,7 @@ add_executable(unit_tests
   tests/test_lsp_service.cpp
   tests/test_disk_sync.cpp
   tests/test_app_window.cpp
+  tests/test_layering.cpp
   ${REDACTOR_CORE_SOURCES}
 )
 target_include_directories(unit_tests PRIVATE src)
