@@ -1014,55 +1014,153 @@ bool ValidStorageName(const std::string &name)
   return true;
 }
 
-// Empty when the call must be refused: no permission, no window, no folder,
-// or a bad key.
-std::string StoragePath(const std::string &key)
+std::string StorageDir(const std::string &plugin_name, bool has_permission, RedactorWindow *win)
 {
-  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
-  if (!runner || !g_call.active_window || !g_project_root_fn) {
-    Doctor::LogWarning("storage.um: no plugin or window to store in");
+  if (plugin_name.empty() || !win || !g_project_root_fn) {
+    Doctor::LogWarning("storage: no plugin or window to store in");
     return "";
   }
-  if (!runner->HasPermission("storage")) {
-    Doctor::LogWarning("storage.um: plugin '%s' didn't declare permissions = [\"storage\"]", runner->plugin_name.c_str());
+  if (!has_permission) {
+    Doctor::LogWarning("storage: plugin '%s' didn't declare permissions = [\"storage\"]", plugin_name.c_str());
     return "";
   }
-  if (!ValidStorageName(key) || !ValidStorageName(runner->plugin_name)) {
-    Doctor::LogWarning("storage.um: refused key '%s' from plugin '%s'", key.c_str(), runner->plugin_name.c_str());
+  if (!ValidStorageName(plugin_name)) {
+    Doctor::LogWarning("storage: invalid plugin name '%s'", plugin_name.c_str());
     return "";
   }
-  std::string root = g_project_root_fn(g_call.active_window);
+  std::string root = g_project_root_fn(win);
   if (root.empty()) {
-    Doctor::LogWarning("storage.um: no project folder is open");
+    Doctor::LogWarning("storage: no project folder is open");
     return "";
   }
-  return root + "/.redactor/plugins/" + runner->plugin_name + "/" + key + ".txt";
+  return root + "/.redactor/plugins/" + plugin_name;
+}
+
+std::string StoragePath(const std::string &plugin_name, bool has_permission, const std::string &key, RedactorWindow *win)
+{
+  if (!ValidStorageName(key)) {
+    Doctor::LogWarning("storage: refused key '%s' from plugin '%s'", key.c_str(), plugin_name.c_str());
+    return "";
+  }
+  std::string dir = StorageDir(plugin_name, has_permission, win);
+  if (dir.empty()) return "";
+  return dir + "/" + key + ".txt";
+}
+
+bool StorageHasKey(const std::string &plugin_name, bool has_permission, const std::string &key, RedactorWindow *win)
+{
+  std::string path = StoragePath(plugin_name, has_permission, key, win);
+  if (path.empty()) return false;
+  std::error_code ec;
+  return std::filesystem::exists(path, ec) && std::filesystem::is_regular_file(path, ec);
+}
+
+std::string StorageReadText(const std::string &plugin_name, bool has_permission, const std::string &key, RedactorWindow *win)
+{
+  std::string path = StoragePath(plugin_name, has_permission, key, win);
+  if (!path.empty()) {
+    if (auto content = FS::ReadRawFileString(path)) return std::move(*content);
+  }
+  return "";
+}
+
+bool StorageWriteText(const std::string &plugin_name, bool has_permission, const std::string &key, const std::string &text, RedactorWindow *win)
+{
+  if (text.size() > kMaxStorageBytes) {
+    Doctor::LogWarning("storage: value for key '%s' exceeds 1MB limit", key.c_str());
+    return false;
+  }
+  std::string path = StoragePath(plugin_name, has_permission, key, win);
+  if (path.empty()) return false;
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+  if (!ec) {
+    std::vector<U8> bytes(text.begin(), text.end());
+    return FS::WriteRawFile(path, bytes);
+  }
+  return false;
+}
+
+bool StorageDeleteKey(const std::string &plugin_name, bool has_permission, const std::string &key, RedactorWindow *win)
+{
+  std::string path = StoragePath(plugin_name, has_permission, key, win);
+  if (path.empty()) return false;
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) return true;
+  return std::filesystem::remove(path, ec);
+}
+
+std::vector<std::string> StorageListKeys(const std::string &plugin_name, bool has_permission, RedactorWindow *win)
+{
+  std::string dir = StorageDir(plugin_name, has_permission, win);
+  if (dir.empty()) return {};
+  std::vector<std::string> keys;
+  std::error_code ec;
+  if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) return {};
+  for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
+    if (ec) break;
+    if (entry.is_regular_file(ec)) {
+      std::string filename = entry.path().filename().string();
+      if (filename.size() > 4 && filename.substr(filename.size() - 4) == ".txt") {
+        std::string key = filename.substr(0, filename.size() - 4);
+        if (ValidStorageName(key)) keys.push_back(std::move(key));
+      }
+    }
+  }
+  std::sort(keys.begin(), keys.end());
+  return keys;
 }
 
 void Umka_ReadText(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  std::string text;
-  std::string path = StoragePath(ParamStr(params, 0));
-  if (!path.empty()) {
-    if (auto content = FS::ReadRawFileString(path)) text = std::move(*content);
-  }
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool has_perm = runner && runner->HasPermission("storage");
+  std::string text = UmkaHostApi::StorageReadText(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
 }
 
 void Umka_WriteText(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  std::string path = StoragePath(ParamStr(params, 0));
-  std::string text = ParamStr(params, 1);
-  bool ok = false;
-  if (!path.empty() && text.size() <= kMaxStorageBytes) {
-    std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
-    if (!ec) {
-      std::vector<U8> bytes(text.begin(), text.end());
-      ok = FS::WriteRawFile(path, bytes);
-    }
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool has_perm = runner && runner->HasPermission("storage");
+  bool ok = UmkaHostApi::StorageWriteText(plugin_name, has_perm, ParamStr(params, 0), ParamStr(params, 1), g_call.active_window);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_DeleteKey(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool has_perm = runner && runner->HasPermission("storage");
+  bool ok = UmkaHostApi::StorageDeleteKey(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_StorageListKeys(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool has_perm = runner && runner->HasPermission("storage");
+  std::vector<std::string> keys = UmkaHostApi::StorageListKeys(plugin_name, has_perm, g_call.active_window);
+  typedef UmkaDynArray(const char *) StrArray;
+  StrArray *array = (StrArray *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *arrayType = umkaGetResultType(params, result);
+  umkaMakeDynArray(umka, array, arrayType, (int)keys.size());
+  for (size_t i = 0; i < keys.size(); ++i) {
+    array->data[i] = umkaMakeStr(umka, keys[i].c_str());
   }
+}
+
+void Umka_HasKey(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool has_perm = runner && runner->HasPermission("storage");
+  bool ok = UmkaHostApi::StorageHasKey(plugin_name, has_perm, ParamStr(params, 0), g_call.active_window);
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -1312,9 +1410,25 @@ bool RegisterStorageModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("storage.um",
       "fn readText*(key: str): str\n"
-      "fn writeText*(key: str, text: str): bool\n");
+      "fn writeText*(key: str, text: str): bool\n"
+      "fn deleteKey*(key: str): bool\n"
+      "fn listKeys*(): []str\n"
+      "fn hasKey*(key: str): bool\n"
+      "fn get*(key: str, defaultVal: str): str {\n"
+      "  if !hasKey(key) { return defaultVal }\n"
+      "  return readText(key)\n"
+      "}\n"
+      "fn set*(key: str, val: str): bool {\n"
+      "  return writeText(key, val)\n"
+      "}\n"
+      "fn remove*(key: str): bool {\n"
+      "  return deleteKey(key)\n"
+      "}\n");
   ok = runner.AddFunc("readText", &Umka_ReadText) && ok;
   ok = runner.AddFunc("writeText", &Umka_WriteText) && ok;
+  ok = runner.AddFunc("deleteKey", &Umka_DeleteKey) && ok;
+  ok = runner.AddFunc("listKeys", &Umka_StorageListKeys) && ok;
+  ok = runner.AddFunc("hasKey", &Umka_HasKey) && ok;
   return ok;
 }
 

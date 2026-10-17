@@ -63,6 +63,7 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 - `require("redactor.git")` (or `require("git")`)
 - `require("redactor.github")` (or `require("github")`)
 - `require("redactor.diagnostics")` (or `require("diagnostics")`)
+- `require("redactor.storage")` (or `require("storage")`)
 
 ---
 
@@ -603,7 +604,53 @@ return M
 
 ---
 
-## 12. Complete Example
+## 12. `redactor.storage` API
+
+The persistent storage module allows plugins to store small text files under `<project>/.redactor/plugins/<plugin>/<key>.txt`.
+Requires `permissions = ["storage"]` in the manifest. Keys are 1 to 64 letters, digits, `_` or `-`. Values are limited to 1 MB per key.
+
+```lua
+local storage = require("redactor.storage") -- or require("storage")
+```
+
+### Functions & Synonyms
+
+| Function | Synonyms | Description |
+| :--- | :--- | :--- |
+| `storage.readText(key, [default])` | `storage.read_text`, `storage.get` | Reads the text content of `<key>.txt`. Returns string, or `default` if provided, or `nil` if absent. |
+| `storage.writeText(key, text)` | `storage.write_text`, `storage.set` | Writes `text` to `<key>.txt`. Returns `true` on success, `false` on failure (e.g. absent permission or > 1 MB). |
+| `storage.deleteKey(key)` | `storage.delete_key`, `storage.delete`, `storage.remove` | Deletes `<key>.txt`. Returns `true` if deleted or already absent, `false` on failure. |
+| `storage.hasKey(key)` | `storage.has_key`, `storage.has` | Returns `true` if `<key>.txt` exists, `false` otherwise. |
+| `storage.listKeys()` | `storage.list_keys`, `storage.list` | Returns an array table of all stored key names (sorted). |
+
+### Example
+
+```lua
+local storage = require("redactor.storage")
+local commands = require("redactor.commands")
+
+local M = {}
+
+function M.saveState()
+  local last_query = "Redactor IDE"
+  if storage.set("last_query", last_query) then
+    commands.notifyInfo("Storage", "Saved query: " .. last_query)
+  end
+end
+
+function M.loadState()
+  local query = storage.get("last_query", "default_search")
+  commands.notifyInfo("Storage", "Loaded query: " .. query)
+  local all_keys = storage.list()
+  commands.notifyInfo("Storage", "Stored keys: " .. table.concat(all_keys, ", "))
+end
+
+return M
+```
+
+---
+
+## 13. Complete Example
 
 ```lua
 local git = require("redactor.git")

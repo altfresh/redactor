@@ -3342,3 +3342,282 @@ void test_lua_diagnostics_module()
 }
 REGISTER_TEST(test_lua_diagnostics_module);
 
+void test_umka_storage_module()
+{
+  std::filesystem::path temp_dir = std::filesystem::temp_directory_path() / "redactor_test_storage_umka";
+  std::filesystem::remove_all(temp_dir);
+  std::filesystem::create_directories(temp_dir);
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  UmkaHostApi::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
+
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = "test_plugin";
+  runner->permissions = {"storage"};
+  UmkaHostApi::SetActiveRunner(runner);
+
+  std::string script = R"(
+import (
+  "storage.um"
+  "report.um"
+)
+
+fn runTests*() {
+  // 1. Initial state
+  report::reportBool(storage::hasKey("key1"))
+  report::reportStr(storage::readText("key1"))
+  report::reportStr(storage::get("key1", "default_val"))
+
+  // 2. Write key1 & key2
+  report::reportBool(storage::writeText("key1", "hello umka storage"))
+  report::reportBool(storage::set("key2", "value two"))
+
+  // 3. Verify key1 & key2
+  report::reportBool(storage::hasKey("key1"))
+  report::reportStr(storage::readText("key1"))
+  report::reportStr(storage::get("key1", "fallback"))
+  report::reportStr(storage::readText("key2"))
+
+  // 4. List keys
+  keys := storage::listKeys()
+  report::reportInt(len(keys))
+  for i := 0; i < len(keys); i++ {
+    report::reportStr(keys[i])
+  }
+
+  // 5. Delete key1 and remove key2
+  report::reportBool(storage::deleteKey("key1"))
+  report::reportBool(storage::hasKey("key1"))
+  report::reportStr(storage::readText("key1"))
+  report::reportBool(storage::remove("key2"))
+  report::reportBool(storage::hasKey("key2"))
+
+  // 6. List keys after delete
+  keys2 := storage::listKeys()
+  report::reportInt(len(keys2))
+
+  // 7. Key validation
+  report::reportBool(storage::writeText("../bad", "val"))
+  report::reportBool(storage::writeText("bad space", "val"))
+  report::reportBool(storage::writeText("", "val"))
+
+  // 8. Delete non-existent key returns true
+  report::reportBool(storage::deleteKey("non_existent"))
+}
+)";
+
+  assert(runner->Init("main.um", script));
+  assert(UmkaHostApi::RegisterStorageModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  g_test_log.clear();
+  assert(runner->CallEntry("runTests"));
+
+  std::vector<std::string> expected = {
+    // 1. Initial state
+    "false",
+    "",
+    "default_val",
+    // 2. Write
+    "true",
+    "true",
+    // 3. Verify
+    "true",
+    "hello umka storage",
+    "hello umka storage",
+    "value two",
+    // 4. List keys (2 keys: key1, key2)
+    "2",
+    "key1",
+    "key2",
+    // 5. Delete
+    "true",
+    "false",
+    "",
+    "true",
+    "false",
+    // 6. List keys after delete
+    "0",
+    // 7. Validation
+    "false",
+    "false",
+    "false",
+    // 8. Delete non-existent
+    "true"
+  };
+
+  assert(g_test_log.size() == expected.size());
+  for (size_t i = 0; i < expected.size(); ++i) {
+    assert(g_test_log[i] == expected[i]);
+  }
+
+  // Size limit check: 1MB + 1 byte
+  std::string huge(1024 * 1024 + 1, 'a');
+  assert(!UmkaHostApi::StorageWriteText("test_plugin", true, "huge", huge, fake_win));
+
+  // Test runner WITHOUT permission
+  auto no_perm_runner = RefCnt<UmkaRunner>::Make();
+  no_perm_runner->plugin_name = "test_plugin";
+  UmkaHostApi::SetActiveRunner(no_perm_runner);
+
+  std::string script_no_perm = R"(
+import (
+  "storage.um"
+  "report.um"
+)
+
+fn runNoPerm*() {
+  report::reportBool(storage::writeText("key1", "val"))
+  report::reportStr(storage::readText("key1"))
+  report::reportBool(storage::deleteKey("key1"))
+  report::reportInt(len(storage::listKeys()))
+}
+)";
+  assert(no_perm_runner->Init("no_perm.um", script_no_perm));
+  assert(UmkaHostApi::RegisterStorageModule(*no_perm_runner));
+  assert(RegisterTestReportModule(*no_perm_runner));
+  assert(no_perm_runner->Compile());
+
+  g_test_log.clear();
+  assert(no_perm_runner->CallEntry("runNoPerm"));
+  assert(g_test_log.size() == 4);
+  assert(g_test_log[0] == "false");
+  assert(g_test_log[1] == "");
+  assert(g_test_log[2] == "false");
+  assert(g_test_log[3] == "0");
+
+  // Cleanup
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  UmkaHostApi::SetProjectRootFn({});
+  std::filesystem::remove_all(temp_dir);
+}
+REGISTER_TEST(test_umka_storage_module);
+
+void test_lua_storage_module()
+{
+  std::filesystem::path temp_dir = std::filesystem::temp_directory_path() / "redactor_test_storage_lua";
+  std::filesystem::remove_all(temp_dir);
+  std::filesystem::create_directories(temp_dir);
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  UmkaHostApi::SetProjectRootFn([&](RedactorWindow *) { return temp_dir.string(); });
+
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("lua_plugin"));
+  runner->permissions = {"storage"};
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+
+  std::string script = R"(
+    local s1 = require("redactor.storage")
+    local s2 = require("storage")
+
+    -- Check module identity / function presence
+    assert(s1.readText ~= nil)
+    assert(s1.get ~= nil)
+    assert(s1.set ~= nil)
+    assert(s1.delete ~= nil)
+    assert(s1.list ~= nil)
+    assert(s2.has ~= nil)
+
+    function runTests()
+      -- 1. Initial state (missing returns nil or default)
+      assert(s1.has("k1") == false)
+      assert(s1.get("k1") == nil)
+      assert(s1.get("k1", "fallback_val") == "fallback_val")
+
+      -- 2. Write using various aliases
+      assert(s1.writeText("k1", "val1") == true)
+      assert(s2.set("k2", "val2") == true)
+      assert(s1.write_text("k3", "val3") == true)
+
+      -- 3. Read using various aliases
+      assert(s1.hasKey("k1") == true)
+      assert(s2.has_key("k2") == true)
+      assert(s1.has("k3") == true)
+      assert(s1.readText("k1") == "val1")
+      assert(s2.get("k2") == "val2")
+      assert(s1.read_text("k3") == "val3")
+
+      -- 4. List keys (sorted array)
+      local keys = s1.listKeys()
+      assert(#keys == 3)
+      assert(keys[1] == "k1")
+      assert(keys[2] == "k2")
+      assert(keys[3] == "k3")
+
+      local keys_alias = s2.list_keys()
+      assert(#keys_alias == 3)
+
+      -- 5. Delete keys
+      assert(s1.deleteKey("k1") == true)
+      assert(s1.has("k1") == false)
+      assert(s1.get("k1") == nil)
+
+      assert(s2.delete("k2") == true)
+      assert(s1.remove("k3") == true)
+
+      local remaining = s1.list()
+      assert(#remaining == 0)
+
+      -- 6. Key validation
+      assert(s1.set("../bad", "val") == false)
+      assert(s1.set("invalid char", "val") == false)
+      assert(s1.set("", "val") == false)
+
+      -- 7. Delete non-existent key returns true
+      assert(s1.delete("non_existent") == true)
+
+      return true
+    end
+  )";
+
+  assert(runner->LoadScript("test_lua_storage.lua", script));
+  assert(runner->CallEntry("runTests"));
+
+  // Check on disk: file was created in correct location
+  std::filesystem::path key_path = temp_dir / ".redactor" / "plugins" / "lua_plugin" / "disk_test.txt";
+  assert(UmkaHostApi::StorageWriteText("lua_plugin", true, "disk_test", "disk content", fake_win));
+  assert(std::filesystem::exists(key_path));
+  assert(FS::ReadRawFileString(key_path.string()) == "disk content");
+
+  // Size limit check
+  std::string huge(1024 * 1024 + 1, 'x');
+  assert(!UmkaHostApi::StorageWriteText("lua_plugin", true, "huge", huge, fake_win));
+
+  // Test runner WITHOUT permission
+  auto no_perm = RefCnt<LuaRunner>::Make();
+  no_perm->self_ref = no_perm;
+  no_perm->plugin_name = "lua_untrusted";
+  assert(no_perm->Init("no_perm.lua"));
+  assert(no_perm->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(no_perm);
+
+  std::string script_no_perm = R"(
+    local storage = require("redactor.storage")
+    function runNoPerm()
+      assert(storage.set("k1", "val") == false)
+      assert(storage.get("k1") == nil)
+      assert(storage.has("k1") == false)
+      assert(storage.delete("k1") == false)
+      local keys = storage.list()
+      assert(#keys == 0)
+      return true
+    end
+  )";
+  assert(no_perm->LoadScript("no_perm.lua", script_no_perm));
+  assert(no_perm->CallEntry("runNoPerm"));
+
+  // Cleanup
+  LuaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  UmkaHostApi::SetProjectRootFn({});
+  std::filesystem::remove_all(temp_dir);
+}
+REGISTER_TEST(test_lua_storage_module);
+

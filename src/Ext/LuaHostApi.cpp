@@ -2621,5 +2621,111 @@ bool RegisterDiagnosticsModule(LuaRunner &runner)
   return true;
 }
 
+// ==================== storage module ====================
+
+static int Lua_StorageReadText(lua_State *L)
+{
+  const char *key = luaL_checkstring(L, 1);
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool has_perm = runner && runner->HasPermission("storage");
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  if (!UmkaHostApi::StorageHasKey(plugin_name, has_perm, key ? key : "", win)) {
+    if (lua_gettop(L) >= 2) {
+      lua_pushvalue(L, 2);
+      return 1;
+    }
+    lua_pushnil(L);
+    return 1;
+  }
+  std::string text = UmkaHostApi::StorageReadText(plugin_name, has_perm, key ? key : "", win);
+  lua_pushlstring(L, text.data(), text.size());
+  return 1;
+}
+
+static int Lua_StorageWriteText(lua_State *L)
+{
+  const char *key = luaL_checkstring(L, 1);
+  const char *text = luaL_checkstring(L, 2);
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool has_perm = runner && runner->HasPermission("storage");
+  bool ok = UmkaHostApi::StorageWriteText(plugin_name, has_perm, key ? key : "", text ? text : "", UmkaHostApi::GetActiveWindow());
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_StorageDeleteKey(lua_State *L)
+{
+  const char *key = luaL_checkstring(L, 1);
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool has_perm = runner && runner->HasPermission("storage");
+  bool ok = UmkaHostApi::StorageDeleteKey(plugin_name, has_perm, key ? key : "", UmkaHostApi::GetActiveWindow());
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_StorageHasKey(lua_State *L)
+{
+  const char *key = luaL_checkstring(L, 1);
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool has_perm = runner && runner->HasPermission("storage");
+  bool ok = UmkaHostApi::StorageHasKey(plugin_name, has_perm, key ? key : "", UmkaHostApi::GetActiveWindow());
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_StorageListKeys(lua_State *L)
+{
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool has_perm = runner && runner->HasPermission("storage");
+  std::vector<std::string> keys = UmkaHostApi::StorageListKeys(plugin_name, has_perm, UmkaHostApi::GetActiveWindow());
+  lua_createtable(L, (int)keys.size(), 0);
+  for (size_t i = 0; i < keys.size(); ++i) {
+    lua_pushlstring(L, keys[i].data(), keys[i].size());
+    lua_rawseti(L, -2, (lua_Integer)(i + 1));
+  }
+  return 1;
+}
+
+static const luaL_Reg storage_funcs[] = {
+  {"readText", Lua_StorageReadText},
+  {"read_text", Lua_StorageReadText},
+  {"get", Lua_StorageReadText},
+  {"writeText", Lua_StorageWriteText},
+  {"write_text", Lua_StorageWriteText},
+  {"set", Lua_StorageWriteText},
+  {"deleteKey", Lua_StorageDeleteKey},
+  {"delete_key", Lua_StorageDeleteKey},
+  {"delete", Lua_StorageDeleteKey},
+  {"remove", Lua_StorageDeleteKey},
+  {"hasKey", Lua_StorageHasKey},
+  {"has_key", Lua_StorageHasKey},
+  {"has", Lua_StorageHasKey},
+  {"listKeys", Lua_StorageListKeys},
+  {"list_keys", Lua_StorageListKeys},
+  {"list", Lua_StorageListKeys},
+  {nullptr, nullptr}
+};
+
+static int luaopen_storage(lua_State *L)
+{
+  luaL_newlib(L, storage_funcs);
+  return 1;
+}
+
+bool RegisterStorageModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.storage", luaopen_storage, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "storage", luaopen_storage, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
 } // namespace LuaHostApi
 

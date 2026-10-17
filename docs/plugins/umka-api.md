@@ -439,10 +439,27 @@ import "storage.um"
 
 fn readText*(key: str): str              // "" if the file doesn't exist
 fn writeText*(key: str, text: str): bool // false if refused or too big (1 MB)
+fn deleteKey*(key: str): bool            // true if removed or already absent; false on error
+fn listKeys*(): []str                    // sorted array of all stored keys
+fn hasKey*(key: str): bool               // true if key exists
+fn get*(key: str, defaultVal: str): str  // defaultVal if the key does not exist
+fn set*(key: str, val: str): bool        // synonym for writeText
+fn remove*(key: str): bool               // synonym for deleteKey
 ```
 
+| Function | Description |
+| :--- | :--- |
+| `storage::readText(key)` | Reads the text content of `<key>.txt`. Returns `""` if absent or not permitted. |
+| `storage::writeText(key, text)` | Writes `text` to `<key>.txt`. Returns `false` if refused or size exceeds 1 MB. |
+| `storage::deleteKey(key)` | Deletes `<key>.txt`. Returns `true` if deleted or already absent; `false` on failure. |
+| `storage::listKeys()` | Returns a sorted `[]str` of all valid stored keys for this plugin. |
+| `storage::hasKey(key)` | Returns `true` if `<key>.txt` exists. |
+| `storage::get(key, defaultVal)` | Reads `<key>.txt`, or returns `defaultVal` if the file doesn't exist. |
+| `storage::set(key, val)` | Synonym for `writeText(key, val)`. |
+| `storage::remove(key)` | Synonym for `deleteKey(key)`. |
+
 Keys are 1 to 64 letters, digits, `_` or `-`; any other key is refused. A plugin
-can only reach its own folder.
+can only reach its own folder. Values are capped at 1 MB per key.
 
 ---
 
