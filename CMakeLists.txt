@@ -480,6 +480,9 @@ endif()
 add_executable(unit_tests
   tests/main_test.cpp
   tests/test_runner.cpp
+  tests/benchmark_runner.cpp
+  tests/test_bench_core.cpp
+  tests/test_bench_extension.cpp
   tests/test_buffer.cpp
   tests/test_editor.cpp
   tests/test_csv.cpp
