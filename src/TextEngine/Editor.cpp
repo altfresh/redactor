@@ -299,8 +299,6 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
 {
   auto [mb_a, mb_b] = _EdFindMatchingBracket(editor.buffer, editor.cursor_a);
 
-  LspClient *lsp = editor.GetLSP();
-
   TextViewInfo view {
     .font_id = "font.code",
     .scroll = editor.view.scroll,
@@ -327,7 +325,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .ghost_cursor = editor.ghost_cursor,
     .matching_bracket_a = mb_a,
     .matching_bracket_b = mb_b,
-    .diagnostics = lsp ? &lsp->diagnostics : nullptr,
+    .diagnostics = editor.GetDiagnostics(),
     .symbol_highlights = &editor.lsp_highlights,
     .inlay_hints = &editor.lsp_inlay_hints,
     .extra_cursors = &editor.extra_cursors,
@@ -3308,4 +3306,33 @@ void Editor::MergeCursors()
 void Editor::CollapseToSingleCursor()
 {
   extra_cursors.clear();
+}
+
+void Editor::SetPluginDiagnostics(std::vector<LspDiagnostic> diags)
+{
+  this->plugin_diagnostics = std::move(diags);
+}
+
+void Editor::ClearPluginDiagnostics()
+{
+  this->plugin_diagnostics.clear();
+  this->combined_diagnostics.clear();
+}
+
+const std::vector<LspDiagnostic>* Editor::GetDiagnostics() const
+{
+  LspClient *lsp = const_cast<Editor*>(this)->GetLSP();
+  const std::vector<LspDiagnostic> *lsp_diags = (lsp && !lsp->diagnostics.empty()) ? &lsp->diagnostics : nullptr;
+  const std::vector<LspDiagnostic> *plug_diags = !this->plugin_diagnostics.empty() ? &this->plugin_diagnostics : nullptr;
+
+  if (lsp_diags && plug_diags) {
+    this->combined_diagnostics.clear();
+    this->combined_diagnostics.reserve(lsp_diags->size() + plug_diags->size());
+    this->combined_diagnostics.insert(this->combined_diagnostics.end(), lsp_diags->begin(), lsp_diags->end());
+    this->combined_diagnostics.insert(this->combined_diagnostics.end(), plug_diags->begin(), plug_diags->end());
+    return &this->combined_diagnostics;
+  }
+  if (lsp_diags) return lsp_diags;
+  if (plug_diags) return plug_diags;
+  return nullptr;
 }

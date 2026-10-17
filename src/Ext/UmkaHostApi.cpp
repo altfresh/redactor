@@ -339,6 +339,120 @@ void Umka_WindowShowQuickPickItems(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+static std::unordered_map<std::string, std::map<std::string, std::vector<LspDiagnostic>>> g_diagnostics_by_file;
+static std::function<void(const std::string &file_path)> g_diagnostics_changed_fn;
+
+static std::string _NormalizeDiagPath(std::string_view path)
+{
+  if (path.empty()) return "";
+  std::string p(path);
+  if (p.rfind("file://", 0) == 0) {
+    p = UriToPath(p);
+  }
+  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  std::filesystem::path fp(p);
+  if (fp.is_relative() && !root.empty()) {
+    fp = std::filesystem::path(root) / fp;
+  }
+  return fp.lexically_normal().string();
+}
+
+struct UmkaDiagnostic {
+  int64_t startLine;
+  int64_t startCol;
+  int64_t endLine;
+  int64_t endCol;
+  const char *message;
+  int64_t severity;
+  const char *source;
+  const char *code;
+};
+
+void Umka_DiagnosticsSet(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *file_path = ParamStr(params, 0);
+  const char *collection_id = ParamStr(params, 1);
+  typedef UmkaDynArray(UmkaDiagnostic) DiagArray;
+  DiagArray *array = (DiagArray *)umkaGetParam(params, 2);
+  int count = array ? umkaGetDynArrayLen(array) : 0;
+  std::vector<LspDiagnostic> diags;
+  if (array && array->data) {
+    for (int i = 0; i < count; ++i) {
+      const auto &d = array->data[i];
+      LspDiagnostic diag;
+      diag.line_start = (UZ)(d.startLine >= 0 ? d.startLine : 0);
+      diag.col_start = (UZ)(d.startCol >= 0 ? d.startCol : 0);
+      diag.line_end = (UZ)(d.endLine >= 0 ? d.endLine : diag.line_start);
+      diag.col_end = (UZ)(d.endCol >= 0 ? d.endCol : diag.col_start);
+      diag.msg = d.message ? d.message : "";
+      diag.severity = (int)d.severity;
+      if (diag.severity < 1 || diag.severity > 4) diag.severity = 1;
+      diag.source = d.source ? d.source : "";
+      diag.code = d.code ? d.code : "";
+      diags.push_back(std::move(diag));
+    }
+  }
+  bool ok = UmkaHostApi::SetDiagnostics(file_path ? file_path : "", collection_id ? collection_id : "", diags);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_DiagnosticsClear(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *file_path = ParamStr(params, 0);
+  const char *collection_id = ParamStr(params, 1);
+  bool ok = UmkaHostApi::ClearDiagnostics(file_path ? file_path : "", collection_id ? collection_id : "");
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_DiagnosticsClearAll(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  bool ok = UmkaHostApi::ClearAllDiagnostics();
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_DiagnosticsGet(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  const char *file_path = ParamStr(params, 0);
+  const char *collection_id = ParamStr(params, 1);
+  std::vector<LspDiagnostic> diags = UmkaHostApi::GetDiagnostics(file_path ? file_path : "", collection_id ? collection_id : "");
+  typedef UmkaDynArray(UmkaDiagnostic) DiagArray;
+  DiagArray *array = (DiagArray *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *arrayType = umkaGetResultType(params, result);
+  umkaMakeDynArray(umka, array, arrayType, (int)diags.size());
+  for (size_t i = 0; i < diags.size(); ++i) {
+    array->data[i].startLine = (int64_t)diags[i].line_start;
+    array->data[i].startCol = (int64_t)diags[i].col_start;
+    array->data[i].endLine = (int64_t)diags[i].line_end;
+    array->data[i].endCol = (int64_t)diags[i].col_end;
+    array->data[i].message = umkaMakeStr(umka, diags[i].msg.c_str());
+    array->data[i].severity = (int64_t)diags[i].severity;
+    array->data[i].source = umkaMakeStr(umka, diags[i].source.c_str());
+    array->data[i].code = umkaMakeStr(umka, diags[i].code.c_str());
+  }
+}
+
+void Umka_DiagnosticsGetAll(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  const char *file_path = ParamStr(params, 0);
+  std::vector<LspDiagnostic> diags = UmkaHostApi::GetDiagnostics(file_path ? file_path : "", "");
+  typedef UmkaDynArray(UmkaDiagnostic) DiagArray;
+  DiagArray *array = (DiagArray *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *arrayType = umkaGetResultType(params, result);
+  umkaMakeDynArray(umka, array, arrayType, (int)diags.size());
+  for (size_t i = 0; i < diags.size(); ++i) {
+    array->data[i].startLine = (int64_t)diags[i].line_start;
+    array->data[i].startCol = (int64_t)diags[i].col_start;
+    array->data[i].endLine = (int64_t)diags[i].line_end;
+    array->data[i].endCol = (int64_t)diags[i].col_end;
+    array->data[i].message = umkaMakeStr(umka, diags[i].msg.c_str());
+    array->data[i].severity = (int64_t)diags[i].severity;
+    array->data[i].source = umkaMakeStr(umka, diags[i].source.c_str());
+    array->data[i].code = umkaMakeStr(umka, diags[i].code.c_str());
+  }
+}
+
 bool ValidHandle(int h) { return h >= 0 && h < (int)g_call.widget_arena.size(); }
 
 int PushWidget(DeclarativeWidget w)
@@ -1256,6 +1370,38 @@ bool RegisterWindowModule(UmkaRunner &runner)
   return ok;
 }
 
+bool RegisterDiagnosticsModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("diagnostics.um",
+    "type DiagnosticSeverity* = enum {\n"
+    "  ERROR = 1;\n"
+    "  WARNING = 2;\n"
+    "  INFO = 3;\n"
+    "  HINT = 4;\n"
+    "}\n\n"
+    "type Diagnostic* = struct {\n"
+    "  startLine: int\n"
+    "  startCol: int\n"
+    "  endLine: int\n"
+    "  endCol: int\n"
+    "  message: str\n"
+    "  severity: DiagnosticSeverity\n"
+    "  source: str\n"
+    "  code: str\n"
+    "}\n\n"
+    "fn set*(filePath: str, collectionId: str, diags: []Diagnostic): bool\n"
+    "fn clear*(filePath: str, collectionId: str): bool\n"
+    "fn clearAll*(): bool\n"
+    "fn get*(filePath: str, collectionId: str): []Diagnostic\n"
+    "fn getAll*(filePath: str): []Diagnostic\n");
+  ok = runner.AddFunc("set", &Umka_DiagnosticsSet) && ok;
+  ok = runner.AddFunc("clear", &Umka_DiagnosticsClear) && ok;
+  ok = runner.AddFunc("clearAll", &Umka_DiagnosticsClearAll) && ok;
+  ok = runner.AddFunc("get", &Umka_DiagnosticsGet) && ok;
+  ok = runner.AddFunc("getAll", &Umka_DiagnosticsGetAll) && ok;
+  return ok;
+}
+
 bool RegisterAllHostModules(UmkaRunner &runner)
 {
   return RegisterCommandsModule(runner) &&
@@ -1266,7 +1412,8 @@ bool RegisterAllHostModules(UmkaRunner &runner)
          RegisterStorageModule(runner) &&
          RegisterPanelModule(runner) &&
          RegisterWorkspaceModule(runner) &&
-         RegisterWindowModule(runner);
+         RegisterWindowModule(runner) &&
+         RegisterDiagnosticsModule(runner);
 }
 
 void SetActiveWindow(RedactorWindow *window,
@@ -1452,6 +1599,112 @@ bool ShowQuickPick(const std::vector<QuickPickItem> &items, const std::string &p
   g_call.show_quick_pick_fn(g_call.active_window, items, placeholder, g_call.active_runner, on_result);
   return true;
 }
+
+bool SetDiagnostics(const std::string &file_path, const std::string &collection_id, const std::vector<LspDiagnostic> &diags)
+{
+  if (file_path.empty()) return false;
+  std::string norm = _NormalizeDiagPath(file_path);
+  std::string col = collection_id.empty() ? "default" : collection_id;
+
+  if (diags.empty()) {
+    auto it = g_diagnostics_by_file.find(norm);
+    if (it != g_diagnostics_by_file.end()) {
+      it->second.erase(col);
+      if (it->second.empty()) {
+        g_diagnostics_by_file.erase(it);
+      }
+    }
+  } else {
+    std::vector<LspDiagnostic> copy = diags;
+    for (auto &d : copy) {
+      if (d.uri.empty()) d.uri = NormalizePath(norm);
+    }
+    g_diagnostics_by_file[norm][col] = std::move(copy);
+  }
+
+  if (g_diagnostics_changed_fn) {
+    g_diagnostics_changed_fn(norm);
+  }
+  return true;
+}
+
+bool ClearDiagnostics(const std::string &file_path, const std::string &collection_id)
+{
+  if (file_path.empty()) return false;
+  std::string norm = _NormalizeDiagPath(file_path);
+
+  auto it = g_diagnostics_by_file.find(norm);
+  if (it == g_diagnostics_by_file.end()) {
+    for (auto iter = g_diagnostics_by_file.begin(); iter != g_diagnostics_by_file.end(); ++iter) {
+      if (FS::SamePath(iter->first, norm) || FS::SamePath(iter->first, file_path)) {
+        it = iter;
+        norm = iter->first;
+        break;
+      }
+    }
+  }
+
+  if (it != g_diagnostics_by_file.end()) {
+    if (collection_id.empty()) {
+      g_diagnostics_by_file.erase(it);
+    } else {
+      it->second.erase(collection_id);
+      if (it->second.empty()) {
+        g_diagnostics_by_file.erase(it);
+      }
+    }
+  }
+
+  if (g_diagnostics_changed_fn) {
+    g_diagnostics_changed_fn(norm);
+  }
+  return true;
+}
+
+bool ClearAllDiagnostics()
+{
+  g_diagnostics_by_file.clear();
+  if (g_diagnostics_changed_fn) {
+    g_diagnostics_changed_fn("");
+  }
+  return true;
+}
+
+std::vector<LspDiagnostic> GetDiagnostics(const std::string &file_path, const std::string &collection_id)
+{
+  if (file_path.empty()) return {};
+  std::string norm = _NormalizeDiagPath(file_path);
+
+  auto it = g_diagnostics_by_file.find(norm);
+  if (it == g_diagnostics_by_file.end()) {
+    for (auto iter = g_diagnostics_by_file.begin(); iter != g_diagnostics_by_file.end(); ++iter) {
+      if (FS::SamePath(iter->first, norm) || FS::SamePath(iter->first, file_path)) {
+        it = iter;
+        break;
+      }
+    }
+  }
+
+  if (it == g_diagnostics_by_file.end()) return {};
+
+  if (!collection_id.empty()) {
+    auto col_it = it->second.find(collection_id);
+    if (col_it != it->second.end()) return col_it->second;
+    return {};
+  }
+
+  std::vector<LspDiagnostic> result;
+  for (const auto &[cid, list] : it->second) {
+    result.insert(result.end(), list.begin(), list.end());
+  }
+  return result;
+}
+
+void SetDiagnosticsChangedFn(std::function<void(const std::string &file_path)> fn)
+{
+  g_diagnostics_changed_fn = std::move(fn);
+}
+
 int PushWidget(DeclarativeWidget widget) {
   return ::PushWidget(std::move(widget));
 }

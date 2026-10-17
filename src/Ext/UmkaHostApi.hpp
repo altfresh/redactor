@@ -4,6 +4,7 @@
 #include "UI/DeclarativeUi.hpp"
 #include <functional>
 #include "Basics/RefCnt.hpp"
+#include "LSP/LspClient.hpp"
 #include <vector>
 
 struct RedactorWindow;
@@ -213,6 +214,21 @@ struct QuickPickItem {
 };
 
 bool ShowQuickPick(const std::vector<QuickPickItem> &items, const std::string &placeholder, const std::string &on_result);
+
+// "diagnostics.um": publish and manage diagnostics (errors, warnings, info, hints)
+// from linters and static analyzers.
+//   import "diagnostics.um"
+//   diags := []diagnostics::Diagnostic{
+//     {startLine: 10, startCol: 0, endLine: 10, endCol: 5, message: "Type mismatch", severity: diagnostics::DiagnosticSeverity.ERROR}
+//   }
+//   diagnostics::set("src/main.cpp", "my_linter", diags)
+bool RegisterDiagnosticsModule(UmkaRunner &runner);
+
+bool SetDiagnostics(const std::string &file_path, const std::string &collection_id, const std::vector<LspDiagnostic> &diags);
+bool ClearDiagnostics(const std::string &file_path, const std::string &collection_id = "");
+bool ClearAllDiagnostics();
+std::vector<LspDiagnostic> GetDiagnostics(const std::string &file_path, const std::string &collection_id = "");
+void SetDiagnosticsChangedFn(std::function<void(const std::string &file_path)> fn);
 
 // Sets the window ui::showModal/closeModal act on for the duration of
 // the current plugin command call, and how to actually display/dismiss

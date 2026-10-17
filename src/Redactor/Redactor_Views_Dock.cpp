@@ -691,10 +691,10 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               }
 
               // Diagnostics Summary
-              if (auto *lsp = editor->GetLSP(); lsp && !lsp->diagnostics.empty()) {
+              if (auto *diags = editor->GetDiagnostics(); diags && !diags->empty()) {
                 int error_count = 0;
                 int warning_count = 0;
-                for (const auto &diag : lsp->diagnostics) {
+                for (const auto &diag : *diags) {
                   if (diag.severity == 1) error_count++;
                   else if (diag.severity == 2) warning_count++;
                 }

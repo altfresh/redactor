@@ -585,6 +585,82 @@ fn showPrompt*() {
 
 ---
 
+## 5g. Host API: `diagnostics.um`
+
+Publishes or clears linting, compiler, or analyzer diagnostics (errors, warnings, info, hints) for files in the workspace. These appear as squiggly underlines in the editor, gutter icons (`✕`, `⚠`, `ℹ`, `💡`), cursor hover popups, in the status bar diagnostics summary, and in the sidebar Doctor diagnostics view.
+
+Diagnostics are organized by target file and `collectionId` (e.g. `"my-linter"`, `"typecheck"`), allowing multiple independent plugins and LSP servers to report diagnostics without overwriting each other.
+
+```umka
+import "diagnostics.um"
+
+type DiagnosticSeverity* = enum {
+  Error = 1,
+  Warning = 2,
+  Information = 3,
+  Hint = 4
+}
+
+type Diagnostic* = struct {
+  startLine: int
+  startCol: int
+  endLine: int
+  endCol: int
+  message: str
+  severity: int     // DiagnosticSeverity: 1=Error, 2=Warning, 3=Info, 4=Hint
+  source: str       // Optional source name, e.g. "eslint", "ruff"
+  code: str         // Optional rule/error code, e.g. "E501"
+}
+
+fn set*(file: str, collectionId: str, diags: []Diagnostic): bool
+fn clear*(file: str, collectionId: str): bool
+fn clearAll*(collectionId: str): bool
+fn get*(file: str, collectionId: str): []Diagnostic
+fn getAll*(file: str): []Diagnostic
+```
+
+| Function | Description |
+| :--- | :--- |
+| `diagnostics::set(file, collectionId, diags)` | Sets the list of diagnostics for `file` under `collectionId`. Replaces any existing diagnostics for that collection on the file. If `diags` is empty, clears that collection. |
+| `diagnostics::clear(file, collectionId)` | Removes all diagnostics for `file` under `collectionId`. |
+| `diagnostics::clearAll(collectionId)` | Clears all diagnostics published under `collectionId` across all files. |
+| `diagnostics::get(file, collectionId)` | Retrieves the current list of diagnostics for `file` under `collectionId`. |
+| `diagnostics::getAll(file)` | Retrieves all diagnostics for `file` across all active collections. |
+
+### Example
+
+```umka
+import (
+  "commands.um"
+  "diagnostics.um"
+  "editor.um"
+)
+
+fn lintCurrentFile*() {
+  path := editor::getFilePath()
+  if len(path) == 0 {
+    return
+  }
+
+  diags := make([]diagnostics::Diagnostic, 1)
+  diags[0] = diagnostics::Diagnostic{
+    startLine: 0,
+    startCol: 0,
+    endLine: 0,
+    endCol: 10,
+    message: "Naming convention violated",
+    severity: int(diagnostics::DiagnosticSeverity.Warning),
+    source: "style-checker",
+    code: "W001"
+  }
+
+  diagnostics::set(path, "style-checker", diags)
+  commands::notifyInfo("Linter", "Published 1 diagnostic")
+}
+```
+
+---
+
 ## 6. Complete Example: Word Count Plugin
 
 `extensions/word-count/plugin.toml`:
