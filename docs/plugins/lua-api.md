@@ -56,7 +56,10 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 
 - `require("redactor.commands")` (or `require("commands")`)
 - `require("redactor.editor")` (or `require("editor")`)
+- `require("redactor.workspace")` (or `require("workspace")`)
+- `require("redactor.window")` (or `require("window")`)
 - `require("redactor.ui")` (or `require("ui")`)
+- `require("redactor.panel")` (or `require("panel")`)
 - `require("redactor.git")` (or `require("git")`)
 
 ---
@@ -94,6 +97,12 @@ local editor = require("redactor.editor")
 | `editor.openFile(path)` | Opens a file in a new editor tab (an absolute path). |
 | `editor.newBuffer(content)` | Opens a new scratch buffer with `content`. |
 | `editor.openDiff(title, patch)` | Shows the unified diff `patch` in the built-in diff viewer, in a tab named `title` (opening the same title again updates that tab). Text that isn't a parseable diff is shown line by line. |
+| `editor.getFilePath() -> string` | File path of the active buffer (`""` if untitled or no active editor). |
+| `editor.getLanguage() -> string` | Language identifier of the active buffer (e.g. `"cpp"`, `"python"`, `"lua"`, or `""`). |
+| `editor.isDirty() -> boolean` | Whether the buffer has unsaved changes. |
+| `editor.save() -> boolean` | Saves the active buffer to disk (`true` on success). |
+| `editor.setCursor(line, col) -> boolean` | Sets the cursor position to `(line, col)` and clears selection. |
+| `editor.setSelection(fromLine, fromCol, toLine, toCol) -> boolean` | Sets selection anchor to `(fromLine, fromCol)` and cursor to `(toLine, toCol)`. |
 
 ---
 
@@ -107,8 +116,8 @@ local ui = require("redactor.ui")
 
 | Function | Description |
 | :--- | :--- |
-| `ui.newText(content) -> handle` | A static text label. |
-| `ui.newButton(id, label) -> handle` | A clickable button. |
+| `ui.newText(content) -> handle` | A static text label (handle-based). |
+| `ui.newButton(id, label) -> handle` | A clickable button (handle-based). |
 | `ui.newTextInput(id, placeholder, value) -> handle` | A single-line text input with cursor, selection and keyboard support. |
 | `ui.getInputText(id) -> string` | The current text of the input with that `id` in the open modal. `ui.getText` is an alias. |
 | `ui.setInputText(id, value) -> boolean` | Sets an input's text and cursor. `ui.setText` is an alias. |
@@ -117,12 +126,54 @@ local ui = require("redactor.ui")
 | `ui.newRow() -> handle` / `ui.newColumn() -> handle` | A container laying its children out horizontally / vertically. |
 | `ui.newModal(id) -> handle` | A styled container meant to be passed to `showModal`. |
 | `ui.addChild(parent, child)` | Appends `child` to `parent`. No-op if either handle is invalid or `parent` isn't a container. |
-| `ui.showModal(modal, onResult) -> boolean` | Shows `modal` over the window that ran the command. `false` if there is no window. |
+| `ui.text(content_or_table) -> table` | Declarative text widget. |
+| `ui.button(label_or_id, [label], [onClick]) -> table` | Declarative button with optional inline closure callback. |
+| `ui.row(children_or_table) -> table` | Declarative horizontal container. |
+| `ui.column(children_or_table) -> table` | Declarative vertical container. `ui.col` is an alias. |
+| `ui.textInput(id_or_table, [placeholder], [value], [onChange]) -> table` | Declarative text input with optional `onChange` closure callback. |
+| `ui.gap(width, height) -> table` | Declarative fixed spacing. |
+| `ui.spacer([flex]) -> table` | Declarative elastic spacing. |
+| `ui.modal(table) -> table` | Declarative modal container. |
+| `ui.showModal(modal_or_table, [onResult]) -> boolean` | Shows a modal dialog from a declarative table or legacy handle. |
 | `ui.closeModal()` | Closes the open plugin modal, if any. |
 | `ui.getZoom(target) -> number` | The zoom factor of `"filetree"`, `"terminal"`, `"editor"`, `"sidebar"` or `"global"` (default `"global"`). |
 | `ui.setZoom(target, factor) -> boolean` | Sets it (clamped to 0.25-4.0). `ui.zoomIn` / `ui.zoomOut` change it by 0.1, `ui.zoomReset` sets 1.0. |
 
-**Handling the result.** When the user clicks a button the modal closes, and Redactor calls the global function named by `onResult` with the clicked button's id and label:
+### Declarative UI Tables and Closures
+
+Instead of building widget trees with handles and string-named dispatch, you can declare your UI hierarchy using nested Lua tables and first-class closure callbacks:
+
+```lua
+local ui = require("redactor.ui")
+
+ui.showModal({
+  title = "Confirm Delete",
+  children = {
+    ui.text("Delete this file?"),
+    ui.button("Delete", function()
+      deleteFile()
+      ui.closeModal()
+    end),
+    ui.button("Cancel", function()
+      ui.closeModal()
+    end)
+  }
+})
+```
+
+You can also pass buttons and inputs with inline callbacks in panels using `panel.setRoot`:
+
+```lua
+panel.setRoot({
+  ui.text("Quick Actions"),
+  ui.button("Run Build", function() startBuild() end),
+  ui.textInput("filter", "Filter items...", "", function(id, text)
+    applyFilter(text)
+  end)
+})
+```
+
+**Legacy string dispatch.** For backward compatibility, `ui.showModal(handle, "onResult")` continues to work. When the user clicks a button the modal closes and Redactor calls `onResult(widgetId, label)`:
 
 ```lua
 function onResult(widgetId, label) ... end
@@ -360,3 +411,76 @@ end
 
 return M
 ```
+
+---
+
+## 7. `redactor.workspace` API
+
+Queries the current workspace / project root and open files:
+
+```lua
+local workspace = require("redactor.workspace")
+```
+
+| Function | Description |
+| :--- | :--- |
+| `workspace.getRoot() -> string` | The project root directory (`""` if no project folder is opened). |
+| `workspace.getActiveFile() -> string` | Absolute path of the currently active file in the editor (`""` if untitled or no editor). |
+| `workspace.getOpenFiles() -> table` | 1-indexed list of file paths currently open in editor tabs. |
+| `workspace.findFiles(pattern?) -> table` | 1-indexed list of relative paths matching `pattern` (substring match, capped at 500 entries). Pass `""` or omit `pattern` to list all workspace files. Ignored directories (`.git`, `node_modules`, `build`, `target`, `.cache`) are skipped. |
+
+---
+
+## 8. `redactor.window` API
+
+Manages custom status bar items, window dimensions/focus state, and modal action prompts:
+
+```lua
+local window = require("redactor.window")
+```
+
+| Function | Description |
+| :--- | :--- |
+| `window.setStatusBarItem(id, text, commandId?) -> boolean` | Registers or updates a status bar item. If `commandId` is provided, clicking the item executes the specified command. |
+| `window.setStatusBarButton(id, text, commandId) -> boolean` | Convenience alias for `setStatusBarItem` with a command trigger. |
+| `window.getStatusBarItem(id) -> string` | Retrieves the text of the status bar item, or `""` if not found. |
+| `window.removeStatusBarItem(id) -> boolean` | Removes the status bar item with the given `id`. Returns `true` if found and removed. |
+| `window.getWidth() -> integer` | Returns the width of the active window in pixels (`0` if no active window). |
+| `window.getHeight() -> integer` | Returns the height of the active window in pixels (`0` if no active window). |
+| `window.isFocused() -> boolean` | Returns `true` if the active window currently has keyboard focus. |
+| `window.showActionPrompt(title, message, actions, callback) -> boolean` | Displays a modal action prompt with `title`, `message`, and a row of action buttons (`actions` table). When an action button is clicked, `callback(action, label)` is called and the modal dismisses. |
+| `window.showQuickPick(items, [options], callback) -> boolean` | Displays a fuzzy-searchable list picker palette. `items` can be an array of strings or structured tables `{ {id = "...", label = "...", description = "..."} }`. `options` can be a placeholder string or `{ placeholder = "..." }`. When selected, `callback(id, label)` is invoked. When cancelled or dismissed, `callback(nil)` is invoked. |
+
+### Example
+
+```lua
+local window = require("redactor.window")
+local commands = require("redactor.commands")
+
+-- Add a status bar item
+window.setStatusBarItem("sync_status", "⚡ Synced")
+
+-- Add a clickable status bar button
+window.setStatusBarButton("build_btn", "🔨 Build", "project.build")
+
+-- Show an action prompt
+window.showActionPrompt("Confirm Build", "Run build for active workspace?", {"Build", "Cancel"}, function(action)
+  if action == "Build" then
+    commands.notifyInfo("Build", "Starting build...")
+  end
+end)
+
+-- Show a fuzzy quick pick palette
+window.showQuickPick({
+  { id = "build", label = "Build Project", description = "Compile all targets" },
+  { id = "test",  label = "Run Tests",    description = "Execute unit test suite" },
+  { id = "clean", label = "Clean",        description = "Remove build artifacts" }
+}, "Select task to run...", function(id, label)
+  if id then
+    commands.notifyInfo("Task", "Running task: " .. label)
+  else
+    commands.notifyInfo("Task", "Quick pick cancelled")
+  end
+end)
+```
+

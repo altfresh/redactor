@@ -406,6 +406,10 @@ struct TestEditorFixture {
   Buffer *buf;
   BufferCurs cursor_a;
   BufferCurs cursor_b;
+  std::string file_path = "";
+  std::string language = "";
+  bool is_dirty = false;
+  bool saved = false;
 };
 
 void SetActiveTestEditor(TestEditorFixture &fx)
@@ -419,6 +423,14 @@ void SetActiveTestEditor(TestEditorFixture &fx)
         if (!e.new_text.empty()) cur = fx.buf->Insert(cur, e.new_text);
         fx.cursor_a = fx.cursor_b = cur;
       }
+    },
+    [&fx] { return fx.file_path; },
+    [&fx] { return fx.language; },
+    [&fx] { return fx.is_dirty; },
+    [&fx] { fx.saved = true; fx.is_dirty = false; return true; },
+    [&fx](BufferCurs a, BufferCurs b) {
+      fx.cursor_b = a;
+      fx.cursor_a = b;
     });
 }
 } // namespace
@@ -2021,3 +2033,1065 @@ void test_lua_plugin_sidebar_panel()
   assert(state.ui_state.GetText("msg").empty());
 }
 REGISTER_TEST(test_lua_plugin_sidebar_panel);
+
+void test_lua_declarative_ui_table_helpers()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("test-helpers"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local ui = require("redactor.ui")
+    function run()
+      t1 = ui.text("Simple text")
+      assert(t1.kind == "text")
+      assert(t1.text == "Simple text")
+
+      b1 = ui.button("btn1", "Delete", function() end)
+      assert(b1.kind == "button")
+      assert(b1.id == "btn1")
+      assert(b1.label == "Delete")
+      assert(type(b1.onClick) == "function")
+
+      b2 = ui.button("Cancel", function() end)
+      assert(b2.kind == "button")
+      assert(b2.id == "Cancel")
+      assert(b2.label == "Cancel")
+      assert(type(b2.onClick) == "function")
+
+      r1 = ui.row({ t1, b1 })
+      assert(r1.kind == "row")
+      assert(type(r1.children) == "table")
+      assert(#r1.children == 2)
+
+      c1 = ui.column({ t1, b1, b2 })
+      assert(c1.kind == "column")
+      assert(#c1.children == 3)
+
+      inp = ui.textInput("search", "Type here...", "initial", function() end)
+      assert(inp.kind == "textInput")
+      assert(inp.id == "search")
+      assert(inp.placeholder == "Type here...")
+      assert(inp.value == "initial")
+      assert(type(inp.onChange) == "function")
+
+      g = ui.gap(10, 20)
+      assert(g.kind == "gap")
+      assert(g.width == 10)
+      assert(g.height == 20)
+
+      s = ui.spacer(2.5)
+      assert(s.kind == "spacer")
+      assert(s.flex == 2.5)
+
+      m = ui.modal({ title = "My Modal", children = { t1, b1 } })
+      assert(m.kind == "modal")
+      assert(m.title == "My Modal")
+      assert(#m.children == 2)
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+  assert(runner->CallEntry("run"));
+}
+REGISTER_TEST(test_lua_declarative_ui_table_helpers);
+
+void test_lua_show_modal_declarative_tables_and_closures()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("test-modal-closures"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local ui = require("redactor.ui")
+    clicked = {}
+
+    function openModal()
+      ui.showModal({
+        title = "Confirm Delete",
+        children = {
+          ui.text("Delete this file?"),
+          ui.button("Delete", function()
+            clicked[#clicked + 1] = "delete"
+            ui.closeModal()
+          end),
+          ui.button("Cancel", function()
+            clicked[#clicked + 1] = "cancel"
+            ui.closeModal()
+          end)
+        }
+      })
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  bool shown = false;
+  DeclarativeWidget captured_widget;
+  bool modal_closed = false;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win,
+    nullptr,
+    [&](RedactorWindow *) {
+      modal_closed = true;
+    },
+    {}, {});
+
+  LuaHostApi::SetActiveRunner(runner);
+  LuaHostApi::SetShowModalFn([&](RedactorWindow *, DeclarativeWidget w, WeakRef<LuaRunner>, std::string) {
+    shown = true;
+    captured_widget = std::move(w);
+  });
+
+  assert(runner->CallEntry("openModal"));
+
+  assert(shown);
+  assert(captured_widget.kind == WidgetKind::MODAL);
+  // Title (text) + Gap + 3 children = 5 items in modal
+  assert(captured_widget.children.size() == 5);
+  assert(captured_widget.children[0].kind == WidgetKind::TEXT);
+  assert(captured_widget.children[0].text == "Confirm Delete");
+  assert(captured_widget.children[1].kind == WidgetKind::GAP);
+  assert(captured_widget.children[2].kind == WidgetKind::TEXT);
+  assert(captured_widget.children[2].text == "Delete this file?");
+  assert(captured_widget.children[3].kind == WidgetKind::BUTTON);
+  assert(captured_widget.children[3].text == "Delete");
+  assert(captured_widget.children[3].on_click != nullptr);
+  assert(captured_widget.children[4].kind == WidgetKind::BUTTON);
+  assert(captured_widget.children[4].text == "Cancel");
+  assert(captured_widget.children[4].on_click != nullptr);
+
+  // Invoke "Delete" button click callback
+  captured_widget.children[3].on_click("Delete", "Delete");
+
+  assert(modal_closed);
+
+  lua_getglobal(runner->L, "clicked");
+  assert(lua_rawlen(runner->L, -1) == 1);
+  lua_rawgeti(runner->L, -1, 1);
+  assert(std::string(lua_tostring(runner->L, -1)) == "delete");
+  lua_pop(runner->L, 2);
+
+  // Reset modal_closed flag and invoke "Cancel" button click callback
+  modal_closed = false;
+  captured_widget.children[4].on_click("Cancel", "Cancel");
+  assert(modal_closed);
+
+  lua_getglobal(runner->L, "clicked");
+  assert(lua_rawlen(runner->L, -1) == 2);
+  lua_rawgeti(runner->L, -1, 2);
+  assert(std::string(lua_tostring(runner->L, -1)) == "cancel");
+  lua_pop(runner->L, 2);
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowModalFn({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_show_modal_declarative_tables_and_closures);
+
+void test_lua_declarative_text_input_closure()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("test-input-closure"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local ui = require("redactor.ui")
+    last_change = {}
+
+    function openModalWithInput()
+      ui.showModal({
+        title = "Rename",
+        children = {
+          ui.textInput("new_name", "Enter name...", "file.txt", function(id, text)
+            last_change[1] = id
+            last_change[2] = text
+          end)
+        }
+      })
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  DeclarativeWidget captured;
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  LuaHostApi::SetActiveRunner(runner);
+  LuaHostApi::SetShowModalFn([&](RedactorWindow *, DeclarativeWidget w, WeakRef<LuaRunner>, std::string) {
+    captured = std::move(w);
+  });
+
+  assert(runner->CallEntry("openModalWithInput"));
+
+  // Title + Gap + TextInput = 3 children
+  assert(captured.children.size() == 3);
+  auto &input_w = captured.children[2];
+  assert(input_w.kind == WidgetKind::TEXT_INPUT);
+  assert(input_w.id == "new_name");
+  assert(input_w.placeholder == "Enter name...");
+  assert(input_w.value == "file.txt");
+  assert(input_w.on_change != nullptr);
+
+  // Trigger on_change
+  input_w.on_change("new_name", "new_file.txt");
+
+  lua_getglobal(runner->L, "last_change");
+  assert(lua_rawlen(runner->L, -1) == 2);
+  lua_rawgeti(runner->L, -1, 1);
+  assert(std::string(lua_tostring(runner->L, -1)) == "new_name");
+  lua_pop(runner->L, 1);
+  lua_rawgeti(runner->L, -1, 2);
+  assert(std::string(lua_tostring(runner->L, -1)) == "new_file.txt");
+  lua_pop(runner->L, 2);
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowModalFn({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_declarative_text_input_closure);
+
+void test_lua_panel_set_root_declarative_table()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "test_panel";
+  assert(runner->Init("test_panel"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local panel = require("redactor.panel")
+    local ui = require("redactor.ui")
+    clicks = 0
+
+    function renderPanel()
+      panel.setRoot({
+        ui.text("Panel Header"),
+        ui.button("btn_act", "Execute", function(id, label)
+          clicks = clicks + 1
+        end)
+      })
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  UmkaHostApi::SetCurrentPanel("test_panel/main");
+  LuaHostApi::SetActiveRunner(runner);
+
+  assert(runner->CallEntry("renderPanel"));
+
+  DeclarativeWidget root;
+  assert(UmkaHostApi::TakePanelRoot(root));
+  assert(root.children.size() == 2);
+  assert(root.children[0].kind == WidgetKind::TEXT);
+  assert(root.children[0].text == "Panel Header");
+  assert(root.children[1].kind == WidgetKind::BUTTON);
+  assert(root.children[1].text == "Execute");
+  assert(root.children[1].on_click != nullptr);
+
+  root.children[1].on_click("btn_act", "Execute");
+
+  lua_getglobal(runner->L, "clicks");
+  assert(lua_tointeger(runner->L, -1) == 1);
+  lua_pop(runner->L, 1);
+
+  UmkaHostApi::SetCurrentPanel("");
+  LuaHostApi::SetActiveRunner({});
+}
+REGISTER_TEST(test_lua_panel_set_root_declarative_table);
+
+void test_lua_legacy_handle_modal_backward_compatibility()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("test-legacy-modal"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local ui = require("redactor.ui")
+    function runLegacyModal()
+      local m = ui.newModal("myLegacyModal")
+      local t = ui.newText("Hello Legacy")
+      local b = ui.newButton("ok_btn", "OK")
+      ui.addChild(m, t)
+      ui.addChild(m, b)
+      return ui.showModal(m, "onLegacyResult")
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  bool shown = false;
+  DeclarativeWidget captured;
+  std::string captured_on_result;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {});
+  LuaHostApi::SetActiveRunner(runner);
+  LuaHostApi::SetShowModalFn([&](RedactorWindow *, DeclarativeWidget w, WeakRef<LuaRunner>, std::string on_result) {
+    shown = true;
+    captured = std::move(w);
+    captured_on_result = std::move(on_result);
+  });
+
+  assert(runner->CallEntry("runLegacyModal"));
+
+  assert(shown);
+  assert(captured_on_result == "onLegacyResult");
+  assert(captured.kind == WidgetKind::MODAL);
+  assert(captured.id == "myLegacyModal");
+  assert(captured.children.size() == 2);
+  assert(captured.children[0].kind == WidgetKind::TEXT);
+  assert(captured.children[0].text == "Hello Legacy");
+  assert(captured.children[1].kind == WidgetKind::BUTTON);
+  assert(captured.children[1].id == "ok_btn");
+  assert(captured.children[1].text == "OK");
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowModalFn({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_legacy_handle_modal_backward_compatibility);
+
+void test_lua_editor_metadata_and_navigation()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "line zero\nline one\nline two");
+  TestEditorFixture fx{
+    .buf = &buf,
+    .cursor_a = {0, 0},
+    .cursor_b = {0, 0},
+    .file_path = "/workspace/src/app.cpp",
+    .language = "cpp",
+    .is_dirty = true,
+    .saved = false
+  };
+  SetActiveTestEditor(fx);
+
+  LuaRunner runner;
+  assert(runner.Init("editor-meta-test"));
+  assert(runner.RegisterHostModules());
+
+  std::string script = R"(
+    local editor = require("redactor.editor")
+
+    function testMeta()
+      assert(editor.getFilePath() == "/workspace/src/app.cpp")
+      assert(editor.getLanguage() == "cpp")
+      assert(editor.isDirty() == true)
+      assert(editor.save() == true)
+      assert(editor.isDirty() == false)
+
+      assert(editor.setCursor(1, 4) == true)
+      assert(editor.getCursorLine() == 1)
+      assert(editor.getCursorCol() == 4)
+      assert(editor.hasSelection() == false)
+
+      assert(editor.setSelection(0, 2, 2, 5) == true)
+      assert(editor.hasSelection() == true)
+      assert(editor.getCursorLine() == 2)
+      assert(editor.getCursorCol() == 5)
+    end
+  )";
+
+  assert(runner.LoadScript("main.lua", script));
+  assert(runner.CallEntry("testMeta"));
+
+  assert(fx.saved == true);
+  assert(fx.cursor_b.line == 0 && fx.cursor_b.column == 2);
+  assert(fx.cursor_a.line == 2 && fx.cursor_a.column == 5);
+
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+}
+REGISTER_TEST(test_lua_editor_metadata_and_navigation);
+
+void test_lua_workspace_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x2);
+  auto mock_root = [](RedactorWindow *) -> std::string {
+    return "/home/user/project";
+  };
+  auto mock_open = [](RedactorWindow *) -> std::vector<std::string> {
+    return {"/home/user/project/src/main.cpp", "/home/user/project/README.md"};
+  };
+  auto mock_find = [](RedactorWindow *, std::string pattern) -> std::vector<std::string> {
+    std::vector<std::string> all = {"src/main.cpp", "src/util.cpp", "include/util.hpp", "README.md"};
+    std::vector<std::string> matched;
+    for (const auto &f : all) {
+      if (pattern.empty() || f.find(pattern) != std::string::npos) matched.push_back(f);
+    }
+    return matched;
+  };
+
+  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root, mock_open, mock_find);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "int main() {}");
+  TestEditorFixture fx{
+    .buf = &buf,
+    .cursor_a = {0, 0},
+    .cursor_b = {0, 0},
+    .file_path = "/home/user/project/src/main.cpp",
+    .language = "cpp",
+    .is_dirty = false,
+    .saved = false
+  };
+  SetActiveTestEditor(fx);
+
+  LuaRunner runner;
+  assert(runner.Init("workspace-test"));
+  assert(runner.RegisterHostModules());
+
+  std::string script = R"(
+    local ws1 = require("redactor.workspace")
+    local ws2 = require("workspace")
+
+    function testWorkspace()
+      assert(ws1.getRoot() == "/home/user/project")
+      assert(ws2.getRoot() == "/home/user/project")
+
+      assert(ws1.getActiveFile() == "/home/user/project/src/main.cpp")
+
+      local open_files = ws1.getOpenFiles()
+      assert(#open_files == 2)
+      assert(open_files[1] == "/home/user/project/src/main.cpp")
+      assert(open_files[2] == "/home/user/project/README.md")
+
+      local all_files = ws1.findFiles()
+      assert(#all_files == 4)
+
+      local cpp_files = ws1.findFiles("cpp")
+      assert(#cpp_files == 2)
+      assert(cpp_files[1] == "src/main.cpp")
+      assert(cpp_files[2] == "src/util.cpp")
+    end
+  )";
+
+  assert(runner.LoadScript("main.lua", script));
+  assert(runner.CallEntry("testWorkspace"));
+
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+}
+REGISTER_TEST(test_lua_workspace_module);
+
+void test_umka_editor_metadata_and_navigation()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "alpha\nbeta\ngamma");
+  TestEditorFixture fx{
+    .buf = &buf,
+    .cursor_a = {0, 0},
+    .cursor_b = {0, 0},
+    .file_path = "/test/doc.py",
+    .language = "python",
+    .is_dirty = true,
+    .saved = false
+  };
+  SetActiveTestEditor(fx);
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "editor.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportStr(editor::getFilePath())
+  report::reportStr(editor::getLanguage())
+  report::reportBool(editor::isDirty())
+  report::reportBool(editor::save())
+  report::reportBool(editor::isDirty())
+
+  report::reportBool(editor::setCursor(1, 2))
+  report::reportInt(editor::getCursorLine())
+  report::reportInt(editor::getCursorCol())
+  report::reportBool(editor::hasSelection())
+
+  report::reportBool(editor::setSelection(0, 1, 2, 3))
+  report::reportBool(editor::hasSelection())
+  report::reportInt(editor::getCursorLine())
+  report::reportInt(editor::getCursorCol())
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterEditorModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+
+  assert(fx.saved == true);
+  assert(fx.cursor_b.line == 0 && fx.cursor_b.column == 1);
+  assert(fx.cursor_a.line == 2 && fx.cursor_a.column == 3);
+
+  assert(g_test_log.size() == 13);
+  assert(g_test_log[0] == "/test/doc.py");
+  assert(g_test_log[1] == "python");
+  assert(g_test_log[2] == "true");
+  assert(g_test_log[3] == "true");
+  assert(g_test_log[4] == "false");
+  assert(g_test_log[5] == "true");
+  assert(g_test_log[6] == "1");
+  assert(g_test_log[7] == "2");
+  assert(g_test_log[8] == "false");
+  assert(g_test_log[9] == "true");
+  assert(g_test_log[10] == "true");
+  assert(g_test_log[11] == "2");
+  assert(g_test_log[12] == "3");
+}
+REGISTER_TEST(test_umka_editor_metadata_and_navigation);
+
+void test_umka_workspace_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x3);
+  auto mock_root = [](RedactorWindow *) -> std::string {
+    return "/workspace/root";
+  };
+  auto mock_open = [](RedactorWindow *) -> std::vector<std::string> {
+    return {"/workspace/root/foo.um", "/workspace/root/bar.um"};
+  };
+  auto mock_find = [](RedactorWindow *, std::string pattern) -> std::vector<std::string> {
+    std::vector<std::string> all = {"foo.um", "bar.um", "baz.txt"};
+    std::vector<std::string> matched;
+    for (const auto &f : all) {
+      if (pattern.empty() || f.find(pattern) != std::string::npos) matched.push_back(f);
+    }
+    return matched;
+  };
+
+  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root, mock_open, mock_find);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "fn main() {}");
+  TestEditorFixture fx{
+    .buf = &buf,
+    .cursor_a = {0, 0},
+    .cursor_b = {0, 0},
+    .file_path = "/workspace/root/foo.um",
+    .language = "umka",
+    .is_dirty = false,
+    .saved = false
+  };
+  SetActiveTestEditor(fx);
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "workspace.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportStr(workspace::getRoot())
+  report::reportStr(workspace::getActiveFile())
+
+  openFiles := workspace::getOpenFiles()
+  report::reportInt(len(openFiles))
+  report::reportStr(openFiles[0])
+  report::reportStr(openFiles[1])
+
+  umFiles := workspace::findFiles("um")
+  report::reportInt(len(umFiles))
+  report::reportStr(umFiles[0])
+  report::reportStr(umFiles[1])
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterWorkspaceModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+
+  assert(g_test_log.size() == 8);
+  assert(g_test_log[0] == "/workspace/root");
+  assert(g_test_log[1] == "/workspace/root/foo.um");
+  assert(g_test_log[2] == "2");
+  assert(g_test_log[3] == "/workspace/root/foo.um");
+  assert(g_test_log[4] == "/workspace/root/bar.um");
+  assert(g_test_log[5] == "2");
+  assert(g_test_log[6] == "foo.um");
+  assert(g_test_log[7] == "bar.um");
+}
+REGISTER_TEST(test_umka_workspace_module);
+
+void test_umka_window_status_bar()
+{
+  UmkaHostApi::ClearStatusBarItems();
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "window.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportBool(window::setStatusBarItem("item1", "Hello Status"))
+  report::reportStr(window::getStatusBarItem("item1"))
+  report::reportBool(window::setStatusBarButton("btn1", "Click Me", "test.cmd"))
+  report::reportStr(window::getStatusBarItem("btn1"))
+  report::reportBool(window::removeStatusBarItem("item1"))
+  report::reportStr(window::getStatusBarItem("item1"))
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterWindowModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+
+  assert(g_test_log.size() == 6);
+  assert(g_test_log[0] == "true");
+  assert(g_test_log[1] == "Hello Status");
+  assert(g_test_log[2] == "true");
+  assert(g_test_log[3] == "Click Me");
+  assert(g_test_log[4] == "true");
+  assert(g_test_log[5] == "");
+
+  auto items = UmkaHostApi::GetStatusBarItems();
+  assert(items.size() == 1);
+  assert(items[0].id == "btn1");
+  assert(items[0].text == "Click Me");
+  assert(items[0].command_id == "test.cmd");
+
+  UmkaHostApi::ClearStatusBarItems();
+}
+REGISTER_TEST(test_umka_window_status_bar);
+
+void test_umka_window_metrics_and_prompt()
+{
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "window.um"
+  "report.um"
+)
+
+var lastResult: str
+
+fn onPromptResult*(action: str, label: str) {
+  lastResult = action
+}
+
+fn run*() {
+  report::reportInt(window::getWidth())
+  report::reportInt(window::getHeight())
+  report::reportBool(window::isFocused())
+  actions := [2]str{"Yes", "No"}
+  report::reportBool(window::showActionPrompt("Confirm Action", "Do you want to continue?", actions, "onPromptResult"))
+}
+
+fn checkResult*() {
+  report::reportStr(lastResult)
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterWindowModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  bool shown = false;
+  DeclarativeWidget captured_widget;
+  std::string captured_on_result;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win,
+    [&](RedactorWindow *, DeclarativeWidget w, WeakRef<UmkaRunner>, std::string on_result) {
+      shown = true;
+      captured_widget = std::move(w);
+      captured_on_result = std::move(on_result);
+    },
+    {}, {}, {},
+    nullptr, nullptr, nullptr, nullptr, nullptr,
+    [](RedactorWindow *) -> int { return 1280; },
+    [](RedactorWindow *) -> int { return 720; },
+    [](RedactorWindow *) -> bool { return true; });
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+
+  assert(g_test_log.size() == 4);
+  assert(g_test_log[0] == "1280");
+  assert(g_test_log[1] == "720");
+  assert(g_test_log[2] == "true");
+  assert(g_test_log[3] == "true");
+
+  assert(shown);
+  assert(captured_on_result == "onPromptResult");
+  assert(captured_widget.kind == WidgetKind::MODAL);
+  assert(captured_widget.id == "Confirm Action");
+  assert(captured_widget.children.size() >= 2);
+  assert(captured_widget.children[0].kind == WidgetKind::TEXT);
+  assert(captured_widget.children[0].text == "Do you want to continue?");
+  assert(captured_widget.children.back().kind == WidgetKind::ROW);
+  const auto &btn_row = captured_widget.children.back();
+  assert(!btn_row.children.empty());
+  assert(btn_row.children[0].kind == WidgetKind::BUTTON);
+  assert(btn_row.children[0].id == "Yes");
+
+  // Simulate user clicking "Yes"
+  assert(runner.CallEntryWithStrArgs(captured_on_result, {"Yes", "Yes"}));
+  g_test_log.clear();
+  assert(runner.CallEntry("checkResult"));
+  assert(g_test_log.size() == 1);
+  assert(g_test_log[0] == "Yes");
+
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_umka_window_metrics_and_prompt);
+
+void test_lua_window_status_bar()
+{
+  UmkaHostApi::ClearStatusBarItems();
+
+  auto runner = RefCnt<LuaRunner>::Make();
+  assert(runner->Init("main.lua"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local window = require("redactor.window")
+    assert(window.setStatusBarItem("lua_item", "Lua Status"))
+    assert(window.getStatusBarItem("lua_item") == "Lua Status")
+    assert(window.setStatusBarButton("lua_btn", "Run Task", "task.run"))
+    assert(window.getStatusBarItem("lua_btn") == "Run Task")
+    assert(window.removeStatusBarItem("lua_item"))
+    assert(window.getStatusBarItem("lua_item") == "")
+    return true
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  auto items = UmkaHostApi::GetStatusBarItems();
+  assert(items.size() == 1);
+  assert(items[0].id == "lua_btn");
+  assert(items[0].text == "Run Task");
+  assert(items[0].command_id == "task.run");
+
+  UmkaHostApi::ClearStatusBarItems();
+}
+REGISTER_TEST(test_lua_window_status_bar);
+
+void test_lua_window_metrics_and_prompt()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  assert(runner->Init("main.lua"));
+  assert(runner->RegisterHostModules());
+
+  bool shown = false;
+  DeclarativeWidget captured_widget;
+  std::string captured_on_result;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win,
+    {}, {}, {}, {},
+    nullptr, nullptr, nullptr, nullptr, nullptr,
+    [](RedactorWindow *) -> int { return 1920; },
+    [](RedactorWindow *) -> int { return 1080; },
+    [](RedactorWindow *) -> bool { return true; });
+  LuaHostApi::SetActiveRunner(runner);
+  LuaHostApi::SetShowModalFn([&](RedactorWindow *, DeclarativeWidget w, WeakRef<LuaRunner>, std::string on_result) {
+    shown = true;
+    captured_widget = std::move(w);
+    captured_on_result = std::move(on_result);
+  });
+
+  std::string script = R"(
+    local window = require("redactor.window")
+    prompt_result = nil
+
+    function runPrompt()
+      assert(window.getWidth() == 1920)
+      assert(window.getHeight() == 1080)
+      assert(window.isFocused() == true)
+
+      return window.showActionPrompt("Save File", "Save unsaved changes?", {"Save", "Don't Save", "Cancel"}, function(action, label)
+        prompt_result = action
+      end)
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+  assert(runner->CallEntry("runPrompt"));
+
+  assert(shown);
+  assert(!captured_on_result.empty());
+  assert(captured_widget.kind == WidgetKind::MODAL);
+  assert(captured_widget.id == "Save File");
+  assert(captured_widget.children.size() >= 2);
+  assert(captured_widget.children[0].kind == WidgetKind::TEXT);
+  assert(captured_widget.children[0].text == "Save unsaved changes?");
+  assert(captured_widget.children.back().kind == WidgetKind::ROW);
+  const auto &btn_row = captured_widget.children.back();
+  assert(btn_row.children.size() >= 3);
+  assert(btn_row.children[0].id == "Save");
+
+  // Simulate user clicking "Save"
+  assert(runner->CallEntryWithStrArgs(captured_on_result, {"Save", "Save"}));
+
+  // Verify prompt_result is "Save"
+  std::string verify_script = "assert(prompt_result == 'Save')";
+  assert(runner->LoadScript("verify.lua", verify_script));
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowModalFn({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_window_metrics_and_prompt);
+
+void test_umka_window_quick_pick()
+{
+  auto runner = RefCnt<UmkaRunner>::Make();
+  std::string script = R"(
+import (
+  "window.um"
+  "report.um"
+)
+
+var lastPickId: str
+var lastPickLabel: str
+
+fn onPickStr*(item: str) {
+  lastPickId = item
+  lastPickLabel = item
+}
+
+fn onPickItem*(id: str, label: str) {
+  lastPickId = id
+  lastPickLabel = label
+}
+
+fn runSimple*() {
+  items := [3]str{"apple", "banana", "cherry"}
+  report::reportBool(window::showQuickPick(items, "Choose fruit", "onPickStr"))
+}
+
+fn runStructured*() {
+  items := [2]window::QuickPickItem{
+    window::QuickPickItem{id: "id_test", label: "Test Label", description: "Test Desc"},
+    window::QuickPickItem{id: "id_build", label: "Build Label", description: "Build Desc"}
+  }
+  report::reportBool(window::showQuickPickItems(items, "Select Task", "onPickItem"))
+}
+
+fn checkResult*() {
+  report::reportStr(lastPickId)
+  report::reportStr(lastPickLabel)
+}
+)";
+
+  assert(runner->Init("main.um", script));
+  assert(UmkaHostApi::RegisterWindowModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  bool shown = false;
+  std::vector<UmkaHostApi::QuickPickItem> captured_items;
+  std::string captured_placeholder;
+  std::string captured_on_result;
+  WeakRef<UmkaRunner> captured_runner;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  auto wire = [&]() {
+    UmkaHostApi::SetActiveWindow(fake_win,
+      {}, {}, {}, {},
+      nullptr, nullptr, nullptr, nullptr, nullptr,
+      nullptr, nullptr, nullptr,
+      [&](RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem> items, std::string placeholder, WeakRef<UmkaRunner> r, std::string on_result) {
+        shown = true;
+        captured_items = std::move(items);
+        captured_placeholder = std::move(placeholder);
+        captured_runner = r;
+        captured_on_result = std::move(on_result);
+      });
+    UmkaHostApi::SetActiveRunner(runner);
+  };
+
+  wire();
+
+  // Test simple strings
+  g_test_log.clear();
+  assert(runner->CallEntry("runSimple"));
+  assert(g_test_log.size() == 1);
+  assert(g_test_log[0] == "true");
+  assert(shown);
+  assert(captured_placeholder == "Choose fruit");
+  assert(captured_on_result == "onPickStr");
+  assert(captured_items.size() == 3);
+  assert(captured_items[0].id == "apple");
+  assert(captured_items[0].label == "apple");
+  assert(captured_items[1].id == "banana");
+  assert(captured_items[2].id == "cherry");
+
+  // Dispatch selection via ExtHost
+  ExtHost host;
+  UmkaHostApi::QuickPickItem chosen_fruit = captured_items[1];
+  host.DispatchPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen_fruit);
+
+  g_test_log.clear();
+  assert(runner->CallEntry("checkResult"));
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "banana");
+  assert(g_test_log[1] == "banana");
+
+  // Test structured items
+  shown = false;
+  captured_items.clear();
+  g_test_log.clear();
+  wire();
+  assert(runner->CallEntry("runStructured"));
+  assert(g_test_log.size() == 1);
+  assert(g_test_log[0] == "true");
+  assert(shown);
+  assert(captured_placeholder == "Select Task");
+  assert(captured_on_result == "onPickItem");
+  assert(captured_items.size() == 2);
+  assert(captured_items[0].id == "id_test");
+  assert(captured_items[0].label == "Test Label");
+  assert(captured_items[0].description == "Test Desc");
+  assert(captured_items[1].id == "id_build");
+
+  UmkaHostApi::QuickPickItem chosen_task = captured_items[0];
+  host.DispatchPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen_task);
+
+  g_test_log.clear();
+  assert(runner->CallEntry("checkResult"));
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "id_test");
+  assert(g_test_log[1] == "Test Label");
+
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_umka_window_quick_pick);
+
+void test_lua_window_quick_pick()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("main.lua"));
+  assert(runner->RegisterHostModules());
+
+  bool shown = false;
+  std::vector<UmkaHostApi::QuickPickItem> captured_items;
+  std::string captured_placeholder;
+  std::string captured_on_result;
+  WeakRef<LuaRunner> captured_runner;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  auto wire = [&]() {
+    UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+    LuaHostApi::SetActiveRunner(runner);
+    LuaHostApi::SetShowQuickPickFn([&](RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem> items, std::string placeholder, WeakRef<LuaRunner> r, std::string on_result) {
+      shown = true;
+      captured_items = std::move(items);
+      captured_placeholder = std::move(placeholder);
+      captured_runner = r;
+      captured_on_result = std::move(on_result);
+    });
+  };
+
+  std::string script = R"(
+    local window = require("redactor.window")
+    selected_id = nil
+    selected_label = nil
+    cancelled = false
+
+    function pickFruit()
+      return window.showQuickPick({"apple", "banana", "cherry"}, "Choose a fruit", function(id, label)
+        if id == nil then
+          cancelled = true
+        else
+          selected_id = id
+          selected_label = label
+        end
+      end)
+    end
+
+    function pickItem()
+      return window.showQuickPick({
+        { id = "item1", label = "Item 1", description = "Desc 1" },
+        { id = "item2", label = "Item 2", description = "Desc 2" }
+      }, { placeholder = "Select an item" }, function(id, label)
+        if id == nil then
+          cancelled = true
+        else
+          selected_id = id
+          selected_label = label
+        end
+      end)
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  // Test 1: Simple strings
+  wire();
+  assert(runner->CallEntry("pickFruit"));
+  assert(shown);
+  assert(captured_placeholder == "Choose a fruit");
+  assert(captured_items.size() == 3);
+  assert(captured_items[1].id == "banana");
+  assert(captured_items[1].label == "banana");
+
+  ExtHost host;
+  UmkaHostApi::QuickPickItem chosen = captured_items[1];
+  host.DispatchLuaPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen);
+
+  std::string verify_script = "assert(selected_id == 'banana' and selected_label == 'banana' and cancelled == false)";
+  assert(runner->LoadScript("verify1.lua", verify_script));
+
+  // Test 2: Structured items
+  shown = false;
+  captured_items.clear();
+  wire();
+  assert(runner->CallEntry("pickItem"));
+  assert(shown);
+  assert(captured_placeholder == "Select an item");
+  assert(captured_items.size() == 2);
+  assert(captured_items[0].id == "item1");
+  assert(captured_items[0].label == "Item 1");
+  assert(captured_items[0].description == "Desc 1");
+
+  UmkaHostApi::QuickPickItem chosen_struct = captured_items[0];
+  host.DispatchLuaPluginQuickPickResult(fake_win, captured_runner, captured_on_result, &chosen_struct);
+
+  std::string verify_script2 = "assert(selected_id == 'item1' and selected_label == 'Item 1')";
+  assert(runner->LoadScript("verify2.lua", verify_script2));
+
+  // Test 3: Cancellation (nullptr item)
+  shown = false;
+  captured_items.clear();
+  wire();
+  assert(runner->CallEntry("pickItem"));
+  assert(shown);
+  host.DispatchLuaPluginQuickPickResult(fake_win, captured_runner, captured_on_result, nullptr);
+
+  std::string verify_script3 = "assert(cancelled == true)";
+  assert(runner->LoadScript("verify3.lua", verify_script3));
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowQuickPickFn({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_window_quick_pick);
+

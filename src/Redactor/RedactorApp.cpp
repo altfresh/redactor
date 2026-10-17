@@ -154,6 +154,62 @@ RedactorApp::RedactorApp(std::span<char*> args)
       w->app->ext_host.DispatchLuaPluginModalResult(w, runner, on_result_fn, id, value);
     };
   };
+  this->ext_host.show_plugin_quick_pick = [](RedactorWindow *w, std::vector<UmkaHostApi::QuickPickItem> items,
+      std::string placeholder, WeakRef<UmkaRunner> runner, std::string on_result_fn) {
+    if (!w) return;
+    if (w->plugin_quick_pick.open && w->plugin_quick_pick.on_select) {
+      w->plugin_quick_pick.on_select(nullptr);
+    }
+    w->plugin_quick_pick.open = true;
+    w->plugin_quick_pick.selected = 0;
+    w->plugin_quick_pick.item_count = (IZ)items.size();
+    w->plugin_quick_pick.execute = false;
+    w->plugin_quick_pick.hovered = false;
+    w->plugin_quick_pick.search.buf.clear();
+    w->plugin_quick_pick.search.cursor = 0;
+    w->plugin_quick_pick.search.sel_start = (size_t)-1;
+    w->plugin_quick_pick.placeholder = std::move(placeholder);
+    w->plugin_quick_pick.items.clear();
+    w->plugin_quick_pick.items.reserve(items.size());
+    for (auto &item : items) {
+      w->plugin_quick_pick.items.push_back({std::move(item.id), std::move(item.label), std::move(item.description)});
+    }
+    w->plugin_quick_pick.on_select = [w, runner, on_result_fn](const RedactorWindow::PluginQuickPickItem *item) {
+      UmkaHostApi::QuickPickItem host_item;
+      if (item) {
+        host_item = {item->id, item->label, item->description};
+      }
+      w->app->ext_host.DispatchPluginQuickPickResult(w, runner, on_result_fn, item ? &host_item : nullptr);
+    };
+  };
+  this->ext_host.show_lua_plugin_quick_pick = [](RedactorWindow *w, std::vector<UmkaHostApi::QuickPickItem> items,
+      std::string placeholder, WeakRef<LuaRunner> runner, std::string on_result_fn) {
+    if (!w) return;
+    if (w->plugin_quick_pick.open && w->plugin_quick_pick.on_select) {
+      w->plugin_quick_pick.on_select(nullptr);
+    }
+    w->plugin_quick_pick.open = true;
+    w->plugin_quick_pick.selected = 0;
+    w->plugin_quick_pick.item_count = (IZ)items.size();
+    w->plugin_quick_pick.execute = false;
+    w->plugin_quick_pick.hovered = false;
+    w->plugin_quick_pick.search.buf.clear();
+    w->plugin_quick_pick.search.cursor = 0;
+    w->plugin_quick_pick.search.sel_start = (size_t)-1;
+    w->plugin_quick_pick.placeholder = std::move(placeholder);
+    w->plugin_quick_pick.items.clear();
+    w->plugin_quick_pick.items.reserve(items.size());
+    for (auto &item : items) {
+      w->plugin_quick_pick.items.push_back({std::move(item.id), std::move(item.label), std::move(item.description)});
+    }
+    w->plugin_quick_pick.on_select = [w, runner, on_result_fn](const RedactorWindow::PluginQuickPickItem *item) {
+      UmkaHostApi::QuickPickItem host_item;
+      if (item) {
+        host_item = {item->id, item->label, item->description};
+      }
+      w->app->ext_host.DispatchLuaPluginQuickPickResult(w, runner, on_result_fn, item ? &host_item : nullptr);
+    };
+  };
   this->ext_host.close_plugin_modal = [](RedactorWindow *w) {
     if (w) w->plugin_modal.open = false;
   };
@@ -168,6 +224,61 @@ RedactorApp::RedactorApp(std::span<char*> args)
   };
   this->ext_host.set_zoom_fn = [](RedactorWindow *w, std::string target, double factor) -> bool {
     return w ? w->SetTargetZoom(target, (F32)factor) : false;
+  };
+  this->ext_host.get_project_root_fn = [](RedactorWindow *w) -> std::string {
+    return w ? GetProjectRoot(*w) : "";
+  };
+  this->ext_host.get_open_files_fn = [](RedactorWindow *w) -> std::vector<std::string> {
+    std::vector<std::string> files;
+    if (w && w->app) {
+      for (const auto &ed : w->app->editor_controller.editors) {
+        if (ed && ed->file_target.is_file && !ed->file_target.filename.empty()) {
+          files.push_back(ed->file_target.filename);
+        }
+      }
+    }
+    return files;
+  };
+  this->ext_host.find_files_fn = [](RedactorWindow *w, std::string pattern) -> std::vector<std::string> {
+    std::vector<std::string> results;
+    if (!w) return results;
+    std::string root = GetProjectRoot(*w);
+    if (root.empty()) return results;
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(root, std::filesystem::directory_options::skip_permission_denied, ec);
+         it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+      if (ec) break;
+      if (it->is_directory(ec)) {
+        std::string name = it->path().filename().string();
+        if (name == ".git" || name == "node_modules" || name == "build" || name == ".build" || name == "target" || name == ".cache") {
+          it.disable_recursion_pending();
+        }
+        continue;
+      }
+      if (!it->is_regular_file(ec)) continue;
+      std::string rel = std::filesystem::relative(it->path(), root, ec).generic_string();
+      if (pattern.empty() || rel.find(pattern) != std::string::npos) {
+        results.push_back(rel);
+        if (results.size() >= 500) break;
+      }
+    }
+    return results;
+  };
+  this->ext_host.get_window_width_fn = [](RedactorWindow *w) -> int {
+    if (!w || !w->sdl_window) return 0;
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(w->sdl_window, &ww, &wh);
+    return ww;
+  };
+  this->ext_host.get_window_height_fn = [](RedactorWindow *w) -> int {
+    if (!w || !w->sdl_window) return 0;
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(w->sdl_window, &ww, &wh);
+    return wh;
+  };
+  this->ext_host.is_window_focused_fn = [](RedactorWindow *w) -> bool {
+    if (!w || !w->sdl_window) return false;
+    return SDL_GetKeyboardFocus() == w->sdl_window;
   };
   UmkaHostApi::SetOpenDiffFn([](RedactorWindow *w, std::string title, std::string patch) {
     if (w) OpenDiffFromText(*w, patch, title);

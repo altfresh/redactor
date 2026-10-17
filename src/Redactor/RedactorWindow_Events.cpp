@@ -33,7 +33,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   // also move the editor's cursor or press a button. Not under the popups and
   // menus drawn over the panel, which keep their clicks.
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !this->IsPopupOpen() && !this->action_menu.open &&
-      !this->file_switcher.open && !this->symbol_picker.open && !this->color_picker.open && !this->context_menu.open &&
+      !this->file_switcher.open && !this->symbol_picker.open && !this->plugin_quick_pick.open && !this->color_picker.open && !this->context_menu.open &&
       AgentPressOutsidePicker(*this, event.button.x, event.button.y)) {
     return SDL_APP_CONTINUE;
   }
@@ -294,7 +294,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
         dock_hit = {};
       }
 
-      if (wants_pointer || on_fold_chevron || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered) || (this->symbol_picker.open && this->symbol_picker.hovered) || (this->color_picker.open && this->color_picker.hovered)) {
+      if (wants_pointer || on_fold_chevron || (this->action_menu.open && this->action_menu.hovered) || (this->file_switcher.open && this->file_switcher.hovered) || (this->symbol_picker.open && this->symbol_picker.hovered) || (this->plugin_quick_pick.open && this->plugin_quick_pick.hovered) || (this->color_picker.open && this->color_picker.hovered)) {
         SDL_SetCursor(this->cursor_pointer);
       } else if (dock_hit) {
         SDL_SetCursor(dock_hit->direction == DockSplitDirection::HORIZONTAL ? this->cursor_ew_resize : this->cursor_ns_resize);
@@ -667,6 +667,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (HandleActionMenuEvent(event)) return SDL_APP_CONTINUE;
   if (HandleFileSwitcherEvent(event)) return SDL_APP_CONTINUE;
   if (HandleSymbolPickerEvent(event)) return SDL_APP_CONTINUE;
+  if (HandlePluginQuickPickEvent(event)) return SDL_APP_CONTINUE;
   if (HandleColorPickerEvent(event)) return SDL_APP_CONTINUE;
 
   if (HandleFileRenameEvent(event)) return SDL_APP_CONTINUE;
@@ -1168,7 +1169,7 @@ bool RedactorWindow::KeybindingsFilterHasKeys()
 
 bool RedactorWindow::TextFieldHasKeys()
 {
-  return this->KeybindingsFilterHasKeys() || this->FontFilterHasKeys() || this->IsPopupOpen() || this->action_menu.open || this->file_switcher.open || this->symbol_picker.open || this->color_picker.open ||
+  return this->KeybindingsFilterHasKeys() || this->FontFilterHasKeys() || this->IsPopupOpen() || this->action_menu.open || this->file_switcher.open || this->symbol_picker.open || this->plugin_quick_pick.open || this->color_picker.open ||
          this->file_picker.mode != FilePickerMode::NONE || this->file_ops.rename_open || this->file_ops.create_open ||
          this->lsp_rename.open || (this->ai_edit.open && this->ai_edit.input.focused) ||
          (this->search.show && (this->search.buf.focused || this->search.replace_buf.focused)) ||
@@ -1359,6 +1360,39 @@ bool RedactorWindow::HandleColorPickerEvent(SDL_Event &event)
   return false;
 }
 
+bool RedactorWindow::HandlePluginQuickPickEvent(SDL_Event &event)
+{
+  if (this->plugin_quick_pick.open) {
+    if (this->plugin_quick_pick.search.HandleEvent(event)) {
+      this->plugin_quick_pick.selected = 0;
+      return true;
+    }
+
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+      if (event.key.key == SDLK_ESCAPE) {
+        this->plugin_quick_pick.open = false;
+        auto cb = std::move(this->plugin_quick_pick.on_select);
+        this->plugin_quick_pick.on_select = nullptr;
+        if (cb) cb(nullptr);
+        return true;
+      } else if (event.key.key == SDLK_DOWN) {
+        if (this->plugin_quick_pick.selected + 1 < this->plugin_quick_pick.item_count) {
+          this->plugin_quick_pick.selected++;
+        }
+        return true;
+      } else if (event.key.key == SDLK_UP) {
+        if (this->plugin_quick_pick.selected > 0) {
+          this->plugin_quick_pick.selected--;
+        }
+        return true;
+      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
+        this->plugin_quick_pick.execute = true;
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 bool RedactorWindow::HandleSearchEvent(SDL_Event &event)
 {
