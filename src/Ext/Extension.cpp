@@ -555,10 +555,10 @@ void ExtHost::PollForChanges()
           if (runner->Init(ext.manifest.main_script, *script_content) &&
               UmkaHostApi::RegisterAllHostModules(*runner) &&
               runner->Compile()) {
-            // answers still on their way were asked for by the old script
             github.Reload(ext.manifest.name);
             git.Reload(ext.manifest.name);
             RegisterPanels(ext.manifest, runner);
+            UmkaHostApi::RegisterUmkaRunner(ext.manifest.name, runner);
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
               std::string pname = ext.manifest.name;
@@ -591,6 +591,7 @@ void ExtHost::PollForChanges()
               runner->LoadScript(ext.manifest.main_script, *script_content)) {
             git.Reload(ext.manifest.name);
             RegisterPanels(ext.manifest, runner);
+            UmkaHostApi::RegisterLuaRunner(ext.manifest.name, runner);
             for (const auto &cmd : ext.manifest.commands) {
               std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
               std::string pname = ext.manifest.name;
@@ -843,4 +844,9 @@ void ExtHost::DispatchLuaPluginQuickPickResult(RedactorWindow *window, WeakRef<L
   if (on_result_fn.rfind("_redactor_quick_pick_cb_", 0) == 0) {
     r->ClearGlobal(on_result_fn);
   }
+}
+
+void ExtHost::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind kind, const std::string &path)
+{
+  UmkaHostApi::DispatchDocumentEvent(kind, path);
 }

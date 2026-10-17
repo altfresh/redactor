@@ -3355,5 +3355,129 @@ bool RegisterDecorationsModule(LuaRunner &runner)
   return true;
 }
 
+// ==================== events module ====================
+
+static int Lua_EventsPermitted(lua_State *L)
+{
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+static int Lua_EventsAddListener(lua_State *L, UmkaHostApi::DocumentEventKind kind)
+{
+  luaL_checktype(L, 1, LUA_TFUNCTION);
+  RefCnt<LuaRunner> runner = LuaHostApi::GetActiveRunner().Lock();
+  if (!runner) {
+    runner = GetCurrentRunner(L);
+  }
+  if (!runner) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  lua_pushvalue(L, 1);
+  int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+  runner->event_callbacks.push_back({(int)kind, ref});
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+static int Lua_EventsOnDidOpen(lua_State *L)
+{
+  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_OPEN);
+}
+
+static int Lua_EventsOnDidChange(lua_State *L)
+{
+  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_CHANGE);
+}
+
+static int Lua_EventsOnDidSave(lua_State *L)
+{
+  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_SAVE);
+}
+
+static int Lua_EventsOnDidChangeActive(lua_State *L)
+{
+  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE);
+}
+
+static int Lua_EventsGetLastPath(lua_State *L)
+{
+  std::string p = UmkaHostApi::GetLastDocumentEvent().path;
+  lua_pushlstring(L, p.data(), p.size());
+  return 1;
+}
+
+static int Lua_EventsGetLastKind(lua_State *L)
+{
+  int k = (int)UmkaHostApi::GetLastDocumentEvent().kind;
+  lua_pushinteger(L, k);
+  return 1;
+}
+
+static int Lua_EventsGetLastEvent(lua_State *L)
+{
+  UmkaHostApi::DocumentEvent ev = UmkaHostApi::GetLastDocumentEvent();
+  if (ev.path.empty() && ev.kind == (UmkaHostApi::DocumentEventKind)0) {
+    lua_pushnil(L);
+    return 1;
+  }
+  lua_newtable(L);
+  lua_pushinteger(L, (int)ev.kind);
+  lua_setfield(L, -2, "kind_id");
+  const char *kstr = "did_open";
+  if (ev.kind == UmkaHostApi::DocumentEventKind::DID_CHANGE) kstr = "did_change";
+  else if (ev.kind == UmkaHostApi::DocumentEventKind::DID_SAVE) kstr = "did_save";
+  else if (ev.kind == UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE) kstr = "did_change_active";
+  lua_pushstring(L, kstr);
+  lua_setfield(L, -2, "kind");
+  lua_pushlstring(L, ev.path.data(), ev.path.size());
+  lua_setfield(L, -2, "path");
+  return 1;
+}
+
+static const luaL_Reg events_funcs[] = {
+  {"permitted", Lua_EventsPermitted},
+  {"onDidOpen", Lua_EventsOnDidOpen},
+  {"onDidOpenTextDocument", Lua_EventsOnDidOpen},
+  {"on_did_open", Lua_EventsOnDidOpen},
+  {"on_did_open_text_document", Lua_EventsOnDidOpen},
+  {"onDidChange", Lua_EventsOnDidChange},
+  {"onDidChangeTextDocument", Lua_EventsOnDidChange},
+  {"on_did_change", Lua_EventsOnDidChange},
+  {"on_did_change_text_document", Lua_EventsOnDidChange},
+  {"onDidSave", Lua_EventsOnDidSave},
+  {"onDidSaveTextDocument", Lua_EventsOnDidSave},
+  {"on_did_save", Lua_EventsOnDidSave},
+  {"on_did_save_text_document", Lua_EventsOnDidSave},
+  {"onDidChangeActiveEditor", Lua_EventsOnDidChangeActive},
+  {"onDidChangeActive", Lua_EventsOnDidChangeActive},
+  {"on_did_change_active_editor", Lua_EventsOnDidChangeActive},
+  {"on_did_change_active", Lua_EventsOnDidChangeActive},
+  {"getLastEvent", Lua_EventsGetLastEvent},
+  {"get_last_event", Lua_EventsGetLastEvent},
+  {"getLastPath", Lua_EventsGetLastPath},
+  {"get_last_path", Lua_EventsGetLastPath},
+  {"getLastKind", Lua_EventsGetLastKind},
+  {"get_last_kind", Lua_EventsGetLastKind},
+  {nullptr, nullptr}
+};
+
+static int luaopen_events(lua_State *L)
+{
+  luaL_newlib(L, events_funcs);
+  return 1;
+}
+
+bool RegisterEventsModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.events", luaopen_events, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "events", luaopen_events, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
 } // namespace LuaHostApi
 

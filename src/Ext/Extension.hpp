@@ -158,6 +158,7 @@ struct ExtHost
   // Delivers the task answers waiting for `window` to the plugins that asked,
   // as calls to their `onTaskResult` (and Lua callbacks). Once per frame, main thread.
   void PumpTasks(RedactorWindow *window);
+  void DispatchDocumentEvent(UmkaHostApi::DocumentEventKind kind, const std::string &path);
   // Runs a plugin callback with the context a command has on `window` (its active editor,
   // hooks and runner), and clears it after. Used by the delivery of plugin answers.
   void CallUmkaOnWindow(RedactorWindow *window, const RefCnt<UmkaRunner> &runner, const std::function<void()> &call);
