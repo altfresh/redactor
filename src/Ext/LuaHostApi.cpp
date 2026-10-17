@@ -2988,5 +2988,372 @@ bool RegisterTasksModule(LuaRunner &runner)
   return true;
 }
 
+// ==================== decorations module ====================
+
+static uint32_t Lua_ExtractColor(lua_State *L, int idx, uint32_t fallback = 0)
+{
+  if (lua_isinteger(L, idx) || lua_isnumber(L, idx)) {
+    return (uint32_t)lua_tointeger(L, idx);
+  }
+  if (lua_isstring(L, idx)) {
+    return ParseDecorationColor(lua_tostring(L, idx), fallback);
+  }
+  return fallback;
+}
+
+static int Lua_DecorationsPermitted(lua_State *L)
+{
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+static int Lua_DecorationsSet(lua_State *L)
+{
+  const char *file_path = luaL_optstring(L, 1, "");
+  std::string collection_id = "default";
+  int table_idx = 2;
+
+  if (lua_istable(L, 2) && (lua_isnoneornil(L, 3))) {
+    table_idx = 2;
+  } else {
+    if (lua_isstring(L, 2)) {
+      collection_id = lua_tostring(L, 2);
+    }
+    table_idx = 3;
+  }
+
+  std::vector<Decoration> decs;
+  if (lua_istable(L, table_idx)) {
+    lua_Integer n = luaL_len(L, table_idx);
+    for (lua_Integer i = 1; i <= n; ++i) {
+      lua_rawgeti(L, table_idx, i);
+      if (lua_istable(L, -1)) {
+        Decoration d;
+
+        // line
+        lua_getfield(L, -1, "line");
+        if (lua_isnil(L, -1)) {
+          lua_pop(L, 1);
+          lua_getfield(L, -1, "startLine");
+          if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "start_line");
+          }
+        }
+        d.line = (int)luaL_optinteger(L, -1, 0);
+        lua_pop(L, 1);
+
+        // column / col
+        lua_getfield(L, -1, "column");
+        if (lua_isnil(L, -1)) {
+          lua_pop(L, 1);
+          lua_getfield(L, -1, "col");
+          if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "startCol");
+            if (lua_isnil(L, -1)) {
+              lua_pop(L, 1);
+              lua_getfield(L, -1, "start_col");
+            }
+          }
+        }
+        d.column = (int)luaL_optinteger(L, -1, 0);
+        lua_pop(L, 1);
+
+        // kind
+        lua_getfield(L, -1, "kind");
+        if (lua_isinteger(L, -1)) {
+          int k = (int)lua_tointeger(L, -1);
+          d.kind = (DecorationKind)(k >= 1 && k <= 4 ? k : 1);
+        } else if (lua_isstring(L, -1)) {
+          std::string ks = lua_tostring(L, -1);
+          std::transform(ks.begin(), ks.end(), ks.begin(), ::tolower);
+          if (ks == "line_background" || ks == "linebackground" || ks == "line") d.kind = DecorationKind::LINE_BACKGROUND;
+          else if (ks == "gutter_icon" || ks == "guttericon" || ks == "gutter") d.kind = DecorationKind::GUTTER_ICON;
+          else if (ks == "eol_text" || ks == "eoltext" || ks == "eol" || ks == "virtual_text" || ks == "virtualtext") d.kind = DecorationKind::EOL_TEXT;
+          else if (ks == "inlay_hint" || ks == "inlayhint" || ks == "inlay") d.kind = DecorationKind::INLAY_HINT;
+          else d.kind = DecorationKind::LINE_BACKGROUND;
+        } else {
+          d.kind = DecorationKind::LINE_BACKGROUND;
+        }
+        lua_pop(L, 1);
+
+        // text / label / icon
+        lua_getfield(L, -1, "text");
+        if (lua_isnil(L, -1)) {
+          lua_pop(L, 1);
+          lua_getfield(L, -1, "label");
+          if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "icon");
+          }
+        }
+        if (const char *txt = lua_tostring(L, -1)) {
+          d.text = txt;
+        }
+        lua_pop(L, 1);
+
+        // color / fg
+        lua_getfield(L, -1, "color");
+        if (lua_isnil(L, -1)) {
+          lua_pop(L, 1);
+          lua_getfield(L, -1, "fg");
+        }
+        d.color = Lua_ExtractColor(L, -1, 0);
+        lua_pop(L, 1);
+
+        // background / bg
+        lua_getfield(L, -1, "background");
+        if (lua_isnil(L, -1)) {
+          lua_pop(L, 1);
+          lua_getfield(L, -1, "bg");
+        }
+        d.background = Lua_ExtractColor(L, -1, 0);
+        lua_pop(L, 1);
+
+        decs.push_back(std::move(d));
+      }
+      lua_pop(L, 1);
+    }
+  }
+
+  bool ok = UmkaHostApi::SetDecorations(file_path, collection_id, decs);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_DecorationsClear(lua_State *L)
+{
+  if (lua_isnoneornil(L, 1)) {
+    bool ok = UmkaHostApi::ClearAllDecorations();
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+  }
+  const char *file_path = luaL_optstring(L, 1, "");
+  const char *collection_id = luaL_optstring(L, 2, "");
+  bool ok = UmkaHostApi::ClearDecorations(file_path, collection_id);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_DecorationsClearAll(lua_State *L)
+{
+  const char *collection_id = luaL_optstring(L, 1, "");
+  bool ok = UmkaHostApi::ClearAllDecorations(collection_id);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_DecorationsGet(lua_State *L)
+{
+  const char *file_path = luaL_optstring(L, 1, "");
+  const char *collection_id = luaL_optstring(L, 2, "");
+  std::vector<Decoration> decs = UmkaHostApi::GetDecorations(file_path, collection_id);
+
+  lua_createtable(L, (int)decs.size(), 0);
+  for (size_t i = 0; i < decs.size(); ++i) {
+    const auto &d = decs[i];
+    lua_createtable(L, 0, 6);
+    lua_pushinteger(L, d.line);
+    lua_setfield(L, -2, "line");
+    lua_pushinteger(L, d.column);
+    lua_setfield(L, -2, "column");
+    lua_pushinteger(L, (int)d.kind);
+    lua_setfield(L, -2, "kind");
+    lua_pushstring(L, d.text.c_str());
+    lua_setfield(L, -2, "text");
+    lua_pushinteger(L, (lua_Integer)d.color);
+    lua_setfield(L, -2, "color");
+    lua_pushinteger(L, (lua_Integer)d.background);
+    lua_setfield(L, -2, "background");
+
+    lua_rawseti(L, -2, (lua_Integer)(i + 1));
+  }
+  return 1;
+}
+
+static int Lua_DecorationsGetAll(lua_State *L)
+{
+  const char *file_path = luaL_optstring(L, 1, "");
+  std::vector<Decoration> decs = UmkaHostApi::GetDecorations(file_path, "");
+
+  lua_createtable(L, (int)decs.size(), 0);
+  for (size_t i = 0; i < decs.size(); ++i) {
+    const auto &d = decs[i];
+    lua_createtable(L, 0, 6);
+    lua_pushinteger(L, d.line);
+    lua_setfield(L, -2, "line");
+    lua_pushinteger(L, d.column);
+    lua_setfield(L, -2, "column");
+    lua_pushinteger(L, (int)d.kind);
+    lua_setfield(L, -2, "kind");
+    lua_pushstring(L, d.text.c_str());
+    lua_setfield(L, -2, "text");
+    lua_pushinteger(L, (lua_Integer)d.color);
+    lua_setfield(L, -2, "color");
+    lua_pushinteger(L, (lua_Integer)d.background);
+    lua_setfield(L, -2, "background");
+
+    lua_rawseti(L, -2, (lua_Integer)(i + 1));
+  }
+  return 1;
+}
+
+static int Lua_DecorationsSetLineBackground(lua_State *L)
+{
+  const char *file_path = luaL_optstring(L, 1, "");
+  std::string col = "default";
+  int line = 0;
+  uint32_t color = 0;
+
+  if (lua_isnumber(L, 2)) {
+    line = (int)lua_tointeger(L, 2);
+    color = Lua_ExtractColor(L, 3, 0);
+  } else {
+    col = luaL_optstring(L, 2, "default");
+    line = (int)luaL_checkinteger(L, 3);
+    color = Lua_ExtractColor(L, 4, 0);
+  }
+
+  Decoration d;
+  d.line = line;
+  d.kind = DecorationKind::LINE_BACKGROUND;
+  d.color = color;
+  bool ok = UmkaHostApi::AddDecoration(file_path, col, d);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_DecorationsSetGutterIcon(lua_State *L)
+{
+  const char *file_path = luaL_optstring(L, 1, "");
+  std::string col = "default";
+  int line = 0;
+  const char *icon = "";
+  uint32_t color = 0xFFFFFFFF;
+
+  if (lua_isnumber(L, 2)) {
+    line = (int)lua_tointeger(L, 2);
+    icon = luaL_optstring(L, 3, "");
+    color = Lua_ExtractColor(L, 4, 0xFFFFFFFF);
+  } else {
+    col = luaL_optstring(L, 2, "default");
+    line = (int)luaL_checkinteger(L, 3);
+    icon = luaL_optstring(L, 4, "");
+    color = Lua_ExtractColor(L, 5, 0xFFFFFFFF);
+  }
+
+  Decoration d;
+  d.line = line;
+  d.kind = DecorationKind::GUTTER_ICON;
+  d.text = icon ? icon : "";
+  d.color = color;
+  bool ok = UmkaHostApi::AddDecoration(file_path, col, d);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_DecorationsSetEolText(lua_State *L)
+{
+  const char *file_path = luaL_optstring(L, 1, "");
+  std::string col = "default";
+  int line = 0;
+  const char *text = "";
+  uint32_t color = 0;
+
+  if (lua_isnumber(L, 2)) {
+    line = (int)lua_tointeger(L, 2);
+    text = luaL_optstring(L, 3, "");
+    color = Lua_ExtractColor(L, 4, 0);
+  } else {
+    col = luaL_optstring(L, 2, "default");
+    line = (int)luaL_checkinteger(L, 3);
+    text = luaL_optstring(L, 4, "");
+    color = Lua_ExtractColor(L, 5, 0);
+  }
+
+  Decoration d;
+  d.line = line;
+  d.kind = DecorationKind::EOL_TEXT;
+  d.text = text ? text : "";
+  d.color = color;
+  bool ok = UmkaHostApi::AddDecoration(file_path, col, d);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_DecorationsSetInlayHint(lua_State *L)
+{
+  const char *file_path = luaL_optstring(L, 1, "");
+  std::string col = "default";
+  int line = 0;
+  int column = 0;
+  const char *text = "";
+  uint32_t color = 0;
+  uint32_t background = 0;
+
+  if (lua_isnumber(L, 2)) {
+    line = (int)lua_tointeger(L, 2);
+    column = (int)luaL_optinteger(L, 3, 0);
+    text = luaL_optstring(L, 4, "");
+    color = Lua_ExtractColor(L, 5, 0);
+    background = Lua_ExtractColor(L, 6, 0);
+  } else {
+    col = luaL_optstring(L, 2, "default");
+    line = (int)luaL_checkinteger(L, 3);
+    column = (int)luaL_optinteger(L, 4, 0);
+    text = luaL_optstring(L, 5, "");
+    color = Lua_ExtractColor(L, 6, 0);
+    background = Lua_ExtractColor(L, 7, 0);
+  }
+
+  Decoration d;
+  d.line = line;
+  d.column = column;
+  d.kind = DecorationKind::INLAY_HINT;
+  d.text = text ? text : "";
+  d.color = color;
+  d.background = background;
+  bool ok = UmkaHostApi::AddDecoration(file_path, col, d);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static const luaL_Reg decorations_funcs[] = {
+  {"permitted", Lua_DecorationsPermitted},
+  {"set", Lua_DecorationsSet},
+  {"clear", Lua_DecorationsClear},
+  {"clearAll", Lua_DecorationsClearAll},
+  {"clear_all", Lua_DecorationsClearAll},
+  {"get", Lua_DecorationsGet},
+  {"getAll", Lua_DecorationsGetAll},
+  {"get_all", Lua_DecorationsGetAll},
+  {"setLineBackground", Lua_DecorationsSetLineBackground},
+  {"set_line_background", Lua_DecorationsSetLineBackground},
+  {"setGutterIcon", Lua_DecorationsSetGutterIcon},
+  {"set_gutter_icon", Lua_DecorationsSetGutterIcon},
+  {"setEolText", Lua_DecorationsSetEolText},
+  {"set_eol_text", Lua_DecorationsSetEolText},
+  {"setInlayHint", Lua_DecorationsSetInlayHint},
+  {"set_inlay_hint", Lua_DecorationsSetInlayHint},
+  {nullptr, nullptr}
+};
+
+static int luaopen_decorations(lua_State *L)
+{
+  luaL_newlib(L, decorations_funcs);
+  return 1;
+}
+
+bool RegisterDecorationsModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.decorations", luaopen_decorations, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "decorations", luaopen_decorations, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
 } // namespace LuaHostApi
 

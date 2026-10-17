@@ -8,6 +8,7 @@
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/MdTableParser.hpp"
 #include "TextEngine/Diff.hpp"
+#include "TextEngine/Decoration.hpp"
 #include "UI/Scrollbar.hpp"
 #include <set>
 #include <optional>
@@ -126,6 +127,8 @@ struct TextViewInfo
   const std::vector<struct LspHighlight> *symbol_highlights = nullptr;
   // LSP Inlay Hints
   const std::vector<struct LspInlayHint> *inlay_hints = nullptr;
+  // Extension decorations (line backgrounds, gutter icons, virtual text, inlay hints)
+  const std::vector<Decoration> *decorations = nullptr;
 
   // Multi-cursor support
   const std::vector<CursorPair> *extra_cursors = nullptr;

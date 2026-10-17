@@ -66,6 +66,7 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 - `require("redactor.storage")` (or `require("storage")`)
 - `require("redactor.config")` (or `require("config")`)
 - `require("redactor.tasks")` (or `require("tasks")`)
+- `require("redactor.decorations")` (or `require("decorations")`)
 
 ---
 
@@ -762,7 +763,68 @@ return M
 
 ---
 
-## 15. Complete Example
+## 15. `redactor.decorations` API
+
+The decorations API allows extensions to contribute visual decorations to editor buffers, including line background highlights, gutter glyphs/icons, end-of-line virtual text, and inline inlay badges.
+
+```lua
+local decorations = require("redactor.decorations") -- or require("decorations")
+```
+
+### Decoration Types
+
+| Kind String | Kind Numeric | Description |
+| :--- | :--- | :--- |
+| `"line_background"` | `1` | Highlights the full background of a line. |
+| `"gutter_icon"` | `2` | Displays a glyph or short text badge in the line gutter. |
+| `"eol_text"` | `3` | Appends virtual text at the end of the line (e.g., git blame, inline linter messages). |
+| `"inlay_hint"` | `4` | Displays an inline virtual badge at a specific `(line, column)` position. |
+
+### Color Formats
+
+Colors (`color` and `background`) can be supplied either as integer values (`0xRRGGBB` or `0xAARRGGBB`) or hex strings:
+- `"#RGB"` (e.g. `"#f00"` for red)
+- `"#RRGGBB"` (e.g. `"#ff8800"`)
+- `"#RRGGBBAA"` (e.g. `"#ff880033"` for transparent highlights)
+- `"0x..."`
+
+### Functions & Synonyms
+
+| Function | Synonyms | Description |
+| :--- | :--- | :--- |
+| `decorations.permitted()` | - | Always returns `true`. |
+| `decorations.set(filePath, [collectionId], decorationsList)` | `decorations.set_decorations` | Replaces all decorations in `collectionId` (default `"default"`) for `filePath`. `decorationsList` is an array of decoration tables `{ line, column, kind, text, color, background }`. |
+| `decorations.clear(filePath, [collectionId])` | `decorations.clear_decorations` | Clears decorations belonging to `collectionId` for `filePath`. If `collectionId` is omitted, clears all collections for that file. |
+| `decorations.clearAll([collectionId])` | `decorations.clear_all` | Clears all decorations across all files. If `collectionId` is specified, clears only that collection across all files. |
+| `decorations.get(filePath, [collectionId])` | `decorations.get_decorations` | Returns an array of decoration tables for the given file and collection. |
+| `decorations.getAll(filePath)` | `decorations.get_all` | Returns an array of all decorations across all collections for `filePath`. |
+| `decorations.setLineBackground(filePath, [collectionId], line, color)` | `decorations.set_line_background` | Adds a background color highlight on a line (1-based). |
+| `decorations.setGutterIcon(filePath, [collectionId], line, icon, [color])` | `decorations.set_gutter_icon` | Adds a glyph or text in the gutter for `line`. |
+| `decorations.setEolText(filePath, [collectionId], line, text, [color])` | `decorations.set_eol_text` | Adds virtual text at the end of `line`. |
+| `decorations.setInlayHint(filePath, [collectionId], line, column, text, [color], [bg])` | `decorations.set_inlay_hint` | Adds an inline inlay hint badge at `(line, column)`. |
+
+### Example
+
+```lua
+local decorations = require("redactor.decorations")
+local M = {}
+
+function M.highlightLine(file, line)
+  decorations.setLineBackground(file, "coverage", line, "#28a74533")
+  decorations.setGutterIcon(file, "coverage", line, "✓", "#28a745")
+  decorations.setEolText(file, "coverage", line, " 100% covered", "#6a737d")
+end
+
+function M.clear(file)
+  decorations.clear(file, "coverage")
+end
+
+return M
+```
+
+---
+
+## 16. Complete Example
 
 ```lua
 local git = require("redactor.git")
@@ -791,4 +853,5 @@ end
 
 return M
 ```
+
 

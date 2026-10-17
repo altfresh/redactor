@@ -725,6 +725,18 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         F32 arrow_x = this->view_box.x;
         DrawTextAligned(gfx, res, this->font_id, "\xe2\x96\xb6", Th(0xE0AF68FF), {arrow_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
       }
+
+      // Draw extension gutter icon decoration
+      if (this->decorations) {
+        for (const auto &dec : *this->decorations) {
+          if (dec.kind == DecorationKind::GUTTER_ICON && dec.line == l && !dec.text.empty()) {
+            F32 icon_x = this->view_box.x;
+            Rgba icon_col = dec.color ? dec.color : 0xFFFFFFFF;
+            DrawTextAligned(gfx, res, this->font_id, dec.text.c_str(), icon_col, {icon_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
+            break;
+          }
+        }
+      }
       
       // Draw LSP diagnostic indicator in gutter
       if (this->diagnostics) {
@@ -798,6 +810,18 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
         DrawTextAligned(gfx, res, this->font_id, line_num_buf, style_line.color, {x, y, w, h}, 1.0, 0.5);
 
+        // Draw extension gutter icon decoration
+        if (this->decorations) {
+          for (const auto &dec : *this->decorations) {
+            if (dec.kind == DecorationKind::GUTTER_ICON && dec.line == row.logical_line && !dec.text.empty()) {
+              F32 icon_x = this->view_box.x;
+              Rgba icon_col = dec.color ? dec.color : 0xFFFFFFFF;
+              DrawTextAligned(gfx, res, this->font_id, dec.text.c_str(), icon_col, {icon_x, y, BREAKPOINT_COLUMN_W, h}, 0.5, 0.5);
+              break;
+            }
+          }
+        }
+
         // Draw git diff change indicator in gutter (conflict markers take
         // priority, see the non-wrapped branch above for why).
         if (int review_kind = ReviewSideKindAt(*this, row.logical_line); review_kind >= 0) {
@@ -869,6 +893,16 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       if (int review_kind = ReviewSideKindAt(*this, l); review_kind >= 0) {
         Rgba tint = (ReviewSideColor(review_kind) & 0xFFFFFF00) | 0x30;
         gfx.AddRect(tint, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
+      }
+
+      // Extension line background decorations
+      if (this->decorations) {
+        for (const auto &dec : *this->decorations) {
+          if (dec.kind == DecorationKind::LINE_BACKGROUND && dec.line == l) {
+            Rgba bg_col = dec.color ? dec.color : (dec.background ? dec.background : 0x3399FF20);
+            gfx.AddRect(bg_col, {draw_info.text_view_box.x, y, draw_info.text_view_box.w, h});
+          }
+        }
       }
 
       // Check if this line belongs to a table block
@@ -978,6 +1012,19 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         }
       }
 
+      // Extension EOL virtual text decorations
+      if (this->decorations) {
+        for (const auto &dec : *this->decorations) {
+          if (dec.kind == DecorationKind::EOL_TEXT && dec.line == l && !dec.text.empty()) {
+            F32 eol_x = draw_info.text_view_box.x - this->scroll_x + x + 16.0f;
+            Rgba eol_col = dec.color ? dec.color : Th(0x888888AA);
+            Vector2f ts = GetTextSize(res, this->font_id, dec.text);
+            DrawTextAligned(gfx, res, this->font_id, dec.text.c_str(), eol_col, {eol_x, y, ts.x, h}, 0.0, 0.5);
+            x += ts.x + 8.0f;
+          }
+        }
+      }
+
       vr++;
     }
   } else {
@@ -998,6 +1045,16 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         case TextLine::Style::REMOVED: gfx.AddRect(0xFF000033, line_rect); break;
         case TextLine::Style::FILE_HEADER: gfx.AddRect(0x0055FF33, line_rect); break;
         default: break;
+        }
+
+        // Extension line background decorations
+        if (this->decorations) {
+          for (const auto &dec : *this->decorations) {
+            if (dec.kind == DecorationKind::LINE_BACKGROUND && dec.line == row.logical_line) {
+              Rgba bg_col = dec.color ? dec.color : (dec.background ? dec.background : 0x3399FF20);
+              gfx.AddRect(bg_col, line_rect);
+            }
+          }
         }
       }
 
@@ -1057,6 +1114,21 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         std::string rem_part = TxtShownText(buffer, res.tab_width, row.logical_line, cur_col, row.end_col);
         Vector2f rem_size = GetTextSize(res, font_id, rem_part);
         DrawTextAligned(gfx, res, font_id, rem_part, style_text.color, {line_rect.x + x, y, rem_size.x, h}, 0.0, 0.5);
+        x += rem_size.x;
+      }
+
+      // Extension EOL virtual text on the last row of logical line
+      if (this->decorations && row.logical_line >= 0 && row.logical_line < (I32)buffer.lines.size() &&
+          row.end_col >= (I32)buffer.lines[row.logical_line].data.size()) {
+        for (const auto &dec : *this->decorations) {
+          if (dec.kind == DecorationKind::EOL_TEXT && dec.line == row.logical_line && !dec.text.empty()) {
+            F32 eol_x = line_rect.x + x + 16.0f;
+            Rgba eol_col = dec.color ? dec.color : Th(0x888888AA);
+            Vector2f ts = GetTextSize(res, this->font_id, dec.text);
+            DrawTextAligned(gfx, res, this->font_id, dec.text.c_str(), eol_col, {eol_x, y, ts.x, h}, 0.0, 0.5);
+            x += ts.x + 8.0f;
+          }
+        }
       }
     }
   }
@@ -1135,6 +1207,34 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 
       gfx.AddRect(style_hint_bg.color, {badge_x, badge_y, badge_w, badge_h});
       DrawTextAligned(gfx, res, hfont, label, style_hint_fg.color,
+                      {badge_x + 3.0f, badge_y, hint_size.x, badge_h}, 0.0f, 0.5f);
+    }
+  }
+
+  // Render Extension Inlay Hint Decorations
+  if (this->decorations && !this->decorations->empty()) {
+    auto style_hint_fg = this->hl.GetOr(this->hl.Map("editor.inlay_hint.text"), { 0x888888FF });
+    auto style_hint_bg = this->hl.GetOr(this->hl.Map("editor.inlay_hint.background"), { 0x33333388 });
+    const char *hfont = res.GetFont("font.ui") ? "font.ui" : this->font_id.data();
+    for (const auto &dec : *this->decorations) {
+      if (dec.kind != DecorationKind::INLAY_HINT || dec.text.empty()) continue;
+      if (dec.line < 0 || dec.line >= (I32)buffer.lines.size() || IsLineFolded(*this, (I32)dec.line)) continue;
+      if (!word_wrap && (dec.line < draw_info.line_from || dec.line > draw_info.line_to)) continue;
+
+      Rect cur_r = CursorRect(res, {(int)dec.line, (int)dec.column});
+      if (cur_r.y + cur_r.h < this->view_box.y || cur_r.y > this->view_box.y + this->view_box.h) continue;
+
+      Vector2f hint_size = GetTextSize(res, hfont, dec.text);
+      F32 badge_w = hint_size.x + 6.0f;
+      F32 badge_h = cur_r.h - 4.0f;
+      F32 badge_x = cur_r.x;
+      F32 badge_y = cur_r.y + 2.0f;
+
+      Rgba bg_col = dec.background ? dec.background : style_hint_bg.color;
+      Rgba fg_col = dec.color ? dec.color : style_hint_fg.color;
+
+      gfx.AddRect(bg_col, {badge_x, badge_y, badge_w, badge_h});
+      DrawTextAligned(gfx, res, hfont, dec.text.c_str(), fg_col,
                       {badge_x + 3.0f, badge_y, hint_size.x, badge_h}, 0.0f, 0.5f);
     }
   }

@@ -1,6 +1,7 @@
 #pragma once
 #include "UmkaRunner.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/Decoration.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include <functional>
 #include "Basics/RefCnt.hpp"
@@ -263,6 +264,16 @@ bool ClearDiagnostics(const std::string &file_path, const std::string &collectio
 bool ClearAllDiagnostics();
 std::vector<LspDiagnostic> GetDiagnostics(const std::string &file_path, const std::string &collection_id = "");
 void SetDiagnosticsChangedFn(std::function<void(const std::string &file_path)> fn);
+
+// "decorations.um": publish and manage editor decorations (line backgrounds, gutter icons, virtual text, inlay hints)
+bool RegisterDecorationsModule(UmkaRunner &runner);
+
+bool SetDecorations(const std::string &file_path, const std::string &collection_id, const std::vector<Decoration> &decs);
+bool AddDecoration(const std::string &file_path, const std::string &collection_id, const Decoration &dec);
+bool ClearDecorations(const std::string &file_path, const std::string &collection_id = "");
+bool ClearAllDecorations(const std::string &collection_id = "");
+std::vector<Decoration> GetDecorations(const std::string &file_path, const std::string &collection_id = "");
+void SetDecorationsChangedFn(std::function<void(const std::string &file_path)> fn);
 
 // Sets the window ui::showModal/closeModal act on for the duration of
 // the current plugin command call, and how to actually display/dismiss

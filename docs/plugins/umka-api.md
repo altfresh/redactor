@@ -781,6 +781,77 @@ fn onTaskResult*(taskId: int, exitCode: int, output: str) {
 
 ---
 
+## 5i. Host API: `decorations.um`
+
+Provides custom visual decorations on buffers: line background highlights/tints, gutter icons/glyphs,
+end-of-line virtual text annotations, and inline inlay badges.
+
+Decorations are organized by target file and `collectionId` (e.g. `"coverage"`, `"blame"`, `"linter"`),
+allowing independent plugins to manage visual annotations without conflicts.
+
+```umka
+import "decorations.um"
+
+type DecorationKind* = enum {
+  LineBackground = 1,
+  GutterIcon = 2,
+  EolText = 3,
+  InlayHint = 4
+}
+
+type Decoration* = struct {
+  line: int
+  column: int
+  kind: int
+  text: str
+  color: uint32      // 0xRRGGBBAA hex
+  background: uint32 // 0xRRGGBBAA hex
+}
+
+fn permitted*(): bool
+fn set*(filePath: str, collectionId: str, decs: []Decoration): bool
+fn clear*(filePath: str, collectionId: str): bool
+fn clearAll*(): bool
+fn get*(filePath: str, collectionId: str): []Decoration
+fn getAll*(filePath: str): []Decoration
+fn setLineBackground*(filePath: str, collectionId: str, line: int, color: uint32): bool
+fn setGutterIcon*(filePath: str, collectionId: str, line: int, icon: str, color: uint32): bool
+fn setEolText*(filePath: str, collectionId: str, line: int, text: str, color: uint32): bool
+fn setInlayHint*(filePath: str, collectionId: str, line: int, column: int, text: str, color: uint32, background: uint32): bool
+```
+
+| Function | Description |
+| :--- | :--- |
+| `decorations::permitted()` | Always returns `true`. |
+| `decorations::set(file, col, decs)` | Replaces decorations for `file` under `col` with `decs`. Pass empty array to clear. |
+| `decorations::clear(file, col)` | Clears decorations for `file` in collection `col` (or all collections if `col` is `""`). |
+| `decorations::clearAll()` | Clears all decorations across all files and collections. |
+| `decorations::get(file, col)` | Returns decorations for `file` under `col`. |
+| `decorations::getAll(file)` | Returns all decorations for `file` across all collections. |
+| `decorations::setLineBackground(file, col, line, color)` | Convenience helper to tint line background. |
+| `decorations::setGutterIcon(file, col, line, icon, color)` | Convenience helper to display a glyph in the gutter. |
+| `decorations::setEolText(file, col, line, text, color)` | Convenience helper to display virtual text at line end. |
+| `decorations::setInlayHint(file, col, line, col, text, color, bg)` | Convenience helper to display an inline inlay badge. |
+
+### Example
+
+```umka
+import (
+  "commands.um"
+  "decorations.um"
+)
+
+fn annotate*() {
+  decorations::setLineBackground("src/main.um", "coverage", 0, 0x28A7452AU)
+  decorations::setGutterIcon("src/main.um", "coverage", 0, "✓", 0x28A745FFU)
+  decorations::setEolText("src/main.um", "blame", 0, " Matej • 2 days ago", 0x888888AAU)
+  decorations::setInlayHint("src/main.um", "types", 0, 5, ": void", 0xAAAAAAFFU, 0x33333388U)
+  commands::notifyInfo("Decorations", "Applied decorations")
+}
+```
+
+---
+
 ## 6. Complete Example: Word Count Plugin
 
 `extensions/word-count/plugin.toml`:

@@ -70,6 +70,7 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
         }
       }
       editor->SetPluginDiagnostics(UmkaHostApi::GetDiagnostics(std::string(path)));
+      editor->SetPluginDecorations(UmkaHostApi::GetDecorations(std::string(path)));
       editor->Focus();
       editors.push_back(std::move(editor));
     } catch(const BinaryFileError &) {
