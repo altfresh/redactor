@@ -64,6 +64,12 @@ bool RegisterStorageModule(UmkaRunner &runner);
 // the app; left unset (the default) storage.um refuses everything.
 void SetProjectRootFn(std::function<std::string(RedactorWindow *)> root_of);
 
+bool StorageHasKey(const std::string &plugin_name, bool has_permission, const std::string &key, RedactorWindow *win);
+std::string StorageReadText(const std::string &plugin_name, bool has_permission, const std::string &key, RedactorWindow *win);
+bool StorageWriteText(const std::string &plugin_name, bool has_permission, const std::string &key, const std::string &text, RedactorWindow *win);
+bool StorageDeleteKey(const std::string &plugin_name, bool has_permission, const std::string &key, RedactorWindow *win);
+std::vector<std::string> StorageListKeys(const std::string &plugin_name, bool has_permission, RedactorWindow *win);
+
 // "panel.um": the body of a sidebar panel the plugin declared in its manifest.
 // The panel's `render` function calls setRoot with a widget built through
 // ui.um; a button's click comes back to the plugin's
