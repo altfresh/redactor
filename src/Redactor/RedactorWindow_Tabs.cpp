@@ -342,6 +342,9 @@ void FlushOpenFileQueue(RedactorWindow &window)
       window.layout.show_sidebar = true;
       window.layout.show_sidebar_panel = true;
       window.sidebar_view = SidebarViewKind::FILE_TREE;
+      std::error_code ec;
+      std::string abs_dir = std::filesystem::absolute(fname, ec).lexically_normal().string();
+      window.OpenTerminalsInFolder(abs_dir);
     } else {
       TryOpenFile(window, fname);
     }

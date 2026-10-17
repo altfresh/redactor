@@ -30,7 +30,7 @@ auto TerminalUI::TranslateKey(const SDL_KeyboardEvent &key) -> std::string
   return TerminalKey::Translate(key);
 }
 
-TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c, const std::string &cwd) : m_tty(cmd, cwd, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y), colorscheme(c)
+TerminalUI::TerminalUI(const std::vector<std::string> &cmd, TermColorscheme c, const std::string &cwd) : m_tty(cmd, cwd, 80, 25), m_vt(m_tty.Size().x, m_tty.Size().y), colorscheme(c), cwd(cwd)
 {
 }
 
@@ -862,6 +862,7 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
 
 auto TerminalUI::Write(std::span<U8> bytes) -> void
 {
+  has_input = true;
   if (remote_client && !remote_session_id.empty()) {
     std::string data((const char*)bytes.data(), bytes.size());
     remote_client->TermWrite(remote_session_id, data);

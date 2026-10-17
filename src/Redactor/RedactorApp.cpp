@@ -202,8 +202,16 @@ RedactorApp::RedactorApp(std::span<char*> args)
   RegisterWindowCommands(*this);
 #endif
 
-  // Before the window exists: it starts its first terminal as it's created.
-  if (this->terminal_only) this->terminal_dir = target_path;
+  // Before the window exists: it starts its first terminal as it's created, and
+  // that happens before the folder is opened, so the shell's directory comes from
+  // here. A relative path resolves against the launcher's cwd (the binary folder
+  // for a desktop entry), so make it absolute first.
+  if (!target_path.empty()) {
+    std::error_code ec;
+    std::filesystem::path dir = std::filesystem::absolute(target_path, ec).lexically_normal();
+    if (!std::filesystem::is_directory(dir, ec)) dir = dir.parent_path();
+    this->terminal_dir = dir.string();
+  }
   if (this->agent_only) {
     std::error_code ec;
     std::filesystem::path dir = std::filesystem::absolute(target_path.empty() ? "." : target_path, ec).lexically_normal();

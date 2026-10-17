@@ -54,6 +54,10 @@ struct TerminalUI
   // Remote Terminal State
   struct RemoteClient *remote_client = nullptr;
   std::string remote_session_id;
+  // Directory the shell was started in, and whether anything was typed into it.
+  // Opening a folder moves an untouched terminal there (see OpenTerminalsInFolder).
+  std::string cwd;
+  bool has_input = false;
 
   TerminalUI(const std::vector<std::string> &cmd, TermColorscheme colorscheme, const std::string &cwd = "");
   TerminalUI(struct RemoteClient *client, const std::string &session_id, TermColorscheme colorscheme, int cols = 80, int rows = 25);

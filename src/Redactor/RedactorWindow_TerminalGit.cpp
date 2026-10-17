@@ -290,7 +290,10 @@ TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
   }
 
   if (!term) {
-    std::string cwd = !dir.empty() ? dir : this->app->terminal_dir.empty() ? GetProjectRoot(*this) : this->app->terminal_dir;
+    // The open folder wins once there is one; before that, the launch folder.
+    std::string cwd = dir;
+    if (cwd.empty() && this->file_tree.has_value() && this->file_tree->GetRoot()) cwd = GetProjectRoot(*this);
+    if (cwd.empty()) cwd = this->app->terminal_dir.empty() ? "." : this->app->terminal_dir;
     term = Box<TerminalUI>::Make(this->app->config.terminal_cmd, term_colorscheme, cwd);
   }
 
@@ -302,6 +305,30 @@ TerminalUI* RedactorWindow::CreateTerminal(const std::string &dir)
     this->split_right_idx = this->active_terminal_idx;
   }
   return this->terminal_ui;
+}
+
+// Called when a folder is opened. A local terminal the user hasn't typed into
+// is restarted in the folder (typing `cd` would clash with a running program);
+// one in use keeps its session and a new terminal opens in the folder instead.
+void RedactorWindow::OpenTerminalsInFolder(const std::string &dir)
+{
+  if (this->app->remote_client && this->app->remote_client->IsConnected()) return;
+
+  bool in_folder = false;
+  for (size_t i = 0; i < this->terminals.size(); i++) {
+    TerminalUI &old_term = *this->terminals[i];
+    if (old_term.has_input || !old_term.remote_session_id.empty()) continue;
+    if (old_term.cwd == dir) {
+      in_folder = true;
+      continue;
+    }
+    Box<TerminalUI> term = Box<TerminalUI>::Make(this->app->config.terminal_cmd, old_term.colorscheme, dir);
+    term->title = old_term.title;
+    if (this->terminal_ui == &old_term) this->terminal_ui = term.get();
+    this->terminals[i] = std::move(term);
+    in_folder = true;
+  }
+  if (!in_folder) this->CreateTerminal(dir);
 }
 
 void RedactorWindow::CloseTerminal(size_t index)
