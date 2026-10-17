@@ -367,8 +367,11 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
 
 void RedactorServer::Stop()
 {
-  std::lock_guard<std::mutex> lock(mtx);
-  if (!running) return;
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (!running) return;
+    this->running = false;
+  }
 
 #if !defined(REDACTOR_WEB)
   if (server) {
@@ -376,6 +379,8 @@ void RedactorServer::Stop()
     server = Box<ix::WebSocketServer>();
   }
 #endif
+
+  std::lock_guard<std::mutex> lock(mtx);
 
   // Destroying every entry in lsp_services tears down every spawned
   // language-server process (~LspClient's JsonRpc member detaches its I/O
