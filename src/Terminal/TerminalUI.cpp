@@ -582,6 +582,11 @@ auto TerminalUI::Draw(ResourcePack &res, GfxBuilder &gfx) -> void
         break;
       }
     }
+    // Here, not only in Event: otherwise the "Process completed" banner waited
+    // for the next key press after the shell exited.
+    if (!is_process_exited && m_tty.HasExited(&exit_code)) {
+      is_process_exited = true;
+    }
   }
 
   if (!this->pending_paste.empty()) {

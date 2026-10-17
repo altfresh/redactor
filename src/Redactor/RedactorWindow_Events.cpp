@@ -618,6 +618,12 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
+  // Escape closes an open context menu, and goes no further (to the editor under it).
+  if (this->context_menu.open && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+    this->context_menu = {};
+    return SDL_APP_CONTINUE;
+  }
+
   // Double-clicking empty titlebar space toggles fullscreen, matching the
   // native-titlebar convention most window managers already support.
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT && event.button.clicks == 2) {

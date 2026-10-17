@@ -168,6 +168,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
     w->plugin_quick_pick.search.buf.clear();
     w->plugin_quick_pick.search.cursor = 0;
     w->plugin_quick_pick.search.sel_start = (size_t)-1;
+    w->plugin_quick_pick.search.focused = true;  // typing filters the list
     w->plugin_quick_pick.placeholder = std::move(placeholder);
     w->plugin_quick_pick.items.clear();
     w->plugin_quick_pick.items.reserve(items.size());
@@ -196,6 +197,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
     w->plugin_quick_pick.search.buf.clear();
     w->plugin_quick_pick.search.cursor = 0;
     w->plugin_quick_pick.search.sel_start = (size_t)-1;
+    w->plugin_quick_pick.search.focused = true;  // typing filters the list
     w->plugin_quick_pick.placeholder = std::move(placeholder);
     w->plugin_quick_pick.items.clear();
     w->plugin_quick_pick.items.reserve(items.size());
