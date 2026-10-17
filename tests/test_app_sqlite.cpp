@@ -1,0 +1,87 @@
+// The SQLite explorer on a real window (test_app.hpp), against a small
+// database made here.
+#include "test_app.hpp"
+#include "Redactor/SqliteView.hpp"
+
+#include <sqlite3.h>
+
+namespace {
+
+// A database with a table, an index and a view, at `path`.
+void _MakeDatabase(const std::filesystem::path &path)
+{
+  sqlite3 *db = nullptr;
+  assert(sqlite3_open(path.string().c_str(), &db) == SQLITE_OK);
+  const char *sql =
+    "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, count INTEGER DEFAULT 0);"
+    "CREATE INDEX items_by_name ON items(name);"
+    "INSERT INTO items (name, count) VALUES ('alpha', 1), ('beta', 2), ('gamma', 3);"
+    "CREATE VIEW big_items AS SELECT * FROM items WHERE count > 1;";
+  char *error = nullptr;
+  assert(sqlite3_exec(db, sql, nullptr, nullptr, &error) == SQLITE_OK);
+  sqlite3_close(db);
+}
+
+} // namespace
+
+void test_app_sqlite_explore_query_and_export()
+{
+  TestApp t;
+  std::filesystem::path db_path = t.workspace / "data.db";
+  _MakeDatabase(db_path);
+  SqliteView &sqlite = t.Window().sqlite_view;
+
+  assert(t.Command("workbench.action.openSqlite"));
+  sqlite.Connect(db_path.string());
+  assert(sqlite.IsConnected());
+  std::vector<std::string> names = sqlite.GetTableNames();
+  assert(std::find(names.begin(), names.end(), "items") != names.end());
+  assert(std::find(names.begin(), names.end(), "big_items") != names.end());
+  for (SqliteTable &table : sqlite.tables) {
+    table.expanded = true;  // columns, indexes and keys drawn too
+    table.indexes_expanded = true;
+  }
+  assert(t.Frames(3) == SDL_APP_CONTINUE);
+
+  // A query tab, run with the command a user would run.
+  sqlite.OpenNewQueryTab(t.Window(), "SELECT name, count FROM items ORDER BY id");
+  t.Frames(2);
+  assert(t.Command("workbench.action.sqlite.executeQuery"));
+  t.Frames(3);
+  assert(sqlite.error_msg.empty());
+  assert(sqlite.last_result_csv.find("beta") != std::string::npos);
+  assert(!sqlite.query_history.empty() && sqlite.query_history.back().success);
+
+  // Exports land in the project's folder, not wherever the app was started from.
+  assert(t.Command("workbench.action.sqlite.exportCsv"));
+  assert(t.Command("workbench.action.sqlite.exportJson"));
+  bool found_csv = false, found_json = false;
+  for (const auto &entry : std::filesystem::directory_iterator(t.workspace)) {
+    std::string name = entry.path().filename().string();
+    found_csv |= name.rfind("query_result_", 0) == 0 && entry.path().extension() == ".csv";
+    found_json |= name.rfind("query_result_", 0) == 0 && entry.path().extension() == ".json";
+  }
+  assert(found_csv && found_json);
+
+  // A bad query says what's wrong, and the explorer goes on.
+  sqlite.ExecuteQuery(t.Window(), "SELECT * FROM no_such_table");
+  t.Frames(2);
+  assert(!sqlite.error_msg.empty());
+  assert(t.Command("workbench.action.sqlite.history"));
+  assert(sqlite.history_expanded);
+  t.Frames(2);
+
+  // The per-table actions.
+  for (SqliteTable &table : sqlite.tables) {
+    if (table.name != "items") continue;
+    sqlite.CountRowsForTable(table);
+    assert(table.row_count == 3);
+    sqlite.InsertTemplateForTable(t.Window(), table);
+    sqlite.CopyTableDdl(t.Window(), table);
+  }
+  t.Frames(2);
+  sqlite.Disconnect();
+  assert(!sqlite.IsConnected());
+  assert(t.Frames(2) == SDL_APP_CONTINUE);
+}
+REGISTER_TEST(test_app_sqlite_explore_query_and_export);
