@@ -69,6 +69,15 @@ Redactor includes a fully-featured, built-in terminal emulator. If you want to u
 - **Ctrl+Shift+W:** Close the current tab
 - **Ctrl+PageUp/PageDown:** Switch between tabs
 
+### Standalone SQLite Mode
+You can also launch Redactor directly as a standalone SQLite database explorer and query tool:
+```bash
+./redactor --sqlite [optional_db_file_or_directory]
+```
+- **Ctrl+Enter:** Execute SQL query or current selection in the query tab
+- **Sidebar:** Explore tables, schema definitions, columns, and indexes
+- **Export:** Export query results to CSV, JSON, or SQL INSERT statements
+
 ---
 
 ## Building for the Web (WebAssembly)

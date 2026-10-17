@@ -85,3 +85,80 @@ void test_app_sqlite_explore_query_and_export()
   assert(t.Frames(2) == SDL_APP_CONTINUE);
 }
 REGISTER_TEST(test_app_sqlite_explore_query_and_export);
+
+void test_app_sqlite_file_association()
+{
+  TestApp t;
+  std::filesystem::path db_path = t.workspace / "records.db";
+  _MakeDatabase(db_path);
+
+  // Opening the .db file via OpenFile (simulates file tree click, drag-drop, or Ctrl+P)
+  OpenFile(t.Window(), db_path.string());
+  t.Frames(3);
+
+  // Should have automatically switched sidebar to SQLITE view and connected
+  assert(t.Window().layout.show_sidebar);
+  assert(t.Window().layout.show_sidebar_panel);
+  assert(t.Window().sidebar_view == SidebarViewKind::SQLITE);
+  assert(t.Window().sqlite_view.IsConnected());
+  assert(t.Window().sqlite_view.path_input.buf == db_path.string());
+
+  // Should have opened a query scratch tab
+  Editor *ed = t.Window().GetEditor();
+  assert(ed != nullptr);
+  assert(ed->is_sql_scratch);
+
+  // Test opening a file with magic header but non-standard extension (.custom_db)
+  std::filesystem::path custom_path = t.workspace / "test.custom_db";
+  _MakeDatabase(custom_path);
+  OpenFile(t.Window(), custom_path.string());
+  t.Frames(3);
+
+  assert(t.Window().sqlite_view.IsConnected());
+  assert(t.Window().sqlite_view.path_input.buf == custom_path.string());
+
+  t.Window().sqlite_view.Disconnect();
+}
+REGISTER_TEST(test_app_sqlite_file_association);
+
+void test_app_sqlite_standalone_mode()
+{
+  // 1. TestApp with --sqlite and explicit database path
+  std::filesystem::path scratch_dir = TestTempDir("sqlite_cli");
+  std::filesystem::path db_path = scratch_dir / "cli_test.sqlite";
+  _MakeDatabase(db_path);
+
+  {
+    TestApp t({}, "", {"--sqlite", db_path.string()});
+    t.Frames(3);
+
+    assert(t.app->sqlite_mode);
+    assert(t.Window().layout.show_sidebar);
+    assert(t.Window().layout.show_sidebar_panel);
+    assert(t.Window().sidebar_view == SidebarViewKind::SQLITE);
+    assert(t.Window().sqlite_view.IsConnected());
+    assert(t.Window().sqlite_view.path_input.buf == db_path.string());
+
+    Editor *ed = t.Window().GetEditor();
+    assert(ed != nullptr);
+    assert(ed->is_sql_scratch);
+
+    t.Window().sqlite_view.Disconnect();
+  }
+
+  // 2. TestApp with --sqlite without a database path
+  {
+    TestApp t({}, "", {"--sqlite"});
+    t.Frames(3);
+
+    assert(t.app->sqlite_mode);
+    assert(t.Window().layout.show_sidebar);
+    assert(t.Window().layout.show_sidebar_panel);
+    assert(t.Window().sidebar_view == SidebarViewKind::SQLITE);
+    Editor *ed = t.Window().GetEditor();
+    assert(ed != nullptr);
+    assert(ed->is_sql_scratch);
+  }
+}
+REGISTER_TEST(test_app_sqlite_standalone_mode);
+

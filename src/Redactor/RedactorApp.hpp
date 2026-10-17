@@ -94,6 +94,12 @@ struct RedactorApp
   bool agent_only = false;
   std::string agent_dir;
 
+  // Set by "--sqlite [path]": the window launches in SQLite database explorer
+  // mode, connected to `sqlite_db_path` if given (else discovering in the working
+  // directory) and opens a new query tab.
+  bool sqlite_mode = false;
+  std::string sqlite_db_path;
+
   // Remote editing support
   Box<RemoteClient> remote_client;
   Box<RemoteVfs> remote_vfs;
