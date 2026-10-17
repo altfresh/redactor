@@ -58,6 +58,7 @@ struct JsonRpcShared
 {
   std::atomic<bool> is_thread_alive;
   std::atomic<bool> should_stop{false}; // the JsonRpc is gone: end the thread
+  std::atomic<bool> thread_done{false}; // the I/O thread has ended its process and is returning
   std::atomic<bool> is_command_valid;
   std::atomic<bool> has_exited{false}; // the process ended (crashed, or quit on its own)
   JsonRpcFraming framing = JsonRpcFraming::CONTENT_LENGTH;

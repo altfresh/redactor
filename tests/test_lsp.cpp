@@ -163,6 +163,30 @@ void test_json_rpc_reaps_its_process()
 }
 REGISTER_TEST(test_json_rpc_reaps_its_process);
 
+// Once a JsonRpc is gone its process is too: killed and reaped by then, not
+// whenever the I/O thread next looks (which may be never, if the app quits
+// first: the agent would be left running, and the process objects leaked).
+void test_json_rpc_ends_its_process_when_destroyed()
+{
+#ifdef __linux__
+  int before = TestChildren("sleep");
+  RefCnt<JsonRpcShared> kept;
+  {
+    JsonRpc rpc({"sleep", "30"});
+    kept = rpc.shared;
+    for (int i = 0; i < 500 && TestChildren("sleep") == before; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    assert(TestChildren("sleep") == before + 1);
+  }
+  // No waiting: the I/O thread has ended (it let go of the shared state) and
+  // taken the process with it.
+  assert(kept.cb->count.load() == 1);
+  assert(TestChildren("sleep") == before);
+#endif
+}
+REGISTER_TEST(test_json_rpc_ends_its_process_when_destroyed);
+
 // A server that stops reading its stdin can't keep the I/O thread writing to it
 // forever: once the JsonRpc is gone, the thread gives up and ends.
 void test_json_rpc_stops_writing_to_a_stuck_server()

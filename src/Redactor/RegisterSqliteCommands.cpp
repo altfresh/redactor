@@ -2,6 +2,20 @@
 #include "RegisterBuiltinCommands.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
+#include <filesystem>
+
+// Where an export of the last result goes: the window's open folder, else
+// beside the database. Not the working directory, which is wherever the app
+// happened to be started from.
+static std::string _SqliteExportPath(RedactorWindow &window, const std::string &extension)
+{
+  const SqliteView &sqlite = window.sqlite_view;
+  std::filesystem::path dir = window.file_tree.has_value() && window.file_tree->GetRoot()
+    ? std::filesystem::path(GetProjectRoot(window))
+    : std::filesystem::path(sqlite.path_input.buf).parent_path();
+  std::string table = sqlite.last_result_table.empty() ? "data" : sqlite.last_result_table;
+  return (dir / ("query_result_" + table + extension)).string();
+}
 
 void RegisterSqliteCommands(RedactorApp &app)
 {
@@ -50,9 +64,7 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      std::string tbl = ctx.window->sqlite_view.last_result_table;
-      std::string out = "query_result_" + (tbl.empty() ? "data" : tbl) + ".csv";
-      return ctx.window->sqlite_view.ExportLastResultToCsv(out);
+      return ctx.window->sqlite_view.ExportLastResultToCsv(_SqliteExportPath(*ctx.window, ".csv"));
     }
   });
 
@@ -62,9 +74,7 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      std::string tbl = ctx.window->sqlite_view.last_result_table;
-      std::string out = "query_result_" + (tbl.empty() ? "data" : tbl) + ".json";
-      return ctx.window->sqlite_view.ExportLastResultToJson(out);
+      return ctx.window->sqlite_view.ExportLastResultToJson(_SqliteExportPath(*ctx.window, ".json"));
     }
   });
 

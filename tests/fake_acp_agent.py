@@ -1,0 +1,141 @@
+# A small ACP agent for tests: newline-delimited JSON-RPC over stdio, offline.
+# What it does depends on words in the prompt:
+#   markdown  answers with headings, lists, code, a table, a quote and a link
+#   edit      changes "beta" in <cwd>/notes.txt, reporting it as an edit tool call
+#   perm      asks permission to run a command, then says what it was told
+#   run       leaves a command, a subagent and a plan in progress, with no answer
+#   fail      answers the prompt with a JSON-RPC error
+#   crash     exits mid-turn
+#   anything else is echoed back.
+import json
+import os
+import sys
+
+SESSION = f"s{os.getpid()}"
+cwd = "."
+waiting_prompt = None  # the prompt's id while a permission question is out
+PERMISSION_ID = 9001
+
+MARKDOWN = """# Plan
+
+Some **bold** text, some *emphasis* and `inline code`.
+
+- first point
+- second point
+  1. nested
+  2. steps
+
+```cpp
+int main() { return 0; }
+```
+
+| name | count |
+|------|-------|
+| alpha | 1 |
+| beta | 2 |
+
+> a quoted line
+
+See [the docs](https://example.com/docs)."""
+
+
+def send(msg):
+    sys.stdout.write(json.dumps(msg) + "\n")
+    sys.stdout.flush()
+
+
+def update(u):
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": SESSION, "update": u}})
+
+
+def say(text):
+    update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+
+
+def end_turn(mid):
+    send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+
+
+def text_of(params):
+    return "".join(b.get("text", "") for b in params.get("prompt", []) if b.get("type") == "text")
+
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method, mid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+
+    if method is None and mid == PERMISSION_ID:  # the client's answer to the permission question
+        outcome = (msg.get("result") or {}).get("outcome") or {}
+        update({"sessionUpdate": "tool_call_update", "toolCallId": "p1", "status": "completed"})
+        say("Permission: " + str(outcome.get("optionId", outcome.get("outcome", "none"))))
+        end_turn(waiting_prompt)
+        waiting_prompt = None
+        continue
+
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True}},
+            "authMethods": []}})
+    elif method == "session/new":
+        cwd = params.get("cwd", ".")
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": SESSION}})
+        update({"sessionUpdate": "available_commands_update", "availableCommands": [
+            {"name": "compact", "description": "Summarize the context"},
+            {"name": "clear", "description": "Start over"}]})
+    elif method == "session/load":
+        SESSION = params.get("sessionId", SESSION)
+        update({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "earlier question"}})
+        say("earlier answer")
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif method == "session/prompt":
+        text = text_of(params)
+        if "markdown" in text:
+            say(MARKDOWN)
+            end_turn(mid)
+        elif "edit" in text:
+            path = os.path.join(cwd, "notes.txt")
+            old = open(path).read()
+            new = old.replace("beta", "beta, edited")
+            update({"sessionUpdate": "tool_call", "toolCallId": "e1", "title": "Edit notes.txt",
+                    "kind": "edit", "status": "in_progress", "locations": [{"path": path, "line": 2}]})
+            with open(path, "w") as f:
+                f.write(new)
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed",
+                    "content": [{"type": "diff", "path": path, "oldText": old, "newText": new}]})
+            say("Edited notes.txt.")
+            end_turn(mid)
+        elif "perm" in text:
+            waiting_prompt = mid
+            tool = {"toolCallId": "p1", "title": "Run make", "kind": "execute", "status": "pending",
+                    "rawInput": {"command": "make"}}
+            update(dict(tool, sessionUpdate="tool_call"))
+            send({"jsonrpc": "2.0", "id": PERMISSION_ID, "method": "session/request_permission", "params": {
+                "sessionId": SESSION, "toolCall": tool, "options": [
+                    {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+        elif "run" in text:
+            update({"sessionUpdate": "tool_call", "toolCallId": "cmd1", "title": "Run long tests",
+                    "kind": "execute", "status": "in_progress", "rawInput": {"command": "sleep 600"}})
+            update({"sessionUpdate": "tool_call", "toolCallId": "sub1", "title": "Explore subagent",
+                    "kind": "think", "status": "in_progress"})
+            update({"sessionUpdate": "plan", "entries": [
+                {"content": "Run the tests", "priority": "high", "status": "in_progress"},
+                {"content": "Fix failures", "priority": "medium", "status": "pending"}]})
+        elif "fail" in text:
+            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "Overloaded, try later"}})
+        elif "crash" in text:
+            say("Crashing now.")
+            os._exit(3)
+        else:
+            say("Echo: " + text)
+            end_turn(mid)
+    elif method == "session/cancel":
+        if waiting_prompt is not None:
+            send({"jsonrpc": "2.0", "id": waiting_prompt, "result": {"stopReason": "cancelled"}})
+            waiting_prompt = None
+    elif mid is not None:
+        send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "not supported"}})
