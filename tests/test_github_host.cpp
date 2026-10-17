@@ -5,6 +5,8 @@
 #include "Ext/GithubHost.hpp"
 #include "Ext/UmkaHostApi.hpp"
 #include "Ext/UmkaRunner.hpp"
+#include "Ext/LuaRunner.hpp"
+#include "Ext/LuaHostApi.hpp"
 #include <thread>
 
 // A plugin script that asks, and writes down what comes back.
@@ -123,14 +125,52 @@ struct GhFixture
   int Pump(void *window)
   {
     int delivered = 0;
-    host.Pump(window, [&](const RefCnt<UmkaRunner> &runner, const GithubResult &result) {
-      delivered++;
-      Enter(runner, window);
-      assert(runner->CallEntryWithArgs("onGithubResult",
-        {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)}));
-      Leave();
-    });
+    host.Pump(window,
+      [&](const RefCnt<UmkaRunner> &runner, const GithubResult &result) {
+        delivered++;
+        Enter(runner, window);
+        assert(runner->CallEntryWithArgs("onGithubResult",
+          {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)}));
+        Leave();
+      },
+      [&](const RefCnt<LuaRunner> &runner, const GithubResult &result) {
+        delivered++;
+        EnterLua(runner, window);
+        assert(runner->CallGithubResult(result.kind, result.req_id, result.payload));
+        LeaveLua();
+      });
     return delivered;
+  }
+
+  auto MakeLuaRunner(const std::string &name, std::vector<std::string> permissions, const char *script)
+    -> RefCnt<LuaRunner>
+  {
+    RefCnt<LuaRunner> runner = RefCnt<LuaRunner>::Make();
+    runner->self_ref = runner;
+    runner->plugin_name = name;
+    runner->permissions = std::move(permissions);
+    assert(runner->Init(name));
+    assert(runner->RegisterHostModules());
+    assert(runner->LoadScript("main.lua", script));
+    return runner;
+  }
+
+  void EnterLua(const RefCnt<LuaRunner> &runner, void *window)
+  {
+    UmkaHostApi::SetActiveWindow((RedactorWindow *)window, nullptr, nullptr, nullptr,
+      [this](RedactorWindow *, std::string content) { buffers.push_back(content); });
+    LuaHostApi::SetActiveRunner(runner);
+  }
+  void LeaveLua()
+  {
+    LuaHostApi::SetActiveRunner({});
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  }
+  void CallLua(const RefCnt<LuaRunner> &runner, const char *fn, void *window)
+  {
+    EnterLua(runner, window);
+    assert(runner->CallEntry(fn));
+    LeaveLua();
   }
 };
 
@@ -536,3 +576,164 @@ void test_github_issues_extension()
   assert(fx.buffers.size() == 1);
 }
 REGISTER_TEST(test_github_issues_extension);
+
+// Lua tests for redactor.github / github
+void test_lua_github_module_lists_pulls()
+{
+  GhFixture fx;
+  const char *script = R"(
+    local github = require("redactor.github")
+    local editor = require("redactor.editor")
+
+    local M = {}
+
+    function M.start()
+      if not github.available() then
+        editor.newBuffer("not available")
+        return
+      end
+      if not github.permitted() then
+        editor.newBuffer("not permitted")
+        return
+      end
+      if github.listPulls(42) then
+        editor.newBuffer("pulls requested")
+      end
+    end
+
+    function onGithubResult(kind, reqId, payload)
+      if kind == "pulls" then
+        local data = github.parsePulls(payload)
+        editor.newBuffer(string.format("PULLS|%d|%s|%d|%s", reqId, data.repo, #data.pulls, data.pulls[2].head))
+      else
+        editor.newBuffer("unexpected: " .. kind)
+      end
+    end
+
+    return M
+  )";
+
+  auto runner = fx.MakeLuaRunner("lua-pr-plugin", {"github"}, script);
+  fx.CallLua(runner, "start", &fx.window_a);
+  assert(fx.buffers.size() == 1 && fx.buffers[0] == "pulls requested");
+  assert(fx.asked == std::vector<std::string>{"lua-pr-plugin"});
+
+  fx.host.Answer("lua-pr-plugin", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 2);
+  assert(fx.buffers[1] == "PULLS|42|o/r|2|b");
+}
+REGISTER_TEST(test_lua_github_module_lists_pulls);
+
+void test_lua_github_module_lists_issues()
+{
+  GhFixture fx;
+  const char *script = R"(
+    local github = require("github") -- test alias
+    local editor = require("editor")
+
+    local M = {}
+
+    function M.start()
+      github.list_issues(101) -- test snake_case alias
+    end
+
+    function M.onGithubResult(kind, reqId, payload)
+      if kind == "issues" then
+        local data = github.parse_issues(payload)
+        local iss = data.issues[1]
+        editor.newBuffer(string.format("ISSUES|%d|%s|%d|%s|%s|%d", reqId, data.repo, iss.number, iss.title, iss.labels[1], iss.updatedAt))
+      end
+    end
+
+    return M
+  )";
+
+  auto runner = fx.MakeLuaRunner("lua-issues-plugin", {"github"}, script);
+  fx.CallLua(runner, "start", &fx.window_a);
+  assert(fx.asked == std::vector<std::string>{"lua-issues-plugin"});
+
+  fx.host.Answer("lua-issues-plugin", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 1);
+  assert(fx.buffers[0] == "ISSUES|101|o/r|12|Crash on save|bug|86400");
+}
+REGISTER_TEST(test_lua_github_module_lists_issues);
+
+void test_lua_github_module_plans_merge()
+{
+  GhFixture fx;
+  const char *script = R"(
+    local github = require("redactor.github")
+    local editor = require("redactor.editor")
+
+    function startPlan()
+      github.planMerge(202, 2, "squash")
+    end
+
+    function onGithubResult(kind, reqId, payload)
+      if kind == "plan" then
+        local steps = github.parsePlan(payload)
+        editor.newBuffer(string.format("PLAN|%d|%d", reqId, #steps))
+      end
+    end
+  )";
+
+  auto runner = fx.MakeLuaRunner("lua-plan-plugin", {"github"}, script);
+  fx.CallLua(runner, "startPlan", &fx.window_a);
+  assert(fx.asked == std::vector<std::string>{"lua-plan-plugin"});
+
+  fx.host.Answer("lua-plan-plugin", true);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 1);
+  assert(fx.buffers[0].rfind("PLAN|202|", 0) == 0);
+}
+REGISTER_TEST(test_lua_github_module_plans_merge);
+
+void test_lua_github_module_refuses_without_permission()
+{
+  GhFixture fx;
+  const char *script = R"(
+    local github = require("redactor.github")
+    local editor = require("redactor.editor")
+
+    function testNoPerm()
+      local perm = github.permitted()
+      local ok = github.listPulls(1)
+      editor.newBuffer(string.format("perm:%s ok:%s", tostring(perm), tostring(ok)))
+    end
+  )";
+
+  auto runner = fx.MakeLuaRunner("no-permission", {}, script);
+  fx.CallLua(runner, "testNoPerm", &fx.window_a);
+  assert(fx.buffers.size() == 1 && fx.buffers[0] == "perm:false ok:false");
+  assert(fx.asked.empty());
+}
+REGISTER_TEST(test_lua_github_module_refuses_without_permission);
+
+void test_lua_github_module_denied_by_user()
+{
+  GhFixture fx;
+  const char *script = R"(
+    local github = require("redactor.github")
+    local editor = require("redactor.editor")
+
+    function start()
+      github.listPulls(55)
+    end
+
+    function onGithubResult(kind, reqId, payload)
+      editor.newBuffer(string.format("%s|%d", kind, reqId))
+    end
+  )";
+
+  auto runner = fx.MakeLuaRunner("denied-plugin", {"github"}, script);
+  fx.CallLua(runner, "start", &fx.window_a);
+  assert(fx.asked == std::vector<std::string>{"denied-plugin"});
+
+  fx.host.Answer("denied-plugin", false);
+  assert(fx.Pump(&fx.window_a) == 1);
+  assert(fx.buffers.size() == 1 && fx.buffers[0] == "denied|55");
+}
+REGISTER_TEST(test_lua_github_module_denied_by_user);
+

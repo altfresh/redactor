@@ -107,6 +107,7 @@ void SetActiveLuaPlugin(const std::string &plugin);
 void SetOpenDiffFn(std::function<void(RedactorWindow *, std::string title, std::string patch)> fn);
 // The host github.um talks to; null (the default) means none: available() is false.
 void SetGithubHost(GithubHost *host);
+GithubHost *GetGithubHost();
 // The host git.um talks to; null (the default) means none: available() is false.
 void SetGitHost(GitHost *host);
 GitHost *GetGitHost();

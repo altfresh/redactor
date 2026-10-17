@@ -61,6 +61,7 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 - `require("redactor.ui")` (or `require("ui")`)
 - `require("redactor.panel")` (or `require("panel")`)
 - `require("redactor.git")` (or `require("git")`)
+- `require("redactor.github")` (or `require("github")`)
 - `require("redactor.diagnostics")` (or `require("diagnostics")`)
 
 ---
@@ -383,7 +384,77 @@ Convenience parsers are provided to transform raw tab-delimited Git payloads int
 
 ---
 
-## 8. `redactor.workspace` API
+## 8. `redactor.github` API
+
+Reads the open GitHub pull requests and issues of the project's repository, or asks for the commands that would merge a stack. The host runs `gh` asynchronously on a background worker thread with arguments built by the host.
+
+### Permission Requirement
+
+To use GitHub operations, the plugin manifest must declare:
+
+```toml
+permissions = ["github"]
+```
+
+The first time a plugin asks for GitHub access in a session, Redactor prompts the user for consent.
+
+### Asynchronous Results (`onGithubResult`)
+
+Results arrive as a call to `onGithubResult(kind, reqId, payload)`:
+
+```lua
+function onGithubResult(kind, reqId, payload)
+  -- kind: "pulls", "issues", "plan", "error", or "denied"
+  -- reqId: integer passed when initiating the request
+  -- payload: serialized data or message
+end
+```
+
+### Functions
+
+| Function | Description |
+| :--- | :--- |
+| `github.available() -> boolean` | Returns `true` if the GitHub service is available in this build. |
+| `github.permitted() -> boolean` | Returns `true` if `"github"` is declared in the manifest and not refused by the user. |
+| `github.listPulls(reqId) -> boolean` | Asks for open PRs in the repository. Dispatches `"pulls"` result. |
+| `github.listIssues(reqId) -> boolean` | Asks for open issues in the repository. Dispatches `"issues"` result. |
+| `github.planMerge(reqId, upto, [method]) -> boolean` | Asks for the merge commands up to PR `#upto` (`method` is `"squash"`, `"merge"`, or `"rebase"`). Dispatches `"plan"` result. |
+| `github.parsePulls(payload) -> table` | Parses `"pulls"` payload into `{ repo = "owner/name", pulls = { { number, head, base, draft }, ... } }`. |
+| `github.parseIssues(payload) -> table` | Parses `"issues"` payload into `{ repo = "owner/name", issues = { { number, title, author, labels = {...}, url, updatedAt }, ... } }`. |
+| `github.parsePlan(payload) -> table` | Parses `"plan"` payload into a 1-indexed array of command strings: `{ "gh pr merge ...", ... }`. |
+
+### Example
+
+```lua
+local github = require("redactor.github")
+local commands = require("redactor.commands")
+
+local M = {}
+
+function M.checkIssues()
+  if not github.permitted() then
+    commands.notifyWarning("GitHub", "GitHub access not permitted")
+    return
+  end
+  github.listIssues(1001)
+end
+
+function onGithubResult(kind, reqId, payload)
+  if kind == "issues" then
+    local data = github.parseIssues(payload)
+    commands.notifyInfo("GitHub Issues",
+      string.format("Repo %s has %d open issues", data.repo, #data.issues))
+  elseif kind == "error" or kind == "denied" then
+    commands.notifyError("GitHub Error", payload)
+  end
+end
+
+return M
+```
+
+---
+
+## 9. `redactor.workspace` API
 
 Queries the current workspace / project root and open files:
 
@@ -400,7 +471,7 @@ local workspace = require("redactor.workspace")
 
 ---
 
-## 9. `redactor.window` API
+## 10. `redactor.window` API
 
 Manages custom status bar items, window dimensions/focus state, and modal action prompts:
 
@@ -455,7 +526,7 @@ end)
 
 ---
 
-## 10. `redactor.diagnostics` API
+## 11. `redactor.diagnostics` API
 
 Publishes or clears linting, compiler, or analyzer diagnostics (errors, warnings, info, hints) for files in the workspace. These appear as squiggly underlines in the editor, gutter icons (`✕`, `⚠`, `ℹ`, `💡`), cursor hover popups, in the status bar diagnostics summary, and in the sidebar Doctor diagnostics view.
 
@@ -532,7 +603,7 @@ return M
 
 ---
 
-## 11. Complete Example
+## 12. Complete Example
 
 ```lua
 local git = require("redactor.git")

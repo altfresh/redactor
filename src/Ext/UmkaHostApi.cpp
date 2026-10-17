@@ -894,6 +894,11 @@ void SetGithubHost(GithubHost *host)
   g_call.github = host;
 }
 
+GithubHost *GetGithubHost()
+{
+  return g_call.github;
+}
+
 const char *GitModuleSource()
 {
   return

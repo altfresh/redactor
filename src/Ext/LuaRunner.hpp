@@ -42,6 +42,7 @@ struct LuaRunner {
   bool CallEntry(const std::string &fn_name);
   bool CallEntryWithStrArgs(const std::string &fn_name, const std::vector<std::string> &args);
   bool CallGitResult(const std::string &kind, int req_id, const std::string &payload);
+  bool CallGithubResult(const std::string &kind, int req_id, const std::string &payload);
   void ClearGlobal(const std::string &name);
   // True when the script exports a function of that name (no call made).
   bool HasEntry(const std::string &fn_name) const;
