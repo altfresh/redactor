@@ -85,98 +85,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
     if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
     return SDL_APP_CONTINUE;
   }
-  RedactorApp *app = state->app.get();
-
-  // Route event to the appropriate window
-  if (event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
-      event->type == SDL_EVENT_WINDOW_RESIZED ||
-      event->type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
-      event->type == SDL_EVENT_WINDOW_FOCUS_LOST ||
-      event->type == SDL_EVENT_WINDOW_MINIMIZED ||
-      event->type == SDL_EVENT_WINDOW_RESTORED) {
-    // Window events have a window ID
-    RedactorWindow *window = app->GetWindowByID(event->window.windowID);
-    if (window) {
-      return window->Event(*event);
-    }
-  } else if (event->type == SDL_EVENT_MOUSE_MOTION ||
-             event->type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-             event->type == SDL_EVENT_MOUSE_BUTTON_UP ||
-             event->type == SDL_EVENT_MOUSE_WHEEL) {
-    // Mouse events - dispatch directly to the event's target windowID, falling back to mouse focus
-    RedactorWindow *window = nullptr;
-    if (event->type == SDL_EVENT_MOUSE_WHEEL && event->wheel.windowID != 0) {
-      window = app->GetWindowByID(event->wheel.windowID);
-    } else if (event->type == SDL_EVENT_MOUSE_MOTION && event->motion.windowID != 0) {
-      window = app->GetWindowByID(event->motion.windowID);
-    } else if ((event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) && event->button.windowID != 0) {
-      window = app->GetWindowByID(event->button.windowID);
-    }
-    if (!window) {
-      SDL_Window *focused = SDL_GetMouseFocus();
-      if (focused) {
-        SDL_WindowID id = SDL_GetWindowID(focused);
-        window = app->GetWindowByID(id);
-      }
-    }
-    if (window) {
-      return window->Event(*event);
-    }
-  } else if (event->type == SDL_EVENT_KEY_DOWN ||
-             event->type == SDL_EVENT_KEY_UP ||
-             event->type == SDL_EVENT_TEXT_INPUT) {
-    // Keyboard events - dispatch directly to target windowID, falling back to keyboard focus
-    RedactorWindow *window = nullptr;
-    if ((event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP) && event->key.windowID != 0) {
-      window = app->GetWindowByID(event->key.windowID);
-    } else if (event->type == SDL_EVENT_TEXT_INPUT && event->text.windowID != 0) {
-      window = app->GetWindowByID(event->text.windowID);
-    }
-    if (!window) {
-      SDL_Window *focused = SDL_GetKeyboardFocus();
-      if (focused) {
-        SDL_WindowID id = SDL_GetWindowID(focused);
-        window = app->GetWindowByID(id);
-      }
-    }
-    if (window) {
-      return window->Event(*event);
-    }
-  } else if (event->type == SDL_EVENT_QUIT) {
-    // Genuine quit (SIGTERM, platform quit menu, etc.)
-    // SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE is disabled — we handle
-    // last-window termination ourselves via windows.empty() in iterate.
-    app->quit = true;
-  } else if (event->type == SDL_EVENT_DROP_FILE ||
-             event->type == SDL_EVENT_DROP_POSITION ||
-             event->type == SDL_EVENT_DROP_BEGIN ||
-             event->type == SDL_EVENT_DROP_COMPLETE) {
-    // Drop file/position - route to window with mouse focus or drop windowID
-    SDL_WindowID id = event->drop.windowID;
-    RedactorWindow *window = id ? app->GetWindowByID(id) : nullptr;
-    if (!window) {
-      SDL_Window *focused = SDL_GetMouseFocus();
-      if (focused) {
-        window = app->GetWindowByID(SDL_GetWindowID(focused));
-      }
-    }
-    if (window) {
-      return window->Event(*event);
-    }
-  } else if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
-             event->type == SDL_EVENT_DID_ENTER_BACKGROUND) {
-    // Mobile lifecycle suspend: auto-save dirty buffers
-    app->crash_recovery.SaveDirtyBuffers(app->editor_controller);
-  } else if (event->type == SDL_EVENT_WILL_ENTER_FOREGROUND ||
-             event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
-    // Mobile lifecycle resume: refresh files and reconnect remote client if needed
-    app->FilesChanged();
-    if (app->remote_client && !app->remote_client->IsConnected() && app->remote_client->port > 0) {
-      app->remote_client->Connect(app->remote_client->host, app->remote_client->port, app->remote_client->token);
-    }
-  }
-
-  return SDL_APP_CONTINUE;
+  return state->app->HandleEvent(*event);
 }
 
 SDL_AppResult SDL_AppIterate(void *appstate)
@@ -217,52 +126,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     app->smoke_test_frames_remaining--;
   }
 
-  // Check if quit was requested
-  if (app->quit || app->windows.empty()) {
-    return SDL_APP_SUCCESS;
-  }
-
-  // Reload plugin scripts whose files changed on disk. Throttled — this
-  // runs once per frame otherwise, and a plugin's mtime doesn't need
-  // checking that often.
-  Uint64 now = SDL_GetTicks();
-  if (now - app->last_plugin_poll_time > 1000) {
-    app->ext_host.PollForChanges();
-    app->last_plugin_poll_time = now;
-  }
-
-  // Open files changed on disk by something else.
-  app->CheckFilesOnDisk(now);
-
-  // Requests the editors raised (close, split, open, a save that made a file).
-  app->DrainEditorEvents();
-
-  // Iterate by index — Frame() may call CreateWindow() which push_back's
-  // to the vector, invalidating range-for iterators. Index-based loop is
-  // safe because we re-index into the (possibly reallocated) vector.
-  // Only iterate windows that existed at the start of this frame.
-  size_t window_count = app->windows.size();
-  for (size_t i = 0; i < window_count; i++) {
-    SDL_AppResult result = app->windows[i]->Frame();
-    if (result != SDL_APP_CONTINUE) {
-      return result;
-    }
-  }
-
-  // Close windows that were marked for closing during this frame
-  for (auto it = app->windows.begin(); it != app->windows.end(); ) {
-    if ((*it)->pending_close) {
-      it = app->windows.erase(it);
-    } else {
-      ++it;
-    }
-  }
-
-  if (app->windows.empty()) {
-    return SDL_APP_SUCCESS;
-  }
-
-  return SDL_APP_CONTINUE;
+  return app->Iterate();
 }
 
 void SDL_AppQuit(void *appstate, SDL_AppResult /*result*/)
