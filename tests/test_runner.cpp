@@ -193,6 +193,9 @@ pid_t _Spawn(const TestCase &test, const fs::path &dir)
     dup2(null_in, STDIN_FILENO);
     close(null_in);
   }
+  // A file is fully buffered: what a test printed before a failed assert()
+  // aborted it would be lost.
+  setvbuf(stdout, nullptr, _IONBF, 0);
   _EnterSandbox(dir);
 
   Result r = _RunInProcess(test);

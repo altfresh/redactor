@@ -1,0 +1,162 @@
+#pragma once
+
+// A real RedactorApp, its window on SDL's "dummy" video driver (software
+// rendering, no display needed), driven through the same HandleEvent and
+// Iterate as the app's main loop. The runner gives each test its own process
+// and HOME, so the app's globals and settings start fresh every time.
+
+#include "test_common.hpp"
+#include "Basics/Box.hpp"
+#include "Redactor/RedactorApp.hpp"
+#include "Redactor/RedactorWindow.hpp"
+#include "TextEngine/Editor.hpp"
+#include "SDL3/SDL.h"
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+struct TestApp
+{
+  std::filesystem::path workspace;
+  Box<RedactorApp> app;
+
+  using Files = std::vector<std::pair<std::string, std::string>>;  // path, text
+
+  // Writes `files` into a fresh workspace dir, then starts the app on
+  // `target` there (a file or folder; empty is the workspace itself).
+  explicit TestApp(const Files &files = {}, const std::string &target = "", std::vector<std::string> extra_args = {})
+  {
+    this->workspace = std::filesystem::canonical(TestTempDir("workspace"));
+    for (const auto &[rel, text] : files) {
+      std::filesystem::create_directories((this->workspace / rel).parent_path());
+      std::ofstream(this->workspace / rel, std::ios::binary) << text;
+    }
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+    std::vector<std::string> args = {"redactor"};
+    for (std::string &a : extra_args) args.push_back(std::move(a));
+    args.push_back((this->workspace / target).string());
+    this->argv_storage = args;
+    for (std::string &a : this->argv_storage) this->argv.push_back(a.data());
+    this->app = Box<RedactorApp>::Make(std::span<char *>{this->argv.data(), this->argv.size()});
+  }
+
+  RedactorWindow &Window(size_t index = 0)
+  {
+    assert(index < this->app->windows.size());
+    return *this->app->windows[index];
+  }
+
+  SDL_WindowID WindowID(size_t index = 0) { return SDL_GetWindowID(this->Window(index).sdl_window); }
+
+  // Runs `n` frames of the main loop; returns what the last one said.
+  SDL_AppResult Frames(int n = 1)
+  {
+    SDL_AppResult result = SDL_APP_CONTINUE;
+    for (int i = 0; i < n && result == SDL_APP_CONTINUE; i++) result = this->app->Iterate();
+    return result;
+  }
+
+  // Runs frames until `done` or `max_frames` pass; whether `done` came true.
+  template <typename Done>
+  bool FramesUntil(Done done, int max_frames = 300)
+  {
+    for (int i = 0; i < max_frames; i++) {
+      if (done()) return true;
+      if (this->app->Iterate() != SDL_APP_CONTINUE) return done();
+      SDL_Delay(1);
+    }
+    return done();
+  }
+
+  SDL_AppResult Send(SDL_Event event) { return this->app->HandleEvent(event); }
+
+  // A key press and release, as SDL delivers them, then a frame.
+  void Key(SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE)
+  {
+    for (bool down : {true, false}) {
+      SDL_Event e{};
+      e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+      e.key.windowID = this->WindowID();
+      e.key.key = key;
+      e.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
+      e.key.mod = mod;
+      e.key.down = down;
+      this->Send(e);
+    }
+    this->Frames(1);
+  }
+
+  // Typed text, as one text-input event, then a frame.
+  void Type(const std::string &text)
+  {
+    SDL_Event e{};
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.windowID = this->WindowID();
+    e.text.text = text.c_str();
+    this->Send(e);
+    this->Frames(1);
+  }
+
+  // A left click at window coordinates, then a frame.
+  void Click(float x, float y)
+  {
+    SDL_Event move{};
+    move.type = SDL_EVENT_MOUSE_MOTION;
+    move.motion.windowID = this->WindowID();
+    move.motion.x = x;
+    move.motion.y = y;
+    this->Send(move);
+    for (bool down : {true, false}) {
+      SDL_Event e{};
+      e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+      e.button.windowID = this->WindowID();
+      e.button.button = SDL_BUTTON_LEFT;
+      e.button.down = down;
+      e.button.clicks = 1;
+      e.button.x = x;
+      e.button.y = y;
+      this->Send(e);
+    }
+    this->Frames(1);
+  }
+
+  // Runs a registered command against the first window, as the palette does.
+  bool Command(std::string_view id)
+  {
+    CommandContext ctx(this->Window());
+    bool ran = this->app->commands.Execute(id, ctx);
+    this->Frames(1);
+    return ran;
+  }
+
+  Editor *ActiveEditor() { return this->Window().GetEditor(); }
+
+  static std::string Text(const Editor &editor)
+  {
+    return editor.buffer.GetRange(editor.buffer.GetWholeRange());
+  }
+
+  static std::string ReadFile(const std::filesystem::path &path)
+  {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  }
+
+  // The last frame drawn, as RGBA pixels (free with SDL_DestroySurface).
+  SDL_Surface *Screenshot(size_t index = 0)
+  {
+    SDL_Surface *shot = SDL_RenderReadPixels(this->Window(index).sdl_renderer, nullptr);
+    assert(shot);
+    SDL_Surface *rgba = SDL_ConvertSurface(shot, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(shot);
+    assert(rgba);
+    return rgba;
+  }
+
+private:
+  std::vector<std::string> argv_storage;
+  std::vector<char *> argv;
+};

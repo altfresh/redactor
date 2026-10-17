@@ -6,8 +6,8 @@
 # Builds unit_tests with REDACTOR_COVERAGE=ON, runs it from the source root,
 # then prints a summary and the files with the most uncovered lines, and
 # writes an HTML report to <build-dir>/coverage/index.html. Needs gcovr, or
-# uvx to fetch it. Only the sources unit_tests links are counted: the window,
-# view and command files it leaves out don't appear at all.
+# uvx to fetch it. unit_tests builds every source but the entry point
+# (src/Boot), so the totals are of the whole app.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
