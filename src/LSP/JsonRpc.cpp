@@ -299,6 +299,8 @@ static auto JsonRpcThreadHandler(void *data) -> int
   // This thread's reference to the shared state, dropped on every way out.
   Box<RefCnt<JsonRpcShared>> owner((RefCnt<JsonRpcShared> *)data);
   JsonRpcShared *rpc = owner->get();
+  // Last thing before letting go of `shared`: after the process is gone (see ~JsonRpc).
+  Defer mark_done([&] { rpc->thread_done = true; });
 #ifdef __EMSCRIPTEN__
   rpc->is_thread_alive = false;
   rpc->is_command_valid = false;
@@ -422,6 +424,7 @@ static void JsonRpcRestartThread(JsonRpc &json_rpc)
   SDL_DetachThread(json_rpc.thread);
   _RPCAt().Info("JsonRpc: restarting thread");
   json_rpc.shared->is_thread_alive = true;
+  json_rpc.shared->thread_done = false;
   RefCnt<JsonRpcShared> *thread_ref = Box<RefCnt<JsonRpcShared>>::Make(json_rpc.shared).Release();
   json_rpc.thread = SDL_CreateThread(JsonRpcThreadHandler, "JsonRpcThread", thread_ref);
   if (!json_rpc.thread) {
@@ -487,7 +490,16 @@ JsonRpc::~JsonRpc()
   if (this->shared) {
     this->shared->should_stop = true;
   }
-  if (this->thread) {
+  if (!this->thread) return;
+  // The thread notices within a pass of its loop (a millisecond or two), kills
+  // and reaps the process, and returns: wait for that, so the process is gone
+  // when we are, even if the app quits next. A thread stuck mid-read on a
+  // server that stalled is left to end on its own rather than hang the UI.
+  Uint64 deadline = SDL_GetTicks() + 500;
+  while (!this->shared->thread_done && SDL_GetTicks() < deadline) SDL_Delay(1);
+  if (this->shared->thread_done) {
+    SDL_WaitThread(this->thread, nullptr);
+  } else {
     SDL_DetachThread(this->thread);
   }
 }

@@ -79,9 +79,10 @@ inline std::filesystem::path TestTempDir(const std::string &name)
 #include <fstream>
 #include <unistd.h>
 
-// How many children of this process named `comm` have exited but haven't been
-// reaped (zombies), from /proc/<pid>/stat: "pid (comm) state ppid ...".
-inline int TestZombieChildren(const std::string &comm)
+// How many children of this process named `comm` there are, from
+// /proc/<pid>/stat: "pid (comm) state ppid ...". `zombies_only` counts just
+// those that exited but haven't been reaped.
+inline int TestChildren(const std::string &comm, bool zombies_only = false)
 {
   int count = 0;
   std::error_code ec;
@@ -95,8 +96,13 @@ inline int TestZombieChildren(const std::string &comm)
     char state = 0;
     int ppid = 0;
     if (std::sscanf(line.c_str() + close + 2, "%c %d", &state, &ppid) != 2) continue;
-    if (state == 'Z' && ppid == getpid() && line.substr(open + 1, close - open - 1) == comm) count++;
+    if ((state == 'Z' || !zombies_only) && ppid == getpid() && line.substr(open + 1, close - open - 1) == comm) count++;
   }
   return count;
+}
+
+inline int TestZombieChildren(const std::string &comm)
+{
+  return TestChildren(comm, true);
 }
 #endif
