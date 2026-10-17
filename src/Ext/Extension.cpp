@@ -8,7 +8,9 @@
 #include "Redactor/CommandRegistry.hpp"
 #include "TextEngine/Editor.hpp"
 #include "Basics/TomlValue.hpp"
+#include "Treesitter.hpp"
 #include <cstring>
+#include <filesystem>
 
 std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_content)
 {
@@ -88,6 +90,67 @@ std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_con
   return manifest;
 }
 
+static std::string DetectEditorLanguage(Editor *ed)
+{
+  if (!ed || ed->file_target.filename.empty()) return "";
+  std::string ext = std::filesystem::path(ed->file_target.filename).extension().string();
+  if (ext.empty()) return "";
+  for (const auto &info : TreeSitter::Languages()) {
+    for (std::string_view e : info.extensions) {
+      if (ext == e) return std::string(info.name);
+    }
+  }
+  if (ext == ".lua") return "lua";
+  if (ext == ".um") return "umka";
+  if (ext.size() > 1 && ext[0] == '.') return ext.substr(1);
+  return ext;
+}
+
+static void WireActiveEditor(Editor *ed)
+{
+  if (!ed) {
+    UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+    return;
+  }
+  UmkaHostApi::SetActiveEditor(&ed->buffer,
+      [ed] { return ed->cursor_a; },
+      [ed] { return ed->cursor_b; },
+      [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
+        std::vector<LspTextEdit> lsp_edits;
+        lsp_edits.reserve(edits.size());
+        for (auto &e : edits) {
+          lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
+        }
+        ed->ApplyTextEdits(std::move(lsp_edits));
+      },
+      [ed] { return ed->file_target.filename; },
+      [ed] { return DetectEditorLanguage(ed); },
+      [ed] { return ed->is_dirty; },
+      [ed] { return ed->Save(); },
+      [ed](BufferCurs a, BufferCurs b) {
+        ed->cursor_b = a;
+        ed->cursor_a = b;
+      });
+}
+
+static void WireActiveWindow(ExtHost &host, RedactorWindow *w)
+{
+  if (!w) {
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    return;
+  }
+  UmkaHostApi::SetActiveWindow(w,
+      host.show_plugin_modal,
+      host.close_plugin_modal,
+      host.open_file_fn,
+      host.new_buffer_fn,
+      host.get_zoom_fn,
+      host.set_zoom_fn,
+      host.get_project_root_fn,
+      host.get_open_files_fn,
+      host.find_files_fn);
+}
+
 void ExtHost::LoadDirectory(std::string_view path)
 {
   LoadDirectoryWithRegistry(path, nullptr);
@@ -141,27 +204,13 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
           .default_shortcut = cmd.shortcut,
           .execute = [this, cid](CommandContext &ctx) {
             Editor *ed = this->get_active_editor ? this->get_active_editor(ctx.window) : nullptr;
-            if (ed) {
-              UmkaHostApi::SetActiveEditor(&ed->buffer,
-                  [ed] { return ed->cursor_a; },
-                  [ed] { return ed->cursor_b; },
-                  [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
-                    std::vector<LspTextEdit> lsp_edits;
-                    lsp_edits.reserve(edits.size());
-                    for (auto &e : edits) {
-                      lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
-                    }
-                    ed->ApplyTextEdits(std::move(lsp_edits));
-                  });
-            } else {
-              UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
-            }
-            UmkaHostApi::SetActiveWindow(ctx.window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+            WireActiveEditor(ed);
+            WireActiveWindow(*this, ctx.window);
             LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
             bool ok = this->ExecuteCommand(cid);
             LuaHostApi::SetShowModalFn({});
-            UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-            UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+            WireActiveWindow(*this, nullptr);
+            WireActiveEditor(nullptr);
             return ok;
           },
           .is_enabled = [this, pname](const CommandContext &) {
@@ -390,7 +439,7 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
     RefCnt<LuaRunner> lua_runner = state.lua_runner;
     if (!runner && !lua_runner) continue;
 
-    UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+    WireActiveWindow(*this, window);
     if (runner) UmkaHostApi::SetActiveRunner(runner); else LuaHostApi::SetActiveRunner(lua_runner);
     UmkaHostApi::SetCurrentPanel(event.panel);
     if (runner) {
@@ -402,14 +451,14 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
     }
     UmkaHostApi::SetCurrentPanel("");
     if (runner) UmkaHostApi::SetActiveRunner({}); else LuaHostApi::SetActiveRunner({});
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    WireActiveWindow(*this, nullptr);
   }
 
   for (auto &[key, state] : panels) {
     if (key != shown || !state.needs_render || (!state.runner && !state.lua_runner) || !IsPluginEnabled(state.plugin)) continue;
     state.needs_render = false;
 
-    UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+    WireActiveWindow(*this, window);
     if (state.runner) UmkaHostApi::SetActiveRunner(state.runner); else LuaHostApi::SetActiveRunner(state.lua_runner);
     UmkaHostApi::SetCurrentPanel(key);
     bool ok = state.runner ? state.runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id})
@@ -424,7 +473,7 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
     }
     UmkaHostApi::SetCurrentPanel("");
     if (state.runner) UmkaHostApi::SetActiveRunner({}); else LuaHostApi::SetActiveRunner({});
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    WireActiveWindow(*this, nullptr);
   }
 }
 
@@ -556,21 +605,7 @@ void ExtHost::MarkPanelsStale(std::map<std::string, PanelState> &panels, const s
 // The active editor as the editor calls of a plugin callback see it: the window's, or none.
 static void SetCallEditor(Editor *ed)
 {
-  if (!ed) {
-    UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
-    return;
-  }
-  UmkaHostApi::SetActiveEditor(&ed->buffer,
-      [ed] { return ed->cursor_a; },
-      [ed] { return ed->cursor_b; },
-      [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
-        std::vector<LspTextEdit> lsp_edits;
-        lsp_edits.reserve(edits.size());
-        for (auto &e : edits) {
-          lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
-        }
-        ed->ApplyTextEdits(std::move(lsp_edits));
-      });
+  WireActiveEditor(ed);
 }
 
 // Runs `call` (a plugin callback) with the context a command runs with on `window`:
@@ -578,14 +613,14 @@ static void SetCallEditor(Editor *ed)
 void ExtHost::CallUmkaOnWindow(RedactorWindow *window, const RefCnt<UmkaRunner> &runner, const std::function<void()> &call)
 {
   SetCallEditor(this->get_active_editor ? this->get_active_editor(window) : nullptr);
-  UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn);
+  WireActiveWindow(*this, window);
   UmkaHostApi::SetActiveRunner(runner);
 
   call();
   MarkPanelsStale(panels, runner->plugin_name);
 
   UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  WireActiveWindow(*this, nullptr);
   UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
 }
 
@@ -593,7 +628,7 @@ void ExtHost::CallUmkaOnWindow(RedactorWindow *window, const RefCnt<UmkaRunner> 
 void ExtHost::CallLuaOnWindow(RedactorWindow *window, const RefCnt<LuaRunner> &runner, const std::function<void()> &call)
 {
   SetCallEditor(this->get_active_editor ? this->get_active_editor(window) : nullptr);
-  UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+  WireActiveWindow(*this, window);
   LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
   LuaHostApi::SetActiveRunner(runner);
 
@@ -602,7 +637,7 @@ void ExtHost::CallLuaOnWindow(RedactorWindow *window, const RefCnt<LuaRunner> &r
 
   LuaHostApi::SetActiveRunner({});
   LuaHostApi::SetShowModalFn({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  WireActiveWindow(*this, nullptr);
   UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
 }
 
@@ -676,22 +711,8 @@ void ExtHost::DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunn
   }
 
   Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
-  if (ed) {
-    UmkaHostApi::SetActiveEditor(&ed->buffer,
-        [ed] { return ed->cursor_a; },
-        [ed] { return ed->cursor_b; },
-        [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
-          std::vector<LspTextEdit> lsp_edits;
-          lsp_edits.reserve(edits.size());
-          for (auto &e : edits) {
-            lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
-          }
-          ed->ApplyTextEdits(std::move(lsp_edits));
-        });
-  } else {
-    UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
-  }
-  UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+  WireActiveEditor(ed);
+  WireActiveWindow(*this, window);
   UmkaHostApi::SetActiveRunner(runner);
 
   if (!r->CallEntryWithStrArgs(on_result_fn, {id, value})) {
@@ -699,8 +720,8 @@ void ExtHost::DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunn
   }
 
   UmkaHostApi::SetActiveRunner({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  WireActiveWindow(*this, nullptr);
+  WireActiveEditor(nullptr);
 }
 
 void ExtHost::DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
@@ -713,22 +734,8 @@ void ExtHost::DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRu
   }
 
   Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
-  if (ed) {
-    UmkaHostApi::SetActiveEditor(&ed->buffer,
-        [ed] { return ed->cursor_a; },
-        [ed] { return ed->cursor_b; },
-        [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
-          std::vector<LspTextEdit> lsp_edits;
-          lsp_edits.reserve(edits.size());
-          for (auto &e : edits) {
-            lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
-          }
-          ed->ApplyTextEdits(std::move(lsp_edits));
-        });
-  } else {
-    UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
-  }
-  UmkaHostApi::SetActiveWindow(window, this->show_plugin_modal, this->close_plugin_modal, this->open_file_fn, this->new_buffer_fn, this->get_zoom_fn, this->set_zoom_fn);
+  WireActiveEditor(ed);
+  WireActiveWindow(*this, window);
   LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
   LuaHostApi::SetActiveRunner(runner);
 
@@ -738,6 +745,6 @@ void ExtHost::DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRu
 
   LuaHostApi::SetActiveRunner({});
   LuaHostApi::SetShowModalFn({});
-  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  WireActiveWindow(*this, nullptr);
+  WireActiveEditor(nullptr);
 }

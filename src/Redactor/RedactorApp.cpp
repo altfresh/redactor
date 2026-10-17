@@ -169,6 +169,45 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->ext_host.set_zoom_fn = [](RedactorWindow *w, std::string target, double factor) -> bool {
     return w ? w->SetTargetZoom(target, (F32)factor) : false;
   };
+  this->ext_host.get_project_root_fn = [](RedactorWindow *w) -> std::string {
+    return w ? GetProjectRoot(*w) : "";
+  };
+  this->ext_host.get_open_files_fn = [](RedactorWindow *w) -> std::vector<std::string> {
+    std::vector<std::string> files;
+    if (w && w->app) {
+      for (const auto &ed : w->app->editor_controller.editors) {
+        if (ed && ed->file_target.is_file && !ed->file_target.filename.empty()) {
+          files.push_back(ed->file_target.filename);
+        }
+      }
+    }
+    return files;
+  };
+  this->ext_host.find_files_fn = [](RedactorWindow *w, std::string pattern) -> std::vector<std::string> {
+    std::vector<std::string> results;
+    if (!w) return results;
+    std::string root = GetProjectRoot(*w);
+    if (root.empty()) return results;
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(root, std::filesystem::directory_options::skip_permission_denied, ec);
+         it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+      if (ec) break;
+      if (it->is_directory(ec)) {
+        std::string name = it->path().filename().string();
+        if (name == ".git" || name == "node_modules" || name == "build" || name == ".build" || name == "target" || name == ".cache") {
+          it.disable_recursion_pending();
+        }
+        continue;
+      }
+      if (!it->is_regular_file(ec)) continue;
+      std::string rel = std::filesystem::relative(it->path(), root, ec).generic_string();
+      if (pattern.empty() || rel.find(pattern) != std::string::npos) {
+        results.push_back(rel);
+        if (results.size() >= 500) break;
+      }
+    }
+    return results;
+  };
   UmkaHostApi::SetOpenDiffFn([](RedactorWindow *w, std::string title, std::string patch) {
     if (w) OpenDiffFromText(*w, patch, title);
   });

@@ -146,7 +146,12 @@ struct BufferEdit {
 void SetActiveEditor(Buffer *buffer,
     std::function<BufferCurs()> get_cursor_a,
     std::function<BufferCurs()> get_cursor_b,
-    std::function<void(std::vector<BufferEdit>)> apply_edits);
+    std::function<void(std::vector<BufferEdit>)> apply_edits,
+    std::function<std::string()> get_file_path = {},
+    std::function<std::string()> get_language = {},
+    std::function<bool()> is_dirty = {},
+    std::function<bool()> save = {},
+    std::function<void(BufferCurs, BufferCurs)> set_selection = {});
 
 // "ui.um": build a small widget tree (row/column/text/button/...) and
 // show it as a modal dialog. Widgets are built via a handle-based
@@ -170,6 +175,7 @@ void SetActiveEditor(Buffer *buffer,
 // across a click (e.g. for a live-updating form); call showModal again
 // from the result handler to present a follow-up dialog instead.
 bool RegisterUiModule(UmkaRunner &runner);
+bool RegisterWorkspaceModule(UmkaRunner &runner);
 
 // Sets the window ui::showModal/closeModal act on for the duration of
 // the current plugin command call, and how to actually display/dismiss
@@ -188,7 +194,10 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<void(RedactorWindow *, std::string)> open_file,
     std::function<void(RedactorWindow *, std::string)> new_buffer,
     std::function<double(RedactorWindow *, std::string)> get_zoom = nullptr,
-    std::function<bool(RedactorWindow *, std::string, double)> set_zoom = nullptr);
+    std::function<bool(RedactorWindow *, std::string, double)> set_zoom = nullptr,
+    std::function<std::string(RedactorWindow *)> get_project_root = nullptr,
+    std::function<std::vector<std::string>(RedactorWindow *)> get_open_files = nullptr,
+    std::function<std::vector<std::string>(RedactorWindow *, std::string)> find_files = nullptr);
 
 // The runner ui::showModal hands to SetActiveWindow's show_modal
 // callback as the target for the result dispatch. Set by ExtHost around
@@ -203,6 +212,12 @@ Buffer *GetActiveBuffer();
 BufferCurs GetCursorA();
 BufferCurs GetCursorB();
 void ApplyEdits(std::vector<BufferEdit> edits);
+std::string GetEditorFilePath();
+std::string GetEditorLanguage();
+bool GetEditorIsDirty();
+bool SaveActiveEditor();
+bool SetEditorSelection(BufferCurs a, BufferCurs b);
+
 RedactorWindow *GetActiveWindow();
 void CloseActiveModal();
 void RequestOpenFile(const std::string &path);
@@ -210,6 +225,10 @@ void RequestNewBuffer(const std::string &content);
 void RequestOpenDiff(const std::string &title, const std::string &patch);
 double QueryZoom(const std::string &target);
 bool ApplyZoom(const std::string &target, double factor);
+std::string GetWorkspaceRoot();
+std::string GetWorkspaceActiveFile();
+std::vector<std::string> GetWorkspaceOpenFiles();
+std::vector<std::string> FindWorkspaceFiles(const std::string &pattern);
 int PushWidget(DeclarativeWidget widget);
 bool ValidHandle(int handle);
 DeclarativeWidget *GetWidget(int handle);

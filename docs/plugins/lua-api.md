@@ -56,7 +56,9 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 
 - `require("redactor.commands")` (or `require("commands")`)
 - `require("redactor.editor")` (or `require("editor")`)
+- `require("redactor.workspace")` (or `require("workspace")`)
 - `require("redactor.ui")` (or `require("ui")`)
+- `require("redactor.panel")` (or `require("panel")`)
 - `require("redactor.git")` (or `require("git")`)
 
 ---
@@ -94,6 +96,12 @@ local editor = require("redactor.editor")
 | `editor.openFile(path)` | Opens a file in a new editor tab (an absolute path). |
 | `editor.newBuffer(content)` | Opens a new scratch buffer with `content`. |
 | `editor.openDiff(title, patch)` | Shows the unified diff `patch` in the built-in diff viewer, in a tab named `title` (opening the same title again updates that tab). Text that isn't a parseable diff is shown line by line. |
+| `editor.getFilePath() -> string` | File path of the active buffer (`""` if untitled or no active editor). |
+| `editor.getLanguage() -> string` | Language identifier of the active buffer (e.g. `"cpp"`, `"python"`, `"lua"`, or `""`). |
+| `editor.isDirty() -> boolean` | Whether the buffer has unsaved changes. |
+| `editor.save() -> boolean` | Saves the active buffer to disk (`true` on success). |
+| `editor.setCursor(line, col) -> boolean` | Sets the cursor position to `(line, col)` and clears selection. |
+| `editor.setSelection(fromLine, fromCol, toLine, toCol) -> boolean` | Sets selection anchor to `(fromLine, fromCol)` and cursor to `(toLine, toCol)`. |
 
 ---
 
@@ -402,3 +410,20 @@ end
 
 return M
 ```
+
+---
+
+## 7. `redactor.workspace` API
+
+Queries the current workspace / project root and open files:
+
+```lua
+local workspace = require("redactor.workspace")
+```
+
+| Function | Description |
+| :--- | :--- |
+| `workspace.getRoot() -> string` | The project root directory (`""` if no project folder is opened). |
+| `workspace.getActiveFile() -> string` | Absolute path of the currently active file in the editor (`""` if untitled or no editor). |
+| `workspace.getOpenFiles() -> table` | 1-indexed list of file paths currently open in editor tabs. |
+| `workspace.findFiles(pattern?) -> table` | 1-indexed list of relative paths matching `pattern` (substring match, capped at 500 entries). Pass `""` or omit `pattern` to list all workspace files. Ignored directories (`.git`, `node_modules`, `build`, `target`, `.cache`) are skipped. |

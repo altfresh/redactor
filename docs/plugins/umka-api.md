@@ -135,6 +135,12 @@ fn replaceSelection*(text: str): bool
 fn openFile*(path: str)
 fn newBuffer*(content: str)
 fn openDiff*(title: str, patch: str)
+fn getFilePath*(): str
+fn getLanguage*(): str
+fn isDirty*(): bool
+fn save*(): bool
+fn setCursor*(line: int, col: int): bool
+fn setSelection*(fromLine: int, fromCol: int, toLine: int, toCol: int): bool
 ```
 
 | Function | Description |
@@ -151,6 +157,12 @@ fn openDiff*(title: str, patch: str)
 | `editor::openFile(path)` | Opens a file at the given absolute path in a new editor tab. |
 | `editor::newBuffer(content)` | Opens a new scratch buffer initialized with `content`. |
 | `editor::openDiff(title, patch)` | Shows the unified diff `patch` in the built-in diff viewer, in a tab named `title` (opening the same title again updates that tab). Text that isn't a parseable diff is shown line by line. |
+| `editor::getFilePath()` | File path of the active buffer (`""` if untitled or no active editor). |
+| `editor::getLanguage()` | Language identifier of the active buffer (e.g. `"cpp"`, `"python"`, `"umka"`, or `""`). |
+| `editor::isDirty()` | Whether the buffer has unsaved changes. |
+| `editor::save()` | Saves the active buffer to disk (`true` on success). |
+| `editor::setCursor(line, col)` | Sets the primary cursor position to `(line, col)` and clears selection. |
+| `editor::setSelection(fromLine, fromCol, toLine, toCol)` | Sets the selection anchor to `(fromLine, fromCol)` and cursor to `(toLine, toCol)`. |
 
 `insertText`/`remove`/`replaceSelection` return `true` if the edit was
 applied, `false` if it was a no-op (no active editor, or —
@@ -475,6 +487,28 @@ fn onPanelEvent*(panel: str, id: str) {
 - Clicks run after the frame, not inside the drawing code, so `onPanelEvent` can
   change the view safely.
 - A panel that never calls `setRoot` shows nothing.
+
+---
+
+## 5e. Host API: `workspace.um`
+
+Queries the current project root and open files:
+
+```umka
+import "workspace.um"
+
+fn getRoot*(): str
+fn getActiveFile*(): str
+fn getOpenFiles*(): []str
+fn findFiles*(pattern: str): []str
+```
+
+| Function | Description |
+| :--- | :--- |
+| `workspace::getRoot()` | The project root directory (`""` if no project folder is opened). |
+| `workspace::getActiveFile()` | Absolute path of the currently active file in the editor (`""` if untitled or no editor). |
+| `workspace::getOpenFiles()` | Dynamic array of file paths currently open in editor tabs. |
+| `workspace::findFiles(pattern)` | Dynamic array of relative paths matching `pattern` (substring match, capped at 500 entries). Pass `""` to list all workspace files. Ignored directories (`.git`, `node_modules`, `build`, `target`, `.cache`) are skipped. |
 
 ---
 

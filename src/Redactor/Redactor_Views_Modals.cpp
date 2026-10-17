@@ -1413,6 +1413,27 @@ static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window,
                   lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
                 }
                 ed->ApplyTextEdits(std::move(lsp_edits));
+              },
+              [ed] { return ed->file_target.filename; },
+              [ed] {
+                if (!ed || ed->file_target.filename.empty()) return std::string("");
+                std::string ext = std::filesystem::path(ed->file_target.filename).extension().string();
+                if (ext.empty()) return std::string("");
+                for (const auto &info : TreeSitter::Languages()) {
+                  for (std::string_view e : info.extensions) {
+                    if (ext == e) return std::string(info.name);
+                  }
+                }
+                if (ext == ".lua") return std::string("lua");
+                if (ext == ".um") return std::string("umka");
+                if (ext.size() > 1 && ext[0] == '.') return ext.substr(1);
+                return ext;
+              },
+              [ed] { return ed->is_dirty; },
+              [ed] { return ed->Save(); },
+              [ed](BufferCurs a, BufferCurs b) {
+                ed->cursor_b = a;
+                ed->cursor_a = b;
               });
         }
         UmkaHostApi::SetActiveWindow(&window,
@@ -1421,7 +1442,10 @@ static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window,
             window.app->ext_host.open_file_fn,
             window.app->ext_host.new_buffer_fn,
             window.app->ext_host.get_zoom_fn,
-            window.app->ext_host.set_zoom_fn);
+            window.app->ext_host.set_zoom_fn,
+            window.app->ext_host.get_project_root_fn,
+            window.app->ext_host.get_open_files_fn,
+            window.app->ext_host.find_files_fn);
         LuaHostApi::SetShowModalFn(window.app->ext_host.show_lua_plugin_modal);
       }
 

@@ -49,6 +49,11 @@ Buffer *g_active_buffer = nullptr;
 std::function<BufferCurs()> g_get_cursor_a;
 std::function<BufferCurs()> g_get_cursor_b;
 std::function<void(std::vector<UmkaHostApi::BufferEdit>)> g_apply_edits;
+std::function<std::string()> g_get_file_path;
+std::function<std::string()> g_get_language;
+std::function<bool()> g_is_dirty;
+std::function<bool()> g_save_editor;
+std::function<void(BufferCurs, BufferCurs)> g_set_selection;
 
 // Read fresh each time rather than once per command, so a script that
 // mutates the buffer and then reads the cursor sees the post-edit
@@ -137,6 +142,48 @@ void Umka_ReplaceSelection(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+void Umka_GetFilePath(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::string path = UmkaHostApi::GetEditorFilePath();
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, path.c_str());
+}
+
+void Umka_GetLanguage(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::string lang = UmkaHostApi::GetEditorLanguage();
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, lang.c_str());
+}
+
+void Umka_IsDirty(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = UmkaHostApi::GetEditorIsDirty() ? 1 : 0;
+}
+
+void Umka_Save(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = UmkaHostApi::SaveActiveEditor() ? 1 : 0;
+}
+
+void Umka_SetCursor(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  int line = (int)umkaGetParam(params, 0)->intVal;
+  int col = (int)umkaGetParam(params, 1)->intVal;
+  bool ok = UmkaHostApi::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col});
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_SetSelection(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  int from_line = (int)umkaGetParam(params, 0)->intVal;
+  int from_col = (int)umkaGetParam(params, 1)->intVal;
+  int to_line = (int)umkaGetParam(params, 2)->intVal;
+  int to_col = (int)umkaGetParam(params, 3)->intVal;
+  bool ok = UmkaHostApi::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col});
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
 // Set by UmkaHostApi::SetActiveWindow / SetActiveRunner, read/called by
 // the ui.* trampolines below. Widgets built by ui::newXxx() live in
 // g_widget_arena for the duration of one command invocation — handles
@@ -150,7 +197,51 @@ std::function<void(RedactorWindow *)> g_close_modal_fn;
 std::function<void(RedactorWindow *, std::string)> g_open_file_fn;
 std::function<void(RedactorWindow *, std::string)> g_new_buffer_fn;
 std::function<void(RedactorWindow *, std::string, std::string)> g_open_diff_fn;
+std::function<std::string(RedactorWindow *)> g_get_workspace_root_fn;
+std::function<std::vector<std::string>(RedactorWindow *)> g_get_open_files_fn;
+std::function<std::vector<std::string>(RedactorWindow *, std::string)> g_find_files_fn;
 WeakRef<UmkaRunner> g_active_runner;
+
+void Umka_WorkspaceGetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, root.c_str());
+}
+
+void Umka_WorkspaceGetActiveFile(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::string file = UmkaHostApi::GetWorkspaceActiveFile();
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, file.c_str());
+}
+
+void Umka_WorkspaceGetOpenFiles(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::vector<std::string> files = UmkaHostApi::GetWorkspaceOpenFiles();
+  typedef UmkaDynArray(const char *) StrArray;
+  StrArray *array = (StrArray *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *arrayType = umkaGetResultType(params, result);
+  umkaMakeDynArray(umka, array, arrayType, (int)files.size());
+  for (size_t i = 0; i < files.size(); ++i) {
+    array->data[i] = umkaMakeStr(umka, files[i].c_str());
+  }
+}
+
+void Umka_WorkspaceFindFiles(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  const char *pattern = ParamStr(params, 0);
+  std::vector<std::string> files = UmkaHostApi::FindWorkspaceFiles(pattern ? pattern : "");
+  typedef UmkaDynArray(const char *) StrArray;
+  StrArray *array = (StrArray *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *arrayType = umkaGetResultType(params, result);
+  umkaMakeDynArray(umka, array, arrayType, (int)files.size());
+  for (size_t i = 0; i < files.size(); ++i) {
+    array->data[i] = umkaMakeStr(umka, files[i].c_str());
+  }
+}
 
 bool ValidHandle(int h) { return h >= 0 && h < (int)g_widget_arena.size(); }
 
@@ -852,7 +943,13 @@ bool RegisterEditorModule(UmkaRunner &runner)
     "fn replaceSelection*(text: str): bool\n"
     "fn openFile*(path: str)\n"
     "fn newBuffer*(content: str)\n"
-    "fn openDiff*(title: str, patch: str)\n");
+    "fn openDiff*(title: str, patch: str)\n"
+    "fn getFilePath*(): str\n"
+    "fn getLanguage*(): str\n"
+    "fn isDirty*(): bool\n"
+    "fn save*(): bool\n"
+    "fn setCursor*(line: int, col: int): bool\n"
+    "fn setSelection*(fromLine: int, fromCol: int, toLine: int, toCol: int): bool\n");
 
   ok = runner.AddFunc("getText", &Umka_GetText) && ok;
   ok = runner.AddFunc("getLineCount", &Umka_GetLineCount) && ok;
@@ -867,18 +964,34 @@ bool RegisterEditorModule(UmkaRunner &runner)
   ok = runner.AddFunc("openFile", &Umka_OpenFile) && ok;
   ok = runner.AddFunc("newBuffer", &Umka_NewBuffer) && ok;
   ok = runner.AddFunc("openDiff", &Umka_OpenDiff) && ok;
+  ok = runner.AddFunc("getFilePath", &Umka_GetFilePath) && ok;
+  ok = runner.AddFunc("getLanguage", &Umka_GetLanguage) && ok;
+  ok = runner.AddFunc("isDirty", &Umka_IsDirty) && ok;
+  ok = runner.AddFunc("save", &Umka_Save) && ok;
+  ok = runner.AddFunc("setCursor", &Umka_SetCursor) && ok;
+  ok = runner.AddFunc("setSelection", &Umka_SetSelection) && ok;
   return ok;
 }
 
 void SetActiveEditor(Buffer *buffer,
     std::function<BufferCurs()> get_cursor_a,
     std::function<BufferCurs()> get_cursor_b,
-    std::function<void(std::vector<BufferEdit>)> apply_edits)
+    std::function<void(std::vector<BufferEdit>)> apply_edits,
+    std::function<std::string()> get_file_path,
+    std::function<std::string()> get_language,
+    std::function<bool()> is_dirty,
+    std::function<bool()> save,
+    std::function<void(BufferCurs, BufferCurs)> set_selection)
 {
   g_active_buffer = buffer;
   g_get_cursor_a = std::move(get_cursor_a);
   g_get_cursor_b = std::move(get_cursor_b);
   g_apply_edits = std::move(apply_edits);
+  g_get_file_path = std::move(get_file_path);
+  g_get_language = std::move(get_language);
+  g_is_dirty = std::move(is_dirty);
+  g_save_editor = std::move(save);
+  g_set_selection = std::move(set_selection);
 }
 
 std::function<double(RedactorWindow *, std::string)> g_get_zoom_fn;
@@ -1009,6 +1122,20 @@ bool RegisterPanelModule(UmkaRunner &runner)
   return ok;
 }
 
+bool RegisterWorkspaceModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("workspace.um",
+    "fn getRoot*(): str\n"
+    "fn getActiveFile*(): str\n"
+    "fn getOpenFiles*(): []str\n"
+    "fn findFiles*(pattern: str): []str\n");
+  ok = runner.AddFunc("getRoot", &Umka_WorkspaceGetRoot) && ok;
+  ok = runner.AddFunc("getActiveFile", &Umka_WorkspaceGetActiveFile) && ok;
+  ok = runner.AddFunc("getOpenFiles", &Umka_WorkspaceGetOpenFiles) && ok;
+  ok = runner.AddFunc("findFiles", &Umka_WorkspaceFindFiles) && ok;
+  return ok;
+}
+
 bool RegisterAllHostModules(UmkaRunner &runner)
 {
   return RegisterCommandsModule(runner) &&
@@ -1017,7 +1144,8 @@ bool RegisterAllHostModules(UmkaRunner &runner)
          RegisterGithubModule(runner) &&
          RegisterGitModule(runner) &&
          RegisterStorageModule(runner) &&
-         RegisterPanelModule(runner);
+         RegisterPanelModule(runner) &&
+         RegisterWorkspaceModule(runner);
 }
 
 void SetActiveWindow(RedactorWindow *window,
@@ -1026,7 +1154,10 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<void(RedactorWindow *, std::string)> open_file,
     std::function<void(RedactorWindow *, std::string)> new_buffer,
     std::function<double(RedactorWindow *, std::string)> get_zoom,
-    std::function<bool(RedactorWindow *, std::string, double)> set_zoom)
+    std::function<bool(RedactorWindow *, std::string, double)> set_zoom,
+    std::function<std::string(RedactorWindow *)> get_project_root,
+    std::function<std::vector<std::string>(RedactorWindow *)> get_open_files,
+    std::function<std::vector<std::string>(RedactorWindow *, std::string)> find_files)
 {
   g_widget_arena.clear();
   g_active_window = window;
@@ -1036,6 +1167,9 @@ void SetActiveWindow(RedactorWindow *window,
   g_new_buffer_fn = std::move(new_buffer);
   g_get_zoom_fn = std::move(get_zoom);
   g_set_zoom_fn = std::move(set_zoom);
+  g_get_workspace_root_fn = std::move(get_project_root);
+  g_get_open_files_fn = std::move(get_open_files);
+  g_find_files_fn = std::move(find_files);
 }
 
 void SetActiveRunner(WeakRef<UmkaRunner> runner)
@@ -1048,6 +1182,29 @@ BufferCurs GetCursorA() { return CursorA(); }
 BufferCurs GetCursorB() { return CursorB(); }
 void ApplyEdits(std::vector<BufferEdit> edits) {
   if (g_apply_edits) g_apply_edits(std::move(edits));
+}
+std::string GetEditorFilePath() {
+  return g_get_file_path ? g_get_file_path() : "";
+}
+std::string GetEditorLanguage() {
+  return g_get_language ? g_get_language() : "";
+}
+bool GetEditorIsDirty() {
+  return g_is_dirty ? g_is_dirty() : false;
+}
+bool SaveActiveEditor() {
+  return g_save_editor ? g_save_editor() : false;
+}
+bool SetEditorSelection(BufferCurs a, BufferCurs b) {
+  if (!g_active_buffer || !g_set_selection) return false;
+  int total_lines = (int)g_active_buffer->lines.size();
+  if (total_lines == 0) return false;
+  a.line = std::clamp(a.line, 0, total_lines - 1);
+  b.line = std::clamp(b.line, 0, total_lines - 1);
+  a.column = std::clamp(a.column, 0, (int)g_active_buffer->lines[a.line].data.size());
+  b.column = std::clamp(b.column, 0, (int)g_active_buffer->lines[b.line].data.size());
+  g_set_selection(a, b);
+  return true;
 }
 RedactorWindow *GetActiveWindow() { return g_active_window; }
 void CloseActiveModal() {
@@ -1067,6 +1224,22 @@ double QueryZoom(const std::string &target) {
 }
 bool ApplyZoom(const std::string &target, double factor) {
   return (g_active_window && g_set_zoom_fn) ? g_set_zoom_fn(g_active_window, target, factor) : false;
+}
+std::string GetWorkspaceRoot() {
+  if (g_active_window) {
+    if (g_get_workspace_root_fn) return g_get_workspace_root_fn(g_active_window);
+    if (g_project_root_fn) return g_project_root_fn(g_active_window);
+  }
+  return "";
+}
+std::string GetWorkspaceActiveFile() {
+  return GetEditorFilePath();
+}
+std::vector<std::string> GetWorkspaceOpenFiles() {
+  return (g_active_window && g_get_open_files_fn) ? g_get_open_files_fn(g_active_window) : std::vector<std::string>{};
+}
+std::vector<std::string> FindWorkspaceFiles(const std::string &pattern) {
+  return (g_active_window && g_find_files_fn) ? g_find_files_fn(g_active_window, pattern) : std::vector<std::string>{};
 }
 int PushWidget(DeclarativeWidget widget) {
   return ::PushWidget(std::move(widget));

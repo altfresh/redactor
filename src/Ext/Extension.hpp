@@ -97,6 +97,9 @@ struct ExtHost
   std::function<void(RedactorWindow*, std::string)> new_buffer_fn;
   std::function<double(RedactorWindow*, std::string)> get_zoom_fn;
   std::function<bool(RedactorWindow*, std::string, double)> set_zoom_fn;
+  std::function<std::string(RedactorWindow*)> get_project_root_fn;
+  std::function<std::vector<std::string>(RedactorWindow*)> get_open_files_fn;
+  std::function<std::vector<std::string>(RedactorWindow*, std::string)> find_files_fn;
 
   ExtHost();
   void Destroy();

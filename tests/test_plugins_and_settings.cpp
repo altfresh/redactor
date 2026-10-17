@@ -406,6 +406,10 @@ struct TestEditorFixture {
   Buffer *buf;
   BufferCurs cursor_a;
   BufferCurs cursor_b;
+  std::string file_path = "";
+  std::string language = "";
+  bool is_dirty = false;
+  bool saved = false;
 };
 
 void SetActiveTestEditor(TestEditorFixture &fx)
@@ -419,6 +423,14 @@ void SetActiveTestEditor(TestEditorFixture &fx)
         if (!e.new_text.empty()) cur = fx.buf->Insert(cur, e.new_text);
         fx.cursor_a = fx.cursor_b = cur;
       }
+    },
+    [&fx] { return fx.file_path; },
+    [&fx] { return fx.language; },
+    [&fx] { return fx.is_dirty; },
+    [&fx] { fx.saved = true; fx.is_dirty = false; return true; },
+    [&fx](BufferCurs a, BufferCurs b) {
+      fx.cursor_b = a;
+      fx.cursor_a = b;
     });
 }
 } // namespace
@@ -2345,3 +2357,275 @@ void test_lua_legacy_handle_modal_backward_compatibility()
   UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_legacy_handle_modal_backward_compatibility);
+
+void test_lua_editor_metadata_and_navigation()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "line zero\nline one\nline two");
+  TestEditorFixture fx{
+    .buf = &buf,
+    .cursor_a = {0, 0},
+    .cursor_b = {0, 0},
+    .file_path = "/workspace/src/app.cpp",
+    .language = "cpp",
+    .is_dirty = true,
+    .saved = false
+  };
+  SetActiveTestEditor(fx);
+
+  LuaRunner runner;
+  assert(runner.Init("editor-meta-test"));
+  assert(runner.RegisterHostModules());
+
+  std::string script = R"(
+    local editor = require("redactor.editor")
+
+    function testMeta()
+      assert(editor.getFilePath() == "/workspace/src/app.cpp")
+      assert(editor.getLanguage() == "cpp")
+      assert(editor.isDirty() == true)
+      assert(editor.save() == true)
+      assert(editor.isDirty() == false)
+
+      assert(editor.setCursor(1, 4) == true)
+      assert(editor.getCursorLine() == 1)
+      assert(editor.getCursorCol() == 4)
+      assert(editor.hasSelection() == false)
+
+      assert(editor.setSelection(0, 2, 2, 5) == true)
+      assert(editor.hasSelection() == true)
+      assert(editor.getCursorLine() == 2)
+      assert(editor.getCursorCol() == 5)
+    end
+  )";
+
+  assert(runner.LoadScript("main.lua", script));
+  assert(runner.CallEntry("testMeta"));
+
+  assert(fx.saved == true);
+  assert(fx.cursor_b.line == 0 && fx.cursor_b.column == 2);
+  assert(fx.cursor_a.line == 2 && fx.cursor_a.column == 5);
+
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+}
+REGISTER_TEST(test_lua_editor_metadata_and_navigation);
+
+void test_lua_workspace_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x2);
+  auto mock_root = [](RedactorWindow *) -> std::string {
+    return "/home/user/project";
+  };
+  auto mock_open = [](RedactorWindow *) -> std::vector<std::string> {
+    return {"/home/user/project/src/main.cpp", "/home/user/project/README.md"};
+  };
+  auto mock_find = [](RedactorWindow *, std::string pattern) -> std::vector<std::string> {
+    std::vector<std::string> all = {"src/main.cpp", "src/util.cpp", "include/util.hpp", "README.md"};
+    std::vector<std::string> matched;
+    for (const auto &f : all) {
+      if (pattern.empty() || f.find(pattern) != std::string::npos) matched.push_back(f);
+    }
+    return matched;
+  };
+
+  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root, mock_open, mock_find);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "int main() {}");
+  TestEditorFixture fx{
+    .buf = &buf,
+    .cursor_a = {0, 0},
+    .cursor_b = {0, 0},
+    .file_path = "/home/user/project/src/main.cpp",
+    .language = "cpp",
+    .is_dirty = false,
+    .saved = false
+  };
+  SetActiveTestEditor(fx);
+
+  LuaRunner runner;
+  assert(runner.Init("workspace-test"));
+  assert(runner.RegisterHostModules());
+
+  std::string script = R"(
+    local ws1 = require("redactor.workspace")
+    local ws2 = require("workspace")
+
+    function testWorkspace()
+      assert(ws1.getRoot() == "/home/user/project")
+      assert(ws2.getRoot() == "/home/user/project")
+
+      assert(ws1.getActiveFile() == "/home/user/project/src/main.cpp")
+
+      local open_files = ws1.getOpenFiles()
+      assert(#open_files == 2)
+      assert(open_files[1] == "/home/user/project/src/main.cpp")
+      assert(open_files[2] == "/home/user/project/README.md")
+
+      local all_files = ws1.findFiles()
+      assert(#all_files == 4)
+
+      local cpp_files = ws1.findFiles("cpp")
+      assert(#cpp_files == 2)
+      assert(cpp_files[1] == "src/main.cpp")
+      assert(cpp_files[2] == "src/util.cpp")
+    end
+  )";
+
+  assert(runner.LoadScript("main.lua", script));
+  assert(runner.CallEntry("testWorkspace"));
+
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+}
+REGISTER_TEST(test_lua_workspace_module);
+
+void test_umka_editor_metadata_and_navigation()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "alpha\nbeta\ngamma");
+  TestEditorFixture fx{
+    .buf = &buf,
+    .cursor_a = {0, 0},
+    .cursor_b = {0, 0},
+    .file_path = "/test/doc.py",
+    .language = "python",
+    .is_dirty = true,
+    .saved = false
+  };
+  SetActiveTestEditor(fx);
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "editor.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportStr(editor::getFilePath())
+  report::reportStr(editor::getLanguage())
+  report::reportBool(editor::isDirty())
+  report::reportBool(editor::save())
+  report::reportBool(editor::isDirty())
+
+  report::reportBool(editor::setCursor(1, 2))
+  report::reportInt(editor::getCursorLine())
+  report::reportInt(editor::getCursorCol())
+  report::reportBool(editor::hasSelection())
+
+  report::reportBool(editor::setSelection(0, 1, 2, 3))
+  report::reportBool(editor::hasSelection())
+  report::reportInt(editor::getCursorLine())
+  report::reportInt(editor::getCursorCol())
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterEditorModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+
+  assert(fx.saved == true);
+  assert(fx.cursor_b.line == 0 && fx.cursor_b.column == 1);
+  assert(fx.cursor_a.line == 2 && fx.cursor_a.column == 3);
+
+  assert(g_test_log.size() == 13);
+  assert(g_test_log[0] == "/test/doc.py");
+  assert(g_test_log[1] == "python");
+  assert(g_test_log[2] == "true");
+  assert(g_test_log[3] == "true");
+  assert(g_test_log[4] == "false");
+  assert(g_test_log[5] == "true");
+  assert(g_test_log[6] == "1");
+  assert(g_test_log[7] == "2");
+  assert(g_test_log[8] == "false");
+  assert(g_test_log[9] == "true");
+  assert(g_test_log[10] == "true");
+  assert(g_test_log[11] == "2");
+  assert(g_test_log[12] == "3");
+}
+REGISTER_TEST(test_umka_editor_metadata_and_navigation);
+
+void test_umka_workspace_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x3);
+  auto mock_root = [](RedactorWindow *) -> std::string {
+    return "/workspace/root";
+  };
+  auto mock_open = [](RedactorWindow *) -> std::vector<std::string> {
+    return {"/workspace/root/foo.um", "/workspace/root/bar.um"};
+  };
+  auto mock_find = [](RedactorWindow *, std::string pattern) -> std::vector<std::string> {
+    std::vector<std::string> all = {"foo.um", "bar.um", "baz.txt"};
+    std::vector<std::string> matched;
+    for (const auto &f : all) {
+      if (pattern.empty() || f.find(pattern) != std::string::npos) matched.push_back(f);
+    }
+    return matched;
+  };
+
+  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root, mock_open, mock_find);
+
+  Buffer buf;
+  buf.Insert({0, 0}, "fn main() {}");
+  TestEditorFixture fx{
+    .buf = &buf,
+    .cursor_a = {0, 0},
+    .cursor_b = {0, 0},
+    .file_path = "/workspace/root/foo.um",
+    .language = "umka",
+    .is_dirty = false,
+    .saved = false
+  };
+  SetActiveTestEditor(fx);
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "workspace.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportStr(workspace::getRoot())
+  report::reportStr(workspace::getActiveFile())
+
+  openFiles := workspace::getOpenFiles()
+  report::reportInt(len(openFiles))
+  report::reportStr(openFiles[0])
+  report::reportStr(openFiles[1])
+
+  umFiles := workspace::findFiles("um")
+  report::reportInt(len(umFiles))
+  report::reportStr(umFiles[0])
+  report::reportStr(umFiles[1])
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterWorkspaceModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+
+  assert(g_test_log.size() == 8);
+  assert(g_test_log[0] == "/workspace/root");
+  assert(g_test_log[1] == "/workspace/root/foo.um");
+  assert(g_test_log[2] == "2");
+  assert(g_test_log[3] == "/workspace/root/foo.um");
+  assert(g_test_log[4] == "/workspace/root/bar.um");
+  assert(g_test_log[5] == "2");
+  assert(g_test_log[6] == "foo.um");
+  assert(g_test_log[7] == "bar.um");
+}
+REGISTER_TEST(test_umka_workspace_module);

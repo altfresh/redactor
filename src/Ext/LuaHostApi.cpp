@@ -229,6 +229,52 @@ static int Lua_OpenDiff(lua_State *L)
   return 0;
 }
 
+static int Lua_GetFilePath(lua_State *L)
+{
+  std::string path = UmkaHostApi::GetEditorFilePath();
+  lua_pushlstring(L, path.data(), path.size());
+  return 1;
+}
+
+static int Lua_GetLanguage(lua_State *L)
+{
+  std::string lang = UmkaHostApi::GetEditorLanguage();
+  lua_pushlstring(L, lang.data(), lang.size());
+  return 1;
+}
+
+static int Lua_IsDirty(lua_State *L)
+{
+  lua_pushboolean(L, UmkaHostApi::GetEditorIsDirty() ? 1 : 0);
+  return 1;
+}
+
+static int Lua_Save(lua_State *L)
+{
+  lua_pushboolean(L, UmkaHostApi::SaveActiveEditor() ? 1 : 0);
+  return 1;
+}
+
+static int Lua_SetCursor(lua_State *L)
+{
+  int line = (int)luaL_checkinteger(L, 1);
+  int col = (int)luaL_checkinteger(L, 2);
+  bool ok = UmkaHostApi::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col});
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_SetSelection(lua_State *L)
+{
+  int from_line = (int)luaL_checkinteger(L, 1);
+  int from_col = (int)luaL_checkinteger(L, 2);
+  int to_line = (int)luaL_checkinteger(L, 3);
+  int to_col = (int)luaL_checkinteger(L, 4);
+  bool ok = UmkaHostApi::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col});
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
 static const luaL_Reg editor_funcs[] = {
   {"getText", Lua_GetText},
   {"getLineCount", Lua_GetLineCount},
@@ -243,6 +289,12 @@ static const luaL_Reg editor_funcs[] = {
   {"openFile", Lua_OpenFile},
   {"newBuffer", Lua_NewBuffer},
   {"openDiff", Lua_OpenDiff},
+  {"getFilePath", Lua_GetFilePath},
+  {"getLanguage", Lua_GetLanguage},
+  {"isDirty", Lua_IsDirty},
+  {"save", Lua_Save},
+  {"setCursor", Lua_SetCursor},
+  {"setSelection", Lua_SetSelection},
   {nullptr, nullptr}
 };
 
@@ -1752,6 +1804,69 @@ bool RegisterGitModule(LuaRunner &runner)
   luaL_requiref(runner.L, "redactor.git", luaopen_git, 1);
   lua_pop(runner.L, 1);
   luaL_requiref(runner.L, "git", luaopen_git, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
+// ==================== workspace module ====================
+
+static int Lua_WorkspaceGetRoot(lua_State *L)
+{
+  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  lua_pushlstring(L, root.data(), root.size());
+  return 1;
+}
+
+static int Lua_WorkspaceGetActiveFile(lua_State *L)
+{
+  std::string file = UmkaHostApi::GetWorkspaceActiveFile();
+  lua_pushlstring(L, file.data(), file.size());
+  return 1;
+}
+
+static int Lua_WorkspaceGetOpenFiles(lua_State *L)
+{
+  std::vector<std::string> files = UmkaHostApi::GetWorkspaceOpenFiles();
+  lua_createtable(L, (int)files.size(), 0);
+  for (size_t i = 0; i < files.size(); ++i) {
+    lua_pushlstring(L, files[i].data(), files[i].size());
+    lua_rawseti(L, -2, (lua_Integer)(i + 1));
+  }
+  return 1;
+}
+
+static int Lua_WorkspaceFindFiles(lua_State *L)
+{
+  const char *pattern = luaL_optstring(L, 1, "");
+  std::vector<std::string> files = UmkaHostApi::FindWorkspaceFiles(pattern ? pattern : "");
+  lua_createtable(L, (int)files.size(), 0);
+  for (size_t i = 0; i < files.size(); ++i) {
+    lua_pushlstring(L, files[i].data(), files[i].size());
+    lua_rawseti(L, -2, (lua_Integer)(i + 1));
+  }
+  return 1;
+}
+
+static const luaL_Reg workspace_funcs[] = {
+  {"getRoot", Lua_WorkspaceGetRoot},
+  {"getActiveFile", Lua_WorkspaceGetActiveFile},
+  {"getOpenFiles", Lua_WorkspaceGetOpenFiles},
+  {"findFiles", Lua_WorkspaceFindFiles},
+  {nullptr, nullptr}
+};
+
+static int luaopen_workspace(lua_State *L)
+{
+  luaL_newlib(L, workspace_funcs);
+  return 1;
+}
+
+bool RegisterWorkspaceModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.workspace", luaopen_workspace, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "workspace", luaopen_workspace, 1);
   lua_pop(runner.L, 1);
   return true;
 }
