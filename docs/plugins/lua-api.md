@@ -25,7 +25,7 @@ version = "1.0.0"
 description = "A Lua plugin"
 author = "Community"
 main = "main.lua"
-permissions = ["git"]   # required permissions, e.g. ["git", "github", "storage", "tasks"]
+permissions = ["git"]   # required permissions, e.g. ["git", "github", "storage", "tasks", "sqlite"]
 
 [[commands]]
 id = "mylua.run"
@@ -67,6 +67,8 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 - `require("redactor.config")` (or `require("config")`)
 - `require("redactor.tasks")` (or `require("tasks")`)
 - `require("redactor.decorations")` (or `require("decorations")`)
+- `require("redactor.events")` (or `require("events")`)
+- `require("redactor.sqlite")` (or `require("sqlite")`)
 
 ---
 
@@ -103,6 +105,7 @@ local editor = require("redactor.editor")
 | `editor.openFile(path)` | Opens a file in a new editor tab (an absolute path). |
 | `editor.newBuffer(content)` | Opens a new scratch buffer with `content`. |
 | `editor.openDiff(title, patch)` | Shows the unified diff `patch` in the built-in diff viewer, in a tab named `title` (opening the same title again updates that tab). Text that isn't a parseable diff is shown line by line. |
+| `editor.openTable(title, csv) -> boolean` | Shows tabular data from a CSV string in an interactive `TableView` tab named `title` (reopening with the same title updates that tab). Synonym: `open_table`. Returns `true` on success. |
 | `editor.getFilePath() -> string` | File path of the active buffer (`""` if untitled or no active editor). |
 | `editor.getLanguage() -> string` | Language identifier of the active buffer (e.g. `"cpp"`, `"python"`, `"lua"`, or `""`). |
 | `editor.isDirty() -> boolean` | Whether the buffer has unsaved changes. |
@@ -883,7 +886,86 @@ return M
 
 ---
 
-## 17. Complete Example
+## 17. `redactor.sqlite` API
+
+The `redactor.sqlite` module provides in-process access to SQLite databases (file databases and in-memory `:memory:` databases) with automatic resource tracking. All connections opened by a plugin runner are tracked and cleanly closed when the plugin reloads or terminates.
+
+> [!NOTE]
+> Requires the `"sqlite"` or `"database"` permission declared in `plugin.toml` `permissions`.
+
+```lua
+local sqlite = require("redactor.sqlite") -- or require("sqlite")
+```
+
+### Functions
+
+| Function | Synonyms | Description |
+| :--- | :--- | :--- |
+| `sqlite.permitted()` | - | Returns `true` if `"sqlite"` or `"database"` permission was granted. |
+| `sqlite.open(path)` | - | Opens database at `path` (or `":memory:"`). Returns integer handle > 0 on success, or `nil, error` on failure. |
+| `sqlite.close(handle)` | - | Closes the connection handle. Returns `true` on success. |
+| `sqlite.isOpen(handle)` | `sqlite.is_open` | Returns `true` if handle refers to an active open connection. |
+| `sqlite.lastError(handle)` | `sqlite.last_error` | Returns last SQLite error message, or `""` if none. |
+| `sqlite.execute(handle, sql [, params])` | - | Executes DDL or DML statements. Optional `params` array binds parameters (`?`). Returns `{ success = bool, rows_affected = int, last_insert_rowid = int, error = string }`. |
+| `sqlite.query(handle, sql [, params])` | - | Executes a query. Returns `{ columns = { "col1", ... }, rows = { { val1, ... }, ... }, error = string }`. |
+| `sqlite.queryObjects(handle, sql [, params])` | `sqlite.query_objects` | Executes a query and returns a list of row tables: `{ { col1 = val1, ... }, ... }`. |
+| `sqlite.queryJson(handle, sql)` | `sqlite.query_json` | Executes a query and returns a JSON string serialized array of objects (e.g. `'[{"id":1}]'`). |
+| `sqlite.tables(handle)` | - | Returns an array of table names: `{ "users", "orders" }`. |
+| `sqlite.schema(handle, tableName)` | - | Returns the SQL `CREATE TABLE` DDL statement for the table, or `""` if not found. |
+| `sqlite.tableInfo(handle, tableName)` | `sqlite.table_info` | Returns a list of column metadata tables: `{ { name = "id", type = "INTEGER", not_null = true, default_val = "", is_pk = true }, ... }`. |
+
+### Example
+
+```lua
+local sqlite = require("redactor.sqlite")
+local editor = require("redactor.editor")
+local commands = require("redactor.commands")
+
+local M = {}
+
+function M.exploreDb()
+  if not sqlite.permitted() then
+    commands.notifyError("SQLite", "Permission 'sqlite' required")
+    return
+  end
+
+  local db = sqlite.open(":memory:")
+  if not db then
+    commands.notifyError("SQLite", "Failed to open in-memory database")
+    return
+  end
+
+  sqlite.execute(db, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, price REAL);")
+  sqlite.execute(db, "INSERT INTO items (name, price) VALUES (?, ?);", {"Widget", 19.99})
+  sqlite.execute(db, "INSERT INTO items (name, price) VALUES (?, ?);", {"Gadget", 29.50})
+
+  -- Inspect tables and schema
+  local tables = sqlite.tables(db)
+  local ddl = sqlite.schema(db, "items")
+
+  -- Query structured objects
+  local items = sqlite.queryObjects(db, "SELECT * FROM items ORDER BY price DESC;")
+  for _, item in ipairs(items) do
+    commands.logMessage("Item", string.format("%s: $%.2f", item.name, item.price))
+  end
+
+  -- Export to native table viewer tab
+  local res = sqlite.query(db, "SELECT id, name, price FROM items ORDER BY id;")
+  local csv = table.concat(res.columns, ",") .. "\n"
+  for _, row in ipairs(res.rows) do
+    csv = csv .. table.concat(row, ",") .. "\n"
+  end
+  editor.openTable("Items Table", csv)
+
+  sqlite.close(db)
+end
+
+return M
+```
+
+---
+
+## 18. Complete Example
 
 ```lua
 local git = require("redactor.git")

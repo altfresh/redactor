@@ -229,6 +229,18 @@ RedactorApp::RedactorApp(std::span<char*> args)
   this->ext_host.new_buffer_fn = [](RedactorWindow *w, std::string content) {
     if (w) TryOpenNewBuffer(*w, content);
   };
+  this->ext_host.open_table_fn = [](RedactorWindow *w, std::string title, std::string csv) -> bool {
+    if (!w || !w->app) return false;
+    auto editor = Box<Editor>::Make(*w->app->lsp_service, w->app->hl, w->res.pack, w->app->ext_registry, title, csv);
+    editor->is_table = true;
+    editor->read_only = true;
+    editor->ToggleTableView(w->res.pack);
+    w->app->editor_controller.LoadTableSettings(*editor);
+    editor->Focus();
+    w->app->editor_controller.editors.push_back(std::move(editor));
+    EnsureEditorInTabs(*w, (int)w->app->editor_controller.editors.size() - 1);
+    return true;
+  };
   this->ext_host.get_zoom_fn = [](RedactorWindow *w, std::string target) -> double {
     return w ? (double)w->GetTargetZoom(target) : 1.0;
   };

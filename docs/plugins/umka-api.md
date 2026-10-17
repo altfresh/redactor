@@ -46,7 +46,7 @@ version = "1.0.0"
 description = "Adds a custom command"
 author = "Community"
 main = "main.um"
-permissions = []   # optional; e.g. ["git", "github", "storage", "tasks"]
+permissions = []   # optional; e.g. ["git", "github", "storage", "tasks", "sqlite"]
 enabled = true     # optional; true by default, set false to deactivate by default
 
 [[commands]]
@@ -66,8 +66,9 @@ description = "Number of spaces per indentation level"
 
 `permissions` lists what the plugin asks to be allowed beyond editing
 text. `"git"` enables `git.um` (section 5b), `"github"` enables `github.um`
-(section 5), `"storage"` enables `storage.um` (section 5c), and `"tasks"` (or `"process"`)
-enables `tasks.um` (section 5h); without them
+(section 5), `"storage"` enables `storage.um` (section 5c), `"tasks"` (or `"process"`)
+enables `tasks.um` (section 5h), and `"sqlite"` (or `"database"`) enables `sqlite.um`
+(section 5k); without them
 those modules' functions refuse. A manifest alone never grants Git or GitHub access:
 the user is also asked the first time the plugin uses them in a session.
 
@@ -143,6 +144,7 @@ fn replaceSelection*(text: str): bool
 fn openFile*(path: str)
 fn newBuffer*(content: str)
 fn openDiff*(title: str, patch: str)
+fn openTable*(title: str, csv: str): bool
 fn getFilePath*(): str
 fn getLanguage*(): str
 fn isDirty*(): bool
@@ -165,6 +167,7 @@ fn setSelection*(fromLine: int, fromCol: int, toLine: int, toCol: int): bool
 | `editor::openFile(path)` | Opens a file at the given absolute path in a new editor tab. |
 | `editor::newBuffer(content)` | Opens a new scratch buffer initialized with `content`. |
 | `editor::openDiff(title, patch)` | Shows the unified diff `patch` in the built-in diff viewer, in a tab named `title` (opening the same title again updates that tab). Text that isn't a parseable diff is shown line by line. |
+| `editor::openTable(title, csv)` | Shows tabular data from a CSV string in an interactive `TableView` tab named `title` (reopening with the same title updates that tab). Returns `true` on success. |
 | `editor::getFilePath()` | File path of the active buffer (`""` if untitled or no active editor). |
 | `editor::getLanguage()` | Language identifier of the active buffer (e.g. `"cpp"`, `"python"`, `"umka"`, or `""`). |
 | `editor::isDirty()` | Whether the buffer has unsaved changes. |
@@ -913,6 +916,89 @@ fn onDidSaveTextDocument*(path: str) {
 
 fn onDidChangeActiveEditor*(path: str) {
   // Update plugin status or state for the new active document
+}
+```
+
+---
+
+## 5k. Host API: `sqlite.um`
+
+The `sqlite.um` module gives plugins fast, in-process access to SQLite databases (both file-based databases and in-memory `:memory:` databases) with automatic resource tracking. All database connections opened by a plugin are tracked and cleanly finalized upon plugin reload or teardown.
+
+> [!NOTE]
+> Requires the `"sqlite"` or `"database"` permission declared in `plugin.toml` `permissions`.
+
+### Types
+
+```umka
+type ExecResult* = struct {
+  success: bool
+  rowsAffected: int
+  lastInsertRowId: int
+  error: str
+}
+```
+
+### Functions
+
+```umka
+import "sqlite.um"
+
+fn permitted*(): bool
+fn open*(path: str): int
+fn close*(handle: int): bool
+fn isOpen*(handle: int): bool
+fn lastError*(handle: int): str
+fn execute*(handle: int, sql: str): ExecResult
+fn queryJson*(handle: int, sql: str): str
+fn getTables*(handle: int): []str
+fn getTableSchema*(handle: int, table: str): str
+```
+
+| Function | Description |
+| :--- | :--- |
+| `sqlite::permitted()` | Returns `true` if the plugin was granted `"sqlite"` or `"database"` permission. |
+| `sqlite::open(path)` | Opens a database at `path` (or `":memory:"`). Returns a positive integer handle on success, or `0` on failure. |
+| `sqlite::close(handle)` | Closes an open database handle. Returns `true` on success. |
+| `sqlite::isOpen(handle)` | Checks whether `handle` refers to an active, open connection. |
+| `sqlite::lastError(handle)` | Returns the most recent SQLite error message for this connection, or `""` if none. |
+| `sqlite::execute(handle, sql)` | Executes DDL or DML statements (e.g. `CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`). Returns an `ExecResult` struct containing `success`, `rowsAffected`, `lastInsertRowId`, and `error`. |
+| `sqlite::queryJson(handle, sql)` | Runs a `SELECT` query and serializes the result set as a JSON array of objects (e.g. `[{"id":1,"name":"Alice"}]`). Returns `""` on error. |
+| `sqlite::getTables(handle)` | Returns a dynamic array of table names in the database. |
+| `sqlite::getTableSchema(handle, table)` | Returns the SQL `CREATE TABLE` DDL definition for the specified table name, or `""` if not found. |
+
+### Example
+
+```umka
+import (
+  "sqlite.um"
+  "commands.um"
+  "editor.um"
+)
+
+fn queryUsers*() {
+  if !sqlite::permitted() {
+    commands::notifyError("SQLite", "Permission 'sqlite' required")
+    return
+  }
+
+  h := sqlite::open(":memory:")
+  if h == 0 {
+    commands::notifyError("SQLite", "Failed to open in-memory DB")
+    return
+  }
+
+  sqlite::execute(h, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT);")
+  sqlite::execute(h, "INSERT INTO users (name, email) VALUES ('Alice', 'alice@example.com'), ('Bob', 'bob@example.com');")
+
+  json := sqlite::queryJson(h, "SELECT id, name, email FROM users ORDER BY id;")
+  commands::notifyInfo("Users Query", json)
+
+  // Display tabular results directly in Redactor's native table viewer
+  csv := "id,name,email\n1,Alice,alice@example.com\n2,Bob,bob@example.com\n"
+  editor::openTable("Users View", csv)
+
+  sqlite::close(h)
 }
 ```
 

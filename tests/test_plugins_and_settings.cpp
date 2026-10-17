@@ -4543,5 +4543,283 @@ void test_lua_events_module()
 }
 REGISTER_TEST(test_lua_events_module);
 
+void test_umka_sqlite_module()
+{
+  // 1. Permission check: runner without "sqlite" permission
+  {
+    UmkaRunner unpermitted;
+    unpermitted.permissions = {};
+    std::string unpermitted_script = R"(
+      import "sqlite.um"
+      fn runTest*(): bool {
+        if sqlite::permitted() { return false }
+        h := sqlite::open(":memory:")
+        return h <= 0
+      }
+    )";
+    assert(unpermitted.Init("main_unpermitted.um", unpermitted_script));
+    assert(UmkaHostApi::RegisterAllHostModules(unpermitted));
+    assert(unpermitted.Compile());
+    assert(unpermitted.CallEntry("runTest"));
+  }
+
+  // 2. Permitted runner
+  {
+    UmkaRunner runner;
+    runner.permissions = {"sqlite"};
+    std::string script = R"(
+      import (
+        "sqlite.um"
+        "editor.um"
+      )
+
+      var (
+        dbHandle: int
+      )
+
+      fn runSetup*(): bool {
+        if !sqlite::permitted() { return false }
+        dbHandle = sqlite::open(":memory:")
+        if dbHandle <= 0 { return false }
+        if !sqlite::isOpen(dbHandle) { return false }
+
+        // Execute DDL
+        res := sqlite::execute(dbHandle, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, age INT);")
+        if !res.success { return false }
+
+        // Insert rows
+        res1 := sqlite::execute(dbHandle, "INSERT INTO users (name, age) VALUES ('Alice', 30);")
+        if !res1.success || res1.rowsAffected != 1 || res1.lastInsertRowId != 1 { return false }
+
+        res2 := sqlite::execute(dbHandle, "INSERT INTO users (name, age) VALUES ('Bob', 25);")
+        if !res2.success || res2.rowsAffected != 1 || res2.lastInsertRowId != 2 { return false }
+
+        return true
+      }
+
+      fn checkIntrospection*(): bool {
+        tables := sqlite::getTables(dbHandle)
+        if len(tables) != 1 || tables[0] != "users" { return false }
+
+        ddl := sqlite::getTableSchema(dbHandle, "users")
+        if len(ddl) == 0 { return false }
+
+        return true
+      }
+
+      fn checkQueryJson*(): bool {
+        json := sqlite::queryJson(dbHandle, "SELECT name, age FROM users ORDER BY id;")
+        if len(json) == 0 { return false }
+        return true
+      }
+
+      fn checkOpenTable*(): bool {
+        return editor::openTable("Users List", "name,age\nAlice,30\nBob,25\n")
+      }
+
+      fn runTeardown*(): bool {
+        if !sqlite::close(dbHandle) { return false }
+        if sqlite::isOpen(dbHandle) { return false }
+        return true
+      }
+    )";
+
+    // Wire mock openTable handler
+    bool table_opened = false;
+    std::string opened_title;
+    std::string opened_csv;
+    UmkaHostApi::SetOpenTableFn([&](RedactorWindow *, std::string t, std::string c) {
+      table_opened = true;
+      opened_title = t;
+      opened_csv = c;
+      return true;
+    });
+
+    assert(runner.Init("main.um", script));
+    assert(UmkaHostApi::RegisterAllHostModules(runner));
+    assert(runner.Compile());
+
+    assert(runner.CallEntry("runSetup"));
+    assert(runner.CallEntry("checkIntrospection"));
+    assert(runner.CallEntry("checkQueryJson"));
+
+    RedactorWindow *fake_win = (RedactorWindow *)0x1000;
+    UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+    assert(runner.CallEntry("checkOpenTable"));
+    assert(table_opened);
+    assert(opened_title == "Users List");
+    assert(opened_csv == "name,age\nAlice,30\nBob,25\n");
+
+    assert(runner.CallEntry("runTeardown"));
+
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    UmkaHostApi::SetOpenTableFn(nullptr);
+  }
+}
+REGISTER_TEST(test_umka_sqlite_module);
+
+void test_lua_sqlite_module()
+{
+  // 1. Unpermitted runner
+  {
+    auto unpermitted = RefCnt<LuaRunner>::Make();
+    unpermitted->self_ref = unpermitted;
+    unpermitted->plugin_name = "test_unpermitted_sqlite";
+    unpermitted->permissions = {};
+    assert(unpermitted->Init("unpermitted.lua"));
+    assert(unpermitted->RegisterHostModules());
+    LuaHostApi::SetActiveRunner(unpermitted);
+    UmkaHostApi::RegisterLuaRunner("test_unpermitted_sqlite", unpermitted);
+
+    std::string script = R"lua(
+      local sqlite = require("redactor.sqlite")
+      function test()
+        assert(sqlite.permitted() == false)
+        local h, err = sqlite.open(":memory:")
+        assert(h == -1)
+        assert(err ~= nil)
+        return true
+      end
+    )lua";
+    assert(unpermitted->LoadScript("unpermitted.lua", script));
+    assert(unpermitted->CallEntry("test"));
+    UmkaHostApi::RegisterLuaRunner("test_unpermitted_sqlite", {});
+    LuaHostApi::SetActiveRunner({});
+  }
+
+  // 2. Permitted runner
+  {
+    auto runner = RefCnt<LuaRunner>::Make();
+    runner->self_ref = runner;
+    runner->plugin_name = "test_lua_sqlite";
+    runner->permissions = {"sqlite"};
+    assert(runner->Init("sqlite_test.lua"));
+    assert(runner->RegisterHostModules());
+    LuaHostApi::SetActiveRunner(runner);
+    UmkaHostApi::RegisterLuaRunner("test_lua_sqlite", runner);
+
+    bool table_opened = false;
+    std::string opened_title;
+    std::string opened_csv;
+    UmkaHostApi::SetOpenTableFn([&](RedactorWindow *, std::string t, std::string c) {
+      table_opened = true;
+      opened_title = t;
+      opened_csv = c;
+      return true;
+    });
+
+    RedactorWindow *fake_win = (RedactorWindow *)0x1000;
+    UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+    std::string script = R"lua(
+      local sqlite = require("redactor.sqlite")
+      local sq2 = require("sqlite")
+      local editor = require("redactor.editor")
+
+      local h = 0
+
+      function runSetup()
+        assert(sqlite.permitted() == true)
+        assert(sq2.permitted() == true)
+
+        h = sqlite.open(":memory:")
+        assert(h > 0)
+        assert(sqlite.isOpen(h) == true)
+        assert(sqlite.is_open(h) == true)
+
+        -- Create table
+        local res = sqlite.execute(h, "CREATE TABLE products (id INTEGER PRIMARY KEY, title TEXT, price REAL);")
+        assert(res.success == true)
+
+        -- Parameterized inserts
+        local r1 = sqlite.execute(h, "INSERT INTO products (title, price) VALUES (?, ?);", {"Espresso", 2.50})
+        assert(r1.success == true)
+        assert(r1.rows_affected == 1)
+        assert(r1.last_insert_rowid == 1)
+
+        local r2 = sqlite.execute(h, "INSERT INTO products (title, price) VALUES (?, ?);", {"Croissant", 3.25})
+        assert(r2.success == true)
+        assert(r2.rows_affected == 1)
+        assert(r2.last_insert_rowid == 2)
+
+        return true
+      end
+
+      function checkQueries()
+        -- Query tabular
+        local q = sqlite.query(h, "SELECT id, title, price FROM products ORDER BY id;")
+        assert(q.error == "")
+        assert(#q.columns == 3)
+        assert(q.columns[1] == "id")
+        assert(q.columns[2] == "title")
+        assert(q.columns[3] == "price")
+        assert(#q.rows == 2)
+        assert(q.rows[1][1] == 1)
+        assert(q.rows[1][2] == "Espresso")
+        assert(q.rows[1][3] == 2.50)
+        assert(q.rows[2][1] == 2)
+        assert(q.rows[2][2] == "Croissant")
+        assert(q.rows[2][3] == 3.25)
+
+        -- Query objects
+        local objs = sqlite.queryObjects(h, "SELECT id, title FROM products WHERE id = ?;", {1})
+        assert(#objs == 1)
+        assert(objs[1].id == 1)
+        assert(objs[1].title == "Espresso")
+
+        -- Query JSON
+        local json = sqlite.queryJson(h, "SELECT * FROM products;")
+        assert(string.find(json, "Espresso") ~= nil)
+        assert(string.find(json, "Croissant") ~= nil)
+
+        -- Tables introspection
+        local tbls = sqlite.tables(h)
+        assert(#tbls == 1)
+        assert(tbls[1] == "products")
+
+        -- Schema DDL
+        local schema = sqlite.schema(h, "products")
+        assert(string.find(schema, "CREATE TABLE products") ~= nil)
+
+        -- Column info
+        local cols = sqlite.tableInfo(h, "products")
+        assert(#cols == 3)
+        assert(cols[1].name == "id")
+        assert(cols[1].is_pk == true)
+        assert(cols[2].name == "title")
+        assert(cols[3].name == "price")
+
+        return true
+      end
+
+      function checkOpenTable()
+        return editor.openTable("Products Catalog", "id,title,price\n1,Espresso,2.50\n2,Croissant,3.25\n")
+      end
+
+      function runTeardown()
+        assert(sqlite.close(h) == true)
+        assert(sqlite.isOpen(h) == false)
+        return true
+      end
+    )lua";
+
+    assert(runner->LoadScript("sqlite_test.lua", script));
+    assert(runner->CallEntry("runSetup"));
+    assert(runner->CallEntry("checkQueries"));
+    assert(runner->CallEntry("checkOpenTable"));
+    assert(table_opened);
+    assert(opened_title == "Products Catalog");
+    assert(runner->CallEntry("runTeardown"));
+
+    UmkaHostApi::RegisterLuaRunner("test_lua_sqlite", {});
+    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+    UmkaHostApi::SetOpenTableFn(nullptr);
+    LuaHostApi::SetActiveRunner({});
+  }
+}
+REGISTER_TEST(test_lua_sqlite_module);
+
+
 
 

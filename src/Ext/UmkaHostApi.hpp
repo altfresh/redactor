@@ -293,6 +293,14 @@ void DispatchDocumentEvent(DocumentEventKind kind, const std::string &path);
 DocumentEvent GetLastDocumentEvent();
 void ClearLastDocumentEvent();
 
+// "sqlite.um": embedded SQLite queries, schema inspection, and statement execution.
+// Needs `permissions = ["sqlite"]` or `["database"]` in manifest.
+bool RegisterSqliteModule(UmkaRunner &runner);
+const char *SqliteModuleSource();
+
+void SetOpenTableFn(std::function<bool(RedactorWindow *, std::string, std::string)> fn);
+bool RequestOpenTable(const std::string &title, const std::string &csv);
+
 // Sets the window ui::showModal/closeModal act on for the duration of
 // the current plugin command call, and how to actually display/dismiss
 // a modal there — both real operations, injected the same way
@@ -351,6 +359,7 @@ struct CallState
   std::function<void(RedactorWindow *)> close_modal_fn;
   std::function<void(RedactorWindow *, std::string)> open_file_fn;
   std::function<void(RedactorWindow *, std::string)> new_buffer_fn;
+  std::function<bool(RedactorWindow *, std::string, std::string)> open_table_fn;
   std::function<double(RedactorWindow *, std::string)> get_zoom_fn;
   std::function<bool(RedactorWindow *, std::string, double)> set_zoom_fn;
   std::function<std::string(RedactorWindow *)> get_workspace_root_fn;

@@ -1,5 +1,6 @@
 #include "LuaRunner.hpp"
 #include "LuaHostApi.hpp"
+#include "SqliteHostApi.hpp"
 extern "C" {
 #include "lua.h"
 #include "lualib.h"
@@ -8,6 +9,7 @@ extern "C" {
 
 LuaRunner::~LuaRunner()
 {
+  SqliteHostApi::CleanupRunner(this);
   if (L) {
     for (const auto &cb : event_callbacks) {
       if (cb.lua_ref != -1) {
@@ -91,7 +93,8 @@ bool LuaRunner::RegisterHostModules()
          LuaHostApi::RegisterConfigModule(*this) &&
          LuaHostApi::RegisterTasksModule(*this) &&
          LuaHostApi::RegisterDecorationsModule(*this) &&
-         LuaHostApi::RegisterEventsModule(*this);
+         LuaHostApi::RegisterEventsModule(*this) &&
+         LuaHostApi::RegisterSqliteModule(*this);
 }
 
 bool LuaRunner::LoadScript(const std::string &file_name, const std::string &source)

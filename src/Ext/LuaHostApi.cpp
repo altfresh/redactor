@@ -7,6 +7,7 @@
 #include "GitHost.hpp"
 #include "GithubHost.hpp"
 #include "TaskHost.hpp"
+#include "SqliteHostApi.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cctype>
@@ -292,6 +293,15 @@ static int Lua_SetSelection(lua_State *L)
   return 1;
 }
 
+static int Lua_OpenTable(lua_State *L)
+{
+  const char *title = luaL_checkstring(L, 1);
+  const char *csv = luaL_checkstring(L, 2);
+  bool ok = UmkaHostApi::RequestOpenTable(title ? title : "", csv ? csv : "");
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
 static const luaL_Reg editor_funcs[] = {
   {"getText", Lua_GetText},
   {"getLineCount", Lua_GetLineCount},
@@ -305,6 +315,8 @@ static const luaL_Reg editor_funcs[] = {
   {"replaceSelection", Lua_ReplaceSelection},
   {"openFile", Lua_OpenFile},
   {"newBuffer", Lua_NewBuffer},
+  {"openTable", Lua_OpenTable},
+  {"open_table", Lua_OpenTable},
   {"openDiff", Lua_OpenDiff},
   {"getFilePath", Lua_GetFilePath},
   {"getLanguage", Lua_GetLanguage},
@@ -3475,6 +3487,374 @@ bool RegisterEventsModule(LuaRunner &runner)
   luaL_requiref(runner.L, "redactor.events", luaopen_events, 1);
   lua_pop(runner.L, 1);
   luaL_requiref(runner.L, "events", luaopen_events, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
+// ==================== sqlite module ====================
+
+static void BindParamsIfAny(lua_State *L, int params_idx, sqlite3_stmt *stmt)
+{
+  if (!lua_istable(L, params_idx)) return;
+  int abs_idx = lua_absindex(L, params_idx);
+  lua_pushnil(L);
+  while (lua_next(L, abs_idx) != 0) {
+    int bind_index = -1;
+    if (lua_isinteger(L, -2)) {
+      bind_index = (int)lua_tointeger(L, -2);
+    } else if (lua_isstring(L, -2)) {
+      const char *k = lua_tostring(L, -2);
+      std::string param_name = (k[0] == ':' || k[0] == '@' || k[0] == '$') ? std::string(k) : ":" + std::string(k);
+      bind_index = sqlite3_bind_parameter_index(stmt, param_name.c_str());
+    }
+
+    if (bind_index > 0) {
+      int val_type = lua_type(L, -1);
+      if (val_type == LUA_TNIL) {
+        sqlite3_bind_null(stmt, bind_index);
+      } else if (val_type == LUA_TBOOLEAN) {
+        sqlite3_bind_int(stmt, bind_index, lua_toboolean(L, -1));
+      } else if (val_type == LUA_TNUMBER) {
+        if (lua_isinteger(L, -1)) {
+          sqlite3_bind_int64(stmt, bind_index, (sqlite3_int64)lua_tointeger(L, -1));
+        } else {
+          sqlite3_bind_double(stmt, bind_index, lua_tonumber(L, -1));
+        }
+      } else if (val_type == LUA_TSTRING) {
+        size_t len = 0;
+        const char *s = lua_tolstring(L, -1, &len);
+        sqlite3_bind_text(stmt, bind_index, s, (int)len, SQLITE_TRANSIENT);
+      }
+    }
+    lua_pop(L, 1);
+  }
+}
+
+static int Lua_SqlitePermitted(lua_State *L)
+{
+  RefCnt<LuaRunner> runner = GetCurrentRunner(L);
+  bool ok = runner && SqliteHostApi::Permitted(*runner);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_SqliteOpen(lua_State *L)
+{
+  RefCnt<LuaRunner> runner = GetCurrentRunner(L);
+  if (!runner || !SqliteHostApi::Permitted(*runner)) {
+    Doctor::LogWarning("sqlite: Lua plugin '%s' does not have 'sqlite' permission", runner ? runner->plugin_name.c_str() : "unknown");
+    lua_pushinteger(L, -1);
+    lua_pushstring(L, "Permission denied: 'sqlite' or 'database' permission required");
+    return 2;
+  }
+  const char *path = luaL_checkstring(L, 1);
+  std::string ws = UmkaHostApi::GetWorkspaceRoot();
+  std::string err;
+  int handle = SqliteHostApi::Open(runner.get(), path ? path : "", ws, err);
+  lua_pushinteger(L, handle);
+  if (handle <= 0) {
+    lua_pushstring(L, err.c_str());
+    return 2;
+  }
+  return 1;
+}
+
+static int Lua_SqliteClose(lua_State *L)
+{
+  int handle = (int)luaL_checkinteger(L, 1);
+  bool ok = SqliteHostApi::Close(handle);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_SqliteIsOpen(lua_State *L)
+{
+  int handle = (int)luaL_checkinteger(L, 1);
+  bool ok = SqliteHostApi::IsOpen(handle);
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_SqliteLastError(lua_State *L)
+{
+  int handle = (int)luaL_checkinteger(L, 1);
+  std::string err = SqliteHostApi::GetLastError(handle);
+  lua_pushstring(L, err.c_str());
+  return 1;
+}
+
+static int Lua_SqliteExecute(lua_State *L)
+{
+  RefCnt<LuaRunner> runner = GetCurrentRunner(L);
+  if (!runner || !SqliteHostApi::Permitted(*runner)) {
+    lua_createtable(L, 0, 4);
+    lua_pushboolean(L, 0); lua_setfield(L, -2, "success");
+    lua_pushinteger(L, 0); lua_setfield(L, -2, "rows_affected");
+    lua_pushinteger(L, 0); lua_setfield(L, -2, "last_insert_rowid");
+    lua_pushstring(L, "Permission denied: 'sqlite' or 'database' permission required"); lua_setfield(L, -2, "error");
+    return 1;
+  }
+  int handle = (int)luaL_checkinteger(L, 1);
+  const char *sql = luaL_checkstring(L, 2);
+  sqlite3 *db = SqliteHostApi::GetDb(handle);
+  if (!db) {
+    lua_createtable(L, 0, 4);
+    lua_pushboolean(L, 0); lua_setfield(L, -2, "success");
+    lua_pushinteger(L, 0); lua_setfield(L, -2, "rows_affected");
+    lua_pushinteger(L, 0); lua_setfield(L, -2, "last_insert_rowid");
+    lua_pushstring(L, "Invalid or closed sqlite handle"); lua_setfield(L, -2, "error");
+    return 1;
+  }
+
+  if (lua_gettop(L) >= 3 && lua_istable(L, 3)) {
+    sqlite3_stmt *stmt = nullptr;
+    int rc = sqlite3_prepare_v2(db, sql ? sql : "", -1, &stmt, nullptr);
+    if (rc != SQLITE_OK) {
+      lua_createtable(L, 0, 4);
+      lua_pushboolean(L, 0); lua_setfield(L, -2, "success");
+      lua_pushinteger(L, 0); lua_setfield(L, -2, "rows_affected");
+      lua_pushinteger(L, 0); lua_setfield(L, -2, "last_insert_rowid");
+      lua_pushstring(L, sqlite3_errmsg(db)); lua_setfield(L, -2, "error");
+      return 1;
+    }
+    BindParamsIfAny(L, 3, stmt);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    bool ok = (rc == SQLITE_DONE || rc == SQLITE_ROW);
+    lua_createtable(L, 0, 4);
+    lua_pushboolean(L, ok ? 1 : 0); lua_setfield(L, -2, "success");
+    lua_pushinteger(L, sqlite3_changes(db)); lua_setfield(L, -2, "rows_affected");
+    lua_pushinteger(L, (lua_Integer)sqlite3_last_insert_rowid(db)); lua_setfield(L, -2, "last_insert_rowid");
+    lua_pushstring(L, ok ? "" : sqlite3_errmsg(db)); lua_setfield(L, -2, "error");
+    return 1;
+  }
+
+  SqliteExecResult res = SqliteHostApi::Execute(handle, sql ? sql : "");
+  lua_createtable(L, 0, 4);
+  lua_pushboolean(L, res.success ? 1 : 0); lua_setfield(L, -2, "success");
+  lua_pushinteger(L, res.rows_affected); lua_setfield(L, -2, "rows_affected");
+  lua_pushinteger(L, (lua_Integer)res.last_insert_rowid); lua_setfield(L, -2, "last_insert_rowid");
+  lua_pushstring(L, res.error.c_str()); lua_setfield(L, -2, "error");
+  return 1;
+}
+
+static int Lua_SqliteQuery(lua_State *L)
+{
+  RefCnt<LuaRunner> runner = GetCurrentRunner(L);
+  if (!runner || !SqliteHostApi::Permitted(*runner)) {
+    lua_createtable(L, 0, 3);
+    lua_newtable(L); lua_setfield(L, -2, "columns");
+    lua_newtable(L); lua_setfield(L, -2, "rows");
+    lua_pushstring(L, "Permission denied: 'sqlite' or 'database' permission required"); lua_setfield(L, -2, "error");
+    return 1;
+  }
+  int handle = (int)luaL_checkinteger(L, 1);
+  const char *sql = luaL_checkstring(L, 2);
+  sqlite3 *db = SqliteHostApi::GetDb(handle);
+  if (!db) {
+    lua_createtable(L, 0, 3);
+    lua_newtable(L); lua_setfield(L, -2, "columns");
+    lua_newtable(L); lua_setfield(L, -2, "rows");
+    lua_pushstring(L, "Invalid or closed sqlite handle"); lua_setfield(L, -2, "error");
+    return 1;
+  }
+
+  sqlite3_stmt *stmt = nullptr;
+  if (sqlite3_prepare_v2(db, sql ? sql : "", -1, &stmt, nullptr) != SQLITE_OK) {
+    lua_createtable(L, 0, 3);
+    lua_newtable(L); lua_setfield(L, -2, "columns");
+    lua_newtable(L); lua_setfield(L, -2, "rows");
+    lua_pushstring(L, sqlite3_errmsg(db)); lua_setfield(L, -2, "error");
+    return 1;
+  }
+
+  if (lua_gettop(L) >= 3 && lua_istable(L, 3)) {
+    BindParamsIfAny(L, 3, stmt);
+  }
+
+  int cols = sqlite3_column_count(stmt);
+  lua_createtable(L, 0, 3);
+
+  lua_createtable(L, cols, 0);
+  for (int i = 0; i < cols; i++) {
+    const char *name = sqlite3_column_name(stmt, i);
+    lua_pushstring(L, name ? name : "");
+    lua_rawseti(L, -2, i + 1);
+  }
+  lua_setfield(L, -2, "columns");
+
+  lua_newtable(L);
+  int row_idx = 1;
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    lua_createtable(L, cols, 0);
+    for (int i = 0; i < cols; i++) {
+      int type = sqlite3_column_type(stmt, i);
+      if (type == SQLITE_NULL) {
+        lua_pushnil(L);
+      } else if (type == SQLITE_INTEGER) {
+        lua_pushinteger(L, (lua_Integer)sqlite3_column_int64(stmt, i));
+      } else if (type == SQLITE_FLOAT) {
+        lua_pushnumber(L, sqlite3_column_double(stmt, i));
+      } else {
+        const unsigned char *text = sqlite3_column_text(stmt, i);
+        int bytes = sqlite3_column_bytes(stmt, i);
+        lua_pushlstring(L, text ? (const char*)text : "", bytes);
+      }
+      lua_rawseti(L, -2, i + 1);
+    }
+    lua_rawseti(L, -2, row_idx++);
+  }
+  lua_setfield(L, -2, "rows");
+  lua_pushstring(L, ""); lua_setfield(L, -2, "error");
+
+  sqlite3_finalize(stmt);
+  return 1;
+}
+
+static int Lua_SqliteQueryObjects(lua_State *L)
+{
+  RefCnt<LuaRunner> runner = GetCurrentRunner(L);
+  if (!runner || !SqliteHostApi::Permitted(*runner)) {
+    lua_newtable(L);
+    return 1;
+  }
+  int handle = (int)luaL_checkinteger(L, 1);
+  const char *sql = luaL_checkstring(L, 2);
+  sqlite3 *db = SqliteHostApi::GetDb(handle);
+  if (!db) {
+    lua_newtable(L);
+    return 1;
+  }
+
+  sqlite3_stmt *stmt = nullptr;
+  if (sqlite3_prepare_v2(db, sql ? sql : "", -1, &stmt, nullptr) != SQLITE_OK) {
+    lua_newtable(L);
+    return 1;
+  }
+
+  if (lua_gettop(L) >= 3 && lua_istable(L, 3)) {
+    BindParamsIfAny(L, 3, stmt);
+  }
+
+  int cols = sqlite3_column_count(stmt);
+  std::vector<std::string> col_names(cols);
+  for (int i = 0; i < cols; i++) {
+    const char *name = sqlite3_column_name(stmt, i);
+    col_names[i] = name ? name : "";
+  }
+
+  lua_newtable(L);
+  int row_idx = 1;
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    lua_createtable(L, 0, cols);
+    for (int i = 0; i < cols; i++) {
+      int type = sqlite3_column_type(stmt, i);
+      if (type == SQLITE_NULL) {
+        lua_pushnil(L);
+      } else if (type == SQLITE_INTEGER) {
+        lua_pushinteger(L, (lua_Integer)sqlite3_column_int64(stmt, i));
+      } else if (type == SQLITE_FLOAT) {
+        lua_pushnumber(L, sqlite3_column_double(stmt, i));
+      } else {
+        const unsigned char *text = sqlite3_column_text(stmt, i);
+        int bytes = sqlite3_column_bytes(stmt, i);
+        lua_pushlstring(L, text ? (const char*)text : "", bytes);
+      }
+      lua_setfield(L, -2, col_names[i].c_str());
+    }
+    lua_rawseti(L, -2, row_idx++);
+  }
+
+  sqlite3_finalize(stmt);
+  return 1;
+}
+
+static int Lua_SqliteQueryJson(lua_State *L)
+{
+  int handle = (int)luaL_checkinteger(L, 1);
+  const char *sql = luaL_checkstring(L, 2);
+  std::string err;
+  std::string json = SqliteHostApi::QueryJson(handle, sql ? sql : "", err);
+  lua_pushstring(L, json.c_str());
+  if (!err.empty()) {
+    lua_pushstring(L, err.c_str());
+    return 2;
+  }
+  return 1;
+}
+
+static int Lua_SqliteTables(lua_State *L)
+{
+  int handle = (int)luaL_checkinteger(L, 1);
+  std::vector<std::string> tbls = SqliteHostApi::GetTables(handle);
+  lua_createtable(L, (int)tbls.size(), 0);
+  for (size_t i = 0; i < tbls.size(); i++) {
+    lua_pushstring(L, tbls[i].c_str());
+    lua_rawseti(L, -2, (int)i + 1);
+  }
+  return 1;
+}
+
+static int Lua_SqliteSchema(lua_State *L)
+{
+  int handle = (int)luaL_checkinteger(L, 1);
+  const char *table = luaL_checkstring(L, 2);
+  std::string ddl = SqliteHostApi::GetTableSchema(handle, table ? table : "");
+  lua_pushstring(L, ddl.c_str());
+  return 1;
+}
+
+static int Lua_SqliteTableInfo(lua_State *L)
+{
+  int handle = (int)luaL_checkinteger(L, 1);
+  const char *table = luaL_checkstring(L, 2);
+  std::vector<SqliteColumnDef> cols = SqliteHostApi::GetTableColumns(handle, table ? table : "");
+  lua_createtable(L, (int)cols.size(), 0);
+  for (size_t i = 0; i < cols.size(); i++) {
+    lua_createtable(L, 0, 5);
+    lua_pushstring(L, cols[i].name.c_str()); lua_setfield(L, -2, "name");
+    lua_pushstring(L, cols[i].type.c_str()); lua_setfield(L, -2, "type");
+    lua_pushboolean(L, cols[i].not_null ? 1 : 0); lua_setfield(L, -2, "not_null");
+    lua_pushstring(L, cols[i].default_val.c_str()); lua_setfield(L, -2, "default_val");
+    lua_pushboolean(L, cols[i].is_pk ? 1 : 0); lua_setfield(L, -2, "is_pk");
+    lua_rawseti(L, -2, (int)i + 1);
+  }
+  return 1;
+}
+
+static const luaL_Reg sqlite_funcs[] = {
+  {"permitted", Lua_SqlitePermitted},
+  {"open", Lua_SqliteOpen},
+  {"close", Lua_SqliteClose},
+  {"isOpen", Lua_SqliteIsOpen},
+  {"is_open", Lua_SqliteIsOpen},
+  {"lastError", Lua_SqliteLastError},
+  {"last_error", Lua_SqliteLastError},
+  {"execute", Lua_SqliteExecute},
+  {"query", Lua_SqliteQuery},
+  {"queryObjects", Lua_SqliteQueryObjects},
+  {"query_objects", Lua_SqliteQueryObjects},
+  {"queryJson", Lua_SqliteQueryJson},
+  {"query_json", Lua_SqliteQueryJson},
+  {"tables", Lua_SqliteTables},
+  {"schema", Lua_SqliteSchema},
+  {"tableInfo", Lua_SqliteTableInfo},
+  {"table_info", Lua_SqliteTableInfo},
+  {nullptr, nullptr}
+};
+
+static int luaopen_sqlite(lua_State *L)
+{
+  luaL_newlib(L, sqlite_funcs);
+  return 1;
+}
+
+bool RegisterSqliteModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.sqlite", luaopen_sqlite, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "sqlite", luaopen_sqlite, 1);
   lua_pop(runner.L, 1);
   return true;
 }
