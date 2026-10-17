@@ -55,6 +55,13 @@ title = "My Plugin: Say Hello"
 category = "My Plugin"
 shortcut = "Ctrl+Shift+U"
 entry = "sayHello"
+
+[[configuration]]
+name = "editor.tabSize"
+title = "Tab Size"
+type = "integer"      # "string", "boolean", "integer", "number"
+default = "4"
+description = "Number of spaces per indentation level"
 ```
 
 `permissions` lists what the plugin asks to be allowed beyond editing
@@ -463,7 +470,45 @@ can only reach its own folder. Values are capped at 1 MB per key.
 
 ---
 
-## 5d. Sidebar panels (`[[panels]]`)
+## 5d. Host API: `config.um`
+
+Scoped plugin configuration persisted per-workspace in `<workspace>/.redactor/plugins/<plugin>/config.toml`.
+Does not require special permissions. Values declared in `[[configuration]]` or `[[settings]]` in `plugin.toml` provide defaults and type hints.
+
+Resolution order for `get`:
+1. Workspace saved configuration (`config.toml`)
+2. Manifest default value
+3. Fallback argument passed to `get` / `getBool`
+4. Empty string `""` or `false`
+
+```umka
+import "config.um"
+
+fn get*(key: str, defaultVal: str): str     // Reads config string
+fn set*(key: str, value: str): bool         // Writes config string and persists to config.toml
+fn has*(key: str): bool                     // Returns true if key exists in config or manifest
+fn getBool*(key: str, defaultVal: bool): bool // Reads config as boolean
+fn setBool*(key: str, value: bool): bool    // Writes "true" or "false"
+
+// Optional exported callback invoked when any config key changes:
+fn onConfigChanged*(key: str, value: str)
+```
+
+| Function | Description |
+| :--- | :--- |
+| `config::get(key, defaultVal)` | Returns the string value for `key`, falling back to manifest default or `defaultVal`. |
+| `config::set(key, value)` | Sets `key` to `value`, writes to `<workspace>/.redactor/plugins/<plugin>/config.toml`, and fires `onConfigChanged`. |
+| `config::has(key)` | Returns `true` if `key` is present in persisted config or manifest defaults. |
+| `config::getBool(key, defaultVal)` | Convenience helper returning boolean value (`true`/`false`). |
+| `config::setBool(key, value)` | Convenience helper writing boolean value. |
+
+### `onConfigChanged` Callback
+
+If the plugin exports `fn onConfigChanged*(key: str, value: str)`, it is automatically invoked whenever a configuration setting is updated (either by `config::set` or UI interaction). Re-entrant calls inside `onConfigChanged` are safely guarded to prevent recursion loops.
+
+---
+
+## 5e. Sidebar panels (`[[panels]]`)
 
 A panel is a view in the sidebar's activity bar, with a button of its own. Declare
 one in the manifest:

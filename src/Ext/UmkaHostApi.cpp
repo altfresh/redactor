@@ -1164,6 +1164,354 @@ void Umka_HasKey(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
+// config.um. Allows plugins to query and set persistent configuration values,
+// initialized with manifest [[configuration]] defaults and saved to
+// <project>/.redactor/plugins/<plugin>/config.toml.
+static std::unordered_map<std::string, std::unordered_map<std::string, std::string>> g_manifest_config_defaults;
+static std::unordered_map<std::string, std::unordered_map<std::string, std::string>> g_manifest_config_types;
+static std::unordered_map<std::string, std::unordered_map<std::string, std::string>> g_config_cache;
+static std::unordered_map<std::string, bool> g_config_loaded;
+static std::unordered_map<std::string, WeakRef<UmkaRunner>> g_plugin_umka_runners;
+static std::unordered_map<std::string, WeakRef<LuaRunner>> g_plugin_lua_runners;
+
+void RegisterUmkaRunner(const std::string &plugin_name, WeakRef<UmkaRunner> runner)
+{
+  if (!plugin_name.empty()) {
+    g_plugin_umka_runners[plugin_name] = runner;
+  }
+}
+
+void RegisterLuaRunner(const std::string &plugin_name, WeakRef<LuaRunner> runner)
+{
+  if (!plugin_name.empty()) {
+    g_plugin_lua_runners[plugin_name] = runner;
+  }
+}
+
+static bool ValidConfigKey(const std::string &key)
+{
+  if (key.empty() || key.size() > 128) return false;
+  if (key.front() == '.' || key.back() == '.') return false;
+  for (size_t i = 0; i < key.size(); ++i) {
+    char c = key[i];
+    if (c == '.' && i + 1 < key.size() && key[i + 1] == '.') return false;
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static std::string ConfigDir(const std::string &plugin_name, RedactorWindow *win)
+{
+  if (plugin_name.empty() || !ValidStorageName(plugin_name)) return "";
+  std::string root = g_project_root_fn ? g_project_root_fn(win) : "";
+  if (!root.empty()) {
+    return root + "/.redactor/plugins/" + plugin_name;
+  }
+  return "";
+}
+
+static std::string ConfigPath(const std::string &plugin_name, RedactorWindow *win)
+{
+  std::string dir = ConfigDir(plugin_name, win);
+  if (dir.empty()) return "";
+  return dir + "/config.toml";
+}
+
+static std::string TomlEscape(const std::string &s)
+{
+  std::string out;
+  out.reserve(s.size() + 2);
+  for (char c : s) {
+    if (c == '"') out += "\\\"";
+    else if (c == '\\') out += "\\\\";
+    else if (c == '\n') out += "\\n";
+    else if (c == '\r') out += "\\r";
+    else if (c == '\t') out += "\\t";
+    else out += c;
+  }
+  return out;
+}
+
+static void LoadTomlTable(toml_table_t *tbl, const std::string &prefix, std::unordered_map<std::string, std::string> &cache)
+{
+  if (!tbl) return;
+  int count = toml_table_len(tbl);
+  for (int i = 0; i < count; ++i) {
+    int klen = 0;
+    const char *k = toml_table_key(tbl, i, &klen);
+    if (!k) continue;
+    std::string raw_key(k, klen);
+    std::string full_key = prefix.empty() ? raw_key : (prefix + "." + raw_key);
+
+    toml_table_t *sub_tbl = toml_table_table(tbl, k);
+    if (sub_tbl) {
+      LoadTomlTable(sub_tbl, full_key, cache);
+      continue;
+    }
+
+    if (auto s = TomlString(tbl, k)) {
+      cache[full_key] = *s;
+    } else {
+      toml_value_t b = toml_table_bool(tbl, k);
+      if (b.ok) {
+        cache[full_key] = b.u.b ? "true" : "false";
+      } else {
+        toml_value_t iv = toml_table_int(tbl, k);
+        if (iv.ok) {
+          cache[full_key] = std::to_string(iv.u.i);
+        } else {
+          toml_value_t dv = toml_table_double(tbl, k);
+          if (dv.ok) {
+            cache[full_key] = std::to_string(dv.u.d);
+          }
+        }
+      }
+    }
+  }
+}
+
+static void EnsureConfigLoaded(const std::string &plugin_name, RedactorWindow *win)
+{
+  if (g_config_loaded[plugin_name]) return;
+  g_config_loaded[plugin_name] = true;
+
+  std::string path = ConfigPath(plugin_name, win);
+  if (path.empty()) return;
+
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) return;
+
+  auto content = FS::ReadRawFileString(path);
+  if (!content) return;
+
+  char error_buf[256];
+  TomlDoc doc(toml_parse((char *)content->c_str(), error_buf, sizeof(error_buf)));
+  if (!doc.table) return;
+
+  LoadTomlTable(doc.table, "", g_config_cache[plugin_name]);
+}
+
+static void NotifyConfigChanged(const std::string &plugin_name, const std::string &key, const std::string &value)
+{
+  thread_local bool s_in_config_changed = false;
+  if (s_in_config_changed) return;
+  s_in_config_changed = true;
+
+  // 1. Umka runner
+  RefCnt<UmkaRunner> active_u = g_call.active_runner.Lock();
+  if (active_u && active_u->plugin_name == plugin_name) {
+    if (active_u->HasEntry("onConfigChanged")) {
+      active_u->CallEntryWithStrArgs("onConfigChanged", {key, value});
+    }
+  } else {
+    auto it = g_plugin_umka_runners.find(plugin_name);
+    if (it != g_plugin_umka_runners.end()) {
+      if (auto u = it->second.Lock()) {
+        if (u->HasEntry("onConfigChanged")) {
+          u->CallEntryWithStrArgs("onConfigChanged", {key, value});
+        }
+      }
+    }
+  }
+
+  // 2. Lua runner
+  RefCnt<LuaRunner> active_l = LuaHostApi::GetActiveRunner().Lock();
+  if (active_l && active_l->plugin_name == plugin_name) {
+    if (active_l->HasEntry("onConfigChanged")) {
+      active_l->CallEntryWithStrArgs("onConfigChanged", {key, value});
+    }
+  } else {
+    auto it = g_plugin_lua_runners.find(plugin_name);
+    if (it != g_plugin_lua_runners.end()) {
+      if (auto l = it->second.Lock()) {
+        if (l->HasEntry("onConfigChanged")) {
+          l->CallEntryWithStrArgs("onConfigChanged", {key, value});
+        }
+      }
+    }
+  }
+
+  s_in_config_changed = false;
+}
+
+void SetManifestConfigDefault(const std::string &plugin_name, const std::string &key, const std::string &val)
+{
+  if (!plugin_name.empty() && !key.empty()) {
+    g_manifest_config_defaults[plugin_name][key] = val;
+  }
+}
+
+std::string GetManifestConfigDefault(const std::string &plugin_name, const std::string &key)
+{
+  auto it_p = g_manifest_config_defaults.find(plugin_name);
+  if (it_p != g_manifest_config_defaults.end()) {
+    auto it_k = it_p->second.find(key);
+    if (it_k != it_p->second.end()) return it_k->second;
+  }
+  return "";
+}
+
+void SetManifestConfigType(const std::string &plugin_name, const std::string &key, const std::string &type)
+{
+  if (!plugin_name.empty() && !key.empty()) {
+    g_manifest_config_types[plugin_name][key] = type;
+  }
+}
+
+std::string GetManifestConfigType(const std::string &plugin_name, const std::string &key)
+{
+  auto it_p = g_manifest_config_types.find(plugin_name);
+  if (it_p != g_manifest_config_types.end()) {
+    auto it_k = it_p->second.find(key);
+    if (it_k != it_p->second.end()) return it_k->second;
+  }
+  return "string";
+}
+
+void ClearConfigCache()
+{
+  g_manifest_config_defaults.clear();
+  g_manifest_config_types.clear();
+  g_config_cache.clear();
+  g_config_loaded.clear();
+  g_plugin_umka_runners.clear();
+  g_plugin_lua_runners.clear();
+}
+
+std::string ConfigGet(const std::string &plugin_name, const std::string &key, const std::string &default_val, RedactorWindow *win)
+{
+  if (plugin_name.empty() || key.empty()) return default_val;
+  EnsureConfigLoaded(plugin_name, win);
+
+  auto it_p = g_config_cache.find(plugin_name);
+  if (it_p != g_config_cache.end()) {
+    auto it_k = it_p->second.find(key);
+    if (it_k != it_p->second.end()) return it_k->second;
+  }
+
+  auto it_def_p = g_manifest_config_defaults.find(plugin_name);
+  if (it_def_p != g_manifest_config_defaults.end()) {
+    auto it_def_k = it_def_p->second.find(key);
+    if (it_def_k != it_def_p->second.end()) return it_def_k->second;
+  }
+
+  return default_val;
+}
+
+bool ConfigHas(const std::string &plugin_name, const std::string &key, RedactorWindow *win)
+{
+  if (plugin_name.empty() || key.empty()) return false;
+  EnsureConfigLoaded(plugin_name, win);
+
+  auto it_p = g_config_cache.find(plugin_name);
+  if (it_p != g_config_cache.end()) {
+    if (it_p->second.find(key) != it_p->second.end()) return true;
+  }
+
+  auto it_def_p = g_manifest_config_defaults.find(plugin_name);
+  if (it_def_p != g_manifest_config_defaults.end()) {
+    if (it_def_p->second.find(key) != it_def_p->second.end()) return true;
+  }
+
+  return false;
+}
+
+bool ConfigSet(const std::string &plugin_name, const std::string &key, const std::string &value, RedactorWindow *win)
+{
+  if (!ValidConfigKey(key)) {
+    Doctor::LogWarning("config: invalid key '%s' from plugin '%s'", key.c_str(), plugin_name.c_str());
+    return false;
+  }
+  if (!ValidStorageName(plugin_name)) {
+    Doctor::LogWarning("config: invalid plugin name '%s'", plugin_name.c_str());
+    return false;
+  }
+
+  EnsureConfigLoaded(plugin_name, win);
+  g_config_cache[plugin_name][key] = value;
+
+  std::string path = ConfigPath(plugin_name, win);
+  if (!path.empty()) {
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    if (!ec) {
+      std::string toml = "# Configuration for " + plugin_name + "\n";
+      std::vector<std::pair<std::string, std::string>> items(g_config_cache[plugin_name].begin(), g_config_cache[plugin_name].end());
+      std::sort(items.begin(), items.end());
+      for (const auto &item : items) {
+        toml += item.first + " = \"" + TomlEscape(item.second) + "\"\n";
+      }
+      std::vector<U8> bytes(toml.begin(), toml.end());
+      FS::WriteRawFile(path, bytes);
+    }
+  }
+
+  NotifyConfigChanged(plugin_name, key, value);
+  return true;
+}
+
+void Umka_ConfigGet(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  const char *key = ParamStr(params, 0);
+  const char *def = ParamStr(params, 1);
+  std::string val = UmkaHostApi::ConfigGet(plugin_name, key ? key : "", def ? def : "", g_call.active_window);
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, val.c_str());
+}
+
+void Umka_ConfigSet(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  const char *key = ParamStr(params, 0);
+  const char *val = ParamStr(params, 1);
+  bool ok = UmkaHostApi::ConfigSet(plugin_name, key ? key : "", val ? val : "", g_call.active_window);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_ConfigHas(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  const char *key = ParamStr(params, 0);
+  bool ok = UmkaHostApi::ConfigHas(plugin_name, key ? key : "", g_call.active_window);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+bool RegisterConfigModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("config.um",
+      "fn __config_get*(key: str, defaultVal: str): str\n"
+      "fn __config_set*(key: str, value: str): bool\n"
+      "fn __config_has*(key: str): bool\n"
+      "fn get*(key: str, defaultVal: str): str {\n"
+      "  return __config_get(key, defaultVal)\n"
+      "}\n"
+      "fn set*(key: str, value: str): bool {\n"
+      "  return __config_set(key, value)\n"
+      "}\n"
+      "fn has*(key: str): bool {\n"
+      "  return __config_has(key)\n"
+      "}\n"
+      "fn getBool*(key: str, defaultVal: bool): bool {\n"
+      "  v := get(key, \"\")\n"
+      "  if v == \"\" { return defaultVal }\n"
+      "  return v == \"true\" || v == \"1\"\n"
+      "}\n"
+      "fn setBool*(key: str, value: bool): bool {\n"
+      "  if value { return set(key, \"true\") }\n"
+      "  return set(key, \"false\")\n"
+      "}\n");
+  ok = runner.AddFunc("__config_get", &Umka_ConfigGet) && ok;
+  ok = runner.AddFunc("__config_set", &Umka_ConfigSet) && ok;
+  ok = runner.AddFunc("__config_has", &Umka_ConfigHas) && ok;
+  return ok;
+}
+
 // panel.um. The render function builds a widget tree with ui.um and hands its
 // root to setRoot. The tree is copied, and each button in it is wired to queue a
 // click; the queue is drained by ExtHost::PumpPanels, never run from inside a
@@ -1529,6 +1877,7 @@ bool RegisterAllHostModules(UmkaRunner &runner)
          RegisterGithubModule(runner) &&
          RegisterGitModule(runner) &&
          RegisterStorageModule(runner) &&
+         RegisterConfigModule(runner) &&
          RegisterPanelModule(runner) &&
          RegisterWorkspaceModule(runner) &&
          RegisterWindowModule(runner) &&
@@ -1569,7 +1918,12 @@ void SetActiveWindow(RedactorWindow *window,
 
 void SetActiveRunner(WeakRef<UmkaRunner> runner)
 {
-  g_call.active_runner = std::move(runner);
+  g_call.active_runner = runner;
+  if (auto r = runner.Lock()) {
+    if (!r->plugin_name.empty()) {
+      RegisterUmkaRunner(r->plugin_name, runner);
+    }
+  }
 }
 
 Buffer *GetActiveBuffer() { return g_call.active_buffer; }

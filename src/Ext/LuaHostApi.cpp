@@ -31,10 +31,13 @@ CallState SwapCallState(CallState next)
 
 void SetActiveRunner(WeakRef<LuaRunner> runner)
 {
-  g_call.active_runner = std::move(runner);
+  g_call.active_runner = runner;
   // Lets ui.getInputText / setInputText find this plugin's panel inputs outside a panel call.
   RefCnt<LuaRunner> active = g_call.active_runner.Lock();
   UmkaHostApi::SetActiveLuaPlugin(active ? active->plugin_name : "");
+  if (active && !active->plugin_name.empty()) {
+    UmkaHostApi::RegisterLuaRunner(active->plugin_name, runner);
+  }
 }
 
 WeakRef<LuaRunner> GetActiveRunner()
@@ -2723,6 +2726,111 @@ bool RegisterStorageModule(LuaRunner &runner)
   luaL_requiref(runner.L, "redactor.storage", luaopen_storage, 1);
   lua_pop(runner.L, 1);
   luaL_requiref(runner.L, "storage", luaopen_storage, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
+// ==================== config module ====================
+
+static int Lua_ConfigGet(lua_State *L)
+{
+  const char *key = luaL_checkstring(L, 1);
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+
+  bool has_key = UmkaHostApi::ConfigHas(plugin_name, key ? key : "", win);
+  if (!has_key) {
+    if (lua_gettop(L) >= 2) {
+      lua_pushvalue(L, 2);
+      return 1;
+    }
+    lua_pushnil(L);
+    return 1;
+  }
+
+  std::string val = UmkaHostApi::ConfigGet(plugin_name, key ? key : "", "", win);
+  std::string type = UmkaHostApi::GetManifestConfigType(plugin_name, key ? key : "");
+
+  // If caller provided a boolean default or manifest declared type is boolean:
+  if ((lua_gettop(L) >= 2 && lua_isboolean(L, 2)) || type == "boolean") {
+    lua_pushboolean(L, val == "true" || val == "1");
+    return 1;
+  }
+  // If caller provided an integer default or manifest declared type is integer:
+  if ((lua_gettop(L) >= 2 && lua_isinteger(L, 2)) || type == "integer") {
+    try {
+      lua_pushinteger(L, std::stoll(val));
+      return 1;
+    } catch (...) {}
+  }
+  // If caller provided a number default or manifest declared type is number:
+  if ((lua_gettop(L) >= 2 && lua_isnumber(L, 2)) || type == "number") {
+    try {
+      lua_pushnumber(L, std::stod(val));
+      return 1;
+    } catch (...) {}
+  }
+
+  lua_pushlstring(L, val.data(), val.size());
+  return 1;
+}
+
+static int Lua_ConfigSet(lua_State *L)
+{
+  const char *key = luaL_checkstring(L, 1);
+  std::string val_str;
+  if (lua_isboolean(L, 2)) {
+    val_str = lua_toboolean(L, 2) ? "true" : "false";
+  } else if (lua_isinteger(L, 2)) {
+    val_str = std::to_string(lua_tointeger(L, 2));
+  } else if (lua_isnumber(L, 2)) {
+    val_str = std::to_string(lua_tonumber(L, 2));
+  } else if (lua_isstring(L, 2)) {
+    val_str = lua_tostring(L, 2);
+  } else {
+    luaL_error(L, "config.set: value must be a string, boolean, or number");
+    return 0;
+  }
+
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool ok = UmkaHostApi::ConfigSet(plugin_name, key ? key : "", val_str, UmkaHostApi::GetActiveWindow());
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_ConfigHas(lua_State *L)
+{
+  const char *key = luaL_checkstring(L, 1);
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  std::string plugin_name = runner ? runner->plugin_name : "";
+  bool ok = UmkaHostApi::ConfigHas(plugin_name, key ? key : "", UmkaHostApi::GetActiveWindow());
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static const luaL_Reg config_funcs[] = {
+  {"get", Lua_ConfigGet},
+  {"set", Lua_ConfigSet},
+  {"has", Lua_ConfigHas},
+  {"has_key", Lua_ConfigHas},
+  {"hasKey", Lua_ConfigHas},
+  {nullptr, nullptr}
+};
+
+static int luaopen_config(lua_State *L)
+{
+  luaL_newlib(L, config_funcs);
+  return 1;
+}
+
+bool RegisterConfigModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.config", luaopen_config, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "config", luaopen_config, 1);
   lua_pop(runner.L, 1);
   return true;
 }
