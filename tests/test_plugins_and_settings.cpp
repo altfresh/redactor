@@ -2021,3 +2021,327 @@ void test_lua_plugin_sidebar_panel()
   assert(state.ui_state.GetText("msg").empty());
 }
 REGISTER_TEST(test_lua_plugin_sidebar_panel);
+
+void test_lua_declarative_ui_table_helpers()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("test-helpers"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local ui = require("redactor.ui")
+    function run()
+      t1 = ui.text("Simple text")
+      assert(t1.kind == "text")
+      assert(t1.text == "Simple text")
+
+      b1 = ui.button("btn1", "Delete", function() end)
+      assert(b1.kind == "button")
+      assert(b1.id == "btn1")
+      assert(b1.label == "Delete")
+      assert(type(b1.onClick) == "function")
+
+      b2 = ui.button("Cancel", function() end)
+      assert(b2.kind == "button")
+      assert(b2.id == "Cancel")
+      assert(b2.label == "Cancel")
+      assert(type(b2.onClick) == "function")
+
+      r1 = ui.row({ t1, b1 })
+      assert(r1.kind == "row")
+      assert(type(r1.children) == "table")
+      assert(#r1.children == 2)
+
+      c1 = ui.column({ t1, b1, b2 })
+      assert(c1.kind == "column")
+      assert(#c1.children == 3)
+
+      inp = ui.textInput("search", "Type here...", "initial", function() end)
+      assert(inp.kind == "textInput")
+      assert(inp.id == "search")
+      assert(inp.placeholder == "Type here...")
+      assert(inp.value == "initial")
+      assert(type(inp.onChange) == "function")
+
+      g = ui.gap(10, 20)
+      assert(g.kind == "gap")
+      assert(g.width == 10)
+      assert(g.height == 20)
+
+      s = ui.spacer(2.5)
+      assert(s.kind == "spacer")
+      assert(s.flex == 2.5)
+
+      m = ui.modal({ title = "My Modal", children = { t1, b1 } })
+      assert(m.kind == "modal")
+      assert(m.title == "My Modal")
+      assert(#m.children == 2)
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+  assert(runner->CallEntry("run"));
+}
+REGISTER_TEST(test_lua_declarative_ui_table_helpers);
+
+void test_lua_show_modal_declarative_tables_and_closures()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("test-modal-closures"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local ui = require("redactor.ui")
+    clicked = {}
+
+    function openModal()
+      ui.showModal({
+        title = "Confirm Delete",
+        children = {
+          ui.text("Delete this file?"),
+          ui.button("Delete", function()
+            clicked[#clicked + 1] = "delete"
+            ui.closeModal()
+          end),
+          ui.button("Cancel", function()
+            clicked[#clicked + 1] = "cancel"
+            ui.closeModal()
+          end)
+        }
+      })
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  bool shown = false;
+  DeclarativeWidget captured_widget;
+  bool modal_closed = false;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win,
+    nullptr,
+    [&](RedactorWindow *) {
+      modal_closed = true;
+    },
+    {}, {});
+
+  LuaHostApi::SetActiveRunner(runner);
+  LuaHostApi::SetShowModalFn([&](RedactorWindow *, DeclarativeWidget w, WeakRef<LuaRunner>, std::string) {
+    shown = true;
+    captured_widget = std::move(w);
+  });
+
+  assert(runner->CallEntry("openModal"));
+
+  assert(shown);
+  assert(captured_widget.kind == WidgetKind::MODAL);
+  // Title (text) + Gap + 3 children = 5 items in modal
+  assert(captured_widget.children.size() == 5);
+  assert(captured_widget.children[0].kind == WidgetKind::TEXT);
+  assert(captured_widget.children[0].text == "Confirm Delete");
+  assert(captured_widget.children[1].kind == WidgetKind::GAP);
+  assert(captured_widget.children[2].kind == WidgetKind::TEXT);
+  assert(captured_widget.children[2].text == "Delete this file?");
+  assert(captured_widget.children[3].kind == WidgetKind::BUTTON);
+  assert(captured_widget.children[3].text == "Delete");
+  assert(captured_widget.children[3].on_click != nullptr);
+  assert(captured_widget.children[4].kind == WidgetKind::BUTTON);
+  assert(captured_widget.children[4].text == "Cancel");
+  assert(captured_widget.children[4].on_click != nullptr);
+
+  // Invoke "Delete" button click callback
+  captured_widget.children[3].on_click("Delete", "Delete");
+
+  assert(modal_closed);
+
+  lua_getglobal(runner->L, "clicked");
+  assert(lua_rawlen(runner->L, -1) == 1);
+  lua_rawgeti(runner->L, -1, 1);
+  assert(std::string(lua_tostring(runner->L, -1)) == "delete");
+  lua_pop(runner->L, 2);
+
+  // Reset modal_closed flag and invoke "Cancel" button click callback
+  modal_closed = false;
+  captured_widget.children[4].on_click("Cancel", "Cancel");
+  assert(modal_closed);
+
+  lua_getglobal(runner->L, "clicked");
+  assert(lua_rawlen(runner->L, -1) == 2);
+  lua_rawgeti(runner->L, -1, 2);
+  assert(std::string(lua_tostring(runner->L, -1)) == "cancel");
+  lua_pop(runner->L, 2);
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowModalFn({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_show_modal_declarative_tables_and_closures);
+
+void test_lua_declarative_text_input_closure()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("test-input-closure"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local ui = require("redactor.ui")
+    last_change = {}
+
+    function openModalWithInput()
+      ui.showModal({
+        title = "Rename",
+        children = {
+          ui.textInput("new_name", "Enter name...", "file.txt", function(id, text)
+            last_change[1] = id
+            last_change[2] = text
+          end)
+        }
+      })
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  DeclarativeWidget captured;
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  LuaHostApi::SetActiveRunner(runner);
+  LuaHostApi::SetShowModalFn([&](RedactorWindow *, DeclarativeWidget w, WeakRef<LuaRunner>, std::string) {
+    captured = std::move(w);
+  });
+
+  assert(runner->CallEntry("openModalWithInput"));
+
+  // Title + Gap + TextInput = 3 children
+  assert(captured.children.size() == 3);
+  auto &input_w = captured.children[2];
+  assert(input_w.kind == WidgetKind::TEXT_INPUT);
+  assert(input_w.id == "new_name");
+  assert(input_w.placeholder == "Enter name...");
+  assert(input_w.value == "file.txt");
+  assert(input_w.on_change != nullptr);
+
+  // Trigger on_change
+  input_w.on_change("new_name", "new_file.txt");
+
+  lua_getglobal(runner->L, "last_change");
+  assert(lua_rawlen(runner->L, -1) == 2);
+  lua_rawgeti(runner->L, -1, 1);
+  assert(std::string(lua_tostring(runner->L, -1)) == "new_name");
+  lua_pop(runner->L, 1);
+  lua_rawgeti(runner->L, -1, 2);
+  assert(std::string(lua_tostring(runner->L, -1)) == "new_file.txt");
+  lua_pop(runner->L, 2);
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowModalFn({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_declarative_text_input_closure);
+
+void test_lua_panel_set_root_declarative_table()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "test_panel";
+  assert(runner->Init("test_panel"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local panel = require("redactor.panel")
+    local ui = require("redactor.ui")
+    clicks = 0
+
+    function renderPanel()
+      panel.setRoot({
+        ui.text("Panel Header"),
+        ui.button("btn_act", "Execute", function(id, label)
+          clicks = clicks + 1
+        end)
+      })
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  UmkaHostApi::SetCurrentPanel("test_panel/main");
+  LuaHostApi::SetActiveRunner(runner);
+
+  assert(runner->CallEntry("renderPanel"));
+
+  DeclarativeWidget root;
+  assert(UmkaHostApi::TakePanelRoot(root));
+  assert(root.children.size() == 2);
+  assert(root.children[0].kind == WidgetKind::TEXT);
+  assert(root.children[0].text == "Panel Header");
+  assert(root.children[1].kind == WidgetKind::BUTTON);
+  assert(root.children[1].text == "Execute");
+  assert(root.children[1].on_click != nullptr);
+
+  root.children[1].on_click("btn_act", "Execute");
+
+  lua_getglobal(runner->L, "clicks");
+  assert(lua_tointeger(runner->L, -1) == 1);
+  lua_pop(runner->L, 1);
+
+  UmkaHostApi::SetCurrentPanel("");
+  LuaHostApi::SetActiveRunner({});
+}
+REGISTER_TEST(test_lua_panel_set_root_declarative_table);
+
+void test_lua_legacy_handle_modal_backward_compatibility()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  assert(runner->Init("test-legacy-modal"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local ui = require("redactor.ui")
+    function runLegacyModal()
+      local m = ui.newModal("myLegacyModal")
+      local t = ui.newText("Hello Legacy")
+      local b = ui.newButton("ok_btn", "OK")
+      ui.addChild(m, t)
+      ui.addChild(m, b)
+      return ui.showModal(m, "onLegacyResult")
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  bool shown = false;
+  DeclarativeWidget captured;
+  std::string captured_on_result;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {});
+  LuaHostApi::SetActiveRunner(runner);
+  LuaHostApi::SetShowModalFn([&](RedactorWindow *, DeclarativeWidget w, WeakRef<LuaRunner>, std::string on_result) {
+    shown = true;
+    captured = std::move(w);
+    captured_on_result = std::move(on_result);
+  });
+
+  assert(runner->CallEntry("runLegacyModal"));
+
+  assert(shown);
+  assert(captured_on_result == "onLegacyResult");
+  assert(captured.kind == WidgetKind::MODAL);
+  assert(captured.id == "myLegacyModal");
+  assert(captured.children.size() == 2);
+  assert(captured.children[0].kind == WidgetKind::TEXT);
+  assert(captured.children[0].text == "Hello Legacy");
+  assert(captured.children[1].kind == WidgetKind::BUTTON);
+  assert(captured.children[1].id == "ok_btn");
+  assert(captured.children[1].text == "OK");
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowModalFn({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_legacy_handle_modal_backward_compatibility);

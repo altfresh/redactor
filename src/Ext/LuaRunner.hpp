@@ -30,6 +30,7 @@ struct LuaRunner {
   std::string last_error;
   int max_script_ms = 2000;
   std::chrono::steady_clock::time_point deadline;
+  WeakRef<LuaRunner> self_ref;
 
   LuaRunner() = default;
   ~LuaRunner();

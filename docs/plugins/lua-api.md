@@ -107,8 +107,8 @@ local ui = require("redactor.ui")
 
 | Function | Description |
 | :--- | :--- |
-| `ui.newText(content) -> handle` | A static text label. |
-| `ui.newButton(id, label) -> handle` | A clickable button. |
+| `ui.newText(content) -> handle` | A static text label (handle-based). |
+| `ui.newButton(id, label) -> handle` | A clickable button (handle-based). |
 | `ui.newTextInput(id, placeholder, value) -> handle` | A single-line text input with cursor, selection and keyboard support. |
 | `ui.getInputText(id) -> string` | The current text of the input with that `id` in the open modal. `ui.getText` is an alias. |
 | `ui.setInputText(id, value) -> boolean` | Sets an input's text and cursor. `ui.setText` is an alias. |
@@ -117,12 +117,54 @@ local ui = require("redactor.ui")
 | `ui.newRow() -> handle` / `ui.newColumn() -> handle` | A container laying its children out horizontally / vertically. |
 | `ui.newModal(id) -> handle` | A styled container meant to be passed to `showModal`. |
 | `ui.addChild(parent, child)` | Appends `child` to `parent`. No-op if either handle is invalid or `parent` isn't a container. |
-| `ui.showModal(modal, onResult) -> boolean` | Shows `modal` over the window that ran the command. `false` if there is no window. |
+| `ui.text(content_or_table) -> table` | Declarative text widget. |
+| `ui.button(label_or_id, [label], [onClick]) -> table` | Declarative button with optional inline closure callback. |
+| `ui.row(children_or_table) -> table` | Declarative horizontal container. |
+| `ui.column(children_or_table) -> table` | Declarative vertical container. `ui.col` is an alias. |
+| `ui.textInput(id_or_table, [placeholder], [value], [onChange]) -> table` | Declarative text input with optional `onChange` closure callback. |
+| `ui.gap(width, height) -> table` | Declarative fixed spacing. |
+| `ui.spacer([flex]) -> table` | Declarative elastic spacing. |
+| `ui.modal(table) -> table` | Declarative modal container. |
+| `ui.showModal(modal_or_table, [onResult]) -> boolean` | Shows a modal dialog from a declarative table or legacy handle. |
 | `ui.closeModal()` | Closes the open plugin modal, if any. |
 | `ui.getZoom(target) -> number` | The zoom factor of `"filetree"`, `"terminal"`, `"editor"`, `"sidebar"` or `"global"` (default `"global"`). |
 | `ui.setZoom(target, factor) -> boolean` | Sets it (clamped to 0.25-4.0). `ui.zoomIn` / `ui.zoomOut` change it by 0.1, `ui.zoomReset` sets 1.0. |
 
-**Handling the result.** When the user clicks a button the modal closes, and Redactor calls the global function named by `onResult` with the clicked button's id and label:
+### Declarative UI Tables and Closures
+
+Instead of building widget trees with handles and string-named dispatch, you can declare your UI hierarchy using nested Lua tables and first-class closure callbacks:
+
+```lua
+local ui = require("redactor.ui")
+
+ui.showModal({
+  title = "Confirm Delete",
+  children = {
+    ui.text("Delete this file?"),
+    ui.button("Delete", function()
+      deleteFile()
+      ui.closeModal()
+    end),
+    ui.button("Cancel", function()
+      ui.closeModal()
+    end)
+  }
+})
+```
+
+You can also pass buttons and inputs with inline callbacks in panels using `panel.setRoot`:
+
+```lua
+panel.setRoot({
+  ui.text("Quick Actions"),
+  ui.button("Run Build", function() startBuild() end),
+  ui.textInput("filter", "Filter items...", "", function(id, text)
+    applyFilter(text)
+  end)
+})
+```
+
+**Legacy string dispatch.** For backward compatibility, `ui.showModal(handle, "onResult")` continues to work. When the user clicks a button the modal closes and Redactor calls `onResult(widgetId, label)`:
 
 ```lua
 function onResult(widgetId, label) ... end

@@ -775,7 +775,9 @@ void WireClicks(DeclarativeWidget &w, const std::string &panel, int depth = 0)
 {
   if (depth >= DeclarativeUiRenderer::MAX_NESTING_DEPTH) return;
   if (w.kind == WidgetKind::BUTTON) {
-    w.on_click = [panel](const std::string &id, const std::string &) {
+    auto original_on_click = std::move(w.on_click);
+    w.on_click = [panel, original_on_click = std::move(original_on_click)](const std::string &id, const std::string &arg) {
+      if (original_on_click) original_on_click(id, arg);
       g_panel_events.push_back({panel, id});
     };
   }
@@ -1078,6 +1080,14 @@ DeclarativeWidget *GetWidget(int handle) {
 
 bool SetPanelRoot(int handle) {
   return SetRootOfCurrentPanel(handle);
+}
+
+bool SetPanelRootWidget(DeclarativeWidget widget) {
+  if (g_current_panel.empty()) return false;
+  WireClicks(widget, g_current_panel);
+  g_panel_root = std::move(widget);
+  g_have_panel_root = true;
+  return true;
 }
 
 static std::string g_active_lua_plugin;

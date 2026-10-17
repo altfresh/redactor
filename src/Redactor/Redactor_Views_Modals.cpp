@@ -13,6 +13,8 @@
 #include <filesystem>
 #include <string>
 #include "Basics/Clipboard.hpp"
+#include "Ext/UmkaHostApi.hpp"
+#include "Ext/LuaHostApi.hpp"
 
 void PutCompletions(RedactorWindow &window, UiBuilder &ui)
 {
@@ -1396,10 +1398,50 @@ static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window,
 {
   if (depth >= DeclarativeUiRenderer::MAX_NESTING_DEPTH) return;
   if (w.kind == WidgetKind::BUTTON) {
-    w.on_click = [&window](const std::string &id, const std::string &label) {
+    auto original_on_click = std::move(w.on_click);
+    w.on_click = [&window, original_on_click = std::move(original_on_click)](const std::string &id, const std::string &label) {
+      if (window.app) {
+        Editor *ed = window.GetEditor();
+        if (ed) {
+          UmkaHostApi::SetActiveEditor(&ed->buffer,
+              [ed] { return ed->cursor_a; },
+              [ed] { return ed->cursor_b; },
+              [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
+                std::vector<LspTextEdit> lsp_edits;
+                lsp_edits.reserve(edits.size());
+                for (auto &e : edits) {
+                  lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
+                }
+                ed->ApplyTextEdits(std::move(lsp_edits));
+              });
+        }
+        UmkaHostApi::SetActiveWindow(&window,
+            window.app->ext_host.show_plugin_modal,
+            window.app->ext_host.close_plugin_modal,
+            window.app->ext_host.open_file_fn,
+            window.app->ext_host.new_buffer_fn,
+            window.app->ext_host.get_zoom_fn,
+            window.app->ext_host.set_zoom_fn);
+        LuaHostApi::SetShowModalFn(window.app->ext_host.show_lua_plugin_modal);
+      }
+
+      if (original_on_click) {
+        original_on_click(id, label);
+      }
+
       auto dispatch = window.plugin_modal.dispatch_result;
-      window.plugin_modal.open = false;
-      if (dispatch) dispatch(id, label);
+      if (dispatch) {
+        window.plugin_modal.open = false;
+        dispatch(id, label);
+      } else if (!original_on_click) {
+        window.plugin_modal.open = false;
+      }
+
+      if (window.app) {
+        UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+        UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+        LuaHostApi::SetShowModalFn({});
+      }
     };
   }
   for (auto &child : w.children) {

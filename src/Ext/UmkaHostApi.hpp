@@ -97,8 +97,9 @@ void SetModalTextAccessors(
   std::function<bool(RedactorWindow *, const std::string &, const std::string &)> set_text
 );
 // What editor::openDiff does: shows a unified diff in the built-in diff viewer, in a tab named `title`.
-// What panel.setRoot does for Lua: makes widget `handle` the root of the panel being rendered.
+// What panel.setRoot does for Lua: makes widget `handle` or `widget` the root of the panel being rendered.
 bool SetPanelRoot(int handle);
+bool SetPanelRootWidget(DeclarativeWidget widget);
 // The Lua plugin running (its name), for finding its panels' inputs; "" for none.
 void SetActiveLuaPlugin(const std::string &plugin);
 void SetOpenDiffFn(std::function<void(RedactorWindow *, std::string title, std::string patch)> fn);

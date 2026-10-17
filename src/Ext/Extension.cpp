@@ -234,6 +234,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       auto script_content = FS::ReadRawFileString(script_path);
       if (script_content) {
         auto runner = RefCnt<LuaRunner>::Make();
+        runner->self_ref = runner;
         runner->plugin_name = manifest->name;
         runner->permissions = manifest->permissions;
         if (runner->Init(manifest->name) &&
@@ -485,6 +486,7 @@ void ExtHost::PollForChanges()
         auto script_content = FS::ReadRawFileString(script_path);
         if (script_content) {
           auto runner = RefCnt<LuaRunner>::Make();
+          runner->self_ref = runner;
           runner->plugin_name = ext.manifest.name;
           runner->permissions = ext.manifest.permissions;
           if (runner->Init(ext.manifest.name) &&
