@@ -73,6 +73,12 @@ The project strictly follows RAII principles. Standard memory allocations must u
 Assign GitHub issues before solving them, if it doesn't exist, create it, and assign to yourself. You can use `todo.txt` as a local scratchpad to track local progress, this file is in gitignore by default. 
 ## Tests
 
-`build/unit_tests` runs everything offline (`--test=<substring>` filters, `--list` lists). The ACP checks use a fake agent.
+`build/unit_tests` runs everything offline (`--test=<substring>` filters, `--list` lists, `-j` runs one test per core). The ACP checks use a fake agent. Run it from the repository root; tests that read `extensions/` skip otherwise.
+
+On Linux and macOS each test runs in its own forked process with its own `TMPDIR`, `HOME` and XDG dirs (and a `.gitconfig` with a test identity), so a failed `assert()`, a crash, a leak report or a hang (`--timeout=<s>`, default 120) fails that one test, and the run carries on. Only a failing test's output is shown (`-v` shows all), and its files are kept for a look. Get a fresh directory with `TestTempDir("name")`, and end a test that can't run here with `TestSkip("why")`, which is reported as a skip, not a pass. `--no-fork` runs everything in one process, for a debugger. `tests/test_git_repo.hpp` sets up throwaway git repositories.
+
+`unit_tests` builds the same sources as the app (`REDACTOR_CORE_SOURCES` in CMakeLists.txt, everything but `src/Boot`), so a test can drive the real thing: `tests/test_app.hpp`'s `TestApp` starts a `RedactorApp` on a scratch workspace with its window on SDL's dummy video driver (no display needed), and feeds it keys, text, clicks and commands through the same `HandleEvent` and `Iterate` as the main loop. See `tests/test_app_window.cpp`. Prefer that over re-implementing app logic in a test.
+
+`misc/coverage.sh` builds an instrumented `unit_tests`, runs it and prints line and branch coverage of `src/`, plus the files with the most untested lines (HTML report in `build-coverage/coverage/`).
 
 `tests/real_agent.sh [build-dir]` is an opt-in contract test against the real Claude Code ACP adapter (`tests/test_real_agent.cpp`): initialize, session/new, a file-creating prompt, cancel, session/load. It needs network and a `claude` login and costs a few cents on Haiku. It is skipped unless `REDACTOR_REAL_AGENT=1`, which the script sets, along with a scratch npm cache under `<build-dir>/real-agent/` (never `~/.npm`). Run it before bumping the pinned adapter version (`Config::DEFAULT_CLAUDE_ACP_PACKAGE`); `REDACTOR_AGENT_PACKAGE=<pkg>@<version>` tries a candidate without changing the pin.

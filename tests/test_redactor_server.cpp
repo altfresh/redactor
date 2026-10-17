@@ -1,4 +1,5 @@
 #include "test_common.hpp"
+#include "test_git_repo.hpp"
 #include "Redactor/RedactorServer.hpp"
 #include "Redactor/GitService.hpp"
 #include "LSP/LspClient.hpp"
@@ -203,22 +204,7 @@ REGISTER_TEST(test_redactor_server_fs);
 void test_redactor_server_git()
 {
   namespace fs = std::filesystem;
-  fs::path repo = fs::temp_directory_path() / "redactor server test git";
-  fs::remove_all(repo);
-  fs::create_directories(repo);
-#ifdef _WIN32
-  const char *discard_output = " >nul 2>&1";
-#else
-  const char *discard_output = " >/dev/null 2>&1";
-#endif
-  auto sh = [&](const std::string &args) {
-    int rc = std::system(("git -C \"" + repo.string() + "\" " + args + discard_output).c_str());
-    assert(rc == 0);
-  };
-  sh("init -q");
-  sh("config user.email test@example.com");
-  sh("config user.name Test");
-  sh("config commit.gpgsign false");
+  fs::path repo = TestGitInit("redactor server test git");
 
   RedactorServer srv;
   srv.workspace_dir = fs::weakly_canonical(repo).string();
@@ -476,10 +462,7 @@ REGISTER_TEST(test_redactor_server_lsp_session_lifecycle);
 // this guards itself instead of failing the suite when clangd is absent.
 void test_redactor_server_lsp_with_clangd()
 {
-  if (std::system("clangd --version > /dev/null 2>&1") != 0) {
-    std::cout << "  (skipping test_redactor_server_lsp_with_clangd: clangd not installed)\n";
-    return;
-  }
+  if (std::system("clangd --version > /dev/null 2>&1") != 0) TestSkip("clangd not installed");
 
   // Deliberately has a space: clangd percent-encodes diagnostic URIs
   // (%20) and, since NormalizePath now does too (see LspClient.cpp's

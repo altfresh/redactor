@@ -306,9 +306,9 @@ changed from the defaults. The Settings and Keybindings views save there.
 | Feature | Location |
 |---------|----------|
 | CMake build, unity (`_amalgam.cpp`) compilation units | `CMakeLists.txt` |
-| ~160 registered unit tests, including property-based fuzzing and a headless runner | `tests/` |
+| ~480 registered unit tests, each in its own process and temp/home dirs, including property-based fuzzing and a headless runner | `tests/` |
+| Local line/branch coverage report of `unit_tests` (gcovr) | `misc/coverage.sh` |
 | CI on Linux: build, tests under ASan/UBSan, GUI smoke test under xvfb, coverage report, benchmarks | `.github/workflows/tests.yml`, `.github/workflows/build.yml` |
-| Visual screenshot test | `.github/workflows/visual-test.yml` |
 | macOS and Windows build and test (manual trigger only) | `.github/workflows/platforms.yml` |
 | Linux dependency script | `misc/get_deps.sh` |
 

@@ -466,9 +466,12 @@ void test_symlinks_in_fs_and_file_tree()
   assert(child->path.filename().string() == "nested.txt");
   assert(!child->is_directory);
 
-  // Test cycle avoidance: cycle_to_root points to dir (its ancestor)
+  // Test cycle avoidance: cycle_to_root points to dir (its ancestor).
+  // Populating sym_dir above may have reallocated tree.nodes, so look the
+  // node up again rather than reuse the pointer from the scan.
   assert(cycle_node != nullptr);
   assert(cycle_id != 0);
+  cycle_node = tree.GetNode(cycle_id);
   assert(!cycle_node->children_populated);
   tree.PopulateChildren(cycle_id);
   cycle_node = tree.GetNode(cycle_id);
@@ -476,6 +479,7 @@ void test_symlinks_in_fs_and_file_tree()
   assert(cycle_node->first_child == 0);
 
   // Test Refresh preserves open populated state
+  sym_dir_node = tree.GetNode(sym_dir_id);
   sym_dir_node->is_open = true;
   tree.Refresh();
   sym_dir_node = nullptr;
@@ -499,10 +503,7 @@ REGISTER_TEST(test_symlinks_in_fs_and_file_tree);
 void test_file_watcher()
 {
   FileWatcher watcher;
-  if (!watcher.Available()) {
-    printf("  (skipping: no file watcher on this platform)\n");
-    return;
-  }
+  if (!watcher.Available()) TestSkip("no file watcher on this platform");
 
   auto poll_event = [&](U64 t, int timeout_ms = 500) -> bool {
     auto start = std::chrono::steady_clock::now();

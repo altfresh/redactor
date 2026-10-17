@@ -3,6 +3,7 @@
 #include "FileTree.cpp"
 #include "Config.cpp"
 #include "RedactorApp.cpp"
+#include "RedactorApp_Loop.cpp"
 #include "RedactorWindow.cpp"
 #include "RedactorWindow_Tabs.cpp"
 #include "RedactorWindow_FilePicker.cpp"

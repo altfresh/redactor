@@ -41,22 +41,6 @@ int GetCharWidth(ResourcePack &res, std::string_view font_id, U32 chr)
   return advance;
 }
 
-Vector2f GetTextSize(ResourcePack &res, std::string_view font_id, std::string_view text)
-{
-  TTF_Font *font = res.GetFont(font_id);
-  if (!font) {
-    return {(float)(text.size() * 8), 16.0f};
-  }
-
-  if (text.size() == 0) {
-    return {0, TTF_GetFontSize(font)};
-  }
-
-  int w;
-  TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
-  return {(float)w, TTF_GetFontSize(font)};
-}
-
 #include "TextEngine/FoldDetector.hpp"
 #include <set>
 

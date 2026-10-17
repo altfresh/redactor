@@ -347,8 +347,9 @@ else()
   target_compile_definitions(sqlite3 PRIVATE SQLITE_ENABLE_FTS5)
 endif()
 
-set(SOURCES
-  src/Boot/Boot_Redactor.cpp
+# Everything but the entry point, one unity file per module: the app and
+# unit_tests both build exactly these, so the tests link what ships.
+set(REDACTOR_CORE_SOURCES
   src/Gfx/_amalgam.cpp
   src/Ext/_amalgam.cpp
   src/Redactor/_amalgam.cpp
@@ -362,6 +363,7 @@ set(SOURCES
   src/Acp/_amalgam.cpp
   src/Terminal/_amalgam.cpp
 )
+set(SOURCES src/Boot/Boot_Redactor.cpp ${REDACTOR_CORE_SOURCES})
 
 if(EMSCRIPTEN)
   set(CMAKE_EXECUTABLE_SUFFIX ".html")
@@ -476,6 +478,7 @@ endif()
 
 add_executable(unit_tests
   tests/main_test.cpp
+  tests/test_runner.cpp
   tests/test_buffer.cpp
   tests/test_editor.cpp
   tests/test_csv.cpp
@@ -511,7 +514,6 @@ add_executable(unit_tests
   tests/test_declarative_ui.cpp
   tests/test_vim_engine.cpp
   tests/test_vim_keys.cpp
-  tests/test_window_close.cpp
   tests/test_review_hunks.cpp
   tests/test_merge_align.cpp
   tests/test_acp_client.cpp
@@ -525,110 +527,9 @@ add_executable(unit_tests
   tests/test_fonts.cpp
   tests/test_lsp_service.cpp
   tests/test_disk_sync.cpp
-  src/Basics/StrBuf.cpp
-  src/Basics/ScratchArena.cpp
-  src/Basics/FS.cpp
-  src/Basics/Paths.cpp
-  src/Basics/Base64.cpp
-  src/Basics/CmdBuf.cpp
-  src/Basics/MsgQue.cpp
-  src/Basics/AsyncJobPool.cpp
-  src/Basics/StringSearch.cpp
-  src/Basics/FileWatcher.cpp
-  src/UI/DeclarativeUi.cpp
-  src/DAP/DapClient.cpp
-  src/DAP/DapService.cpp
-  src/Doctor/Doctor.cpp
-  src/Ext/HighlightScopes.cpp
-  src/Ext/Treesitter.cpp
-  src/Ext/Extension.cpp
-  src/Ext/ExtensionRegistry.cpp
-  src/Ext/TreeSitterExtension.cpp
-  src/Ext/UmkaExtension.cpp
-  src/Ext/WasmRunner.cpp
-  src/Ext/UmkaRunner.cpp
-  src/Ext/UmkaHostApi.cpp
-  src/Ext/GithubHost.cpp
-  src/Ext/GitHost.cpp
-  src/Ext/SqlExtension.cpp
-  src/Ext/LuaRunner.cpp
-  src/Ext/LuaHostApi.cpp
-  src/Gfx/Graphics.cpp
-  src/Gfx/ResourcePack.cpp
-  src/Gfx/FontFallback.cpp
-  src/Gfx/SystemFonts.cpp
-  src/Gfx/ScreenCache.cpp
-  src/Redactor/Config.cpp
-  src/Redactor/FileTree.cpp
-  src/Redactor/GitService.cpp
-  src/Redactor/PrService.cpp
-  src/Redactor/PrConfirm.cpp
-  src/Redactor/Popup.cpp
-  src/Redactor/Button.cpp
-  src/Redactor/CommandRegistry.cpp
-  src/Redactor/Keymap.cpp
-  src/Redactor/DockTree.cpp
-  src/Redactor/SessionStorage.cpp
-  src/Redactor/ContextRetriever.cpp
-  src/Redactor/RemoteClient.cpp
-  src/Redactor/RemoteVfs.cpp
-  src/Terminal/TermColor.cpp
-  src/Terminal/TerminalKey.cpp
-  src/Terminal/TerminalUI.cpp
-  src/Terminal/VtWindow.cpp
-  src/Terminal/Teletype.cpp
-  src/TextEngine/Buffer.cpp
-  src/TextEngine/Diff.cpp
-  src/TextEngine/DiffVis.cpp
-  src/TextEngine/DocDetect.cpp
-  src/TextEngine/Segmenter.cpp
-  src/TextEngine/TextEngine.cpp
-  src/TextEngine/Tabs.cpp
-  src/TextEngine/Minimap.cpp
-  src/TextEngine/TextLayout.cpp
-  src/TextEngine/TableView.cpp
-  src/TextEngine/MarkdownPreview.cpp
-  src/TextEngine/ImageView.cpp
-  src/TextEngine/MdCodeHighlight.cpp
-  src/TextEngine/Csv.cpp
-  src/TextEngine/CsvIndex.cpp
-  src/TextEngine/CsvEdits.cpp
-  src/TextEngine/Editor.cpp
-  src/TextEngine/DiskSync.cpp
-  src/TextEngine/FoldDetector.cpp
-  src/TextEngine/MdTableParser.cpp
-  src/TextEngine/MergeConflict.cpp
-  src/TextEngine/ReviewHunks.cpp
-  src/TextEngine/MergeAlign.cpp
-  src/TextEngine/MergeView.cpp
-  src/TextEngine/TxtActionLog.cpp
-  src/TextEngine/VimEngine.cpp
-  src/Structures/StringTable.cpp
-  src/UI/TextInput.cpp
-  src/UI/Theme.cpp
-  src/UI/TextArea.cpp
-  src/UI/Focus.cpp
-  src/UI/Scrollbar.cpp
-  src/UI/Builder.cpp
-  src/UI/Layout.cpp
-  src/UI/Markdown.cpp
-  src/LSP/ErrCtx.cpp
-  src/LSP/JsonWriter.cpp
-  src/LSP/JsonReader.cpp
-  src/LSP/JsonRpc.cpp
-  src/LSP/LspClient.cpp
-  src/LSP/LspService.cpp
-  src/LSP/RemoteLspBridge.cpp
-  src/Acp/AcpClient.cpp
-  src/Acp/UsageHistory.cpp
-  src/Acp/ClaudeCodeConfig.cpp
-  src/Redactor/CrashRecovery.cpp
-  src/Redactor/EditorController.cpp
-  src/Redactor/SearchView.cpp
-  src/Redactor/ClaudeBridge.cpp
-  src/Redactor/RedactorServer.cpp
-  src/Redactor/LlmService.cpp
-  src/Redactor/EmbeddingEngine.cpp
+  tests/test_app_window.cpp
+  tests/test_layering.cpp
+  ${REDACTOR_CORE_SOURCES}
 )
 target_include_directories(unit_tests PRIVATE src)
 target_include_directories(unit_tests SYSTEM PRIVATE
@@ -672,10 +573,12 @@ else()
   target_link_libraries(unit_tests PRIVATE ${COMMON_LIBRARIES} m)
 endif()
 
+# From the source root: some tests read extensions/ and assets/ relative to it
+# (and skip when they can't).
 add_custom_target(run_tests
   COMMAND $<TARGET_FILE:unit_tests>
   DEPENDS unit_tests
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Running unit tests"
 )
 

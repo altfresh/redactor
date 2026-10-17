@@ -343,8 +343,7 @@ void test_dap_session_with_gdb()
 {
   if (std::system("gdb -i dap --version > /dev/null 2>&1") != 0 ||
       std::system("cc --version > /dev/null 2>&1") != 0) {
-    printf("  (skipped: gdb with DAP or a C compiler not installed)\n");
-    return;
+    TestSkip("gdb with DAP or a C compiler not installed");
   }
   namespace fs = std::filesystem;
   fs::path dir = fs::temp_directory_path() / "redactor dap gdb";

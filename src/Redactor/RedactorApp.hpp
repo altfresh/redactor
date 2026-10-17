@@ -19,6 +19,8 @@
 #include "Redactor/RemoteVfs.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/SystemFonts.hpp"
+#include "SDL3/SDL_events.h"
+#include "SDL3/SDL_init.h"
 #include "SDL3/SDL_video.h"
 #include <span>
 #include <vector>
@@ -110,6 +112,15 @@ struct RedactorApp
   // Constructor
   RedactorApp(std::span<char*> args);
   ~RedactorApp();
+
+  // The main loop, shared by Boot's SDL callbacks and the tests that drive a
+  // real app (RedactorApp_Loop.cpp).
+  // Routes an event to the window it's for.
+  auto HandleEvent(SDL_Event &event) -> SDL_AppResult;
+  // One frame: reloads changed plugins, looks at open files on disk, carries
+  // out the editors' requests, draws every window, then drops the closed
+  // ones. SDL_APP_SUCCESS once quit was asked for or no window is left.
+  auto Iterate() -> SDL_AppResult;
 
   // Window management methods
   RedactorWindow* CreateWindow(const char* title, int w, int h);

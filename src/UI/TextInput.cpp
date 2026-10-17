@@ -1,5 +1,5 @@
 #include "TextInput.hpp"
-#include "TextEngine/TextEngine.hpp"
+#include "Gfx/ResourcePack.hpp"
 #include "Basics/Clipboard.hpp"
 #include <cstring>
 #include <algorithm>

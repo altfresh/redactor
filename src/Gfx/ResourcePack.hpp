@@ -133,3 +133,6 @@ struct ResLoader
 
   void Load(SDL_Renderer *renderer);
 };
+
+// How big `text` is in the font `font_id`: its width, and the font's size.
+Vector2f GetTextSize(ResourcePack &resources, std::string_view font_id, std::string_view text);

@@ -360,10 +360,10 @@ void test_pr_stack_extension_in_both_modes()
 {
   auto script = FS::ReadRawFileString("extensions/pr-stack/main.um");
   auto toml = FS::ReadRawFileString("extensions/pr-stack/plugin.toml");
-  if (!script || !toml) return; // not run from the repository root
+  if (!script || !toml) TestSkip("not run from the repository root");
   auto manifest = ExtHost::ParseManifest(*toml);
   assert(manifest);
-  if (manifest->permissions != std::vector<std::string>{"github"}) return; // not the version that reads GitHub
+  if (manifest->permissions != std::vector<std::string>{"github"}) TestSkip("pr-stack doesn't read GitHub in this version");
 
   // with GitHub: the plan arrives after the user agrees
   GhFixture fx;
@@ -501,7 +501,7 @@ void test_github_issues_extension()
 {
   auto script = FS::ReadRawFileString("extensions/github-issues/main.um");
   auto toml = FS::ReadRawFileString("extensions/github-issues/plugin.toml");
-  if (!script || !toml) return; // not run from the repository root
+  if (!script || !toml) TestSkip("not run from the repository root");
   auto manifest = ExtHost::ParseManifest(*toml);
   assert(manifest);
   assert(manifest->permissions == std::vector<std::string>{"github"});

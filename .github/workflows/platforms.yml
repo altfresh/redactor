@@ -1,6 +1,6 @@
 name: macOS and Windows
 
-# The Linux workflows (build.yml, tests.yml, visual-test.yml) cover Linux;
+# The Linux workflows (build.yml, tests.yml) cover Linux;
 # this builds and tests the other two desktop platforms the README claims
 # to support, so platform-specific code (Teletype_Win32, the _WIN32 branches,
 # the macOS paths) can't rot unnoticed.

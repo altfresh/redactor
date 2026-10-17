@@ -459,8 +459,13 @@ RedactorApp::~RedactorApp()
   // Destroy them first while those are still alive.
   this->editor_controller.editors.clear();
 
-  // Now destroy windows (frees ResourcePacks, renderers, etc.)
-  this->windows.clear();
+  // Now destroy windows (frees ResourcePacks, renderers, etc.), each taken out
+  // of the list first: a window's destructor looks through app->windows, and
+  // clear() would leave the ones it already freed in there.
+  while (!this->windows.empty()) {
+    Box<RedactorWindow> closing = std::move(this->windows.back());
+    this->windows.pop_back();
+  }
 
   // Clean up LSP service (safe — no editors reference it anymore)
   this->lsp_service = Box<LspService>();

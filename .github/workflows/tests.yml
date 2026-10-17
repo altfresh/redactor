@@ -32,7 +32,7 @@ jobs:
 
       - name: Run Unit Tests
         run: |
-          ./build/Debug/unit_tests
+          ./build/Debug/unit_tests -j
 
       - name: Run Performance Benchmarks
         run: |
@@ -54,7 +54,7 @@ jobs:
 
       - name: Run tests for coverage
         run: |
-          ./build/Debug/unit_tests
+          ./build/Debug/unit_tests -j
 
       - name: Generate coverage report
         run: |

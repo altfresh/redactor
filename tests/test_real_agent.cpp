@@ -147,10 +147,10 @@ auto _ReadFile(const std::string &path) -> std::string
 
 void test_real_agent_contract()
 {
-  if (_RealEnv("REDACTOR_REAL_AGENT") != "1") {
-    std::cout << "[ SKIP ] real agent contract test (set REDACTOR_REAL_AGENT=1, run tests/real_agent.sh)\n";
-    return;
-  }
+  if (_RealEnv("REDACTOR_REAL_AGENT") != "1") TestSkip("set REDACTOR_REAL_AGENT=1, run tests/real_agent.sh");
+  // The runner points HOME at a scratch dir; the agent needs the real login.
+  std::string real_home = _RealEnv("REDACTOR_TEST_REAL_HOME");
+  if (!real_home.empty()) setenv("HOME", real_home.c_str(), 1);
   // Safety: never let npx touch the user's shared cache (a test once
   // half-upgraded it). tests/real_agent.sh points it at the build dir.
   std::string npm_cache = _RealEnv("npm_config_cache");
