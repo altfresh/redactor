@@ -41,7 +41,14 @@ void EditorController::SetExtensionRegistry(ExtensionRegistry &registry)
 void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::string_view path)
 {
   if (path.empty()) {
-    editors.push_back(Box<Editor>::Make(lsp, hl, *res, *ext_registry));
+    auto editor = Box<Editor>::Make(lsp, hl, *res, *ext_registry);
+    editor->on_document_changed = [](const std::string &p) {
+      UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE, p);
+    };
+    editor->on_document_saved = [](const std::string &p) {
+      UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_SAVE, p);
+    };
+    editors.push_back(std::move(editor));
   } else {
     // Already open, maybe under another spelling (a symlink, ".."): two
     // tabs on one file would each save over the other's changes.
@@ -69,10 +76,18 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
           }
         }
       }
+      editor->on_document_changed = [](const std::string &p) {
+        UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE, p);
+      };
+      editor->on_document_saved = [](const std::string &p) {
+        UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_SAVE, p);
+      };
       editor->SetPluginDiagnostics(UmkaHostApi::GetDiagnostics(std::string(path)));
       editor->SetPluginDecorations(UmkaHostApi::GetDecorations(std::string(path)));
       editor->Focus();
+      std::string path_str = std::string(path);
       editors.push_back(std::move(editor));
+      UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_OPEN, path_str);
     } catch(const BinaryFileError &) {
       _EcOpenExternally(path);
     } catch(const std::exception &e) {

@@ -4318,4 +4318,230 @@ void test_lua_decorations_module()
 }
 REGISTER_TEST(test_lua_decorations_module);
 
+void test_umka_events_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = "test_umka_events";
+
+  std::string script = R"(
+import (
+  "events.um"
+  "report.um"
+)
+
+fn onDidOpenTextDocument*(path: str) {
+  report::reportStr("open:" + path)
+}
+
+fn onDidChangeTextDocument*(path: str) {
+  report::reportStr("change:" + path)
+}
+
+fn onDidSaveTextDocument*(path: str) {
+  report::reportStr("save:" + path)
+}
+
+fn onDidChangeActiveEditor*(path: str) {
+  report::reportStr("active:" + path)
+}
+
+fn runEventsTest*() {
+  report::reportBool(events::permitted())
+  ev := events::getLastEvent()
+  report::reportInt(ev.kind)
+  report::reportStr(ev.path)
+  report::reportInt(events::getLastKind())
+  report::reportStr(events::getLastPath())
+}
+)";
+
+  assert(runner->Init("main.um", script));
+  assert(UmkaHostApi::RegisterEventsModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  UmkaHostApi::RegisterUmkaRunner("test_umka_events", runner);
+  UmkaHostApi::SetActiveRunner(runner);
+
+  UmkaHostApi::ClearLastDocumentEvent();
+  assert(UmkaHostApi::GetLastDocumentEvent().path.empty());
+
+  g_test_log.clear();
+  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_OPEN, "doc1.txt");
+  assert(g_test_log.size() == 1);
+  assert(g_test_log[0] == "open:doc1.txt");
+
+  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE, "doc1.txt");
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[1] == "change:doc1.txt");
+
+  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_SAVE, "doc1.txt");
+  assert(g_test_log.size() == 3);
+  assert(g_test_log[2] == "save:doc1.txt");
+
+  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE, "doc2.txt");
+  assert(g_test_log.size() == 4);
+  assert(g_test_log[3] == "active:doc2.txt");
+
+  g_test_log.clear();
+  assert(runner->CallEntry("runEventsTest"));
+  assert(g_test_log.size() == 5);
+  assert(g_test_log[0] == "true");
+  assert(g_test_log[1] == "4"); // DidChangeActive
+  assert(g_test_log[2] == "doc2.txt");
+  assert(g_test_log[3] == "4");
+  assert(g_test_log[4] == "doc2.txt");
+
+  // Test ExtHost::DispatchDocumentEvent
+  ExtHost host;
+  g_test_log.clear();
+  host.DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_OPEN, "doc3.txt");
+  assert(g_test_log.size() == 1);
+  assert(g_test_log[0] == "open:doc3.txt");
+
+  UmkaHostApi::RegisterUmkaRunner("test_umka_events", {});
+  UmkaHostApi::ClearLastDocumentEvent();
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_umka_events_module);
+
+void test_lua_events_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "test_lua_events";
+  assert(runner->Init("events_test.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+  UmkaHostApi::RegisterLuaRunner("test_lua_events", runner);
+
+  std::string script = R"lua(
+    local events = require("redactor.events")
+    local ev2 = require("events")
+
+    log_entries = {}
+
+    function runSetup()
+      assert(events.permitted() == true)
+      assert(ev2.permitted() == true)
+
+      -- Register listener callbacks
+      events.onDidOpen(function(path)
+        table.insert(log_entries, "cb_open:" .. path)
+      end)
+
+      events.onDidChange(function(path)
+        table.insert(log_entries, "cb_change:" .. path)
+      end)
+
+      ev2.onDidSave(function(path)
+        table.insert(log_entries, "cb_save:" .. path)
+      end)
+
+      ev2.onDidChangeActiveEditor(function(path)
+        table.insert(log_entries, "cb_active:" .. path)
+      end)
+
+      return true
+    end
+
+    -- Exported global callbacks
+    function onDidOpenTextDocument(path)
+      table.insert(log_entries, "fn_open:" .. path)
+    end
+
+    function onDidChangeTextDocument(path)
+      table.insert(log_entries, "fn_change:" .. path)
+    end
+
+    function onDidSaveTextDocument(path)
+      table.insert(log_entries, "fn_save:" .. path)
+    end
+
+    function onDidChangeActiveEditor(path)
+      table.insert(log_entries, "fn_active:" .. path)
+    end
+
+    function getLogCount()
+      return #log_entries
+    end
+
+    function getLogItem(idx)
+      return log_entries[idx]
+    end
+
+    function testQuery()
+      local ev = events.getLastEvent()
+      assert(ev ~= nil)
+      assert(ev.kind_id == 4)
+      assert(ev.kind == "did_change_active")
+      assert(ev.path == "second.lua")
+      assert(events.getLastPath() == "second.lua")
+      assert(events.getLastKind() == 4)
+      assert(events.get_last_path() == "second.lua")
+      assert(events.get_last_kind() == 4)
+      local ev_snake = events.get_last_event()
+      assert(ev_snake.path == "second.lua")
+      return true
+    end
+  )lua";
+
+  assert(runner->LoadScript("events_test.lua", script));
+  assert(runner->CallEntry("runSetup"));
+
+  UmkaHostApi::ClearLastDocumentEvent();
+
+  // Dispatch DID_OPEN: cb_open and fn_open should trigger
+  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_OPEN, "first.lua");
+
+  lua_getglobal(runner->L, "getLogCount");
+  assert(lua_pcall(runner->L, 0, 1, 0) == LUA_OK);
+  int count = (int)lua_tointeger(runner->L, -1);
+  lua_pop(runner->L, 1);
+  assert(count == 2);
+
+  lua_getglobal(runner->L, "getLogItem");
+  lua_pushinteger(runner->L, 1);
+  assert(lua_pcall(runner->L, 1, 1, 0) == LUA_OK);
+  std::string item1 = lua_tostring(runner->L, -1);
+  lua_pop(runner->L, 1);
+  assert(item1 == "cb_open:first.lua");
+
+  lua_getglobal(runner->L, "getLogItem");
+  lua_pushinteger(runner->L, 2);
+  assert(lua_pcall(runner->L, 1, 1, 0) == LUA_OK);
+  std::string item2 = lua_tostring(runner->L, -1);
+  lua_pop(runner->L, 1);
+  assert(item2 == "fn_open:first.lua");
+
+  // Dispatch DID_CHANGE, DID_SAVE, DID_CHANGE_ACTIVE
+  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE, "first.lua");
+  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_SAVE, "first.lua");
+  UmkaHostApi::DispatchDocumentEvent(UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE, "second.lua");
+
+  // Total items: 2 + 2 + 2 + 2 = 8
+  lua_getglobal(runner->L, "getLogCount");
+  assert(lua_pcall(runner->L, 0, 1, 0) == LUA_OK);
+  count = (int)lua_tointeger(runner->L, -1);
+  lua_pop(runner->L, 1);
+  assert(count == 8);
+
+  // Test queries from Lua
+  assert(runner->CallEntry("testQuery"));
+
+  UmkaHostApi::RegisterLuaRunner("test_lua_events", {});
+  UmkaHostApi::ClearLastDocumentEvent();
+  LuaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_events_module);
+
+
 

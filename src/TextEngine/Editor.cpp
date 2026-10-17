@@ -401,6 +401,10 @@ auto _EdInvalidateSrc(Editor &editor) -> void
   }
   editor.folded_lines = std::move(valid_folded);
 
+  if (editor.on_document_changed && editor.file_target.is_file && !editor.file_target.filename.empty()) {
+    editor.on_document_changed(editor.file_target.filename);
+  }
+
   // A review's buffer is Claude's proposal, not a merge result: markers in it
   // are just text.
   editor.conflict_blocks = editor.review ? std::vector<ConflictBlock>{} : DetectConflictBlocks(editor.buffer);
@@ -1053,6 +1057,9 @@ bool Editor::Save()
     if (this->extension && this->ext_state) {
       auto doc = _EdMakeDocInfo(*this);
       this->extension->OnBufferSave(*this->ext_state, doc);
+    }
+    if (this->on_document_saved && this->file_target.is_file && !this->file_target.filename.empty()) {
+      this->on_document_saved(this->file_target.filename);
     }
     return true;
   }

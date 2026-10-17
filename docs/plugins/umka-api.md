@@ -852,6 +852,72 @@ fn annotate*() {
 
 ---
 
+## 5j. Host API: `events.um`
+
+The `events.um` module and document lifecycle dispatch hooks allow plugins to react to editor events such as opening documents, editing buffer contents, saving files, and switching between active editor tabs.
+
+### Event Handlers
+
+Plugins can export any of the following top-level functions in their `main.um`:
+
+- `fn onDidOpenTextDocument*(path: str)` (or `fn onDidOpen*(path: str)`)
+  Called immediately when a text document is opened in an editor tab.
+- `fn onDidChangeTextDocument*(path: str)` (or `fn onDidChange*(path: str)`)
+  Called whenever a document's content is modified in the buffer.
+- `fn onDidSaveTextDocument*(path: str)` (or `fn onDidSave*(path: str)`)
+  Called after a document has been successfully saved to disk.
+- `fn onDidChangeActiveEditor*(path: str)` (or `fn onDidChangeActive*(path: str)`)
+  Called when the active/focused editor tab changes to a different file.
+
+> [!NOTE]
+> Event handlers are guarded against recursive re-entrancy. Modifying buffer contents inside `onDidChangeTextDocument` will not trigger a nested change event dispatch.
+
+### Types
+
+```umka
+type DocumentEventKind* = enum {
+  DidOpen = 1;
+  DidChange = 2;
+  DidSave = 3;
+  DidChangeActive = 4;
+}
+
+type DocumentEvent* = struct {
+  kind: int
+  path: str
+}
+```
+
+### Functions
+
+- `fn permitted*(): bool`
+  Returns `true` if event inspection is permitted (no special manifest permission required).
+- `fn getLastPath*(): str`
+  Returns the file path associated with the most recent document event.
+- `fn getLastKind*(): int`
+  Returns the numeric kind id of the most recent document event (1 to 4).
+- `fn getLastEvent*(): DocumentEvent`
+  Returns a `DocumentEvent` struct containing `kind` and `path` of the last document event.
+
+### Example
+
+```umka
+import (
+  "events.um"
+  "commands.um"
+)
+
+fn onDidSaveTextDocument*(path: str) {
+  commands::notifyInfo("Auto-Linter", "Saved file: " + path)
+}
+
+fn onDidChangeActiveEditor*(path: str) {
+  // Update plugin status or state for the new active document
+}
+```
+
+---
+
 ## 6. Complete Example: Word Count Plugin
 
 `extensions/word-count/plugin.toml`:

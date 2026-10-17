@@ -2168,6 +2168,53 @@ bool RegisterDecorationsModule(UmkaRunner &runner)
   return ok;
 }
 
+void Umka_EventsPermitted(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = 1;
+}
+
+void Umka_EventsGetLastPath(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::string p = UmkaHostApi::GetLastDocumentEvent().path;
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, p.c_str());
+}
+
+void Umka_EventsGetLastKind(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  int k = (int)UmkaHostApi::GetLastDocumentEvent().kind;
+  umkaGetResult(params, result)->intVal = k;
+}
+
+bool RegisterEventsModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("events.um",
+    "type DocumentEventKind* = enum {\n"
+    "  DidOpen = 1;\n"
+    "  DidChange = 2;\n"
+    "  DidSave = 3;\n"
+    "  DidChangeActive = 4;\n"
+    "}\n\n"
+    "type DocumentEvent* = struct {\n"
+    "  kind: int\n"
+    "  path: str\n"
+    "}\n\n"
+    "fn __events_permitted(): bool\n"
+    "fn __events_getLastPath(): str\n"
+    "fn __events_getLastKind(): int\n\n"
+    "fn permitted*(): bool { return __events_permitted() }\n"
+    "fn getLastPath*(): str { return __events_getLastPath() }\n"
+    "fn getLastKind*(): int { return __events_getLastKind() }\n"
+    "fn getLastEvent*(): DocumentEvent {\n"
+    "  return DocumentEvent{kind: getLastKind(), path: getLastPath()}\n"
+    "}\n");
+
+  ok = runner.AddFunc("__events_permitted", &Umka_EventsPermitted) && ok;
+  ok = runner.AddFunc("__events_getLastPath", &Umka_EventsGetLastPath) && ok;
+  ok = runner.AddFunc("__events_getLastKind", &Umka_EventsGetLastKind) && ok;
+  return ok;
+}
+
 bool RegisterAllHostModules(UmkaRunner &runner)
 {
   return RegisterCommandsModule(runner) &&
@@ -2182,7 +2229,8 @@ bool RegisterAllHostModules(UmkaRunner &runner)
          RegisterWorkspaceModule(runner) &&
          RegisterWindowModule(runner) &&
          RegisterDiagnosticsModule(runner) &&
-         RegisterDecorationsModule(runner);
+         RegisterDecorationsModule(runner) &&
+         RegisterEventsModule(runner);
 }
 
 void SetActiveWindow(RedactorWindow *window,
@@ -2616,6 +2664,94 @@ std::vector<Decoration> GetDecorations(const std::string &file_path, const std::
 void SetDecorationsChangedFn(std::function<void(const std::string &file_path)> fn)
 {
   g_decorations_changed_fn = std::move(fn);
+}
+
+static UmkaHostApi::DocumentEvent g_last_document_event;
+
+DocumentEvent GetLastDocumentEvent()
+{
+  return g_last_document_event;
+}
+
+void ClearLastDocumentEvent()
+{
+  g_last_document_event = {};
+}
+
+void DispatchDocumentEvent(DocumentEventKind kind, const std::string &path)
+{
+  thread_local bool s_in_dispatch_event = false;
+  if (s_in_dispatch_event) return;
+  s_in_dispatch_event = true;
+
+  g_last_document_event = {kind, path};
+
+  const char *umka_fn1 = nullptr;
+  const char *umka_fn2 = nullptr;
+  switch (kind) {
+    case DocumentEventKind::DID_OPEN:
+      umka_fn1 = "onDidOpenTextDocument";
+      umka_fn2 = "onDidOpen";
+      break;
+    case DocumentEventKind::DID_CHANGE:
+      umka_fn1 = "onDidChangeTextDocument";
+      umka_fn2 = "onDidChange";
+      break;
+    case DocumentEventKind::DID_SAVE:
+      umka_fn1 = "onDidSaveTextDocument";
+      umka_fn2 = "onDidSave";
+      break;
+    case DocumentEventKind::DID_CHANGE_ACTIVE:
+      umka_fn1 = "onDidChangeActiveEditor";
+      umka_fn2 = "onDidChangeActive";
+      break;
+  }
+
+  // 1. Umka runners
+  // Check active runner first
+  auto active_umka = g_call.active_runner.Lock();
+  if (active_umka) {
+    if (active_umka->HasEntry(umka_fn1)) {
+      active_umka->CallEntryWithStrArgs(umka_fn1, {path});
+    } else if (active_umka->HasEntry(umka_fn2)) {
+      active_umka->CallEntryWithStrArgs(umka_fn2, {path});
+    }
+  }
+
+  for (const auto &[name, weak_r] : g_plugin_umka_runners) {
+    if (auto r = weak_r.Lock()) {
+      if (r.get() == active_umka.get()) continue;
+      if (r->HasEntry(umka_fn1)) {
+        WeakRef<UmkaRunner> prev = g_call.active_runner;
+        SetActiveRunner(r);
+        r->CallEntryWithStrArgs(umka_fn1, {path});
+        SetActiveRunner(prev);
+      } else if (r->HasEntry(umka_fn2)) {
+        WeakRef<UmkaRunner> prev = g_call.active_runner;
+        SetActiveRunner(r);
+        r->CallEntryWithStrArgs(umka_fn2, {path});
+        SetActiveRunner(prev);
+      }
+    }
+  }
+
+  // 2. Lua runners
+  auto active_lua = LuaHostApi::GetActiveRunner().Lock();
+  if (active_lua) {
+    active_lua->CallDocumentEvent((int)kind, path);
+  }
+
+  for (const auto &[name, weak_r] : g_plugin_lua_runners) {
+    if (auto r = weak_r.Lock()) {
+      if (r.get() == active_lua.get()) continue;
+      WeakRef<LuaRunner> prev = LuaHostApi::GetActiveRunner();
+      LuaHostApi::SetActiveRunner(r);
+      r->CallDocumentEvent((int)kind, path);
+      LuaHostApi::SetActiveRunner(prev);
+    }
+  }
+
+  s_in_dispatch_event = false;
 }
 
 int PushWidget(DeclarativeWidget widget) {

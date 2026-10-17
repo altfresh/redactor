@@ -44,6 +44,12 @@ struct LuaRunner {
   bool CallGitResult(const std::string &kind, int req_id, const std::string &payload);
   bool CallGithubResult(const std::string &kind, int req_id, const std::string &payload);
   bool CallTaskResult(int task_id, int exit_code, const std::string &output, int lua_cb_ref = -1);
+  struct EventCallbackRef {
+    int kind = 0;
+    int lua_ref = -1;
+  };
+  std::vector<EventCallbackRef> event_callbacks;
+  bool CallDocumentEvent(int kind, const std::string &path);
   void ClearGlobal(const std::string &name);
   // True when the script exports a function of that name (no call made).
   bool HasEntry(const std::string &fn_name) const;

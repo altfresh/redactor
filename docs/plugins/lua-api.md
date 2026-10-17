@@ -814,7 +814,6 @@ function M.highlightLine(file, line)
   decorations.setGutterIcon(file, "coverage", line, "✓", "#28a745")
   decorations.setEolText(file, "coverage", line, " 100% covered", "#6a737d")
 end
-
 function M.clear(file)
   decorations.clear(file, "coverage")
 end
@@ -824,7 +823,67 @@ return M
 
 ---
 
-## 16. Complete Example
+## 16. `redactor.events` API
+
+The `redactor.events` module enables plugins to listen and react to document lifecycle events: opening documents, modifying buffer text, saving files, and changing the active editor.
+
+```lua
+local events = require("redactor.events") -- or require("events")
+```
+
+### Event Handlers & Registration
+
+Plugins can either register listeners programmatically via `events.onDid*` or define top-level functions in their module.
+
+#### Programmatic Listeners
+
+| Function | Synonyms | Description |
+| :--- | :--- | :--- |
+| `events.onDidOpen(callback)` | `onDidOpenTextDocument`, `on_did_open`, `on_did_open_text_document` | Registers a callback `function(path)` invoked when a document is opened. |
+| `events.onDidChange(callback)` | `onDidChangeTextDocument`, `on_did_change`, `on_did_change_text_document` | Registers a callback `function(path)` invoked when a document is modified. |
+| `events.onDidSave(callback)` | `onDidSaveTextDocument`, `on_did_save`, `on_did_save_text_document` | Registers a callback `function(path)` invoked when a document is saved to disk. |
+| `events.onDidChangeActiveEditor(callback)` | `onDidChangeActive`, `on_did_change_active_editor`, `on_did_change_active` | Registers a callback `function(path)` invoked when the active editor tab changes. |
+
+#### Exported Global Functions
+
+Alternatively, declare global or module-level entry functions with any of the standard names:
+- `function onDidOpenTextDocument(path)` / `function on_did_open_text_document(path)` / `function onDidOpen(path)`
+- `function onDidChangeTextDocument(path)` / `function on_did_change_text_document(path)` / `function onDidChange(path)`
+- `function onDidSaveTextDocument(path)` / `function on_did_save_text_document(path)` / `function onDidSave(path)`
+- `function onDidChangeActiveEditor(path)` / `function on_did_change_active_editor(path)` / `function onDidChangeActive(path)`
+
+### Query Functions
+
+| Function | Synonyms | Description |
+| :--- | :--- | :--- |
+| `events.permitted()` | - | Always returns `true`. |
+| `events.getLastEvent()` | `events.get_last_event` | Returns a table `{ kind = "did_open", kind_id = 1, path = "..." }` for the last dispatched event, or `nil` if none. |
+| `events.getLastPath()` | `events.get_last_path` | Returns the path string of the last dispatched event. |
+| `events.getLastKind()` | `events.get_last_kind` | Returns the numeric kind id (1: open, 2: change, 3: save, 4: active) of the last dispatched event. |
+
+### Example
+
+```lua
+local events = require("redactor.events")
+local commands = require("redactor.commands")
+
+local M = {}
+
+-- Programmatic listener registration
+events.onDidSave(function(path)
+  commands.notifyInfo("Auto-Check", "Document saved: " .. path)
+end)
+
+events.onDidChangeActiveEditor(function(path)
+  -- React to active tab changes
+end)
+
+return M
+```
+
+---
+
+## 17. Complete Example
 
 ```lua
 local git = require("redactor.git")

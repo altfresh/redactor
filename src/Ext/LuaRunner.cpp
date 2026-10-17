@@ -9,6 +9,12 @@ extern "C" {
 LuaRunner::~LuaRunner()
 {
   if (L) {
+    for (const auto &cb : event_callbacks) {
+      if (cb.lua_ref != -1) {
+        luaL_unref(L, LUA_REGISTRYINDEX, cb.lua_ref);
+      }
+    }
+    event_callbacks.clear();
     lua_close(L);
     L = nullptr;
   }
@@ -84,7 +90,8 @@ bool LuaRunner::RegisterHostModules()
          LuaHostApi::RegisterStorageModule(*this) &&
          LuaHostApi::RegisterConfigModule(*this) &&
          LuaHostApi::RegisterTasksModule(*this) &&
-         LuaHostApi::RegisterDecorationsModule(*this);
+         LuaHostApi::RegisterDecorationsModule(*this) &&
+         LuaHostApi::RegisterEventsModule(*this);
 }
 
 bool LuaRunner::LoadScript(const std::string &file_name, const std::string &source)
@@ -314,4 +321,65 @@ void LuaRunner::ClearGlobal(const std::string &name)
   if (!L) return;
   lua_pushnil(L);
   lua_setglobal(L, name.c_str());
+}
+
+bool LuaRunner::CallDocumentEvent(int kind, const std::string &path)
+{
+  if (!L) return false;
+  ArmDeadline();
+
+  // 1. Invoke registered listener callbacks from redactor.events
+  for (const auto &cb : event_callbacks) {
+    if (cb.kind == kind && cb.lua_ref != -1) {
+      lua_rawgeti(L, LUA_REGISTRYINDEX, cb.lua_ref);
+      if (lua_isfunction(L, -1)) {
+        lua_pushlstring(L, path.data(), path.size());
+        if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+          const char *err = lua_tostring(L, -1);
+          last_error = err ? err : "error in event listener";
+          lua_pop(L, 1);
+        }
+      } else {
+        lua_pop(L, 1);
+      }
+    }
+  }
+
+  // 2. Invoke exported functions
+  const char *fn_names[4] = {nullptr, nullptr, nullptr, nullptr};
+  switch (kind) {
+    case 1: // DID_OPEN
+      fn_names[0] = "onDidOpenTextDocument";
+      fn_names[1] = "on_did_open_text_document";
+      fn_names[2] = "onDidOpen";
+      fn_names[3] = "on_did_open";
+      break;
+    case 2: // DID_CHANGE
+      fn_names[0] = "onDidChangeTextDocument";
+      fn_names[1] = "on_did_change_text_document";
+      fn_names[2] = "onDidChange";
+      fn_names[3] = "on_did_change";
+      break;
+    case 3: // DID_SAVE
+      fn_names[0] = "onDidSaveTextDocument";
+      fn_names[1] = "on_did_save_text_document";
+      fn_names[2] = "onDidSave";
+      fn_names[3] = "on_did_save";
+      break;
+    case 4: // DID_CHANGE_ACTIVE
+      fn_names[0] = "onDidChangeActiveEditor";
+      fn_names[1] = "on_did_change_active_editor";
+      fn_names[2] = "onDidChangeActive";
+      fn_names[3] = "on_did_change_active";
+      break;
+  }
+
+  for (int i = 0; i < 4; ++i) {
+    if (fn_names[i] && HasEntry(fn_names[i])) {
+      CallEntryWithStrArgs(fn_names[i], {path});
+      break;
+    }
+  }
+
+  return true;
 }

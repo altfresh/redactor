@@ -275,6 +275,24 @@ bool ClearAllDecorations(const std::string &collection_id = "");
 std::vector<Decoration> GetDecorations(const std::string &file_path, const std::string &collection_id = "");
 void SetDecorationsChangedFn(std::function<void(const std::string &file_path)> fn);
 
+// "events.um": Document lifecycle events (didOpen, didChange, didSave, didChangeActive)
+enum class DocumentEventKind : uint8_t {
+  DID_OPEN = 1,
+  DID_CHANGE = 2,
+  DID_SAVE = 3,
+  DID_CHANGE_ACTIVE = 4
+};
+
+struct DocumentEvent {
+  DocumentEventKind kind = DocumentEventKind::DID_OPEN;
+  std::string path;
+};
+
+bool RegisterEventsModule(UmkaRunner &runner);
+void DispatchDocumentEvent(DocumentEventKind kind, const std::string &path);
+DocumentEvent GetLastDocumentEvent();
+void ClearLastDocumentEvent();
+
 // Sets the window ui::showModal/closeModal act on for the duration of
 // the current plugin command call, and how to actually display/dismiss
 // a modal there — both real operations, injected the same way

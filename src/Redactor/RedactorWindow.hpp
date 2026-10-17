@@ -65,6 +65,7 @@ struct RedactorWindow
   DockTree dock;
   SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
   std::string plugin_panel; // "<plugin>/<panel id>" when sidebar_view is PLUGIN_PANEL
+  std::string last_active_document_path;
   UiArena ui_arena; // Recycled linear arena for UI elements across frames (#112)
 
   // Per-window tab tracking relies entirely on DockTree::tabs now

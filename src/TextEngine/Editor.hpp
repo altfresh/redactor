@@ -222,6 +222,8 @@ struct Editor
   std::vector<int>            breakpoints;
   int                         execution_line = -1;
   std::function<void(const std::string &, const std::vector<int> &)> on_breakpoints_changed = nullptr;
+  std::function<void(const std::string &)> on_document_changed = nullptr;
+  std::function<void(const std::string &)> on_document_saved = nullptr;
 
   ExtensionAPI *extension = nullptr;
   Box<ExtensionState> ext_state;
