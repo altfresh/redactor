@@ -1,7 +1,9 @@
 #include "UmkaRunner.hpp"
+#include "SqliteHostApi.hpp"
 
 UmkaRunner::~UmkaRunner()
 {
+  SqliteHostApi::CleanupRunner(this);
   if (umka) {
     // umkaFree() segfaults if umkaCompile() was never called at all (a
     // failed compile is fine — only *skipping* it is not), so guarantee

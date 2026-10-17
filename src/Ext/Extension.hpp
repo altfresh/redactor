@@ -112,6 +112,7 @@ struct ExtHost
   std::function<void(RedactorWindow*)> close_plugin_modal;
   std::function<void(RedactorWindow*, std::string)> open_file_fn;
   std::function<void(RedactorWindow*, std::string)> new_buffer_fn;
+  std::function<bool(RedactorWindow*, std::string, std::string)> open_table_fn;
   std::function<double(RedactorWindow*, std::string)> get_zoom_fn;
   std::function<bool(RedactorWindow*, std::string, double)> set_zoom_fn;
   std::function<std::string(RedactorWindow*)> get_project_root_fn;

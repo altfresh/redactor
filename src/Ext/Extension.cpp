@@ -200,6 +200,7 @@ ExtHost::CallScope::CallScope(ExtHost &host, RedactorWindow *window)
   UmkaHostApi::SetGithubHost(&host.github);
   UmkaHostApi::SetGitHost(&host.git);
   UmkaHostApi::SetTaskHost(&host.tasks);
+  UmkaHostApi::SetOpenTableFn(host.open_table_fn);
   UmkaHostApi::SetPanelTextAccessors(
     [&host](const std::string &panel, const std::string &id) { return host.GetPanelInputText(panel, id); },
     [&host](const std::string &panel, const std::string &id, const std::string &text) {

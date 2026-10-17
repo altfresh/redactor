@@ -13,3 +13,4 @@
 #include "LuaRunner.cpp"
 #include "LuaHostApi.cpp"
 #include "TaskHost.cpp"
+#include "SqliteHostApi.cpp"

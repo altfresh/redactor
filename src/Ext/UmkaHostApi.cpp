@@ -5,6 +5,7 @@
 #include "GithubHost.hpp"
 #include "GitHost.hpp"
 #include "TaskHost.hpp"
+#include "SqliteHostApi.hpp"
 #include "Basics/FS.hpp"
 #include <algorithm>
 #include <cctype>
@@ -1832,6 +1833,12 @@ void Umka_OpenDiff(UmkaStackSlot *params, UmkaStackSlot */*result*/)
   }
 }
 
+void Umka_OpenTable(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  bool ok = UmkaHostApi::RequestOpenTable(ParamStr(params, 0), ParamStr(params, 1));
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
 bool RegisterEditorModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("editor.um",
@@ -1847,6 +1854,7 @@ bool RegisterEditorModule(UmkaRunner &runner)
     "fn replaceSelection*(text: str): bool\n"
     "fn openFile*(path: str)\n"
     "fn newBuffer*(content: str)\n"
+    "fn openTable*(title: str, csv: str): bool\n"
     "fn openDiff*(title: str, patch: str)\n"
     "fn getFilePath*(): str\n"
     "fn getLanguage*(): str\n"
@@ -1867,6 +1875,7 @@ bool RegisterEditorModule(UmkaRunner &runner)
   ok = runner.AddFunc("replaceSelection", &Umka_ReplaceSelection) && ok;
   ok = runner.AddFunc("openFile", &Umka_OpenFile) && ok;
   ok = runner.AddFunc("newBuffer", &Umka_NewBuffer) && ok;
+  ok = runner.AddFunc("openTable", &Umka_OpenTable) && ok;
   ok = runner.AddFunc("openDiff", &Umka_OpenDiff) && ok;
   ok = runner.AddFunc("getFilePath", &Umka_GetFilePath) && ok;
   ok = runner.AddFunc("getLanguage", &Umka_GetLanguage) && ok;
@@ -2215,6 +2224,183 @@ bool RegisterEventsModule(UmkaRunner &runner)
   return ok;
 }
 
+bool RegisterSqliteModule(UmkaRunner &runner);
+
+const char *SqliteModuleSource()
+{
+  return
+    "type ExecResult* = struct {\n"
+    "  success: bool\n"
+    "  rowsAffected: int\n"
+    "  lastInsertRowId: int\n"
+    "  error: str\n"
+    "}\n\n"
+    "fn __sqlite_permitted(): bool\n"
+    "fn __sqlite_open(path: str, err: ^str): int\n"
+    "fn __sqlite_close(handle: int): bool\n"
+    "fn __sqlite_isOpen(handle: int): bool\n"
+    "fn __sqlite_lastError(handle: int): str\n"
+    "fn __sqlite_execute(handle: int, sql: str, rows: ^int, lastId: ^int, err: ^str): bool\n"
+    "fn __sqlite_queryJson(handle: int, sql: str, err: ^str): str\n"
+    "fn __sqlite_getTables(handle: int): []str\n"
+    "fn __sqlite_getTableSchema(handle: int, table: str): str\n\n"
+    "fn permitted*(): bool { return __sqlite_permitted() }\n"
+    "fn open*(path: str): int {\n"
+    "  var err: str\n"
+    "  return __sqlite_open(path, &err)\n"
+    "}\n"
+    "fn close*(handle: int): bool { return __sqlite_close(handle) }\n"
+    "fn isOpen*(handle: int): bool { return __sqlite_isOpen(handle) }\n"
+    "fn lastError*(handle: int): str { return __sqlite_lastError(handle) }\n"
+    "fn execute*(handle: int, sql: str): ExecResult {\n"
+    "  var res: ExecResult\n"
+    "  var rows: int\n"
+    "  var lastId: int\n"
+    "  var err: str\n"
+    "  res.success = __sqlite_execute(handle, sql, &rows, &lastId, &err)\n"
+    "  res.rowsAffected = rows\n"
+    "  res.lastInsertRowId = lastId\n"
+    "  res.error = err\n"
+    "  return res\n"
+    "}\n"
+    "fn queryJson*(handle: int, sql: str): str {\n"
+    "  var err: str\n"
+    "  return __sqlite_queryJson(handle, sql, &err)\n"
+    "}\n"
+    "fn getTables*(handle: int): []str { return __sqlite_getTables(handle) }\n"
+    "fn getTableSchema*(handle: int, table: str): str { return __sqlite_getTableSchema(handle, table) }\n";
+}
+
+void Umka_SqlitePermitted(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = runner && SqliteHostApi::Permitted(*runner);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_SqliteOpen(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  const char *path = ParamStr(params, 0);
+  const char **err_ptr = (const char **)params[1].ptrVal;
+  if (!runner || !SqliteHostApi::Permitted(*runner)) {
+    if (err_ptr) *err_ptr = umkaMakeStr(umka, "Permission denied: 'sqlite' or 'database' required");
+    umkaGetResult(params, result)->intVal = -1;
+    return;
+  }
+  std::string ws = UmkaHostApi::GetWorkspaceRoot();
+  std::string err;
+  int handle = SqliteHostApi::Open(runner.get(), path ? path : "", ws, err);
+  if (err_ptr && !err.empty()) *err_ptr = umkaMakeStr(umka, err.c_str());
+  umkaGetResult(params, result)->intVal = handle;
+}
+
+void Umka_SqliteClose(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  int handle = (int)params[0].intVal;
+  bool ok = SqliteHostApi::Close(handle);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_SqliteIsOpen(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  int handle = (int)params[0].intVal;
+  bool ok = SqliteHostApi::IsOpen(handle);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_SqliteLastError(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  int handle = (int)params[0].intVal;
+  std::string err = SqliteHostApi::GetLastError(handle);
+  umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, err.c_str());
+}
+
+void Umka_SqliteExecute(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  int handle = (int)params[0].intVal;
+  const char *sql = ParamStr(params, 1);
+  int *rows_ptr = (int *)params[2].ptrVal;
+  int *last_id_ptr = (int *)params[3].ptrVal;
+  const char **err_ptr = (const char **)params[4].ptrVal;
+
+  if (!runner || !SqliteHostApi::Permitted(*runner)) {
+    if (rows_ptr) *rows_ptr = 0;
+    if (last_id_ptr) *last_id_ptr = 0;
+    if (err_ptr) *err_ptr = umkaMakeStr(umka, "Permission denied: 'sqlite' or 'database' required");
+    umkaGetResult(params, result)->intVal = 0;
+    return;
+  }
+
+  SqliteExecResult res = SqliteHostApi::Execute(handle, sql ? sql : "");
+  if (rows_ptr) *rows_ptr = res.rows_affected;
+  if (last_id_ptr) *last_id_ptr = (int)res.last_insert_rowid;
+  if (err_ptr) *err_ptr = umkaMakeStr(umka, res.error.c_str());
+  umkaGetResult(params, result)->intVal = res.success ? 1 : 0;
+}
+
+void Umka_SqliteQueryJson(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  int handle = (int)params[0].intVal;
+  const char *sql = ParamStr(params, 1);
+  const char **err_ptr = (const char **)params[2].ptrVal;
+
+  if (!runner || !SqliteHostApi::Permitted(*runner)) {
+    if (err_ptr) *err_ptr = umkaMakeStr(umka, "Permission denied: 'sqlite' or 'database' required");
+    umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, "[]");
+    return;
+  }
+
+  std::string err;
+  std::string json = SqliteHostApi::QueryJson(handle, sql ? sql : "", err);
+  if (err_ptr && !err.empty()) *err_ptr = umkaMakeStr(umka, err.c_str());
+  umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, json.c_str());
+}
+
+void Umka_SqliteGetTables(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  int handle = (int)params[0].intVal;
+  std::vector<std::string> tbls = SqliteHostApi::GetTables(handle);
+  typedef UmkaDynArray(const char *) StrArray;
+  StrArray *array = (StrArray *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *arrayType = umkaGetResultType(params, result);
+  umkaMakeDynArray(umka, array, arrayType, (int)tbls.size());
+  for (size_t i = 0; i < tbls.size(); ++i) {
+    array->data[i] = umkaMakeStr(umka, tbls[i].c_str());
+  }
+}
+
+void Umka_SqliteGetTableSchema(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  int handle = (int)params[0].intVal;
+  const char *table = ParamStr(params, 1);
+  std::string ddl = SqliteHostApi::GetTableSchema(handle, table ? table : "");
+  umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, ddl.c_str());
+}
+
+bool RegisterSqliteModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("sqlite.um", SqliteModuleSource());
+  ok = runner.AddFunc("__sqlite_permitted", &Umka_SqlitePermitted) && ok;
+  ok = runner.AddFunc("__sqlite_open", &Umka_SqliteOpen) && ok;
+  ok = runner.AddFunc("__sqlite_close", &Umka_SqliteClose) && ok;
+  ok = runner.AddFunc("__sqlite_isOpen", &Umka_SqliteIsOpen) && ok;
+  ok = runner.AddFunc("__sqlite_lastError", &Umka_SqliteLastError) && ok;
+  ok = runner.AddFunc("__sqlite_execute", &Umka_SqliteExecute) && ok;
+  ok = runner.AddFunc("__sqlite_queryJson", &Umka_SqliteQueryJson) && ok;
+  ok = runner.AddFunc("__sqlite_getTables", &Umka_SqliteGetTables) && ok;
+  ok = runner.AddFunc("__sqlite_getTableSchema", &Umka_SqliteGetTableSchema) && ok;
+  return ok;
+}
+
 bool RegisterAllHostModules(UmkaRunner &runner)
 {
   return RegisterCommandsModule(runner) &&
@@ -2230,7 +2416,8 @@ bool RegisterAllHostModules(UmkaRunner &runner)
          RegisterWindowModule(runner) &&
          RegisterDiagnosticsModule(runner) &&
          RegisterDecorationsModule(runner) &&
-         RegisterEventsModule(runner);
+         RegisterEventsModule(runner) &&
+         RegisterSqliteModule(runner);
 }
 
 void SetActiveWindow(RedactorWindow *window,
@@ -2313,6 +2500,15 @@ void RequestOpenFile(const std::string &path) {
 }
 void RequestNewBuffer(const std::string &content) {
   if (g_call.active_window && g_call.new_buffer_fn) g_call.new_buffer_fn(g_call.active_window, content);
+}
+void SetOpenTableFn(std::function<bool(RedactorWindow *, std::string, std::string)> fn) {
+  g_call.open_table_fn = std::move(fn);
+}
+bool RequestOpenTable(const std::string &title, const std::string &csv) {
+  if (g_call.active_window && g_call.open_table_fn) {
+    return g_call.open_table_fn(g_call.active_window, title, csv);
+  }
+  return false;
 }
 void RequestOpenDiff(const std::string &title, const std::string &patch) {
   if (g_call.active_window && g_open_diff_fn) g_open_diff_fn(g_call.active_window, title, patch);
