@@ -25,7 +25,7 @@ version = "1.0.0"
 description = "A Lua plugin"
 author = "Community"
 main = "main.lua"
-permissions = ["git"]   # required for redactor.git
+permissions = ["git"]   # required permissions, e.g. ["git", "github", "storage", "tasks"]
 
 [[commands]]
 id = "mylua.run"
@@ -65,6 +65,7 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 - `require("redactor.diagnostics")` (or `require("diagnostics")`)
 - `require("redactor.storage")` (or `require("storage")`)
 - `require("redactor.config")` (or `require("config")`)
+- `require("redactor.tasks")` (or `require("tasks")`)
 
 ---
 
@@ -704,7 +705,64 @@ return M
 
 ---
 
-## 14. Complete Example
+## 14. `redactor.tasks` API
+
+The tasks module allows executing external commands and processes asynchronously in the background.
+Requires `"tasks"` or `"process"` permission declared in `plugin.toml`.
+
+Processes run in Redactor's asynchronous job pool, preventing any UI blocking. Results are safely
+marshaled and returned to the main UI thread via dedicated callbacks or the global `onTaskResult` handler.
+
+```lua
+local tasks = require("redactor.tasks") -- or require("tasks")
+```
+
+### Functions & Synonyms
+
+| Function | Synonyms | Description |
+| :--- | :--- | :--- |
+| `tasks.permitted()` | - | Returns `true` if the plugin has `"tasks"` or `"process"` permission granted. |
+| `tasks.spawn(command, [args], [cwd])` | - | Spawns a background process. `args` is an array of strings, `cwd` is optional working directory. Returns integer `taskId` (> 0) on success, or `0` on refusal/failure. |
+| `tasks.execute(command, [args], [opts_or_cb], [callback])` | - | Spawns a process with a direct callback: `cb(taskId, exitCode, output)`. Options table may specify `{ cwd = "..." }`. Returns `taskId`. |
+| `tasks.cancel(taskId)` | - | Terminates a running process task. Returns `true` if the cancellation signal was sent. |
+| `tasks.isRunning(taskId)` | `tasks.is_running` | Returns `true` if task `taskId` is currently running. |
+
+### Callbacks
+
+1. **Inline Callback (`tasks.execute`)**:
+   Pass a function directly to `tasks.execute(cmd, args, function(taskId, exitCode, output) ... end)`.
+2. **Global / Exported Callback (`onTaskResult`)**:
+   Define `function onTaskResult(taskId, exitCode, output)` globally or return it in the plugin module table. Invoked whenever any spawned task finishes.
+
+### Example
+
+```lua
+local tasks = require("redactor.tasks")
+local commands = require("redactor.commands")
+
+local M = {}
+
+function M.runLinter()
+  if not tasks.permitted() then
+    commands.notifyWarning("Tasks", "Process execution not permitted")
+    return
+  end
+
+  tasks.execute("python3", {"-m", "flake8", "src"}, function(taskId, exitCode, output)
+    if exitCode == 0 then
+      commands.notifyInfo("Linter", "All checks passed!")
+    else
+      commands.notifyWarning("Linter", string.format("Linter exited (%d):\n%s", exitCode, output))
+    end
+  end)
+end
+
+return M
+```
+
+---
+
+## 15. Complete Example
 
 ```lua
 local git = require("redactor.git")

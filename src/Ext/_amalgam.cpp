@@ -12,3 +12,4 @@
 #include "SqlExtension.cpp"
 #include "LuaRunner.cpp"
 #include "LuaHostApi.cpp"
+#include "TaskHost.cpp"

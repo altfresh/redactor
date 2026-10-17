@@ -3943,3 +3943,210 @@ void test_lua_config_module()
 }
 REGISTER_TEST(test_lua_config_module);
 
+void test_umka_tasks_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  TaskHost task_host;
+  UmkaHostApi::SetTaskHost(&task_host);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  // 1. Untrusted runner without "tasks" permission
+  auto no_perm_runner = RefCnt<UmkaRunner>::Make();
+  no_perm_runner->plugin_name = "untrusted_plugin";
+  no_perm_runner->permissions = {};
+  UmkaHostApi::SetActiveRunner(no_perm_runner);
+
+  std::string no_perm_script = R"(
+import (
+  "tasks.um"
+  "report.um"
+)
+
+fn runNoPerm*() {
+  report::reportBool(tasks::permitted())
+  args := make([]str, 1)
+  args[0] = "hello"
+  report::reportInt(tasks::spawn("echo", args, ""))
+}
+)";
+
+  assert(no_perm_runner->Init("no_perm.um", no_perm_script));
+  assert(UmkaHostApi::RegisterTasksModule(*no_perm_runner));
+  assert(RegisterTestReportModule(*no_perm_runner));
+  assert(no_perm_runner->Compile());
+
+  g_test_log.clear();
+  assert(no_perm_runner->CallEntry("runNoPerm"));
+  assert(g_test_log.size() == 2);
+  assert(g_test_log[0] == "false");
+  assert(g_test_log[1] == "0");
+
+  // 2. Permitted runner
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = "task_plugin";
+  runner->permissions = {"tasks"};
+  UmkaHostApi::SetActiveRunner(runner);
+
+  std::string script = R"(
+import (
+  "tasks.um"
+  "report.um"
+)
+
+fn onTaskResult*(taskId: int, exitCode: int, output: str) {
+  report::reportStr("callback_received")
+  report::reportInt(exitCode)
+  report::reportStr(output)
+}
+
+fn runTests*() {
+  report::reportBool(tasks::permitted())
+  args := make([]str, 1)
+  args[0] = "hello_umka_tasks"
+  taskId := tasks::spawn("echo", args, "")
+  report::reportBool(taskId > 0)
+  report::reportBool(tasks::cancel(999999))
+}
+)";
+
+  assert(runner->Init("main.um", script));
+  assert(UmkaHostApi::RegisterTasksModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  g_test_log.clear();
+  assert(runner->CallEntry("runTests"));
+  assert(g_test_log.size() == 3);
+  assert(g_test_log[0] == "true");
+  assert(g_test_log[1] == "true");
+  assert(g_test_log[2] == "false"); // cancel invalid task returns false
+
+  // Now pump the results to the runner
+  int delivered = 0;
+  task_host.Pump(fake_win,
+    [&](const RefCnt<UmkaRunner> &r, const TaskResult &res) {
+      delivered++;
+      UmkaHostApi::SetActiveRunner(r);
+      assert(r->CallEntryWithArgs("onTaskResult",
+        {UmkaArg::Int(res.task_id), UmkaArg::Int(res.exit_code), UmkaArg::Str(res.output)}));
+    });
+
+  assert(delivered == 1);
+  assert(g_test_log.size() == 6);
+  assert(g_test_log[3] == "callback_received");
+  assert(g_test_log[4] == "0");
+  assert(g_test_log[5].find("hello_umka_tasks") != std::string::npos);
+
+  // Cleanup
+  UmkaHostApi::SetTaskHost(nullptr);
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_umka_tasks_module);
+
+void test_lua_tasks_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  TaskHost task_host;
+  UmkaHostApi::SetTaskHost(&task_host);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  // 1. Untrusted runner without "tasks" permission
+  auto no_perm = RefCnt<LuaRunner>::Make();
+  no_perm->self_ref = no_perm;
+  no_perm->plugin_name = "untrusted_lua";
+  no_perm->permissions = {};
+  assert(no_perm->Init("no_perm.lua"));
+  assert(no_perm->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(no_perm);
+
+  std::string no_perm_script = R"(
+    local tasks = require("redactor.tasks")
+    function runNoPerm()
+      assert(tasks.permitted() == false)
+      assert(tasks.spawn("echo", {"hello"}) == nil)
+      assert(tasks.execute("echo", {"hello"}, function() end) == nil)
+      return true
+    end
+  )";
+  assert(no_perm->LoadScript("no_perm.lua", no_perm_script));
+  assert(no_perm->CallEntry("runNoPerm"));
+
+  // 2. Permitted runner
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "lua_task_plugin";
+  runner->permissions = {"tasks"};
+  assert(runner->Init("tasks.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+
+  std::string script = R"(
+    local t1 = require("redactor.tasks")
+    local t2 = require("tasks")
+
+    cb_exit_code = -1
+    cb_output = ""
+    global_task_id = -1
+    global_exit_code = -1
+    global_output = ""
+
+    function onTaskResult(taskId, exitCode, output)
+      global_task_id = taskId
+      global_exit_code = exitCode
+      global_output = output
+    end
+
+    function runTests()
+      assert(t1.permitted() == true)
+      assert(t2.permitted() == true)
+      assert(t1.cancel(999999) == false)
+      assert(t1.isRunning(999999) == false)
+      assert(t2.is_running(999999) == false)
+
+      -- 1. Execute with callback
+      local id1 = t1.execute("echo", {"lua_callback_output"}, function(exit_code, output)
+        cb_exit_code = exit_code
+        cb_output = output
+      end)
+      assert(id1 ~= nil and id1 > 0)
+
+      -- 2. Spawn with global onTaskResult
+      local id2 = t2.spawn("echo", {"lua_global_output"})
+      assert(id2 ~= nil and id2 > 0)
+
+      return true
+    end
+
+    function checkResults()
+      assert(cb_exit_code == 0)
+      assert(string.find(cb_output, "lua_callback_output") ~= nil)
+      assert(global_exit_code == 0)
+      assert(string.find(global_output, "lua_global_output") ~= nil)
+      return true
+    end
+  )";
+
+  assert(runner->LoadScript("tasks.lua", script));
+  assert(runner->CallEntry("runTests"));
+
+  // Pump results to the Lua runner
+  int delivered = 0;
+  task_host.Pump(fake_win,
+    {},
+    [&](const RefCnt<LuaRunner> &r, const TaskResult &res, int cb_ref) {
+      delivered++;
+      LuaHostApi::SetActiveRunner(r);
+      assert(r->CallTaskResult(res.task_id, res.exit_code, res.output, cb_ref));
+    });
+
+  assert(delivered == 2);
+  assert(runner->CallEntry("checkResults"));
+
+  // Cleanup
+  UmkaHostApi::SetTaskHost(nullptr);
+  LuaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_tasks_module);
+

@@ -11,6 +11,7 @@
 #include "WasmRunner.hpp"
 #include "GithubHost.hpp"
 #include "GitHost.hpp"
+#include "TaskHost.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "LuaRunner.hpp"
 #include "LuaHostApi.hpp"
@@ -86,6 +87,8 @@ struct ExtHost
   GithubHost github;
   // What git.um reaches (see GitHost.hpp); the app fills in its hooks.
   GitHost git;
+  // What tasks.um reaches (see TaskHost.hpp); the app fills in its hooks.
+  TaskHost tasks;
 
   // Resolves the active editor for a command invocation, so plugin
   // commands' editor.* host API calls (see UmkaHostApi) see the right
@@ -152,6 +155,9 @@ struct ExtHost
   // Delivers the Git answers waiting for `window` to the plugins that asked,
   // as calls to their `onGitResult`. Once per frame, main thread.
   void PumpGit(RedactorWindow *window);
+  // Delivers the task answers waiting for `window` to the plugins that asked,
+  // as calls to their `onTaskResult` (and Lua callbacks). Once per frame, main thread.
+  void PumpTasks(RedactorWindow *window);
   // Runs a plugin callback with the context a command has on `window` (its active editor,
   // hooks and runner), and clears it after. Used by the delivery of plugin answers.
   void CallUmkaOnWindow(RedactorWindow *window, const RefCnt<UmkaRunner> &runner, const std::function<void()> &call);

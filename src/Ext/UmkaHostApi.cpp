@@ -4,6 +4,7 @@
 #include "UI/DeclarativeUi.hpp"
 #include "GithubHost.hpp"
 #include "GitHost.hpp"
+#include "TaskHost.hpp"
 #include "Basics/FS.hpp"
 #include <algorithm>
 #include <cctype>
@@ -999,6 +1000,16 @@ GitHost *GetGitHost()
   return g_call.git;
 }
 
+void SetTaskHost(TaskHost *host)
+{
+  g_call.tasks = host;
+}
+
+TaskHost *GetTaskHost()
+{
+  return g_call.tasks;
+}
+
 // storage.um. A plugin's files live under the project folder, in a folder named
 // for the plugin, so one plugin cannot name another's. The script gives only a
 // key; the path is built here.
@@ -1512,6 +1523,85 @@ bool RegisterConfigModule(UmkaRunner &runner)
   return ok;
 }
 
+// tasks.um
+void Umka_TasksPermitted(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  TaskHost *host = UmkaHostApi::GetTaskHost();
+  bool ok = runner && host && host->Permitted(*runner);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_TasksSpawn(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  TaskHost *host = UmkaHostApi::GetTaskHost();
+  if (!runner || !host || !host->Permitted(*runner)) {
+    umkaGetResult(params, result)->intVal = 0;
+    return;
+  }
+
+  const char *cmd = ParamStr(params, 0);
+  typedef UmkaDynArray(const char *) StrArray;
+  StrArray *array = (StrArray *)umkaGetParam(params, 1);
+  const char *cwd = ParamStr(params, 2);
+
+  TaskRequest req;
+  req.command = cmd ? cmd : "";
+  if (array && array->data) {
+    int count = umkaGetDynArrayLen(array);
+    for (int i = 0; i < count; ++i) {
+      if (array->data[i]) req.args.push_back(array->data[i]);
+    }
+  }
+  req.cwd = cwd ? cwd : "";
+
+  int id = host->Submit(runner, g_call.active_window, std::move(req));
+  umkaGetResult(params, result)->intVal = id;
+}
+
+void Umka_TasksCancel(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  TaskHost *host = UmkaHostApi::GetTaskHost();
+  int task_id = (int)umkaGetParam(params, 0)->intVal;
+  bool ok = host && host->Cancel(task_id);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_TasksIsRunning(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  TaskHost *host = UmkaHostApi::GetTaskHost();
+  int task_id = (int)umkaGetParam(params, 0)->intVal;
+  bool ok = host && host->IsRunning(task_id);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+bool RegisterTasksModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("tasks.um",
+      "fn __tasks_permitted*(): bool\n"
+      "fn __tasks_spawn*(command: str, args: []str, cwd: str): int\n"
+      "fn __tasks_cancel*(taskId: int): bool\n"
+      "fn __tasks_is_running*(taskId: int): bool\n"
+      "fn permitted*(): bool {\n"
+      "  return __tasks_permitted()\n"
+      "}\n"
+      "fn spawn*(command: str, args: []str, cwd: str): int {\n"
+      "  return __tasks_spawn(command, args, cwd)\n"
+      "}\n"
+      "fn cancel*(taskId: int): bool {\n"
+      "  return __tasks_cancel(taskId)\n"
+      "}\n"
+      "fn isRunning*(taskId: int): bool {\n"
+      "  return __tasks_is_running(taskId)\n"
+      "}\n");
+  ok = runner.AddFunc("__tasks_permitted", &Umka_TasksPermitted) && ok;
+  ok = runner.AddFunc("__tasks_spawn", &Umka_TasksSpawn) && ok;
+  ok = runner.AddFunc("__tasks_cancel", &Umka_TasksCancel) && ok;
+  ok = runner.AddFunc("__tasks_is_running", &Umka_TasksIsRunning) && ok;
+  return ok;
+}
+
 // panel.um. The render function builds a widget tree with ui.um and hands its
 // root to setRoot. The tree is copied, and each button in it is wired to queue a
 // click; the queue is drained by ExtHost::PumpPanels, never run from inside a
@@ -1878,6 +1968,7 @@ bool RegisterAllHostModules(UmkaRunner &runner)
          RegisterGitModule(runner) &&
          RegisterStorageModule(runner) &&
          RegisterConfigModule(runner) &&
+         RegisterTasksModule(runner) &&
          RegisterPanelModule(runner) &&
          RegisterWorkspaceModule(runner) &&
          RegisterWindowModule(runner) &&

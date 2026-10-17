@@ -14,6 +14,8 @@ void WireGithubHost(RedactorApp &app) {
         }
         return ".";
     };
+    app.ext_host.tasks.pool = &app.job_pool;
+    app.ext_host.tasks.cwd_of = app.ext_host.github.cwd_of;
     // storage.um keeps a plugin's files in the project folder too.
     UmkaHostApi::SetProjectRootFn([](RedactorWindow *window) -> std::string {
         if (window && window->file_tree.has_value() && window->file_tree->GetRoot()) {

@@ -6,6 +6,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "GitHost.hpp"
 #include "GithubHost.hpp"
+#include "TaskHost.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cctype>
@@ -2831,6 +2832,158 @@ bool RegisterConfigModule(LuaRunner &runner)
   luaL_requiref(runner.L, "redactor.config", luaopen_config, 1);
   lua_pop(runner.L, 1);
   luaL_requiref(runner.L, "config", luaopen_config, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
+// ==================== tasks module ====================
+
+static int Lua_TasksPermitted(lua_State *L)
+{
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  TaskHost *host = UmkaHostApi::GetTaskHost();
+  bool ok = runner && host && host->Permitted(*runner);
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_TasksSpawn(lua_State *L)
+{
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  TaskHost *host = UmkaHostApi::GetTaskHost();
+  if (!runner || !host || !host->Permitted(*runner)) {
+    lua_pushnil(L);
+    return 1;
+  }
+
+  const char *cmd = luaL_checkstring(L, 1);
+  TaskRequest req;
+  req.command = cmd ? cmd : "";
+
+  if (lua_istable(L, 2)) {
+    int len = (int)lua_rawlen(L, 2);
+    for (int i = 1; i <= len; ++i) {
+      lua_rawgeti(L, 2, i);
+      if (const char *s = lua_tostring(L, -1)) {
+        req.args.push_back(s);
+      }
+      lua_pop(L, 1);
+    }
+  }
+
+  if (lua_isstring(L, 3)) {
+    req.cwd = lua_tostring(L, 3);
+  }
+
+  int task_id = host->Submit(runner, UmkaHostApi::GetActiveWindow(), std::move(req));
+  if (task_id > 0) {
+    lua_pushinteger(L, task_id);
+  } else {
+    lua_pushnil(L);
+  }
+  return 1;
+}
+
+static int Lua_TasksExecute(lua_State *L)
+{
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  TaskHost *host = UmkaHostApi::GetTaskHost();
+  if (!runner || !host || !host->Permitted(*runner)) {
+    lua_pushnil(L);
+    return 1;
+  }
+
+  const char *cmd = luaL_checkstring(L, 1);
+  TaskRequest req;
+  req.command = cmd ? cmd : "";
+
+  int cb_idx = -1;
+
+  if (lua_istable(L, 2)) {
+    int len = (int)lua_rawlen(L, 2);
+    for (int i = 1; i <= len; ++i) {
+      lua_rawgeti(L, 2, i);
+      if (const char *s = lua_tostring(L, -1)) {
+        req.args.push_back(s);
+      }
+      lua_pop(L, 1);
+    }
+  } else if (lua_isfunction(L, 2)) {
+    cb_idx = 2;
+  }
+
+  if (cb_idx == -1 && lua_isfunction(L, 3)) {
+    cb_idx = 3;
+  } else if (lua_istable(L, 3)) {
+    lua_getfield(L, 3, "cwd");
+    if (lua_isstring(L, -1)) req.cwd = lua_tostring(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, 3, "timeout_ms");
+    if (lua_isinteger(L, -1)) req.timeout_ms = (int)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+  }
+
+  if (cb_idx == -1 && lua_isfunction(L, 4)) {
+    cb_idx = 4;
+  }
+
+  int cb_ref = -1;
+  if (cb_idx > 0) {
+    lua_pushvalue(L, cb_idx);
+    cb_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+  }
+
+  int task_id = host->Submit(runner, UmkaHostApi::GetActiveWindow(), std::move(req), cb_ref);
+  if (task_id > 0) {
+    lua_pushinteger(L, task_id);
+  } else {
+    if (cb_ref != -1) luaL_unref(L, LUA_REGISTRYINDEX, cb_ref);
+    lua_pushnil(L);
+  }
+  return 1;
+}
+
+static int Lua_TasksCancel(lua_State *L)
+{
+  int task_id = (int)luaL_checkinteger(L, 1);
+  TaskHost *host = UmkaHostApi::GetTaskHost();
+  bool ok = host && host->Cancel(task_id);
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_TasksIsRunning(lua_State *L)
+{
+  int task_id = (int)luaL_checkinteger(L, 1);
+  TaskHost *host = UmkaHostApi::GetTaskHost();
+  bool ok = host && host->IsRunning(task_id);
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static const luaL_Reg tasks_funcs[] = {
+  {"permitted", Lua_TasksPermitted},
+  {"spawn", Lua_TasksSpawn},
+  {"execute", Lua_TasksExecute},
+  {"cancel", Lua_TasksCancel},
+  {"isRunning", Lua_TasksIsRunning},
+  {"is_running", Lua_TasksIsRunning},
+  {nullptr, nullptr}
+};
+
+static int luaopen_tasks(lua_State *L)
+{
+  luaL_newlib(L, tasks_funcs);
+  return 1;
+}
+
+bool RegisterTasksModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.tasks", luaopen_tasks, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "tasks", luaopen_tasks, 1);
   lua_pop(runner.L, 1);
   return true;
 }

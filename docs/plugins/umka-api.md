@@ -46,7 +46,7 @@ version = "1.0.0"
 description = "Adds a custom command"
 author = "Community"
 main = "main.um"
-permissions = []   # optional; e.g. ["git", "github", "storage"]
+permissions = []   # optional; e.g. ["git", "github", "storage", "tasks"]
 enabled = true     # optional; true by default, set false to deactivate by default
 
 [[commands]]
@@ -66,7 +66,8 @@ description = "Number of spaces per indentation level"
 
 `permissions` lists what the plugin asks to be allowed beyond editing
 text. `"git"` enables `git.um` (section 5b), `"github"` enables `github.um`
-(section 5), and `"storage"` enables `storage.um` (section 5c); without them
+(section 5), `"storage"` enables `storage.um` (section 5c), and `"tasks"` (or `"process"`)
+enables `tasks.um` (section 5h); without them
 those modules' functions refuse. A manifest alone never grants Git or GitHub access:
 the user is also asked the first time the plugin uses them in a session.
 
@@ -718,6 +719,63 @@ fn lintCurrentFile*() {
 
   diagnostics::set(path, "style-checker", diags)
   commands::notifyInfo("Linter", "Published 1 diagnostic")
+}
+```
+
+---
+
+## 5h. Host API: `tasks.um`
+
+Spawns external processes and background tasks asynchronously off the main thread.
+Requires `"tasks"` or `"process"` permission declared in `plugin.toml`.
+
+Processes run in Redactor's asynchronous job pool, safely avoiding UI freezes. When
+the command terminates, the output and exit code are delivered to the main thread via
+the exported callback `fn onTaskResult*(taskId: int, exitCode: int, output: str)`.
+
+```umka
+import "tasks.um"
+
+fn permitted*(): bool
+fn spawn*(command: str, args: []str, cwd: str): int
+fn cancel*(taskId: int): bool
+fn isRunning*(taskId: int): bool
+
+// Callback invoked when a spawned background task completes:
+fn onTaskResult*(taskId: int, exitCode: int, output: str)
+```
+
+| Function | Description |
+| :--- | :--- |
+| `tasks::permitted()` | Returns `true` if the plugin has `"tasks"` or `"process"` permission granted. |
+| `tasks::spawn(command, args, cwd)` | Spawns `command` with arguments `args` in directory `cwd` (pass `""` for workspace root). Returns a unique `taskId` (> 0), or `0` on refusal or error. |
+| `tasks::cancel(taskId)` | Terminates a running process task. Returns `true` if the signal was sent. |
+| `tasks::isRunning(taskId)` | Returns `true` if the task is currently active/running. |
+
+### Example
+
+```umka
+import (
+  "commands.um"
+  "tasks.um"
+)
+
+fn runBuild*() {
+  if !tasks::permitted() {
+    commands::notifyWarning("Tasks", "Process execution not permitted")
+    return
+  }
+
+  args := [1]str{"--version"}
+  taskId := tasks::spawn("git", args, "")
+  if taskId > 0 {
+    commands::notifyInfo("Tasks", sprintf("Spawned task #%d", taskId))
+  }
+}
+
+fn onTaskResult*(taskId: int, exitCode: int, output: str) {
+  commands::notifyInfo("Task Finished",
+    sprintf("Task #%d exited with code %d:\n%s", taskId, exitCode, output))
 }
 ```
 

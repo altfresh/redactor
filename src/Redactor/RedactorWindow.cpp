@@ -981,6 +981,7 @@ RedactorWindow::~RedactorWindow()
   if (this->app) {
     this->app->ext_host.github.ForgetWindow(this);
     this->app->ext_host.git.ForgetWindow(this);
+    this->app->ext_host.tasks.ForgetWindow(this);
   }
   if (this->app && this->app->lsp_service) {
     this->app->lsp_service->CancelRequests(&this->symbol_picker);
@@ -1101,6 +1102,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->ext_host.PumpGithub(this);
   this->PollGitInfo();
   this->app->ext_host.PumpGit(this);
+  this->app->ext_host.PumpTasks(this);
   bool panel_shown = this->sidebar_view == SidebarViewKind::PLUGIN_PANEL && this->layout.show_sidebar_panel;
   this->app->ext_host.PumpPanels(this, panel_shown ? this->plugin_panel : std::string());
   this->app->dap.Update();
