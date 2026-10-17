@@ -487,22 +487,81 @@ static bool _AgentButton(UiBuilder &ui, std::string_view label, std::string_view
   return clicked;
 }
 
-// Copy / Edit / Retry under a message. `actions` are the buttons to show, in
-// order; returns the clicked one's name, else "".
-static std::string _AgentMessageActions(UiBuilder &ui, size_t index, std::initializer_list<const char *> actions)
+// How wide _AgentButton draws `label`: the text and its padding (the border
+// is drawn over the padding).
+static F32 _AgentButtonWidth(AgentView &view, UiBuilder &ui, std::string_view label)
 {
-  std::string clicked;
-  ui.InsertGap(0, 4);
-  ui.BeginRow();
-    ui.SetDims(ui.DimProp(1), ui.DimAuto());
-    for (const char *action : actions) {
-      if (_AgentButton(ui, action, TempStringBuf::Fmt("agent_msg_%s_%zu", action, index).data, AGENT_DIM)) {
-        clicked = action;
-      }
-      ui.InsertGap(6, 0);
-    }
+  return view.markdown.ElementWidth(ui, MD_PLAIN, label) + 16;
+}
+
+// A button whose label is `lines` (from _AgentLines): one that would run past its card wraps instead.
+static bool _AgentButtonLines(UiBuilder &ui, const std::vector<std::string> &lines, std::string_view id, Rgba color)
+{
+  bool clicked = false;
+  ui.BeginColumn();
+    ui.SetID(id);
+    ui.SetPointerCursor();
+    ui.SetPadding(8, 3);
+    ui.SetColor(ui.IsHovered() ? AGENT_HOVER : 0x383838FF);
+    ui.SetBorder(0x555555FF);
+    clicked = ui.IsClicked();
+    _AgentPutLines(ui, lines, color);
   ui.End();
   return clicked;
+}
+
+static std::string _AgentTruncate(UiBuilder &ui, const char *font_id, std::string_view text, F32 width);
+
+struct _AgentButtonSpec
+{
+  std::string label;
+  std::string id;
+  Rgba color;
+};
+
+// Buttons side by side, onto another row when the next one doesn't fit in
+// `width`; a label too long for a row of its own is cut. Returns the clicked
+// one's index, else -1.
+static int _AgentButtonRows(AgentView &view, UiBuilder &ui, const std::vector<_AgentButtonSpec> &buttons, F32 width)
+{
+  int clicked = -1;
+  F32 row_width = 0;
+  bool row_open = false;
+  for (size_t i = 0; i < buttons.size(); i++) {
+    F32 button_w = _AgentButtonWidth(view, ui, buttons[i].label) + 6;
+    if (row_open && row_width + button_w > width) {
+      ui.End();
+      row_open = false;
+      ui.InsertGap(0, 4);
+    }
+    if (!row_open) {
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      row_open = true;
+      row_width = 0;
+    }
+    if (_AgentButton(ui, _AgentTruncate(ui, "font.ui", buttons[i].label, width - 16), buttons[i].id, buttons[i].color)) {
+      clicked = (int)i;
+    }
+    ui.InsertGap(6, 0);
+    row_width += button_w;
+  }
+  if (row_open) ui.End();
+  return clicked;
+}
+
+// Copy / Edit / Retry under a message. `actions` are the buttons to show, in
+// order; returns the clicked one's name, else "".
+static std::string _AgentMessageActions(AgentView &view, UiBuilder &ui, size_t index,
+                                        std::initializer_list<const char *> actions, F32 width)
+{
+  std::vector<_AgentButtonSpec> buttons;
+  for (const char *action : actions) {
+    buttons.push_back({action, TempStringBuf::Fmt("agent_msg_%s_%zu", action, index).data, AGENT_DIM});
+  }
+  ui.InsertGap(0, 4);
+  int clicked = _AgentButtonRows(view, ui, buttons, width);
+  return clicked >= 0 ? buttons[clicked].label : "";
 }
 
 static void _AgentDot(UiBuilder &ui, Rgba color)
@@ -1251,7 +1310,7 @@ void AgentView::Draw(RedactorWindow &window, UiBuilder &ui)
     this->DrawTurnChanges(window, ui, agent, width);
     this->DrawRunning(ui, agent, width);
     this->DrawPlan(ui, agent, width);
-    this->DrawUsageLine(ui, agent);
+    this->DrawUsageLine(ui, agent, width);
   ui.End();
   if (this->DrawStatus(window, ui, agent, width)) return; // the client was replaced
   this->DrawQueuedPrompt(ui, agent, width);

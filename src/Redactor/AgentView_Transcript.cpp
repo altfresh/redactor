@@ -115,7 +115,8 @@ static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder
       ui.InsertGap(0, 2);
       ui.BeginRow();
         ui.SetPadding(14, 0);
-        if (_AgentButton(ui, "Open in terminal", TempStringBuf::Fmt("agent_term_%zu", index).data, AGENT_LINK)) {
+        if (_AgentButton(ui, _AgentTruncate(ui, "font.ui", "Open in terminal", width - 20 - 16),
+                         TempStringBuf::Fmt("agent_term_%zu", index).data, AGENT_LINK)) {
           _AgentOpenInTerminal(window, agent, tool);
         }
       ui.End();
@@ -132,31 +133,34 @@ static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder
         ui.SetPadding(14, 1);
         if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
         if (ui.IsClicked()) _AgentOpenLocation(window, location);
-        ui.MediaText("font.ui", label, AGENT_LINK);
+        ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", label, width - 30), AGENT_LINK);
       ui.End();
     }
 
     for (size_t i = 0; i < tool.diffs.size(); i++) {
       const AcpToolDiff &diff = tool.diffs[i];
-      std::string label = _AgentRelPath(agent, diff.path);
+      std::string name = _AgentRelPath(agent, diff.path), stat;
       if (diff.old_text.empty()) {
         std::string key = diff.path + '\0' + diff.new_text;
         auto cached = view.whole_file_stats.find(key);
         if (cached == view.whole_file_stats.end()) {
-          std::string stat;
+          std::string whole;
           if (auto on_disk = FS::ReadRawFileString(diff.path)) {
             auto [added, removed] = _AgentDiffStat(_AgentWithoutCR(*on_disk), _AgentWithoutCR(diff.new_text));
-            stat = "  +" + std::to_string(added) + " -" + std::to_string(removed);
+            whole = "  +" + std::to_string(added) + " -" + std::to_string(removed);
           } else {
-            stat = "  (new file)  +" + std::to_string(_AgentDiffStat("", diff.new_text).first);
+            whole = "  (new file)  +" + std::to_string(_AgentDiffStat("", diff.new_text).first);
           }
-          cached = view.whole_file_stats.emplace(key, stat).first;
+          cached = view.whole_file_stats.emplace(key, whole).first;
         }
-        label += cached->second;
+        stat = cached->second;
       } else {
         auto [added, removed] = _AgentDiffStat(diff.old_text, diff.new_text);
-        label += "  +" + std::to_string(added) + " -" + std::to_string(removed);
+        stat = "  +" + std::to_string(added) + " -" + std::to_string(removed);
       }
+      // A long name is cut so the stats stay in view; with no room for both, the line is.
+      F32 name_w = width - 30 - _AgentElementWidth(view, ui, MD_PLAIN, stat);
+      bool both = name_w >= 60;
       ui.BeginRow();
         ui.SetID(TempStringBuf::Fmt("agent_diff_%zu_%zu", index, i).data);
         ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -164,7 +168,9 @@ static void _AgentPutToolCall(AgentView &view, RedactorWindow &window, UiBuilder
         ui.SetPadding(14, 1);
         if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
         if (ui.IsClicked()) _AgentOpenLocation(window, {diff.path, _AgentFirstDiffLine(diff.old_text, diff.new_text)});
-        ui.MediaText("font.ui", label, AGENT_LINK);
+        ui.MediaText("font.ui", both ? _AgentTruncate(ui, "font.ui", name, name_w)
+                                     : _AgentTruncate(ui, "font.ui", name + stat, width - 30), AGENT_LINK);
+        if (both) ui.MediaText("font.ui", stat, AGENT_LINK);
       ui.End();
     }
 
@@ -208,13 +214,17 @@ static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent
                                      width - 20), AGENT_DIM);
     }
     // One per line: labels like "Yes, allow all edits during this session"
-    // don't fit side by side.
+    // don't fit side by side. A label wider than the card wraps rather than
+    // being cut: cut short, two choices could read alike.
+    auto label_lines = [&](size_t k, const std::string &label) -> const std::vector<std::string> & {
+      return _AgentLines(view, ui, (U64)-5000 - index * 64 - k, label, width - 16 - 16);
+    };
     for (size_t i = 0; i < request.options.size(); i++) {
       const AcpPermissionOption &option = request.options[i];
       Rgba color = option.kind.rfind("reject", 0) == 0 ? AGENT_ERROR : AGENT_DONE;
       ui.InsertGap(0, 4);
-      if (_AgentButton(ui, option.name.empty() ? option.id : option.name,
-                       TempStringBuf::Fmt("agent_perm_%zu_%zu", index, i).data, color)) {
+      if (_AgentButtonLines(ui, label_lines(i, option.name.empty() ? option.id : option.name),
+                            TempStringBuf::Fmt("agent_perm_%zu_%zu", index, i).data, color)) {
         // Answering removes the request; the rest is drawn next frame.
         agent.AnswerPermission(index, option.id);
         ui.End();
@@ -229,8 +239,9 @@ static void _AgentPutPermission(AgentView &view, UiBuilder &ui, AcpClient &agent
       std::string label = std::string("Always ") + (allow ? "allow " : "reject ") + rule->kind +
                           (rule->command.empty() ? " in this folder" : ": this command");
       ui.InsertGap(0, 4);
-      if (_AgentButton(ui, label, TempStringBuf::Fmt("agent_rule_%zu_%d", index, (int)allow).data,
-                       allow ? AGENT_DONE : AGENT_ERROR)) {
+      if (_AgentButtonLines(ui, label_lines(request.options.size() + allow, label),
+                            TempStringBuf::Fmt("agent_rule_%zu_%d", index, (int)allow).data,
+                            allow ? AGENT_DONE : AGENT_ERROR)) {
         std::string id = request.tool_call_id;
         agent.AddPermissionRule(*rule);
         agent.AnswerPermissionFor(id, allow);
@@ -408,8 +419,8 @@ void AgentView::DrawTranscript(RedactorWindow &window, UiBuilder &ui, AcpClient 
           bool last_user = true;
           for (size_t j = i + 1; j < agent.entries.size(); j++) last_user = last_user && agent.entries[j].kind != AcpEntryKind::USER;
           bool idle = agent.state == AcpState::READY;
-          std::string action = last_user && idle ? _AgentMessageActions(ui, i, {"Copy", "Edit", "Retry"})
-                                                 : _AgentMessageActions(ui, i, {"Copy", "Edit"});
+          std::string action = last_user && idle ? _AgentMessageActions(*this, ui, i, {"Copy", "Edit", "Retry"}, width - 16)
+                                                 : _AgentMessageActions(*this, ui, i, {"Copy", "Edit"}, width - 16);
           if (action == "Copy") SDL_SetClipboardText(typed.c_str());
           else if (action == "Edit") { this->prompt_input.SetText(typed); this->prompt_input.cursor = typed.size(); }
           else if (action == "Retry") retry_text = typed;
@@ -417,7 +428,8 @@ void AgentView::DrawTranscript(RedactorWindow &window, UiBuilder &ui, AcpClient 
           const AcpCheckpoint *checkpoint = agent.CheckpointForEntry(i);
           if (checkpoint && !checkpoint->files.empty() && agent.state == AcpState::READY) {
             ui.InsertGap(0, 4);
-            if (_AgentButton(ui, TempStringBuf::Fmt("Rewind files (%zu)", checkpoint->files.size()).data,
+            std::string rewind = TempStringBuf::Fmt("Rewind files (%zu)", checkpoint->files.size()).data;
+            if (_AgentButton(ui, _AgentTruncate(ui, "font.ui", rewind, width - 16 - 16),
                              TempStringBuf::Fmt("agent_rewind_%zu", i).data, AGENT_DIM)) {
               rewind_to = (size_t)(checkpoint - agent.checkpoints.data());
             }
@@ -434,7 +446,7 @@ void AgentView::DrawTranscript(RedactorWindow &window, UiBuilder &ui, AcpClient 
           for (size_t j = i + 1; j-- > 0 && agent.entries[j].kind == AcpEntryKind::AGENT;) {
             reply = agent.entries[j].text + reply;
           }
-          if (_AgentMessageActions(ui, i, {"Copy"}) == "Copy") SDL_SetClipboardText(reply.c_str());
+          if (_AgentMessageActions(*this, ui, i, {"Copy"}, width) == "Copy") SDL_SetClipboardText(reply.c_str());
         }
         break;
       case AcpEntryKind::THOUGHT: {
@@ -511,20 +523,33 @@ void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient
       ui.MediaText("font.ui", std::to_string(turn_changes.size()) + (turn_changes.size() == 1 ? " file changed" : " files changed"), AGENT_DIM);
       for (size_t i = 0; i < turn_changes.size() && i < shown; i++) {
         const auto &[path, lines] = turn_changes[i];
-        std::string label = _AgentRelPath(agent, path) + "  +" + std::to_string(lines.first) + " -" + std::to_string(lines.second);
+        std::string stat = "  +" + std::to_string(lines.first) + " -" + std::to_string(lines.second);
         bool can_revert = agent.CanRevertFile(path);
-        ui.BeginRow();
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        // The name is cut to leave the stats and Revert their room. When that
+        // would leave too little of it, it has a line of its own above them.
+        std::string name = _AgentRelPath(agent, path);
+        F32 revert_w = can_revert ? _AgentButtonWidth(*this, ui, "Revert") + 6 : 0;
+        F32 name_w = width - revert_w - _AgentElementWidth(*this, ui, MD_PLAIN, stat);
+        bool own_line = name_w < Math::Min(_AgentElementWidth(*this, ui, MD_PLAIN, name), 100.0f);
+        auto file_link = [&](const char *id_prefix, const std::string &text) {
           ui.BeginRow();
-            ui.SetID(TempStringBuf::Fmt("agent_turn_file_%zu", i).data);
+            ui.SetID(TempStringBuf::Fmt("%s%zu", id_prefix, i).data);
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             ui.SetPointerCursor();
             if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
             if (ui.IsClicked()) _AgentOpenLocation(window, {path, 0});
-            _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-3000 - i, label, width - (can_revert ? 96 : 16)), AGENT_LINK);
+            ui.MediaText("font.ui", text, AGENT_LINK);
           ui.End();
-          if (can_revert && _AgentButton(ui, "Revert", TempStringBuf::Fmt("agent_turn_revert_%zu", i).data, AGENT_DIM)) {
-            revert_path = path;
+        };
+        if (own_line) file_link("agent_turn_name_", _AgentTruncate(ui, "font.ui", name, width));
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          file_link("agent_turn_file_", own_line ? stat.substr(2) : _AgentTruncate(ui, "font.ui", name, name_w) + stat);
+          if (can_revert) {
+            ui.InsertGap(6, 0);
+            if (_AgentButton(ui, "Revert", TempStringBuf::Fmt("agent_turn_revert_%zu", i).data, AGENT_DIM)) {
+              revert_path = path;
+            }
           }
         ui.End();
       }

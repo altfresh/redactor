@@ -27,6 +27,17 @@
 // clicked and the agent replaced (the caller stops drawing it this frame).
 bool AgentView::DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width)
 {
+  bool can_stop = agent.state == AcpState::PROMPTING || !agent.queued_prompt.empty();
+  bool can_restart = !can_stop && (agent.state == AcpState::FAILED || agent.state == AcpState::EXITED);
+  // The text wraps beside the button rather than run under it. The row is
+  // straight in the panel, not in a card, so it has the cards' padding too.
+  F32 text_w = width + 24 - (can_stop ? _AgentButtonWidth(*this, ui, "Stop") + 6
+                        : can_restart ? _AgentButtonWidth(*this, ui, "Restart") + 6 : 0);
+  // A single word ("Working...") too long for the room is cut, not split.
+  auto put_status = [&](const char *text, Rgba color) {
+    if (strchr(text, ' ')) _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-104, text, text_w), color);
+    else ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", text, text_w), color);
+  };
   ui.InsertGap(0, 6);
   ui.BeginRow();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
@@ -35,30 +46,31 @@ bool AgentView::DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &age
       switch (agent.state) {
       case AcpState::STARTING:
       case AcpState::CREATING_SESSION:
-        ui.MediaText("font.ui", "Starting...", AGENT_DIM);
+        put_status("Starting...", AGENT_DIM);
         break;
       case AcpState::PROMPTING:
-        ui.MediaText("font.ui", agent.permissions.empty() ? "Working..." : "Waiting for you", AGENT_RUNNING);
+        put_status(agent.permissions.empty() ? "Working..." : "Waiting for you", AGENT_RUNNING);
         break;
       case AcpState::LOADING:
-        ui.MediaText("font.ui", "Opening the session...", AGENT_DIM);
+        put_status("Opening the session...", AGENT_DIM);
         break;
       case AcpState::READY:
         break;
       case AcpState::FAILED:
       case AcpState::EXITED:
-        _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-102, agent.status, width - 70), AGENT_ERROR);
+        _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-102, agent.status, text_w), AGENT_ERROR);
         break;
       }
     ui.End();
-    if (agent.state == AcpState::PROMPTING || !agent.queued_prompt.empty()) {
+    if (can_stop || can_restart) ui.InsertGap(6, 0);
+    if (can_stop) {
       // What was queued isn't sent after a Stop; it goes back in the box instead.
       if (_AgentButton(ui, "Stop", "agent_stop", AGENT_ERROR)) {
         if (!agent.queued_prompt.empty()) this->prompt_input.focused = true;
         this->UnqueuePrompt(agent);
         agent.Cancel();
       }
-    } else if (agent.state == AcpState::FAILED || agent.state == AcpState::EXITED) {
+    } else if (can_restart) {
       if (_AgentButton(ui, "Restart", "agent_restart")) {
         this->resume_session = agent.session_id;
         this->auto_restarts = 0;
@@ -182,6 +194,7 @@ void AgentView::DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient
   int remove = -1;
   static constexpr F32 THUMBNAIL = 48;
   for (size_t i = 0; i < this->attachments.size(); i++) {
+    F32 label_w = width - 40;
     ui.BeginRow();
       ui.SetDims(ui.DimProp(1), ui.DimAuto());
       ui.SetPadding(6, 1);
@@ -211,6 +224,7 @@ void AgentView::DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient
             ui.MediaImage(it->second.res_id, w, ExactColor{0xFFFFFFFF}); // in its own colors
           ui.End();
           ui.InsertGap(8, 0);
+          label_w -= w + 8;
         }
       }
       const AcpAttachment &attachment = this->attachments[i];
@@ -230,7 +244,7 @@ void AgentView::DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient
           if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
           if (ui.IsClicked()) TryOpenFile(window, attachment.path);
         }
-        ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", label, width - 40), AGENT_LINK);
+        ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", label, label_w), AGENT_LINK);
       ui.End();
       ui.BeginRow();
         ui.SetID(TempStringBuf::Fmt("agent_detach_%zu", i).data);
@@ -246,17 +260,13 @@ void AgentView::DrawAttachments(RedactorWindow &window, UiBuilder &ui, AcpClient
   if (remove >= 0) this->attachments.erase(this->attachments.begin() + remove);
   {
     ClaudeSelectionInfo selection = GetClaudeSelectionInfo(window);
-    ui.BeginRow();
-      ui.SetDims(ui.DimProp(1), ui.DimAuto());
-      if (_AgentButton(ui, "Add file", "agent_add_file", selection.has_file ? AGENT_TEXT : AGENT_DIM)) {
-        this->AddCurrentFile(window);
-      }
-      ui.InsertGap(6, 0);
-      bool has_selection = selection.has_file && !selection.text.empty();
-      if (_AgentButton(ui, "Add selection", "agent_add_selection", has_selection ? AGENT_TEXT : AGENT_DIM)) {
-        this->AddSelection(window);
-      }
-    ui.End();
+    bool has_selection = selection.has_file && !selection.text.empty();
+    // Straight in the panel: the room a card's padding would take is theirs.
+    int clicked = _AgentButtonRows(*this, ui, {{"Add file", "agent_add_file", selection.has_file ? AGENT_TEXT : AGENT_DIM},
+                                               {"Add selection", "agent_add_selection", has_selection ? AGENT_TEXT : AGENT_DIM}},
+                                   width + 24);
+    if (clicked == 0) this->AddCurrentFile(window);
+    if (clicked == 1) this->AddSelection(window);
   }
 }
 
@@ -266,8 +276,17 @@ void AgentView::DrawPromptRow(RedactorWindow &window, UiBuilder &ui)
   ui.InsertGap(0, 6);
   ui.BeginRow();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    // The hint gets shorter where the box is too narrow for it (the default
+    // width only just fits the first). Its room: the panel less its padding,
+    // the Send button and the gap before it, and the box's own padding.
+    F32 hint_w = window.layout.sidebar_width - 20 - _AgentButtonWidth(*this, ui, "Send") - 6 - 16;
+    std::string placeholder;
+    for (const char *hint : {"Ask the agent  (Shift+Enter: new line)", "Ask the agent (Shift+Enter: new line)"}) {
+      if (placeholder.empty() && _AgentElementWidth(*this, ui, MD_PLAIN, hint) <= hint_w) placeholder = hint;
+    }
+    if (placeholder.empty()) placeholder = _AgentTruncate(ui, "font.ui", "Ask the agent", hint_w);
     // Wrap width: the panel, less its padding and the Send button.
-    this->prompt_input.Render(ui, "agent_prompt", "Ask the agent  (Shift+Enter: new line)",
+    this->prompt_input.Render(ui, "agent_prompt", placeholder.c_str(),
                               window.layout.sidebar_width - 20 - 70, 8, window.scale);
     ui.InsertGap(6, 0);
     if (_AgentButton(ui, "Send", "agent_send")) this->Submit(window);

@@ -216,7 +216,7 @@ struct AgentView
   void DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawRunning(UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawPlan(UiBuilder &ui, AcpClient &agent, F32 width);
-  void DrawUsageLine(UiBuilder &ui, AcpClient &agent);
+  void DrawUsageLine(UiBuilder &ui, AcpClient &agent, F32 width);
   void BeginBottomCards(RedactorWindow &window, UiBuilder &ui);
   bool DrawStatus(RedactorWindow &window, UiBuilder &ui, AcpClient &agent, F32 width);
   void DrawQueuedPrompt(UiBuilder &ui, AcpClient &agent, F32 width);

@@ -225,6 +225,10 @@ std::vector<AgentView::MoreEntry> AgentView::MoreEntries(const AcpClient &agent)
 bool AgentView::DrawHeader(UiBuilder &ui, AcpClient &agent, const std::vector<MoreEntry> &more_entries, F32 width)
 {
   bool restart = false;
+  // A long name or value is cut; the "v" that marks a picker stays. These
+  // rows are straight in the panel, with the room a card's padding takes.
+  F32 arrow_w = _AgentElementWidth(*this, ui, MD_PLAIN, "  v");
+  F32 row_w = width + 24;
   ui.BeginColumn();
     ui.SetDims(ui.DimProp(1), ui.DimAuto());
     ui.BeginColumn();
@@ -238,7 +242,7 @@ bool AgentView::DrawHeader(UiBuilder &ui, AcpClient &agent, const std::vector<Mo
         }
         std::string name = this->choice;
         if (!agent.agent_name.empty() && agent.agent_name != name) name += " (" + agent.agent_name + ")";
-        ui.MediaText("font.ui", name + "  v", AGENT_TEXT);
+        ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", name, row_w - arrow_w) + "  v", AGENT_TEXT);
       ui.End();
       for (size_t i = 0; i < agent.config_options.size(); i++) {
         const AcpConfigOption &option = agent.config_options[i];
@@ -250,8 +254,10 @@ bool AgentView::DrawHeader(UiBuilder &ui, AcpClient &agent, const std::vector<Mo
           if (ui.IsClicked()) {
             this->open_picker = this->open_picker == (int)i ? PICKER_NONE : (int)i;
           }
-          ui.MediaText("font.ui", option.name + ": ", AGENT_DIM);
-          ui.MediaText("font.ui", option.ValueName() + "  v", AGENT_LINK);
+          std::string label = option.name + ": ";
+          ui.MediaText("font.ui", label, AGENT_DIM);
+          F32 value_w = row_w - _AgentElementWidth(*this, ui, MD_PLAIN, label) - arrow_w;
+          ui.MediaText("font.ui", _AgentTruncate(ui, "font.ui", option.ValueName(), value_w) + "  v", AGENT_LINK);
         ui.End();
       }
     ui.End();
@@ -699,7 +705,7 @@ bool AgentView::DrawPicker(RedactorWindow &window, UiBuilder &ui, AcpClient &age
   return false;
 }
 
-void AgentView::DrawUsageLine(UiBuilder &ui, AcpClient &agent)
+void AgentView::DrawUsageLine(UiBuilder &ui, AcpClient &agent, F32 width)
 {
   // Usage: context fill and cost; click for the breakdown.
   // Also shown with nothing used yet in this session, so the history stays reachable after a restart.
@@ -712,8 +718,13 @@ void AgentView::DrawUsageLine(UiBuilder &ui, AcpClient &agent)
       ui.SetPointerCursor();
       if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
       if (ui.IsClicked()) this->open_picker = this->open_picker == PICKER_USAGE ? PICKER_NONE : PICKER_USAGE;
-      ui.MediaText("font.ui", agent.usage.Any() ? _AgentUsageSummary(agent.usage) : _AgentHistorySummary(agent.usage_history),
-                   agent.usage.Any() ? _AgentUsageColor(agent.usage) : AGENT_DIM);
+      ui.BeginColumn();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        // Wrapped, not cut: the cost comes last. Not in a card, so its padding is room too.
+        std::string summary = agent.usage.Any() ? _AgentUsageSummary(agent.usage) : _AgentHistorySummary(agent.usage_history);
+        _AgentPutLines(ui, _AgentLines(*this, ui, (U64)-105, summary, width + 24),
+                       agent.usage.Any() ? _AgentUsageColor(agent.usage) : AGENT_DIM);
+      ui.End();
     ui.End();
   }
 }
