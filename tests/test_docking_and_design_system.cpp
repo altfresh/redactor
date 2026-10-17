@@ -1,4 +1,5 @@
 #include "test_common.hpp"
+#include "Redactor/Button.hpp"
 #include "Redactor/DockTree.hpp"
 #include <cassert>
 #include <cmath>
@@ -517,3 +518,85 @@ void test_ui_id_scope()
   (void)result;
 }
 REGISTER_TEST(test_ui_id_scope);
+
+void test_button_overload_resolution()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  loader.AddFont("font.ui", "assets/uifont.ttf", 20);
+  loader.AddFont("font.sidebar", "assets/uifont.ttf", 20);
+  loader.AddFont("font.git", "assets/uifont.ttf", 20);
+  loader.Load(nullptr);
+  ResourcePack &res_pack = loader.pack;
+
+  FocusManager focus = FocusManager::Create();
+  UiArena arena;
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, &res_pack, 400.0f, 300.0f, &arena);
+
+  // 1. Single argument (id only)
+  Button(ui, "Save");
+  // 2. id + bool highlighted
+  Button(ui, "HighlightBtn", true);
+  // 3. id + bool highlighted + custom font
+  Button(ui, "CustomFontBtn", false, "font.sidebar");
+  // 4. Issue #365: id + label (string literal)
+  Button(ui, "btn_compare_id", "Compare Files");
+  // 5. id + label + highlighted
+  Button(ui, "btn_merge_id", "Merge PR", true);
+  // 6. id + label + highlighted + custom font
+  Button(ui, "btn_fetch_id", "Fetch Remote", false, "font.git");
+
+  ui.End();
+  UiBuilderResult res = ui.Leak();
+
+  assert(res.root != nullptr);
+  UiBuilderElement *btn1 = res.root->child;
+  assert(btn1 != nullptr);
+  assert(btn1->id == "Save");
+  assert(btn1->child != nullptr);
+  assert(btn1->child->text == "Save");
+  assert(btn1->child->resource == "font.ui");
+  assert(btn1->color_top == Th(0x444444FF));
+
+  UiBuilderElement *btn2 = btn1->next;
+  assert(btn2 != nullptr);
+  assert(btn2->id == "HighlightBtn");
+  assert(btn2->child != nullptr);
+  assert(btn2->child->text == "HighlightBtn");
+  assert(btn2->color_top == Th(0x6688CCFF));
+
+  UiBuilderElement *btn3 = btn2->next;
+  assert(btn3 != nullptr);
+  assert(btn3->id == "CustomFontBtn");
+  assert(btn3->child != nullptr);
+  assert(btn3->child->text == "CustomFontBtn");
+  assert(btn3->child->resource == "font.sidebar");
+  assert(btn3->color_top == Th(0x444444FF));
+
+  // Issue #365 check: previously this had id="btn_compare_id", text="btn_compare_id", color_top=Th(0x6688CCFF)
+  UiBuilderElement *btn4 = btn3->next;
+  assert(btn4 != nullptr);
+  assert(btn4->id == "btn_compare_id");
+  assert(btn4->child != nullptr);
+  assert(btn4->child->text == "Compare Files");
+  assert(btn4->child->resource == "font.ui");
+  assert(btn4->color_top == Th(0x444444FF));
+
+  UiBuilderElement *btn5 = btn4->next;
+  assert(btn5 != nullptr);
+  assert(btn5->id == "btn_merge_id");
+  assert(btn5->child != nullptr);
+  assert(btn5->child->text == "Merge PR");
+  assert(btn5->color_top == Th(0x6688CCFF));
+
+  UiBuilderElement *btn6 = btn5->next;
+  assert(btn6 != nullptr);
+  assert(btn6->id == "btn_fetch_id");
+  assert(btn6->child != nullptr);
+  assert(btn6->child->text == "Fetch Remote");
+  assert(btn6->child->resource == "font.git");
+  assert(btn6->color_top == Th(0x444444FF));
+
+  loader.Destroy();
+}
+REGISTER_TEST(test_button_overload_resolution);

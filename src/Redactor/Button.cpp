@@ -1,10 +1,5 @@
 #include "Button.hpp"
 
-bool Button(UiBuilder &ui, std::string_view id, bool highlighted, std::string_view font)
-{
-  return Button(ui, id, id, highlighted, font);
-}
-
 bool Button(UiBuilder &ui, std::string_view id, std::string_view label, bool highlighted, std::string_view font)
 {
   bool pressed = false;
