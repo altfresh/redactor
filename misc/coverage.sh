@@ -25,6 +25,12 @@ fi
 cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DREDACTOR_COVERAGE=ON > /dev/null
 cmake --build "$build" --target unit_tests
 find "$build" -name '*.gcda' -delete
+# Objects the build no longer makes (a source moved into a unity file) leave
+# their coverage notes behind, which gcovr would read and mismatch.
+ninja -C "$build" -t cleandead > /dev/null
+find "$build" -name '*.gcno' | while read -r notes; do
+  [ -e "${notes%.gcno}.o" ] || rm -f "$notes"
+done
 
 # A failing test still leaves its coverage behind; report it either way.
 status=0
