@@ -37,3 +37,12 @@ A built-in Debug Adapter Protocol client allows you to step through code, set br
 
 ## Git Integration
 A source control sidebar allows you to easily stage/unstage files, commit changes, view diffs, and check file history and blame without leaving the editor.
+
+## SQLite Database Explorer
+Redactor includes a built-in SQLite client and interactive SQL query scratchpad:
+- **Automatic File Association:** Opening any `.db`, `.sqlite`, `.sqlite3`, or SQLite-header file from the file tree, quick-open picker (`Ctrl+P`), or drag-and-drop seamlessly connects to the database, opens the SQLite sidebar, and launches a query tab instead of opening binary data.
+- **Standalone Mode:** Launch directly as a dedicated database tool via `redactor --sqlite [optional_db_file]`.
+- **Database Explorer:** Browse tables, schema definitions, columns, primary keys, and indices directly in the sidebar.
+- **Interactive Query Scratchpad:** Execute SQL queries with `Ctrl+Enter`, view tabular results with column sorting, and check execution performance.
+- **Data Export:** Export query results to CSV, JSON, or SQL INSERT scripts with a single click.
+

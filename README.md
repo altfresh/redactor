@@ -11,6 +11,7 @@ Redactor is a blazingly fast, lightweight text editor written in C++20 using SDL
 - **Terminal:** a full terminal emulator with tabs, 24-bit color, and scrollback search.
 - **Git and pull requests:** a source control sidebar for staging, committing, diffs, history, and blame, plus a Pull Requests sidebar that shows GitHub stacks and can merge a linear stack (via `gh`).
 - **Agent panel:** work with a coding agent over the Agent Client Protocol. Claude Code and OpenCode are built in, and any other ACP agent can be added. Agent edits show up as accept/reject hunks in a review tab.
+- **Database tools:** built-in SQLite database explorer and interactive query scratchpad with table schema inspection, CSV/JSON/SQL export, and instant file association for `.db` and `.sqlite` files.
 - **Plugins:** Umka and Lua plugins can add commands, panels, and toasts, with permissions granted per plugin.
 - **Platforms:** Linux, Windows, macOS, a web build, and an Android app.
 
@@ -48,6 +49,7 @@ For a debug build (no optimizations, useful when stepping in a debugger), pass
 - `redactor [file-or-dir]` opens the editor, with the given file or folder.
 - `redactor --terminal [dir]` opens only the terminal, without the editor. Ctrl+Shift+T opens a tab, Ctrl+Shift+W closes one, Ctrl+PageUp/PageDown switch between them, and every other key goes to the shell. The window closes when its last shell exits.
 - `redactor --agent [dir]` opens only the agent panel.
+- `redactor --sqlite [db-file-or-dir]` opens directly into the SQLite database explorer and query editor.
 
 ## Building for Web
 

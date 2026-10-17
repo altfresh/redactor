@@ -48,6 +48,14 @@ RedactorApp::RedactorApp(std::span<char*> args)
       terminal_only = true;
     } else if (a == "--agent") {
       agent_only = true;
+    } else if (a == "--sqlite") {
+      sqlite_mode = true;
+      if (i + 1 < args.size() && args[i + 1][0] != '-' && !FS::IsDir(args[i + 1])) {
+        sqlite_db_path = args[++i];
+      }
+    } else if (a.rfind("--sqlite=", 0) == 0) {
+      sqlite_mode = true;
+      sqlite_db_path = std::string(a.substr(9));
     } else if (a == "--smoke-test") {
       smoke_test_frames_remaining = 30;
     } else if (a.rfind("--smoke-test=", 0) == 0) {
@@ -381,6 +389,33 @@ RedactorApp::RedactorApp(std::span<char*> args)
     SDL_SetWindowTitle(first_window->sdl_window, "Redactor Agent");
     StartAgent(*first_window);
     first_window->ActiveAgentView().prompt_input.focused = true;
+  } else if (this->sqlite_mode) {
+    std::string db_to_open = this->sqlite_db_path;
+    if (!db_to_open.empty() && FS::IsDir(db_to_open)) {
+      if (target_path.empty()) {
+        target_path = db_to_open;
+      }
+      db_to_open.clear();
+    }
+    if (db_to_open.empty() && !target_path.empty() && !FS::IsDir(target_path)) {
+      db_to_open = target_path;
+    }
+    if (!target_path.empty() && FS::IsDir(target_path)) {
+      first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});
+    } else {
+      this->session_storage.Init(".");
+    }
+
+    first_window->layout.show_sidebar = true;
+    first_window->layout.show_sidebar_panel = true;
+    first_window->sidebar_view = SidebarViewKind::SQLITE;
+    if (!db_to_open.empty() && !FS::IsDir(db_to_open)) {
+      first_window->sqlite_view.Connect(db_to_open);
+      SDL_SetWindowTitle(first_window->sdl_window, ("Redactor SQLite - " + FS::GetFileName(db_to_open)).c_str());
+    } else {
+      SDL_SetWindowTitle(first_window->sdl_window, "Redactor SQLite Explorer");
+    }
+    first_window->sqlite_view.OpenNewQueryTab(*first_window);
   } else if (!target_path.empty()) {
     first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});
   } else {
