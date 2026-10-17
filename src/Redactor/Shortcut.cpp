@@ -50,7 +50,6 @@ auto Shortcut::Parse(std::string_view str) -> Shortcut
     } else {
       std::string key_str = component.data();
       shortcut.chord.key = SDL_GetKeyFromName(key_str.c_str());
-      printf("Key: %d\n", shortcut.chord.key);
     }
   }
 
