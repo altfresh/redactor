@@ -126,6 +126,10 @@ struct ExtHost
   // Delivers the Git answers waiting for `window` to the plugins that asked,
   // as calls to their `onGitResult`. Once per frame, main thread.
   void PumpGit(RedactorWindow *window);
+  // Runs a plugin callback with the context a command has on `window` (its active editor,
+  // hooks and runner), and clears it after. Used by the delivery of plugin answers.
+  void CallUmkaOnWindow(RedactorWindow *window, const RefCnt<UmkaRunner> &runner, const std::function<void()> &call);
+  void CallLuaOnWindow(RedactorWindow *window, const RefCnt<LuaRunner> &runner, const std::function<void()> &call);
 
   // Plugin sidebar panels, keyed "<plugin>/<panel id>". A panel is re-rendered
   // when it has never been rendered, when its plugin was reloaded, and after
@@ -154,6 +158,8 @@ struct ExtHost
   // The panel each window showed last frame ("" for none): a panel is rendered
   // again each time it comes on screen, since the folder may have changed.
   std::unordered_map<const RedactorWindow *, std::string> shown_panel;
+  // The active editor's file when the shown panel last rendered: a panel may show it.
+  std::unordered_map<const RedactorWindow *, std::string> shown_file;
   // `shown` is the panel on screen in `window`, or "" for none.
   void PumpPanels(RedactorWindow *window, const std::string &shown);
   void RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner);

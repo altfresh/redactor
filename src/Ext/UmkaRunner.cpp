@@ -86,6 +86,13 @@ bool UmkaRunner::CallEntry(const std::string &fn_name)
   return true;
 }
 
+bool UmkaRunner::HasEntry(const std::string &fn_name) const
+{
+  if (!umka || !compiled) return false;
+  UmkaFuncContext ctx = {};
+  return umkaGetFunc(umka, nullptr, fn_name.c_str(), &ctx);
+}
+
 bool UmkaRunner::CallEntryWithStrArgs(const std::string &fn_name, const std::vector<std::string> &args)
 {
   std::vector<UmkaArg> converted;

@@ -359,31 +359,21 @@ struct RedactorWindow
 
   struct GitState {
     GitRepoInfo info;
-    TextInput commit_buf;
-    bool commit_input_active = false;
     Uint64 last_refresh_time = 0;
+    Uint64 last_poll_time = 0; // PollGitInfo: one read every 2 seconds
+    // The periodic read in flight: a worker fills it, the UI thread applies it (PollGitInfo).
+    struct PollJob {
+      std::optional<std::string> repo_root;
+      GitRepoInfo info;
+      bool done = false;
+    };
+    RefCnt<PollJob> poll_job;
     std::string last_repo_root;
-    bool branches_expanded = false;
-    TextInput new_branch_input;
-    int commit_display_limit = 15;
-    // Per-file history for whichever file is open in the active editor,
-    // recomputed only when that file changes (not every frame).
-    std::vector<GitCommitInfo> file_history;
-    std::string file_history_path;
     // Current-line blame cache, same idea: recomputed only when the active
     // file changes or is saved, not on every cursor move.
     std::vector<GitBlameLine> blame;
     std::string blame_path;
     bool blame_was_dirty = false;
-    // Browsing commit history for a specific branch or ref (empty = HEAD)
-    std::string history_ref;
-    TextInput history_ref_input;
-    bool show_ref_input = false;
-    // Stash and Sync state
-    bool stashes_expanded = false;
-    TextInput stash_msg_input;
-    bool is_syncing = false;
-    std::string sync_status;
   } git;
 
   struct UnsavedState {
@@ -501,12 +491,10 @@ struct RedactorWindow
   // Whether a point (x, y) is over the visible Agent Panel
   bool IsOverAgentPanel(F32 x, F32 y) const;
   void RefreshGitInfo(const std::string &repo_root, bool force = false, bool refresh_baselines = false);
-  void AsyncGitFetch(const std::string &remote = "");
-  void AsyncGitPull(const std::string &remote = "", const std::string &branch = "");
-  void AsyncGitPush(const std::string &remote = "", const std::string &branch = "", bool set_upstream = false);
-  void GitStash(const std::string &message = "");
-  void GitStashPop(const std::string &stash_ref = "");
-  void GitStashDrop(const std::string &stash_ref = "");
+  // Sets the window's git state to `fresh` (a read of repo_root), notifying plugins if it changed.
+  void ApplyGitInfo(const std::string &repo_root, GitRepoInfo fresh);
+  // Re-reads the repository every 2 seconds, on a worker, for a window with a project folder.
+  void PollGitInfo();
 
   // Terminal management
   TerminalUI* GetActiveTerminal();
@@ -577,7 +565,6 @@ struct RedactorWindow
   bool HandlePopupEvent(SDL_Event &event);
   bool IsPopupOpen() const;
   bool HandleSearchEvent(SDL_Event &event);
-  bool HandleGitCommitEvent(SDL_Event &event);
   bool HandleFileRenameEvent(SDL_Event &event);
   bool HandleFileCreateEvent(SDL_Event &event);
   bool HandleLspRenameEvent(SDL_Event &event);

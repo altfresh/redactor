@@ -115,6 +115,8 @@ struct GitFixture
   std::vector<std::string> buffers;
   std::vector<std::pair<std::string, std::string>> diffs; // (title, patch) from editor::openDiff
   int window_a = 0, window_b = 0;
+  std::vector<std::string> history_calls;   // "path|maxCount" as the host passed them to GitService
+  std::vector<std::string> file_diff_calls; // "hash|path"
 
   GitFixture()
   {
@@ -173,6 +175,21 @@ struct GitFixture
     };
     host.get_commit_diff = [](std::string_view, std::string_view h) {
       return "commit " + std::string(h) + "\n+new line";
+    };
+
+    host.get_file_history = [this](std::string_view, std::string_view p, int max_c) {
+      history_calls.push_back(std::string(p) + "|" + std::to_string(max_c));
+      GitCommitInfo c;
+      c.hash = "abcdef1234567890";
+      c.short_hash = "abcdef1";
+      c.author = "Alice";
+      c.date = "2026-10-14";
+      c.summary = "Fix bug";
+      return std::vector<GitCommitInfo>{c};
+    };
+    host.get_commit_file_diff = [this](std::string_view, std::string_view h, std::string_view p) {
+      file_diff_calls.push_back(std::string(h) + "|" + std::string(p));
+      return "commit " + std::string(h) + " " + std::string(p) + "\n+new line";
     };
 
     host.stage_file = [](std::string_view, std::string_view) { return true; };
@@ -729,8 +746,8 @@ void test_git_extension()
   fx.Enter(runner, &fx.window_a);
   assert(runner->CallEntryWithStrArgs("onPanelEvent", {"git", "pop_stash:stash@{0}"}));
   fx.Leave();
-  assert(fx.Pump(&fx.window_a) == 1); // stash_pop delivered -> triggers refresh
-  assert(fx.Pump(&fx.window_a) == 1); // refresh status delivered
+  assert(fx.Pump(&fx.window_a) == 1); // stash_pop delivered -> triggers refresh and, in the Stashes view, a stash list reload
+  assert(fx.Pump(&fx.window_a) == 2); // refresh status and stash list delivered
 
   // 10. Test fetch, pull, push
   fx.Enter(runner, &fx.window_a);
@@ -1043,3 +1060,184 @@ void test_lua_git_host_reload()
   assert(delivered == 0);
 }
 REGISTER_TEST(test_lua_git_host_reload);
+
+void test_git_host_file_history_and_commit_file_diff()
+{
+  GitFixture fix;
+  fix.host.trusted_plugins.insert("git-plugin");
+  auto runner = fix.MakeRunner("git-plugin", {"git"}, R"(
+import (
+  "editor.um"
+  "git.um"
+)
+fn history*(path: str) { git::getFileHistory(201, path, 5) }
+fn showFile*(hash: str, path: str) { git::showCommitFile(202, hash, path) }
+fn onGitResult*(kind: str, reqId: int, payload: str) { editor::newBuffer(sprintf("%s|%d|%s", kind, reqId, payload)) }
+)");
+
+  fix.Enter(runner, &fix.window_a);
+  assert(runner->CallEntryWithStrArgs("history", {"src/a.cpp"}));
+  assert(runner->CallEntryWithStrArgs("history", {"../outside"}));
+  assert(runner->CallEntryWithStrArgs("showFile", {"abc123", "src/a.cpp"}));
+  assert(runner->CallEntryWithStrArgs("showFile", {"abc123", "/etc/passwd"}));
+  fix.Leave();
+  assert(fix.Pump(&fix.window_a) == 4);
+
+  // Paths outside the repository never reach GitService
+  assert(fix.history_calls == std::vector<std::string>{"src/a.cpp|5"});
+  assert(fix.file_diff_calls == std::vector<std::string>{"abc123|src/a.cpp"});
+  assert(fix.buffers[fix.buffers.size() - 4] == "file_history|201|abcdef1234567890\tabcdef1\tAlice\t2026-10-14\tFix bug\n");
+  assert(fix.buffers[fix.buffers.size() - 3].rfind("error|201|", 0) == 0);
+  assert(fix.buffers[fix.buffers.size() - 2] == "diff|202|commit abc123 src/a.cpp\n+new line");
+  assert(fix.buffers.back().rfind("error|202|", 0) == 0);
+}
+REGISTER_TEST(test_git_host_file_history_and_commit_file_diff);
+
+void test_git_host_active_file_and_open_conflict()
+{
+  GitFixture fix;
+  fix.host.trusted_plugins.insert("git-plugin");
+  std::vector<void *> active_windows;
+  std::vector<std::string> conflicts;
+  fix.host.active_file = [&](void *w) { active_windows.push_back(w); return std::string("src/main.cpp"); };
+  fix.host.open_conflict = [&](void *, const std::string &abs) { conflicts.push_back(abs); };
+  const char *script = R"(
+import (
+  "editor.um"
+  "git.um"
+)
+fn active*() { editor::newBuffer("active|" + git::activeFile()) }
+fn conflict*(path: str) {
+  if git::openConflict(path) {
+    editor::newBuffer(path + "|true")
+  } else {
+    editor::newBuffer(path + "|false")
+  }
+}
+)";
+  auto runner = fix.MakeRunner("git-plugin", {"git"}, script);
+  fix.Enter(runner, &fix.window_a);
+  assert(runner->CallEntry("active"));
+  assert(runner->CallEntryWithStrArgs("conflict", {"src/a.cpp"}));
+  assert(runner->CallEntryWithStrArgs("conflict", {"../x"}));
+  fix.Leave();
+  assert(fix.buffers.size() == 3);
+  assert(fix.buffers[0] == "active|src/main.cpp");
+  assert(fix.buffers[1] == "src/a.cpp|true");
+  assert(fix.buffers[2] == "../x|false");
+  assert(active_windows.size() == 1 && active_windows[0] == (void *)&fix.window_a);
+  assert(conflicts == std::vector<std::string>{"/fake/repo/src/a.cpp"});
+
+  // A plugin the user never allowed sees no active file and opens nothing
+  auto stranger = fix.MakeRunner("stranger", {"git"}, script);
+  fix.Enter(stranger, &fix.window_a);
+  assert(stranger->CallEntry("active"));
+  assert(stranger->CallEntryWithStrArgs("conflict", {"src/a.cpp"}));
+  fix.Leave();
+  assert(fix.buffers[3] == "active|");
+  assert(fix.buffers[4] == "src/a.cpp|false");
+  assert(conflicts.size() == 1);
+}
+REGISTER_TEST(test_git_host_active_file_and_open_conflict);
+
+void test_git_host_changed_notification()
+{
+  GitFixture fix;
+  auto runner = fix.MakeRunner("git-plugin", {"git"}, R"(
+import (
+  "editor.um"
+  "git.um"
+)
+fn ask*() { git::getStatus(1) }
+fn onGitChanged*() { editor::newBuffer("changed") }
+)");
+  assert(runner->HasEntry("onGitChanged"));
+  auto silent = fix.MakeRunner("silent", {"git"}, "fn onGitResult*(kind: str, reqId: int, payload: str) {}\n");
+  assert(!silent->HasEntry("onGitChanged"));
+
+  // The plugin asks for Git, so the user is asked and nothing is delivered yet
+  fix.Call(runner, "ask", &fix.window_a);
+  assert(fix.asked == std::vector<std::string>{"git-plugin"});
+  int calls = 0;
+  auto deliver = [&](const RefCnt<UmkaRunner> &r) {
+    calls++;
+    fix.Enter(r, &fix.window_a);
+    assert(r->CallEntry("onGitChanged"));
+    fix.Leave();
+  };
+  fix.host.NotifyChanged(&fix.window_a);
+  fix.host.PumpChanged(&fix.window_a, deliver);
+  assert(calls == 0);
+
+  // Granted: one change, one call; other windows' changes are not this window's
+  fix.host.Answer("git-plugin", true);
+  fix.host.NotifyChanged(&fix.window_a);
+  fix.host.PumpChanged(&fix.window_a, deliver);
+  assert(calls == 1);
+  fix.host.PumpChanged(&fix.window_a, deliver);
+  assert(calls == 1);
+  fix.host.NotifyChanged(&fix.window_b);
+  fix.host.PumpChanged(&fix.window_a, deliver);
+  assert(calls == 1);
+  fix.host.PumpChanged(&fix.window_b, deliver);
+  assert(calls == 2);
+  assert(fix.buffers.size() == 2 && fix.buffers.back() == "changed");
+}
+REGISTER_TEST(test_git_host_changed_notification);
+
+void test_lua_git_file_history_active_file_and_conflict()
+{
+  GitFixture fix;
+  fix.host.trusted_plugins.insert("lua-git");
+  std::vector<std::string> conflicts;
+  fix.host.active_file = [](void *) { return std::string("src/main.cpp"); };
+  fix.host.open_conflict = [&](void *, const std::string &abs) { conflicts.push_back(abs); };
+  static const char *SCRIPT = R"(
+    local git = require("redactor.git")
+    local editor = require("redactor.editor")
+
+    function active() editor.newBuffer("active|" .. git.activeFile()) end
+    function history() git.getFileHistory(301, "src/a.cpp", 5) end
+    function showFile() git.showCommitFile(302, "abc123", "src/a.cpp") end
+    function conflict() editor.newBuffer(tostring(git.openConflict("src/a.cpp"))) end
+    function onGitResult(kind, reqId, payload) editor.newBuffer(kind .. "|" .. reqId .. "|" .. payload) end
+    function onGitChanged() editor.newBuffer("changed") end
+  )";
+
+  auto trusted = fix.MakeLuaRunner("lua-git", {"git"}, SCRIPT);
+  assert(trusted->HasEntry("onGitChanged"));
+  fix.CallLua(trusted, "active", &fix.window_a);
+  assert(fix.buffers.back() == "active|src/main.cpp");
+  fix.CallLua(trusted, "conflict", &fix.window_a);
+  assert(fix.buffers.back() == "true");
+  assert(conflicts == std::vector<std::string>{"/fake/repo/src/a.cpp"});
+
+  fix.CallLua(trusted, "history", &fix.window_a);
+  fix.CallLua(trusted, "showFile", &fix.window_a);
+  assert(fix.Pump(&fix.window_a) == 2);
+  assert(fix.history_calls == std::vector<std::string>{"src/a.cpp|5"});
+  assert(fix.file_diff_calls == std::vector<std::string>{"abc123|src/a.cpp"});
+  assert(fix.buffers[fix.buffers.size() - 2].rfind("file_history|301|abcdef1234567890", 0) == 0);
+  assert(fix.buffers.back().rfind("diff|302|commit abc123 src/a.cpp", 0) == 0);
+
+  // A changed notification reaches the Lua plugin, which asked for Git
+  int lua_calls = 0;
+  fix.host.NotifyChanged(&fix.window_a);
+  fix.host.PumpChanged(&fix.window_a, {}, [&](const RefCnt<LuaRunner> &r) {
+    lua_calls++;
+    fix.EnterLua(r, &fix.window_a);
+    assert(r->CallEntry("onGitChanged"));
+    fix.LeaveLua();
+  });
+  assert(lua_calls == 1);
+  assert(fix.buffers.back() == "changed");
+
+  // A plugin that was never allowed sees no active file and opens nothing
+  auto stranger = fix.MakeLuaRunner("lua-stranger", {"git"}, SCRIPT);
+  fix.CallLua(stranger, "active", &fix.window_a);
+  assert(fix.buffers.back() == "active|");
+  fix.CallLua(stranger, "conflict", &fix.window_a);
+  assert(fix.buffers.back() == "false");
+  assert(conflicts.size() == 1);
+}
+REGISTER_TEST(test_lua_git_file_history_active_file_and_conflict);

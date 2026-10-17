@@ -186,6 +186,15 @@ bool LuaRunner::CallEntryWithStrArgs(const std::string &fn_name, const std::vect
   return true;
 }
 
+bool LuaRunner::HasEntry(const std::string &fn_name) const
+{
+  if (!L) return false;
+  int top = lua_gettop(L);
+  bool found = FindFunction(L, fn_name);
+  lua_settop(L, top);
+  return found;
+}
+
 bool LuaRunner::CallGitResult(const std::string &kind, int req_id, const std::string &payload)
 {
   if (!L) {

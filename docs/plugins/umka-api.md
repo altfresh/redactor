@@ -351,7 +351,11 @@ fn unstageFile*(reqId: int, path: str): bool
 fn stageAll*(reqId: int): bool
 fn discardFile*(reqId: int, path: str): bool   // throws the file's changes away; path must be inside the repo
 fn showCommit*(reqId: int, hash: str): bool    // answered as "diff"
+fn getFileHistory*(reqId: int, path: str, maxCount: int): bool // commits that touched a repo-relative file, newest first; answered as "file_history"
+fn showCommitFile*(reqId: int, hash: str, path: str): bool     // one file's diff in one commit; answered as "diff"
 fn openFile*(path: str): bool                  // opens a repo-relative file in the editor now (no answer); false if refused
+fn openConflict*(path: str): bool              // like openFile, and jumps to the file's first change or conflict; false if refused
+fn activeFile*(): str                          // repo-relative path of the active editor's file ("" if none); cheap, safe to call while rendering
 fn commit*(reqId: int, message: str): bool
 
 // Branch and stash operations
@@ -375,11 +379,17 @@ The requests return immediately (`false` if the plugin didn't declare
 fn onGitResult*(kind: str, reqId: int, payload: str) { ... }
 ```
 
+Optionally it exports `fn onGitChanged*() { ... }` (no arguments). Redactor calls it
+on the main thread when the window's git state changes: the branch, ahead/behind,
+or the set of changed files. It is only called for a plugin the user allowed Git,
+and only when the plugin exports it.
+
 | `kind`            | `payload` |
 |-------------------|-----------|
 | `"status"`        | Line 1: `branch<TAB>current_branch<TAB>ahead<TAB>behind<TAB>upstream_branch`. Subsequent lines: `file<TAB>is_staged (0 or 1)<TAB>state<TAB>path` (state: `unmodified`, `modified`, `staged`, `untracked`, `deleted`, `renamed`, `conflicted`, `ignored`) |
 | `"branches"`      | Line 1: `current<TAB>current_branch`. Subsequent lines: `branch<TAB>name` |
 | `"commits"`       | One line per commit: `hash<TAB>short_hash<TAB>author<TAB>date<TAB>summary` |
+| `"file_history"`  | Same lines as `"commits"`, for one file (answer to `getFileHistory`) |
 | `"stashes"`       | One line per stash: `stash@{index}<TAB>date<TAB>message` |
 | `"diff"`          | Raw unified diff text (also the answer to `showCommit`) |
 | `"discard"`       | `"ok"` on success |

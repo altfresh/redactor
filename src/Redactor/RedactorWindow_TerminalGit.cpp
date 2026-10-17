@@ -7,22 +7,46 @@
 #include "SDL3/SDL_timer.h"
 #include <algorithm>
 
+// Same repository, branch and changed files (what onGitChanged reports).
+static bool SameGitState(const GitRepoInfo &a, const GitRepoInfo &b)
+{
+  if (a.is_repo != b.is_repo || a.repo_root != b.repo_root || a.current_branch != b.current_branch) return false;
+  if (a.status_files.size() != b.status_files.size()) return false;
+  for (size_t i = 0; i < a.status_files.size(); i++) {
+    const GitFileStatus &x = a.status_files[i];
+    const GitFileStatus &y = b.status_files[i];
+    if (x.path != y.path || x.state != y.state || x.is_staged != y.is_staged) return false;
+  }
+  return true;
+}
+
+// Only what the status bar (branch), the file tree (status colors) and onGitChanged
+// read. Touches no window state, so a worker may run it.
+static GitRepoInfo GatherGitInfo(const std::string &repo_root)
+{
+  GitRepoInfo info;
+  info.is_repo = true;
+  info.repo_root = repo_root;
+  GitService::GetBranches(repo_root, info.current_branch);
+  info.status_files = GitService::GetStatus(repo_root);
+  return info;
+}
+
+void RedactorWindow::ApplyGitInfo(const std::string &repo_root, GitRepoInfo fresh)
+{
+  if (!SameGitState(this->git.info, fresh)) this->app->ext_host.git.NotifyChanged(this);
+  this->git.info = std::move(fresh);
+  this->git.last_refresh_time = SDL_GetTicks();
+  this->git.last_repo_root = repo_root;
+}
+
 void RedactorWindow::RefreshGitInfo(const std::string &repo_root, bool force, bool refresh_baselines)
 {
   Uint64 now = SDL_GetTicks();
   if (!force && repo_root == this->git.last_repo_root && (now - this->git.last_refresh_time < 2000)) {
     return;
   }
-  if (repo_root != this->git.last_repo_root) {
-    this->git.commit_display_limit = 15;
-    this->git.history_ref.clear();
-  }
-  this->git.info = GitService::GetRepoInfo(repo_root, this->git.history_ref);
-  if (!this->git.history_ref.empty() || this->git.commit_display_limit > 15) {
-    this->git.info.recent_commits = GitService::GetCommits(repo_root, this->git.commit_display_limit, this->git.history_ref);
-  }
-  this->git.last_refresh_time = now;
-  this->git.last_repo_root = repo_root;
+  this->ApplyGitInfo(repo_root, GatherGitInfo(repo_root));
   if (refresh_baselines) {
     for (auto &ed : this->app->editor_controller.editors) {
       if (ed) ed->RefreshGitBaseline();
@@ -30,146 +54,32 @@ void RedactorWindow::RefreshGitInfo(const std::string &repo_root, bool force, bo
   }
 }
 
-void RedactorWindow::AsyncGitFetch(const std::string &remote)
+// Keeps the git state (the file tree's colors, the status bar branch, the git plugin
+// panel) current: every 2 seconds, one read at a time, run on a worker. The worker
+// touches only its job; the result is applied here, on the UI thread.
+void RedactorWindow::PollGitInfo()
 {
-  if (this->git.is_syncing) {
-    this->ShowToast("Git: Operation already in progress", Toast::Level::WARN);
+  if (this->git.poll_job) {
+    if (!this->git.poll_job->done) return;
+    RefCnt<GitState::PollJob> job = this->git.poll_job;
+    this->git.poll_job = RefCnt<GitState::PollJob>();
+    // No repository (any more): clear it, so the status bar doesn't keep an old branch.
+    this->ApplyGitInfo(job->repo_root.value_or(""), job->repo_root ? std::move(job->info) : GitRepoInfo{});
     return;
   }
-  std::string repo_root = this->git.info.repo_root;
-  if (repo_root.empty()) return;
-  this->git.is_syncing = true;
-  this->git.sync_status = "Fetching...";
-  this->ShowToast("Git: Fetching...", Toast::Level::INFO);
 
-  auto result = RefCnt<std::pair<bool, std::string>>::Make();
-  this->app->job_pool.Enqueue(
-    [repo_root, remote, result]() {
-      *result = GitService::Fetch(repo_root, remote);
-    },
-    [this, repo_root, result]() {
-      this->git.is_syncing = false;
-      this->git.sync_status.clear();
-      if (result->first) {
-        this->ShowToast("Git: Fetch completed", Toast::Level::INFO);
-      } else {
-        std::string err = result->second.empty() ? "Fetch failed" : result->second;
-        this->ShowToast("Git Fetch Failed", Toast::Level::FAILED);
-        this->error_view.Error("Git Fetch", err);
-      }
-      this->RefreshGitInfo(repo_root, true);
-    }
-  );
-}
+  Uint64 now = SDL_GetTicks();
+  if (now - this->git.last_poll_time < 2000) return;
+  this->git.last_poll_time = now;
+  if (!this->file_tree.has_value() || this->file_tree->GetRoot() == nullptr) return;
 
-void RedactorWindow::AsyncGitPull(const std::string &remote, const std::string &branch)
-{
-  if (this->git.is_syncing) {
-    this->ShowToast("Git: Operation already in progress", Toast::Level::WARN);
-    return;
-  }
-  std::string repo_root = this->git.info.repo_root;
-  if (repo_root.empty()) return;
-  this->git.is_syncing = true;
-  this->git.sync_status = "Pulling...";
-  this->ShowToast("Git: Pulling...", Toast::Level::INFO);
-
-  auto result = RefCnt<std::pair<bool, std::string>>::Make();
-  this->app->job_pool.Enqueue(
-    [repo_root, remote, branch, result]() {
-      *result = GitService::Pull(repo_root, remote, branch);
-    },
-    [this, repo_root, result]() {
-      this->git.is_syncing = false;
-      this->git.sync_status.clear();
-      if (result->first) {
-        this->ShowToast("Git: Pull completed", Toast::Level::INFO);
-        this->app->disk_check_due = true; // open files the pull changed
-      } else {
-        std::string err = result->second.empty() ? "Pull failed" : result->second;
-        this->ShowToast("Git Pull Failed", Toast::Level::FAILED);
-        this->error_view.Error("Git Pull", err);
-      }
-      this->RefreshGitInfo(repo_root, true, true);
-    }
-  );
-}
-
-void RedactorWindow::AsyncGitPush(const std::string &remote, const std::string &branch, bool set_upstream)
-{
-  if (this->git.is_syncing) {
-    this->ShowToast("Git: Operation already in progress", Toast::Level::WARN);
-    return;
-  }
-  std::string repo_root = this->git.info.repo_root;
-  if (repo_root.empty()) return;
-  this->git.is_syncing = true;
-  this->git.sync_status = "Pushing...";
-  this->ShowToast("Git: Pushing...", Toast::Level::INFO);
-
-  bool auto_upstream = set_upstream || !this->git.info.ahead_behind.has_upstream;
-  std::string branch_to_push = branch.empty() ? this->git.info.current_branch : branch;
-
-  auto result = RefCnt<std::pair<bool, std::string>>::Make();
-  this->app->job_pool.Enqueue(
-    [repo_root, remote, branch_to_push, auto_upstream, result]() {
-      *result = GitService::Push(repo_root, remote, branch_to_push, auto_upstream);
-    },
-    [this, repo_root, result]() {
-      this->git.is_syncing = false;
-      this->git.sync_status.clear();
-      if (result->first) {
-        this->ShowToast("Git: Push completed", Toast::Level::INFO);
-      } else {
-        std::string err = result->second.empty() ? "Push failed" : result->second;
-        this->ShowToast("Git Push Failed", Toast::Level::FAILED);
-        this->error_view.Error("Git Push", err);
-      }
-      this->RefreshGitInfo(repo_root, true);
-    }
-  );
-}
-
-void RedactorWindow::GitStash(const std::string &message)
-{
-  std::string repo_root = this->git.info.repo_root;
-  if (repo_root.empty()) return;
-  auto [ok, out] = GitService::Stash(repo_root, message);
-  if (ok) {
-    this->ShowToast("Git: Stashed changes", Toast::Level::INFO);
-  } else {
-    this->ShowToast("Git Stash Failed", Toast::Level::FAILED);
-    this->error_view.Error("Git Stash", out.empty() ? "Failed to stash changes" : out);
-  }
-  this->RefreshGitInfo(repo_root, true, true);
-}
-
-void RedactorWindow::GitStashPop(const std::string &stash_ref)
-{
-  std::string repo_root = this->git.info.repo_root;
-  if (repo_root.empty()) return;
-  auto [ok, out] = GitService::StashPop(repo_root, stash_ref);
-  if (ok) {
-    this->ShowToast("Git: Applied and dropped stash", Toast::Level::INFO);
-  } else {
-    this->ShowToast("Git Stash Pop Failed", Toast::Level::FAILED);
-    this->error_view.Error("Git Stash Pop", out.empty() ? "Failed to pop stash" : out);
-  }
-  this->RefreshGitInfo(repo_root, true, true);
-}
-
-void RedactorWindow::GitStashDrop(const std::string &stash_ref)
-{
-  std::string repo_root = this->git.info.repo_root;
-  if (repo_root.empty()) return;
-  auto [ok, out] = GitService::StashDrop(repo_root, stash_ref);
-  if (ok) {
-    this->ShowToast("Git: Dropped stash", Toast::Level::INFO);
-  } else {
-    this->ShowToast("Git Stash Drop Failed", Toast::Level::FAILED);
-    this->error_view.Error("Git Stash Drop", out.empty() ? "Failed to drop stash" : out);
-  }
-  this->RefreshGitInfo(repo_root, true);
+  RefCnt<GitState::PollJob> job = RefCnt<GitState::PollJob>::Make();
+  this->git.poll_job = job;
+  std::string cwd = GetProjectRoot(*this);
+  this->app->job_pool.Enqueue([job, cwd]() {
+    job->repo_root = GitService::DetectRepo(cwd);
+    if (job->repo_root) job->info = GatherGitInfo(*job->repo_root);
+  }, [job]() { job->done = true; });
 }
 
 TerminalUI* RedactorWindow::GetActiveTerminal()
@@ -220,7 +130,6 @@ void RedactorWindow::FocusTerminal(TerminalUI *term)
   this->sqlite_view.path_input.focused = false;
   this->sqlite_view.table_filter_input.focused = false;
   AgentBlur(*this);
-  this->git.commit_input_active = false;
   this->search.buf.focused = false;
   this->search.replace_buf.focused = false;
   this->keybindings_view.filter_input.focused = false;

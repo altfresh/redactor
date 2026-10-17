@@ -235,8 +235,23 @@ end
 - `git.showCommit(reqId: integer, hash: string) -> boolean`
   Shows commit diff for a given commit hash. Result delivers `kind = "diff"`.
 
+- `git.getFileHistory(reqId: integer, path: string [, maxCount: integer]) -> boolean`
+  Commits that touched a repo-relative file, newest first (`maxCount` defaults to 20). Result delivers `kind = "file_history"`, in the same lines as `"commits"`.
+
+- `git.showCommitFile(reqId: integer, hash: string, path: string) -> boolean`
+  The diff of one file in one commit. Result delivers `kind = "diff"`.
+
 - `git.openFile(path: string) -> boolean`
   Opens a repo-relative file in the editor now (no `onGitResult` call). Returns `false` if the plugin isn't allowed Git, the path is absolute or contains `..`, or there is no repository.
+
+- `git.openConflict(path: string) -> boolean`
+  Like `openFile`, and jumps to the file's first change or conflict.
+
+- `git.activeFile() -> string`
+  The repo-relative path (forward slashes) of the active editor's file, or `""` if there is none (no real file, a diff, or a file outside the repository). Cheap: safe to call while rendering a panel.
+
+- `onGitChanged()` (optional, no arguments)
+  Called on the main thread when the window's git state changes: branch, ahead/behind, or the set of changed files. Only for a plugin the user allowed Git.
 
 - `git.stageAll(reqId: integer) -> boolean`
   Stages all unstaged changes. Result delivers `kind = "stage_all"`.

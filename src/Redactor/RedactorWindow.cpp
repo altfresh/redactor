@@ -1099,6 +1099,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   this->app->job_pool.ProcessMainThreadCallbacks();
   this->pr_view.Tick(*this);
   this->app->ext_host.PumpGithub(this);
+  this->PollGitInfo();
   this->app->ext_host.PumpGit(this);
   bool panel_shown = this->sidebar_view == SidebarViewKind::PLUGIN_PANEL && this->layout.show_sidebar_panel;
   this->app->ext_host.PumpPanels(this, panel_shown ? this->plugin_panel : std::string());

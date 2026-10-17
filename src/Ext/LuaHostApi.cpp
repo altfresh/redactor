@@ -642,6 +642,66 @@ static int Lua_GitShowCommit(lua_State *L)
   return 1;
 }
 
+static int Lua_GitGetFileHistory(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *path = luaL_checkstring(L, 2);
+  int max_count = (int)luaL_optinteger(L, 3, 20);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::FILE_HISTORY;
+  req.req_id = req_id;
+  req.path = path;
+  req.max_count = max_count;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GitShowCommitFile(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  const char *hash = luaL_checkstring(L, 2);
+  const char *path = luaL_checkstring(L, 3);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GitRequest req;
+  req.kind = GitRequest::Kind::SHOW_COMMIT_FILE;
+  req.req_id = req_id;
+  req.ref = hash;
+  req.path = path;
+  bool ok = git && runner && git->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+// Synchronous, like openFile, and jumps to the file's first change or conflict.
+static int Lua_GitOpenConflict(lua_State *L)
+{
+  const char *rel = luaL_checkstring(L, 1);
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  std::string path = (git && runner && win && git->open_conflict) ? git->RepoFilePath(*runner, win, rel) : "";
+  if (!path.empty()) git->open_conflict(win, path);
+  lua_pushboolean(L, path.empty() ? 0 : 1);
+  return 1;
+}
+
+// Synchronous and cheap: called from a panel's render. "" when no real file is active.
+static int Lua_GitActiveFile(lua_State *L)
+{
+  GitHost *git = UmkaHostApi::GetGitHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  std::string path = (git && runner && runner->HasPermission("git")) ? git->ActiveRepoFile(runner->plugin_name, win) : "";
+  lua_pushlstring(L, path.data(), path.size());
+  return 1;
+}
+
 static int Lua_GitStageAll(lua_State *L)
 {
   int req_id = (int)luaL_checkinteger(L, 1);
@@ -1034,7 +1094,11 @@ static const luaL_Reg git_funcs[] = {
   {"unstageFile", Lua_GitUnstageFile},
   {"discardFile", Lua_GitDiscardFile},
   {"showCommit", Lua_GitShowCommit},
+  {"getFileHistory", Lua_GitGetFileHistory},
+  {"showCommitFile", Lua_GitShowCommitFile},
   {"openFile", Lua_GitOpenFile},
+  {"openConflict", Lua_GitOpenConflict},
+  {"activeFile", Lua_GitActiveFile},
   {"stageAll", Lua_GitStageAll},
   {"commit", Lua_GitCommit},
   {"switchBranch", Lua_GitSwitchBranch},

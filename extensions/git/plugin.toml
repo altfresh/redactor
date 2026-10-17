@@ -64,3 +64,9 @@ id = "git.stashPop"
 title = "Git: Pop Latest Stash"
 category = "Git"
 entry = "stashPop"
+
+[[commands]]
+id = "git.revertCurrentFile"
+title = "Git: Revert Current File Changes"
+category = "Git"
+entry = "revertCurrentFile"

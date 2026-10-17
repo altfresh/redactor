@@ -14,17 +14,25 @@
 #include <string>
 #include "Basics/Clipboard.hpp"
 
-static void OpenDiffWithFallback(RedactorWindow &window, const std::string &diff_str,
-                                  const std::string &name, bool is_file)
+// Source Control is the Git extension's panel ("git/git", see extensions/git/plugin.toml).
+// SidebarViewKind::GIT stays as its name in saved sessions and settings; it is
+// resolved to that panel here. Empty when the extension is missing or disabled.
+static std::string GitPanelKey(RedactorWindow &window)
 {
-  try {
-    auto parsed = DiffParse(diff_str);
-    auto [buf, ds] = DiffVisualize(parsed);
-    OpenDiffEditor(window, std::move(buf), std::move(ds), name, is_file);
-  } catch (...) {
-    auto [buf, ds] = DiffVisualizeRaw(diff_str);
-    OpenDiffEditor(window, std::move(buf), std::move(ds), name, is_file);
+  auto it = window.app->ext_host.panels.find("git/git");
+  if (it == window.app->ext_host.panels.end() || !window.app->ext_host.IsPluginEnabled(it->second.plugin)) {
+    return "";
   }
+  return it->first;
+}
+
+bool SelectGitPanel(RedactorWindow &window)
+{
+  std::string key = GitPanelKey(window);
+  if (key.empty()) return false;
+  window.sidebar_view = SidebarViewKind::PLUGIN_PANEL;
+  window.plugin_panel = key;
+  return true;
 }
 
 // RedactorWindow overload for PutSidebar
@@ -33,6 +41,12 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
   if (!window.layout.show_sidebar) {
     return;
   }
+
+  // A saved session can still say GIT: show the Git panel, or the file tree without the extension.
+  if (window.sidebar_view == SidebarViewKind::GIT && !SelectGitPanel(window)) {
+    window.sidebar_view = SidebarViewKind::FILE_TREE;
+  }
+  view = window.sidebar_view;
 
   // The side setting decides which side of the editor each part goes on.
   bool right_side = window.app->config.sidebar_side == "right";
@@ -65,18 +79,27 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.info",        "agent",        SidebarViewKind::AGENT,       "Agent"},
         {"img.icons.git",         "pulls",        SidebarViewKind::PULLS,       "Pull Requests"},
       };
+      const std::string git_key = GitPanelKey(window);
       for (auto &btn : sidebar_buttons) {
         if (btn.kind == SidebarViewKind::AGENT && !AgentEnabled(*window.app)) continue;
+        // Without the Git extension there is no Source Control view.
+        if (btn.kind == SidebarViewKind::GIT && git_key.empty()) continue;
         // Views hidden in Settings get no icon.
         const auto &hidden = window.app->config.sidebar_hidden;
         if (std::find(hidden.begin(), hidden.end(), SidebarKindToString(btn.kind)) != hidden.end()) continue;
-        bool is_active = (window.sidebar_view == btn.kind);
+        bool is_active = (btn.kind == SidebarViewKind::GIT)
+          ? (window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == git_key)
+          : (window.sidebar_view == btn.kind);
         if (PutIconButton(ui, btn.icon, 21, btn.id,
                           is_active && window.layout.show_sidebar_panel, btn.tooltip)) {
           if (is_active) {
             window.layout.show_sidebar_panel = !window.layout.show_sidebar_panel;
           } else {
-            window.sidebar_view = btn.kind;
+            if (btn.kind == SidebarViewKind::GIT) {
+              SelectGitPanel(window);
+            } else {
+              window.sidebar_view = btn.kind;
+            }
             window.layout.show_sidebar_panel = true;
           }
         }
@@ -85,6 +108,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       // Plugin panels (see Ext/Extension.hpp), in key order
       for (auto &[key, panel] : window.app->ext_host.panels) {
         if (!window.app->ext_host.IsPluginEnabled(panel.plugin)) continue;
+        if (key == git_key) continue; // already the Source Control button
         bool is_active = (window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == key);
         if (PutIconButton(ui, "img.icons.extensions", 21, key.c_str(),
                           is_active && window.layout.show_sidebar_panel, panel.decl.title.c_str())) {
@@ -154,8 +178,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           case SidebarViewKind::OUTLINE:
             ui.MediaText("font.ui", "Outline", header_text_color);
             break;
-          case SidebarViewKind::GIT:
-            ui.MediaText("font.ui", "Source Control", header_text_color);
+          case SidebarViewKind::GIT: // resolved to the Git panel above
             break;
           case SidebarViewKind::DOCTOR:
             ui.MediaText("font.ui", "Doctor", header_text_color);
@@ -414,538 +437,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     }
     break;
   case SidebarViewKind::GIT:
-    {
-      if (!window.file_tree.has_value() || window.file_tree->GetRoot() == nullptr) {
-        ui.SetPadding(10, 10);
-        ui.BeginRow();
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.MediaText(sfont, "No folder open.", 0xAAAAAAFF);
-        ui.End();
-        break;
-      }
-      std::string search_dir = GetProjectRoot(window);
-      auto repo_opt = GitService::DetectRepo(search_dir);
-      if (!repo_opt.has_value()) {
-        ui.SetPadding(10, 10);
-        ui.BeginRow();
-          ui.SetDims(ui.DimProp(1), ui.DimAuto());
-          ui.MediaText(sfont, "Not a git repository", 0xAAAAAAFF);
-        ui.End();
-      } else {
-        std::string repo_root = *repo_opt;
-        window.RefreshGitInfo(repo_root);
-
-        ui.BeginColumn();
-          ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
-          ui.SetID("git_sidebar_scroll");
-          ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
-          ui.SetInteractive(false);
-          ui.SetPadding(10, 10);
-
-          // Branch header and Stage All button
-          ui.BeginRow();
-            ui.SetID("git_branch_header");
-            ui.SetInteractive(true);
-            ui.SetPointerCursor();
-            ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            ui.SetPadding(4, 4);
-            if (ui.IsHovered()) ui.SetColor(0x333333FF);
-            if (ui.IsClicked()) {
-              window.git.branches_expanded = !window.git.branches_expanded;
-            }
-            std::string branch_chev = window.git.branches_expanded ? "\xe2\x96\xbe " : "\xe2\x96\xb8 ";
-            std::string branch_text = branch_chev + "Branch: " + window.git.info.current_branch;
-            if (window.git.info.ahead_behind.has_upstream) {
-              if (window.git.info.ahead_behind.ahead > 0 || window.git.info.ahead_behind.behind > 0) {
-                branch_text += " (";
-                if (window.git.info.ahead_behind.ahead > 0) branch_text += "\xe2\x86\x91" + std::to_string(window.git.info.ahead_behind.ahead) + " ";
-                if (window.git.info.ahead_behind.behind > 0) branch_text += "\xe2\x86\x93" + std::to_string(window.git.info.ahead_behind.behind);
-                if (branch_text.back() == ' ') branch_text.pop_back();
-                branch_text += ")";
-              }
-            } else {
-              branch_text += " (no upstream)";
-            }
-            ui.MediaText(sfont, branch_text, 0x88CCFFFF);
-            ui.Spring(1);
-            if (Button(ui, "Stage All", false, sfont)) {
-              GitService::StageAll(repo_root);
-              window.RefreshGitInfo(repo_root, true);
-            }
-          ui.End();
-
-          // Sync toolbar row (Fetch, Pull, Push)
-          ui.BeginRow();
-            ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            ui.SetPadding(4, 2);
-            if (window.git.is_syncing) {
-              ui.MediaText(sfont, window.git.sync_status.empty() ? "Syncing..." : window.git.sync_status, 0xE0AF68FF);
-            } else {
-              if (Button(ui, "git_fetch_btn", "Fetch", false, sfont)) {
-                window.AsyncGitFetch();
-              }
-              ui.InsertGap(6, 0);
-              if (Button(ui, "git_pull_btn", "Pull", false, sfont)) {
-                window.AsyncGitPull();
-              }
-              ui.InsertGap(6, 0);
-              std::string push_label = "Push";
-              if (window.git.info.ahead_behind.has_upstream && window.git.info.ahead_behind.ahead > 0) {
-                push_label = "Push (" + std::to_string(window.git.info.ahead_behind.ahead) + ")";
-              }
-              if (Button(ui, "git_push_btn", push_label, false, sfont)) {
-                window.AsyncGitPush();
-              }
-              ui.Spring(1);
-              if (Button(ui, "git_refresh_btn", "Refresh", false, sfont)) {
-                window.RefreshGitInfo(repo_root, true);
-              }
-            }
-          ui.End();
-
-          if (window.git.branches_expanded) {
-            ui.BeginColumn();
-              ui.SetDims(ui.DimProp(1), ui.DimAuto());
-              ui.SetPadding(4, 2);
-
-              for (int b_idx = 0; b_idx < (int)window.git.info.branches.size(); b_idx++) {
-                const std::string &branch_name = window.git.info.branches[b_idx];
-                bool is_current = (branch_name == window.git.info.current_branch);
-                bool is_history_target = (!window.git.history_ref.empty() ? (branch_name == window.git.history_ref) : is_current);
-                bool log_clicked = false;
-                bool switch_clicked = false;
-
-                ui.BeginRow();
-                  ui.SetID(TempStringBuf::Fmt("git_branch_%d", b_idx));
-                  ui.SetDims(ui.DimProp(1), ui.DimAuto());
-                  ui.SetPadding(6, 2);
-                  if (!is_current) {
-                    ui.SetInteractive(true);
-                    ui.SetPointerCursor();
-                    if (ui.IsHovered()) ui.SetColor(0x334466FF);
-                    if (ui.IsClicked()) {
-                      switch_clicked = true;
-                    }
-                  }
-                  std::string prefix = is_current ? "* " : "  ";
-                  uint32_t text_color = is_current ? 0x9ECE6AFF : (is_history_target ? 0xFFAA44FF : 0xCCCCCCFF);
-                  ui.MediaText(sfont, prefix + branch_name, text_color);
-                  ui.Spring(1);
-                  if (Button(ui, is_history_target ? "Viewing" : "Log", false, sfont)) {
-                    log_clicked = true;
-                  }
-                ui.End();
-
-                if (log_clicked) {
-                  if (is_history_target && !window.git.history_ref.empty()) {
-                    window.git.history_ref.clear();
-                  } else {
-                    window.git.history_ref = branch_name;
-                  }
-                  window.git.commit_display_limit = 15;
-                  window.RefreshGitInfo(repo_root, true);
-                } else if (switch_clicked) {
-                  if (GitService::SwitchBranch(repo_root, branch_name)) {
-                    // Tabs with unsaved changes are flagged, not overwritten.
-                    for (auto &ed : window.app->editor_controller.editors) ed->CheckDisk();
-                    window.git.branches_expanded = false;
-                    window.git.history_ref.clear();
-                    window.RefreshGitInfo(repo_root, true, true);
-                  } else {
-                    window.error_view.Error("Git Switch Branch", "Failed to switch to \"" + branch_name + "\" — commit or stash local changes first.");
-                  }
-                }
-              }
-
-              ui.BeginRow();
-                ui.SetDims(ui.DimProp(1), ui.DimAuto());
-                ui.SetPadding(6, 4);
-                if (window.git.new_branch_input.Render(ui, "New branch name...", true)) {}
-                if (Button(ui, "Create", false, sfont)) {
-                  if (!window.git.new_branch_input.buf.empty()) {
-                    if (GitService::CreateBranch(repo_root, window.git.new_branch_input.buf)) {
-                      window.git.new_branch_input.buf.clear();
-                      window.git.new_branch_input.cursor = 0;
-                      window.RefreshGitInfo(repo_root, true);
-                    } else {
-                      window.error_view.Error("Git Create Branch", "Failed to create branch \"" + window.git.new_branch_input.buf + "\"");
-                    }
-                  }
-                }
-              ui.End();
-            ui.End();
-          }
-
-          // Commit box
-          ui.BeginColumn();
-            ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            ui.SetPadding(4, 4);
-              if (window.git.commit_buf.Render(ui, "Commit message...", true)) {
-                window.git.commit_input_active = true;
-              }
-
-            ui.BeginRow();
-              ui.SetDims(ui.DimProp(1), ui.DimAuto());
-              ui.SetPadding(0, 4);
-              if (Button(ui, "Commit", false, sfont)) {
-                if (!window.git.commit_buf.buf.empty()) {
-                  GitService::Commit(repo_root, window.git.commit_buf.buf.c_str());
-                  window.git.commit_buf.buf.clear(); window.git.commit_buf.cursor = 0;
-                  window.git.commit_input_active = false;
-                  window.RefreshGitInfo(repo_root, true, true);
-                }
-              }
-            ui.End();
-          ui.End();
-
-          // Changed files list
-          ui.BeginColumn();
-            ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            ui.SetPadding(0, 6);
-            ui.MediaText(sfont, "Changes:", 0xFFFFFFFF);
-          ui.End();
-
-          if (window.git.info.status_files.empty()) {
-            ui.BeginRow();
-              ui.SetPadding(4, 2);
-              ui.MediaText(sfont, "Working tree clean", 0x88FF88FF);
-            ui.End();
-          } else {
-            ui.BeginColumn();
-              ui.SetDims(ui.DimProp(1), ui.DimAuto());
-              for (auto &st : window.git.info.status_files) {
-                bool is_conflicted = st.state == GitFileStatus::State::CONFLICTED;
-                std::string row_id = "git_file_" + st.path + (st.is_staged ? "_staged" : "_unstaged");
-                bool stage_btn_clicked = false;
-                bool diff_btn_clicked = false;
-                bool revert_btn_clicked = false;
-                bool resolve_btn_clicked = false;
-
-                ui.BeginRow();
-                  ui.SetID(row_id);
-                  ui.SetDims(ui.DimProp(1), ui.DimAuto());
-                  ui.SetPadding(4, 2);
-                  if (ui.IsHovered()) ui.SetColor(0x444444FF);
-                  ui.SetPointerCursor();
-                  bool row_clicked = ui.IsClicked();
-
-                  const char *prefix = is_conflicted ? "[C]" : (st.is_staged ? "[S]" : "[U]");
-                  Rgba color = is_conflicted ? 0xFFA500FF :
-                    (st.is_staged ? 0x88FF88FF : (st.state == GitFileStatus::State::UNTRACKED ? 0xFF8888FF : 0xFFFF88FF));
-                  ui.MediaText(sfont, prefix, color);
-                  ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
-                  ui.MediaText(sfont, st.path, 0xFFFFFFFF);
-                  ui.Spring(1);
-
-                  if (Button(ui, st.is_staged ? "-" : "+", false, sfont)) {
-                    stage_btn_clicked = true;
-                  }
-                  ui.BeginRow(); ui.SetDims(ui.DimPx(4), ui.DimAuto()); ui.End();
-                  if (is_conflicted) {
-                    if (Button(ui, "Resolve", false, sfont)) {
-                      resolve_btn_clicked = true;
-                    }
-                  } else {
-                    if (Button(ui, "Diff", false, sfont)) {
-                      diff_btn_clicked = true;
-                    }
-                  }
-                  ui.BeginRow(); ui.SetDims(ui.DimPx(4), ui.DimAuto()); ui.End();
-                  if (Button(ui, "Revert", false, sfont)) {
-                    revert_btn_clicked = true;
-                  }
-                ui.End();
-
-                if (stage_btn_clicked) {
-                  if (st.is_staged) {
-                    GitService::UnstageFile(repo_root, st.path);
-                  } else {
-                    GitService::StageFile(repo_root, st.path);
-                  }
-                  window.RefreshGitInfo(repo_root, true);
-                } else if (revert_btn_clicked) {
-                  if (GitService::RevertFile(repo_root, st.path)) {
-                    std::error_code ec;
-                    std::filesystem::path reverted_abs = std::filesystem::absolute(std::filesystem::path(repo_root) / st.path, ec);
-                    for (auto &ed : window.app->editor_controller.editors) {
-                      if (ed && ed->file_target.is_file && !ed->is_diff) {
-                        std::filesystem::path ed_abs = std::filesystem::absolute(ed->file_target.filename, ec);
-                        if (!reverted_abs.empty() && ed_abs == reverted_abs) {
-                          ed->ReloadFromFile();
-                        }
-                      }
-                    }
-                    window.RefreshGitInfo(repo_root, true, true);
-                  } else {
-                    window.error_view.Error("Git Revert", "Failed to revert " + st.path);
-                  }
-                } else if ((row_clicked && is_conflicted) || resolve_btn_clicked) {
-                  // Conflicted files open as plain text (git already wrote the
-                  // <<<<<<< / ======= / >>>>>>> markers into the working-tree
-                  // copy), not a diff — each conflict block shows as a hunk
-                  // with Accept Current / Incoming / Both, and the
-                  // Next/Previous Change commands do the rest.
-                  std::error_code ec;
-                  std::filesystem::path abs = std::filesystem::absolute(std::filesystem::path(repo_root) / st.path, ec);
-                  if (!ec) {
-                    TryOpenFile(window, abs.string());
-                    if (Editor *editor = window.GetEditor(); editor) {
-                      editor->JumpToHunk(true);
-                    }
-                  }
-                } else if (row_clicked || diff_btn_clicked) {
-                  std::string file_diff = GitService::GetFileDiff(repo_root, st.path, st.is_staged);
-                  if (!file_diff.empty()) {
-                    try {
-                      OpenDiffWithFallback(window, file_diff, st.path, true);
-                    } catch (const std::exception &e) {
-                      window.error_view.Error("Diff Error", e.what());
-                    }
-                  }
-                }
-              }
-            ui.End();
-          }
-
-          // Stashes list
-          ui.BeginRow();
-            ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            ui.SetPadding(0, 6);
-            std::string stash_header = std::string(window.git.stashes_expanded ? "▾ Stashes (" : "▸ Stashes (")
-              + std::to_string(window.git.info.stashes.size()) + "):";
-            if (Button(ui, "git_stashes_toggle_btn", stash_header, false, sfont)) {
-              window.git.stashes_expanded = !window.git.stashes_expanded;
-            }
-            ui.Spring(1);
-            if (Button(ui, "git_stash_btn", "Stash", false, sfont)) {
-              window.GitStash(window.git.stash_msg_input.buf);
-              window.git.stash_msg_input.buf.clear();
-              window.git.stash_msg_input.cursor = 0;
-            }
-            if (!window.git.info.stashes.empty()) {
-              ui.InsertGap(4, 0);
-              if (Button(ui, "git_stash_pop_btn", "Pop", false, sfont)) {
-                window.GitStashPop();
-              }
-            }
-          ui.End();
-
-          if (window.git.stashes_expanded) {
-            ui.BeginColumn();
-              ui.SetDims(ui.DimProp(1), ui.DimAuto());
-              ui.SetPadding(4, 2);
-
-              ui.BeginRow();
-                ui.SetDims(ui.DimProp(1), ui.DimAuto());
-                ui.SetPadding(2, 2);
-                window.git.stash_msg_input.Render(ui, "Stash message (optional)...", true);
-              ui.End();
-
-              if (window.git.info.stashes.empty()) {
-                ui.BeginRow();
-                  ui.SetPadding(4, 2);
-                  ui.MediaText(sfont, "No stashes found", 0x888888FF);
-                ui.End();
-              } else {
-                for (size_t s_idx = 0; s_idx < window.git.info.stashes.size(); s_idx++) {
-                  const auto &st = window.git.info.stashes[s_idx];
-                  ui.BeginRow();
-                    ui.SetID(TempStringBuf::Fmt("git_stash_row_%d", (int)s_idx));
-                    ui.SetDims(ui.DimProp(1), ui.DimAuto());
-                    ui.SetPadding(4, 2);
-                    ui.BeginColumn();
-                      ui.SetDims(ui.DimProp(1), ui.DimAuto());
-                      std::string title = st.index_str + ": " + st.message;
-                      ui.MediaText(sfont, title, 0xCCCCCCFF);
-                      if (!st.date.empty()) {
-                        ui.MediaText(sfont, st.date, 0x888888FF);
-                      }
-                    ui.End();
-                    if (Button(ui, TempStringBuf::Fmt("git_stash_pop_%d", (int)s_idx), "Pop", false, sfont)) {
-                      window.GitStashPop(st.index_str);
-                    }
-                    ui.InsertGap(4, 0);
-                    if (Button(ui, TempStringBuf::Fmt("git_stash_drop_%d", (int)s_idx), "Drop", false, sfont)) {
-                      window.GitStashDrop(st.index_str);
-                    }
-                  ui.End();
-                }
-              }
-            ui.End();
-          }
-
-          // Recent commits list
-          std::string active_history_ref = window.git.history_ref.empty() ? window.git.info.current_branch : window.git.history_ref;
-          bool is_custom_history_ref = (!window.git.history_ref.empty() && window.git.history_ref != window.git.info.current_branch);
-
-          ui.BeginRow();
-            ui.SetDims(ui.DimProp(1), ui.DimAuto());
-            ui.SetPadding(0, 8);
-            std::string history_title = "History (" + (active_history_ref.empty() ? "HEAD" : active_history_ref) + "):";
-            ui.MediaText(sfont, history_title, is_custom_history_ref ? 0xFFAA44FF : 0xFFFFFFFF);
-            ui.Spring(1);
-            if (is_custom_history_ref) {
-              if (Button(ui, "Reset", false, sfont)) {
-                window.git.history_ref.clear();
-                window.git.commit_display_limit = 15;
-                window.RefreshGitInfo(repo_root, true);
-              }
-              ui.InsertGap(4, 0);
-            }
-            if (Button(ui, window.git.show_ref_input ? "Close" : "Ref...", false, sfont)) {
-              window.git.show_ref_input = !window.git.show_ref_input;
-            }
-          ui.End();
-
-          if (window.git.show_ref_input) {
-            ui.BeginRow();
-              ui.SetDims(ui.DimProp(1), ui.DimAuto());
-              ui.SetPadding(2, 4);
-              bool submitted = window.git.history_ref_input.Render(ui, "Branch, tag, or ref...", true);
-              if (Button(ui, "Go", false, sfont) || submitted) {
-                if (!window.git.history_ref_input.buf.empty()) {
-                  window.git.history_ref = window.git.history_ref_input.buf;
-                  window.git.commit_display_limit = 15;
-                  window.git.show_ref_input = false;
-                  window.RefreshGitInfo(repo_root, true);
-                }
-              }
-            ui.End();
-          }
-
-          if (window.git.info.recent_commits.empty()) {
-            ui.BeginRow();
-              ui.SetPadding(4, 2);
-              ui.MediaText(sfont, "No commits found for " + (active_history_ref.empty() ? "HEAD" : active_history_ref), 0x888888FF);
-            ui.End();
-          }
-
-          for (auto &c : window.git.info.recent_commits) {
-            std::string commit_id = "git_commit_" + c.hash;
-            bool view_clicked = false;
-
-            ui.BeginColumn();
-              ui.SetID(commit_id);
-              ui.SetDims(ui.DimProp(1), ui.DimAuto());
-              ui.SetPadding(4, 2);
-              ui.SetBorder(0, 0x444444FF, 0, 0);
-              if (ui.IsHovered()) ui.SetColor(0x3A3A3AFF);
-              ui.SetPointerCursor();
-              bool row_clicked = ui.IsClicked();
-
-              ui.BeginRow();
-                ui.MediaText(sfont, c.short_hash, 0xFFAA44FF);
-                ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
-                if (Button(ui, "View", false, sfont)) {
-                  view_clicked = true;
-                }
-                ui.Spring(1);
-                ui.MediaText(sfont, c.date, 0x888888FF);
-              ui.End();
-              ui.MediaText(sfont, c.summary, 0xCCCCCCFF);
-            ui.End();
-
-            if (row_clicked || view_clicked) {
-              std::string commit_diff = GitService::GetCommitDiff(repo_root, c.hash);
-              if (!commit_diff.empty()) {
-                try {
-                  auto [buf, ds] = DiffVisualizeRaw(commit_diff);
-                  OpenDiffEditor(window, std::move(buf), std::move(ds), "Commit " + c.short_hash, false);
-                } catch (const std::exception &e) {
-                  window.error_view.Error("Commit Error", e.what());
-                }
-              }
-            }
-          }
-
-          // Only offer more if the last fetch actually came back full —
-          // fewer commits than asked for means we've hit the repo's root.
-          if ((int)window.git.info.recent_commits.size() >= window.git.commit_display_limit) {
-            ui.BeginRow();
-              ui.SetDims(ui.DimProp(1), ui.DimAuto());
-              ui.SetPadding(4, 4);
-              if (Button(ui, "Load more", false, sfont)) {
-                window.git.commit_display_limit += 15;
-                window.RefreshGitInfo(repo_root, true);
-              }
-            ui.End();
-          }
-
-          // File history — commits that touched whichever file is open in
-          // the active editor. Recomputed only when that file changes.
-          {
-            Editor *active_ed = window.GetEditor();
-            std::string active_abs;
-            if (active_ed && active_ed->file_target.is_file && !active_ed->is_diff) {
-              std::error_code ec;
-              active_abs = std::filesystem::absolute(active_ed->file_target.filename, ec).string();
-            }
-
-            if (!active_abs.empty()) {
-              std::error_code ec;
-              std::string rel_path = std::filesystem::relative(active_abs, repo_root, ec).string();
-
-              if (active_abs != window.git.file_history_path) {
-                window.git.file_history = GitService::GetFileHistory(repo_root, rel_path);
-                window.git.file_history_path = active_abs;
-              }
-
-              ui.BeginColumn();
-                ui.SetDims(ui.DimProp(1), ui.DimAuto());
-                ui.SetPadding(0, 8);
-                ui.MediaText(sfont, "History for " + FS::GetFileName(active_abs) + ":", 0xFFFFFFFF);
-              ui.End();
-
-              if (window.git.file_history.empty()) {
-                ui.BeginRow();
-                  ui.SetPadding(4, 2);
-                  ui.MediaText(sfont, "No history found for this file", 0x888888FF);
-                ui.End();
-              } else {
-                for (auto &c : window.git.file_history) {
-                  std::string commit_id = "git_filehist_" + c.hash;
-                  bool view_clicked = false;
-
-                  ui.BeginColumn();
-                    ui.SetID(commit_id);
-                    ui.SetDims(ui.DimProp(1), ui.DimAuto());
-                    ui.SetPadding(4, 2);
-                    ui.SetBorder(0, 0x444444FF, 0, 0);
-                    if (ui.IsHovered()) ui.SetColor(0x3A3A3AFF);
-                    ui.SetPointerCursor();
-                    bool row_clicked = ui.IsClicked();
-
-                    ui.BeginRow();
-                      ui.MediaText(sfont, c.short_hash, 0xFFAA44FF);
-                      ui.BeginRow(); ui.SetDims(ui.DimPx(6), ui.DimAuto()); ui.End();
-                      if (Button(ui, "View", false, sfont)) {
-                        view_clicked = true;
-                      }
-                      ui.Spring(1);
-                      ui.MediaText(sfont, c.date, 0x888888FF);
-                    ui.End();
-                    ui.MediaText(sfont, c.summary, 0xCCCCCCFF);
-                  ui.End();
-
-                  if (row_clicked || view_clicked) {
-                    std::string file_diff = GitService::GetCommitFileDiff(repo_root, c.hash, rel_path);
-                    if (!file_diff.empty()) {
-                      try {
-                        auto [buf, ds] = DiffVisualizeRaw(file_diff);
-                        OpenDiffEditor(window, std::move(buf), std::move(ds), FS::GetFileName(active_abs) + " @ " + c.short_hash, false);
-                      } catch (const std::exception &e) {
-                        window.error_view.Error("File History Error", e.what());
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-
-        ui.End(); // git_sidebar_scroll
-      }
-    }
+    // Source Control is the Git extension's panel now (see PutSidebar).
     break;
   case SidebarViewKind::SEARCH: {
     ui.SetPadding(10, 10);

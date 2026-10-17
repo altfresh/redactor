@@ -44,23 +44,26 @@ struct GitRequest
     DIFF,
     STASHES,
     DISCARD,
-    SHOW_COMMIT
+    SHOW_COMMIT,
+    FILE_HISTORY,
+    SHOW_COMMIT_FILE
   };
 
   Kind kind = Kind::STATUS;
   int req_id = 0;
-  std::string path;          // STAGE, UNSTAGE, DIFF, DISCARD
+  std::string path;          // STAGE, UNSTAGE, DIFF, DISCARD, FILE_HISTORY, SHOW_COMMIT_FILE
   std::string message;       // COMMIT, STASH
   std::string branch;        // SWITCH_BRANCH, CREATE_BRANCH, PULL, PUSH
   std::string remote;        // FETCH, PULL, PUSH
-  std::string ref;           // COMMITS ("HEAD" or ref), STASH_POP ("stash@{0}"), SHOW_COMMIT (hash)
-  int max_count = 20;        // COMMITS
+  std::string ref;           // COMMITS ("HEAD" or ref), STASH_POP ("stash@{0}"), SHOW_COMMIT and SHOW_COMMIT_FILE (hash)
+  int max_count = 20;        // COMMITS, FILE_HISTORY
   bool staged = false;       // DIFF
   bool set_upstream = false; // PUSH
 };
 
 // What goes back to the script. kind is "status", "branches", "commits",
-// "stashes", "diff" (also the answer to showing a commit), "discard", "stage", "unstage", "stage_all", "commit", "switch_branch",
+// "file_history" (commits that touched one file, same lines as "commits"),
+// "stashes", "diff" (also the answer to showing a commit or one file of it), "discard", "stage", "unstage", "stage_all", "commit", "switch_branch",
 // "create_branch", "stash", "stash_pop", "stash_drop", "fetch", "pull", "push",
 // "error" (a message) or "denied" (the user refused permission).
 struct GitResult
@@ -96,6 +99,8 @@ struct GitHost
   using DiscardFileFn = std::function<bool(std::string_view repo_root, std::string_view rel_path)>;
   using GetCommitDiffFn = std::function<std::string(std::string_view repo_root, std::string_view hash)>;
   using GetStashesFn = std::function<std::vector<GitStashEntry>(std::string_view repo_root)>;
+  using GetFileHistoryFn = std::function<std::vector<GitCommitInfo>(std::string_view repo_root, std::string_view rel_path, int max_count)>;
+  using GetCommitFileDiffFn = std::function<std::string(std::string_view repo_root, std::string_view hash, std::string_view rel_path)>;
 
   DetectRepoFn detect_repo;
   GetStatusFn get_status;
@@ -118,9 +123,16 @@ struct GitHost
   GetStashesFn get_stashes;
   DiscardFileFn discard_file;
   GetCommitDiffFn get_commit_diff;
+  GetFileHistoryFn get_file_history;
+  GetCommitFileDiffFn get_commit_file_diff;
 
   AsyncJobPool *pool = nullptr; // null: run inline (tests)
   std::function<std::string(void *window)> cwd_of;
+  // The repo-relative path of the file in the window's active editor, "" when there is none
+  // (a real file inside the window's repository). Must be cheap: the app answers from state it has.
+  std::function<std::string(void *window)> active_file;
+  // Opens an absolute path in the window's editor and jumps to its first change or conflict.
+  std::function<void(void *window, const std::string &abs_path)> open_conflict;
   // Shows the user "plugin X wants to access Git"; answer comes back through Answer().
   std::function<void(void *window, const std::string &plugin)> ask_consent;
   // Plugins that ship with the app: granted without asking (they still need the manifest permission).
@@ -140,6 +152,8 @@ struct GitHost
   // isn't allowed Git, the path leaves the repository, or there is no repository.
   std::string RepoFilePath(const UmkaRunner &runner, void *window, std::string_view rel_path) const;
   std::string RepoFilePath(const LuaRunner &runner, void *window, std::string_view rel_path) const;
+  // The active file's repo-relative path for a plugin that was allowed Git, "" otherwise.
+  std::string ActiveRepoFile(const std::string &plugin, void *window) const;
   // Relative, with no ".." part: safe to join onto the repository root.
   static bool IsInsideRepo(std::string_view rel_path);
   bool Submit(const RefCnt<LuaRunner> &runner, void *window, GitRequest request);
@@ -152,6 +166,13 @@ struct GitHost
   using Deliver = std::function<void(const RefCnt<UmkaRunner> &, const GitResult &)>;
   using DeliverLua = std::function<void(const RefCnt<LuaRunner> &, const GitResult &)>;
   void Pump(void *window, const Deliver &deliver, const DeliverLua &deliver_lua = {});
+
+  // The git state of `window` changed (RedactorWindow::RefreshGitInfo). Each plugin
+  // that was granted Git gets onGitChanged once, from PumpChanged.
+  void NotifyChanged(void *window);
+  using DeliverChanged = std::function<void(const RefCnt<UmkaRunner> &)>;
+  using DeliverChangedLua = std::function<void(const RefCnt<LuaRunner> &)>;
+  void PumpChanged(void *window, const DeliverChanged &deliver, const DeliverChangedLua &deliver_lua = {});
 
 private:
   struct Pending
@@ -177,6 +198,10 @@ private:
   std::vector<Pending> waiting_for_consent;
   std::unordered_map<std::string, Grant> grants;
   std::unordered_map<std::string, U64> generations;
+  // The last runner of each plugin that asked for Git: who onGitChanged goes to.
+  std::unordered_map<std::string, WeakRef<UmkaRunner>> umka_askers;
+  std::unordered_map<std::string, WeakRef<LuaRunner>> lua_askers;
+  std::set<void *> changed_windows;
   bool delivering = false;
 
   void Start(Pending pending);

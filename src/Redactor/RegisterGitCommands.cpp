@@ -2,6 +2,7 @@
 #include "RegisterBuiltinCommands.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
+#include "Redactor_Views.hpp"
 #include "TextEngine/Diff.hpp"
 #include "TextEngine/DiffVis.hpp"
 #include "Basics/FS.hpp"
@@ -17,9 +18,9 @@ void RegisterGitCommands(RedactorApp &app)
     .category = "Git",
     .default_shortcut = "Ctrl+Shift+G",
     .execute = [](CommandContext &ctx) {
+      if (!SelectGitPanel(*ctx.window)) return false;
       ctx.window->layout.show_sidebar = true;
       ctx.window->layout.show_sidebar_panel = true;
-      ctx.window->sidebar_view = SidebarViewKind::GIT;
       return true;
     }
   });
@@ -34,123 +35,6 @@ void RegisterGitCommands(RedactorApp &app)
       ctx.window->layout.show_sidebar_panel = true;
       ctx.window->sidebar_view = SidebarViewKind::PULLS;
       return true;
-    }
-  });
-
-  reg.Register({
-    .id = "git.stageAll",
-    .title = "Stage All Changes",
-    .category = "Git",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      std::string search_dir = GetProjectRoot(*ctx.window);
-      auto repo = GitService::DetectRepo(search_dir);
-      if (repo.has_value()) {
-        GitService::StageAll(*repo);
-        ctx.window->RefreshGitInfo(*repo, true);
-      }
-      return true;
-    }
-  });
-
-  reg.Register({
-    .id = "git.revertCurrentFile",
-    .title = "Revert Current File Changes",
-    .category = "Git",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      auto *editor = ctx.window->GetEditor();
-      if (!editor || !editor->file_target.is_file || editor->file_target.filename.empty() || editor->is_diff) {
-        return false;
-      }
-      // The file's own repo first: the project may be a different one (or none),
-      // and a path relative to the wrong repo points outside it.
-      auto repo = GitService::DetectRepo(std::filesystem::path(editor->file_target.filename).parent_path().string());
-      if (!repo.has_value()) {
-        repo = GitService::DetectRepo(GetProjectRoot(*ctx.window));
-      }
-      if (repo.has_value()) {
-        std::error_code ec;
-        std::filesystem::path file_abs = std::filesystem::absolute(editor->file_target.filename, ec);
-        std::filesystem::path repo_abs = std::filesystem::absolute(*repo, ec);
-        std::filesystem::path rel = std::filesystem::relative(file_abs, repo_abs, ec);
-        if (!rel.empty() && GitService::RevertFile(*repo, rel.string())) {
-          editor->ReloadFromFile();
-          ctx.window->RefreshGitInfo(*repo, true, true);
-          return true;
-        }
-      }
-      return false;
-    }
-  });
-
-  reg.Register({
-    .id = "git.fetch",
-    .title = "Git: Fetch",
-    .category = "Git",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      if (ctx.window) {
-        ctx.window->AsyncGitFetch();
-        return true;
-      }
-      return false;
-    }
-  });
-
-  reg.Register({
-    .id = "git.pull",
-    .title = "Git: Pull",
-    .category = "Git",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      if (ctx.window) {
-        ctx.window->AsyncGitPull();
-        return true;
-      }
-      return false;
-    }
-  });
-
-  reg.Register({
-    .id = "git.push",
-    .title = "Git: Push",
-    .category = "Git",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      if (ctx.window) {
-        ctx.window->AsyncGitPush();
-        return true;
-      }
-      return false;
-    }
-  });
-
-  reg.Register({
-    .id = "git.stash",
-    .title = "Git: Stash Changes",
-    .category = "Git",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      if (ctx.window) {
-        ctx.window->GitStash();
-        return true;
-      }
-      return false;
-    }
-  });
-
-  reg.Register({
-    .id = "git.stashPop",
-    .title = "Git: Pop Latest Stash",
-    .category = "Git",
-    .default_shortcut = "",
-    .execute = [](CommandContext &ctx) {
-      if (ctx.window) {
-        ctx.window->GitStashPop();
-        return true;
-      }
-      return false;
     }
   });
 

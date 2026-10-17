@@ -86,6 +86,8 @@ GitHost::GitHost()
   get_file_diff = [](std::string_view r, std::string_view p, bool st) { return GitService::GetFileDiff(r, p, st); };
   get_ahead_behind = [](std::string_view r) { return GitService::GetAheadBehind(r); };
   get_stashes = [](std::string_view r) { return GitService::GetStashes(r); };
+  get_file_history = [](std::string_view r, std::string_view p, int max_c) { return GitService::GetFileHistory(r, p, max_c); };
+  get_commit_file_diff = [](std::string_view r, std::string_view h, std::string_view p) { return GitService::GetCommitFileDiff(r, h, p); };
 }
 
 GitHost::~GitHost() = default;
@@ -136,6 +138,12 @@ std::string GitHost::RepoFilePath(const LuaRunner &runner, void *window, std::st
   return Permitted(runner) ? _RepoFile(*this, runner.plugin_name, window, rel_path) : "";
 }
 
+std::string GitHost::ActiveRepoFile(const std::string &plugin, void *window) const
+{
+  if (!active_file || !window || GrantOf(plugin) != Grant::GRANTED) return "";
+  return active_file(window);
+}
+
 bool GitHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest request)
 {
   if (!runner || !Available() || !runner->HasPermission("git")) return false;
@@ -146,6 +154,7 @@ bool GitHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, GitRequest 
   pending.generation = Generation(pending.plugin);
   pending.window = window;
   pending.request = std::move(request);
+  umka_askers[pending.plugin] = runner;
 
   switch (GrantOf(pending.plugin)) {
   case Grant::GRANTED:
@@ -188,6 +197,7 @@ bool GitHost::Submit(const RefCnt<LuaRunner> &runner, void *window, GitRequest r
   pending.generation = Generation(pending.plugin);
   pending.window = window;
   pending.request = std::move(request);
+  lua_askers[pending.plugin] = runner;
 
   switch (GrantOf(pending.plugin)) {
   case Grant::GRANTED:
@@ -289,11 +299,14 @@ void GitHost::Start(Pending pending)
   auto stashes_fn = get_stashes;
   auto discard_fn = discard_file;
   auto commit_diff_fn = get_commit_diff;
+  auto history_fn = get_file_history;
+  auto commit_file_diff_fn = get_commit_file_diff;
 
   RefCnt<GitJob> job = RefCnt<GitJob>::Make();
   auto work = [job, cwd, request, detect, status_fn, commits_fn, branches_fn,
                stage_f, unstage_f, stage_a, com_fn, sw_branch, cr_branch,
-               st_fn, st_pop, st_drop, f_fn, p_fn, pu_fn, diff_fn, ab_fn, stashes_fn, discard_fn, commit_diff_fn]() {
+               st_fn, st_pop, st_drop, f_fn, p_fn, pu_fn, diff_fn, ab_fn, stashes_fn, discard_fn, commit_diff_fn,
+               history_fn, commit_file_diff_fn]() {
     GitResult &out = job->result;
     out.req_id = request.req_id;
 
@@ -344,6 +357,27 @@ void GitHost::Start(Pending pending)
     case GitRequest::Kind::SHOW_COMMIT: {
       out.kind = "diff";
       out.payload = commit_diff_fn ? commit_diff_fn(root, request.ref) : "";
+      return;
+    }
+    case GitRequest::Kind::FILE_HISTORY: {
+      if (!IsInsideRepo(request.path)) {
+        out.kind = "error";
+        out.payload = "Not a file in the repository: " + request.path;
+        return;
+      }
+      std::vector<GitCommitInfo> commits = history_fn ? history_fn(root, request.path, request.max_count) : std::vector<GitCommitInfo>{};
+      out.kind = "file_history";
+      out.payload = GitCommitsText(commits);
+      return;
+    }
+    case GitRequest::Kind::SHOW_COMMIT_FILE: {
+      if (!IsInsideRepo(request.path)) {
+        out.kind = "error";
+        out.payload = "Not a file in the repository: " + request.path;
+        return;
+      }
+      out.kind = "diff";
+      out.payload = commit_file_diff_fn ? commit_file_diff_fn(root, request.ref, request.path) : "";
       return;
     }
     case GitRequest::Kind::DISCARD: {
@@ -536,4 +570,29 @@ void GitHost::Pump(void *window, const Deliver &deliver, const DeliverLua &deliv
     Doctor::LogWarning("Git answer for plugin '%s' dropped: plugin runner is gone", answer.from.plugin.c_str());
   }
   delivering = false;
+}
+
+void GitHost::NotifyChanged(void *window)
+{
+  changed_windows.insert(window);
+}
+
+void GitHost::PumpChanged(void *window, const DeliverChanged &deliver, const DeliverChangedLua &deliver_lua)
+{
+  if (!changed_windows.erase(window)) return;
+
+  // Only plugins the user allowed hear about the repository state. Collected first: a
+  // callback may ask Git again, which adds to these maps.
+  std::vector<RefCnt<UmkaRunner>> umka_now;
+  for (auto &[plugin, weak] : umka_askers) {
+    if (GrantOf(plugin) != Grant::GRANTED) continue;
+    if (RefCnt<UmkaRunner> runner = weak.Lock()) umka_now.push_back(runner);
+  }
+  std::vector<RefCnt<LuaRunner>> lua_now;
+  for (auto &[plugin, weak] : lua_askers) {
+    if (GrantOf(plugin) != Grant::GRANTED) continue;
+    if (RefCnt<LuaRunner> runner = weak.Lock()) lua_now.push_back(runner);
+  }
+  if (deliver) for (const RefCnt<UmkaRunner> &runner : umka_now) deliver(runner);
+  if (deliver_lua) for (const RefCnt<LuaRunner> &runner : lua_now) deliver_lua(runner);
 }

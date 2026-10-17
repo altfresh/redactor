@@ -724,6 +724,22 @@ auto GitService::Local::Push(std::string_view repo_root, std::string_view remote
   if (set_upstream) {
     args.push_back("-u");
   }
+  // A bare `push -u` is refused for a branch without an upstream: name a remote,
+  // the only one there is, otherwise origin.
+  std::string chosen_remote;
+  if (remote.empty() && set_upstream && !branch.empty()) {
+    std::string remotes = RunGitCmd(repo_root, {"remote"});
+    std::vector<std::string> names;
+    for (size_t start = 0; start < remotes.size();) {
+      size_t nl = remotes.find('\n', start);
+      std::string name = remotes.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+      if (!name.empty()) names.push_back(name);
+      if (nl == std::string::npos) break;
+      start = nl + 1;
+    }
+    chosen_remote = names.size() == 1 ? names[0] : "origin";
+    remote = chosen_remote;
+  }
   if (!remote.empty()) {
     args.push_back(std::string(remote));
     if (!branch.empty()) {

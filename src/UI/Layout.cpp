@@ -367,7 +367,8 @@ void LayoutClip(LayoutResultObj *obj, Rect clip_rect, bool clipped)
       if (SDL_GetRectIntersectionFloat(&clip_rect, &obj->rect, &actual)) {
         clip_rect = actual;
       } else {
-        clip_rect = obj->rect;
+        // Wholly outside the parent's clip: nothing of it shows.
+        clip_rect = {obj->rect.x, obj->rect.y, 0, 0};
       }
     } else {
       clip_rect = obj->rect;

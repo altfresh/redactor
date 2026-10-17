@@ -17,6 +17,8 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui);
 void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view);
 void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view);
 void PutOutlineView(RedactorWindow &window, UiBuilder &ui);
+// Shows the Git extension's panel as the sidebar view; false when the extension is missing or disabled.
+bool SelectGitPanel(RedactorWindow &window);
 
 // Popups, Menus, Modals & Pickers (implemented in Redactor_Views_Modals.cpp)
 void PutCompletions(RedactorWindow &window, UiBuilder &ui);

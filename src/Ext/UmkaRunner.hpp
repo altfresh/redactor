@@ -88,5 +88,8 @@ struct UmkaRunner {
   // count must match; the types are the caller's to get right (Umka can't say).
   bool CallEntryWithArgs(const std::string &fn_name, const std::vector<UmkaArg> &args);
 
+  // True when the main script exports a function of that name (no call made).
+  bool HasEntry(const std::string &fn_name) const;
+
   bool IsAlive() const;
 };

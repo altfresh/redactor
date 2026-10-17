@@ -384,6 +384,43 @@ void test_layout_fixed_height_scroll()
 }
 REGISTER_TEST(test_layout_fixed_height_scroll);
 
+// A clipping element wholly outside its parent's clip (a text input scrolled out
+// of a panel) clips its children to nothing, not to its own rect: they used to
+// draw outside the panel.
+void test_layout_nested_clip_outside_parent()
+{
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, nullptr, 400.0f, 400.0f);
+  ui.BeginColumn();
+    ui.SetDims(ui.DimPx(200.0f), ui.DimPx(100.0f));
+    ui.SetOverflow(UiOverflow::CLIP, UiOverflow::CLIP);
+    ui.BeginRow();
+      ui.SetDims(ui.DimPx(50.0f), ui.DimPx(300.0f));
+    ui.End();
+    ui.BeginRow();
+      ui.SetDims(ui.DimPx(100.0f), ui.DimPx(30.0f));
+      ui.SetOverflow(UiOverflow::SCROLL, UiOverflow::CLIP);
+      ui.BeginRow();
+        ui.SetID("inner_text");
+        ui.SetDims(ui.DimPx(80.0f), ui.DimPx(20.0f));
+      ui.End();
+    ui.End();
+  ui.End();
+  ui.End();
+  UiBuilderResult ui_res = ui.Leak();
+  LayoutResult layout_res = Layout(&ui_res, &focus, 1.0f);
+  bool found = false;
+  for (UZ i = 0; i < layout_res.count; i++) {
+    LayoutResultObj *obj = &layout_res.results[i];
+    if (obj->element->id != "inner_text") continue;
+    found = true;
+    assert(obj->clipped);
+    assert(obj->clip_rect.w <= 0.0f || obj->clip_rect.h <= 0.0f);
+  }
+  assert(found);
+}
+REGISTER_TEST(test_layout_nested_clip_outside_parent);
+
 // Hover goes to the smallest interactive element under the mouse (a button
 // over the panel it sits in); a click focuses and presses what's hovered,
 // and letting go releases it. Mouse and element rects share pixel space.

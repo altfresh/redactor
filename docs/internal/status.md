@@ -165,10 +165,12 @@ Files: `src/DAP/DapClient.cpp`, `src/DAP/DapService.cpp`.
 
 ### 2.7 Git
 
-Source control sidebar: status, stage/unstage file, stage all, commit, revert
-file, create/switch branch, commit log, commit and file diffs, file history,
-blame. Implemented by shelling out to `git` (`src/Redactor/GitService.cpp`).
-Push, pull, fetch and stash are missing -- see #145.
+Source Control is the Git extension's panel (`extensions/git/main.um`, a
+plugin panel in the activity bar); the native sidebar was removed. The
+extension's git calls go through the host API (`src/Ext/GitHost.cpp`) to
+`src/Redactor/GitService.cpp`, which shells out to `git`. Push, pull, fetch and
+stash are commands of the extension (`extensions/git/plugin.toml`). Blame and the
+gutter diff are still native.
 
 **Pull requests** (sidebar, `src/Redactor/PrView.cpp`, core in
 `src/Redactor/PrService.cpp`): the open PRs of the folder's GitHub repository

@@ -356,7 +356,6 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->sqlite_view.path_input.focused = false;
     this->sqlite_view.table_filter_input.focused = false;
     AgentBlur(*this, this->focus.hovered_element_hash);
-    this->git.commit_input_active = false;
     this->search.buf.focused = false;
     this->search.replace_buf.focused = false;
     this->keybindings_view.filter_input.focused = false;
@@ -678,8 +677,6 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 
   if (HandleSearchEvent(event)) return SDL_APP_CONTINUE;
 
-  if (HandleGitCommitEvent(event)) return SDL_APP_CONTINUE;
-
   if (HandleLspRenameEvent(event)) return SDL_APP_CONTINUE;
 
   if (HandleLspCodeActionsEvent(event)) return SDL_APP_CONTINUE;
@@ -915,33 +912,6 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (this->layout.show_sidebar && this->sidebar_view == SidebarViewKind::PLUGIN_PANEL) {
     if (this->app->ext_host.HandlePanelInputEvent(this->plugin_panel, event)) {
       return SDL_APP_CONTINUE;
-    }
-  }
-
-  // Route events to git commit input when focused
-  if (this->git.commit_input_active) {
-    if (this->git.commit_buf.HandleEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
-  }
-
-  // Route events to git stash input when focused
-  if (this->git.stash_msg_input.focused) {
-    if (this->git.stash_msg_input.HandleEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
-        this->GitStash(this->git.stash_msg_input.buf);
-        this->git.stash_msg_input.buf.clear();
-        this->git.stash_msg_input.cursor = 0;
-        this->git.stash_msg_input.focused = false;
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_ESCAPE) {
-        this->git.stash_msg_input.focused = false;
-        return SDL_APP_CONTINUE;
-      }
     }
   }
 
@@ -1205,7 +1175,7 @@ bool RedactorWindow::TextFieldHasKeys()
          this->search_view.query_input.focused || this->search_view.path_input.focused ||
          this->outline.filter.focused ||
          this->sqlite_view.path_input.focused || this->sqlite_view.table_filter_input.focused ||
-         this->git.commit_input_active || this->git.stash_msg_input.focused || AgentWantsKeyboard(*this) ||
+         AgentWantsKeyboard(*this) ||
          this->dap_repl_input.focused || this->dap_target_input.focused ||
          (this->plugin_modal.open && this->plugin_modal.ui_state.HasFocus()) ||
          (this->layout.show_sidebar && this->sidebar_view == SidebarViewKind::PLUGIN_PANEL && this->app->ext_host.HasPanelFocus(this->plugin_panel));
@@ -1439,36 +1409,6 @@ bool RedactorWindow::HandleSearchEvent(SDL_Event &event)
           this->SearchPrevMatch();
         } else {
           this->SearchNextMatch();
-        }
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-bool RedactorWindow::HandleGitCommitEvent(SDL_Event &event)
-{
-  if (this->git.commit_input_active) {
-    if (this->git.commit_buf.HandleEvent(event)) {
-      return true;
-    }
-
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_ESCAPE) {
-        this->git.commit_input_active = false;
-        return true;
-      } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
-        if (!this->git.commit_buf.buf.empty() && !this->git.info.repo_root.empty()) {
-          bool ok = GitService::Commit(this->git.info.repo_root, this->git.commit_buf.buf.c_str());
-          if (ok) {
-            this->git.commit_buf.buf.clear();
-            this->git.commit_buf.cursor = 0;
-            this->git.commit_input_active = false;
-          } else {
-            this->error_view.Error("Git commit failed", "Could not create commit. Check staged files.");
-          }
-          this->RefreshGitInfo(this->git.info.repo_root, true, true);
         }
         return true;
       }
