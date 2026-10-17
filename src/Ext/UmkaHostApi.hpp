@@ -97,8 +97,9 @@ void SetModalTextAccessors(
   std::function<bool(RedactorWindow *, const std::string &, const std::string &)> set_text
 );
 // What editor::openDiff does: shows a unified diff in the built-in diff viewer, in a tab named `title`.
-// What panel.setRoot does for Lua: makes widget `handle` the root of the panel being rendered.
+// What panel.setRoot does for Lua: makes widget `handle` or `widget` the root of the panel being rendered.
 bool SetPanelRoot(int handle);
+bool SetPanelRootWidget(DeclarativeWidget widget);
 // The Lua plugin running (its name), for finding its panels' inputs; "" for none.
 void SetActiveLuaPlugin(const std::string &plugin);
 void SetOpenDiffFn(std::function<void(RedactorWindow *, std::string title, std::string patch)> fn);
@@ -145,7 +146,12 @@ struct BufferEdit {
 void SetActiveEditor(Buffer *buffer,
     std::function<BufferCurs()> get_cursor_a,
     std::function<BufferCurs()> get_cursor_b,
-    std::function<void(std::vector<BufferEdit>)> apply_edits);
+    std::function<void(std::vector<BufferEdit>)> apply_edits,
+    std::function<std::string()> get_file_path = {},
+    std::function<std::string()> get_language = {},
+    std::function<bool()> is_dirty = {},
+    std::function<bool()> save = {},
+    std::function<void(BufferCurs, BufferCurs)> set_selection = {});
 
 // "ui.um": build a small widget tree (row/column/text/button/...) and
 // show it as a modal dialog. Widgets are built via a handle-based
@@ -169,6 +175,43 @@ void SetActiveEditor(Buffer *buffer,
 // across a click (e.g. for a live-updating form); call showModal again
 // from the result handler to present a follow-up dialog instead.
 bool RegisterUiModule(UmkaRunner &runner);
+bool RegisterWorkspaceModule(UmkaRunner &runner);
+
+// "window.um": custom status bar items, window dimensions/focus, and action prompts.
+//   import "window.um"
+//   window::setStatusBarItem("my_item", "Hello Status")
+//   window::setStatusBarButton("my_btn", "Click Me", "command.id")
+//   w := window::getWidth()
+//   h := window::getHeight()
+//   f := window::isFocused()
+//   window::showActionPrompt("Confirm", "Proceed?", ["Yes", "No"], "onPromptResult")
+bool RegisterWindowModule(UmkaRunner &runner);
+
+struct StatusBarItem {
+  std::string id;
+  std::string text;
+  std::string command_id; // optional
+};
+
+bool SetStatusBarItem(const std::string &id, const std::string &text, const std::string &command_id = "");
+std::string GetStatusBarItem(const std::string &id);
+bool RemoveStatusBarItem(const std::string &id);
+std::vector<StatusBarItem> GetStatusBarItems();
+void ClearStatusBarItems();
+
+int GetWindowWidth();
+int GetWindowHeight();
+bool IsWindowFocused();
+
+bool ShowActionPrompt(const std::string &title, const std::string &message, const std::vector<std::string> &actions, const std::string &on_result);
+
+struct QuickPickItem {
+  std::string id;
+  std::string label;
+  std::string description;
+};
+
+bool ShowQuickPick(const std::vector<QuickPickItem> &items, const std::string &placeholder, const std::string &on_result);
 
 // Sets the window ui::showModal/closeModal act on for the duration of
 // the current plugin command call, and how to actually display/dismiss
@@ -187,7 +230,14 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<void(RedactorWindow *, std::string)> open_file,
     std::function<void(RedactorWindow *, std::string)> new_buffer,
     std::function<double(RedactorWindow *, std::string)> get_zoom = nullptr,
-    std::function<bool(RedactorWindow *, std::string, double)> set_zoom = nullptr);
+    std::function<bool(RedactorWindow *, std::string, double)> set_zoom = nullptr,
+    std::function<std::string(RedactorWindow *)> get_project_root = nullptr,
+    std::function<std::vector<std::string>(RedactorWindow *)> get_open_files = nullptr,
+    std::function<std::vector<std::string>(RedactorWindow *, std::string)> find_files = nullptr,
+    std::function<int(RedactorWindow *)> get_width = nullptr,
+    std::function<int(RedactorWindow *)> get_height = nullptr,
+    std::function<bool(RedactorWindow *)> is_focused = nullptr,
+    std::function<void(RedactorWindow *, std::vector<QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_quick_pick = nullptr);
 
 // The runner ui::showModal hands to SetActiveWindow's show_modal
 // callback as the target for the result dispatch. Set by ExtHost around
@@ -202,6 +252,12 @@ Buffer *GetActiveBuffer();
 BufferCurs GetCursorA();
 BufferCurs GetCursorB();
 void ApplyEdits(std::vector<BufferEdit> edits);
+std::string GetEditorFilePath();
+std::string GetEditorLanguage();
+bool GetEditorIsDirty();
+bool SaveActiveEditor();
+bool SetEditorSelection(BufferCurs a, BufferCurs b);
+
 RedactorWindow *GetActiveWindow();
 void CloseActiveModal();
 void RequestOpenFile(const std::string &path);
@@ -209,6 +265,10 @@ void RequestNewBuffer(const std::string &content);
 void RequestOpenDiff(const std::string &title, const std::string &patch);
 double QueryZoom(const std::string &target);
 bool ApplyZoom(const std::string &target, double factor);
+std::string GetWorkspaceRoot();
+std::string GetWorkspaceActiveFile();
+std::vector<std::string> GetWorkspaceOpenFiles();
+std::vector<std::string> FindWorkspaceFiles(const std::string &pattern);
 int PushWidget(DeclarativeWidget widget);
 bool ValidHandle(int handle);
 DeclarativeWidget *GetWidget(int handle);

@@ -1,6 +1,7 @@
 #pragma once
 #include "Button.hpp"
 #include "Redactor_Views.hpp"
+#include "Ext/UmkaHostApi.hpp"
 
 #include "FileIcons.hpp"
 #include "ContextMenu.hpp"
@@ -552,9 +553,14 @@ void PutAccessoryBar(RedactorWindow &window, UiBuilder &ui)
 
 void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
 {
-          if (window.GetEditor() && !window.GetEditor()->IsSpecialTab()) {
-            auto *editor = window.GetEditor();
-            StatusBar status_bar(ui);
+  bool has_editor = window.GetEditor() && !window.GetEditor()->IsSpecialTab();
+  auto plugin_items = UmkaHostApi::GetStatusBarItems();
+  if (!has_editor && plugin_items.empty()) return;
+
+  StatusBar status_bar(ui);
+
+  if (has_editor) {
+    auto *editor = window.GetEditor();
 
             // Remote Connection Badge
             if (window.app && window.app->remote_client) {
@@ -751,6 +757,18 @@ void PutStatusBar(RedactorWindow &window, UiBuilder &ui)
               }
             }
           }
+
+  for (const auto &item : plugin_items) {
+    if (!item.command_id.empty()) {
+      if (status_bar.AddButton("status_plugin_" + item.id, item.text)) {
+        if (window.app) {
+          window.app->ext_host.ExecuteCommand(item.command_id);
+        }
+      }
+    } else {
+      status_bar.Add(item.text);
+    }
+  }
 }
 
 

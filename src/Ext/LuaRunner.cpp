@@ -76,7 +76,9 @@ bool LuaRunner::RegisterHostModules()
          LuaHostApi::RegisterEditorModule(*this) &&
          LuaHostApi::RegisterUiModule(*this) &&
          LuaHostApi::RegisterGitModule(*this) &&
-         LuaHostApi::RegisterPanelModule(*this);
+         LuaHostApi::RegisterPanelModule(*this) &&
+         LuaHostApi::RegisterWorkspaceModule(*this) &&
+         LuaHostApi::RegisterWindowModule(*this);
 }
 
 bool LuaRunner::LoadScript(const std::string &file_name, const std::string &source)
@@ -222,4 +224,11 @@ bool LuaRunner::CallGitResult(const std::string &kind, int req_id, const std::st
   }
 
   return true;
+}
+
+void LuaRunner::ClearGlobal(const std::string &name)
+{
+  if (!L) return;
+  lua_pushnil(L);
+  lua_setglobal(L, name.c_str());
 }

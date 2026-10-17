@@ -31,6 +31,7 @@ void PutColorPicker(RedactorWindow &window, UiBuilder &ui);
 void PutLspModals(RedactorWindow &window, UiBuilder &ui);
 void PutAiEditModal(RedactorWindow &window, UiBuilder &ui);
 void PutPluginModal(RedactorWindow &window, UiBuilder &ui);
+void PutPluginQuickPick(RedactorWindow &window, UiBuilder &ui);
 
 // File Tree Rendering (implemented in Redactor_Views_FileTree.cpp)
 void ClickFileTreeItem(RedactorWindow &window, const std::string &path);

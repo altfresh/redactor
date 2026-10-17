@@ -135,6 +135,12 @@ fn replaceSelection*(text: str): bool
 fn openFile*(path: str)
 fn newBuffer*(content: str)
 fn openDiff*(title: str, patch: str)
+fn getFilePath*(): str
+fn getLanguage*(): str
+fn isDirty*(): bool
+fn save*(): bool
+fn setCursor*(line: int, col: int): bool
+fn setSelection*(fromLine: int, fromCol: int, toLine: int, toCol: int): bool
 ```
 
 | Function | Description |
@@ -151,6 +157,12 @@ fn openDiff*(title: str, patch: str)
 | `editor::openFile(path)` | Opens a file at the given absolute path in a new editor tab. |
 | `editor::newBuffer(content)` | Opens a new scratch buffer initialized with `content`. |
 | `editor::openDiff(title, patch)` | Shows the unified diff `patch` in the built-in diff viewer, in a tab named `title` (opening the same title again updates that tab). Text that isn't a parseable diff is shown line by line. |
+| `editor::getFilePath()` | File path of the active buffer (`""` if untitled or no active editor). |
+| `editor::getLanguage()` | Language identifier of the active buffer (e.g. `"cpp"`, `"python"`, `"umka"`, or `""`). |
+| `editor::isDirty()` | Whether the buffer has unsaved changes. |
+| `editor::save()` | Saves the active buffer to disk (`true` on success). |
+| `editor::setCursor(line, col)` | Sets the primary cursor position to `(line, col)` and clears selection. |
+| `editor::setSelection(fromLine, fromCol, toLine, toCol)` | Sets the selection anchor to `(fromLine, fromCol)` and cursor to `(toLine, toCol)`. |
 
 `insertText`/`remove`/`replaceSelection` return `true` if the edit was
 applied, `false` if it was a no-op (no active editor, or —
@@ -475,6 +487,101 @@ fn onPanelEvent*(panel: str, id: str) {
 - Clicks run after the frame, not inside the drawing code, so `onPanelEvent` can
   change the view safely.
 - A panel that never calls `setRoot` shows nothing.
+
+---
+
+## 5e. Host API: `workspace.um`
+
+Queries the current project root and open files:
+
+```umka
+import "workspace.um"
+
+fn getRoot*(): str
+fn getActiveFile*(): str
+fn getOpenFiles*(): []str
+fn findFiles*(pattern: str): []str
+```
+
+| Function | Description |
+| :--- | :--- |
+| `workspace::getRoot()` | The project root directory (`""` if no project folder is opened). |
+| `workspace::getActiveFile()` | Absolute path of the currently active file in the editor (`""` if untitled or no editor). |
+| `workspace::getOpenFiles()` | Dynamic array of file paths currently open in editor tabs. |
+| `workspace::findFiles(pattern)` | Dynamic array of relative paths matching `pattern` (substring match, capped at 500 entries). Pass `""` to list all workspace files. Ignored directories (`.git`, `node_modules`, `build`, `target`, `.cache`) are skipped. |
+
+---
+
+## 5f. Host API: `window.um`
+
+Registers custom status bar items, inspects window dimensions and focus state, and presents action prompts:
+
+```umka
+import "window.um"
+
+type QuickPickItem* = struct {
+  id: str
+  label: str
+  description: str
+}
+
+fn setStatusBarItem*(id: str, text: str): bool
+fn setStatusBarButton*(id: str, text: str, commandId: str): bool
+fn getStatusBarItem*(id: str): str
+fn removeStatusBarItem*(id: str): bool
+fn getWidth*(): int
+fn getHeight*(): int
+fn isFocused*(): bool
+fn showActionPrompt*(title: str, message: str, actions: []str, onResult: str): bool
+fn showQuickPick*(items: []str, placeholder: str, onResult: str): bool
+fn showQuickPickItems*(items: []QuickPickItem, placeholder: str, onResult: str): bool
+```
+
+| Function | Description |
+| :--- | :--- |
+| `window::setStatusBarItem(id, text)` | Registers or updates a text status bar item. |
+| `window::setStatusBarButton(id, text, commandId)` | Registers or updates a clickable status bar item that executes `commandId` when clicked. |
+| `window::getStatusBarItem(id)` | Retrieves the current text of status bar item `id`, or `""` if not found. |
+| `window::removeStatusBarItem(id)` | Removes the status bar item `id`. Returns `true` if found and removed. |
+| `window::getWidth()` | Returns the active window width in pixels (`0` if no active window). |
+| `window::getHeight()` | Returns the active window height in pixels (`0` if no active window). |
+| `window::isFocused()` | Returns `true` if the active window currently has keyboard focus. |
+| `window::showActionPrompt(title, message, actions, onResult)` | Displays a modal dialog with `title`, `message`, and action buttons. Clicking an action button dismisses the modal and invokes the plugin's exported `fn onResult*(action: str, label: str)` with the selected button's name. |
+| `window::showQuickPick(items, placeholder, onResult)` | Displays a fuzzy-searchable list picker dialog for simple strings. When chosen, invokes exported `fn onResult*(item: str)` (or `(id: str, label: str)`). |
+| `window::showQuickPickItems(items, placeholder, onResult)` | Displays a fuzzy-searchable list picker dialog for structured `QuickPickItem`s. When chosen, invokes exported `fn onResult*(id: str, label: str)`. |
+
+### Example
+
+```umka
+import (
+  "commands.um"
+  "window.um"
+)
+
+fn onPromptResult*(action: str, label: str) {
+  if action == "Proceed" {
+    commands::notifyInfo("Action", "User chose Proceed")
+  }
+}
+
+fn onTaskPicked*(id: str, label: str) {
+  commands::notifyInfo("Task Selected", "Running: " + label)
+}
+
+fn showPrompt*() {
+  window::setStatusBarItem("plugin_status", "Active")
+  window::setStatusBarButton("plugin_btn", "Run", "myplugin.run")
+
+  actions := [2]str{"Proceed", "Cancel"}
+  window::showActionPrompt("Confirm", "Do you want to proceed?", actions, "onPromptResult")
+
+  items := [2]window::QuickPickItem{
+    window::QuickPickItem{id: "build", label: "Build Project", description: "Compile targets"},
+    window::QuickPickItem{id: "test",  label: "Run Tests",    description: "Run unit tests"}
+  }
+  window::showQuickPickItems(items, "Select task...", "onTaskPicked")
+}
+```
 
 ---
 
