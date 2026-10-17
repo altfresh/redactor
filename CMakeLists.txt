@@ -532,6 +532,7 @@ add_executable(unit_tests
   tests/test_layering.cpp
   tests/test_ext_call_scope.cpp
   tests/test_app_sqlite.cpp
+  tests/test_app_agent.cpp
   ${REDACTOR_CORE_SOURCES}
 )
 target_include_directories(unit_tests PRIVATE src)
