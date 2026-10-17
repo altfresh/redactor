@@ -7,6 +7,8 @@
 #include "GitHost.hpp"
 #include <algorithm>
 #include <charconv>
+#include <cctype>
+#include <cstdlib>
 
 extern "C" {
 #include "lua.h"
@@ -35,6 +37,13 @@ WeakRef<LuaRunner> GetActiveRunner()
 void SetShowModalFn(std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<LuaRunner>, std::string)> show_modal)
 {
   g_show_lua_modal_fn = std::move(show_modal);
+}
+
+static std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> g_show_lua_quick_pick_fn;
+
+void SetShowQuickPickFn(std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_quick_pick)
+{
+  g_show_lua_quick_pick_fn = std::move(show_quick_pick);
 }
 
 // ==================== commands module ====================
@@ -227,6 +236,52 @@ static int Lua_OpenDiff(lua_State *L)
   return 0;
 }
 
+static int Lua_GetFilePath(lua_State *L)
+{
+  std::string path = UmkaHostApi::GetEditorFilePath();
+  lua_pushlstring(L, path.data(), path.size());
+  return 1;
+}
+
+static int Lua_GetLanguage(lua_State *L)
+{
+  std::string lang = UmkaHostApi::GetEditorLanguage();
+  lua_pushlstring(L, lang.data(), lang.size());
+  return 1;
+}
+
+static int Lua_IsDirty(lua_State *L)
+{
+  lua_pushboolean(L, UmkaHostApi::GetEditorIsDirty() ? 1 : 0);
+  return 1;
+}
+
+static int Lua_Save(lua_State *L)
+{
+  lua_pushboolean(L, UmkaHostApi::SaveActiveEditor() ? 1 : 0);
+  return 1;
+}
+
+static int Lua_SetCursor(lua_State *L)
+{
+  int line = (int)luaL_checkinteger(L, 1);
+  int col = (int)luaL_checkinteger(L, 2);
+  bool ok = UmkaHostApi::SetEditorSelection(BufferCurs{line, col}, BufferCurs{line, col});
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_SetSelection(lua_State *L)
+{
+  int from_line = (int)luaL_checkinteger(L, 1);
+  int from_col = (int)luaL_checkinteger(L, 2);
+  int to_line = (int)luaL_checkinteger(L, 3);
+  int to_col = (int)luaL_checkinteger(L, 4);
+  bool ok = UmkaHostApi::SetEditorSelection(BufferCurs{from_line, from_col}, BufferCurs{to_line, to_col});
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
 static const luaL_Reg editor_funcs[] = {
   {"getText", Lua_GetText},
   {"getLineCount", Lua_GetLineCount},
@@ -241,6 +296,12 @@ static const luaL_Reg editor_funcs[] = {
   {"openFile", Lua_OpenFile},
   {"newBuffer", Lua_NewBuffer},
   {"openDiff", Lua_OpenDiff},
+  {"getFilePath", Lua_GetFilePath},
+  {"getLanguage", Lua_GetLanguage},
+  {"isDirty", Lua_IsDirty},
+  {"save", Lua_Save},
+  {"setCursor", Lua_SetCursor},
+  {"setSelection", Lua_SetSelection},
   {nullptr, nullptr}
 };
 
@@ -261,6 +322,549 @@ bool RegisterEditorModule(LuaRunner &runner)
 }
 
 // ==================== ui module ====================
+
+struct LuaCallbackRef {
+  WeakRef<LuaRunner> runner;
+  int ref = LUA_NOREF;
+
+  LuaCallbackRef(WeakRef<LuaRunner> in_runner, int in_ref)
+    : runner(std::move(in_runner)), ref(in_ref) {}
+
+  ~LuaCallbackRef() {
+    if (ref != LUA_NOREF && ref != LUA_REFNIL) {
+      if (RefCnt<LuaRunner> r = runner.Lock()) {
+        if (r->L) {
+          luaL_unref(r->L, LUA_REGISTRYINDEX, ref);
+        }
+      }
+    }
+  }
+
+  LuaCallbackRef(const LuaCallbackRef &) = delete;
+  LuaCallbackRef &operator=(const LuaCallbackRef &) = delete;
+  LuaCallbackRef(LuaCallbackRef &&other) noexcept
+    : runner(std::move(other.runner)), ref(other.ref) {
+    other.ref = LUA_NOREF;
+  }
+  LuaCallbackRef &operator=(LuaCallbackRef &&other) noexcept {
+    if (this != &other) {
+      if (ref != LUA_NOREF && ref != LUA_REFNIL) {
+        if (RefCnt<LuaRunner> r = runner.Lock()) {
+          if (r->L) luaL_unref(r->L, LUA_REGISTRYINDEX, ref);
+        }
+      }
+      runner = std::move(other.runner);
+      ref = other.ref;
+      other.ref = LUA_NOREF;
+    }
+    return *this;
+  }
+
+  void Invoke(const std::string &id, const std::string &arg) {
+    RefCnt<LuaRunner> r = runner.Lock();
+    if (!r || !r->L || ref == LUA_NOREF || ref == LUA_REFNIL) return;
+
+    lua_State *L = r->L;
+    r->ArmDeadline();
+
+    auto prev_runner = LuaHostApi::GetActiveRunner();
+    LuaHostApi::SetActiveRunner(runner);
+
+    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+    if (!lua_isfunction(L, -1)) {
+      lua_pop(L, 1);
+      LuaHostApi::SetActiveRunner(prev_runner);
+      return;
+    }
+
+    lua_pushlstring(L, id.data(), id.size());
+    lua_pushlstring(L, arg.data(), arg.size());
+
+    int rc = lua_pcall(L, 2, 0, 0);
+    if (rc != LUA_OK) {
+      const char *err = lua_tostring(L, -1);
+      r->last_error = err ? err : "runtime error";
+      Doctor::LogError("Lua closure callback failed: %s", r->last_error.c_str());
+      lua_pop(L, 1);
+    }
+
+    LuaHostApi::SetActiveRunner(prev_runner);
+  }
+};
+
+static RefCnt<LuaRunner> GetCurrentRunner(lua_State *L)
+{
+  if (auto r = g_active_lua_runner.Lock()) return r;
+  LuaRunner *raw = *static_cast<LuaRunner **>(lua_getextraspace(L));
+  if (raw) {
+    if (auto r = raw->self_ref.Lock()) return r;
+  }
+  return {};
+}
+
+static DeclarativeWidget ParseLuaWidget(lua_State *L, int idx, const RefCnt<LuaRunner> &in_runner = {}, int depth = 0)
+{
+  if (depth >= DeclarativeUiRenderer::MAX_NESTING_DEPTH) return {};
+
+  int abs_idx = lua_absindex(L, idx);
+  if (lua_isstring(L, abs_idx)) {
+    return DeclarativeWidget::Text(lua_tostring(L, abs_idx));
+  }
+  if (!lua_istable(L, abs_idx)) {
+    return {};
+  }
+
+  RefCnt<LuaRunner> runner = in_runner ? in_runner : GetCurrentRunner(L);
+
+  auto get_str_field = [&](const std::initializer_list<const char *> &keys) -> std::string {
+    for (const char *k : keys) {
+      lua_getfield(L, abs_idx, k);
+      if (lua_isstring(L, -1)) {
+        std::string s = lua_tostring(L, -1);
+        lua_pop(L, 1);
+        return s;
+      }
+      lua_pop(L, 1);
+    }
+    return "";
+  };
+
+  auto get_num_field = [&](const std::initializer_list<const char *> &keys, double def = 0.0) -> double {
+    for (const char *k : keys) {
+      lua_getfield(L, abs_idx, k);
+      if (lua_isnumber(L, -1)) {
+        double v = lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        return v;
+      }
+      lua_pop(L, 1);
+    }
+    return def;
+  };
+
+  auto get_color_field = [&](const std::initializer_list<const char *> &keys, uint32_t def = 0) -> uint32_t {
+    for (const char *k : keys) {
+      lua_getfield(L, abs_idx, k);
+      if (lua_isinteger(L, -1) || lua_isnumber(L, -1)) {
+        uint32_t v = (uint32_t)lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        return v;
+      }
+      lua_pop(L, 1);
+    }
+    return def;
+  };
+
+  auto get_func_ref = [&](const std::initializer_list<const char *> &keys) -> RefCnt<LuaCallbackRef> {
+    for (const char *k : keys) {
+      lua_getfield(L, abs_idx, k);
+      if (lua_isfunction(L, -1)) {
+        WeakRef<LuaRunner> weak = runner ? runner->self_ref : g_active_lua_runner;
+        if (!weak.Lock() && runner) weak = runner;
+        int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        return RefCnt<LuaCallbackRef>::Make(std::move(weak), ref);
+      }
+      lua_pop(L, 1);
+    }
+    return {};
+  };
+
+  std::string kind_str = get_str_field({"kind", "type"});
+  std::string norm_kind;
+  for (char c : kind_str) {
+    if (c != '_' && c != '-') norm_kind += (char)std::tolower((unsigned char)c);
+  }
+
+  WidgetKind kind = WidgetKind::CONTAINER;
+  if (!norm_kind.empty()) {
+    if (norm_kind == "button" || norm_kind == "btn") kind = WidgetKind::BUTTON;
+    else if (norm_kind == "text" || norm_kind == "label") kind = WidgetKind::TEXT;
+    else if (norm_kind == "row") kind = WidgetKind::ROW;
+    else if (norm_kind == "column" || norm_kind == "col") kind = WidgetKind::COLUMN;
+    else if (norm_kind == "modal" || norm_kind == "dialog") kind = WidgetKind::MODAL;
+    else if (norm_kind == "textinput" || norm_kind == "input") kind = WidgetKind::TEXT_INPUT;
+    else if (norm_kind == "gap") kind = WidgetKind::GAP;
+    else if (norm_kind == "spacer" || norm_kind == "spring") kind = WidgetKind::SPACER;
+    else if (norm_kind == "icon" || norm_kind == "image") kind = WidgetKind::ICON;
+    else kind = WidgetKind::CONTAINER;
+  } else {
+    lua_getfield(L, abs_idx, "onClick");
+    bool has_click = lua_isfunction(L, -1);
+    lua_pop(L, 1);
+    if (!has_click) {
+      lua_getfield(L, abs_idx, "on_click");
+      has_click = lua_isfunction(L, -1);
+      lua_pop(L, 1);
+    }
+
+    lua_getfield(L, abs_idx, "onChange");
+    bool has_change = lua_isfunction(L, -1);
+    lua_pop(L, 1);
+    if (!has_change) {
+      lua_getfield(L, abs_idx, "on_change");
+      has_change = lua_isfunction(L, -1);
+      lua_pop(L, 1);
+    }
+
+    lua_getfield(L, abs_idx, "placeholder");
+    bool has_ph = lua_isstring(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "title");
+    bool has_title = lua_isstring(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "children");
+    bool has_children = lua_istable(L, -1);
+    lua_pop(L, 1);
+
+    if (has_click) kind = WidgetKind::BUTTON;
+    else if (has_change || has_ph) kind = WidgetKind::TEXT_INPUT;
+    else if (has_title) kind = WidgetKind::MODAL;
+    else if (has_children) kind = WidgetKind::COLUMN;
+    else if (!get_str_field({"text", "label", "content"}).empty()) kind = WidgetKind::TEXT;
+    else kind = WidgetKind::CONTAINER;
+  }
+
+  WidgetStyle style;
+  lua_getfield(L, abs_idx, "width");
+  if (lua_isnil(L, -1)) {
+    lua_pop(L, 1);
+    lua_getfield(L, abs_idx, "w");
+  }
+  if (lua_isnumber(L, -1)) {
+    style.width = Dimension::Px((float)lua_tonumber(L, -1));
+  } else if (lua_isstring(L, -1)) {
+    std::string ws = lua_tostring(L, -1);
+    if (!ws.empty() && ws.back() == '%') {
+      style.width = Dimension::Percent((float)atof(ws.c_str()) / 100.0f);
+    } else if (ws == "auto") {
+      style.width = Dimension::Auto();
+    }
+  }
+  lua_pop(L, 1);
+
+  lua_getfield(L, abs_idx, "height");
+  if (lua_isnil(L, -1)) {
+    lua_pop(L, 1);
+    lua_getfield(L, abs_idx, "h");
+  }
+  if (lua_isnumber(L, -1)) {
+    style.height = Dimension::Px((float)lua_tonumber(L, -1));
+  } else if (lua_isstring(L, -1)) {
+    std::string hs = lua_tostring(L, -1);
+    if (!hs.empty() && hs.back() == '%') {
+      style.height = Dimension::Percent((float)atof(hs.c_str()) / 100.0f);
+    } else if (hs == "auto") {
+      style.height = Dimension::Auto();
+    }
+  }
+  lua_pop(L, 1);
+
+  style.padding_x = (float)get_num_field({"padding_x", "paddingX", "padding"}, 0.0);
+  style.padding_y = (float)get_num_field({"padding_y", "paddingY", "padding"}, 0.0);
+  style.align_x = (float)get_num_field({"align_x", "alignX"}, 0.0);
+  style.align_y = (float)get_num_field({"align_y", "alignY"}, 0.0);
+  style.background_color = get_color_field({"background_color", "backgroundColor", "bg"}, 0);
+  style.border_color = get_color_field({"border_color", "borderColor", "border"}, 0);
+  style.text_color = get_color_field({"text_color", "textColor", "color"}, 0xFFFFFFFF);
+  std::string font = get_str_field({"font"});
+  if (!font.empty()) style.font = font;
+  style.font_size = (float)get_num_field({"font_size", "fontSize", "size"}, 13.0);
+
+  DeclarativeWidget w;
+  w.kind = kind;
+  w.id = get_str_field({"id"});
+  w.style = style;
+
+  switch (kind) {
+    case WidgetKind::BUTTON: {
+      w.text = get_str_field({"text", "label"});
+      if (w.id.empty()) w.id = w.text;
+      if (w.text.empty()) w.text = w.id;
+      auto cb_ref = get_func_ref({"onClick", "on_click"});
+      if (cb_ref) {
+        w.on_click = [cb_ref](const std::string &id, const std::string &arg) {
+          cb_ref->Invoke(id, arg);
+        };
+      }
+      break;
+    }
+
+    case WidgetKind::TEXT: {
+      w.text = get_str_field({"text", "label", "content"});
+      break;
+    }
+
+    case WidgetKind::TEXT_INPUT: {
+      w.placeholder = get_str_field({"placeholder"});
+      w.value = get_str_field({"value", "val", "text"});
+      auto cb_ref = get_func_ref({"onChange", "on_change"});
+      if (cb_ref) {
+        w.on_change = [cb_ref](const std::string &id, const std::string &arg) {
+          cb_ref->Invoke(id, arg);
+        };
+      }
+      break;
+    }
+
+    case WidgetKind::GAP: {
+      float gw = (float)get_num_field({"width", "w"}, 0.0);
+      float gh = (float)get_num_field({"height", "h"}, 0.0);
+      w.style.width = Dimension::Px(gw);
+      w.style.height = Dimension::Px(gh);
+      break;
+    }
+
+    case WidgetKind::SPACER: {
+      float flex = (float)get_num_field({"flex"}, 1.0);
+      w.style.width = Dimension::Percent(flex);
+      w.style.height = Dimension::Percent(flex);
+      break;
+    }
+
+    case WidgetKind::ICON: {
+      w.icon = get_str_field({"name", "icon"});
+      break;
+    }
+
+    case WidgetKind::MODAL: {
+      if (w.id.empty()) w.id = "modal";
+      if (w.style.background_color == 0) w.style.background_color = 0x2a2e42FF;
+      if (w.style.border_color == 0) w.style.border_color = 0x3b4261FF;
+      if (w.style.padding_x == 0.0f) w.style.padding_x = 16.0f;
+      if (w.style.padding_y == 0.0f) w.style.padding_y = 16.0f;
+      break;
+    }
+
+    default:
+      break;
+  }
+
+  // Children handling
+  if (kind == WidgetKind::MODAL) {
+    std::string title = get_str_field({"title"});
+    if (!title.empty()) {
+      w.children.push_back(DeclarativeWidget::Text(title, 0xFFFFFFFF, "font.ui"));
+      w.children.push_back(DeclarativeWidget::Gap(0.0f, 12.0f));
+    }
+  }
+
+  lua_getfield(L, abs_idx, "children");
+  if (lua_istable(L, -1)) {
+    int children_idx = lua_absindex(L, -1);
+    size_t len = lua_rawlen(L, children_idx);
+    for (size_t i = 1; i <= len; ++i) {
+      lua_rawgeti(L, children_idx, (lua_Integer)i);
+      DeclarativeWidget child = ParseLuaWidget(L, -1, runner, depth + 1);
+      lua_pop(L, 1);
+      w.children.push_back(std::move(child));
+    }
+    lua_pop(L, 1);
+  } else {
+    lua_pop(L, 1);
+    size_t len = lua_rawlen(L, abs_idx);
+    for (size_t i = 1; i <= len; ++i) {
+      lua_rawgeti(L, abs_idx, (lua_Integer)i);
+      DeclarativeWidget child = ParseLuaWidget(L, -1, runner, depth + 1);
+      lua_pop(L, 1);
+      w.children.push_back(std::move(child));
+    }
+  }
+
+  return w;
+}
+
+// Declarative table helper constructors
+static int Lua_UiText(lua_State *L)
+{
+  if (lua_isstring(L, 1)) {
+    const char *s = lua_tostring(L, 1);
+    lua_newtable(L);
+    lua_pushstring(L, "text");
+    lua_setfield(L, -2, "kind");
+    lua_pushstring(L, s ? s : "");
+    lua_setfield(L, -2, "text");
+    return 1;
+  }
+  if (lua_istable(L, 1)) {
+    lua_pushstring(L, "text");
+    lua_setfield(L, 1, "kind");
+    lua_pushvalue(L, 1);
+    return 1;
+  }
+  lua_newtable(L);
+  lua_pushstring(L, "text");
+  lua_setfield(L, -2, "kind");
+  lua_pushstring(L, "");
+  lua_setfield(L, -2, "text");
+  return 1;
+}
+
+static int Lua_UiButton(lua_State *L)
+{
+  if (lua_istable(L, 1)) {
+    lua_pushstring(L, "button");
+    lua_setfield(L, 1, "kind");
+    lua_pushvalue(L, 1);
+    return 1;
+  }
+  int top = lua_gettop(L);
+  const char *arg1 = luaL_optstring(L, 1, "");
+  const char *id = arg1;
+  const char *label = arg1;
+  int fn_idx = -1;
+
+  if (top >= 2) {
+    if (lua_isfunction(L, 2)) {
+      fn_idx = 2;
+    } else if (lua_isstring(L, 2)) {
+      label = lua_tostring(L, 2);
+      if (top >= 3 && lua_isfunction(L, 3)) {
+        fn_idx = 3;
+      }
+    }
+  }
+
+  lua_newtable(L);
+  lua_pushstring(L, "button");
+  lua_setfield(L, -2, "kind");
+  lua_pushstring(L, id);
+  lua_setfield(L, -2, "id");
+  lua_pushstring(L, label);
+  lua_setfield(L, -2, "label");
+  if (fn_idx > 0) {
+    lua_pushvalue(L, fn_idx);
+    lua_setfield(L, -2, "onClick");
+  }
+  return 1;
+}
+
+static int Lua_UiRow(lua_State *L)
+{
+  if (lua_istable(L, 1)) {
+    lua_getfield(L, 1, "children");
+    bool has_children = lua_istable(L, -1);
+    lua_pop(L, 1);
+
+    if (has_children) {
+      lua_pushstring(L, "row");
+      lua_setfield(L, 1, "kind");
+      lua_pushvalue(L, 1);
+      return 1;
+    }
+
+    lua_newtable(L);
+    lua_pushstring(L, "row");
+    lua_setfield(L, -2, "kind");
+    lua_pushvalue(L, 1);
+    lua_setfield(L, -2, "children");
+    return 1;
+  }
+  lua_newtable(L);
+  lua_pushstring(L, "row");
+  lua_setfield(L, -2, "kind");
+  lua_newtable(L);
+  lua_setfield(L, -2, "children");
+  return 1;
+}
+
+static int Lua_UiColumn(lua_State *L)
+{
+  if (lua_istable(L, 1)) {
+    lua_getfield(L, 1, "children");
+    bool has_children = lua_istable(L, -1);
+    lua_pop(L, 1);
+
+    if (has_children) {
+      lua_pushstring(L, "column");
+      lua_setfield(L, 1, "kind");
+      lua_pushvalue(L, 1);
+      return 1;
+    }
+
+    lua_newtable(L);
+    lua_pushstring(L, "column");
+    lua_setfield(L, -2, "kind");
+    lua_pushvalue(L, 1);
+    lua_setfield(L, -2, "children");
+    return 1;
+  }
+  lua_newtable(L);
+  lua_pushstring(L, "column");
+  lua_setfield(L, -2, "kind");
+  lua_newtable(L);
+  lua_setfield(L, -2, "children");
+  return 1;
+}
+
+static int Lua_UiTextInput(lua_State *L)
+{
+  if (lua_istable(L, 1)) {
+    lua_pushstring(L, "textInput");
+    lua_setfield(L, 1, "kind");
+    lua_pushvalue(L, 1);
+    return 1;
+  }
+  const char *id = luaL_optstring(L, 1, "");
+  const char *ph = luaL_optstring(L, 2, "");
+  const char *val = luaL_optstring(L, 3, "");
+
+  lua_newtable(L);
+  lua_pushstring(L, "textInput");
+  lua_setfield(L, -2, "kind");
+  lua_pushstring(L, id);
+  lua_setfield(L, -2, "id");
+  lua_pushstring(L, ph);
+  lua_setfield(L, -2, "placeholder");
+  lua_pushstring(L, val);
+  lua_setfield(L, -2, "value");
+
+  if (lua_gettop(L) >= 4 && lua_isfunction(L, 4)) {
+    lua_pushvalue(L, 4);
+    lua_setfield(L, -2, "onChange");
+  }
+  return 1;
+}
+
+static int Lua_UiGap(lua_State *L)
+{
+  double w = luaL_optnumber(L, 1, 0.0);
+  double h = luaL_optnumber(L, 2, 0.0);
+  lua_newtable(L);
+  lua_pushstring(L, "gap");
+  lua_setfield(L, -2, "kind");
+  lua_pushnumber(L, w);
+  lua_setfield(L, -2, "width");
+  lua_pushnumber(L, h);
+  lua_setfield(L, -2, "height");
+  return 1;
+}
+
+static int Lua_UiSpacer(lua_State *L)
+{
+  double flex = luaL_optnumber(L, 1, 1.0);
+  lua_newtable(L);
+  lua_pushstring(L, "spacer");
+  lua_setfield(L, -2, "kind");
+  lua_pushnumber(L, flex);
+  lua_setfield(L, -2, "flex");
+  return 1;
+}
+
+static int Lua_UiModal(lua_State *L)
+{
+  if (lua_istable(L, 1)) {
+    lua_pushstring(L, "modal");
+    lua_setfield(L, 1, "kind");
+    lua_pushvalue(L, 1);
+    return 1;
+  }
+  lua_newtable(L);
+  lua_pushstring(L, "modal");
+  lua_setfield(L, -2, "kind");
+  return 1;
+}
 
 static int Lua_NewText(lua_State *L)
 {
@@ -348,19 +952,48 @@ static int Lua_AddChild(lua_State *L)
 
 static int Lua_ShowModal(lua_State *L)
 {
-  int handle = (int)luaL_checkinteger(L, 1);
   const char *on_result = luaL_optstring(L, 2, "");
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  bool ok = win && g_show_lua_modal_fn && UmkaHostApi::ValidHandle(handle);
-  if (ok) {
-    DeclarativeWidget *w = UmkaHostApi::GetWidget(handle);
-    if (w) {
-      g_show_lua_modal_fn(win, *w, g_active_lua_runner, on_result);
-    } else {
-      ok = false;
+
+  if (lua_isinteger(L, 1)) {
+    int handle = (int)lua_tointeger(L, 1);
+    bool ok = win && g_show_lua_modal_fn && UmkaHostApi::ValidHandle(handle);
+    if (ok) {
+      DeclarativeWidget *w = UmkaHostApi::GetWidget(handle);
+      if (w) {
+        g_show_lua_modal_fn(win, *w, g_active_lua_runner, on_result ? on_result : "");
+      } else {
+        ok = false;
+      }
     }
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
   }
-  lua_pushboolean(L, ok ? 1 : 0);
+
+  if (lua_istable(L, 1)) {
+    RefCnt<LuaRunner> runner = GetCurrentRunner(L);
+    DeclarativeWidget w = ParseLuaWidget(L, 1, runner);
+    if (w.kind != WidgetKind::MODAL) {
+      WidgetStyle style;
+      style.background_color = 0x2a2e42FF;
+      style.border_color = 0x3b4261FF;
+      style.padding_x = 16.0f;
+      style.padding_y = 16.0f;
+      std::string modal_id = w.id.empty() ? "modal" : w.id;
+      std::vector<DeclarativeWidget> children;
+      children.push_back(std::move(w));
+      w = DeclarativeWidget::Modal(modal_id, std::move(children), style);
+    }
+    bool ok = win && g_show_lua_modal_fn;
+    if (ok) {
+      WeakRef<LuaRunner> runner_ref = g_active_lua_runner.Lock() ? g_active_lua_runner : (runner ? runner->self_ref : WeakRef<LuaRunner>{});
+      g_show_lua_modal_fn(win, std::move(w), runner_ref, on_result ? on_result : "");
+    }
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+  }
+
+  lua_pushboolean(L, 0);
   return 1;
 }
 
@@ -446,6 +1079,16 @@ static const luaL_Reg ui_funcs[] = {
   {"addChild", Lua_AddChild},
   {"showModal", Lua_ShowModal},
   {"closeModal", Lua_CloseModal},
+  {"text", Lua_UiText},
+  {"button", Lua_UiButton},
+  {"row", Lua_UiRow},
+  {"column", Lua_UiColumn},
+  {"col", Lua_UiColumn},
+  {"textInput", Lua_UiTextInput},
+  {"input", Lua_UiTextInput},
+  {"gap", Lua_UiGap},
+  {"spacer", Lua_UiSpacer},
+  {"modal", Lua_UiModal},
   {"getZoom", Lua_GetZoom},
   {"setZoom", Lua_SetZoom},
   {"zoomIn", Lua_ZoomIn},
@@ -1126,8 +1769,18 @@ static int luaopen_git(lua_State *L)
 
 static int Lua_PanelSetRoot(lua_State *L)
 {
-  int handle = (int)luaL_checkinteger(L, 1);
-  lua_pushboolean(L, UmkaHostApi::SetPanelRoot(handle) ? 1 : 0);
+  if (lua_isinteger(L, 1)) {
+    int handle = (int)lua_tointeger(L, 1);
+    lua_pushboolean(L, UmkaHostApi::SetPanelRoot(handle) ? 1 : 0);
+    return 1;
+  }
+  if (lua_istable(L, 1)) {
+    RefCnt<LuaRunner> runner = GetCurrentRunner(L);
+    DeclarativeWidget root = ParseLuaWidget(L, 1, runner);
+    lua_pushboolean(L, UmkaHostApi::SetPanelRootWidget(std::move(root)) ? 1 : 0);
+    return 1;
+  }
+  lua_pushboolean(L, 0);
   return 1;
 }
 
@@ -1158,6 +1811,290 @@ bool RegisterGitModule(LuaRunner &runner)
   luaL_requiref(runner.L, "redactor.git", luaopen_git, 1);
   lua_pop(runner.L, 1);
   luaL_requiref(runner.L, "git", luaopen_git, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
+// ==================== workspace module ====================
+
+static int Lua_WorkspaceGetRoot(lua_State *L)
+{
+  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  lua_pushlstring(L, root.data(), root.size());
+  return 1;
+}
+
+static int Lua_WorkspaceGetActiveFile(lua_State *L)
+{
+  std::string file = UmkaHostApi::GetWorkspaceActiveFile();
+  lua_pushlstring(L, file.data(), file.size());
+  return 1;
+}
+
+static int Lua_WorkspaceGetOpenFiles(lua_State *L)
+{
+  std::vector<std::string> files = UmkaHostApi::GetWorkspaceOpenFiles();
+  lua_createtable(L, (int)files.size(), 0);
+  for (size_t i = 0; i < files.size(); ++i) {
+    lua_pushlstring(L, files[i].data(), files[i].size());
+    lua_rawseti(L, -2, (lua_Integer)(i + 1));
+  }
+  return 1;
+}
+
+static int Lua_WorkspaceFindFiles(lua_State *L)
+{
+  const char *pattern = luaL_optstring(L, 1, "");
+  std::vector<std::string> files = UmkaHostApi::FindWorkspaceFiles(pattern ? pattern : "");
+  lua_createtable(L, (int)files.size(), 0);
+  for (size_t i = 0; i < files.size(); ++i) {
+    lua_pushlstring(L, files[i].data(), files[i].size());
+    lua_rawseti(L, -2, (lua_Integer)(i + 1));
+  }
+  return 1;
+}
+
+static const luaL_Reg workspace_funcs[] = {
+  {"getRoot", Lua_WorkspaceGetRoot},
+  {"getActiveFile", Lua_WorkspaceGetActiveFile},
+  {"getOpenFiles", Lua_WorkspaceGetOpenFiles},
+  {"findFiles", Lua_WorkspaceFindFiles},
+  {nullptr, nullptr}
+};
+
+static int luaopen_workspace(lua_State *L)
+{
+  luaL_newlib(L, workspace_funcs);
+  return 1;
+}
+
+bool RegisterWorkspaceModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.workspace", luaopen_workspace, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "workspace", luaopen_workspace, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
+// ==================== window module ====================
+
+static int Lua_WindowSetStatusBarItem(lua_State *L)
+{
+  const char *id = luaL_checkstring(L, 1);
+  const char *text = luaL_checkstring(L, 2);
+  const char *cmd = luaL_optstring(L, 3, "");
+  bool ok = UmkaHostApi::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_WindowSetStatusBarButton(lua_State *L)
+{
+  const char *id = luaL_checkstring(L, 1);
+  const char *text = luaL_checkstring(L, 2);
+  const char *cmd = luaL_optstring(L, 3, "");
+  bool ok = UmkaHostApi::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_WindowGetStatusBarItem(lua_State *L)
+{
+  const char *id = luaL_checkstring(L, 1);
+  std::string text = UmkaHostApi::GetStatusBarItem(id ? id : "");
+  lua_pushlstring(L, text.data(), text.size());
+  return 1;
+}
+
+static int Lua_WindowRemoveStatusBarItem(lua_State *L)
+{
+  const char *id = luaL_checkstring(L, 1);
+  bool ok = UmkaHostApi::RemoveStatusBarItem(id ? id : "");
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_WindowGetWidth(lua_State *L)
+{
+  lua_pushinteger(L, UmkaHostApi::GetWindowWidth());
+  return 1;
+}
+
+static int Lua_WindowGetHeight(lua_State *L)
+{
+  lua_pushinteger(L, UmkaHostApi::GetWindowHeight());
+  return 1;
+}
+
+static int Lua_WindowIsFocused(lua_State *L)
+{
+  lua_pushboolean(L, UmkaHostApi::IsWindowFocused() ? 1 : 0);
+  return 1;
+}
+
+static int Lua_WindowShowActionPrompt(lua_State *L)
+{
+  const char *title = luaL_optstring(L, 1, "Action Required");
+  const char *message = luaL_optstring(L, 2, "");
+
+  std::vector<std::string> actions;
+  if (lua_istable(L, 3)) {
+    int n = (int)lua_rawlen(L, 3);
+    for (int i = 1; i <= n; ++i) {
+      lua_rawgeti(L, 3, i);
+      const char *s = lua_tostring(L, -1);
+      if (s) actions.push_back(s);
+      lua_pop(L, 1);
+    }
+  }
+
+  static uint64_t g_lua_action_prompt_cb_counter = 0;
+  std::string on_result;
+  if (lua_isfunction(L, 4)) {
+    on_result = "_redactor_action_prompt_cb_" + std::to_string(++g_lua_action_prompt_cb_counter);
+    lua_pushvalue(L, 4);
+    lua_setglobal(L, on_result.c_str());
+  } else if (lua_isstring(L, 4)) {
+    on_result = lua_tostring(L, 4);
+  }
+
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  if (!win || !g_show_lua_modal_fn) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+
+  DeclarativeWidget prompt = DeclarativeWidget::Modal(title ? title : "Action Required");
+  prompt.style.background_color = 0x2a2e42FF;
+  prompt.style.border_color = 0x3b4261FF;
+  prompt.style.padding_x = 16.0f;
+  prompt.style.padding_y = 16.0f;
+
+  if (message && *message) {
+    prompt.children.push_back(DeclarativeWidget::Text(message));
+    prompt.children.push_back(DeclarativeWidget::Gap(0, 12));
+  }
+
+  std::vector<DeclarativeWidget> row_children;
+  for (const auto &act : actions) {
+    row_children.push_back(DeclarativeWidget::Button(act, act));
+    row_children.push_back(DeclarativeWidget::Gap(8, 0));
+  }
+  if (!row_children.empty()) {
+    row_children.pop_back();
+  }
+  prompt.children.push_back(DeclarativeWidget::Row(std::move(row_children)));
+
+  WeakRef<LuaRunner> runner_ref = g_active_lua_runner;
+  if (!runner_ref.Lock()) {
+    RefCnt<LuaRunner> cur = GetCurrentRunner(L);
+    if (cur) runner_ref = cur->self_ref;
+  }
+
+  g_show_lua_modal_fn(win, std::move(prompt), runner_ref, on_result);
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+static int Lua_WindowShowQuickPick(lua_State *L)
+{
+  std::vector<UmkaHostApi::QuickPickItem> items;
+  if (lua_istable(L, 1)) {
+    int n = (int)lua_rawlen(L, 1);
+    for (int i = 1; i <= n; ++i) {
+      lua_rawgeti(L, 1, i);
+      if (lua_isstring(L, -1)) {
+        const char *s = lua_tostring(L, -1);
+        if (s) items.push_back({s, s, ""});
+      } else if (lua_istable(L, -1)) {
+        std::string id, label, desc;
+        lua_getfield(L, -1, "id");
+        if (lua_isstring(L, -1)) id = lua_tostring(L, -1);
+        lua_pop(L, 1);
+
+        lua_getfield(L, -1, "label");
+        if (lua_isstring(L, -1)) label = lua_tostring(L, -1);
+        lua_pop(L, 1);
+
+        lua_getfield(L, -1, "description");
+        if (lua_isstring(L, -1)) desc = lua_tostring(L, -1);
+        lua_pop(L, 1);
+
+        if (id.empty() && !label.empty()) id = label;
+        if (label.empty() && !id.empty()) label = id;
+
+        items.push_back({std::move(id), std::move(label), std::move(desc)});
+      }
+      lua_pop(L, 1);
+    }
+  }
+
+  std::string placeholder = "Select an item...";
+  int cb_idx = 2;
+  if (lua_isstring(L, 2) && (lua_isfunction(L, 3) || lua_isstring(L, 3))) {
+    placeholder = lua_tostring(L, 2);
+    cb_idx = 3;
+  } else if (lua_istable(L, 2) && (lua_isfunction(L, 3) || lua_isstring(L, 3))) {
+    lua_getfield(L, 2, "placeholder");
+    if (lua_isstring(L, -1)) placeholder = lua_tostring(L, -1);
+    lua_pop(L, 1);
+    cb_idx = 3;
+  }
+
+  static uint64_t g_lua_quick_pick_cb_counter = 0;
+  std::string on_result;
+  if (lua_isfunction(L, cb_idx)) {
+    on_result = "_redactor_quick_pick_cb_" + std::to_string(++g_lua_quick_pick_cb_counter);
+    lua_pushvalue(L, cb_idx);
+    lua_setglobal(L, on_result.c_str());
+  } else if (lua_isstring(L, cb_idx)) {
+    on_result = lua_tostring(L, cb_idx);
+  }
+
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  if (!win || !g_show_lua_quick_pick_fn) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+
+  WeakRef<LuaRunner> runner_ref = g_active_lua_runner;
+  if (!runner_ref.Lock()) {
+    RefCnt<LuaRunner> cur = GetCurrentRunner(L);
+    if (cur) runner_ref = cur->self_ref;
+  }
+
+  g_show_lua_quick_pick_fn(win, std::move(items), placeholder, runner_ref, on_result);
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+static const luaL_Reg window_funcs[] = {
+  {"setStatusBarItem", Lua_WindowSetStatusBarItem},
+  {"setStatusBarButton", Lua_WindowSetStatusBarButton},
+  {"getStatusBarItem", Lua_WindowGetStatusBarItem},
+  {"removeStatusBarItem", Lua_WindowRemoveStatusBarItem},
+  {"getWidth", Lua_WindowGetWidth},
+  {"getHeight", Lua_WindowGetHeight},
+  {"isFocused", Lua_WindowIsFocused},
+  {"showActionPrompt", Lua_WindowShowActionPrompt},
+  {"showQuickPick", Lua_WindowShowQuickPick},
+  {nullptr, nullptr}
+};
+
+static int luaopen_window(lua_State *L)
+{
+  luaL_newlib(L, window_funcs);
+  return 1;
+}
+
+bool RegisterWindowModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.window", luaopen_window, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "window", luaopen_window, 1);
   lua_pop(runner.L, 1);
   return true;
 }

@@ -1281,6 +1281,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     PutLspModals(*this, ui);
     PutAiEditModal(*this, ui);
     PutPluginModal(*this, ui);
+    PutPluginQuickPick(*this, ui);
     PutTabDragOverlay(*this, ui);
     PutToasts(*this, ui);
     PutTooltips(*this, ui);

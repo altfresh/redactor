@@ -13,6 +13,8 @@
 #include <filesystem>
 #include <string>
 #include "Basics/Clipboard.hpp"
+#include "Ext/UmkaHostApi.hpp"
+#include "Ext/LuaHostApi.hpp"
 
 void PutCompletions(RedactorWindow &window, UiBuilder &ui)
 {
@@ -1396,10 +1398,77 @@ static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window,
 {
   if (depth >= DeclarativeUiRenderer::MAX_NESTING_DEPTH) return;
   if (w.kind == WidgetKind::BUTTON) {
-    w.on_click = [&window](const std::string &id, const std::string &label) {
+    auto original_on_click = std::move(w.on_click);
+    w.on_click = [&window, original_on_click = std::move(original_on_click)](const std::string &id, const std::string &label) {
+      if (window.app) {
+        Editor *ed = window.GetEditor();
+        if (ed) {
+          UmkaHostApi::SetActiveEditor(&ed->buffer,
+              [ed] { return ed->cursor_a; },
+              [ed] { return ed->cursor_b; },
+              [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
+                std::vector<LspTextEdit> lsp_edits;
+                lsp_edits.reserve(edits.size());
+                for (auto &e : edits) {
+                  lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
+                }
+                ed->ApplyTextEdits(std::move(lsp_edits));
+              },
+              [ed] { return ed->file_target.filename; },
+              [ed] {
+                if (!ed || ed->file_target.filename.empty()) return std::string("");
+                std::string ext = std::filesystem::path(ed->file_target.filename).extension().string();
+                if (ext.empty()) return std::string("");
+                for (const auto &info : TreeSitter::Languages()) {
+                  for (std::string_view e : info.extensions) {
+                    if (ext == e) return std::string(info.name);
+                  }
+                }
+                if (ext == ".lua") return std::string("lua");
+                if (ext == ".um") return std::string("umka");
+                if (ext.size() > 1 && ext[0] == '.') return ext.substr(1);
+                return ext;
+              },
+              [ed] { return ed->is_dirty; },
+              [ed] { return ed->Save(); },
+              [ed](BufferCurs a, BufferCurs b) {
+                ed->cursor_b = a;
+                ed->cursor_a = b;
+              });
+        }
+        UmkaHostApi::SetActiveWindow(&window,
+            window.app->ext_host.show_plugin_modal,
+            window.app->ext_host.close_plugin_modal,
+            window.app->ext_host.open_file_fn,
+            window.app->ext_host.new_buffer_fn,
+            window.app->ext_host.get_zoom_fn,
+            window.app->ext_host.set_zoom_fn,
+            window.app->ext_host.get_project_root_fn,
+            window.app->ext_host.get_open_files_fn,
+            window.app->ext_host.find_files_fn,
+            window.app->ext_host.get_window_width_fn,
+            window.app->ext_host.get_window_height_fn,
+            window.app->ext_host.is_window_focused_fn);
+        LuaHostApi::SetShowModalFn(window.app->ext_host.show_lua_plugin_modal);
+      }
+
+      if (original_on_click) {
+        original_on_click(id, label);
+      }
+
       auto dispatch = window.plugin_modal.dispatch_result;
-      window.plugin_modal.open = false;
-      if (dispatch) dispatch(id, label);
+      if (dispatch) {
+        window.plugin_modal.open = false;
+        dispatch(id, label);
+      } else if (!original_on_click) {
+        window.plugin_modal.open = false;
+      }
+
+      if (window.app) {
+        UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+        UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+        LuaHostApi::SetShowModalFn({});
+      }
     };
   }
   for (auto &child : w.children) {
@@ -1432,6 +1501,119 @@ void PutPluginModal(RedactorWindow &window, UiBuilder &ui)
 
     DeclarativeUiRenderer::Render(ui, widget_copy, &window.plugin_modal.ui_state);
   ui.End();
+}
+
+void PutPluginQuickPick(RedactorWindow &window, UiBuilder &ui)
+{
+  auto &picker = window.plugin_quick_pick;
+  if (!picker.open) return;
+
+  std::string query = picker.search.buf;
+  for (auto &c : query) c = (char)std::tolower((unsigned char)c);
+
+  auto fuzzy_match = [](std::string_view needle, std::string_view text) -> bool {
+    if (needle.empty()) return true;
+    size_t i = 0;
+    for (char c : text) {
+      if ((char)std::tolower((unsigned char)c) == needle[i]) {
+        i++;
+        if (i == needle.size()) return true;
+      }
+    }
+    return false;
+  };
+
+  std::vector<IZ> matching;
+  for (IZ i = 0; i < (IZ)picker.items.size(); i++) {
+    const auto &item = picker.items[i];
+    std::string search_target = item.label;
+    if (!item.description.empty()) {
+      search_target += " " + item.description;
+    }
+    if (fuzzy_match(query, search_target)) {
+      matching.push_back(i);
+      if (matching.size() >= 100) break;
+    }
+  }
+
+  auto [out_w, out_h] = window.sdl_renderer ? window.GetOutputSize() : OutputSize{1280, 720};
+  F32 max_allowed_h = (F32)(out_h / window.scale) * 0.70f;
+  const F32 row_h = 38.0f;
+  size_t row_count = 1 + (matching.empty() ? 1 : matching.size());
+  F32 menu_w = 550.0f;
+  F32 menu_h = Math::Min((F32)row_count * row_h, max_allowed_h);
+  if (menu_h < row_h) menu_h = row_h;
+
+  ActionMenu menu(ui, menu_w, menu_h);
+  bool exec_trigger = picker.execute;
+  picker.execute = false;
+  bool any_hovered = false;
+  std::optional<RedactorWindow::PluginQuickPickItem> chosen;
+
+  picker.search.Render(ui, picker.placeholder.empty() ? "Select an item..." : picker.placeholder.c_str(), true);
+
+  if (matching.empty()) {
+    ui.BeginRow();
+    ui.SetID("quick_pick_no_matches");
+    ui.SetPadding(10, 10);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.MediaText("font.ui", "No matching items", 0x888888FF);
+    ui.End();
+  } else {
+    for (IZ row = 0; row < (IZ)matching.size(); row++) {
+      const auto &item = picker.items[matching[row]];
+      bool is_sel = (row == picker.selected);
+      if (is_sel) {
+        if (auto *elem = window.focus.Get(ui.current->hash)) {
+          float target_y = (row == 0) ? 0.0f : (row + 1) * row_h;
+          float viewport = elem->rect.h > 0 ? elem->rect.h : menu_h;
+          float row_bottom = (row + 2) * row_h;
+          if (-elem->scroll.y > target_y) {
+            elem->scroll.y = -target_y;
+          } else if (-elem->scroll.y + viewport < row_bottom) {
+            elem->scroll.y = -(row_bottom - viewport);
+          }
+        }
+      }
+
+      ui.BeginRow();
+      ui.SetID((IZ)row);
+      ui.SetPadding(10, 10);
+      ui.SetBorder(0, 0x444444FF, 0, 0);
+      ui.SetAlign(0.0f, 0.5f);
+      ui.SetDims(ui.DimProp(1), ui.DimAuto());
+      bool hovered = ui.IsHovered();
+      ui.SetPointerCursor();
+      ui.SetColor((is_sel || hovered) ? 0x555555FF : 0x333333FF);
+      ui.MediaText("font.ui", item.label, 0xFFFFFFFF);
+      if (!item.description.empty()) {
+        ui.InsertGap(12, 12);
+        ui.MediaText("font.ui.small", item.description, 0x999999FF);
+      }
+      if (ui.IsClicked() || (is_sel && exec_trigger)) {
+        chosen = item;
+      }
+      ui.End();
+      if (hovered) any_hovered = true;
+    }
+  }
+
+  IZ count = (IZ)matching.size();
+  if (picker.selected >= count) {
+    picker.selected = count > 0 ? count - 1 : 0;
+  }
+
+  if (!menu.open || chosen.has_value()) {
+    picker.open = false;
+    auto cb = std::move(picker.on_select);
+    picker.on_select = nullptr;
+    if (cb) {
+      cb(chosen.has_value() ? &*chosen : nullptr);
+    }
+  } else {
+    picker.hovered = any_hovered;
+    picker.item_count = count;
+  }
 }
 
 
