@@ -76,6 +76,7 @@ bool LuaRunner::RegisterHostModules()
          LuaHostApi::RegisterEditorModule(*this) &&
          LuaHostApi::RegisterUiModule(*this) &&
          LuaHostApi::RegisterGitModule(*this) &&
+         LuaHostApi::RegisterGitHubModule(*this) &&
          LuaHostApi::RegisterPanelModule(*this) &&
          LuaHostApi::RegisterWorkspaceModule(*this) &&
          LuaHostApi::RegisterWindowModule(*this) &&
@@ -209,6 +210,35 @@ bool LuaRunner::CallGitResult(const std::string &kind, int req_id, const std::st
   if (!FindFunction(L, "onGitResult")) {
     lua_pop(L, 1);
     last_error = "function not found: onGitResult";
+    return false;
+  }
+
+  lua_pushlstring(L, kind.data(), kind.size());
+  lua_pushinteger(L, req_id);
+  lua_pushlstring(L, payload.data(), payload.size());
+
+  int rc = lua_pcall(L, 3, 0, 0);
+  if (rc != LUA_OK) {
+    const char *err = lua_tostring(L, -1);
+    last_error = err ? err : "runtime error";
+    lua_pop(L, 1);
+    return false;
+  }
+
+  return true;
+}
+
+bool LuaRunner::CallGithubResult(const std::string &kind, int req_id, const std::string &payload)
+{
+  if (!L) {
+    last_error = "Lua state not initialized";
+    return false;
+  }
+
+  ArmDeadline();
+  if (!FindFunction(L, "onGithubResult")) {
+    lua_pop(L, 1);
+    last_error = "function not found: onGithubResult";
     return false;
   }
 

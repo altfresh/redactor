@@ -28,6 +28,7 @@ bool RegisterCommandsModule(LuaRunner &runner);
 bool RegisterEditorModule(LuaRunner &runner);
 bool RegisterUiModule(LuaRunner &runner);
 bool RegisterGitModule(LuaRunner &runner);
+bool RegisterGitHubModule(LuaRunner &runner);
 bool RegisterPanelModule(LuaRunner &runner);
 bool RegisterWorkspaceModule(LuaRunner &runner);
 bool RegisterWindowModule(LuaRunner &runner);

@@ -5,6 +5,7 @@
 #include "UI/DeclarativeUi.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "GitHost.hpp"
+#include "GithubHost.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cctype>
@@ -1816,6 +1817,282 @@ bool RegisterGitModule(LuaRunner &runner)
   luaL_requiref(runner.L, "redactor.git", luaopen_git, 1);
   lua_pop(runner.L, 1);
   luaL_requiref(runner.L, "git", luaopen_git, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
+// ==================== github module ====================
+
+static int Lua_GithubAvailable(lua_State *L)
+{
+  GithubHost *gh = UmkaHostApi::GetGithubHost();
+  lua_pushboolean(L, gh && gh->Available());
+  return 1;
+}
+
+static int Lua_GithubPermitted(lua_State *L)
+{
+  GithubHost *gh = UmkaHostApi::GetGithubHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  lua_pushboolean(L, gh && runner && gh->Permitted(*runner));
+  return 1;
+}
+
+static int Lua_GithubListPulls(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  GithubHost *gh = UmkaHostApi::GetGithubHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GithubRequest req;
+  req.kind = GithubRequest::LIST;
+  req.req_id = req_id;
+  bool ok = gh && runner && gh->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GithubListIssues(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  GithubHost *gh = UmkaHostApi::GetGithubHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GithubRequest req;
+  req.kind = GithubRequest::ISSUES;
+  req.req_id = req_id;
+  bool ok = gh && runner && gh->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GithubPlanMerge(lua_State *L)
+{
+  int req_id = (int)luaL_checkinteger(L, 1);
+  int upto = (int)luaL_checkinteger(L, 2);
+  const char *method = luaL_optstring(L, 3, "");
+  GithubHost *gh = UmkaHostApi::GetGithubHost();
+  RefCnt<LuaRunner> runner = GetActiveRunner().Lock();
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  GithubRequest req;
+  req.kind = GithubRequest::PLAN;
+  req.req_id = req_id;
+  req.upto = upto;
+  req.method = method ? method : "";
+  bool ok = gh && runner && gh->Submit(runner, win, std::move(req));
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int Lua_GithubParsePulls(lua_State *L)
+{
+  const char *payload = luaL_optstring(L, 1, "");
+  lua_newtable(L);
+
+  lua_newtable(L);
+  int pulls_idx = lua_gettop(L);
+
+  std::string_view text(payload);
+  size_t start = 0;
+  int pull_counter = 1;
+
+  while (start < text.size()) {
+    size_t end = text.find('\n', start);
+    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
+    start = (end == std::string_view::npos) ? text.size() : end + 1;
+
+    if (line.empty()) continue;
+
+    if (line.rfind("repo ", 0) == 0) {
+      std::string_view repo = line.substr(5);
+      lua_pushlstring(L, repo.data(), repo.size());
+      lua_setfield(L, -3, "repo");
+      continue;
+    }
+
+    std::vector<std::string_view> cols;
+    size_t col_start = 0;
+    while (col_start < line.size()) {
+      size_t col_end = line.find('\t', col_start);
+      if (col_end == std::string_view::npos) {
+        cols.push_back(line.substr(col_start));
+        break;
+      }
+      cols.push_back(line.substr(col_start, col_end - col_start));
+      col_start = col_end + 1;
+    }
+
+    if (cols.size() >= 4) {
+      lua_newtable(L);
+
+      int num = 0;
+      std::from_chars(cols[0].data(), cols[0].data() + cols[0].size(), num);
+      lua_pushinteger(L, num);
+      lua_setfield(L, -2, "number");
+
+      lua_pushlstring(L, cols[1].data(), cols[1].size());
+      lua_setfield(L, -2, "head");
+
+      lua_pushlstring(L, cols[2].data(), cols[2].size());
+      lua_setfield(L, -2, "base");
+
+      bool draft = (cols[3] == "true");
+      lua_pushboolean(L, draft);
+      lua_setfield(L, -2, "draft");
+
+      lua_rawseti(L, pulls_idx, pull_counter++);
+    }
+  }
+
+  lua_pushvalue(L, pulls_idx);
+  lua_setfield(L, -3, "pulls");
+  lua_pop(L, 1);
+
+  return 1;
+}
+
+static int Lua_GithubParseIssues(lua_State *L)
+{
+  const char *payload = luaL_optstring(L, 1, "");
+  lua_newtable(L);
+
+  lua_newtable(L);
+  int issues_idx = lua_gettop(L);
+
+  std::string_view text(payload);
+  size_t start = 0;
+  int issue_counter = 1;
+
+  while (start < text.size()) {
+    size_t end = text.find('\n', start);
+    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
+    start = (end == std::string_view::npos) ? text.size() : end + 1;
+
+    if (line.empty()) continue;
+
+    if (line.rfind("repo ", 0) == 0) {
+      std::string_view repo = line.substr(5);
+      lua_pushlstring(L, repo.data(), repo.size());
+      lua_setfield(L, -3, "repo");
+      continue;
+    }
+
+    std::vector<std::string_view> cols;
+    size_t col_start = 0;
+    while (col_start < line.size()) {
+      size_t col_end = line.find('\t', col_start);
+      if (col_end == std::string_view::npos) {
+        cols.push_back(line.substr(col_start));
+        break;
+      }
+      cols.push_back(line.substr(col_start, col_end - col_start));
+      col_start = col_end + 1;
+    }
+
+    if (cols.size() >= 6) {
+      lua_newtable(L);
+
+      int num = 0;
+      std::from_chars(cols[0].data(), cols[0].data() + cols[0].size(), num);
+      lua_pushinteger(L, num);
+      lua_setfield(L, -2, "number");
+
+      lua_pushlstring(L, cols[1].data(), cols[1].size());
+      lua_setfield(L, -2, "title");
+
+      lua_pushlstring(L, cols[2].data(), cols[2].size());
+      lua_setfield(L, -2, "author");
+
+      lua_newtable(L);
+      std::string_view raw_labels = cols[3];
+      int label_counter = 1;
+      size_t l_start = 0;
+      while (l_start < raw_labels.size()) {
+        size_t l_end = raw_labels.find(',', l_start);
+        std::string_view label = (l_end == std::string_view::npos) ? raw_labels.substr(l_start) : raw_labels.substr(l_start, l_end - l_start);
+        if (!label.empty()) {
+          lua_pushlstring(L, label.data(), label.size());
+          lua_rawseti(L, -2, label_counter++);
+        }
+        if (l_end == std::string_view::npos) break;
+        l_start = l_end + 1;
+      }
+      lua_setfield(L, -2, "labels");
+
+      lua_pushlstring(L, cols[4].data(), cols[4].size());
+      lua_setfield(L, -2, "url");
+
+      int64_t updated_at = 0;
+      std::from_chars(cols[5].data(), cols[5].data() + cols[5].size(), updated_at);
+      lua_pushinteger(L, updated_at);
+      lua_setfield(L, -2, "updatedAt");
+      lua_pushinteger(L, updated_at);
+      lua_setfield(L, -2, "updated_at");
+
+      lua_rawseti(L, issues_idx, issue_counter++);
+    }
+  }
+
+  lua_pushvalue(L, issues_idx);
+  lua_setfield(L, -3, "issues");
+  lua_pop(L, 1);
+
+  return 1;
+}
+
+static int Lua_GithubParsePlan(lua_State *L)
+{
+  const char *payload = luaL_optstring(L, 1, "");
+  lua_newtable(L);
+
+  std::string_view text(payload);
+  size_t start = 0;
+  int step_counter = 1;
+
+  while (start < text.size()) {
+    size_t end = text.find('\n', start);
+    std::string_view line = (end == std::string_view::npos) ? text.substr(start) : text.substr(start, end - start);
+    start = (end == std::string_view::npos) ? text.size() : end + 1;
+
+    if (!line.empty()) {
+      lua_pushlstring(L, line.data(), line.size());
+      lua_rawseti(L, -2, step_counter++);
+    }
+  }
+
+  return 1;
+}
+
+static const luaL_Reg github_funcs[] = {
+  {"available", Lua_GithubAvailable},
+  {"permitted", Lua_GithubPermitted},
+  {"listPulls", Lua_GithubListPulls},
+  {"list_pulls", Lua_GithubListPulls},
+  {"listIssues", Lua_GithubListIssues},
+  {"list_issues", Lua_GithubListIssues},
+  {"planMerge", Lua_GithubPlanMerge},
+  {"plan_merge", Lua_GithubPlanMerge},
+  {"parsePulls", Lua_GithubParsePulls},
+  {"parse_pulls", Lua_GithubParsePulls},
+  {"parseIssues", Lua_GithubParseIssues},
+  {"parse_issues", Lua_GithubParseIssues},
+  {"parsePlan", Lua_GithubParsePlan},
+  {"parse_plan", Lua_GithubParsePlan},
+  {nullptr, nullptr}
+};
+
+static int luaopen_github(lua_State *L)
+{
+  luaL_newlib(L, github_funcs);
+  return 1;
+}
+
+bool RegisterGitHubModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.github", luaopen_github, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "github", luaopen_github, 1);
   lua_pop(runner.L, 1);
   return true;
 }

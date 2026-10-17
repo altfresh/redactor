@@ -621,14 +621,22 @@ void ExtHost::CallLuaOnWindow(RedactorWindow *window, const RefCnt<LuaRunner> &r
 // above), for the GitHub answers: a plugin's onGithubResult may open a buffer.
 void ExtHost::PumpGithub(RedactorWindow *window)
 {
-  github.Pump(window, [&](const RefCnt<UmkaRunner> &runner, const GithubResult &result) {
-    CallUmkaOnWindow(window, runner, [&] {
-      if (!runner->CallEntryWithArgs("onGithubResult",
-            {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)})) {
-        Doctor::LogError("Plugin '%s' onGithubResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
-      }
+  github.Pump(window,
+    [&](const RefCnt<UmkaRunner> &runner, const GithubResult &result) {
+      CallUmkaOnWindow(window, runner, [&] {
+        if (!runner->CallEntryWithArgs("onGithubResult",
+              {UmkaArg::Str(result.kind), UmkaArg::Int(result.req_id), UmkaArg::Str(result.payload)})) {
+          Doctor::LogError("Plugin '%s' onGithubResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+        }
+      });
+    },
+    [&](const RefCnt<LuaRunner> &runner, const GithubResult &result) {
+      CallLuaOnWindow(window, runner, [&] {
+        if (!runner->CallGithubResult(result.kind, result.req_id, result.payload)) {
+          Doctor::LogError("Lua plugin '%s' onGithubResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+        }
+      });
     });
-  });
 }
 
 void ExtHost::PumpGit(RedactorWindow *window)
