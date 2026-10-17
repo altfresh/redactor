@@ -31,7 +31,7 @@ permissions = ["git"]   # required for redactor.git
 id = "mylua.run"
 title = "My Lua: Run"
 category = "My Lua"
-shortcut = "Ctrl+Shift+L"
+shortcut = "Ctrl+Alt+R"   # a shortcut takes precedence over the editor's own keys, so pick a free one
 entry = "run"
 ```
 

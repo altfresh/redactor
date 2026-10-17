@@ -612,9 +612,88 @@ auto _EdWordStart(Editor &editor) -> int
   return col;
 }
 
+// The lines a selection covers, first and last; one that ends at the start
+// of a line doesn't take that line in. Without a selection, the cursor's.
+static
+auto _EdSelectedLines(const Editor &editor) -> std::pair<I32, I32>
+{
+  BufferCurs from = editor.cursor_b, to = editor.cursor_a;
+  if (from > to) std::swap(from, to);
+  I32 last = to.line;
+  if (to.column == 0 && last > from.line) last--;
+  return {from.line, last};
+}
+
+// Replaces lines [first, last] with `lines` (one string each) and selects
+// them whole, so a second Tab or Shift+Tab acts on the same lines.
+static
+auto _EdReplaceSelectedLines(Editor &editor, I32 first, I32 last, const std::vector<std::string> &lines) -> void
+{
+  bool to_end = last + 1 >= (I32)editor.buffer.lines.size();
+  std::string text;
+  for (const std::string &line : lines) text += line + "\n";
+  if (to_end) text.pop_back();  // the last line has no line break to keep
+  editor.ReplaceLines(first, last + 1, text);
+  editor.cursor_b = {first, 0};
+  editor.cursor_a = to_end ? BufferCurs{last, editor.buffer.LineLength(last)} : BufferCurs{last + 1, 0};
+}
+
+static
+auto _EdIndentUnit(const Editor &editor) -> std::string
+{
+  return editor.doc_info.indent_style == DocIndentStyle::SPACES ? std::string(editor.doc_info.indent_size, ' ') : "\t";
+}
+
+// Shift+Tab: one level of indentation off the selected lines (the cursor's,
+// without a selection).
+static
+auto _EdUntab(Editor &editor) -> void
+{
+  if (!editor.extra_cursors.empty()) return;
+  bool had_selection = !editor.buffer.CursorsEqual(editor.cursor_a, editor.cursor_b);
+  auto [first, last] = _EdSelectedLines(editor);
+  std::vector<std::string> lines;
+  int removed_on_cursor_line = 0;
+  for (I32 l = first; l <= last; l++) {
+    std::string line = editor.buffer.lines[l].data;
+    size_t n = 0;
+    if (!line.empty() && line[0] == '\t') {
+      n = 1;
+    } else {
+      while (n < line.size() && n < (size_t)editor.doc_info.indent_size && line[n] == ' ') n++;
+    }
+    if (l == editor.cursor_a.line) removed_on_cursor_line = (int)n;
+    lines.push_back(line.substr(n));
+  }
+  bool changed = false;
+  for (I32 l = first; l <= last; l++) changed |= lines[l - first] != editor.buffer.lines[l].data;
+  if (!changed) return;
+  if (had_selection) {
+    _EdReplaceSelectedLines(editor, first, last, lines);
+  } else {
+    BufferCurs cursor = editor.cursor_a;
+    _EdReplaceSelectedLines(editor, first, last, lines);
+    cursor.column = std::max(0, cursor.column - removed_on_cursor_line);
+    editor.cursor_a = editor.cursor_b = cursor;
+  }
+}
+
+// Tab: indentation at the cursor; over a selection of more than one line, a
+// level more on each of those lines (not the selection replaced).
 static
 auto _EdTab(Editor &editor) -> void
 {
+  if (editor.extra_cursors.empty() && editor.cursor_a.line != editor.cursor_b.line) {
+    auto [first, last] = _EdSelectedLines(editor);
+    std::string unit = _EdIndentUnit(editor);
+    std::vector<std::string> lines;
+    for (I32 l = first; l <= last; l++) {
+      const std::string &line = editor.buffer.lines[l].data;
+      lines.push_back(line.empty() ? line : unit + line);
+    }
+    _EdReplaceSelectedLines(editor, first, last, lines);
+    return;
+  }
   if (editor.doc_info.indent_style == DocIndentStyle::SPACES) {
     I32 vcol = TabsVisualColumn(editor.buffer.lines[editor.cursor_a.line].data, editor.cursor_a.column, editor.res.tab_width);
     I32 count = editor.doc_info.indent_size - (vcol % editor.doc_info.indent_size);
@@ -1508,7 +1587,10 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         _EdStage(*this);
         Remove();
         return true;
-      case SDLK_TAB:       _EdTab(*this); return true;
+      case SDLK_TAB:
+        if (event.key.mod & SDL_KMOD_SHIFT) _EdUntab(*this);
+        else _EdTab(*this);
+        return true;
       }
     }
     break;

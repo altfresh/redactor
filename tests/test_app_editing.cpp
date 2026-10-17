@@ -1,0 +1,279 @@
+// Editing with the keyboard and mouse in a real window (test_app.hpp): what a
+// key press does to the text and the cursors.
+#include "test_app.hpp"
+
+namespace {
+
+// Opens `file` holding `text` and waits for its editor, focused.
+Editor *_Open(TestApp &t, const std::string &file = "notes.txt")
+{
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  t.Frames(2);
+  Editor *editor = t.ActiveEditor();
+  assert(std::filesystem::path(editor->file_target.filename).filename() == file);
+  editor->is_focused = true;
+  return editor;
+}
+
+void _At(Editor *editor, int line, int column)
+{
+  editor->cursor_a = {line, column};
+  editor->cursor_b = editor->cursor_a;
+}
+
+void _Select(Editor *editor, int from_line, int from_column, int to_line, int to_column)
+{
+  editor->cursor_b = {from_line, from_column};
+  editor->cursor_a = {to_line, to_column};
+}
+
+bool _CursorAt(const Editor *editor, int line, int column)
+{
+  bool ok = editor->cursor_a.line == line && editor->cursor_a.column == column;
+  if (!ok) printf("cursor at %d:%d, expected %d:%d\n", editor->cursor_a.line, editor->cursor_a.column, line, column);
+  return ok;
+}
+
+bool _TextIs(const Editor *editor, const std::string &expected)
+{
+  std::string text = TestApp::Text(*editor);
+  if (text != expected) printf("text [%s], expected [%s]\n", text.c_str(), expected.c_str());
+  return text == expected;
+}
+
+} // namespace
+
+void test_app_editing_arrows_and_selection()
+{
+  TestApp t({{"notes.txt", "alpha beta\ngamma\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  _At(ed, 0, 0);
+  t.Key(SDLK_RIGHT);
+  t.Key(SDLK_RIGHT);
+  assert(_CursorAt(ed, 0, 2));
+  t.Key(SDLK_DOWN);
+  assert(_CursorAt(ed, 1, 2));
+  t.Key(SDLK_END);
+  assert(_CursorAt(ed, 1, 5));
+  t.Key(SDLK_HOME);
+  assert(_CursorAt(ed, 1, 0));
+  t.Key(SDLK_UP);
+  // Shift extends a selection; typing replaces it.
+  t.Key(SDLK_RIGHT, SDL_KMOD_SHIFT);
+  t.Key(SDLK_RIGHT, SDL_KMOD_SHIFT);
+  t.Type("AL");
+  assert(_TextIs(ed, "ALpha beta\ngamma\n"));
+}
+REGISTER_TEST(test_app_editing_arrows_and_selection);
+
+void test_app_editing_delete_backspace_return()
+{
+  TestApp t({{"notes.txt", "one\ntwo\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  _At(ed, 0, 3);
+  t.Key(SDLK_DELETE);  // joins the lines
+  assert(_TextIs(ed, "onetwo\n"));
+  t.Key(SDLK_RETURN);
+  assert(_TextIs(ed, "one\ntwo\n"));
+  assert(_CursorAt(ed, 1, 0));
+  t.Key(SDLK_BACKSPACE);
+  assert(_TextIs(ed, "onetwo\n"));
+  _Select(ed, 0, 0, 0, 3);
+  t.Key(SDLK_BACKSPACE);
+  assert(_TextIs(ed, "two\n"));
+  _Select(ed, 0, 1, 0, 3);
+  t.Key(SDLK_DELETE);
+  assert(_TextIs(ed, "t\n"));
+}
+REGISTER_TEST(test_app_editing_delete_backspace_return);
+
+// In code, brackets and quotes come in pairs, Enter between braces indents,
+// and Backspace in an empty pair removes both.
+void test_app_editing_pairs_and_indent()
+{
+  TestApp t({{"main.cpp", "int main() \n"}}, "main.cpp");
+  Editor *ed = _Open(t, "main.cpp");
+  _At(ed, 0, 11);
+  t.Type("{");
+  assert(_TextIs(ed, "int main() {}\n"));
+  assert(_CursorAt(ed, 0, 12));
+  t.Key(SDLK_RETURN);
+  std::string text = TestApp::Text(*ed);
+  assert(text.rfind("int main() {\n", 0) == 0);
+  assert(text.find("\n}") != std::string::npos);  // the closer on its own line
+  assert(ed->cursor_a.line == 1 && ed->cursor_a.column > 0);  // indented
+  t.Type("f(");           // "f()", the cursor between them
+  t.Key(SDLK_BACKSPACE);  // the empty pair goes, both brackets
+  t.Type("x)");           // no ")" left to step over, so it's typed
+  std::string after = TestApp::Text(*ed);
+  assert(after.find("fx)") != std::string::npos);
+  assert(after.find("fx))") == std::string::npos);
+}
+REGISTER_TEST(test_app_editing_pairs_and_indent);
+
+// Tab over lines indents them (it used to replace them with the indentation);
+// Shift+Tab takes it back off; one undo each.
+void test_app_editing_tab_indents_selection()
+{
+  TestApp t({{"notes.txt", "a\nb\nc\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  std::string unit = ed->doc_info.indent_style == DocIndentStyle::SPACES ? std::string(ed->doc_info.indent_size, ' ') : "\t";
+  _Select(ed, 0, 0, 1, 1);
+  t.Key(SDLK_TAB);
+  assert(_TextIs(ed, unit + "a\n" + unit + "b\nc\n"));
+  t.Key(SDLK_TAB);  // the same lines again
+  assert(_TextIs(ed, unit + unit + "a\n" + unit + unit + "b\nc\n"));
+  t.Key(SDLK_TAB, SDL_KMOD_SHIFT);
+  t.Key(SDLK_TAB, SDL_KMOD_SHIFT);
+  assert(_TextIs(ed, "a\nb\nc\n"));
+  t.Key(SDLK_TAB, SDL_KMOD_SHIFT);  // nothing left to take off
+  assert(_TextIs(ed, "a\nb\nc\n"));
+
+  // Without a selection: Shift+Tab unindents the cursor's line, keeping it on its text.
+  _At(ed, 2, 0);
+  t.Key(SDLK_TAB);
+  assert(_TextIs(ed, "a\nb\n" + unit + "c\n"));
+  t.Key(SDLK_TAB, SDL_KMOD_SHIFT);
+  assert(_TextIs(ed, "a\nb\nc\n"));
+  assert(_CursorAt(ed, 2, 0));
+
+  // Undo puts the lines back as they were.
+  _Select(ed, 0, 0, 2, 1);
+  t.Key(SDLK_TAB);
+  assert(t.Command("editor.action.undo"));
+  assert(_TextIs(ed, "a\nb\nc\n"));
+}
+REGISTER_TEST(test_app_editing_tab_indents_selection);
+
+void test_app_editing_words_lines_and_paragraphs()
+{
+  TestApp t({{"notes.txt", "alpha beta gamma\nsecond line\n\nthird para\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  _At(ed, 0, 0);
+  t.Key(SDLK_RIGHT, SDL_KMOD_CTRL);
+  int after_word = ed->cursor_a.column;
+  assert(after_word >= 5 && after_word <= 6);
+  t.Key(SDLK_LEFT, SDL_KMOD_CTRL);
+  assert(_CursorAt(ed, 0, 0));
+  t.Key(SDLK_DOWN, SDL_KMOD_CTRL);  // to the next paragraph boundary
+  assert(ed->cursor_a.line >= 1);
+  _At(ed, 0, 0);
+  t.Key(SDLK_DOWN, SDL_KMOD_ALT);  // line 0 moves down
+  assert(_TextIs(ed, "second line\nalpha beta gamma\n\nthird para\n"));
+  t.Key(SDLK_UP, SDL_KMOD_ALT);
+  assert(_TextIs(ed, "alpha beta gamma\nsecond line\n\nthird para\n"));
+  _At(ed, 1, 0);
+  t.Key(SDLK_END, SDL_KMOD_CTRL);
+  assert(ed->cursor_a.line == 4);
+  t.Key(SDLK_HOME, SDL_KMOD_CTRL);
+  assert(_CursorAt(ed, 0, 0));
+}
+REGISTER_TEST(test_app_editing_words_lines_and_paragraphs);
+
+void test_app_editing_clipboard()
+{
+  TestApp t({{"notes.txt", "copy me\nend\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  _Select(ed, 0, 0, 0, 4);
+  t.Key(SDLK_C, SDL_KMOD_CTRL);
+  _At(ed, 1, 3);
+  t.Key(SDLK_V, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "copy me\nendcopy\n"));
+  _Select(ed, 0, 4, 0, 7);
+  t.Key(SDLK_X, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "copy\nendcopy\n"));
+  _At(ed, 0, 0);
+  t.Key(SDLK_V, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, " mecopy\nendcopy\n"));
+  t.Key(SDLK_A, SDL_KMOD_CTRL);
+  t.Type("all");
+  assert(_TextIs(ed, "all"));
+}
+REGISTER_TEST(test_app_editing_clipboard);
+
+// Several cursors: one per occurrence, typing at all of them, Escape back to one.
+void test_app_editing_multiple_cursors()
+{
+  TestApp t({{"notes.txt", "foo bar foo\nfoo\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  _Select(ed, 0, 0, 0, 3);
+  t.Key(SDLK_L, (SDL_Keymod)(SDL_KMOD_CTRL | SDL_KMOD_SHIFT));  // every "foo"
+  assert(ed->extra_cursors.size() == 2);
+  t.Type("baz");
+  assert(_TextIs(ed, "baz bar baz\nbaz\n"));
+  t.Key(SDLK_ESCAPE);
+  assert(ed->extra_cursors.empty());
+  _Select(ed, 0, 0, 0, 3);
+  t.Key(SDLK_D, SDL_KMOD_CTRL);  // the next "baz" too
+  assert(ed->extra_cursors.size() == 1);
+  t.Key(SDLK_ESCAPE);
+  _At(ed, 0, 0);
+  t.Key(SDLK_DOWN, (SDL_Keymod)(SDL_KMOD_CTRL | SDL_KMOD_ALT));  // a cursor below
+  t.Key(SDLK_END);
+  t.Type("!");
+  std::string text = TestApp::Text(*ed);
+  assert(text.find("baz!") != std::string::npos);
+}
+REGISTER_TEST(test_app_editing_multiple_cursors);
+
+void test_app_editing_page_keys()
+{
+  std::string long_text;
+  for (int i = 0; i < 300; i++) long_text += "line " + std::to_string(i) + "\n";
+  TestApp t({{"notes.txt", long_text}}, "notes.txt");
+  Editor *ed = _Open(t);
+  _At(ed, 0, 0);
+  t.Key(SDLK_PAGEDOWN);
+  int page = ed->cursor_a.line;
+  assert(page > 5);
+  t.Key(SDLK_PAGEDOWN);
+  assert(ed->cursor_a.line > page);
+  t.Key(SDLK_PAGEUP);
+  t.Key(SDLK_PAGEUP);
+  assert(_CursorAt(ed, 0, 0));
+  t.Frames(3);  // scrolled back up, drawn
+}
+REGISTER_TEST(test_app_editing_page_keys);
+
+// The mouse: a click places the cursor, a double click selects a word, the wheel scrolls.
+void test_app_editing_mouse()
+{
+  std::string long_text = "firstwordoflinezeroisaverylongonewithnospacesatallsoanyclickonithitsit\n";
+  for (int i = 0; i < 200; i++) long_text += "line " + std::to_string(i) + "\n";
+  TestApp t({{"notes.txt", long_text}}, "notes.txt");
+  Editor *ed = _Open(t);
+  t.Frames(2);
+  SDL_FRect r = {ed->rect.x, ed->rect.y, ed->rect.w, ed->rect.h};
+  assert(r.w > 0 && r.h > 0);
+  // Into line 0's text (well past the gutter), from a cursor elsewhere.
+  float x = r.x + r.w / 3, y = r.y + 10;
+  _At(ed, 5, 0);
+  t.Click(x, y);
+  assert(ed->cursor_a.line == 0 && ed->cursor_a.column > 0);
+  t.Click(x, y, 2);  // the word
+  std::string word = ed->buffer.GetRange({ed->cursor_b, ed->cursor_a});
+  assert(word == "firstwordoflinezeroisaverylongonewithnospacesatallsoanyclickonithitsit");
+  t.Click(x, y, 3);  // the line
+  assert(ed->cursor_b.line == 0 && ed->cursor_b.column == 0 && ed->cursor_a.line == 1);
+
+  // A click in the gutter's breakpoint column sets a breakpoint, another
+  // clears it. (Its first few pixels are the sidebar edge, for resizing.)
+  float gutter_x = r.x + BREAKPOINT_COLUMN_W - 4;
+  assert(ed->breakpoints.empty());
+  t.Click(gutter_x, y);
+  assert(ed->breakpoints.size() == 1 && ed->breakpoints[0] == 1);
+  t.Click(gutter_x, y);
+  assert(ed->breakpoints.empty());
+
+  F32 before = ed->target_scroll;
+  SDL_Event wheel{};
+  wheel.type = SDL_EVENT_MOUSE_WHEEL;
+  wheel.wheel.windowID = t.WindowID();
+  wheel.wheel.y = -5;
+  wheel.wheel.mouse_x = x;
+  wheel.wheel.mouse_y = r.y + r.h / 2;
+  t.Send(wheel);
+  t.Frames(3);
+  assert(ed->target_scroll != before);
+}
+REGISTER_TEST(test_app_editing_mouse);
