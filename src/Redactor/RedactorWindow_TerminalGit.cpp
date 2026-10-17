@@ -1,6 +1,6 @@
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include "Basics/RefCnt.hpp"
 #include "Terminal/TerminalUI.hpp"
 #include "Doctor/Doctor.hpp"

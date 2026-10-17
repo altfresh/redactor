@@ -1,5 +1,5 @@
 #include "Redactor/RedactorApp.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include "Ext/Notify.hpp"
 #include "Basics/Paths.hpp"
 #include "Redactor/RedactorWindow.hpp"

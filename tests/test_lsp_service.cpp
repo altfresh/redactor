@@ -1,5 +1,5 @@
 #include "test_common.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include "Redactor/Config.hpp"
 #include "TextEngine/Editor.hpp"
 #include "Ext/ExtensionRegistry.hpp"

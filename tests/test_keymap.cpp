@@ -1,5 +1,5 @@
 #include "test_common.hpp"
-#include "Redactor/Command.hpp"
+#include "Services/Command.hpp"
 #include "Redactor/Keymap.hpp"
 #include <cassert>
 #include <string>

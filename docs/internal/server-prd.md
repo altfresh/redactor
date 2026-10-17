@@ -238,7 +238,7 @@ can. Today that's handled by disabling the affected subsystems outright:
 
 - `LSP/JsonRpc.cpp` — `JsonRpcThreadHandler` logs `"JsonRpc: Disabled in
   WebAssembly environment"` and returns immediately under `__EMSCRIPTEN__`.
-- `Redactor/GitService.cpp` — `RunGit` is a no-op stub under
+- `Services/GitService.cpp` — `RunGit` is a no-op stub under
   `__EMSCRIPTEN__` (no `spawn`/`SDL_Process` available).
 - `Terminal/Teletype.cpp` — PTY backend is conditionally compiled out.
 - `DAP/DapClient.cpp` — same pattern as LSP (spawns a debug adapter process).

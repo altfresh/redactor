@@ -2,7 +2,7 @@
 
 #include "Ext/HighlightScopes.hpp"
 #include "LSP/LspClient.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/DocDetect.hpp"
 #include "TextEngine/DiskSync.hpp"

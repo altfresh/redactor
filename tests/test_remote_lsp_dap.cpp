@@ -1,5 +1,5 @@
 #include "test_common.hpp"
-#include "Redactor/RemoteClient.hpp"
+#include "Services/RemoteClient.hpp"
 #include "Redactor/RedactorServer.hpp"
 #include "DAP/DapService.hpp"
 #include <cassert>

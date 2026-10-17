@@ -615,6 +615,8 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.SetDims(ui.DimProp(1), ui.DimProp(1));
         ui.SetID(window.plugin_panel.c_str());
         ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+        // A button's own closure runs during the draw: as a call on this window.
+        ExtHost::CallScope scope(window.app->ext_host, &window);
         DeclarativeUiRenderer::Render(ui, it->second.root, &it->second.ui_state);
       ui.End();
     }

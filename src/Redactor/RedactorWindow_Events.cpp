@@ -5,7 +5,7 @@
 #include "Doctor/Doctor.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Paths.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include "Redactor/MarkdownView.hpp"
 #include "Redactor/ActionMenu.hpp"
 #include "Redactor/ContextMenu.hpp"

@@ -1,7 +1,7 @@
 #include "RedactorWindow.hpp"
 #include "RedactorApp.hpp"
 #include "Redactor/ColorPicker.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include "LSP/LspClient.hpp"
 #include "SDL3/SDL_timer.h"
 #include <utility>

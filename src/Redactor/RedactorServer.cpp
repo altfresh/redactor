@@ -2,7 +2,7 @@
 #include "LSP/JsonWriter.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Base64.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include "LSP/LspClient.hpp"
 #include "Basics/RefCnt.hpp"
 #include "DAP/DapClient.hpp"

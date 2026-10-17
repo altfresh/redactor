@@ -1,6 +1,7 @@
 #pragma once
 #include "UmkaRunner.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "UI/DeclarativeUi.hpp"
 #include <functional>
 #include "Basics/RefCnt.hpp"
 #include <vector>
@@ -246,6 +247,60 @@ void SetActiveWindow(RedactorWindow *window,
 // CommandContext-level call site, only inside ExecuteCommand's bound
 // closure.
 void SetActiveRunner(WeakRef<UmkaRunner> runner);
+
+// Everything SetActiveEditor, SetActiveWindow, SetActiveRunner, SetCurrentPanel
+// and SetActiveLuaPlugin bind: what one call into a plugin works on. ExtHost
+// swaps a fresh one in for each call and the previous one back after it (see
+// ExtHost::CallScope), so a call made from inside another (a modal's result
+// handler run from a plugin command) leaves the outer one as it was.
+struct CallState
+{
+  // The editor: null buffer means none (editor.* return empty values).
+  Buffer *active_buffer = nullptr;
+  std::function<BufferCurs()> get_cursor_a;
+  std::function<BufferCurs()> get_cursor_b;
+  std::function<void(std::vector<BufferEdit>)> apply_edits;
+  std::function<std::string()> get_file_path;
+  std::function<std::string()> get_language;
+  std::function<bool()> is_dirty;
+  std::function<bool()> save_editor;
+  std::function<void(BufferCurs, BufferCurs)> set_selection;
+
+  // The window and what the host does in it.
+  RedactorWindow *active_window = nullptr;
+  std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_modal_fn;
+  std::function<void(RedactorWindow *)> close_modal_fn;
+  std::function<void(RedactorWindow *, std::string)> open_file_fn;
+  std::function<void(RedactorWindow *, std::string)> new_buffer_fn;
+  std::function<double(RedactorWindow *, std::string)> get_zoom_fn;
+  std::function<bool(RedactorWindow *, std::string, double)> set_zoom_fn;
+  std::function<std::string(RedactorWindow *)> get_workspace_root_fn;
+  std::function<std::vector<std::string>(RedactorWindow *)> get_open_files_fn;
+  std::function<std::vector<std::string>(RedactorWindow *, std::string)> find_files_fn;
+  std::function<int(RedactorWindow *)> get_window_width_fn;
+  std::function<int(RedactorWindow *)> get_window_height_fn;
+  std::function<bool(RedactorWindow *)> is_window_focused_fn;
+  std::function<void(RedactorWindow *, std::vector<QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_quick_pick_fn;
+
+  // Who is running, and the widgets it built (ui.* handles index into them).
+  WeakRef<UmkaRunner> active_runner;
+  std::string active_lua_plugin;
+  std::vector<DeclarativeWidget> widget_arena;
+
+  // The panel being rendered, and the root it gave panel.setRoot.
+  std::string current_panel;
+  bool have_panel_root = false;
+  DeclarativeWidget panel_root;
+
+  // The host the call came through: what git.um and github.um talk to, and
+  // where panels keep their inputs' text. Null/empty: none.
+  GithubHost *github = nullptr;
+  GitHost *git = nullptr;
+  std::function<std::string(const std::string &panel, const std::string &id)> get_panel_text;
+  std::function<bool(const std::string &panel, const std::string &id, const std::string &text)> set_panel_text;
+};
+// Makes `next` what the host functions see; returns what they saw before.
+CallState SwapCallState(CallState next);
 
 // Context accessors shared with other language runners (e.g., LuaRunner)
 Buffer *GetActiveBuffer();

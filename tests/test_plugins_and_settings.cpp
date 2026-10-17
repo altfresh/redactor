@@ -13,7 +13,7 @@ extern "C" {
 }
 #include "Redactor/Config.hpp"
 #include "Basics/FS.hpp"
-#include "Redactor/CommandRegistry.hpp"
+#include "Services/CommandRegistry.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "UI/Theme.hpp"

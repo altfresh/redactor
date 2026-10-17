@@ -2,7 +2,7 @@
 #include "Redactor/CrashRecovery.hpp"
 #include "Redactor/EditorController.hpp"
 #include "TextEngine/Editor.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Ext/ExtensionRegistry.hpp"

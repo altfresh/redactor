@@ -1,7 +1,7 @@
 #include "test_common.hpp"
-#include "Redactor/RemoteClient.hpp"
+#include "Services/RemoteClient.hpp"
 #include "Redactor/RedactorServer.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include <cassert>
 #include <chrono>
 #include <cstdlib>

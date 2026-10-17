@@ -359,6 +359,7 @@ set(REDACTOR_CORE_SOURCES
   src/TextEngine/_amalgam.cpp
   src/Structures/_amalgam.cpp
   src/LSP/_amalgam.cpp
+  src/Services/_amalgam.cpp
   src/DAP/_amalgam.cpp
   src/Acp/_amalgam.cpp
   src/Terminal/_amalgam.cpp
@@ -529,6 +530,7 @@ add_executable(unit_tests
   tests/test_disk_sync.cpp
   tests/test_app_window.cpp
   tests/test_layering.cpp
+  tests/test_ext_call_scope.cpp
   ${REDACTOR_CORE_SOURCES}
 )
 target_include_directories(unit_tests PRIVATE src)

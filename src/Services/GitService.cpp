@@ -1,5 +1,5 @@
 #include "GitService.hpp"
-#include "Redactor/RemoteClient.hpp"
+#include "Services/RemoteClient.hpp"
 #include "cJSON.h"
 #include "Doctor/Doctor.hpp"
 #include "Basics/Defer.hpp"

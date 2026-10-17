@@ -1,6 +1,6 @@
 #include "test_common.hpp"
 #include "Redactor/RemoteVfs.hpp"
-#include "Redactor/RemoteClient.hpp"
+#include "Services/RemoteClient.hpp"
 #include "Redactor/RedactorServer.hpp"
 #include "Redactor/FileTree.hpp"
 #include "Basics/FS.hpp"

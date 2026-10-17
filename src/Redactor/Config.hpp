@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Ext/HighlightScopes.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include "Terminal/TermColor.hpp"
 #include <string>
 #include <string_view>

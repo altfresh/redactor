@@ -1,5 +1,5 @@
 #include "TerminalUI.hpp"
-#include "Redactor/RemoteClient.hpp"
+#include "Services/RemoteClient.hpp"
 #include <algorithm>
 #include <cmath>
 #include "UI/Theme.hpp"

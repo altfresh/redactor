@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Basics/Box.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include "DAP/DapService.hpp"
 #include "Terminal/Teletype.hpp"
 #include <string>

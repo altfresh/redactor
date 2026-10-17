@@ -3,7 +3,7 @@
 #include "Ext/ExtensionRegistry.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/ResourcePack.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include <cassert>
 #include <cstdio>
 #include <fstream>
