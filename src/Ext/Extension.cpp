@@ -199,6 +199,7 @@ ExtHost::CallScope::CallScope(ExtHost &host, RedactorWindow *window)
 {
   UmkaHostApi::SetGithubHost(&host.github);
   UmkaHostApi::SetGitHost(&host.git);
+  UmkaHostApi::SetTaskHost(&host.tasks);
   UmkaHostApi::SetPanelTextAccessors(
     [&host](const std::string &panel, const std::string &id) { return host.GetPanelInputText(panel, id); },
     [&host](const std::string &panel, const std::string &id, const std::string &text) {
@@ -724,6 +725,28 @@ void ExtHost::PumpGit(RedactorWindow *window)
       CallLuaOnWindow(window, runner, [&] {
         if (!runner->CallEntry("onGitChanged")) {
           Doctor::LogError("Lua plugin '%s' onGitChanged failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+        }
+      });
+    });
+}
+
+void ExtHost::PumpTasks(RedactorWindow *window)
+{
+  tasks.Pump(window,
+    [&](const RefCnt<UmkaRunner> &runner, const TaskResult &result) {
+      CallUmkaOnWindow(window, runner, [&] {
+        if (runner->HasEntry("onTaskResult")) {
+          if (!runner->CallEntryWithArgs("onTaskResult",
+                {UmkaArg::Int(result.task_id), UmkaArg::Int(result.exit_code), UmkaArg::Str(result.output)})) {
+            Doctor::LogError("Plugin '%s' onTaskResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
+          }
+        }
+      });
+    },
+    [&](const RefCnt<LuaRunner> &runner, const TaskResult &result, int lua_cb_ref) {
+      CallLuaOnWindow(window, runner, [&] {
+        if (!runner->CallTaskResult(result.task_id, result.exit_code, result.output, lua_cb_ref)) {
+          Doctor::LogError("Lua plugin '%s' CallTaskResult failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
         }
       });
     });

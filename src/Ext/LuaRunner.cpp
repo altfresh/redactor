@@ -82,7 +82,8 @@ bool LuaRunner::RegisterHostModules()
          LuaHostApi::RegisterWindowModule(*this) &&
          LuaHostApi::RegisterDiagnosticsModule(*this) &&
          LuaHostApi::RegisterStorageModule(*this) &&
-         LuaHostApi::RegisterConfigModule(*this);
+         LuaHostApi::RegisterConfigModule(*this) &&
+         LuaHostApi::RegisterTasksModule(*this);
 }
 
 bool LuaRunner::LoadScript(const std::string &file_name, const std::string &source)
@@ -254,6 +255,54 @@ bool LuaRunner::CallGithubResult(const std::string &kind, int req_id, const std:
     last_error = err ? err : "runtime error";
     lua_pop(L, 1);
     return false;
+  }
+
+  return true;
+}
+
+bool LuaRunner::CallTaskResult(int task_id, int exit_code, const std::string &output, int lua_cb_ref)
+{
+  if (!L) {
+    last_error = "Lua state not initialized";
+    return false;
+  }
+
+  // 1. If a specific callback was registered, invoke it
+  if (lua_cb_ref != -1 && lua_cb_ref != LUA_NOREF) {
+    lua_rawgeti(L, LUA_REGISTRYINDEX, lua_cb_ref);
+    luaL_unref(L, LUA_REGISTRYINDEX, lua_cb_ref);
+    if (lua_isfunction(L, -1)) {
+      ArmDeadline();
+      lua_pushinteger(L, exit_code);
+      lua_pushlstring(L, output.data(), output.size());
+      if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        last_error = err ? err : "runtime error in task callback";
+        lua_pop(L, 1);
+      }
+    } else {
+      lua_pop(L, 1);
+    }
+  }
+
+  // 2. If the plugin defines onTaskResult(taskId, exitCode, output), call it
+  if (HasEntry("onTaskResult")) {
+    ArmDeadline();
+    if (FindFunction(L, "onTaskResult")) {
+      lua_pushinteger(L, task_id);
+      lua_pushinteger(L, exit_code);
+      lua_pushlstring(L, output.data(), output.size());
+
+      int rc = lua_pcall(L, 3, 0, 0);
+      if (rc != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        last_error = err ? err : "runtime error";
+        lua_pop(L, 1);
+        return false;
+      }
+    } else {
+      lua_pop(L, 1);
+    }
   }
 
   return true;

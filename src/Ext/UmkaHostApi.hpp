@@ -12,6 +12,7 @@ struct DeclarativeWidget;
 struct GithubHost;
 struct GitHost;
 struct LuaRunner;
+struct TaskHost;
 
 // Host API exposed to real Umka plugin scripts. Each Register* function
 // declares an external module (a set of body-less `fn name*(...)`
@@ -87,6 +88,12 @@ void ClearConfigCache();
 void RegisterUmkaRunner(const std::string &plugin_name, WeakRef<UmkaRunner> runner);
 void RegisterLuaRunner(const std::string &plugin_name, WeakRef<LuaRunner> runner);
 
+// "tasks.um": spawn and manage background commands/processes without blocking UI.
+//   import "tasks.um"
+//   id := tasks::spawn("cargo", ["check"], "")
+//   fn onTaskResult*(taskId: int, exitCode: int, output: str)
+bool RegisterTasksModule(UmkaRunner &runner);
+
 // "panel.um": the body of a sidebar panel the plugin declared in its manifest.
 // The panel's `render` function calls setRoot with a widget built through
 // ui.um; a button's click comes back to the plugin's
@@ -134,6 +141,9 @@ GithubHost *GetGithubHost();
 // The host git.um talks to; null (the default) means none: available() is false.
 void SetGitHost(GitHost *host);
 GitHost *GetGitHost();
+// The host tasks.um talks to; null means none.
+void SetTaskHost(TaskHost *host);
+TaskHost *GetTaskHost();
 
 
 // Every host module a plugin can import (commands, editor, ui): what a plugin's
@@ -336,6 +346,7 @@ struct CallState
   // where panels keep their inputs' text. Null/empty: none.
   GithubHost *github = nullptr;
   GitHost *git = nullptr;
+  TaskHost *tasks = nullptr;
   std::function<std::string(const std::string &panel, const std::string &id)> get_panel_text;
   std::function<bool(const std::string &panel, const std::string &id, const std::string &text)> set_panel_text;
 };

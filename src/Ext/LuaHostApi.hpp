@@ -35,5 +35,6 @@ bool RegisterWindowModule(LuaRunner &runner);
 bool RegisterDiagnosticsModule(LuaRunner &runner);
 bool RegisterStorageModule(LuaRunner &runner);
 bool RegisterConfigModule(LuaRunner &runner);
+bool RegisterTasksModule(LuaRunner &runner);
 
 } // namespace LuaHostApi
