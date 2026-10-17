@@ -42,6 +42,8 @@ void _Run(TestApp &t, const std::string &line)
   t.Key(SDLK_RETURN);
 }
 
+// Waits for `text` on screen. The typed command is on screen too, so wait for
+// something only its output has (a computed $((...)), the last row of a loop).
 bool _Shows(TestApp &t, TerminalUI &term, const std::string &text, int frames = 2000)
 {
   bool shown = t.FramesUntil([&] { return _Screen(term).find(text) != std::string::npos; }, frames);
@@ -89,12 +91,12 @@ void test_app_terminal_select_copy_paste()
 {
   TestApp t;
   TerminalUI &term = _OpenShell(t);
-  _Run(t, "echo marker-text");
-  assert(_Shows(t, term, "marker-text"));
+  _Run(t, "echo marker-$((2+3))");
+  assert(_Shows(t, term, "marker-5"));
   term.sel_start = {0, 0};
   term.sel_end = {term.m_vt.screen_size.x - 1, term.m_vt.screen_size.y - 1};
   std::string selected = term.GetSelectedText();
-  assert(selected.find("marker-text") != std::string::npos);
+  assert(selected.find("marker-5") != std::string::npos);
   // A pasted line break doesn't run anything in a shell that asked for
   // bracketed paste (bash does): the user presses Enter.
   term.Paste("echo pasted-$((1+1))");
@@ -108,8 +110,8 @@ void test_app_terminal_search()
 {
   TestApp t;
   TerminalUI &term = _OpenShell(t);
-  _Run(t, "echo needle one; echo hay; echo needle two");
-  assert(_Shows(t, term, "needle two"));
+  _Run(t, "echo needle one; echo hay; echo needle $((1+1))");
+  assert(_Shows(t, term, "needle 2"));
   term.search_open = true;
   term.search_query = "needle";
   term.UpdateSearchMatches();
@@ -132,7 +134,7 @@ void test_app_terminal_exit_and_restart()
   t.Frames(3);
   t.Key(SDLK_RETURN);
   assert(!term.is_process_exited);
-  _Run(t, "echo back-again");
-  assert(_Shows(t, term, "back-again"));
+  _Run(t, "echo back-$((4+4))");
+  assert(_Shows(t, term, "back-8"));
 }
 REGISTER_TEST(test_app_terminal_exit_and_restart);
