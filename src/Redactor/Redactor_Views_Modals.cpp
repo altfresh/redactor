@@ -331,7 +331,24 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
         switch (window.context_menu.zone) {
         case RedactorWindow::ContextZone::FILE_TREE: {
           bool is_root = (window.context_menu.target_path == GetProjectRoot(window));
+          bool is_dir = FS::IsDir(window.context_menu.target_path);
 
+          if (is_dir) {
+            if (context_menu.AddButton("New File")) {
+              window.file_ops.create_open = true;
+              window.file_ops.create_is_folder = false;
+              window.file_ops.create_target_dir = FileTree::TargetDir(window.context_menu.target_path);
+              window.file_ops.create_input.buf.clear(); window.file_ops.create_input.cursor = 0;
+              window.file_ops.create_input.focused = true;
+            }
+            if (context_menu.AddButton("New Folder")) {
+              window.file_ops.create_open = true;
+              window.file_ops.create_is_folder = true;
+              window.file_ops.create_target_dir = FileTree::TargetDir(window.context_menu.target_path);
+              window.file_ops.create_input.buf.clear(); window.file_ops.create_input.cursor = 0;
+              window.file_ops.create_input.focused = true;
+            }
+          }
           if (!is_root) {
             if (context_menu.AddButton("Copy")) {
               window.file_ops.clipboard_path = window.context_menu.target_path;
@@ -359,12 +376,6 @@ void PutContextMenu(RedactorWindow &window, UiBuilder &ui)
               window.file_ops.remove_target = window.context_menu.target_path;
               window.popup_nav.selected = 1;  // default to "No" so accidental Enter doesn't delete
             }
-          }
-          if (context_menu.AddButton("Create File")) {
-            window.file_ops.create_open = true;
-            window.file_ops.create_target_dir = FileTree::TargetDir(window.context_menu.target_path);
-            window.file_ops.create_input.buf.clear(); window.file_ops.create_input.cursor = 0;
-            window.file_ops.create_input.focused = true;
           }
           break;
         }
@@ -585,14 +596,17 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
           ui.SetColor(0x222222EE);
           ui.SetPadding(20, 20);
           ui.BeginRow();
-            ui.MediaText("font.ui", "Create File in " + FS::GetFileName(window.file_ops.create_target_dir) + ":", 0xFFFFFFFF);
+            std::string dir_name = FS::GetFileName(window.file_ops.create_target_dir);
+            if (dir_name.empty()) dir_name = window.file_ops.create_target_dir;
+            std::string title = (window.file_ops.create_is_folder ? "New Folder in " : "New File in ") + dir_name + ":";
+            ui.MediaText("font.ui", title, 0xFFFFFFFF);
           ui.End();
           ui.BeginRow();
             ui.SetColor(0x111111FF);
             ui.SetBorder(0x555555FF);
             ui.SetPadding(5, 5);
             ui.SetDims(ui.DimPx(300), ui.DimAuto());
-            window.file_ops.create_input.Render(ui, "File or folder name...", true);
+            window.file_ops.create_input.Render(ui, window.file_ops.create_is_folder ? "Folder name..." : "File name...", true);
           ui.End();
         ui.End();
       ui.End();

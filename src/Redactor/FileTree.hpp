@@ -49,6 +49,7 @@ struct FileTree
   // The folder a new or pasted item goes in: path itself, or a file's folder.
   static auto TargetDir(std::string_view path) -> std::string;
   static auto NewFile(std::string_view dir, std::string_view name) -> OpResult;
+  static auto NewFolder(std::string_view dir, std::string_view name) -> OpResult;
   static auto Rename(std::string_view path, std::string_view new_name) -> OpResult;
   static auto Copy(std::string_view src, std::string_view dst_dir) -> OpResult;
   static auto Move(std::string_view src, std::string_view dst_dir) -> OpResult;

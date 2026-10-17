@@ -1459,13 +1459,38 @@ bool RedactorWindow::HandleFileCreateEvent(SDL_Event &event)
         return true;
       } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) {
         if (!this->file_ops.create_input.buf.empty()) {
-          FileTree::OpResult created = FileTree::NewFile(this->file_ops.create_target_dir, this->file_ops.create_input.buf);
-          if (!created.error.empty()) {
-            this->error_view.Error("File creation failed", created.error);
+          auto expand_target = [&]() {
+            if (this->file_tree.has_value()) {
+              for (size_t i = 0; i < this->file_tree->nodes.size(); ++i) {
+                if (this->file_tree->nodes[i].path == std::filesystem::path(this->file_ops.create_target_dir)) {
+                  this->file_tree->nodes[i].is_open = true;
+                  if (!this->file_tree->nodes[i].children_populated) {
+                    this->file_tree->PopulateChildren((FileTree::ID)(i + 1));
+                  }
+                  break;
+                }
+              }
+            }
+          };
+
+          if (this->file_ops.create_is_folder) {
+            FileTree::OpResult created = FileTree::NewFolder(this->file_ops.create_target_dir, this->file_ops.create_input.buf);
+            if (!created.error.empty()) {
+              this->error_view.Error("Folder creation failed", created.error);
+            } else {
+              expand_target();
+            }
+            this->app->FilesChanged();
           } else {
-            OpenFile(*this, created.path);
+            FileTree::OpResult created = FileTree::NewFile(this->file_ops.create_target_dir, this->file_ops.create_input.buf);
+            if (!created.error.empty()) {
+              this->error_view.Error("File creation failed", created.error);
+            } else {
+              expand_target();
+              OpenFile(*this, created.path);
+            }
+            this->app->FilesChanged();
           }
-          this->app->FilesChanged();
         }
         this->file_ops.create_open = false;
         return true;

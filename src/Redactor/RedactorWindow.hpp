@@ -274,6 +274,7 @@ struct RedactorWindow
     bool remove_open = false;
     std::string remove_target;
     bool create_open = false;
+    bool create_is_folder = false;
     std::string create_target_dir;
     TextInput create_input;
   } file_ops;

@@ -281,6 +281,17 @@ void test_file_tree_file_ops()
   }
   assert(!fs::exists(dir / "sub" / "x.txt"));
 
+  // New folder: made, but never over an existing file or folder.
+  FileTree::OpResult folder_made = FileTree::NewFolder(dir.string(), "new_dir");
+  assert(folder_made.error.empty() && folder_made.path == (dir / "new_dir").string());
+  assert(fs::is_directory(folder_made.path));
+  assert(!FileTree::NewFolder(dir.string(), "new_dir").error.empty());
+  assert(!FileTree::NewFolder(dir.string(), "a.txt").error.empty());
+  for (const char *bad : {"", ".", "..", "sub/x"}) {
+    assert(!FileTree::NewFolder(dir.string(), bad).error.empty());
+  }
+  assert(!fs::exists(dir / "sub" / "x"));
+
   // Rename: unchanged is fine, a taken name or a path isn't.
   FileTree::OpResult same = FileTree::Rename((dir / "b.txt").string(), "b.txt");
   assert(same.error.empty() && same.path == (dir / "b.txt").string());

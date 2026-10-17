@@ -267,6 +267,20 @@ auto FileTree::NewFile(std::string_view dir, std::string_view name) -> OpResult
   return {.path = path};
 }
 
+auto FileTree::NewFolder(std::string_view dir, std::string_view name) -> OpResult
+{
+  std::filesystem::path to_dir = _Normalize(dir);
+  if (std::string error = _NameError(to_dir, name); !error.empty()) {
+    return {.error = error};
+  }
+  std::filesystem::path path = to_dir / name;
+  std::error_code ec;
+  if (!std::filesystem::create_directory(path, ec) || ec) {
+    return {.error = ec ? ec.message() : ("Could not create " + path.string())};
+  }
+  return {.path = path.string()};
+}
+
 auto FileTree::Rename(std::string_view path, std::string_view new_name) -> OpResult
 {
   std::filesystem::path from = _Normalize(path);
