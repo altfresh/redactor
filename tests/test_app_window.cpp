@@ -154,6 +154,39 @@ void test_app_quits_with_two_windows()
 }
 REGISTER_TEST(test_app_quits_with_two_windows);
 
+// Git works in a window's open folder, and in none when no folder is open
+// (not in the folder the app was started from).
+void test_app_git_needs_an_open_folder()
+{
+  TestApp t;
+  RedactorWindow *folderless = t.app->CreateWindow("second", 800, 600);
+  t.Frames(2);
+  GitHost &git = t.app->ext_host.git;
+  assert(git.cwd_of(&t.Window(0)) == t.workspace.string());
+  assert(git.cwd_of(folderless).empty());
+
+  // The Source Control panel there says so, rather than show some other repository.
+  CommandContext ctx(*folderless);
+  assert(t.app->commands.Execute("git.openSidebar", ctx));
+  auto says = [](const DeclarativeWidget &w, const std::string &text, auto &&self) -> bool {
+    if (w.text == text) return true;
+    for (const DeclarativeWidget &child : w.children) {
+      if (self(child, text, self)) return true;
+    }
+    return false;
+  };
+  assert(t.FramesUntil([&] {
+    const ExtHost::PanelState &panel = t.app->ext_host.panels["git/git"];
+    return panel.has_root && says(panel.root, "No folder is open", says);
+  }));
+  // Quietly: it's a state, not an error to pop up at each refresh.
+  t.Frames(5);
+  for (const auto &window : t.app->windows) {
+    for (const Toast &toast : window->toasts.toasts) assert(toast.level != Toast::Level::FAILED);
+  }
+}
+REGISTER_TEST(test_app_git_needs_an_open_folder);
+
 void test_app_close_last_window_ends_loop()
 {
   TestApp t;

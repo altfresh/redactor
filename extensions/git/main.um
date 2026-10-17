@@ -11,6 +11,7 @@ import (
 const newline = 10
 const tab = 9
 const notRepoText = "Not a git repository"
+const noFolderText = "No folder is open"
 const pageSize = 15
 
 var (
@@ -31,6 +32,7 @@ var (
   reqSeq: int = 100
   loaded: bool = false
   notRepo: bool = false
+  notRepoReason: str = notRepoText
   syncLabel: str = ""
   syncReq: int = 0
   switchReq: int = 0
@@ -408,8 +410,9 @@ fn onGitResult*(kind: str, reqId: int, payload: str) {
   } else if kind == "error" {
     if reqId == switchReq {
       commands::notifyError("Git", "Failed to switch to \"" + switchTarget + "\" — commit or stash local changes first.")
-    } else if payload == notRepoText {
+    } else if payload == notRepoText || payload == noFolderText {
       notRepo = true
+      notRepoReason = payload
       statusMessage = ""
     } else {
       statusMessage = splitBy(payload, newline)[0]
@@ -726,7 +729,7 @@ fn renderGitPanel*(panel: str) {
     retryRow := ui::newRow()
     ui::addChild(retryRow, ui::newButton("refresh", "↻"))
     ui::addChild(root, retryRow)
-    addLine(root, notRepoText)
+    addLine(root, notRepoReason)
     panel::setRoot(root)
     return
   }

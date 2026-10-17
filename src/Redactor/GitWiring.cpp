@@ -11,12 +11,13 @@ void WireGitHost(RedactorApp &app)
   // The Source Control panel ships with Redactor, so it isn't asked about.
   app.ext_host.git.trusted_plugins = {"git"};
   app.ext_host.git.pool = &app.job_pool;
+  // The window's open folder; none without one (git is then refused there).
   app.ext_host.git.cwd_of = [](void *w) -> std::string {
     RedactorWindow *window = (RedactorWindow *)w;
     if (window && window->file_tree.has_value() && window->file_tree->GetRoot()) {
       return window->file_tree->GetRoot()->path.string();
     }
-    return ".";
+    return "";
   };
   // Answered from the repository root the window already knows, so a panel can ask every frame.
   app.ext_host.git.active_file = [](void *w) -> std::string {

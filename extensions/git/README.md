@@ -21,7 +21,7 @@ to History); it is hidden when no file is open.
 
 Stashes: stash with an optional message, pop, drop, with each stash's date.
 
-Outside a repository the panel only says "Not a git repository" (↻ retries).
+Outside a repository the panel only says "Not a git repository" (↻ retries), and in a window with no folder open, "No folder is open": git only works in the open folder.
 
 It ships with Redactor, so it is trusted to use `git.um` without a consent
 prompt (see `GitWiring.cpp`). Ignored files are not listed. Status loads when the

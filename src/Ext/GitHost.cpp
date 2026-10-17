@@ -123,7 +123,9 @@ static std::string _RepoFile(const GitHost &host, const std::string &plugin, voi
 {
   if (host.GrantOf(plugin) != GitHost::Grant::GRANTED || !GitHost::IsInsideRepo(rel_path)) return "";
   if (!host.cwd_of || !host.detect_repo) return "";
-  auto root = host.detect_repo(host.cwd_of(window));
+  std::string folder = host.cwd_of(window);
+  if (folder.empty()) return "";  // no folder open: no project, no repository
+  auto root = host.detect_repo(folder);
   if (!root) return "";
   return (std::filesystem::path(*root) / rel_path).string();
 }
@@ -275,7 +277,7 @@ struct GitJob
 
 void GitHost::Start(Pending pending)
 {
-  std::string cwd = cwd_of ? cwd_of(pending.window) : ".";
+  std::string cwd = cwd_of ? cwd_of(pending.window) : "";
   GitRequest request = pending.request;
 
   auto detect = detect_repo;
@@ -310,6 +312,13 @@ void GitHost::Start(Pending pending)
     GitResult &out = job->result;
     out.req_id = request.req_id;
 
+    // No folder open: no project. Git isn't run at all, rather than in
+    // whatever folder the app happened to be started from.
+    if (cwd.empty()) {
+      out.kind = "error";
+      out.payload = "No folder is open";
+      return;
+    }
     std::optional<std::string> repo_root = detect ? detect(cwd) : std::nullopt;
     if (!repo_root || repo_root->empty()) {
       out.kind = "error";

@@ -417,7 +417,7 @@ and only when the plugin exports it.
 | `"fetch"`         | Git message or `"ok"` on success |
 | `"pull"`          | Git message or `"ok"` on success |
 | `"push"`          | Git message or `"ok"` on success |
-| `"error"`         | What went wrong (e.g. `"Not a git repository"`, conflict, execution failure) |
+| `"error"`         | What went wrong (e.g. `"Not a git repository"`, `"No folder is open"` in a window without a folder (git then isn't run), conflict, execution failure) |
 | `"denied"`        | The user refused Git access |
 
 **Consent.** The Source Control extension that ships with Redactor is trusted and
