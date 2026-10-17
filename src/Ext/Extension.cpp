@@ -156,6 +156,14 @@ static void WireActiveWindow(ExtHost &host, RedactorWindow *w)
 ExtHost::CallScope::CallScope(ExtHost &host, RedactorWindow *window)
   : umka(UmkaHostApi::SwapCallState({})), lua(LuaHostApi::SwapCallState({}))
 {
+  UmkaHostApi::SetGithubHost(&host.github);
+  UmkaHostApi::SetGitHost(&host.git);
+  UmkaHostApi::SetPanelTextAccessors(
+    [&host](const std::string &panel, const std::string &id) { return host.GetPanelInputText(panel, id); },
+    [&host](const std::string &panel, const std::string &id, const std::string &text) {
+      host.SetPanelInputText(panel, id, text);
+      return true;
+    });
   if (!window) return;
   WireActiveEditor(host.get_active_editor ? host.get_active_editor(window) : nullptr);
   WireActiveWindow(host, window);
@@ -175,8 +183,6 @@ void ExtHost::LoadDirectory(std::string_view path)
 void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *reg)
 {
   Doctor::LogInfo("Loading extensions from: %.*s", (int)path.size(), path.data());
-  UmkaHostApi::SetGithubHost(&github);
-  UmkaHostApi::SetGitHost(&git);
 
   if (!FS::IsDir(path)) {
     Doctor::LogWarning("Not a directory: %.*s", (int)path.size(), path.data());
@@ -337,20 +343,7 @@ bool ExtHost::IsPluginEnabled(const std::string &plugin_name) const
   return true;
 }
 
-ExtHost::ExtHost()
-{
-  UmkaHostApi::SetGithubHost(&github);
-  UmkaHostApi::SetGitHost(&git);
-  UmkaHostApi::SetPanelTextAccessors(
-    [this](const std::string &panel, const std::string &id) -> std::string {
-      return this->GetPanelInputText(panel, id);
-    },
-    [this](const std::string &panel, const std::string &id, const std::string &text) -> bool {
-      this->SetPanelInputText(panel, id, text);
-      return true;
-    }
-  );
-}
+ExtHost::ExtHost() = default;
 
 bool ExtHost::HandlePanelInputEvent(const std::string &panel_key, SDL_Event &event)
 {

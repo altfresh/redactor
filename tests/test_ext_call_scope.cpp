@@ -48,6 +48,30 @@ void test_ext_call_scope_nests()
 }
 REGISTER_TEST(test_ext_call_scope_nests);
 
+// The git and GitHub hosts a plugin reaches are the ones of the ExtHost the
+// call came through, for that call only: none is left pointing at a host
+// that's gone.
+void test_ext_call_scope_binds_its_hosts()
+{
+  ExtHost outer_host;
+  {
+    ExtHost::CallScope outer(outer_host, nullptr);
+    assert(UmkaHostApi::GetGitHost() == &outer_host.git);
+    {
+      ExtHost inner_host;
+      ExtHost::CallScope inner(inner_host, nullptr);
+      assert(UmkaHostApi::GetGitHost() == &inner_host.git);
+    }
+    assert(UmkaHostApi::GetGitHost() == &outer_host.git);
+  }
+  assert(UmkaHostApi::GetGitHost() == nullptr);
+  {
+    ExtHost made_and_gone;
+  }
+  assert(UmkaHostApi::GetGitHost() == nullptr);
+}
+REGISTER_TEST(test_ext_call_scope_binds_its_hosts);
+
 // A Lua panel button's own closure runs while the panel is drawn, not from a
 // plugin call: it too sees the window's editor (and can show a modal there).
 void test_ext_panel_closure_sees_editor()

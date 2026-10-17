@@ -291,6 +291,13 @@ struct CallState
   std::string current_panel;
   bool have_panel_root = false;
   DeclarativeWidget panel_root;
+
+  // The host the call came through: what git.um and github.um talk to, and
+  // where panels keep their inputs' text. Null/empty: none.
+  GithubHost *github = nullptr;
+  GitHost *git = nullptr;
+  std::function<std::string(const std::string &panel, const std::string &id)> get_panel_text;
+  std::function<bool(const std::string &panel, const std::string &id, const std::string &text)> set_panel_text;
 };
 // Makes `next` what the host functions see; returns what they saw before.
 CallState SwapCallState(CallState next);
