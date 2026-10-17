@@ -34,6 +34,9 @@ struct TestApp
       std::ofstream(this->workspace / rel, std::ios::binary) << text;
     }
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    // No native file dialogs (the desktop portal, zenity): SDL reports them
+    // failed at once instead.
+    SDL_SetHint(SDL_HINT_FILE_DIALOG_DRIVER, "none");
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
     std::vector<std::string> args = {"redactor"};
     for (std::string &a : extra_args) args.push_back(std::move(a));

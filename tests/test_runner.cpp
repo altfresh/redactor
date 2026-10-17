@@ -98,6 +98,12 @@ void _EnterSandbox(const fs::path &dir)
   setenv("XDG_STATE_HOME", (home / ".local/state").c_str(), 1);
   setenv("XDG_CACHE_HOME", (home / ".cache").c_str(), 1);
   setenv("GIT_CONFIG_NOSYSTEM", "1", 1);
+  // Nothing a test does may reach the developer's desktop: a native file
+  // dialog goes through the session bus to the desktop portal (and stays open
+  // on screen after the test), and a window would open on the real display.
+  unsetenv("DBUS_SESSION_BUS_ADDRESS");
+  unsetenv("DISPLAY");
+  unsetenv("WAYLAND_DISPLAY");
 }
 #endif
 

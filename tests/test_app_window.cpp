@@ -139,6 +139,20 @@ void test_app_close_one_of_two_windows()
 }
 REGISTER_TEST(test_app_close_one_of_two_windows);
 
+// Quitting with more than one window open: each window's destructor looks at
+// the others (for tabs they share), so none may see one already freed.
+void test_app_quits_with_two_windows()
+{
+  {
+    TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+    _OpenNotes(t);
+    t.app->CreateWindow("second", 800, 600);
+    t.Frames(2);
+    assert(t.app->windows.size() == 2);
+  }  // the app goes, with both windows
+}
+REGISTER_TEST(test_app_quits_with_two_windows);
+
 void test_app_close_last_window_ends_loop()
 {
   TestApp t;
@@ -240,6 +254,53 @@ void test_app_views_open_and_draw()
   SDL_DestroySurface(shot);
 }
 REGISTER_TEST(test_app_views_open_and_draw);
+
+// Every registered command, run from the palette against a real window with
+// a file open, then a few frames drawn: none may bring the app down. Left
+// out: what reaches outside the machine or the test (agents and LLMs over the
+// network, GitHub, a debugger) and what ends the app. Native file dialogs are
+// off in TestApp, so those commands show the built-in picker.
+// Split in shards that run side by side: every `shards`th command from `shard`.
+static void _RunEveryCommand(size_t shard, size_t shards)
+{
+  TestApp t({{"notes.txt", "hello\nworld\n"}, {"README.md", "# Title\n"}}, "notes.txt");
+  _OpenNotes(t);
+  auto skipped = [](std::string_view id) {
+    for (std::string_view prefix : {"agent.", "ai.", "llm.", "claude.", "githubIssues.", "pr.", "prStack.",
+                                    "workbench.action.debug.start", "workbench.action.debug.restart"}) {
+      if (id.starts_with(prefix)) return true;
+    }
+    for (std::string_view exact : {"editor.action.aiEdit", "workbench.action.aiSearch", "workbench.action.exit",
+                                   "workbench.action.closeWindow"}) {
+      if (id == exact) return true;
+    }
+    return false;
+  };
+  std::vector<std::string> ids;
+  for (const Command &c : t.app->commands.GetAll()) {
+    if (!skipped(c.id)) ids.push_back(c.id);
+  }
+  assert(ids.size() > 100);
+  for (size_t i = shard; i < ids.size(); i += shards) {
+    printf("command %s\n", ids[i].c_str());
+    t.Command(ids[i]);
+    assert(t.Frames(3) == SDL_APP_CONTINUE);
+    t.Key(SDLK_ESCAPE);
+  }
+  assert(!t.app->windows.empty());
+}
+void test_app_every_command_runs_0() { _RunEveryCommand(0, 6); }
+void test_app_every_command_runs_1() { _RunEveryCommand(1, 6); }
+void test_app_every_command_runs_2() { _RunEveryCommand(2, 6); }
+void test_app_every_command_runs_3() { _RunEveryCommand(3, 6); }
+void test_app_every_command_runs_4() { _RunEveryCommand(4, 6); }
+void test_app_every_command_runs_5() { _RunEveryCommand(5, 6); }
+REGISTER_TEST(test_app_every_command_runs_0);
+REGISTER_TEST(test_app_every_command_runs_1);
+REGISTER_TEST(test_app_every_command_runs_2);
+REGISTER_TEST(test_app_every_command_runs_3);
+REGISTER_TEST(test_app_every_command_runs_4);
+REGISTER_TEST(test_app_every_command_runs_5);
 
 // The window draws: a real frame isn't blank, and typing changes the pixels.
 void test_app_renders_frames()
