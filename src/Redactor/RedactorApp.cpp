@@ -308,6 +308,19 @@ RedactorApp::RedactorApp(std::span<char*> args)
       }
     }
   });
+  UmkaHostApi::SetDecorationsChangedFn([this](const std::string &file_path) {
+    if (file_path.empty()) {
+      for (auto &ed : this->editor_controller.editors) {
+        if (ed) ed->ClearPluginDecorations();
+      }
+    } else {
+      for (auto &ed : this->editor_controller.editors) {
+        if (ed && ed->file_target.is_file && ed->IsFile(file_path)) {
+          ed->SetPluginDecorations(UmkaHostApi::GetDecorations(file_path));
+        }
+      }
+    }
+  });
   // Register built-in commands, then the extensions' (a plugin's command can
   // take a built-in's id over)
   RegisterBuiltinCommands(*this);

@@ -4150,3 +4150,172 @@ void test_lua_tasks_module()
 }
 REGISTER_TEST(test_lua_tasks_module);
 
+void test_umka_decorations_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = "decorations_plugin";
+  UmkaHostApi::SetActiveRunner(runner);
+
+  std::string script = R"(
+import (
+  "decorations.um"
+  "report.um"
+)
+
+fn runDecorationsTest*() {
+  report::reportBool(decorations::permitted())
+
+  // 1. Convenience setters
+  report::reportBool(decorations::setLineBackground("test.cpp", "coverage", 1, 0x28A7452A))
+  report::reportBool(decorations::setGutterIcon("test.cpp", "runner", 1, "✓", 0x28A745FF))
+  report::reportBool(decorations::setEolText("test.cpp", "blame", 1, " 2 days ago", 0x888888AA))
+  report::reportBool(decorations::setInlayHint("test.cpp", "types", 1, 10, ": int", 0xAAAAAAFF, 0x33333388))
+
+  // 2. Query collections
+  cov := decorations::get("test.cpp", "coverage")
+  report::reportInt(len(cov))
+  if len(cov) > 0 {
+    report::reportInt(cov[0].line)
+    report::reportInt(cov[0].kind)
+  }
+
+  all_decs := decorations::getAll("test.cpp")
+  report::reportInt(len(all_decs))
+
+  // 3. Bulk setter
+  bulk := make([]decorations::Decoration, 2)
+  bulk[0] = decorations::Decoration{line: 2, column: 0, kind: int(decorations::DecorationKind.LineBackground), text: "", color: 0xFF00002A, background: 0}
+  bulk[1] = decorations::Decoration{line: 2, column: 0, kind: int(decorations::DecorationKind.GutterIcon), text: "✕", color: 0xFF0000FF, background: 0}
+  report::reportBool(decorations::set("test.cpp", "linter", bulk))
+
+  linter_decs := decorations::get("test.cpp", "linter")
+  report::reportInt(len(linter_decs))
+
+  // 4. Clear and ClearAll
+  report::reportBool(decorations::clear("test.cpp", "coverage"))
+  after_clear := decorations::get("test.cpp", "coverage")
+  report::reportInt(len(after_clear))
+
+  report::reportBool(decorations::clearAll())
+  after_clear_all := decorations::getAll("test.cpp")
+  report::reportInt(len(after_clear_all))
+}
+)";
+
+  assert(runner->Init("main.um", script));
+  assert(UmkaHostApi::RegisterDecorationsModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  g_test_log.clear();
+  assert(runner->CallEntry("runDecorationsTest"));
+  // Expected logs:
+  // permitted: true
+  // setLineBackground: true
+  // setGutterIcon: true
+  // setEolText: true
+  // setInlayHint: true
+  // len(cov): 1
+  // cov[0].line: 1
+  // cov[0].kind: 1 (LineBackground)
+  // len(all_decs): 4
+  // set(bulk): true
+  // len(linter_decs): 2
+  // clear(coverage): true
+  // len(after_clear): 0
+  // clearAll(): true
+  // len(after_clear_all): 0
+  assert(g_test_log.size() == 15);
+  assert(g_test_log[0] == "true");
+  assert(g_test_log[1] == "true");
+  assert(g_test_log[2] == "true");
+  assert(g_test_log[3] == "true");
+  assert(g_test_log[4] == "true");
+  assert(g_test_log[5] == "1");
+  assert(g_test_log[6] == "1");
+  assert(g_test_log[7] == "1");
+  assert(g_test_log[8] == "4");
+  assert(g_test_log[9] == "true");
+  assert(g_test_log[10] == "2");
+  assert(g_test_log[11] == "true");
+  assert(g_test_log[12] == "0");
+  assert(g_test_log[13] == "true");
+  assert(g_test_log[14] == "0");
+
+  UmkaHostApi::ClearAllDecorations();
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_umka_decorations_module);
+
+void test_lua_decorations_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "lua_decorations_plugin";
+  assert(runner->Init("decorations.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+
+  std::string script = R"lua(
+    local d1 = require("redactor.decorations")
+    local d2 = require("decorations")
+
+    function runTests()
+      assert(d1.permitted() == true)
+      assert(d2.permitted() == true)
+
+      -- 1. Convenience setters with colors as numbers and strings
+      assert(d1.setLineBackground("app.lua", 1, "#28A7452A") == true)
+      assert(d2.setGutterIcon("app.lua", "runner", 1, "✓", 0x28A745FF) == true)
+      assert(d1.setEolText("app.lua", 1, " (passed)") == true)
+      assert(d2.setInlayHint("app.lua", "types", 1, 10, ": void", "#AAAAAAFF", "#33333388") == true)
+
+      -- 2. Query
+      local def_decs = d1.get("app.lua", "default")
+      assert(#def_decs == 2) -- lineBackground + eolText in "default"
+
+      local all_decs = d1.getAll("app.lua")
+      assert(#all_decs == 4)
+
+      -- 3. Bulk setter
+      local bulk = {
+        { kind = "line_background", line = 5, color = "#FF00002A" },
+        { kind = "gutter_icon", line = 5, text = "✕", color = "#FF0000FF" },
+        { kind = "eol_text", line = 5, text = " failed", color = "#FF0000FF" },
+        { kind = "inlay_hint", line = 5, column = 2, text = "err:", color = "#FF0000FF" }
+      }
+      assert(d1.set("app.lua", "linter", bulk) == true)
+
+      local linter_decs = d2.get("app.lua", "linter")
+      assert(#linter_decs == 4)
+      assert(linter_decs[1].line == 5)
+      assert(linter_decs[2].text == "✕")
+
+      -- 4. Clear
+      assert(d1.clear("app.lua", "linter") == true)
+      assert(#d1.get("app.lua", "linter") == 0)
+
+      assert(d2.clearAll() == true)
+      assert(#d1.getAll("app.lua") == 0)
+
+      return true
+    end
+  )lua";
+
+  assert(runner->LoadScript("decorations.lua", script));
+  assert(runner->CallEntry("runTests"));
+
+  UmkaHostApi::ClearAllDecorations();
+  LuaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_decorations_module);
+
+

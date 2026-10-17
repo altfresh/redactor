@@ -409,4 +409,10 @@ struct Editor
   void SetPluginDiagnostics(std::vector<LspDiagnostic> diags);
   void ClearPluginDiagnostics();
   const std::vector<LspDiagnostic>* GetDiagnostics() const;
+
+  // Decorations (plugin/ext-provided)
+  std::vector<Decoration> plugin_decorations;
+  void SetPluginDecorations(std::vector<Decoration> decs);
+  void ClearPluginDecorations();
+  const std::vector<Decoration>* GetPluginDecorations() const;
 };

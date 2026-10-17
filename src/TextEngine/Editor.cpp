@@ -328,6 +328,7 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .diagnostics = editor.GetDiagnostics(),
     .symbol_highlights = &editor.lsp_highlights,
     .inlay_hints = &editor.lsp_inlay_hints,
+    .decorations = editor.GetPluginDecorations(),
     .extra_cursors = &editor.extra_cursors,
     .gutter_diffs = !editor.is_diff ? &editor.gutter_diffs : nullptr,
     .breakpoints = &editor.breakpoints,
@@ -3335,4 +3336,19 @@ const std::vector<LspDiagnostic>* Editor::GetDiagnostics() const
   if (lsp_diags) return lsp_diags;
   if (plug_diags) return plug_diags;
   return nullptr;
+}
+
+void Editor::SetPluginDecorations(std::vector<Decoration> decs)
+{
+  this->plugin_decorations = std::move(decs);
+}
+
+void Editor::ClearPluginDecorations()
+{
+  this->plugin_decorations.clear();
+}
+
+const std::vector<Decoration>* Editor::GetPluginDecorations() const
+{
+  return !this->plugin_decorations.empty() ? &this->plugin_decorations : nullptr;
 }

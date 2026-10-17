@@ -454,6 +454,164 @@ void Umka_DiagnosticsGetAll(UmkaStackSlot *params, UmkaStackSlot *result)
   }
 }
 
+struct UmkaDecoration {
+  int64_t line;
+  int64_t column;
+  int64_t kind;
+  const char *text;
+  uint64_t color;
+  uint64_t background;
+};
+
+void Umka_DecorationsPermitted(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = 1;
+}
+
+void Umka_DecorationsSet(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *file_path = ParamStr(params, 0);
+  const char *collection_id = ParamStr(params, 1);
+  typedef UmkaDynArray(UmkaDecoration) DecoArray;
+  DecoArray *array = (DecoArray *)umkaGetParam(params, 2);
+  int count = array ? umkaGetDynArrayLen(array) : 0;
+  std::vector<Decoration> decs;
+  if (array && array->data) {
+    for (int i = 0; i < count; ++i) {
+      const auto &d = array->data[i];
+      Decoration dec;
+      dec.line = (int)(d.line >= 0 ? d.line : 0);
+      dec.column = (int)(d.column >= 0 ? d.column : 0);
+      dec.kind = (DecorationKind)(d.kind >= 1 && d.kind <= 4 ? d.kind : 1);
+      dec.text = d.text ? d.text : "";
+      dec.color = (uint32_t)d.color;
+      dec.background = (uint32_t)d.background;
+      decs.push_back(std::move(dec));
+    }
+  }
+  bool ok = UmkaHostApi::SetDecorations(file_path ? file_path : "", collection_id ? collection_id : "", decs);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_DecorationsClear(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *file_path = ParamStr(params, 0);
+  const char *collection_id = ParamStr(params, 1);
+  bool ok = UmkaHostApi::ClearDecorations(file_path ? file_path : "", collection_id ? collection_id : "");
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_DecorationsClearAll(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  bool ok = UmkaHostApi::ClearAllDecorations();
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_DecorationsGet(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  const char *file_path = ParamStr(params, 0);
+  const char *collection_id = ParamStr(params, 1);
+  std::vector<Decoration> decs = UmkaHostApi::GetDecorations(file_path ? file_path : "", collection_id ? collection_id : "");
+  typedef UmkaDynArray(UmkaDecoration) DecoArray;
+  DecoArray *array = (DecoArray *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *arrayType = umkaGetResultType(params, result);
+  umkaMakeDynArray(umka, array, arrayType, (int)decs.size());
+  for (size_t i = 0; i < decs.size(); ++i) {
+    array->data[i].line = (int64_t)decs[i].line;
+    array->data[i].column = (int64_t)decs[i].column;
+    array->data[i].kind = (int64_t)decs[i].kind;
+    array->data[i].text = umkaMakeStr(umka, decs[i].text.c_str());
+    array->data[i].color = decs[i].color;
+    array->data[i].background = decs[i].background;
+  }
+}
+
+void Umka_DecorationsGetAll(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  const char *file_path = ParamStr(params, 0);
+  std::vector<Decoration> decs = UmkaHostApi::GetDecorations(file_path ? file_path : "", "");
+  typedef UmkaDynArray(UmkaDecoration) DecoArray;
+  DecoArray *array = (DecoArray *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *arrayType = umkaGetResultType(params, result);
+  umkaMakeDynArray(umka, array, arrayType, (int)decs.size());
+  for (size_t i = 0; i < decs.size(); ++i) {
+    array->data[i].line = (int64_t)decs[i].line;
+    array->data[i].column = (int64_t)decs[i].column;
+    array->data[i].kind = (int64_t)decs[i].kind;
+    array->data[i].text = umkaMakeStr(umka, decs[i].text.c_str());
+    array->data[i].color = decs[i].color;
+    array->data[i].background = decs[i].background;
+  }
+}
+
+void Umka_DecorationsSetLineBackground(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *file_path = ParamStr(params, 0);
+  const char *collection_id = ParamStr(params, 1);
+  int64_t line = (int64_t)umkaGetParam(params, 2)->intVal;
+  uint32_t color = (uint32_t)umkaGetParam(params, 3)->uintVal;
+  Decoration dec;
+  dec.line = (int)line;
+  dec.kind = DecorationKind::LINE_BACKGROUND;
+  dec.color = color;
+  bool ok = UmkaHostApi::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_DecorationsSetGutterIcon(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *file_path = ParamStr(params, 0);
+  const char *collection_id = ParamStr(params, 1);
+  int64_t line = (int64_t)umkaGetParam(params, 2)->intVal;
+  const char *icon = ParamStr(params, 3);
+  uint32_t color = (uint32_t)umkaGetParam(params, 4)->uintVal;
+  Decoration dec;
+  dec.line = (int)line;
+  dec.kind = DecorationKind::GUTTER_ICON;
+  dec.text = icon ? icon : "";
+  dec.color = color;
+  bool ok = UmkaHostApi::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_DecorationsSetEolText(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *file_path = ParamStr(params, 0);
+  const char *collection_id = ParamStr(params, 1);
+  int64_t line = (int64_t)umkaGetParam(params, 2)->intVal;
+  const char *text = ParamStr(params, 3);
+  uint32_t color = (uint32_t)umkaGetParam(params, 4)->uintVal;
+  Decoration dec;
+  dec.line = (int)line;
+  dec.kind = DecorationKind::EOL_TEXT;
+  dec.text = text ? text : "";
+  dec.color = color;
+  bool ok = UmkaHostApi::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_DecorationsSetInlayHint(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *file_path = ParamStr(params, 0);
+  const char *collection_id = ParamStr(params, 1);
+  int64_t line = (int64_t)umkaGetParam(params, 2)->intVal;
+  int64_t column = (int64_t)umkaGetParam(params, 3)->intVal;
+  const char *text = ParamStr(params, 4);
+  uint32_t color = (uint32_t)umkaGetParam(params, 5)->uintVal;
+  uint32_t background = (uint32_t)umkaGetParam(params, 6)->uintVal;
+  Decoration dec;
+  dec.line = (int)line;
+  dec.column = (int)column;
+  dec.kind = DecorationKind::INLAY_HINT;
+  dec.text = text ? text : "";
+  dec.color = color;
+  dec.background = background;
+  bool ok = UmkaHostApi::AddDecoration(file_path ? file_path : "", collection_id ? collection_id : "", dec);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
 bool ValidHandle(int h) { return h >= 0 && h < (int)g_call.widget_arena.size(); }
 
 int PushWidget(DeclarativeWidget w)
@@ -1959,6 +2117,57 @@ bool RegisterDiagnosticsModule(UmkaRunner &runner)
   return ok;
 }
 
+bool RegisterDecorationsModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("decorations.um",
+    "type DecorationKind* = enum {\n"
+    "  LineBackground = 1;\n"
+    "  GutterIcon = 2;\n"
+    "  EolText = 3;\n"
+    "  InlayHint = 4;\n"
+    "}\n\n"
+    "type Decoration* = struct {\n"
+    "  line: int\n"
+    "  column: int\n"
+    "  kind: int\n"
+    "  text: str\n"
+    "  color: uint\n"
+    "  background: uint\n"
+    "}\n\n"
+    "fn __deco_permitted*(): bool\n"
+    "fn __deco_set*(filePath: str, collectionId: str, decs: []Decoration): bool\n"
+    "fn __deco_clear*(filePath: str, collectionId: str): bool\n"
+    "fn __deco_clearAll*(): bool\n"
+    "fn __deco_get*(filePath: str, collectionId: str): []Decoration\n"
+    "fn __deco_getAll*(filePath: str): []Decoration\n"
+    "fn __deco_setLineBackground*(filePath: str, collectionId: str, line: int, color: uint): bool\n"
+    "fn __deco_setGutterIcon*(filePath: str, collectionId: str, line: int, icon: str, color: uint): bool\n"
+    "fn __deco_setEolText*(filePath: str, collectionId: str, line: int, text: str, color: uint): bool\n"
+    "fn __deco_setInlayHint*(filePath: str, collectionId: str, line: int, column: int, text: str, color: uint, background: uint): bool\n\n"
+    "fn permitted*(): bool { return __deco_permitted() }\n"
+    "fn set*(filePath: str, collectionId: str, decs: []Decoration): bool { return __deco_set(filePath, collectionId, decs) }\n"
+    "fn clear*(filePath: str, collectionId: str): bool { return __deco_clear(filePath, collectionId) }\n"
+    "fn clearAll*(): bool { return __deco_clearAll() }\n"
+    "fn get*(filePath: str, collectionId: str): []Decoration { return __deco_get(filePath, collectionId) }\n"
+    "fn getAll*(filePath: str): []Decoration { return __deco_getAll(filePath) }\n"
+    "fn setLineBackground*(filePath: str, collectionId: str, line: int, color: uint): bool { return __deco_setLineBackground(filePath, collectionId, line, color) }\n"
+    "fn setGutterIcon*(filePath: str, collectionId: str, line: int, icon: str, color: uint): bool { return __deco_setGutterIcon(filePath, collectionId, line, icon, color) }\n"
+    "fn setEolText*(filePath: str, collectionId: str, line: int, text: str, color: uint): bool { return __deco_setEolText(filePath, collectionId, line, text, color) }\n"
+    "fn setInlayHint*(filePath: str, collectionId: str, line: int, column: int, text: str, color: uint, background: uint): bool { return __deco_setInlayHint(filePath, collectionId, line, column, text, color, background) }\n");
+
+  ok = runner.AddFunc("__deco_permitted", &Umka_DecorationsPermitted) && ok;
+  ok = runner.AddFunc("__deco_set", &Umka_DecorationsSet) && ok;
+  ok = runner.AddFunc("__deco_clear", &Umka_DecorationsClear) && ok;
+  ok = runner.AddFunc("__deco_clearAll", &Umka_DecorationsClearAll) && ok;
+  ok = runner.AddFunc("__deco_get", &Umka_DecorationsGet) && ok;
+  ok = runner.AddFunc("__deco_getAll", &Umka_DecorationsGetAll) && ok;
+  ok = runner.AddFunc("__deco_setLineBackground", &Umka_DecorationsSetLineBackground) && ok;
+  ok = runner.AddFunc("__deco_setGutterIcon", &Umka_DecorationsSetGutterIcon) && ok;
+  ok = runner.AddFunc("__deco_setEolText", &Umka_DecorationsSetEolText) && ok;
+  ok = runner.AddFunc("__deco_setInlayHint", &Umka_DecorationsSetInlayHint) && ok;
+  return ok;
+}
+
 bool RegisterAllHostModules(UmkaRunner &runner)
 {
   return RegisterCommandsModule(runner) &&
@@ -1972,7 +2181,8 @@ bool RegisterAllHostModules(UmkaRunner &runner)
          RegisterPanelModule(runner) &&
          RegisterWorkspaceModule(runner) &&
          RegisterWindowModule(runner) &&
-         RegisterDiagnosticsModule(runner);
+         RegisterDiagnosticsModule(runner) &&
+         RegisterDecorationsModule(runner);
 }
 
 void SetActiveWindow(RedactorWindow *window,
@@ -2267,6 +2477,145 @@ std::vector<LspDiagnostic> GetDiagnostics(const std::string &file_path, const st
 void SetDiagnosticsChangedFn(std::function<void(const std::string &file_path)> fn)
 {
   g_diagnostics_changed_fn = std::move(fn);
+}
+
+static std::unordered_map<std::string, std::map<std::string, std::vector<Decoration>>> g_decorations_by_file;
+static std::function<void(const std::string &file_path)> g_decorations_changed_fn;
+
+static std::string _NormalizeDecoPath(std::string_view path)
+{
+  if (path.empty()) return "";
+  std::string p(path);
+  if (p.rfind("file://", 0) == 0) {
+    p = UriToPath(p);
+  }
+  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  std::filesystem::path fp(p);
+  if (fp.is_relative() && !root.empty()) {
+    fp = std::filesystem::path(root) / fp;
+  }
+  return fp.lexically_normal().string();
+}
+
+bool SetDecorations(const std::string &file_path, const std::string &collection_id, const std::vector<Decoration> &decs)
+{
+  if (file_path.empty()) return false;
+  std::string norm = _NormalizeDecoPath(file_path);
+  std::string col = collection_id.empty() ? "default" : collection_id;
+
+  if (decs.empty()) {
+    auto it = g_decorations_by_file.find(norm);
+    if (it != g_decorations_by_file.end()) {
+      it->second.erase(col);
+      if (it->second.empty()) {
+        g_decorations_by_file.erase(it);
+      }
+    }
+  } else {
+    g_decorations_by_file[norm][col] = decs;
+  }
+
+  if (g_decorations_changed_fn) {
+    g_decorations_changed_fn(norm);
+  }
+  return true;
+}
+
+bool AddDecoration(const std::string &file_path, const std::string &collection_id, const Decoration &dec)
+{
+  if (file_path.empty()) return false;
+  std::string norm = _NormalizeDecoPath(file_path);
+  std::string col = collection_id.empty() ? "default" : collection_id;
+  g_decorations_by_file[norm][col].push_back(dec);
+  if (g_decorations_changed_fn) {
+    g_decorations_changed_fn(norm);
+  }
+  return true;
+}
+
+bool ClearDecorations(const std::string &file_path, const std::string &collection_id)
+{
+  if (file_path.empty()) return false;
+  std::string norm = _NormalizeDecoPath(file_path);
+
+  auto it = g_decorations_by_file.find(norm);
+  if (it == g_decorations_by_file.end()) {
+    for (auto iter = g_decorations_by_file.begin(); iter != g_decorations_by_file.end(); ++iter) {
+      if (FS::SamePath(iter->first, norm) || FS::SamePath(iter->first, file_path)) {
+        it = iter;
+        norm = iter->first;
+        break;
+      }
+    }
+  }
+
+  if (it != g_decorations_by_file.end()) {
+    if (collection_id.empty()) {
+      g_decorations_by_file.erase(it);
+    } else {
+      it->second.erase(collection_id);
+      if (it->second.empty()) {
+        g_decorations_by_file.erase(it);
+      }
+    }
+  }
+
+  if (g_decorations_changed_fn) {
+    g_decorations_changed_fn(norm);
+  }
+  return true;
+}
+
+bool ClearAllDecorations(const std::string &collection_id)
+{
+  if (collection_id.empty()) {
+    g_decorations_by_file.clear();
+  } else {
+    for (auto it = g_decorations_by_file.begin(); it != g_decorations_by_file.end(); ) {
+      it->second.erase(collection_id);
+      if (it->second.empty()) it = g_decorations_by_file.erase(it);
+      else ++it;
+    }
+  }
+  if (g_decorations_changed_fn) {
+    g_decorations_changed_fn("");
+  }
+  return true;
+}
+
+std::vector<Decoration> GetDecorations(const std::string &file_path, const std::string &collection_id)
+{
+  if (file_path.empty()) return {};
+  std::string norm = _NormalizeDecoPath(file_path);
+
+  auto it = g_decorations_by_file.find(norm);
+  if (it == g_decorations_by_file.end()) {
+    for (auto iter = g_decorations_by_file.begin(); iter != g_decorations_by_file.end(); ++iter) {
+      if (FS::SamePath(iter->first, norm) || FS::SamePath(iter->first, file_path)) {
+        it = iter;
+        break;
+      }
+    }
+  }
+
+  if (it == g_decorations_by_file.end()) return {};
+
+  if (!collection_id.empty()) {
+    auto col_it = it->second.find(collection_id);
+    if (col_it != it->second.end()) return col_it->second;
+    return {};
+  }
+
+  std::vector<Decoration> result;
+  for (const auto &[cid, list] : it->second) {
+    result.insert(result.end(), list.begin(), list.end());
+  }
+  return result;
+}
+
+void SetDecorationsChangedFn(std::function<void(const std::string &file_path)> fn)
+{
+  g_decorations_changed_fn = std::move(fn);
 }
 
 int PushWidget(DeclarativeWidget widget) {
