@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Basics/FS.hpp"
 #include <string>
 #include <vector>
 #include <optional>
@@ -21,7 +22,10 @@ struct CrashRecovery {
 
   // 1. Unsaved buffer tracking (crash recovery)
   void SaveDirtyBuffers(EditorController &controller);
-  void SaveBufferSnapshot(const std::string &filepath, const std::string &contents, int line, int col);
+  void SaveBufferSnapshot(const std::string &filepath, const std::string &contents, int line, int col,
+                          bool has_disk_record = false,
+                          std::optional<FS::FileStamp> disk_stamp = std::nullopt,
+                          uint64_t disk_hash = 0);
   void ClearBuffer(const std::string &filepath);
   void ClearAllUnsaved();
   
@@ -30,6 +34,9 @@ struct CrashRecovery {
     std::string contents;
     int cursor_line = 0;
     int cursor_col = 0;
+    bool has_disk_record = false;
+    std::optional<FS::FileStamp> disk_stamp = std::nullopt;
+    uint64_t disk_hash = 0;
   };
   
   std::optional<UnsavedData> LoadBuffer(const std::string &filepath);

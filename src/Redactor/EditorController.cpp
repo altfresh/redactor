@@ -60,6 +60,12 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
           editor->cursor_b = editor->cursor_a;
           editor->is_dirty = true;
           editor->CenterScrollToCursor();
+          if (unsaved->has_disk_record) {
+            editor->disk.stamp = unsaved->disk_stamp;
+            editor->disk.hash = unsaved->disk_hash;
+            editor->disk.racy = false;
+            editor->CheckDisk();
+          }
         }
       }
       editor->Focus();

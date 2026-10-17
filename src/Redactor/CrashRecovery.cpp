@@ -41,7 +41,10 @@ bool CrashRecovery::InitWithDbPath(const std::string &explicit_db_path) {
     "  filepath TEXT PRIMARY KEY, "
     "  contents TEXT, "
     "  cursor_line INTEGER, "
-    "  cursor_col INTEGER"
+    "  cursor_col INTEGER, "
+    "  disk_mtime INTEGER, "
+    "  disk_size INTEGER, "
+    "  disk_hash INTEGER"
     ");"
     "CREATE TABLE IF NOT EXISTS file_history ("
     "  id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -63,20 +66,43 @@ bool CrashRecovery::InitWithDbPath(const std::string &explicit_db_path) {
     return false;
   }
 
+  // Migrate older databases missing disk tracking columns
+  sqlite3_exec((sqlite3*)sqlite_db, "ALTER TABLE unsaved_files ADD COLUMN disk_mtime INTEGER;", nullptr, nullptr, nullptr);
+  sqlite3_exec((sqlite3*)sqlite_db, "ALTER TABLE unsaved_files ADD COLUMN disk_size INTEGER;", nullptr, nullptr, nullptr);
+  sqlite3_exec((sqlite3*)sqlite_db, "ALTER TABLE unsaved_files ADD COLUMN disk_hash INTEGER;", nullptr, nullptr, nullptr);
+
   return true;
 }
 
-void CrashRecovery::SaveBufferSnapshot(const std::string &filepath, const std::string &contents, int line, int col) {
+void CrashRecovery::SaveBufferSnapshot(const std::string &filepath, const std::string &contents, int line, int col,
+                                      bool has_disk_record,
+                                      std::optional<FS::FileStamp> disk_stamp,
+                                      uint64_t disk_hash) {
   if (!sqlite_db || filepath.empty()) return;
 
-  const char *sql = "INSERT OR REPLACE INTO unsaved_files (filepath, contents, cursor_line, cursor_col) "
-                    "VALUES (?, ?, ?, ?);";
+  const char *sql = "INSERT OR REPLACE INTO unsaved_files (filepath, contents, cursor_line, cursor_col, "
+                    "disk_mtime, disk_size, disk_hash) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?);";
   SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
   if (stmt) {
     sqlite3_bind_text(stmt, 1, filepath.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 2, contents.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt, 3, line);
     sqlite3_bind_int(stmt, 4, col);
+    if (has_disk_record) {
+      if (disk_stamp.has_value()) {
+        sqlite3_bind_int64(stmt, 5, disk_stamp->mtime);
+        sqlite3_bind_int64(stmt, 6, (int64_t)disk_stamp->size);
+      } else {
+        sqlite3_bind_int64(stmt, 5, -1);
+        sqlite3_bind_int64(stmt, 6, 0);
+      }
+      sqlite3_bind_int64(stmt, 7, (int64_t)disk_hash);
+    } else {
+      sqlite3_bind_null(stmt, 5);
+      sqlite3_bind_null(stmt, 6);
+      sqlite3_bind_null(stmt, 7);
+    }
     stmt.Step();
   }
 }
@@ -88,7 +114,8 @@ void CrashRecovery::SaveDirtyBuffers(EditorController &controller) {
     auto &ed = controller.editors[i];
     if (ed->is_dirty && !ed->file_target.filename.empty() && !ed->IsSpecialTab() && !ed->is_diff && !ed->review) {
       std::string content = ed->buffer.GetRange(ed->buffer.GetWholeRange());
-      SaveBufferSnapshot(ed->file_target.filename, content, ed->cursor_a.line, ed->cursor_a.column);
+      SaveBufferSnapshot(ed->file_target.filename, content, ed->cursor_a.line, ed->cursor_a.column,
+                         true, ed->disk.stamp, ed->disk.hash);
     }
   }
 }
@@ -112,7 +139,7 @@ void CrashRecovery::ClearAllUnsaved() {
 std::optional<CrashRecovery::UnsavedData> CrashRecovery::LoadBuffer(const std::string &filepath) {
   if (!sqlite_db || filepath.empty()) return std::nullopt;
 
-  const char *sql = "SELECT filepath, contents, cursor_line, cursor_col FROM unsaved_files WHERE filepath = ?;";
+  const char *sql = "SELECT filepath, contents, cursor_line, cursor_col, disk_mtime, disk_size, disk_hash FROM unsaved_files WHERE filepath = ?;";
   SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
   std::optional<UnsavedData> result;
 
@@ -129,6 +156,20 @@ std::optional<CrashRecovery::UnsavedData> CrashRecovery::LoadBuffer(const std::s
 
       data.cursor_line = sqlite3_column_int(stmt, 2);
       data.cursor_col = sqlite3_column_int(stmt, 3);
+
+      if (sqlite3_column_type(stmt, 4) != SQLITE_NULL) {
+        data.has_disk_record = true;
+        int64_t mtime = sqlite3_column_int64(stmt, 4);
+        if (mtime != -1) {
+          uint64_t size = (uint64_t)sqlite3_column_int64(stmt, 5);
+          data.disk_stamp = FS::FileStamp{.mtime = mtime, .size = size};
+        } else {
+          data.disk_stamp = std::nullopt;
+        }
+        data.disk_hash = (uint64_t)sqlite3_column_int64(stmt, 6);
+      } else {
+        data.has_disk_record = false;
+      }
       result = data;
     }
   }
@@ -140,7 +181,7 @@ std::vector<CrashRecovery::UnsavedData> CrashRecovery::GetUnsavedFiles() {
   std::vector<UnsavedData> list;
   if (!sqlite_db) return list;
 
-  const char *sql = "SELECT filepath, contents, cursor_line, cursor_col FROM unsaved_files ORDER BY filepath ASC;";
+  const char *sql = "SELECT filepath, contents, cursor_line, cursor_col, disk_mtime, disk_size, disk_hash FROM unsaved_files ORDER BY filepath ASC;";
   SqliteStmt stmt = SqliteStmt::Prepare((sqlite3*)sqlite_db, sql);
   if (stmt) {
     while (stmt.Step() == SQLITE_ROW) {
@@ -153,6 +194,20 @@ std::vector<CrashRecovery::UnsavedData> CrashRecovery::GetUnsavedFiles() {
 
       data.cursor_line = sqlite3_column_int(stmt, 2);
       data.cursor_col = sqlite3_column_int(stmt, 3);
+
+      if (sqlite3_column_type(stmt, 4) != SQLITE_NULL) {
+        data.has_disk_record = true;
+        int64_t mtime = sqlite3_column_int64(stmt, 4);
+        if (mtime != -1) {
+          uint64_t size = (uint64_t)sqlite3_column_int64(stmt, 5);
+          data.disk_stamp = FS::FileStamp{.mtime = mtime, .size = size};
+        } else {
+          data.disk_stamp = std::nullopt;
+        }
+        data.disk_hash = (uint64_t)sqlite3_column_int64(stmt, 6);
+      } else {
+        data.has_disk_record = false;
+      }
       list.push_back(std::move(data));
     }
   }
