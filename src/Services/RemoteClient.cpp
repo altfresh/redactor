@@ -1,5 +1,5 @@
-#include "Redactor/RemoteClient.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/RemoteClient.hpp"
+#include "Services/GitService.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/Base64.hpp"
 #include "LSP/JsonWriter.hpp"

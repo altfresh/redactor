@@ -23,7 +23,7 @@
 #include "TextEngine/TxtActionLog.hpp"
 #include "TextEngine/FoldDetector.hpp"
 #include "TextEngine/MergeView.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include <cctype>
 #include <chrono>
 #include <stdexcept>

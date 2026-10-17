@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 const std::map<std::string, int> kLayers = {
   {"Basics", 0}, {"Doctor", 0}, {"Structures", 0},
   {"Gfx", 1}, {"LSP", 1},
-  {"Acp", 2}, {"DAP", 2}, {"UI", 2},
+  {"Acp", 2}, {"DAP", 2}, {"UI", 2}, {"Services", 2},
   {"TextEngine", 3}, {"Ext", 3},
   {"Terminal", 4},
   {"Redactor", 5},
@@ -27,18 +27,8 @@ const std::map<std::string, int> kLayers = {
 
 // "src/<file> -> <included header>": known upward includes, to be removed.
 const std::set<std::string> kAllowed = {
-  // RemoteClient (the --connect transport) needs only LSP and Basics but
-  // lives in Redactor/, so the services that forward over it reach up.
-  "src/DAP/DapService.cpp -> Redactor/RemoteClient.hpp",
-  "src/LSP/LspService.cpp -> Redactor/RemoteClient.hpp",
-  "src/LSP/RemoteLspBridge.cpp -> Redactor/RemoteClient.hpp",
-  "src/Terminal/TerminalUI.cpp -> Redactor/RemoteClient.hpp",
-  // GitService and PrService are services kept in Redactor/.
-  "src/TextEngine/Editor.cpp -> Redactor/GitService.hpp",  // the gutter's git baseline
-  "src/Ext/GitHost.hpp -> Redactor/GitService.hpp",
+  // PrService reads the app's Config (its GitHub settings).
   "src/Ext/GithubHost.hpp -> Redactor/PrService.hpp",
-  // CommandRegistry is generic but kept in Redactor/.
-  "src/Ext/Extension.cpp -> Redactor/CommandRegistry.hpp",
   // The SQL extension opens its results in the app's view.
   "src/Ext/SqlExtension.cpp -> Redactor/SqliteView.hpp",
 };

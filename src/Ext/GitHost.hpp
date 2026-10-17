@@ -3,7 +3,7 @@
 #include "Basics/AsyncJobPool.hpp"
 #include "Basics/RefCnt.hpp"
 #include "Basics/Types.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include "UmkaRunner.hpp"
 
 struct LuaRunner;

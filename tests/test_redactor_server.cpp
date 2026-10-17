@@ -1,7 +1,7 @@
 #include "test_common.hpp"
 #include "test_git_repo.hpp"
 #include "Redactor/RedactorServer.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include "LSP/LspClient.hpp"
 #include "Basics/Base64.hpp"
 #include "Basics/FS.hpp"

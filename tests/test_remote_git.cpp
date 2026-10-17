@@ -1,7 +1,7 @@
 #include "test_common.hpp"
 #include "test_git_repo.hpp"
-#include "Redactor/GitService.hpp"
-#include "Redactor/RemoteClient.hpp"
+#include "Services/GitService.hpp"
+#include "Services/RemoteClient.hpp"
 #include "Redactor/RedactorServer.hpp"
 #include <cassert>
 #include <filesystem>

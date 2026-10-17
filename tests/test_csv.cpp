@@ -4,7 +4,7 @@
 #include "TextEngine/CsvIndex.hpp"
 #include "TextEngine/CsvEdits.hpp"
 #include "TextEngine/Editor.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Ext/ExtensionRegistry.hpp"
 #include "Gfx/ResourcePack.hpp"

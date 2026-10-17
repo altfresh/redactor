@@ -3,7 +3,7 @@
 #include "Gfx/ResourcePack.hpp"
 #include "TextEngine/TableView.hpp"
 #include "TextEngine/Editor.hpp"
-#include "LSP/LspService.hpp"
+#include "Services/LspService.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Ext/ExtensionRegistry.hpp"
 #include "Basics/StrBuf.hpp"
@@ -949,7 +949,7 @@ void test_critical_fixes()
 }
 REGISTER_TEST(test_critical_fixes);
 
-#include "Redactor/CommandRegistry.hpp"
+#include "Services/CommandRegistry.hpp"
 #include "Basics/AsyncJobPool.hpp"
 #include <atomic>
 #include <thread>

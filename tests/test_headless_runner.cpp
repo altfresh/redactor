@@ -2,7 +2,7 @@
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/Editor.hpp"
 #include "TextEngine/TxtActionLog.hpp"
-#include "Redactor/CommandRegistry.hpp"
+#include "Services/CommandRegistry.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Ext/ExtensionRegistry.hpp"
 #include "Gfx/ResourcePack.hpp"

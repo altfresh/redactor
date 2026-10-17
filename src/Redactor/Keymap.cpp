@@ -1,5 +1,5 @@
 #include "Keymap.hpp"
-#include "Command.hpp"
+#include "Services/Command.hpp"
 #include "SDL3/SDL_keyboard.h"
 #include <algorithm>
 #include <cctype>

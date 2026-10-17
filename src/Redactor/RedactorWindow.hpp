@@ -12,7 +12,7 @@
 #include "Redactor/DockTree.hpp"
 #include "Redactor/FileTree.hpp"
 #include "Basics/FileWatcher.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include "Redactor/HomeView.hpp"
 #include "Redactor/ExtensionView.hpp"
 #include "Redactor/RedactorCommon.hpp"

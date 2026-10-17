@@ -4,7 +4,7 @@
 #include "TextEngine/DiffVis.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/MergeConflict.hpp"
-#include "Redactor/GitService.hpp"
+#include "Services/GitService.hpp"
 #include <cassert>
 #include <cstdlib>
 #include <iterator>

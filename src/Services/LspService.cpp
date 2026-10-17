@@ -1,5 +1,5 @@
 #include "LspService.hpp"
-#include "Redactor/RemoteClient.hpp"
+#include "Services/RemoteClient.hpp"
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>

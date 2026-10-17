@@ -5,7 +5,7 @@
 #include "LuaHostApi.hpp"
 #include "Basics/FS.hpp"
 #include "Doctor/Doctor.hpp"
-#include "Redactor/CommandRegistry.hpp"
+#include "Services/CommandRegistry.hpp"
 #include "TextEngine/Editor.hpp"
 #include "Basics/TomlValue.hpp"
 #include "Treesitter.hpp"

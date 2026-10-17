@@ -2,7 +2,7 @@
 // does, through the same event routing and main loop the app runs.
 #include "test_app.hpp"
 #include "test_git_repo.hpp"
-#include "Redactor/Command.hpp"
+#include "Services/Command.hpp"
 
 #include <set>
 

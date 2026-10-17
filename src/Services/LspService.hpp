@@ -1,6 +1,6 @@
 #pragma once
 
-#include "LspClient.hpp"
+#include "LSP/LspClient.hpp"
 #include "RemoteLspBridge.hpp"
 #include "Basics/Box.hpp"
 #include <functional>

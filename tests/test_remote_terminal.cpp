@@ -1,6 +1,6 @@
 #include "test_common.hpp"
 #include "Terminal/TerminalUI.hpp"
-#include "Redactor/RemoteClient.hpp"
+#include "Services/RemoteClient.hpp"
 #include "Redactor/RedactorServer.hpp"
 #include <cassert>
 #include <filesystem>

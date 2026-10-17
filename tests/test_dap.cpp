@@ -3,7 +3,7 @@
 #include "DAP/DapService.hpp"
 #include "DAP/DapTypes.hpp"
 #include "SDL3/SDL_timer.h"
-#include "Redactor/CommandRegistry.hpp"
+#include "Services/CommandRegistry.hpp"
 #include "cJSON.h"
 #include <cassert>
 #include <string>

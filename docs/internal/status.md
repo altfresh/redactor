@@ -62,7 +62,7 @@ For how the pieces fit together, see `doc/architecture.md`.
 | Tabs, open/save/save as, dirty-check on close | `src/Redactor/TabView.cpp`, `src/Redactor/EditorController.cpp` |
 | Native and built-in file/folder pickers | `src/Redactor/RegisterBuiltinCommands.cpp` |
 | Fuzzy file switcher (Ctrl+P) | `src/Redactor/RegisterBuiltinCommands.cpp` |
-| Command palette with filtering (Ctrl+Shift+P) | `src/Redactor/CommandRegistry.cpp` |
+| Command palette with filtering (Ctrl+Shift+P) | `src/Services/CommandRegistry.cpp` |
 | Split panes (right/down), drag tabs to reorder or split | `src/Redactor/DockTree.cpp`, `src/Redactor/RedactorWindow.cpp` |
 | Multiple windows; move a tab to a new/next window via commands | `src/Redactor/RedactorApp.cpp`, `src/Redactor/RedactorWindow.cpp` |
 | File tree: open, drag-and-drop move of files/folders | `src/Redactor/FileTree.cpp` |
@@ -103,7 +103,7 @@ incrementally with `ts_tree_edit`; see §3.2 for the remaining cost.
 
 ### 2.5 Language Server Protocol
 
-Servers are launched per file extension (`src/LSP/LspService.cpp`), each the
+Servers are launched per file extension (`src/Services/LspService.cpp`), each the
 first of its alternatives found on PATH:
 
 | Languages | Server |
@@ -168,7 +168,7 @@ Files: `src/DAP/DapClient.cpp`, `src/DAP/DapService.cpp`.
 Source Control is the Git extension's panel (`extensions/git/main.um`, a
 plugin panel in the activity bar); the native sidebar was removed. The
 extension's git calls go through the host API (`src/Ext/GitHost.cpp`) to
-`src/Redactor/GitService.cpp`, which shells out to `git`. Push, pull, fetch and
+`src/Services/GitService.cpp`, which shells out to `git`. Push, pull, fetch and
 stash are commands of the extension (`extensions/git/plugin.toml`). Blame and the
 gutter diff are still native.
 

@@ -1,6 +1,6 @@
 #include "RemoteLspBridge.hpp"
 #include "LSP/LspClient.hpp"
-#include "Redactor/RemoteClient.hpp"
+#include "Services/RemoteClient.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Basics/RefCnt.hpp"
 #include "LSP/JsonWriter.hpp"
