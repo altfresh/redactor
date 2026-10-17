@@ -200,6 +200,10 @@ std::function<void(RedactorWindow *, std::string, std::string)> g_open_diff_fn;
 std::function<std::string(RedactorWindow *)> g_get_workspace_root_fn;
 std::function<std::vector<std::string>(RedactorWindow *)> g_get_open_files_fn;
 std::function<std::vector<std::string>(RedactorWindow *, std::string)> g_find_files_fn;
+static std::function<int(RedactorWindow *)> g_get_window_width_fn;
+static std::function<int(RedactorWindow *)> g_get_window_height_fn;
+static std::function<bool(RedactorWindow *)> g_is_window_focused_fn;
+static std::vector<UmkaHostApi::StatusBarItem> g_status_bar_items;
 WeakRef<UmkaRunner> g_active_runner;
 
 void Umka_WorkspaceGetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
@@ -241,6 +245,71 @@ void Umka_WorkspaceFindFiles(UmkaStackSlot *params, UmkaStackSlot *result)
   for (size_t i = 0; i < files.size(); ++i) {
     array->data[i] = umkaMakeStr(umka, files[i].c_str());
   }
+}
+
+void Umka_WindowSetStatusBarItem(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *id = ParamStr(params, 0);
+  const char *text = ParamStr(params, 1);
+  bool ok = UmkaHostApi::SetStatusBarItem(id ? id : "", text ? text : "", "");
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_WindowSetStatusBarButton(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *id = ParamStr(params, 0);
+  const char *text = ParamStr(params, 1);
+  const char *cmd = ParamStr(params, 2);
+  bool ok = UmkaHostApi::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_WindowGetStatusBarItem(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  const char *id = ParamStr(params, 0);
+  std::string text = UmkaHostApi::GetStatusBarItem(id ? id : "");
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
+}
+
+void Umka_WindowRemoveStatusBarItem(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *id = ParamStr(params, 0);
+  bool ok = UmkaHostApi::RemoveStatusBarItem(id ? id : "");
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
+}
+
+void Umka_WindowGetWidth(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = UmkaHostApi::GetWindowWidth();
+}
+
+void Umka_WindowGetHeight(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = UmkaHostApi::GetWindowHeight();
+}
+
+void Umka_WindowIsFocused(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = UmkaHostApi::IsWindowFocused() ? 1 : 0;
+}
+
+void Umka_WindowShowActionPrompt(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  const char *title = ParamStr(params, 0);
+  const char *msg = ParamStr(params, 1);
+  typedef UmkaDynArray(const char *) StrArray;
+  StrArray *actions_array = (StrArray *)umkaGetParam(params, 2);
+  int count = actions_array ? umkaGetDynArrayLen(actions_array) : 0;
+  std::vector<std::string> actions;
+  if (actions_array && actions_array->data) {
+    for (int i = 0; i < count; ++i) {
+      if (actions_array->data[i]) actions.push_back(actions_array->data[i]);
+    }
+  }
+  const char *on_result = ParamStr(params, 3);
+  bool ok = UmkaHostApi::ShowActionPrompt(title ? title : "", msg ? msg : "", actions, on_result ? on_result : "");
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 bool ValidHandle(int h) { return h >= 0 && h < (int)g_widget_arena.size(); }
@@ -1136,6 +1205,28 @@ bool RegisterWorkspaceModule(UmkaRunner &runner)
   return ok;
 }
 
+bool RegisterWindowModule(UmkaRunner &runner)
+{
+  bool ok = runner.AddModule("window.um",
+    "fn setStatusBarItem*(id: str, text: str): bool\n"
+    "fn setStatusBarButton*(id: str, text: str, commandId: str): bool\n"
+    "fn getStatusBarItem*(id: str): str\n"
+    "fn removeStatusBarItem*(id: str): bool\n"
+    "fn getWidth*(): int\n"
+    "fn getHeight*(): int\n"
+    "fn isFocused*(): bool\n"
+    "fn showActionPrompt*(title: str, message: str, actions: []str, onResult: str): bool\n");
+  ok = runner.AddFunc("setStatusBarItem", &Umka_WindowSetStatusBarItem) && ok;
+  ok = runner.AddFunc("setStatusBarButton", &Umka_WindowSetStatusBarButton) && ok;
+  ok = runner.AddFunc("getStatusBarItem", &Umka_WindowGetStatusBarItem) && ok;
+  ok = runner.AddFunc("removeStatusBarItem", &Umka_WindowRemoveStatusBarItem) && ok;
+  ok = runner.AddFunc("getWidth", &Umka_WindowGetWidth) && ok;
+  ok = runner.AddFunc("getHeight", &Umka_WindowGetHeight) && ok;
+  ok = runner.AddFunc("isFocused", &Umka_WindowIsFocused) && ok;
+  ok = runner.AddFunc("showActionPrompt", &Umka_WindowShowActionPrompt) && ok;
+  return ok;
+}
+
 bool RegisterAllHostModules(UmkaRunner &runner)
 {
   return RegisterCommandsModule(runner) &&
@@ -1145,7 +1236,8 @@ bool RegisterAllHostModules(UmkaRunner &runner)
          RegisterGitModule(runner) &&
          RegisterStorageModule(runner) &&
          RegisterPanelModule(runner) &&
-         RegisterWorkspaceModule(runner);
+         RegisterWorkspaceModule(runner) &&
+         RegisterWindowModule(runner);
 }
 
 void SetActiveWindow(RedactorWindow *window,
@@ -1157,7 +1249,10 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<bool(RedactorWindow *, std::string, double)> set_zoom,
     std::function<std::string(RedactorWindow *)> get_project_root,
     std::function<std::vector<std::string>(RedactorWindow *)> get_open_files,
-    std::function<std::vector<std::string>(RedactorWindow *, std::string)> find_files)
+    std::function<std::vector<std::string>(RedactorWindow *, std::string)> find_files,
+    std::function<int(RedactorWindow *)> get_width,
+    std::function<int(RedactorWindow *)> get_height,
+    std::function<bool(RedactorWindow *)> is_focused)
 {
   g_widget_arena.clear();
   g_active_window = window;
@@ -1170,6 +1265,9 @@ void SetActiveWindow(RedactorWindow *window,
   g_get_workspace_root_fn = std::move(get_project_root);
   g_get_open_files_fn = std::move(get_open_files);
   g_find_files_fn = std::move(find_files);
+  g_get_window_width_fn = std::move(get_width);
+  g_get_window_height_fn = std::move(get_height);
+  g_is_window_focused_fn = std::move(is_focused);
 }
 
 void SetActiveRunner(WeakRef<UmkaRunner> runner)
@@ -1240,6 +1338,82 @@ std::vector<std::string> GetWorkspaceOpenFiles() {
 }
 std::vector<std::string> FindWorkspaceFiles(const std::string &pattern) {
   return (g_active_window && g_find_files_fn) ? g_find_files_fn(g_active_window, pattern) : std::vector<std::string>{};
+}
+
+bool SetStatusBarItem(const std::string &id, const std::string &text, const std::string &command_id) {
+  for (auto &item : g_status_bar_items) {
+    if (item.id == id) {
+      item.text = text;
+      item.command_id = command_id;
+      return true;
+    }
+  }
+  g_status_bar_items.push_back({id, text, command_id});
+  return true;
+}
+
+std::string GetStatusBarItem(const std::string &id) {
+  for (const auto &item : g_status_bar_items) {
+    if (item.id == id) return item.text;
+  }
+  return "";
+}
+
+bool RemoveStatusBarItem(const std::string &id) {
+  for (auto it = g_status_bar_items.begin(); it != g_status_bar_items.end(); ++it) {
+    if (it->id == id) {
+      g_status_bar_items.erase(it);
+      return true;
+    }
+  }
+  return false;
+}
+
+std::vector<StatusBarItem> GetStatusBarItems() {
+  return g_status_bar_items;
+}
+
+void ClearStatusBarItems() {
+  g_status_bar_items.clear();
+}
+
+int GetWindowWidth() {
+  return (g_active_window && g_get_window_width_fn) ? g_get_window_width_fn(g_active_window) : 0;
+}
+
+int GetWindowHeight() {
+  return (g_active_window && g_get_window_height_fn) ? g_get_window_height_fn(g_active_window) : 0;
+}
+
+bool IsWindowFocused() {
+  return (g_active_window && g_is_window_focused_fn) ? g_is_window_focused_fn(g_active_window) : false;
+}
+
+bool ShowActionPrompt(const std::string &title, const std::string &message, const std::vector<std::string> &actions, const std::string &on_result) {
+  if (!g_active_window || !g_show_modal_fn) return false;
+  DeclarativeWidget prompt = DeclarativeWidget::Modal(title.empty() ? "Action Required" : title);
+  prompt.style.background_color = 0x2a2e42FF;
+  prompt.style.border_color = 0x3b4261FF;
+  prompt.style.padding_x = 16.0f;
+  prompt.style.padding_y = 16.0f;
+
+  if (!message.empty()) {
+    prompt.children.push_back(DeclarativeWidget::Text(message));
+    prompt.children.push_back(DeclarativeWidget::Gap(0, 12));
+  }
+
+  std::vector<DeclarativeWidget> row_children;
+  for (const auto &act : actions) {
+    row_children.push_back(DeclarativeWidget::Button(act, act));
+    row_children.push_back(DeclarativeWidget::Gap(8, 0));
+  }
+  if (!row_children.empty()) {
+    row_children.pop_back();
+  }
+  prompt.children.push_back(DeclarativeWidget::Row(std::move(row_children)));
+
+  g_show_modal_fn(g_active_window, std::move(prompt), g_active_runner, on_result);
+  return true;
 }
 int PushWidget(DeclarativeWidget widget) {
   return ::PushWidget(std::move(widget));

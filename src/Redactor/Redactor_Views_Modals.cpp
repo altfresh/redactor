@@ -1445,7 +1445,10 @@ static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window,
             window.app->ext_host.set_zoom_fn,
             window.app->ext_host.get_project_root_fn,
             window.app->ext_host.get_open_files_fn,
-            window.app->ext_host.find_files_fn);
+            window.app->ext_host.find_files_fn,
+            window.app->ext_host.get_window_width_fn,
+            window.app->ext_host.get_window_height_fn,
+            window.app->ext_host.is_window_focused_fn);
         LuaHostApi::SetShowModalFn(window.app->ext_host.show_lua_plugin_modal);
       }
 

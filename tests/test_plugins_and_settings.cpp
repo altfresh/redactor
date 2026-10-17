@@ -2629,3 +2629,232 @@ fn run*() {
   assert(g_test_log[7] == "bar.um");
 }
 REGISTER_TEST(test_umka_workspace_module);
+
+void test_umka_window_status_bar()
+{
+  UmkaHostApi::ClearStatusBarItems();
+
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "window.um"
+  "report.um"
+)
+
+fn run*() {
+  report::reportBool(window::setStatusBarItem("item1", "Hello Status"))
+  report::reportStr(window::getStatusBarItem("item1"))
+  report::reportBool(window::setStatusBarButton("btn1", "Click Me", "test.cmd"))
+  report::reportStr(window::getStatusBarItem("btn1"))
+  report::reportBool(window::removeStatusBarItem("item1"))
+  report::reportStr(window::getStatusBarItem("item1"))
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterWindowModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+
+  assert(g_test_log.size() == 6);
+  assert(g_test_log[0] == "true");
+  assert(g_test_log[1] == "Hello Status");
+  assert(g_test_log[2] == "true");
+  assert(g_test_log[3] == "Click Me");
+  assert(g_test_log[4] == "true");
+  assert(g_test_log[5] == "");
+
+  auto items = UmkaHostApi::GetStatusBarItems();
+  assert(items.size() == 1);
+  assert(items[0].id == "btn1");
+  assert(items[0].text == "Click Me");
+  assert(items[0].command_id == "test.cmd");
+
+  UmkaHostApi::ClearStatusBarItems();
+}
+REGISTER_TEST(test_umka_window_status_bar);
+
+void test_umka_window_metrics_and_prompt()
+{
+  UmkaRunner runner;
+  std::string script = R"(
+import (
+  "window.um"
+  "report.um"
+)
+
+var lastResult: str
+
+fn onPromptResult*(action: str, label: str) {
+  lastResult = action
+}
+
+fn run*() {
+  report::reportInt(window::getWidth())
+  report::reportInt(window::getHeight())
+  report::reportBool(window::isFocused())
+  actions := [2]str{"Yes", "No"}
+  report::reportBool(window::showActionPrompt("Confirm Action", "Do you want to continue?", actions, "onPromptResult"))
+}
+
+fn checkResult*() {
+  report::reportStr(lastResult)
+}
+)";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterWindowModule(runner));
+  assert(RegisterTestReportModule(runner));
+  assert(runner.Compile());
+
+  bool shown = false;
+  DeclarativeWidget captured_widget;
+  std::string captured_on_result;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win,
+    [&](RedactorWindow *, DeclarativeWidget w, WeakRef<UmkaRunner>, std::string on_result) {
+      shown = true;
+      captured_widget = std::move(w);
+      captured_on_result = std::move(on_result);
+    },
+    {}, {}, {},
+    nullptr, nullptr, nullptr, nullptr, nullptr,
+    [](RedactorWindow *) -> int { return 1280; },
+    [](RedactorWindow *) -> int { return 720; },
+    [](RedactorWindow *) -> bool { return true; });
+
+  g_test_log.clear();
+  assert(runner.CallEntry("run"));
+
+  assert(g_test_log.size() == 4);
+  assert(g_test_log[0] == "1280");
+  assert(g_test_log[1] == "720");
+  assert(g_test_log[2] == "true");
+  assert(g_test_log[3] == "true");
+
+  assert(shown);
+  assert(captured_on_result == "onPromptResult");
+  assert(captured_widget.kind == WidgetKind::MODAL);
+  assert(captured_widget.id == "Confirm Action");
+  assert(captured_widget.children.size() >= 2);
+  assert(captured_widget.children[0].kind == WidgetKind::TEXT);
+  assert(captured_widget.children[0].text == "Do you want to continue?");
+  assert(captured_widget.children.back().kind == WidgetKind::ROW);
+  const auto &btn_row = captured_widget.children.back();
+  assert(!btn_row.children.empty());
+  assert(btn_row.children[0].kind == WidgetKind::BUTTON);
+  assert(btn_row.children[0].id == "Yes");
+
+  // Simulate user clicking "Yes"
+  assert(runner.CallEntryWithStrArgs(captured_on_result, {"Yes", "Yes"}));
+  g_test_log.clear();
+  assert(runner.CallEntry("checkResult"));
+  assert(g_test_log.size() == 1);
+  assert(g_test_log[0] == "Yes");
+
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_umka_window_metrics_and_prompt);
+
+void test_lua_window_status_bar()
+{
+  UmkaHostApi::ClearStatusBarItems();
+
+  auto runner = RefCnt<LuaRunner>::Make();
+  assert(runner->Init("main.lua"));
+  assert(runner->RegisterHostModules());
+
+  std::string script = R"(
+    local window = require("redactor.window")
+    assert(window.setStatusBarItem("lua_item", "Lua Status"))
+    assert(window.getStatusBarItem("lua_item") == "Lua Status")
+    assert(window.setStatusBarButton("lua_btn", "Run Task", "task.run"))
+    assert(window.getStatusBarItem("lua_btn") == "Run Task")
+    assert(window.removeStatusBarItem("lua_item"))
+    assert(window.getStatusBarItem("lua_item") == "")
+    return true
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+
+  auto items = UmkaHostApi::GetStatusBarItems();
+  assert(items.size() == 1);
+  assert(items[0].id == "lua_btn");
+  assert(items[0].text == "Run Task");
+  assert(items[0].command_id == "task.run");
+
+  UmkaHostApi::ClearStatusBarItems();
+}
+REGISTER_TEST(test_lua_window_status_bar);
+
+void test_lua_window_metrics_and_prompt()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  assert(runner->Init("main.lua"));
+  assert(runner->RegisterHostModules());
+
+  bool shown = false;
+  DeclarativeWidget captured_widget;
+  std::string captured_on_result;
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetActiveWindow(fake_win,
+    {}, {}, {}, {},
+    nullptr, nullptr, nullptr, nullptr, nullptr,
+    [](RedactorWindow *) -> int { return 1920; },
+    [](RedactorWindow *) -> int { return 1080; },
+    [](RedactorWindow *) -> bool { return true; });
+  LuaHostApi::SetActiveRunner(runner);
+  LuaHostApi::SetShowModalFn([&](RedactorWindow *, DeclarativeWidget w, WeakRef<LuaRunner>, std::string on_result) {
+    shown = true;
+    captured_widget = std::move(w);
+    captured_on_result = std::move(on_result);
+  });
+
+  std::string script = R"(
+    local window = require("redactor.window")
+    prompt_result = nil
+
+    function runPrompt()
+      assert(window.getWidth() == 1920)
+      assert(window.getHeight() == 1080)
+      assert(window.isFocused() == true)
+
+      return window.showActionPrompt("Save File", "Save unsaved changes?", {"Save", "Don't Save", "Cancel"}, function(action, label)
+        prompt_result = action
+      end)
+    end
+  )";
+
+  assert(runner->LoadScript("main.lua", script));
+  assert(runner->CallEntry("runPrompt"));
+
+  assert(shown);
+  assert(!captured_on_result.empty());
+  assert(captured_widget.kind == WidgetKind::MODAL);
+  assert(captured_widget.id == "Save File");
+  assert(captured_widget.children.size() >= 2);
+  assert(captured_widget.children[0].kind == WidgetKind::TEXT);
+  assert(captured_widget.children[0].text == "Save unsaved changes?");
+  assert(captured_widget.children.back().kind == WidgetKind::ROW);
+  const auto &btn_row = captured_widget.children.back();
+  assert(btn_row.children.size() >= 3);
+  assert(btn_row.children[0].id == "Save");
+
+  // Simulate user clicking "Save"
+  assert(runner->CallEntryWithStrArgs(captured_on_result, {"Save", "Save"}));
+
+  // Verify prompt_result is "Save"
+  std::string verify_script = "assert(prompt_result == 'Save')";
+  assert(runner->LoadScript("verify.lua", verify_script));
+
+  LuaHostApi::SetActiveRunner({});
+  LuaHostApi::SetShowModalFn({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_window_metrics_and_prompt);
+

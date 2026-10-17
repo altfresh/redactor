@@ -512,6 +512,59 @@ fn findFiles*(pattern: str): []str
 
 ---
 
+## 5f. Host API: `window.um`
+
+Registers custom status bar items, inspects window dimensions and focus state, and presents action prompts:
+
+```umka
+import "window.um"
+
+fn setStatusBarItem*(id: str, text: str): bool
+fn setStatusBarButton*(id: str, text: str, commandId: str): bool
+fn getStatusBarItem*(id: str): str
+fn removeStatusBarItem*(id: str): bool
+fn getWidth*(): int
+fn getHeight*(): int
+fn isFocused*(): bool
+fn showActionPrompt*(title: str, message: str, actions: []str, onResult: str): bool
+```
+
+| Function | Description |
+| :--- | :--- |
+| `window::setStatusBarItem(id, text)` | Registers or updates a text status bar item. |
+| `window::setStatusBarButton(id, text, commandId)` | Registers or updates a clickable status bar item that executes `commandId` when clicked. |
+| `window::getStatusBarItem(id)` | Retrieves the current text of status bar item `id`, or `""` if not found. |
+| `window::removeStatusBarItem(id)` | Removes the status bar item `id`. Returns `true` if found and removed. |
+| `window::getWidth()` | Returns the active window width in pixels (`0` if no active window). |
+| `window::getHeight()` | Returns the active window height in pixels (`0` if no active window). |
+| `window::isFocused()` | Returns `true` if the active window currently has keyboard focus. |
+| `window::showActionPrompt(title, message, actions, onResult)` | Displays a modal dialog with `title`, `message`, and action buttons. Clicking an action button dismisses the modal and invokes the plugin's exported `fn onResult*(action: str, label: str)` with the selected button's name. |
+
+### Example
+
+```umka
+import (
+  "commands.um"
+  "window.um"
+)
+
+fn onPromptResult*(action: str, label: str) {
+  if action == "Proceed" {
+    commands::notifyInfo("Action", "User chose Proceed")
+  }
+}
+
+fn showPrompt*() {
+  window::setStatusBarItem("plugin_status", "Active")
+  window::setStatusBarButton("plugin_btn", "Run", "myplugin.run")
+
+  actions := [2]str{"Proceed", "Cancel"}
+  window::showActionPrompt("Confirm", "Do you want to proceed?", actions, "onPromptResult")
+}
+```
+
+---
+
 ## 6. Complete Example: Word Count Plugin
 
 `extensions/word-count/plugin.toml`:

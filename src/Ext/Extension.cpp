@@ -148,7 +148,10 @@ static void WireActiveWindow(ExtHost &host, RedactorWindow *w)
       host.set_zoom_fn,
       host.get_project_root_fn,
       host.get_open_files_fn,
-      host.find_files_fn);
+      host.find_files_fn,
+      host.get_window_width_fn,
+      host.get_window_height_fn,
+      host.is_window_focused_fn);
 }
 
 void ExtHost::LoadDirectory(std::string_view path)

@@ -1871,4 +1871,152 @@ bool RegisterWorkspaceModule(LuaRunner &runner)
   return true;
 }
 
+// ==================== window module ====================
+
+static int Lua_WindowSetStatusBarItem(lua_State *L)
+{
+  const char *id = luaL_checkstring(L, 1);
+  const char *text = luaL_checkstring(L, 2);
+  const char *cmd = luaL_optstring(L, 3, "");
+  bool ok = UmkaHostApi::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_WindowSetStatusBarButton(lua_State *L)
+{
+  const char *id = luaL_checkstring(L, 1);
+  const char *text = luaL_checkstring(L, 2);
+  const char *cmd = luaL_optstring(L, 3, "");
+  bool ok = UmkaHostApi::SetStatusBarItem(id ? id : "", text ? text : "", cmd ? cmd : "");
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_WindowGetStatusBarItem(lua_State *L)
+{
+  const char *id = luaL_checkstring(L, 1);
+  std::string text = UmkaHostApi::GetStatusBarItem(id ? id : "");
+  lua_pushlstring(L, text.data(), text.size());
+  return 1;
+}
+
+static int Lua_WindowRemoveStatusBarItem(lua_State *L)
+{
+  const char *id = luaL_checkstring(L, 1);
+  bool ok = UmkaHostApi::RemoveStatusBarItem(id ? id : "");
+  lua_pushboolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+static int Lua_WindowGetWidth(lua_State *L)
+{
+  lua_pushinteger(L, UmkaHostApi::GetWindowWidth());
+  return 1;
+}
+
+static int Lua_WindowGetHeight(lua_State *L)
+{
+  lua_pushinteger(L, UmkaHostApi::GetWindowHeight());
+  return 1;
+}
+
+static int Lua_WindowIsFocused(lua_State *L)
+{
+  lua_pushboolean(L, UmkaHostApi::IsWindowFocused() ? 1 : 0);
+  return 1;
+}
+
+static int Lua_WindowShowActionPrompt(lua_State *L)
+{
+  const char *title = luaL_optstring(L, 1, "Action Required");
+  const char *message = luaL_optstring(L, 2, "");
+
+  std::vector<std::string> actions;
+  if (lua_istable(L, 3)) {
+    int n = (int)lua_rawlen(L, 3);
+    for (int i = 1; i <= n; ++i) {
+      lua_rawgeti(L, 3, i);
+      const char *s = lua_tostring(L, -1);
+      if (s) actions.push_back(s);
+      lua_pop(L, 1);
+    }
+  }
+
+  static uint64_t g_lua_action_prompt_cb_counter = 0;
+  std::string on_result;
+  if (lua_isfunction(L, 4)) {
+    on_result = "_redactor_action_prompt_cb_" + std::to_string(++g_lua_action_prompt_cb_counter);
+    lua_pushvalue(L, 4);
+    lua_setglobal(L, on_result.c_str());
+  } else if (lua_isstring(L, 4)) {
+    on_result = lua_tostring(L, 4);
+  }
+
+  RedactorWindow *win = UmkaHostApi::GetActiveWindow();
+  if (!win || !g_show_lua_modal_fn) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+
+  DeclarativeWidget prompt = DeclarativeWidget::Modal(title ? title : "Action Required");
+  prompt.style.background_color = 0x2a2e42FF;
+  prompt.style.border_color = 0x3b4261FF;
+  prompt.style.padding_x = 16.0f;
+  prompt.style.padding_y = 16.0f;
+
+  if (message && *message) {
+    prompt.children.push_back(DeclarativeWidget::Text(message));
+    prompt.children.push_back(DeclarativeWidget::Gap(0, 12));
+  }
+
+  std::vector<DeclarativeWidget> row_children;
+  for (const auto &act : actions) {
+    row_children.push_back(DeclarativeWidget::Button(act, act));
+    row_children.push_back(DeclarativeWidget::Gap(8, 0));
+  }
+  if (!row_children.empty()) {
+    row_children.pop_back();
+  }
+  prompt.children.push_back(DeclarativeWidget::Row(std::move(row_children)));
+
+  WeakRef<LuaRunner> runner_ref = g_active_lua_runner;
+  if (!runner_ref.Lock()) {
+    RefCnt<LuaRunner> cur = GetCurrentRunner(L);
+    if (cur) runner_ref = cur->self_ref;
+  }
+
+  g_show_lua_modal_fn(win, std::move(prompt), runner_ref, on_result);
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+static const luaL_Reg window_funcs[] = {
+  {"setStatusBarItem", Lua_WindowSetStatusBarItem},
+  {"setStatusBarButton", Lua_WindowSetStatusBarButton},
+  {"getStatusBarItem", Lua_WindowGetStatusBarItem},
+  {"removeStatusBarItem", Lua_WindowRemoveStatusBarItem},
+  {"getWidth", Lua_WindowGetWidth},
+  {"getHeight", Lua_WindowGetHeight},
+  {"isFocused", Lua_WindowIsFocused},
+  {"showActionPrompt", Lua_WindowShowActionPrompt},
+  {nullptr, nullptr}
+};
+
+static int luaopen_window(lua_State *L)
+{
+  luaL_newlib(L, window_funcs);
+  return 1;
+}
+
+bool RegisterWindowModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  luaL_requiref(runner.L, "redactor.window", luaopen_window, 1);
+  lua_pop(runner.L, 1);
+  luaL_requiref(runner.L, "window", luaopen_window, 1);
+  lua_pop(runner.L, 1);
+  return true;
+}
+
 } // namespace LuaHostApi

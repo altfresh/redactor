@@ -100,6 +100,9 @@ struct ExtHost
   std::function<std::string(RedactorWindow*)> get_project_root_fn;
   std::function<std::vector<std::string>(RedactorWindow*)> get_open_files_fn;
   std::function<std::vector<std::string>(RedactorWindow*, std::string)> find_files_fn;
+  std::function<int(RedactorWindow*)> get_window_width_fn;
+  std::function<int(RedactorWindow*)> get_window_height_fn;
+  std::function<bool(RedactorWindow*)> is_window_focused_fn;
 
   ExtHost();
   void Destroy();

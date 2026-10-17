@@ -208,6 +208,22 @@ RedactorApp::RedactorApp(std::span<char*> args)
     }
     return results;
   };
+  this->ext_host.get_window_width_fn = [](RedactorWindow *w) -> int {
+    if (!w || !w->sdl_window) return 0;
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(w->sdl_window, &ww, &wh);
+    return ww;
+  };
+  this->ext_host.get_window_height_fn = [](RedactorWindow *w) -> int {
+    if (!w || !w->sdl_window) return 0;
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(w->sdl_window, &ww, &wh);
+    return wh;
+  };
+  this->ext_host.is_window_focused_fn = [](RedactorWindow *w) -> bool {
+    if (!w || !w->sdl_window) return false;
+    return SDL_GetKeyboardFocus() == w->sdl_window;
+  };
   UmkaHostApi::SetOpenDiffFn([](RedactorWindow *w, std::string title, std::string patch) {
     if (w) OpenDiffFromText(*w, patch, title);
   });

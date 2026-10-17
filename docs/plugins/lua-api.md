@@ -57,6 +57,7 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 - `require("redactor.commands")` (or `require("commands")`)
 - `require("redactor.editor")` (or `require("editor")`)
 - `require("redactor.workspace")` (or `require("workspace")`)
+- `require("redactor.window")` (or `require("window")`)
 - `require("redactor.ui")` (or `require("ui")`)
 - `require("redactor.panel")` (or `require("panel")`)
 - `require("redactor.git")` (or `require("git")`)
@@ -427,3 +428,45 @@ local workspace = require("redactor.workspace")
 | `workspace.getActiveFile() -> string` | Absolute path of the currently active file in the editor (`""` if untitled or no editor). |
 | `workspace.getOpenFiles() -> table` | 1-indexed list of file paths currently open in editor tabs. |
 | `workspace.findFiles(pattern?) -> table` | 1-indexed list of relative paths matching `pattern` (substring match, capped at 500 entries). Pass `""` or omit `pattern` to list all workspace files. Ignored directories (`.git`, `node_modules`, `build`, `target`, `.cache`) are skipped. |
+
+---
+
+## 8. `redactor.window` API
+
+Manages custom status bar items, window dimensions/focus state, and modal action prompts:
+
+```lua
+local window = require("redactor.window")
+```
+
+| Function | Description |
+| :--- | :--- |
+| `window.setStatusBarItem(id, text, commandId?) -> boolean` | Registers or updates a status bar item. If `commandId` is provided, clicking the item executes the specified command. |
+| `window.setStatusBarButton(id, text, commandId) -> boolean` | Convenience alias for `setStatusBarItem` with a command trigger. |
+| `window.getStatusBarItem(id) -> string` | Retrieves the text of the status bar item, or `""` if not found. |
+| `window.removeStatusBarItem(id) -> boolean` | Removes the status bar item with the given `id`. Returns `true` if found and removed. |
+| `window.getWidth() -> integer` | Returns the width of the active window in pixels (`0` if no active window). |
+| `window.getHeight() -> integer` | Returns the height of the active window in pixels (`0` if no active window). |
+| `window.isFocused() -> boolean` | Returns `true` if the active window currently has keyboard focus. |
+| `window.showActionPrompt(title, message, actions, callback) -> boolean` | Displays a modal action prompt with `title`, `message`, and a row of action buttons (`actions` table). When an action button is clicked, `callback(action, label)` is called and the modal dismisses. |
+
+### Example
+
+```lua
+local window = require("redactor.window")
+local commands = require("redactor.commands")
+
+-- Add a status bar item
+window.setStatusBarItem("sync_status", "⚡ Synced")
+
+-- Add a clickable status bar button
+window.setStatusBarButton("build_btn", "🔨 Build", "project.build")
+
+-- Show an action prompt
+window.showActionPrompt("Confirm Build", "Run build for active workspace?", {"Build", "Cancel"}, function(action)
+  if action == "Build" then
+    commands.notifyInfo("Build", "Starting build...")
+  end
+end)
+```
+
