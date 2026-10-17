@@ -484,6 +484,10 @@ RedactorApp::~RedactorApp()
 
   // Clean up LSP service (safe — no editors reference it anymore)
   this->lsp_service = Box<LspService>();
+  // And the debugger's adapter, before SDL_Quit: its process and I/O thread
+  // are SDL objects, and once SDL_Quit has invalidated them, waiting for and
+  // freeing them silently does nothing (they leaked).
+  this->dap.StopDebugging();
 
   // Quit SDL subsystems
   TTF_Quit();
