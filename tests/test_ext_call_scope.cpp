@@ -101,11 +101,17 @@ void test_ext_panel_closure_sees_editor()
   w.plugin_panel = "scope-probe/probe";
   assert(t.FramesUntil([&] { return t.app->ext_host.panels["scope-probe/probe"].has_root; }));
 
-  // The button is somewhere down the panel: click down its column until it reports.
-  for (float y = 20; y < 700 && UmkaHostApi::GetStatusBarItem("probe_seen").empty(); y += 6) {
-    t.Click(120, y);
+  // The button is somewhere down the panel: click down it until it reports.
+  // Only inside the panel: a click on the title bar can open a menu, and the
+  // next one pick something from it.
+  Editor *editor = t.ActiveEditor();
+  SDL_FRect panel = w.layout.sidebar_panel_rect;
+  assert(panel.w > 0 && panel.h > 0);
+  for (float y = panel.y + 2; y < panel.y + panel.h && UmkaHostApi::GetStatusBarItem("probe_seen").empty(); y += 6) {
+    t.Click(panel.x + 30, y);
   }
   printf("probe_seen = %s\n", UmkaHostApi::GetStatusBarItem("probe_seen").c_str());
+  assert(t.ActiveEditor() == editor);
   assert(UmkaHostApi::GetStatusBarItem("probe_seen") == "[hello\n]");
 }
 REGISTER_TEST(test_ext_panel_closure_sees_editor);
