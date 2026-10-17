@@ -13,8 +13,8 @@
 #include <filesystem>
 #include <string>
 #include "Basics/Clipboard.hpp"
-#include "Ext/UmkaHostApi.hpp"
-#include "Ext/LuaHostApi.hpp"
+#include "Ext/Extension.hpp"
+#include <optional>
 
 void PutCompletions(RedactorWindow &window, UiBuilder &ui)
 {
@@ -1400,57 +1400,10 @@ static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window,
   if (w.kind == WidgetKind::BUTTON) {
     auto original_on_click = std::move(w.on_click);
     w.on_click = [&window, original_on_click = std::move(original_on_click)](const std::string &id, const std::string &label) {
-      if (window.app) {
-        Editor *ed = window.GetEditor();
-        if (ed) {
-          UmkaHostApi::SetActiveEditor(&ed->buffer,
-              [ed] { return ed->cursor_a; },
-              [ed] { return ed->cursor_b; },
-              [ed](std::vector<UmkaHostApi::BufferEdit> edits) {
-                std::vector<LspTextEdit> lsp_edits;
-                lsp_edits.reserve(edits.size());
-                for (auto &e : edits) {
-                  lsp_edits.push_back({e.from.line, e.from.column, e.to.line, e.to.column, e.new_text});
-                }
-                ed->ApplyTextEdits(std::move(lsp_edits));
-              },
-              [ed] { return ed->file_target.filename; },
-              [ed] {
-                if (!ed || ed->file_target.filename.empty()) return std::string("");
-                std::string ext = std::filesystem::path(ed->file_target.filename).extension().string();
-                if (ext.empty()) return std::string("");
-                for (const auto &info : TreeSitter::Languages()) {
-                  for (std::string_view e : info.extensions) {
-                    if (ext == e) return std::string(info.name);
-                  }
-                }
-                if (ext == ".lua") return std::string("lua");
-                if (ext == ".um") return std::string("umka");
-                if (ext.size() > 1 && ext[0] == '.') return ext.substr(1);
-                return ext;
-              },
-              [ed] { return ed->is_dirty; },
-              [ed] { return ed->Save(); },
-              [ed](BufferCurs a, BufferCurs b) {
-                ed->cursor_b = a;
-                ed->cursor_a = b;
-              });
-        }
-        UmkaHostApi::SetActiveWindow(&window,
-            window.app->ext_host.show_plugin_modal,
-            window.app->ext_host.close_plugin_modal,
-            window.app->ext_host.open_file_fn,
-            window.app->ext_host.new_buffer_fn,
-            window.app->ext_host.get_zoom_fn,
-            window.app->ext_host.set_zoom_fn,
-            window.app->ext_host.get_project_root_fn,
-            window.app->ext_host.get_open_files_fn,
-            window.app->ext_host.find_files_fn,
-            window.app->ext_host.get_window_width_fn,
-            window.app->ext_host.get_window_height_fn,
-            window.app->ext_host.is_window_focused_fn);
-        LuaHostApi::SetShowModalFn(window.app->ext_host.show_lua_plugin_modal);
-      }
+      // The click runs plugin code (its own closure, then the modal's result
+      // handler) with this window and its editor bound, as a command would.
+      std::optional<ExtHost::CallScope> scope;
+      if (window.app) scope.emplace(window.app->ext_host, &window);
 
       if (original_on_click) {
         original_on_click(id, label);
@@ -1462,12 +1415,6 @@ static void WirePluginModalButtons(DeclarativeWidget &w, RedactorWindow &window,
         dispatch(id, label);
       } else if (!original_on_click) {
         window.plugin_modal.open = false;
-      }
-
-      if (window.app) {
-        UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
-        UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-        LuaHostApi::SetShowModalFn({});
       }
     };
   }

@@ -1,0 +1,87 @@
+// ExtHost::CallScope: what a plugin's host functions see during one call, on
+// a real app's windows (see test_app.hpp).
+#include "test_app.hpp"
+#include "Ext/Extension.hpp"
+#include "Ext/LuaHostApi.hpp"
+#include "Ext/UmkaHostApi.hpp"
+
+// A call made from inside another (a modal's result handled while a command
+// still runs) gets its own window and editor, and the outer call finds its
+// own, and the widgets it built, as they were.
+void test_ext_call_scope_nests()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *editor = t.ActiveEditor();
+  RedactorWindow *first = &t.Window(0);
+  RedactorWindow *second = t.app->CreateWindow("second", 800, 600);
+  t.Frames(2);
+  ExtHost &host = t.app->ext_host;
+
+  assert(UmkaHostApi::GetActiveWindow() == nullptr);
+  {
+    ExtHost::CallScope outer(host, first);
+    assert(UmkaHostApi::GetActiveWindow() == first);
+    assert(UmkaHostApi::GetActiveBuffer() == &editor->buffer);
+    DeclarativeWidget label;
+    label.kind = WidgetKind::TEXT;
+    label.text = "built by the outer call";
+    int handle = UmkaHostApi::PushWidget(label);
+    assert(UmkaHostApi::ValidHandle(handle));
+
+    {
+      ExtHost::CallScope inner(host, second);
+      assert(UmkaHostApi::GetActiveWindow() == second);
+      assert(UmkaHostApi::GetActiveBuffer() != &editor->buffer);
+      assert(!UmkaHostApi::ValidHandle(handle));  // the inner call's widgets are its own
+    }
+
+    assert(UmkaHostApi::GetActiveWindow() == first);
+    assert(UmkaHostApi::GetActiveBuffer() == &editor->buffer);
+    assert(UmkaHostApi::ValidHandle(handle));
+    assert(UmkaHostApi::GetWidget(handle)->text == "built by the outer call");
+  }
+  // Nothing outlives the outermost call.
+  assert(UmkaHostApi::GetActiveWindow() == nullptr);
+  assert(UmkaHostApi::GetActiveBuffer() == nullptr);
+  assert(!LuaHostApi::GetActiveRunner().Lock());
+}
+REGISTER_TEST(test_ext_call_scope_nests);
+
+// A Lua panel button's own closure runs while the panel is drawn, not from a
+// plugin call: it too sees the window's editor (and can show a modal there).
+void test_ext_panel_closure_sees_editor()
+{
+  TestApp t({{"notes.txt", "hello\n"},
+             {"plugins/scope-probe/plugin.toml",
+              "[plugin]\nname = \"scope-probe\"\nversion = \"1.0.0\"\nmain = \"main.lua\"\n\n"
+              "[[panels]]\nid = \"probe\"\ntitle = \"Probe\"\nrender = \"renderProbe\"\n"},
+             {"plugins/scope-probe/main.lua",
+              "local ui = require(\"redactor.ui\")\n"
+              "local panel = require(\"redactor.panel\")\n"
+              "local editor = require(\"redactor.editor\")\n"
+              "local window = require(\"redactor.window\")\n"
+              "function renderProbe(panelId)\n"
+              "  panel.setRoot({ ui.button(\"Probe the editor\", function()\n"
+              "    window.setStatusBarItem(\"probe_seen\", \"[\" .. editor.getText() .. \"]\")\n"
+              "  end) })\n"
+              "end\n"}},
+            "notes.txt");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  t.app->ext_host.LoadDirectoryWithRegistry((t.workspace / "plugins").string(), &t.app->commands);
+
+  RedactorWindow &w = t.Window();
+  w.layout.show_sidebar = true;
+  w.layout.show_sidebar_panel = true;
+  w.sidebar_view = SidebarViewKind::PLUGIN_PANEL;
+  w.plugin_panel = "scope-probe/probe";
+  assert(t.FramesUntil([&] { return t.app->ext_host.panels["scope-probe/probe"].has_root; }));
+
+  // The button is somewhere down the panel: click down its column until it reports.
+  for (float y = 20; y < 700 && UmkaHostApi::GetStatusBarItem("probe_seen").empty(); y += 6) {
+    t.Click(120, y);
+  }
+  printf("probe_seen = %s\n", UmkaHostApi::GetStatusBarItem("probe_seen").c_str());
+  assert(UmkaHostApi::GetStatusBarItem("probe_seen") == "[hello\n]");
+}
+REGISTER_TEST(test_ext_panel_closure_sees_editor);

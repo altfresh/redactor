@@ -13,6 +13,7 @@
 #include "GitHost.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "LuaRunner.hpp"
+#include "LuaHostApi.hpp"
 #include "UmkaHostApi.hpp"
 
 struct UmkaRunner;
@@ -145,6 +146,25 @@ struct ExtHost
   // hooks and runner), and clears it after. Used by the delivery of plugin answers.
   void CallUmkaOnWindow(RedactorWindow *window, const RefCnt<UmkaRunner> &runner, const std::function<void()> &call);
   void CallLuaOnWindow(RedactorWindow *window, const RefCnt<LuaRunner> &runner, const std::function<void()> &call);
+
+  // Binds what the host functions see for one call into a plugin: `window`,
+  // its active editor and this host's hooks there (nothing for a null
+  // window), with no runner and no widgets yet. Whatever was bound before
+  // comes back when the scope ends, so a call made from inside another (a
+  // modal's result handled while a command still runs) leaves the outer
+  // call's window, editor, runner and widget handles as they were.
+  class CallScope
+  {
+  public:
+    CallScope(ExtHost &host, RedactorWindow *window);
+    ~CallScope();
+    CallScope(const CallScope &) = delete;
+    CallScope &operator=(const CallScope &) = delete;
+
+  private:
+    UmkaHostApi::CallState umka;
+    LuaHostApi::CallState lua;
+  };
 
   // Plugin sidebar panels, keyed "<plugin>/<panel id>". A panel is re-rendered
   // when it has never been rendered, when its plugin was reloaded, and after

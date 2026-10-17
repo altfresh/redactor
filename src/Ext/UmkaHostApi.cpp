@@ -11,6 +11,9 @@
 
 namespace {
 
+// What the host functions work on during a call (see UmkaHostApi::CallState).
+UmkaHostApi::CallState g_call;
+
 const char *ParamStr(UmkaStackSlot *params, int index)
 {
   const char *s = (const char *)umkaGetParam(params, index)->ptrVal;
@@ -41,36 +44,27 @@ void Umka_NotifyError(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 }
 
 // Set by UmkaHostApi::SetActiveEditor, read/called by the editor.*
-// trampolines below. g_active_buffer == nullptr means no editor was
+// trampolines below. g_call.active_buffer == nullptr means no editor was
 // active — every editor.* function degrades to an empty/zero/no-op
 // result in that case rather than crashing, since a plugin command can
 // run with no editor focused (or outside a window context, as in tests).
-Buffer *g_active_buffer = nullptr;
-std::function<BufferCurs()> g_get_cursor_a;
-std::function<BufferCurs()> g_get_cursor_b;
-std::function<void(std::vector<UmkaHostApi::BufferEdit>)> g_apply_edits;
-std::function<std::string()> g_get_file_path;
-std::function<std::string()> g_get_language;
-std::function<bool()> g_is_dirty;
-std::function<bool()> g_save_editor;
-std::function<void(BufferCurs, BufferCurs)> g_set_selection;
 
 // Read fresh each time rather than once per command, so a script that
 // mutates the buffer and then reads the cursor sees the post-edit
 // position (apply_edits moves the real cursor as a side effect).
-BufferCurs CursorA() { return g_get_cursor_a ? g_get_cursor_a() : BufferCurs{}; }
-BufferCurs CursorB() { return g_get_cursor_b ? g_get_cursor_b() : BufferCurs{}; }
+BufferCurs CursorA() { return g_call.get_cursor_a ? g_call.get_cursor_a() : BufferCurs{}; }
+BufferCurs CursorB() { return g_call.get_cursor_b ? g_call.get_cursor_b() : BufferCurs{}; }
 
 void Umka_GetText(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  std::string text = g_active_buffer ? g_active_buffer->GetRange(g_active_buffer->GetWholeRange()) : "";
+  std::string text = g_call.active_buffer ? g_call.active_buffer->GetRange(g_call.active_buffer->GetWholeRange()) : "";
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
 }
 
 void Umka_GetLineCount(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  int count = g_active_buffer ? (int)g_active_buffer->lines.size() : 0;
+  int count = g_call.active_buffer ? (int)g_call.active_buffer->lines.size() : 0;
   umkaGetResult(params, result)->intVal = count;
 }
 
@@ -79,24 +73,24 @@ void Umka_GetLine(UmkaStackSlot *params, UmkaStackSlot *result)
   Umka *umka = umkaGetInstance(result);
   int line = (int)umkaGetParam(params, 0)->intVal;
   std::string text;
-  if (g_active_buffer && line >= 0 && line < (int)g_active_buffer->lines.size())
-    text = g_active_buffer->lines[line].data;
+  if (g_call.active_buffer && line >= 0 && line < (int)g_call.active_buffer->lines.size())
+    text = g_call.active_buffer->lines[line].data;
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
 }
 
 void Umka_GetCursorLine(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  umkaGetResult(params, result)->intVal = g_active_buffer ? CursorA().line : 0;
+  umkaGetResult(params, result)->intVal = g_call.active_buffer ? CursorA().line : 0;
 }
 
 void Umka_GetCursorCol(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  umkaGetResult(params, result)->intVal = g_active_buffer ? CursorA().column : 0;
+  umkaGetResult(params, result)->intVal = g_call.active_buffer ? CursorA().column : 0;
 }
 
 void Umka_HasSelection(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  bool has = g_active_buffer && !Buffer::CursorsEqual(CursorA(), CursorB());
+  bool has = g_call.active_buffer && !Buffer::CursorsEqual(CursorA(), CursorB());
   umkaGetResult(params, result)->intVal = has ? 1 : 0;
 }
 
@@ -105,29 +99,29 @@ void Umka_GetSelectionText(UmkaStackSlot *params, UmkaStackSlot *result)
   Umka *umka = umkaGetInstance(result);
   std::string text;
   BufferCurs a = CursorA(), b = CursorB();
-  if (g_active_buffer && !Buffer::CursorsEqual(a, b)) {
-    text = g_active_buffer->GetRange({std::min(a, b), std::max(a, b)});
+  if (g_call.active_buffer && !Buffer::CursorsEqual(a, b)) {
+    text = g_call.active_buffer->GetRange({std::min(a, b), std::max(a, b)});
   }
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
 }
 
 void Umka_InsertText(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  bool ok = g_active_buffer && g_apply_edits;
+  bool ok = g_call.active_buffer && g_call.apply_edits;
   if (ok) {
     BufferCurs at{(int)umkaGetParam(params, 0)->intVal, (int)umkaGetParam(params, 1)->intVal};
-    g_apply_edits({UmkaHostApi::BufferEdit{at, at, ParamStr(params, 2)}});
+    g_call.apply_edits({UmkaHostApi::BufferEdit{at, at, ParamStr(params, 2)}});
   }
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 void Umka_Remove(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  bool ok = g_active_buffer && g_apply_edits;
+  bool ok = g_call.active_buffer && g_call.apply_edits;
   if (ok) {
     BufferCurs from{(int)umkaGetParam(params, 0)->intVal, (int)umkaGetParam(params, 1)->intVal};
     BufferCurs to{(int)umkaGetParam(params, 2)->intVal, (int)umkaGetParam(params, 3)->intVal};
-    g_apply_edits({UmkaHostApi::BufferEdit{from, to, ""}});
+    g_call.apply_edits({UmkaHostApi::BufferEdit{from, to, ""}});
   }
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -135,9 +129,9 @@ void Umka_Remove(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_ReplaceSelection(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   BufferCurs a = CursorA(), b = CursorB();
-  bool ok = g_active_buffer && g_apply_edits && !Buffer::CursorsEqual(a, b);
+  bool ok = g_call.active_buffer && g_call.apply_edits && !Buffer::CursorsEqual(a, b);
   if (ok) {
-    g_apply_edits({UmkaHostApi::BufferEdit{std::min(a, b), std::max(a, b), ParamStr(params, 0)}});
+    g_call.apply_edits({UmkaHostApi::BufferEdit{std::min(a, b), std::max(a, b), ParamStr(params, 0)}});
   }
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -186,26 +180,12 @@ void Umka_SetSelection(UmkaStackSlot *params, UmkaStackSlot *result)
 
 // Set by UmkaHostApi::SetActiveWindow / SetActiveRunner, read/called by
 // the ui.* trampolines below. Widgets built by ui::newXxx() live in
-// g_widget_arena for the duration of one command invocation — handles
+// g_call.widget_arena for the duration of one command invocation — handles
 // are indices into it, and it's cleared each time SetActiveWindow is
 // called (i.e. once per command), so a handle from a previous command
 // is never valid in a later one.
-std::vector<DeclarativeWidget> g_widget_arena;
-RedactorWindow *g_active_window = nullptr;
-std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> g_show_modal_fn;
-std::function<void(RedactorWindow *)> g_close_modal_fn;
-std::function<void(RedactorWindow *, std::string)> g_open_file_fn;
-std::function<void(RedactorWindow *, std::string)> g_new_buffer_fn;
 std::function<void(RedactorWindow *, std::string, std::string)> g_open_diff_fn;
-std::function<std::string(RedactorWindow *)> g_get_workspace_root_fn;
-std::function<std::vector<std::string>(RedactorWindow *)> g_get_open_files_fn;
-std::function<std::vector<std::string>(RedactorWindow *, std::string)> g_find_files_fn;
-static std::function<int(RedactorWindow *)> g_get_window_width_fn;
-static std::function<int(RedactorWindow *)> g_get_window_height_fn;
-static std::function<bool(RedactorWindow *)> g_is_window_focused_fn;
-static std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> g_show_quick_pick_fn;
 static std::vector<UmkaHostApi::StatusBarItem> g_status_bar_items;
-WeakRef<UmkaRunner> g_active_runner;
 
 void Umka_WorkspaceGetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
 {
@@ -359,12 +339,12 @@ void Umka_WindowShowQuickPickItems(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
-bool ValidHandle(int h) { return h >= 0 && h < (int)g_widget_arena.size(); }
+bool ValidHandle(int h) { return h >= 0 && h < (int)g_call.widget_arena.size(); }
 
 int PushWidget(DeclarativeWidget w)
 {
-  g_widget_arena.push_back(std::move(w));
-  return (int)g_widget_arena.size() - 1;
+  g_call.widget_arena.push_back(std::move(w));
+  return (int)g_call.widget_arena.size() - 1;
 }
 
 void Umka_NewText(UmkaStackSlot *params, UmkaStackSlot *result)
@@ -426,7 +406,7 @@ void Umka_AddChild(UmkaStackSlot *params, UmkaStackSlot */*result*/)
     // isn't reference-based), so this copies the child's whole subtree
     // into the parent — same as the declarative-literal style the
     // underlying DeclarativeWidget API already uses elsewhere.
-    g_widget_arena[parent].children.push_back(g_widget_arena[child]);
+    g_call.widget_arena[parent].children.push_back(g_call.widget_arena[child]);
   }
 }
 
@@ -434,16 +414,16 @@ void Umka_ShowModal(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   int handle = (int)umkaGetParam(params, 0)->intVal;
   std::string on_result = ParamStr(params, 1);
-  bool ok = g_active_window && g_show_modal_fn && ValidHandle(handle);
+  bool ok = g_call.active_window && g_call.show_modal_fn && ValidHandle(handle);
   if (ok) {
-    g_show_modal_fn(g_active_window, g_widget_arena[handle], g_active_runner, on_result);
+    g_call.show_modal_fn(g_call.active_window, g_call.widget_arena[handle], g_call.active_runner, on_result);
   }
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 void Umka_CloseModal(UmkaStackSlot */*params*/, UmkaStackSlot */*result*/)
 {
-  if (g_active_window && g_close_modal_fn) g_close_modal_fn(g_active_window);
+  if (g_call.active_window && g_call.close_modal_fn) g_call.close_modal_fn(g_call.active_window);
 }
 
 // github.um. The host is set once by ExtHost; a script reaches it only through
@@ -457,7 +437,7 @@ void Umka_GithubAvailable(UmkaStackSlot *params, UmkaStackSlot *result)
 
 void Umka_GithubPermitted(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   umkaGetResult(params, result)->intVal = (g_github && runner && g_github->Permitted(*runner)) ? 1 : 0;
 }
 
@@ -466,8 +446,8 @@ void Umka_GithubListPulls(UmkaStackSlot *params, UmkaStackSlot *result)
   GithubRequest request;
   request.kind = GithubRequest::LIST;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_github && runner && g_github->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_github && runner && g_github->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -476,8 +456,8 @@ void Umka_GithubListIssues(UmkaStackSlot *params, UmkaStackSlot *result)
   GithubRequest request;
   request.kind = GithubRequest::ISSUES;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_github && runner && g_github->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_github && runner && g_github->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -488,8 +468,8 @@ void Umka_GithubPlanMerge(UmkaStackSlot *params, UmkaStackSlot *result)
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.upto = (int)umkaGetParam(params, 1)->intVal;
   request.method = ParamStr(params, 2);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_github && runner && g_github->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_github && runner && g_github->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -504,7 +484,7 @@ void Umka_GitAvailable(UmkaStackSlot *params, UmkaStackSlot *result)
 
 void Umka_GitPermitted(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   umkaGetResult(params, result)->intVal = (g_git && runner && g_git->Permitted(*runner)) ? 1 : 0;
 }
 
@@ -513,8 +493,8 @@ void Umka_GitGetStatus(UmkaStackSlot *params, UmkaStackSlot *result)
   GitRequest request;
   request.kind = GitRequest::Kind::STATUS;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -523,8 +503,8 @@ void Umka_GitGetBranches(UmkaStackSlot *params, UmkaStackSlot *result)
   GitRequest request;
   request.kind = GitRequest::Kind::BRANCHES;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -535,8 +515,8 @@ void Umka_GitGetCommits(UmkaStackSlot *params, UmkaStackSlot *result)
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.max_count = (int)umkaGetParam(params, 1)->intVal;
   request.ref = ParamStr(params, 2);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -545,8 +525,8 @@ void Umka_GitGetStashes(UmkaStackSlot *params, UmkaStackSlot *result)
   GitRequest request;
   request.kind = GitRequest::Kind::STASHES;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -557,8 +537,8 @@ void Umka_GitGetDiff(UmkaStackSlot *params, UmkaStackSlot *result)
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.path = ParamStr(params, 1);
   request.staged = umkaGetParam(params, 2)->intVal != 0;
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -568,8 +548,8 @@ void Umka_GitStageFile(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::STAGE;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.path = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -579,8 +559,8 @@ void Umka_GitUnstageFile(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::UNSTAGE;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.path = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -590,8 +570,8 @@ void Umka_GitDiscardFile(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::DISCARD;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.path = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -601,8 +581,8 @@ void Umka_GitShowCommit(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::SHOW_COMMIT;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.ref = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -613,8 +593,8 @@ void Umka_GitGetFileHistory(UmkaStackSlot *params, UmkaStackSlot *result)
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.path = ParamStr(params, 1);
   request.max_count = (int)umkaGetParam(params, 2)->intVal;
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -625,28 +605,28 @@ void Umka_GitShowCommitFile(UmkaStackSlot *params, UmkaStackSlot *result)
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.ref = ParamStr(params, 1);
   request.path = ParamStr(params, 2);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 // Synchronous: opens a repository file in the editor, so a script need not know the repo root.
 void Umka_GitOpenFile(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  std::string path = (g_git && runner && g_active_window && g_open_file_fn)
-    ? g_git->RepoFilePath(*runner, g_active_window, ParamStr(params, 0)) : "";
-  if (!path.empty()) g_open_file_fn(g_active_window, path);
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string path = (g_git && runner && g_call.active_window && g_call.open_file_fn)
+    ? g_git->RepoFilePath(*runner, g_call.active_window, ParamStr(params, 0)) : "";
+  if (!path.empty()) g_call.open_file_fn(g_call.active_window, path);
   umkaGetResult(params, result)->intVal = path.empty() ? 0 : 1;
 }
 
 // Synchronous, like openFile, and jumps to the file's first change or conflict.
 void Umka_GitOpenConflict(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  std::string path = (g_git && runner && g_active_window && g_git->open_conflict)
-    ? g_git->RepoFilePath(*runner, g_active_window, ParamStr(params, 0)) : "";
-  if (!path.empty()) g_git->open_conflict(g_active_window, path);
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string path = (g_git && runner && g_call.active_window && g_git->open_conflict)
+    ? g_git->RepoFilePath(*runner, g_call.active_window, ParamStr(params, 0)) : "";
+  if (!path.empty()) g_git->open_conflict(g_call.active_window, path);
   umkaGetResult(params, result)->intVal = path.empty() ? 0 : 1;
 }
 
@@ -654,9 +634,9 @@ void Umka_GitOpenConflict(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_GitActiveFile(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   std::string path = (g_git && runner && runner->HasPermission("git"))
-    ? g_git->ActiveRepoFile(runner->plugin_name, g_active_window) : "";
+    ? g_git->ActiveRepoFile(runner->plugin_name, g_call.active_window) : "";
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, path.c_str());
 }
 
@@ -665,8 +645,8 @@ void Umka_GitStageAll(UmkaStackSlot *params, UmkaStackSlot *result)
   GitRequest request;
   request.kind = GitRequest::Kind::STAGE_ALL;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -676,8 +656,8 @@ void Umka_GitCommit(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::COMMIT;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.message = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -687,8 +667,8 @@ void Umka_GitSwitchBranch(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::SWITCH_BRANCH;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.branch = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -698,8 +678,8 @@ void Umka_GitCreateBranch(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::CREATE_BRANCH;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.branch = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -709,8 +689,8 @@ void Umka_GitStash(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::STASH;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.message = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -720,8 +700,8 @@ void Umka_GitStashPop(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::STASH_POP;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.ref = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -731,8 +711,8 @@ void Umka_GitStashDrop(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::STASH_DROP;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.ref = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -742,8 +722,8 @@ void Umka_GitFetch(UmkaStackSlot *params, UmkaStackSlot *result)
   request.kind = GitRequest::Kind::FETCH;
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.remote = ParamStr(params, 1);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -754,8 +734,8 @@ void Umka_GitPull(UmkaStackSlot *params, UmkaStackSlot *result)
   request.req_id = (int)umkaGetParam(params, 0)->intVal;
   request.remote = ParamStr(params, 1);
   request.branch = ParamStr(params, 2);
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -767,8 +747,8 @@ void Umka_GitPush(UmkaStackSlot *params, UmkaStackSlot *result)
   request.remote = ParamStr(params, 1);
   request.branch = ParamStr(params, 2);
   request.set_upstream = umkaGetParam(params, 3)->intVal != 0;
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  bool ok = g_git && runner && g_git->Submit(runner, g_active_window, std::move(request));
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  bool ok = g_git && runner && g_git->Submit(runner, g_call.active_window, std::move(request));
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -921,8 +901,8 @@ bool ValidStorageName(const std::string &name)
 // or a bad key.
 std::string StoragePath(const std::string &key)
 {
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  if (!runner || !g_active_window || !g_project_root_fn) {
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  if (!runner || !g_call.active_window || !g_project_root_fn) {
     Doctor::LogWarning("storage.um: no plugin or window to store in");
     return "";
   }
@@ -934,7 +914,7 @@ std::string StoragePath(const std::string &key)
     Doctor::LogWarning("storage.um: refused key '%s' from plugin '%s'", key.c_str(), runner->plugin_name.c_str());
     return "";
   }
-  std::string root = g_project_root_fn(g_active_window);
+  std::string root = g_project_root_fn(g_call.active_window);
   if (root.empty()) {
     Doctor::LogWarning("storage.um: no project folder is open");
     return "";
@@ -973,9 +953,6 @@ void Umka_WriteText(UmkaStackSlot *params, UmkaStackSlot *result)
 // root to setRoot. The tree is copied, and each button in it is wired to queue a
 // click; the queue is drained by ExtHost::PumpPanels, never run from inside a
 // draw, so a click can't replace the tree it came from.
-std::string g_current_panel;
-bool g_have_panel_root = false;
-DeclarativeWidget g_panel_root;
 std::vector<PanelEvent> g_panel_events;
 
 void WireClicks(DeclarativeWidget &w, const std::string &panel, int depth = 0)
@@ -993,12 +970,12 @@ void WireClicks(DeclarativeWidget &w, const std::string &panel, int depth = 0)
 
 bool SetRootOfCurrentPanel(int handle)
 {
-  bool ok = ValidHandle(handle) && !g_current_panel.empty();
+  bool ok = ValidHandle(handle) && !g_call.current_panel.empty();
   if (ok) {
-    DeclarativeWidget root = g_widget_arena[handle];
-    WireClicks(root, g_current_panel);
-    g_panel_root = std::move(root);
-    g_have_panel_root = true;
+    DeclarativeWidget root = g_call.widget_arena[handle];
+    WireClicks(root, g_call.current_panel);
+    g_call.panel_root = std::move(root);
+    g_call.have_panel_root = true;
   }
   return ok;
 }
@@ -1025,22 +1002,22 @@ bool RegisterCommandsModule(UmkaRunner &runner)
 
 void Umka_OpenFile(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
-  if (g_active_window && g_open_file_fn) {
-    g_open_file_fn(g_active_window, ParamStr(params, 0));
+  if (g_call.active_window && g_call.open_file_fn) {
+    g_call.open_file_fn(g_call.active_window, ParamStr(params, 0));
   }
 }
 
 void Umka_NewBuffer(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
-  if (g_active_window && g_new_buffer_fn) {
-    g_new_buffer_fn(g_active_window, ParamStr(params, 0));
+  if (g_call.active_window && g_call.new_buffer_fn) {
+    g_call.new_buffer_fn(g_call.active_window, ParamStr(params, 0));
   }
 }
 
 void Umka_OpenDiff(UmkaStackSlot *params, UmkaStackSlot */*result*/)
 {
-  if (g_active_window && g_open_diff_fn) {
-    g_open_diff_fn(g_active_window, ParamStr(params, 0), ParamStr(params, 1));
+  if (g_call.active_window && g_open_diff_fn) {
+    g_open_diff_fn(g_call.active_window, ParamStr(params, 0), ParamStr(params, 1));
   }
 }
 
@@ -1099,24 +1076,22 @@ void SetActiveEditor(Buffer *buffer,
     std::function<bool()> save,
     std::function<void(BufferCurs, BufferCurs)> set_selection)
 {
-  g_active_buffer = buffer;
-  g_get_cursor_a = std::move(get_cursor_a);
-  g_get_cursor_b = std::move(get_cursor_b);
-  g_apply_edits = std::move(apply_edits);
-  g_get_file_path = std::move(get_file_path);
-  g_get_language = std::move(get_language);
-  g_is_dirty = std::move(is_dirty);
-  g_save_editor = std::move(save);
-  g_set_selection = std::move(set_selection);
+  g_call.active_buffer = buffer;
+  g_call.get_cursor_a = std::move(get_cursor_a);
+  g_call.get_cursor_b = std::move(get_cursor_b);
+  g_call.apply_edits = std::move(apply_edits);
+  g_call.get_file_path = std::move(get_file_path);
+  g_call.get_language = std::move(get_language);
+  g_call.is_dirty = std::move(is_dirty);
+  g_call.save_editor = std::move(save);
+  g_call.set_selection = std::move(set_selection);
 }
 
-std::function<double(RedactorWindow *, std::string)> g_get_zoom_fn;
-std::function<bool(RedactorWindow *, std::string, double)> g_set_zoom_fn;
 
 void Umka_GetZoom(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   const char *target = ParamStr(params, 0);
-  double zoom = (g_active_window && g_get_zoom_fn) ? g_get_zoom_fn(g_active_window, target) : 1.0;
+  double zoom = (g_call.active_window && g_call.get_zoom_fn) ? g_call.get_zoom_fn(g_call.active_window, target) : 1.0;
   umkaGetResult(params, result)->realVal = zoom;
 }
 
@@ -1124,7 +1099,7 @@ void Umka_SetZoom(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   const char *target = ParamStr(params, 0);
   double factor = umkaGetParam(params, 1)->realVal;
-  bool ok = (g_active_window && g_set_zoom_fn) ? g_set_zoom_fn(g_active_window, target, factor) : false;
+  bool ok = (g_call.active_window && g_call.set_zoom_fn) ? g_call.set_zoom_fn(g_call.active_window, target, factor) : false;
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -1132,9 +1107,9 @@ void Umka_ZoomIn(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   const char *target = ParamStr(params, 0);
   bool ok = false;
-  if (g_active_window && g_get_zoom_fn && g_set_zoom_fn) {
-    double z = g_get_zoom_fn(g_active_window, target);
-    ok = g_set_zoom_fn(g_active_window, target, z + 0.1);
+  if (g_call.active_window && g_call.get_zoom_fn && g_call.set_zoom_fn) {
+    double z = g_call.get_zoom_fn(g_call.active_window, target);
+    ok = g_call.set_zoom_fn(g_call.active_window, target, z + 0.1);
   }
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -1143,9 +1118,9 @@ void Umka_ZoomOut(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   const char *target = ParamStr(params, 0);
   bool ok = false;
-  if (g_active_window && g_get_zoom_fn && g_set_zoom_fn) {
-    double z = g_get_zoom_fn(g_active_window, target);
-    ok = g_set_zoom_fn(g_active_window, target, z - 0.1);
+  if (g_call.active_window && g_call.get_zoom_fn && g_call.set_zoom_fn) {
+    double z = g_call.get_zoom_fn(g_call.active_window, target);
+    ok = g_call.set_zoom_fn(g_call.active_window, target, z - 0.1);
   }
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
@@ -1153,7 +1128,7 @@ void Umka_ZoomOut(UmkaStackSlot *params, UmkaStackSlot *result)
 void Umka_ZoomReset(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   const char *target = ParamStr(params, 0);
-  bool ok = (g_active_window && g_set_zoom_fn) ? g_set_zoom_fn(g_active_window, target, 1.0) : false;
+  bool ok = (g_call.active_window && g_call.set_zoom_fn) ? g_call.set_zoom_fn(g_call.active_window, target, 1.0) : false;
   umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
@@ -1311,80 +1286,80 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<bool(RedactorWindow *)> is_focused,
     std::function<void(RedactorWindow *, std::vector<QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_quick_pick)
 {
-  g_widget_arena.clear();
-  g_active_window = window;
-  g_show_modal_fn = std::move(show_modal);
-  g_close_modal_fn = std::move(close_modal);
-  g_open_file_fn = std::move(open_file);
-  g_new_buffer_fn = std::move(new_buffer);
-  g_get_zoom_fn = std::move(get_zoom);
-  g_set_zoom_fn = std::move(set_zoom);
-  g_get_workspace_root_fn = std::move(get_project_root);
-  g_get_open_files_fn = std::move(get_open_files);
-  g_find_files_fn = std::move(find_files);
-  g_get_window_width_fn = std::move(get_width);
-  g_get_window_height_fn = std::move(get_height);
-  g_is_window_focused_fn = std::move(is_focused);
-  g_show_quick_pick_fn = std::move(show_quick_pick);
+  g_call.widget_arena.clear();
+  g_call.active_window = window;
+  g_call.show_modal_fn = std::move(show_modal);
+  g_call.close_modal_fn = std::move(close_modal);
+  g_call.open_file_fn = std::move(open_file);
+  g_call.new_buffer_fn = std::move(new_buffer);
+  g_call.get_zoom_fn = std::move(get_zoom);
+  g_call.set_zoom_fn = std::move(set_zoom);
+  g_call.get_workspace_root_fn = std::move(get_project_root);
+  g_call.get_open_files_fn = std::move(get_open_files);
+  g_call.find_files_fn = std::move(find_files);
+  g_call.get_window_width_fn = std::move(get_width);
+  g_call.get_window_height_fn = std::move(get_height);
+  g_call.is_window_focused_fn = std::move(is_focused);
+  g_call.show_quick_pick_fn = std::move(show_quick_pick);
 }
 
 void SetActiveRunner(WeakRef<UmkaRunner> runner)
 {
-  g_active_runner = std::move(runner);
+  g_call.active_runner = std::move(runner);
 }
 
-Buffer *GetActiveBuffer() { return g_active_buffer; }
+Buffer *GetActiveBuffer() { return g_call.active_buffer; }
 BufferCurs GetCursorA() { return CursorA(); }
 BufferCurs GetCursorB() { return CursorB(); }
 void ApplyEdits(std::vector<BufferEdit> edits) {
-  if (g_apply_edits) g_apply_edits(std::move(edits));
+  if (g_call.apply_edits) g_call.apply_edits(std::move(edits));
 }
 std::string GetEditorFilePath() {
-  return g_get_file_path ? g_get_file_path() : "";
+  return g_call.get_file_path ? g_call.get_file_path() : "";
 }
 std::string GetEditorLanguage() {
-  return g_get_language ? g_get_language() : "";
+  return g_call.get_language ? g_call.get_language() : "";
 }
 bool GetEditorIsDirty() {
-  return g_is_dirty ? g_is_dirty() : false;
+  return g_call.is_dirty ? g_call.is_dirty() : false;
 }
 bool SaveActiveEditor() {
-  return g_save_editor ? g_save_editor() : false;
+  return g_call.save_editor ? g_call.save_editor() : false;
 }
 bool SetEditorSelection(BufferCurs a, BufferCurs b) {
-  if (!g_active_buffer || !g_set_selection) return false;
-  int total_lines = (int)g_active_buffer->lines.size();
+  if (!g_call.active_buffer || !g_call.set_selection) return false;
+  int total_lines = (int)g_call.active_buffer->lines.size();
   if (total_lines == 0) return false;
   a.line = std::clamp(a.line, 0, total_lines - 1);
   b.line = std::clamp(b.line, 0, total_lines - 1);
-  a.column = std::clamp(a.column, 0, (int)g_active_buffer->lines[a.line].data.size());
-  b.column = std::clamp(b.column, 0, (int)g_active_buffer->lines[b.line].data.size());
-  g_set_selection(a, b);
+  a.column = std::clamp(a.column, 0, (int)g_call.active_buffer->lines[a.line].data.size());
+  b.column = std::clamp(b.column, 0, (int)g_call.active_buffer->lines[b.line].data.size());
+  g_call.set_selection(a, b);
   return true;
 }
-RedactorWindow *GetActiveWindow() { return g_active_window; }
+RedactorWindow *GetActiveWindow() { return g_call.active_window; }
 void CloseActiveModal() {
-  if (g_active_window && g_close_modal_fn) g_close_modal_fn(g_active_window);
+  if (g_call.active_window && g_call.close_modal_fn) g_call.close_modal_fn(g_call.active_window);
 }
 void RequestOpenFile(const std::string &path) {
-  if (g_active_window && g_open_file_fn) g_open_file_fn(g_active_window, path);
+  if (g_call.active_window && g_call.open_file_fn) g_call.open_file_fn(g_call.active_window, path);
 }
 void RequestNewBuffer(const std::string &content) {
-  if (g_active_window && g_new_buffer_fn) g_new_buffer_fn(g_active_window, content);
+  if (g_call.active_window && g_call.new_buffer_fn) g_call.new_buffer_fn(g_call.active_window, content);
 }
 void RequestOpenDiff(const std::string &title, const std::string &patch) {
-  if (g_active_window && g_open_diff_fn) g_open_diff_fn(g_active_window, title, patch);
+  if (g_call.active_window && g_open_diff_fn) g_open_diff_fn(g_call.active_window, title, patch);
 }
 double QueryZoom(const std::string &target) {
-  return (g_active_window && g_get_zoom_fn) ? g_get_zoom_fn(g_active_window, target) : 1.0;
+  return (g_call.active_window && g_call.get_zoom_fn) ? g_call.get_zoom_fn(g_call.active_window, target) : 1.0;
 }
 bool ApplyZoom(const std::string &target, double factor) {
-  return (g_active_window && g_set_zoom_fn) ? g_set_zoom_fn(g_active_window, target, factor) : false;
+  return (g_call.active_window && g_call.set_zoom_fn) ? g_call.set_zoom_fn(g_call.active_window, target, factor) : false;
 }
 std::string GetWorkspaceRoot() {
-  if (g_active_window) {
-    if (g_get_workspace_root_fn) return g_get_workspace_root_fn(g_active_window);
-    if (g_project_root_fn) return g_project_root_fn(g_active_window);
+  if (g_call.active_window) {
+    if (g_call.get_workspace_root_fn) return g_call.get_workspace_root_fn(g_call.active_window);
+    if (g_project_root_fn) return g_project_root_fn(g_call.active_window);
   }
   return "";
 }
@@ -1392,10 +1367,10 @@ std::string GetWorkspaceActiveFile() {
   return GetEditorFilePath();
 }
 std::vector<std::string> GetWorkspaceOpenFiles() {
-  return (g_active_window && g_get_open_files_fn) ? g_get_open_files_fn(g_active_window) : std::vector<std::string>{};
+  return (g_call.active_window && g_call.get_open_files_fn) ? g_call.get_open_files_fn(g_call.active_window) : std::vector<std::string>{};
 }
 std::vector<std::string> FindWorkspaceFiles(const std::string &pattern) {
-  return (g_active_window && g_find_files_fn) ? g_find_files_fn(g_active_window, pattern) : std::vector<std::string>{};
+  return (g_call.active_window && g_call.find_files_fn) ? g_call.find_files_fn(g_call.active_window, pattern) : std::vector<std::string>{};
 }
 
 bool SetStatusBarItem(const std::string &id, const std::string &text, const std::string &command_id) {
@@ -1436,19 +1411,19 @@ void ClearStatusBarItems() {
 }
 
 int GetWindowWidth() {
-  return (g_active_window && g_get_window_width_fn) ? g_get_window_width_fn(g_active_window) : 0;
+  return (g_call.active_window && g_call.get_window_width_fn) ? g_call.get_window_width_fn(g_call.active_window) : 0;
 }
 
 int GetWindowHeight() {
-  return (g_active_window && g_get_window_height_fn) ? g_get_window_height_fn(g_active_window) : 0;
+  return (g_call.active_window && g_call.get_window_height_fn) ? g_call.get_window_height_fn(g_call.active_window) : 0;
 }
 
 bool IsWindowFocused() {
-  return (g_active_window && g_is_window_focused_fn) ? g_is_window_focused_fn(g_active_window) : false;
+  return (g_call.active_window && g_call.is_window_focused_fn) ? g_call.is_window_focused_fn(g_call.active_window) : false;
 }
 
 bool ShowActionPrompt(const std::string &title, const std::string &message, const std::vector<std::string> &actions, const std::string &on_result) {
-  if (!g_active_window || !g_show_modal_fn) return false;
+  if (!g_call.active_window || !g_call.show_modal_fn) return false;
   DeclarativeWidget prompt = DeclarativeWidget::Modal(title.empty() ? "Action Required" : title);
   prompt.style.background_color = 0x2a2e42FF;
   prompt.style.border_color = 0x3b4261FF;
@@ -1470,13 +1445,13 @@ bool ShowActionPrompt(const std::string &title, const std::string &message, cons
   }
   prompt.children.push_back(DeclarativeWidget::Row(std::move(row_children)));
 
-  g_show_modal_fn(g_active_window, std::move(prompt), g_active_runner, on_result);
+  g_call.show_modal_fn(g_call.active_window, std::move(prompt), g_call.active_runner, on_result);
   return true;
 }
 
 bool ShowQuickPick(const std::vector<QuickPickItem> &items, const std::string &placeholder, const std::string &on_result) {
-  if (!g_active_window || !g_show_quick_pick_fn) return false;
-  g_show_quick_pick_fn(g_active_window, items, placeholder, g_active_runner, on_result);
+  if (!g_call.active_window || !g_call.show_quick_pick_fn) return false;
+  g_call.show_quick_pick_fn(g_call.active_window, items, placeholder, g_call.active_runner, on_result);
   return true;
 }
 int PushWidget(DeclarativeWidget widget) {
@@ -1486,7 +1461,7 @@ bool ValidHandle(int handle) {
   return ::ValidHandle(handle);
 }
 DeclarativeWidget *GetWidget(int handle) {
-  return ::ValidHandle(handle) ? &g_widget_arena[handle] : nullptr;
+  return ::ValidHandle(handle) ? &g_call.widget_arena[handle] : nullptr;
 }
 
 bool SetPanelRoot(int handle) {
@@ -1494,26 +1469,25 @@ bool SetPanelRoot(int handle) {
 }
 
 bool SetPanelRootWidget(DeclarativeWidget widget) {
-  if (g_current_panel.empty()) return false;
-  WireClicks(widget, g_current_panel);
-  g_panel_root = std::move(widget);
-  g_have_panel_root = true;
+  if (g_call.current_panel.empty()) return false;
+  WireClicks(widget, g_call.current_panel);
+  g_call.panel_root = std::move(widget);
+  g_call.have_panel_root = true;
   return true;
 }
 
-static std::string g_active_lua_plugin;
 void SetActiveLuaPlugin(const std::string &plugin) {
-  g_active_lua_plugin = plugin;
+  g_call.active_lua_plugin = plugin;
 }
 
 void SetCurrentPanel(const std::string &key) {
-  g_current_panel = key;
-  g_have_panel_root = false;
+  g_call.current_panel = key;
+  g_call.have_panel_root = false;
 }
 bool TakePanelRoot(DeclarativeWidget &out) {
-  if (!g_have_panel_root) return false;
-  out = std::move(g_panel_root);
-  g_have_panel_root = false;
+  if (!g_call.have_panel_root) return false;
+  out = std::move(g_call.panel_root);
+  g_call.have_panel_root = false;
   return true;
 }
 std::vector<PanelEvent> TakePanelEvents() {
@@ -1552,36 +1526,41 @@ void SetModalTextAccessors(
 }
 
 std::string GetDeclarativeInputText(const std::string &id) {
-  if (!g_current_panel.empty() && g_get_panel_text) {
-    return g_get_panel_text(g_current_panel, id);
+  if (!g_call.current_panel.empty() && g_get_panel_text) {
+    return g_get_panel_text(g_call.current_panel, id);
   }
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  const std::string &plugin = runner ? runner->plugin_name : g_active_lua_plugin;
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  const std::string &plugin = runner ? runner->plugin_name : g_call.active_lua_plugin;
   if (!plugin.empty() && g_get_panel_text) {
     std::string text = g_get_panel_text(plugin, id);
     if (!text.empty()) return text;
   }
-  if (g_active_window && g_get_modal_text) {
-    return g_get_modal_text(g_active_window, id);
+  if (g_call.active_window && g_get_modal_text) {
+    return g_get_modal_text(g_call.active_window, id);
   }
   return "";
 }
 
 bool SetDeclarativeInputText(const std::string &id, const std::string &text) {
-  if (!g_current_panel.empty() && g_set_panel_text) {
-    return g_set_panel_text(g_current_panel, id, text);
+  if (!g_call.current_panel.empty() && g_set_panel_text) {
+    return g_set_panel_text(g_call.current_panel, id, text);
   }
-  RefCnt<UmkaRunner> runner = g_active_runner.Lock();
-  const std::string &plugin = runner ? runner->plugin_name : g_active_lua_plugin;
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  const std::string &plugin = runner ? runner->plugin_name : g_call.active_lua_plugin;
   if (!plugin.empty() && g_set_panel_text) {
     if (g_set_panel_text(plugin, id, text)) return true;
   }
-  if (g_active_window && g_set_modal_text) {
-    return g_set_modal_text(g_active_window, id, text);
+  if (g_call.active_window && g_set_modal_text) {
+    return g_set_modal_text(g_call.active_window, id, text);
   }
   return false;
 }
 
 } // namespace UmkaHostApi
 
-
+UmkaHostApi::CallState UmkaHostApi::SwapCallState(CallState next)
+{
+  CallState previous = std::move(g_call);
+  g_call = std::move(next);
+  return previous;
+}

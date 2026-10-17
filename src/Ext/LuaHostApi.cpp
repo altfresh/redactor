@@ -18,32 +18,37 @@ extern "C" {
 
 namespace LuaHostApi {
 
-static WeakRef<LuaRunner> g_active_lua_runner;
-static std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<LuaRunner>, std::string)> g_show_lua_modal_fn;
+// What the host functions work on during a call (see LuaHostApi::CallState).
+static CallState g_call;
+
+CallState SwapCallState(CallState next)
+{
+  CallState previous = std::move(g_call);
+  g_call = std::move(next);
+  return previous;
+}
 
 void SetActiveRunner(WeakRef<LuaRunner> runner)
 {
-  g_active_lua_runner = std::move(runner);
+  g_call.active_runner = std::move(runner);
   // Lets ui.getInputText / setInputText find this plugin's panel inputs outside a panel call.
-  RefCnt<LuaRunner> active = g_active_lua_runner.Lock();
+  RefCnt<LuaRunner> active = g_call.active_runner.Lock();
   UmkaHostApi::SetActiveLuaPlugin(active ? active->plugin_name : "");
 }
 
 WeakRef<LuaRunner> GetActiveRunner()
 {
-  return g_active_lua_runner;
+  return g_call.active_runner;
 }
 
 void SetShowModalFn(std::function<void(RedactorWindow *, DeclarativeWidget, WeakRef<LuaRunner>, std::string)> show_modal)
 {
-  g_show_lua_modal_fn = std::move(show_modal);
+  g_call.show_modal_fn = std::move(show_modal);
 }
-
-static std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> g_show_lua_quick_pick_fn;
 
 void SetShowQuickPickFn(std::function<void(RedactorWindow *, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_quick_pick)
 {
-  g_show_lua_quick_pick_fn = std::move(show_quick_pick);
+  g_call.show_quick_pick_fn = std::move(show_quick_pick);
 }
 
 // ==================== commands module ====================
@@ -394,7 +399,7 @@ struct LuaCallbackRef {
 
 static RefCnt<LuaRunner> GetCurrentRunner(lua_State *L)
 {
-  if (auto r = g_active_lua_runner.Lock()) return r;
+  if (auto r = g_call.active_runner.Lock()) return r;
   LuaRunner *raw = *static_cast<LuaRunner **>(lua_getextraspace(L));
   if (raw) {
     if (auto r = raw->self_ref.Lock()) return r;
@@ -459,7 +464,7 @@ static DeclarativeWidget ParseLuaWidget(lua_State *L, int idx, const RefCnt<LuaR
     for (const char *k : keys) {
       lua_getfield(L, abs_idx, k);
       if (lua_isfunction(L, -1)) {
-        WeakRef<LuaRunner> weak = runner ? runner->self_ref : g_active_lua_runner;
+        WeakRef<LuaRunner> weak = runner ? runner->self_ref : g_call.active_runner;
         if (!weak.Lock() && runner) weak = runner;
         int ref = luaL_ref(L, LUA_REGISTRYINDEX);
         return RefCnt<LuaCallbackRef>::Make(std::move(weak), ref);
@@ -957,11 +962,11 @@ static int Lua_ShowModal(lua_State *L)
 
   if (lua_isinteger(L, 1)) {
     int handle = (int)lua_tointeger(L, 1);
-    bool ok = win && g_show_lua_modal_fn && UmkaHostApi::ValidHandle(handle);
+    bool ok = win && g_call.show_modal_fn && UmkaHostApi::ValidHandle(handle);
     if (ok) {
       DeclarativeWidget *w = UmkaHostApi::GetWidget(handle);
       if (w) {
-        g_show_lua_modal_fn(win, *w, g_active_lua_runner, on_result ? on_result : "");
+        g_call.show_modal_fn(win, *w, g_call.active_runner, on_result ? on_result : "");
       } else {
         ok = false;
       }
@@ -984,10 +989,10 @@ static int Lua_ShowModal(lua_State *L)
       children.push_back(std::move(w));
       w = DeclarativeWidget::Modal(modal_id, std::move(children), style);
     }
-    bool ok = win && g_show_lua_modal_fn;
+    bool ok = win && g_call.show_modal_fn;
     if (ok) {
-      WeakRef<LuaRunner> runner_ref = g_active_lua_runner.Lock() ? g_active_lua_runner : (runner ? runner->self_ref : WeakRef<LuaRunner>{});
-      g_show_lua_modal_fn(win, std::move(w), runner_ref, on_result ? on_result : "");
+      WeakRef<LuaRunner> runner_ref = g_call.active_runner.Lock() ? g_call.active_runner : (runner ? runner->self_ref : WeakRef<LuaRunner>{});
+      g_call.show_modal_fn(win, std::move(w), runner_ref, on_result ? on_result : "");
     }
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
@@ -1961,7 +1966,7 @@ static int Lua_WindowShowActionPrompt(lua_State *L)
   }
 
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  if (!win || !g_show_lua_modal_fn) {
+  if (!win || !g_call.show_modal_fn) {
     lua_pushboolean(L, 0);
     return 1;
   }
@@ -1987,13 +1992,13 @@ static int Lua_WindowShowActionPrompt(lua_State *L)
   }
   prompt.children.push_back(DeclarativeWidget::Row(std::move(row_children)));
 
-  WeakRef<LuaRunner> runner_ref = g_active_lua_runner;
+  WeakRef<LuaRunner> runner_ref = g_call.active_runner;
   if (!runner_ref.Lock()) {
     RefCnt<LuaRunner> cur = GetCurrentRunner(L);
     if (cur) runner_ref = cur->self_ref;
   }
 
-  g_show_lua_modal_fn(win, std::move(prompt), runner_ref, on_result);
+  g_call.show_modal_fn(win, std::move(prompt), runner_ref, on_result);
   lua_pushboolean(L, 1);
   return 1;
 }
@@ -2054,18 +2059,18 @@ static int Lua_WindowShowQuickPick(lua_State *L)
   }
 
   RedactorWindow *win = UmkaHostApi::GetActiveWindow();
-  if (!win || !g_show_lua_quick_pick_fn) {
+  if (!win || !g_call.show_quick_pick_fn) {
     lua_pushboolean(L, 0);
     return 1;
   }
 
-  WeakRef<LuaRunner> runner_ref = g_active_lua_runner;
+  WeakRef<LuaRunner> runner_ref = g_call.active_runner;
   if (!runner_ref.Lock()) {
     RefCnt<LuaRunner> cur = GetCurrentRunner(L);
     if (cur) runner_ref = cur->self_ref;
   }
 
-  g_show_lua_quick_pick_fn(win, std::move(items), placeholder, runner_ref, on_result);
+  g_call.show_quick_pick_fn(win, std::move(items), placeholder, runner_ref, on_result);
   lua_pushboolean(L, 1);
   return 1;
 }

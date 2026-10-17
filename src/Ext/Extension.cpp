@@ -135,11 +135,6 @@ static void WireActiveEditor(Editor *ed)
 
 static void WireActiveWindow(ExtHost &host, RedactorWindow *w)
 {
-  if (!w) {
-    UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
-    LuaHostApi::SetShowQuickPickFn({});
-    return;
-  }
   UmkaHostApi::SetActiveWindow(w,
       host.show_plugin_modal,
       host.close_plugin_modal,
@@ -154,7 +149,22 @@ static void WireActiveWindow(ExtHost &host, RedactorWindow *w)
       host.get_window_height_fn,
       host.is_window_focused_fn,
       host.show_plugin_quick_pick);
+  LuaHostApi::SetShowModalFn(host.show_lua_plugin_modal);
   LuaHostApi::SetShowQuickPickFn(host.show_lua_plugin_quick_pick);
+}
+
+ExtHost::CallScope::CallScope(ExtHost &host, RedactorWindow *window)
+  : umka(UmkaHostApi::SwapCallState({})), lua(LuaHostApi::SwapCallState({}))
+{
+  if (!window) return;
+  WireActiveEditor(host.get_active_editor ? host.get_active_editor(window) : nullptr);
+  WireActiveWindow(host, window);
+}
+
+ExtHost::CallScope::~CallScope()
+{
+  UmkaHostApi::SwapCallState(std::move(this->umka));
+  LuaHostApi::SwapCallState(std::move(this->lua));
 }
 
 void ExtHost::LoadDirectory(std::string_view path)
@@ -209,17 +219,8 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
           .category = cmd.category,
           .default_shortcut = cmd.shortcut,
           .execute = [this, cid](CommandContext &ctx) {
-            Editor *ed = this->get_active_editor ? this->get_active_editor(ctx.window) : nullptr;
-            WireActiveEditor(ed);
-            WireActiveWindow(*this, ctx.window);
-            LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
-            LuaHostApi::SetShowQuickPickFn(this->show_lua_plugin_quick_pick);
-            bool ok = this->ExecuteCommand(cid);
-            LuaHostApi::SetShowModalFn({});
-            LuaHostApi::SetShowQuickPickFn({});
-            WireActiveWindow(*this, nullptr);
-            WireActiveEditor(nullptr);
-            return ok;
+            CallScope scope(*this, ctx.window);
+            return this->ExecuteCommand(cid);
           },
           .is_enabled = [this, pname](const CommandContext &) {
             return this->IsPluginEnabled(pname);
@@ -447,7 +448,7 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
     RefCnt<LuaRunner> lua_runner = state.lua_runner;
     if (!runner && !lua_runner) continue;
 
-    WireActiveWindow(*this, window);
+    CallScope scope(*this, window);
     if (runner) UmkaHostApi::SetActiveRunner(runner); else LuaHostApi::SetActiveRunner(lua_runner);
     UmkaHostApi::SetCurrentPanel(event.panel);
     if (runner) {
@@ -457,16 +458,13 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
     } else if (!lua_runner->CallEntryWithStrArgs("onPanelEvent", {state.decl.id, event.id})) {
       Doctor::LogError("Lua plugin '%s' onPanelEvent failed: %s", lua_runner->plugin_name.c_str(), lua_runner->last_error.c_str());
     }
-    UmkaHostApi::SetCurrentPanel("");
-    if (runner) UmkaHostApi::SetActiveRunner({}); else LuaHostApi::SetActiveRunner({});
-    WireActiveWindow(*this, nullptr);
   }
 
   for (auto &[key, state] : panels) {
     if (key != shown || !state.needs_render || (!state.runner && !state.lua_runner) || !IsPluginEnabled(state.plugin)) continue;
     state.needs_render = false;
 
-    WireActiveWindow(*this, window);
+    CallScope scope(*this, window);
     if (state.runner) UmkaHostApi::SetActiveRunner(state.runner); else LuaHostApi::SetActiveRunner(state.lua_runner);
     UmkaHostApi::SetCurrentPanel(key);
     bool ok = state.runner ? state.runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id})
@@ -479,9 +477,6 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
       Doctor::LogError("Plugin '%s' panel '%s' render failed: %s", state.plugin.c_str(), state.decl.id.c_str(),
           (state.runner ? state.runner->last_error : state.lua_runner->last_error).c_str());
     }
-    UmkaHostApi::SetCurrentPanel("");
-    if (state.runner) UmkaHostApi::SetActiveRunner({}); else LuaHostApi::SetActiveRunner({});
-    WireActiveWindow(*this, nullptr);
   }
 }
 
@@ -610,45 +605,23 @@ void ExtHost::MarkPanelsStale(std::map<std::string, PanelState> &panels, const s
   }
 }
 
-// The active editor as the editor calls of a plugin callback see it: the window's, or none.
-static void SetCallEditor(Editor *ed)
-{
-  WireActiveEditor(ed);
-}
-
 // Runs `call` (a plugin callback) with the context a command runs with on `window`:
-// the active editor, the window's modal and file hooks, and the runner. Cleared after.
+// the active editor, the window's modal and file hooks, and the runner.
 void ExtHost::CallUmkaOnWindow(RedactorWindow *window, const RefCnt<UmkaRunner> &runner, const std::function<void()> &call)
 {
-  SetCallEditor(this->get_active_editor ? this->get_active_editor(window) : nullptr);
-  WireActiveWindow(*this, window);
+  CallScope scope(*this, window);
   UmkaHostApi::SetActiveRunner(runner);
-
   call();
   MarkPanelsStale(panels, runner->plugin_name);
-
-  UmkaHostApi::SetActiveRunner({});
-  WireActiveWindow(*this, nullptr);
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
 }
 
-// The same for a Lua plugin (which also gets the zoom hooks and the modal hook).
+// The same for a Lua plugin.
 void ExtHost::CallLuaOnWindow(RedactorWindow *window, const RefCnt<LuaRunner> &runner, const std::function<void()> &call)
 {
-  SetCallEditor(this->get_active_editor ? this->get_active_editor(window) : nullptr);
-  WireActiveWindow(*this, window);
-  LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
-  LuaHostApi::SetShowQuickPickFn(this->show_lua_plugin_quick_pick);
+  CallScope scope(*this, window);
   LuaHostApi::SetActiveRunner(runner);
-
   call();
   MarkPanelsStale(panels, runner->plugin_name);
-
-  LuaHostApi::SetActiveRunner({});
-  LuaHostApi::SetShowModalFn({});
-  LuaHostApi::SetShowQuickPickFn({});
-  WireActiveWindow(*this, nullptr);
-  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
 }
 
 // The same editor/window context a command runs with (see ExtHost::ExecuteCommand
@@ -720,18 +693,11 @@ void ExtHost::DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunn
     return;
   }
 
-  Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
-  WireActiveEditor(ed);
-  WireActiveWindow(*this, window);
+  CallScope scope(*this, window);
   UmkaHostApi::SetActiveRunner(runner);
-
   if (!r->CallEntryWithStrArgs(on_result_fn, {id, value})) {
     Doctor::LogError("Plugin modal result handler '%s' failed: %s", on_result_fn.c_str(), r->last_error.c_str());
   }
-
-  UmkaHostApi::SetActiveRunner({});
-  WireActiveWindow(*this, nullptr);
-  WireActiveEditor(nullptr);
 }
 
 void ExtHost::DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
@@ -743,20 +709,11 @@ void ExtHost::DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRu
     return;
   }
 
-  Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
-  WireActiveEditor(ed);
-  WireActiveWindow(*this, window);
-  LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
+  CallScope scope(*this, window);
   LuaHostApi::SetActiveRunner(runner);
-
   if (!r->CallEntryWithStrArgs(on_result_fn, {id, value})) {
     Doctor::LogError("Lua plugin modal result handler '%s' failed: %s", on_result_fn.c_str(), r->last_error.c_str());
   }
-
-  LuaHostApi::SetActiveRunner({});
-  LuaHostApi::SetShowModalFn({});
-  WireActiveWindow(*this, nullptr);
-  WireActiveEditor(nullptr);
 }
 
 void ExtHost::DispatchPluginQuickPickResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
@@ -768,9 +725,7 @@ void ExtHost::DispatchPluginQuickPickResult(RedactorWindow *window, WeakRef<Umka
     return;
   }
 
-  Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
-  WireActiveEditor(ed);
-  WireActiveWindow(*this, window);
+  CallScope scope(*this, window);
   UmkaHostApi::SetActiveRunner(runner);
 
   UmkaFuncContext ctx = {};
@@ -787,10 +742,6 @@ void ExtHost::DispatchPluginQuickPickResult(RedactorWindow *window, WeakRef<Umka
   } else {
     Doctor::LogWarning("Plugin quick pick callback '%s' not found", on_result_fn.c_str());
   }
-
-  UmkaHostApi::SetActiveRunner({});
-  WireActiveWindow(*this, nullptr);
-  WireActiveEditor(nullptr);
 }
 
 void ExtHost::DispatchLuaPluginQuickPickResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
@@ -802,11 +753,7 @@ void ExtHost::DispatchLuaPluginQuickPickResult(RedactorWindow *window, WeakRef<L
     return;
   }
 
-  Editor *ed = this->get_active_editor ? this->get_active_editor(window) : nullptr;
-  WireActiveEditor(ed);
-  WireActiveWindow(*this, window);
-  LuaHostApi::SetShowModalFn(this->show_lua_plugin_modal);
-  LuaHostApi::SetShowQuickPickFn(this->show_lua_plugin_quick_pick);
+  CallScope scope(*this, window);
   LuaHostApi::SetActiveRunner(runner);
 
   std::vector<std::string> args;
@@ -821,10 +768,4 @@ void ExtHost::DispatchLuaPluginQuickPickResult(RedactorWindow *window, WeakRef<L
   if (on_result_fn.rfind("_redactor_quick_pick_cb_", 0) == 0) {
     r->ClearGlobal(on_result_fn);
   }
-
-  LuaHostApi::SetActiveRunner({});
-  LuaHostApi::SetShowModalFn({});
-  LuaHostApi::SetShowQuickPickFn({});
-  WireActiveWindow(*this, nullptr);
-  WireActiveEditor(nullptr);
 }
