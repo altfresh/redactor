@@ -4863,6 +4863,206 @@ void test_benchmark_harness_registry_and_math()
 }
 REGISTER_TEST(test_benchmark_harness_registry_and_math);
 
+void test_sqlite_extension_manifest()
+{
+  std::string toml_path = "extensions/sqlite/plugin.toml";
+  auto content = FS::ReadRawFileString(toml_path);
+  assert(content.has_value());
+  auto manifest = ExtHost::ParseManifest(*content);
+  assert(manifest.has_value());
+  assert(manifest->name == "sqlite");
+  assert(manifest->version == "1.0.0");
+  assert(manifest->main_script == "main.um");
+
+  // Permissions: sqlite, storage
+  assert(std::find(manifest->permissions.begin(), manifest->permissions.end(), "sqlite") != manifest->permissions.end());
+  assert(std::find(manifest->permissions.begin(), manifest->permissions.end(), "storage") != manifest->permissions.end());
+
+  // Panels
+  assert(manifest->panels.size() == 1);
+  assert(manifest->panels[0].id == "explorer");
+  assert(manifest->panels[0].title == "SQLite Explorer");
+  assert(manifest->panels[0].render_fn == "renderSqlitePanel");
+
+  // Commands
+  auto find_cmd = [&](const std::string &id) -> const PluginCommand* {
+    for (const auto &c : manifest->commands) {
+      if (c.id == id) return &c;
+    }
+    return nullptr;
+  };
+
+  assert(find_cmd("sqlite.openDatabase") != nullptr);
+  assert(find_cmd("sqlite.newQuery") != nullptr);
+  assert(find_cmd("sqlite.runQuery") != nullptr);
+  assert(find_cmd("sqlite.refresh") != nullptr);
+  assert(find_cmd("sqlite.disconnect") != nullptr);
+  assert(find_cmd("sqlite.runQuery")->shortcut == "Ctrl+Enter");
+}
+REGISTER_TEST(test_sqlite_extension_manifest);
+
+void test_sqlite_extension_apis_and_query_csv()
+{
+  // Test Umka query and getTableColumns APIs
+  UmkaRunner runner;
+  runner.plugin_name = "test_sqlite_apis";
+  runner.permissions = {"sqlite"};
+  UmkaHostApi::SetActiveRunner(RefCnt<UmkaRunner>::Make());
+
+  std::string script = R"(
+    import "sqlite.um"
+
+    var db: int
+
+    fn runTest*(): bool {
+      db = sqlite::open(":memory:")
+      if db <= 0 { return false }
+
+      // DDL
+      res1 := sqlite::execute(db, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER, role TEXT DEFAULT 'guest');")
+      if !res1.success { return false }
+
+      // Inserts
+      res2 := sqlite::execute(db, "INSERT INTO users (name, age, role) VALUES ('Alice', 30, 'admin');")
+      res3 := sqlite::execute(db, "INSERT INTO users (name, age, role) VALUES ('Bob', 25, 'user');")
+      if !res2.success || !res3.success { return false }
+
+      // Introspect columns
+      cols := sqlite::getTableColumns(db, "users")
+      if len(cols) != 4 { return false }
+      if cols[0].name != "id" || cols[0].isPk == 0 { return false }
+      if cols[1].name != "name" || cols[1].notNull == 0 { return false }
+      if cols[3].name != "role" || cols[3].defaultVal != "'guest'" { return false }
+
+      // Query tabular CSV
+      qRes := sqlite::query(db, "SELECT id, name, age FROM users ORDER BY id;")
+      if qRes.error != "" || qRes.columns != 3 || qRes.rows != 2 { return false }
+      if len(qRes.csv) == 0 { return false }
+
+      // Query convenience queryCsv
+      csv := sqlite::queryCsv(db, "SELECT id, name FROM users WHERE id = 1;")
+      if len(csv) == 0 { return false }
+
+      // Close
+      if !sqlite::close(db) { return false }
+      return true
+    }
+  )";
+
+  assert(runner.Init("main.um", script));
+  assert(UmkaHostApi::RegisterAllHostModules(runner));
+  assert(runner.Compile());
+  assert(runner.CallEntry("runTest"));
+  UmkaHostApi::SetActiveRunner({});
+}
+REGISTER_TEST(test_sqlite_extension_apis_and_query_csv);
+
+void test_sqlite_extension_full_workflow()
+{
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = "sqlite";
+  runner->permissions = {"sqlite", "storage"};
+  UmkaHostApi::SetActiveRunner(runner);
+
+  std::string main_script_content = FS::ReadRawFileString("extensions/sqlite/main.um").value_or("");
+  assert(!main_script_content.empty());
+
+  assert(runner->Init("extensions/sqlite/main.um", main_script_content));
+  assert(UmkaHostApi::RegisterAllHostModules(*runner));
+  assert(runner->Compile());
+
+  // Setup mock callbacks
+  bool table_opened = false;
+  std::string opened_title;
+  std::string opened_csv;
+  UmkaHostApi::SetOpenTableFn([&](RedactorWindow *, std::string t, std::string c) {
+    table_opened = true;
+    opened_title = t;
+    opened_csv = c;
+    return true;
+  });
+
+  bool buffer_created = false;
+  std::string buffer_content;
+
+  RedactorWindow *fake_win = (RedactorWindow *)0x1000;
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, [&](RedactorWindow *, std::string c) {
+    buffer_created = true;
+    buffer_content = c;
+  });
+
+  std::unordered_map<std::string, std::string> mock_inputs;
+  UmkaHostApi::SetPanelTextAccessors(
+    [&](const std::string &, const std::string &id) { return mock_inputs[id]; },
+    [&](const std::string &, const std::string &id, const std::string &txt) { mock_inputs[id] = txt; return true; }
+  );
+  UmkaHostApi::SetProjectRootFn([](RedactorWindow *) { return "/tmp"; });
+
+  // 1. Initial panel render (when not connected)
+  UmkaHostApi::SetCurrentPanel("sqlite/explorer");
+  assert(runner->CallEntryWithStrArgs("renderSqlitePanel", {"explorer"}));
+  DeclarativeWidget root;
+  assert(UmkaHostApi::TakePanelRoot(root));
+
+  // 2. Connect to an in-memory database via panel event
+  mock_inputs["db_path"] = ":memory:";
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"explorer", "btn_connect"}));
+
+  // Re-render panel
+  assert(runner->CallEntryWithStrArgs("renderSqlitePanel", {"explorer"}));
+  assert(UmkaHostApi::TakePanelRoot(root));
+
+  // 3. New query editor command
+  assert(runner->CallEntry("newQueryEditor"));
+  assert(buffer_created);
+  assert(buffer_content.find("SELECT * FROM") != std::string::npos);
+
+  // 4. Run query via editor mock text
+  std::string active_sql = "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO customers (name) VALUES ('Acme Corp'); SELECT * FROM customers;";
+  Buffer mock_buffer;
+  mock_buffer.Insert({0, 0}, active_sql);
+  UmkaHostApi::SetActiveEditor(&mock_buffer,
+    [&]() { return BufferCurs{0, 0}; },
+    [&]() { return BufferCurs{0, 0}; },
+    nullptr,
+    []() { return "query.sql"; },
+    []() { return "sql"; },
+    []() { return false; },
+    []() { return true; },
+    nullptr);
+
+  assert(runner->CallEntry("runActiveQuery"));
+  assert(table_opened);
+  assert(opened_csv.find("Acme Corp") != std::string::npos);
+
+  // 5. Schema refresh
+  assert(runner->CallEntry("refreshSchema"));
+
+  // 6. Table action: select 100 on customers
+  table_opened = false;
+  opened_csv.clear();
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"explorer", "sel100:customers"}));
+  assert(table_opened);
+  assert(opened_csv.find("Acme Corp") != std::string::npos);
+
+  // 7. Table action: DDL on customers
+  buffer_created = false;
+  buffer_content.clear();
+  assert(runner->CallEntryWithStrArgs("onPanelEvent", {"explorer", "ddl:customers"}));
+  assert(buffer_created);
+  assert(buffer_content.find("CREATE TABLE customers") != std::string::npos);
+
+  // 8. Disconnect
+  assert(runner->CallEntry("disconnectCurrent"));
+
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, nullptr, {}, {}, {}, {}, nullptr);
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  UmkaHostApi::SetOpenTableFn(nullptr);
+  UmkaHostApi::SetActiveRunner({});
+}
+REGISTER_TEST(test_sqlite_extension_full_workflow);
+
+
 
 
 

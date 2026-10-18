@@ -273,6 +273,59 @@ BENCHMARK_WITH_CONFIG(Sqlite_Query_1k_Umka_Json, 15, 2)
   }
 }
 
+// 6b. SQLite Query: Umka CSV Serialization (1,000 Rows)
+BENCHMARK_WITH_CONFIG(Sqlite_Query_1k_Umka_Csv, 15, 2)
+{
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = "bench_umka_csv";
+  runner->permissions = {"sqlite"};
+  UmkaHostApi::SetActiveRunner(runner);
+
+  std::string script = R"(
+    import "sqlite.um"
+    var db: int
+
+    fn setup*() {
+      db = sqlite::open(":memory:")
+      sqlite::execute(db, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, price REAL, quantity INTEGER);")
+      sqlite::execute(db, "BEGIN TRANSACTION;")
+      for i := 1; i <= 1000; i++ {
+        sql := sprintf("INSERT INTO items (name, price, quantity) VALUES ('Item_%d', %.2f, %d);",
+          i, 10.0 + (i % 100) * 0.5, 1 + (i % 20))
+        sqlite::execute(db, sql)
+      }
+      sqlite::execute(db, "COMMIT;")
+    }
+
+    fn runQuery*() {
+      csv := sqlite::queryCsv(db, "SELECT id, name, price, quantity FROM items;")
+    }
+
+    fn teardown*() {
+      sqlite::close(db)
+    }
+  )";
+
+  runner->Init("bench.um", script);
+  UmkaHostApi::RegisterSqliteModule(*runner);
+  runner->Compile();
+  runner->CallEntry("setup");
+
+  const int rows_count = 1000;
+
+  while (state.KeepRunning()) {
+    runner->CallEntry("runQuery");
+  }
+
+  runner->CallEntry("teardown");
+  UmkaHostApi::SetActiveRunner({});
+
+  double total_sec = state.TotalSeconds();
+  if (total_sec > 0.0) {
+    state.SetThroughput((double)(rows_count * state.Iterations()) / total_sec, "rows/s");
+  }
+}
+
 // 7. TableView CSV Generation: Native C++ (1,000 Rows)
 BENCHMARK_WITH_CONFIG(TableView_Build_CSV_Native, 15, 2)
 {

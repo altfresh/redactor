@@ -1,0 +1,43 @@
+[plugin]
+name = "sqlite"
+version = "1.0.0"
+description = "SQLite database explorer, query runner, schema introspection, and result visualizer"
+author = "Redactor Core Team"
+main = "main.um"
+permissions = ["sqlite", "storage"]
+
+[[panels]]
+id = "explorer"
+title = "SQLite Explorer"
+render = "renderSqlitePanel"
+
+[[commands]]
+id = "sqlite.openDatabase"
+title = "SQLite: Open Database..."
+category = "Database"
+entry = "openDatabasePrompt"
+
+[[commands]]
+id = "sqlite.newQuery"
+title = "SQLite: New SQL Query Editor"
+category = "Database"
+entry = "newQueryEditor"
+
+[[commands]]
+id = "sqlite.runQuery"
+title = "SQLite: Execute Active Query"
+category = "Database"
+shortcut = "Ctrl+Enter"
+entry = "runActiveQuery"
+
+[[commands]]
+id = "sqlite.refresh"
+title = "SQLite: Refresh Schema"
+category = "Database"
+entry = "refreshSchema"
+
+[[commands]]
+id = "sqlite.disconnect"
+title = "SQLite: Disconnect Database"
+category = "Database"
+entry = "disconnectCurrent"

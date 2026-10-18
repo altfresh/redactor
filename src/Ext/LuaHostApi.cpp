@@ -3822,6 +3822,33 @@ static int Lua_SqliteTableInfo(lua_State *L)
   return 1;
 }
 
+static int Lua_SqliteQueryCsv(lua_State *L)
+{
+  RefCnt<LuaRunner> runner = g_call.active_runner.Lock();
+  if (!runner || !SqliteHostApi::Permitted(*runner)) {
+    lua_pushstring(L, "");
+    lua_pushinteger(L, 0);
+    lua_pushinteger(L, 0);
+    lua_pushstring(L, "Permission denied: 'sqlite' or 'database' required");
+    return 4;
+  }
+  int handle = (int)luaL_checkinteger(L, 1);
+  const char *sql = luaL_checkstring(L, 2);
+  std::string err;
+  int rows = 0;
+  int cols = 0;
+  std::string csv = SqliteHostApi::QueryCsv(handle, sql ? sql : "", err, rows, cols);
+  lua_pushstring(L, csv.c_str());
+  lua_pushinteger(L, rows);
+  lua_pushinteger(L, cols);
+  if (!err.empty()) {
+    lua_pushstring(L, err.c_str());
+  } else {
+    lua_pushnil(L);
+  }
+  return 4;
+}
+
 static const luaL_Reg sqlite_funcs[] = {
   {"permitted", Lua_SqlitePermitted},
   {"open", Lua_SqliteOpen},
@@ -3834,6 +3861,8 @@ static const luaL_Reg sqlite_funcs[] = {
   {"query", Lua_SqliteQuery},
   {"queryObjects", Lua_SqliteQueryObjects},
   {"query_objects", Lua_SqliteQueryObjects},
+  {"queryCsv", Lua_SqliteQueryCsv},
+  {"query_csv", Lua_SqliteQueryCsv},
   {"queryJson", Lua_SqliteQueryJson},
   {"query_json", Lua_SqliteQueryJson},
   {"tables", Lua_SqliteTables},

@@ -2229,6 +2229,19 @@ bool RegisterSqliteModule(UmkaRunner &runner);
 const char *SqliteModuleSource()
 {
   return
+    "type ColumnDef* = struct {\n"
+    "  name: str\n"
+    "  typeName: str\n"
+    "  notNull: int\n"
+    "  defaultVal: str\n"
+    "  isPk: int\n"
+    "}\n\n"
+    "type QueryResult* = struct {\n"
+    "  csv: str\n"
+    "  columns: int\n"
+    "  rows: int\n"
+    "  error: str\n"
+    "}\n\n"
     "type ExecResult* = struct {\n"
     "  success: bool\n"
     "  rowsAffected: int\n"
@@ -2241,9 +2254,11 @@ const char *SqliteModuleSource()
     "fn __sqlite_isOpen(handle: int): bool\n"
     "fn __sqlite_lastError(handle: int): str\n"
     "fn __sqlite_execute(handle: int, sql: str, rows: ^int, lastId: ^int, err: ^str): bool\n"
+    "fn __sqlite_query(handle: int, sql: str, cols: ^int, rows: ^int, err: ^str): str\n"
     "fn __sqlite_queryJson(handle: int, sql: str, err: ^str): str\n"
     "fn __sqlite_getTables(handle: int): []str\n"
-    "fn __sqlite_getTableSchema(handle: int, table: str): str\n\n"
+    "fn __sqlite_getTableSchema(handle: int, table: str): str\n"
+    "fn __sqlite_getTableColumns(handle: int, table: str): []ColumnDef\n\n"
     "fn permitted*(): bool { return __sqlite_permitted() }\n"
     "fn open*(path: str): int {\n"
     "  var err: str\n"
@@ -2263,12 +2278,28 @@ const char *SqliteModuleSource()
     "  res.error = err\n"
     "  return res\n"
     "}\n"
+    "fn query*(handle: int, sql: str): QueryResult {\n"
+    "  var res: QueryResult\n"
+    "  var cols: int\n"
+    "  var rows: int\n"
+    "  var err: str\n"
+    "  res.csv = __sqlite_query(handle, sql, &cols, &rows, &err)\n"
+    "  res.columns = cols\n"
+    "  res.rows = rows\n"
+    "  res.error = err\n"
+    "  return res\n"
+    "}\n"
+    "fn queryCsv*(handle: int, sql: str): str {\n"
+    "  res := query(handle, sql)\n"
+    "  return res.csv\n"
+    "}\n"
     "fn queryJson*(handle: int, sql: str): str {\n"
     "  var err: str\n"
     "  return __sqlite_queryJson(handle, sql, &err)\n"
     "}\n"
     "fn getTables*(handle: int): []str { return __sqlite_getTables(handle) }\n"
-    "fn getTableSchema*(handle: int, table: str): str { return __sqlite_getTableSchema(handle, table) }\n";
+    "fn getTableSchema*(handle: int, table: str): str { return __sqlite_getTableSchema(handle, table) }\n"
+    "fn getTableColumns*(handle: int, table: str): []ColumnDef { return __sqlite_getTableColumns(handle, table) }\n";
 }
 
 void Umka_SqlitePermitted(UmkaStackSlot *params, UmkaStackSlot *result)
@@ -2324,8 +2355,8 @@ void Umka_SqliteExecute(UmkaStackSlot *params, UmkaStackSlot *result)
   RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
   int handle = (int)umkaGetParam(params, 0)->intVal;
   const char *sql = ParamStr(params, 1);
-  int *rows_ptr = (int *)umkaGetParam(params, 2)->ptrVal;
-  int *last_id_ptr = (int *)umkaGetParam(params, 3)->ptrVal;
+  int64_t *rows_ptr = (int64_t *)umkaGetParam(params, 2)->ptrVal;
+  int64_t *last_id_ptr = (int64_t *)umkaGetParam(params, 3)->ptrVal;
   const char **err_ptr = (const char **)umkaGetParam(params, 4)->ptrVal;
 
   if (!runner || !SqliteHostApi::Permitted(*runner)) {
@@ -2338,9 +2369,37 @@ void Umka_SqliteExecute(UmkaStackSlot *params, UmkaStackSlot *result)
 
   SqliteExecResult res = SqliteHostApi::Execute(handle, sql ? sql : "");
   if (rows_ptr) *rows_ptr = res.rows_affected;
-  if (last_id_ptr) *last_id_ptr = (int)res.last_insert_rowid;
+  if (last_id_ptr) *last_id_ptr = (int64_t)res.last_insert_rowid;
   if (err_ptr) *err_ptr = umkaMakeStr(umka, res.error.c_str());
   umkaGetResult(params, result)->intVal = res.success ? 1 : 0;
+}
+
+void Umka_SqliteQuery(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  int handle = (int)umkaGetParam(params, 0)->intVal;
+  const char *sql = ParamStr(params, 1);
+  int64_t *cols_ptr = (int64_t *)umkaGetParam(params, 2)->ptrVal;
+  int64_t *rows_ptr = (int64_t *)umkaGetParam(params, 3)->ptrVal;
+  const char **err_ptr = (const char **)umkaGetParam(params, 4)->ptrVal;
+
+  if (!runner || !SqliteHostApi::Permitted(*runner)) {
+    if (cols_ptr) *cols_ptr = 0;
+    if (rows_ptr) *rows_ptr = 0;
+    if (err_ptr) *err_ptr = umkaMakeStr(umka, "Permission denied: 'sqlite' or 'database' required");
+    umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, "");
+    return;
+  }
+
+  std::string err;
+  int rows = 0;
+  int cols = 0;
+  std::string csv = SqliteHostApi::QueryCsv(handle, sql ? sql : "", err, rows, cols);
+  if (cols_ptr) *cols_ptr = (int64_t)cols;
+  if (rows_ptr) *rows_ptr = (int64_t)rows;
+  if (err_ptr && !err.empty()) *err_ptr = umkaMakeStr(umka, err.c_str());
+  umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, csv.c_str());
 }
 
 void Umka_SqliteQueryJson(UmkaStackSlot *params, UmkaStackSlot *result)
@@ -2386,6 +2445,33 @@ void Umka_SqliteGetTableSchema(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->ptrVal = (void*)umkaMakeStr(umka, ddl.c_str());
 }
 
+struct UmkaSqliteColumnDef {
+  const char *name;
+  const char *typeName;
+  int64_t notNull;
+  const char *defaultVal;
+  int64_t isPk;
+};
+
+void Umka_SqliteGetTableColumns(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  int handle = (int)umkaGetParam(params, 0)->intVal;
+  const char *table = ParamStr(params, 1);
+  std::vector<SqliteColumnDef> cols = SqliteHostApi::GetTableColumns(handle, table ? table : "");
+  typedef UmkaDynArray(UmkaSqliteColumnDef) ColArray;
+  ColArray *array = (ColArray *)umkaGetResult(params, result)->ptrVal;
+  const UmkaType *arrayType = umkaGetResultType(params, result);
+  umkaMakeDynArray(umka, array, arrayType, (int)cols.size());
+  for (size_t i = 0; i < cols.size(); ++i) {
+    array->data[i].name = umkaMakeStr(umka, cols[i].name.c_str());
+    array->data[i].typeName = umkaMakeStr(umka, cols[i].type.c_str());
+    array->data[i].notNull = cols[i].not_null ? 1 : 0;
+    array->data[i].defaultVal = umkaMakeStr(umka, cols[i].default_val.c_str());
+    array->data[i].isPk = cols[i].is_pk ? 1 : 0;
+  }
+}
+
 bool RegisterSqliteModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("sqlite.um", SqliteModuleSource());
@@ -2395,9 +2481,11 @@ bool RegisterSqliteModule(UmkaRunner &runner)
   ok = runner.AddFunc("__sqlite_isOpen", &Umka_SqliteIsOpen) && ok;
   ok = runner.AddFunc("__sqlite_lastError", &Umka_SqliteLastError) && ok;
   ok = runner.AddFunc("__sqlite_execute", &Umka_SqliteExecute) && ok;
+  ok = runner.AddFunc("__sqlite_query", &Umka_SqliteQuery) && ok;
   ok = runner.AddFunc("__sqlite_queryJson", &Umka_SqliteQueryJson) && ok;
   ok = runner.AddFunc("__sqlite_getTables", &Umka_SqliteGetTables) && ok;
   ok = runner.AddFunc("__sqlite_getTableSchema", &Umka_SqliteGetTableSchema) && ok;
+  ok = runner.AddFunc("__sqlite_getTableColumns", &Umka_SqliteGetTableColumns) && ok;
   return ok;
 }
 
