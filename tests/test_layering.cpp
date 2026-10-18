@@ -29,8 +29,6 @@ const std::map<std::string, int> kLayers = {
 const std::set<std::string> kAllowed = {
   // PrService reads the app's Config (its GitHub settings).
   "src/Ext/GithubHost.hpp -> Redactor/PrService.hpp",
-  // The SQL extension opens its results in the app's view.
-  "src/Ext/SqlExtension.cpp -> Redactor/SqliteView.hpp",
 };
 
 } // namespace

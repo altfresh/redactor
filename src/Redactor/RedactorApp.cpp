@@ -9,6 +9,7 @@
 #include "Ext/Extension.hpp"
 #include "Ext/UmkaHostApi.hpp"
 #include "Redactor/SqliteView.hpp"
+#include "Redactor/Redactor_Views.hpp"
 #include "Gfx/FontFallback.hpp"
 #include "SDL3/SDL.h"
 #include "SDL3_ttf/SDL_ttf.h"
@@ -418,16 +419,7 @@ RedactorApp::RedactorApp(std::span<char*> args)
       this->session_storage.Init(".");
     }
 
-    first_window->layout.show_sidebar = true;
-    first_window->layout.show_sidebar_panel = true;
-    first_window->sidebar_view = SidebarViewKind::SQLITE;
-    if (!db_to_open.empty() && !FS::IsDir(db_to_open)) {
-      first_window->sqlite_view.Connect(db_to_open);
-      SDL_SetWindowTitle(first_window->sdl_window, ("Redactor SQLite - " + FS::GetFileName(db_to_open)).c_str());
-    } else {
-      SDL_SetWindowTitle(first_window->sdl_window, "Redactor SQLite Explorer");
-    }
-    first_window->sqlite_view.OpenNewQueryTab(*first_window);
+    OpenSqliteDatabase(*first_window, db_to_open);
   } else if (!target_path.empty()) {
     first_window->open_file_que.Send({(U8*)target_path.data(), target_path.size()});
   } else {

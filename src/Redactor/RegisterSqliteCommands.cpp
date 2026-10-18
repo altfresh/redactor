@@ -3,6 +3,7 @@
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
 #include "Redactor_Views.hpp"
+#include "Ext/SqliteHostApi.hpp"
 #include <filesystem>
 
 // Where an export of the last result goes: the window's open folder, else
@@ -31,13 +32,10 @@ void RegisterSqliteCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_sidebar = true;
       ctx.window->layout.show_sidebar_panel = true;
-      if (ctx.window->sqlite_view.IsConnected()) {
-        ctx.window->sidebar_view = SidebarViewKind::SQLITE;
+      if (SelectSqlitePanel(*ctx.window)) {
         return true;
       }
-      if (!SelectSqlitePanel(*ctx.window)) {
-        ctx.window->sidebar_view = SidebarViewKind::SQLITE;
-      }
+      ctx.window->sidebar_view = SidebarViewKind::SQLITE;
       return true;
     }
   });
@@ -48,11 +46,16 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      if (ctx.window->sqlite_view.IsConnected()) {
-        ctx.window->sqlite_view.OpenNewQueryTab(*ctx.window);
-        return true;
-      }
+      ExtHost::CallScope scope(ctx.window->app->ext_host, ctx.window);
       if (ctx.window->app->ext_host.ExecuteCommand("sqlite.newQuery")) {
+        if (!ctx.window->app->editor_controller.editors.empty()) {
+          auto *ed = ctx.window->app->editor_controller.editors.back().get();
+          if (ed) {
+            ed->is_sql_scratch = true;
+            ed->file_target.filename = "query.sql";
+            ed->file_target.is_file = true;
+          }
+        }
         return true;
       }
       ctx.window->sqlite_view.OpenNewQueryTab(*ctx.window);
@@ -66,6 +69,10 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "Ctrl+Enter",
     .execute = [](CommandContext &ctx) {
+      ExtHost::CallScope scope(ctx.window->app->ext_host, ctx.window);
+      if (SqliteHostApi::HasOpenConnections() && ctx.window->app->ext_host.ExecuteCommand("sqlite.runQuery")) {
+        return true;
+      }
       if (ctx.window->sqlite_view.IsConnected()) {
         ctx.window->sqlite_view.ExecuteActiveEditorQuery(*ctx.window);
         return true;
@@ -107,10 +114,22 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
+      ctx.window->sqlite_view.history_expanded = !ctx.window->sqlite_view.history_expanded;
+      if (SelectSqlitePanel(*ctx.window)) {
+        auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
+        if (runner && runner->IsAlive() && ctx.window->app) {
+          ctx.window->app->ext_host.CallUmkaOnWindow(ctx.window, runner, [&]() {
+            if (runner->HasEntry("onPanelEvent")) {
+              runner->CallEntryWithStrArgs("onPanelEvent", {"explorer", "tog_hist"});
+            }
+          });
+          ExtHost::MarkPanelsStale(ctx.window->app->ext_host.panels, "sqlite");
+          return true;
+        }
+      }
       ctx.window->layout.show_sidebar = true;
       ctx.window->layout.show_sidebar_panel = true;
       ctx.window->sidebar_view = SidebarViewKind::SQLITE;
-      ctx.window->sqlite_view.history_expanded = !ctx.window->sqlite_view.history_expanded;
       return true;
     }
   });

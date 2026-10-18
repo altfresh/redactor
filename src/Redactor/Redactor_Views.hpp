@@ -21,6 +21,8 @@ void PutOutlineView(RedactorWindow &window, UiBuilder &ui);
 bool SelectGitPanel(RedactorWindow &window);
 // Shows the SQLite extension's panel as the sidebar view; false when the extension is missing or disabled.
 bool SelectSqlitePanel(RedactorWindow &window);
+// Opens a SQLite database via the extension explorer, falling back to native SqliteView if disabled.
+bool OpenSqliteDatabase(RedactorWindow &window, const std::string &path);
 
 // Popups, Menus, Modals & Pickers (implemented in Redactor_Views_Modals.cpp)
 void PutCompletions(RedactorWindow &window, UiBuilder &ui);

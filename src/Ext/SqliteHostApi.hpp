@@ -77,6 +77,9 @@ struct SqliteHostApi {
   // Checks whether a handle is valid and connected.
   static bool IsOpen(int handle);
 
+  // Checks whether any database connections are currently open.
+  static bool HasOpenConnections();
+
   // Returns the last error message for this handle.
   static std::string GetLastError(int handle);
 

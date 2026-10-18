@@ -3,6 +3,7 @@
 #include <vector>
 #include <cstdint>
 #include "UI/TextInput.hpp"
+#include "Ext/SqlExtension.hpp"
 
 struct RedactorWindow;
 struct UiBuilder;
@@ -49,7 +50,14 @@ struct SqliteHistoryEntry {
   bool success = true;
 };
 
-struct SqliteView {
+/**
+ * @deprecated SqliteView is deprecated in favor of the Umka-based SQLite extension
+ * in extensions/sqlite/. Core CLI flags (--sqlite), file associations (.db, .sqlite, .sqlite3),
+ * and workbench commands now route through OpenSqliteDatabase() and the extension host.
+ * Native SqliteView is maintained as a backward-compatibility fallback during the deprecation
+ * transition phase and will be removed once extension coverage is fully consolidated.
+ */
+struct SqliteView : ISqlSchemaProvider {
   TextInput path_input;
   void *db = nullptr;
 
@@ -94,18 +102,18 @@ struct SqliteView {
   // SQL Query Tabs
   void OpenNewQueryTab(RedactorWindow &window, const std::string &initial_sql = "");
   void ExecuteActiveEditorQuery(RedactorWindow &window);
-  bool IsConnected() const { return db != nullptr; }
+  bool IsConnected() const override { return db != nullptr; }
 
   void RefreshDiscoveredDatabases(RedactorWindow &window);
 
-  std::vector<std::string> GetTableNames() const {
+  std::vector<std::string> GetTableNames() const override {
     std::vector<std::string> names;
     names.reserve(tables.size());
     for (const auto &t : tables) names.push_back(t.name);
     return names;
   }
 
-  std::vector<std::string> GetAllColumnNames() const {
+  std::vector<std::string> GetAllColumnNames() const override {
     std::vector<std::string> cols;
     for (const auto &t : tables) {
       for (const auto &c : t.columns) {
