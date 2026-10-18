@@ -353,8 +353,6 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
     this->search_view.query_input.focused = false;
     this->search_view.path_input.focused = false;
-    this->sqlite_view.path_input.focused = false;
-    this->sqlite_view.table_filter_input.focused = false;
     AgentBlur(*this, this->focus.hovered_element_hash);
     this->search.buf.focused = false;
     this->search.replace_buf.focused = false;
@@ -866,48 +864,6 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
-  // Route events to sqlite path input when focused
-  if (this->sqlite_view.path_input.focused) {
-    if (this->sqlite_view.path_input.HandleEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_RETURN) {
-        this->sqlite_view.Connect(this->sqlite_view.path_input.buf);
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_TAB) {
-        this->sqlite_view.path_input.focused = false;
-        if (this->sqlite_view.IsConnected()) {
-          this->sqlite_view.table_filter_input.focused = true;
-        }
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_ESCAPE) {
-        this->sqlite_view.path_input.focused = false;
-        return SDL_APP_CONTINUE;
-      }
-    }
-  }
-
-  // Route events to sqlite table filter input when focused
-  if (this->sqlite_view.table_filter_input.focused) {
-    if (this->sqlite_view.table_filter_input.HandleEvent(event)) {
-      return SDL_APP_CONTINUE;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN) {
-      if (event.key.key == SDLK_TAB) {
-        this->sqlite_view.table_filter_input.focused = false;
-        this->sqlite_view.path_input.focused = true;
-        return SDL_APP_CONTINUE;
-      }
-      if (event.key.key == SDLK_ESCAPE) {
-        this->sqlite_view.table_filter_input.focused = false;
-        return SDL_APP_CONTINUE;
-      }
-    }
-  }
-
   // Route events to plugin modal text inputs when focused
   if (this->plugin_modal.open) {
     if (this->plugin_modal.ui_state.HandleEvent(event)) {
@@ -1181,7 +1137,6 @@ bool RedactorWindow::TextFieldHasKeys()
          (this->search.show && (this->search.buf.focused || this->search.replace_buf.focused)) ||
          this->search_view.query_input.focused || this->search_view.path_input.focused ||
          this->outline.filter.focused ||
-         this->sqlite_view.path_input.focused || this->sqlite_view.table_filter_input.focused ||
          AgentWantsKeyboard(*this) ||
          this->dap_repl_input.focused || this->dap_target_input.focused ||
          (this->plugin_modal.open && this->plugin_modal.ui_state.HasFocus()) ||

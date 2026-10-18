@@ -14,6 +14,8 @@ namespace {
   int g_next_handle = 1;
   std::unordered_map<int, RefCnt<SqliteDbConn>> g_connections;
   std::unordered_map<void*, std::vector<int>> g_runner_connections;
+  std::string g_last_query_csv;
+  std::string g_last_query_json;
 
   std::string EscapeJson(std::string_view s)
   {
@@ -192,6 +194,10 @@ std::string SqliteHostApi::QueryJson(int handle, const std::string &sql, std::st
   json += "\n]";
 
   sqlite3_finalize(stmt);
+  {
+    std::lock_guard<std::mutex> lock(g_sqlite_mutex);
+    g_last_query_json = json;
+  }
   return json;
 }
 
@@ -265,6 +271,10 @@ std::string SqliteHostApi::QueryCsv(int handle, const std::string &sql, std::str
     rows_out = total_rows_affected;
     cols_out = 0;
     return "";
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_sqlite_mutex);
+    g_last_query_csv = last_csv;
   }
   return last_csv;
 }
@@ -360,4 +370,72 @@ void SqliteHostApi::CleanupRunner(void *runner_ptr)
     }
     g_runner_connections.erase(it);
   }
+}
+
+std::string SqliteHostApi::GetLastResultCsv()
+{
+  std::lock_guard<std::mutex> lock(g_sqlite_mutex);
+  return g_last_query_csv;
+}
+
+std::string SqliteHostApi::GetLastResultJson()
+{
+  std::lock_guard<std::mutex> lock(g_sqlite_mutex);
+  return g_last_query_json;
+}
+
+std::vector<std::string> SqliteHostApi::GetAllOpenTables()
+{
+  std::lock_guard<std::mutex> lock(g_sqlite_mutex);
+  std::vector<std::string> all_tables;
+  std::unordered_set<std::string> seen;
+  for (const auto &[h, conn] : g_connections) {
+    if (!conn || !conn->is_open || !conn->db) continue;
+    sqlite3_stmt *stmt = nullptr;
+    const char *q = "SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name;";
+    if (sqlite3_prepare_v2(conn->db, q, -1, &stmt, nullptr) == SQLITE_OK) {
+      while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char *name = sqlite3_column_text(stmt, 0);
+        if (name && seen.insert((const char *)name).second) {
+          all_tables.push_back((const char *)name);
+        }
+      }
+      sqlite3_finalize(stmt);
+    }
+  }
+  return all_tables;
+}
+
+std::vector<std::string> SqliteHostApi::GetAllOpenColumns()
+{
+  std::lock_guard<std::mutex> lock(g_sqlite_mutex);
+  std::vector<std::string> all_cols;
+  std::unordered_set<std::string> seen;
+  for (const auto &[h, conn] : g_connections) {
+    if (!conn || !conn->is_open || !conn->db) continue;
+    std::vector<std::string> tables;
+    sqlite3_stmt *tstmt = nullptr;
+    const char *tq = "SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%';";
+    if (sqlite3_prepare_v2(conn->db, tq, -1, &tstmt, nullptr) == SQLITE_OK) {
+      while (sqlite3_step(tstmt) == SQLITE_ROW) {
+        const unsigned char *name = sqlite3_column_text(tstmt, 0);
+        if (name) tables.push_back((const char *)name);
+      }
+      sqlite3_finalize(tstmt);
+    }
+    for (const auto &tbl : tables) {
+      std::string pragma = "PRAGMA table_info(\"" + tbl + "\");";
+      sqlite3_stmt *cstmt = nullptr;
+      if (sqlite3_prepare_v2(conn->db, pragma.c_str(), -1, &cstmt, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(cstmt) == SQLITE_ROW) {
+          const unsigned char *cname = sqlite3_column_text(cstmt, 1);
+          if (cname && seen.insert((const char *)cname).second) {
+            all_cols.push_back((const char *)cname);
+          }
+        }
+        sqlite3_finalize(cstmt);
+      }
+    }
+  }
+  return all_cols;
 }
