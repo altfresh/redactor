@@ -35,6 +35,26 @@ bool SelectGitPanel(RedactorWindow &window)
   return true;
 }
 
+// SQLite Explorer is the SQLite extension's panel ("sqlite/explorer", see extensions/sqlite/plugin.toml).
+// SidebarViewKind::SQLITE resolves to this panel when the extension is active.
+static std::string SqlitePanelKey(RedactorWindow &window)
+{
+  auto it = window.app->ext_host.panels.find("sqlite/explorer");
+  if (it == window.app->ext_host.panels.end() || !window.app->ext_host.IsPluginEnabled(it->second.plugin)) {
+    return "";
+  }
+  return it->first;
+}
+
+bool SelectSqlitePanel(RedactorWindow &window)
+{
+  std::string key = SqlitePanelKey(window);
+  if (key.empty()) return false;
+  window.sidebar_view = SidebarViewKind::PLUGIN_PANEL;
+  window.plugin_panel = key;
+  return true;
+}
+
 // RedactorWindow overload for PutSidebar
 void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 {
@@ -80,6 +100,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         {"img.icons.git",         "pulls",        SidebarViewKind::PULLS,       "Pull Requests"},
       };
       const std::string git_key = GitPanelKey(window);
+      const std::string sqlite_key = SqlitePanelKey(window);
       for (auto &btn : sidebar_buttons) {
         if (btn.kind == SidebarViewKind::AGENT && !AgentEnabled(*window.app)) continue;
         // Without the Git extension there is no Source Control view.
@@ -87,9 +108,15 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         // Views hidden in Settings get no icon.
         const auto &hidden = window.app->config.sidebar_hidden;
         if (std::find(hidden.begin(), hidden.end(), SidebarKindToString(btn.kind)) != hidden.end()) continue;
-        bool is_active = (btn.kind == SidebarViewKind::GIT)
-          ? (window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == git_key)
-          : (window.sidebar_view == btn.kind);
+        bool is_active = false;
+        if (btn.kind == SidebarViewKind::GIT) {
+          is_active = (window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == git_key);
+        } else if (btn.kind == SidebarViewKind::SQLITE) {
+          is_active = (!sqlite_key.empty() && window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == sqlite_key) ||
+                      (window.sidebar_view == SidebarViewKind::SQLITE);
+        } else {
+          is_active = (window.sidebar_view == btn.kind);
+        }
         if (PutIconButton(ui, btn.icon, 21, btn.id,
                           is_active && window.layout.show_sidebar_panel, btn.tooltip)) {
           if (is_active) {
@@ -97,6 +124,10 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           } else {
             if (btn.kind == SidebarViewKind::GIT) {
               SelectGitPanel(window);
+            } else if (btn.kind == SidebarViewKind::SQLITE) {
+              if (!SelectSqlitePanel(window)) {
+                window.sidebar_view = SidebarViewKind::SQLITE;
+              }
             } else {
               window.sidebar_view = btn.kind;
             }
@@ -109,6 +140,7 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       for (auto &[key, panel] : window.app->ext_host.panels) {
         if (!window.app->ext_host.IsPluginEnabled(panel.plugin)) continue;
         if (key == git_key) continue; // already the Source Control button
+        if (key == sqlite_key) continue; // already the SQLite Explorer button
         bool is_active = (window.sidebar_view == SidebarViewKind::PLUGIN_PANEL && window.plugin_panel == key);
         if (PutIconButton(ui, "img.icons.extensions", 21, key.c_str(),
                           is_active && window.layout.show_sidebar_panel, panel.decl.title.c_str())) {

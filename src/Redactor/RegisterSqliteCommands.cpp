@@ -2,6 +2,7 @@
 #include "RegisterBuiltinCommands.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
+#include "Redactor_Views.hpp"
 #include <filesystem>
 
 // Where an export of the last result goes: the window's open folder, else
@@ -30,7 +31,13 @@ void RegisterSqliteCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_sidebar = true;
       ctx.window->layout.show_sidebar_panel = true;
-      ctx.window->sidebar_view = SidebarViewKind::SQLITE;
+      if (ctx.window->sqlite_view.IsConnected()) {
+        ctx.window->sidebar_view = SidebarViewKind::SQLITE;
+        return true;
+      }
+      if (!SelectSqlitePanel(*ctx.window)) {
+        ctx.window->sidebar_view = SidebarViewKind::SQLITE;
+      }
       return true;
     }
   });
@@ -41,6 +48,13 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
+      if (ctx.window->sqlite_view.IsConnected()) {
+        ctx.window->sqlite_view.OpenNewQueryTab(*ctx.window);
+        return true;
+      }
+      if (ctx.window->app->ext_host.ExecuteCommand("sqlite.newQuery")) {
+        return true;
+      }
       ctx.window->sqlite_view.OpenNewQueryTab(*ctx.window);
       return true;
     }
@@ -52,10 +66,19 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "Ctrl+Enter",
     .execute = [](CommandContext &ctx) {
+      if (ctx.window->sqlite_view.IsConnected()) {
+        ctx.window->sqlite_view.ExecuteActiveEditorQuery(*ctx.window);
+        return true;
+      }
+      if (ctx.window->app->ext_host.ExecuteCommand("sqlite.runQuery")) {
+        return true;
+      }
       ctx.window->sqlite_view.ExecuteActiveEditorQuery(*ctx.window);
       return true;
     },
-    .when = [](const CommandContext &ctx) { return ctx.window->sqlite_view.IsConnected(); }
+    .when = [](const CommandContext &ctx) {
+      return ctx.window->app->ext_host.IsPluginEnabled("sqlite") || ctx.window->sqlite_view.IsConnected();
+    }
   });
 
   reg.Register({

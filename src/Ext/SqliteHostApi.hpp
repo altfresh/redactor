@@ -86,6 +86,11 @@ struct SqliteHostApi {
   // Executes a SELECT query and formats the result set as a JSON array string.
   static std::string QueryJson(int handle, const std::string &sql, std::string &err_out);
 
+  // Executes a query (SELECT, PRAGMA, or DDL/DML) and formats tabular results as RFC-4180 CSV string.
+  // If the query returns columns, returns formatted CSV.
+  // If the query is DDL/DML, executes it, sets rows_out to rows affected, cols_out to 0, and returns "".
+  static std::string QueryCsv(int handle, const std::string &sql, std::string &err_out, int &rows_out, int &cols_out);
+
   // Retrieves the underlying sqlite3* pointer for handle.
   static sqlite3 *GetDb(int handle);
 

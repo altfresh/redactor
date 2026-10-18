@@ -2,6 +2,7 @@
 #include "UmkaRunner.hpp"
 #include "LuaRunner.hpp"
 #include "Doctor/Doctor.hpp"
+#include "TextEngine/Csv.hpp"
 
 #include <filesystem>
 #include <mutex>
@@ -183,6 +184,80 @@ std::string SqliteHostApi::QueryJson(int handle, const std::string &sql, std::st
 
   sqlite3_finalize(stmt);
   return json;
+}
+
+std::string SqliteHostApi::QueryCsv(int handle, const std::string &sql, std::string &err_out, int &rows_out, int &cols_out)
+{
+  rows_out = 0;
+  cols_out = 0;
+  sqlite3 *db = GetDb(handle);
+  if (!db) {
+    err_out = "Invalid or closed sqlite handle";
+    return "";
+  }
+
+  const char *tail = sql.c_str();
+  std::string last_csv;
+  int total_rows_affected = 0;
+  bool had_select = false;
+
+  while (tail && *tail) {
+    while (*tail && (std::isspace((unsigned char)*tail) || *tail == ';')) {
+      tail++;
+    }
+    if (!*tail) break;
+
+    sqlite3_stmt *stmt = nullptr;
+    const char *next_tail = nullptr;
+    int rc = sqlite3_prepare_v2(db, tail, -1, &stmt, &next_tail);
+    if (rc != SQLITE_OK) {
+      err_out = sqlite3_errmsg(db);
+      return "";
+    }
+    tail = next_tail;
+    if (!stmt) continue;
+
+    int cols = sqlite3_column_count(stmt);
+    if (cols == 0) {
+      int step_rc = sqlite3_step(stmt);
+      sqlite3_finalize(stmt);
+      if (step_rc != SQLITE_DONE && step_rc != SQLITE_ROW && step_rc != SQLITE_OK) {
+        err_out = sqlite3_errmsg(db);
+        return "";
+      }
+      total_rows_affected += sqlite3_changes(db);
+    } else {
+      had_select = true;
+      cols_out = cols;
+      last_csv.clear();
+      for (int i = 0; i < cols; i++) {
+        const char *name = sqlite3_column_name(stmt, i);
+        last_csv += CsvQuote(name ? name : "", ',');
+        if (i < cols - 1) last_csv += ",";
+      }
+      last_csv += "\n";
+
+      int row_count = 0;
+      while (sqlite3_step(stmt) == SQLITE_ROW) {
+        for (int i = 0; i < cols; i++) {
+          const unsigned char *text = sqlite3_column_text(stmt, i);
+          last_csv += CsvQuote(text ? (const char *)text : "", ',');
+          if (i < cols - 1) last_csv += ",";
+        }
+        last_csv += "\n";
+        row_count++;
+      }
+      rows_out = row_count;
+      sqlite3_finalize(stmt);
+    }
+  }
+
+  if (!had_select) {
+    rows_out = total_rows_affected;
+    cols_out = 0;
+    return "";
+  }
+  return last_csv;
 }
 
 sqlite3 *SqliteHostApi::GetDb(int handle)
