@@ -22,7 +22,6 @@
 #include "Redactor/Keymap.hpp"
 #include "Redactor/PrView.hpp"
 #include "Redactor/ShortcutView.hpp"
-#include "Redactor/SqliteView.hpp"
 #include "Redactor/SessionStorage.hpp"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_render.h"
@@ -77,7 +76,6 @@ struct RedactorWindow
   KeybindingsView keybindings_view;
   ExtensionView extension_view;
   SearchView search_view;
-  SqliteView sqlite_view;
   // Agent sessions, one tab each. Never empty after the first ActiveAgentView().
   std::vector<Box<AgentView>> agent_views;
   size_t active_agent = 0;

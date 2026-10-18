@@ -8,7 +8,6 @@
 #include "Ext/UmkaExtension.hpp"
 #include "Ext/Extension.hpp"
 #include "Ext/UmkaHostApi.hpp"
-#include "Redactor/SqliteView.hpp"
 #include "Redactor/Redactor_Views.hpp"
 #include "Gfx/FontFallback.hpp"
 #include "SDL3/SDL.h"

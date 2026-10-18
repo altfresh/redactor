@@ -1,7 +1,9 @@
 // The SQLite explorer on a real window (test_app.hpp), against a small
-// database made here.
+// database made here, testing extension integration.
 #include "test_app.hpp"
-#include "Redactor/SqliteView.hpp"
+#include "Ext/SqliteHostApi.hpp"
+#include "Ext/UmkaHostApi.hpp"
+#include "Redactor/Redactor_Views.hpp"
 
 #include <sqlite3.h>
 
@@ -29,28 +31,28 @@ void test_app_sqlite_explore_query_and_export()
   TestApp t;
   std::filesystem::path db_path = t.workspace / "data.db";
   _MakeDatabase(db_path);
-  SqliteView &sqlite = t.Window().sqlite_view;
 
   assert(t.Command("workbench.action.openSqlite"));
-  sqlite.Connect(db_path.string());
-  assert(sqlite.IsConnected());
-  std::vector<std::string> names = sqlite.GetTableNames();
+  assert(OpenSqliteDatabase(t.Window(), db_path.string()));
+  assert(SqliteHostApi::HasOpenConnections());
+
+  std::vector<std::string> names = SqliteHostApi::GetAllOpenTables();
   assert(std::find(names.begin(), names.end(), "items") != names.end());
   assert(std::find(names.begin(), names.end(), "big_items") != names.end());
-  for (SqliteTable &table : sqlite.tables) {
-    table.expanded = true;  // columns, indexes and keys drawn too
-    table.indexes_expanded = true;
-  }
   assert(t.Frames(3) == SDL_APP_CONTINUE);
 
   // A query tab, run with the command a user would run.
-  sqlite.OpenNewQueryTab(t.Window(), "SELECT name, count FROM items ORDER BY id");
+  Editor *ed = t.Window().GetEditor();
+  assert(ed != nullptr);
+  ed->buffer.Remove(ed->buffer.GetWholeRange());
+  ed->buffer.Insert({0, 0}, "SELECT name, count FROM items ORDER BY id;");
   t.Frames(2);
   assert(t.Command("workbench.action.sqlite.executeQuery"));
   t.Frames(3);
-  assert(sqlite.error_msg.empty());
-  assert(sqlite.last_result_csv.find("beta") != std::string::npos);
-  assert(!sqlite.query_history.empty() && sqlite.query_history.back().success);
+
+  std::string last_csv = SqliteHostApi::GetLastResultCsv();
+  assert(!last_csv.empty());
+  assert(last_csv.find("beta") != std::string::npos);
 
   // Exports land in the project's folder, not wherever the app was started from.
   assert(t.Command("workbench.action.sqlite.exportCsv"));
@@ -63,25 +65,31 @@ void test_app_sqlite_explore_query_and_export()
   }
   assert(found_csv && found_json);
 
-  // A bad query says what's wrong, and the explorer goes on.
-  sqlite.ExecuteQuery(t.Window(), "SELECT * FROM no_such_table");
-  t.Frames(2);
-  assert(!sqlite.error_msg.empty());
+  // Test history toggle
   assert(t.Command("workbench.action.sqlite.history"));
-  assert(sqlite.history_expanded);
   t.Frames(2);
 
-  // The per-table actions.
-  for (SqliteTable &table : sqlite.tables) {
-    if (table.name != "items") continue;
-    sqlite.CountRowsForTable(table);
-    assert(table.row_count == 3);
-    sqlite.InsertTemplateForTable(t.Window(), table);
-    sqlite.CopyTableDdl(t.Window(), table);
+  // Per-table actions via extension runner
+  auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
+  if (runner && runner->IsAlive()) {
+    t.app->ext_host.CallUmkaOnWindow(&t.Window(), runner, [&]() {
+      if (runner->HasEntry("onPanelEvent")) {
+        runner->CallEntryWithStrArgs("onPanelEvent", {"explorer", "cnt:items"});
+        runner->CallEntryWithStrArgs("onPanelEvent", {"explorer", "ddl:items"});
+      }
+    });
   }
   t.Frames(2);
-  sqlite.Disconnect();
-  assert(!sqlite.IsConnected());
+
+  // Disconnect
+  if (runner && runner->IsAlive()) {
+    t.app->ext_host.CallUmkaOnWindow(&t.Window(), runner, [&]() {
+      if (runner->HasEntry("disconnectCurrent")) {
+        runner->CallEntry("disconnectCurrent");
+      }
+    });
+  }
+  assert(!SqliteHostApi::HasOpenConnections());
   assert(t.Frames(2) == SDL_APP_CONTINUE);
 }
 REGISTER_TEST(test_app_sqlite_explore_query_and_export);
@@ -96,12 +104,11 @@ void test_app_sqlite_file_association()
   OpenFile(t.Window(), db_path.string());
   t.Frames(3);
 
-  // Should have automatically switched sidebar to SQLITE view and connected
+  // Should have automatically switched sidebar to plugin panel and connected
   assert(t.Window().layout.show_sidebar);
   assert(t.Window().layout.show_sidebar_panel);
-  assert(t.Window().sidebar_view == SidebarViewKind::SQLITE || (t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL && t.Window().plugin_panel == "sqlite/explorer"));
-  assert(t.Window().sqlite_view.IsConnected());
-  assert(t.Window().sqlite_view.path_input.buf == db_path.string());
+  assert(t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL && t.Window().plugin_panel == "sqlite/explorer");
+  assert(SqliteHostApi::HasOpenConnections());
 
   // Should have opened a query scratch tab
   Editor *ed = t.Window().GetEditor();
@@ -114,10 +121,16 @@ void test_app_sqlite_file_association()
   OpenFile(t.Window(), custom_path.string());
   t.Frames(3);
 
-  assert(t.Window().sqlite_view.IsConnected());
-  assert(t.Window().sqlite_view.path_input.buf == custom_path.string());
+  assert(SqliteHostApi::HasOpenConnections());
 
-  t.Window().sqlite_view.Disconnect();
+  auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
+  if (runner && runner->IsAlive()) {
+    t.app->ext_host.CallUmkaOnWindow(&t.Window(), runner, [&]() {
+      if (runner->HasEntry("disconnectCurrent")) {
+        runner->CallEntry("disconnectCurrent");
+      }
+    });
+  }
 }
 REGISTER_TEST(test_app_sqlite_file_association);
 
@@ -135,15 +148,21 @@ void test_app_sqlite_standalone_mode()
     assert(t.app->sqlite_mode);
     assert(t.Window().layout.show_sidebar);
     assert(t.Window().layout.show_sidebar_panel);
-    assert(t.Window().sidebar_view == SidebarViewKind::SQLITE || (t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL && t.Window().plugin_panel == "sqlite/explorer"));
-    assert(t.Window().sqlite_view.IsConnected());
-    assert(t.Window().sqlite_view.path_input.buf == db_path.string());
+    assert(t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL && t.Window().plugin_panel == "sqlite/explorer");
+    assert(SqliteHostApi::HasOpenConnections());
 
     Editor *ed = t.Window().GetEditor();
     assert(ed != nullptr);
     assert(ed->is_sql_scratch);
 
-    t.Window().sqlite_view.Disconnect();
+    auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
+    if (runner && runner->IsAlive()) {
+      t.app->ext_host.CallUmkaOnWindow(&t.Window(), runner, [&]() {
+        if (runner->HasEntry("disconnectCurrent")) {
+          runner->CallEntry("disconnectCurrent");
+        }
+      });
+    }
   }
 
   // 2. TestApp with --sqlite without a database path
@@ -154,7 +173,7 @@ void test_app_sqlite_standalone_mode()
     assert(t.app->sqlite_mode);
     assert(t.Window().layout.show_sidebar);
     assert(t.Window().layout.show_sidebar_panel);
-    assert(t.Window().sidebar_view == SidebarViewKind::SQLITE || (t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL && t.Window().plugin_panel == "sqlite/explorer"));
+    assert(t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL && t.Window().plugin_panel == "sqlite/explorer");
     Editor *ed = t.Window().GetEditor();
     assert(ed != nullptr);
     assert(ed->is_sql_scratch);

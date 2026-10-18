@@ -1,4 +1,5 @@
 #include "SqlExtension.hpp"
+#include "SqliteHostApi.hpp"
 #include <algorithm>
 #include <cctype>
 #include <unordered_set>
@@ -24,7 +25,22 @@ static const std::unordered_set<std::string> SQL_FUNCTIONS = {
   "GROUP_CONCAT", "DATETIME", "DATE", "TIME", "STRFTIME", "JULIANDAY"
 };
 
-SqlExtension::SqlExtension(ISqlSchemaProvider *provider) : schema_provider(provider) {}
+struct SqliteHostSchemaProvider : ISqlSchemaProvider {
+  bool IsConnected() const override {
+    return SqliteHostApi::HasOpenConnections();
+  }
+  std::vector<std::string> GetTableNames() const override {
+    return SqliteHostApi::GetAllOpenTables();
+  }
+  std::vector<std::string> GetAllColumnNames() const override {
+    return SqliteHostApi::GetAllOpenColumns();
+  }
+};
+
+static SqliteHostSchemaProvider g_host_schema_provider;
+
+SqlExtension::SqlExtension(ISqlSchemaProvider *provider)
+  : schema_provider(provider ? provider : &g_host_schema_provider) {}
 
 auto SqlExtension::CreateState(DocumentInfo &doc) -> Box<ExtensionState> {
   auto state = Box<SqlState>::Make();

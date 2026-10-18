@@ -108,4 +108,16 @@ struct SqliteHostApi {
 
   // Cleans up all connections owned by runner_ptr.
   static void CleanupRunner(void *runner_ptr);
+
+  // Returns the CSV string of the most recent query across all connections.
+  static std::string GetLastResultCsv();
+
+  // Returns the JSON string of the most recent query across all connections.
+  static std::string GetLastResultJson();
+
+  // Returns names of all user tables and views across all open connections.
+  static std::vector<std::string> GetAllOpenTables();
+
+  // Returns names of all columns across all tables in all open connections.
+  static std::vector<std::string> GetAllOpenColumns();
 };

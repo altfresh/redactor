@@ -29,7 +29,6 @@
 #include "KeybindingsView.cpp"
 #include "CrashRecovery.cpp"
 #include "SessionStorage.cpp"
-#include "SqliteView.cpp"
 #include "MarkdownView.cpp"
 #include "ExtensionView.cpp"
 #include "AgentView.cpp"

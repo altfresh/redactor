@@ -97,9 +97,7 @@ bool OpenSqliteDatabase(RedactorWindow &window, const std::string &path)
       });
       ExtHost::MarkPanelsStale(window.app->ext_host.panels, "sqlite");
 
-      // Synchronize native SqliteView in parallel for backward compatibility during deprecation
       if (!path.empty() && !FS::IsDir(path)) {
-        window.sqlite_view.Connect(path);
         SDL_SetWindowTitle(window.sdl_window, ("Redactor SQLite - " + FS::GetFileName(path)).c_str());
       } else {
         SDL_SetWindowTitle(window.sdl_window, "Redactor SQLite Explorer");
@@ -108,17 +106,8 @@ bool OpenSqliteDatabase(RedactorWindow &window, const std::string &path)
     }
   }
 
-  // Fallback to native SqliteView (deprecated)
-  Doctor::LogInfo("SQLite extension unavailable; falling back to deprecated native SqliteView");
-  window.sidebar_view = SidebarViewKind::SQLITE;
-  if (!path.empty() && !FS::IsDir(path)) {
-    window.sqlite_view.Connect(path);
-    SDL_SetWindowTitle(window.sdl_window, ("Redactor SQLite - " + FS::GetFileName(path)).c_str());
-  } else {
-    SDL_SetWindowTitle(window.sdl_window, "Redactor SQLite Explorer");
-  }
-  window.sqlite_view.OpenNewQueryTab(window);
-  return true;
+  Doctor::LogWarning("SQLite extension is unavailable or disabled");
+  return false;
 }
 
 // RedactorWindow overload for PutSidebar
@@ -132,9 +121,9 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
   if (window.sidebar_view == SidebarViewKind::GIT && !SelectGitPanel(window)) {
     window.sidebar_view = SidebarViewKind::FILE_TREE;
   }
-  // A saved session or action can say SQLITE: route to the SQLite extension panel if available.
-  if (window.sidebar_view == SidebarViewKind::SQLITE && SelectSqlitePanel(window)) {
-    // Successfully switched to extension panel
+  // A saved session or action can say SQLITE: route to the SQLite extension panel, or file tree if disabled.
+  if (window.sidebar_view == SidebarViewKind::SQLITE && !SelectSqlitePanel(window)) {
+    window.sidebar_view = SidebarViewKind::FILE_TREE;
   }
   view = window.sidebar_view;
 
@@ -717,8 +706,7 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         break;
       }
     }
-    // Fallback to native SqliteView (deprecated)
-    window.sqlite_view.Draw(window, ui, window.res.pack);
+    window.sidebar_view = SidebarViewKind::FILE_TREE;
     break;
   }
   case SidebarViewKind::AGENT:

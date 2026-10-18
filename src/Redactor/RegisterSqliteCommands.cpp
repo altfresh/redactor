@@ -5,18 +5,16 @@
 #include "Redactor_Views.hpp"
 #include "Ext/SqliteHostApi.hpp"
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 
-// Where an export of the last result goes: the window's open folder, else
-// beside the database. Not the working directory, which is wherever the app
-// happened to be started from.
+// Where an export of the last result goes: the window's open folder, else current folder.
 static std::string _SqliteExportPath(RedactorWindow &window, const std::string &extension)
 {
-  const SqliteView &sqlite = window.sqlite_view;
   std::filesystem::path dir = window.file_tree.has_value() && window.file_tree->GetRoot()
     ? std::filesystem::path(GetProjectRoot(window))
-    : std::filesystem::path(sqlite.path_input.buf).parent_path();
-  std::string table = sqlite.last_result_table.empty() ? "data" : sqlite.last_result_table;
-  return (dir / ("query_result_" + table + extension)).string();
+    : std::filesystem::path(".");
+  return (dir / ("query_result_data" + extension)).string();
 }
 
 void RegisterSqliteCommands(RedactorApp &app)
@@ -32,11 +30,7 @@ void RegisterSqliteCommands(RedactorApp &app)
     .execute = [](CommandContext &ctx) {
       ctx.window->layout.show_sidebar = true;
       ctx.window->layout.show_sidebar_panel = true;
-      if (SelectSqlitePanel(*ctx.window)) {
-        return true;
-      }
-      ctx.window->sidebar_view = SidebarViewKind::SQLITE;
-      return true;
+      return SelectSqlitePanel(*ctx.window);
     }
   });
 
@@ -58,8 +52,7 @@ void RegisterSqliteCommands(RedactorApp &app)
         }
         return true;
       }
-      ctx.window->sqlite_view.OpenNewQueryTab(*ctx.window);
-      return true;
+      return false;
     }
   });
 
@@ -70,21 +63,10 @@ void RegisterSqliteCommands(RedactorApp &app)
     .default_shortcut = "Ctrl+Enter",
     .execute = [](CommandContext &ctx) {
       ExtHost::CallScope scope(ctx.window->app->ext_host, ctx.window);
-      if (SqliteHostApi::HasOpenConnections() && ctx.window->app->ext_host.ExecuteCommand("sqlite.runQuery")) {
-        return true;
-      }
-      if (ctx.window->sqlite_view.IsConnected()) {
-        ctx.window->sqlite_view.ExecuteActiveEditorQuery(*ctx.window);
-        return true;
-      }
-      if (ctx.window->app->ext_host.ExecuteCommand("sqlite.runQuery")) {
-        return true;
-      }
-      ctx.window->sqlite_view.ExecuteActiveEditorQuery(*ctx.window);
-      return true;
+      return ctx.window->app->ext_host.ExecuteCommand("sqlite.runQuery");
     },
     .when = [](const CommandContext &ctx) {
-      return ctx.window->app->ext_host.IsPluginEnabled("sqlite") || ctx.window->sqlite_view.IsConnected();
+      return ctx.window->app->ext_host.IsPluginEnabled("sqlite");
     }
   });
 
@@ -94,7 +76,25 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      return ctx.window->sqlite_view.ExportLastResultToCsv(_SqliteExportPath(*ctx.window, ".csv"));
+      std::string csv = SqliteHostApi::GetLastResultCsv();
+      if (csv.empty()) {
+        Editor *ed = ctx.window->GetEditor();
+        if (!ed || !ed->is_table) {
+          for (auto &e : ctx.window->app->editor_controller.editors) {
+            if (e->is_table) { ed = e.get(); break; }
+          }
+        }
+        if (ed && ed->is_table) {
+          csv = ed->buffer.GetRange(ed->buffer.GetWholeRange());
+        }
+      }
+      if (csv.empty()) return false;
+      std::string path = _SqliteExportPath(*ctx.window, ".csv");
+      std::ofstream file(path);
+      if (!file.is_open()) return false;
+      file << csv;
+      file.close();
+      return true;
     }
   });
 
@@ -104,7 +104,62 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      return ctx.window->sqlite_view.ExportLastResultToJson(_SqliteExportPath(*ctx.window, ".json"));
+      std::string json = SqliteHostApi::GetLastResultJson();
+      if (json.empty()) {
+        std::string csv = SqliteHostApi::GetLastResultCsv();
+        if (csv.empty()) {
+          Editor *ed = ctx.window->GetEditor();
+          if (!ed || !ed->is_table) {
+            for (auto &e : ctx.window->app->editor_controller.editors) {
+              if (e->is_table) { ed = e.get(); break; }
+            }
+          }
+          if (ed && ed->is_table) {
+            csv = ed->buffer.GetRange(ed->buffer.GetWholeRange());
+          }
+        }
+        if (!csv.empty()) {
+          std::stringstream ss(csv);
+          std::string line;
+          std::vector<std::string> headers;
+          if (std::getline(ss, line)) {
+            std::stringstream hss(line);
+            std::string h;
+            while (std::getline(hss, h, ',')) {
+              if (!h.empty() && h.front() == '"' && h.back() == '"') h = h.substr(1, h.size() - 2);
+              headers.push_back(h);
+            }
+            json = "[\n";
+            bool first_row = true;
+            while (std::getline(ss, line)) {
+              if (line.empty()) continue;
+              if (!first_row) json += ",\n";
+              first_row = false;
+              json += "  {";
+              std::stringstream rss(line);
+              std::string val;
+              size_t c = 0;
+              bool first_col = true;
+              while (std::getline(rss, val, ',') && c < headers.size()) {
+                if (!val.empty() && val.front() == '"' && val.back() == '"') val = val.substr(1, val.size() - 2);
+                if (!first_col) json += ", ";
+                first_col = false;
+                json += "\"" + headers[c] + "\": \"" + val + "\"";
+                c++;
+              }
+              json += "}";
+            }
+            json += "\n]\n";
+          }
+        }
+      }
+      if (json.empty()) return false;
+      std::string path = _SqliteExportPath(*ctx.window, ".json");
+      std::ofstream file(path);
+      if (!file.is_open()) return false;
+      file << json;
+      file.close();
+      return true;
     }
   });
 
@@ -114,7 +169,6 @@ void RegisterSqliteCommands(RedactorApp &app)
     .category = "Database",
     .default_shortcut = "",
     .execute = [](CommandContext &ctx) {
-      ctx.window->sqlite_view.history_expanded = !ctx.window->sqlite_view.history_expanded;
       if (SelectSqlitePanel(*ctx.window)) {
         auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
         if (runner && runner->IsAlive() && ctx.window->app) {
@@ -127,10 +181,7 @@ void RegisterSqliteCommands(RedactorApp &app)
           return true;
         }
       }
-      ctx.window->layout.show_sidebar = true;
-      ctx.window->layout.show_sidebar_panel = true;
-      ctx.window->sidebar_view = SidebarViewKind::SQLITE;
-      return true;
+      return false;
     }
   });
 }
