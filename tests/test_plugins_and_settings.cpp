@@ -168,7 +168,7 @@ void test_settings_schema_serialization_and_defaults()
   cfg.editor.tab_size = 8;
   cfg.keybindings["editor.action.find"] = "Ctrl+Shift+F";
 
-  std::string temp_toml = "/tmp/test_redactor_config.toml";
+  std::string temp_toml = (TestTempDir("cfg_ser") / "test_redactor_config.toml").string();
   bool saved = cfg.Save(temp_toml);
   assert(saved);
 
@@ -259,7 +259,7 @@ void test_wasm_runner_lifecycle()
   WasmRunner runner;
 
   // Loading invalid data should return false
-  assert(!runner.LoadPlugin("/tmp/nonexistent_plugin.wasm", "bad_plugin"));
+  assert(!runner.LoadPlugin((TestTempDir("wasm_bad") / "nonexistent_plugin.wasm").string(), "bad_plugin"));
   assert(runner.plugins.empty());
 
   // CallFunction on non-existent plugin should return false
@@ -1531,7 +1531,7 @@ void test_keybinding_override_persistence()
   cfg.keybindings["editor.action.find"] = "Ctrl+F";
   cfg.keybindings["editor.action.save"] = "Ctrl+Shift+S";
 
-  std::string temp_path = "/tmp/test_keybinding_override.toml";
+  std::string temp_path = (TestTempDir("kb_override") / "test_keybinding_override.toml").string();
   bool saved = cfg.Save(temp_path);
   assert(saved);
 
@@ -1555,7 +1555,7 @@ static auto _WriteConfig(const std::string &path, const std::string &toml) -> vo
 
 void test_config_theme_applied_on_load()
 {
-  std::string path = "/tmp/test_redactor_theme.toml";
+  std::string path = (TestTempDir("cfg_theme") / "test_redactor_theme.toml").string();
   _WriteConfig(path, "theme = \"light\"\n");
   auto loaded = Config::Load(path);
   assert(std::holds_alternative<Config>(loaded));
@@ -1577,7 +1577,7 @@ REGISTER_TEST(test_config_theme_applied_on_load);
 // with the setting's name.
 void test_config_loads_string_settings()
 {
-  std::string path = "/tmp/test_redactor_strings.toml";
+  std::string path = (TestTempDir("cfg_strings") / "test_redactor_strings.toml").string();
   {
     std::ofstream out(path);
     out << "theme = \"light\"\n"
@@ -1630,9 +1630,9 @@ REGISTER_TEST(test_config_loads_string_settings);
 // changes to the defaults still reach settings the user never touched.
 void test_config_user_file_over_defaults()
 {
-  std::string defaults_path = "/tmp/test_redactor_defaults.toml";
-  std::string user_path = "/tmp/test_redactor_user/sub/redactor.toml";
-  std::filesystem::remove_all("/tmp/test_redactor_user");
+  std::filesystem::path user_dir = TestTempDir("test_redactor_user");
+  std::string defaults_path = (user_dir / "defaults.toml").string();
+  std::string user_path = (user_dir / "sub" / "redactor.toml").string();
   {
     std::ofstream out(defaults_path);
     out << "ui_scale = 1.25\nfont_ui = \"ui.ttf\"\nfont_code = \"code.ttf\"\n"
@@ -1685,14 +1685,13 @@ void test_config_user_file_over_defaults()
   assert(newer.lsp.size() == 1 && !newer.lsp[0].enabled);
   assert((newer.lsp[0].command == std::vector<std::string>{"rust-analyzer"}));
 
-  std::filesystem::remove_all("/tmp/test_redactor_user");
-  std::filesystem::remove(defaults_path);
+  std::filesystem::remove_all(user_dir);
 }
 REGISTER_TEST(test_config_user_file_over_defaults);
 
 void test_config_color_overrides_survive_theme_switch_and_save()
 {
-  std::string path = "/tmp/test_redactor_overrides.toml";
+  std::string path = (TestTempDir("cfg_color_overrides") / "test_redactor_overrides.toml").string();
   // An override, see-through, and a color equal to the dark theme's own
   // (what configs saved before kept for every color): only the first is
   // an override.
@@ -1728,7 +1727,7 @@ void test_config_old_saved_theme_colors_are_not_overrides()
 {
   // What switching to light saved before: the old palette, see-through
   // colors without their alpha, and the old themes' values that differ.
-  std::string path = "/tmp/test_redactor_old_theme.toml";
+  std::string path = (TestTempDir("cfg_old_theme") / "test_redactor_old_theme.toml").string();
   _WriteConfig(path,
     "theme = \"light\"\n"
     "[colors]\n"
@@ -4996,7 +4995,8 @@ void test_sqlite_extension_full_workflow()
     [&](const std::string &, const std::string &id) { return mock_inputs[id]; },
     [&](const std::string &, const std::string &id, const std::string &txt) { mock_inputs[id] = txt; return true; }
   );
-  UmkaHostApi::SetProjectRootFn([](RedactorWindow *) { return "/tmp"; });
+  static std::string s_sqlite_wf_root = TestTempDir("sqlite_wf").string();
+  UmkaHostApi::SetProjectRootFn([](RedactorWindow *) { return s_sqlite_wf_root; });
 
   // 1. Initial panel render (when not connected)
   UmkaHostApi::SetCurrentPanel("sqlite/explorer");
