@@ -102,6 +102,15 @@ bool SqliteHostApi::IsOpen(int handle)
   return it != g_connections.end() && it->second && it->second->is_open;
 }
 
+bool SqliteHostApi::HasOpenConnections()
+{
+  std::lock_guard<std::mutex> lock(g_sqlite_mutex);
+  for (const auto &[h, conn] : g_connections) {
+    if (conn && conn->is_open) return true;
+  }
+  return false;
+}
+
 std::string SqliteHostApi::GetLastError(int handle)
 {
   sqlite3 *db = GetDb(handle);

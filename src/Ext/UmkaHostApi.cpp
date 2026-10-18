@@ -1358,6 +1358,24 @@ void RegisterLuaRunner(const std::string &plugin_name, WeakRef<LuaRunner> runner
   }
 }
 
+RefCnt<UmkaRunner> GetUmkaRunner(const std::string &plugin_name)
+{
+  auto it = g_plugin_umka_runners.find(plugin_name);
+  if (it != g_plugin_umka_runners.end()) {
+    return it->second.Lock();
+  }
+  return {};
+}
+
+RefCnt<LuaRunner> GetLuaRunner(const std::string &plugin_name)
+{
+  auto it = g_plugin_lua_runners.find(plugin_name);
+  if (it != g_plugin_lua_runners.end()) {
+    return it->second.Lock();
+  }
+  return {};
+}
+
 static bool ValidConfigKey(const std::string &key)
 {
   if (key.empty() || key.size() > 128) return false;

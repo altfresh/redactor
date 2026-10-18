@@ -99,7 +99,7 @@ void test_app_sqlite_file_association()
   // Should have automatically switched sidebar to SQLITE view and connected
   assert(t.Window().layout.show_sidebar);
   assert(t.Window().layout.show_sidebar_panel);
-  assert(t.Window().sidebar_view == SidebarViewKind::SQLITE);
+  assert(t.Window().sidebar_view == SidebarViewKind::SQLITE || (t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL && t.Window().plugin_panel == "sqlite/explorer"));
   assert(t.Window().sqlite_view.IsConnected());
   assert(t.Window().sqlite_view.path_input.buf == db_path.string());
 
@@ -135,7 +135,7 @@ void test_app_sqlite_standalone_mode()
     assert(t.app->sqlite_mode);
     assert(t.Window().layout.show_sidebar);
     assert(t.Window().layout.show_sidebar_panel);
-    assert(t.Window().sidebar_view == SidebarViewKind::SQLITE);
+    assert(t.Window().sidebar_view == SidebarViewKind::SQLITE || (t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL && t.Window().plugin_panel == "sqlite/explorer"));
     assert(t.Window().sqlite_view.IsConnected());
     assert(t.Window().sqlite_view.path_input.buf == db_path.string());
 
@@ -154,11 +154,67 @@ void test_app_sqlite_standalone_mode()
     assert(t.app->sqlite_mode);
     assert(t.Window().layout.show_sidebar);
     assert(t.Window().layout.show_sidebar_panel);
-    assert(t.Window().sidebar_view == SidebarViewKind::SQLITE);
+    assert(t.Window().sidebar_view == SidebarViewKind::SQLITE || (t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL && t.Window().plugin_panel == "sqlite/explorer"));
     Editor *ed = t.Window().GetEditor();
     assert(ed != nullptr);
     assert(ed->is_sql_scratch);
   }
 }
 REGISTER_TEST(test_app_sqlite_standalone_mode);
+
+void test_sqlite_extension_cli_and_file_association_routing()
+{
+  // 1. Test opening database file via OpenFile: routes to extension panel (sqlite/explorer)
+  std::filesystem::path scratch_dir = TestTempDir("sqlite_routing");
+  std::filesystem::path db_path = scratch_dir / "routing.db";
+  _MakeDatabase(db_path);
+
+  {
+    TestApp t;
+    OpenFile(t.Window(), db_path.string());
+    t.Frames(3);
+
+    // Sidebar should be open and displaying the extension panel
+    assert(t.Window().layout.show_sidebar);
+    assert(t.Window().layout.show_sidebar_panel);
+    assert(t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL);
+    assert(t.Window().plugin_panel == "sqlite/explorer");
+
+    // An editor query scratchpad tab was opened
+    Editor *ed = t.Window().GetEditor();
+    assert(ed != nullptr);
+    assert(ed->is_sql_scratch);
+
+    // Running query via executeQuery command executes through the extension and opens a TableView
+    assert(t.Command("workbench.action.sqlite.executeQuery"));
+    t.Frames(3);
+
+    // Verify a table editor was opened with the query results
+    bool found_table = false;
+    for (const auto &editor : t.app->editor_controller.editors) {
+      if (editor->is_table) {
+        found_table = true;
+        break;
+      }
+    }
+    assert(found_table);
+  }
+
+  // 2. Test CLI flag --sqlite db_path: routes to extension panel
+  {
+    TestApp t({}, "", {"--sqlite", db_path.string()});
+    t.Frames(3);
+
+    assert(t.app->sqlite_mode);
+    assert(t.Window().layout.show_sidebar);
+    assert(t.Window().layout.show_sidebar_panel);
+    assert(t.Window().sidebar_view == SidebarViewKind::PLUGIN_PANEL);
+    assert(t.Window().plugin_panel == "sqlite/explorer");
+
+    Editor *ed = t.Window().GetEditor();
+    assert(ed != nullptr);
+    assert(ed->is_sql_scratch);
+  }
+}
+REGISTER_TEST(test_sqlite_extension_cli_and_file_association_routing);
 

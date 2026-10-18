@@ -88,6 +88,8 @@ std::string GetManifestConfigType(const std::string &plugin_name, const std::str
 void ClearConfigCache();
 void RegisterUmkaRunner(const std::string &plugin_name, WeakRef<UmkaRunner> runner);
 void RegisterLuaRunner(const std::string &plugin_name, WeakRef<LuaRunner> runner);
+RefCnt<UmkaRunner> GetUmkaRunner(const std::string &plugin_name);
+RefCnt<LuaRunner> GetLuaRunner(const std::string &plugin_name);
 
 // "tasks.um": spawn and manage background commands/processes without blocking UI.
 //   import "tasks.um"

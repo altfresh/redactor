@@ -11,8 +11,10 @@
 #include "DockTree.hpp"
 #include <cmath>
 #include <filesystem>
-#include <string>
 #include "Basics/Clipboard.hpp"
+#include "Ext/UmkaHostApi.hpp"
+#include "Ext/UmkaRunner.hpp"
+#include "Doctor/Doctor.hpp"
 
 // Source Control is the Git extension's panel ("git/git", see extensions/git/plugin.toml).
 // SidebarViewKind::GIT stays as its name in saved sessions and settings; it is
@@ -55,6 +57,70 @@ bool SelectSqlitePanel(RedactorWindow &window)
   return true;
 }
 
+bool OpenSqliteDatabase(RedactorWindow &window, const std::string &path)
+{
+  window.layout.show_sidebar = true;
+  window.layout.show_sidebar_panel = true;
+
+  // Try the full-featured SQLite extension first
+  if (SelectSqlitePanel(window)) {
+    auto runner = UmkaHostApi::GetUmkaRunner("sqlite");
+    if (runner && runner->IsAlive() && window.app) {
+      window.app->ext_host.CallUmkaOnWindow(&window, runner, [&]() {
+        if (!path.empty() && runner->HasEntry("connect")) {
+          runner->CallEntryWithStrArgs("connect", {path});
+        }
+        // Focus existing scratch editor or open a new query editor
+        bool has_scratch = false;
+        if (window.app) {
+          for (size_t i = 0; i < window.app->editor_controller.editors.size(); i++) {
+            auto &ed = window.app->editor_controller.editors[i];
+            if (ed->is_sql_scratch) {
+              ed->Focus();
+              EnsureEditorInTabs(window, (int)i);
+              has_scratch = true;
+              break;
+            }
+          }
+        }
+        if (!has_scratch && runner->HasEntry("newQueryEditor")) {
+          runner->CallEntry("newQueryEditor");
+          if (window.app && !window.app->editor_controller.editors.empty()) {
+            auto *ed = window.app->editor_controller.editors.back().get();
+            if (ed) {
+              ed->is_sql_scratch = true;
+              ed->file_target.filename = "query.sql";
+              ed->file_target.is_file = true;
+            }
+          }
+        }
+      });
+      ExtHost::MarkPanelsStale(window.app->ext_host.panels, "sqlite");
+
+      // Synchronize native SqliteView in parallel for backward compatibility during deprecation
+      if (!path.empty() && !FS::IsDir(path)) {
+        window.sqlite_view.Connect(path);
+        SDL_SetWindowTitle(window.sdl_window, ("Redactor SQLite - " + FS::GetFileName(path)).c_str());
+      } else {
+        SDL_SetWindowTitle(window.sdl_window, "Redactor SQLite Explorer");
+      }
+      return true;
+    }
+  }
+
+  // Fallback to native SqliteView (deprecated)
+  Doctor::LogInfo("SQLite extension unavailable; falling back to deprecated native SqliteView");
+  window.sidebar_view = SidebarViewKind::SQLITE;
+  if (!path.empty() && !FS::IsDir(path)) {
+    window.sqlite_view.Connect(path);
+    SDL_SetWindowTitle(window.sdl_window, ("Redactor SQLite - " + FS::GetFileName(path)).c_str());
+  } else {
+    SDL_SetWindowTitle(window.sdl_window, "Redactor SQLite Explorer");
+  }
+  window.sqlite_view.OpenNewQueryTab(window);
+  return true;
+}
+
 // RedactorWindow overload for PutSidebar
 void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
 {
@@ -65,6 +131,10 @@ void PutSidebar(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
   // A saved session can still say GIT: show the Git panel, or the file tree without the extension.
   if (window.sidebar_view == SidebarViewKind::GIT && !SelectGitPanel(window)) {
     window.sidebar_view = SidebarViewKind::FILE_TREE;
+  }
+  // A saved session or action can say SQLITE: route to the SQLite extension panel if available.
+  if (window.sidebar_view == SidebarViewKind::SQLITE && SelectSqlitePanel(window)) {
+    // Successfully switched to extension panel
   }
   view = window.sidebar_view;
 
@@ -634,6 +704,20 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     break;
   }
   case SidebarViewKind::SQLITE: {
+    if (SelectSqlitePanel(window)) {
+      auto it = window.app->ext_host.panels.find(window.plugin_panel);
+      if (it != window.app->ext_host.panels.end() && window.app->ext_host.IsPluginEnabled(it->second.plugin) && it->second.has_root) {
+        ui.BeginColumn();
+          ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+          ui.SetID(window.plugin_panel.c_str());
+          ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
+          ExtHost::CallScope scope(window.app->ext_host, &window);
+          DeclarativeUiRenderer::Render(ui, it->second.root, &it->second.ui_state);
+        ui.End();
+        break;
+      }
+    }
+    // Fallback to native SqliteView (deprecated)
     window.sqlite_view.Draw(window, ui, window.res.pack);
     break;
   }

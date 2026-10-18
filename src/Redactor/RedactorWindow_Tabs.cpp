@@ -293,19 +293,7 @@ static bool IsSqliteDatabaseFile(std::string_view fname)
 void TryOpenFile(RedactorWindow &window, std::string_view fname)
 {
   if (!fname.empty() && IsSqliteDatabaseFile(fname)) {
-    window.layout.show_sidebar = true;
-    window.layout.show_sidebar_panel = true;
-    window.sidebar_view = SidebarViewKind::SQLITE;
-    window.sqlite_view.Connect(std::string(fname));
-    for (size_t i = 0; i < window.app->editor_controller.editors.size(); i++) {
-      auto &ed = window.app->editor_controller.editors[i];
-      if (ed->is_sql_scratch) {
-        ed->Focus();
-        EnsureEditorInTabs(window, (int)i);
-        return;
-      }
-    }
-    window.sqlite_view.OpenNewQueryTab(window);
+    OpenSqliteDatabase(window, std::string(fname));
     return;
   }
 

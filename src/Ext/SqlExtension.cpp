@@ -1,5 +1,4 @@
 #include "SqlExtension.hpp"
-#include "Redactor/SqliteView.hpp"
 #include <algorithm>
 #include <cctype>
 #include <unordered_set>
@@ -25,7 +24,7 @@ static const std::unordered_set<std::string> SQL_FUNCTIONS = {
   "GROUP_CONCAT", "DATETIME", "DATE", "TIME", "STRFTIME", "JULIANDAY"
 };
 
-SqlExtension::SqlExtension(SqliteView *view) : sqlite_view(view) {}
+SqlExtension::SqlExtension(ISqlSchemaProvider *provider) : schema_provider(provider) {}
 
 auto SqlExtension::CreateState(DocumentInfo &doc) -> Box<ExtensionState> {
   auto state = Box<SqlState>::Make();
@@ -130,11 +129,11 @@ void SqlExtension::Reparse(SqlState &state, DocumentInfo &doc) {
             .range = {{(int)l, (int)start}, {(int)l, (int)i}},
             .color = fn_color
           });
-        } else if (sqlite_view && sqlite_view->IsConnected()) {
+        } else if (schema_provider && schema_provider->IsConnected()) {
           // Check if table name
           bool is_table = false;
-          for (const auto &tbl : sqlite_view->tables) {
-            if (tbl.name == word) {
+          for (const auto &tname : schema_provider->GetTableNames()) {
+            if (tname == word) {
               is_table = true;
               break;
             }
@@ -167,13 +166,13 @@ auto SqlExtension::GetCompletions(ExtensionState &/*state*/, DocumentInfo &/*doc
     "BEGIN TRANSACTION", "COMMIT", "ROLLBACK"
   };
 
-  if (sqlite_view && sqlite_view->IsConnected()) {
+  if (schema_provider && schema_provider->IsConnected()) {
     // Add table and view names
-    for (const auto &t : sqlite_view->tables) {
-      completions.push_back(t.name);
+    for (const auto &tname : schema_provider->GetTableNames()) {
+      completions.push_back(tname);
     }
     // Add column names
-    for (const auto &c : sqlite_view->GetAllColumnNames()) {
+    for (const auto &c : schema_provider->GetAllColumnNames()) {
       if (std::find(completions.begin(), completions.end(), c) == completions.end()) {
         completions.push_back(c);
       }
