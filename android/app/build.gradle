@@ -2,10 +2,13 @@ plugins {
     id 'com.android.application'
 }
 
-// redactor.toml is a single file, and AGP needs asset source directories.
-// Copy it into a generated directory that the build lists instead.
+// The app opens bundled files by their path inside the APK's assets folder:
+// assets/uifont.ttf, extensions/..., redactor.toml. Stage the repo's files
+// at those paths, so the APK holds assets/assets/uifont.ttf and so on.
 def redactorAssetsDir = layout.buildDirectory.dir('generated/redactor-assets')
-tasks.register('copyRedactorToml', Copy) {
+tasks.register('stageRedactorAssets', Copy) {
+    from('../../assets') { into 'assets' }
+    from('../../extensions') { into 'extensions' }
     from '../../redactor.toml'
     into redactorAssetsDir
 }
@@ -50,7 +53,7 @@ android {
 
     sourceSets {
         main {
-            assets.srcDirs = ['../../assets', '../../extensions', redactorAssetsDir]
+            assets.srcDirs = [redactorAssetsDir]
             java.srcDirs = ['src/main/java', '../../vendored/SDL/android-project/app/src/main/java']
         }
     }
@@ -65,5 +68,5 @@ dependencies {
 }
 
 tasks.matching { it.name.startsWith('merge') && it.name.endsWith('Assets') }.configureEach {
-    dependsOn 'copyRedactorToml'
+    dependsOn 'stageRedactorAssets'
 }
