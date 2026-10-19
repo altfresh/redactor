@@ -247,6 +247,19 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(lua PRIVATE dl)
 endif()
 
+# The QuickJS engine (vendored/quickjs, see its README): the JavaScript runner.
+add_library(quickjs STATIC
+  vendored/quickjs/cutils.c
+  vendored/quickjs/dtoa.c
+  vendored/quickjs/libregexp.c
+  vendored/quickjs/libunicode.c
+  vendored/quickjs/quickjs.c)
+target_include_directories(quickjs PUBLIC vendored/quickjs)
+target_compile_definitions(quickjs PRIVATE _GNU_SOURCE CONFIG_VERSION="2026-09-29")
+if(UNIX)
+  target_link_libraries(quickjs PRIVATE m pthread)
+endif()
+
 # Compiles a grammar's generated parser (plus its scanner, if it has one) into a
 # static library. Extra arguments are additional include directories.
 #
@@ -395,7 +408,7 @@ target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
   vendored/umka/src
   vendored/lua
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE lua)
+target_link_libraries(${PROJECT_NAME} PRIVATE lua quickjs)
 target_compile_options(${PROJECT_NAME} PRIVATE ${REDACTOR_WARNING_FLAGS})
 
 option(USE_ASAN "Enable AddressSanitizer" OFF)
@@ -492,6 +505,7 @@ add_executable(unit_tests
   tests/benchmark_runner.cpp
   tests/test_bench_core.cpp
   tests/test_bench_extension.cpp
+  tests/test_quickjs_runner.cpp
   tests/test_buffer.cpp
   tests/test_editor.cpp
   tests/test_csv.cpp
@@ -563,7 +577,7 @@ target_include_directories(unit_tests SYSTEM PRIVATE
   vendored/umka/src
   vendored/lua
 )
-target_link_libraries(unit_tests PRIVATE lua)
+target_link_libraries(unit_tests PRIVATE lua quickjs)
 target_compile_options(unit_tests PRIVATE ${REDACTOR_WARNING_FLAGS})
 if (USE_ASAN)
   target_compile_options(unit_tests PRIVATE -fsanitize=address -fno-omit-frame-pointer)
