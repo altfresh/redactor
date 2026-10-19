@@ -8,6 +8,7 @@
 #include "Ext/UmkaHostApi.hpp"
 #include "Ext/LuaRunner.hpp"
 #include "Ext/LuaHostApi.hpp"
+#include "Ext/QuickJsRunner.hpp"
 #include "Ext/Notify.hpp"
 extern "C" {
 #include "lua.h"
@@ -1347,6 +1348,112 @@ void test_lua_editor_module_reads_and_edits()
   assert(applied.size() > 0);
 }
 
+void test_quickjs_editor_module_reads_and_edits()
+{
+  Buffer buf;
+  buf.Insert({0, 0}, "hello world\nsecond line");
+  TestEditorFixture fx{&buf, {0, 6}, {0, 11}}; // "world" selected
+  fx.file_path = "notes.txt";
+  fx.language = "plaintext";
+  fx.is_dirty = true;
+  SetActiveTestEditor(fx);
+
+  QuickJsRunner runner;
+  assert(runner.Init("quickjs-editor"));
+  assert(runner.RegisterHostModules());
+  assert(runner.LoadScript("main.js", R"(
+    var e = redactor.editor;
+    var out = [];
+    out.push(e.getLineCount());
+    out.push(e.getLine(0));
+    out.push(e.getLine(9));
+    out.push(e.hasSelection());
+    out.push(e.getSelectionText());
+    out.push(e.getCursorLine());
+    out.push(e.getCursorCol());
+    out.push(e.replaceSelection("Redactor"));
+    out.push(e.getText());
+    out.push(e.getCursorCol());
+    out.push(e.insertText(1, 0, "inserted: "));
+    out.push(e.getLine(1));
+    out.push(e.getCursorLine());
+    out.push(e.getCursorCol());
+    out.push(e.remove(1, 0, 1, 10));
+    out.push(e.getLine(1));
+    out.push(e.setSelection(0, 0, 0, 5));
+    out.push(e.getSelectionText());
+    out.push(e.setCursor(1, 3));
+    out.push(e.hasSelection());
+    out.push(e.isDirty());
+    out.push(e.save());
+    out.push(e.isDirty());
+    out.push(e.getFilePath());
+    out.push(e.getLanguage());
+    result = out.join("|");
+  )"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+
+  assert(runner.GetGlobalString("result") ==
+    "2|hello world||true|world|0|6|true|hello Redactor\nsecond line|14|true|"
+    "inserted: second line|1|10|true|second line|true|hello|true|false|true|true|false|notes.txt|plaintext");
+  assert(fx.saved);
+}
+
+void test_quickjs_host_api_degrades_and_checks_arguments()
+{
+  QuickJsRunner unready;
+  assert(!unready.RegisterHostModules());
+
+  // No focused editor: reads give empty/zero/false, edits are no-ops.
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  QuickJsRunner runner;
+  assert(runner.Init("quickjs-degrade"));
+  assert(runner.RegisterHostModules());
+  assert(runner.LoadScript("main.js", R"(
+    var e = redactor.editor;
+    var checks = [
+      e.getLineCount() === 0, e.getText() === "", e.getLine(0) === "",
+      e.getCursorLine() === 0, e.getCursorCol() === 0, !e.hasSelection(),
+      e.getSelectionText() === "", !e.insertText(0, 0, "x"), !e.remove(0, 0, 0, 1),
+      !e.replaceSelection("x"), !e.save(), !e.isDirty(), e.getFilePath() === "",
+      e.getLanguage() === "", !e.setCursor(0, 0)
+    ];
+    result = checks.every(c => c) ? "ok" : "bad " + checks.indexOf(false);
+  )"));
+  assert(runner.GetGlobalString("result") == "ok");
+
+  // Host calls with a missing or non-integer argument throw instead of guessing.
+  assert(runner.LoadScript("args.js", R"(
+    var threw = [];
+    function attempt(f) { try { f(); threw.push("no"); } catch (err) { threw.push("yes"); } }
+    attempt(() => redactor.editor.getLine("x"));
+    attempt(() => redactor.editor.getLine());
+    attempt(() => redactor.editor.insertText(1.5, 0, "x"));
+    attempt(() => redactor.editor.insertText(0, 0));
+    attempt(() => redactor.commands.notifyInfo());
+    result = threw.join(",");
+  )"));
+  assert(runner.GetGlobalString("result") == "yes,yes,yes,yes,no");
+
+  // Notifications reach the toast hook; with no hook (headless) they only log.
+  std::vector<std::string> notified;
+  ExtNotify::GetHook() = [&notified](ExtNotify::Level level, const std::string &title, const std::string &message) {
+    notified.push_back(std::to_string((int)level) + "|" + title + "|" + message);
+  };
+  assert(runner.LoadScript("commands.js", R"(
+    redactor.commands.logMessage("hi");
+    redactor.commands.logMessage();
+    redactor.commands.notifyInfo("Saved", "all files");
+    redactor.commands.notifyWarning("Slow", "still running");
+    redactor.commands.notifyError("Failed", "boom");
+  )"));
+  ExtNotify::GetHook() = {};
+  assert(notified.size() == 3);
+  assert(notified[0] == "0|Saved|all files");
+  assert(notified[1] == "1|Slow|still running");
+  assert(notified[2] == "2|Failed|boom");
+}
+
 void test_lua_ui_module_widgets_and_zoom()
 {
   LuaRunner runner;
@@ -1518,6 +1625,8 @@ REGISTER_TEST(test_lua_runner_reports_syntax_and_missing_entry);
 REGISTER_TEST(test_lua_sandbox_hides_the_system);
 REGISTER_TEST(test_lua_runaway_script_is_stopped);
 REGISTER_TEST(test_lua_editor_module_reads_and_edits);
+REGISTER_TEST(test_quickjs_editor_module_reads_and_edits);
+REGISTER_TEST(test_quickjs_host_api_degrades_and_checks_arguments);
 REGISTER_TEST(test_lua_ui_module_widgets_and_zoom);
 REGISTER_TEST(test_lua_plugin_end_to_end_from_disk);
 REGISTER_TEST(test_lua_plugin_hot_reload);

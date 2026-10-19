@@ -13,5 +13,6 @@
 #include "LuaRunner.cpp"
 #include "LuaHostApi.cpp"
 #include "QuickJsRunner.cpp"
+#include "QuickJsHostApi.cpp"
 #include "TaskHost.cpp"
 #include "SqliteHostApi.cpp"

@@ -1,8 +1,9 @@
 #pragma once
 
-// The QuickJS JavaScript runner (vendored/quickjs). Slice one: a plugin script
-// runs in its own context with the engine's built-ins only, so there is no
-// I/O, no modules from disk and no native code. console.log goes to the log.
+// The QuickJS JavaScript runner (vendored/quickjs). A plugin script runs in its
+// own context with the engine's built-ins and, once RegisterHostModules has run,
+// the redactor.commands / redactor.editor host functions (QuickJsHostApi.cpp).
+// There is no I/O and no modules from disk. console.log goes to the log.
 // Promise jobs (then, async/await) run to completion after each load and call.
 // A call that runs past max_script_ms stops with an error instead of freezing
 // the UI.
@@ -37,6 +38,9 @@ struct QuickJsRunner {
   // The value of a global, as a string ("" if it is absent or not a string).
   std::string GetGlobalString(const std::string &name) const;
   bool IsAlive() const { return ctx != nullptr; }
+  // Installs the global `redactor` object (commands, editor). Call after Init
+  // and before LoadScript; the host decides when scripts get the host API.
+  bool RegisterHostModules();
 
   void ArmDeadline();
   // Runs queued promise jobs until none are left. False on an uncaught error.
