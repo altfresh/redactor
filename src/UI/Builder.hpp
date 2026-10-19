@@ -159,9 +159,9 @@ struct UiBuilder
   // What the ID of an element whose parent has none starts from (see
   // UiIdScope); 0: the plain hash.
   U64 id_scope = 0;
-  // The width a widget that wraps text may use (see PutMarkdown). BeginRoot
-  // sets it to the root's width; a panel's draw sets it to the sidebar's.
-  // Children don't report their own width yet (issue #413).
+  // The width a wrapping element starts from (WrapText, Markdown): the root's
+  // width. Layout gives each one its real width and lays it out again, so this
+  // is only the first guess.
   F32 wrap_width = 0;
   std::vector<MdDoc> markdown_docs; // parsed as the elements are built; moved to the result
   U64 IdSeed() const { return this->id_scope ? this->id_scope : Fnv64::HashInit(); }
