@@ -72,6 +72,12 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 
 ---
 
+### Editor autocomplete (LuaLS)
+
+The `docs/plugins/types/redactor/` folder has LuaLS type definitions for every `redactor.*` module
+below. Add the folder to `workspace.library` (see `docs/plugins/types/README.md`) to get completion
+and signature help in your editor.
+
 ## 3. `redactor.commands` API
 
 ```lua
