@@ -481,6 +481,9 @@ struct RedactorWindow
   bool show_accessory_bar = false;
   bool accessory_ctrl_latched = false;
   bool accessory_alt_latched = false;
+  // Sticky (not latched): keeps Shift on for every accessory key until toggled
+  // off, so a no-keyboard device can extend a selection with the arrows.
+  bool accessory_shift_sticky = false;
   void ToggleAccessoryBar();
   void PutAccessoryBar(UiBuilder &ui);
   void HandleAccessoryKey(SDL_Keycode key, const char *text = nullptr);

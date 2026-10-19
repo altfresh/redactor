@@ -123,6 +123,26 @@ void test_app_accessory_bar_latches_modifier_once()
 }
 REGISTER_TEST(test_app_accessory_bar_latches_modifier_once);
 
+// SEL keeps Shift on for the accessory navigation keys, so arrows and HOME
+// extend the selection without a hardware keyboard.
+void test_app_accessory_sel_extends_selection()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  t.Window().accessory_shift_sticky = true;
+
+  t.Window().HandleAccessoryKey(SDLK_RIGHT);
+  t.Window().HandleAccessoryKey(SDLK_RIGHT);
+  assert(editor->cursor_b.column == 0);
+  assert(editor->cursor_a.column == 2);
+
+  t.Window().accessory_shift_sticky = false;
+  t.Window().HandleAccessoryKey(SDLK_LEFT);
+  assert(editor->cursor_a.column == 1);
+  assert(editor->cursor_b.column == 1);
+}
+REGISTER_TEST(test_app_accessory_sel_extends_selection);
+
 void test_app_close_one_of_two_windows()
 {
   TestApp t;
