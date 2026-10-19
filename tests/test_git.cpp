@@ -167,6 +167,92 @@ void test_diff()
 }
 REGISTER_TEST(test_diff);
 
+// Applies parsed hunks to the old text. The result must equal the new text.
+static std::string ApplyParsedDiff(std::string_view old_text, const DiffParsed &parsed)
+{
+  std::vector<std::string> old_lines;
+  for (size_t pos = 0; pos < old_text.size();) {
+    size_t nl = old_text.find('\n', pos);
+    size_t end = (nl == std::string_view::npos) ? old_text.size() : nl + 1;
+    old_lines.emplace_back(old_text.substr(pos, end - pos));
+    pos = end;
+  }
+
+  std::string out;
+  size_t pos = 0;
+  for (const auto &hunk : parsed.diff) {
+    // A hunk with no old lines names the line before it, so its start is the insertion index.
+    IZ start = (hunk.line_to_a - hunk.line_from_a) > 0 ? hunk.line_from_a - 1 : hunk.line_from_a;
+    while ((IZ)pos < start) {
+      out += old_lines[pos++];
+    }
+    for (const auto &line : hunk.lines) {
+      if (line.kind == DiffLine::Kind::ORIGINAL) {
+        out += line.value + "\n";
+        pos++;
+      } else if (line.kind == DiffLine::Kind::REMOVE) {
+        pos++;
+      } else {
+        out += line.value + "\n";
+      }
+    }
+  }
+  while (pos < old_lines.size()) {
+    out += old_lines[pos++];
+  }
+  return out;
+}
+
+void test_diff_roundtrip()
+{
+  // Deterministic LCG so failures reproduce.
+  uint32_t seed = 12345;
+  auto next = [&](uint32_t n) {
+    seed = seed * 1664525u + 1013904223u;
+    return (seed >> 8) % n;
+  };
+
+  const char *words[] = {"alpha", "beta", "gamma", "delta", "", "eps"};
+  auto make_text = [&](size_t lines) {
+    std::string text;
+    for (size_t i = 0; i < lines; i++) {
+      text += words[next(6)];
+      text += '\n';
+    }
+    return text;
+  };
+
+  for (int iter = 0; iter < 400; iter++) {
+    std::string a = make_text(next(30));
+    std::string b = make_text(next(30));
+    long ctx = (long)next(4);
+
+    std::string unified = DiffComputeUnified(a, b, "a", "b", ctx);
+    if (a == b) {
+      assert(unified.empty());
+      continue;
+    }
+    DiffParsed parsed = DiffParse(unified);
+    assert(ApplyParsedDiff(a, parsed) == b);
+  }
+
+  // Edits in the middle of a large file, past the cap on edit distance.
+  std::string big_a, big_b;
+  for (int i = 0; i < 3000; i++) {
+    big_a += "old " + std::to_string(i) + "\n";
+    big_b += "new " + std::to_string(i) + "\n";
+  }
+  DiffParsed big = DiffParse(DiffComputeUnified(big_a, big_b));
+  assert(ApplyParsedDiff(big_a, big) == big_b);
+
+  // Missing trailing newline on either side.
+  std::string no_nl_a = "one\ntwo";
+  std::string no_nl_b = "one\ntwo\nthree\n";
+  DiffParsed no_nl = DiffParse(DiffComputeUnified(no_nl_a, no_nl_b));
+  assert(ApplyParsedDiff(no_nl_a, no_nl) == no_nl_b);
+}
+REGISTER_TEST(test_diff_roundtrip);
+
 void test_git_service()
 {
   // 1. Detect current repository

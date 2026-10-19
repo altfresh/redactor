@@ -38,7 +38,6 @@ under vendored/. Release archives must include these files or the text below.
 | tree-sitter-toml     | MIT            | Copyright (c) Ika                              | vendored/tree-sitter-toml/LICENSE         |
 | tree-sitter-typescript | MIT          | Copyright (c) 2017 Max Brunsfeld               | vendored/tree-sitter-typescript/LICENSE   |
 | umka                 | BSD-2-Clause   | Copyright (c) 2020-2026 Vasiliy Tereshkov      | vendored/umka/LICENSE                     |
-| xdiff (LibXDiff)     | LGPL-2.1-or-later | Copyright (C) 2003 Davide Libenzi          | vendored/xdiff/COPYING                    |
 
 Components fetched at build time
 -------------------------------
@@ -134,13 +133,6 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-### LGPL-2.1-or-later (xdiff)
-
-The full text is in vendored/xdiff/COPYING. Binary releases must ship that file.
-Because xdiff is linked statically, LGPL-2.1 also requires that users can
-relink Redactor against a modified xdiff. Release builds must either include
-the object files for xdiff or otherwise allow that relinking. This is not yet
-resolved: the project may instead replace xdiff with a permissive library.
 
 ### zlib License (SDL3, SDL3_ttf, SDL3_image)
 

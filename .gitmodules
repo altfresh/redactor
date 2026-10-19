@@ -19,9 +19,6 @@
 [submodule "vendored/tree-sitter-md"]
 	path = vendored/tree-sitter-md
 	url = https://github.com/tree-sitter-grammars/tree-sitter-markdown
-[submodule "vendored/xdiff"]
-	path = vendored/xdiff
-	url = https://github.com/libgit2/xdiff
 [submodule "vendored/tree-sitter-html"]
 	path = vendored/tree-sitter-html
 	url = https://github.com/tree-sitter/tree-sitter-html

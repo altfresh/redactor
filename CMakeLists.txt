@@ -57,7 +57,7 @@ if(REDACTOR_USE_ASAN)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-# The Emscripten build needs small fixes to wasm3 and xdiff (misc/*.patch).
+# The Emscripten build needs a small fix to wasm3 (misc/*.patch).
 # Editing the submodules would leave them permanently dirty and only work on
 # the machine that did it, so patch a copy under the build tree instead and
 # add that. Sets ${name_upper}_DIR to wherever the sources ended up.
@@ -104,13 +104,10 @@ function(redactor_add_patched_subdirectory name patch_file)
 endfunction()
 
 set(WASM3_DIR "${CMAKE_SOURCE_DIR}/vendored/wasm3")
-set(XDIFF_DIR "${CMAKE_SOURCE_DIR}/vendored/xdiff")
 if(EMSCRIPTEN)
   redactor_add_patched_subdirectory(wasm3 "${CMAKE_SOURCE_DIR}/misc/wasm3_emscripten_fix.patch")
-  redactor_add_patched_subdirectory(xdiff "${CMAKE_SOURCE_DIR}/misc/xdiff_reg_startend_fallback.patch")
 else()
   add_subdirectory(vendored/wasm3 EXCLUDE_FROM_ALL)
-  add_subdirectory(vendored/xdiff EXCLUDE_FROM_ALL)
 endif()
 
 if(NOT EMSCRIPTEN)
@@ -455,19 +452,19 @@ else()
 endif()
 
 if(EMSCRIPTEN)
-  set(COMMON_LIBRARIES m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON xdiff sqlite3 md4c)
+  set(COMMON_LIBRARIES m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 md4c)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
   target_compile_definitions(${PROJECT_NAME} PRIVATE REDACTOR_WEB=1)
 elseif(WIN32)
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 ixwebsocket md4c)
   x_copy_file($<TARGET_FILE:SDL3_image::SDL3_image> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   x_copy_file($<TARGET_FILE:SDL3_ttf::SDL3_ttf> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES})
 else()
   set(COMMON_LIBRARIES
-    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON xdiff sqlite3 ixwebsocket md4c)
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image m3 umka toml tree-sitter ${TREE_SITTER_GRAMMARS} cJSON sqlite3 ixwebsocket md4c)
   if(APPLE)
     target_link_libraries(${PROJECT_NAME} PRIVATE ${COMMON_LIBRARIES} m "-framework CoreServices" "-framework CoreFoundation")
   elseif(ANDROID)
