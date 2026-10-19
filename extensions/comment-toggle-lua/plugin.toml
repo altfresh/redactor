@@ -1,0 +1,12 @@
+[plugin]
+name = "comment-toggle-lua"
+version = "1.0.0"
+description = "Toggles a '// ' line comment on the current line (Lua port of comment-toggle)"
+author = "Community"
+main = "main.lua"
+
+[[commands]]
+id = "commentToggleLua.toggle"
+title = "Comment Toggle (Lua): Toggle Line Comment"
+category = "Comment Toggle (Lua)"
+entry = "toggleComment"

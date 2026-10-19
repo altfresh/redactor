@@ -50,6 +50,9 @@ struct LuaRunner {
   };
   std::vector<EventCallbackRef> event_callbacks;
   bool CallDocumentEvent(int kind, const std::string &path);
+  // events.on_key listeners: each is called with a key name such as "ctrl+s".
+  static constexpr int KEY_EVENT_KIND = 100;
+  bool CallKeyEvent(const std::string &key);
   void ClearGlobal(const std::string &name);
   // True when the script exports a function of that name (no call made).
   bool HasEntry(const std::string &fn_name) const;

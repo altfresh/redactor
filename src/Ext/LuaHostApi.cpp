@@ -3000,6 +3000,69 @@ bool RegisterTasksModule(LuaRunner &runner)
   return true;
 }
 
+// ==================== async and process modules ====================
+//
+// Plain Lua on top of redactor.tasks. An operation is a function that takes a
+// `resume` callback and starts the work; async.await yields it, and the driver
+// starts it and resumes the coroutine with the results once they arrive.
+// process.exec is the operation for one command: resume(exitCode, output).
+static const char *ASYNC_MODULE_SOURCE = R"lua(
+  local tasks = require("redactor.tasks")
+  local async, process = {}, {}
+
+  local function step(co, ...)
+    local ok, op = coroutine.resume(co, ...)
+    if not ok then error(op, 0) end
+    if coroutine.status(co) == "suspended" then
+      op(function(...) step(co, ...) end)
+    end
+  end
+
+  -- Runs fn as a coroutine. It returns once fn yields or finishes; the rest
+  -- of fn runs when the operation it awaits completes.
+  function async.run(fn, ...)
+    step(coroutine.create(fn), ...)
+  end
+
+  -- Inside async.run: waits for an operation and returns its results.
+  function async.await(op)
+    if not coroutine.isyieldable() then
+      error("async.await must be called inside async.run", 2)
+    end
+    if type(op) ~= "function" then
+      error("async.await expects an operation, such as process.exec(...)", 2)
+    end
+    return coroutine.yield(op)
+  end
+
+  -- An operation running `cmd`: resumes with (exitCode, output). exitCode is
+  -- -1 when the process could not be started (for example, no permission).
+  function process.exec(cmd, args, opts)
+    return function(resume)
+      local id = tasks.execute(cmd, args or {}, opts or {}, function(code, output)
+        resume(code, output)
+      end)
+      if not id then resume(-1, "process could not be started (check the tasks permission)") end
+    end
+  end
+
+  package.loaded["redactor.async"] = async
+  package.loaded["async"] = async
+  package.loaded["redactor.process"] = process
+  package.loaded["process"] = process
+)lua";
+
+bool RegisterAsyncModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  if (luaL_dostring(runner.L, ASYNC_MODULE_SOURCE) != LUA_OK) {
+    runner.last_error = lua_tostring(runner.L, -1);
+    lua_pop(runner.L, 1);
+    return false;
+  }
+  return true;
+}
+
 // ==================== decorations module ====================
 
 static uint32_t Lua_ExtractColor(lua_State *L, int idx, uint32_t fallback = 0)
@@ -3375,7 +3438,7 @@ static int Lua_EventsPermitted(lua_State *L)
   return 1;
 }
 
-static int Lua_EventsAddListener(lua_State *L, UmkaHostApi::DocumentEventKind kind)
+static int Lua_EventsAddListener(lua_State *L, int kind)
 {
   luaL_checktype(L, 1, LUA_TFUNCTION);
   RefCnt<LuaRunner> runner = LuaHostApi::GetActiveRunner().Lock();
@@ -3388,29 +3451,34 @@ static int Lua_EventsAddListener(lua_State *L, UmkaHostApi::DocumentEventKind ki
   }
   lua_pushvalue(L, 1);
   int ref = luaL_ref(L, LUA_REGISTRYINDEX);
-  runner->event_callbacks.push_back({(int)kind, ref});
+  runner->event_callbacks.push_back({kind, ref});
   lua_pushboolean(L, 1);
   return 1;
 }
 
 static int Lua_EventsOnDidOpen(lua_State *L)
 {
-  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_OPEN);
+  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_OPEN);
 }
 
 static int Lua_EventsOnDidChange(lua_State *L)
 {
-  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_CHANGE);
+  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_CHANGE);
 }
 
 static int Lua_EventsOnDidSave(lua_State *L)
 {
-  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_SAVE);
+  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_SAVE);
 }
 
 static int Lua_EventsOnDidChangeActive(lua_State *L)
 {
-  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE);
+  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE);
+}
+
+static int Lua_EventsOnKey(lua_State *L)
+{
+  return Lua_EventsAddListener(L, LuaRunner::KEY_EVENT_KIND);
 }
 
 static int Lua_EventsGetLastPath(lua_State *L)
@@ -3466,6 +3534,16 @@ static const luaL_Reg events_funcs[] = {
   {"onDidChangeActive", Lua_EventsOnDidChangeActive},
   {"on_did_change_active_editor", Lua_EventsOnDidChangeActive},
   {"on_did_change_active", Lua_EventsOnDidChangeActive},
+  // Buffer names from the issue: the same listeners as onDidOpen/Change/Save.
+  {"on_buffer_open", Lua_EventsOnDidOpen},
+  {"onBufferOpen", Lua_EventsOnDidOpen},
+  {"on_buffer_edit", Lua_EventsOnDidChange},
+  {"onBufferEdit", Lua_EventsOnDidChange},
+  {"on_buffer_save", Lua_EventsOnDidSave},
+  {"onBufferSave", Lua_EventsOnDidSave},
+  // Observe-only: called with the key name on key-down, e.g. "ctrl+s".
+  {"onKey", Lua_EventsOnKey},
+  {"on_key", Lua_EventsOnKey},
   {"getLastEvent", Lua_EventsGetLastEvent},
   {"get_last_event", Lua_EventsGetLastEvent},
   {"getLastPath", Lua_EventsGetLastPath},
