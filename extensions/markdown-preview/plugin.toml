@@ -1,0 +1,11 @@
+[plugin]
+name = "markdown-preview"
+version = "1.0.0"
+description = "Renders the active markdown file in a sidebar panel"
+author = "Community"
+main = "main.lua"
+
+[[panels]]
+id = "preview"
+title = "Markdown Preview"
+render = "renderPreview"

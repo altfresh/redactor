@@ -292,6 +292,11 @@ struct DocumentEvent {
 
 bool RegisterEventsModule(UmkaRunner &runner);
 void DispatchDocumentEvent(DocumentEventKind kind, const std::string &path);
+// How many document events have been dispatched: a panel that shows document
+// text re-renders when this changes.
+uint64_t DocumentEventCount();
+// Key-down for events.on_key listeners (Lua only). `key` is e.g. "ctrl+shift+p".
+void DispatchKeyEvent(const std::string &key);
 DocumentEvent GetLastDocumentEvent();
 void ClearLastDocumentEvent();
 

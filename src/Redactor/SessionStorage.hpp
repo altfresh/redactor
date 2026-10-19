@@ -20,7 +20,6 @@ struct EditorState {
   float scroll_y = 0.0f;
   float scroll_x = 0.0f;
   bool is_table_view = false;
-  bool is_preview = false;
 };
 
 struct TerminalState {

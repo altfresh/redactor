@@ -25,7 +25,7 @@ static Rgba _MwSegmentColor(const MdSegment &seg, Rgba fallback)
 
 void PutMarkdown(UiBuilder &ui, std::string_view text, Rgba color)
 {
-  F32 width = ui.root_width - 2 * INSET;
+  F32 width = ui.wrap_width - 2 * INSET;
   if (width < 1) width = 1;
 
   MdDoc doc = MdParse(text);

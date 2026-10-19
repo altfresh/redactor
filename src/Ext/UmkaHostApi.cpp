@@ -2980,11 +2980,19 @@ void ClearLastDocumentEvent()
   g_last_document_event = {};
 }
 
+static uint64_t g_document_event_count = 0;
+
+uint64_t DocumentEventCount()
+{
+  return g_document_event_count;
+}
+
 void DispatchDocumentEvent(DocumentEventKind kind, const std::string &path)
 {
   thread_local bool s_in_dispatch_event = false;
   if (s_in_dispatch_event) return;
   s_in_dispatch_event = true;
+  g_document_event_count++;
 
   g_last_document_event = {kind, path};
 

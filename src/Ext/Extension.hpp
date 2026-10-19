@@ -201,6 +201,7 @@ struct ExtHost
     bool needs_render = true;
   };
   std::map<std::string, PanelState> panels;
+  uint64_t seen_document_events = 0; // see UmkaHostApi::DocumentEventCount
   bool HandlePanelInputEvent(const std::string &panel_key, SDL_Event &event);
   bool HasPanelFocus(const std::string &panel_key) const;
   std::string GetPanelInputText(const std::string &panel_key, const std::string &input_id) const;

@@ -477,6 +477,10 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
     editor.md_tables = ParseMdTables(editor.buffer);
   }
   editor.is_dirty = true;
+  // Every edit is a change for listeners (events.onDidChange, document panels).
+  if (editor.on_document_changed && editor.file_target.is_file && !editor.file_target.filename.empty()) {
+    editor.on_document_changed(editor.file_target.filename);
+  }
   editor.completions_debounce = std::chrono::system_clock::now();
   editor.completion_selected = 0;
   editor.enable_completions = true;
@@ -1153,11 +1157,6 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
 
   if (this->is_image) {
     return this->image_view.Event(*this, event, resources);
-  }
-
-  // The preview is read-only: it takes the wheel and the clicks, and no typing.
-  if (this->show_preview) {
-    return this->preview.Event(*this, event);
   }
 
   // The table handles its own input; keys mustn't edit the hidden text.
@@ -2417,13 +2416,11 @@ void Editor::Draw(GfxBuilder &gfx, ResourcePack &resources)
 void Editor::DrawContent(GfxBuilder &gfx, ResourcePack &resources)
 {
   // Bars that aren't drawn mustn't keep their place for the mouse.
-  bool replaces_text = this->table_view || this->show_preview || this->is_image;
+  bool replaces_text = this->table_view || this->is_image;
   if (replaces_text || !this->show_vscrollbar) this->vscrollbar.Hide();
   if (replaces_text || !this->show_hscrollbar) this->hscrollbar.Hide();
   if (this->is_image) {
     this->image_view.Draw(*this, this->rect, gfx, resources);
-  } else if (this->show_preview) {
-    this->preview.Draw(*this, this->rect, gfx, resources);
   } else if (this->table_view) {
     this->table_view->Draw(*this, this->rect, gfx, resources);
   } else {
@@ -2457,21 +2454,6 @@ void Editor::ToggleTableView(ResourcePack &resources)
     this->table_view = Box<TableView>::Make();
     this->table_view->Open(*this, resources);
   }
-}
-
-void Editor::SetShowPreview(bool on)
-{
-  if (on == this->show_preview) return;
-  if (on) {
-    this->preview.ScrollToSourceLine(this->cursor_a.line);
-  } else {
-    int line = this->preview.SourceLineAtTop();
-    if (line >= 0) {
-      this->cursor_a = this->cursor_b = {line, 0};
-      this->CenterScrollToCursor();
-    }
-  }
-  this->show_preview = on;
 }
 
 auto Editor::GetCursorRect(ResourcePack &/*res*/) -> Rect

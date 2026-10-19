@@ -221,7 +221,7 @@ void test_declarative_nesting_depth_limit()
 REGISTER_TEST(test_declarative_nesting_depth_limit);
 
 
-void test_markdown_widget_wraps_to_root_width()
+void test_markdown_widget_wraps_to_wrap_width()
 {
   assert(TTF_Init());
   ResLoader loader = ResLoader::Create();
@@ -234,7 +234,7 @@ void test_markdown_widget_wraps_to_root_width()
 
   FocusManager focus = FocusManager::Create();
   UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 300.0f, 400.0f);
-  assert(ui.root_width == 300.0f);
+  assert(ui.wrap_width == 300.0f);
 
   DeclarativeWidget md = DeclarativeWidget::Markdown(
     "# Title\n\n"
@@ -254,7 +254,7 @@ void test_markdown_widget_wraps_to_root_width()
   assert(column != nullptr);
   assert(column->child_count >= 6);
 }
-REGISTER_TEST(test_markdown_widget_wraps_to_root_width);
+REGISTER_TEST(test_markdown_widget_wraps_to_wrap_width);
 
 void test_lua_ui_markdown_constructor()
 {

@@ -180,7 +180,6 @@ std::string SessionStorage::SerializeToJson(const SessionData &session) {
     cJSON_AddNumberToObject(e_obj, "scroll_y", (double)ed.scroll_y);
     cJSON_AddNumberToObject(e_obj, "scroll_x", (double)ed.scroll_x);
     cJSON_AddBoolToObject(e_obj, "is_table_view", ed.is_table_view);
-    cJSON_AddBoolToObject(e_obj, "is_preview", ed.is_preview);
     cJSON_AddItemToArray(eds_arr, e_obj);
   }
 
@@ -297,8 +296,6 @@ std::optional<SessionData> SessionStorage::DeserializeFromJson(const std::string
       if (sx && cJSON_IsNumber(sx)) es.scroll_x = (float)sx->valuedouble;
       cJSON *itv = cJSON_GetObjectItem(e_item, "is_table_view");
       if (itv && cJSON_IsBool(itv)) es.is_table_view = cJSON_IsTrue(itv);
-      cJSON *ip = cJSON_GetObjectItem(e_item, "is_preview");
-      if (ip && cJSON_IsBool(ip)) es.is_preview = cJSON_IsTrue(ip);
       session.editors.push_back(std::move(es));
     }
   }

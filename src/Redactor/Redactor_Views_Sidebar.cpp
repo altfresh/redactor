@@ -701,7 +701,10 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
           ui.SetID(window.plugin_panel.c_str());
           ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
           ExtHost::CallScope scope(window.app->ext_host, &window);
+          F32 saved_wrap = ui.wrap_width;
+          ui.wrap_width = window.layout.sidebar_width;
           DeclarativeUiRenderer::Render(ui, it->second.root, &it->second.ui_state);
+          ui.wrap_width = saved_wrap;
         ui.End();
         break;
       }
@@ -724,7 +727,11 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
         ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
         // A button's own closure runs during the draw: as a call on this window.
         ExtHost::CallScope scope(window.app->ext_host, &window);
+        // Text that wraps (ui.markdown) fits the sidebar, not the window.
+        F32 saved_wrap = ui.wrap_width;
+        ui.wrap_width = window.layout.sidebar_width;
         DeclarativeUiRenderer::Render(ui, it->second.root, &it->second.ui_state);
+        ui.wrap_width = saved_wrap;
       ui.End();
     }
     break;
