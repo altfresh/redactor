@@ -5,6 +5,7 @@
 #include "Notify.hpp"
 #include "UmkaHostApi.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "UI/DeclarativeUi.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -50,6 +51,19 @@ static uint8_t *GuestMemory(IM3Runtime runtime, uint32_t ptr, uint32_t len)
   uint8_t *mem = m3_GetMemory(runtime, &mem_size, 0);
   if (!mem || (uint64_t)ptr + len > mem_size) return nullptr;
   return mem + ptr;
+}
+
+// A string from guest memory; false when it isn't all inside the module's memory.
+static bool WasmString(IM3Runtime runtime, uint32_t ptr, uint32_t len, std::string &out)
+{
+  if (len == 0) {
+    out.clear();
+    return true;
+  }
+  uint8_t *src = GuestMemory(runtime, ptr, len);
+  if (!src) return false;
+  out.assign((const char *)src, len);
+  return true;
 }
 
 static m3ApiRawFunction(wasm_editor_get_line_count)
@@ -184,6 +198,91 @@ static m3ApiRawFunction(wasi_proc_exit)
   m3ApiSuccess();
 }
 
+// The ui imports build the declarative widgets a panel shows, the way the Umka
+// and Lua ui modules do: each widget constructor returns a handle (-1 for bad
+// input), addChild copies a child into its parent, and setPanelRoot makes a
+// tree the root of the panel being rendered.
+
+static m3ApiRawFunction(wasm_ui_new_text)
+{
+  m3ApiReturnType(int32_t);
+  (void)_ctx;
+  m3ApiGetArg(uint32_t, ptr);
+  m3ApiGetArg(uint32_t, len);
+  std::string text;
+  if (!WasmString(runtime, ptr, len, text)) m3ApiReturn(-1);
+  m3ApiReturn(UmkaHostApi::PushWidget(DeclarativeWidget::Text(text)));
+}
+
+static m3ApiRawFunction(wasm_ui_new_markdown)
+{
+  m3ApiReturnType(int32_t);
+  (void)_ctx;
+  m3ApiGetArg(uint32_t, ptr);
+  m3ApiGetArg(uint32_t, len);
+  std::string source;
+  if (!WasmString(runtime, ptr, len, source)) m3ApiReturn(-1);
+  m3ApiReturn(UmkaHostApi::PushWidget(DeclarativeWidget::Markdown(source)));
+}
+
+static m3ApiRawFunction(wasm_ui_new_button)
+{
+  m3ApiReturnType(int32_t);
+  (void)_ctx;
+  m3ApiGetArg(uint32_t, id_ptr);
+  m3ApiGetArg(uint32_t, id_len);
+  m3ApiGetArg(uint32_t, label_ptr);
+  m3ApiGetArg(uint32_t, label_len);
+  std::string id, label;
+  if (!WasmString(runtime, id_ptr, id_len, id) || !WasmString(runtime, label_ptr, label_len, label)) {
+    m3ApiReturn(-1);
+  }
+  m3ApiReturn(UmkaHostApi::PushWidget(DeclarativeWidget::Button(id, label)));
+}
+
+static m3ApiRawFunction(wasm_ui_new_column)
+{
+  m3ApiReturnType(int32_t);
+  (void)runtime;
+  (void)_ctx;
+  m3ApiReturn(UmkaHostApi::PushWidget(DeclarativeWidget::Column()));
+}
+
+static m3ApiRawFunction(wasm_ui_new_row)
+{
+  m3ApiReturnType(int32_t);
+  (void)runtime;
+  (void)_ctx;
+  m3ApiReturn(UmkaHostApi::PushWidget(DeclarativeWidget::Row()));
+}
+
+// ui_add_child(parent, child) -> 1 if added, 0 for a bad handle.
+static m3ApiRawFunction(wasm_ui_add_child)
+{
+  m3ApiReturnType(int32_t);
+  (void)runtime;
+  (void)_ctx;
+  m3ApiGetArg(int32_t, parent);
+  m3ApiGetArg(int32_t, child);
+  DeclarativeWidget *p = UmkaHostApi::GetWidget(parent);
+  DeclarativeWidget *c = UmkaHostApi::GetWidget(child);
+  if (!p || !c) m3ApiReturn(0);
+  DeclarativeWidget copy = *c;
+  p->children.push_back(std::move(copy));
+  m3ApiReturn(1);
+}
+
+// ui_set_panel_root(handle) -> 1 if it became the root of the panel being rendered.
+static m3ApiRawFunction(wasm_ui_set_panel_root)
+{
+  m3ApiReturnType(int32_t);
+  (void)runtime;
+  (void)_ctx;
+  m3ApiGetArg(int32_t, handle);
+  if (!UmkaHostApi::GetWidget(handle)) m3ApiReturn(0);
+  m3ApiReturn(UmkaHostApi::SetPanelRoot(handle) ? 1 : 0);
+}
+
 bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &name)
 {
   auto file_data = FS::ReadRawFile(wasm_path);
@@ -233,6 +332,13 @@ bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &nam
   m3_LinkRawFunction(plugin->module, "redactor", "editor_get_line", "i(iii)", &wasm_editor_get_line);
   m3_LinkRawFunction(plugin->module, "redactor", "editor_insert_text", "i(iiii)", &wasm_editor_insert_text);
   m3_LinkRawFunction(plugin->module, "redactor", "commands_notify_info", "v(iiii)", &wasm_commands_notify_info);
+  m3_LinkRawFunction(plugin->module, "redactor", "ui_new_text", "i(ii)", &wasm_ui_new_text);
+  m3_LinkRawFunction(plugin->module, "redactor", "ui_new_markdown", "i(ii)", &wasm_ui_new_markdown);
+  m3_LinkRawFunction(plugin->module, "redactor", "ui_new_button", "i(iiii)", &wasm_ui_new_button);
+  m3_LinkRawFunction(plugin->module, "redactor", "ui_new_column", "i()", &wasm_ui_new_column);
+  m3_LinkRawFunction(plugin->module, "redactor", "ui_new_row", "i()", &wasm_ui_new_row);
+  m3_LinkRawFunction(plugin->module, "redactor", "ui_add_child", "i(ii)", &wasm_ui_add_child);
+  m3_LinkRawFunction(plugin->module, "redactor", "ui_set_panel_root", "i(i)", &wasm_ui_set_panel_root);
   m3_LinkRawFunction(plugin->module, "wasi_snapshot_preview1", "fd_write", "i(iiii)", &wasi_fd_write);
   m3_LinkRawFunction(plugin->module, "wasi_snapshot_preview1", "proc_exit", "v(i)", &wasi_proc_exit);
 

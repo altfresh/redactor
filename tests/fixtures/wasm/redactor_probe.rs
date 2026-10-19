@@ -11,6 +11,11 @@ extern "C" {
     fn editor_get_line(line: i32, ptr: *mut u8, cap: i32) -> i32;
     fn editor_insert_text(line: i32, col: i32, ptr: *const u8, len: i32) -> i32;
     fn commands_notify_info(title: *const u8, title_len: i32, msg: *const u8, msg_len: i32);
+    fn ui_new_column() -> i32;
+    fn ui_new_text(ptr: *const u8, len: i32) -> i32;
+    fn ui_new_markdown(ptr: *const u8, len: i32) -> i32;
+    fn ui_add_child(parent: i32, child: i32) -> i32;
+    fn ui_set_panel_root(handle: i32) -> i32;
 }
 
 #[repr(C)]
@@ -81,4 +86,19 @@ pub extern "C" fn say_hello() {
     let iov = Iovec { buf: HELLO.as_ptr(), len: HELLO.len() as i32 };
     let mut written = 0;
     unsafe { fd_write(1, &iov, 1, &mut written) };
+}
+
+// Builds a column with a text label and markdown, and makes it the panel's root.
+#[no_mangle]
+pub extern "C" fn build_panel() {
+    let label = b"Notes";
+    let source = b"# Title\n\nBody with **bold**.";
+    unsafe {
+        let column = ui_new_column();
+        let text = ui_new_text(label.as_ptr(), label.len() as i32);
+        let md = ui_new_markdown(source.as_ptr(), source.len() as i32);
+        ui_add_child(column, text);
+        ui_add_child(column, md);
+        ui_set_panel_root(column);
+    }
 }
