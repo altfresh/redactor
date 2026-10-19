@@ -1633,10 +1633,7 @@ void test_terminal_ui_wheel_scrolls_history()
   assert(_Send(*term, _Wheel(x, y, 1000.0f)));
   assert(term->scroll_offset == scrollback);
 }
-// BUG (not registered): the wheel branch of TerminalUI::Event subtracts the
-// wheel delta, so wheel up scrolls towards the bottom and the offset stays 0.
-// Register this once the direction is fixed (src/Terminal/TerminalUI.cpp).
-// REGISTER_TEST(test_terminal_ui_wheel_scrolls_history);
+REGISTER_TEST(test_terminal_ui_wheel_scrolls_history);
 
 void test_terminal_ui_scrollbar_press_and_drag()
 {
