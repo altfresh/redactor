@@ -331,7 +331,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       bool on_sidebar = this->layout.show_sidebar && this->layout.show_sidebar_panel &&
                         (this->app->config.sidebar_side == "right"
                            ? mx >= this->layout.sidebar_edge_x && mx <= this->layout.sidebar_edge_x + this->layout.sidebar_width * this->scale
-                           : mx <= (this->layout.sidebar_edge_x + this->layout.sidebar_width));
+                           : mx <= this->layout.sidebar_edge_x); // the left panel's right edge
       if (on_term) {
         this->terminal_font_scale = Math::Clamp(this->terminal_font_scale + delta, 0.25f, 4.0f);
         return SDL_APP_CONTINUE;

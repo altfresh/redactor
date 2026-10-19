@@ -574,7 +574,7 @@ void test_app_ctrl_wheel_zooms_editor_and_sidebar()
   RedactorWindow &w = t.Window();
   assert(w.layout.show_sidebar && w.layout.show_sidebar_panel);
   auto [out_w, out_h] = w.GetOutputSize();
-  // Right of the sidebar and its zone: see test_app_ctrl_wheel_next_to_sidebar_bug.
+  // Well right of the sidebar (see also test_app_ctrl_wheel_beside_left_sidebar_zooms_editor).
   F32 in_editor_x = out_w * 0.95f, mid_y = out_h * 0.5f;
 
   F32 before = w.font_scale;
@@ -594,26 +594,30 @@ void test_app_ctrl_wheel_zooms_editor_and_sidebar()
 }
 REGISTER_TEST(test_app_ctrl_wheel_zooms_editor_and_sidebar);
 
-// KNOWN BUG, skipped until fixed: with a left sidebar, the sidebar's Ctrl+wheel
-// zone is `mx <= sidebar_edge_x + sidebar_width` (RedactorWindow_Events.cpp:334),
-// which uses the unscaled width. At UI scale 1.25 on a 1280-wide window the zone
-// reaches x = 962.5, so Ctrl+wheel over the editor text at x = 896 zooms the
-// sidebar instead of the editor. The right-sidebar branch scales the width. The
-// expected behaviour is below: the editor zooms.
-void test_app_ctrl_wheel_next_to_sidebar_bug()
+// With a left sidebar, Ctrl+wheel zooms the sidebar only over the panel: just
+// right of its edge the editor zooms. The zone once reached a further sidebar
+// width into the editor.
+void test_app_ctrl_wheel_beside_left_sidebar_zooms_editor()
 {
   TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
   _OpenNotes(t);
   t.Window().app->config.sidebar_side = "left";
   t.Frames(2);
   RedactorWindow &w = t.Window();
-  TestSkip("known bug: left-sidebar Ctrl+wheel zone uses the unscaled sidebar width");
   auto [out_w, out_h] = w.GetOutputSize();
-  F32 before = w.font_scale;
-  _Wheel(t, out_w * 0.7f, out_h * 0.5f, 1, SDL_KMOD_CTRL);
-  assert(std::fabs(w.font_scale - (before + 0.1f)) < 1e-4f);
+  F32 mid_y = out_h * 0.5f;
+
+  F32 editor_before = w.font_scale;
+  F32 sidebar_before = w.GetSidebarZoom(w.sidebar_view);
+  _Wheel(t, w.layout.sidebar_edge_x + 20, mid_y, 1, SDL_KMOD_CTRL);
+  assert(std::fabs(w.font_scale - (editor_before + 0.1f)) < 1e-4f);
+  assert(w.GetSidebarZoom(w.sidebar_view) == sidebar_before);
+
+  _Wheel(t, w.layout.sidebar_edge_x - 20, mid_y, 1, SDL_KMOD_CTRL);
+  assert(w.GetSidebarZoom(w.sidebar_view) > sidebar_before);
+  (void)out_w;
 }
-REGISTER_TEST(test_app_ctrl_wheel_next_to_sidebar_bug);
+REGISTER_TEST(test_app_ctrl_wheel_beside_left_sidebar_zooms_editor);
 
 // A right click in the editor opens its context menu; Escape closes it.
 void test_app_right_click_menu_escape_closes()
