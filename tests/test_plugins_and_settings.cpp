@@ -979,6 +979,8 @@ void test_shipped_example_plugins_load_and_run()
   std::filesystem::path extensions_dir = std::filesystem::path(__FILE__).parent_path().parent_path() / "extensions";
   assert(std::filesystem::exists(extensions_dir / "sort-lines" / "main.um"));
   assert(std::filesystem::exists(extensions_dir / "comment-toggle" / "main.um"));
+  assert(std::filesystem::exists(extensions_dir / "sort-lines-lua" / "main.lua"));
+  assert(std::filesystem::exists(extensions_dir / "comment-toggle-lua" / "main.lua"));
 
   ExtHost host;
   host.LoadDirectory(extensions_dir.string());
@@ -1000,6 +1002,25 @@ void test_shipped_example_plugins_load_and_run()
   assert(host.ExecuteCommand("commentToggle.toggle"));
   UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
   assert(comment_buf.GetRange(comment_buf.GetWholeRange()) == "// hello world");
+
+  // The Lua ports, with the same inputs.
+  Buffer lua_sort_buf;
+  lua_sort_buf.Insert({0, 0}, "banana\napple\ncherry");
+  TestEditorFixture lua_sort_fx{&lua_sort_buf, {0, 0}, lua_sort_buf.GetEndCursor()};
+  SetActiveTestEditor(lua_sort_fx);
+  assert(host.ExecuteCommand("sortLinesLua.sortSelection"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  assert(lua_sort_buf.GetRange(lua_sort_buf.GetWholeRange()) == "apple\nbanana\ncherry");
+
+  Buffer lua_comment_buf;
+  lua_comment_buf.Insert({0, 0}, "  hello world");
+  TestEditorFixture lua_comment_fx{&lua_comment_buf, {0, 0}, {0, 0}};
+  SetActiveTestEditor(lua_comment_fx);
+  assert(host.ExecuteCommand("commentToggleLua.toggle"));
+  assert(lua_comment_buf.GetRange(lua_comment_buf.GetWholeRange()) == "  // hello world");
+  assert(host.ExecuteCommand("commentToggleLua.toggle"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  assert(lua_comment_buf.GetRange(lua_comment_buf.GetWholeRange()) == "  hello world");
 
   // hello-world: notifyInfo is a headless-safe no-op without a toast sink, so it runs with no editor set.
   assert(host.ExecuteCommand("helloWorld.sayHello"));
