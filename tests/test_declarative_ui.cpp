@@ -492,3 +492,89 @@ void test_markdown_table_fits_the_width_it_is_given()
   assert(found);
 }
 REGISTER_TEST(test_markdown_table_fits_the_width_it_is_given);
+
+// One frame of a markdown element at `root_width`: its lines' text, in order.
+static std::vector<std::string> MarkdownLinesAt(ResourcePack &res, const std::string &source, F32 root_width)
+{
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, root_width, 400.0f);
+  ui.BeginColumn();
+  ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+  ui.Markdown(source, 0xDDDDDDFF);
+  ui.End();
+  ui.End();
+  UiBuilderResult built = ui.Leak();
+  LayoutResult layout = Layout(&built, &focus, 1.0f);
+
+  std::vector<std::string> lines;
+  for (UZ i = 0; i < layout.count; i++) {
+    LayoutResultObj *obj = &layout.results[i];
+    if (obj->element->media_type != UiMediaType::MARKDOWN) continue;
+    for (UZ line = 0; line < obj->wrap_count; line++) {
+      std::string text;
+      for (const MdSegment &seg : layout.md_lines[obj->wrap_first + line].segments) text += seg.text;
+      lines.push_back(text);
+    }
+  }
+  return lines;
+}
+
+// Parsed documents are kept per text: the same text is the same document,
+// and a changed text is parsed again without losing the first.
+void test_markdown_parse_cache_keeps_recent_documents()
+{
+  auto first = MdParseCached("# One\n\ntext");
+  assert(MdParseCached("# One\n\ntext") == first);
+  auto changed = MdParseCached("# One\n\ntext!");
+  assert(changed != first && changed->blocks[1].runs[0].text == "text!");
+  assert(first->blocks[1].runs[0].text == "text");
+  assert(MdParseCached("# One\n\ntext") == first);
+}
+REGISTER_TEST(test_markdown_parse_cache_keeps_recent_documents);
+
+// Laid-out lines are reused for an unchanged document at an unchanged width,
+// and a changed text or width is laid out again with its own result.
+void test_markdown_layout_cache_reuses_unchanged_documents()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  for (const char *id : {"font.ui", "font.ui.bold", "font.ui.italic", "font.ui.code",
+                         "font.ui.h1", "font.ui.h2", "font.ui.h3"}) {
+    loader.AddFont(id, "assets/uifont.ttf", 20);
+  }
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  auto joined = [](const std::vector<std::string> &lines) {
+    std::string text;
+    for (const std::string &line : lines) text += line;
+    return text;
+  };
+  const std::string source = "# Title\n\nA paragraph of several words that wraps when the width is narrow.\n";
+
+  auto first = MarkdownLinesAt(res, source, 300.0f);
+  assert(first.size() >= 3);
+  UZ runs = LayoutMarkdownRuns();
+
+  // Unchanged: the same lines, and nothing is laid out.
+  assert(MarkdownLinesAt(res, source, 300.0f) == first);
+  assert(LayoutMarkdownRuns() == runs);
+
+  // Changed text: laid out again, showing the change.
+  auto edited = MarkdownLinesAt(res, source + "Added words.\n", 300.0f);
+  assert(LayoutMarkdownRuns() > runs);
+  assert(joined(edited).find("Added words.") != std::string::npos);
+  assert(joined(first).find("Added words.") == std::string::npos);
+  runs = LayoutMarkdownRuns();
+
+  // Changed width: laid out again, and it wraps to more lines.
+  auto narrow = MarkdownLinesAt(res, source, 120.0f);
+  assert(LayoutMarkdownRuns() > runs);
+  assert(narrow.size() > first.size());
+  runs = LayoutMarkdownRuns();
+
+  // Back to the first text and width: the same lines as before, and reused.
+  assert(MarkdownLinesAt(res, source, 300.0f) == first);
+  assert(LayoutMarkdownRuns() == runs);
+}
+REGISTER_TEST(test_markdown_layout_cache_reuses_unchanged_documents);

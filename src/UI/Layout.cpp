@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <vector>
 #include "UI/Layout.hpp"
 #include "UI/Builder.hpp"
@@ -258,6 +260,83 @@ static MdLineHeights MarkdownLineHeights(ResourcePack *res)
   return heights;
 }
 
+// Laid-out markdown, kept across frames and layout passes. Measuring text is
+// most of the cost, and an unchanged document at an unchanged width is laid out
+// the same way every time, so its lines and their stack are kept, keyed by the
+// document (its pointer: the entry holds the document, so it can't be reused
+// for another), the width, the scale and the line heights.
+struct MdLayoutEntry
+{
+  std::shared_ptr<const MdDoc> doc;
+  F32 width = 0;
+  F32 scale = 0;
+  MdLineHeights heights;
+  std::vector<MdLine> lines;
+  MdStack stack;
+  F32 widest = 0;
+};
+
+static UZ md_layout_runs = 0;
+
+static bool SameLineHeights(const MdLineHeights &a, const MdLineHeights &b)
+{
+  return a.text == b.text && a.code == b.code && a.rule == b.rule &&
+         std::equal(a.heading, a.heading + 4, b.heading);
+}
+
+// The layout cache holds the last few documents, most recent first, and at
+// most this many lines in all (so long documents can't fill it).
+constexpr size_t MD_LAYOUT_CACHE_ENTRIES = 8;
+constexpr size_t MD_LAYOUT_CACHE_LINES = 200000;
+
+static const MdLayoutEntry &MarkdownLayout(const std::shared_ptr<const MdDoc> &doc, F32 width,
+                                           ResourcePack *res, F32 scale)
+{
+  static std::vector<MdLayoutEntry> cache;
+
+  MdLineHeights heights = MarkdownLineHeights(res);
+  for (size_t i = 0; i < cache.size(); i++) {
+    const MdLayoutEntry &entry = cache[i];
+    if (entry.doc == doc && entry.width == width && entry.scale == scale && SameLineHeights(entry.heights, heights)) {
+      std::rotate(cache.begin(), cache.begin() + i, cache.begin() + i + 1);
+      return cache.front();
+    }
+  }
+
+  md_layout_runs++;
+  MdLayoutEntry entry;
+  entry.doc = doc;
+  entry.width = width;
+  entry.scale = scale;
+  entry.heights = heights;
+  MdMeasure measure = [res, scale](U8 style, std::string_view text) {
+    return MarkdownTextWidth(res, style, text, scale);
+  };
+  entry.lines = MdLayoutDoc(*doc, width, measure);
+  entry.stack = MdStackLines(entry.lines, heights);
+  // Its width is its widest line, its height the stack of its lines.
+  for (const MdLine &line : entry.lines) {
+    F32 indent = line.indent + line.quote * 12.0f;
+    for (const MdSegment &seg : line.segments) {
+      entry.widest = Math::Max(entry.widest, indent + seg.x + MarkdownTextWidth(res, seg.style, seg.text, scale));
+    }
+  }
+  cache.insert(cache.begin(), std::move(entry));
+
+  size_t lines = 0;
+  for (size_t i = 0; i < cache.size(); i++) lines += cache[i].lines.size();
+  while (cache.size() > 1 && (cache.size() > MD_LAYOUT_CACHE_ENTRIES || lines > MD_LAYOUT_CACHE_LINES)) {
+    lines -= cache.back().lines.size();
+    cache.pop_back();
+  }
+  return cache.front();
+}
+
+UZ LayoutMarkdownRuns()
+{
+  return md_layout_runs;
+}
+
 LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *element)
 {
   FlexDimension2d my_dimensions = {};
@@ -288,35 +367,23 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
     LayoutResultObj *obj = _AddResultObj(result);
     obj->element = element;
     obj->end = result->count;
-    const MdDoc *doc = result->markdown_docs && element->markdown_index < result->markdown_docs->size()
-      ? &(*result->markdown_docs)[element->markdown_index]
+    std::shared_ptr<const MdDoc> doc = result->markdown_docs && element->markdown_index < result->markdown_docs->size()
+      ? (*result->markdown_docs)[element->markdown_index]
       : nullptr;
 
     // Laid out at the width it has been given so far (see LayoutSettleWrapWidths).
     F32 width = element->wrap_width > 0 ? element->wrap_width : LAYOUT_DIMENSION_MAX;
-    MdMeasure measure = [res = result->res, scale = result->scale](U8 style, std::string_view text) {
-      return MarkdownTextWidth(res, style, text, scale);
-    };
-    std::vector<MdLine> lines;
-    if (doc) lines = MdLayoutDoc(*doc, width, measure);
-    MdStack stack = MdStackLines(lines, MarkdownLineHeights(result->res));
-
-    // Its width is its widest line, its height the stack of its lines.
-    F32 widest = 0;
-    for (const MdLine &line : lines) {
-      F32 indent = line.indent + line.quote * 12.0f;
-      for (const MdSegment &seg : line.segments) {
-        widest = Math::Max(widest, indent + seg.x + MarkdownTextWidth(result->res, seg.style, seg.text, result->scale));
-      }
-    }
     obj->wrap_first = result->md_lines.size();
-    obj->wrap_count = lines.size();
-    for (MdLine &line : lines) result->md_lines.push_back(std::move(line));
-    result->md_tops.insert(result->md_tops.end(), stack.tops.begin(), stack.tops.end());
-    result->md_heights.insert(result->md_heights.end(), stack.heights.begin(), stack.heights.end());
-
-    my_dimensions.x.size = widest;
-    my_dimensions.y.size = stack.total;
+    obj->wrap_count = 0;
+    if (doc) {
+      const MdLayoutEntry &laid = MarkdownLayout(doc, width, result->res, result->scale);
+      obj->wrap_count = laid.lines.size();
+      result->md_lines.insert(result->md_lines.end(), laid.lines.begin(), laid.lines.end());
+      result->md_tops.insert(result->md_tops.end(), laid.stack.tops.begin(), laid.stack.tops.end());
+      result->md_heights.insert(result->md_heights.end(), laid.stack.heights.begin(), laid.stack.heights.end());
+      my_dimensions.x.size = laid.widest;
+      my_dimensions.y.size = laid.stack.total;
+    }
     my_dimensions.x.content = my_dimensions.x.size;
     my_dimensions.y.content = my_dimensions.y.size;
     obj->size = my_dimensions;

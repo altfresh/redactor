@@ -513,10 +513,11 @@ void UiBuilder::WrapText(std::string_view resource, std::string_view text, Rgba 
 }
 
 // Markdown as wrapped, styled text: laid out at the width layout gives the
-// element (see WrapText). The source is parsed here, once.
+// element (see WrapText). The source is parsed here, or not at all when it is
+// unchanged since a recent frame (see MdParseCached).
 void UiBuilder::Markdown(std::string_view source, Rgba color)
 {
-  markdown_docs.push_back(MdParse(source));
+  markdown_docs.push_back(MdParseCached(source));
   BeginRow();
   UiBuilderElement *element = current;
   SetDims(DimProp(1), DimAuto());
