@@ -85,7 +85,7 @@ struct LayoutResult
   std::vector<std::string_view> wrap_lines; // the lines of every WRAP_TEXT, in order
   // MARKDOWN: the lines of every one, in order, with each line's top and
   // height (layout units, from its element's top).
-  const std::vector<MdDoc> *markdown_docs = nullptr;
+  const std::vector<std::shared_ptr<const MdDoc>> *markdown_docs = nullptr;
   std::vector<MdLine> md_lines;
   std::vector<F32> md_tops;
   std::vector<F32> md_heights;
@@ -104,3 +104,7 @@ auto CalculateAutoSize(FlexDimension *dimensions, UZ count) -> F32;
 auto CalculateMaxSize(FlexDimension *dimensions, UZ count) -> F32;
 
 LayoutResult Layout(UiBuilderResult *result, FocusManager *focus, F32 scale);
+
+// How many times a markdown document has been laid out, rather than served
+// from the layout cache. For tests.
+auto LayoutMarkdownRuns() -> UZ;

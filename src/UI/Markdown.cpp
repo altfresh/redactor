@@ -1,10 +1,12 @@
 #include "Markdown.hpp"
+#include "Basics/Fnv64.hpp"
 #include "Basics/Math.hpp"
 #include "md4c.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <unordered_map>
+#include <vector>
 
 // --- Parsing -----------------------------------------------------------------
 
@@ -378,6 +380,32 @@ auto MdLooksLikePath(std::string_view text) -> bool
   return std::all_of(name.begin() + dot + 1, name.end(), [](char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
   });
+}
+
+// The parsed documents of the last few sources, most recent first. Matching is
+// by hash, then by the full text, so a collision can't hand back another
+// document.
+auto MdParseCached(std::string_view text) -> std::shared_ptr<const MdDoc>
+{
+  constexpr size_t CACHE_SIZE = 8;
+  struct Entry {
+    U64 hash;
+    std::string source;
+    std::shared_ptr<const MdDoc> doc;
+  };
+  static std::vector<Entry> cache;
+
+  U64 hash = Fnv64::HashStr(Fnv64::HashInit(), text);
+  for (size_t i = 0; i < cache.size(); i++) {
+    if (cache[i].hash == hash && cache[i].source == text) {
+      std::rotate(cache.begin(), cache.begin() + i, cache.begin() + i + 1);
+      return cache.front().doc;
+    }
+  }
+  Entry entry{hash, std::string(text), std::make_shared<const MdDoc>(MdParse(text))};
+  cache.insert(cache.begin(), std::move(entry));
+  if (cache.size() > CACHE_SIZE) cache.pop_back();
+  return cache.front().doc;
 }
 
 auto MdParse(std::string_view text) -> MdDoc
