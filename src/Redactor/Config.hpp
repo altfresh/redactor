@@ -57,7 +57,13 @@ struct Config
   // A coding agent spoken to over ACP (Agent Client Protocol), offered in the
   // Agent panel next to the built-in ones (Claude Code, OpenCode).
   // Whether the Agent panel exists at all: its icon, commands and sessions.
+  // Off on Android: the agent runs as a local process (npx), and the Android
+  // app has no local agent. Enable it in redactor.toml only with a working agent.
+#if defined(__ANDROID__)
+  bool agent_enabled = false;
+#else
   bool agent_enabled = true;
+#endif
   std::vector<std::string> agent_cmd;
   // The npm package (with version) `npx` runs for the built-in Claude Code agent.
   // Pinned: the adapter's behaviour changes between releases.
