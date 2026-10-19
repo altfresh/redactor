@@ -114,7 +114,8 @@ UiBuilder::UiBuilder(UiBuilder &&other) noexcept
     arena(other.arena == &other.owned_arena ? nullptr : other.arena),
     owned_arena(std::move(other.owned_arena)),
     current(other.current),
-    id_scope(other.id_scope)
+    id_scope(other.id_scope),
+    root_width(other.root_width)
 {
   if (arena == nullptr) {
     arena = &owned_arena;
@@ -135,6 +136,7 @@ UiBuilder &UiBuilder::operator=(UiBuilder &&other) noexcept
     arena = (other.arena == &other.owned_arena) ? &owned_arena : other.arena;
     current = other.current;
     id_scope = other.id_scope;
+    root_width = other.root_width;
     other.res = nullptr;
     other.focus = nullptr;
     other.arena = nullptr;
@@ -220,6 +222,7 @@ UiBuilder UiBuilder::BeginRoot(FocusManager *focus, ResourcePack *res, F32 w, F3
   builder.res = res;
   builder.focus = focus;
   builder.current = nullptr;
+  builder.root_width = w;
   UiBuilderElement *root = EnterElement(&builder);
   root->hash = Fnv64::HashInit();
   root->w = builder.DimPx(w);

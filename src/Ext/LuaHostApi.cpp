@@ -501,6 +501,7 @@ static DeclarativeWidget ParseLuaWidget(lua_State *L, int idx, const RefCnt<LuaR
   if (!norm_kind.empty()) {
     if (norm_kind == "button" || norm_kind == "btn") kind = WidgetKind::BUTTON;
     else if (norm_kind == "text" || norm_kind == "label") kind = WidgetKind::TEXT;
+    else if (norm_kind == "markdown" || norm_kind == "md") kind = WidgetKind::MARKDOWN;
     else if (norm_kind == "row") kind = WidgetKind::ROW;
     else if (norm_kind == "column" || norm_kind == "col") kind = WidgetKind::COLUMN;
     else if (norm_kind == "modal" || norm_kind == "dialog") kind = WidgetKind::MODAL;
@@ -615,6 +616,11 @@ static DeclarativeWidget ParseLuaWidget(lua_State *L, int idx, const RefCnt<LuaR
 
     case WidgetKind::TEXT: {
       w.text = get_str_field({"text", "label", "content"});
+      break;
+    }
+
+    case WidgetKind::MARKDOWN: {
+      w.text = get_str_field({"text", "content", "source"});
       break;
     }
 
@@ -817,6 +823,18 @@ static int Lua_UiColumn(lua_State *L)
   lua_setfield(L, -2, "kind");
   lua_newtable(L);
   lua_setfield(L, -2, "children");
+  return 1;
+}
+
+// ui.markdown(source): markdown drawn as text, wrapped to the panel's width.
+static int Lua_UiMarkdown(lua_State *L)
+{
+  const char *source = luaL_optstring(L, 1, "");
+  lua_newtable(L);
+  lua_pushstring(L, "markdown");
+  lua_setfield(L, -2, "kind");
+  lua_pushstring(L, source);
+  lua_setfield(L, -2, "text");
   return 1;
 }
 
@@ -1102,6 +1120,7 @@ static const luaL_Reg ui_funcs[] = {
   {"showModal", Lua_ShowModal},
   {"closeModal", Lua_CloseModal},
   {"text", Lua_UiText},
+  {"markdown", Lua_UiMarkdown},
   {"button", Lua_UiButton},
   {"row", Lua_UiRow},
   {"column", Lua_UiColumn},

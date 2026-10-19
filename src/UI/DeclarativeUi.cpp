@@ -1,4 +1,5 @@
 #include "DeclarativeUi.hpp"
+#include "MarkdownWidget.hpp"
 #include <sstream>
 #include <cctype>
 
@@ -48,6 +49,15 @@ DeclarativeWidget DeclarativeWidget::Text(const std::string &content, Rgba color
   w.text = content;
   w.style.text_color = color;
   w.style.font = font;
+  return w;
+}
+
+DeclarativeWidget DeclarativeWidget::Markdown(const std::string &source, Rgba color)
+{
+  DeclarativeWidget w;
+  w.kind = WidgetKind::MARKDOWN;
+  w.text = source;
+  w.style.text_color = color;
   return w;
 }
 
@@ -241,6 +251,11 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
     case WidgetKind::TEXT: {
       std::string font_name = w.style.font.empty() ? "font.ui" : w.style.font;
       ui.MediaText(font_name, w.text, w.style.text_color);
+      break;
+    }
+
+    case WidgetKind::MARKDOWN: {
+      PutMarkdown(ui, w.text, w.style.text_color);
       break;
     }
 
