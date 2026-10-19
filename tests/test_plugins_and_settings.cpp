@@ -979,6 +979,8 @@ void test_shipped_example_plugins_load_and_run()
   std::filesystem::path extensions_dir = std::filesystem::path(__FILE__).parent_path().parent_path() / "extensions";
   assert(std::filesystem::exists(extensions_dir / "sort-lines" / "main.um"));
   assert(std::filesystem::exists(extensions_dir / "comment-toggle" / "main.um"));
+  assert(std::filesystem::exists(extensions_dir / "sort-lines-lua" / "main.lua"));
+  assert(std::filesystem::exists(extensions_dir / "comment-toggle-lua" / "main.lua"));
 
   ExtHost host;
   host.LoadDirectory(extensions_dir.string());
@@ -1000,6 +1002,25 @@ void test_shipped_example_plugins_load_and_run()
   assert(host.ExecuteCommand("commentToggle.toggle"));
   UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
   assert(comment_buf.GetRange(comment_buf.GetWholeRange()) == "// hello world");
+
+  // The Lua ports, with the same inputs.
+  Buffer lua_sort_buf;
+  lua_sort_buf.Insert({0, 0}, "banana\napple\ncherry");
+  TestEditorFixture lua_sort_fx{&lua_sort_buf, {0, 0}, lua_sort_buf.GetEndCursor()};
+  SetActiveTestEditor(lua_sort_fx);
+  assert(host.ExecuteCommand("sortLinesLua.sortSelection"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  assert(lua_sort_buf.GetRange(lua_sort_buf.GetWholeRange()) == "apple\nbanana\ncherry");
+
+  Buffer lua_comment_buf;
+  lua_comment_buf.Insert({0, 0}, "  hello world");
+  TestEditorFixture lua_comment_fx{&lua_comment_buf, {0, 0}, {0, 0}};
+  SetActiveTestEditor(lua_comment_fx);
+  assert(host.ExecuteCommand("commentToggleLua.toggle"));
+  assert(lua_comment_buf.GetRange(lua_comment_buf.GetWholeRange()) == "  // hello world");
+  assert(host.ExecuteCommand("commentToggleLua.toggle"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  assert(lua_comment_buf.GetRange(lua_comment_buf.GetWholeRange()) == "  hello world");
 
   // hello-world: notifyInfo is a headless-safe no-op without a toast sink, so it runs with no editor set.
   assert(host.ExecuteCommand("helloWorld.sayHello"));
@@ -4149,6 +4170,136 @@ void test_lua_tasks_module()
   UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_lua_tasks_module);
+
+void test_lua_async_process_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  TaskHost task_host;
+  UmkaHostApi::SetTaskHost(&task_host);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  // Without permission, process.exec resumes with exit code -1 instead of hanging.
+  auto no_perm = RefCnt<LuaRunner>::Make();
+  no_perm->self_ref = no_perm;
+  no_perm->plugin_name = "async_untrusted";
+  no_perm->permissions = {};
+  assert(no_perm->Init("async_no_perm.lua"));
+  assert(no_perm->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(no_perm);
+  assert(no_perm->LoadScript("async_no_perm.lua", R"(
+    local async = require("async")
+    local process = require("process")
+    function runNoPerm()
+      assert(not pcall(async.await, process.exec("echo", {"x"})))
+      done_code = nil
+      async.run(function()
+        local code = async.await(process.exec("echo", {"x"}))
+        done_code = code
+      end)
+      assert(done_code == -1)
+      return true
+    end
+  )"));
+  assert(no_perm->CallEntry("runNoPerm"));
+
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "async_plugin";
+  runner->permissions = {"tasks"};
+  assert(runner->Init("async.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+
+  assert(runner->LoadScript("async.lua", R"(
+    local async = require("redactor.async")
+    local process = require("redactor.process")
+    finished = false
+    first_out, second_code = nil, nil
+
+    function start()
+      async.run(function()
+        -- Two awaits in a row: the second starts only after the first returns.
+        local code, out = async.await(process.exec("echo", {"async_first"}))
+        assert(code == 0)
+        first_out = out
+        local code2 = async.await(process.exec("sh", {"-c", "exit 3"}))
+        second_code = code2
+        finished = true
+      end)
+      return finished
+    end
+
+    function check()
+      assert(finished)
+      assert(string.find(first_out, "async_first") ~= nil)
+      assert(second_code == 3)
+      return true
+    end
+  )"));
+
+  assert(runner->CallEntry("start"));
+
+  // Each Pump delivers the answers queued so far; the second process starts
+  // only when the first one's answer resumes the coroutine.
+  for (int round = 0; round < 4; round++) {
+    task_host.Pump(fake_win,
+      {},
+      [&](const RefCnt<LuaRunner> &r, const TaskResult &res, int cb_ref) {
+        LuaHostApi::SetActiveRunner(r);
+        assert(r->CallTaskResult(res.task_id, res.exit_code, res.output, cb_ref));
+      });
+  }
+
+  assert(runner->CallEntry("check"));
+
+  UmkaHostApi::SetTaskHost(nullptr);
+  LuaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_async_process_module);
+
+void test_lua_events_on_key_and_buffer_aliases()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "events_plugin";
+  assert(runner->Init("events.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+
+  assert(runner->LoadScript("events.lua", R"(
+    local events = require("redactor.events")
+    keys = ""
+    opened, edited, saved = nil, nil, nil
+
+    function setup()
+      events.on_key(function(k) keys = keys .. k .. ";" end)
+      events.on_buffer_open(function(p) opened = p end)
+      events.on_buffer_edit(function(p) edited = p end)
+      events.on_buffer_save(function(p) saved = p end)
+      return true
+    end
+
+    function check()
+      assert(keys == "ctrl+s;escape;")
+      assert(opened == "/a.txt")
+      assert(edited == "/a.txt")
+      assert(saved == "/a.txt")
+      return true
+    end
+  )"));
+
+  assert(runner->CallEntry("setup"));
+  assert(runner->CallKeyEvent("ctrl+s"));
+  assert(runner->CallKeyEvent("escape"));
+  assert(runner->CallDocumentEvent((int)UmkaHostApi::DocumentEventKind::DID_OPEN, "/a.txt"));
+  assert(runner->CallDocumentEvent((int)UmkaHostApi::DocumentEventKind::DID_CHANGE, "/a.txt"));
+  assert(runner->CallDocumentEvent((int)UmkaHostApi::DocumentEventKind::DID_SAVE, "/a.txt"));
+  assert(runner->CallEntry("check"));
+
+  LuaHostApi::SetActiveRunner({});
+}
+REGISTER_TEST(test_lua_events_on_key_and_buffer_aliases);
 
 void test_umka_decorations_module()
 {

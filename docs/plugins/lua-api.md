@@ -72,6 +72,12 @@ Modules can be required using either `redactor.<name>` or `<name>`:
 
 ---
 
+### Editor autocomplete (LuaLS)
+
+The `docs/plugins/types/redactor/` folder has LuaLS type definitions for every `redactor.*` module
+below. Add the folder to `workspace.library` (see `docs/plugins/types/README.md`) to get completion
+and signature help in your editor.
+
 ## 3. `redactor.commands` API
 
 ```lua
@@ -746,14 +752,14 @@ local tasks = require("redactor.tasks") -- or require("tasks")
 | :--- | :--- | :--- |
 | `tasks.permitted()` | - | Returns `true` if the plugin has `"tasks"` or `"process"` permission granted. |
 | `tasks.spawn(command, [args], [cwd])` | - | Spawns a background process. `args` is an array of strings, `cwd` is optional working directory. Returns integer `taskId` (> 0) on success, or `0` on refusal/failure. |
-| `tasks.execute(command, [args], [opts_or_cb], [callback])` | - | Spawns a process with a direct callback: `cb(taskId, exitCode, output)`. Options table may specify `{ cwd = "..." }`. Returns `taskId`. |
+| `tasks.execute(command, [args], [opts_or_cb], [callback])` | - | Spawns a process with a direct callback: `cb(exitCode, output)`. Options table may specify `{ cwd = "..." }`. Returns `taskId`. |
 | `tasks.cancel(taskId)` | - | Terminates a running process task. Returns `true` if the cancellation signal was sent. |
 | `tasks.isRunning(taskId)` | `tasks.is_running` | Returns `true` if task `taskId` is currently running. |
 
 ### Callbacks
 
 1. **Inline Callback (`tasks.execute`)**:
-   Pass a function directly to `tasks.execute(cmd, args, function(taskId, exitCode, output) ... end)`.
+   Pass a function directly to `tasks.execute(cmd, args, function(exitCode, output) ... end)`.
 2. **Global / Exported Callback (`onTaskResult`)**:
    Define `function onTaskResult(taskId, exitCode, output)` globally or return it in the plugin module table. Invoked whenever any spawned task finishes.
 
@@ -771,7 +777,7 @@ function M.runLinter()
     return
   end
 
-  tasks.execute("python3", {"-m", "flake8", "src"}, function(taskId, exitCode, output)
+  tasks.execute("python3", {"-m", "flake8", "src"}, function(exitCode, output)
     if exitCode == 0 then
       commands.notifyInfo("Linter", "All checks passed!")
     else
@@ -782,6 +788,35 @@ end
 
 return M
 ```
+
+---
+
+### `async` and `process`
+
+`process.exec` runs a command in the background, like `tasks.execute`, and `async.run` lets you write the steps in order instead of nesting callbacks. Both need the `"tasks"` or `"process"` permission for the command to start.
+
+```lua
+local async = require("async")
+local process = require("process")
+
+async.run(function()
+  -- Each await suspends the function until the process finishes.
+  local code, output = async.await(process.exec("git", {"status", "--short"}, { cwd = "/path/to/repo" }))
+  if code ~= 0 then
+    error("git status failed: " .. output)
+  end
+  local code2 = async.await(process.exec("sh", {"-c", "exit 3"}))
+  -- code2 == 3
+end)
+```
+
+| Function | Description |
+| :--- | :--- |
+| `async.run(fn, ...)` | Runs `fn` as a coroutine. Returns once `fn` awaits something or finishes. An error in `fn` is reported like any other plugin error. |
+| `async.await(op)` | Inside `async.run` only: suspends until `op` completes, then returns its results. Calling it elsewhere is an error. |
+| `process.exec(cmd, [args], [opts])` | Returns an operation for `async.await`. It resolves to `exitCode, output`. `opts` may set `cwd` and `timeout_ms`. If the process cannot start (no permission), it resolves to `-1`. |
+
+Results are delivered on the main thread, so the code after an `await` runs the same way as a `tasks.execute` callback.
 
 ---
 
@@ -865,6 +900,10 @@ Plugins can either register listeners programmatically via `events.onDid*` or de
 | `events.onDidChange(callback)` | `onDidChangeTextDocument`, `on_did_change`, `on_did_change_text_document` | Registers a callback `function(path)` invoked when a document is modified. |
 | `events.onDidSave(callback)` | `onDidSaveTextDocument`, `on_did_save`, `on_did_save_text_document` | Registers a callback `function(path)` invoked when a document is saved to disk. |
 | `events.onDidChangeActiveEditor(callback)` | `onDidChangeActive`, `on_did_change_active_editor`, `on_did_change_active` | Registers a callback `function(path)` invoked when the active editor tab changes. |
+| `events.onKey(callback)` | `on_key` | Registers a callback `function(key)` invoked on every key press (not auto-repeat). `key` is lower case with modifiers first, such as `"ctrl+shift+p"` or `"escape"`. Observe-only: the key still reaches the editor and the plugin cannot consume it. Lua only. |
+| `events.on_buffer_open(callback)` | `onBufferOpen` | Alias for `onDidOpen`. |
+| `events.on_buffer_edit(callback)` | `onBufferEdit` | Alias for `onDidChange`, called when a document is modified. |
+| `events.on_buffer_save(callback)` | `onBufferSave` | Alias for `onDidSave`. |
 
 #### Exported Global Functions
 

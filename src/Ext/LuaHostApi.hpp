@@ -36,6 +36,7 @@ bool RegisterDiagnosticsModule(LuaRunner &runner);
 bool RegisterStorageModule(LuaRunner &runner);
 bool RegisterConfigModule(LuaRunner &runner);
 bool RegisterTasksModule(LuaRunner &runner);
+bool RegisterAsyncModule(LuaRunner &runner);
 bool RegisterDecorationsModule(LuaRunner &runner);
 bool RegisterEventsModule(LuaRunner &runner);
 bool RegisterSqliteModule(LuaRunner &runner);
