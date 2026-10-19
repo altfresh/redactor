@@ -138,3 +138,169 @@ void test_app_terminal_exit_and_restart()
   assert(_Shows(t, term, "back-8"));
 }
 REGISTER_TEST(test_app_terminal_exit_and_restart);
+
+namespace {
+
+// The clipboard's text; "" when there is none.
+std::string _Clipboard()
+{
+  char *text = SDL_GetClipboardText();
+  std::string out = text ? text : "";
+  SDL_free(text);
+  return out;
+}
+
+// The row of the terminal's screen that reads exactly `text`, or -1.
+int _RowOf(TerminalUI &term, const std::string &text)
+{
+  for (int y = 0; y < term.m_vt.screen_size.y; y++) {
+    std::string row;
+    int cols = term.m_vt.screen_size.x;
+    for (int x = 0; x < cols; x++) {
+      Rune r = term.m_vt.screen[x + y * cols].rune;
+      row += r && r < 128 ? (char)r : ' ';
+    }
+    while (!row.empty() && row.back() == ' ') row.pop_back();
+    if (row == text) return y;
+  }
+  return -1;
+}
+
+// Window point at the middle of cell (col, row) of the terminal's screen.
+Vector2f _CellAt(TerminalUI &term, int col, int row)
+{
+  return {term.m_viewport.x + (col + 0.5f) * term.m_chr_dims.x,
+          term.m_viewport.y + (row + 0.5f) * term.m_chr_dims.y};
+}
+
+// A mouse event at window point `at`, for the first window.
+SDL_Event _Mouse(TestApp &t, SDL_EventType type, Vector2f at)
+{
+  SDL_Event e{};
+  e.type = type;
+  if (type == SDL_EVENT_MOUSE_MOTION) {
+    e.motion.windowID = t.WindowID();
+    e.motion.x = at.x;
+    e.motion.y = at.y;
+  } else {
+    e.button.windowID = t.WindowID();
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.clicks = 1;
+    e.button.x = at.x;
+    e.button.y = at.y;
+  }
+  return e;
+}
+
+} // namespace
+
+// Dragging across a row selects it, and letting go copies it to the clipboard.
+void test_app_terminal_drag_select_copies()
+{
+  TestApp t;
+  TerminalUI &term = _OpenShell(t);
+  _Run(t, "echo select-$((4+4))");
+  assert(_Shows(t, term, "select-8"));
+  int row = _RowOf(term, "select-8");
+  assert(row >= 0);
+
+  // The pointer moves over the terminal first, then the button goes down
+  // and drags to the eighth cell.
+  t.Send(_Mouse(t, SDL_EVENT_MOUSE_MOTION, _CellAt(term, 0, row)));
+  t.Frames(1);
+  t.Send(_Mouse(t, SDL_EVENT_MOUSE_BUTTON_DOWN, _CellAt(term, 0, row)));
+  t.Frames(1);
+  t.Send(_Mouse(t, SDL_EVENT_MOUSE_MOTION, _CellAt(term, 7, row)));
+  t.Frames(1);
+  assert(term.selecting);
+  t.Send(_Mouse(t, SDL_EVENT_MOUSE_BUTTON_UP, _CellAt(term, 7, row)));
+  t.Frames(1);
+
+  assert(!term.selecting);
+  assert(term.GetSelectedText() == "select-8");
+  assert(_Clipboard() == "select-8");
+}
+REGISTER_TEST(test_app_terminal_drag_select_copies);
+
+// Ctrl+Shift+C copies the selection, and Ctrl+Shift+V types the clipboard into the shell.
+void test_app_terminal_copy_and_paste_keys()
+{
+  TestApp t;
+  TerminalUI &term = _OpenShell(t);
+  _Run(t, "echo keys-$((5+5))");
+  assert(_Shows(t, term, "keys-10"));
+  int row = _RowOf(term, "keys-10");
+  assert(row >= 0);
+
+  term.sel_start = {0, row};
+  term.sel_end = {5, row};
+  assert(SDL_SetClipboardText("") == true);
+  t.Key(SDLK_C, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+  assert(_Clipboard() == "keys-1");
+
+  // Paste the command from the clipboard, then run it
+  assert(SDL_SetClipboardText("echo pasted-$((9*9))") == true);
+  t.Key(SDLK_V, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+  t.Key(SDLK_RETURN);
+  assert(_Shows(t, term, "pasted-81"));
+}
+REGISTER_TEST(test_app_terminal_copy_and_paste_keys);
+
+// Ctrl+F opens the find bar, typing searches, Enter steps to the next match, Escape closes it.
+void test_app_terminal_find_by_keys()
+{
+  TestApp t;
+  TerminalUI &term = _OpenShell(t);
+  _Run(t, "echo needle-$((1+1))");
+  assert(_Shows(t, term, "needle-2"));
+
+  t.Key(SDLK_F, SDL_KMOD_CTRL);
+  assert(term.search_open);
+  t.Type("needle");
+  assert(term.search_query == "needle");
+  // The typed command and its output both hold the word
+  assert(term.search_matches.size() >= 2);
+  assert(term.search_selected_match == 0);
+
+  t.Key(SDLK_RETURN);
+  assert(term.search_selected_match == 1);
+  t.Key(SDLK_RETURN, SDL_KMOD_SHIFT);
+  assert(term.search_selected_match == 0);
+
+  t.Key(SDLK_ESCAPE);
+  assert(!term.search_open);
+}
+REGISTER_TEST(test_app_terminal_find_by_keys);
+
+// Terminals are tabs of the window: new ones are added and focused, the split
+// shows two of them, and closing one drops it from the list.
+void test_app_terminal_tabs_split_and_close()
+{
+  TestApp t;
+  TerminalUI &first = _OpenShell(t);
+  RedactorWindow &w = t.Window();
+  size_t start = w.terminals.size(); // the app may open a terminal of its own
+
+  assert(t.Command("workbench.action.newTerminal"));
+  assert(w.terminals.size() == start + 1);
+  TerminalUI *added = w.terminals.back().get();
+  assert(added != &first);
+  assert(w.GetActiveTerminal() == added);
+
+
+  assert(t.Command("workbench.action.splitTerminal"));
+  assert(w.split_terminal);
+  assert(w.GetLeftTerminal() != nullptr && w.GetRightTerminal() != nullptr);
+  assert(w.GetLeftTerminal() != w.GetRightTerminal());
+
+  assert(t.Command("workbench.action.splitTerminal"));
+  assert(!w.split_terminal);
+
+  w.FocusTerminal(&first);
+  assert(w.GetActiveTerminal() == &first);
+  assert(t.Command("workbench.action.closeTerminal"));
+  assert(w.terminals.size() == start);
+  assert(w.GetActiveTerminal() != &first);
+}
+REGISTER_TEST(test_app_terminal_tabs_split_and_close);
