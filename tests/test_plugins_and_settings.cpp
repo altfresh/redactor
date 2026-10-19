@@ -772,6 +772,7 @@ fn run*() {
   ui::addChild(modal, ui::newText("Are you sure?"))
   btn := ui::newButton("yes", "Yes")
   ui::addChild(modal, btn)
+  ui::addChild(modal, ui::newMarkdown("# Notes\n\nSee **this**."))
   ui::showModal(modal, "onConfirmResult")
 }
 )";
@@ -804,12 +805,14 @@ fn run*() {
   assert(captured_on_result == "onConfirmResult");
   assert(captured_widget.kind == WidgetKind::MODAL);
   assert(captured_widget.id == "confirm");
-  assert(captured_widget.children.size() == 2);
+  assert(captured_widget.children.size() == 3);
   assert(captured_widget.children[0].kind == WidgetKind::TEXT);
   assert(captured_widget.children[0].text == "Are you sure?");
   assert(captured_widget.children[1].kind == WidgetKind::BUTTON);
   assert(captured_widget.children[1].id == "yes");
   assert(captured_widget.children[1].text == "Yes");
+  assert(captured_widget.children[2].kind == WidgetKind::MARKDOWN);
+  assert(captured_widget.children[2].text == "# Notes\n\nSee **this**.");
 }
 
 void test_umka_ui_module_degrades_with_no_active_window()
