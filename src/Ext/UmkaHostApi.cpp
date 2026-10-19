@@ -626,6 +626,12 @@ void Umka_NewText(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = PushWidget(DeclarativeWidget::Text(ParamStr(params, 0)));
 }
 
+// ui.newMarkdown(source): markdown laid out at the width its panel gives it.
+void Umka_NewMarkdown(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  umkaGetResult(params, result)->intVal = PushWidget(DeclarativeWidget::Markdown(ParamStr(params, 0)));
+}
+
 void Umka_NewButton(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   DeclarativeWidget w = DeclarativeWidget::Button(ParamStr(params, 0), ParamStr(params, 1));
@@ -1990,6 +1996,7 @@ bool RegisterUiModule(UmkaRunner &runner)
 {
   bool ok = runner.AddModule("ui.um",
     "fn newText*(content: str): int\n"
+    "fn newMarkdown*(source: str): int\n"
     "fn newButton*(id: str, label: str): int\n"
     "fn newTextInput*(id: str, placeholder: str, value: str): int\n"
     "fn getInputText*(id: str): str\n"
@@ -2009,6 +2016,7 @@ bool RegisterUiModule(UmkaRunner &runner)
     "fn zoomReset*(target: str): bool\n");
 
   ok = runner.AddFunc("newText", &Umka_NewText) && ok;
+  ok = runner.AddFunc("newMarkdown", &Umka_NewMarkdown) && ok;
   ok = runner.AddFunc("newButton", &Umka_NewButton) && ok;
   ok = runner.AddFunc("newTextInput", &Umka_NewTextInput) && ok;
   ok = runner.AddFunc("getInputText", &Umka_GetInputText) && ok;
