@@ -92,6 +92,7 @@ bool LuaRunner::RegisterHostModules()
          LuaHostApi::RegisterStorageModule(*this) &&
          LuaHostApi::RegisterConfigModule(*this) &&
          LuaHostApi::RegisterTasksModule(*this) &&
+         LuaHostApi::RegisterAsyncModule(*this) &&
          LuaHostApi::RegisterDecorationsModule(*this) &&
          LuaHostApi::RegisterEventsModule(*this) &&
          LuaHostApi::RegisterSqliteModule(*this);

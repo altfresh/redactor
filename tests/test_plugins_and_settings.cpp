@@ -4150,6 +4150,93 @@ void test_lua_tasks_module()
 }
 REGISTER_TEST(test_lua_tasks_module);
 
+void test_lua_async_process_module()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  TaskHost task_host;
+  UmkaHostApi::SetTaskHost(&task_host);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  // Without permission, process.exec resumes with exit code -1 instead of hanging.
+  auto no_perm = RefCnt<LuaRunner>::Make();
+  no_perm->self_ref = no_perm;
+  no_perm->plugin_name = "async_untrusted";
+  no_perm->permissions = {};
+  assert(no_perm->Init("async_no_perm.lua"));
+  assert(no_perm->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(no_perm);
+  assert(no_perm->LoadScript("async_no_perm.lua", R"(
+    local async = require("async")
+    local process = require("process")
+    function runNoPerm()
+      assert(not pcall(async.await, process.exec("echo", {"x"})))
+      done_code = nil
+      async.run(function()
+        local code = async.await(process.exec("echo", {"x"}))
+        done_code = code
+      end)
+      assert(done_code == -1)
+      return true
+    end
+  )"));
+  assert(no_perm->CallEntry("runNoPerm"));
+
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "async_plugin";
+  runner->permissions = {"tasks"};
+  assert(runner->Init("async.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+
+  assert(runner->LoadScript("async.lua", R"(
+    local async = require("redactor.async")
+    local process = require("redactor.process")
+    finished = false
+    first_out, second_code = nil, nil
+
+    function start()
+      async.run(function()
+        -- Two awaits in a row: the second starts only after the first returns.
+        local code, out = async.await(process.exec("echo", {"async_first"}))
+        assert(code == 0)
+        first_out = out
+        local code2 = async.await(process.exec("sh", {"-c", "exit 3"}))
+        second_code = code2
+        finished = true
+      end)
+      return finished
+    end
+
+    function check()
+      assert(finished)
+      assert(string.find(first_out, "async_first") ~= nil)
+      assert(second_code == 3)
+      return true
+    end
+  )"));
+
+  assert(runner->CallEntry("start"));
+
+  // Each Pump delivers the answers queued so far; the second process starts
+  // only when the first one's answer resumes the coroutine.
+  for (int round = 0; round < 4; round++) {
+    task_host.Pump(fake_win,
+      {},
+      [&](const RefCnt<LuaRunner> &r, const TaskResult &res, int cb_ref) {
+        LuaHostApi::SetActiveRunner(r);
+        assert(r->CallTaskResult(res.task_id, res.exit_code, res.output, cb_ref));
+      });
+  }
+
+  assert(runner->CallEntry("check"));
+
+  UmkaHostApi::SetTaskHost(nullptr);
+  LuaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_lua_async_process_module);
+
 void test_umka_decorations_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);

@@ -3000,6 +3000,69 @@ bool RegisterTasksModule(LuaRunner &runner)
   return true;
 }
 
+// ==================== async and process modules ====================
+//
+// Plain Lua on top of redactor.tasks. An operation is a function that takes a
+// `resume` callback and starts the work; async.await yields it, and the driver
+// starts it and resumes the coroutine with the results once they arrive.
+// process.exec is the operation for one command: resume(exitCode, output).
+static const char *ASYNC_MODULE_SOURCE = R"lua(
+  local tasks = require("redactor.tasks")
+  local async, process = {}, {}
+
+  local function step(co, ...)
+    local ok, op = coroutine.resume(co, ...)
+    if not ok then error(op, 0) end
+    if coroutine.status(co) == "suspended" then
+      op(function(...) step(co, ...) end)
+    end
+  end
+
+  -- Runs fn as a coroutine. It returns once fn yields or finishes; the rest
+  -- of fn runs when the operation it awaits completes.
+  function async.run(fn, ...)
+    step(coroutine.create(fn), ...)
+  end
+
+  -- Inside async.run: waits for an operation and returns its results.
+  function async.await(op)
+    if not coroutine.isyieldable() then
+      error("async.await must be called inside async.run", 2)
+    end
+    if type(op) ~= "function" then
+      error("async.await expects an operation, such as process.exec(...)", 2)
+    end
+    return coroutine.yield(op)
+  end
+
+  -- An operation running `cmd`: resumes with (exitCode, output). exitCode is
+  -- -1 when the process could not be started (for example, no permission).
+  function process.exec(cmd, args, opts)
+    return function(resume)
+      local id = tasks.execute(cmd, args or {}, opts or {}, function(code, output)
+        resume(code, output)
+      end)
+      if not id then resume(-1, "process could not be started (check the tasks permission)") end
+    end
+  end
+
+  package.loaded["redactor.async"] = async
+  package.loaded["async"] = async
+  package.loaded["redactor.process"] = process
+  package.loaded["process"] = process
+)lua";
+
+bool RegisterAsyncModule(LuaRunner &runner)
+{
+  if (!runner.L) return false;
+  if (luaL_dostring(runner.L, ASYNC_MODULE_SOURCE) != LUA_OK) {
+    runner.last_error = lua_tostring(runner.L, -1);
+    lua_pop(runner.L, 1);
+    return false;
+  }
+  return true;
+}
+
 // ==================== decorations module ====================
 
 static uint32_t Lua_ExtractColor(lua_State *L, int idx, uint32_t fallback = 0)
