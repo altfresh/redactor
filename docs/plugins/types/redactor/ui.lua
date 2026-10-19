@@ -68,6 +68,11 @@ function M.addChild(parent, child) end
 ---@return table
 function M.text(content_or_table) end
 
+--- Declarative markdown, wrapped to the sidebar panel width. Links are not clickable. Quotes are indented, without a bar.
+---@param source string
+---@return table
+function M.markdown(source) end
+
 --- Declarative button with an optional closure callback.
 ---@param label_or_id string
 ---@param label? string

@@ -5,7 +5,6 @@
 #include "UI/TextInput.hpp"
 #include "Basics/FS.hpp"
 #include "Redactor/EditorController.hpp"
-#include "TextEngine/MarkdownPreview.hpp"
 #include "Ext/ExtensionRegistry.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/ResourcePack.hpp"
@@ -675,30 +674,6 @@ void test_editor_semantic_tokens_and_inlay_hints_integration()
 }
 REGISTER_TEST(test_editor_semantic_tokens_and_inlay_hints_integration);
 
-void test_markdown_preview_bounds_check()
-{
-  LspService lsp({});
-  HighlightScopes hl;
-  ResourcePack res;
-  ExtensionRegistry registry;
-  Editor ed(lsp, hl, res, registry);
-  MarkdownPreview preview;
-  preview.viewport = {0, 0, 800, 600};
-
-  // Mouse down click when no links exist should safely return without out-of-bounds access (#330)
-  SDL_Event ev = {};
-  ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-  ev.button.button = SDL_BUTTON_LEFT;
-  ev.button.x = 50;
-  ev.button.y = 50;
-
-  bool handled = preview.Event(ed, ev);
-  assert(handled);
-  assert(ed.is_focused);
-  assert(ed.preview_link_requested.empty());
-}
-REGISTER_TEST(test_markdown_preview_bounds_check);
-
 void test_image_view_lifecycle_and_events()
 {
   LspService lsp({});
@@ -839,3 +814,26 @@ void test_image_view_lifecycle_and_events()
 }
 REGISTER_TEST(test_image_view_lifecycle_and_events);
 
+
+void test_typing_fires_document_change()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.file_target.is_file = true;
+  ed.file_target.filename = "scratch.txt";
+
+  int changes = 0;
+  ed.on_document_changed = [&changes](const std::string &path) {
+    assert(path == "scratch.txt");
+    changes++;
+  };
+
+  ed.Insert("a");
+  assert(changes == 1);
+  ed.Insert("bc");
+  assert(changes == 2);
+}
+REGISTER_TEST(test_typing_fires_document_change);

@@ -8,7 +8,6 @@
 #include "TextLayout.cpp"
 #include "DocDetect.cpp"
 #include "TableView.cpp"
-#include "MarkdownPreview.cpp"
 #include "ImageView.cpp"
 #include "MdCodeHighlight.cpp"
 #include "Csv.cpp"

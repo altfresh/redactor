@@ -1,6 +1,10 @@
 #include "test_common.hpp"
 #include "UI/PixelScale.hpp"
 #include "UI/DeclarativeUi.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "Ext/LuaRunner.hpp"
+#include "Ext/LuaHostApi.hpp"
+#include <SDL3_ttf/SDL_ttf.h>
 #include "Redactor/ColorPicker.hpp"
 #include <cassert>
 #include <string>
@@ -216,3 +220,63 @@ void test_declarative_nesting_depth_limit()
 }
 REGISTER_TEST(test_declarative_nesting_depth_limit);
 
+
+void test_markdown_widget_wraps_to_wrap_width()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  for (const char *id : {"font.ui", "font.ui.bold", "font.ui.italic", "font.ui.code",
+                         "font.ui.h1", "font.ui.h2", "font.ui.h3"}) {
+    loader.AddFont(id, "assets/uifont.ttf", 20);
+  }
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 300.0f, 400.0f);
+  assert(ui.wrap_width == 300.0f);
+
+  DeclarativeWidget md = DeclarativeWidget::Markdown(
+    "# Title\n\n"
+    "A **long** paragraph with `code` and a [link](https://example.com) "
+    "that has to wrap over several rows at this width.\n\n"
+    "- item\n\n"
+    "```\nprint(1)\n```");
+  DeclarativeUiRenderer::Render(ui, md);
+  ui.End();
+  UiBuilderResult ui_res = ui.Leak();
+
+  // One column holds every laid-out line: the heading, the wrapped paragraph
+  // (several rows), the list item and the code line.
+  assert(ui_res.root != nullptr);
+  assert(ui_res.root->child_count == 1);
+  UiBuilderElement *column = ui_res.root->child;
+  assert(column != nullptr);
+  assert(column->child_count >= 6);
+}
+REGISTER_TEST(test_markdown_widget_wraps_to_wrap_width);
+
+void test_lua_ui_markdown_constructor()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "markdown_plugin";
+  assert(runner->Init("markdown.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+
+  assert(runner->LoadScript("markdown.lua", R"(
+    local ui = require("redactor.ui")
+    function check()
+      local t = ui.markdown("# Hi\n\nbody")
+      assert(t.kind == "markdown")
+      assert(t.text == "# Hi\n\nbody")
+      assert(ui.markdown().text == "")
+      return true
+    end
+  )"));
+  assert(runner->CallEntry("check"));
+
+  LuaHostApi::SetActiveRunner({});
+}
+REGISTER_TEST(test_lua_ui_markdown_constructor);

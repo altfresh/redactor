@@ -20,7 +20,8 @@ enum class WidgetKind {
   ICON,
   GAP,
   SPACER,
-  MODAL
+  MODAL,
+  MARKDOWN
 };
 
 enum class UnitType {
@@ -75,6 +76,7 @@ struct DeclarativeWidget {
   static DeclarativeWidget Modal(const std::string &id, std::vector<DeclarativeWidget> children = {}, WidgetStyle style = {});
   static DeclarativeWidget Button(const std::string &id, const std::string &label, WidgetCallback on_click = nullptr, WidgetStyle style = {});
   static DeclarativeWidget Text(const std::string &content, Rgba color = 0xFFFFFFFF, const std::string &font = "font.ui");
+  static DeclarativeWidget Markdown(const std::string &source, Rgba color = 0xDDDDDDFF);
   static DeclarativeWidget TextInput(const std::string &id, const std::string &placeholder = "", const std::string &val = "", WidgetCallback on_change = nullptr);
   static DeclarativeWidget Icon(const std::string &name, Rgba color = 0xFFFFFFFF, float size = 16.0f);
   static DeclarativeWidget Gap(float width, float height);

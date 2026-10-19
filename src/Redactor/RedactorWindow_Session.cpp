@@ -295,7 +295,6 @@ Sessions::SessionData CaptureSession(RedactorWindow &window, const std::string &
       es.scroll_y = ed->target_scroll;
       es.scroll_x = ed->target_scroll_x;
       es.is_table_view = (bool)ed->table_view;
-      es.is_preview = ed->show_preview;
       data.editors.push_back(std::move(es));
       old_to_new_idx[i] = new_idx++;
     }
@@ -356,7 +355,6 @@ bool RestoreSession(RedactorWindow &window, const Sessions::SessionData &session
         ed->cursor_b = ed->cursor_a;
         ed->target_scroll = es.scroll_y;
         ed->target_scroll_x = es.scroll_x;
-        ed->show_preview = es.is_preview;
       }
     }
 
