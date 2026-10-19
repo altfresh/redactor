@@ -195,6 +195,8 @@ struct ExtHost
     RefCnt<UmkaRunner> runner;
     // The same for a plugin written in Lua: exactly one of the two is set.
     RefCnt<LuaRunner> lua_runner;
+    // A WASM plugin's panel: rendered through wasm_runner, by plugin name.
+    bool wasm = false;
     DeclarativeWidget root;
     DeclarativeUiState ui_state;
     bool has_root = false;

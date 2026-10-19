@@ -5266,3 +5266,42 @@ void test_wasm_probe_plugin_builds_a_panel()
   assert(root.children[1].text == "# Title\n\nBody with **bold**.");
 }
 REGISTER_TEST(test_wasm_probe_plugin_builds_a_panel);
+
+void test_wasm_plugin_panel_renders_in_the_sidebar()
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / "redactor_wasm_panel_test";
+  fs::remove_all(root);
+  fs::create_directories(root / "probe");
+  fs::copy_file(fs::path(__FILE__).parent_path() / "fixtures" / "wasm" / "redactor_probe.wasm",
+                root / "probe" / "redactor_probe.wasm");
+  std::ofstream(root / "probe" / "plugin.toml") << R"(
+[plugin]
+name = "probe"
+version = "1.0.0"
+description = "WASM panel probe"
+author = "test"
+main = "redactor_probe.wasm"
+
+[[panels]]
+id = "preview"
+title = "Probe"
+render = "build_panel"
+)";
+
+  ExtHost host;
+  host.LoadDirectory(root.string());
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  host.PumpPanels(fake_win, "probe/preview");
+
+  auto it = host.panels.find("probe/preview");
+  assert(it != host.panels.end());
+  assert(it->second.wasm);
+  assert(it->second.has_root);
+  assert(it->second.root.kind == WidgetKind::COLUMN);
+  assert(it->second.root.children.size() == 2);
+  assert(it->second.root.children[0].text == "Notes");
+  assert(it->second.root.children[1].kind == WidgetKind::MARKDOWN);
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_wasm_plugin_panel_renders_in_the_sidebar);
