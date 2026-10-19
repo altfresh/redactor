@@ -5244,3 +5244,25 @@ void test_wasm_probe_plugin_edits_the_editor()
   UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
 }
 REGISTER_TEST(test_wasm_probe_plugin_edits_the_editor);
+
+void test_wasm_probe_plugin_builds_a_panel()
+{
+  std::string probe = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "wasm" / "redactor_probe.wasm").string();
+  WasmRunner runner;
+  assert(runner.LoadPlugin(probe, "probe"));
+
+  // The root goes to the panel being rendered.
+  UmkaHostApi::SetCurrentPanel("probe.panel");
+  assert(runner.CallFunction("probe", "build_panel"));
+  DeclarativeWidget root;
+  assert(UmkaHostApi::TakePanelRoot(root));
+  UmkaHostApi::SetCurrentPanel("");
+
+  assert(root.kind == WidgetKind::COLUMN);
+  assert(root.children.size() == 2);
+  assert(root.children[0].kind == WidgetKind::TEXT);
+  assert(root.children[0].text == "Notes");
+  assert(root.children[1].kind == WidgetKind::MARKDOWN);
+  assert(root.children[1].text == "# Title\n\nBody with **bold**.");
+}
+REGISTER_TEST(test_wasm_probe_plugin_builds_a_panel);
