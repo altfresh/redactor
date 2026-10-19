@@ -256,7 +256,8 @@ add_library(quickjs STATIC
   vendored/quickjs/quickjs.c)
 target_include_directories(quickjs PUBLIC vendored/quickjs)
 target_compile_definitions(quickjs PRIVATE _GNU_SOURCE CONFIG_VERSION="2026-09-29")
-if(UNIX)
+# Android's libc provides pthread, so it has no separate library to link.
+if(UNIX AND NOT ANDROID)
   target_link_libraries(quickjs PRIVATE m pthread)
 endif()
 
