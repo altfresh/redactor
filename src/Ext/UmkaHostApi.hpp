@@ -292,6 +292,8 @@ struct DocumentEvent {
 
 bool RegisterEventsModule(UmkaRunner &runner);
 void DispatchDocumentEvent(DocumentEventKind kind, const std::string &path);
+// Key-down for events.on_key listeners (Lua only). `key` is e.g. "ctrl+shift+p".
+void DispatchKeyEvent(const std::string &key);
 DocumentEvent GetLastDocumentEvent();
 void ClearLastDocumentEvent();
 

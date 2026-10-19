@@ -1,6 +1,22 @@
 #include "Redactor/RedactorApp.hpp"
 #include "Redactor/RedactorWindow.hpp"
 #include "SDL3/SDL.h"
+#include "Ext/UmkaHostApi.hpp"
+#include <cctype>
+#include <string>
+
+// "ctrl+shift+p": modifiers in a fixed order, then the key name in lower case.
+static std::string KeyChordName(const SDL_KeyboardEvent &key)
+{
+  std::string chord;
+  if (key.mod & SDL_KMOD_CTRL) chord += "ctrl+";
+  if (key.mod & SDL_KMOD_ALT) chord += "alt+";
+  if (key.mod & SDL_KMOD_SHIFT) chord += "shift+";
+  if (key.mod & SDL_KMOD_GUI) chord += "super+";
+  std::string name = SDL_GetKeyName(key.key) ? SDL_GetKeyName(key.key) : "";
+  for (char &c : name) c = (char)std::tolower((unsigned char)c);
+  return chord + name;
+}
 
 auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
 {
@@ -42,6 +58,10 @@ auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
   } else if (event.type == SDL_EVENT_KEY_DOWN ||
              event.type == SDL_EVENT_KEY_UP ||
              event.type == SDL_EVENT_TEXT_INPUT) {
+    // Plugins' events.on_key listeners see each key press first; they never consume it.
+    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+      UmkaHostApi::DispatchKeyEvent(KeyChordName(event.key));
+    }
     // Keyboard events - dispatch directly to target windowID, falling back to keyboard focus
     RedactorWindow *window = nullptr;
     if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && event.key.windowID != 0) {
