@@ -53,7 +53,9 @@ Components used from the system
 
 | Component                        | License | Notes                                                     |
 |----------------------------------|---------|-----------------------------------------------------------|
-| SDL3, SDL3_ttf, SDL3_image       | zlib    | Linked from system packages or built by misc/get_deps.sh. Include the notice from the installed package in binary releases. |
+| SDL3 3.4.8                       | zlib, plus bundled MIT, Apache-2.0 and others (see below) | Copyright (C) 1997-2026 Sam Lantinga. Linked from system packages or built by misc/get_deps.sh. |
+| SDL3_ttf 3.2.2                   | zlib, plus bundled MIT | Copyright (C) 1997-2025 Sam Lantinga. |
+| SDL3_image 3.4.0                 | zlib, plus bundled HPND, MIT, Unlicense and public domain code (see below) | Copyright (C) 1997-2026 Sam Lantinga. |
 | SQLite (system library)          | Public domain | Used instead of the amalgamation when found by find_package. |
 
 License texts
@@ -136,9 +138,17 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### zlib License (SDL3, SDL3_ttf, SDL3_image)
 
-Use the notice from the installed SDL package in binary releases. The zlib
-license is short and permissive; its text is available at
-https://www.zlib.net/zlib_license.html.
+Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org> (SDL3, SDL3_image)
+Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org> (SDL3_ttf)
+
+The full zlib text is at https://www.zlib.net/zlib_license.html. Binary releases
+must include this notice. Each package's LICENSE.txt is in
+/usr/share/licenses/<package>/ on Fedora.
+
+Fedora's license tags for these packages also list bundled code under MIT,
+Apache-2.0, HPND, Unlicense and public domain (SDL3_image). Those notices are
+not in the installed LICENSE.txt files, so they need checking against the
+upstream source before a binary release.
 
 ### SQLite
 
