@@ -64,3 +64,12 @@
 [submodule "vendored/tree-sitter-diff"]
 	path = vendored/tree-sitter-diff
 	url = https://github.com/tree-sitter-grammars/tree-sitter-diff
+[submodule "vendored/SDL"]
+	path = vendored/SDL
+	url = https://github.com/libsdl-org/SDL
+[submodule "vendored/SDL_ttf"]
+	path = vendored/SDL_ttf
+	url = https://github.com/libsdl-org/SDL_ttf
+[submodule "vendored/SDL_image"]
+	path = vendored/SDL_image
+	url = https://github.com/libsdl-org/SDL_image
