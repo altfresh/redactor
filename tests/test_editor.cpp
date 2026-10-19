@@ -4,6 +4,7 @@
 #include "TextEngine/DocDetect.hpp"
 #include "UI/TextInput.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/Clipboard.hpp"
 #include "Redactor/EditorController.hpp"
 #include "Ext/ExtensionRegistry.hpp"
 #include "Ext/HighlightScopes.hpp"
@@ -11,6 +12,7 @@
 #include "Services/LspService.hpp"
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <cassert>
 #include <string>
 #include <vector>
@@ -837,3 +839,1119 @@ void test_typing_fires_document_change()
   assert(changes == 2);
 }
 REGISTER_TEST(test_typing_fires_document_change);
+
+// Keys and text go through Event() as the window sends them.
+static void EditorKey(Editor &ed, ResourcePack &res, SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE)
+{
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_KEY_DOWN;
+  ev.key.key = key;
+  ev.key.mod = mod;
+  ed.Event(ev, res);
+}
+
+static void EditorType(Editor &ed, ResourcePack &res, const char *text)
+{
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_TEXT_INPUT;
+  ev.text.text = text;
+  ed.Event(ev, res);
+}
+
+static std::string EditorText(Editor &ed)
+{
+  return ed.buffer.GetRange(ed.buffer.GetWholeRange());
+}
+
+// Replaces the whole text and puts the cursor at the start, as a fresh tab has it.
+static void ResetText(Editor &ed, const char *text)
+{
+  ed.buffer.Remove(ed.buffer.GetWholeRange());
+  ed.buffer.Insert({0, 0}, text);
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  ed.extra_cursors.clear();
+}
+
+static std::string ReadWholeFile(const std::filesystem::path &path)
+{
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+static std::string ClipboardText()
+{
+  char *text = SDL_GetClipboardText();
+  std::string out = text ? text : "";
+  SDL_free(text);
+  return out;
+}
+
+// Copy and paste tests need a working clipboard; some hosts have none.
+static bool ClipboardWorks()
+{
+  if (!Clipboard::SetText("probe")) return false;
+  if (ClipboardText() == "probe") return true;
+  printf("  (skipping: the clipboard does not hold text here)\n");
+  return false;
+}
+
+// Ctrl+D selects the word under the cursor, then each press adds the next
+// occurrence as a cursor; typing replaces every selection at once.
+void test_ctrl_d_adds_next_occurrence()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "foo bar foo baz foo");
+
+  EditorKey(ed, res, SDLK_D, SDL_KMOD_CTRL);
+  assert((ed.cursor_b == BufferCurs{0, 0} && ed.cursor_a == BufferCurs{0, 3}));
+  assert(ed.extra_cursors.empty());
+  EditorKey(ed, res, SDLK_D, SDL_KMOD_CTRL);
+  EditorKey(ed, res, SDLK_D, SDL_KMOD_CTRL);
+  assert(ed.extra_cursors.size() == 2);
+  assert((ed.extra_cursors[0].anchor == BufferCurs{0, 8} && ed.extra_cursors[0].active == BufferCurs{0, 11}));
+  assert((ed.extra_cursors[1].anchor == BufferCurs{0, 16} && ed.extra_cursors[1].active == BufferCurs{0, 19}));
+
+  // A fourth press has no occurrence left: nothing is added.
+  EditorKey(ed, res, SDLK_D, SDL_KMOD_CTRL);
+  assert(ed.extra_cursors.size() == 2);
+
+  EditorType(ed, res, "X");
+  assert(EditorText(ed) == "X bar X baz X");
+}
+REGISTER_TEST(test_ctrl_d_adds_next_occurrence);
+
+// Ctrl+Shift+L puts a cursor on every occurrence of the selected word, the
+// selection itself included as the primary cursor.
+void test_ctrl_shift_l_selects_all_occurrences()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "foo bar foo\nfoo");
+
+  EditorKey(ed, res, SDLK_L, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+  assert(ed.extra_cursors.size() == 2);
+  assert((ed.cursor_b == BufferCurs{0, 0} && ed.cursor_a == BufferCurs{0, 3}));
+  assert((ed.GetAllCursors()[1].active == BufferCurs{0, 11}));
+  assert((ed.GetAllCursors()[2].active == BufferCurs{1, 3}));
+
+  EditorType(ed, res, "y");
+  assert(EditorText(ed) == "y bar y\ny");
+}
+REGISTER_TEST(test_ctrl_shift_l_selects_all_occurrences);
+
+// Ctrl+L grows the selection a line at a time; the last line ends at its end.
+void test_ctrl_l_extends_line_selection()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "one\ntwo\nthree");
+
+  ed.cursor_a = ed.cursor_b = {0, 1};
+  EditorKey(ed, res, SDLK_L, SDL_KMOD_CTRL);
+  assert((ed.cursor_b == BufferCurs{0, 0} && ed.cursor_a == BufferCurs{1, 0}));
+  EditorKey(ed, res, SDLK_L, SDL_KMOD_CTRL);
+  assert((ed.cursor_b == BufferCurs{0, 0} && ed.cursor_a == BufferCurs{2, 0}));
+  EditorKey(ed, res, SDLK_L, SDL_KMOD_CTRL);
+  assert((ed.cursor_b == BufferCurs{0, 0} && ed.cursor_a == BufferCurs{2, 5}));
+
+  EditorKey(ed, res, SDLK_BACKSPACE);
+  assert(EditorText(ed).empty());
+}
+REGISTER_TEST(test_ctrl_l_extends_line_selection);
+
+// Ctrl+Left/Right skip words at every cursor when several are placed.
+void test_ctrl_word_moves_all_cursors()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "ab cd\nef gh");
+
+  ed.cursor_a = ed.cursor_b = {0, 5};
+  ed.extra_cursors = {{{1, 5}, {1, 5}}};
+  EditorKey(ed, res, SDLK_LEFT, SDL_KMOD_CTRL);
+  assert((ed.GetAllCursors()[0].active == BufferCurs{0, 3}));
+  assert((ed.GetAllCursors()[1].active == BufferCurs{1, 3}));
+
+  EditorKey(ed, res, SDLK_RIGHT, SDL_KMOD_CTRL);
+  assert((ed.GetAllCursors()[0].active == BufferCurs{0, 5}));
+  assert((ed.GetAllCursors()[1].active == BufferCurs{1, 5}));
+  assert(ed.extra_cursors.size() == 1);
+}
+REGISTER_TEST(test_ctrl_word_moves_all_cursors);
+
+// Ctrl+Up/Down jump between blank lines (paragraphs), stopping at the first
+// and last line.
+void test_ctrl_up_down_jump_paragraphs()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "a\nb\n\nc\nd\n\ne");
+
+  EditorKey(ed, res, SDLK_DOWN, SDL_KMOD_CTRL);
+  assert((ed.cursor_a == BufferCurs{2, 0} && ed.cursor_b == BufferCurs{2, 0}));
+  EditorKey(ed, res, SDLK_DOWN, SDL_KMOD_CTRL);
+  assert((ed.cursor_a == BufferCurs{5, 0}));
+  EditorKey(ed, res, SDLK_UP, SDL_KMOD_CTRL);
+  assert((ed.cursor_a == BufferCurs{2, 0}));
+  EditorKey(ed, res, SDLK_UP, SDL_KMOD_CTRL);
+  assert((ed.cursor_a == BufferCurs{0, 0}));
+}
+REGISTER_TEST(test_ctrl_up_down_jump_paragraphs);
+
+// Home goes to the first non-blank character, then to column 0; with several
+// cursors every one of them does it. End goes to the end of each line.
+void test_home_end_with_cursors()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "  ab\n  cd");
+
+  ed.cursor_a = ed.cursor_b = {0, 4};
+  EditorKey(ed, res, SDLK_HOME);
+  assert((ed.cursor_a == BufferCurs{0, 2}));
+  EditorKey(ed, res, SDLK_HOME);
+  assert((ed.cursor_a == BufferCurs{0, 0}));
+  EditorKey(ed, res, SDLK_HOME);
+  assert((ed.cursor_a == BufferCurs{0, 2}));
+
+  // Each cursor goes to its own first non-blank: (0,0) is already there, so
+  // the second press sends it to column 0 and the other one to column 2.
+  ed.extra_cursors = {{{1, 4}, {1, 4}}};
+  EditorKey(ed, res, SDLK_HOME);
+  assert((ed.GetAllCursors()[0].active == BufferCurs{0, 0}));
+  assert((ed.GetAllCursors()[1].active == BufferCurs{1, 2}));
+  assert(ed.extra_cursors.size() == 1);
+
+  EditorKey(ed, res, SDLK_END);
+  assert((ed.GetAllCursors()[0].active == BufferCurs{0, 4}));
+  assert((ed.GetAllCursors()[1].active == BufferCurs{1, 4}));
+}
+REGISTER_TEST(test_home_end_with_cursors);
+
+// Backspace and typing act at every cursor; the cursors come back in order.
+void test_backspace_at_every_cursor()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "abc\nabc\nabc");
+
+  ed.cursor_a = ed.cursor_b = {0, 1};
+  ed.extra_cursors = {{{1, 1}, {1, 1}}, {{2, 1}, {2, 1}}};
+  EditorKey(ed, res, SDLK_BACKSPACE);
+  assert(EditorText(ed) == "bc\nbc\nbc");
+  assert((ed.GetAllCursors()[0].active == BufferCurs{0, 0}));
+  assert((ed.GetAllCursors()[2].active == BufferCurs{2, 0}));
+  assert(ed.extra_cursors.size() == 2);
+}
+REGISTER_TEST(test_backspace_at_every_cursor);
+
+// Delete removes the character after the cursor, or the selection.
+void test_delete_key_removes_forward()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "abcd");
+
+  ed.cursor_a = ed.cursor_b = {0, 1};
+  EditorKey(ed, res, SDLK_DELETE);
+  assert(EditorText(ed) == "acd");
+  assert((ed.cursor_a == BufferCurs{0, 1}));
+
+  ed.cursor_b = {0, 0};
+  ed.cursor_a = {0, 2};
+  EditorKey(ed, res, SDLK_DELETE);
+  assert(EditorText(ed) == "d");
+}
+REGISTER_TEST(test_delete_key_removes_forward);
+
+// Backspace between an empty pair removes both characters; between other
+// characters it removes one.
+void test_backspace_removes_empty_pair()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+
+  ResetText(ed, "f()");
+  ed.cursor_a = ed.cursor_b = {0, 2};
+  EditorKey(ed, res, SDLK_BACKSPACE);
+  assert(EditorText(ed) == "f");
+
+  ResetText(ed, "f\"\"");
+  ed.cursor_a = ed.cursor_b = {0, 2};
+  EditorKey(ed, res, SDLK_BACKSPACE);
+  assert(EditorText(ed) == "f");
+
+  ResetText(ed, "[``]");
+  ed.cursor_a = ed.cursor_b = {0, 2};
+  EditorKey(ed, res, SDLK_BACKSPACE);
+  assert(EditorText(ed) == "[]");
+
+  // Not a pair: only the character before the cursor goes.
+  ResetText(ed, "[`x`]");
+  ed.cursor_a = ed.cursor_b = {0, 2};
+  EditorKey(ed, res, SDLK_BACKSPACE);
+  assert(EditorText(ed) == "[x`]");
+}
+REGISTER_TEST(test_backspace_removes_empty_pair);
+
+// Typing an opener inserts its closer, wraps a selection, and typing a closer
+// that's already there steps over it. Apostrophes aren't paired in text files.
+void test_typing_pairs_and_wraps()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+
+  EditorType(ed, res, "(");
+  assert(EditorText(ed) == "()");
+  assert((ed.cursor_a == BufferCurs{0, 1} && ed.cursor_b == BufferCurs{0, 1}));
+  EditorType(ed, res, "x");
+  EditorType(ed, res, ")");
+  assert(EditorText(ed) == "(x)");
+  assert((ed.cursor_a == BufferCurs{0, 3}));
+
+  // Selection: wrap it instead of replacing it.
+  ResetText(ed, "hello world");
+  ed.cursor_b = {0, 6};
+  ed.cursor_a = {0, 11};
+  EditorType(ed, res, "[");
+  assert(EditorText(ed) == "hello [world]");
+
+  // Quotes wrap a selection and pair up on their own; apostrophes don't pair.
+  ResetText(ed, "say");
+  ed.cursor_b = {0, 0};
+  ed.cursor_a = {0, 3};
+  EditorType(ed, res, "\"");
+  assert(EditorText(ed) == "\"say\"");
+  ResetText(ed, "");
+  EditorType(ed, res, "\"");
+  assert(EditorText(ed) == "\"\"");
+  assert((ed.cursor_a == BufferCurs{0, 1}));
+  EditorType(ed, res, "'");
+  assert(EditorText(ed) == "\"'\"");
+  assert((ed.cursor_a == BufferCurs{0, 2}));
+  ResetText(ed, "");
+  EditorType(ed, res, "'");
+  assert(EditorText(ed) == "'");
+
+  // A closer typed where the same closer already is steps over it.
+  ResetText(ed, "{}");
+  ed.cursor_a = ed.cursor_b = {0, 1};
+  EditorType(ed, res, "}");
+  assert(EditorText(ed) == "{}");
+  assert((ed.cursor_a == BufferCurs{0, 2}));
+
+  // With auto-closing off, brackets are plain text.
+  ResetText(ed, "");
+  ed.auto_close_pairs = false;
+  EditorType(ed, res, "(");
+  assert(EditorText(ed) == "(");
+}
+REGISTER_TEST(test_typing_pairs_and_wraps);
+
+// Text input is ignored when the editor isn't focused, or with Ctrl or Cmd held
+// (those are shortcuts).
+void test_text_input_ignored_without_focus_or_shortcut_mod()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+
+  ed.is_focused = false;
+  EditorType(ed, res, "a");
+  assert(EditorText(ed).empty());
+
+  ed.is_focused = true;
+  SDL_SetModState(SDL_KMOD_CTRL);
+  EditorType(ed, res, "a");
+  SDL_SetModState(SDL_KMOD_NONE);
+  assert(EditorText(ed).empty());
+
+  EditorType(ed, res, "a");
+  assert(EditorText(ed) == "a");
+}
+REGISTER_TEST(test_text_input_ignored_without_focus_or_shortcut_mod);
+
+// Tab indents the selected lines a level (not replacing them), and Shift+Tab
+// takes one level off; the lines stay selected so the keys can repeat.
+void test_tab_and_untab_selected_lines()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.doc_info.indent_style = DocIndentStyle::SPACES;
+  ed.doc_info.indent_size = 2;
+  ed.buffer.Insert({0, 0}, "a\nb\nc");
+
+  ed.cursor_b = {0, 0};
+  ed.cursor_a = {1, 1};
+  EditorKey(ed, res, SDLK_TAB);
+  assert(EditorText(ed) == "  a\n  b\nc");
+  assert((ed.cursor_b == BufferCurs{0, 0} && ed.cursor_a == BufferCurs{2, 0}));
+
+  EditorKey(ed, res, SDLK_TAB, SDL_KMOD_SHIFT);
+  assert(EditorText(ed) == "a\nb\nc");
+  assert((ed.cursor_b == BufferCurs{0, 0} && ed.cursor_a == BufferCurs{2, 0}));
+
+  // Tab-indented documents get a tab per level.
+  ed.doc_info.indent_style = DocIndentStyle::TABS;
+  ed.cursor_b = {0, 0};
+  ed.cursor_a = {1, 1};
+  EditorKey(ed, res, SDLK_TAB);
+  assert(EditorText(ed) == "\ta\n\tb\nc");
+}
+REGISTER_TEST(test_tab_and_untab_selected_lines);
+
+// Shift+Tab without a selection removes one indent from the cursor's line and
+// moves the cursor back with the text it was on.
+void test_untab_without_selection_moves_cursor()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.doc_info.indent_style = DocIndentStyle::SPACES;
+  ed.doc_info.indent_size = 4;
+  ed.buffer.Insert({0, 0}, "    foo\n\tbar");
+
+  ed.cursor_a = ed.cursor_b = {0, 6};
+  EditorKey(ed, res, SDLK_TAB, SDL_KMOD_SHIFT);
+  assert(EditorText(ed) == "foo\n\tbar");
+  assert((ed.cursor_a == BufferCurs{0, 2} && ed.cursor_b == BufferCurs{0, 2}));
+
+  ed.cursor_a = ed.cursor_b = {1, 2};
+  EditorKey(ed, res, SDLK_TAB, SDL_KMOD_SHIFT);
+  assert(EditorText(ed) == "foo\nbar");
+  assert((ed.cursor_a == BufferCurs{1, 1}));
+
+  // Nothing to remove: the text is left alone.
+  ed.cursor_a = ed.cursor_b = {0, 1};
+  EditorKey(ed, res, SDLK_TAB, SDL_KMOD_SHIFT);
+  assert(EditorText(ed) == "foo\nbar");
+  assert((ed.cursor_a == BufferCurs{0, 1}));
+}
+REGISTER_TEST(test_untab_without_selection_moves_cursor);
+
+// Ghost text (a suggestion shown after the cursor) is accepted with Tab or
+// Right at its spot, dismissed with Escape, and Ctrl+Right takes one word.
+void test_ghost_text_keys()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+
+  ed.buffer.Insert({0, 0}, "foo");
+  ed.cursor_a = ed.cursor_b = {0, 3};
+  ed.ghost_text = "bar";
+  ed.ghost_cursor = {0, 3};
+  EditorKey(ed, res, SDLK_TAB);
+  assert(EditorText(ed) == "foobar");
+  assert(ed.ghost_text.empty());
+
+  ed.ghost_text = "baz";
+  ed.ghost_cursor = {0, 6};
+  EditorKey(ed, res, SDLK_ESCAPE);
+  assert(EditorText(ed) == "foobar");
+  assert(ed.ghost_text.empty());
+
+  // Right arrow accepts only at the spot the suggestion was made for.
+  ed.ghost_text = "qux";
+  ed.ghost_cursor = {0, 6};
+  ed.cursor_a = ed.cursor_b = {0, 5};
+  EditorKey(ed, res, SDLK_RIGHT);
+  assert((ed.cursor_a == BufferCurs{0, 6}));
+  assert(ed.ghost_text == "qux");
+  EditorKey(ed, res, SDLK_RIGHT);
+  assert(EditorText(ed) == "foobarqux");
+  assert(ed.ghost_text.empty());
+
+  // Word by word: spaces and the word that follows, then the rest.
+  ed.buffer.Remove(ed.buffer.GetWholeRange());
+  ed.buffer.Insert({0, 0}, "x");
+  ed.cursor_a = ed.cursor_b = {0, 1};
+  ed.ghost_text = "  foo bar";
+  assert(ed.AcceptGhostTextWord());
+  assert(EditorText(ed) == "x  foo");
+  assert(ed.ghost_text == " bar");
+  assert(ed.AcceptGhostTextWord());
+  assert(EditorText(ed) == "x  foo bar");
+  assert(ed.ghost_text.empty());
+  assert(!ed.AcceptGhostTextWord());
+
+  // Punctuation is taken one character at a time.
+  ed.ghost_text = "(x";
+  assert(ed.AcceptGhostTextWord());
+  assert(EditorText(ed) == "x  foo bar(");
+  assert(ed.ghost_text == "x");
+}
+REGISTER_TEST(test_ghost_text_keys);
+
+// Ctrl+Space asks for a suggestion right away.
+void test_ctrl_space_requests_ghost_text()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.ghost_pending = false;
+  ed.last_edit_time = 12345;
+
+  EditorKey(ed, res, SDLK_SPACE, SDL_KMOD_CTRL);
+  assert(ed.ghost_pending);
+  assert(ed.last_edit_time == 0);
+}
+REGISTER_TEST(test_ctrl_space_requests_ghost_text);
+
+// Select line, then the cursor's line is the selection: first to the line
+// after, and the extra cursors go.
+void test_select_line_drops_extra_cursors()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.buffer.Insert({0, 0}, "aa\nbb\ncc");
+
+  ed.cursor_a = ed.cursor_b = {1, 1};
+  ed.extra_cursors = {{{0, 0}, {0, 0}}};
+  ed.SelectLine();
+  assert(ed.extra_cursors.empty());
+  assert((ed.cursor_b == BufferCurs{1, 0} && ed.cursor_a == BufferCurs{2, 0}));
+
+  // On the last line the selection runs to its end.
+  ed.cursor_a = ed.cursor_b = {2, 0};
+  ed.SelectLine();
+  assert((ed.cursor_b == BufferCurs{2, 0} && ed.cursor_a == BufferCurs{2, 2}));
+}
+REGISTER_TEST(test_select_line_drops_extra_cursors);
+
+// Moving the cursor with arrow keys moves every cursor, and cursors that land
+// on the same spot merge.
+void test_arrow_keys_move_every_cursor()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "ab\ncd");
+
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  ed.extra_cursors = {{{1, 0}, {1, 0}}};
+  EditorKey(ed, res, SDLK_RIGHT);
+  assert((ed.GetAllCursors()[0].active == BufferCurs{0, 1}));
+  assert((ed.GetAllCursors()[1].active == BufferCurs{1, 1}));
+  EditorKey(ed, res, SDLK_LEFT);
+  assert((ed.GetAllCursors()[0].active == BufferCurs{0, 0}));
+  assert((ed.GetAllCursors()[1].active == BufferCurs{1, 0}));
+
+  // Cursors that land on the same spot merge into one.
+  ed.cursor_a = ed.cursor_b = {0, 1};
+  ed.extra_cursors = {{{0, 0}, {0, 0}}};
+  EditorKey(ed, res, SDLK_LEFT);
+  assert(ed.extra_cursors.empty());
+  assert((ed.cursor_a == BufferCurs{0, 0}));
+}
+REGISTER_TEST(test_arrow_keys_move_every_cursor);
+
+// Overlapping cursor selections become one; the primary keeps the outer ends.
+void test_merge_overlapping_cursors()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.buffer.Insert({0, 0}, "abcdefghij");
+
+  ed.cursor_b = {0, 0};
+  ed.cursor_a = {0, 5};
+  ed.extra_cursors = {{{0, 8}, {0, 3}}, {{0, 9}, {0, 9}}};
+  ed.MergeCursors();
+  assert((ed.cursor_b == BufferCurs{0, 0} && ed.cursor_a == BufferCurs{0, 8}));
+  assert(ed.extra_cursors.size() == 1);
+  assert((ed.extra_cursors[0].active == BufferCurs{0, 9}));
+}
+REGISTER_TEST(test_merge_overlapping_cursors);
+
+// Multi-cursor paste: one clipboard line per cursor when the counts match,
+// the whole text at each cursor when they don't.
+void test_paste_with_multiple_cursors()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "x\ny");
+  if (!ClipboardWorks()) return;
+
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  ed.extra_cursors = {{{1, 0}, {1, 0}}};
+  SDL_SetClipboardText("1\n2");
+  EditorKey(ed, res, SDLK_V, SDL_KMOD_CTRL);
+  assert(EditorText(ed) == "1x\n2y");
+  assert(ed.extra_cursors.size() == 1);
+
+  SDL_SetClipboardText("n");
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  ed.extra_cursors = {{{1, 0}, {1, 0}}};
+  EditorKey(ed, res, SDLK_V, SDL_KMOD_CTRL);
+  assert(EditorText(ed) == "n1x\nn2y");  // one line for two cursors: the whole text at each
+}
+REGISTER_TEST(test_paste_with_multiple_cursors);
+
+// Copy and cut with several selections take them in document order, one line
+// each; cut then removes them.
+void test_copy_cut_multiple_selections()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.buffer.Insert({0, 0}, "ab cd\nef gh");
+  if (!ClipboardWorks()) return;
+
+  ed.cursor_b = {0, 0};
+  ed.cursor_a = {0, 2};
+  ed.extra_cursors = {{{1, 2}, {1, 0}}};
+  EditorKey(ed, res, SDLK_C, SDL_KMOD_CTRL);
+  assert(ClipboardText() == "ab\nef");
+
+  EditorKey(ed, res, SDLK_X, SDL_KMOD_CTRL);
+  assert(ClipboardText() == "ab\nef");
+  assert(EditorText(ed) == " cd\n gh");
+}
+REGISTER_TEST(test_copy_cut_multiple_selections);
+
+// Plugin diagnostics and decorations are kept until cleared; with no LSP
+// client, the editor's own diagnostics are the plugin's.
+void test_plugin_diagnostics_and_decorations()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  assert(ed.GetDiagnostics() == nullptr);
+  assert(ed.GetPluginDecorations() == nullptr);
+
+  ed.SetPluginDiagnostics({ LspDiagnostic{ .msg = "plugin says no", .line_start = 0 } });
+  assert(ed.GetDiagnostics() != nullptr && ed.GetDiagnostics()->size() == 1);
+  assert((*ed.GetDiagnostics())[0].msg == "plugin says no");
+  ed.ClearPluginDiagnostics();
+  assert(ed.GetDiagnostics() == nullptr);
+
+  ed.SetPluginDecorations({ Decoration{} });
+  assert(ed.GetPluginDecorations() != nullptr && ed.GetPluginDecorations()->size() == 1);
+  ed.ClearPluginDecorations();
+  assert(ed.GetPluginDecorations() == nullptr);
+}
+REGISTER_TEST(test_plugin_diagnostics_and_decorations);
+
+// A click in the breakpoint column toggles a breakpoint on that line (1-based),
+// and tells the listener the new list.
+void test_gutter_click_toggles_breakpoint()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_hovered = true;
+  ed.SetRect({0, 0, 800, 600});
+  ed.buffer.Insert({0, 0}, "a\nb\nc");
+
+  std::vector<int> reported;
+  ed.on_breakpoints_changed = [&](const std::string &, const std::vector<int> &bps) { reported = bps; };
+
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  ev.button.button = SDL_BUTTON_LEFT;
+  ev.button.clicks = 1;
+  ev.button.x = 5;   // inside the breakpoint column
+  ev.button.y = 36;  // line 2 (0-based 1) at 24 px lines
+  ed.Event(ev, res);
+  assert((ed.breakpoints == std::vector<int>{2}));
+  assert((reported == std::vector<int>{2}));
+
+  ed.Event(ev, res);
+  assert(ed.breakpoints.empty());
+  assert(reported.empty());
+}
+REGISTER_TEST(test_gutter_click_toggles_breakpoint);
+
+// Clicks in the text: double-click selects a word, triple-click a line, drag
+// selects, Shift+click extends, Alt+click adds a cursor.
+void test_mouse_text_selection_modes()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_focused = true;
+  ed.is_hovered = true;
+  ed.SetRect({0, 0, 800, 600});
+  ed.buffer.Insert({0, 0}, "hello world\nsecond\nthird");
+
+  // Text starts after the 92 px gutter, 8 px a column, 24 px a line (no font).
+  auto at = [](I32 line, I32 col) { return Vector2f{92.0f + col * 8 + 1, line * 24.0f + 12}; };
+  auto click = [&](Vector2f p, I32 clicks) {
+    SDL_Event ev{};
+    ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    ev.button.button = SDL_BUTTON_LEFT;
+    ev.button.clicks = clicks;
+    ev.button.x = p.x;
+    ev.button.y = p.y;
+    ed.Event(ev, res);
+  };
+
+  Vector2f on_world = at(0, 7);
+  click(on_world, 2);
+  assert((ed.cursor_b == BufferCurs{0, 6} && ed.cursor_a == BufferCurs{0, 11}));
+
+  click(at(1, 2), 3);
+  assert((ed.cursor_b == BufferCurs{1, 0} && ed.cursor_a == BufferCurs{2, 0}));
+
+  click(at(2, 1), 3);  // last line: selects to its end
+  assert((ed.cursor_b == BufferCurs{2, 0} && ed.cursor_a == BufferCurs{2, 5}));
+
+  click(at(0, 1), 1);
+  assert((ed.cursor_a == BufferCurs{0, 1} && ed.cursor_b == BufferCurs{0, 1}));
+  SDL_SetModState(SDL_KMOD_SHIFT);
+  click(at(0, 4), 1);
+  SDL_SetModState(SDL_KMOD_NONE);
+  assert((ed.cursor_b == BufferCurs{0, 1} && ed.cursor_a == BufferCurs{0, 4}));
+
+  click(at(0, 0), 1);
+  SDL_SetModState(SDL_KMOD_ALT);
+  click(at(1, 2), 1);
+  SDL_SetModState(SDL_KMOD_NONE);
+  assert(ed.extra_cursors.size() == 1);
+  assert((ed.extra_cursors[0].active == BufferCurs{1, 2}));
+
+  // Dragging with the left button selects from where the press was.
+  click(at(0, 1), 1);
+  SDL_Event motion{};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  motion.motion.state = SDL_BUTTON_LMASK;
+  motion.motion.x = at(0, 3).x;
+  motion.motion.y = at(0, 3).y;
+  ed.Event(motion, res);
+  assert((ed.cursor_b == BufferCurs{0, 1} && ed.cursor_a == BufferCurs{0, 3}));
+}
+REGISTER_TEST(test_mouse_text_selection_modes);
+
+// Opening a file that holds NUL bytes is refused rather than shown as text.
+void test_binary_file_is_refused()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor binary file";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "blob.bin";
+  std::ofstream(file, std::ios::binary) << std::string("\x00\x01\x02\x03", 4);
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  bool threw = false;
+  try {
+    Editor ed(lsp, hl, res, registry, file.string());
+  } catch (const BinaryFileError &) {
+    threw = true;
+  }
+  assert(threw);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_binary_file_is_refused);
+
+// Save writes the buffer to its file and clears dirty; a path that can't be
+// written fails and stays dirty. Save is refused for a tab with no file.
+void test_save_failure_and_unnamed_tab()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor save failure";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+
+  Editor unnamed(lsp, hl, res, registry);
+  unnamed.Insert("text");
+  assert(!unnamed.Save());
+  assert(unnamed.is_dirty);
+
+  // The directory doesn't exist, so the write fails.
+  Editor ed(lsp, hl, res, registry, (dir / "missing" / "out.txt").string());
+  ed.Insert("text");
+  assert(!ed.Save());
+  assert(ed.is_dirty);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_save_failure_and_unnamed_tab);
+
+// Reload takes the file's current text; it does nothing for a file that's gone.
+void test_reload_from_file()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor reload";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "notes.txt";
+  std::ofstream(file, std::ios::binary) << "one\n";
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry, file.string());
+  assert(EditorText(ed) == "one\n");
+
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << "two\nlines\n";
+  assert(ed.ReloadFromFile());
+  assert(EditorText(ed) == "two\nlines\n");
+  assert(!ed.is_dirty);
+
+  fs::remove(file);
+  assert(!ed.ReloadFromFile());
+  assert(EditorText(ed) == "two\nlines\n");
+
+  Editor scratch(lsp, hl, res, registry);
+  assert(!scratch.ReloadFromFile());
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_reload_from_file);
+
+// ReplaceFileText writes the given text to the file. A clean buffer takes it
+// as its own text; a dirty one keeps its unsaved text and only the file changes.
+void test_replace_file_text()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor replace file text";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "a.txt";
+  std::ofstream(file, std::ios::binary) << "old\n";
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry, file.string());
+  assert(ed.ReplaceFileText("new\n"));
+  assert(EditorText(ed) == "new\n");
+  assert(!ed.is_dirty);
+
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  ed.Insert("unsaved ");
+  assert(ed.is_dirty);
+  assert(ed.ReplaceFileText("disk\n"));
+  assert(EditorText(ed) == "unsaved new\n");
+  assert(ReadWholeFile(file) == "disk\n");
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_replace_file_text);
+
+// A .diff file opens as a read-only rendering of the diff.
+void test_diff_file_opens_as_diff_view()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor diff view";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path file = dir / "change.diff";
+  std::ofstream(file, std::ios::binary) << "--- a/x.txt\n+++ b/x.txt\n@@ -1 +1 @@\n-old line\n+new line\n";
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry, file.string());
+  assert(ed.is_diff);
+  assert(EditorText(ed).find("new line") != std::string::npos);
+
+  // Line moves are refused in a diff.
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  ed.MoveLineDown();
+  assert(EditorText(ed).find("new line") != std::string::npos);
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_diff_file_opens_as_diff_view);
+
+// Review: a proposed change opens as hunks. Each hunk is kept or replaced,
+// Save writes what remains, Discard reports the rejection and writes nothing.
+void test_review_resolves_hunks()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.rect = {0, 0, 800, 600};
+
+  ed.StartReview("review target.txt", "Review", nullptr, "a\nb\nc\n", "a\nB\nc\nd\n");
+  assert(ed.review.has_value());
+  assert(ed.is_dirty == false);
+  assert(!ed.file_target.is_file);
+  assert(ed.Hunks().size() == 2);
+  assert(ed.cursor_a.line == ed.Hunks().front().Start());
+
+  // Jump to the next hunk, wrapping from the last back to the first.
+  assert(ed.JumpToHunk(true));
+  assert(ed.cursor_a.line == ed.Hunks().back().Start());
+  assert(ed.JumpToHunk(true));
+  assert(ed.cursor_a.line == ed.Hunks().front().Start());
+
+  ed.review->write_file = false;
+  std::string final_text;
+  ReviewOutcome outcome = ReviewOutcome::CLOSED;
+  int calls = 0;
+  ed.review->on_finish = [&](ReviewOutcome o, const std::string &t) {
+    outcome = o;
+    final_text = t;
+    calls++;
+  };
+
+  assert(ed.ResolveHunkAt(0, HunkChoice::INCOMING));
+  assert(ed.Hunks().size() == 1);
+  assert(!ed.ResolveHunkAt(5, HunkChoice::INCOMING));
+  assert(ed.FinishReview(true));
+  assert(ed.review->finished);
+  assert(calls == 1 && outcome == ReviewOutcome::SAVED);
+  assert(final_text == "a\nB\nc\nd\n");  // the remaining hunk keeps the proposed side
+  assert(!ed.FinishReview(true));  // finished once
+  assert(calls == 1);
+}
+REGISTER_TEST(test_review_resolves_hunks);
+
+// Discarding a review reports REJECTED and leaves the file alone; resolving
+// all hunks at once accepts the same side of each.
+void test_review_discard_and_resolve_all()
+{
+  namespace fs = std::filesystem;
+  fs::path dir = fs::temp_directory_path() / "redactor review discard";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::path target = dir / "target.txt";
+  std::ofstream(target, std::ios::binary) << "keep me\n";
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  {
+    Editor ed(lsp, hl, res, registry);
+    ed.StartReview(target.string(), "Review", nullptr, "keep me\n", "changed\n");
+    ReviewOutcome outcome = ReviewOutcome::SAVED;
+    ed.review->on_finish = [&](ReviewOutcome o, const std::string &) { outcome = o; };
+    assert(ed.Hunks().size() == 1);
+    assert(ed.FinishReview(false));
+    assert(outcome == ReviewOutcome::REJECTED);
+  }
+  assert(ReadWholeFile(target) == "keep me\n");
+
+  {
+    Editor ed(lsp, hl, res, registry);
+    ed.StartReview(target.string(), "Review", nullptr, "keep me\n", "changed\n");
+    std::string final_text;
+    ed.review->on_finish = [&](ReviewOutcome, const std::string &t) { final_text = t; };
+    assert(ed.ResolveAllHunks(HunkChoice::INCOMING));
+    assert(ed.Hunks().empty());
+    assert(!ed.ResolveAllHunks(HunkChoice::INCOMING));
+    assert(ed.FinishReview(true));
+    assert(final_text == "changed\n");
+  }
+  assert(ReadWholeFile(target) == "changed\n");
+  fs::remove_all(dir);
+}
+REGISTER_TEST(test_review_discard_and_resolve_all);
+
+// Closing a tab that still has an unfinished review reports CLOSED, once.
+void test_review_closed_with_tab()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  int calls = 0;
+  ReviewOutcome outcome = ReviewOutcome::SAVED;
+  {
+    Editor ed(lsp, hl, res, registry);
+    ed.StartReview("gone.txt", "Review", nullptr, "a\n", "b\n");
+    ed.review->on_finish = [&](ReviewOutcome o, const std::string &) {
+      outcome = o;
+      calls++;
+    };
+  }
+  assert(calls == 1 && outcome == ReviewOutcome::CLOSED);
+}
+REGISTER_TEST(test_review_closed_with_tab);
+
+// Review hits are the clickable controls drawn last frame; a click inside one
+// runs its action and the hit list is cleared.
+void test_review_hit_click_runs_action()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.is_hovered = true;
+  ed.rect = {0, 0, 800, 600};
+  ed.StartReview("hit.txt", "Review", nullptr, "a\n", "b\n");
+  ed.review->write_file = false;
+  ReviewOutcome outcome = ReviewOutcome::CLOSED;
+  ed.review->on_finish = [&](ReviewOutcome o, const std::string &) { outcome = o; };
+  ed.review_hits = { ReviewHit{ .rect = {100, 100, 50, 20}, .action = ReviewAction::SAVE } };
+
+  SDL_Event ev{};
+  ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  ev.button.button = SDL_BUTTON_LEFT;
+  ev.button.clicks = 1;
+  ev.button.x = 120;
+  ev.button.y = 110;
+  ed.Event(ev, res);
+  assert(outcome == ReviewOutcome::SAVED);
+  assert(ed.review_hits.empty());
+}
+REGISTER_TEST(test_review_hit_click_runs_action);
+
+// Conflict markers in a file are hunks too: resolve one under the cursor,
+// then all of them. The merge view opens on a file with conflicts.
+void test_conflict_hunks_resolve()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.rect = {0, 0, 800, 600};
+  // Hunks are refreshed by non-typing edits, so this goes in as a replace.
+  ed.ReplaceLines(0, 0, "top\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\nmid\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> b\nbottom\n");
+  assert(ed.Hunks().size() == 2);
+
+  ed.cursor_a = ed.cursor_b = {2, 0};  // inside "ours"
+  assert(ed.ResolveHunkAtCursor(HunkChoice::CURRENT));
+  assert(ed.Hunks().size() == 1);
+  assert(EditorText(ed).find("<<<<<<<") != std::string::npos);
+
+  assert(ed.OpenMergeView(registry));
+  assert(ed.merge_view);
+  assert(!ed.OpenMergeView(registry));  // already open
+  ed.CloseMergeView();
+  assert(!ed.merge_view);
+
+  assert(ed.ResolveAllHunks(HunkChoice::INCOMING));
+  assert(ed.Hunks().empty());
+  assert(!ed.ResolveHunkAtCursor(HunkChoice::BOTH));
+  assert(EditorText(ed) == "top\nours\nmid\ny\nbottom\n");
+}
+REGISTER_TEST(test_conflict_hunks_resolve);
+
+// ReplaceLines swaps whole lines [from, to) for `text`, and a read-only tab
+// (one loaded from an extension) refuses it.
+void test_replace_lines_and_read_only()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.buffer.Insert({0, 0}, "1\n2\n3\n4");
+
+  ed.ReplaceLines(1, 3, "X\nY\n");
+  assert(EditorText(ed) == "1\nX\nY\n4");
+  assert((ed.cursor_a == BufferCurs{1, 0} && ed.cursor_b == BufferCurs{1, 0}));
+
+  ed.LoadReadOnly(nullptr, "Docs", "read only text");
+  assert(ed.read_only);
+  assert(EditorText(ed) == "read only text");
+  ed.ReplaceLines(0, 1, "nope");
+  assert(EditorText(ed) == "read only text");
+  assert(!ed.ResolveAllHunks(HunkChoice::CURRENT));
+  assert(!ed.Save());
+}
+REGISTER_TEST(test_replace_lines_and_read_only);
+
+// Scrolling a freshly laid-out tab that was asked to centre on its cursor.
+void test_set_rect_centers_pending_cursor()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  std::string many;
+  for (int i = 0; i < 200; i++) many += "line\n";
+  ed.buffer.Insert({0, 0}, many);
+
+  ed.center_on_layout = true;
+  ed.cursor_a = ed.cursor_b = {100, 0};
+  ed.SetRect({0, 0, 800, 600});
+  assert(!ed.center_on_layout);
+  assert(ed.target_scroll > 0);
+}
+REGISTER_TEST(test_set_rect_centers_pending_cursor);
