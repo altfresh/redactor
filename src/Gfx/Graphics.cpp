@@ -152,7 +152,10 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
     case GfxCmd::Type::TEXT:
       {
         TTF_Font *font = res->GetFont(command->resource_path);
-        assert(font != nullptr);
+        // GetFont() returns NULL for an id the pack doesn't have; skip the text like Render() does.
+        if (font == nullptr) {
+          break;
+        }
 
         TTF_Text *text = TTF_CreateText(TextEngine, font, command->text.data(), command->text.size());
         if (text) {
@@ -177,8 +180,10 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
     case GfxCmd::Type::IMAGE:
       {
         ResourceImage *image = res->GetImage(command->resource_path);
-        assert(image != nullptr);
-        assert(image->texture != nullptr);
+        // Same for an image id that isn't in the pack (a thumbnail removed by RemoveTexture(), say).
+        if (image == nullptr || image->texture == nullptr) {
+          break;
+        }
 
         SDL_SetTextureColorMod(image->texture, r, g, b);
         SDL_SetTextureAlphaMod(image->texture, a);
