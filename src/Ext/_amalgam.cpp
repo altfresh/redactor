@@ -12,5 +12,6 @@
 #include "SqlExtension.cpp"
 #include "LuaRunner.cpp"
 #include "LuaHostApi.cpp"
+#include "QuickJsRunner.cpp"
 #include "TaskHost.cpp"
 #include "SqliteHostApi.cpp"

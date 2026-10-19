@@ -64,3 +64,6 @@
 [submodule "vendored/tree-sitter-diff"]
 	path = vendored/tree-sitter-diff
 	url = https://github.com/tree-sitter-grammars/tree-sitter-diff
+[submodule "vendored/quickjs"]
+	path = vendored/quickjs
+	url = https://github.com/bellard/quickjs.git
