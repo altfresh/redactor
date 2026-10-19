@@ -1,5 +1,4 @@
 #include "DeclarativeUi.hpp"
-#include "MarkdownWidget.hpp"
 #include <sstream>
 #include <cctype>
 
@@ -255,7 +254,7 @@ void DeclarativeUiRenderer::Render(UiBuilder &ui, const DeclarativeWidget &w, De
     }
 
     case WidgetKind::MARKDOWN: {
-      PutMarkdown(ui, w.text, w.style.text_color);
+      ui.Markdown(w.text, w.style.text_color);
       break;
     }
 

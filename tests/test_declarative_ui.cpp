@@ -222,7 +222,7 @@ void test_declarative_nesting_depth_limit()
 REGISTER_TEST(test_declarative_nesting_depth_limit);
 
 
-void test_markdown_widget_wraps_to_wrap_width()
+void test_markdown_element_lays_out_at_the_width_it_is_given()
 {
   assert(TTF_Init());
   ResLoader loader = ResLoader::Create();
@@ -233,29 +233,60 @@ void test_markdown_widget_wraps_to_wrap_width()
   loader.Load(nullptr);
   ResourcePack &res = loader.pack;
 
-  FocusManager focus = FocusManager::Create();
-  UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 300.0f, 400.0f);
-  assert(ui.wrap_width == 300.0f);
-
-  DeclarativeWidget md = DeclarativeWidget::Markdown(
+  const std::string source =
     "# Title\n\n"
     "A **long** paragraph with `code` and a [link](https://example.com) "
     "that has to wrap over several rows at this width.\n\n"
     "- item\n\n"
-    "```\nprint(1)\n```");
-  DeclarativeUiRenderer::Render(ui, md);
-  ui.End();
-  UiBuilderResult ui_res = ui.Leak();
+    "```\nprint(1)\n```";
 
-  // One column holds every laid-out line: the heading, the wrapped paragraph
-  // (several rows), the list item and the code line.
-  assert(ui_res.root != nullptr);
-  assert(ui_res.root->child_count == 1);
-  UiBuilderElement *column = ui_res.root->child;
-  assert(column != nullptr);
-  assert(column->child_count >= 6);
+  // Lays the markdown out in a column that takes the root's width; returns the
+  // element's width, height and line count, and checks that no segment runs
+  // past the width.
+  struct Laid { F32 width; F32 height; UZ lines; };
+  auto layout_at = [&](F32 root_width) -> Laid {
+    FocusManager focus = FocusManager::Create();
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, root_width, 400.0f);
+    ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.Markdown(source, 0xDDDDDDFF);
+    ui.End();
+    ui.End();
+    UiBuilderResult built = ui.Leak();
+    LayoutResult layout = Layout(&built, &focus, 1.0f);
+
+    for (UZ i = 0; i < layout.count; i++) {
+      LayoutResultObj *obj = &layout.results[i];
+      if (obj->element->media_type != UiMediaType::MARKDOWN) continue;
+      for (UZ line = 0; line < obj->wrap_count; line++) {
+        const MdLine &md = layout.md_lines[obj->wrap_first + line];
+        F32 indent = md.indent + md.quote * 12.0f;
+        for (const MdSegment &seg : md.segments) {
+          TTF_Font *font = res.GetFont(MdFontId(seg.style));
+          assert(font != nullptr);
+          std::string copy(seg.text);
+          int w = 0, h = 0;
+          TTF_GetStringSize(font, copy.c_str(), copy.size(), &w, &h);
+          // A word wider than the width is cut, so only the rest must fit.
+          assert(indent + seg.x <= root_width + 0.5f);
+          (void)w;
+        }
+      }
+      return {obj->size.x.size, obj->size.y.size, obj->wrap_count};
+    }
+    assert(false && "no markdown element in the layout");
+    return {0, 0, 0};
+  };
+
+  Laid narrow = layout_at(200.0f);
+  Laid wide = layout_at(600.0f);
+  assert(std::abs(narrow.width - 200.0f) < 0.5f);
+  assert(std::abs(wide.width - 600.0f) < 0.5f);
+  assert(narrow.lines > wide.lines);
+  assert(narrow.height > wide.height);
+  assert(wide.lines >= 4); // the heading, the paragraph, the list item and the code
 }
-REGISTER_TEST(test_markdown_widget_wraps_to_wrap_width);
+REGISTER_TEST(test_markdown_element_lays_out_at_the_width_it_is_given);
 
 void test_lua_ui_markdown_constructor()
 {

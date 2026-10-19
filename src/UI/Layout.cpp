@@ -7,6 +7,7 @@
 #include "UI/Focus.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include <SDL3_ttf/SDL_ttf.h>
+#include <optional>
 #include <string>
 
 void FitProportionsToSize(FlexDimension *dimensions, UZ count, F32 size)
@@ -148,6 +149,8 @@ auto WrapLines(ResourcePack *res, std::string_view font_id, std::string_view tex
     -> std::vector<std::string_view>
 {
   std::vector<std::string_view> lines;
+  std::optional<ScopedFontPhase> layout_phase;
+  if (res) layout_phase.emplace(*res, FontPhase::LAYOUT);
   TTF_Font *font = res ? res->GetFont(font_id) : nullptr;
   bool wrap = font && width > 0;
 
@@ -197,7 +200,10 @@ auto WrapLines(ResourcePack *res, std::string_view font_id, std::string_view tex
 // The width of the widest line of `text`, unbroken.
 static F32 WrapNaturalWidth(ResourcePack *res, std::string_view font_id, std::string_view text)
 {
-  TTF_Font *font = res ? res->GetFont(font_id) : nullptr;
+  if (!res) return 0;
+  std::optional<ScopedFontPhase> layout_phase;
+  if (res) layout_phase.emplace(*res, FontPhase::LAYOUT);
+  TTF_Font *font = res->GetFont(font_id);
   if (!font) return 0;
   F32 widest = 0;
   size_t para_start = 0;
@@ -212,6 +218,39 @@ static F32 WrapNaturalWidth(ResourcePack *res, std::string_view font_id, std::st
     para_start = para_end + 1;
   }
   return widest;
+}
+
+// The width of `text` in the font for a markdown run style.
+// Measured in the layout fonts: layout units are the UI's base units, whatever
+// phase the window draws in (see RedactorWindow::Frame).
+static F32 MarkdownTextWidth(ResourcePack *res, U8 style, std::string_view text)
+{
+  if (!res) return 0;
+  std::optional<ScopedFontPhase> layout_phase;
+  if (res) layout_phase.emplace(*res, FontPhase::LAYOUT);
+  TTF_Font *font = res->GetFont(MdFontId(style));
+  if (!font) return 0;
+  int w = 0;
+  TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
+  return (F32)w;
+}
+
+// How tall each kind of markdown line is in the fonts it is drawn in.
+static MdLineHeights MarkdownLineHeights(ResourcePack *res)
+{
+  MdLineHeights heights;
+  std::optional<ScopedFontPhase> layout_phase;
+  if (res) layout_phase.emplace(*res, FontPhase::LAYOUT);
+  auto height_of = [res](const char *font_id) -> F32 {
+    TTF_Font *font = res ? res->GetFont(font_id) : nullptr;
+    return font ? (F32)TTF_GetFontHeight(font) : 16.0f;
+  };
+  heights.text = height_of("font.ui");
+  heights.code = height_of("font.ui.code");
+  heights.heading[1] = height_of("font.ui.h1");
+  heights.heading[2] = height_of("font.ui.h2");
+  heights.heading[3] = height_of("font.ui.h3");
+  return heights;
 }
 
 LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *element)
@@ -240,12 +279,55 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
     my_dimensions.y.proportion = element->h.value;
   }
 
+  if (element->media_type == UiMediaType::MARKDOWN) {
+    LayoutResultObj *obj = _AddResultObj(result);
+    obj->element = element;
+    obj->end = result->count;
+    const MdDoc *doc = result->markdown_docs && element->markdown_index < result->markdown_docs->size()
+      ? &(*result->markdown_docs)[element->markdown_index]
+      : nullptr;
+
+    // Laid out at the width it has been given so far (see LayoutSettleWrapWidths).
+    F32 width = element->wrap_width > 0 ? element->wrap_width : LAYOUT_DIMENSION_MAX;
+    MdMeasure measure = [res = result->res](U8 style, std::string_view text) {
+      return MarkdownTextWidth(res, style, text);
+    };
+    std::vector<MdLine> lines;
+    if (doc) lines = MdLayoutDoc(*doc, width, measure);
+    MdStack stack = MdStackLines(lines, MarkdownLineHeights(result->res));
+
+    // Its width is its widest line, its height the stack of its lines.
+    F32 widest = 0;
+    for (const MdLine &line : lines) {
+      F32 indent = line.indent + line.quote * 12.0f;
+      for (const MdSegment &seg : line.segments) {
+        widest = Math::Max(widest, indent + seg.x + MarkdownTextWidth(result->res, seg.style, seg.text));
+      }
+    }
+    obj->wrap_first = result->md_lines.size();
+    obj->wrap_count = lines.size();
+    for (MdLine &line : lines) result->md_lines.push_back(std::move(line));
+    result->md_tops.insert(result->md_tops.end(), stack.tops.begin(), stack.tops.end());
+    result->md_heights.insert(result->md_heights.end(), stack.heights.begin(), stack.heights.end());
+
+    my_dimensions.x.size = widest;
+    my_dimensions.y.size = stack.total;
+    my_dimensions.x.content = my_dimensions.x.size;
+    my_dimensions.y.content = my_dimensions.y.size;
+    obj->size = my_dimensions;
+    return obj;
+  }
+
   if (element->media_type == UiMediaType::WRAP_TEXT) {
     LayoutResultObj *obj = _AddResultObj(result);
     obj->element = element;
     obj->end = result->count;
-    TTF_Font *font = result->res ? result->res->GetFont(element->resource) : nullptr;
-    F32 line_height = font ? (F32)TTF_GetFontHeight(font) : 0;
+    F32 line_height = 0;
+    if (result->res) {
+      ScopedFontPhase layout_phase(*result->res, FontPhase::LAYOUT);
+      TTF_Font *font = result->res->GetFont(element->resource);
+      line_height = font ? (F32)TTF_GetFontHeight(font) : 0;
+    }
 
     std::vector<std::string_view> lines = WrapLines(result->res, element->resource, element->text, element->wrap_width);
     obj->wrap_first = result->wrap_lines.size();
@@ -483,7 +565,7 @@ void LayoutClip(LayoutResultObj *obj, Rect clip_rect, bool clipped)
 static bool LayoutSettleWrapWidths(LayoutResultObj *obj)
 {
   bool changed = false;
-  if (obj->element->media_type == UiMediaType::WRAP_TEXT) {
+  if (obj->element->media_type == UiMediaType::WRAP_TEXT || obj->element->media_type == UiMediaType::MARKDOWN) {
     F32 width = obj->size.x.size;
     if (width > 0 && width != obj->element->wrap_width) {
       obj->element->wrap_width = width;
@@ -503,11 +585,15 @@ LayoutResult Layout(UiBuilderResult *builder_result, FocusManager *focus, F32 sc
   constexpr int MAX_LAYOUT_PASSES = 4;
   LayoutResult result = {};
   result.res = builder_result->res;
+  result.markdown_docs = &builder_result->markdown_docs;
   LayoutResultObj *root = nullptr;
   for (int pass = 0; pass < MAX_LAYOUT_PASSES; pass++) {
     result.results = ArrayBox<LayoutResultObj>::Make(builder_result->element_count);
     result.count = 0;
     result.wrap_lines.clear();
+    result.md_lines.clear();
+    result.md_tops.clear();
+    result.md_heights.clear();
     root = LayoutCalcAutoSize(&result, builder_result->root);
     root->size.x.size = root->size.x.min_size;
     root->size.y.size = root->size.y.min_size;

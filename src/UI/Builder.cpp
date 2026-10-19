@@ -76,6 +76,7 @@ UiBuilderResult::UiBuilderResult(UiBuilderResult &&other) noexcept
   : root(other.root),
     element_count(other.element_count),
     res(other.res),
+    markdown_docs(std::move(other.markdown_docs)),
     owned_arena(std::move(other.owned_arena)),
     arena(other.arena == &other.owned_arena ? nullptr : other.arena)
 {
@@ -93,6 +94,7 @@ UiBuilderResult &UiBuilderResult::operator=(UiBuilderResult &&other) noexcept
     root = other.root;
     element_count = other.element_count;
     res = other.res;
+    markdown_docs = std::move(other.markdown_docs);
     owned_arena = std::move(other.owned_arena);
     arena = (other.arena == &other.owned_arena) ? &owned_arena : other.arena;
     other.root = nullptr;
@@ -117,7 +119,8 @@ UiBuilder::UiBuilder(UiBuilder &&other) noexcept
     owned_arena(std::move(other.owned_arena)),
     current(other.current),
     id_scope(other.id_scope),
-    wrap_width(other.wrap_width)
+    wrap_width(other.wrap_width),
+    markdown_docs(std::move(other.markdown_docs))
 {
   if (arena == nullptr) {
     arena = &owned_arena;
@@ -139,6 +142,7 @@ UiBuilder &UiBuilder::operator=(UiBuilder &&other) noexcept
     current = other.current;
     id_scope = other.id_scope;
     wrap_width = other.wrap_width;
+    markdown_docs = std::move(other.markdown_docs);
     other.res = nullptr;
     other.focus = nullptr;
     other.arena = nullptr;
@@ -508,6 +512,21 @@ void UiBuilder::WrapText(std::string_view resource, std::string_view text, Rgba 
   End();
 }
 
+// Markdown as wrapped, styled text: laid out at the width layout gives the
+// element (see WrapText). The source is parsed here, once.
+void UiBuilder::Markdown(std::string_view source, Rgba color)
+{
+  markdown_docs.push_back(MdParse(source));
+  BeginRow();
+  UiBuilderElement *element = current;
+  SetDims(DimProp(1), DimAuto());
+  element->media_type = UiMediaType::MARKDOWN;
+  element->color = Th(color);
+  element->wrap_width = wrap_width;
+  element->markdown_index = markdown_docs.size() - 1;
+  End();
+}
+
 void UiBuilder::MediaText(std::string_view resource, std::string_view text, ExactColor color)
 {
   TTF_Font *font = res->GetFont(resource);
@@ -528,6 +547,7 @@ UiBuilderResult UiBuilder::Leak()
 
   result.element_count = GetArena()->element_count;
   result.res = res;
+  result.markdown_docs = std::move(markdown_docs);
   if (arena == &owned_arena) {
     result.owned_arena = std::move(owned_arena);
     result.arena = &result.owned_arena;
