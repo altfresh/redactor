@@ -1660,6 +1660,33 @@ void test_js_plugin_end_to_end_from_disk()
   std::filesystem::remove_all(root);
 }
 
+// A JavaScript plugin's command edits the active editor through redactor.editor.
+void test_js_plugin_command_edits_through_host_api()
+{
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_js_host_api";
+  std::filesystem::remove_all(root);
+
+  WriteJsPlugin(root / "js-editor", "js-editor", "", R"(
+    function setMarker() {
+      const lines = redactor.editor.getLineCount();
+      redactor.editor.insertText(0, 0, "lines=" + lines + " ");
+    }
+  )");
+
+  ExtHost host;
+  host.LoadDirectory(root.string());
+
+  Buffer buf;
+  buf.Insert({0, 0}, "one\ntwo");
+  TestEditorFixture fx{&buf, {0, 0}, {0, 0}};
+  SetActiveTestEditor(fx);
+  assert(host.ExecuteCommand("js-editor.mark"));
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+  assert(buf.GetRange(buf.GetWholeRange()) == "lines=2 one\ntwo");
+
+  std::filesystem::remove_all(root);
+}
+
 void test_js_plugin_syntax_error_binds_nothing()
 {
   std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_js_syntax";
@@ -1752,6 +1779,7 @@ REGISTER_TEST(test_lua_ui_module_widgets_and_zoom);
 REGISTER_TEST(test_lua_plugin_end_to_end_from_disk);
 REGISTER_TEST(test_lua_plugin_hot_reload);
 REGISTER_TEST(test_js_plugin_end_to_end_from_disk);
+REGISTER_TEST(test_js_plugin_command_edits_through_host_api);
 REGISTER_TEST(test_js_plugin_syntax_error_binds_nothing);
 REGISTER_TEST(test_js_plugin_disabled_command_is_ignored);
 REGISTER_TEST(test_js_plugin_hot_reload);

@@ -409,7 +409,9 @@ bool ExtHost::LoadJsPlugin(const PluginManifest &manifest, const std::string &sc
   auto runner = RefCnt<QuickJsRunner>::Make();
   runner->plugin_name = manifest.name;
   runner->permissions = manifest.permissions;
-  if (!runner->Init(manifest.name) || !runner->LoadScript(manifest.main_script, *script_content)) {
+  // The redactor.* host API goes in before the script runs, so its top level can use it.
+  if (!runner->Init(manifest.name) || !runner->RegisterHostModules() ||
+      !runner->LoadScript(manifest.main_script, *script_content)) {
     Doctor::LogError("Failed to load JavaScript plugin '%s': %s",
         manifest.name.c_str(), runner->last_error.c_str());
     return false;
