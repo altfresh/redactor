@@ -67,7 +67,6 @@
 [submodule "vendored/quickjs"]
 	path = vendored/quickjs
 	url = https://github.com/bellard/quickjs.git
-||||||| 3ee201e
 [submodule "vendored/SDL"]
 	path = vendored/SDL
 	url = https://github.com/libsdl-org/SDL
