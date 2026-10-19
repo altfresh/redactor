@@ -4,6 +4,7 @@
 #include "Basics/Fnv64.hpp"
 #include "Basics/StrBuf.hpp"
 #include "Gfx/ResourcePack.hpp"
+#include "UI/Markdown.hpp"
 #include "UI/Focus.hpp"
 #include "UI/Theme.hpp"
 #include <vector>
@@ -39,6 +40,7 @@ enum class UiMediaType
   TEXT,
   IMAGE,
   WRAP_TEXT, // text broken into lines at the width its element gets (see WrapText)
+  MARKDOWN,  // markdown laid out at the width its element gets (see Markdown)
 };
 
 struct UiBuilderElement
@@ -72,7 +74,8 @@ struct UiBuilderElement
 
   UiMediaType media_type;
   F32 media_size;
-  F32 wrap_width = 0; // WRAP_TEXT: the width its lines are broken to, updated by layout
+  F32 wrap_width = 0; // WRAP_TEXT, MARKDOWN: the width its lines are broken to, updated by layout
+  UZ markdown_index = 0; // MARKDOWN: its document in UiBuilderResult::markdown_docs
   std::string_view id;
   std::string_view resource;
   std::string_view text;
@@ -115,7 +118,8 @@ struct UiBuilderResult
 {
   UiBuilderElement *root = nullptr;
   UZ element_count = 0;
-  ResourcePack *res = nullptr; // the fonts WRAP_TEXT is laid out in
+  ResourcePack *res = nullptr; // the fonts WRAP_TEXT and MARKDOWN are laid out in
+  std::vector<MdDoc> markdown_docs; // the parsed MARKDOWN elements' documents
   UiArena owned_arena;
   UiArena *arena = nullptr;
 
@@ -159,6 +163,7 @@ struct UiBuilder
   // sets it to the root's width; a panel's draw sets it to the sidebar's.
   // Children don't report their own width yet (issue #413).
   F32 wrap_width = 0;
+  std::vector<MdDoc> markdown_docs; // parsed as the elements are built; moved to the result
   U64 IdSeed() const { return this->id_scope ? this->id_scope : Fnv64::HashInit(); }
 
   // Element creation
@@ -216,6 +221,8 @@ struct UiBuilder
   auto MediaText(std::string_view resource, std::string_view text, Rgba color) -> void;
   // Text broken into lines at the width the element is given (see Layout).
   auto WrapText(std::string_view resource, std::string_view text, Rgba color) -> void;
+  // Markdown laid out at the width the element is given (see Layout).
+  auto Markdown(std::string_view source, Rgba color) -> void;
   auto MediaText(std::string_view resource, std::string_view text, ExactColor color) -> void;
 
   auto Leak() -> UiBuilderResult;

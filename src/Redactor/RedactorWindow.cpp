@@ -147,7 +147,7 @@ void RedactorWindow::ShowFind(bool replace)
 }
 
 
-static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj, const std::vector<std::string_view> &wrap_lines)
+static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj, const LayoutResult &layout)
 {
   Rect rect = obj->rect;
 
@@ -193,7 +193,37 @@ static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj, co
     F32 line_height = obj->wrap_count > 0 ? rect.h / (F32)obj->wrap_count : 0;
     for (UZ i = 0; i < obj->wrap_count; i++) {
       Rect line = {rect.x, rect.y + line_height * (F32)i, rect.w, line_height};
-      gfx->AddText(obj->element->resource, wrap_lines[obj->wrap_first + i], obj->element->color, line);
+      gfx->AddText(obj->element->resource, layout.wrap_lines[obj->wrap_first + i], obj->element->color, line);
+    }
+    break;
+  }
+  case UiMediaType::MARKDOWN: {
+    // The lines are laid out in layout units, the rect is scaled by the window's scale.
+    F32 scale = obj->size.y.size > 0 ? rect.h / obj->size.y.size : 0;
+    constexpr F32 QUOTE_STEP = 12, QUOTE_BAR = 3;
+    constexpr Rgba RULE_COLOR = 0x444444FF, QUOTE_COLOR = 0x555555FF, CODE_BG = 0x1E1E1EFF;
+    for (UZ i = 0; i < obj->wrap_count; i++) {
+      UZ at = obj->wrap_first + i;
+      const MdLine &line = layout.md_lines[at];
+      F32 top = rect.y + layout.md_tops[at] * scale;
+      F32 height = layout.md_heights[at] * scale;
+      if (line.kind == MdLineKind::RULE) {
+        gfx->AddRect(RULE_COLOR, {rect.x, top, rect.w, height});
+        continue;
+      }
+      if (line.kind == MdLineKind::CODE) {
+        gfx->AddRect(CODE_BG, {rect.x, top, rect.w, height});
+      }
+      for (int level = 0; level < line.quote; level++) {
+        gfx->AddRect(QUOTE_COLOR, {rect.x + (F32)level * QUOTE_STEP * scale, top, QUOTE_BAR * scale, height});
+      }
+      F32 start = rect.x + (line.indent + (F32)line.quote * QUOTE_STEP) * scale;
+      for (const MdSegment &seg : line.segments) {
+        Rgba color = obj->element->color;
+        if (line.kind == MdLineKind::CODE || (seg.style & MD_CODE)) color = 0xE6C07BFF;
+        else if ((seg.style & MD_LINK) || seg.link >= 0) color = 0x7AA2F7FF;
+        gfx->AddText(MdFontId(seg.style), seg.text, color, {start + seg.x * scale, top, rect.w, height});
+      }
     }
     break;
   }
@@ -535,7 +565,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       }
     }
 
-    AddCommandFromLayoutResult(&gfx, obj, layout_result.wrap_lines);
+    AddCommandFromLayoutResult(&gfx, obj, layout_result);
 
     if (obj->element->id.starts_with("leaf_")) {
       uint64_t leaf_id = 0;

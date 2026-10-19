@@ -524,6 +524,12 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
                            : state.lua_runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id});
     DeclarativeWidget root;
     if (ok && UmkaHostApi::TakePanelRoot(root)) {
+      // A panel's content takes the sidebar's width (its wrapped text with it),
+      // unless the plugin gave the root a width of its own.
+      if (root.style.width.type == UnitType::AUTO) {
+        root.style.width.type = UnitType::PERCENT;
+        root.style.width.value = 1.0f;
+      }
       state.root = std::move(root);
       state.has_root = true;
     } else if (!ok) {
