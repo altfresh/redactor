@@ -4237,6 +4237,49 @@ void test_lua_async_process_module()
 }
 REGISTER_TEST(test_lua_async_process_module);
 
+void test_lua_events_on_key_and_buffer_aliases()
+{
+  auto runner = RefCnt<LuaRunner>::Make();
+  runner->self_ref = runner;
+  runner->plugin_name = "events_plugin";
+  assert(runner->Init("events.lua"));
+  assert(runner->RegisterHostModules());
+  LuaHostApi::SetActiveRunner(runner);
+
+  assert(runner->LoadScript("events.lua", R"(
+    local events = require("redactor.events")
+    keys = ""
+    opened, edited, saved = nil, nil, nil
+
+    function setup()
+      events.on_key(function(k) keys = keys .. k .. ";" end)
+      events.on_buffer_open(function(p) opened = p end)
+      events.on_buffer_edit(function(p) edited = p end)
+      events.on_buffer_save(function(p) saved = p end)
+      return true
+    end
+
+    function check()
+      assert(keys == "ctrl+s;escape;")
+      assert(opened == "/a.txt")
+      assert(edited == "/a.txt")
+      assert(saved == "/a.txt")
+      return true
+    end
+  )"));
+
+  assert(runner->CallEntry("setup"));
+  assert(runner->CallKeyEvent("ctrl+s"));
+  assert(runner->CallKeyEvent("escape"));
+  assert(runner->CallDocumentEvent((int)UmkaHostApi::DocumentEventKind::DID_OPEN, "/a.txt"));
+  assert(runner->CallDocumentEvent((int)UmkaHostApi::DocumentEventKind::DID_CHANGE, "/a.txt"));
+  assert(runner->CallDocumentEvent((int)UmkaHostApi::DocumentEventKind::DID_SAVE, "/a.txt"));
+  assert(runner->CallEntry("check"));
+
+  LuaHostApi::SetActiveRunner({});
+}
+REGISTER_TEST(test_lua_events_on_key_and_buffer_aliases);
+
 void test_umka_decorations_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);

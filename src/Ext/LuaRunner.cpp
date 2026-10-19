@@ -327,6 +327,27 @@ void LuaRunner::ClearGlobal(const std::string &name)
   lua_setglobal(L, name.c_str());
 }
 
+bool LuaRunner::CallKeyEvent(const std::string &key)
+{
+  if (!L) return false;
+  ArmDeadline();
+  bool ok = true;
+  // A listener may add listeners: iterate over a copy.
+  auto callbacks = event_callbacks;
+  for (const auto &cb : callbacks) {
+    if (cb.kind != KEY_EVENT_KIND || cb.lua_ref == -1) continue;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, cb.lua_ref);
+    lua_pushlstring(L, key.data(), key.size());
+    if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+      const char *err = lua_tostring(L, -1);
+      last_error = err ? err : "error in key listener";
+      lua_pop(L, 1);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 bool LuaRunner::CallDocumentEvent(int kind, const std::string &path)
 {
   if (!L) return false;

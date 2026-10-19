@@ -893,6 +893,10 @@ Plugins can either register listeners programmatically via `events.onDid*` or de
 | `events.onDidChange(callback)` | `onDidChangeTextDocument`, `on_did_change`, `on_did_change_text_document` | Registers a callback `function(path)` invoked when a document is modified. |
 | `events.onDidSave(callback)` | `onDidSaveTextDocument`, `on_did_save`, `on_did_save_text_document` | Registers a callback `function(path)` invoked when a document is saved to disk. |
 | `events.onDidChangeActiveEditor(callback)` | `onDidChangeActive`, `on_did_change_active_editor`, `on_did_change_active` | Registers a callback `function(path)` invoked when the active editor tab changes. |
+| `events.onKey(callback)` | `on_key` | Registers a callback `function(key)` invoked on every key press (not auto-repeat). `key` is lower case with modifiers first, such as `"ctrl+shift+p"` or `"escape"`. Observe-only: the key still reaches the editor and the plugin cannot consume it. Lua only. |
+| `events.on_buffer_open(callback)` | `onBufferOpen` | Alias for `onDidOpen`. |
+| `events.on_buffer_edit(callback)` | `onBufferEdit` | Alias for `onDidChange`, called when a document is modified. |
+| `events.on_buffer_save(callback)` | `onBufferSave` | Alias for `onDidSave`. |
 
 #### Exported Global Functions
 

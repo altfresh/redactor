@@ -3056,6 +3056,24 @@ void DispatchDocumentEvent(DocumentEventKind kind, const std::string &path)
   s_in_dispatch_event = false;
 }
 
+void DispatchKeyEvent(const std::string &key)
+{
+  auto active_lua = LuaHostApi::GetActiveRunner().Lock();
+  if (active_lua) {
+    active_lua->CallKeyEvent(key);
+  }
+
+  for (const auto &[name, weak_r] : g_plugin_lua_runners) {
+    if (auto r = weak_r.Lock()) {
+      if (r.get() == active_lua.get()) continue;
+      WeakRef<LuaRunner> prev = LuaHostApi::GetActiveRunner();
+      LuaHostApi::SetActiveRunner(r);
+      r->CallKeyEvent(key);
+      LuaHostApi::SetActiveRunner(prev);
+    }
+  }
+}
+
 int PushWidget(DeclarativeWidget widget) {
   return ::PushWidget(std::move(widget));
 }

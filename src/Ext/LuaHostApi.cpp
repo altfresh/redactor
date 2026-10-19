@@ -3438,7 +3438,7 @@ static int Lua_EventsPermitted(lua_State *L)
   return 1;
 }
 
-static int Lua_EventsAddListener(lua_State *L, UmkaHostApi::DocumentEventKind kind)
+static int Lua_EventsAddListener(lua_State *L, int kind)
 {
   luaL_checktype(L, 1, LUA_TFUNCTION);
   RefCnt<LuaRunner> runner = LuaHostApi::GetActiveRunner().Lock();
@@ -3451,29 +3451,34 @@ static int Lua_EventsAddListener(lua_State *L, UmkaHostApi::DocumentEventKind ki
   }
   lua_pushvalue(L, 1);
   int ref = luaL_ref(L, LUA_REGISTRYINDEX);
-  runner->event_callbacks.push_back({(int)kind, ref});
+  runner->event_callbacks.push_back({kind, ref});
   lua_pushboolean(L, 1);
   return 1;
 }
 
 static int Lua_EventsOnDidOpen(lua_State *L)
 {
-  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_OPEN);
+  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_OPEN);
 }
 
 static int Lua_EventsOnDidChange(lua_State *L)
 {
-  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_CHANGE);
+  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_CHANGE);
 }
 
 static int Lua_EventsOnDidSave(lua_State *L)
 {
-  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_SAVE);
+  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_SAVE);
 }
 
 static int Lua_EventsOnDidChangeActive(lua_State *L)
 {
-  return Lua_EventsAddListener(L, UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE);
+  return Lua_EventsAddListener(L, (int)UmkaHostApi::DocumentEventKind::DID_CHANGE_ACTIVE);
+}
+
+static int Lua_EventsOnKey(lua_State *L)
+{
+  return Lua_EventsAddListener(L, LuaRunner::KEY_EVENT_KIND);
 }
 
 static int Lua_EventsGetLastPath(lua_State *L)
@@ -3529,6 +3534,16 @@ static const luaL_Reg events_funcs[] = {
   {"onDidChangeActive", Lua_EventsOnDidChangeActive},
   {"on_did_change_active_editor", Lua_EventsOnDidChangeActive},
   {"on_did_change_active", Lua_EventsOnDidChangeActive},
+  // Buffer names from the issue: the same listeners as onDidOpen/Change/Save.
+  {"on_buffer_open", Lua_EventsOnDidOpen},
+  {"onBufferOpen", Lua_EventsOnDidOpen},
+  {"on_buffer_edit", Lua_EventsOnDidChange},
+  {"onBufferEdit", Lua_EventsOnDidChange},
+  {"on_buffer_save", Lua_EventsOnDidSave},
+  {"onBufferSave", Lua_EventsOnDidSave},
+  // Observe-only: called with the key name on key-down, e.g. "ctrl+s".
+  {"onKey", Lua_EventsOnKey},
+  {"on_key", Lua_EventsOnKey},
   {"getLastEvent", Lua_EventsGetLastEvent},
   {"get_last_event", Lua_EventsGetLastEvent},
   {"getLastPath", Lua_EventsGetLastPath},
