@@ -137,6 +137,15 @@ else()
   find_package(SDL3_ttf CONFIG)
   find_package(SDL3_image CONFIG)
 
+  # Android loads SDL3, SDL3_ttf and SDL3_image as shared libraries
+  # (RedactorActivity.getLibraries). IXWebSocket sets BUILD_SHARED_LIBS OFF
+  # earlier, which would otherwise carry over into the SDL builds.
+  if(ANDROID)
+    set(REDACTOR_SAVED_BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS}")
+    set(BUILD_SHARED_LIBS ON)
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+  endif()
+
   if(NOT SDL3_FOUND)
     add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
   endif()
@@ -151,6 +160,9 @@ else()
     set(SDLIMAGE_JPEG OFF CACHE BOOL "" FORCE)
     set(SDLIMAGE_WEBP OFF CACHE BOOL "" FORCE)
     add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
+  endif()
+  if(ANDROID)
+    set(BUILD_SHARED_LIBS "${REDACTOR_SAVED_BUILD_SHARED_LIBS}")
   endif()
 endif()
 
