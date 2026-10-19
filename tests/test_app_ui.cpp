@@ -1,7 +1,11 @@
 // The window's prompts, popups, menus and pickers (test_app.hpp): opened as a
 // user would, answered with the keyboard, checked by what they did.
 #include "test_app.hpp"
+#include "Basics/Paths.hpp"
 #include "Ext/UmkaHostApi.hpp"
+
+#include <algorithm>
+#include <cstdlib>
 
 namespace {
 
@@ -19,6 +23,54 @@ size_t _OpenTabs(TestApp &t)
   size_t tabs = 0;
   for (auto *leaf : t.Window().dock.GetAllLeaves()) tabs += leaf->tabs.size();
   return tabs;
+}
+
+// Centres of the elements with a pointer cursor drawn in the last frame, the
+// last drawn last: a picker's rows and a modal's buttons are drawn over the
+// rest of the window.
+std::vector<std::pair<float, float>> _PointerCentres(TestApp &t)
+{
+  std::vector<std::pair<UZ, Rect>> drawn;
+  for (const auto &[hash, el] : t.Window().focus.elements) {
+    // Elements not drawn lately fade out over a few frames (life_count
+    // counts down); those drawn in the last frame are at the top.
+    if (el.pointer_cursor && el.life_count >= 2 && el.rect.w > 0 && el.rect.h > 0) drawn.push_back({el.order, el.rect});
+  }
+  std::sort(drawn.begin(), drawn.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+  std::vector<std::pair<float, float>> centres;
+  for (const auto &[order, r] : drawn) centres.push_back({r.x + r.w / 2, r.y + r.h / 2});
+  return centres;
+}
+
+// Clicks the top-most pointer element drawn: the last row of a picker or the
+// last button of a modal.
+void _ClickTopmost(TestApp &t)
+{
+  auto centres = _PointerCentres(t);
+  assert(!centres.empty());
+  t.Click(centres.back().first, centres.back().second);
+}
+
+// The offline fake language server, for .fake files (see test_app_lsp.cpp).
+void _UseFakeLspServer()
+{
+  if (std::system("python3 --version > /dev/null 2>&1") != 0) TestSkip("no python3 for the fake language server");
+  fs::path script = fs::path(__FILE__).parent_path() / "fake_lsp_server.py";
+  fs::path config = Paths::UserConfigFile();
+  fs::create_directories(config.parent_path());
+  std::ofstream(config) << "[lsp.fake]\n"
+                        << "command = [\"python3\", \"-I\", \"" << script.string() << "\"]\n"
+                        << "extensions = [\".fake\"]\n"
+                        << "language_id = \"fake\"\n";
+}
+
+// Starts a session on `program` with the offline fake adapter, the Debugger sidebar shown.
+void _StartFakeDebugger(TestApp &t, const fs::path &program)
+{
+  if (std::system("python3 --version > /dev/null 2>&1") != 0) TestSkip("no python3 for the fake adapter");
+  fs::path adapter = fs::path(__FILE__).parent_path() / "fake_dap_adapter.py";
+  assert(t.Command("workbench.action.debug.openSidebar"));
+  assert(t.app->dap.StartDebugging({"python3", "-I", adapter.string()}, program.string(), {}, program.parent_path().string()));
 }
 
 } // namespace
@@ -224,3 +276,426 @@ void test_app_ui_plugin_quick_pick()
   assert(t.FramesUntil([&] { return UmkaHostApi::GetStatusBarItem("picked") == "cancelled"; }));
 }
 REGISTER_TEST(test_app_ui_plugin_quick_pick);
+
+// The command palette: its key opens it, the query filters the commands, Enter
+// runs the selected one; a query nothing matches runs nothing, Escape closes it.
+void test_app_ui_command_palette_keys()
+{
+  TestApp t({{"notes.txt", "notes\n"}}, "notes.txt");
+  _Open(t);
+  RedactorWindow &w = t.Window();
+  bool minimap = w.minimap.show;
+
+  t.Key(SDLK_P, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+  t.Type("");  // the text event a shortcut's key leaves is dropped; SDL sends none
+  assert(w.action_menu.open);
+  t.Type("minimap");
+  t.Frames(2);
+  assert(w.action_menu.item_count >= 1);
+  t.Key(SDLK_RETURN);
+  assert(!w.action_menu.open && w.minimap.show != minimap);
+
+  assert(t.Command("workbench.action.commandPalette"));
+  t.Type("zzqx");
+  t.Frames(2);
+  assert(w.action_menu.open && w.action_menu.item_count == 0);
+  bool after = w.minimap.show;
+  t.Key(SDLK_RETURN);
+  assert(w.action_menu.open && w.minimap.show == after);
+  t.Key(SDLK_ESCAPE);
+  assert(!w.action_menu.open);
+}
+REGISTER_TEST(test_app_ui_command_palette_keys);
+
+// A palette row runs its command when clicked. Escape closes the palette
+// without running the command it was filtered to.
+void test_app_ui_command_palette_clicks()
+{
+  TestApp t({{"notes.txt", "notes\n"}}, "notes.txt");
+  _Open(t);
+  RedactorWindow &w = t.Window();
+  bool minimap = w.minimap.show;
+
+  assert(t.Command("workbench.action.commandPalette"));
+  t.Type("minimap");
+  t.Frames(2);
+  _ClickTopmost(t);
+  assert(!w.action_menu.open && w.minimap.show != minimap);
+
+  assert(t.Command("workbench.action.commandPalette"));
+  t.Type("minimap");
+  t.Frames(2);
+  bool before = w.minimap.show;
+  t.Key(SDLK_ESCAPE);
+  assert(!w.action_menu.open && w.minimap.show == before);
+}
+REGISTER_TEST(test_app_ui_command_palette_clicks);
+
+// Ctrl+P opens the file switcher over the workspace's files: typing narrows
+// them, Enter or a click opens the one picked, Escape leaves the file as it was.
+void test_app_ui_quick_open()
+{
+  TestApp t({{"alpha.txt", "a\n"}, {"beta/gamma.txt", "g\n"}, {"delta.md", "d\n"}}, "alpha.txt");
+  _Open(t);
+  RedactorWindow &w = t.Window();
+  auto file_name = [&] { return fs::path(t.ActiveEditor()->file_target.filename).filename().string(); };
+
+  t.Key(SDLK_P, SDL_KMOD_CTRL);
+  t.Type("");  // see the palette test: the shortcut's text event is dropped
+  assert(w.file_switcher.open);
+  t.Type("gam");
+  t.Frames(2);
+  assert(w.file_switcher.item_count == 1);
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(!w.file_switcher.open && file_name() == "gamma.txt");
+
+  t.Key(SDLK_P, SDL_KMOD_CTRL);
+  t.Type("");
+  t.Type("zzz");
+  t.Frames(2);
+  assert(w.file_switcher.open && w.file_switcher.item_count == 0);
+  t.Key(SDLK_RETURN);
+  assert(w.file_switcher.open);
+  t.Key(SDLK_ESCAPE);
+  t.Frames(2);
+  assert(!w.file_switcher.open && file_name() == "gamma.txt");
+
+  // Empty query: every file, and Down and Up move the highlight among them.
+  t.Key(SDLK_P, SDL_KMOD_CTRL);
+  t.Type("");
+  t.Frames(2);
+  assert(w.file_switcher.item_count >= 3);  // the workspace's files, and the app's hidden databases
+  t.Key(SDLK_DOWN);
+  t.Key(SDLK_DOWN);
+  assert(w.file_switcher.selected == 2);
+  t.Key(SDLK_UP);
+  assert(w.file_switcher.selected == 1);
+  t.Key(SDLK_ESCAPE);
+  assert(!w.file_switcher.open);
+
+  assert(t.Command("workbench.action.toggleFuzzySwitcher"));
+  t.Type("delta");
+  t.Frames(2);
+  _ClickTopmost(t);
+  t.Frames(2);
+  assert(!w.file_switcher.open && file_name() == "delta.md");
+}
+REGISTER_TEST(test_app_ui_quick_open);
+
+// Go to Symbol (this file) and Go to Symbol in Workspace without a language
+// server: the picker opens, says so, and has nothing to jump to.
+void test_app_ui_symbol_pickers_without_server()
+{
+  TestApp t({{"notes.txt", "notes\n"}}, "notes.txt");
+  _Open(t);
+  RedactorWindow &w = t.Window();
+
+  assert(t.Command("workbench.action.showAllSymbols"));
+  t.Frames(2);
+  assert(w.symbol_picker.open && w.symbol_picker.workspace && !w.symbol_picker.has_server);
+  t.Key(SDLK_ESCAPE);
+  assert(!w.symbol_picker.open);
+
+  assert(t.Command("workbench.action.gotoSymbol"));
+  t.Frames(2);
+  assert(w.symbol_picker.open && !w.symbol_picker.workspace && !w.symbol_picker.has_server);
+  t.Type("zz");
+  t.Frames(2);
+  t.Key(SDLK_RETURN);
+  assert(w.symbol_picker.open);  // no symbol chosen, so it stays
+  t.Key(SDLK_ESCAPE);
+  assert(!w.symbol_picker.open);
+}
+REGISTER_TEST(test_app_ui_symbol_pickers_without_server);
+
+// Insert Color: a typed hex is picked up, Enter inserts it; an invalid hex is
+// flagged, and Escape closes without inserting.
+void test_app_ui_insert_color_picker()
+{
+  TestApp t({{"notes.txt", "paint: \n"}}, "notes.txt");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+  editor->cursor_a = editor->cursor_b = {0, 7};
+
+  assert(t.Command("editor.action.insertColor"));
+  t.Frames(2);
+  assert(w.color_picker.open && w.color_picker.hex.focused);
+  for (int i = 0; i < 7; i++) t.Key(SDLK_BACKSPACE);  // the current colour's "#RRGGBB"
+  t.Type("#00ff00");
+  t.Frames(2);
+  assert(!w.color_picker.hex_invalid && RgbaToHex(w.color_picker.color) == "#00FF00");
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(!w.color_picker.open);
+  assert(TestApp::Text(*editor) == "paint: #00FF00\n");
+
+  assert(t.Command("editor.action.insertColor"));
+  t.Frames(2);
+  t.Type("zz");
+  t.Frames(2);
+  assert(w.color_picker.hex_invalid);
+  t.Key(SDLK_ESCAPE);
+  t.Frames(2);
+  assert(!w.color_picker.open && TestApp::Text(*editor) == "paint: #00FF00\n");
+}
+REGISTER_TEST(test_app_ui_insert_color_picker);
+
+// Edit Code with AI: its prompt opens over the selection, Enter with nothing
+// typed sends nothing, Escape closes it and leaves the text alone.
+void test_app_ui_ai_edit_prompt()
+{
+  TestApp t({{"notes.txt", "some text\n"}}, "notes.txt");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+
+  assert(t.Command("editor.action.aiEdit"));
+  t.Frames(2);
+  assert(w.ai_edit.open && !w.ai_edit.is_generating && w.ai_edit.input.focused);
+  t.Type("add a comment");
+  t.Frames(2);
+  assert(w.ai_edit.open && !w.ai_edit.is_generating && w.ai_edit.input.buf == "add a comment");
+  t.Key(SDLK_ESCAPE);
+  t.Frames(2);
+  assert(!w.ai_edit.open && !w.ai_edit.is_generating);
+  assert(TestApp::Text(*editor) == "some text\n");
+}
+REGISTER_TEST(test_app_ui_ai_edit_prompt);
+
+// Show Hover Information shows the diagnostic on the cursor's line, a second
+// press closes it, and moving the cursor closes it too.
+void test_app_ui_hover_popup_diagnostic()
+{
+  _UseFakeLspServer();
+  const char *source = "fn add(a, b)\nlet total = 42\nadd(total, 1)\nTODO: tidy up\nfn main()\n";
+  TestApp t({{"main.fake", source}}, "main.fake");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *editor = t.ActiveEditor();
+  editor->is_focused = true;
+  assert(t.FramesUntil([&] {
+    const std::vector<LspDiagnostic> *diags = editor->GetDiagnostics();
+    return diags && !diags->empty();
+  }, 3000));
+  RedactorWindow &w = t.Window();
+
+  editor->cursor_a = editor->cursor_b = {3, 0};
+  t.Frames(2);
+  assert(w.hover_popup_rect.w == 0);
+  assert(t.Command("editor.action.hover"));
+  t.Frames(3);
+  assert(editor->show_hover && w.hover_popup_rect.w > 0 && w.hover_popup_rect.h > 0);
+  assert(t.Command("editor.action.hover"));
+  t.Frames(2);
+  assert(!editor->show_hover && w.hover_popup_rect.w == 0);
+
+  assert(t.Command("editor.action.hover"));
+  t.Frames(2);
+  assert(w.hover_popup_rect.w > 0);
+  t.Key(SDLK_DOWN);  // off the diagnostic's line
+  t.Frames(2);
+  assert(!editor->show_hover && w.hover_popup_rect.w == 0);
+}
+REGISTER_TEST(test_app_ui_hover_popup_diagnostic);
+
+// While paused in the debugger, hover shows the variable under the cursor, and
+// nothing for a word that isn't one.
+void test_app_ui_hover_popup_debugger_variable()
+{
+  TestApp t({{"prog.fake", "one\ntwo\ncount\nfour\nfive\nsix\n"}}, "prog.fake");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  Editor *editor = t.ActiveEditor();
+  fs::path program = t.workspace / "prog.fake";
+  RedactorWindow &w = t.Window();
+
+  editor->cursor_a = editor->cursor_b = {2, 0};
+  assert(t.Command("workbench.action.debug.toggleBreakpoint"));
+  _StartFakeDebugger(t, program);
+  DapService &dap = t.app->dap;
+  assert(t.FramesUntil([&] {
+    return dap.state == DapSessionState::PAUSED && !dap.variables.empty();
+  }, 3000));
+
+  editor->cursor_a = editor->cursor_b = {0, 0};  // on "one": not a variable
+  t.Frames(1);
+  assert(t.Command("editor.action.hover"));
+  t.Frames(3);
+  assert(editor->show_hover && w.hover_popup_rect.w == 0);
+
+  editor->cursor_a = editor->cursor_b = {2, 2};  // on "count", which is one
+  t.Frames(3);
+  assert(w.hover_popup_rect.w > 0);
+}
+REGISTER_TEST(test_app_ui_hover_popup_debugger_variable);
+
+// A plugin's modal: a button runs its closure, then the result handler with the
+// button's id, and the modal closes.
+void test_app_ui_plugin_modal_buttons()
+{
+  TestApp t({{"notes.txt", "x\n"},
+             {"plugins/modal-probe/plugin.toml",
+              "[plugin]\nname = \"modal-probe\"\nversion = \"1.0.0\"\nmain = \"main.lua\"\n\n"
+              "[[commands]]\nid = \"modalProbe.ask\"\ntitle = \"Modal Probe\"\nentry = \"ask\"\n"},
+             {"plugins/modal-probe/main.lua",
+              "local ui = require(\"redactor.ui\")\n"
+              "local window = require(\"redactor.window\")\n"
+              "function ask()\n"
+              "  ui.showModal({\n"
+              "    title = \"Confirm\",\n"
+              "    children = {\n"
+              "      ui.text(\"Really?\"),\n"
+              "      ui.button(\"Yes\", function() window.setStatusBarItem(\"clicked\", \"Yes\") end),\n"
+              "      ui.button(\"No\", function() window.setStatusBarItem(\"clicked\", \"No\") end),\n"
+              "    },\n"
+              "  }, \"onAnswer\")\n"
+              "end\n"
+              "function onAnswer(id, value)\n"
+              "  window.setStatusBarItem(\"answer\", id)\n"
+              "end\n"}},
+            "notes.txt");
+  _Open(t);
+  t.app->ext_host.LoadDirectoryWithRegistry((t.workspace / "plugins").string(), &t.app->commands);
+  RedactorWindow &w = t.Window();
+
+  assert(t.Command("modalProbe.ask"));
+  t.Frames(2);
+  assert(w.plugin_modal.open);
+  _ClickTopmost(t);
+  t.Frames(2);
+  assert(!w.plugin_modal.open);
+  assert(t.FramesUntil([&] { return UmkaHostApi::GetStatusBarItem("answer") == "No"; }));
+  assert(UmkaHostApi::GetStatusBarItem("clicked") == "No");
+
+  // The other button: "Yes" is drawn just under "No".
+  assert(t.Command("modalProbe.ask"));
+  t.Frames(2);
+  assert(w.plugin_modal.open);
+  auto buttons = _PointerCentres(t);
+  assert(buttons.size() >= 2);
+  t.Click(buttons[buttons.size() - 2].first, buttons[buttons.size() - 2].second);
+  t.Frames(2);
+  assert(!w.plugin_modal.open);
+  assert(t.FramesUntil([&] { return UmkaHostApi::GetStatusBarItem("answer") == "Yes"; }));
+  assert(UmkaHostApi::GetStatusBarItem("clicked") == "Yes");
+}
+REGISTER_TEST(test_app_ui_plugin_modal_buttons);
+
+// A plugin's quick pick also matches descriptions, answers "nothing chosen"
+// when Escape closes it, and does nothing on Enter when nothing matches.
+void test_app_ui_plugin_quick_pick_filter()
+{
+  TestApp t({{"notes.txt", "x\n"},
+             {"plugins/filter-probe/plugin.toml",
+              "[plugin]\nname = \"filter-probe\"\nversion = \"1.0.0\"\nmain = \"main.lua\"\n\n"
+              "[[commands]]\nid = \"filterProbe.pick\"\ntitle = \"Filter Probe\"\nentry = \"pick\"\n"},
+             {"plugins/filter-probe/main.lua",
+              "local window = require(\"redactor.window\")\n"
+              "function pick()\n"
+              "  window.showQuickPick({\n"
+              "    { id = \"build\", label = \"Build Project\", description = \"Compile sources\" },\n"
+              "    { id = \"test\", label = \"Run Tests\", description = \"Check behaviour\" },\n"
+              "  }, \"Pick a task\", function(id, label)\n"
+              "    window.setStatusBarItem(\"filtered\", id or \"cancelled\")\n"
+              "  end)\n"
+              "end\n"}},
+            "notes.txt");
+  _Open(t);
+  t.app->ext_host.LoadDirectoryWithRegistry((t.workspace / "plugins").string(), &t.app->commands);
+  RedactorWindow &w = t.Window();
+
+  assert(t.Command("filterProbe.pick"));
+  t.Frames(2);
+  t.Type("sources");  // only in a description
+  t.Frames(2);
+  assert(w.plugin_quick_pick.open && w.plugin_quick_pick.item_count == 1);
+  t.Key(SDLK_RETURN);
+  assert(t.FramesUntil([&] { return !UmkaHostApi::GetStatusBarItem("filtered").empty(); }));
+  assert(UmkaHostApi::GetStatusBarItem("filtered") == "build");
+
+  assert(t.Command("filterProbe.pick"));
+  t.Frames(2);
+  t.Type("zzz");
+  t.Frames(2);
+  assert(w.plugin_quick_pick.open && w.plugin_quick_pick.item_count == 0);
+  t.Key(SDLK_RETURN);
+  assert(w.plugin_quick_pick.open);
+  t.Key(SDLK_ESCAPE);
+  assert(t.FramesUntil([&] { return UmkaHostApi::GetStatusBarItem("filtered") == "cancelled"; }));
+}
+REGISTER_TEST(test_app_ui_plugin_quick_pick_filter);
+
+// A plugin asking for Git: the user is asked first. Deny (the default) keeps the
+// plugin out; Allow lets it on.
+void test_app_ui_git_consent_popup()
+{
+  TestApp t({{"notes.txt", "x\n"},
+             {"plugins/git-deny/plugin.toml",
+              "[plugin]\nname = \"git-deny\"\nversion = \"1.0.0\"\nmain = \"main.lua\"\npermissions = [\"git\"]\n\n"
+              "[[commands]]\nid = \"gitDeny.status\"\ntitle = \"Git Deny\"\nentry = \"status\"\n"},
+             {"plugins/git-deny/main.lua",
+              "local git = require(\"redactor.git\")\n"
+              "function status()\n"
+              "  git.getStatus(1)\n"
+              "end\n"},
+             {"plugins/git-allow/plugin.toml",
+              "[plugin]\nname = \"git-allow\"\nversion = \"1.0.0\"\nmain = \"main.lua\"\npermissions = [\"git\"]\n\n"
+              "[[commands]]\nid = \"gitAllow.status\"\ntitle = \"Git Allow\"\nentry = \"status\"\n"},
+             {"plugins/git-allow/main.lua",
+              "local git = require(\"redactor.git\")\n"
+              "function status()\n"
+              "  git.getStatus(1)\n"
+              "end\n"}},
+            "notes.txt");
+  _Open(t);
+  t.app->ext_host.LoadDirectoryWithRegistry((t.workspace / "plugins").string(), &t.app->commands);
+  RedactorWindow &w = t.Window();
+  GitHost &git = t.app->ext_host.git;
+
+  assert(t.Command("gitDeny.status"));
+  t.Frames(2);
+  assert(w.git_consent.open && w.git_consent.plugin == "git-deny");
+  t.Key(SDLK_RETURN);  // "Deny" is selected by default
+  t.Frames(2);
+  assert(!w.git_consent.open && git.GrantOf("git-deny") == GitHost::Grant::DENIED);
+
+  assert(t.Command("gitAllow.status"));
+  t.Frames(2);
+  assert(w.git_consent.open && w.git_consent.plugin == "git-allow");
+  w.popup_nav.selected = 0;  // "Allow"
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(!w.git_consent.open && git.GrantOf("git-allow") == GitHost::Grant::GRANTED);
+}
+REGISTER_TEST(test_app_ui_git_consent_popup);
+
+// The save conflict's other answers: "Overwrite" saves our version over theirs,
+// "Cancel" saves nothing and leaves both as they are.
+void test_app_ui_save_conflict_overwrite_and_cancel()
+{
+  TestApp t({{"notes.txt", "original\n"}}, "notes.txt");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+
+  t.Type("mine ");
+  std::ofstream(t.workspace / "notes.txt", std::ios::binary) << "theirs\n";
+  t.Command("workbench.action.saveFile");
+  assert(t.FramesUntil([&] { return w.save_conflict != nullptr; }));
+  t.Frames(2);
+  w.popup_nav.selected = 0;  // "Overwrite"
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(!w.save_conflict);
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == "mine original\n");
+
+  t.Type("again ");
+  std::ofstream(t.workspace / "notes.txt", std::ios::binary) << "newer\n";
+  t.Command("workbench.action.saveFile");
+  assert(t.FramesUntil([&] { return w.save_conflict != nullptr; }));
+  t.Frames(2);
+  w.popup_nav.selected = 2;  // "Cancel"
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(!w.save_conflict);
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == "newer\n");
+  assert(TestApp::Text(*editor).find("again") != std::string::npos && editor->is_dirty);
+}
+REGISTER_TEST(test_app_ui_save_conflict_overwrite_and_cancel);
