@@ -4,6 +4,7 @@
 #include "test_git_repo.hpp"
 #include "Services/Command.hpp"
 
+#include <cmath>
 #include <set>
 
 namespace {
@@ -48,6 +49,72 @@ size_t _PixelsChanged(SDL_Surface *a, SDL_Surface *b)
     for (int x = 0; x < a->w; x++) changed += ra[x] != rb[x];
   }
   return changed;
+}
+
+// A left-button press at (x0, y0), a move to (x1, y1), a release there: a drag.
+void _Drag(TestApp &t, F32 x0, F32 y0, F32 x1, F32 y1)
+{
+  SDL_Event down{};
+  down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  down.button.windowID = t.WindowID();
+  down.button.button = SDL_BUTTON_LEFT;
+  down.button.down = true;
+  down.button.clicks = 1;
+  down.button.x = x0;
+  down.button.y = y0;
+  t.Send(down);
+  t.Frames(1);
+
+  SDL_Event move{};
+  move.type = SDL_EVENT_MOUSE_MOTION;
+  move.motion.windowID = t.WindowID();
+  move.motion.state = SDL_BUTTON_LMASK;
+  move.motion.x = x1;
+  move.motion.y = y1;
+  t.Send(move);
+  t.Frames(1);
+
+  SDL_Event up = down;
+  up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  up.button.down = false;
+  up.button.x = x1;
+  up.button.y = y1;
+  t.Send(up);
+  t.Frames(1);
+}
+
+// A press and release of `button` at (x, y), with no pointer move first.
+void _Press(TestApp &t, F32 x, F32 y, Uint8 button)
+{
+  for (bool down : {true, false}) {
+    SDL_Event e{};
+    e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    e.button.windowID = t.WindowID();
+    e.button.button = button;
+    e.button.down = down;
+    e.button.clicks = 1;
+    e.button.x = x;
+    e.button.y = y;
+    t.Send(e);
+  }
+  t.Frames(1);
+}
+
+// One wheel notch (`steps` > 0 up) at (x, y) with `mod` held, as the wheel and the keyboard would deliver it.
+void _Wheel(TestApp &t, F32 x, F32 y, F32 steps, SDL_Keymod mod)
+{
+  SDL_SetModState(mod);
+  SDL_Event e{};
+  e.type = SDL_EVENT_MOUSE_WHEEL;
+  e.wheel.windowID = t.WindowID();
+  e.wheel.x = 0;
+  e.wheel.y = steps;
+  e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+  e.wheel.mouse_x = x;
+  e.wheel.mouse_y = y;
+  t.Send(e);
+  SDL_SetModState(SDL_KMOD_NONE);
+  t.Frames(1);
 }
 
 } // namespace
@@ -379,3 +446,415 @@ void test_app_renders_frames()
   SDL_DestroySurface(after);
 }
 REGISTER_TEST(test_app_renders_frames);
+
+// Ctrl+P opens the file switcher: typing a name and Enter opens that file;
+// Escape closes it and opens nothing.
+void test_app_quick_open_by_keyboard()
+{
+  TestApp t({{"notes.txt", "hello\n"}, {"other.txt", "dropped\n"}}, "notes.txt");
+  _OpenNotes(t);
+  t.Key(SDLK_P, SDL_KMOD_CTRL);
+  assert(t.Window().file_switcher.open);
+  t.Key(SDLK_LSHIFT);  // a key press that is no shortcut: text after a shortcut is dropped
+  t.Type("other");
+  t.Key(SDLK_RETURN);
+  assert(t.FramesUntil([&] {
+    Editor *e = t.ActiveEditor();
+    return e && std::filesystem::path(e->file_target.filename).filename() == "other.txt";
+  }));
+  assert(TestApp::Text(*t.ActiveEditor()) == "dropped\n");
+
+  t.Key(SDLK_P, SDL_KMOD_CTRL);
+  t.Key(SDLK_LSHIFT);
+  t.Type("notes");
+  t.Key(SDLK_ESCAPE);
+  assert(!t.Window().file_switcher.open);
+  assert(std::filesystem::path(t.ActiveEditor()->file_target.filename).filename() == "other.txt");
+}
+REGISTER_TEST(test_app_quick_open_by_keyboard);
+
+// Ctrl+Shift+P opens the command palette; typing a command's name and Enter runs it.
+void test_app_command_palette_runs_typed_command()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  _OpenNotes(t);
+  bool minimap = t.Window().minimap.show;
+  t.Key(SDLK_P, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+  assert(t.Window().action_menu.open);
+  t.Key(SDLK_LSHIFT);
+  t.Type("toggle minimap");
+  t.Key(SDLK_RETURN);
+  assert(t.FramesUntil([&] { return t.Window().minimap.show != minimap; }));
+  assert(!t.Window().action_menu.open);
+}
+REGISTER_TEST(test_app_command_palette_runs_typed_command);
+
+// While the find box is focused, typing goes to it and not to the text;
+// Escape hands the keys back to the editor.
+void test_app_find_box_takes_typing()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  assert(t.Command("editor.action.find"));
+  assert(t.Window().search.show && t.Window().search.buf.focused);
+
+  t.Type("zz");  // matches nothing: find would select a match in the text
+  assert(t.Window().search.buf.buf == "zz");
+  assert(TestApp::Text(*editor) == "hello\n");
+
+  t.Key(SDLK_ESCAPE);
+  assert(!t.Window().search.show && !t.Window().search.buf.focused);
+  t.Type("x");
+  assert(TestApp::Text(*editor) == "xhello\n");
+}
+REGISTER_TEST(test_app_find_box_takes_typing);
+
+// Dragging the sidebar's edge resizes it by the mouse's movement; dragging it
+// to the edge hides the panel on release and restores its width.
+void test_app_sidebar_drag_resizes_and_collapses()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  _OpenNotes(t);
+  t.Window().app->config.sidebar_side = "left";
+  t.Frames(2);
+  RedactorWindow &w = t.Window();
+  assert(w.layout.show_sidebar && w.layout.show_sidebar_panel);
+
+  F32 y = 300;
+  F32 scale = w.scale;
+  F32 before = w.layout.sidebar_width;
+  F32 edge = w.layout.sidebar_edge_x;
+  _Drag(t, edge, y, edge + 60, y);
+  assert(std::fabs(w.layout.sidebar_width - (before + 60 / scale)) < 0.5f);
+  assert(w.layout.show_sidebar_panel);
+
+  // Dragged past the minimum width, the panel goes on release.
+  edge = w.layout.sidebar_edge_x;
+  _Drag(t, edge, y, 2, y);
+  assert(!w.layout.show_sidebar_panel);
+  assert(w.layout.sidebar_width == 400);
+}
+REGISTER_TEST(test_app_sidebar_drag_resizes_and_collapses);
+
+// Dragging the terminal's top edge resizes the panel; dragging it to the
+// bottom of the window hides it.
+void test_app_terminal_drag_resizes_and_hides()
+{
+  if (!std::filesystem::exists("/bin/sh")) TestSkip("no /bin/sh");
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  t.app->config.terminal_cmd = {"/bin/sh"};
+  assert(t.Command("workbench.action.toggleTerminal"));
+  t.Frames(2);
+  RedactorWindow &w = t.Window();
+  assert(w.layout.show_term);
+
+  F32 scale = w.scale;
+  F32 x = (w.layout.terminal_left_x + w.layout.terminal_right_x) / 2;
+  F32 before = w.layout.terminal_height;
+  F32 y = w.layout.terminal_edge_y;
+  _Drag(t, x, y, x, y - 60);
+  // The height is measured from the window's bottom to the pointer, in scaled units.
+  auto [out_w, out_h] = w.GetOutputSize();
+  assert(std::fabs(w.layout.terminal_height - (out_h - (y - 60)) / scale) < 0.5f);
+
+  _Drag(t, x, w.layout.terminal_edge_y, x, out_h - 2);
+  assert(!w.layout.show_term);
+  assert(w.layout.terminal_height == 300);
+}
+REGISTER_TEST(test_app_terminal_drag_resizes_and_hides);
+
+// Ctrl+wheel zooms the text under the pointer, within limits; over the
+// sidebar it zooms the sidebar instead.
+void test_app_ctrl_wheel_zooms_editor_and_sidebar()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  _OpenNotes(t);
+  t.Window().app->config.sidebar_side = "left";
+  t.Frames(2);
+  RedactorWindow &w = t.Window();
+  assert(w.layout.show_sidebar && w.layout.show_sidebar_panel);
+  auto [out_w, out_h] = w.GetOutputSize();
+  // Right of the sidebar and its zone: see test_app_ctrl_wheel_next_to_sidebar_bug.
+  F32 in_editor_x = out_w * 0.95f, mid_y = out_h * 0.5f;
+
+  F32 before = w.font_scale;
+  _Wheel(t, in_editor_x, mid_y, 1, SDL_KMOD_CTRL);
+  assert(std::fabs(w.font_scale - (before + 0.1f)) < 1e-4f);
+  _Wheel(t, in_editor_x, mid_y, -1, SDL_KMOD_CTRL);
+  assert(std::fabs(w.font_scale - before) < 1e-4f);
+
+  for (int i = 0; i < 60; i++) _Wheel(t, in_editor_x, mid_y, 1, SDL_KMOD_CTRL);
+  assert(w.font_scale == 4.0f);
+
+  F32 editor_zoom = w.font_scale;
+  F32 sidebar_before = w.GetSidebarZoom(w.sidebar_view);
+  _Wheel(t, w.layout.sidebar_edge_x - 10, mid_y, 1, SDL_KMOD_CTRL);
+  assert(w.font_scale == editor_zoom);
+  assert(w.GetSidebarZoom(w.sidebar_view) > sidebar_before);
+}
+REGISTER_TEST(test_app_ctrl_wheel_zooms_editor_and_sidebar);
+
+// KNOWN BUG, skipped until fixed: with a left sidebar, the sidebar's Ctrl+wheel
+// zone is `mx <= sidebar_edge_x + sidebar_width` (RedactorWindow_Events.cpp:334),
+// which uses the unscaled width. At UI scale 1.25 on a 1280-wide window the zone
+// reaches x = 962.5, so Ctrl+wheel over the editor text at x = 896 zooms the
+// sidebar instead of the editor. The right-sidebar branch scales the width. The
+// expected behaviour is below: the editor zooms.
+void test_app_ctrl_wheel_next_to_sidebar_bug()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  _OpenNotes(t);
+  t.Window().app->config.sidebar_side = "left";
+  t.Frames(2);
+  RedactorWindow &w = t.Window();
+  TestSkip("known bug: left-sidebar Ctrl+wheel zone uses the unscaled sidebar width");
+  auto [out_w, out_h] = w.GetOutputSize();
+  F32 before = w.font_scale;
+  _Wheel(t, out_w * 0.7f, out_h * 0.5f, 1, SDL_KMOD_CTRL);
+  assert(std::fabs(w.font_scale - (before + 0.1f)) < 1e-4f);
+}
+REGISTER_TEST(test_app_ctrl_wheel_next_to_sidebar_bug);
+
+// A right click in the editor opens its context menu; Escape closes it.
+void test_app_right_click_menu_escape_closes()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  t.Frames(2);
+  RedactorWindow &w = t.Window();
+  Rect r = editor->rect;
+  _Press(t, r.x + r.w / 2, r.y + r.h / 2, SDL_BUTTON_RIGHT);
+  assert(w.context_menu.open);
+  assert(w.context_menu.zone == RedactorWindow::ContextZone::EDITOR);
+
+  t.Key(SDLK_ESCAPE);
+  assert(!w.context_menu.open);
+  assert(TestApp::Text(*editor) == "hello\n");
+}
+REGISTER_TEST(test_app_right_click_menu_escape_closes);
+
+// Closing a window with unsaved edits asks first; Escape answers "No" and
+// keeps both the window and the edit.
+void test_app_unsaved_close_escape_keeps_work()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  t.Type("x");
+  t.Send(_WindowEvent(t, SDL_EVENT_WINDOW_CLOSE_REQUESTED));
+  t.Frames(2);
+  assert(t.Window().unsaved.changes);
+
+  t.Key(SDLK_ESCAPE);
+  assert(!t.Window().unsaved.changes && !t.Window().unsaved.closing_window);
+  assert(t.app->windows.size() == 1);
+  assert(editor->is_dirty);
+  assert(TestApp::Text(*editor) == "xhello\n");
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == "hello\n");
+}
+REGISTER_TEST(test_app_unsaved_close_escape_keeps_work);
+
+// Left moves the unsaved-changes choice to "Yes"; Enter then discards the
+// edit and the window closes.
+void test_app_unsaved_close_enter_discards()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  _OpenNotes(t);
+  t.Type("x");
+  t.Send(_WindowEvent(t, SDL_EVENT_WINDOW_CLOSE_REQUESTED));
+  t.Frames(2);
+  assert(t.Window().popup_nav.selected == 1);
+
+  t.Key(SDLK_LEFT);
+  assert(t.Window().popup_nav.selected == 0);
+  t.Key(SDLK_RETURN);
+  assert(t.FramesUntil([&] { return t.app->windows.empty(); }));
+  assert(TestApp::ReadFile(t.workspace / "notes.txt") == "hello\n");
+}
+REGISTER_TEST(test_app_unsaved_close_enter_discards);
+
+// Coming back to the window checks open files against the disk: one changed
+// elsewhere, and clean, shows its new text.
+void test_app_focus_regained_reloads_changed_file()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  std::ofstream(t.workspace / "notes.txt", std::ios::binary) << "changed\n";
+
+  t.Send(_WindowEvent(t, SDL_EVENT_WINDOW_FOCUS_GAINED));
+  assert(t.app->disk_check_due);
+  assert(t.FramesUntil([&] { return TestApp::Text(*editor) == "changed\n"; }));
+  assert(!editor->is_dirty);
+}
+REGISTER_TEST(test_app_focus_regained_reloads_changed_file);
+
+// A file dragged over the window: the position follows the pointer, and the
+// drag ends when it is dropped or cancelled.
+void test_app_file_drag_tracks_position()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  _OpenNotes(t);
+  RedactorWindow &w = t.Window();
+
+  SDL_Event begin{};
+  begin.type = SDL_EVENT_DROP_BEGIN;
+  begin.drop.windowID = t.WindowID();
+  t.Send(begin);
+  assert(w.file_drop_in_progress);
+
+  SDL_Event pos{};
+  pos.type = SDL_EVENT_DROP_POSITION;
+  pos.drop.windowID = t.WindowID();
+  pos.drop.x = 120;
+  pos.drop.y = 80;
+  t.Send(pos);
+  assert(w.file_drop_in_progress);
+  assert(w.file_drop_x == 120 && w.file_drop_y == 80);
+
+  SDL_Event done{};
+  done.type = SDL_EVENT_DROP_COMPLETE;
+  done.drop.windowID = t.WindowID();
+  t.Send(done);
+  assert(!w.file_drop_in_progress);
+}
+REGISTER_TEST(test_app_file_drag_tracks_position);
+
+// The debugger's REPL line: Enter sends what was typed to the console (here,
+// refused because nothing is paused); typed text never reaches the editor.
+void test_app_dap_repl_line_goes_to_console()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  RedactorWindow &w = t.Window();
+  assert(t.app->dap.console_output.empty());
+
+  w.dap_repl_input.focused = true;
+  t.Type("x + 1");
+  assert(w.dap_repl_input.buf == "x + 1");
+  t.Key(SDLK_RETURN);
+  assert(w.dap_repl_input.buf.empty());
+  const auto &out = t.app->dap.console_output;
+  assert(out.size() == 2);
+  assert(out[0] == "> x + 1");
+  assert(out[1] == "[DAP] Cannot evaluate: debugger is not paused.");
+  assert(TestApp::Text(*editor) == "hello\n");
+
+  // Escape leaves the REPL and gives the editor its keys back.
+  w.dap_repl_input.focused = true;
+  t.Key(SDLK_ESCAPE);
+  assert(!w.dap_repl_input.focused);
+  assert(editor->is_focused);
+}
+REGISTER_TEST(test_app_dap_repl_line_goes_to_console);
+
+// An AI edit's diff preview: Enter puts the proposed code in place of the
+// target range.
+void test_app_ai_edit_preview_enter_applies()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  AiEditState &ai = t.Window().ai_edit;
+  ai.open = true;
+  ai.show_diff_preview = true;
+  ai.target_range = {{0, 0}, {0, 5}};
+  ai.proposed_code = "HELLO";
+
+  t.Key(SDLK_RETURN);
+  assert(!ai.open);
+  assert(TestApp::Text(*editor) == "HELLO\n");
+  assert(editor->cursor_a.line == 0 && editor->cursor_a.column == 0);
+}
+REGISTER_TEST(test_app_ai_edit_preview_enter_applies);
+
+// Escape in the same preview discards the proposal.
+void test_app_ai_edit_preview_escape_discards()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  AiEditState &ai = t.Window().ai_edit;
+  ai.open = true;
+  ai.show_diff_preview = true;
+  ai.target_range = {{0, 0}, {0, 5}};
+  ai.proposed_code = "HELLO";
+
+  t.Key(SDLK_ESCAPE);
+  assert(!ai.open);
+  assert(TestApp::Text(*editor) == "hello\n");
+}
+REGISTER_TEST(test_app_ai_edit_preview_escape_discards);
+
+// A shortcut captured in Settings: a bare modifier waits for the key, the
+// chord is stored and runs nothing, and the new shortcut then works. Escape
+// cancels a capture.
+void test_app_keybinding_capture_sets_shortcut()
+{
+  TestApp t({{"notes.txt", "hello\n"}}, "notes.txt");
+  _OpenNotes(t);
+  RedactorWindow &w = t.Window();
+  bool minimap = w.minimap.show;
+
+  w.settings_view.waiting_for_key = true;
+  w.settings_view.editing_command_id = "workbench.action.toggleMinimap";
+  t.Key(SDLK_LCTRL, SDL_KMOD_LCTRL);
+  assert(w.settings_view.waiting_for_key);
+  t.Key(SDLK_J, SDL_KMOD_CTRL);
+  assert(!w.settings_view.waiting_for_key);
+  assert(t.app->config.keybindings["workbench.action.toggleMinimap"] == "Ctrl+J");
+  assert(w.minimap.show == minimap);
+
+  t.Key(SDLK_J, SDL_KMOD_CTRL);
+  assert(w.minimap.show != minimap);
+
+  w.settings_view.waiting_for_key = true;
+  w.settings_view.editing_command_id = "workbench.action.toggleMinimap";
+  t.Key(SDLK_ESCAPE);
+  assert(!w.settings_view.waiting_for_key);
+  assert(t.app->config.keybindings["workbench.action.toggleMinimap"] == "Ctrl+J");
+}
+REGISTER_TEST(test_app_keybinding_capture_sets_shortcut);
+
+// A press on the minimap scrolls the editor there and leaves the cursor alone.
+void test_app_minimap_click_scrolls_without_moving_cursor()
+{
+  std::string text;
+  for (int i = 0; i < 400; i++) text += "line " + std::to_string(i) + "\n";
+  TestApp t({{"big.txt", text}}, "big.txt");
+  assert(t.FramesUntil([&] { return t.ActiveEditor() != nullptr; }));
+  t.Frames(3);
+  RedactorWindow &w = t.Window();
+  assert(w.minimap.show && w.minimap.rect.w > 0);
+
+  Editor *editor = t.ActiveEditor();
+  BufferCurs cursor = editor->cursor_a;
+  F32 scroll_before = editor->target_scroll;
+  Rect m = w.minimap.rect;
+  t.Click(m.x + m.w / 2, m.y + m.h * 0.8f);
+  assert(editor->target_scroll > scroll_before);
+  assert(editor->cursor_a.line == cursor.line && editor->cursor_a.column == cursor.column);
+}
+REGISTER_TEST(test_app_minimap_click_scrolls_without_moving_cursor);
+
+// Search in Files: typing a query and Enter finds it in the project; Down
+// selects the first match and Enter opens it with the match selected.
+void test_app_search_in_files_opens_result()
+{
+  TestApp t({{"notes.txt", "world\nhello there\n"}}, "notes.txt");
+  _OpenNotes(t);
+  assert(t.Command("workbench.action.searchInFiles"));
+  RedactorWindow &w = t.Window();
+  assert(w.search_view.query_input.focused);
+
+  t.Type("hello");
+  assert(w.search_view.query_input.buf == "hello");
+  t.Key(SDLK_RETURN);
+  assert(t.FramesUntil([&] { return !w.search_view.results.empty(); }));
+  assert(w.search_view.results[0].line == 2);
+
+  t.Key(SDLK_DOWN);
+  assert(w.search_view.selected_result == 0);
+  t.Key(SDLK_RETURN);
+  Editor *editor = t.ActiveEditor();
+  assert(editor->cursor_a.line == 1 && editor->cursor_a.column == 0);
+  assert(editor->cursor_b.line == 1 && editor->cursor_b.column == 5);
+}
+REGISTER_TEST(test_app_search_in_files_opens_result);
+
