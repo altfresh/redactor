@@ -1,4 +1,5 @@
 #include "PrService.hpp"
+#include "Basics/PosixSpawnShim.hpp"
 #include "PrConfirm.hpp"
 #include "Basics/Fnv64.hpp"
 #include "Basics/Defer.hpp"

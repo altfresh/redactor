@@ -1,4 +1,5 @@
 #include "GitService.hpp"
+#include "Basics/PosixSpawnShim.hpp"
 #include "Services/RemoteClient.hpp"
 #include "cJSON.h"
 #include "Doctor/Doctor.hpp"
