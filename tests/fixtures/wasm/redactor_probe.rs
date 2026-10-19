@@ -14,8 +14,10 @@ extern "C" {
     fn ui_new_column() -> i32;
     fn ui_new_text(ptr: *const u8, len: i32) -> i32;
     fn ui_new_markdown(ptr: *const u8, len: i32) -> i32;
+    fn ui_new_button(id_ptr: *const u8, id_len: i32, label_ptr: *const u8, label_len: i32) -> i32;
     fn ui_add_child(parent: i32, child: i32) -> i32;
     fn ui_set_panel_root(handle: i32) -> i32;
+    fn ui_show_modal(handle: i32, cb_ptr: *const u8, cb_len: i32) -> i32;
 }
 
 #[repr(C)]
@@ -101,4 +103,63 @@ pub extern "C" fn build_panel() {
         ui_add_child(column, md);
         ui_set_panel_root(column);
     }
+}
+
+// The host copies strings into this memory with redactor_alloc. It is a bump
+// allocator that never frees: the probe lives only for a test.
+const HEAP_SIZE: usize = 16384;
+static mut HEAP: [u8; HEAP_SIZE] = [0; HEAP_SIZE];
+static mut HEAP_TOP: usize = 0;
+
+// Returns a pointer to size bytes, or 0 when the heap is full.
+#[no_mangle]
+pub extern "C" fn redactor_alloc(size: i32) -> i32 {
+    unsafe {
+        let top = HEAP_TOP;
+        let size = size as usize;
+        if top + size > HEAP_SIZE {
+            return 0;
+        }
+        HEAP_TOP = top + size;
+        (core::ptr::addr_of_mut!(HEAP) as *mut u8).add(top) as i32
+    }
+}
+
+// Copies len bytes from src into buf at `at`, dropping what doesn't fit. Returns the new end.
+unsafe fn append(buf: &mut [u8; 256], at: usize, src: *const u8, len: i32) -> usize {
+    let n = (len as usize).min(buf.len() - at);
+    core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr().add(at), n);
+    at + n
+}
+
+// Inserts "<panelId>:<eventId>" at the start of line 0.
+#[no_mangle]
+pub extern "C" fn on_panel_event(panel_ptr: *const u8, panel_len: i32, id_ptr: *const u8, id_len: i32) {
+    let buf = scratch();
+    let mut len = unsafe { append(buf, 0, panel_ptr, panel_len) };
+    len = unsafe { append(buf, len, b":".as_ptr(), 1) };
+    len = unsafe { append(buf, len, id_ptr, id_len) };
+    unsafe { editor_insert_text(0, 0, buf.as_ptr(), len as i32) };
+}
+
+// Shows a modal with one "OK" button; its click calls on_modal_result.
+#[no_mangle]
+pub extern "C" fn open_modal() {
+    let callback = b"on_modal_result";
+    unsafe {
+        let column = ui_new_column();
+        let ok = ui_new_button(b"ok".as_ptr(), 2, b"OK".as_ptr(), 2);
+        ui_add_child(column, ok);
+        ui_show_modal(column, callback.as_ptr(), callback.len() as i32);
+    }
+}
+
+// Inserts "<widgetId>|<label>" at the start of line 0.
+#[no_mangle]
+pub extern "C" fn on_modal_result(id_ptr: *const u8, id_len: i32, label_ptr: *const u8, label_len: i32) {
+    let buf = scratch();
+    let mut len = unsafe { append(buf, 0, id_ptr, id_len) };
+    len = unsafe { append(buf, len, b"|".as_ptr(), 1) };
+    len = unsafe { append(buf, len, label_ptr, label_len) };
+    unsafe { editor_insert_text(0, 0, buf.as_ptr(), len as i32) };
 }

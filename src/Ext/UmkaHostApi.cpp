@@ -2547,7 +2547,8 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<int(RedactorWindow *)> get_width,
     std::function<int(RedactorWindow *)> get_height,
     std::function<bool(RedactorWindow *)> is_focused,
-    std::function<void(RedactorWindow *, std::vector<QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_quick_pick)
+    std::function<void(RedactorWindow *, std::vector<QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_quick_pick,
+    std::function<void(RedactorWindow *, DeclarativeWidget, std::string, std::string)> show_wasm_modal)
 {
   g_call.widget_arena.clear();
   g_call.active_window = window;
@@ -2564,6 +2565,7 @@ void SetActiveWindow(RedactorWindow *window,
   g_call.get_window_height_fn = std::move(get_height);
   g_call.is_window_focused_fn = std::move(is_focused);
   g_call.show_quick_pick_fn = std::move(show_quick_pick);
+  g_call.show_wasm_modal_fn = std::move(show_wasm_modal);
 }
 
 void SetActiveRunner(WeakRef<UmkaRunner> runner)
@@ -2608,6 +2610,11 @@ bool SetEditorSelection(BufferCurs a, BufferCurs b) {
 RedactorWindow *GetActiveWindow() { return g_call.active_window; }
 void CloseActiveModal() {
   if (g_call.active_window && g_call.close_modal_fn) g_call.close_modal_fn(g_call.active_window);
+}
+bool ShowWasmModal(const std::string &plugin, const DeclarativeWidget &widget, const std::string &on_result) {
+  if (!g_call.active_window || !g_call.show_wasm_modal_fn) return false;
+  g_call.show_wasm_modal_fn(g_call.active_window, widget, plugin, on_result);
+  return true;
 }
 void RequestOpenFile(const std::string &path) {
   if (g_call.active_window && g_call.open_file_fn) g_call.open_file_fn(g_call.active_window, path);

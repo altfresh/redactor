@@ -17,6 +17,11 @@ extern "C" {
 #include "Basics/FS.hpp"
 #include "Services/CommandRegistry.hpp"
 #include "TextEngine/Buffer.hpp"
+#include "TextEngine/Editor.hpp"
+#include "Ext/ExtensionRegistry.hpp"
+#include "Ext/HighlightScopes.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include "Services/LspService.hpp"
 #include "UI/DeclarativeUi.hpp"
 #include "UI/Theme.hpp"
 #include <cassert>
@@ -5414,3 +5419,121 @@ render = "build_panel"
   fs::remove_all(root);
 }
 REGISTER_TEST(test_wasm_plugin_panel_renders_in_the_sidebar);
+
+// A folder of extensions holding the WASM probe as plugin "probe", with its
+// panel "preview" rendered by build_panel. Returns the folder.
+static std::filesystem::path MakeWasmProbeExtensions(const std::string &dir_name)
+{
+  namespace fs = std::filesystem;
+  fs::path root = fs::temp_directory_path() / dir_name;
+  fs::remove_all(root);
+  fs::create_directories(root / "probe");
+  fs::copy_file(fs::path(__FILE__).parent_path() / "fixtures" / "wasm" / "redactor_probe.wasm",
+                root / "probe" / "redactor_probe.wasm");
+  std::ofstream(root / "probe" / "plugin.toml") << R"(
+[plugin]
+name = "probe"
+version = "1.0.0"
+description = "WASM event and modal probe"
+author = "test"
+main = "redactor_probe.wasm"
+
+[[panels]]
+id = "preview"
+title = "Probe"
+render = "build_panel"
+)";
+  return root;
+}
+
+void test_wasm_export_calls_take_strings()
+{
+  std::string probe = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "wasm" / "redactor_probe.wasm").string();
+  WasmRunner runner;
+  assert(runner.LoadPlugin(probe, "probe"));
+  assert(runner.HasFunction("probe", "on_panel_event"));
+  assert(!runner.HasFunction("probe", "no_such_export"));
+
+  // Without an export or a plugin, the call fails and nothing crashes.
+  assert(!runner.CallWithStrings("probe", "no_such_export", {"a"}));
+  assert(!runner.CallWithStrings("nobody", "on_panel_event", {"a", "b"}));
+}
+REGISTER_TEST(test_wasm_export_calls_take_strings);
+
+void test_wasm_panel_event_reaches_on_panel_event()
+{
+  namespace fs = std::filesystem;
+  fs::path root = MakeWasmProbeExtensions("redactor_wasm_event_test");
+  ExtHost host;
+  host.LoadDirectory(root.string());
+
+  LspService service(std::vector<LspLaunch>{});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(service, hl, res, registry);
+  ed.buffer.Insert({0, 0}, "first\nsecond");
+  host.get_active_editor = [&ed](RedactorWindow *) { return &ed; };
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+
+  // A click reaches on_panel_event as the panel's id and the event id.
+  UmkaHostApi::QueuePanelEvent("probe/preview", "go");
+  host.PumpPanels(fake_win, "probe/preview");
+  assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == "preview:gofirst\nsecond");
+
+  // An input's Enter arrives as "submit:<input id>".
+  UmkaHostApi::QueuePanelEvent("probe/preview", "submit:msg");
+  host.PumpPanels(fake_win, "probe/preview");
+  assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == "preview:submit:msgpreview:gofirst\nsecond");
+
+  host.get_active_editor = nullptr;
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_wasm_panel_event_reaches_on_panel_event);
+
+void test_wasm_modal_result_reaches_callback()
+{
+  namespace fs = std::filesystem;
+  fs::path root = MakeWasmProbeExtensions("redactor_wasm_modal_test");
+  ExtHost host;
+  host.LoadDirectory(root.string());
+
+  LspService service(std::vector<LspLaunch>{});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(service, hl, res, registry);
+  ed.buffer.Insert({0, 0}, "text");
+  host.get_active_editor = [&ed](RedactorWindow *) { return &ed; };
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+
+  // ui_show_modal hands the widget and the callback name to the window.
+  bool shown = false;
+  DeclarativeWidget captured;
+  std::string shown_plugin, shown_callback;
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+    [&](RedactorWindow *, DeclarativeWidget widget, std::string plugin, std::string on_result) {
+      shown = true;
+      captured = std::move(widget);
+      shown_plugin = std::move(plugin);
+      shown_callback = std::move(on_result);
+    });
+  assert(host.wasm_runner.CallFunction("probe", "open_modal"));
+  assert(shown);
+  assert(shown_plugin == "probe");
+  assert(shown_callback == "on_modal_result");
+  assert(captured.children.size() == 1);
+  assert(captured.children[0].kind == WidgetKind::BUTTON);
+  assert(captured.children[0].id == "ok");
+  assert(captured.children[0].text == "OK");
+
+  // The window calls back with the clicked button's id and label.
+  host.DispatchWasmModalResult(fake_win, shown_plugin, shown_callback, "ok", "OK");
+  assert(ed.buffer.GetRange(ed.buffer.GetWholeRange()) == "ok|OKtext");
+
+  host.get_active_editor = nullptr;
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  fs::remove_all(root);
+}
+REGISTER_TEST(test_wasm_modal_result_reaches_callback);

@@ -162,6 +162,16 @@ RedactorApp::RedactorApp(std::span<char*> args)
       w->app->ext_host.DispatchLuaPluginModalResult(w, runner, on_result_fn, id, value);
     };
   };
+  this->ext_host.show_wasm_plugin_modal = [](RedactorWindow *w, DeclarativeWidget widget,
+      std::string plugin, std::string on_result_fn) {
+    if (!w) return;
+    w->plugin_modal.open = true;
+    w->plugin_modal.ui_state.Clear();
+    w->plugin_modal.widget = std::move(widget);
+    w->plugin_modal.dispatch_result = [w, plugin, on_result_fn](const std::string &id, const std::string &value) {
+      w->app->ext_host.DispatchWasmModalResult(w, plugin, on_result_fn, id, value);
+    };
+  };
   this->ext_host.show_plugin_quick_pick = [](RedactorWindow *w, std::vector<UmkaHostApi::QuickPickItem> items,
       std::string placeholder, WeakRef<UmkaRunner> runner, std::string on_result_fn) {
     if (!w) return;
