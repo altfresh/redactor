@@ -16,3 +16,9 @@ compile_commands.json
 vendored
 dist
 .cecli*
+# Local-only files: keep on disk, out of the public repo
+AGENT_PANEL_CHECKLIST.md
+bench_current.json
+.mcp.json
+.claude/
+CLAUDE.md
