@@ -75,6 +75,7 @@ void UiArena::Destroy()
 UiBuilderResult::UiBuilderResult(UiBuilderResult &&other) noexcept
   : root(other.root),
     element_count(other.element_count),
+    res(other.res),
     owned_arena(std::move(other.owned_arena)),
     arena(other.arena == &other.owned_arena ? nullptr : other.arena)
 {
@@ -91,6 +92,7 @@ UiBuilderResult &UiBuilderResult::operator=(UiBuilderResult &&other) noexcept
   if (this != &other) {
     root = other.root;
     element_count = other.element_count;
+    res = other.res;
     owned_arena = std::move(other.owned_arena);
     arena = (other.arena == &other.owned_arena) ? &owned_arena : other.arena;
     other.root = nullptr;
@@ -490,6 +492,22 @@ void UiBuilder::MediaText(std::string_view resource, std::string_view text, Rgba
   MediaText(resource, text, ExactColor{Th(color)});
 }
 
+// Text that breaks into lines at the width layout gives its element (the
+// wrap width is only a first guess; see Layout). Its natural size is the
+// widest line, so a parent that doesn't stretch it still fits the text.
+void UiBuilder::WrapText(std::string_view resource, std::string_view text, Rgba color)
+{
+  BeginRow();
+  UiBuilderElement *element = current;
+  SetDims(DimProp(1), DimAuto());
+  element->resource = GetArena()->strbuf.AddStr(resource);
+  element->text = GetArena()->strbuf.AddStr(text);
+  element->media_type = UiMediaType::WRAP_TEXT;
+  element->color = Th(color);
+  element->wrap_width = wrap_width;
+  End();
+}
+
 void UiBuilder::MediaText(std::string_view resource, std::string_view text, ExactColor color)
 {
   TTF_Font *font = res->GetFont(resource);
@@ -509,6 +527,7 @@ UiBuilderResult UiBuilder::Leak()
   }
 
   result.element_count = GetArena()->element_count;
+  result.res = res;
   if (arena == &owned_arena) {
     result.owned_arena = std::move(owned_arena);
     result.arena = &result.owned_arena;

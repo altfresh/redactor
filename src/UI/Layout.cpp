@@ -5,6 +5,9 @@
 #include "UI/Layout.hpp"
 #include "UI/Builder.hpp"
 #include "UI/Focus.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include <SDL3_ttf/SDL_ttf.h>
+#include <string>
 
 void FitProportionsToSize(FlexDimension *dimensions, UZ count, F32 size)
 {
@@ -141,6 +144,76 @@ void PrintFlexDimension(FlexDimension *dimension)
   printf("Size: %f, MinSize: %f, max_size: %f, Proportion: %f\n", dimension->size, dimension->min_size, dimension->max_size, dimension->proportion);
 }
 
+auto WrapLines(ResourcePack *res, std::string_view font_id, std::string_view text, F32 width)
+    -> std::vector<std::string_view>
+{
+  std::vector<std::string_view> lines;
+  TTF_Font *font = res ? res->GetFont(font_id) : nullptr;
+  bool wrap = font && width > 0;
+
+  size_t para_start = 0;
+  while (true) {
+    size_t para_end = text.find('\n', para_start);
+    if (para_end == std::string_view::npos) para_end = text.size();
+    std::string_view para = text.substr(para_start, para_end - para_start);
+
+    size_t pos = 0;
+    while (true) {
+      std::string_view rest = para.substr(pos);
+      // A break right at the end of the paragraph ends it: no empty line after.
+      if (pos > 0 && rest.empty()) break;
+      size_t fit = rest.size();
+      if (wrap && !rest.empty()) {
+        int measured_w = 0;
+        size_t measured_len = 0;
+        if (TTF_MeasureString(font, rest.data(), rest.size(), (int)width, &measured_w, &measured_len)) {
+          fit = measured_len;
+        }
+      }
+      if (fit >= rest.size()) {
+        lines.push_back(rest);
+        break;
+      }
+      // Break after the last space that fits; with none, cut the word where
+      // the line fills, on a character boundary.
+      size_t space = fit > 0 ? rest.rfind(' ', fit - 1) : std::string_view::npos;
+      if (space != std::string_view::npos && space > 0) {
+        lines.push_back(rest.substr(0, space));
+        pos += space + 1;
+      } else {
+        size_t cut = fit > 0 ? fit : 1;
+        while (cut > 1 && cut < rest.size() && (static_cast<unsigned char>(rest[cut]) & 0xC0) == 0x80) --cut;
+        lines.push_back(rest.substr(0, cut));
+        pos += cut;
+      }
+    }
+
+    if (para_end >= text.size()) break;
+    para_start = para_end + 1;
+  }
+  return lines;
+}
+
+// The width of the widest line of `text`, unbroken.
+static F32 WrapNaturalWidth(ResourcePack *res, std::string_view font_id, std::string_view text)
+{
+  TTF_Font *font = res ? res->GetFont(font_id) : nullptr;
+  if (!font) return 0;
+  F32 widest = 0;
+  size_t para_start = 0;
+  while (true) {
+    size_t para_end = text.find('\n', para_start);
+    if (para_end == std::string_view::npos) para_end = text.size();
+    std::string para(text.substr(para_start, para_end - para_start));
+    int w = 0, h = 0;
+    TTF_GetStringSize(font, para.c_str(), para.size(), &w, &h);
+    widest = Math::Max(widest, (F32)w);
+    if (para_end >= text.size()) break;
+    para_start = para_end + 1;
+  }
+  return widest;
+}
+
 LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *element)
 {
   FlexDimension2d my_dimensions = {};
@@ -165,6 +238,29 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
   }
   if (element->h.type == UiDimension::Type::PROPORTION) {
     my_dimensions.y.proportion = element->h.value;
+  }
+
+  if (element->media_type == UiMediaType::WRAP_TEXT) {
+    LayoutResultObj *obj = _AddResultObj(result);
+    obj->element = element;
+    obj->end = result->count;
+    TTF_Font *font = result->res ? result->res->GetFont(element->resource) : nullptr;
+    F32 line_height = font ? (F32)TTF_GetFontHeight(font) : 0;
+
+    std::vector<std::string_view> lines = WrapLines(result->res, element->resource, element->text, element->wrap_width);
+    obj->wrap_first = result->wrap_lines.size();
+    obj->wrap_count = lines.size();
+    result->wrap_lines.insert(result->wrap_lines.end(), lines.begin(), lines.end());
+
+    // Its width is the widest line, unless its parent stretches it (a
+    // proportional width); its height is the lines it breaks into at the
+    // width it has been given so far.
+    my_dimensions.x.size = WrapNaturalWidth(result->res, element->resource, element->text);
+    my_dimensions.y.size = line_height * (F32)lines.size();
+    my_dimensions.x.content = my_dimensions.x.size;
+    my_dimensions.y.content = my_dimensions.y.size;
+    obj->size = my_dimensions;
+    return obj;
   }
 
   LayoutResultObj *obj = _AddResultObj(result);
@@ -381,14 +477,43 @@ void LayoutClip(LayoutResultObj *obj, Rect clip_rect, bool clipped)
   }
 }
 
+// Each WRAP_TEXT takes the width fitting gave it, for its lines. Returns
+// whether any width changed: then the layout runs again, as the lines (and so
+// the heights above them) depend on it.
+static bool LayoutSettleWrapWidths(LayoutResultObj *obj)
+{
+  bool changed = false;
+  if (obj->element->media_type == UiMediaType::WRAP_TEXT) {
+    F32 width = obj->size.x.size;
+    if (width > 0 && width != obj->element->wrap_width) {
+      obj->element->wrap_width = width;
+      changed = true;
+    }
+  }
+  for (LayoutResultObj *child = obj->child; child; child = child->next) {
+    changed = LayoutSettleWrapWidths(child) || changed;
+  }
+  return changed;
+}
+
 LayoutResult Layout(UiBuilderResult *builder_result, FocusManager *focus, F32 scale)
 {
+  // The fit pass gives the widths, and a width doesn't depend on the lines, so
+  // a second pass is normally the last one.
+  constexpr int MAX_LAYOUT_PASSES = 4;
   LayoutResult result = {};
-  result.results = ArrayBox<LayoutResultObj>::Make(builder_result->element_count);
-  LayoutResultObj *root = LayoutCalcAutoSize(&result, builder_result->root);
-  root->size.x.size = root->size.x.min_size;
-  root->size.y.size = root->size.y.min_size;
-  LayoutFitProportions(root);
+  result.res = builder_result->res;
+  LayoutResultObj *root = nullptr;
+  for (int pass = 0; pass < MAX_LAYOUT_PASSES; pass++) {
+    result.results = ArrayBox<LayoutResultObj>::Make(builder_result->element_count);
+    result.count = 0;
+    result.wrap_lines.clear();
+    root = LayoutCalcAutoSize(&result, builder_result->root);
+    root->size.x.size = root->size.x.min_size;
+    root->size.y.size = root->size.y.min_size;
+    LayoutFitProportions(root);
+    if (!LayoutSettleWrapWidths(root)) break;
+  }
   LayoutPosition(root, focus, {0, 0});
   LayoutScale(root, scale);
   LayoutClip(root, {0, 0, 100000000, 100000000}, false);

@@ -4,7 +4,10 @@
 #include "Basics/Math.hpp"
 #include "UI/Builder.hpp"
 #include "UI/Focus.hpp"
+#include <string_view>
 #include <vector>
+
+struct ResourcePack;
 
 #define LAYOUT_DIMENSION_MAX 1e10f
 #define LAYOUT_DIMENSION_MIN -1e10f
@@ -67,13 +70,24 @@ struct LayoutResultObj
   LayoutResultObj *child;
   LayoutResultObj *next;
   UZ end; // the index after its last descendant's in LayoutResult::results
+  // WRAP_TEXT: its lines, in LayoutResult::wrap_lines from wrap_first.
+  UZ wrap_first = 0;
+  UZ wrap_count = 0;
 };
 
 struct LayoutResult
 {
   ArrayBox<LayoutResultObj> results;
   UZ count;
+  ResourcePack *res = nullptr;
+  std::vector<std::string_view> wrap_lines; // the lines of every WRAP_TEXT, in order
 };
+
+// Breaks `text` into lines no wider than `width` (layout units) in the font
+// `font_id`: at spaces, and a word wider than the line is cut where the line
+// fills. '\n' always breaks. A width of 0 or less doesn't break at all.
+auto WrapLines(ResourcePack *res, std::string_view font_id, std::string_view text, F32 width)
+    -> std::vector<std::string_view>;
 
 auto FitProportionsToSize(FlexDimension *dimensions, UZ count, F32 size) -> void;
 auto FitSizesToMinMax(FlexDimension *dimensions, UZ count) -> void;
