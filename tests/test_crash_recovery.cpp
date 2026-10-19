@@ -233,3 +233,67 @@ void test_crash_recovery_disk_change_detection()
   fs::remove_all(temp_dir);
 }
 REGISTER_TEST(test_crash_recovery_disk_change_detection);
+
+// An external write that keeps size and mtime (same-size rewrite, mtime put
+// back) leaves the stamp equal: the restore must still compare the bytes.
+void test_crash_recovery_same_stamp_rewrite()
+{
+  namespace fs = std::filesystem;
+  fs::path temp_dir = fs::temp_directory_path() / "redactor_crash_same_stamp_test";
+  fs::remove_all(temp_dir);
+  fs::create_directories(temp_dir);
+
+  std::string test_db = (temp_dir / "crash_test.db").string();
+  fs::path file = temp_dir / "same.txt";
+
+  auto write_file = [](const fs::path &p, const std::string &txt) {
+    std::ofstream(p, std::ios::binary | std::ios::trunc) << txt;
+  };
+
+  write_file(file, "original same\n");
+  fs::file_time_type original_mtime = fs::last_write_time(file);
+
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+
+  CrashRecovery cr;
+  assert(cr.InitWithDbPath(test_db));
+
+  {
+    EditorController controller;
+    controller.SetResources(res);
+    controller.SetExtensionRegistry(registry);
+    controller.crash_recovery = &cr;
+
+    controller.OpenPath(lsp, hl, file.string());
+    controller.editors[0]->Insert("dirty edit: ");
+    cr.SaveDirtyBuffers(controller);
+    controller.editors.clear();
+  }
+
+  // Same size, different bytes, mtime restored: the stamp can't tell.
+  write_file(file, "CHANGED  same\n"); // 14 bytes, like "original same\n"
+  fs::last_write_time(file, original_mtime);
+
+  {
+    EditorController controller;
+    controller.SetResources(res);
+    controller.SetExtensionRegistry(registry);
+    controller.crash_recovery = &cr;
+
+    controller.OpenPath(lsp, hl, file.string());
+    assert(controller.editors.size() == 1);
+    auto &ed = controller.editors[0];
+    assert(ed->is_dirty);
+    assert(ed->buffer.GetRange(ed->buffer.GetWholeRange()) == "dirty edit: original same\n");
+    assert(ed->disk_notice == Editor::DiskNotice::CHANGED);
+    assert(ed->SaveWouldOverwrite());
+    controller.editors.clear();
+  }
+
+  cr.Close();
+  fs::remove_all(temp_dir);
+}
+REGISTER_TEST(test_crash_recovery_same_stamp_rewrite);
