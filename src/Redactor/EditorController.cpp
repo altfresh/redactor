@@ -71,7 +71,9 @@ void EditorController::OpenPath(LspService &lsp, HighlightScopes &hl, std::strin
           if (unsaved->has_disk_record) {
             editor->disk.stamp = unsaved->disk_stamp;
             editor->disk.hash = unsaved->disk_hash;
-            editor->disk.racy = false;
+            // The snapshot doesn't say whether its stamp was racy: an equal
+            // stamp proves nothing, so the bytes are compared (see DiskRecord).
+            editor->disk.racy = true;
             editor->CheckDisk();
           }
         }
