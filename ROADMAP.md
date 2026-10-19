@@ -12,14 +12,6 @@ discussion stays with the change.
 
 Theme milestone: **Stability**
 
-- **Agent edits and open tabs stay in sync.** [#1](https://gitlab.com/vrzala.matej/redactor/-/issues/1) Agents write to disk directly. Open
-  tabs that have unsaved changes should be warned, not silently overwritten.
-- **Agent panel can be switched off.** [#2](https://gitlab.com/vrzala.matej/redactor/-/issues/2) An `agent_enabled` setting turns the panel
-  on or off at runtime, so people who don't use it are not affected by its code.
-- **Pinned agent adapter.** [#3](https://gitlab.com/vrzala.matej/redactor/-/issues/3) The Claude Code adapter is pinned to a known version,
-  so a breaking upstream release can't break the panel without a deliberate update.
-- **Real-agent contract test.** [#4](https://gitlab.com/vrzala.matej/redactor/-/issues/4) An opt-in test runs against a real agent to catch
-  protocol drift. It is not run by default.
 - **Tests for the UI.** [#5](https://gitlab.com/vrzala.matej/redactor/-/issues/5) The agent panel and editing paths have fewer tests than
   the core. Coverage is growing; the gaps are listed in the issues.
 - **Build coverage on every platform.** [#6](https://gitlab.com/vrzala.matej/redactor/-/issues/6) Linux is built on each change. macOS and
