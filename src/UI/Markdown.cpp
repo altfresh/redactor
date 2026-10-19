@@ -465,11 +465,15 @@ struct MdFlow
   {
     auto &segs = this->line.segments;
     if (segs.size() > this->keep && segs.back().style == style && segs.back().link == link) {
+      // Merged, the segment is measured whole: the parts' widths don't add up
+      // to the width of the joined text (spaces and kerning), and the next
+      // piece must start where the text really ends.
       segs.back().text += text;
+      this->x = segs.back().x + this->measure(style, segs.back().text);
     } else {
       segs.push_back({std::string(text), style, link, this->x});
+      this->x += w;
     }
-    this->x += w;
     this->has_text = true;
   }
 

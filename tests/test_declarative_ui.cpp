@@ -440,3 +440,55 @@ void test_nested_text_takes_the_width_left_to_it()
   }
 }
 REGISTER_TEST(test_nested_text_takes_the_width_left_to_it);
+
+// A markdown table lays out in the width it's given: every cell fits the
+// column it is in, and the table is no wider than the width.
+void test_markdown_table_fits_the_width_it_is_given()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  for (const char *id : {"font.ui", "font.ui.bold", "font.ui.italic", "font.ui.code",
+                         "font.ui.h1", "font.ui.h2", "font.ui.h3"}) {
+    loader.AddFont(id, "assets/uifont.ttf", 20);
+  }
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  const std::string source =
+    "| name | value |\n"
+    "|---|---|\n"
+    "| alpha | 1 |\n"
+    "| a much longer cell with several words in it | 22 |\n";
+
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 300.0f, 400.0f);
+  ui.BeginColumn();
+  ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+  ui.Markdown(source, 0xDDDDDDFF);
+  ui.End();
+  ui.End();
+  UiBuilderResult built = ui.Leak();
+  LayoutResult layout = Layout(&built, &focus, 1.0f);
+
+  bool found = false;
+  for (UZ i = 0; i < layout.count; i++) {
+    LayoutResultObj *obj = &layout.results[i];
+    if (obj->element->media_type != UiMediaType::MARKDOWN) continue;
+    found = true;
+    assert(std::abs(obj->size.x.size - 300.0f) < 0.5f);
+    assert(obj->wrap_count >= 4); // the header, its rule, and the two rows
+    for (UZ line = 0; line < obj->wrap_count; line++) {
+      const MdLine &md = layout.md_lines[obj->wrap_first + line];
+      for (const MdSegment &seg : md.segments) {
+        TTF_Font *font = res.GetFont(MdFontId(seg.style));
+        assert(font != nullptr);
+        std::string copy(seg.text);
+        int w = 0, h = 0;
+        TTF_GetStringSize(font, copy.c_str(), copy.size(), &w, &h);
+        assert(seg.x + (F32)w <= 300.0f + 0.5f);
+      }
+    }
+  }
+  assert(found);
+}
+REGISTER_TEST(test_markdown_table_fits_the_width_it_is_given);

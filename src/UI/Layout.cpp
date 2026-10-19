@@ -220,19 +220,24 @@ static F32 WrapNaturalWidth(ResourcePack *res, std::string_view font_id, std::st
   return widest;
 }
 
-// The width of `text` in the font for a markdown run style.
-// Measured in the layout fonts: layout units are the UI's base units, whatever
-// phase the window draws in (see RedactorWindow::Frame).
-static F32 MarkdownTextWidth(ResourcePack *res, U8 style, std::string_view text)
+// How wide `text` is in layout units. Layout units are the UI's base units,
+// measured in the layout fonts; the text is drawn in the render fonts, which
+// can be wider, so the larger of the two is taken (as MarkdownView::Measure
+// does) so that neighbouring segments don't overlap.
+static F32 MarkdownTextWidth(ResourcePack *res, U8 style, std::string_view text, F32 scale)
 {
   if (!res) return 0;
-  std::optional<ScopedFontPhase> layout_phase;
-  if (res) layout_phase.emplace(*res, FontPhase::LAYOUT);
-  TTF_Font *font = res->GetFont(MdFontId(style));
-  if (!font) return 0;
-  int w = 0;
-  TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
-  return (F32)w;
+  auto width_in = [res, style, text](FontPhase phase) -> F32 {
+    ScopedFontPhase font_phase(*res, phase);
+    TTF_Font *font = res->GetFont(MdFontId(style));
+    if (!font) return 0;
+    int w = 0;
+    TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
+    return (F32)w;
+  };
+  F32 layout_width = width_in(FontPhase::LAYOUT);
+  if (scale <= 0) return layout_width;
+  return Math::Max(layout_width, width_in(FontPhase::RENDER) / scale);
 }
 
 // How tall each kind of markdown line is in the fonts it is drawn in.
@@ -289,8 +294,8 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
 
     // Laid out at the width it has been given so far (see LayoutSettleWrapWidths).
     F32 width = element->wrap_width > 0 ? element->wrap_width : LAYOUT_DIMENSION_MAX;
-    MdMeasure measure = [res = result->res](U8 style, std::string_view text) {
-      return MarkdownTextWidth(res, style, text);
+    MdMeasure measure = [res = result->res, scale = result->scale](U8 style, std::string_view text) {
+      return MarkdownTextWidth(res, style, text, scale);
     };
     std::vector<MdLine> lines;
     if (doc) lines = MdLayoutDoc(*doc, width, measure);
@@ -301,7 +306,7 @@ LayoutResultObj *LayoutCalcAutoSize(LayoutResult *result, UiBuilderElement *elem
     for (const MdLine &line : lines) {
       F32 indent = line.indent + line.quote * 12.0f;
       for (const MdSegment &seg : line.segments) {
-        widest = Math::Max(widest, indent + seg.x + MarkdownTextWidth(result->res, seg.style, seg.text));
+        widest = Math::Max(widest, indent + seg.x + MarkdownTextWidth(result->res, seg.style, seg.text, result->scale));
       }
     }
     obj->wrap_first = result->md_lines.size();
@@ -585,6 +590,7 @@ LayoutResult Layout(UiBuilderResult *builder_result, FocusManager *focus, F32 sc
   constexpr int MAX_LAYOUT_PASSES = 4;
   LayoutResult result = {};
   result.res = builder_result->res;
+  result.scale = scale;
   result.markdown_docs = &builder_result->markdown_docs;
   LayoutResultObj *root = nullptr;
   for (int pass = 0; pass < MAX_LAYOUT_PASSES; pass++) {

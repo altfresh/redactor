@@ -81,6 +81,7 @@ struct LayoutResult
   ArrayBox<LayoutResultObj> results;
   UZ count;
   ResourcePack *res = nullptr;
+  F32 scale = 1; // the window's scale: the drawn text is that much wider than the layout's
   std::vector<std::string_view> wrap_lines; // the lines of every WRAP_TEXT, in order
   // MARKDOWN: the lines of every one, in order, with each line's top and
   // height (layout units, from its element's top).
