@@ -145,10 +145,24 @@ The full zlib text is at https://www.zlib.net/zlib_license.html. Binary releases
 must include this notice. Each package's LICENSE.txt is in
 /usr/share/licenses/<package>/ on Fedora.
 
-Fedora's license tags for these packages also list bundled code under MIT,
-Apache-2.0, HPND, Unlicense and public domain (SDL3_image). Those notices are
-not in the installed LICENSE.txt files, so they need checking against the
-upstream source before a binary release.
+Code bundled inside SDL3 (compiled into the library, from the upstream 3.4.8 source):
+
+- Khronos `khrplatform.h` (MIT): Copyright (c) 2008-2018 The Khronos Group Inc. Under src/video/khronos/KHR/ and include/SDL3/.
+- `src/video/stb_image.h` (MIT): Copyright (c) 2017 Sean Barrett.
+- `src/video/x11/edid.h` and `edid-parse.c` (MIT): Copyright 2007 Red Hat, Inc.
+- `src/events/imKStoUCS.c` and `.h` (X11-style MIT): Copyright (C) 2003-2006, 2008 Jamey Sharp, Josh Triplett; Copyright (c) 2009 Red Hat, Inc.; Copyright 1990-1992, 1999, 2000, 2004, 2009, 2010 Oracle and/or its affiliates. The full text is in the file header.
+- `src/hidapi/` (SDL's copy of HIDAPI, Copyright (c) 2010 Alan Ott, Signal 11 Software): offered under three licenses (GPL-3.0, BSD, or the original HIDAPI license). Its license files are in src/hidapi/. Which one SDL uses needs checking before a binary release.
+- One file's Apache-2.0 notice is listed by Fedora's license tag but not yet identified. Find it in the upstream source before a binary release.
+
+Code bundled inside SDL3_image (compiled in, from the upstream 3.4.0 source):
+
+- `src/nanosvg.h` and `src/nanosvgrast.h` (zlib-style permissive): Copyright (c) 2013-14 Mikko Mononen.
+- `src/qoi.h` (MIT): Copyright (c) 2021 Dominic Szablewski.
+- `src/stb_image.h` (MIT or Unlicense, at the user's choice): Sean Barrett and contributors.
+- `src/tiny_jpeg.h` (public domain): dedication in the file header.
+- `src/IMG_gif.c` (HPND-Pbmplus and zlib): Copyright (C) 1997-2026 Sam Lantinga, with the HPND-Pbmplus notice in the file.
+
+Binary releases must include these notices. The full text of each license is in the source file headers, in the source tree, and in the installed LICENSE.txt files.
 
 ### SQLite
 
