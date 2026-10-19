@@ -2,6 +2,14 @@ plugins {
     id 'com.android.application'
 }
 
+// redactor.toml is a single file, and AGP needs asset source directories.
+// Copy it into a generated directory that the build lists instead.
+def redactorAssetsDir = layout.buildDirectory.dir('generated/redactor-assets')
+tasks.register('copyRedactorToml', Copy) {
+    from '../../redactor.toml'
+    into redactorAssetsDir
+}
+
 android {
     namespace 'org.redactor'
     compileSdk 34
@@ -42,7 +50,7 @@ android {
 
     sourceSets {
         main {
-            assets.srcDirs = ['../../assets', '../../extensions', '../../redactor.toml']
+            assets.srcDirs = ['../../assets', '../../extensions', redactorAssetsDir]
             java.srcDirs = ['src/main/java', '../../vendored/SDL/android-project/app/src/main/java']
         }
     }
@@ -54,4 +62,8 @@ android {
 }
 
 dependencies {
+}
+
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('Assets') }.configureEach {
+    dependsOn 'copyRedactorToml'
 }
