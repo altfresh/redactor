@@ -16,6 +16,7 @@
 #include "LuaRunner.hpp"
 #include "LuaHostApi.hpp"
 #include "UmkaHostApi.hpp"
+#include "QuickJsRunner.hpp"
 
 struct UmkaRunner;
 struct LuaRunner;
@@ -82,6 +83,9 @@ struct ExtHost
 {
   std::vector<Ext> extensions;
   std::unordered_map<std::string, std::function<bool()>> script_bindings;
+  // The live QuickJS runner of each JavaScript plugin, by plugin name. Kept
+  // here so the runner outlives the load call; a reload replaces it.
+  std::unordered_map<std::string, RefCnt<QuickJsRunner>> js_runners;
   WasmRunner wasm_runner;
   // What github.um reaches (see GithubHost.hpp); the app fills in its hooks.
   GithubHost github;
@@ -220,6 +224,10 @@ struct ExtHost
   void PumpPanels(RedactorWindow *window, const std::string &shown);
   void RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner);
   void RegisterPanels(const PluginManifest &manifest, const RefCnt<LuaRunner> &runner);
+  // Loads a plugin whose main script is JavaScript at `script_path`, keeps its runner in
+  // js_runners and binds its commands to their entry functions. On failure (logged) the
+  // previous runner and bindings are left as they were.
+  bool LoadJsPlugin(const PluginManifest &manifest, const std::string &script_path);
 
   bool IsPluginEnabled(const std::string &plugin_name) const;
 
