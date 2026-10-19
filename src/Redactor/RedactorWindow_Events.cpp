@@ -656,6 +656,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
             this->ai_edit.input.buf, this->ai_edit.original_code, fn, lang);
           return SDL_APP_CONTINUE;
         }
+        // Nothing to send yet (empty, or a request already running): the
+        // Enter stays in the prompt instead of reaching the editor behind it.
+        return SDL_APP_CONTINUE;
       }
     }
     if (this->ai_edit.input.focused) {

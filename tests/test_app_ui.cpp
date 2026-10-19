@@ -462,6 +462,24 @@ void test_app_ui_ai_edit_prompt()
 }
 REGISTER_TEST(test_app_ui_ai_edit_prompt);
 
+// Enter in the AI edit prompt with nothing typed stays in the prompt: it must
+// not fall through to the editor behind it.
+void test_app_ui_ai_edit_empty_enter_stays_in_prompt()
+{
+  TestApp t({{"notes.txt", "some text\n"}}, "notes.txt");
+  Editor *editor = _Open(t);
+  RedactorWindow &w = t.Window();
+
+  assert(t.Command("editor.action.aiEdit"));
+  t.Frames(2);
+  assert(w.ai_edit.open && w.ai_edit.input.buf.empty());
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(w.ai_edit.open && !w.ai_edit.is_generating);
+  assert(TestApp::Text(*editor) == "some text\n");
+}
+REGISTER_TEST(test_app_ui_ai_edit_empty_enter_stays_in_prompt);
+
 // Show Hover Information shows the diagnostic on the cursor's line, a second
 // press closes it, and moving the cursor closes it too.
 void test_app_ui_hover_popup_diagnostic()
