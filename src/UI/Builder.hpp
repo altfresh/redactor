@@ -37,7 +37,8 @@ enum class UiMediaType
 {
   NONE,
   TEXT,
-  IMAGE
+  IMAGE,
+  WRAP_TEXT, // text broken into lines at the width its element gets (see WrapText)
 };
 
 struct UiBuilderElement
@@ -71,6 +72,7 @@ struct UiBuilderElement
 
   UiMediaType media_type;
   F32 media_size;
+  F32 wrap_width = 0; // WRAP_TEXT: the width its lines are broken to, updated by layout
   std::string_view id;
   std::string_view resource;
   std::string_view text;
@@ -113,6 +115,7 @@ struct UiBuilderResult
 {
   UiBuilderElement *root = nullptr;
   UZ element_count = 0;
+  ResourcePack *res = nullptr; // the fonts WRAP_TEXT is laid out in
   UiArena owned_arena;
   UiArena *arena = nullptr;
 
@@ -211,6 +214,8 @@ struct UiBuilder
   auto MediaImage(std::string_view resource, F32 size, Rgba color = 0xFFFFFFFF) -> void;
   auto MediaImage(std::string_view resource, F32 size, ExactColor color) -> void;
   auto MediaText(std::string_view resource, std::string_view text, Rgba color) -> void;
+  // Text broken into lines at the width the element is given (see Layout).
+  auto WrapText(std::string_view resource, std::string_view text, Rgba color) -> void;
   auto MediaText(std::string_view resource, std::string_view text, ExactColor color) -> void;
 
   auto Leak() -> UiBuilderResult;

@@ -147,7 +147,7 @@ void RedactorWindow::ShowFind(bool replace)
 }
 
 
-static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
+static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj, const std::vector<std::string_view> &wrap_lines)
 {
   Rect rect = obj->rect;
 
@@ -188,6 +188,15 @@ static void AddCommandFromLayoutResult(GfxBuilder *gfx, LayoutResultObj *obj)
   case UiMediaType::TEXT:
     gfx->AddText(obj->element->resource, obj->element->text, obj->element->color, obj->rect);
     break;
+  case UiMediaType::WRAP_TEXT: {
+    // The rect is the lines' stack: each line takes an equal share of it.
+    F32 line_height = obj->wrap_count > 0 ? rect.h / (F32)obj->wrap_count : 0;
+    for (UZ i = 0; i < obj->wrap_count; i++) {
+      Rect line = {rect.x, rect.y + line_height * (F32)i, rect.w, line_height};
+      gfx->AddText(obj->element->resource, wrap_lines[obj->wrap_first + i], obj->element->color, line);
+    }
+    break;
+  }
   }
 
   if (obj->clipped) {
@@ -526,7 +535,7 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
       }
     }
 
-    AddCommandFromLayoutResult(&gfx, obj);
+    AddCommandFromLayoutResult(&gfx, obj, layout_result.wrap_lines);
 
     if (obj->element->id.starts_with("leaf_")) {
       uint64_t leaf_id = 0;

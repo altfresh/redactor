@@ -1,6 +1,7 @@
 #include "test_common.hpp"
 #include "UI/PixelScale.hpp"
 #include "UI/DeclarativeUi.hpp"
+#include "UI/Layout.hpp"
 #include "Gfx/ResourcePack.hpp"
 #include "Ext/LuaRunner.hpp"
 #include "Ext/LuaHostApi.hpp"
@@ -280,3 +281,64 @@ void test_lua_ui_markdown_constructor()
   LuaHostApi::SetActiveRunner({});
 }
 REGISTER_TEST(test_lua_ui_markdown_constructor);
+
+// Wrapped text takes the width its column gives it: its lines fit that width,
+// keep every word in order, and stack to the height of all of them.
+static size_t WrapLinesAt(ResLoader &loader, F32 root_width, const std::string &text, std::vector<std::string> *out)
+{
+  ResourcePack &res = loader.pack;
+  FocusManager focus = FocusManager::Create();
+  UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, root_width, 400.0f);
+  // Proportional, as a panel's column is: it takes the room it's given.
+  ui.BeginColumn();
+  ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+  ui.WrapText("font.ui", text, 0xDDDDDDFF);
+  ui.End();
+  ui.End();
+  UiBuilderResult built = ui.Leak();
+  LayoutResult layout = Layout(&built, &focus, 1.0f);
+
+  size_t lines = 0;
+  for (UZ i = 0; i < layout.count; i++) {
+    LayoutResultObj *obj = &layout.results[i];
+    if (obj->element->media_type != UiMediaType::WRAP_TEXT) continue;
+
+    TTF_Font *font = res.GetFont("font.ui");
+    assert(font != nullptr);
+    assert(std::abs(obj->size.x.size - root_width) < 0.5f);
+    assert(obj->wrap_count > 0);
+    assert(std::abs(obj->size.y.size - (F32)TTF_GetFontHeight(font) * (F32)obj->wrap_count) < 0.5f);
+
+    std::string joined;
+    for (UZ line = 0; line < obj->wrap_count; line++) {
+      std::string_view piece = layout.wrap_lines[obj->wrap_first + line];
+      std::string copy(piece);
+      int w = 0, h = 0;
+      TTF_GetStringSize(font, copy.c_str(), copy.size(), &w, &h);
+      assert((F32)w <= root_width);
+      if (line > 0) joined += ' ';
+      joined += copy;
+      if (out) out->push_back(copy);
+    }
+    assert(joined == text);
+    lines = obj->wrap_count;
+  }
+  assert(lines > 0);
+  return lines;
+}
+
+void test_wrap_text_breaks_to_the_width_it_is_given()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  loader.AddFont("font.ui", "assets/uifont.ttf", 20);
+  loader.Load(nullptr);
+
+  const std::string text = "one two three four five six seven eight nine ten eleven twelve";
+  size_t narrow = WrapLinesAt(loader, 200.0f, text, nullptr);
+  size_t wide = WrapLinesAt(loader, 600.0f, text, nullptr);
+  assert(narrow > 1);
+  assert(wide < narrow);
+  assert(WrapLinesAt(loader, 200.0f, "", nullptr) == 1);
+}
+REGISTER_TEST(test_wrap_text_breaks_to_the_width_it_is_given);
