@@ -373,3 +373,70 @@ void test_wrap_text_breaks_to_the_width_it_is_given()
   assert(WrapLinesAt(loader, 200.0f, "", nullptr) == 1);
 }
 REGISTER_TEST(test_wrap_text_breaks_to_the_width_it_is_given);
+
+// Nested text takes the width its containers leave it: next to a fixed
+// sibling in a row, and below a row, a column and a stretched child.
+void test_nested_text_takes_the_width_left_to_it()
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  for (const char *id : {"font.ui", "font.ui.bold", "font.ui.italic", "font.ui.code",
+                         "font.ui.h1", "font.ui.h2", "font.ui.h3"}) {
+    loader.AddFont(id, "assets/uifont.ttf", 20);
+  }
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  const std::string text = "one two three four five six seven eight nine ten eleven twelve";
+
+  // A row of a fixed 100 px gap and a stretched column holding wrapped text.
+  // The text takes what's left of the 300 px root.
+  {
+    FocusManager focus = FocusManager::Create();
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 300.0f, 400.0f);
+    ui.InsertGap(100.0f, 10.0f);
+    ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.WrapText("font.ui", text, 0xDDDDDDFF);
+    ui.End();
+    ui.End();
+    UiBuilderResult built = ui.Leak();
+    LayoutResult layout = Layout(&built, &focus, 1.0f);
+    bool found = false;
+    for (UZ i = 0; i < layout.count; i++) {
+      LayoutResultObj *obj = &layout.results[i];
+      if (obj->element->media_type != UiMediaType::WRAP_TEXT) continue;
+      assert(std::abs(obj->size.x.size - 200.0f) < 0.5f);
+      assert(obj->wrap_count > 1);
+      found = true;
+    }
+    assert(found);
+  }
+
+  // Three levels down: a row, a stretched column, then markdown. The markdown
+  // gets the 300 px root less the 100 px gap beside it.
+  {
+    FocusManager focus = FocusManager::Create();
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 300.0f, 400.0f);
+    ui.BeginRow();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.InsertGap(100.0f, 10.0f);
+    ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.Markdown("A **bold** paragraph that wraps across the rest of the row.", 0xDDDDDDFF);
+    ui.End();
+    ui.End();
+    ui.End();
+    UiBuilderResult built = ui.Leak();
+    LayoutResult layout = Layout(&built, &focus, 1.0f);
+    bool found = false;
+    for (UZ i = 0; i < layout.count; i++) {
+      LayoutResultObj *obj = &layout.results[i];
+      if (obj->element->media_type != UiMediaType::MARKDOWN) continue;
+      assert(std::abs(obj->size.x.size - 200.0f) < 0.5f);
+      found = true;
+    }
+    assert(found);
+  }
+}
+REGISTER_TEST(test_nested_text_takes_the_width_left_to_it);
