@@ -5216,8 +5216,31 @@ void test_sqlite_extension_full_workflow()
 }
 REGISTER_TEST(test_sqlite_extension_full_workflow);
 
+void test_wasm_probe_plugin_edits_the_editor()
+{
+  std::string probe = (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "wasm" / "redactor_probe.wasm").string();
+  WasmRunner runner;
+  assert(runner.LoadPlugin(probe, "probe"));
+  assert(!runner.LoadPlugin("/no/such/plugin.wasm", "missing"));
 
+  Buffer buf;
+  buf.Insert({0, 0}, "first\nsecond\nthird");
+  TestEditorFixture fx{&buf, {0, 0}, {0, 0}};
+  SetActiveTestEditor(fx);
 
+  // editor_get_line_count, then editor_insert_text at the start of line 0.
+  assert(runner.CallFunction("probe", "insert_line_count"));
+  assert(buf.GetRange(buf.GetWholeRange()) == "3first\nsecond\nthird");
 
+  // editor_get_line(1), then inserted at the start of line 0.
+  assert(runner.CallFunction("probe", "copy_line_one_to_top"));
+  assert(buf.GetRange(buf.GetWholeRange()) == "second3first\nsecond\nthird");
 
+  // A notification and a WASI write run without an editor.
+  assert(runner.CallFunction("probe", "notify_hello"));
+  assert(runner.CallFunction("probe", "say_hello"));
+  assert(!runner.CallFunction("probe", "no_such_export"));
 
+  UmkaHostApi::SetActiveEditor(nullptr, {}, {}, {});
+}
+REGISTER_TEST(test_wasm_probe_plugin_edits_the_editor);
