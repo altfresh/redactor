@@ -1620,6 +1620,127 @@ void test_lua_plugin_hot_reload()
   std::filesystem::remove_all(root);
 }
 
+static void WriteJsPlugin(const std::filesystem::path &dir, const std::string &name,
+    const std::string &toml_extra, const std::string &script)
+{
+  std::filesystem::create_directories(dir);
+  {
+    std::ofstream toml(dir / "plugin.toml");
+    toml << "[plugin]\n"
+            "name = \"" << name << "\"\n"
+            "version = \"1.0.0\"\n"
+            "main = \"main.js\"\n" << toml_extra << "\n"
+            "[[commands]]\n"
+            "id = \"" << name << ".mark\"\n"
+            "title = \"Mark\"\n"
+            "entry = \"setMarker\"\n";
+  }
+  std::ofstream js(dir / "main.js");
+  js << script;
+}
+
+void test_js_plugin_end_to_end_from_disk()
+{
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_js_e2e";
+  std::filesystem::remove_all(root);
+
+  WriteJsPlugin(root / "my-js-plugin", "my-js-plugin", "", R"(
+    function setMarker() { globalThis.marker = "set"; }
+  )");
+
+  ExtHost host;
+  CommandRegistry registry;
+  host.LoadDirectoryWithRegistry(root.string(), &registry);
+
+  assert(host.js_runners.count("my-js-plugin") == 1);
+  assert(host.js_runners["my-js-plugin"]->GetGlobalString("marker").empty());
+  assert(host.ExecuteCommand("my-js-plugin.mark"));
+  assert(host.js_runners["my-js-plugin"]->GetGlobalString("marker") == "set");
+
+  std::filesystem::remove_all(root);
+}
+
+void test_js_plugin_syntax_error_binds_nothing()
+{
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_js_syntax";
+  std::filesystem::remove_all(root);
+
+  WriteJsPlugin(root / "bad-js", "bad-js", "", "function setMarker( {\n");
+
+  ExtHost host;
+  host.LoadDirectory(root.string());
+
+  assert(host.js_runners.count("bad-js") == 0);
+  assert(host.script_bindings.count("bad-js.mark") == 0);
+  assert(host.extensions.size() == 1); // listed, but with nothing bound
+
+  std::filesystem::remove_all(root);
+}
+
+void test_js_plugin_disabled_command_is_ignored()
+{
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_js_disabled";
+  std::filesystem::remove_all(root);
+
+  WriteJsPlugin(root / "off-js", "off-js", "enabled = false\n", R"(
+    function setMarker() { globalThis.marker = "ran"; }
+  )");
+
+  ExtHost host;
+  host.LoadDirectory(root.string());
+
+  assert(host.js_runners.count("off-js") == 1);
+  assert(!host.ExecuteCommand("off-js.mark"));
+  assert(host.js_runners["off-js"]->GetGlobalString("marker").empty());
+
+  std::filesystem::remove_all(root);
+}
+
+void test_js_plugin_hot_reload()
+{
+  std::filesystem::path root = std::filesystem::temp_directory_path() / "redactor_test_js_reload";
+  std::filesystem::remove_all(root);
+
+  std::filesystem::path dir = root / "reload-js";
+  WriteJsPlugin(dir, "reload-js", "", R"(
+    function setMarker() { globalThis.marker = "v1"; }
+  )");
+  std::filesystem::path script_path = dir / "main.js";
+
+  ExtHost host;
+  host.LoadDirectory(root.string());
+  assert(host.ExecuteCommand("reload-js.mark"));
+  assert(host.js_runners["reload-js"]->GetGlobalString("marker") == "v1");
+
+  // Update script on disk
+  {
+    std::ofstream script(script_path);
+    script << R"(
+      function setMarker() { globalThis.marker = "v2_reloaded"; }
+    )";
+  }
+  std::filesystem::last_write_time(script_path,
+    std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
+
+  host.PollForChanges();
+  assert(host.ExecuteCommand("reload-js.mark"));
+  assert(host.js_runners["reload-js"]->GetGlobalString("marker") == "v2_reloaded");
+
+  // A reload that does not compile keeps the working runner and its binding
+  {
+    std::ofstream script(script_path);
+    script << "function setMarker( {\n";
+  }
+  std::filesystem::last_write_time(script_path,
+    std::filesystem::file_time_type::clock::now() + std::chrono::seconds(4));
+
+  host.PollForChanges();
+  assert(host.ExecuteCommand("reload-js.mark"));
+  assert(host.js_runners["reload-js"]->GetGlobalString("marker") == "v2_reloaded");
+
+  std::filesystem::remove_all(root);
+}
+
 REGISTER_TEST(test_lua_runner_compiles_and_runs_real_code);
 REGISTER_TEST(test_lua_runner_reports_syntax_and_missing_entry);
 REGISTER_TEST(test_lua_sandbox_hides_the_system);
@@ -1630,6 +1751,10 @@ REGISTER_TEST(test_quickjs_host_api_degrades_and_checks_arguments);
 REGISTER_TEST(test_lua_ui_module_widgets_and_zoom);
 REGISTER_TEST(test_lua_plugin_end_to_end_from_disk);
 REGISTER_TEST(test_lua_plugin_hot_reload);
+REGISTER_TEST(test_js_plugin_end_to_end_from_disk);
+REGISTER_TEST(test_js_plugin_syntax_error_binds_nothing);
+REGISTER_TEST(test_js_plugin_disabled_command_is_ignored);
+REGISTER_TEST(test_js_plugin_hot_reload);
 REGISTER_TEST(test_umka_runner_compiles_and_runs_real_code);
 REGISTER_TEST(test_umka_runner_reports_compile_errors);
 REGISTER_TEST(test_umka_runner_reports_missing_entry);

@@ -380,6 +380,16 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
       }
     }
 
+    // Wire JavaScript scripts
+    if (manifest->main_script.size() >= 3 &&
+        manifest->main_script.substr(manifest->main_script.size() - 3) == ".js") {
+      script_path = entry.path + "/" + manifest->main_script;
+      if (auto mod = FS::GetFileModTime(script_path)) {
+        script_mod_time = *mod;
+      }
+      LoadJsPlugin(*manifest, script_path);
+    }
+
     Ext ext{
       .name = manifest->name,
       .path = entry.path,
@@ -389,6 +399,38 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
     };
     extensions.push_back(std::move(ext));
   }
+}
+
+bool ExtHost::LoadJsPlugin(const PluginManifest &manifest, const std::string &script_path)
+{
+  auto script_content = FS::ReadRawFileString(script_path);
+  if (!script_content) return false;
+
+  auto runner = RefCnt<QuickJsRunner>::Make();
+  runner->plugin_name = manifest.name;
+  runner->permissions = manifest.permissions;
+  if (!runner->Init(manifest.name) || !runner->LoadScript(manifest.main_script, *script_content)) {
+    Doctor::LogError("Failed to load JavaScript plugin '%s': %s",
+        manifest.name.c_str(), runner->last_error.c_str());
+    return false;
+  }
+
+  js_runners[manifest.name] = runner;
+  for (const auto &item : manifest.configuration) {
+    UmkaHostApi::SetManifestConfigDefault(manifest.name, item.name, item.default_value);
+    UmkaHostApi::SetManifestConfigType(manifest.name, item.name, item.type);
+  }
+  for (const auto &cmd : manifest.commands) {
+    std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
+    std::string pname = manifest.name;
+    this->script_bindings[cmd.id] = [runner, entry_fn, pname]() {
+      bool ok = runner->CallEntry(entry_fn);
+      if (!ok) Doctor::LogError("JavaScript plugin '%s' entry '%s' failed: %s",
+          pname.c_str(), entry_fn.c_str(), runner->last_error.c_str());
+      return ok;
+    };
+  }
+  return true;
 }
 
 bool ExtHost::IsPluginEnabled(const std::string &plugin_name) const
@@ -645,6 +687,11 @@ void ExtHost::PollForChanges()
           }
         }
       }
+
+      if (ext.manifest.main_script.size() >= 3 &&
+          ext.manifest.main_script.substr(ext.manifest.main_script.size() - 3) == ".js") {
+        LoadJsPlugin(ext.manifest, script_path);
+      }
     }
   }
 }
@@ -793,6 +840,7 @@ void ExtHost::Destroy()
   wasm_runner.Destroy();
   extensions.clear();
   script_bindings.clear();
+  js_runners.clear();
 }
 
 void ExtHost::DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
