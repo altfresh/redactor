@@ -412,7 +412,10 @@ auto TerminalUI::Event(SDL_Event &event) -> bool
       }
       return true;
     } else {
-      scroll_offset -= event.wheel.y * 3;
+      // Positive is a scroll up (away from the user), which goes back into the
+      // history; a flipped (natural scrolling) wheel reports it negated.
+      float wy = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
+      scroll_offset += (I64)(wy * 3);
       if (scroll_offset < 0) scroll_offset = 0;
       if (scroll_offset > (I64)m_vt.scrollback.size()) scroll_offset = m_vt.scrollback.size();
       return true;

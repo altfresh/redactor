@@ -721,3 +721,1042 @@ void test_terminal_split_view_logic()
   assert(!mgr.split_terminal);
 }
 REGISTER_TEST(test_terminal_split_view_logic);
+
+// VT byte-stream tests below feed escape sequences straight into a VtWindow
+// and check the cell grid, cursor and the replies it queues.
+namespace {
+
+void _FeedVt(VtWindow &vt, std::string_view bytes)
+{
+  vt.Write({(U8*)bytes.data(), bytes.size()});
+}
+
+// The text of one screen row, trailing blanks dropped.
+std::string _VtRow(const VtWindow &vt, int y)
+{
+  std::string row;
+  for (int x = 0; x < vt.screen_size.x; x++) {
+    Rune r = vt.screen[x + y * vt.screen_size.x].rune;
+    row += r && r < 128 ? (char)r : (r ? '?' : ' ');
+  }
+  while (!row.empty() && row.back() == ' ') row.pop_back();
+  return row;
+}
+
+std::string _Reply(VtWindow &vt)
+{
+  auto reply = vt.Flush();
+  return std::string(reply.begin(), reply.end());
+}
+
+} // namespace
+
+void test_vt_erase_display()
+{
+  // ED 0 (cursor to end), ED 1 (start to cursor), ED 2 (whole screen)
+  auto fill = [](VtWindow &vt) {
+    _FeedVt(vt, "AAAAAAAAAA\r\nBBBBBBBBBB\r\nCCCCCCCCCC\r\nDDDDDDDDDD");
+    _FeedVt(vt, "\x1b[2;4H"); // y=1, x=3
+  };
+  {
+    VtWindow vt(10, 4);
+    fill(vt);
+    _FeedVt(vt, "\x1b[J");
+    assert(_VtRow(vt, 0) == "AAAAAAAAAA");
+    assert(_VtRow(vt, 1) == "BBB");
+    assert(_VtRow(vt, 2).empty() && _VtRow(vt, 3).empty());
+  }
+  {
+    VtWindow vt(10, 4);
+    fill(vt);
+    _FeedVt(vt, "\x1b[1J");
+    assert(_VtRow(vt, 0).empty());
+    assert(_VtRow(vt, 1) == "    BBBBBB"); // the cursor cell is erased too
+    assert(_VtRow(vt, 2) == "CCCCCCCCCC");
+    assert(_VtRow(vt, 3) == "DDDDDDDDDD");
+  }
+  {
+    VtWindow vt(10, 4);
+    fill(vt);
+    _FeedVt(vt, "\x1b[2J");
+    for (int y = 0; y < 4; y++) assert(_VtRow(vt, y).empty());
+    assert(vt.scrollback.empty());
+  }
+}
+REGISTER_TEST(test_vt_erase_display);
+
+void test_vt_erase_line_and_chars()
+{
+  VtWindow vt(10, 3);
+  _FeedVt(vt, "\x1b[1;1HABCDEFGHIJ");
+
+  // EL 1: start of line through the cursor
+  _FeedVt(vt, "\x1b[1;5H\x1b[1K"); // x=4
+  assert(_VtRow(vt, 0) == "     FGHIJ");
+
+  // EL 0: cursor to end of line
+  _FeedVt(vt, "\x1b[1;1HABCDEFGHIJ\x1b[1;3H\x1b[K"); // x=2
+  assert(_VtRow(vt, 0) == "AB");
+
+  // EL 2: whole line; the cursor stays put
+  _FeedVt(vt, "XYZ\x1b[2K");
+  assert(_VtRow(vt, 0).empty());
+  assert(vt.cursor.x == 5 && vt.cursor.y == 0);
+
+  // ECH (CSI n X) blanks n cells from the cursor without moving it
+  _FeedVt(vt, "\x1b[2;1H0123456789\x1b[2;3H\x1b[3X");
+  assert(_VtRow(vt, 1) == "01   56789");
+  assert(vt.cursor.x == 2 && vt.cursor.y == 1);
+
+  // A default count is one cell
+  _FeedVt(vt, "\x1b[2;1H\x1b[X");
+  assert(_VtRow(vt, 1) == " 1   56789");
+
+  // A count past the right edge stops at the edge
+  _FeedVt(vt, "\x1b[2;9H\x1b[5X");
+  assert(_VtRow(vt, 1) == " 1   567");
+  assert(vt.cursor.x == 8 && vt.cursor.y == 1);
+}
+REGISTER_TEST(test_vt_erase_line_and_chars);
+
+void test_vt_cursor_movement_clamps()
+{
+  VtWindow vt(10, 5);
+  _FeedVt(vt, "\x1b[3;5H");
+  assert(vt.cursor.x == 4 && vt.cursor.y == 2);
+
+  _FeedVt(vt, "\x1b[2A"); // up 2
+  assert(vt.cursor.y == 0);
+  _FeedVt(vt, "\x1b[9A"); // past the top stops at the top
+  assert(vt.cursor.y == 0);
+
+  _FeedVt(vt, "\x1b[B"); // down, default 1
+  assert(vt.cursor.y == 1);
+  _FeedVt(vt, "\x1b[99B");
+  assert(vt.cursor.y == 4);
+
+  _FeedVt(vt, "\x1b[3C"); // right 3
+  assert(vt.cursor.x == 7);
+  _FeedVt(vt, "\x1b[99C");
+  assert(vt.cursor.x == 9);
+
+  _FeedVt(vt, "\x1b[D"); // left, default 1
+  assert(vt.cursor.x == 8);
+  _FeedVt(vt, "\x1b[99D");
+  assert(vt.cursor.x == 0);
+}
+REGISTER_TEST(test_vt_cursor_movement_clamps);
+
+void test_vt_scroll_region_index_and_newline()
+{
+  VtWindow vt(10, 5);
+  _FeedVt(vt, "AAAAAAAAAA\r\nBBBBBBBBBB\r\nCCCCCCCCCC\r\nDDDDDDDDDD\r\nEEEEEEEEEE");
+  _FeedVt(vt, "\x1b[2;4r"); // rows 2..4 scroll; the cursor goes home
+  assert(vt.scroll_top == 1 && vt.scroll_bottom == 3);
+  assert(vt.cursor.x == 0 && vt.cursor.y == 0);
+
+  // LF on the bottom margin scrolls only the region
+  _FeedVt(vt, "\x1b[4;1H\n");
+  assert(_VtRow(vt, 0) == "AAAAAAAAAA");
+  assert(_VtRow(vt, 1) == "CCCCCCCCCC");
+  assert(_VtRow(vt, 2) == "DDDDDDDDDD");
+  assert(_VtRow(vt, 3).empty());
+  assert(_VtRow(vt, 4) == "EEEEEEEEEE");
+  assert(vt.cursor.y == 3);
+  // A region that doesn't cover the screen leaves nothing in scrollback
+  assert(vt.scrollback.empty());
+
+  // ESC M (RI) on the top margin scrolls the region down
+  _FeedVt(vt, "\x1b[2;1H\x1bM");
+  assert(_VtRow(vt, 0) == "AAAAAAAAAA");
+  assert(_VtRow(vt, 1).empty());
+  assert(_VtRow(vt, 2) == "CCCCCCCCCC");
+  assert(_VtRow(vt, 3) == "DDDDDDDDDD");
+  assert(_VtRow(vt, 4) == "EEEEEEEEEE");
+  assert(vt.cursor.y == 1);
+
+  // ESC M away from the margin only moves the cursor up
+  _FeedVt(vt, "\x1b[4;1H\x1bM");
+  assert(vt.cursor.y == 2);
+  assert(_VtRow(vt, 2) == "CCCCCCCCCC");
+}
+REGISTER_TEST(test_vt_scroll_region_index_and_newline);
+
+void test_vt_index_next_line_and_scrollback()
+{
+  VtWindow vt(4, 3);
+  _FeedVt(vt, "AAAA\r\nBBBB\r\nCCCC");
+  assert(vt.cursor.y == 2);
+
+  // IND on the bottom row of a full screen scrolls it into scrollback
+  _FeedVt(vt, "\x1b" "D");
+  assert(vt.scrollback.size() == 1);
+  assert(vt.scrollback[0][0].rune == 'A');
+  assert(_VtRow(vt, 0) == "BBBB");
+  assert(_VtRow(vt, 1) == "CCCC");
+  assert(_VtRow(vt, 2).empty());
+  assert(vt.cursor.y == 2);
+
+  // NEL: column 0 of the next line, scrolling again at the bottom
+  _FeedVt(vt, "\x1b[3;3H\x1b" "E");
+  assert(vt.cursor.x == 0 && vt.cursor.y == 2);
+  assert(vt.scrollback.size() == 2);
+  assert(vt.scrollback[1][0].rune == 'B');
+  assert(_VtRow(vt, 0) == "CCCC");
+
+  // IND in the middle of the screen moves down without scrolling
+  _FeedVt(vt, "\x1b[1;1H\x1b" "D");
+  assert(vt.cursor.y == 1);
+  assert(vt.scrollback.size() == 2);
+}
+REGISTER_TEST(test_vt_index_next_line_and_scrollback);
+
+void test_vt_scrollback_limit_and_scroll_up_down()
+{
+  VtWindow vt(4, 4);
+  _FeedVt(vt, "AAAA\r\nBBBB\r\nCCCC\r\nDDDD");
+  // SU pushes full-screen rows into scrollback; SD does not
+  _FeedVt(vt, "\x1b[2S");
+  assert(vt.scrollback.size() == 2);
+  assert(_VtRow(vt, 0) == "CCCC");
+  assert(_VtRow(vt, 1) == "DDDD");
+  assert(_VtRow(vt, 2).empty());
+
+  _FeedVt(vt, "\x1b[1T");
+  assert(vt.scrollback.size() == 2);
+  assert(_VtRow(vt, 0).empty());
+  assert(_VtRow(vt, 1) == "CCCC");
+  assert(_VtRow(vt, 2) == "DDDD");
+
+  // Past 5000 rows the oldest are dropped
+  for (int i = 0; i < 5010; i++) {
+    _FeedVt(vt, "L" + std::to_string(i) + "\r\n");
+  }
+  assert(vt.scrollback.size() == 5000);
+}
+REGISTER_TEST(test_vt_scrollback_limit_and_scroll_up_down);
+
+void test_vt_alt_screen_round_trip()
+{
+  VtWindow vt(6, 3);
+  _FeedVt(vt, "MAIN");
+  assert(vt.cursor.x == 4);
+
+  _FeedVt(vt, "\x1b[?1049h");
+  assert(vt.alt_screen_active);
+  assert(vt.cursor.x == 0 && vt.cursor.y == 0);
+  assert(_VtRow(vt, 0).empty());
+  _FeedVt(vt, "ALT");
+  // Setting it again while on the alt screen keeps the alt content
+  _FeedVt(vt, "\x1b[?47h");
+  assert(_VtRow(vt, 0) == "ALT");
+
+  // Output past the bottom on the alt screen doesn't reach scrollback
+  _FeedVt(vt, "\r\n1\r\n2\r\n3\r\n4");
+  assert(vt.scrollback.empty());
+
+  // Leaving puts the main screen and its cursor back
+  _FeedVt(vt, "\x1b[?47l");
+  assert(!vt.alt_screen_active);
+  assert(_VtRow(vt, 0) == "MAIN");
+  assert(vt.cursor.x == 4 && vt.cursor.y == 0);
+  // Leaving again is a no-op
+  _FeedVt(vt, "\x1b[?1049l");
+  assert(_VtRow(vt, 0) == "MAIN");
+}
+REGISTER_TEST(test_vt_alt_screen_round_trip);
+
+void test_vt_sgr_colors_and_reset()
+{
+  VtWindow vt(10, 2);
+  _FeedVt(vt, "\x1b[31mR\x1b[92mG\x1b[44mB\x1b[0mN");
+  assert(vt.screen[0].rune == 'R' && vt.screen[0].fg.kind == TermColor::Kind::RED && !vt.screen[0].fg.is_bright);
+  assert(vt.screen[1].rune == 'G' && vt.screen[1].fg.kind == TermColor::Kind::GREEN && vt.screen[1].fg.is_bright);
+  assert(vt.screen[2].rune == 'B' && vt.screen[2].bg.kind == TermColor::Kind::BLUE && vt.screen[2].bg.is_background);
+  // SGR 0 clears both colors
+  assert(vt.screen[3].rune == 'N' && vt.screen[3].fg.kind == TermColor::Kind::TEXT);
+  assert(vt.screen[3].bg.kind == TermColor::Kind::TEXT);
+
+  // 39 and 49 reset one side only
+  _FeedVt(vt, "\x1b[33;42mX\x1b[39mY\x1b[49mZ");
+  assert(vt.screen[4].fg.kind == TermColor::Kind::YELLOW && vt.screen[4].bg.kind == TermColor::Kind::GREEN);
+  assert(vt.screen[5].fg.kind == TermColor::Kind::TEXT && vt.screen[5].bg.kind == TermColor::Kind::GREEN);
+  assert(vt.screen[6].fg.kind == TermColor::Kind::TEXT && vt.screen[6].bg.kind == TermColor::Kind::TEXT);
+
+  // Reverse video swaps the two colors
+  _FeedVt(vt, "\x1b[0m\x1b[38;2;1;2;3m\x1b[48;2;9;8;7m\x1b[7mV");
+  assert(vt.screen[7].fg.kind == TermColor::Kind::RGB && vt.screen[7].fg.rgb == 0x090807FF);
+  assert(vt.screen[7].bg.kind == TermColor::Kind::RGB && vt.screen[7].bg.rgb == 0x010203FF);
+
+  // A bright 256-color index, and a truecolor background
+  _FeedVt(vt, "\x1b[0m\x1b[38;5;9mW\x1b[48;2;255;0;16mU");
+  assert(vt.screen[8].fg.kind == TermColor::Kind::RED && vt.screen[8].fg.is_bright);
+  assert(vt.screen[9].bg.kind == TermColor::Kind::RGB && vt.screen[9].bg.rgb == 0xFF0010FF);
+}
+REGISTER_TEST(test_vt_sgr_colors_and_reset);
+
+void test_vt_resize_keeps_content_and_clamps()
+{
+  VtWindow vt(4, 3);
+  _FeedVt(vt, "ABCD\r\nEFGH\r\nIJKL");
+  assert(vt.cursor.x == 3 && vt.cursor.y == 2 && vt.wrap_next);
+
+  // Growing keeps the top-left, the cursor, and a full-screen scroll region
+  vt.Resize(6, 4);
+  assert(_VtRow(vt, 0) == "ABCD");
+  assert(_VtRow(vt, 1) == "EFGH");
+  assert(_VtRow(vt, 2) == "IJKL");
+  assert(vt.scroll_top == 0 && vt.scroll_bottom == 3);
+  assert(vt.cursor.x == 3 && vt.cursor.y == 2);
+  assert(!vt.wrap_next);
+
+  // Shrinking truncates and pulls the cursor back inside
+  vt.Resize(2, 2);
+  assert(_VtRow(vt, 0) == "AB");
+  assert(_VtRow(vt, 1) == "EF");
+  assert(vt.cursor.x == 1 && vt.cursor.y == 1);
+  assert(vt.scroll_bottom == 1);
+
+  // A margin that isn't the full screen keeps its place
+  VtWindow part(4, 5);
+  _FeedVt(part, "\x1b[2;4r");
+  part.Resize(4, 6);
+  assert(part.scroll_top == 1 && part.scroll_bottom == 3);
+}
+REGISTER_TEST(test_vt_resize_keeps_content_and_clamps);
+
+void test_vt_origin_mode_and_cursor_style()
+{
+  VtWindow vt(10, 6);
+  _FeedVt(vt, "\x1b[3;5r"); // margins rows 3..5, i.e. indices 2..4
+  _FeedVt(vt, "\x1b[?6h");  // origin mode: home is the top margin
+  assert(vt.origin_mode);
+  assert(vt.cursor.x == 0 && vt.cursor.y == 2);
+
+  // Rows are relative to the margin, and clamp to its bottom
+  _FeedVt(vt, "\x1b[1;1H");
+  assert(vt.cursor.y == 2);
+  _FeedVt(vt, "\x1b[9;1H");
+  assert(vt.cursor.y == 4);
+  _FeedVt(vt, "\x1b[2;3H");
+  assert(vt.cursor.x == 2 && vt.cursor.y == 3);
+
+  _FeedVt(vt, "\x1b[?6l");
+  assert(!vt.origin_mode);
+  assert(vt.cursor.x == 0 && vt.cursor.y == 0);
+  _FeedVt(vt, "\x1b[2;3H");
+  assert(vt.cursor.x == 2 && vt.cursor.y == 1);
+
+  // DECSCUSR: a space intermediate, then the style number
+  _FeedVt(vt, "\x1b[5 q");
+  assert(vt.cursor_style == VtWindow::CursorStyle::Bar);
+  _FeedVt(vt, "\x1b[4 q");
+  assert(vt.cursor_style == VtWindow::CursorStyle::Underline);
+  _FeedVt(vt, "\x1b[0 q");
+  assert(vt.cursor_style == VtWindow::CursorStyle::Block);
+  // Without the space it is not DECSCUSR
+  _FeedVt(vt, "\x1b[5 q");
+  _FeedVt(vt, "\x1b[5q");
+  assert(vt.cursor_style == VtWindow::CursorStyle::Bar);
+}
+REGISTER_TEST(test_vt_origin_mode_and_cursor_style);
+
+void test_vt_private_modes_toggle_flags()
+{
+  VtWindow vt(10, 4);
+  assert(vt.show_cursor && vt.auto_wrap && !vt.bracketed_paste && !vt.mouse_reporting);
+
+  _FeedVt(vt, "\x1b[?25l");
+  assert(!vt.show_cursor);
+  _FeedVt(vt, "\x1b[?25h");
+  assert(vt.show_cursor);
+
+  _FeedVt(vt, "\x1b[?2004h");
+  assert(vt.bracketed_paste);
+  _FeedVt(vt, "\x1b[?2004l");
+  assert(!vt.bracketed_paste);
+
+  _FeedVt(vt, "\x1b[?1002h\x1b[?1006h");
+  assert(vt.mouse_reporting && vt.mouse_sgr);
+  _FeedVt(vt, "\x1b[?1002l\x1b[?1006l");
+  assert(!vt.mouse_reporting && !vt.mouse_sgr);
+  _FeedVt(vt, "\x1b[?1000h");
+  assert(vt.mouse_reporting);
+  _FeedVt(vt, "\x1b[?1000l");
+  assert(!vt.mouse_reporting);
+
+  // Several modes in one sequence
+  _FeedVt(vt, "\x1b[?25;2004h");
+  assert(vt.show_cursor && vt.bracketed_paste);
+
+  _FeedVt(vt, "\x1b[?7l");
+  assert(!vt.auto_wrap);
+  _FeedVt(vt, "\x1b[?7h");
+  assert(vt.auto_wrap);
+
+  // ESC = and ESC > switch the keypad mode
+  _FeedVt(vt, "\x1b=");
+  assert(vt.alt_keypad_mode);
+  _FeedVt(vt, "\x1b>");
+  assert(!vt.alt_keypad_mode);
+}
+REGISTER_TEST(test_vt_private_modes_toggle_flags);
+
+void test_vt_wide_rune_wraps_at_edge()
+{
+  VtWindow vt(5, 2);
+  _FeedVt(vt, "ABCD");
+  assert(vt.cursor.x == 4 && vt.cursor.y == 0);
+
+  // A double-width rune that doesn't fit in the last column wraps first,
+  // and leaves a blank behind
+  _FeedVt(vt, "\xE4\xB8\xAD");
+  assert(vt.screen[4].rune == ' ');
+  assert(vt.screen[5].rune == 0x4E2D);
+  assert(vt.screen[6].rune == 0);
+  assert(vt.cursor.x == 2 && vt.cursor.y == 1);
+
+  // Zero-width characters take no cell (U+0301 combining acute)
+  _FeedVt(vt, "\xCC\x81");
+  assert(vt.cursor.x == 2 && vt.cursor.y == 1);
+}
+REGISTER_TEST(test_vt_wide_rune_wraps_at_edge);
+
+void test_vt_utf8_split_across_writes()
+{
+  VtWindow vt(10, 2);
+  // Two-byte 'é' arriving one byte at a time
+  _FeedVt(vt, "\xC3");
+  assert(vt.cursor.x == 0);
+  _FeedVt(vt, "\xA9");
+  assert(vt.screen[0].rune == 0xE9);
+  assert(vt.cursor.x == 1);
+
+  // Three-byte '中' split over two writes
+  _FeedVt(vt, "\xE4\xB8");
+  _FeedVt(vt, "\xAD");
+  assert(vt.screen[1].rune == 0x4E2D);
+  assert(vt.cursor.x == 3);
+
+  // A lead byte followed by a non-continuation byte is dropped; the byte
+  // after it is printed
+  _FeedVt(vt, "\xC3" "Q");
+  assert(vt.screen[3].rune == 'Q');
+  assert(vt.cursor.x == 4);
+}
+REGISTER_TEST(test_vt_utf8_split_across_writes);
+
+void test_vt_tabs_backspace_and_controls()
+{
+  VtWindow vt(10, 2);
+  _FeedVt(vt, "A\tB");
+  assert(vt.screen[8].rune == 'B');
+  assert(vt.cursor.x == 9);
+
+  // A tab with no stop left goes to the last column
+  _FeedVt(vt, "\t");
+  assert(vt.cursor.x == 9);
+
+  // Backspace stops at column 0 and never erases
+  _FeedVt(vt, "\r\b\bX");
+  assert(vt.screen[0].rune == 'X');
+  assert(vt.cursor.x == 1);
+
+  // An unknown escape is dropped, and the text after it is printed
+  _FeedVt(vt, "\r\n\x1bZok");
+  assert(_VtRow(vt, 1) == "ok");
+  // So is an unknown CSI final byte
+  _FeedVt(vt, "\x1b[2;1H\x1b[5zX");
+  assert(_VtRow(vt, 1) == "Xk");
+  assert(vt.cursor.x == 1 && vt.cursor.y == 1);
+}
+REGISTER_TEST(test_vt_tabs_backspace_and_controls);
+
+void test_vt_insert_delete_chars_at_edge()
+{
+  VtWindow vt(6, 1);
+  _FeedVt(vt, "ABCDEF");
+  _FeedVt(vt, "\x1b[1;2H\x1b[9P"); // DCH past the edge blanks the rest
+  assert(_VtRow(vt, 0) == "A");
+
+  VtWindow ich(6, 1);
+  _FeedVt(ich, "ABCDEF\x1b[1;2H\x1b[2@");
+  // E and F fall off the right edge
+  assert(_VtRow(ich, 0) == "A  BCD");
+  assert(ich.screen[5].rune == 'D');
+}
+REGISTER_TEST(test_vt_insert_delete_chars_at_edge);
+
+void test_vt_insert_delete_lines_bounds()
+{
+  VtWindow vt(4, 5);
+  _FeedVt(vt, "AAAA\r\nBBBB\r\nCCCC\r\nDDDD\r\nEEEE");
+
+  // DL pulls the rows below up
+  _FeedVt(vt, "\x1b[2;1H\x1b[2M");
+  assert(_VtRow(vt, 0) == "AAAA");
+  assert(_VtRow(vt, 1) == "DDDD");
+  assert(_VtRow(vt, 2) == "EEEE");
+  assert(_VtRow(vt, 3).empty() && _VtRow(vt, 4).empty());
+
+  // A count past the bottom is clamped to the rows there are
+  _FeedVt(vt, "\x1b[2;1H\x1b[99M");
+  assert(_VtRow(vt, 0) == "AAAA");
+  assert(_VtRow(vt, 1).empty() && _VtRow(vt, 4).empty());
+
+  // IL inserts blank rows at the cursor and drops the bottom ones
+  VtWindow il(4, 5);
+  _FeedVt(il, "AAAA\r\nBBBB\r\nCCCC\r\nDDDD\r\nEEEE");
+  _FeedVt(il, "\x1b[2;1H\x1b[1L");
+  assert(_VtRow(il, 0) == "AAAA");
+  assert(_VtRow(il, 1).empty());
+  assert(_VtRow(il, 2) == "BBBB");
+  assert(_VtRow(il, 4) == "DDDD");
+
+  // Outside the margins IL and DL do nothing
+  VtWindow out(4, 5);
+  _FeedVt(out, "AAAA\r\nBBBB\r\nCCCC\r\nDDDD\r\nEEEE");
+  _FeedVt(out, "\x1b[2;4r\x1b[1;1H\x1b[1L\x1b[1M");
+  assert(_VtRow(out, 0) == "AAAA");
+  assert(_VtRow(out, 1) == "BBBB");
+  assert(_VtRow(out, 4) == "EEEE");
+}
+REGISTER_TEST(test_vt_insert_delete_lines_bounds);
+
+void test_vt_status_reports_and_title()
+{
+  VtWindow vt(30, 10);
+  _FeedVt(vt, "\x1b[5n");
+  assert(_Reply(vt) == "\x1b[0n");
+
+  _FeedVt(vt, "\x1b[18t");
+  assert(_Reply(vt) == "\x1b[8;10;30t");
+
+  _FeedVt(vt, "\x1b[14t");
+  assert(_Reply(vt) == "\x1b[4;160;240t");
+
+  _FeedVt(vt, "\x1b[11t");
+  assert(_Reply(vt) == "\x1b[1t");
+
+  // An unknown status report gets no reply
+  _FeedVt(vt, "\x1b[7n");
+  assert(_Reply(vt).empty());
+
+  // Secondary DA
+  _FeedVt(vt, "\x1b[>c");
+  assert(_Reply(vt) == "\x1b[>41;0;0c");
+
+  // OSC 2 with ST sets the title; a title with ';' keeps everything after the first
+  _FeedVt(vt, "\x1b]2;hello\x1b\\");
+  assert(vt.title == "hello");
+  _FeedVt(vt, "\x1b]0;a;b\x07");
+  assert(vt.title == "a;b");
+  _FeedVt(vt, "\x1b]4;ignored\x07");
+  assert(vt.title == "a;b");
+
+  // CSI 21 t reports the title back as an OSC
+  _FeedVt(vt, "\x1b[21t");
+  assert(_Reply(vt) == "\x1b]la;b\x1b\\");
+  assert(vt.Flush().empty());
+}
+REGISTER_TEST(test_vt_status_reports_and_title);
+
+void test_vt_save_restore_and_full_reset()
+{
+  VtWindow vt(10, 4);
+  _FeedVt(vt, "\x1b[2;4H");
+  _FeedVt(vt, "\x1b" "7"); // DECSC
+  _FeedVt(vt, "\x1b[4;9H");
+  _FeedVt(vt, "\x1b" "8"); // DECRC
+  assert(vt.cursor.x == 3 && vt.cursor.y == 1);
+
+  // ESC c (RIS): screen, cursor, modes and colors back to the start
+  _FeedVt(vt, "\x1b[?7l\x1b[?6h\x1b[31mHELLO");
+  _FeedVt(vt, "\x1b" "c");
+  assert(_VtRow(vt, 0).empty());
+  assert(vt.cursor.x == 0 && vt.cursor.y == 0);
+  assert(vt.auto_wrap && !vt.origin_mode);
+  _FeedVt(vt, "x");
+  assert(vt.screen[0].rune == 'x' && vt.screen[0].fg.kind == TermColor::Kind::TEXT);
+}
+REGISTER_TEST(test_vt_save_restore_and_full_reset);
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+// TerminalUI tests. The terminal runs a script in /bin/sh (never the user's
+// shell). Output reaches the screen through the pty like it does in the app.
+// Input is checked by a script that dumps the bytes it reads as hex.
+namespace {
+
+TermColorscheme _UiScheme()
+{
+  TermColorscheme scheme{};
+  scheme.background = 0x101010FF;
+  scheme.default_text = 0xEEEEEEFF;
+  return scheme;
+}
+
+// A terminal running `script`, laid out in a viewport and focused.
+Box<TerminalUI> _Ui(ResourcePack &res, const std::string &script = "sleep 100")
+{
+  auto term = Box<TerminalUI>::Make(std::vector<std::string>{"/bin/sh", "-c", script}, _UiScheme(), std::string());
+  term->SetViewport({0, 0, 800, 500}, res);
+  term->is_focused = true;
+  return term;
+}
+
+// Draws one frame into `buf`.
+void _Draw(TerminalUI &term, ResourcePack &res, GfxBuffer &buf)
+{
+  GfxBuilder gfx = GfxBuilder::Begin(&buf);
+  term.Draw(res, gfx);
+}
+
+// Draws frames until `done` holds: the shell's output arrives asynchronously.
+template <typename Done>
+bool _DrawUntil(TerminalUI &term, ResourcePack &res, Done done, int frames = 3000)
+{
+  for (int i = 0; i < frames; i++) {
+    GfxBuffer buf;
+    _Draw(term, res, buf);
+    if (done()) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  return done();
+}
+
+std::string _ScreenText(const VtWindow &vt)
+{
+  std::string text;
+  for (int y = 0; y < vt.screen_size.y; y++) text += _VtRow(vt, y) + "\n";
+  return text;
+}
+
+// Bytes as `od -An -tx1` prints them.
+std::string _Hex(std::string_view bytes)
+{
+  std::string out;
+  for (unsigned char c : bytes) {
+    char b[4];
+    snprintf(b, sizeof(b), "%02x ", c);
+    out += b;
+  }
+  if (!out.empty()) out.pop_back();
+  return out;
+}
+
+// Script that reads `count` bytes of input and prints them as hex on one line.
+std::string _DumpInput(int count)
+{
+  return "stty raw -echo; echo READY; head -c " + std::to_string(count) +
+         " | od -An -tx1 | tr -d '\\n'; sleep 100";
+}
+
+// Rectangles drawn in `color`, in drawing order.
+std::vector<Rect> _RectsIn(const GfxBuffer &buf, Rgba color)
+{
+  std::vector<Rect> rects;
+  for (const auto &cmd : buf.commands) {
+    if (cmd.type == GfxCmd::Type::RECT && cmd.color == color) rects.push_back(cmd.rect);
+  }
+  return rects;
+}
+
+// The text drawn in `buf`, one string per text command.
+std::vector<std::string> _DrawnText(const GfxBuffer &buf)
+{
+  std::vector<std::string> texts;
+  for (const auto &cmd : buf.commands) {
+    if (cmd.type == GfxCmd::Type::TEXT) texts.push_back(std::string(cmd.text));
+  }
+  return texts;
+}
+
+bool _Has(const std::vector<std::string> &texts, const std::string &text)
+{
+  return std::find(texts.begin(), texts.end(), text) != texts.end();
+}
+
+SDL_Event _Key(SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE)
+{
+  SDL_Event e{};
+  e.type = SDL_EVENT_KEY_DOWN;
+  e.key.key = key;
+  e.key.mod = mod;
+  e.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
+  e.key.down = true;
+  return e;
+}
+
+SDL_Event _Click(SDL_EventType type, float x, float y, Uint8 button = SDL_BUTTON_LEFT)
+{
+  SDL_Event e{};
+  e.type = type;
+  e.button.button = button;
+  e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+  e.button.clicks = 1;
+  e.button.x = x;
+  e.button.y = y;
+  return e;
+}
+
+SDL_Event _Motion(float x, float y)
+{
+  SDL_Event e{};
+  e.type = SDL_EVENT_MOUSE_MOTION;
+  e.motion.x = x;
+  e.motion.y = y;
+  return e;
+}
+
+SDL_Event _Wheel(float x, float y, float wheel_y)
+{
+  SDL_Event e{};
+  e.type = SDL_EVENT_MOUSE_WHEEL;
+  e.wheel.mouse_x = x;
+  e.wheel.mouse_y = y;
+  e.wheel.y = wheel_y;
+  return e;
+}
+
+// Window point at the middle of cell (col, row) of the viewport.
+Vector2f _CellPoint(TerminalUI &term, int col, int row)
+{
+  return {term.m_viewport.x + (col + 0.5f) * term.m_chr_dims.x,
+          term.m_viewport.y + (row + 0.5f) * term.m_chr_dims.y};
+}
+
+// Event() takes its event by reference, and the helpers above return by value.
+bool _Send(TerminalUI &term, SDL_Event event)
+{
+  return term.Event(event);
+}
+
+} // namespace
+
+void test_terminal_ui_selection_text()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("one two\r\nthree four\r\nfive");
+  I64 cols = term->m_vt.screen_size.x;
+
+  // A selection within one row, given either way round
+  term->sel_start = {4, 0};
+  term->sel_end = {6, 0};
+  assert(term->GetSelectedText() == "two");
+  term->sel_start = {6, 0};
+  term->sel_end = {4, 0};
+  assert(term->GetSelectedText() == "two");
+
+  // Across rows: the rest of the first row, a newline, then the start of the next
+  term->sel_start = {2, 1};
+  term->sel_end = {4, 0};
+  std::string text = term->GetSelectedText();
+  assert(text.substr(0, 3) == "two");
+  assert(text.find('\n') == (size_t)(cols - 4));
+  assert(text.substr(text.find('\n') + 1) == "thr");
+
+  // Nothing selected is an empty string
+  term->sel_end = term->sel_start;
+  assert(term->GetSelectedText().empty());
+
+  // Rows scrolled off the top come from the scrollback (negative rows)
+  std::string lines;
+  for (int i = 0; i < 60; i++) lines += "line" + std::string(i < 10 ? "0" : "") + std::to_string(i) + "\r\n";
+  term->OnRemoteOutput(lines);
+  I64 scrollback = (I64)term->m_vt.scrollback.size();
+  assert(scrollback > 0);
+  term->sel_start = {0, (int)-scrollback};
+  term->sel_end = {2, (int)-scrollback};
+  assert(term->GetSelectedText() == "one"); // the oldest row is the first line written
+}
+REGISTER_TEST(test_terminal_ui_selection_text);
+
+void test_terminal_ui_draw_selection_and_cursor()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("hello");
+  F32 cw = term->m_chr_dims.x;
+  F32 ch = term->m_chr_dims.y;
+  Rgba fg = _UiScheme().default_text;
+
+  // Block cursor: one rectangle the size of the cell after the text
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  auto cursor = _RectsIn(buf, fg);
+  assert(cursor.size() == 1);
+  assert(cursor[0].x == term->m_viewport.x + 5 * cw && cursor[0].w == cw && cursor[0].h == ch);
+
+  // Bar and underline cursors are thin strips at the same cell
+  term->OnRemoteOutput("\x1b[5 q");
+  buf = {};
+  _Draw(*term, res, buf);
+  cursor = _RectsIn(buf, fg);
+  assert(cursor.size() == 1 && cursor[0].w == 3.0f && cursor[0].h == ch);
+  term->OnRemoteOutput("\x1b[3 q");
+  buf = {};
+  _Draw(*term, res, buf);
+  cursor = _RectsIn(buf, fg);
+  assert(cursor.size() == 1 && cursor[0].h == 2.0f && cursor[0].y == term->m_viewport.y + ch - 2.0f);
+
+  // A hidden cursor is outlined while the terminal is focused, and not drawn otherwise
+  term->OnRemoteOutput("\x1b[?25l");
+  buf = {};
+  _Draw(*term, res, buf);
+  assert(_RectsIn(buf, fg).size() == 4);
+  term->is_focused = false;
+  buf = {};
+  _Draw(*term, res, buf);
+  assert(_RectsIn(buf, fg).empty());
+
+  // A selection is drawn over its cells, in the foreground color; the text becomes background
+  term->OnRemoteOutput("\x1b[?25h");
+  term->sel_start = {0, 0};
+  term->sel_end = {2, 0};
+  buf = {};
+  _Draw(*term, res, buf);
+  auto selected = _RectsIn(buf, fg);
+  assert(selected.size() == 3 + 1); // three selected cells, and the block cursor after them
+  assert(selected[0].x == term->m_viewport.x && selected[2].x == term->m_viewport.x + 2 * cw);
+}
+REGISTER_TEST(test_terminal_ui_draw_selection_and_cursor);
+
+void test_terminal_ui_search_bar_and_matches()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  term->OnRemoteOutput("alpha beta\r\nBETA gamma\r\nbeta");
+  F32 cw = term->m_chr_dims.x;
+
+  term->search_open = true;
+  term->search_query = "beta";
+  term->UpdateSearchMatches();
+  assert(term->search_matches.size() == 3);
+  assert(term->search_selected_match == 0);
+  assert(term->search_matches[0].col_start == 6 && term->search_matches[0].logical_y == 0);
+
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  assert(_Has(_DrawnText(buf), "Find: beta (1/3)"));
+  // The selected match is orange, the others amber
+  auto selected = _RectsIn(buf, 0xFF8800EE);
+  assert(selected.size() == 4 && selected[0].x == term->m_viewport.x + 6 * cw); // one rect per cell of "beta"
+  assert(_RectsIn(buf, 0xAA7700AA).size() == 8); // "BETA" and "beta" on the other rows
+
+  // Next and previous wrap around, and move the selected highlight
+  term->SearchNextMatch();
+  assert(term->search_selected_match == 1);
+  term->SearchNextMatch();
+  term->SearchNextMatch();
+  assert(term->search_selected_match == 0);
+  term->SearchPrevMatch();
+  assert(term->search_selected_match == 2);
+  buf = {};
+  _Draw(*term, res, buf);
+  assert(_Has(_DrawnText(buf), "Find: beta (3/3)"));
+
+
+  // Typing, backspace, enter and escape in the bar, all through Event
+  assert(_Send(*term, _Key(SDLK_BACKSPACE)));
+  assert(term->search_query == "bet" && term->search_matches.size() == 3);
+  for (int i = 0; i < 3; i++) assert(_Send(*term, _Key(SDLK_BACKSPACE)));
+  assert(term->search_query.empty() && term->search_matches.empty());
+  assert(term->search_selected_match == -1);
+
+  SDL_Event typed{};
+  typed.type = SDL_EVENT_TEXT_INPUT;
+  typed.text.text = "gam";
+  assert(_Send(*term, typed));
+  assert(term->search_matches.size() == 1);
+  assert(term->search_matches[0].logical_y == 1 && term->search_matches[0].col_start == 5);
+  buf = {};
+  _Draw(*term, res, buf);
+  assert(_Has(_DrawnText(buf), "Find: gam (1/1)"));
+
+  // Escape closes the bar; Ctrl+F reopens it with the query kept
+  assert(_Send(*term, _Key(SDLK_ESCAPE)));
+  assert(!term->search_open);
+  assert(_Send(*term, _Key(SDLK_F, SDL_KMOD_CTRL)));
+  assert(term->search_open && term->search_query == "gam");
+  assert(term->search_matches.size() == 1);
+}
+REGISTER_TEST(test_terminal_ui_search_bar_and_matches);
+
+void test_terminal_ui_search_scrolls_to_scrollback_match()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  std::string text = "needle first\r\n";
+  for (int i = 0; i < 40; i++) text += "filler\r\n";
+  text += "needle last"; // stays on the screen
+  term->OnRemoteOutput(text);
+
+  term->search_open = true;
+  term->search_query = "needle";
+  term->UpdateSearchMatches();
+  assert(term->search_matches.size() == 2);
+  // The first match is in the scrollback: the view goes to it
+  assert(term->search_matches[0].logical_y < 0);
+  assert(term->scroll_offset == -term->search_matches[0].logical_y);
+
+  // The next one is on the screen: the view goes back to the bottom
+  term->SearchNextMatch();
+  assert(term->search_matches[1].logical_y >= 0);
+  assert(term->scroll_offset == 0);
+
+  term->SearchPrevMatch();
+  assert(term->scroll_offset == -term->search_matches[0].logical_y);
+}
+REGISTER_TEST(test_terminal_ui_search_scrolls_to_scrollback_match);
+
+void test_terminal_ui_wheel_scrolls_history()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  std::string text;
+  for (int i = 0; i < 60; i++) text += "row" + std::to_string(i) + "\r\n";
+  term->OnRemoteOutput(text);
+  I64 scrollback = (I64)term->m_vt.scrollback.size();
+  assert(scrollback > 10);
+  F32 x = term->m_viewport.x + 10, y = term->m_viewport.y + 10;
+
+  // Wheel up (away from the user) shows older lines, three per notch
+  assert(_Send(*term, _Wheel(x, y, 2.0f)));
+  assert(term->scroll_offset == 6);
+  // Wheel down goes back towards the bottom
+  assert(_Send(*term, _Wheel(x, y, -1.0f)));
+  assert(term->scroll_offset == 3);
+  // It stops at the bottom and at the top of the scrollback
+  assert(_Send(*term, _Wheel(x, y, -5.0f)));
+  assert(term->scroll_offset == 0);
+  assert(_Send(*term, _Wheel(x, y, 1000.0f)));
+  assert(term->scroll_offset == scrollback);
+}
+REGISTER_TEST(test_terminal_ui_wheel_scrolls_history);
+
+void test_terminal_ui_scrollbar_press_and_drag()
+{
+  ResourcePack res;
+  auto term = _Ui(res);
+  std::string text;
+  for (int i = 0; i < 60; i++) text += "row" + std::to_string(i) + "\r\n";
+  term->OnRemoteOutput(text);
+  I64 scrollback = (I64)term->m_vt.scrollback.size();
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  assert(term->scrollbar.Visible());
+  Rect track = term->scrollbar.track;
+
+  // Pressing the track above the thumb brings the view up there
+  F32 x = track.x + track.w / 2;
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, x, track.y + 1)));
+  assert(term->scrollbar.Dragging());
+  assert(term->scroll_offset > 0 && term->scroll_offset <= scrollback);
+  I64 pressed = term->scroll_offset;
+
+  // Dragging down the track brings it back towards the bottom
+  assert(_Send(*term, _Motion(x, track.y + track.h)));
+  assert(term->scroll_offset < pressed);
+
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, x, track.y + track.h)));
+  assert(!term->scrollbar.Dragging());
+}
+REGISTER_TEST(test_terminal_ui_scrollbar_press_and_drag);
+
+void test_terminal_ui_exit_banner_and_restart()
+{
+  ResourcePack res;
+  auto term = _Ui(res, "echo bye; exit 3");
+  assert(_DrawUntil(*term, res, [&] { return term->is_process_exited; }));
+  assert(term->exit_code == 3);
+
+  GfxBuffer buf;
+  _Draw(*term, res, buf);
+  assert(_Has(_DrawnText(buf), "[Process completed (exit code 3) - Press Enter to restart]"));
+
+  // Enter restarts the shell: the flags reset, and the command runs again
+  assert(_Send(*term, _Key(SDLK_RETURN)));
+  assert(!term->is_process_exited && term->exit_code == 0);
+  assert(_DrawUntil(*term, res, [&] { return term->is_process_exited; }));
+  assert(term->exit_code == 3);
+}
+REGISTER_TEST(test_terminal_ui_exit_banner_and_restart);
+
+void test_terminal_ui_keys_and_mouse_to_process()
+{
+  ResourcePack res;
+  // The script puts the pty in raw mode, then prints the bytes it reads as hex
+  auto term = _Ui(res, _DumpInput(6));
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find("READY") != std::string::npos; }));
+  assert(!term->has_input);
+
+  // Arrow up, typed text, and Ctrl+C reach the process as bytes
+  assert(_Send(*term, _Key(SDLK_UP)));
+  SDL_Event typed{};
+  typed.type = SDL_EVENT_TEXT_INPUT;
+  typed.text.text = "hi";
+  assert(_Send(*term, typed));
+  assert(_Send(*term, _Key(SDLK_C, SDL_KMOD_CTRL)));
+  assert(term->has_input);
+  std::string want = std::string("\x1b[A") + "hi" + std::string(1, '\x03');
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find(_Hex(want)) != std::string::npos; }));
+}
+REGISTER_TEST(test_terminal_ui_keys_and_mouse_to_process);
+
+void test_terminal_ui_mouse_reporting_encodings()
+{
+  ResourcePack res;
+  // SGR encoding: press, release, then a wheel notch up, all at column 3, row 2
+  auto term = _Ui(res, _DumpInput(28));
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find("READY") != std::string::npos; }));
+  term->OnRemoteOutput("\x1b[?1000h\x1b[?1006h");
+  Vector2f p = _CellPoint(*term, 2, 1);
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, p.x, p.y)));
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, p.x, p.y)));
+  assert(_Send(*term, _Wheel(p.x, p.y, 1.0f)));
+  std::string want = "\x1b[<0;3;2M" "\x1b[<0;3;2m" "\x1b[<64;3;2M";
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find(_Hex(want)) != std::string::npos; }));
+  // Mouse events with reporting on never start a selection
+  assert(!term->selecting);
+}
+REGISTER_TEST(test_terminal_ui_mouse_reporting_encodings);
+
+void test_terminal_ui_mouse_reporting_legacy_encoding()
+{
+  ResourcePack res;
+  // Without SGR, a button is three bytes after CSI M, each offset by 32
+  auto term = _Ui(res, _DumpInput(12));
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find("READY") != std::string::npos; }));
+  term->OnRemoteOutput("\x1b[?1000h");
+  Vector2f p = _CellPoint(*term, 2, 1);
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_DOWN, p.x, p.y)));
+  assert(_Send(*term, _Click(SDL_EVENT_MOUSE_BUTTON_UP, p.x, p.y)));
+  // Press: button 0, column 3, row 2. Release always reports button 3.
+  std::string want = std::string("\x1b[M") + ' ' + '#' + '"' + std::string("\x1b[M") + '#' + '#' + '"';
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find(_Hex(want)) != std::string::npos; }));
+}
+REGISTER_TEST(test_terminal_ui_mouse_reporting_legacy_encoding);
+
+void test_terminal_ui_paste_bytes()
+{
+  ResourcePack res;
+  auto term = _Ui(res, _DumpInput(30));
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find("READY") != std::string::npos; }));
+
+  // Without bracketed paste the text goes in as typed
+  term->Paste("hi");
+  // With it, the shell gets the markers around the text
+  term->OnRemoteOutput("\x1b[?2004h");
+  term->Paste("ok");
+  // A paste waiting for the shell goes in on the next frame once it's on
+  term->PasteWhenReady("yo");
+  assert(!term->pending_paste.empty());
+  std::string bracketed_ok = std::string("\x1b[200~") + "ok" + "\x1b[201~";
+  std::string bracketed_yo = std::string("\x1b[200~") + "yo" + "\x1b[201~";
+  std::string want = "hi" + bracketed_ok + bracketed_yo;
+  assert(_DrawUntil(*term, res, [&] { return _ScreenText(term->m_vt).find(_Hex(want)) != std::string::npos; }));
+  assert(term->pending_paste.empty());
+}
+REGISTER_TEST(test_terminal_ui_paste_bytes);
+#endif
