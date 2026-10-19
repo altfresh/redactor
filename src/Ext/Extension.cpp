@@ -506,6 +506,13 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
     }
   }
 
+  // A panel may show document text: re-render every panel after an edit,
+  // a save or an editor switch.
+  if (uint64_t events = UmkaHostApi::DocumentEventCount(); events != seen_document_events) {
+    seen_document_events = events;
+    for (auto &[key, state] : panels) state.needs_render = true;
+  }
+
   for (auto &[key, state] : panels) {
     if (key != shown || !state.needs_render || (!state.runner && !state.lua_runner) || !IsPluginEnabled(state.plugin)) continue;
     state.needs_render = false;

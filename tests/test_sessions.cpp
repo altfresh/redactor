@@ -38,7 +38,6 @@ void test_session_serialization()
   ed1.scroll_y = 120.0f;
   ed1.scroll_x = 0.0f;
   ed1.is_table_view = false;
-  ed1.is_preview = false;
   session.editors.push_back(ed1);
 
   Sessions::EditorState ed2;
@@ -48,7 +47,6 @@ void test_session_serialization()
   ed2.scroll_y = 0.0f;
   ed2.scroll_x = 10.0f;
   ed2.is_table_view = true;
-  ed2.is_preview = false;
   session.editors.push_back(ed2);
 
   // Dock hierarchy with horizontal split

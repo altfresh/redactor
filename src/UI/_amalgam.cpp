@@ -6,6 +6,7 @@
 #include "TextArea.cpp"
 #include "DeclarativeUi.cpp"
 #include "Markdown.cpp"
+#include "MarkdownWidget.cpp"
 #include "Theme.cpp"
 #include "Scrollbar.cpp"
 

@@ -255,10 +255,6 @@ void PutEditorArea(RedactorWindow &window, UiBuilder &ui)
                       window.app->editor_controller.LoadTableSettings(*window.GetEditor());
                     }
                   }
-                  if (window.GetEditor()->is_markdown) {
-                    Editor &md = *window.GetEditor();
-                    if (Button(ui, md.show_preview ? "Source" : "Preview", false, "font.ui.h1")) md.SetShowPreview(!md.show_preview);
-                  }
                   if (PutIconButton(ui, "img.icons.expand", 21, "expand", false, "Zoom In", true)) {
                     window.font_scale += 0.1;
                   }
@@ -958,8 +954,7 @@ void PutDockNode(RedactorWindow &window, UiBuilder &ui, DockNode *node)
         ui.End();
 
         // No minimap for tabular data (CSV files, SQL results): it is a wall of grey bars there.
-        // Nor over a rendered markdown view: it maps the source text.
-        if (editor && !editor->IsSpecialTab() && !editor->is_table && !editor->show_preview && !editor->is_image && window.minimap.show) {
+        if (editor && !editor->IsSpecialTab() && !editor->is_table && !editor->is_image && window.minimap.show) {
           std::string minimap_id = "minimap_" + std::to_string(node->id);
           ui.BeginColumn();
             ui.SetID(minimap_id);
