@@ -12,6 +12,8 @@
 #include <cstring>
 #include <filesystem>
 
+static void RegisterWasmPanelStates(ExtHost &host, const PluginManifest &manifest);
+
 std::optional<PluginManifest> ExtHost::ParseManifest(const std::string &toml_content)
 {
   char error_buf[256];
@@ -286,6 +288,7 @@ void ExtHost::LoadDirectoryWithRegistry(std::string_view path, CommandRegistry *
         script_mod_time = *mod;
       }
       if (wasm_runner.LoadPlugin(script_path, manifest->name)) {
+        RegisterWasmPanelStates(*this, *manifest);
         for (const auto &cmd : manifest->commands) {
           std::string pname = manifest->name;
           std::string entry_fn = cmd.script_entry.empty() ? cmd.id : cmd.script_entry;
@@ -439,6 +442,21 @@ void ExtHost::SetPanelInputText(const std::string &panel_key, const std::string 
   }
 }
 
+// A WASM plugin's panels: the plugin's render export builds the tree (see
+// the ui imports in WasmRunner.cpp). Button clicks aren't delivered to WASM
+// plugins yet.
+static void RegisterWasmPanelStates(ExtHost &host, const PluginManifest &manifest)
+{
+  for (const PluginPanel &decl : manifest.panels) {
+    ExtHost::PanelState state;
+    state.decl = decl;
+    state.plugin = manifest.name;
+    state.wasm = true;
+    state.needs_render = true;
+    host.panels[manifest.name + "/" + decl.id] = std::move(state);
+  }
+}
+
 static void RegisterPanelStates(ExtHost &host, const PluginManifest &manifest,
     const RefCnt<UmkaRunner> &runner, const RefCnt<LuaRunner> &lua_runner)
 {
@@ -514,13 +532,15 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
   }
 
   for (auto &[key, state] : panels) {
-    if (key != shown || !state.needs_render || (!state.runner && !state.lua_runner) || !IsPluginEnabled(state.plugin)) continue;
+    if (key != shown || !state.needs_render || (!state.wasm && !state.runner && !state.lua_runner) || !IsPluginEnabled(state.plugin)) continue;
     state.needs_render = false;
 
     CallScope scope(*this, window);
-    if (state.runner) UmkaHostApi::SetActiveRunner(state.runner); else LuaHostApi::SetActiveRunner(state.lua_runner);
+    if (state.runner) UmkaHostApi::SetActiveRunner(state.runner);
+    else if (state.lua_runner) LuaHostApi::SetActiveRunner(state.lua_runner);
     UmkaHostApi::SetCurrentPanel(key);
-    bool ok = state.runner ? state.runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id})
+    bool ok = state.wasm ? wasm_runner.CallFunction(state.plugin, state.decl.render_fn)
+            : state.runner ? state.runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id})
                            : state.lua_runner->CallEntryWithStrArgs(state.decl.render_fn, {state.decl.id});
     DeclarativeWidget root;
     if (ok && UmkaHostApi::TakePanelRoot(root)) {
@@ -532,7 +552,8 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
       }
       state.root = std::move(root);
       state.has_root = true;
-    } else if (!ok) {
+    } else if (!ok && !state.wasm) {
+      // A WASM plugin's failure is logged by the WASM runner.
       Doctor::LogError("Plugin '%s' panel '%s' render failed: %s", state.plugin.c_str(), state.decl.id.c_str(),
           (state.runner ? state.runner->last_error : state.lua_runner->last_error).c_str());
     }
