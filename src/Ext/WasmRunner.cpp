@@ -283,6 +283,36 @@ static m3ApiRawFunction(wasm_ui_set_panel_root)
   m3ApiReturn(UmkaHostApi::SetPanelRoot(handle) ? 1 : 0);
 }
 
+// The plugin a runtime belongs to: its userdata is the WasmPlugin (see LoadPlugin).
+static const std::string &WasmPluginName(IM3Runtime runtime)
+{
+  return static_cast<WasmPlugin *>(m3_GetUserData(runtime))->name;
+}
+
+// ui_show_modal(handle, cb_ptr, cb_len) -> 1 if shown, 0 for a bad handle or no window.
+// When a button is clicked, the plugin's export named by cb is called with (id, label).
+static m3ApiRawFunction(wasm_ui_show_modal)
+{
+  m3ApiReturnType(int32_t);
+  (void)_ctx;
+  m3ApiGetArg(int32_t, handle);
+  m3ApiGetArg(uint32_t, cb_ptr);
+  m3ApiGetArg(uint32_t, cb_len);
+  DeclarativeWidget *widget = UmkaHostApi::GetWidget(handle);
+  std::string on_result;
+  if (!widget || !WasmString(runtime, cb_ptr, cb_len, on_result)) m3ApiReturn(0);
+  m3ApiReturn(UmkaHostApi::ShowWasmModal(WasmPluginName(runtime), *widget, on_result) ? 1 : 0);
+}
+
+// ui_close_modal(): closes the modal on the window, if one is open.
+static m3ApiRawFunction(wasm_ui_close_modal)
+{
+  (void)runtime;
+  (void)_ctx;
+  UmkaHostApi::CloseActiveModal();
+  m3ApiSuccess();
+}
+
 bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &name)
 {
   auto file_data = FS::ReadRawFile(wasm_path);
@@ -299,7 +329,8 @@ bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &nam
     return false;
   }
 
-  plugin->runtime = m3_NewRuntime(plugin->env, 64 * 1024, nullptr);
+  // The runtime's userdata is the plugin, for the imports that need its name.
+  plugin->runtime = m3_NewRuntime(plugin->env, 64 * 1024, plugin.get());
   if (!plugin->runtime) {
     Doctor::LogError("WasmRunner: m3_NewRuntime failed");
     return false;
@@ -339,6 +370,8 @@ bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &nam
   m3_LinkRawFunction(plugin->module, "redactor", "ui_new_row", "i()", &wasm_ui_new_row);
   m3_LinkRawFunction(plugin->module, "redactor", "ui_add_child", "i(ii)", &wasm_ui_add_child);
   m3_LinkRawFunction(plugin->module, "redactor", "ui_set_panel_root", "i(i)", &wasm_ui_set_panel_root);
+  m3_LinkRawFunction(plugin->module, "redactor", "ui_show_modal", "i(iii)", &wasm_ui_show_modal);
+  m3_LinkRawFunction(plugin->module, "redactor", "ui_close_modal", "v()", &wasm_ui_close_modal);
   m3_LinkRawFunction(plugin->module, "wasi_snapshot_preview1", "fd_write", "i(iiii)", &wasi_fd_write);
   m3_LinkRawFunction(plugin->module, "wasi_snapshot_preview1", "proc_exit", "v(i)", &wasi_proc_exit);
 
@@ -387,6 +420,86 @@ bool WasmRunner::CallFunction(const std::string &plugin_name, const std::string 
   }
   Doctor::LogError("WasmRunner: plugin '%s' not found", plugin_name.c_str());
   return false;
+}
+
+static WasmPlugin *FindPlugin(const std::vector<Box<WasmPlugin>> &plugins, const std::string &name)
+{
+  for (auto &p : plugins) {
+    if (p->name == name) return p.get();
+  }
+  return nullptr;
+}
+
+bool WasmRunner::HasFunction(const std::string &plugin_name, const std::string &func_name)
+{
+  WasmPlugin *p = FindPlugin(plugins, plugin_name);
+  IM3Function func = nullptr;
+  return p && !m3_FindFunction(&func, p->runtime, func_name.c_str()) && func;
+}
+
+// Asks the plugin's `redactor_alloc` export for len bytes. False if the call
+// fails or the plugin returns 0 (its way of saying it is out of memory).
+static bool WasmAlloc(IM3Function alloc, uint32_t len, uint32_t &ptr)
+{
+  const void *args[] = {&len};
+  if (m3_Call(alloc, 1, args)) return false;
+  const void *rets[] = {&ptr};
+  return !m3_GetResults(alloc, 1, rets) && (ptr != 0 || len == 0);
+}
+
+bool WasmRunner::CallWithStrings(const std::string &plugin_name, const std::string &func_name,
+                                 const std::vector<std::string> &args)
+{
+  WasmPlugin *p = FindPlugin(plugins, plugin_name);
+  if (!p) {
+    Doctor::LogError("WasmRunner: plugin '%s' not found", plugin_name.c_str());
+    return false;
+  }
+  IM3Function func = nullptr;
+  M3Result result = m3_FindFunction(&func, p->runtime, func_name.c_str());
+  if (result || !func) {
+    Doctor::LogError("WasmRunner: function '%s' not found in '%s': %s",
+                     func_name.c_str(), plugin_name.c_str(),
+                     result ? result : "null");
+    return false;
+  }
+  IM3Function alloc = nullptr;
+  if (m3_FindFunction(&alloc, p->runtime, "redactor_alloc") || !alloc) {
+    Doctor::LogError("WasmRunner: '%s' has no redactor_alloc export, so it can't take strings",
+                     plugin_name.c_str());
+    return false;
+  }
+
+  // Each string goes into the plugin's memory and is passed as (pointer, length).
+  std::vector<uint32_t> words;
+  for (const std::string &s : args) {
+    uint32_t len = (uint32_t)s.size();
+    uint32_t ptr = 0;
+    if (!WasmAlloc(alloc, len, ptr)) {
+      Doctor::LogError("WasmRunner: redactor_alloc(%u) failed in '%s'", len, plugin_name.c_str());
+      return false;
+    }
+    if (len > 0) {
+      uint8_t *dst = GuestMemory(p->runtime, ptr, len);
+      if (!dst) {
+        Doctor::LogError("WasmRunner: redactor_alloc returned memory outside '%s'", plugin_name.c_str());
+        return false;
+      }
+      memcpy(dst, s.data(), len);
+    }
+    words.push_back(ptr);
+    words.push_back(len);
+  }
+  std::vector<const void *> argptrs;
+  for (uint32_t &w : words) argptrs.push_back(&w);
+
+  result = m3_Call(func, (uint32_t)argptrs.size(), argptrs.data());
+  if (result) {
+    Doctor::LogError("WasmRunner: call '%s.%s' failed: %s",
+                     plugin_name.c_str(), func_name.c_str(), result);
+    return false;
+  }
+  return true;
 }
 
 void WasmRunner::Destroy()

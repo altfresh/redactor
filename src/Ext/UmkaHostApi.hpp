@@ -332,7 +332,12 @@ void SetActiveWindow(RedactorWindow *window,
     std::function<int(RedactorWindow *)> get_width = nullptr,
     std::function<int(RedactorWindow *)> get_height = nullptr,
     std::function<bool(RedactorWindow *)> is_focused = nullptr,
-    std::function<void(RedactorWindow *, std::vector<QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_quick_pick = nullptr);
+    std::function<void(RedactorWindow *, std::vector<QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_quick_pick = nullptr,
+    std::function<void(RedactorWindow *, DeclarativeWidget, std::string plugin, std::string on_result)> show_wasm_modal = nullptr);
+
+// Shows a modal for a WASM plugin (see WasmRunner's ui_show_modal). The result
+// goes to the plugin's `on_result` export, by plugin name. False with no window.
+bool ShowWasmModal(const std::string &plugin, const DeclarativeWidget &widget, const std::string &on_result);
 
 // The runner ui::showModal hands to SetActiveWindow's show_modal
 // callback as the target for the result dispatch. Set by ExtHost around
@@ -376,6 +381,7 @@ struct CallState
   std::function<int(RedactorWindow *)> get_window_height_fn;
   std::function<bool(RedactorWindow *)> is_window_focused_fn;
   std::function<void(RedactorWindow *, std::vector<QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_quick_pick_fn;
+  std::function<void(RedactorWindow *, DeclarativeWidget, std::string, std::string)> show_wasm_modal_fn;
 
   // Who is running, and the widgets it built (ui.* handles index into them).
   WeakRef<UmkaRunner> active_runner;

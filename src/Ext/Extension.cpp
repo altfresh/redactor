@@ -191,7 +191,8 @@ static void WireActiveWindow(ExtHost &host, RedactorWindow *w)
       host.get_window_width_fn,
       host.get_window_height_fn,
       host.is_window_focused_fn,
-      host.show_plugin_quick_pick);
+      host.show_plugin_quick_pick,
+      host.show_wasm_plugin_modal);
   LuaHostApi::SetShowModalFn(host.show_lua_plugin_modal);
   LuaHostApi::SetShowQuickPickFn(host.show_lua_plugin_quick_pick);
 }
@@ -487,8 +488,7 @@ void ExtHost::SetPanelInputText(const std::string &panel_key, const std::string 
 }
 
 // A WASM plugin's panels: the plugin's render export builds the tree (see
-// the ui imports in WasmRunner.cpp). Button clicks aren't delivered to WASM
-// plugins yet.
+// the ui imports in WasmRunner.cpp). Clicks reach its on_panel_event export.
 static void RegisterWasmPanelStates(ExtHost &host, const PluginManifest &manifest)
 {
   for (const PluginPanel &decl : manifest.panels) {
@@ -554,12 +554,20 @@ void ExtHost::PumpPanels(RedactorWindow *window, const std::string &shown)
     state.needs_render = true;
     RefCnt<UmkaRunner> runner = state.runner;
     RefCnt<LuaRunner> lua_runner = state.lua_runner;
-    if (!runner && !lua_runner) continue;
+    if (!runner && !lua_runner && !state.wasm) continue;
 
     CallScope scope(*this, window);
-    if (runner) UmkaHostApi::SetActiveRunner(runner); else LuaHostApi::SetActiveRunner(lua_runner);
+    if (runner) UmkaHostApi::SetActiveRunner(runner); else if (lua_runner) LuaHostApi::SetActiveRunner(lua_runner);
     UmkaHostApi::SetCurrentPanel(event.panel);
-    if (runner) {
+    if (state.wasm) {
+      // on_panel_event is optional: a plugin without it just doesn't react to clicks.
+      if (wasm_runner.HasFunction(state.plugin, "on_panel_event")) {
+        wasm_runner.CallWithStrings(state.plugin, "on_panel_event", {state.decl.id, event.id});
+      } else if (wasm_without_panel_events.insert(state.plugin).second) {
+        Doctor::LogInfo("WASM plugin '%s' has no on_panel_event export; its panel clicks are ignored",
+                        state.plugin.c_str());
+      }
+    } else if (runner) {
       if (!runner->CallEntryWithStrArgs("onPanelEvent", {state.decl.id, event.id})) {
         Doctor::LogError("Plugin '%s' onPanelEvent failed: %s", runner->plugin_name.c_str(), runner->last_error.c_str());
       }
@@ -859,6 +867,14 @@ void ExtHost::DispatchPluginModalResult(RedactorWindow *window, WeakRef<UmkaRunn
   if (!r->CallEntryWithStrArgs(on_result_fn, {id, value})) {
     Doctor::LogError("Plugin modal result handler '%s' failed: %s", on_result_fn.c_str(), r->last_error.c_str());
   }
+}
+
+void ExtHost::DispatchWasmModalResult(RedactorWindow *window, const std::string &plugin,
+    const std::string &on_result_fn, const std::string &id, const std::string &value)
+{
+  // Found by plugin name, as panels are: a plugin reloaded since the modal opened gets the result.
+  CallScope scope(*this, window);
+  wasm_runner.CallWithStrings(plugin, on_result_fn, {id, value});
 }
 
 void ExtHost::DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRunner> runner,

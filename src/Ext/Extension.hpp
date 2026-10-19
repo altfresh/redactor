@@ -5,6 +5,7 @@
 #include <optional>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <functional>
 #include <filesystem>
 #include "Basics/RefCnt.hpp"
@@ -111,6 +112,8 @@ struct ExtHost
   // which case ui::showModal just reports it couldn't show anything.
   std::function<void(RedactorWindow*, DeclarativeWidget, WeakRef<UmkaRunner>, std::string)> show_plugin_modal;
   std::function<void(RedactorWindow*, DeclarativeWidget, WeakRef<LuaRunner>, std::string)> show_lua_plugin_modal;
+  // A WASM plugin's modal: its result goes to the plugin's export named by the string.
+  std::function<void(RedactorWindow*, DeclarativeWidget, std::string, std::string)> show_wasm_plugin_modal;
   std::function<void(RedactorWindow*, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<UmkaRunner>, std::string)> show_plugin_quick_pick;
   std::function<void(RedactorWindow*, std::vector<UmkaHostApi::QuickPickItem>, std::string, WeakRef<LuaRunner>, std::string)> show_lua_plugin_quick_pick;
   std::function<void(RedactorWindow*)> close_plugin_modal;
@@ -145,6 +148,10 @@ struct ExtHost
       const std::string &on_result_fn, const std::string &id, const std::string &value);
 
   void DispatchLuaPluginModalResult(RedactorWindow *window, WeakRef<LuaRunner> runner,
+      const std::string &on_result_fn, const std::string &id, const std::string &value);
+
+  // The WASM counterpart: calls the plugin's export `on_result_fn(id, value)`, found by plugin name.
+  void DispatchWasmModalResult(RedactorWindow *window, const std::string &plugin,
       const std::string &on_result_fn, const std::string &id, const std::string &value);
 
   void DispatchPluginQuickPickResult(RedactorWindow *window, WeakRef<UmkaRunner> runner,
@@ -220,6 +227,8 @@ struct ExtHost
   std::unordered_map<const RedactorWindow *, std::string> shown_panel;
   // The active editor's file when the shown panel last rendered: a panel may show it.
   std::unordered_map<const RedactorWindow *, std::string> shown_file;
+  // WASM plugins already logged as lacking on_panel_event (logged once each).
+  std::unordered_set<std::string> wasm_without_panel_events;
   // `shown` is the panel on screen in `window`, or "" for none.
   void PumpPanels(RedactorWindow *window, const std::string &shown);
   void RegisterPanels(const PluginManifest &manifest, const RefCnt<UmkaRunner> &runner);
