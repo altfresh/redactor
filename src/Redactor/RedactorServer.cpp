@@ -57,8 +57,16 @@ static cJSON *MakeError(int code, const std::string &message)
 
 static I64 FileTimeToEpochMillis(fs::file_time_type ft)
 {
+#if defined(__ANDROID__) && __ANDROID_API__ < 34
+  // NDK 26's libc++ has no std::chrono::clock_cast. Estimate the offset
+  // between the file clock and the system clock, and apply it.
+  auto offset = fs::file_time_type::clock::now().time_since_epoch() - std::chrono::system_clock::now().time_since_epoch();
+  auto since_epoch = ft.time_since_epoch() - offset;
+  return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(since_epoch).count();
+#else
   auto sys = std::chrono::clock_cast<std::chrono::system_clock>(ft);
   return (I64)std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
+#endif
 }
 
 static const char *DapSessionStateToString(DapSessionState s)

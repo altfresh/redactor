@@ -1,4 +1,5 @@
 #include "TaskHost.hpp"
+#include "Basics/PosixSpawnShim.hpp"
 #include "LuaRunner.hpp"
 #include "Doctor/Doctor.hpp"
 #include <chrono>
