@@ -182,6 +182,24 @@ panel.setRoot({
 })
 ```
 
+The button form also takes a separate id, so the callback can tell buttons apart without matching on their label:
+
+```lua
+ui.button("confirm_delete", "Confirm", function(id, label)
+  -- id == "confirm_delete", label == "Confirm"
+  deleteFile()
+end)
+```
+
+**Callback arguments.**
+
+| Widget | Callback | Arguments |
+|---|---|---|
+| `ui.button` | `onClick` | `(id, label)` |
+| `ui.textInput` | `onChange` | `(id, text)`, on every edit |
+
+**Lifetime.** A closure stays alive while the widget that holds it is part of the open modal or panel. Redrawing replaces the closures with the new ones, and unloading the plugin releases all of them. A closure that raises an error is logged and skipped; the other widgets keep working.
+
 **Legacy string dispatch.** For backward compatibility, `ui.showModal(handle, "onResult")` continues to work. When the user clicks a button the modal closes and Redactor calls `onResult(widgetId, label)`:
 
 ```lua
