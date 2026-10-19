@@ -151,7 +151,10 @@ Code bundled inside SDL3 (compiled into the library, from the upstream 3.4.8 sou
 - `src/video/stb_image.h` (MIT): Copyright (c) 2017 Sean Barrett.
 - `src/video/x11/edid.h` and `edid-parse.c` (MIT): Copyright 2007 Red Hat, Inc.
 - `src/events/imKStoUCS.c` and `.h` (X11-style MIT): Copyright (C) 2003-2006, 2008 Jamey Sharp, Josh Triplett; Copyright (c) 2009 Red Hat, Inc.; Copyright 1990-1992, 1999, 2000, 2004, 2009, 2010 Oracle and/or its affiliates. The full text is in the file header.
-- `src/hidapi/` (SDL's copy of HIDAPI, Copyright (c) 2010 Alan Ott, Signal 11 Software): offered under three licenses (GPL-3.0, BSD, or the original HIDAPI license). Its license files are in src/hidapi/. Which one SDL uses needs checking before a binary release.
+- `src/hidapi/` (HIDAPI, Copyright (c) 2010 Alan Ott, Signal 11 Software; the upstream library is offered under GPL-3.0, a BSD-style license, or the original HIDAPI license). The license files are in src/hidapi/: LICENSE-gpl3.txt, LICENSE-bsd.txt and LICENSE-orig.txt.
+  - **Desktop builds** (Linux, Windows, macOS, BSD) do not compile the upstream library. SDL's CMake builds only the SDL_hidapi*.c wrappers in src/hidapi/, which are SDL's own code under the zlib license. Binaries from those builds carry no HIDAPI code.
+  - **Android builds** compile src/hidapi/android/hid.cpp, the upstream library. Before an Android release, choose one of the three licenses and include its text. The choice SDL made for this file is not yet checked.
+  - **Source distributions** must keep the three license files with the copy.
 - Khronos Vulkan, EGL and GLES headers (Apache-2.0): Copyright 2015-2024 The Khronos Group Inc. (the older headers say 2008-2018). Under src/video/khronos/ (vulkan, vk_video, EGL, GLES2, GLES3, KHR) and some headers in include/SDL3/. These are declaration headers that SDL compiles against, not separate linked code. The Apache-2.0 text is at https://www.apache.org/licenses/LICENSE-2.0.txt. Binary releases must include it along with the Khronos notice.
 
 Code bundled inside SDL3_image (compiled in, from the upstream 3.4.0 source):
