@@ -563,6 +563,7 @@ add_executable(unit_tests
   tests/test_app_editing.cpp
   tests/test_app_terminal.cpp
   tests/test_app_ui.cpp
+  tests/test_app_lifecycle.cpp
   tests/test_app_lsp.cpp
   tests/test_app_debugger.cpp
   ${REDACTOR_CORE_SOURCES}
