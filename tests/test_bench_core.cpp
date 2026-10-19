@@ -4,6 +4,12 @@
 #include "Ext/Treesitter.hpp"
 #include "TextEngine/TextEdit.hpp"
 #include "cJSON.h"
+#include "UI/Builder.hpp"
+#include "UI/Layout.hpp"
+#include "UI/Markdown.hpp"
+#include "Gfx/ResourcePack.hpp"
+#include <SDL3_ttf/SDL_ttf.h>
+#include <cassert>
 
 // 1. Buffer Sequential Insertion Benchmark
 BENCHMARK(Buffer_Insertion_10k_Lines)
@@ -125,4 +131,103 @@ BENCHMARK_WITH_CONFIG(JsonRpc_Serialization_50k, 5, 1)
   if (total_sec > 0.0) {
     state.SetThroughput((double)(ops * state.Iterations()) / total_sec, "ops/s");
   }
+}
+
+// 5. Markdown Document Benchmarks: a long document parsed and laid out, as the
+// markdown preview does each frame.
+
+// Sections of a heading, a paragraph, a list, a code block and a table, until
+// the document has `lines` lines.
+static std::string MakeMarkdownBenchDoc(int lines)
+{
+  std::string doc;
+  int count = 0;
+  for (int section = 1; count < lines; section++) {
+    std::string n = std::to_string(section);
+    doc += "## Section " + n + "\n\n"
+           "A paragraph with **bold**, *italic*, `code` and a [link](https://example.com/" + n + ") "
+           "that wraps over a few words so the layout has to break it into several rows at this width.\n\n"
+           "- item one with `src/main.cpp:" + n + "`\n"
+           "- item two with ~~struck~~ text\n"
+           "  - nested item\n\n"
+           "```cpp\nint value" + n + " = " + n + ";\nreturn value" + n + ";\n```\n\n"
+           "| name | count |\n|---|---|\n| row " + n + " | " + n + " |\n\n";
+    count += 22;
+  }
+  return doc;
+}
+
+// Parse and lay out (no UI frame, fixed-width measure): the cost of a document
+// on its own.
+static void BenchMarkdownParseLayout(BenchmarkState &state, int lines)
+{
+  std::string source = MakeMarkdownBenchDoc(lines);
+  auto measure = [](U8 /*style*/, std::string_view text) -> F32 { return (F32)text.size() * 8; };
+  MdLineHeights heights;
+  size_t total = 0;
+  while (state.KeepRunning()) {
+    MdDoc doc = MdParse(source);
+    std::vector<MdLine> laid = MdLayoutDoc(doc, 600, measure);
+    MdStack stack = MdStackLines(laid, heights);
+    total += laid.size() + (size_t)stack.total;
+  }
+  if (total == 0) state.SetMetric("empty", 1);
+  double total_sec = state.TotalSeconds();
+  if (total_sec > 0.0) {
+    state.SetThroughput((double)(lines * state.Iterations()) / total_sec, "lines/s");
+  }
+}
+
+// A UI frame that shows the document in a column, laid out with the real fonts.
+// Each iteration is one frame with an unchanged source.
+static void BenchMarkdownFrame(BenchmarkState &state, int lines)
+{
+  assert(TTF_Init());
+  ResLoader loader = ResLoader::Create();
+  for (const char *id : {"font.ui", "font.ui.bold", "font.ui.italic", "font.ui.code",
+                         "font.ui.h1", "font.ui.h2", "font.ui.h3"}) {
+    loader.AddFont(id, "assets/uifont.ttf", 20);
+  }
+  loader.Load(nullptr);
+  ResourcePack &res = loader.pack;
+
+  std::string source = MakeMarkdownBenchDoc(lines);
+  FocusManager focus = FocusManager::Create();
+  size_t total = 0;
+  while (state.KeepRunning()) {
+    UiBuilder ui = UiBuilder::BeginRoot(&focus, &res, 800.0f, 600.0f);
+    ui.BeginColumn();
+    ui.SetDims(ui.DimProp(1), ui.DimProp(1));
+    ui.Markdown(source, 0xDDDDDDFF);
+    ui.End();
+    ui.End();
+    UiBuilderResult built = ui.Leak();
+    LayoutResult layout = Layout(&built, &focus, 1.0f);
+    total += layout.md_lines.size();
+  }
+  if (total == 0) state.SetMetric("empty", 1);
+  double total_sec = state.TotalSeconds();
+  if (total_sec > 0.0) {
+    state.SetThroughput((double)(lines * state.Iterations()) / total_sec, "lines/s");
+  }
+}
+
+BENCHMARK_WITH_CONFIG(Markdown_Parse_Layout_5k_Lines, 20, 2)
+{
+  BenchMarkdownParseLayout(state, 5000);
+}
+
+BENCHMARK_WITH_CONFIG(Markdown_Parse_Layout_20k_Lines, 5, 1)
+{
+  BenchMarkdownParseLayout(state, 20000);
+}
+
+BENCHMARK_WITH_CONFIG(Markdown_Frame_5k_Lines, 20, 2)
+{
+  BenchMarkdownFrame(state, 5000);
+}
+
+BENCHMARK_WITH_CONFIG(Markdown_Frame_20k_Lines, 5, 1)
+{
+  BenchMarkdownFrame(state, 20000);
 }
