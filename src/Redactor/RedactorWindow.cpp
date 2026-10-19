@@ -982,6 +982,9 @@ void RedactorWindow::HandleAccessoryKey(SDL_Keycode key, const char *text)
     mod = (SDL_Keymod)(mod | SDL_KMOD_ALT);
     this->accessory_alt_latched = false;
   }
+  if (this->accessory_shift_sticky) {
+    mod = (SDL_Keymod)(mod | SDL_KMOD_SHIFT);
+  }
 
   if (text && (!mod || (mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) == 0)) {
     SDL_Event ev = {};

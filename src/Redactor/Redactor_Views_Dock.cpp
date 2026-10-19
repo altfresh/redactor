@@ -521,6 +521,23 @@ void PutAccessoryBar(RedactorWindow &window, UiBuilder &ui)
       });
     }
 
+    // Navigation: SEL keeps Shift on so the keys below extend the selection
+    KeyBtn("acc_sel", "SEL", window.accessory_shift_sticky, [&]() {
+      window.accessory_shift_sticky = !window.accessory_shift_sticky;
+    });
+    KeyBtn("acc_home", "HOME", false, [&]() {
+      window.HandleAccessoryKey(SDLK_HOME);
+    });
+    KeyBtn("acc_pgup", "PGUP", false, [&]() {
+      window.HandleAccessoryKey(SDLK_PAGEUP);
+    });
+    KeyBtn("acc_pgdn", "PGDN", false, [&]() {
+      window.HandleAccessoryKey(SDLK_PAGEDOWN);
+    });
+    KeyBtn("acc_end", "END", false, [&]() {
+      window.HandleAccessoryKey(SDLK_END);
+    });
+
     // Directional arrows
     KeyBtn("acc_left", "<", false, [&]() {
       window.HandleAccessoryKey(SDLK_LEFT);
