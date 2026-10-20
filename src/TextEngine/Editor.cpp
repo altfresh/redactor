@@ -1858,6 +1858,12 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
   return false;
 }
 
+void Editor::ScrollByPixels(F32 dy, ResourcePack &resources)
+{
+  auto vi = _EdGetViewInfo(*this);
+  target_scroll = Math::Clamp(target_scroll + dy, 0.0f, vi.MaxScrollY(resources));
+}
+
 bool Editor::IsFile(std::string_view path) const
 {
   return this->file_target.is_file && FS::SamePath(this->file_target.filename, path);

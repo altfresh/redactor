@@ -19,10 +19,63 @@
 #include <filesystem>
 #include <string_view>
 
+void RedactorWindow::HandleTouchFinger(SDL_Event &event)
+{
+  int win_w = 0, win_h = 0;
+  SDL_GetWindowSize(this->sdl_window, &win_w, &win_h);
+  // Touch coordinates are normalized to the window, in logical units.
+  F32 x = event.tfinger.x * win_w * this->pixel_ratio;
+  F32 y = event.tfinger.y * win_h * this->pixel_ratio;
+  F32 dy = event.tfinger.dy * win_h * this->pixel_ratio;
+  auto &fingers = this->touch_fingers;
+  auto it = std::find_if(fingers.begin(), fingers.end(),
+                         [&](const TouchFinger &f) { return f.id == event.tfinger.fingerID; });
+
+  if (event.type == SDL_EVENT_FINGER_DOWN) {
+    if (it == fingers.end()) fingers.push_back({event.tfinger.fingerID, x, y});
+    return;
+  }
+  if (event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED) {
+    if (it != fingers.end()) fingers.erase(it);
+    return;
+  }
+  if (it == fingers.end() || fingers.size() < 2) {
+    if (it != fingers.end()) { it->x = x; it->y = y; }
+    return;
+  }
+
+  // Two or more fingers: each one's movement counts for its share of the drag,
+  // and the editor under their middle is the one that scrolls.
+  it->x = x;
+  it->y = y;
+  F32 cx = 0, cy = 0;
+  for (const TouchFinger &f : fingers) {
+    cx += f.x;
+    cy += f.y;
+  }
+  cx /= fingers.size();
+  cy /= fingers.size();
+  SDL_FPoint mid = {cx, cy};
+  for (auto *leaf : this->dock.GetAllLeaves()) {
+    if (leaf->editor_index < 0) continue;
+    auto *ed = this->app->editor_controller.GetEditorAt(leaf->editor_index);
+    if (ed && SDL_PointInRectFloat(&mid, &ed->rect)) {
+      ed->ScrollByPixels(-dy / fingers.size(), this->res.pack);
+      return;
+    }
+  }
+}
+
 auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
 {
   // Scale mouse coordinates from window-logical to pixel space for HiDPI
   ScaleMouseEventToPixels(event, this->pixel_ratio);
+
+  // With two fingers down, the first finger's emulated mouse drag must not
+  // select while the text scrolls.
+  if (event.type == SDL_EVENT_MOUSE_MOTION && this->touch_fingers.size() >= 2) {
+    return SDL_APP_CONTINUE;
+  }
 
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT &&
       this->HandleToastClick(event.button.x, event.button.y)) {
