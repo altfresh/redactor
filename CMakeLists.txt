@@ -566,6 +566,7 @@ add_executable(unit_tests
   tests/test_app_lifecycle.cpp
   tests/test_app_lsp.cpp
   tests/test_app_debugger.cpp
+  tests/test_app_window_events.cpp
   ${REDACTOR_CORE_SOURCES}
 )
 target_include_directories(unit_tests PRIVATE src)

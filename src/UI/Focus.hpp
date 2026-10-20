@@ -52,6 +52,10 @@ struct FocusManager
   U64 pressed_element_hash;
   int click_count = 0;
   bool mouse_down = false;
+  // Whether the left button is held, from this window's press to its release
+  // (mouse_down only lasts the frame of the press). Drags ask this, not SDL's
+  // global mouse state, which events handed to the window don't pass through.
+  bool mouse_held = false;
   // The element whose scrollbar is under the mouse (and nothing drawn over
   // it), or is being dragged. Neither hovers anything else.
   U64 scrollbar_hovered_hash = 0;

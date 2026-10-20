@@ -1038,9 +1038,12 @@ void RedactorWindow::HandleEditorEvent(const EditorEvent &event)
     case EditorEvent::Kind::SplitVertical: {
       auto *leaf = this->dock.FindNode(this->dock.active_leaf_id);
       if (leaf) leaf->editor_index = (int)this->dock.GetActiveLeaf()->editor_index;
+      // Vim names a split by its dividing line, the dock by how the panes are
+      // laid out: :sp (one above the other) is the dock's VERTICAL, as in
+      // Split Editor Down; :vsp (side by side) its HORIZONTAL.
       this->dock.Split(this->dock.active_leaf_id, event.kind == EditorEvent::Kind::SplitHorizontal
-                                                      ? DockSplitDirection::HORIZONTAL
-                                                      : DockSplitDirection::VERTICAL);
+                                                      ? DockSplitDirection::VERTICAL
+                                                      : DockSplitDirection::HORIZONTAL);
       break;
     }
     case EditorEvent::Kind::OpenFile:

@@ -49,7 +49,11 @@ struct TestApp
     for (std::string &a : this->argv_storage) this->argv.push_back(a.data());
     this->app = Box<RedactorApp>::Make(std::span<char *>{this->argv.data(), this->argv.size()});
 
-    bool is_project = this->FramesUntil([&] { return GetProjectRoot(this->Window()) == this->workspace.string(); });
+    // (--terminal and --agent windows open no folder: they have no project,
+    // so git is refused there.)
+    bool single_panel = this->app->terminal_only || this->app->agent_only;
+    bool is_project = single_panel ||
+      this->FramesUntil([&] { return GetProjectRoot(this->Window()) == this->workspace.string(); });
     if (!is_project) printf("project root: %s\n", GetProjectRoot(this->Window()).c_str());
     assert(is_project && "the app must work in the scratch workspace, never the checkout");
     if (!open.empty()) OpenFile(this->Window(), (this->workspace / open).string());

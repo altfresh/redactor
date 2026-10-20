@@ -150,6 +150,7 @@ void FocusManager::EventMouseDown(int clicks)
   clicked_element_hash = hovered_element_hash;
   click_count = clicks;
   mouse_down = true;
+  mouse_held = true;
 
 #ifdef DEBUG_FOCUS
   printf("FocusManager::EventMouseDown: clicked_hash=%llu, mouse=(%d,%d), element_count=%zu\n",
@@ -160,6 +161,7 @@ void FocusManager::EventMouseDown(int clicks)
 void FocusManager::EventMouseUp()
 {
   pressed_element_hash = 0;
+  mouse_held = false;
   if (FocusElement *dragged = this->Get(this->scrollbar_dragged_hash)) dragged->scrollbar.Release();
   scrollbar_dragged_hash = 0;
 }
