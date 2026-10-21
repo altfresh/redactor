@@ -94,6 +94,9 @@ struct MdSegment
   U8 style = MD_PLAIN;
   int link = -1;
   F32 x = 0; // from the line's left edge (after indent)
+  // The style from the text itself: `style` less what the block adds to all
+  // of its runs (a heading's bold, a table header's).
+  U8 own = MD_PLAIN;
 };
 
 struct MdLine
