@@ -51,6 +51,42 @@ void _ClickTopmost(TestApp &t)
   t.Click(centres.back().first, centres.back().second);
 }
 
+// Clicks outside the modal or picker whose rows were drawn last frame, where
+// its backdrop is drawn over the editor and the sidebar. The smallest
+// interactive element out there is drawn under the backdrop, so the click
+// must go to the backdrop (closing the modal), not to that element.
+void _ClickBackdrop(TestApp &t)
+{
+  auto drawn = [](const FocusElement &el) { return el.interactive && el.life_count >= 2 && el.rect.w > 0 && el.rect.h > 0; };
+  auto inside = [](const Rect &r, float x, float y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; };
+  // The backdrop: the last drawn of the big interactive elements (over the
+  // window's root, which is drawn first).
+  F32 largest = 0;
+  for (const auto &[hash, el] : t.Window().focus.elements) {
+    if (drawn(el)) largest = std::max(largest, el.rect.w * el.rect.h);
+  }
+  const FocusElement *backdrop = nullptr;
+  for (const auto &[hash, el] : t.Window().focus.elements) {
+    if (drawn(el) && el.rect.w * el.rect.h >= largest / 2 && (!backdrop || el.order > backdrop->order)) backdrop = &el;
+  }
+  assert(backdrop != nullptr);
+  // The smallest interactive element drawn under the backdrop, whose centre
+  // is in no pointer element (a picker's or modal's rows).
+  const FocusElement *best = nullptr;
+  for (const auto &[hash, el] : t.Window().focus.elements) {
+    if (!drawn(el) || el.order >= backdrop->order) continue;
+    F32 cx = el.rect.x + el.rect.w / 2, cy = el.rect.y + el.rect.h / 2;
+    bool on_row = false;
+    for (const auto &[other_hash, other] : t.Window().focus.elements) {
+      if (other.pointer_cursor && drawn(other) && inside(other.rect, cx, cy)) on_row = true;
+    }
+    if (on_row) continue;
+    if (!best || el.rect.w * el.rect.h < best->rect.w * best->rect.h) best = &el;
+  }
+  assert(best != nullptr);
+  t.Click(best->rect.x + best->rect.w / 2, best->rect.y + best->rect.h / 2);
+}
+
 // The offline fake language server, for .fake files (see test_app_lsp.cpp).
 void _UseFakeLspServer()
 {
@@ -307,8 +343,8 @@ void test_app_ui_command_palette_keys()
 }
 REGISTER_TEST(test_app_ui_command_palette_keys);
 
-// A palette row runs its command when clicked. Escape closes the palette
-// without running the command it was filtered to.
+// A palette row runs its command when clicked. A click outside the palette
+// closes it without running the command it was filtered to.
 void test_app_ui_command_palette_clicks()
 {
   TestApp t({{"notes.txt", "notes\n"}}, "notes.txt");
@@ -326,10 +362,26 @@ void test_app_ui_command_palette_clicks()
   t.Type("minimap");
   t.Frames(2);
   bool before = w.minimap.show;
-  t.Key(SDLK_ESCAPE);
+  _ClickBackdrop(t);
   assert(!w.action_menu.open && w.minimap.show == before);
 }
 REGISTER_TEST(test_app_ui_command_palette_clicks);
+
+// A click outside a plugin's modal closes it, even where smaller interactive
+// elements lie under the backdrop.
+void test_app_ui_plugin_modal_backdrop_click()
+{
+  TestApp t({{"notes.txt", "notes\n"}}, "notes.txt");
+  _Open(t);
+  RedactorWindow *w = &t.Window();
+  t.app->ext_host.show_plugin_modal(w, DeclarativeWidget::Modal("backdrop_modal", {DeclarativeWidget::Button("ok", "OK")}),
+                                    WeakRef<UmkaRunner>{}, "onResult");
+  t.Frames(2);
+  assert(w->plugin_modal.open);
+  _ClickBackdrop(t);
+  assert(!w->plugin_modal.open);
+}
+REGISTER_TEST(test_app_ui_plugin_modal_backdrop_click);
 
 // Ctrl+P opens the file switcher over the workspace's files: typing narrows
 // them, Enter or a click opens the one picked, Escape leaves the file as it was.
