@@ -530,10 +530,13 @@ void _VtFeed(VtWindow &self, U8 byte)
           }
         }
         break;
-      case 2:
-      case 3:
-        _VtClearScreen(self);
-        self.cursor = {};
+      case 2: /* erase whole screen, cursor stays put */
+        for (auto &c : self.screen) {
+          c = {};
+        }
+        break;
+      case 3: /* erase scrollback only */
+        self.scrollback.clear();
         break;
       default:
         Doctor::LogWarning("VtWindow: Unhandled CSI %d J", (int)self.state.n);
