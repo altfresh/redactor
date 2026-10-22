@@ -111,6 +111,50 @@ void test_app_editing_pairs_and_indent()
 }
 REGISTER_TEST(test_app_editing_pairs_and_indent);
 
+// Enter keeps the line's indentation in any file, with or without a language
+// server (#457); brackets add a level only where the language is known.
+void test_app_editing_enter_keeps_indent_without_a_server()
+{
+  TestApp t({{"notes.txt", "  foo\n  {\n    bar\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  assert(!ed->GetLSP());
+
+  _At(ed, 0, 5);
+  t.Key(SDLK_RETURN);
+  t.Type("x");
+  assert(_TextIs(ed, "  foo\n  x\n  {\n    bar\n"));
+  assert(_CursorAt(ed, 1, 3));
+
+  // Plain text has no brackets rule: an opening brace adds nothing.
+  _At(ed, 2, 3);
+  t.Key(SDLK_RETURN);
+  t.Type("y");
+  assert(_TextIs(ed, "  foo\n  x\n  {\n  y\n    bar\n"));
+
+  // Pressed inside the indentation, only what is left of the cursor carries over.
+  _At(ed, 4, 2);
+  t.Key(SDLK_RETURN);
+  t.Type("z");
+  assert(_TextIs(ed, "  foo\n  x\n  {\n  y\n  \n  z  bar\n"));
+  assert(_CursorAt(ed, 5, 3));
+}
+REGISTER_TEST(test_app_editing_enter_keeps_indent_without_a_server);
+
+// A file type the editor knows but has no language server for still indents
+// after an opening bracket.
+void test_app_editing_enter_indents_after_bracket_in_a_known_language()
+{
+  TestApp t({{"data.json", "{\n"}}, "data.json");
+  Editor *ed = _Open(t, "data.json");
+  assert(ed->extension && !ed->GetLSP());
+  std::string unit = ed->doc_info.indent_style == DocIndentStyle::SPACES ? std::string(ed->doc_info.indent_size, ' ') : "\t";
+  _At(ed, 0, 1);
+  t.Key(SDLK_RETURN);
+  t.Type("x");
+  assert(_TextIs(ed, "{\n" + unit + "x\n"));
+}
+REGISTER_TEST(test_app_editing_enter_indents_after_bracket_in_a_known_language);
+
 // Tab over lines indents them (it used to replace them with the indentation);
 // Shift+Tab takes it back off; one undo each.
 void test_app_editing_tab_indents_selection()

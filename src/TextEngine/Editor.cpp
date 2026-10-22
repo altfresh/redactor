@@ -1575,49 +1575,46 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         MoveCursor(0, page_lines);
         return true;
       }
-      case SDLK_RETURN:
-        if (GetLSP()) {
-          const char *line_data = buffer.lines[cursor_a.line].data.c_str();
-          int col = cursor_a.column;
+      case SDLK_RETURN: {
+        // The line's indentation up to the cursor carries over, in any file.
+        // Brackets add a level only where the language is known (a server or
+        // an extension), so plain text just keeps what it had.
+        const char *line_data = buffer.lines[cursor_a.line].data.c_str();
+        int col = cursor_a.column;
+        std::string base_indent;
+        for (int i = 0; i < col && (line_data[i] == ' ' || line_data[i] == '\t'); i++)
+          base_indent += line_data[i];
 
-          // Copy baseline indentation from current line
-          std::string base_indent;
-          for (int i = 0; line_data[i] == ' ' || line_data[i] == '\t'; i++)
-            base_indent += line_data[i];
+        char prev = col > 0 ? line_data[col - 1] : 0;
+        bool opens = (GetLSP() || this->extension) && (prev == '{' || prev == '(' || prev == '[');
 
-          // Check if char before cursor is an opener
-          char prev = col > 0 ? line_data[col - 1] : 0;
-          bool opens = (prev == '{' || prev == '(' || prev == '[');
+        // Check if char after cursor is the matching closer
+        char next = line_data[col];
+        bool closes = opens && (
+          (prev == '{' && next == '}') ||
+          (prev == '(' && next == ')') ||
+          (prev == '[' && next == ']'));
 
-          // Check if char after cursor is the matching closer
-          char next = line_data[col];
-          bool closes = opens && (
-            (prev == '{' && next == '}') ||
-            (prev == '(' && next == ')') ||
-            (prev == '[' && next == ']'));
+        std::string one_indent;
+        if (doc_info.indent_style == DocIndentStyle::SPACES)
+          one_indent = std::string(doc_info.indent_size, ' ');
+        else
+          one_indent = "\t";
 
-          std::string one_indent;
-          if (doc_info.indent_style == DocIndentStyle::SPACES)
-            one_indent = std::string(doc_info.indent_size, ' ');
-          else
-            one_indent = "\t";
-
-          if (closes) {
-            // Between matching pair: insert deeper line + baseline line
-            Insert("\n" + base_indent + one_indent + "\n" + base_indent);
-            // Move cursor back to the deeper line
-            MoveCursor(0, -1);
-            cursor_a.column = (int)(base_indent.size() + one_indent.size());
-            cursor_b = cursor_a;
-          } else if (opens) {
-            Insert("\n" + base_indent + one_indent);
-          } else {
-            Insert("\n" + base_indent);
-          }
+        if (closes) {
+          // Between matching pair: insert deeper line + baseline line
+          Insert("\n" + base_indent + one_indent + "\n" + base_indent);
+          // Move cursor back to the deeper line
+          MoveCursor(0, -1);
+          cursor_a.column = (int)(base_indent.size() + one_indent.size());
+          cursor_b = cursor_a;
+        } else if (opens) {
+          Insert("\n" + base_indent + one_indent);
         } else {
-          Insert("\n");
+          Insert("\n" + base_indent);
         }
         return true;
+      }
       case SDLK_BACKSPACE:
         if (this->auto_close_pairs && buffer.CursorsEqual(cursor_a, cursor_b) && cursor_a.column > 0) {
           if (cursor_a.line < (int)buffer.lines.size()) {
