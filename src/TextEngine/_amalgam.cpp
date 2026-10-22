@@ -5,7 +5,6 @@
 #include "DiskSync.cpp"
 #include "TextEngine.cpp"
 #include "Buffer.cpp"
-#include "TextLayout.cpp"
 #include "DocDetect.cpp"
 #include "TableView.cpp"
 #include "ImageView.cpp"
