@@ -753,7 +753,7 @@ std::string _Reply(VtWindow &vt)
 
 void test_vt_erase_display()
 {
-  // ED 0 (cursor to end), ED 1 (start to cursor), ED 2 (whole screen)
+  // ED 0 (cursor to end), ED 1 (start to cursor), ED 2 (whole screen), ED 3 (scrollback)
   auto fill = [](VtWindow &vt) {
     _FeedVt(vt, "AAAAAAAAAA\r\nBBBBBBBBBB\r\nCCCCCCCCCC\r\nDDDDDDDDDD");
     _FeedVt(vt, "\x1b[2;4H"); // y=1, x=3
@@ -765,6 +765,7 @@ void test_vt_erase_display()
     assert(_VtRow(vt, 0) == "AAAAAAAAAA");
     assert(_VtRow(vt, 1) == "BBB");
     assert(_VtRow(vt, 2).empty() && _VtRow(vt, 3).empty());
+    assert(vt.cursor.x == 3 && vt.cursor.y == 1); // cursor untouched
   }
   {
     VtWindow vt(10, 4);
@@ -774,6 +775,7 @@ void test_vt_erase_display()
     assert(_VtRow(vt, 1) == "    BBBBBB"); // the cursor cell is erased too
     assert(_VtRow(vt, 2) == "CCCCCCCCCC");
     assert(_VtRow(vt, 3) == "DDDDDDDDDD");
+    assert(vt.cursor.x == 3 && vt.cursor.y == 1); // cursor untouched
   }
   {
     VtWindow vt(10, 4);
@@ -781,6 +783,19 @@ void test_vt_erase_display()
     _FeedVt(vt, "\x1b[2J");
     for (int y = 0; y < 4; y++) assert(_VtRow(vt, y).empty());
     assert(vt.scrollback.empty());
+    assert(vt.cursor.x == 3 && vt.cursor.y == 1); // xterm: ED 2 keeps the cursor
+  }
+  {
+    // Two rows on screen, the rest of the lines scroll into scrollback.
+    VtWindow vt(10, 2);
+    _FeedVt(vt, "A\r\nB\r\nC\r\nD\r\nE");
+    assert(vt.scrollback.size() == 3);
+    assert(_VtRow(vt, 0) == "D" && _VtRow(vt, 1) == "E");
+    I64 x = vt.cursor.x, y = vt.cursor.y;
+    _FeedVt(vt, "\x1b[3J");
+    assert(vt.scrollback.empty());
+    assert(_VtRow(vt, 0) == "D" && _VtRow(vt, 1) == "E"); // screen left alone
+    assert(vt.cursor.x == x && vt.cursor.y == y);
   }
 }
 REGISTER_TEST(test_vt_erase_display);
