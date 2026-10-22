@@ -714,9 +714,9 @@ void MarkdownView::OpenLink(RedactorWindow &window, std::string href, const std:
     TryOpenFile(window, path.lexically_normal().string());
     // Whether the file was open already or not, the cursor goes to the line or heading.
     if (Editor *ed = window.GetEditor()) {
-      int target = line > 0 ? line - 1 : (fragment.empty() ? -1 : _MdHeadingLine(ed->buffer, fragment));
-      if (target >= 0) {
-        ed->cursor_a = {target, 0};
+      int target_line = line > 0 ? line - 1 : (fragment.empty() ? -1 : _MdHeadingLine(ed->buffer, fragment));
+      if (target_line >= 0) {
+        ed->cursor_a = {target_line, 0};
         ed->cursor_b = ed->cursor_a;
         ed->CenterScrollToCursor();
       }
