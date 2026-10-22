@@ -1522,8 +1522,11 @@ void test_md_view_selected_html()
 
   // Headings take their level.
   _MdDraw(w, md, 6, "## Title", 400, selectable);
-  // A heading's text is bold, so its style comes along inside the element.
-  assert(md.SelectedHtml(6, _MdWhole(md, 6, 0)) == "<h2><strong>Title</strong></h2>");
+  // A heading's bold is its look, not the text's, so it isn't a <strong>.
+  assert(md.SelectedHtml(6, _MdWhole(md, 6, 0)) == "<h2>Title</h2>");
+  // Bold written inside a heading is still one.
+  _MdDraw(w, md, 13, "## a **b**", 400, selectable);
+  assert(md.SelectedHtml(13, _MdWhole(md, 13, 0)) == "<h2>a <strong>b</strong></h2>");
 
   // Lists: the bullet or number is the list's, and runs of items share one list.
   _MdDraw(w, md, 7, "- one\n- two", 400, selectable);
@@ -1541,7 +1544,7 @@ void test_md_view_selected_html()
   assert(md.SelectedHtml(11, _MdWhole(md, 11, 0)) == "<pre><code>if (a &lt; b) {}</code></pre>");
   _MdDraw(w, md, 12, "| A | B |\n|---|---|\n| 1 | 2 |", 400, selectable);
   assert(md.SelectedHtml(12, _MdSel(0, 0, 1, md.cache.at(12).line_text[1].size())) ==
-         "<table><tr><th><strong>A</strong></th><th><strong>B</strong></th></tr><tr><td>1</td><td>2</td></tr></table>");
+         "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>");
 
   // Nothing selected, or never drawn.
   assert(md.SelectedHtml(key, _MdSel(0, 2, 0, 2)).empty());
@@ -1721,7 +1724,7 @@ void test_md_view_open_link_files()
   assert(_MdLinkShown(t) == main_cpp);
   assert(_MdLinkLine(t) == 1);
 
-  // Another #fragment (a heading) opens a file that isn't open yet at the top.
+  // Another #fragment (a heading) opens a file that isn't open yet at that heading (the top, here).
   MarkdownView::OpenLink(w, "docs/other.md#notes", bases);
   assert(_MdLinkShown(t) == (ws / "docs/other.md").lexically_normal().string());
   assert(_MdLinkLine(t) == 0);
@@ -1738,6 +1741,30 @@ void test_md_view_open_link_files()
   assert(_MdLinkShown(t) == guide);
 }
 REGISTER_TEST(test_md_view_open_link_files);
+
+void test_md_view_open_link_fragment_when_open()
+{
+  TestApp t({{"docs/guide.md", "# Intro\n\ntext\n\n## Setup\n\nmore\n"}});
+  RedactorWindow &w = t.Window();
+  const std::vector<std::string> bases = {t.workspace.string()};
+  const std::string guide = (t.workspace / "docs/guide.md").lexically_normal().string();
+
+  // Opened with no fragment, the editor is at the top.
+  MarkdownView::OpenLink(w, "docs/guide.md", bases);
+  assert(_MdLinkShown(t) == guide);
+  assert(_MdLinkLine(t) == 0);
+
+  // Already open: the fragment's heading is where the cursor goes.
+  MarkdownView::OpenLink(w, "docs/guide.md#setup", bases);
+  assert(_MdLinkShown(t) == guide);
+  assert(_MdLinkLine(t) == 4);
+
+  // A fragment naming no heading leaves the cursor where it was.
+  MarkdownView::OpenLink(w, "docs/guide.md#nowhere", bases);
+  assert(_MdLinkShown(t) == guide);
+  assert(_MdLinkLine(t) == 4);
+}
+REGISTER_TEST(test_md_view_open_link_fragment_when_open);
 
 void test_md_view_open_link_refuses_missing()
 {

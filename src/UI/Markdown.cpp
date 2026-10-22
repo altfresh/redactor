@@ -469,7 +469,7 @@ struct MdFlow
   auto Marker(const std::string &marker, U8 style) -> void
   {
     if (marker.empty()) return;
-    this->line.segments.push_back({marker, style, -1, 0});
+    this->line.segments.push_back({marker, style, -1, 0, style});
     this->hang = this->measure(style, marker + "  ");
     this->x = this->hang;
     this->keep = 1;
@@ -489,36 +489,36 @@ struct MdFlow
     this->has_text = false;
   }
 
-  auto Add(std::string_view text, U8 style, int link, F32 w) -> void
+  auto Add(std::string_view text, U8 style, U8 own, int link, F32 w) -> void
   {
     auto &segs = this->line.segments;
-    if (segs.size() > this->keep && segs.back().style == style && segs.back().link == link) {
+    if (segs.size() > this->keep && segs.back().style == style && segs.back().own == own && segs.back().link == link) {
       // Merged, the segment is measured whole: the parts' widths don't add up
       // to the width of the joined text (spaces and kerning), and the next
       // piece must start where the text really ends.
       segs.back().text += text;
       this->x = segs.back().x + this->measure(style, segs.back().text);
     } else {
-      segs.push_back({std::string(text), style, link, this->x});
+      segs.push_back({std::string(text), style, link, this->x, own});
       this->x += w;
     }
     this->has_text = true;
   }
 
-  auto Word(std::string_view word, U8 style, int link) -> void
+  auto Word(std::string_view word, U8 style, U8 own, int link) -> void
   {
     F32 w = this->measure(style, word);
     if (this->x + w > this->avail && this->has_text) this->Break();
     // Longer than a whole line: split it wherever it must.
     while (this->x + w > this->avail && !word.empty()) {
       size_t fit = _MdFit(word, style, this->avail - this->x, this->measure);
-      this->Add(word.substr(0, fit), style, link, this->measure(style, word.substr(0, fit)));
+      this->Add(word.substr(0, fit), style, own, link, this->measure(style, word.substr(0, fit)));
       word.remove_prefix(fit);
       if (word.empty()) return;
       this->Break();
       w = this->measure(style, word);
     }
-    this->Add(word, style, link, w);
+    this->Add(word, style, own, link, w);
   }
 
   auto Runs(const std::vector<MdRun> &runs, U8 extra) -> void
@@ -538,13 +538,13 @@ struct MdFlow
           // Spaces at the start of a line, or ones that would end it, aren't drawn.
           if (this->has_text) {
             F32 w = this->measure(style, text.substr(i, end - i));
-            if (this->x + w <= this->avail) this->Add(text.substr(i, end - i), style, run.link, w);
+            if (this->x + w <= this->avail) this->Add(text.substr(i, end - i), style, run.style, run.link, w);
           }
           i = end;
         } else {
           size_t end = text.find_first_of(" \n", i);
           if (end == std::string_view::npos) end = text.size();
-          this->Word(text.substr(i, end - i), style, run.link);
+          this->Word(text.substr(i, end - i), style, run.style, run.link);
           i = end;
         }
       }
@@ -632,7 +632,7 @@ auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const Md
           line.code_line = n;
           line.code_col = col;
           size_t fit = rest.empty() ? 0 : _MdFit(rest, MD_CODE, code_avail, measure);
-          line.segments.push_back({rest.empty() ? std::string(" ") : std::string(rest.substr(0, fit)), MD_CODE, -1, 0});
+          line.segments.push_back({rest.empty() ? std::string(" ") : std::string(rest.substr(0, fit)), MD_CODE, -1, 0, MD_CODE});
           out.push_back(std::move(line));
           rest.remove_prefix(fit);
           col += fit;
@@ -679,7 +679,7 @@ auto MdLayoutDoc(const MdDoc &doc, F32 width, const MdMeasure &measure, const Md
               U8 run_style = run.style | (r == 0 ? MD_BOLD : MD_PLAIN);
               std::string text = run.text;
               std::replace(text.begin(), text.end(), '\n', ' ');
-              line.segments.push_back({text, run_style, run.link, x});
+              line.segments.push_back({text, run_style, run.link, x, run.style});
               x += measure(run_style, text);
             }
             col_x += col_w[c] + style.cell_padding;

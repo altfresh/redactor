@@ -370,7 +370,8 @@ auto MarkdownView::Put(RedactorWindow &window, UiBuilder &ui, U64 key, const std
             bool link = seg.link >= 0 && options.on_link;
             F32 drop = line_ascent - _MdAscent(ui, seg.style);
             bool dropped = drop > 0.5f;
-            bool piece = open_piece(l, drawn[g].from, drawn[g].from + seg.text.size(), seg.style, drawn[g].selected,
+            // Copied from the text's own style, so a heading's bold isn't a <strong>.
+            bool piece = open_piece(l, drawn[g].from, drawn[g].from + seg.text.size(), seg.own, drawn[g].selected,
                                     seg.link);
             if (dropped) {
               ui.BeginColumn();
@@ -660,6 +661,16 @@ auto MarkdownView::SelectedHtml(U64 key, const MdSelection &sel) const -> std::s
   return html;
 }
 
+// The 0-based line of the heading a "#slug" names in a buffer's text, or -1.
+static int _MdHeadingLine(const Buffer &buf, std::string_view slug)
+{
+  std::string text;
+  for (const BufferLine &line : buf.lines) text += line.data + '\n';
+  MdDoc doc = MdParse(text);
+  int block = MdFindHeading(doc, slug);
+  return block < 0 ? -1 : doc.blocks[block].source_line;
+}
+
 void MarkdownView::OpenLink(RedactorWindow &window, std::string href, const std::vector<std::string> &bases)
 {
   if (href.rfind("http://", 0) == 0 || href.rfind("https://", 0) == 0 || href.rfind("mailto:", 0) == 0 ||
@@ -670,11 +681,16 @@ void MarkdownView::OpenLink(RedactorWindow &window, std::string href, const std:
   }
   if (href.rfind("file://", 0) == 0) href.erase(0, 7);
 
-  // #Lline is a line; other fragments (a README's #section) open the file at the top.
+  // #Lline is a line; another fragment (a README's #section) is a heading.
   int line = 0;
+  std::string fragment;
   size_t hash = href.find('#');
   if (hash != std::string::npos) {
-    if (href.compare(hash, 2, "#L") == 0) line = atoi(href.c_str() + hash + 2);
+    if (href.compare(hash, 2, "#L") == 0 && hash + 2 < href.size() && isdigit((unsigned char)href[hash + 2])) {
+      line = atoi(href.c_str() + hash + 2);
+    } else {
+      fragment = href.substr(hash + 1);
+    }
     href.erase(hash);
   }
   // :line or :line:col
@@ -696,9 +712,11 @@ void MarkdownView::OpenLink(RedactorWindow &window, std::string href, const std:
     if (!std::filesystem::is_regular_file(path, ec)) continue;
     window.PushNavLocation();
     TryOpenFile(window, path.lexically_normal().string());
-    if (line > 0) {
-      if (Editor *ed = window.GetEditor()) {
-        ed->cursor_a = {line - 1, 0};
+    // Whether the file was open already or not, the cursor goes to the line or heading.
+    if (Editor *ed = window.GetEditor()) {
+      int target = line > 0 ? line - 1 : (fragment.empty() ? -1 : _MdHeadingLine(ed->buffer, fragment));
+      if (target >= 0) {
+        ed->cursor_a = {target, 0};
         ed->cursor_b = ed->cursor_a;
         ed->CenterScrollToCursor();
       }
