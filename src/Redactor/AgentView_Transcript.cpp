@@ -301,11 +301,17 @@ static std::string _AgentTranscriptText(const AcpClient &agent)
   return out;
 }
 
+struct AgentTurnChange {
+  std::string path;
+  std::pair<size_t, size_t> lines; // added, removed
+  int first_line;                  // the topmost line any of the turn's edits touched
+};
+
 // The files the agent edited since the user's last prompt, in the order first
 // touched, with the lines added and removed across the turn's edits.
-static std::vector<std::pair<std::string, std::pair<size_t, size_t>>> _AgentTurnChanges(const AcpClient &agent)
+static std::vector<AgentTurnChange> _AgentTurnChanges(const AcpClient &agent)
 {
-  std::vector<std::pair<std::string, std::pair<size_t, size_t>>> files;
+  std::vector<AgentTurnChange> files;
   size_t start = agent.entries.size();
   while (start > 0 && agent.entries[start - 1].kind != AcpEntryKind::USER) start--;
   for (size_t i = start; i < agent.entries.size(); i++) {
@@ -314,13 +320,15 @@ static std::vector<std::pair<std::string, std::pair<size_t, size_t>>> _AgentTurn
     if (entry.kind != AcpEntryKind::TOOL_CALL || entry.tool.status != "completed") continue;
     for (const AcpToolDiff &diff : entry.tool.diffs) {
       auto stat = _AgentDiffStat(diff.old_text, diff.new_text);
-      auto file = std::find_if(files.begin(), files.end(), [&](const auto &f) { return f.first == diff.path; });
+      int line = _AgentFirstDiffLine(diff.old_text, diff.new_text);
+      auto file = std::find_if(files.begin(), files.end(), [&](const auto &f) { return f.path == diff.path; });
       if (file == files.end()) {
-        files.push_back({diff.path, {0, 0}});
+        files.push_back({diff.path, {0, 0}, line});
         file = files.end() - 1;
       }
-      file->second.first += stat.first;
-      file->second.second += stat.second;
+      file->lines.first += stat.first;
+      file->lines.second += stat.second;
+      file->first_line = Math::Min(file->first_line, line);
     }
   }
   return files;
@@ -522,7 +530,7 @@ void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient
       ui.SetBorder(AGENT_BORDER);
       ui.MediaText("font.ui", std::to_string(turn_changes.size()) + (turn_changes.size() == 1 ? " file changed" : " files changed"), AGENT_DIM);
       for (size_t i = 0; i < turn_changes.size() && i < shown; i++) {
-        const auto &[path, lines] = turn_changes[i];
+        const auto &[path, lines, first_line] = turn_changes[i];
         std::string stat = "  +" + std::to_string(lines.first) + " -" + std::to_string(lines.second);
         bool can_revert = agent.CanRevertFile(path);
         // The name is cut to leave the stats and Revert their room. When that
@@ -537,7 +545,7 @@ void AgentView::DrawTurnChanges(RedactorWindow &window, UiBuilder &ui, AcpClient
             ui.SetDims(ui.DimProp(1), ui.DimAuto());
             ui.SetPointerCursor();
             if (ui.IsHovered()) ui.SetColor(AGENT_HOVER);
-            if (ui.IsClicked()) _AgentOpenLocation(window, {path, 0});
+            if (ui.IsClicked()) _AgentOpenLocation(window, {path, first_line});
             ui.MediaText("font.ui", text, AGENT_LINK);
           ui.End();
         };
