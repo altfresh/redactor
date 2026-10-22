@@ -511,6 +511,7 @@ add_executable(unit_tests
   tests/test_editor.cpp
   tests/test_csv.cpp
   tests/test_table_view.cpp
+  tests/test_merge_view.cpp
   tests/test_tabs.cpp
   tests/test_lsp.cpp
   tests/test_terminal.cpp
