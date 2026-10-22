@@ -58,6 +58,38 @@ void RegisterEditorCommands(RedactorApp &app)
     .when = _EditorHasKeys,
   });
 
+  auto line_command = [&reg](const char *id, const char *title, const char *shortcut,
+                             std::function<void(Editor &)> run,
+                             std::function<bool(const CommandContext &)> when = _EditorHasKeys) {
+    reg.Register({
+      .id = id,
+      .title = title,
+      .category = "Editor",
+      .default_shortcut = shortcut,
+      .execute = [run](CommandContext &ctx) {
+        Editor *ed = ctx.window->GetEditor();
+        if (!ed) return false;
+        run(*ed);
+        return true;
+      },
+      .when = when,
+    });
+  };
+  line_command("editor.action.duplicateLinesDown", "Duplicate Line Down", "Shift+Alt+Down",
+               [](Editor &ed) { ed.DuplicateLines(true); });
+  line_command("editor.action.duplicateLinesUp", "Duplicate Line Up", "Shift+Alt+Up",
+               [](Editor &ed) { ed.DuplicateLines(false); });
+  line_command("editor.action.deleteLines", "Delete Line", "Ctrl+Shift+K",
+               [](Editor &ed) { ed.DeleteLines(); });
+  // Ctrl+Enter is also the SQLite query editor's "run": there it stays that.
+  auto not_sql = [](const CommandContext &ctx) {
+    return _EditorHasKeys(ctx) && !ctx.window->GetEditor()->is_sql_scratch;
+  };
+  line_command("editor.action.insertLineBelow", "Insert Line Below", "Ctrl+Enter",
+               [](Editor &ed) { ed.InsertLine(true); }, not_sql);
+  line_command("editor.action.insertLineAbove", "Insert Line Above", "Ctrl+Shift+Enter",
+               [](Editor &ed) { ed.InsertLine(false); }, not_sql);
+
   reg.Register({
     .id = "editor.action.format",
     .title = "Format Document",
