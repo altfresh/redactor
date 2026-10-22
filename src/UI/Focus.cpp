@@ -108,12 +108,12 @@ void FocusManager::EventMouseMove(I32 x, I32 y)
     return;
   }
 
-  F32 best_area = std::numeric_limits<F32>::max();
+  // The one drawn last under the pointer is on top.
+  UZ best_order = 0;
   for (auto &[key, element] : elements) {
     if (element.interactive && RectContains(element.rect, mouse_x, mouse_y)) {
-      F32 area = element.rect.w * element.rect.h;
-      if (area < best_area) {
-        best_area = area;
+      if (hovered_element_hash == 0 || element.order > best_order) {
+        best_order = element.order;
         hovered_element_hash = element.hash;
       }
     }
@@ -195,14 +195,15 @@ void FocusManager::EventMouseWheel(F32 delta_y, F32 delta_x)
 
 auto FocusManager::GetImmediateHoverHash(Vector2f pos) -> U64
 {
+  // The one drawn last under the pointer is on top (a modal's backdrop is over
+  // what's behind it, whatever its size).
   U64 hash = 0;
-  F32 best_area = std::numeric_limits<F32>::max();
+  UZ best_order = 0;
 
   for (auto &[key, element] : elements) {
     if (element.interactive && RectContains(element.rect, pos.x, pos.y)) {
-      F32 area = element.rect.w * element.rect.h;
-      if (area < best_area) {
-        best_area = area;
+      if (hash == 0 || element.order > best_order) {
+        best_order = element.order;
         hash = element.hash;
       }
     }
