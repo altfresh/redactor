@@ -852,8 +852,77 @@ void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
     window.DisplayFilePicker(ui);
 }
 
+// ":42" or ":42:5" in the switcher's box: the line (and column) to go to.
+// `line` is 0 when no number has been typed yet.
+struct GotoTarget { int line = 0; int column = 0; };
+
+static GotoTarget ParseGotoTarget(std::string_view text)
+{
+  GotoTarget target;
+  text.remove_prefix(1);  // the ':'
+  size_t i = 0;
+  auto number = [&](int &out) {
+    size_t start = i;
+    while (i < text.size() && text[i] >= '0' && text[i] <= '9' && i - start < 9) i++;
+    if (i > start) out = std::atoi(std::string(text.substr(start, i - start)).c_str());
+    return i > start;
+  };
+  if (number(target.line) && i < text.size() && text[i] == ':') {
+    i++;
+    number(target.column);
+  }
+  return target;
+}
+
+static void PutGotoLine(RedactorWindow &window, UiBuilder &ui)
+{
+  Editor *editor = window.GetEditor();
+  int line_count = editor ? (int)editor->buffer.lines.size() : 0;
+  GotoTarget target = ParseGotoTarget(window.file_switcher.search.buf);
+  bool valid = editor && target.line > 0;
+  int line = Math::Clamp(target.line, 1, Math::Max(line_count, 1));
+
+  ActionMenu menu(ui, 550.0f, 76.0f);
+  bool exec_trigger = window.file_switcher.execute;
+  window.file_switcher.execute = false;
+  window.file_switcher.search.Render(ui, "Go to line[:column]  (Ctrl+G)", true);
+
+  bool hovered = false;
+  if (valid) {
+    int column = Math::Max(target.column, 1);
+    std::string label = "Go to line " + std::to_string(line);
+    if (target.column > 0) label += ", column " + std::to_string(column);
+    label += " of " + std::to_string(line_count);
+    hovered = menu.PutAction(label, [&window, line, column]() {
+      Editor *ed = window.GetEditor();
+      if (!ed) return;
+      window.PushNavLocation();
+      BufferCurs at = ed->buffer.SanitizeCursor({line - 1, column - 1});
+      ed->cursor_a = ed->cursor_b = at;
+      ed->CenterScrollToCursor();
+    }, true, exec_trigger);
+  } else {
+    ui.BeginRow();
+    ui.SetID("file_switcher_goto_hint");
+    ui.SetPadding(10, 10);
+    ui.SetDims(ui.DimProp(1), ui.DimAuto());
+    ui.MediaText("font.ui", editor ? "Type a line number" : "Open a file to go to a line", 0x888888FF);
+    ui.End();
+  }
+
+  window.file_switcher.selected = 0;
+  window.file_switcher.open = menu.open;
+  window.file_switcher.hovered = hovered;
+  window.file_switcher.item_count = valid ? 1 : 0;
+}
+
 void PutFileSwitcher(RedactorWindow &window, UiBuilder &ui)
 {
+  if (window.file_switcher.open && !window.file_switcher.search.buf.empty() &&
+      window.file_switcher.search.buf[0] == ':') {
+    PutGotoLine(window, ui);
+    return;
+  }
   if (window.file_switcher.open) {
     std::string query = window.file_switcher.search.buf;
     for (auto &c : query) c = std::tolower(c);
