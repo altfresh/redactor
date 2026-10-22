@@ -3,6 +3,27 @@
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
 
+// Opens the file switcher with `prefill` in its box, or closes it if it is open.
+static void ToggleFileSwitcher(RedactorWindow &window, const std::string &prefill)
+{
+  auto &switcher = window.file_switcher;
+  switcher.open = !switcher.open;
+  if (!switcher.open) return;
+  window.action_menu.open = false;
+  window.symbol_picker.open = false;
+  switcher.selected = 0;
+  switcher.execute = false;
+  switcher.search.buf = prefill;
+  switcher.search.cursor = prefill.size();
+  switcher.search.focused = true;
+  switcher.indexed_files.clear();
+  if (window.file_tree.has_value()) {
+    for (const auto &node : window.file_tree->nodes) {
+      if (!node.is_directory) switcher.indexed_files.push_back(node.path.string());
+    }
+  }
+}
+
 void RegisterLayoutCommands(RedactorApp &app)
 {
   auto &reg = app.commands;
@@ -74,23 +95,19 @@ void RegisterLayoutCommands(RedactorApp &app)
     .category = "Navigation",
     .default_shortcut = "Ctrl+P",
     .execute = [](CommandContext &ctx) {
-      RedactorWindow &window = *ctx.window;
-      auto &switcher = window.file_switcher;
-      switcher.open = !switcher.open;
-      if (!switcher.open) return true;
-      window.action_menu.open = false;
-      window.symbol_picker.open = false;
-      switcher.selected = 0;
-      switcher.execute = false;
-      switcher.search.buf.clear();
-      switcher.search.cursor = 0;
-      switcher.search.focused = true;
-      switcher.indexed_files.clear();
-      if (window.file_tree.has_value()) {
-        for (const auto &node : window.file_tree->nodes) {
-          if (!node.is_directory) switcher.indexed_files.push_back(node.path.string());
-        }
-      }
+      ToggleFileSwitcher(*ctx.window, "");
+      return true;
+    }
+  });
+
+  // The switcher in line mode: ":42" or ":42:5" goes to that line (and column).
+  reg.Register({
+    .id = "workbench.action.gotoLine",
+    .title = "Go to Line...",
+    .category = "Navigation",
+    .default_shortcut = "Ctrl+G",
+    .execute = [](CommandContext &ctx) {
+      ToggleFileSwitcher(*ctx.window, ":");
       return true;
     }
   });

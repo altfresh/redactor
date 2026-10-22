@@ -189,3 +189,66 @@ void test_app_layout_commands_sidebar_zoom()
   assert(_Near(w.GetSidebarZoom(SidebarViewKind::OUTLINE), 1.0f));
 }
 REGISTER_TEST(test_app_layout_commands_sidebar_zoom);
+
+// Go to Line (Ctrl+G) opens the file switcher in line mode: a number, with an
+// optional :column, moves the cursor there and closes it. Past the end goes to
+// the last line; without a number there is nothing to run (#459).
+void test_app_layout_commands_go_to_line()
+{
+  std::string text;
+  for (int i = 1; i <= 100; i++) text += "line " + std::to_string(i) + "\n";
+  TestApp t({{"a.txt", text}}, "a.txt");
+  RedactorWindow &w = t.Window();
+  assert(t.FramesUntil([&] { return w.GetEditor() != nullptr; }));
+  Editor *ed = w.GetEditor();
+
+  t.Key(SDLK_G, SDL_KMOD_CTRL);
+  assert(w.file_switcher.open);
+  assert(w.file_switcher.search.buf == ":");
+
+  t.Key(SDLK_LSHIFT);  // a key press that is no shortcut: text after a shortcut is dropped
+  t.Type("42");
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(!w.file_switcher.open);
+  assert(ed->cursor_a.line == 41 && ed->cursor_a.column == 0);
+  assert(ed->cursor_a.line == ed->cursor_b.line);
+
+  // A column after a second colon.
+  assert(t.Command("workbench.action.gotoLine"));
+  t.Type("7:3");
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(!w.file_switcher.open);
+  assert(ed->cursor_a.line == 6 && ed->cursor_a.column == 2);
+
+  // Past the end: the last line (the empty one after the final newline).
+  const int last = (int)ed->buffer.lines.size() - 1;
+  assert(t.Command("workbench.action.gotoLine"));
+  t.Type("9999");
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(ed->cursor_a.line == last);
+
+  // No number yet: Enter does nothing and the box stays.
+  assert(t.Command("workbench.action.gotoLine"));
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(w.file_switcher.open);
+  assert(ed->cursor_a.line == last);
+
+  // Ctrl+G again closes it, as the switcher's own key does.
+  assert(t.Command("workbench.action.gotoLine"));
+  assert(!w.file_switcher.open);
+
+  // Back goes to where the cursor was before the jump.
+  ed->cursor_a = ed->cursor_b = {3, 0};
+  assert(t.Command("workbench.action.gotoLine"));
+  t.Type("50");
+  t.Key(SDLK_RETURN);
+  t.Frames(2);
+  assert(ed->cursor_a.line == 49);
+  assert(t.Command("workbench.action.navigateBack"));
+  assert(w.GetEditor()->cursor_a.line == 3);
+}
+REGISTER_TEST(test_app_layout_commands_go_to_line);
