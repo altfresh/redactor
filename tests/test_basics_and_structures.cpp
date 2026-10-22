@@ -1626,6 +1626,165 @@ void test_find_all_matches()
 }
 REGISTER_TEST(test_find_all_matches);
 
+using Hits = std::vector<std::pair<size_t, size_t>>;
+
+// Whole word: a match counts only between non-word characters (#460).
+void test_search_matcher_whole_word()
+{
+  SearchOptions opts;
+  opts.whole_word = true;
+  SearchMatcher m("foo", opts);
+  assert(m.Ok());
+  assert(m.FindAll("foo foobar barfoo foo_ x.foo") == (Hits{{0, 3}, {25, 3}}));
+  // Case-insensitive unless asked otherwise.
+  assert(m.FindAll("Foo FOO") == (Hits{{0, 3}, {4, 3}}));
+  opts.match_case = true;
+  assert(SearchMatcher("foo", opts).FindAll("Foo foo") == (Hits{{4, 3}}));
+  // At both ends of the text and on their own.
+  assert(SearchMatcher("a", SearchOptions{false, true, false}).FindAll("a") == (Hits{{0, 1}}));
+}
+REGISTER_TEST(test_search_matcher_whole_word);
+
+// Regular expressions: ECMAScript syntax, a match never empty, a bad pattern
+// reported and matching nothing.
+void test_search_matcher_regex()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  SearchMatcher m("[a-z]\\d+", opts);
+  assert(m.Ok());
+  assert(m.FindAll("a1 b22 c333") == (Hits{{0, 2}, {3, 3}, {7, 4}}));
+  assert(m.FindAll("A1") == (Hits{{0, 2}}));  // icase by default
+  opts.match_case = true;
+  assert(SearchMatcher("[a-z]\\d", opts).FindAll("A1 a1") == (Hits{{3, 2}}));
+
+  // With whole word the pattern is bounded on both sides.
+  SearchOptions word;
+  word.regex = true;
+  word.whole_word = true;
+  assert(SearchMatcher("fo.", word).FindAll("foo fox foxy") == (Hits{{0, 3}, {4, 3}}));
+
+  // A pattern that can match nothing doesn't hang or match everywhere.
+  assert(SearchMatcher("x*", opts).FindAll("abc").empty());
+  assert(SearchMatcher("x*", opts).FindAll("axxb") == (Hits{{1, 2}}));
+
+  SearchMatcher bad("(", opts);
+  assert(!bad.Ok() && !bad.Error().empty());
+  assert(bad.FindAll("(") .empty());
+  // Plain text containing regex characters is just text.
+  assert(SearchMatcher("(", SearchOptions{}).FindAll("f(x)") == (Hits{{1, 1}}));
+  assert(SearchMatcher("", opts).FindAll("abc").empty());
+}
+REGISTER_TEST(test_search_matcher_regex);
+
+// Run over a whole text, a regex match may span lines: \n matches a line
+// break, ^ and $ match at every line's edge, and . stops at the end of a line.
+void test_search_matcher_regex_multiline()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  assert(SearchMatcher("a\\nb", opts).FindAll("xa\nby") == (Hits{{1, 3}}));
+  assert(SearchMatcher("^b", opts).FindAll("a\nb\nab") == (Hits{{2, 1}}));
+  assert(SearchMatcher("a$", opts).FindAll("a\nba\na") == (Hits{{0, 1}, {3, 1}, {5, 1}}));
+  assert(SearchMatcher("a.b", opts).FindAll("a\nb").empty());
+  assert(SearchMatcher("a[\\s\\S]b", opts).FindAll("a\nb") == (Hits{{0, 3}}));
+  assert(SearchMatcher("(\\w+)\\n\\1", opts).Expand("go\nGo!", 0, "<$1>") == "<go>");
+  // A plain query is searched across the whole text too.
+  assert(SearchMatcher("a\nb", SearchOptions{}).FindAll("a\nb a b") == (Hits{{0, 3}}));
+}
+REGISTER_TEST(test_search_matcher_regex_multiline);
+
+// What std::regex could not do: a pattern that backtracks without end gives
+// up on time instead of hanging, a huge text doesn't overflow the stack, and
+// the engine still works afterwards.
+void test_search_matcher_regex_survives_hostile_input()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  {
+    SearchMatcher m("(a+)+$", opts);
+    auto start = std::chrono::steady_clock::now();
+    assert(m.FindAll("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!").empty());
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    assert(m.TimedOut());
+    assert(ms < 3000);
+    // Reusable after a timeout, and no longer timed out for a text it can do.
+    assert(m.FindAll("aaa") == (Hits{{0, 3}}));
+    assert(!m.TimedOut());
+  }
+  {
+    // A megabyte and a pattern that spans all of it.
+    std::string big;
+    while (big.size() < 1000000) big += "int value = compute(12345);\n";
+    SearchMatcher m("[\\s\\S]*zzz", opts);
+    m.FindAll(big);  // no match, quadratic: whichever way it ends, it ends
+    SearchMatcher found("compute\\((\\d+)\\);\\nint", opts);
+    assert(!found.FindAll(big).empty());
+  }
+}
+REGISTER_TEST(test_search_matcher_regex_survives_hostile_input);
+
+// Offsets are bytes of the UTF-8 text, whatever the characters; invalid bytes
+// are searched as U+FFFD and counted as one byte each.
+void test_search_matcher_regex_utf8_offsets()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  // h(1) é(2) l l o(3) space w ö(2) r l d  : "w.rld" starts at byte 8, 6 bytes
+  std::string text = "h\xC3\xA9llo w\xC3\xB6rld";
+  assert(SearchMatcher("w.rld", opts).FindAll(text) == (Hits{{7, 6}}));
+  assert(SearchMatcher("\xC3\xA9", opts).FindAll(text) == (Hits{{1, 2}}));
+
+  // An astral character is two UTF-16 units but four bytes.
+  std::string emoji = "a\xF0\x9F\x98\x80" "b c";
+  assert(SearchMatcher("b", opts).FindAll(emoji) == (Hits{{5, 1}}));
+  assert(SearchMatcher("a.b", opts).FindAll(emoji).empty());  // . takes half a pair
+  assert(SearchMatcher("a..b", opts).FindAll(emoji) == (Hits{{0, 6}}));
+
+  // Invalid bytes (a lone continuation, a truncated sequence) shift nothing.
+  std::string bad = "x\x80y\xE2\x82 z";
+  assert(SearchMatcher("z", opts).FindAll(bad) == (Hits{{6, 1}}));
+  assert(SearchMatcher("y", opts).FindAll(bad) == (Hits{{2, 1}}));
+
+  // Replacement text comes back as UTF-8, groups and all.
+  SearchMatcher swap("(\\S+) (\\S+)", opts);
+  assert(swap.Expand("\xC3\xA9t\xC3\xA9 soleil", 0, "$2 \xE2\x86\x92 $1") == "soleil \xE2\x86\x92 \xC3\xA9t\xC3\xA9");
+}
+REGISTER_TEST(test_search_matcher_regex_utf8_offsets);
+
+// JavaScript's own syntax: lookbehind, named groups, lazy quantifiers, and
+// the substitution forms of String.prototype.replace.
+void test_search_matcher_regex_javascript_syntax()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  assert(SearchMatcher("(?<=a)b", opts).FindAll("ab cb ab") == (Hits{{1, 1}, {7, 1}}));
+  assert(SearchMatcher("<.+?>", opts).FindAll("<a><b>") == (Hits{{0, 3}, {3, 3}}));
+  SearchMatcher named("(?<key>\\w+)=(?<val>\\w+)", opts);
+  assert(named.Expand("k=v", 0, "$<val>=$<key>") == "v=k");
+  assert(named.Expand("k=v", 0, "[$<none>]") == "[]");
+  assert(named.Expand("k=v", 0, "$3 $0 $< $") == "$3 $0 $< $");
+  SearchMatcher ctx("b", opts);
+  assert(ctx.Expand("abc", 1, "($`|$'|$&)") == "(a|c|b)");
+  // $10 is group 10 only if there are ten groups; else group 1 and a 0.
+  assert(SearchMatcher("(a)", opts).Expand("a", 0, "$10") == "a0");
+}
+REGISTER_TEST(test_search_matcher_regex_javascript_syntax);
+
+// A regex replacement may use the match's groups; a plain one is literal.
+void test_search_matcher_expand_replacement()
+{
+  SearchOptions opts;
+  opts.regex = true;
+  SearchMatcher m("(\\w+)@(\\w+)", opts);
+  assert(m.Expand("mail me@site now", 5, "$2 at $1") == "site at me");
+  assert(m.Expand("mail me@site now", 5, "[$&]") == "[me@site]");
+  assert(m.Expand("mail me@site now", 5, "$$1") == "$1");
+  SearchMatcher plain("me", SearchOptions{});
+  assert(plain.Expand("mail me@site now", 5, "$1 and $&") == "$1 and $&");
+}
+REGISTER_TEST(test_search_matcher_expand_replacement);
+
 void test_rank_paths()
 {
   std::vector<std::string_view> paths = {

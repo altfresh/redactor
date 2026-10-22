@@ -325,6 +325,10 @@ struct RedactorWindow
     bool show = false;
     bool replace_mode = false;
     bool match_case = false;
+    bool whole_word = false;
+    bool use_regex = false;
+    std::string error;          // why the regex doesn't compile; empty if it does
+    bool timed_out = false;     // the regex took too long on this text
     TextInput buf;
     TextInput replace_buf;
     std::vector<BufferRange> matches;

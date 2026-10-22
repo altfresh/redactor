@@ -653,6 +653,10 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
             // Match count
             if (!window.search.matches.empty()) {
               ui.MediaText("font.ui", TempStringBuf::Fmt("[%d/%d]", (int)window.search.match_index + 1, (int)window.search.matches.size()), 0x88FF88FF);
+            } else if (window.search.timed_out) {
+              ui.MediaText("font.ui", "[Regex too slow]", 0xFF8888FF);
+            } else if (!window.search.error.empty()) {
+              ui.MediaText("font.ui", "[Invalid regex]", 0xFF8888FF);
             } else if (!window.search.buf.buf.empty()) {
               ui.MediaText("font.ui", "[No matches]", 0xFF8888FF);
             }
@@ -686,20 +690,26 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
             ui.End();
             ui.InsertGap(6, 6);
 
-            // Case sensitivity toggle button
-            ui.BeginRow();
-              ui.SetID("search_match_case");
-              ui.SetColor(window.search.match_case ? 0x4466AAFF : 0x333333FF);
-              ui.SetBorder(0x444444FF);
-              ui.SetPointerCursor();
-              ui.SetPadding(6, 2);
-              ui.MediaText("font.ui", "Aa", window.search.match_case ? 0xFFFFFFFF : 0x888888FF);
-              if (ui.IsClicked()) {
-                window.search.match_case = !window.search.match_case;
-                window.UpdateSearchMatches();
-              }
-            ui.End();
-            ui.InsertGap(6, 6);
+            // Option toggles: match case, whole word, regular expression
+            auto put_toggle = [&](const char *id, const char *label, bool &on) {
+              ui.BeginRow();
+                ui.SetID(id);
+                ui.SetColor(on ? 0x4466AAFF : 0x333333FF);
+                ui.SetBorder(0x444444FF);
+                ui.SetPointerCursor();
+                ui.SetPadding(6, 2);
+                ui.MediaText("font.ui", label, on ? 0xFFFFFFFF : 0x888888FF);
+                if (ui.IsClicked()) {
+                  on = !on;
+                  window.UpdateSearchMatches();
+                }
+              ui.End();
+              ui.InsertGap(4, 4);
+            };
+            put_toggle("search_match_case", "Aa", window.search.match_case);
+            put_toggle("search_whole_word", "W", window.search.whole_word);
+            put_toggle("search_regex", ".*", window.search.use_regex);
+            ui.InsertGap(2, 2);
 
             // Close button
             ui.BeginRow();
