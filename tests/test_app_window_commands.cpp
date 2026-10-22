@@ -1,0 +1,140 @@
+#include "test_app.hpp"
+
+// The window, file and session commands, run by id as the palette runs them.
+
+static bool _RunOn(TestApp &t, RedactorWindow &window, const char *id)
+{
+  CommandContext ctx(window);
+  bool ran = t.app->commands.Execute(id, ctx);
+  t.Frames(1);
+  return ran;
+}
+
+// The active leaf's open tabs in `window`.
+static size_t _Tabs(RedactorWindow &window)
+{
+  DockNode *leaf = window.dock.GetActiveLeaf();
+  return leaf ? leaf->tabs.size() : 0;
+}
+
+// New Window adds a window; Close Window closes the one it ran in, but never
+// the last.
+void test_app_window_commands_new_and_close()
+{
+  TestApp t;
+  assert(t.app->windows.size() == 1);
+  assert(t.Command("workbench.action.closeWindow"));
+  assert(!t.Window().pending_close);  // the last window stays
+
+  assert(t.Command("workbench.action.newWindow"));
+  assert(t.app->windows.size() == 2);
+  RedactorWindow &second = t.Window(1);
+  assert(_RunOn(t, second, "workbench.action.closeWindow"));
+  assert(t.FramesUntil([&] { return t.app->windows.size() == 1; }));
+}
+REGISTER_TEST(test_app_window_commands_new_and_close);
+
+// Move Tab to Next Window takes the active tab out of this window and into
+// the next; with one window, or no tab, it does nothing.
+void test_app_window_commands_move_tab_to_next_window()
+{
+  TestApp t({{"a.txt", "a\n"}}, "a.txt");
+  RedactorWindow &first = t.Window();
+  assert(t.FramesUntil([&] { return first.GetEditor() != nullptr; }));
+  assert(!_RunOn(t, first, "workbench.action.moveTabToNextWindow"));  // only one window
+  assert(first.GetEditor());
+
+  t.app->CreateWindow("second", 800, 600);
+  t.Frames(2);
+  RedactorWindow &second = t.Window(1);
+  size_t before = _Tabs(second);
+  assert(_RunOn(t, first, "workbench.action.moveTabToNextWindow"));
+  assert(_Tabs(second) == before + 1);
+  assert(second.GetEditor());
+  assert(!first.GetEditor());
+
+  // The first window has no tab now.
+  assert(!_RunOn(t, first, "workbench.action.moveTabToNextWindow"));
+}
+REGISTER_TEST(test_app_window_commands_move_tab_to_next_window);
+
+// Move Tab to New Window opens a window holding the tab; with no tab it fails.
+void test_app_window_commands_move_tab_to_new_window()
+{
+  TestApp t({{"a.txt", "a\n"}}, "a.txt");
+  RedactorWindow &first = t.Window();
+  assert(t.FramesUntil([&] { return first.GetEditor() != nullptr; }));
+  assert(_RunOn(t, first, "workbench.action.moveTabToNewWindow"));
+  assert(t.app->windows.size() == 2);
+  assert(!first.GetEditor());
+  assert(t.Window(1).GetEditor());
+  assert(!_RunOn(t, first, "workbench.action.moveTabToNewWindow"));  // nothing left to move
+}
+REGISTER_TEST(test_app_window_commands_move_tab_to_new_window);
+
+// Exit asks the window to close; a clean one closes at once.
+void test_app_window_commands_exit()
+{
+  TestApp t;
+  assert(!t.Window().pending_close);
+  CommandContext ctx(t.Window());
+  assert(t.app->commands.Execute("workbench.action.exit", ctx));
+  assert(t.Window().pending_close);
+  assert(t.FramesUntil([&] { return t.app->windows.empty(); }));
+}
+REGISTER_TEST(test_app_window_commands_exit);
+
+// New File opens an empty tab; Home, Settings and Keyboard Shortcuts open
+// their special tabs and reuse them the second time.
+void test_app_workbench_commands_new_file_and_special_tabs()
+{
+  TestApp t;
+  RedactorWindow &w = t.Window();
+  size_t editors = t.app->editor_controller.editors.size();
+  assert(t.Command("workbench.action.newFile"));
+  assert(t.app->editor_controller.editors.size() == editors + 1);
+  assert(w.GetEditor() && TestApp::Text(*w.GetEditor()).empty());
+
+  struct Case { const char *id; bool Editor::*flag; };
+  for (const Case &c : {Case{"workbench.action.openHome", &Editor::is_home},
+                        Case{"workbench.action.openSettings", &Editor::is_settings},
+                        Case{"workbench.action.openKeybindings", &Editor::is_keybindings}}) {
+    assert(t.Command(c.id));
+    Editor *ed = w.GetEditor();
+    assert(ed && ed->*c.flag);
+    size_t count = t.app->editor_controller.editors.size();
+    assert(t.Command(c.id));
+    assert(t.app->editor_controller.editors.size() == count);
+    assert(w.GetEditor() && w.GetEditor()->*c.flag);
+  }
+}
+REGISTER_TEST(test_app_workbench_commands_new_file_and_special_tabs);
+
+// The built-in pickers open in the mode their command names.
+void test_app_workbench_commands_pickers()
+{
+  TestApp t;
+  RedactorWindow &w = t.Window();
+  assert(t.Command("workbench.action.openFilePicker"));
+  assert(w.file_picker.mode == FilePickerMode::OPEN_FILE);
+  w.file_picker.mode = FilePickerMode::NONE;
+  assert(t.Command("workbench.action.openFolderPicker"));
+  assert(w.file_picker.mode == FilePickerMode::OPEN_FOLDER);
+}
+REGISTER_TEST(test_app_workbench_commands_pickers);
+
+// A saved session comes back: the open file is restored after being closed.
+void test_app_workbench_commands_session_round_trip()
+{
+  TestApp t({{"keep.txt", "keep\n"}}, "keep.txt");
+  RedactorWindow &w = t.Window();
+  assert(t.FramesUntil([&] { return w.GetEditor() != nullptr; }));
+  assert(t.Command("workbench.action.saveSession"));
+  assert(t.Command("workbench.action.closeTab"));
+  assert(!w.GetEditor());
+  assert(t.Command("workbench.action.restoreLatestSession"));
+  t.Frames(2);
+  assert(w.GetEditor());
+  assert(w.GetEditor()->file_target.filename == (t.workspace / "keep.txt").string());
+}
+REGISTER_TEST(test_app_workbench_commands_session_round_trip);
