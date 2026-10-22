@@ -370,6 +370,42 @@ auto _EdRequestCompletions(Editor &editor, LspClient &lsp_client) -> void
   });
 }
 
+// The start of a conflict marker line. Only a trigger for _EdRefreshConflicts:
+// a false match costs one scan, a miss leaves hunks stale until the next refresh.
+static
+auto _EdIsMarkerLine(std::string_view line) -> bool
+{
+  return line.starts_with("<<<<<<<") || line.starts_with("|||||||") ||
+         line.starts_with("=======") || line.starts_with(">>>>>>>");
+}
+
+static
+auto _EdIsMarkerLine(const Buffer &buf, I32 line) -> bool
+{
+  return line >= 0 && line < (I32)buf.lines.size() && _EdIsMarkerLine(buf.lines[line].data);
+}
+
+static
+auto _EdTextHasMarkerLine(std::string_view text) -> bool
+{
+  for (size_t start = 0; start <= text.size();) {
+    size_t end = text.find('\n', start);
+    if (end == std::string_view::npos) end = text.size();
+    if (_EdIsMarkerLine(text.substr(start, end - start))) return true;
+    start = end + 1;
+  }
+  return false;
+}
+
+// A review's buffer is Claude's proposal, not a merge result: markers in it
+// are just text.
+static
+auto _EdRefreshConflicts(Editor &editor) -> void
+{
+  editor.conflict_blocks = editor.review ? std::vector<ConflictBlock>{} : DetectConflictBlocks(editor.buffer);
+  editor.conflict_hunks = HunksFromConflictBlocks(editor.conflict_blocks);
+}
+
 static
 auto _EdInvalidateSrc(Editor &editor) -> void
 {
@@ -405,10 +441,7 @@ auto _EdInvalidateSrc(Editor &editor) -> void
     editor.on_document_changed(editor.file_target.filename);
   }
 
-  // A review's buffer is Claude's proposal, not a merge result: markers in it
-  // are just text.
-  editor.conflict_blocks = editor.review ? std::vector<ConflictBlock>{} : DetectConflictBlocks(editor.buffer);
-  editor.conflict_hunks = HunksFromConflictBlocks(editor.conflict_blocks);
+  _EdRefreshConflicts(editor);
 
   if (editor.is_markdown) {
     editor.md_tables = ParseMdTables(editor.buffer);
@@ -421,6 +454,11 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
   if (editor.is_diff || editor.read_only) {
     return;
   }
+
+  // Conflict hunks are refreshed only when the edit touches a marker line,
+  // so typing stays free of a full-buffer scan (#436).
+  bool marker_edit = _EdTextHasMarkerLine(edit.txt) || _EdIsMarkerLine(editor.buffer, edit.range.from.line) ||
+                     (edit.type == TxtAction::Type::REMOVE && _EdIsMarkerLine(editor.buffer, edit.range.to.line));
 
   TextEdit ts_edit;
   if (edit.type == TxtAction::Type::INSERT) {
@@ -469,6 +507,11 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
     Doctor::Profile("Extension::OnBufferEdit", [&]{
       editor.extension->OnBufferEdit(*editor.ext_state, doc, ts_edit);
     });
+  }
+  // The line the edit left the cursor on: typing a marker's last character,
+  // or a newline that ends one, makes the line a marker only now.
+  if (marker_edit || _EdIsMarkerLine(editor.buffer, edit.range.from.line)) {
+    _EdRefreshConflicts(editor);
   }
   // Typing doesn't go through _EdInvalidateSrc: keep the drawn tables in
   // step with the text (edited cells, rows added or removed, lines above

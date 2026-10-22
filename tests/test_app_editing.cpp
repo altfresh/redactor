@@ -277,3 +277,42 @@ void test_app_editing_mouse()
   assert(ed->target_scroll != before);
 }
 REGISTER_TEST(test_app_editing_mouse);
+
+// A block of conflict markers pasted or typed into a file is a conflict at
+// once: its hunks appear without a non-typing edit to refresh them (#436).
+void test_app_editing_paste_conflict_markers()
+{
+  TestApp t({{"notes.txt", "top\nbottom\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  assert(ed->Hunks().empty());
+  _At(ed, 1, 0);
+  assert(SDL_SetClipboardText("<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n") == true);
+  ed->Paste();
+  assert(ed->Hunks().size() == 1);
+  assert(_TextIs(ed, "top\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\nbottom\n"));
+  _At(ed, 2, 0);  // inside "ours"
+  assert(ed->ResolveHunkAtCursor(HunkChoice::CURRENT));
+  assert(ed->Hunks().empty());
+  assert(_TextIs(ed, "top\nours\nbottom\n"));
+}
+REGISTER_TEST(test_app_editing_paste_conflict_markers);
+
+// The same block typed by hand: the hunk appears when its last line is in.
+void test_app_editing_type_conflict_markers()
+{
+  TestApp t({{"notes.txt", "top\nbottom\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  _At(ed, 1, 0);
+  t.Type("<<<<<<< HEAD");
+  t.Key(SDLK_RETURN);
+  t.Type("ours");
+  t.Key(SDLK_RETURN);
+  t.Type("=======");
+  t.Key(SDLK_RETURN);
+  t.Type("theirs");
+  t.Key(SDLK_RETURN);
+  assert(ed->Hunks().empty());  // no end marker yet
+  t.Type(">>>>>>> branch");
+  assert(ed->Hunks().size() == 1);
+}
+REGISTER_TEST(test_app_editing_type_conflict_markers);
