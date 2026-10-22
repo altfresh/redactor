@@ -290,6 +290,8 @@ struct Editor
   // The text position under a point in window pixels, as a click would place it.
   auto CursorAt(ResourcePack &resources, F32 x, F32 y) -> BufferCurs;
   bool Event(SDL_Event &event, ResourcePack &resources);
+  // Scrolls the text by `dy` window pixels (a touch drag), clamped like the wheel.
+  void ScrollByPixels(F32 dy, ResourcePack &resources);
   void MoveCursor(I32 by_x, I32 by_y);
   // `cursor` moved `lines` lines down (up when negative), keeping the column
   // it's drawn at: with tabs, its visual column, not its character index.

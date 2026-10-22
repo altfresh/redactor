@@ -79,6 +79,14 @@ auto RedactorApp::HandleEvent(SDL_Event &event) -> SDL_AppResult
     if (window) {
       return window->Event(event);
     }
+  } else if (event.type == SDL_EVENT_FINGER_DOWN || event.type == SDL_EVENT_FINGER_MOTION ||
+             event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED) {
+    // Touch events carry no window ID: the window with keyboard focus, else the first.
+    SDL_Window *focused = SDL_GetKeyboardFocus();
+    RedactorWindow *window = focused ? this->GetWindowByID(SDL_GetWindowID(focused)) : nullptr;
+    if (!window && !this->windows.empty()) window = this->windows.front().get();
+    if (window) window->HandleTouchFinger(event);
+    return SDL_APP_CONTINUE;
   } else if (event.type == SDL_EVENT_QUIT) {
     // Genuine quit (SIGTERM, platform quit menu, etc.)
     // SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE is disabled — we handle

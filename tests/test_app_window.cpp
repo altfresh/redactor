@@ -210,6 +210,54 @@ void test_app_accessory_sel_extends_selection()
 }
 REGISTER_TEST(test_app_accessory_sel_extends_selection);
 
+// Two fingers on the text scroll it; the first finger's emulated mouse drag
+// must not select while they do.
+void test_app_two_finger_drag_scrolls_text()
+{
+  std::string text;
+  for (int i = 0; i < 300; i++) text += "line " + std::to_string(i) + "\n";
+  TestApp t({{"notes.txt", text}}, "notes.txt");
+  Editor *editor = _OpenNotes(t);
+  t.Frames(3);
+  assert(editor->rect.w > 0 && editor->rect.h > 0);
+
+  int win_w = 0, win_h = 0;
+  SDL_GetWindowSize(t.Window().sdl_window, &win_w, &win_h);
+  F32 scale = t.Window().pixel_ratio;
+  auto Finger = [&](SDL_EventType type, SDL_FingerID id, F32 px, F32 py, F32 pdy) {
+    SDL_Event e{};
+    e.type = type;
+    e.tfinger.fingerID = id;
+    e.tfinger.x = px / (win_w * scale);
+    e.tfinger.y = py / (win_h * scale);
+    e.tfinger.dy = pdy / (win_h * scale);
+    t.Send(e);
+  };
+
+  F32 cx = editor->rect.x + editor->rect.w / 2;
+  F32 cy = editor->rect.y + editor->rect.h / 2;
+  Finger(SDL_EVENT_FINGER_DOWN, 1, cx, cy, 0);
+  Finger(SDL_EVENT_FINGER_DOWN, 2, cx + 20, cy, 0);
+  BufferCurs before = editor->cursor_b;
+  // Both fingers move 40px up: the text scrolls down by 40px.
+  Finger(SDL_EVENT_FINGER_MOTION, 1, cx, cy - 40, -40);
+  Finger(SDL_EVENT_FINGER_MOTION, 2, cx + 20, cy - 40, -40);
+  SDL_Event mouse{};
+  mouse.type = SDL_EVENT_MOUSE_MOTION;
+  mouse.motion.windowID = t.WindowID();
+  mouse.motion.state = SDL_BUTTON_LMASK;
+  mouse.motion.x = cx;
+  mouse.motion.y = cy - 60;
+  t.Send(mouse);
+  assert(std::abs(editor->target_scroll - 40.0f) < 1.0f);
+  assert(editor->cursor_b.line == before.line && editor->cursor_b.column == before.column);
+
+  Finger(SDL_EVENT_FINGER_UP, 1, cx, cy - 40, 0);
+  Finger(SDL_EVENT_FINGER_UP, 2, cx + 20, cy - 40, 0);
+  assert(t.Window().touch_fingers.empty());
+}
+REGISTER_TEST(test_app_two_finger_drag_scrolls_text);
+
 void test_app_close_one_of_two_windows()
 {
   TestApp t;

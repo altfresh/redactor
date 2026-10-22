@@ -479,6 +479,8 @@ struct RedactorWindow
 
   // Mobile / Virtual Accessory Bar
   bool show_accessory_bar = false;
+  struct TouchFinger { SDL_FingerID id; F32 x; F32 y; };
+  std::vector<TouchFinger> touch_fingers;  // fingers down, in window pixels
   bool accessory_ctrl_latched = false;
   bool accessory_alt_latched = false;
   // Sticky (not latched): keeps Shift on for every accessory key until toggled
@@ -579,6 +581,8 @@ struct RedactorWindow
 
   // Event handlers
   bool HandleActionMenuEvent(SDL_Event &event);
+  // Touch: two fingers on the text scroll it; one keeps selecting.
+  void HandleTouchFinger(SDL_Event &event);
   bool HandleFileSwitcherEvent(SDL_Event &event);
   bool HandleSymbolPickerEvent(SDL_Event &event);
   bool HandlePluginQuickPickEvent(SDL_Event &event);
