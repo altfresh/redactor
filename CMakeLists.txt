@@ -557,6 +557,7 @@ add_executable(unit_tests
   tests/test_lsp_service.cpp
   tests/test_disk_sync.cpp
   tests/test_app_window.cpp
+  tests/test_app_layout_commands.cpp
   tests/test_layering.cpp
   tests/test_ext_call_scope.cpp
   tests/test_app_sqlite.cpp
