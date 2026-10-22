@@ -51,25 +51,54 @@ void RedactorWindow::SelectMatch(IZ index, bool center_scroll)
   if (center_scroll) editor->CenterScrollToCursor();
 }
 
+// The find bar's query, compiled with its toggles.
+static auto _SearchMatcher(const RedactorWindow &window) -> SearchMatcher
+{
+  return SearchMatcher(window.search.buf.buf, {window.search.match_case, window.search.whole_word, window.search.use_regex});
+}
+
+// The buffer's lines joined with '\n', so a match can run over line breaks,
+// and where each line starts in it.
+struct SearchText
+{
+  std::string text;
+  std::vector<size_t> line_starts;
+
+  explicit SearchText(const Buffer &buffer)
+  {
+    for (const BufferLine &line : buffer.lines) {
+      if (!line_starts.empty()) text += '\n';
+      line_starts.push_back(text.size());
+      text += line.data;
+    }
+  }
+  auto Offset(BufferCurs cursor) const -> size_t { return line_starts[cursor.line] + cursor.column; }
+  auto Cursor(size_t offset) const -> BufferCurs
+  {
+    size_t line = std::upper_bound(line_starts.begin(), line_starts.end(), offset) - line_starts.begin() - 1;
+    return { (int)line, (int)(offset - line_starts[line]) };
+  }
+};
+
 void RedactorWindow::UpdateSearchMatches()
 {
   this->search.matches.clear();
   this->search.match_index = 0;
+  this->search.error.clear();
+  this->search.timed_out = false;
 
   auto *editor = this->GetEditor();
   if (!editor || this->search.buf.buf.empty()) return;
 
-  std::string_view query = this->search.buf.buf;
-  if (query.empty()) return;
+  SearchMatcher matcher = _SearchMatcher(*this);
+  this->search.error = matcher.Error();
+  if (!matcher.Ok()) return;
 
-  for (IZ l = 0; l < (IZ)editor->buffer.lines.size(); l++) {
-    std::string_view line_text(editor->buffer.lines[l].data);
-    for (auto &[pos, len] : FindAllMatches(line_text, query, this->search.match_case)) {
-      BufferCurs from = { (int)l, (int)pos };
-      BufferCurs to = { (int)l, (int)(pos + len) };
-      this->search.matches.push_back({ from, to });
-    }
+  SearchText all(editor->buffer);
+  for (auto &[pos, len] : matcher.FindAll(all.text)) {
+    this->search.matches.push_back({ all.Cursor(pos), all.Cursor(pos + len) });
   }
+  this->search.timed_out = matcher.TimedOut();
 
   if (!this->search.matches.empty()) {
     this->SelectMatch(0);
@@ -94,14 +123,23 @@ void RedactorWindow::SearchPrevMatch()
   this->SelectMatch(this->search.match_index);
 }
 
+// What the match `index` is replaced with: the replace box's text, with a
+// regex match's groups filled in. Read from `all`, the text as it is now.
+static auto _SearchReplacement(const RedactorWindow &window, const SearchMatcher &matcher, const SearchText &all, IZ index) -> std::string
+{
+  return matcher.Expand(all.text, all.Offset(window.search.matches[index].from), window.search.replace_buf.buf);
+}
+
 void RedactorWindow::ReplaceCurrentMatch()
 {
   auto *editor = this->GetEditor();
   if (!editor || this->search.matches.empty() || this->search.match_index >= (IZ)this->search.matches.size()) return;
 
+  SearchText all(editor->buffer);
+  std::string replacement = _SearchReplacement(*this, _SearchMatcher(*this), all, this->search.match_index);
   this->SelectMatch(this->search.match_index);
   editor->action_log.NewBatch();
-  editor->Insert(this->search.replace_buf.buf);
+  editor->Insert(replacement);
   this->UpdateSearchMatches();
 }
 
@@ -110,15 +148,21 @@ void RedactorWindow::ReplaceAllMatches()
   auto *editor = this->GetEditor();
   if (!editor || this->search.matches.empty()) return;
 
-  std::string replacement = this->search.replace_buf.buf;
+  // Every replacement is worked out from the text as it is before the first
+  // edit moves anything.
+  SearchMatcher matcher = _SearchMatcher(*this);
+  SearchText all(editor->buffer);
+  std::vector<std::string> replacements;
+  for (IZ i = 0; i < (IZ)this->search.matches.size(); i++) {
+    replacements.push_back(_SearchReplacement(*this, matcher, all, i));
+  }
   editor->action_log.NewBatch();
   for (int i = (int)this->search.matches.size() - 1; i >= 0; --i) {
     this->SelectMatch(i, false);
-    editor->Insert(replacement);
+    editor->Insert(replacements[i]);
   }
   this->UpdateSearchMatches();
 }
-
 
 void RedactorWindow::ShowFind(bool replace)
 {

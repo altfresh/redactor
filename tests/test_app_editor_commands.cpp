@@ -35,6 +35,104 @@ void test_app_editor_commands_find_and_replace()
 }
 REGISTER_TEST(test_app_editor_commands_find_and_replace);
 
+// The find bar's whole-word and regex toggles narrow the matches, an invalid
+// pattern says so, and Replace All uses the groups of a regex match (#460).
+void test_app_editor_commands_find_regex_and_whole_word()
+{
+  TestApp t({{"a.txt", "foo Foo food\nname=value other=thing\n"}}, "a.txt");
+  _OpenText(t, "foo Foo food\nname=value other=thing\n");
+  RedactorWindow &w = t.Window();
+
+  w.search.buf.buf = "foo";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3);  // foo, Foo, and the one inside food
+  w.search.whole_word = true;
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 2);
+  w.search.match_case = true;
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 1);
+  w.search.whole_word = w.search.match_case = false;
+
+  w.search.use_regex = true;
+  w.search.buf.buf = "fo+d?";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3 && w.search.error.empty());
+
+  w.search.buf.buf = "(";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.empty() && !w.search.error.empty());
+  w.search.buf.buf = "foo";
+  w.UpdateSearchMatches();
+  assert(w.search.error.empty());
+
+  // Replace All with groups swaps each name=value into value=name.
+  w.search.buf.buf = "(\\w+)=(\\w+)";
+  w.search.replace_buf.buf = "$2=$1";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 2);
+  w.ReplaceAllMatches();
+  assert(TestApp::Text(*t.Window().GetEditor()) == "foo Foo food\nvalue=name thing=other\n");
+  assert(t.Command("editor.action.undo"));
+  assert(TestApp::Text(*t.Window().GetEditor()) == "foo Foo food\nname=value other=thing\n");
+
+  // Replace (one) too, and a plain search takes $1 literally.
+  w.search.buf.buf = "(\\w+)=(\\w+)";
+  w.UpdateSearchMatches();
+  w.ReplaceCurrentMatch();
+  assert(TestApp::Text(*t.Window().GetEditor()) == "foo Foo food\nvalue=name other=thing\n");
+  w.search.use_regex = false;
+  w.search.buf.buf = "other";
+  w.search.replace_buf.buf = "$1";
+  w.UpdateSearchMatches();
+  w.ReplaceAllMatches();
+  assert(TestApp::Text(*t.Window().GetEditor()) == "foo Foo food\nvalue=name $1=thing\n");
+}
+REGISTER_TEST(test_app_editor_commands_find_regex_and_whole_word);
+
+// A regex match can run over line breaks: it is found, selected whole and
+// replaced, as one undo step.
+void test_app_editor_commands_find_regex_across_lines()
+{
+  const std::string text = "foo\nbar\nfoo\nbaz\nfoo\nbar\n";
+  TestApp t({{"a.txt", text}}, "a.txt");
+  _OpenText(t, text);
+  RedactorWindow &w = t.Window();
+
+  w.search.use_regex = true;
+  w.search.buf.buf = "foo\\nba(.)";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3);
+  assert(w.search.matches[0].from.line == 0 && w.search.matches[0].from.column == 0);
+  assert(w.search.matches[0].to.line == 1 && w.search.matches[0].to.column == 3);
+  assert(w.search.matches[1].from.line == 2 && w.search.matches[1].to.line == 3);
+  // The match is what is selected.
+  Editor *ed = t.Window().GetEditor();
+  assert(ed->cursor_b.line == 0 && ed->cursor_a.line == 1 && ed->cursor_a.column == 3);
+
+  w.search.replace_buf.buf = "[$1]";
+  w.ReplaceAllMatches();
+  assert(TestApp::Text(*ed) == "[r]\n[z]\n[r]\n");
+  assert(t.Command("editor.action.undo"));
+  assert(TestApp::Text(*ed) == text);
+
+  // A pattern that never finishes is cut off, and says so.
+  w.search.buf.buf = "(a+)+$";
+  ed->ReplaceLines(0, (I32)ed->buffer.lines.size(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\n");
+  w.UpdateSearchMatches();
+  assert(w.search.timed_out && w.search.matches.empty());
+  ed->ReplaceLines(0, (I32)ed->buffer.lines.size(), text);
+
+  // ^ and $ work per line.
+  w.search.buf.buf = "^ba";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3);
+  w.search.buf.buf = "o$";
+  w.UpdateSearchMatches();
+  assert(w.search.matches.size() == 3);
+}
+REGISTER_TEST(test_app_editor_commands_find_regex_across_lines);
+
 // Rename opens its box with the word under the cursor.
 void test_app_editor_commands_rename_prefills_word()
 {

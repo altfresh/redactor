@@ -41,6 +41,42 @@ auto FindAllMatches(std::string_view text, std::string_view query, bool case_sen
   return matches;
 }
 
+static bool _SsIsWordChar(char c)
+{
+  return std::isalnum((unsigned char)c) || c == '_';
+}
+
+SearchMatcher::SearchMatcher(std::string_view query, const SearchOptions &options)
+  : query_(query), options_(options)
+{
+  if (!options.regex || query.empty()) return;
+  regex_ = std::make_unique<JsRegex>(query, !options.match_case, options.whole_word);
+  if (!regex_->Ok()) error_ = regex_->Error();
+}
+
+auto SearchMatcher::FindAll(std::string_view text) const -> std::vector<std::pair<size_t, size_t>>
+{
+  std::vector<std::pair<size_t, size_t>> matches;
+  if (query_.empty() || !Ok()) return matches;
+  if (regex_) return regex_->FindAll(text);
+
+  for (auto [pos, len] : FindAllMatches(text, query_, options_.match_case)) {
+    if (options_.whole_word) {
+      bool before = pos > 0 && _SsIsWordChar(text[pos - 1]);
+      bool after = pos + len < text.size() && _SsIsWordChar(text[pos + len]);
+      if (before || after) continue;
+    }
+    matches.push_back({pos, len});
+  }
+  return matches;
+}
+
+auto SearchMatcher::Expand(std::string_view text, size_t pos, std::string_view replacement) const -> std::string
+{
+  if (!regex_) return std::string(replacement);
+  return regex_->Expand(text, pos, replacement);
+}
+
 auto RankPaths(const std::vector<std::string_view> &paths, std::string_view query, size_t limit) -> std::vector<size_t>
 {
   auto lower = [](std::string_view text) {

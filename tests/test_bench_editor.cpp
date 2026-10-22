@@ -3,6 +3,7 @@
 #include "TextEngine/Editor.hpp"
 #include "TextEngine/MergeConflict.hpp"
 #include "TextEngine/ReviewHunks.hpp"
+#include "Basics/StringSearch.hpp"
 #include "Ext/ExtensionRegistry.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "Gfx/ResourcePack.hpp"
@@ -145,4 +146,41 @@ BENCHMARK(Review_Diff_5k_Lines)
   if (total_sec > 0.0) {
     state.SetThroughput(5000.0 * state.Iterations() / total_sec, "lines/s");
   }
+}
+
+// The find bar's search over a whole 20k-line buffer, as it runs per
+// keystroke: plain text, then a regex (which std::regex runs far slower).
+static void _BenchSearch(BenchmarkState &state, std::string_view query, const SearchOptions &options, size_t expected)
+{
+  std::string text = _BenchPlainText(20000);
+  size_t found = 0;
+  while (state.KeepRunning()) {
+    SearchMatcher matcher(query, options);
+    found = matcher.FindAll(text).size();
+  }
+  assert(found == expected);
+
+  double total_sec = state.TotalSeconds();
+  if (total_sec > 0.0) {
+    state.SetThroughput(20000.0 * state.Iterations() / total_sec, "lines/s");
+  }
+}
+
+BENCHMARK_WITH_CONFIG(Search_Plain_20k_Lines, 10, 1)
+{
+  _BenchSearch(state, "compute(1", SearchOptions{}, 11111);
+}
+
+BENCHMARK_WITH_CONFIG(Search_Regex_20k_Lines, 5, 1)
+{
+  SearchOptions opts;
+  opts.regex = true;
+  _BenchSearch(state, "compute\\(1\\d*\\)", opts, 11111);
+}
+
+BENCHMARK_WITH_CONFIG(Search_Regex_NoMatch_20k_Lines, 5, 1)
+{
+  SearchOptions opts;
+  opts.regex = true;
+  _BenchSearch(state, "value_\\d+ = missing", opts, 0);
 }
