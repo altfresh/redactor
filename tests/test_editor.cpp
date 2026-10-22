@@ -1911,6 +1911,32 @@ void test_conflict_hunks_resolve()
 }
 REGISTER_TEST(test_conflict_hunks_resolve);
 
+// Typing a line above a conflict moves it: the hunk follows, so resolving at
+// the cursor still acts on the right block (#440).
+void test_conflict_hunks_follow_edits_above()
+{
+  LspService lsp({});
+  HighlightScopes hl;
+  ResourcePack res;
+  ExtensionRegistry registry;
+  Editor ed(lsp, hl, res, registry);
+  ed.rect = {0, 0, 800, 600};
+  ed.ReplaceLines(0, 0, "top\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\nbottom\n");
+  assert(ed.Hunks().size() == 1);
+  assert(ed.Hunks()[0].Start() == 1);
+
+  ed.cursor_a = ed.cursor_b = {0, 0};
+  ed.Insert("new\n");
+  assert(ed.Hunks().size() == 1);
+  assert(ed.Hunks()[0].Start() == 2);
+  assert(ed.conflict_blocks.size() == 1 && ed.conflict_blocks[0].start_line == 2);
+
+  ed.cursor_a = ed.cursor_b = {3, 0};  // inside "ours"
+  assert(ed.ResolveHunkAtCursor(HunkChoice::CURRENT));
+  assert(EditorText(ed) == "new\ntop\nours\nbottom\n");
+}
+REGISTER_TEST(test_conflict_hunks_follow_edits_above);
+
 // ReplaceLines swaps whole lines [from, to) for `text`, and a read-only tab
 // (one loaded from an extension) refuses it.
 void test_replace_lines_and_read_only()

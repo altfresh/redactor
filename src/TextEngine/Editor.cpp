@@ -510,7 +510,11 @@ auto _EdPerformEdit(Editor &editor, const TxtAction &edit) -> void
   }
   // The line the edit left the cursor on: typing a marker's last character,
   // or a newline that ends one, makes the line a marker only now.
-  if (marker_edit || _EdIsMarkerLine(editor.buffer, edit.range.from.line)) {
+  // An edit that adds or removes lines moves the conflicts below it.
+  bool lines_moved = !editor.conflict_blocks.empty() &&
+                     (edit.type == TxtAction::Type::INSERT ? edit.txt.find('\n') != std::string::npos
+                                                           : edit.range.from.line != edit.range.to.line);
+  if (marker_edit || lines_moved || _EdIsMarkerLine(editor.buffer, edit.range.from.line)) {
     _EdRefreshConflicts(editor);
   }
   // Typing doesn't go through _EdInvalidateSrc: keep the drawn tables in
