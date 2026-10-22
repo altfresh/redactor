@@ -93,8 +93,7 @@ void PutFileTree(RedactorWindow &window, UiBuilder &ui, FileTree &tree, FileTree
     // Only note the press here: RedactorWindow::Event decides on release
     // whether it was a click or a drag (see FileTreeDragState). A quick click
     // can be released before this frame is built, so it can't be a drag.
-    bool still_held = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
-    if (ui.IsClicked() && !still_held) {
+    if (ui.IsClicked() && !window.focus.mouse_held) {
       ClickFileTreeItem(window, path);
     } else if (ui.IsClicked()) {
       window.file_tree_drag = {

@@ -53,11 +53,9 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
         ui.BeginRow();
           ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
           
-          // Tab drag threshold check — use SDL state since focus.mouse_down
-          // is cleared every frame by FocusManager::Clear()
+          // Tab drag threshold check
           if (window.tab_drag.pending) {
-            bool mouse_held = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
-            if (mouse_held) {
+            if (window.focus.mouse_held) {
               F32 dx = (F32)window.focus.mouse_x - window.tab_drag.start_x;
               F32 dy = (F32)window.focus.mouse_y - window.tab_drag.start_y;
               if (dx*dx + dy*dy > 25.0f) {
@@ -291,11 +289,9 @@ void PutTerminalArea(RedactorWindow &window, UiBuilder &ui)
 
         // Drag-to-reorder: while a tab is held, crossing a neighbouring tab's
         // midpoint swaps the two, so the tab follows the cursor (and a click
-        // never moves anything). The button state comes from SDL, as for
-        // editor tabs, because focus.mouse_down is cleared every frame.
+        // never moves anything).
         int &dragged = window.term_tab_drag;
-        bool mouse_held = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
-        if (!mouse_held || dragged >= (int)window.terminals.size()) dragged = -1;
+        if (!window.focus.mouse_held || dragged >= (int)window.terminals.size()) dragged = -1;
         std::vector<F32> tab_centers(window.terminals.size(), -1.0f);  // -1: not laid out yet
 
         int tab_to_close = -1;
