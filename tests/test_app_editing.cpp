@@ -155,6 +155,65 @@ void test_app_editing_enter_indents_after_bracket_in_a_known_language()
 }
 REGISTER_TEST(test_app_editing_enter_indents_after_bracket_in_a_known_language);
 
+// Ctrl+Backspace and Ctrl+Delete take the word before or after the cursor,
+// run into the neighbouring line at a line's edge, take a selection as it is,
+// act at every cursor, and undo in one step (#458).
+void test_app_editing_delete_word()
+{
+  TestApp t({{"notes.txt", "foo bar\nbaz\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+
+  _At(ed, 0, 7);
+  t.Key(SDLK_BACKSPACE, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "foo \nbaz\n"));
+  assert(_CursorAt(ed, 0, 4));
+  assert(t.Command("editor.action.undo"));
+  assert(_TextIs(ed, "foo bar\nbaz\n"));
+
+  _At(ed, 0, 0);
+  t.Key(SDLK_DELETE, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, " bar\nbaz\n"));
+  assert(_CursorAt(ed, 0, 0));
+  assert(t.Command("editor.action.undo"));
+
+  // At the start of a line it joins with the one above; at the end, the one below.
+  _At(ed, 1, 0);
+  t.Key(SDLK_BACKSPACE, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "foo barbaz\n"));
+  assert(t.Command("editor.action.undo"));
+  _At(ed, 0, 7);
+  t.Key(SDLK_DELETE, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "foo barbaz\n"));
+  assert(_CursorAt(ed, 0, 7));
+  assert(t.Command("editor.action.undo"));
+  assert(_TextIs(ed, "foo bar\nbaz\n"));
+
+  // Nothing before the start of the file, nothing after its end.
+  _At(ed, 0, 0);
+  t.Key(SDLK_BACKSPACE, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "foo bar\nbaz\n"));
+  _At(ed, 2, 0);
+  t.Key(SDLK_DELETE, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "foo bar\nbaz\n"));
+
+  // A selection goes as it is, not a word more.
+  _Select(ed, 0, 1, 0, 6);
+  t.Key(SDLK_BACKSPACE, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "fr\nbaz\n"));
+}
+REGISTER_TEST(test_app_editing_delete_word);
+
+void test_app_editing_delete_word_at_every_cursor()
+{
+  TestApp t({{"notes.txt", "foo bar\nbaz qux\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  _At(ed, 0, 7);
+  ed->extra_cursors.push_back({{1, 7}, {1, 7}});
+  t.Key(SDLK_BACKSPACE, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "foo \nbaz \n"));
+}
+REGISTER_TEST(test_app_editing_delete_word_at_every_cursor);
+
 // Tab over lines indents them (it used to replace them with the indentation);
 // Shift+Tab takes it back off; one undo each.
 void test_app_editing_tab_indents_selection()

@@ -1367,6 +1367,28 @@ bool Editor::Event(SDL_Event &event, ResourcePack &resources)
         }
         _EdFocusCursor(*this);
         return true;
+      } else if (event.key.key == SDLK_BACKSPACE || event.key.key == SDLK_DELETE) {
+        // Ctrl+Backspace / Ctrl+Delete: the word before or after each cursor
+        // (or the selection, as it is).
+        I32 dir = event.key.key == SDLK_BACKSPACE ? -1 : 1;
+        auto all = GetAllCursors();
+        for (auto &cp : all) {
+          if (!buffer.CursorsEqual(cp.active, cp.anchor)) continue;
+          _EdSkipWord(buffer, cp.anchor, dir);
+          // At a line's edge the word skip stays put: take the line break.
+          if (buffer.CursorsEqual(cp.active, cp.anchor)) cp.anchor = buffer.MoveCursor(cp.active, dir, 0);
+        }
+        // A cursor with nothing to take (the file's start or end) would make
+        // Remove() fall back to a single-character Backspace: leave it out.
+        all.erase(std::remove_if(all.begin(), all.end(),
+                                 [&](const CursorPair &cp) { return buffer.CursorsEqual(cp.active, cp.anchor); }),
+                  all.end());
+        if (all.empty()) return true;
+        cursor_a = all[0].active;
+        cursor_b = all[0].anchor;
+        extra_cursors.assign(all.begin() + 1, all.end());
+        Remove();
+        return true;
       } else if (event.key.key == SDLK_C) {
         Copy();
         return true;
