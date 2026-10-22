@@ -162,6 +162,27 @@ void test_app_connect_to_server_url()
 }
 REGISTER_TEST(test_app_connect_to_server_url);
 
+// --connect to a server whose folder is not the local project: the project is
+// local, so frames run while connected must still read it (#433).
+void test_app_connect_frames_read_local_project()
+{
+  fs::path served = TestTempDir("lifecycle_connect_frames_served");
+  std::ofstream(served / "remote.txt") << "served\n";
+  RedactorServer server;
+  assert(server.Start(fs::weakly_canonical(served).string(), 0));
+  std::string url = "ws://127.0.0.1:" + std::to_string(server.port) + "/?token=" + server.token;
+
+  TestApp t({{"local.txt", "local\n"}}, "local.txt");
+  std::string project = GetProjectRoot(t.Window());
+  assert(t.app->ConnectRemote(url));
+  t.Frames(30);
+  assert(GetProjectRoot(t.Window()) == project);
+  assert(TestApp::Text(*t.ActiveEditor()) == "local\n");
+  // The served folder is still read by relative path.
+  assert(t.app->remote_vfs->ReadRawFileString("remote.txt") == std::optional<std::string>("served\n"));
+}
+REGISTER_TEST(test_app_connect_frames_read_local_project);
+
 // A plugin opens a file or a new untitled buffer in the window.
 void test_app_ext_host_open_file_and_buffer()
 {

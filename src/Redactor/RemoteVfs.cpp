@@ -1,5 +1,15 @@
 #include "Redactor/RemoteVfs.hpp"
 #include <algorithm>
+#include <filesystem>
+
+// The served folder is reached by relative paths (listings give relative
+// paths, and the server refuses absolute ones outside its folder), so an
+// absolute path is this machine's: the local project stays readable while
+// connected (#433).
+static bool IsLocalPath(std::string_view path)
+{
+  return std::filesystem::path(path).is_absolute();
+}
 
 RemoteVfs::RemoteVfs(RemoteClient *c) : client(c)
 {
@@ -36,6 +46,7 @@ std::string RemoteVfs::NormalizeRemotePath(std::string_view p)
 
 bool RemoteVfs::IsDir(std::string_view path)
 {
+  if (IsLocalPath(path)) return FS::Local::IsDir(path);
   if (!client) return false;
   std::string norm = NormalizeRemotePath(path);
   if (norm == ".") return true;
@@ -46,6 +57,7 @@ bool RemoteVfs::IsDir(std::string_view path)
 
 auto RemoteVfs::ListDir(std::string_view path) -> std::vector<FS::Entry>
 {
+  if (IsLocalPath(path)) return FS::Local::ListDir(path);
   if (!client) return {};
   std::string norm = NormalizeRemotePath(path);
   auto entries = client->FsListDir(norm);
@@ -66,6 +78,7 @@ auto RemoteVfs::ListDir(std::string_view path) -> std::vector<FS::Entry>
 
 auto RemoteVfs::ReadRawFile(std::string_view path) -> std::optional<std::vector<U8>>
 {
+  if (IsLocalPath(path)) return FS::Local::ReadRawFile(path);
   if (!client) return std::nullopt;
   std::string norm = NormalizeRemotePath(path);
 
@@ -94,6 +107,7 @@ auto RemoteVfs::ReadRawFileString(std::string_view path) -> std::optional<std::s
 
 bool RemoteVfs::WriteRawFile(std::string_view path, std::span<const U8> data)
 {
+  if (IsLocalPath(path)) return FS::Local::WriteRawFile(path, data);
   if (!client) return false;
   std::string norm = NormalizeRemotePath(path);
 
@@ -107,6 +121,7 @@ bool RemoteVfs::WriteRawFile(std::string_view path, std::span<const U8> data)
 
 auto RemoteVfs::GetFileModTime(std::string_view path) -> std::optional<std::filesystem::file_time_type>
 {
+  if (IsLocalPath(path)) return FS::Local::GetFileModTime(path);
   if (!client) return std::nullopt;
   std::string norm = NormalizeRemotePath(path);
   auto stat = client->FsStat(norm);
@@ -118,6 +133,9 @@ auto RemoteVfs::GetFileModTime(std::string_view path) -> std::optional<std::file
 
 bool RemoteVfs::SamePath(std::string_view a, std::string_view b)
 {
+  if (IsLocalPath(a) || IsLocalPath(b)) {
+    return IsLocalPath(a) && IsLocalPath(b) && FS::Local::SamePath(a, b);
+  }
   return NormalizeRemotePath(a) == NormalizeRemotePath(b);
 }
 
