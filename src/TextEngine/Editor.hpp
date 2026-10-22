@@ -401,6 +401,12 @@ struct Editor
 
   void MoveLineUp();
   void MoveLineDown();
+  // The cursor's line, or the lines a selection touches: copied below (the
+  // cursor goes with the copy) or above, deleted, or a new line opened beside
+  // them with the indentation of the cursor's line.
+  void DuplicateLines(bool below);
+  void DeleteLines();
+  void InsertLine(bool below);
 
   // Diagnostics (LSP and plugin/ext-provided)
   std::vector<LspDiagnostic> plugin_diagnostics;

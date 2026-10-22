@@ -2671,6 +2671,67 @@ void Editor::MoveLineDown() {
   cursor_b = cursor_a;
 }
 
+void Editor::DuplicateLines(bool below)
+{
+  if (this->is_diff || this->read_only) return;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  auto [first, last] = _EdSelectedLines(*this);
+  std::vector<std::string> lines;
+  for (I32 i = first; i <= last; i++) lines.push_back(buffer.lines[i].data);
+  I32 count = last - first + 1;
+  BufferCurs a = cursor_a, b = cursor_b;
+
+  std::vector<std::string> doubled = lines;
+  doubled.insert(doubled.end(), lines.begin(), lines.end());
+  _EdReplaceSelectedLines(*this, first, last, doubled);
+
+  // Below, the selection moves onto the copy; above, it stays where it was
+  // (which is now the upper copy).
+  I32 shift = below ? count : 0;
+  cursor_a = {a.line + shift, a.column};
+  cursor_b = {b.line + shift, b.column};
+  _EdFocusCursor(*this);
+}
+
+void Editor::DeleteLines()
+{
+  if (this->is_diff || this->read_only) return;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  auto [first, last] = _EdSelectedLines(*this);
+  I32 column = cursor_a.column;
+  I32 line = first;
+  if (last + 1 >= (I32)buffer.lines.size() && first > 0) {
+    // The last lines have no break after them: take the one before.
+    line = first - 1;
+    std::string kept = buffer.lines[first - 1].data;  // a copy: the removal frees the line's own text
+    ReplaceLines(first - 1, last + 1, kept);
+  } else {
+    ReplaceLines(first, last + 1, "");
+  }
+  line = Math::Min(line, (I32)buffer.lines.size() - 1);
+  cursor_a = cursor_b = {line, Math::Min(column, buffer.LineLength(line))};
+  _EdFocusCursor(*this);
+}
+
+void Editor::InsertLine(bool below)
+{
+  if (this->is_diff || this->read_only) return;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  I32 line = cursor_a.line;
+  const std::string &text = buffer.lines[line].data;
+  std::string indent = text.substr(0, text.find_first_not_of(" \t") == std::string::npos ? text.size() : text.find_first_not_of(" \t"));
+  _EdStage(*this);
+  if (below) {
+    cursor_a = cursor_b = {line, buffer.LineLength(line)};
+    Insert("\n" + indent);
+  } else {
+    cursor_a = cursor_b = {line, 0};
+    Insert(indent + "\n");
+    cursor_a = cursor_b = {line, (I32)indent.size()};
+  }
+  _EdFocusCursor(*this);
+}
+
 void Editor::StartReview(std::string target_path, std::string tab_name, ExtensionAPI *ext,
                          std::string_view original, std::string_view proposed)
 {

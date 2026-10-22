@@ -214,6 +214,105 @@ void test_app_editing_delete_word_at_every_cursor()
 }
 REGISTER_TEST(test_app_editing_delete_word_at_every_cursor);
 
+// Shift+Alt+Down / Up copy the cursor's lines (or the selected ones) below or
+// above; below, the cursor goes with the copy. One undo step each (#462).
+void test_app_editing_duplicate_lines()
+{
+  TestApp t({{"notes.txt", "a\nb\nc\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+
+  _At(ed, 1, 1);
+  t.Key(SDLK_DOWN, SDL_KMOD_SHIFT | SDL_KMOD_ALT);
+  assert(_TextIs(ed, "a\nb\nb\nc\n"));
+  assert(_CursorAt(ed, 2, 1));
+  t.Key(SDLK_UP, SDL_KMOD_SHIFT | SDL_KMOD_ALT);
+  assert(_TextIs(ed, "a\nb\nb\nb\nc\n"));
+  assert(_CursorAt(ed, 2, 1));
+  assert(t.Command("editor.action.undo"));
+  assert(_TextIs(ed, "a\nb\nb\nc\n"));
+  assert(t.Command("editor.action.undo"));
+  assert(_TextIs(ed, "a\nb\nc\n"));
+
+  // A selection copies every line it touches, and stays selected on the copy.
+  _Select(ed, 0, 1, 1, 1);
+  t.Key(SDLK_DOWN, SDL_KMOD_SHIFT | SDL_KMOD_ALT);
+  assert(_TextIs(ed, "a\nb\na\nb\nc\n"));
+  assert(ed->cursor_b.line == 2 && ed->cursor_a.line == 3);
+
+  // The last line, which has no line break of its own.
+  ed->ReplaceLines(0, (I32)ed->buffer.lines.size(), "a\nb");
+  _At(ed, 1, 0);
+  t.Key(SDLK_DOWN, SDL_KMOD_SHIFT | SDL_KMOD_ALT);
+  assert(_TextIs(ed, "a\nb\nb"));
+}
+REGISTER_TEST(test_app_editing_duplicate_lines);
+
+// Ctrl+Shift+K deletes the cursor's lines (or the selected ones); the cursor
+// stays at its column on the line that takes their place.
+void test_app_editing_delete_lines()
+{
+  TestApp t({{"notes.txt", "one\ntwo\nthree\nfour\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+
+  _At(ed, 1, 2);
+  t.Key(SDLK_K, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+  assert(_TextIs(ed, "one\nthree\nfour\n"));
+  assert(_CursorAt(ed, 1, 2));
+  assert(t.Command("editor.action.undo"));
+  assert(_TextIs(ed, "one\ntwo\nthree\nfour\n"));
+
+  _Select(ed, 1, 1, 2, 2);
+  t.Key(SDLK_K, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+  assert(_TextIs(ed, "one\nfour\n"));
+
+  // The last line takes its line break with it; the cursor moves up.
+  ed->ReplaceLines(0, (I32)ed->buffer.lines.size(), "a\nb\nc");
+  _At(ed, 2, 1);
+  t.Key(SDLK_K, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+  assert(_TextIs(ed, "a\nb"));
+  assert(_CursorAt(ed, 1, 1));
+
+  // The only line leaves an empty one.
+  ed->ReplaceLines(0, (I32)ed->buffer.lines.size(), "x");
+  _At(ed, 0, 0);
+  t.Key(SDLK_K, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+  assert(_TextIs(ed, ""));
+}
+REGISTER_TEST(test_app_editing_delete_lines);
+
+// Ctrl+Enter opens a line below and Ctrl+Shift+Enter one above, wherever the
+// cursor is in its line, with the line's indentation. In an SQL query editor
+// Ctrl+Enter stays "run the query".
+void test_app_editing_insert_line_below_and_above()
+{
+  TestApp t({{"notes.txt", "    x y\nz\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+
+  _At(ed, 0, 5);
+  t.Key(SDLK_RETURN, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "    x y\n    \nz\n"));
+  assert(_CursorAt(ed, 1, 4));
+  assert(t.Command("editor.action.undo"));
+  assert(_TextIs(ed, "    x y\nz\n"));
+
+  _At(ed, 0, 5);
+  t.Key(SDLK_RETURN, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
+  assert(_TextIs(ed, "    \n    x y\nz\n"));
+  assert(_CursorAt(ed, 0, 4));
+
+  _At(ed, 2, 0);
+  t.Key(SDLK_RETURN, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "    \n    x y\nz\n\n"));
+  assert(_CursorAt(ed, 3, 0));
+
+  // In an SQL query editor the key belongs to the query.
+  ed->is_sql_scratch = true;
+  _At(ed, 0, 0);
+  t.Key(SDLK_RETURN, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "    \n    x y\nz\n\n"));
+}
+REGISTER_TEST(test_app_editing_insert_line_below_and_above);
+
 // Tab over lines indents them (it used to replace them with the indentation);
 // Shift+Tab takes it back off; one undo each.
 void test_app_editing_tab_indents_selection()
