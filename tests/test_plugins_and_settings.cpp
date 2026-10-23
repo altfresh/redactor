@@ -2,6 +2,7 @@
 #include "benchmark_runner.hpp"
 #include "Redactor/Keymap.hpp"
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include "Ext/Extension.hpp"
 #include "Ext/WasmRunner.hpp"
@@ -4381,12 +4382,12 @@ import (
 
 fn runAll*(dir: str, big: str) {
   none := make([]str, 0)
-  report::reportBool(tasks::spawnWithInput("cat", none, "", "hello\nworld\n") > 0)
-  report::reportBool(tasks::spawnWithInput("cat", none, "", big) > 0)
+  report::reportBool(tasks::spawnWithInput("cat", none, "", "hello\nworld\n", 0) > 0)
+  report::reportBool(tasks::spawnWithInput("cat", none, "", big, 0) > 0)
   script := make([]str, 1)
   script[0] = dir + "/double.um"
-  report::reportBool(tasks::spawnWithInput("@umka", script, "", "21\n") > 0)
-  report::reportBool(tasks::spawnWithInput("@umka", script, "", "") > 0)
+  report::reportBool(tasks::spawnWithInput("@umka", script, "", "21\n", 0) > 0)
+  report::reportBool(tasks::spawnWithInput("@umka", script, "", "", 0) > 0)
   report::reportBool(tasks::spawn("cat", none, "") > 0)
 }
 )";
@@ -4449,6 +4450,128 @@ void test_find_bundled_tool()
   fs::remove_all(base);
 }
 REGISTER_TEST(test_find_bundled_tool);
+
+// A task given a time limit is stopped when it runs past it, and says so.
+void test_umka_tasks_time_limit()
+{
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  TaskHost task_host;
+  UmkaHostApi::SetTaskHost(&task_host);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = "limit_plugin";
+  runner->permissions = {"tasks"};
+  UmkaHostApi::SetActiveRunner(runner);
+
+  std::string script = R"UM(
+import (
+  "tasks.um"
+  "report.um"
+)
+
+fn run*() {
+  args := make([]str, 1)
+  args[0] = "30"
+  report::reportBool(tasks::spawnWithInput("sleep", args, "", "", 300) > 0)
+}
+)UM";
+  assert(runner->Init("main.um", script));
+  assert(UmkaHostApi::RegisterTasksModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  g_test_log.clear();
+  auto start = std::chrono::steady_clock::now();
+  assert(runner->CallEntry("run"));
+  TaskResult got;
+  int delivered = 0;
+  task_host.Pump(fake_win, [&](const RefCnt<UmkaRunner> &, const TaskResult &res) { got = res; delivered++; });
+  auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  assert(delivered == 1 && got.timed_out && got.exit_code == -1);
+  assert(ms < 10000);  // not the 30 seconds the program asked for, nor the default limit
+
+  UmkaHostApi::SetTaskHost(nullptr);
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_umka_tasks_time_limit);
+
+// workspace::readText reads a file of the project folder for a plugin that
+// asked for "files", and nothing outside the folder, however it is spelled.
+void test_umka_workspace_read_text()
+{
+  namespace fs = std::filesystem;
+  fs::path base = fs::temp_directory_path() / "test_read_text";
+  fs::remove_all(base);
+  fs::create_directories(base / "project" / "sub");
+  std::ofstream(base / "project" / "a.txt") << "hello";
+  std::ofstream(base / "project" / "sub" / "b.txt") << "nested";
+  std::ofstream(base / "secret.txt") << "outside the folder";
+  std::ofstream(base / "project" / "big.bin") << std::string(4 * 1024 * 1024 + 1, 'x');
+  std::error_code ec;
+  fs::create_symlink(base / "secret.txt", base / "project" / "link_out.txt", ec);
+  bool have_links = !ec;
+  fs::create_symlink(base / "project" / "a.txt", base / "project" / "link_in.txt", ec);
+
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  std::string root = (base / "project").string();
+  auto mock_root = [root](RedactorWindow *) -> std::string { return root; };
+  UmkaHostApi::SetActiveWindow(fake_win, nullptr, {}, {}, {}, nullptr, nullptr, mock_root);
+
+  std::string script = R"UM(
+import (
+  "workspace.um"
+  "report.um"
+)
+
+fn run*(outside: str) {
+  report::reportStr(workspace::readText("a.txt"))
+  report::reportStr(workspace::readText("sub/b.txt"))
+  report::reportStr(workspace::readText("./sub/../a.txt"))
+  report::reportStr(workspace::readText("link_in.txt"))
+  report::reportStr(workspace::readText("nothing.txt"))
+  report::reportStr(workspace::readText("sub"))
+  report::reportStr(workspace::readText(""))
+  report::reportStr(workspace::readText("big.bin"))
+  report::reportStr(workspace::readText("../secret.txt"))
+  report::reportStr(workspace::readText("sub/../../secret.txt"))
+  report::reportStr(workspace::readText(outside))
+  report::reportStr(workspace::readText("link_out.txt"))
+}
+)UM";
+
+  auto run_with = [&](std::vector<std::string> permissions) {
+    auto runner = RefCnt<UmkaRunner>::Make();
+    runner->plugin_name = "reader";
+    runner->permissions = permissions;
+    UmkaHostApi::SetActiveRunner(runner);
+    assert(runner->Init("main.um", script));
+    assert(UmkaHostApi::RegisterWorkspaceModule(*runner));
+    assert(RegisterTestReportModule(*runner));
+    assert(runner->Compile());
+    g_test_log.clear();
+    assert(runner->CallEntryWithArgs("run", {UmkaArg::Str((base / "secret.txt").string())}));
+    return g_test_log;
+  };
+
+  std::vector<std::string> allowed = run_with({"files"});
+  assert(allowed.size() == 12);
+  assert(allowed[0] == "hello" && allowed[1] == "nested" && allowed[2] == "hello");
+  assert(!have_links || allowed[3] == "hello");     // a link that stays inside is fine
+  for (int i = 4; i <= 7; i++) assert(allowed[i].empty());   // missing, a folder, no path, over 4 MB
+  assert(allowed[8].empty() && allowed[9].empty() && allowed[10].empty());  // out through .., absolute
+  assert(allowed[11].empty());                      // out through a link
+
+  // Without the permission nothing is readable, though the files are there.
+  std::vector<std::string> denied = run_with({});
+  assert(denied.size() == 12);
+  for (const std::string &line : denied) assert(line.empty());
+
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  fs::remove_all(base);
+}
+REGISTER_TEST(test_umka_workspace_read_text);
 
 // json.um reads a JSON text by path; regex.um tests a pattern (JavaScript's
 // syntax, as in the find bar). Both are for plugins that read data: a lesson
