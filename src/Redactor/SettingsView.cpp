@@ -281,6 +281,21 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
     ui.End();
 
+    PutSettingsRow(ui, "Autosave", text_color);
+      auto put_autosave = [&](const char *mode, const char *label) {
+        bool active = config.editor.autosave == mode;
+        std::string text = active ? "[" + std::string(label) + "]" : label;
+        if (Button(ui, text.c_str())) {
+          config.editor.autosave = mode;
+          window.app->SaveConfig();
+        }
+        ui.InsertGap(6, 0);
+      };
+      put_autosave("off", "Off");
+      put_autosave("after_delay", "After Delay");
+      put_autosave("on_focus_change", "On Focus Change");
+    ui.End();
+
     PutSettingsRow(ui, "Minimap", text_color);
       if (PutToggle(ui, "toggle_minimap", config.editor.minimap)) {
         config.editor.minimap = !config.editor.minimap;

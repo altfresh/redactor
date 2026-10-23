@@ -37,6 +37,13 @@ struct EditorConfig
   // end the file with a line break.
   bool trim_trailing_whitespace = false;
   bool insert_final_newline = false;
+  // Files with unsaved changes written without being asked: "off";
+  // "after_delay" (autosave_delay_ms after the last edit); or
+  // "on_focus_change" (when the window loses focus). The text is written as
+  // it is: no format on save and none of the cuts above, which would move
+  // text under the cursor of someone still typing.
+  std::string autosave = "off";
+  int autosave_delay_ms = 1000;
   std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
 };
 

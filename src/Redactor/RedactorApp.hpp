@@ -8,6 +8,7 @@
 #include "Ext/Extension.hpp"
 #include "Ext/ExtensionRegistry.hpp"
 #include "Services/LspService.hpp"
+#include "Redactor/AutoSave.hpp"
 #include "Redactor/ClaudeBridge.hpp"
 #include "Services/CommandRegistry.hpp"
 #include "Redactor/Config.hpp"
@@ -105,8 +106,10 @@ struct RedactorApp
   Box<RemoteVfs> remote_vfs;
   bool ConnectRemote(const std::string &url);
 
-  // Autosave tracking (global)
+  // Crash-recovery snapshots (global)
   Uint64 last_autosave_time = 0;
+  // Files written without being asked: the `autosave` setting
+  AutoSaver autosaver;
 
   // Plugin hot-reload polling (global) — see ExtHost::PollForChanges
   Uint64 last_plugin_poll_time = 0;
