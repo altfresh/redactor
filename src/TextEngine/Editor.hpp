@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "Ext/HighlightScopes.hpp"
 #include "LSP/LspClient.hpp"
@@ -259,6 +260,20 @@ struct Editor
   // The user's save (Ctrl+S, :w): when format on save is on for this file
   // (LspService::FormatOnSave), formats it first, then Save().
   bool SaveFormatted();
+
+  // What a save from the user (SaveFormatted) does to the text before writing
+  // it; the app sets the hook, so it follows the settings and .editorconfig as
+  // they change. No hook, or a save that is not the user's (an AI edit
+  // applied, an extension's Save), leaves the text as it is.
+  struct SaveOptions
+  {
+    bool trim_trailing_whitespace = false;
+    bool insert_final_newline = false;
+  };
+  static inline std::function<SaveOptions(const Editor &)> save_options_for;
+  // Trims and ends the text as asked, as one undo step with the cursors where
+  // they were (clamped to what is left of their line).
+  void ApplySaveTransforms(const SaveOptions &options);
   // How long SaveFormatted waits for the language server's formatting;
   // past that, the file is saved as it is.
   static constexpr int FORMAT_ON_SAVE_TIMEOUT_MS = 750;

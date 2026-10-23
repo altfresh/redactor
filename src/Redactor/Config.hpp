@@ -32,6 +32,11 @@ struct EditorConfig
   // Format with the language server on Ctrl+S / :w. [lsp.<name>]
   // format_on_save changes it for that server's files.
   bool format_on_save = false;
+  // What a save does to the text first (a .editorconfig overrides these for
+  // the files it covers): cut trailing spaces and tabs from every line, and
+  // end the file with a line break.
+  bool trim_trailing_whitespace = false;
+  bool insert_final_newline = false;
   std::vector<std::string> file_exclude = {".git", "node_modules", "target", "build", "vendor", "vendored", ".cache"};
 };
 

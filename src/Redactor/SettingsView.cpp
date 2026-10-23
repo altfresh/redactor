@@ -267,6 +267,20 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
     ui.End();
 
+    PutSettingsRow(ui, "Trim Trailing Whitespace on Save", text_color);
+      if (PutToggle(ui, "toggle_trim_trailing_whitespace", config.editor.trim_trailing_whitespace)) {
+        config.editor.trim_trailing_whitespace = !config.editor.trim_trailing_whitespace;
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Final Newline on Save", text_color);
+      if (PutToggle(ui, "toggle_insert_final_newline", config.editor.insert_final_newline)) {
+        config.editor.insert_final_newline = !config.editor.insert_final_newline;
+        window.app->SaveConfig();
+      }
+    ui.End();
+
     PutSettingsRow(ui, "Minimap", text_color);
       if (PutToggle(ui, "toggle_minimap", config.editor.minimap)) {
         config.editor.minimap = !config.editor.minimap;

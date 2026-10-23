@@ -3207,7 +3207,54 @@ bool Editor::SaveFormatted()
       Doctor::LogInfo("Format on save: no formatting from the language server; saving as is");
     }
   }
+  if (this->file_target.is_file && save_options_for) this->ApplySaveTransforms(save_options_for(*this));
   return this->Save();
+}
+
+void Editor::ApplySaveTransforms(const SaveOptions &options)
+{
+  if (this->read_only || this->is_diff) return;
+
+  // The ranges to cut, then the break to add, all worked out from the text as
+  // it is now.
+  std::vector<BufferRange> trims;
+  if (options.trim_trailing_whitespace) {
+    for (I32 line = 0; line < (I32)buffer.lines.size(); line++) {
+      const std::string &text = buffer.lines[line].data;
+      size_t keep = text.find_last_not_of(" \t");
+      keep = keep == std::string::npos ? 0 : keep + 1;
+      if (keep < text.size()) trims.push_back({{line, (I32)keep}, {line, (I32)text.size()}});
+    }
+  }
+  I32 last = (I32)buffer.lines.size() - 1;
+  bool trims_last = !trims.empty() && trims.back().from.line == last;
+  // A last line that is only whitespace trims to nothing, which already is a
+  // final line break; an empty file stays empty.
+  bool last_ends_text = last > 0 || !buffer.lines[last].data.empty();
+  bool last_has_text = trims_last ? trims.back().from.column > 0 : !buffer.lines[last].data.empty();
+  bool add_newline = options.insert_final_newline && last_ends_text && last_has_text;
+  if (trims.empty() && !add_newline) return;
+
+  std::vector<CursorPair> cursors = GetAllCursors();
+  BufferCurs end = {last, trims_last ? trims.back().from.column : (I32)buffer.lines[last].data.size()};
+  _EdStage(*this);
+  // Last to first, so no cut moves the ones before it; the break goes after
+  // the last line's own cut.
+  for (auto it = trims.rbegin(); it != trims.rend(); ++it) {
+    _EdDo(*this, TxtAction{ .type = TxtAction::Type::REMOVE, .range = *it, .txt = buffer.GetRange(*it) });
+  }
+  if (add_newline) {
+    _EdDo(*this, TxtAction{ .type = TxtAction::Type::INSERT, .range = { end, end }, .txt = "\n" });
+  }
+
+  // Each edit leaves the cursor at its own place: put them back.
+  for (CursorPair &cp : cursors) {
+    cp.active = buffer.SanitizeCursor(cp.active);
+    cp.anchor = buffer.SanitizeCursor(cp.anchor);
+  }
+  cursor_a = cursors[0].active;
+  cursor_b = cursors[0].anchor;
+  extra_cursors.assign(cursors.begin() + 1, cursors.end());
 }
 
 void Editor::ApplyEditsAsOneStep(std::vector<LspTextEdit> edits)

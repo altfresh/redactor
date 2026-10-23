@@ -313,6 +313,62 @@ void test_app_editing_insert_line_below_and_above()
 }
 REGISTER_TEST(test_app_editing_insert_line_below_and_above);
 
+// Save can trim trailing whitespace and end the file with a newline, as
+// settings; the cursor stays put, and one undo brings the text back (#465).
+void test_app_editing_save_trims_and_ends_with_newline()
+{
+  TestApp t({{"notes.txt", "a  \n\tb\t \nc"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  auto on_disk = [&] { return TestApp::ReadFile(t.workspace / "notes.txt"); };
+
+  // Off: the text is saved as it is.
+  assert(t.Command("workbench.action.saveFile"));
+  assert(on_disk() == "a  \n\tb\t \nc");
+
+  t.app->config.editor.trim_trailing_whitespace = true;
+  _At(ed, 0, 3);  // inside the whitespace that goes
+  assert(t.Command("workbench.action.saveFile"));
+  assert(on_disk() == "a\n\tb\nc");
+  assert(_TextIs(ed, "a\n\tb\nc"));
+  assert(!ed->is_dirty);
+  assert(_CursorAt(ed, 0, 1));
+  assert(t.Command("editor.action.undo"));
+  assert(_TextIs(ed, "a  \n\tb\t \nc"));
+
+  // The final newline, on its own: added once, never doubled.
+  t.app->config.editor.trim_trailing_whitespace = false;
+  t.app->config.editor.insert_final_newline = true;
+  assert(t.Command("workbench.action.saveFile"));
+  assert(on_disk() == "a  \n\tb\t \nc\n");
+  assert(t.Command("workbench.action.saveFile"));
+  assert(on_disk() == "a  \n\tb\t \nc\n");
+
+  // Both: a last line of only whitespace becomes the final newline itself.
+  t.app->config.editor.trim_trailing_whitespace = true;
+  ed->ReplaceLines(0, (I32)ed->buffer.lines.size(), "a\n   ");
+  assert(t.Command("workbench.action.saveFile"));
+  assert(on_disk() == "a\n");
+
+  // An empty file stays empty.
+  ed->ReplaceLines(0, (I32)ed->buffer.lines.size(), "");
+  assert(t.Command("workbench.action.saveFile"));
+  assert(on_disk() == "");
+}
+REGISTER_TEST(test_app_editing_save_trims_and_ends_with_newline);
+
+// Other line endings are kept, and the transforms touch nothing else.
+void test_app_editing_save_transforms_keep_crlf()
+{
+  TestApp t({{"dos.txt", "a \r\nb\r\nc"}}, "dos.txt");
+  Editor *ed = _Open(t, "dos.txt");
+  t.app->config.editor.trim_trailing_whitespace = true;
+  t.app->config.editor.insert_final_newline = true;
+  assert(t.Command("workbench.action.saveFile"));
+  assert(TestApp::ReadFile(t.workspace / "dos.txt") == "a\r\nb\r\nc\r\n");
+  assert(_TextIs(ed, "a\nb\nc\n"));
+}
+REGISTER_TEST(test_app_editing_save_transforms_keep_crlf);
+
 // Tab over lines indents them (it used to replace them with the indentation);
 // Shift+Tab takes it back off; one undo each.
 void test_app_editing_tab_indents_selection()

@@ -395,6 +395,12 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
 
     toml_value_t fos = toml_table_bool(editor_tab, "format_on_save");
     if (fos.ok) into.editor.format_on_save = fos.u.b;
+
+    toml_value_t ttw = toml_table_bool(editor_tab, "trim_trailing_whitespace");
+    if (ttw.ok) into.editor.trim_trailing_whitespace = ttw.u.b;
+
+    toml_value_t ifn = toml_table_bool(editor_tab, "insert_final_newline");
+    if (ifn.ok) into.editor.insert_final_newline = ifn.u.b;
   }
 
   toml_table_t *pr_tab = toml_table_table(toml, "pr");
@@ -580,6 +586,8 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(ed, "font_ligatures", editor.font_ligatures, base_ed.font_ligatures, flag(editor.font_ligatures));
   line(ed, "tab_size", editor.tab_size, base_ed.tab_size, std::to_string(editor.tab_size));
   line(ed, "format_on_save", editor.format_on_save, base_ed.format_on_save, flag(editor.format_on_save));
+  line(ed, "trim_trailing_whitespace", editor.trim_trailing_whitespace, base_ed.trim_trailing_whitespace, flag(editor.trim_trailing_whitespace));
+  line(ed, "insert_final_newline", editor.insert_final_newline, base_ed.insert_final_newline, flag(editor.insert_final_newline));
   table(toml, "editor", ed);
 
   std::string prs;
