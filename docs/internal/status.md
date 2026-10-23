@@ -51,7 +51,11 @@ For how the pieces fit together, see `doc/architecture.md`.
 | Code folding | `src/TextEngine/FoldDetector.cpp` |
 | Word wrap (toggle + `word_wrap` setting) | `src/TextEngine/TextEngine.cpp` |
 | Auto-closing brackets/quotes (`auto_close_pairs`) | `src/TextEngine/Editor.cpp` |
-| Find and replace in the current file (Ctrl+F) | `src/Redactor/RedactorWindow.cpp` |
+| Find and replace in the current file (Ctrl+F): match case, whole word, JavaScript-syntax regex over the whole buffer (multi-line), group substitutions | `src/Redactor/RedactorWindow.cpp`, `src/Basics/StringSearch.cpp`, `src/Basics/JsRegex.cpp` (QuickJS engine, 500 ms budget) |
+| Go to Line (Ctrl+G, the file switcher in line mode) | `src/Redactor/Redactor_Views_Modals.cpp` |
+| Duplicate / delete / insert line, delete word, Enter keeps indentation | `src/TextEngine/Editor.cpp`, `src/Redactor/RegisterEditorCommands.cpp` |
+| Save options (`trim_trailing_whitespace`, `insert_final_newline`), `.editorconfig` | `src/TextEngine/Editor.cpp` (`ApplySaveTransforms`), `src/Basics/EditorConfig.cpp`, hooks installed in `src/Redactor/RedactorApp.cpp` |
+| Autosave (`autosave`: off / after_delay / on_focus_change) | `src/Redactor/AutoSave.cpp` |
 | Vim mode | `src/TextEngine/VimEngine.cpp` |
 | Tab/space detection, line-ending detection and normalization, binary file rejection | `src/TextEngine/DocDetect.cpp` |
 
