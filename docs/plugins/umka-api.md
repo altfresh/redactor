@@ -1017,6 +1017,66 @@ fn queryUsers*() {
 
 ---
 
+## 5l. Host API: `json.um`
+
+Reads values out of a JSON text by path. No permission is needed, and nothing is kept
+between calls: each call parses `text` again, so read what you need once into your own
+variables.
+
+```umka
+import "json.um"
+
+fn isValid*(text: str): bool
+fn has*(text: str, path: str): bool
+fn getStr*(text: str, path: str): str
+fn getInt*(text: str, path: str, fallback: int): int
+fn getReal*(text: str, path: str, fallback: real): real
+fn getBool*(text: str, path: str, fallback: bool): bool
+fn getLen*(text: str, path: str): int
+```
+
+A path names a place in the text: `""` is the whole text, `name` a member of an object,
+`[2]` an element of an array, and they chain: `items[0].tags[1]`. A key is whatever
+stands between the dots and brackets, so a key that itself contains `.` or `[` can't be
+reached.
+
+| Function | Description |
+| :--- | :--- |
+| `json::isValid(text)` | Whether `text` is exactly one JSON value. |
+| `json::has(text, path)` | Whether there is a value at `path`. |
+| `json::getStr(text, path)` | A string as it is, a number or `true`/`false` as text; `""` for anything else, a container, or nothing at `path`. |
+| `json::getInt` / `getReal` / `getBool` | The number or boolean at `path`, or `fallback` if there is none of that kind. |
+| `json::getLen(text, path)` | How many elements an array has, or members an object has; `-1` for any other value or nothing at `path`. |
+
+```umka
+manifest := readManifest()
+for i := 0; i < json::getLen(manifest, ""); i++ {
+  name := json::getStr(manifest, sprintf("[%d].name", i))
+}
+```
+
+---
+
+## 5m. Host API: `regex.um`
+
+Tests a regular expression against a text. No permission is needed. The pattern is
+JavaScript's (what the editor's find bar uses with its `.*` option): `\d`, `\s`, groups,
+lookbehind, `^` and `$` at each line's edge; `.` does not cross a line break.
+
+```umka
+import "regex.um"
+
+fn test*(pattern: str, text: str, ignoreCase: bool): bool
+fn isValid*(pattern: str): bool
+```
+
+| Function | Description |
+| :--- | :--- |
+| `regex::test(pattern, text, ignoreCase)` | Whether the pattern matches at least one character of `text`. A pattern that doesn't compile, or that takes more than half a second, matches nothing. |
+| `regex::isValid(pattern)` | Whether the pattern compiles. |
+
+---
+
 ## 6. Complete Example: Word Count Plugin
 
 `extensions/word-count/plugin.toml`:
