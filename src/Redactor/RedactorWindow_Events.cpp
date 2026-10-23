@@ -100,6 +100,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
     this->app->disk_check_due = true;
   }
+  if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+    this->app->autosaver.OnFocusLost(*this->app);
+  }
 
   // Terminal mode: keys go to the shell, not to the editor's shortcuts
   // (Ctrl+W, Ctrl+S, F5... mean something to the programs running there).

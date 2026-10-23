@@ -143,6 +143,9 @@ auto RedactorApp::Iterate() -> SDL_AppResult
   // Open files changed on disk by something else.
   this->CheckFilesOnDisk(now);
 
+  // Files whose last edit is older than the autosave delay.
+  this->autosaver.Tick(*this, now);
+
   // Requests the editors raised (close, split, open, a save that made a file).
   this->DrainEditorEvents();
 

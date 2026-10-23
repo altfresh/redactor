@@ -401,6 +401,11 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
 
     toml_value_t ifn = toml_table_bool(editor_tab, "insert_final_newline");
     if (ifn.ok) into.editor.insert_final_newline = ifn.u.b;
+
+    if (std::optional<std::string> as = TomlString(editor_tab, "autosave")) into.editor.autosave = *as;
+
+    toml_value_t asd = toml_table_int(editor_tab, "autosave_delay_ms");
+    if (asd.ok) into.editor.autosave_delay_ms = (int)asd.u.i;
   }
 
   toml_table_t *pr_tab = toml_table_table(toml, "pr");
@@ -588,6 +593,8 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   line(ed, "format_on_save", editor.format_on_save, base_ed.format_on_save, flag(editor.format_on_save));
   line(ed, "trim_trailing_whitespace", editor.trim_trailing_whitespace, base_ed.trim_trailing_whitespace, flag(editor.trim_trailing_whitespace));
   line(ed, "insert_final_newline", editor.insert_final_newline, base_ed.insert_final_newline, flag(editor.insert_final_newline));
+  line(ed, "autosave", editor.autosave, base_ed.autosave, _TomlString(editor.autosave));
+  line(ed, "autosave_delay_ms", editor.autosave_delay_ms, base_ed.autosave_delay_ms, std::to_string(editor.autosave_delay_ms));
   table(toml, "editor", ed);
 
   std::string prs;
@@ -705,6 +712,14 @@ bool Config::Validate(std::string &out_error) const
   out_error.clear();
   if (ui_scale < 0.25f || ui_scale > 5.0f) {
     out_error = "ui_scale must be between 0.25 and 5.0";
+    return false;
+  }
+  if (editor.autosave != "off" && editor.autosave != "after_delay" && editor.autosave != "on_focus_change") {
+    out_error = "editor.autosave must be \"off\", \"after_delay\" or \"on_focus_change\"";
+    return false;
+  }
+  if (editor.autosave_delay_ms < 100 || editor.autosave_delay_ms > 600000) {
+    out_error = "editor.autosave_delay_ms must be between 100 and 600000";
     return false;
   }
   if (editor.tab_size < 1 || editor.tab_size > 8) {
