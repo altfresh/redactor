@@ -5,6 +5,11 @@ Redactor is designed to be a blazingly fast, lightweight, and extensible text ed
 ## Core Editing
 - **High Performance:** Custom immediate-mode UI rendering ensures 60+ FPS, minimal latency, and instant startup times.
 - **Multiple Cursors:** Edit multiple lines at once. (Use `Ctrl+D` to select next occurrence, or `Ctrl+Shift+L` to select all occurrences).
+- **Line Editing:** Move a line with `Alt+Up/Down`, copy it with `Shift+Alt+Up/Down`, delete it with `Ctrl+Shift+K`, and open a new line below or above with `Ctrl+Enter` / `Ctrl+Shift+Enter`. `Ctrl+Backspace` and `Ctrl+Delete` delete a word. Enter keeps the line's indentation in every file.
+- **Go to Line:** `Ctrl+G`, then a number (`42`) or a line and column (`42:5`).
+- **Find and Replace:** `Ctrl+F` / `Ctrl+H`, with toggles for match case (`Aa`), whole word (`W`) and regular expressions (`.*`). Regular expressions use JavaScript syntax and can match across lines (`\n`; `^` and `$` match at each line's edge; `.` stops at the end of a line, so use `[\s\S]` to cross it). A replacement can use `$1`, `$<name>` and `$&`.
+- **Saving:** Settings can trim trailing whitespace and add a final newline on save, and **Autosave** can write files after a pause or when the window loses focus (`editor.autosave` in `redactor.toml`: `off`, `after_delay`, `on_focus_change`). Autosave writes the text as it is and never overwrites a file that changed on disk.
+- **EditorConfig:** A `.editorconfig` file is read for `indent_style`, `indent_size`, `end_of_line`, `trim_trailing_whitespace` and `insert_final_newline`, and takes priority over the settings for the files it covers.
 - **Vim Mode:** Toggle Vim emulation in the settings to use standard Vim keybindings for movement and editing.
 - **Tree-sitter Highlighting:** Accurate, syntax-aware code highlighting for over 15 languages, including C/C++, JS/TS, Python, Rust, Go, and more.
 - **File Management:** Split panes, drag-and-drop file moving, fuzzy file switcher (`Ctrl+P`), and a command palette (`Ctrl+Shift+P`).
