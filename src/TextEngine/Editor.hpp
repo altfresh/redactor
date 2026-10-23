@@ -426,6 +426,21 @@ struct Editor
   void DuplicateLines(bool below);
   void DeleteLines();
   void InsertLine(bool below);
+  // Indent or outdent the cursor's line, or every line a selection touches,
+  // a level, wherever the cursor is in them (Tab at the cursor inserts a level
+  // in the text instead).
+  void IndentLines();
+  void OutdentLines();
+  // Moves the cursor to just outside the bracket that matches the one at the
+  // cursor (after a closing one, before an opening one); false if there is none.
+  bool GoToMatchingBracket();
+  // Folding by the cursor: the innermost block around it that isn't folded
+  // yet, the innermost folded one, or every block. A folded block never
+  // keeps the cursor inside it: it moves to the block's first line.
+  void FoldAtCursor();
+  void UnfoldAtCursor();
+  void FoldAll();
+  void UnfoldAll();
 
   // Diagnostics (LSP and plugin/ext-provided)
   std::vector<LspDiagnostic> plugin_diagnostics;

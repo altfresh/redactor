@@ -81,6 +81,13 @@ void RegisterEditorCommands(RedactorApp &app)
                [](Editor &ed) { ed.DuplicateLines(false); });
   line_command("editor.action.deleteLines", "Delete Line", "Ctrl+Shift+K",
                [](Editor &ed) { ed.DeleteLines(); });
+  line_command("editor.action.indentLines", "Indent Line", "Ctrl+]", [](Editor &ed) { ed.IndentLines(); });
+  line_command("editor.action.outdentLines", "Outdent Line", "Ctrl+[", [](Editor &ed) { ed.OutdentLines(); });
+  line_command("editor.action.jumpToBracket", "Go to Matching Bracket", "Ctrl+Shift+\\", [](Editor &ed) { ed.GoToMatchingBracket(); });
+  line_command("editor.action.fold", "Fold", "Ctrl+Shift+[", [](Editor &ed) { ed.FoldAtCursor(); });
+  line_command("editor.action.unfold", "Unfold", "Ctrl+Shift+]", [](Editor &ed) { ed.UnfoldAtCursor(); });
+  line_command("editor.action.foldAll", "Fold All", "Ctrl+K Ctrl+0", [](Editor &ed) { ed.FoldAll(); });
+  line_command("editor.action.unfoldAll", "Unfold All", "Ctrl+K Ctrl+J", [](Editor &ed) { ed.UnfoldAll(); });
   // Ctrl+Enter is also the SQLite query editor's "run": there it stays that.
   auto not_sql = [](const CommandContext &ctx) {
     return _EditorHasKeys(ctx) && !ctx.window->GetEditor()->is_sql_scratch;
