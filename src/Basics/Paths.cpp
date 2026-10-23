@@ -2,6 +2,7 @@
 #include <SDL3/SDL_filesystem.h>
 #include <cstdlib>
 #include <filesystem>
+#include <vector>
 
 namespace Paths
 {
@@ -52,6 +53,37 @@ auto Resource(std::string_view rel) -> std::string
   const std::string &root = ResourceRoot();
   if (root.empty() || rel.empty() || fs::path(rel).is_absolute()) return std::string(rel);
   return (fs::path(root) / rel).string();
+}
+
+auto FindBundledTool(std::string_view name, std::string_view exe_dir, std::string_view resource_root) -> std::string
+{
+  std::vector<fs::path> dirs;
+  if (!exe_dir.empty()) {
+    fs::path dir(exe_dir);
+    if (!dir.has_filename()) dir = dir.parent_path();  // SDL_GetBasePath ends with a separator
+    dirs.push_back(dir);
+    dirs.push_back(dir.parent_path());
+  }
+  if (!resource_root.empty()) dirs.push_back(fs::path(resource_root));
+
+  std::error_code ec;
+  for (const fs::path &dir : dirs) {
+    for (const char *suffix : {"", ".exe"}) {
+      fs::path candidate = dir / (std::string(name) + suffix);
+      if (fs::is_regular_file(candidate, ec)) return candidate.string();
+    }
+  }
+  return "";
+}
+
+auto BundledTool(std::string_view name) -> std::string
+{
+#if defined(__EMSCRIPTEN__) || defined(__ANDROID__)
+  return "";
+#else
+  const char *base = SDL_GetBasePath();
+  return FindBundledTool(name, base ? base : "", ResourceRoot());
+#endif
 }
 
 auto DefaultConfigFile() -> std::string

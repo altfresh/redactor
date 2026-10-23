@@ -3,6 +3,8 @@
 #include "LuaRunner.hpp"
 #include "Doctor/Doctor.hpp"
 #include <chrono>
+#include <cerrno>
+#include <filesystem>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -15,6 +17,39 @@
 #include <unistd.h>
 #include <fcntl.h>
 extern char **environ;
+#endif
+
+#if !defined(_WIN32)
+// A temporary file holding text for a program's stdin; removed when it goes.
+struct StdinFile
+{
+  std::string path;
+
+  bool Create(const std::string &text)
+  {
+    std::error_code ec;
+    std::string tmpl = (std::filesystem::temp_directory_path(ec) / "redactor-stdin-XXXXXX").string();
+    if (ec) return false;
+    int fd = mkstemp(tmpl.data());  // private to the user (0600)
+    if (fd < 0) return false;
+    size_t done = 0;
+    while (done < text.size()) {
+      ssize_t n = write(fd, text.data() + done, text.size() - done);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) {
+        close(fd);
+        unlink(tmpl.c_str());
+        return false;
+      }
+      done += (size_t)n;
+    }
+    close(fd);
+    path = tmpl;
+    return true;
+  }
+
+  ~StdinFile() { if (!path.empty()) unlink(path.c_str()); }
+};
 #endif
 
 #if defined(_WIN32)
@@ -51,11 +86,39 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
   }
   SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
 
+  // What the program reads on stdin: a temporary file that is deleted when the
+  // last handle to it closes (the program's, once ours is closed below).
+  HANDLE hIn = NULL;
+  if (!req.input.empty()) {
+    char dir[MAX_PATH], path[MAX_PATH];
+    HANDLE hOut = INVALID_HANDLE_VALUE;
+    if (GetTempPathA(MAX_PATH, dir) && GetTempFileNameA(dir, "rdx", 0, path)) {
+      hOut = CreateFileA(path, GENERIC_WRITE, 0, NULL, TRUNCATE_EXISTING, FILE_ATTRIBUTE_TEMPORARY, NULL);
+    }
+    DWORD written = 0;
+    bool ok = hOut != INVALID_HANDLE_VALUE &&
+              WriteFile(hOut, req.input.data(), (DWORD)req.input.size(), &written, NULL) && written == req.input.size();
+    if (hOut != INVALID_HANDLE_VALUE) CloseHandle(hOut);
+    if (ok) {
+      hIn = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, &sa, OPEN_EXISTING,
+                        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    }
+    if (hIn == NULL || hIn == INVALID_HANDLE_VALUE) {
+      DeleteFileA(path);
+      CloseHandle(hWrite);
+      CloseHandle(hRead);
+      res.exit_code = -1;
+      res.output = "Failed to prepare the program's input";
+      return res;
+    }
+  }
+
   STARTUPINFOA si;
   ZeroMemory(&si, sizeof(si));
   si.cb = sizeof(si);
   si.hStdError = hWrite;
   si.hStdOutput = hWrite;
+  if (hIn) si.hStdInput = hIn;
   si.dwFlags |= STARTF_USESTDHANDLES;
 
   PROCESS_INFORMATION pi;
@@ -63,6 +126,7 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
 
   const char *cwd = req.cwd.empty() ? nullptr : req.cwd.c_str();
   if (!CreateProcessA(NULL, cmdline.data(), NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, cwd, &si, &pi)) {
+    if (hIn) CloseHandle(hIn);
     CloseHandle(hWrite);
     CloseHandle(hRead);
     res.exit_code = -1;
@@ -70,6 +134,7 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
     return res;
   }
   CloseHandle(hWrite);
+  if (hIn) CloseHandle(hIn);
 
   {
     std::lock_guard<std::mutex> lock(tasks_mutex);
@@ -134,9 +199,22 @@ static TaskResult ExecuteTaskInternal(const TaskRequest &req, std::mutex &tasks_
   }
 #endif
 
+  // What the program reads on stdin comes from a private file that goes when
+  // the task ends. A pipe would have to be fed while the output is read (a
+  // program that fills its output first would deadlock a blocking write), and
+  // writing to one the program has closed raises SIGPIPE in the editor.
+  StdinFile input;
+  if (!req.input.empty() && !input.Create(req.input)) {
+    close(fds[0]);
+    close(fds[1]);
+    res.exit_code = -1;
+    res.output = "Failed to prepare the program's input";
+    return res;
+  }
+
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
-  posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+  posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, input.path.empty() ? "/dev/null" : input.path.c_str(), O_RDONLY, 0);
   posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
   posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
 
@@ -259,6 +337,7 @@ int TaskHost::Submit(const RefCnt<UmkaRunner> &runner, void *window, TaskRequest
     return 0;
   }
   if (request.command.empty()) return 0;
+  if (request.command == "@umka") request.command = umka_cli.empty() ? "umka" : umka_cli;
 
   int id = next_task_id++;
   request.task_id = id;
@@ -285,6 +364,7 @@ int TaskHost::Submit(const RefCnt<LuaRunner> &runner, void *window, TaskRequest 
     return 0;
   }
   if (request.command.empty()) return 0;
+  if (request.command == "@umka") request.command = umka_cli.empty() ? "umka" : umka_cli;
 
   int id = next_task_id++;
   request.task_id = id;

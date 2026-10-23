@@ -25,6 +25,15 @@ auto ResourceRoot() -> const std::string &;
 // root. Absolute paths and everything on the web build pass through unchanged.
 auto Resource(std::string_view rel) -> std::string;
 
+// A program that ships with the app (the `umka` command): next to the
+// executable, in the directory above it (build/Release/redactor -> build/),
+// or in the resource root; `name.exe` is tried too. "" when there is none, so
+// a caller can fall back on whatever the PATH has.
+auto FindBundledTool(std::string_view name, std::string_view exe_dir, std::string_view resource_root) -> std::string;
+
+// FindBundledTool for the running process.
+auto BundledTool(std::string_view name) -> std::string;
+
 // The redactor.toml that comes with the app, in the resource root: the
 // default settings. The app never writes it.
 auto DefaultConfigFile() -> std::string;

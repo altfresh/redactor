@@ -33,6 +33,7 @@ struct TaskRequest {
   std::vector<std::string> args;
   std::string cwd;
   int timeout_ms = 30000; // default 30s timeout
+  std::string input;      // what the program reads on stdin (nothing, if empty)
 };
 
 struct TaskResult {
@@ -44,6 +45,10 @@ struct TaskResult {
 
 struct TaskHost {
   AsyncJobPool *pool = nullptr; // null: run inline (unit tests)
+  // What the command "@umka" runs: the interpreter that ships with the app,
+  // so a plugin can run Umka programs without anything being installed. Empty:
+  // whatever `umka` the PATH has.
+  std::string umka_cli;
   std::function<std::string(void *window)> cwd_of;
 
   TaskHost();

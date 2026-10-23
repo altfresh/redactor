@@ -2,6 +2,7 @@
 #include "benchmark_runner.hpp"
 #include "Redactor/Keymap.hpp"
 #include <algorithm>
+#include <map>
 #include "Ext/Extension.hpp"
 #include "Ext/WasmRunner.hpp"
 #include "Ext/UmkaRunner.hpp"
@@ -15,6 +16,7 @@ extern "C" {
 }
 #include "Redactor/Config.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/Paths.hpp"
 #include "Services/CommandRegistry.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/Editor.hpp"
@@ -4334,6 +4336,119 @@ fn runTests*() {
   UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
 }
 REGISTER_TEST(test_umka_tasks_module);
+
+// What a plugin's program reads on stdin: spawnWithInput hands it the text, a
+// large one too (a pipe fed by a blocking write would deadlock once the output
+// fills), and no file of it is left behind. "@umka" runs the interpreter that
+// ships with the app, so a plugin can run an Umka program with input.
+void test_umka_tasks_stdin_and_bundled_umka()
+{
+  namespace fs = std::filesystem;
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  TaskHost task_host;
+  task_host.umka_cli = Paths::BundledTool("umka");
+  assert(!task_host.umka_cli.empty());  // built next to the test binary (CMake: umka-cli)
+  UmkaHostApi::SetTaskHost(&task_host);
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  auto count_stdin_files = []() {
+    int n = 0;
+    for (const auto &entry : fs::directory_iterator(fs::temp_directory_path())) {
+      if (entry.path().filename().string().rfind("redactor-stdin-", 0) == 0) n++;
+    }
+    return n;
+  };
+  int stdin_files_before = count_stdin_files();
+
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = "stdin_plugin";
+  runner->permissions = {"tasks"};
+  UmkaHostApi::SetActiveRunner(runner);
+
+  fs::path dir = fs::temp_directory_path() / "test_tasks_stdin";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  std::ofstream(dir / "double.um") << "fn main() {\n  var n: int32\n  scanf(\"%d\", &n)\n  printf(\"%d\\n\", n * 2)\n}\n";
+
+  std::string big;
+  while (big.size() < 1000000) big += "a line of text that is repeated to fill a megabyte\n";
+
+  std::string script = R"(
+import (
+  "tasks.um"
+  "report.um"
+)
+
+fn runAll*(dir: str, big: str) {
+  none := make([]str, 0)
+  report::reportBool(tasks::spawnWithInput("cat", none, "", "hello\nworld\n") > 0)
+  report::reportBool(tasks::spawnWithInput("cat", none, "", big) > 0)
+  script := make([]str, 1)
+  script[0] = dir + "/double.um"
+  report::reportBool(tasks::spawnWithInput("@umka", script, "", "21\n") > 0)
+  report::reportBool(tasks::spawnWithInput("@umka", script, "", "") > 0)
+  report::reportBool(tasks::spawn("cat", none, "") > 0)
+}
+)";
+  assert(runner->Init("main.um", script));
+  assert(UmkaHostApi::RegisterTasksModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  g_test_log.clear();
+  assert(runner->CallEntryWithArgs("runAll", {UmkaArg::Str(dir.string()), UmkaArg::Str(big)}));
+  assert(g_test_log.size() == 5);
+  for (const std::string &line : g_test_log) assert(line == "true");
+
+  // Tasks run inline here (no job pool), so everything has finished.
+  std::map<int, TaskResult> results;
+  task_host.Pump(fake_win, [&](const RefCnt<UmkaRunner> &, const TaskResult &res) { results[res.task_id] = res; });
+  assert(results.size() == 5);
+  std::vector<TaskResult> by_order;
+  for (auto &[id, res] : results) by_order.push_back(res);
+
+  assert(by_order[0].exit_code == 0 && by_order[0].output == "hello\nworld\n");
+  assert(by_order[1].exit_code == 0 && by_order[1].output == big);
+  assert(by_order[2].exit_code == 0 && by_order[2].output == "42\n");
+  // No input: the program sees an empty stdin, not the editor's.
+  assert(by_order[3].exit_code == 0 && by_order[3].output == "0\n");
+  assert(by_order[4].exit_code == 0 && by_order[4].output.empty());  // spawn(): stdin is empty too
+
+  assert(count_stdin_files() == stdin_files_before);
+  fs::remove_all(dir);
+  UmkaHostApi::SetTaskHost(nullptr);
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+}
+REGISTER_TEST(test_umka_tasks_stdin_and_bundled_umka);
+
+// A bundled program is found next to the executable, then the directory above
+// it (the build tree runs build/RelWithDebInfo/redactor with build/umka), then
+// the resource root; and not at all when it isn't there.
+void test_find_bundled_tool()
+{
+  namespace fs = std::filesystem;
+  fs::path base = fs::temp_directory_path() / "test_bundled_tool";
+  fs::remove_all(base);
+  fs::create_directories(base / "build" / "RelWithDebInfo");
+  fs::create_directories(base / "root");
+  fs::create_directories(base / "elsewhere");
+  std::string exe_dir = (base / "build" / "RelWithDebInfo").string() + "/";  // as SDL_GetBasePath gives it
+
+  assert(Paths::FindBundledTool("umka", exe_dir, "").empty());
+  std::ofstream(base / "root" / "umka") << "x";
+  assert(Paths::FindBundledTool("umka", exe_dir, (base / "root").string()) == (base / "root" / "umka").string());
+  std::ofstream(base / "build" / "umka") << "x";  // the directory above beats the resource root
+  assert(Paths::FindBundledTool("umka", exe_dir, (base / "root").string()) == (base / "build" / "umka").string());
+  std::ofstream(base / "build" / "RelWithDebInfo" / "umka") << "x";  // next to the executable beats both
+  assert(Paths::FindBundledTool("umka", exe_dir, (base / "root").string()) == (base / "build" / "RelWithDebInfo" / "umka").string());
+  // A Windows build has it as umka.exe.
+  std::ofstream(base / "elsewhere" / "umka.exe") << "x";
+  assert(Paths::FindBundledTool("umka", (base / "elsewhere").string(), "") == (base / "elsewhere" / "umka.exe").string());
+  assert(Paths::FindBundledTool("nothing-by-this-name", exe_dir, (base / "root").string()).empty());
+  fs::remove_all(base);
+}
+REGISTER_TEST(test_find_bundled_tool);
 
 void test_lua_tasks_module()
 {

@@ -1743,6 +1743,37 @@ void Umka_TasksSpawn(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->intVal = id;
 }
 
+// spawnWithInput: spawn, and what the program reads on stdin.
+void Umka_TasksSpawnInput(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  TaskHost *host = UmkaHostApi::GetTaskHost();
+  if (!runner || !host || !host->Permitted(*runner)) {
+    umkaGetResult(params, result)->intVal = 0;
+    return;
+  }
+
+  const char *cmd = ParamStr(params, 0);
+  typedef UmkaDynArray(const char *) StrArray;
+  StrArray *array = (StrArray *)umkaGetParam(params, 1);
+  const char *cwd = ParamStr(params, 2);
+  const char *input = ParamStr(params, 3);
+
+  TaskRequest req;
+  req.command = cmd ? cmd : "";
+  if (array && array->data) {
+    int count = umkaGetDynArrayLen(array);
+    for (int i = 0; i < count; ++i) {
+      if (array->data[i]) req.args.push_back(array->data[i]);
+    }
+  }
+  req.cwd = cwd ? cwd : "";
+  req.input = input ? input : "";
+
+  int id = host->Submit(runner, g_call.active_window, std::move(req));
+  umkaGetResult(params, result)->intVal = id;
+}
+
 void Umka_TasksCancel(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   TaskHost *host = UmkaHostApi::GetTaskHost();
@@ -1764,6 +1795,7 @@ bool RegisterTasksModule(UmkaRunner &runner)
   bool ok = runner.AddModule("tasks.um",
       "fn __tasks_permitted*(): bool\n"
       "fn __tasks_spawn*(command: str, args: []str, cwd: str): int\n"
+      "fn __tasks_spawn_input*(command: str, args: []str, cwd: str, input: str): int\n"
       "fn __tasks_cancel*(taskId: int): bool\n"
       "fn __tasks_is_running*(taskId: int): bool\n"
       "fn permitted*(): bool {\n"
@@ -1771,6 +1803,9 @@ bool RegisterTasksModule(UmkaRunner &runner)
       "}\n"
       "fn spawn*(command: str, args: []str, cwd: str): int {\n"
       "  return __tasks_spawn(command, args, cwd)\n"
+      "}\n"
+      "fn spawnWithInput*(command: str, args: []str, cwd: str, input: str): int {\n"
+      "  return __tasks_spawn_input(command, args, cwd, input)\n"
       "}\n"
       "fn cancel*(taskId: int): bool {\n"
       "  return __tasks_cancel(taskId)\n"
@@ -1780,6 +1815,7 @@ bool RegisterTasksModule(UmkaRunner &runner)
       "}\n");
   ok = runner.AddFunc("__tasks_permitted", &Umka_TasksPermitted) && ok;
   ok = runner.AddFunc("__tasks_spawn", &Umka_TasksSpawn) && ok;
+  ok = runner.AddFunc("__tasks_spawn_input", &Umka_TasksSpawnInput) && ok;
   ok = runner.AddFunc("__tasks_cancel", &Umka_TasksCancel) && ok;
   ok = runner.AddFunc("__tasks_is_running", &Umka_TasksIsRunning) && ok;
   return ok;

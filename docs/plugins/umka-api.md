@@ -741,6 +741,7 @@ import "tasks.um"
 
 fn permitted*(): bool
 fn spawn*(command: str, args: []str, cwd: str): int
+fn spawnWithInput*(command: str, args: []str, cwd: str, input: str): int
 fn cancel*(taskId: int): bool
 fn isRunning*(taskId: int): bool
 
@@ -752,8 +753,20 @@ fn onTaskResult*(taskId: int, exitCode: int, output: str)
 | :--- | :--- |
 | `tasks::permitted()` | Returns `true` if the plugin has `"tasks"` or `"process"` permission granted. |
 | `tasks::spawn(command, args, cwd)` | Spawns `command` with arguments `args` in directory `cwd` (pass `""` for workspace root). Returns a unique `taskId` (> 0), or `0` on refusal or error. |
+| `tasks::spawnWithInput(command, args, cwd, input)` | Like `spawn`, and the program reads `input` on its standard input (otherwise its stdin is empty). Any size: it is handed over in a private temporary file, removed when the task ends. |
 | `tasks::cancel(taskId)` | Terminates a running process task. Returns `true` if the signal was sent. |
 | `tasks::isRunning(taskId)` | Returns `true` if the task is currently active/running. |
+
+**Running Umka programs.** The command `"@umka"` is the Umka interpreter that
+ships with Redactor (the `umka` program next to the editor), so a plugin can run an
+Umka program, with input, on a machine that has nothing else installed:
+
+```umka
+args := [1]str{"exercises/07_factorial.um"}
+taskId := tasks::spawnWithInput("@umka", args, "", "5\n")   // output arrives in onTaskResult
+```
+
+If the editor has no bundled `umka`, `"@umka"` is the `umka` found on the `PATH`.
 
 ### Example
 
