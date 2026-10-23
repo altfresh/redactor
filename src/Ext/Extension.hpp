@@ -214,6 +214,9 @@ struct ExtHost
     bool needs_render = true;
   };
   std::map<std::string, PanelState> panels;
+  // Every panel is drawn again the next time it is on screen: for what a panel
+  // can show that no event of its own announces, such as the project folder.
+  void InvalidatePanels() { for (auto &[key, state] : panels) state.needs_render = true; }
   uint64_t seen_document_events = 0; // see UmkaHostApi::DocumentEventCount
   bool HandlePanelInputEvent(const std::string &panel_key, SDL_Event &event);
   bool HasPanelFocus(const std::string &panel_key) const;

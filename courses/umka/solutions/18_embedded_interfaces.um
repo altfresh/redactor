@@ -1,0 +1,73 @@
+// =============================================================================
+// Exercise 18: Stream Readers, Writers, and Embedded Interfaces
+// Concepts: Interface composition/embedding (`Reader; Writer`), decorator pattern, stream wrappers
+// Run:      umka 18_embedded_interfaces.um
+// =============================================================================
+
+type (
+    Reader = interface {
+        read(): str
+    }
+
+    Writer = interface {
+        write(msg: str)
+    }
+
+    // Composed interface embedding both Reader and Writer
+    ReadWriter = interface {
+        Reader
+        Writer
+    }
+
+    // MemoryBuffer implements Reader, Writer, and therefore ReadWriter
+    MemoryBuffer = struct {
+        data: str
+    }
+
+    // PrefixedWriter wraps an underlying Writer to prepend a prefix
+    PrefixedWriter = struct {
+        prefix: str
+        target: Writer
+    }
+)
+
+// --- MemoryBuffer Methods ---
+
+fn (b: ^MemoryBuffer) read(): str {
+    return b.data
+}
+
+fn (b: ^MemoryBuffer) write(msg: str) {
+    b.data += msg
+}
+
+// --- PrefixedWriter Wrapper ---
+
+fn (pw: ^PrefixedWriter) write(msg: str) {
+    pw.target.write(pw.prefix + msg)
+}
+
+// --- High-level Operations ---
+
+fn writeLog(w: Writer, msg: str) {
+    w.write(msg + "\n")
+}
+
+fn printBuffer(r: Reader) {
+    printf("--- Buffer Output ---\n%s---------------------\n", r.read())
+}
+
+fn main() {
+    var buf: MemoryBuffer
+
+    // Use interface polymorphism with embedded interfaces
+    var rw: ReadWriter = &buf
+
+    writeLog(rw, "INFO: System started")
+    writeLog(rw, "INFO: Loading modules...")
+
+    logger := PrefixedWriter{prefix: "[APP] ", target: rw}
+    writeLog(&logger, "Ready for user requests.")
+
+    printBuffer(rw)
+}

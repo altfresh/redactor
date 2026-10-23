@@ -18,7 +18,7 @@ Redactor is designed to be a blazingly fast, lightweight, and extensible text ed
 - **File Management:** Split panes, drag-and-drop file moving, fuzzy file switcher (`Ctrl+P`), and a command palette (`Ctrl+Shift+P`).
 
 ## Learning to Code: Umka Lessons
-Open the folder of an Umka course (one with an `exercises.json`) and the **Lessons** panel turns it into rustlings-style lessons. Each exercise is a small program with work left in it: the panel shows the task, **Open** takes you to the file, and saving it (or **Check**) runs it with the Umka interpreter that ships with the editor and compares the output with what the exercise expects. **Hint**, **Explain** and **Show the solution** (after a failed check) are there when you are stuck, and what you have finished is remembered. Nothing needs to be installed.
+The **Lessons** panel turns an Umka course into rustlings-style lessons. **Start the Umka course** copies the one that comes with the editor to `~/redactor-courses/umka` and opens it (run it again later and it opens what you left); or open the folder of any course (one with an `exercises.json`). Each exercise is a small program with work left in it: the panel shows the task, **Open** takes you to the file, and saving it (or **Check**) runs it with the Umka interpreter that ships with the editor and compares the output with what the exercise expects. **Hint**, **Explain** and **Show the solution** (after a failed check) are there when you are stuck, and what you have finished is remembered. Nothing needs to be installed.
 
 ## Language Server Protocol (LSP)
 Redactor provides rich IDE features out of the box via LSP:

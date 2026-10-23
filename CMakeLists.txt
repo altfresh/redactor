@@ -473,6 +473,10 @@ else()
   )
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E create_symlink
+      "${CMAKE_SOURCE_DIR}/courses" "${CMAKE_BINARY_DIR}/courses"
+  )
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E create_symlink
       "${CMAKE_BINARY_DIR}/compile_commands.json" "${CMAKE_SOURCE_DIR}/compile_commands.json"
   )
   # The default settings; the app saves the user's to their own config folder.

@@ -68,7 +68,7 @@ description = "Number of spaces per indentation level"
 text. `"git"` enables `git.um` (section 5b), `"github"` enables `github.um`
 (section 5), `"storage"` enables `storage.um` (section 5c), `"tasks"` (or `"process"`)
 enables `tasks.um` (section 5h), `"sqlite"` (or `"database"`) enables `sqlite.um`
-(section 5k), and `"files"` enables `workspace::readText` (section 5e); without them
+(section 5k), and `"files"` enables `workspace::readText`, `installCourse` and `openFolder` (section 5e); without them
 those modules' functions refuse. A manifest alone never grants Git or GitHub access:
 the user is also asked the first time the plugin uses them in a session.
 
@@ -568,6 +568,8 @@ fn getActiveFile*(): str
 fn getOpenFiles*(): []str
 fn findFiles*(pattern: str): []str
 fn readText*(path: str): str
+fn installCourse*(name: str): str
+fn openFolder*(path: str): bool
 ```
 
 | Function | Description |
@@ -577,6 +579,8 @@ fn readText*(path: str): str
 | `workspace::getOpenFiles()` | Dynamic array of file paths currently open in editor tabs. |
 | `workspace::findFiles(pattern)` | Dynamic array of relative paths matching `pattern` (substring match, capped at 500 entries). Pass `""` to list all workspace files. Ignored directories (`.git`, `node_modules`, `build`, `target`, `.cache`) are skipped. |
 | `workspace::readText(path)` | The text of a file in the project folder, for a plugin with `permissions = ["files"]`. `path` is relative to the project root. `""` if there is no such file, if it is over 4 MB, if the plugin lacks the permission, or if `path` would leave the folder (an absolute path, a `..`, or a symbolic link out). Read-only. |
+| `workspace::installCourse(name)` | For a plugin with `permissions = ["files"]`: copies the course `name` that comes with the editor (its `courses/<name>` folder) to `~/redactor-courses/<name>` and returns that path, or `""` if there is no such course or it can't be copied. A course already there is left exactly as it is, so what the learner did survives. `name` is letters, digits, `_` and `-` only. |
+| `workspace::openFolder(path)` | For a plugin with `"files"`: opens the folder as the window's project, as Open Folder does (and the sidebar shows its files). `false` if `path` isn't an existing folder. |
 
 ---
 

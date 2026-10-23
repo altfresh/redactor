@@ -67,6 +67,14 @@ bool RegisterStorageModule(UmkaRunner &runner);
 // the app; left unset (the default) storage.um refuses everything.
 void SetProjectRootFn(std::function<std::string(RedactorWindow *)> root_of);
 
+// workspace.um's installCourse and openFolder. A course is a folder the editor
+// ships (the "courses" folder of its resources); installing copies it, once, to
+// the user's course folder. The defaults ("" here) are courses/ in the resource
+// root and ~/redactor-courses; tests point both somewhere else.
+void SetCourseDirs(std::string bundled_dir, std::string install_dir);
+// Makes the folder the project of the window; set by the app. Unset, openFolder refuses.
+void SetOpenFolderFn(std::function<void(RedactorWindow *, const std::string &)> open_folder);
+
 bool StorageHasKey(const std::string &plugin_name, bool has_permission, const std::string &key, RedactorWindow *win);
 std::string StorageReadText(const std::string &plugin_name, bool has_permission, const std::string &key, RedactorWindow *win);
 bool StorageWriteText(const std::string &plugin_name, bool has_permission, const std::string &key, const std::string &text, RedactorWindow *win);
