@@ -1051,6 +1051,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
 
   _EdNormalizeDocInfo(this->doc_info);
   std::string conv_str = DocConvToStr(*file, DocConvDir::READ, this->doc_info);
+  if (doc_info_override) doc_info_override(filename, this->doc_info);  // after reading: it is for editing and saving
   if (ext == ".diff") {
     try {
       auto diff = DiffParse(conv_str);
@@ -3207,7 +3208,11 @@ bool Editor::SaveFormatted()
       Doctor::LogInfo("Format on save: no formatting from the language server; saving as is");
     }
   }
-  if (this->file_target.is_file && save_options_for) this->ApplySaveTransforms(save_options_for(*this));
+  if (this->file_target.is_file && save_options_for) {
+    SaveOptions options = save_options_for(*this);
+    this->ApplySaveTransforms(options);
+    if (options.line_ending) this->doc_info.line_ending = *options.line_ending;
+  }
   return this->Save();
 }
 

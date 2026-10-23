@@ -6,6 +6,7 @@
 #include "Base64.cpp"
 #include "CmdBuf.cpp"
 #include "AsyncJobPool.cpp"
+#include "EditorConfig.cpp"
 #include "JsRegex.cpp"
 #include "StringSearch.cpp"
 #include "FileWatcher.cpp"

@@ -269,8 +269,12 @@ struct Editor
   {
     bool trim_trailing_whitespace = false;
     bool insert_final_newline = false;
+    std::optional<DocLineEndings> line_ending;  // written with these, whatever the file had
   };
   static inline std::function<SaveOptions(const Editor &)> save_options_for;
+  // Called with a file's path once its document info (indentation, line
+  // endings) is detected, to change it: the app applies .editorconfig here.
+  static inline std::function<void(std::string_view, DocInfo &)> doc_info_override;
   // Trims and ends the text as asked, as one undo step with the cursors where
   // they were (clamped to what is left of their line).
   void ApplySaveTransforms(const SaveOptions &options);
