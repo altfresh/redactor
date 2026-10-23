@@ -1,6 +1,7 @@
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
 #include "Ext/UmkaHostApi.hpp"
+#include "Basics/Paths.hpp"
 
 // github.um (see Ext/GithubHost.hpp): what a plugin that asked for GitHub needs
 // from the app, and how the user is asked.
@@ -15,6 +16,7 @@ void WireGithubHost(RedactorApp &app) {
         return ".";
     };
     app.ext_host.tasks.pool = &app.job_pool;
+    app.ext_host.tasks.umka_cli = Paths::BundledTool("umka");
     app.ext_host.tasks.cwd_of = app.ext_host.github.cwd_of;
     // storage.um keeps a plugin's files in the project folder too.
     UmkaHostApi::SetProjectRootFn([](RedactorWindow *window) -> std::string {

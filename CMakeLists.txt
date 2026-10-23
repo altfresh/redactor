@@ -206,6 +206,18 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(umka PRIVATE dl)
 endif()
 
+# The standalone `umka` command (the interpreter's own main(), built from the
+# same sources as the embedded one), next to the redactor binary. The lesson
+# extension runs a learner's program with it, so nothing has to be installed
+# first; `tasks::spawn("@umka", ...)` finds it. There are no processes to run
+# it in on the web or Android.
+if(NOT EMSCRIPTEN AND NOT ANDROID)
+  add_executable(umka-cli vendored/umka/src/umka.c)
+  set_target_properties(umka-cli PROPERTIES OUTPUT_NAME umka)
+  target_include_directories(umka-cli PRIVATE vendored/umka/src)
+  target_link_libraries(umka-cli PRIVATE umka)
+endif()
+
 add_library(lua STATIC
   vendored/lua/lapi.c
   vendored/lua/lauxlib.c
