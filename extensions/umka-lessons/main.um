@@ -1,0 +1,590 @@
+// Umka Lessons: an Umka course in the sidebar, in the style of rustlings.
+//
+// The course is a folder (open it as the project) with an exercises.json that
+// lists the exercises, each a small program with work left for you to do in
+// exercises/ and a check: the output the program must print for the input it
+// is given (umka-tut is such a course). This plugin shows the current exercise,
+// runs it with the Umka interpreter that ships with the editor ("@umka"),
+// compares the output, and remembers which are done.
+//
+// An exercise is not checked while its file still has the
+// "// I AM NOT DONE" line, as in rustlings: delete it when you are ready.
+
+import (
+  "commands.um"
+  "editor.um"
+  "events.um"
+  "json.um"
+  "panel.um"
+  "regex.um"
+  "std.um"
+  "storage.um"
+  "tasks.um"
+  "ui.um"
+  "workspace.um"
+)
+
+const manifestPath = "exercises.json"
+const notDoneMarker = "// I AM NOT DONE"
+const checkTimeoutMs = 5000
+const maxOutputLines = 24
+const maxLineLength = 110
+const wrapWidth = 44
+const newline = 10
+
+// The course, read from exercises.json when it loads.
+var manifest: str = ""
+var ids: []str
+var names: []str
+var paths: []str
+var solutions: []str
+var tasks_: []str          // the "// Task:" line of each exercise's file
+var done: []bool
+var attempts: []int        // failed checks so far, per exercise
+
+var selected: int = 0
+var message: str = ""      // a line above the output: what happened
+var passed: bool = false   // the last check of the selected exercise passed
+var output: []str          // what the last check printed, for the panel
+
+// The check in flight: the task, and the exercise it is for.
+var pendingTask: int = 0
+var pendingIndex: int = -1
+
+fn count(): int {
+  return len(ids)
+}
+
+// ------------------------------------------------------------ small string helpers
+
+fn startsWith(s: str, prefix: str): bool {
+  return len(s) >= len(prefix) && slice(s, 0, len(prefix)) == prefix
+}
+
+fn endsWith(s: str, suffix: str): bool {
+  return len(s) >= len(suffix) && slice(s, len(s) - len(suffix), len(s)) == suffix
+}
+
+fn contains(s: str, part: str): bool {
+  if len(part) == 0 {
+    return true
+  }
+  for i := 0; i + len(part) <= len(s); i++ {
+    if slice(s, i, i + len(part)) == part {
+      return true
+    }
+  }
+  return false
+}
+
+fn isSpace(c: char): bool {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+fn trim(s: str): str {
+  from := 0
+  to := len(s)
+  for from < to && isSpace(s[from]) {
+    from++
+  }
+  for to > from && isSpace(s[to - 1]) {
+    to--
+  }
+  return slice(s, from, to)
+}
+
+fn splitLines(s: str): []str {
+  var lines: []str
+  start := 0
+  for i := 0; i < len(s); i++ {
+    if int(s[i]) == newline {
+      lines = append(lines, slice(s, start, i))
+      start = i + 1
+    }
+  }
+  if start < len(s) {
+    lines = append(lines, slice(s, start, len(s)))
+  }
+  return lines
+}
+
+// `text` as lines of at most `width` characters, broken at spaces (a longer
+// word keeps its own line): the panel's text rows don't wrap.
+fn wrapText(text: str, width: int): []str {
+  var lines: []str
+  line := ""
+  word := ""
+  for i := 0; i <= len(text); i++ {
+    if i == len(text) || text[i] == ' ' {
+      if word != "" {
+        if line == "" {
+          line = word
+        } else if len(line) + 1 + len(word) <= width {
+          line += " " + word
+        } else {
+          lines = append(lines, line)
+          line = word
+        }
+        word = ""
+      }
+    } else {
+      word += str(text[i])
+    }
+  }
+  if line != "" {
+    lines = append(lines, line)
+  }
+  return lines
+}
+
+fn clip(s: str): str {
+  if len(s) > maxLineLength {
+    return slice(s, 0, maxLineLength - 3) + "..."
+  }
+  return s
+}
+
+fn root(): str {
+  return workspace::getRoot()
+}
+
+fn absolute(rel: str): str {
+  return root() + "/" + rel
+}
+
+// ------------------------------------------------------------ the course
+
+fn field(i: int, name: str): str {
+  return json::getStr(manifest, sprintf("[%d].%s", i, name))
+}
+
+// The "// Task:" line of an exercise, without the comment marker.
+fn taskOf(rel: str): str {
+  lines := splitLines(workspace::readText(rel))
+  for i := 0; i < len(lines); i++ {
+    if startsWith(lines[i], "// Task:") {
+      return trim(slice(lines[i], 8, len(lines[i])))
+    }
+  }
+  return ""
+}
+
+fn saveProgress() {
+  text := ""
+  for i := 0; i < count(); i++ {
+    if done[i] {
+      text += ids[i] + "\n"
+    }
+  }
+  storage::writeText("progress", text)
+}
+
+fn loadProgress() {
+  lines := splitLines(storage::readText("progress"))
+  for i := 0; i < count(); i++ {
+    for k := 0; k < len(lines); k++ {
+      if trim(lines[k]) == ids[i] {
+        done[i] = true
+      }
+    }
+  }
+}
+
+fn firstUndone(): int {
+  for i := 0; i < count(); i++ {
+    if !done[i] {
+      return i
+    }
+  }
+  return 0
+}
+
+fn doneCount(): int {
+  n := 0
+  for i := 0; i < count(); i++ {
+    if done[i] {
+      n++
+    }
+  }
+  return n
+}
+
+fn select(i: int) {
+  if i < 0 || i >= count() {
+    return
+  }
+  selected = i
+  message = ""
+  passed = false
+  output = make([]str, 0)
+}
+
+fn loadCourse() {
+  manifest = workspace::readText(manifestPath)
+  ids = make([]str, 0)
+  names = make([]str, 0)
+  paths = make([]str, 0)
+  solutions = make([]str, 0)
+  tasks_ = make([]str, 0)
+  done = make([]bool, 0)
+  attempts = make([]int, 0)
+  select(0)
+
+  if manifest == "" {
+    message = "Open the folder of an Umka course (it has an exercises.json)."
+    return
+  }
+  if !json::isValid(manifest) || json::getLen(manifest, "") < 1 {
+    message = "exercises.json is not a list of exercises."
+    manifest = ""
+    return
+  }
+
+  n := json::getLen(manifest, "")
+  for i := 0; i < n; i++ {
+    ids = append(ids, field(i, "id"))
+    names = append(names, field(i, "name"))
+    paths = append(paths, field(i, "path"))
+    solutions = append(solutions, field(i, "solution"))
+    tasks_ = append(tasks_, "")
+    done = append(done, false)
+    attempts = append(attempts, 0)
+  }
+  loadProgress()
+  select(firstUndone())
+}
+
+fn ensureLoaded() {
+  if manifest == "" && root() != "" {
+    loadCourse()
+  }
+}
+
+// ------------------------------------------------------------ checking
+
+fn setOutput(text: str) {
+  output = make([]str, 0)
+  lines := splitLines(text)
+  for i := 0; i < len(lines) && i < maxOutputLines; i++ {
+    output = append(output, clip(lines[i]))
+  }
+  if len(lines) > maxOutputLines {
+    output = append(output, sprintf("... (%d more lines)", len(lines) - maxOutputLines))
+  }
+}
+
+fn finish(i: int, ok: bool, text: str, detail: str) {
+  passed = ok
+  message = text
+  setOutput(detail)
+  if ok {
+    if !done[i] {
+      done[i] = true
+      saveProgress()
+    }
+  } else {
+    attempts[i] = attempts[i] + 1
+  }
+}
+
+// Compares what the program printed with what the exercise expects.
+fn judge(i: int, exitCode: int, actual: str) {
+  if exitCode == -1 {
+    finish(i, false, "Timed out after 5 seconds: an endless loop, or waiting for input?", actual)
+    return
+  }
+  if exitCode != 0 {
+    finish(i, false, "The program stopped with an error:", actual)
+    return
+  }
+
+  mode := field(i, "mode")
+  if mode == "regex" {
+    n := json::getLen(manifest, sprintf("[%d].patterns", i))
+    for k := 0; k < n; k++ {
+      pattern := json::getStr(manifest, sprintf("[%d].patterns[%d]", i, k))
+      if !regex::test(pattern, actual, false) {
+        finish(i, false, "The output has nothing matching: " + pattern, actual)
+        return
+      }
+    }
+    finish(i, true, "Passed!", "")
+    return
+  }
+
+  expected := trim(field(i, "expected"))
+  if trim(actual) == expected {
+    finish(i, true, "Passed!", "")
+  } else {
+    finish(i, false, "The output is not what the exercise expects.",
+      "--- expected ---\n" + expected + "\n--- yours ---\n" + trim(actual))
+  }
+}
+
+fn check(i: int) {
+  if i < 0 || i >= count() {
+    return
+  }
+  select(i)
+  rel := paths[i]
+  text := workspace::readText(rel)
+  if text == "" {
+    message = "Can't read " + rel + "."
+    return
+  }
+  if contains(text, notDoneMarker) {
+    message = "Delete the '// I AM NOT DONE' line in " + rel + " when you are ready to check it."
+    return
+  }
+  if pendingTask != 0 {
+    tasks::cancel(pendingTask)
+  }
+  args := make([]str, 1)
+  args[0] = rel
+  pendingTask = tasks::spawnWithInput("@umka", args, root(), field(i, "input"), checkTimeoutMs)
+  pendingIndex = i
+  if pendingTask == 0 {
+    message = "Can't run the Umka interpreter."
+  } else {
+    message = "Checking..."
+  }
+}
+
+fn onTaskResult*(taskId: int, exitCode: int, out: str) {
+  if taskId != pendingTask || pendingIndex < 0 {
+    return
+  }
+  i := pendingIndex
+  pendingTask = 0
+  pendingIndex = -1
+  judge(i, exitCode, out)
+}
+
+// ------------------------------------------------------------ actions
+
+fn openExercise(i: int) {
+  if i >= 0 && i < count() {
+    editor::openFile(absolute(paths[i]))
+  }
+}
+
+fn showHint(i: int) {
+  if i < 0 || i >= count() {
+    return
+  }
+  hint := field(i, "hint")
+  if hint == "" {
+    message = "There is no hint for this exercise."
+  } else {
+    message = "Hint:"
+    output = wrapText(hint, wrapWidth)
+  }
+  passed = false
+}
+
+fn showExplanation(i: int) {
+  if i < 0 || i >= count() {
+    return
+  }
+  text := workspace::readText("docs/explanations/" + ids[i] + ".md")
+  if text == "" {
+    message = "There is no explanation for this exercise."
+    return
+  }
+  editor::newBuffer(text)
+}
+
+fn nextExercise() {
+  if count() == 0 {
+    return
+  }
+  for step := 1; step <= count(); step++ {
+    i := (selected + step) % count()
+    if !done[i] {
+      select(i)
+      openExercise(i)
+      return
+    }
+  }
+  message = "All the exercises are done."
+}
+
+// The exercise whose file is `path` (an absolute path), or -1.
+fn exerciseOfFile(path: str): int {
+  for i := 0; i < count(); i++ {
+    if endsWith(path, "/" + paths[i]) {
+      return i
+    }
+  }
+  return -1
+}
+
+// A saved exercise is checked, as rustlings' watch mode does. The editor tells
+// us about the save with no window to work in (no project folder to read, no
+// way to start the interpreter), so this only notes which exercise it was; the
+// panel is drawn again after a save, and draws it checked (see renderCourse).
+var savedIndex: int = -1
+
+fn onDidSaveTextDocument*(path: str) {
+  i := exerciseOfFile(path)
+  if i >= 0 {
+    savedIndex = i
+  }
+}
+
+// ------------------------------------------------------------ commands
+
+fn checkCommand*() {
+  ensureLoaded()
+  i := exerciseOfFile(editor::getFilePath())
+  if i < 0 {
+    i = selected
+  }
+  check(i)
+}
+
+fn nextCommand*() {
+  ensureLoaded()
+  nextExercise()
+}
+
+fn hintCommand*() {
+  ensureLoaded()
+  showHint(selected)
+}
+
+fn reloadCommand*() {
+  manifest = ""
+  ensureLoaded()
+}
+
+// ------------------------------------------------------------ the panel
+
+fn parseNumber(s: str): int {
+  n := 0
+  for i := 0; i < len(s); i++ {
+    n = n*10 + int(s[i]) - int('0')
+  }
+  return n
+}
+
+// Button ids: "check", "open", "hint", "explain", "solution", "next",
+// "reload", and "select:<index>" for a row of the list.
+fn onPanelEvent*(panel: str, id: str) {
+  ensureLoaded()
+  if id == "reload" {
+    reloadCommand()
+  } else if id == "check" {
+    check(selected)
+  } else if id == "open" {
+    openExercise(selected)
+  } else if id == "hint" {
+    showHint(selected)
+  } else if id == "explain" {
+    showExplanation(selected)
+  } else if id == "solution" {
+    if selected < count() {
+      editor::openFile(absolute(solutions[selected]))
+    }
+  } else if id == "next" {
+    nextExercise()
+  } else if startsWith(id, "select:") {
+    select(parseNumber(slice(id, 7, len(id))))
+    openExercise(selected)
+  }
+}
+
+fn addLine(root: int, text: str) {
+  row := ui::newRow()
+  ui::addChild(row, ui::newGap(6.0, 0.0))
+  ui::addChild(row, ui::newText(text))
+  ui::addChild(root, row)
+}
+
+// Prose: as several lines, so none runs past the panel.
+fn addProse(root: int, text: str) {
+  lines := wrapText(text, wrapWidth)
+  for i := 0; i < len(lines); i++ {
+    addLine(root, lines[i])
+  }
+}
+
+fn addButtons(root: int) {
+  row := ui::newRow()
+  ui::addChild(row, ui::newButton("open", "Open"))
+  ui::addChild(row, ui::newGap(4.0, 0.0))
+  ui::addChild(row, ui::newButton("check", "Check"))
+  ui::addChild(row, ui::newGap(4.0, 0.0))
+  ui::addChild(row, ui::newButton("hint", "Hint"))
+  ui::addChild(row, ui::newGap(4.0, 0.0))
+  ui::addChild(row, ui::newButton("explain", "Explain"))
+  ui::addChild(root, row)
+}
+
+fn renderCourse*(panel: str) {
+  ensureLoaded()
+  if savedIndex >= 0 {
+    saved := savedIndex
+    savedIndex = -1
+    check(saved)
+  }
+  box := ui::newColumn()
+
+  if count() == 0 {
+    addProse(box, message)
+    ui::addChild(box, ui::newButton("reload", "Reload"))
+    panel::setRoot(box)
+    return
+  }
+
+  addLine(box, sprintf("%d of %d done", doneCount(), count()))
+  ui::addChild(box, ui::newGap(0.0, 6.0))
+
+  i := selected
+  mark := ""
+  if done[i] {
+    mark = "[done] "
+  }
+  addLine(box, mark + ids[i] + ": " + names[i])
+  if tasks_[i] == "" {
+    tasks_[i] = taskOf(paths[i])
+  }
+  if tasks_[i] != "" {
+    addProse(box, tasks_[i])
+  }
+  addLine(box, paths[i])
+  ui::addChild(box, ui::newGap(0.0, 4.0))
+  addButtons(box)
+
+  if message != "" {
+    ui::addChild(box, ui::newGap(0.0, 6.0))
+    addProse(box, message)
+  }
+  for k := 0; k < len(output); k++ {
+    addLine(box, output[k])
+  }
+  if passed && doneCount() < count() {
+    ui::addChild(box, ui::newButton("next", "Next exercise"))
+  }
+  if attempts[i] > 0 && !done[i] {
+    ui::addChild(box, ui::newButton("solution", "Show the solution"))
+  }
+
+  ui::addChild(box, ui::newGap(0.0, 8.0))
+  addLine(box, "Exercises")
+  for k := 0; k < count(); k++ {
+    label := ""
+    if done[k] {
+      label = "[x] "
+    } else {
+      label = "[ ] "
+    }
+    if k == selected {
+      label = "> " + label
+    }
+    ui::addChild(box, ui::newButton(sprintf("select:%d", k), label + ids[k] + "  " + names[k]))
+  }
+  ui::addChild(box, ui::newGap(0.0, 6.0))
+  ui::addChild(box, ui::newButton("reload", "Reload course"))
+  panel::setRoot(box)
+}

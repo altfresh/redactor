@@ -1,0 +1,36 @@
+[plugin]
+name = "umka-lessons"
+version = "0.1.0"
+description = "Work through an Umka course in the editor: fix each exercise, check it on save, ask for a hint"
+author = "Community"
+main = "main.um"
+permissions = ["tasks", "storage", "files"]
+
+[[commands]]
+id = "umkaLessons.check"
+title = "Umka Lessons: Check Exercise"
+category = "Umka Lessons"
+entry = "checkCommand"
+
+[[commands]]
+id = "umkaLessons.next"
+title = "Umka Lessons: Next Exercise"
+category = "Umka Lessons"
+entry = "nextCommand"
+
+[[commands]]
+id = "umkaLessons.hint"
+title = "Umka Lessons: Hint"
+category = "Umka Lessons"
+entry = "hintCommand"
+
+[[commands]]
+id = "umkaLessons.reload"
+title = "Umka Lessons: Reload Course"
+category = "Umka Lessons"
+entry = "reloadCommand"
+
+[[panels]]
+id = "course"
+title = "Lessons"
+render = "renderCourse"
