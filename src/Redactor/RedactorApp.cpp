@@ -111,6 +111,14 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Initialize LSP service
   this->lsp_service = Box<LspService>::Make(LspLaunches(this->config.lsp));
   this->lsp_service->format_on_save = this->config.editor.format_on_save;
+  // What a save from the user does to the text first: the settings, read
+  // when the file is saved so a change takes effect at once.
+  Editor::save_options_for = [this](const Editor &) {
+    Editor::SaveOptions options;
+    options.trim_trailing_whitespace = this->config.editor.trim_trailing_whitespace;
+    options.insert_final_newline = this->config.editor.insert_final_newline;
+    return options;
+  };
   // Edits servers make when running a command (a code action's).
   this->lsp_service->apply_edit = [this](const LspWorkspaceEdit &edit) {
     bool applied = this->editor_controller.ApplyWorkspaceEdit(edit);
@@ -521,6 +529,7 @@ bool RedactorApp::ConnectRemote(const std::string &url)
 
 RedactorApp::~RedactorApp()
 {
+  Editor::save_options_for = nullptr;  // it holds this app
   this->dap.SetRemoteClient(nullptr);
   if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
   GitService::SetRemoteClient(nullptr);
