@@ -334,6 +334,11 @@ auto _EdGetViewInfo(Editor &editor) -> TextViewInfo
     .breakpoints = &editor.breakpoints,
     .execution_line = editor.execution_line,
     .is_block_cursor = editor.vim_mode && editor.vim_state.mode != VimMode::INSERT,
+    .show_whitespace = editor.show_whitespace,
+    .show_indent_guides = editor.show_indent_guides,
+    // A level is a tab stop in a file indented with tabs, else its indent size.
+    .indent_unit = editor.doc_info.indent_style == DocIndentStyle::SPACES && editor.doc_info.indent_size > 0
+                     ? (I32)editor.doc_info.indent_size : editor.res.tab_width,
     .max_line_width_cache = &editor.max_line_width_cache,
     .vscrollbar = editor.show_vscrollbar ? &editor.vscrollbar : nullptr,
     .hscrollbar = editor.show_hscrollbar ? &editor.hscrollbar : nullptr,
@@ -986,6 +991,7 @@ Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resou
     auto doc = _EdMakeDocInfo(*this);
     this->ext_state = this->extension->CreateState(doc);
   }
+  if (apply_default_settings) apply_default_settings(*this);
 }
 
 Editor::Editor(LspService &lsp, HighlightScopes &highlights, ResourcePack &resources, ExtensionRegistry &ext_registry, std::string_view filename, std::optional<std::string_view> contents)

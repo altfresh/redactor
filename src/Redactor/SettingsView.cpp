@@ -249,6 +249,26 @@ void SettingsView::Draw(RedactorWindow &window, UiBuilder &ui) {
       }
     ui.End();
 
+    PutSettingsRow(ui, "Show Whitespace", text_color);
+      if (PutToggle(ui, "toggle_show_whitespace", config.editor.show_whitespace)) {
+        config.editor.show_whitespace = !config.editor.show_whitespace;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->show_whitespace = config.editor.show_whitespace;
+        }
+        window.app->SaveConfig();
+      }
+    ui.End();
+
+    PutSettingsRow(ui, "Indent Guides", text_color);
+      if (PutToggle(ui, "toggle_indent_guides", config.editor.indent_guides)) {
+        config.editor.indent_guides = !config.editor.indent_guides;
+        for (auto &ed : window.app->editor_controller.editors) {
+          ed->show_indent_guides = config.editor.indent_guides;
+        }
+        window.app->SaveConfig();
+      }
+    ui.End();
+
     PutSettingsRow(ui, "Auto-Close Pairs", text_color);
       if (PutToggle(ui, "toggle_auto_close", config.editor.auto_close_pairs)) {
         config.editor.auto_close_pairs = !config.editor.auto_close_pairs;

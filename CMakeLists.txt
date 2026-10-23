@@ -563,6 +563,7 @@ add_executable(unit_tests
   tests/test_app_layout_commands.cpp
   tests/test_app_autosave.cpp
   tests/test_replace_in_files.cpp
+  tests/test_whitespace_guides.cpp
   tests/test_layering.cpp
   tests/test_ext_call_scope.cpp
   tests/test_app_sqlite.cpp
