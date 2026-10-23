@@ -574,6 +574,7 @@ add_executable(unit_tests
   tests/test_app_editor_commands.cpp
   tests/test_app_layout_commands.cpp
   tests/test_app_autosave.cpp
+  tests/test_app_lessons.cpp
   tests/test_replace_in_files.cpp
   tests/test_whitespace_guides.cpp
   tests/test_layering.cpp
@@ -589,6 +590,11 @@ add_executable(unit_tests
   tests/test_app_window_events.cpp
   ${REDACTOR_CORE_SOURCES}
 )
+# The tests that run Umka programs (the lessons, tasks' "@umka") use the umka
+# built next to the test binary.
+if(TARGET umka-cli)
+  add_dependencies(unit_tests umka-cli)
+endif()
 target_include_directories(unit_tests PRIVATE src)
 target_include_directories(unit_tests SYSTEM PRIVATE
   vendored/toml-c
