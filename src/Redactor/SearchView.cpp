@@ -121,10 +121,7 @@ static void SearchFileForQuery(const std::string &path, std::string_view lower_q
   fclose(file);
 }
 
-// Depth-first walk in sorted order, so results are stable between runs.
-// Like `grep -r`, symlinks are not followed, and
-// `.git` and `build*` directories are pruned.
-static void SearchTreeForQuery(const std::string &dir, std::string_view lower_query, std::vector<SearchResult> &results)
+bool WalkSearchableFiles(const std::string &dir, const std::function<bool(const std::string &path)> &visit)
 {
   std::vector<FS::Entry> entries = FS::ListDir(dir);
   std::sort(entries.begin(), entries.end(), [](const FS::Entry &a, const FS::Entry &b) {
@@ -132,17 +129,26 @@ static void SearchTreeForQuery(const std::string &dir, std::string_view lower_qu
   });
 
   for (const FS::Entry &entry : entries) {
-    if (results.size() >= kMaxPathSearchResults) return;
     if (entry.is_symlink) continue;
 
     if (entry.is_dir) {
       std::string name = FS::GetFileName(entry.path);
       if (name == ".git" || name.starts_with("build")) continue;
-      SearchTreeForQuery(entry.path, lower_query, results);
-    } else {
-      SearchFileForQuery(entry.path, lower_query, results);
+      if (!WalkSearchableFiles(entry.path, visit)) return false;
+    } else if (!visit(entry.path)) {
+      return false;
     }
   }
+  return true;
+}
+
+static void SearchTreeForQuery(const std::string &dir, std::string_view lower_query, std::vector<SearchResult> &results)
+{
+  WalkSearchableFiles(dir, [&](const std::string &path) {
+    if (results.size() >= kMaxPathSearchResults) return false;
+    SearchFileForQuery(path, lower_query, results);
+    return true;
+  });
 }
 
 void SearchView::SearchInPath()
@@ -158,8 +164,46 @@ void SearchView::SearchInPath()
   }
 }
 
+void SearchView::PreviewReplace(const OpenTextFn &open_text)
+{
+  CancelPreview();
+  if (kind != SearchKind::TEXT || query_input.buf.empty() || path_input.buf.empty()) return;
+  replace_plan = BuildReplacePlan(path_input.buf, query_input.buf, replace_input.buf, open_text);
+  if (replace_plan.files.empty()) {
+    replace_status = "Nothing to replace.";
+    return;
+  }
+  previewing = true;
+  preview_query = query_input.buf;
+  preview_path = path_input.buf;
+}
+
+void SearchView::CancelPreview()
+{
+  previewing = false;
+  replace_plan = {};
+  replace_status.clear();
+}
+
+void SearchView::ApplyReplace(const std::function<Editor *(const std::string &path)> &editor_for, Buffer *current)
+{
+  if (!previewing) return;
+  ReplaceOutcome outcome = ApplyReplacePlan(replace_plan, editor_for);
+  previewing = false;
+  replace_plan = {};
+
+  auto plural = [](size_t n, const char *one, const char *many) { return std::to_string(n) + " " + (n == 1 ? one : many); };
+  std::string status = "Replaced " + plural(outcome.matches, "match", "matches") + " in " + plural(outcome.files, "file", "files") + ".";
+  if (!outcome.skipped.empty()) {
+    status += " " + plural(outcome.skipped.size(), "file", "files") + " skipped: changed since the preview.";
+  }
+  Execute(current);       // the results as they are now
+  replace_status = status;
+}
+
 void SearchView::Execute(Buffer *buffer)
 {
+  CancelPreview();
   if (!path_input.buf.empty()) {
     SearchInPath();
   } else if (buffer) {

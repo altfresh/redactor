@@ -407,6 +407,7 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
     this->search_view.query_input.focused = false;
     this->search_view.path_input.focused = false;
+    this->search_view.replace_input.focused = false;
     AgentBlur(*this, this->focus.hovered_element_hash);
     this->search.buf.focused = false;
     this->search.replace_buf.focused = false;
@@ -921,6 +922,17 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     }
   }
 
+  // Route events to the replace-in-files field when focused
+  if (this->search_view.replace_input.focused) {
+    if (this->search_view.replace_input.HandleEvent(event)) {
+      return SDL_APP_CONTINUE;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+      this->search_view.replace_input.focused = false;
+      return SDL_APP_CONTINUE;
+    }
+  }
+
   // Route events to plugin modal text inputs when focused
   if (this->plugin_modal.open) {
     if (this->plugin_modal.ui_state.HandleEvent(event)) {
@@ -1182,7 +1194,7 @@ bool RedactorWindow::TextFieldHasKeys()
          this->file_picker.mode != FilePickerMode::NONE || this->file_ops.rename_open || this->file_ops.create_open ||
          this->lsp_rename.open || (this->ai_edit.open && this->ai_edit.input.focused) ||
          (this->search.show && (this->search.buf.focused || this->search.replace_buf.focused)) ||
-         this->search_view.query_input.focused || this->search_view.path_input.focused ||
+         this->search_view.query_input.focused || this->search_view.path_input.focused || this->search_view.replace_input.focused ||
          this->outline.filter.focused ||
          AgentWantsKeyboard(*this) ||
          this->dap_repl_input.focused || this->dap_target_input.focused ||
