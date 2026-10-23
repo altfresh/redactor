@@ -127,6 +127,7 @@ void RedactorWindow::FocusTerminal(TerminalUI *term)
   if (Editor *ed = this->GetEditor()) ed->is_focused = false;
   this->search_view.query_input.focused = false;
   this->search_view.path_input.focused = false;
+  this->search_view.replace_input.focused = false;
   AgentBlur(*this);
   this->search.buf.focused = false;
   this->search.replace_buf.focused = false;

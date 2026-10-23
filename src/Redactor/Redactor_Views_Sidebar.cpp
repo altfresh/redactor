@@ -603,6 +603,70 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
     }
     }
 
+    // Replace in files: with a project folder searched, the replace field, and
+    // a preview of what it would do that is applied or dropped.
+    if (sv.kind == SearchKind::TEXT && !sv.path_input.buf.empty()) {
+      auto editor_for = [&window](const std::string &path) -> Editor * {
+        std::filesystem::path wanted = std::filesystem::path(path).lexically_normal();
+        for (auto &editor : window.app->editor_controller.editors) {
+          if (editor->file_target.is_file && std::filesystem::path(editor->file_target.filename).lexically_normal() == wanted) {
+            return editor.get();
+          }
+        }
+        return nullptr;
+      };
+      OpenTextFn open_text = [&editor_for](const std::string &path, std::string &text, U64 &revision) {
+        Editor *editor = editor_for(path);
+        if (!editor) return false;
+        text = editor->buffer.GetRange(editor->buffer.GetWholeRange());
+        revision = editor->buffer.revision;
+        return true;
+      };
+      // A preview is for the query, folder and replacement it was made with.
+      if (sv.previewing && (sv.query_input.buf != sv.preview_query || sv.path_input.buf != sv.preview_path ||
+                            sv.replace_input.buf != sv.replace_plan.replacement)) {
+        sv.CancelPreview();
+      }
+
+      ui.InsertGap(0, 4);
+      if (sv.replace_input.Render(ui, "Replace with...", true)) {
+        sv.query_input.focused = false;
+        sv.path_input.focused = false;
+      }
+      ui.InsertGap(0, 4);
+      ui.BeginRow();
+        ui.SetDims(ui.DimProp(1), ui.DimAuto());
+        ui.SetPadding(2, 2);
+        if (!sv.previewing) {
+          if (PutTextBtn(ui, "Preview Replace", "btn_replace_preview")) {
+            sv.PreviewReplace(open_text);
+          }
+        } else {
+          size_t files = sv.replace_plan.files.size();
+          if (PutTextBtn(ui, "Apply", "btn_replace_apply")) {
+            Buffer *buf = window.GetEditor() ? &window.GetEditor()->buffer : nullptr;
+            sv.ApplyReplace(editor_for, buf);
+          }
+          ui.InsertGap(6, 0);
+          if (PutTextBtn(ui, "Cancel", "btn_replace_cancel")) {
+            sv.CancelPreview();
+          }
+          ui.InsertGap(8, 0);
+          TempStringBuf summary;
+          snprintf(summary.data, sizeof(summary.data), "%zu matches in %zu files%s", sv.replace_plan.matches, files,
+                   sv.replace_plan.truncated ? " (more not shown)" : "");
+          ui.MediaText(sfont, summary.data, 0x9ECE6AFF);
+        }
+      ui.End();
+      if (!sv.replace_status.empty()) {
+        ui.BeginRow();
+          ui.SetDims(ui.DimProp(1), ui.DimAuto());
+          ui.SetPadding(4, 2);
+          ui.MediaText(sfont, sv.replace_status, 0x9ECE6AFF);
+        ui.End();
+      }
+    }
+
     ui.InsertGap(0, 8);
 
     // Results count
@@ -629,7 +693,30 @@ void PutSidebarView(RedactorWindow &window, UiBuilder &ui, SidebarViewKind view)
       ui.SetOverflow(UiOverflow::CLIP, UiOverflow::SCROLL);
       ui.SetInteractive(false); // scroll container must not steal hover from child items
 
-      int max_display = Math::Min((int)sv.results.size(), 100);
+      // The preview: every changed line, as it is and as it would be.
+      int preview_rows = 0;
+      for (const FileReplace &file : sv.replace_plan.files) {
+        if (!sv.previewing) break;
+        std::string_view shown = file.path;
+        if (shown.substr(0, sv.path_input.buf.size()) == sv.path_input.buf) shown.remove_prefix(sv.path_input.buf.size());
+        while (!shown.empty() && shown[0] == '/') shown.remove_prefix(1);
+        for (const ReplacePreviewLine &line : file.preview) {
+          if (preview_rows >= 100) break;
+          TempStringBuf before_text, after_text, id;
+          snprintf(before_text.data, sizeof(before_text.data), "%.*s:%d: %s", (int)shown.size(), shown.data(), line.line, line.before.c_str());
+          snprintf(after_text.data, sizeof(after_text.data), "   -> %s", line.after.c_str());
+          snprintf(id.data, sizeof(id.data), "sp_%d", preview_rows++);
+          ui.BeginColumn();
+            ui.SetDims(ui.DimProp(1), ui.DimAuto());
+            ui.SetID(id.data);
+            ui.SetPadding(4, 2);
+            ui.MediaText(sfont, before_text.data, 0x999999FF);
+            ui.MediaText(sfont, after_text.data, 0x9ECE6AFF);
+          ui.End();
+        }
+      }
+
+      int max_display = sv.previewing ? 0 : Math::Min((int)sv.results.size(), 100);
       for (int i = 0; i < max_display; i++) {
         SearchResult &result = sv.results[i];
         

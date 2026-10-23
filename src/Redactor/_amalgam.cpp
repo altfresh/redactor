@@ -2,6 +2,7 @@
 #include "FileTree.cpp"
 #include "Config.cpp"
 #include "AutoSave.cpp"
+#include "ReplaceInFiles.cpp"
 #include "RedactorApp.cpp"
 #include "RedactorApp_Loop.cpp"
 #include "RedactorWindow.cpp"
