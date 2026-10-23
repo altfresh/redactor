@@ -46,7 +46,7 @@ version = "1.0.0"
 description = "Adds a custom command"
 author = "Community"
 main = "main.um"
-permissions = []   # optional; e.g. ["git", "github", "storage", "tasks", "sqlite"]
+permissions = []   # optional; e.g. ["git", "github", "storage", "tasks", "sqlite", "files"]
 enabled = true     # optional; true by default, set false to deactivate by default
 
 [[commands]]
@@ -67,8 +67,8 @@ description = "Number of spaces per indentation level"
 `permissions` lists what the plugin asks to be allowed beyond editing
 text. `"git"` enables `git.um` (section 5b), `"github"` enables `github.um`
 (section 5), `"storage"` enables `storage.um` (section 5c), `"tasks"` (or `"process"`)
-enables `tasks.um` (section 5h), and `"sqlite"` (or `"database"`) enables `sqlite.um`
-(section 5k); without them
+enables `tasks.um` (section 5h), `"sqlite"` (or `"database"`) enables `sqlite.um`
+(section 5k), and `"files"` enables `workspace::readText` (section 5e); without them
 those modules' functions refuse. A manifest alone never grants Git or GitHub access:
 the user is also asked the first time the plugin uses them in a session.
 
@@ -567,6 +567,7 @@ fn getRoot*(): str
 fn getActiveFile*(): str
 fn getOpenFiles*(): []str
 fn findFiles*(pattern: str): []str
+fn readText*(path: str): str
 ```
 
 | Function | Description |
@@ -575,6 +576,7 @@ fn findFiles*(pattern: str): []str
 | `workspace::getActiveFile()` | Absolute path of the currently active file in the editor (`""` if untitled or no editor). |
 | `workspace::getOpenFiles()` | Dynamic array of file paths currently open in editor tabs. |
 | `workspace::findFiles(pattern)` | Dynamic array of relative paths matching `pattern` (substring match, capped at 500 entries). Pass `""` to list all workspace files. Ignored directories (`.git`, `node_modules`, `build`, `target`, `.cache`) are skipped. |
+| `workspace::readText(path)` | The text of a file in the project folder, for a plugin with `permissions = ["files"]`. `path` is relative to the project root. `""` if there is no such file, if it is over 4 MB, if the plugin lacks the permission, or if `path` would leave the folder (an absolute path, a `..`, or a symbolic link out). Read-only. |
 
 ---
 
@@ -741,7 +743,7 @@ import "tasks.um"
 
 fn permitted*(): bool
 fn spawn*(command: str, args: []str, cwd: str): int
-fn spawnWithInput*(command: str, args: []str, cwd: str, input: str): int
+fn spawnWithInput*(command: str, args: []str, cwd: str, input: str, timeoutMs: int): int
 fn cancel*(taskId: int): bool
 fn isRunning*(taskId: int): bool
 
@@ -753,7 +755,7 @@ fn onTaskResult*(taskId: int, exitCode: int, output: str)
 | :--- | :--- |
 | `tasks::permitted()` | Returns `true` if the plugin has `"tasks"` or `"process"` permission granted. |
 | `tasks::spawn(command, args, cwd)` | Spawns `command` with arguments `args` in directory `cwd` (pass `""` for workspace root). Returns a unique `taskId` (> 0), or `0` on refusal or error. |
-| `tasks::spawnWithInput(command, args, cwd, input)` | Like `spawn`, and the program reads `input` on its standard input (otherwise its stdin is empty). Any size: it is handed over in a private temporary file, removed when the task ends. |
+| `tasks::spawnWithInput(command, args, cwd, input, timeoutMs)` | Like `spawn`, and the program reads `input` on its standard input (otherwise its stdin is empty). Any size: it is handed over in a private temporary file, removed when the task ends. The program is stopped after `timeoutMs` milliseconds (`0`: the default 30 s; at most 10 minutes), and `onTaskResult` then gets exit code `-1`. |
 | `tasks::cancel(taskId)` | Terminates a running process task. Returns `true` if the signal was sent. |
 | `tasks::isRunning(taskId)` | Returns `true` if the task is currently active/running. |
 
@@ -763,7 +765,7 @@ Umka program, with input, on a machine that has nothing else installed:
 
 ```umka
 args := [1]str{"exercises/07_factorial.um"}
-taskId := tasks::spawnWithInput("@umka", args, "", "5\n")   // output arrives in onTaskResult
+taskId := tasks::spawnWithInput("@umka", args, "", "5\n", 5000)   // output arrives in onTaskResult
 ```
 
 If the editor has no bundled `umka`, `"@umka"` is the `umka` found on the `PATH`.

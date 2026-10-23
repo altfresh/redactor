@@ -196,6 +196,48 @@ void Umka_WorkspaceGetRoot(UmkaStackSlot *params, UmkaStackSlot *result)
   umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, root.c_str());
 }
 
+// A file under the project folder, as text: for a plugin that asked for the
+// "files" permission, and only for a path inside the folder (relative, no
+// "..", and not out through a symbolic link). "" if there is no such file,
+// it is over 4 MB, or any of that is not so.
+std::string ReadProjectText(std::string_view rel)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  if (!runner || !runner->HasPermission("files")) return "";
+  std::string root = UmkaHostApi::GetWorkspaceRoot();
+  if (root.empty() || rel.empty()) return "";
+
+  namespace fs = std::filesystem;
+  fs::path relative = fs::path(std::string(rel)).lexically_normal();
+  if (relative.empty() || relative.is_absolute() || relative.has_root_name()) return "";
+  for (const fs::path &part : relative) {
+    if (part == "..") return "";
+  }
+  fs::path full = fs::path(root) / relative;
+
+  if (FS::IsBackendLocal()) {
+    // A link inside the folder may still point out of it.
+    std::error_code ec;
+    fs::path real_root = fs::canonical(root, ec);
+    if (ec) return "";
+    fs::path real_full = fs::weakly_canonical(full, ec);
+    if (ec) return "";
+    fs::path inside = real_full.lexically_relative(real_root);
+    if (inside.empty() || *inside.begin() == "..") return "";
+    if (!fs::is_regular_file(real_full, ec)) return "";
+  }
+  std::optional<std::string> text = FS::ReadRawFileString(full.string());
+  if (!text || text->size() > 4u * 1024 * 1024) return "";
+  return *text;
+}
+
+void Umka_WorkspaceReadText(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::string text = ReadProjectText(ParamStr(params, 0));
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, text.c_str());
+}
+
 void Umka_WorkspaceGetActiveFile(UmkaStackSlot *params, UmkaStackSlot *result)
 {
   Umka *umka = umkaGetInstance(result);
@@ -1758,6 +1800,7 @@ void Umka_TasksSpawnInput(UmkaStackSlot *params, UmkaStackSlot *result)
   StrArray *array = (StrArray *)umkaGetParam(params, 1);
   const char *cwd = ParamStr(params, 2);
   const char *input = ParamStr(params, 3);
+  long long timeout_ms = umkaGetParam(params, 4)->intVal;
 
   TaskRequest req;
   req.command = cmd ? cmd : "";
@@ -1769,6 +1812,7 @@ void Umka_TasksSpawnInput(UmkaStackSlot *params, UmkaStackSlot *result)
   }
   req.cwd = cwd ? cwd : "";
   req.input = input ? input : "";
+  if (timeout_ms > 0) req.timeout_ms = (int)std::min<long long>(timeout_ms, 600000);
 
   int id = host->Submit(runner, g_call.active_window, std::move(req));
   umkaGetResult(params, result)->intVal = id;
@@ -1795,7 +1839,7 @@ bool RegisterTasksModule(UmkaRunner &runner)
   bool ok = runner.AddModule("tasks.um",
       "fn __tasks_permitted*(): bool\n"
       "fn __tasks_spawn*(command: str, args: []str, cwd: str): int\n"
-      "fn __tasks_spawn_input*(command: str, args: []str, cwd: str, input: str): int\n"
+      "fn __tasks_spawn_input*(command: str, args: []str, cwd: str, input: str, timeoutMs: int): int\n"
       "fn __tasks_cancel*(taskId: int): bool\n"
       "fn __tasks_is_running*(taskId: int): bool\n"
       "fn permitted*(): bool {\n"
@@ -1804,8 +1848,8 @@ bool RegisterTasksModule(UmkaRunner &runner)
       "fn spawn*(command: str, args: []str, cwd: str): int {\n"
       "  return __tasks_spawn(command, args, cwd)\n"
       "}\n"
-      "fn spawnWithInput*(command: str, args: []str, cwd: str, input: str): int {\n"
-      "  return __tasks_spawn_input(command, args, cwd, input)\n"
+      "fn spawnWithInput*(command: str, args: []str, cwd: str, input: str, timeoutMs: int): int {\n"
+      "  return __tasks_spawn_input(command, args, cwd, input, timeoutMs)\n"
       "}\n"
       "fn cancel*(taskId: int): bool {\n"
       "  return __tasks_cancel(taskId)\n"
@@ -2117,7 +2161,10 @@ bool RegisterWorkspaceModule(UmkaRunner &runner)
     "fn getRoot*(): str\n"
     "fn getActiveFile*(): str\n"
     "fn getOpenFiles*(): []str\n"
-    "fn findFiles*(pattern: str): []str\n");
+    "fn findFiles*(pattern: str): []str\n"
+    "fn __workspace_read_text*(path: str): str\n"
+    "fn readText*(path: str): str { return __workspace_read_text(path) }\n");
+  ok = runner.AddFunc("__workspace_read_text", &Umka_WorkspaceReadText) && ok;
   ok = runner.AddFunc("getRoot", &Umka_WorkspaceGetRoot) && ok;
   ok = runner.AddFunc("getActiveFile", &Umka_WorkspaceGetActiveFile) && ok;
   ok = runner.AddFunc("getOpenFiles", &Umka_WorkspaceGetOpenFiles) && ok;
