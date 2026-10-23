@@ -369,6 +369,57 @@ void test_app_editing_save_transforms_keep_crlf()
 }
 REGISTER_TEST(test_app_editing_save_transforms_keep_crlf);
 
+// A .editorconfig over the file sets its indentation and line endings when it
+// opens, and what a save does to the text, ahead of the settings (#465).
+void test_app_editing_editorconfig_applies()
+{
+  TestApp t({{".editorconfig", "root = true\n[*.txt]\nindent_style = tab\nend_of_line = crlf\n"
+                               "trim_trailing_whitespace = true\ninsert_final_newline = true\n"
+                               "[*.md]\ntrim_trailing_whitespace = false\n[*.py]\nindent_style = space\nindent_size = 2\n"},
+             {"a.txt", "x  \ny"}, {"b.md", "x  \n"}, {"c.py", "pass\n"}}, "a.txt");
+  Editor *ed = _Open(t, "a.txt");
+  auto on_disk = [&](const char *name) { return TestApp::ReadFile(t.workspace / name); };
+
+  // Opened: tabs and CRLF, whatever the (LF, unindented) text suggested.
+  assert(ed->doc_info.indent_style == DocIndentStyle::TABS);
+  assert(ed->doc_info.line_ending == DocLineEndings::CRLF);
+  assert(_TextIs(ed, "x  \ny"));
+  // Saved: the file's own rules, with the settings both off.
+  assert(!t.app->config.editor.trim_trailing_whitespace && !t.app->config.editor.insert_final_newline);
+  assert(t.Command("workbench.action.saveFile"));
+  assert(on_disk("a.txt") == "x\r\ny\r\n");
+
+  // A section can switch a setting off that the settings turn on.
+  t.app->config.editor.trim_trailing_whitespace = true;
+  OpenFile(t.Window(), (t.workspace / "b.md").string());
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->file_target.filename == (t.workspace / "b.md").string(); }));
+  Editor *md = t.ActiveEditor();
+  md->is_focused = true;
+  t.Type("y");
+  assert(t.Command("workbench.action.saveFile"));
+  assert(on_disk("b.md") == "yx  \n");
+
+  // Indentation by spaces, two a level.
+  OpenFile(t.Window(), (t.workspace / "c.py").string());
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->file_target.filename == (t.workspace / "c.py").string(); }));
+  Editor *py = t.ActiveEditor();
+  py->is_focused = true;
+  assert(py->doc_info.indent_style == DocIndentStyle::SPACES && py->doc_info.indent_size == 2);
+  _At(py, 0, 0);
+  t.Key(SDLK_TAB);
+  assert(_TextIs(py, "  pass\n"));
+
+  // Edited while open: the next save follows it.
+  std::ofstream(t.workspace / ".editorconfig", std::ios::binary) << "root = true\n[*.md]\ntrim_trailing_whitespace = true\n";
+  OpenFile(t.Window(), (t.workspace / "b.md").string());
+  assert(t.FramesUntil([&] { return t.ActiveEditor() && t.ActiveEditor()->file_target.filename == (t.workspace / "b.md").string(); }));
+  t.ActiveEditor()->is_focused = true;
+  t.Type("z");
+  assert(t.Command("workbench.action.saveFile"));
+  assert(on_disk("b.md") == "yzx\n");
+}
+REGISTER_TEST(test_app_editing_editorconfig_applies);
+
 // Tab over lines indents them (it used to replace them with the indentation);
 // Shift+Tab takes it back off; one undo each.
 void test_app_editing_tab_indents_selection()

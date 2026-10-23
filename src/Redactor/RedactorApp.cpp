@@ -1,4 +1,5 @@
 #include "Redactor/RedactorApp.hpp"
+#include "Basics/EditorConfig.hpp"
 #include "Services/GitService.hpp"
 #include "Ext/Notify.hpp"
 #include "Basics/Paths.hpp"
@@ -111,13 +112,37 @@ RedactorApp::RedactorApp(std::span<char*> args)
   // Initialize LSP service
   this->lsp_service = Box<LspService>::Make(LspLaunches(this->config.lsp));
   this->lsp_service->format_on_save = this->config.editor.format_on_save;
-  // What a save from the user does to the text first: the settings, read
-  // when the file is saved so a change takes effect at once.
-  Editor::save_options_for = [this](const Editor &) {
+  // What a save from the user does to the text first: the settings, with the
+  // file's .editorconfig over them, read when the file is saved so a change
+  // in either takes effect at once.
+  Editor::save_options_for = [this](const Editor &editor) {
     Editor::SaveOptions options;
     options.trim_trailing_whitespace = this->config.editor.trim_trailing_whitespace;
     options.insert_final_newline = this->config.editor.insert_final_newline;
+    if (editor.file_target.is_file && FS::IsBackendLocal()) {
+      EditorConfigProps props = EditorConfigFor(editor.file_target.filename);
+      if (props.trim_trailing_whitespace) options.trim_trailing_whitespace = *props.trim_trailing_whitespace;
+      if (props.insert_final_newline) options.insert_final_newline = *props.insert_final_newline;
+      if (props.end_of_line) {
+        options.line_ending = *props.end_of_line == "crlf" ? DocLineEndings::CRLF
+                            : *props.end_of_line == "cr" ? DocLineEndings::CR : DocLineEndings::LF;
+      }
+    }
     return options;
+  };
+  // A file's indentation and line endings: what .editorconfig says, over
+  // what was detected in the text.
+  Editor::doc_info_override = [this](std::string_view path, DocInfo &info) {
+    if (!FS::IsBackendLocal()) return;
+    EditorConfigProps props = EditorConfigFor(std::filesystem::path(std::string(path)));
+    if (props.indent_tabs) info.indent_style = *props.indent_tabs ? DocIndentStyle::TABS : DocIndentStyle::SPACES;
+    int columns = props.tab_width ? *props.tab_width : this->config.editor.tab_size;
+    if (props.indent_size) info.indent_size = *props.indent_size == 0 ? columns : *props.indent_size;
+    if (info.indent_style == DocIndentStyle::SPACES && info.indent_size == 0) info.indent_size = columns;
+    if (props.end_of_line) {
+      info.line_ending = *props.end_of_line == "crlf" ? DocLineEndings::CRLF
+                       : *props.end_of_line == "cr" ? DocLineEndings::CR : DocLineEndings::LF;
+    }
   };
   // Edits servers make when running a command (a code action's).
   this->lsp_service->apply_edit = [this](const LspWorkspaceEdit &edit) {
@@ -529,7 +554,8 @@ bool RedactorApp::ConnectRemote(const std::string &url)
 
 RedactorApp::~RedactorApp()
 {
-  Editor::save_options_for = nullptr;  // it holds this app
+  Editor::save_options_for = nullptr;  // they hold this app
+  Editor::doc_info_override = nullptr;
   this->dap.SetRemoteClient(nullptr);
   if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
   GitService::SetRemoteClient(nullptr);

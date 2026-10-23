@@ -9,6 +9,7 @@
 #include "Basics/StrBuf.hpp"
 #include "Basics/ScratchArena.hpp"
 #include "Basics/StringSearch.hpp"
+#include "Basics/EditorConfig.hpp"
 #include "Basics/TempStringBuf.hpp"
 #include "Redactor/Config.hpp"
 #include "Redactor/Toasts.hpp"
@@ -1770,6 +1771,95 @@ void test_search_matcher_regex_javascript_syntax()
   assert(SearchMatcher("(a)", opts).Expand("a", 0, "$10") == "a0");
 }
 REGISTER_TEST(test_search_matcher_regex_javascript_syntax);
+
+// .editorconfig globs: * stays in a directory, ** crosses them, ? and [..]
+// take one character, {a,b} and {1..3} choose; a glob without a slash means
+// the file name anywhere.
+void test_editorconfig_globs()
+{
+  auto m = [](const char *glob, const char *path) { return EditorConfigGlobMatch(glob, path); };
+  assert(m("*", "main.c") && m("*", "src/main.c"));            // no slash: any file name
+  assert(m("*.c", "main.c") && m("*.c", "a/b/main.c") && !m("*.c", "main.h"));
+  assert(m("Makefile", "Makefile") && m("Makefile", "sub/Makefile") && !m("Makefile", "Makefile.am"));
+  assert(m("/*.c", "main.c") && !m("/*.c", "src/main.c"));       // leading slash: this directory only
+  assert(m("src/*.c", "src/main.c") && !m("src/*.c", "src/a/main.c") && !m("src/*.c", "x/src/main.c"));
+  assert(m("src/**.c", "src/a/b/main.c") && m("src/**.c", "src/main.c"));
+  assert(m("**/gen/*.c", "gen/x.c") && m("**/gen/*.c", "a/b/gen/x.c") && !m("**/gen/*.c", "a/gen/b/x.c"));
+  assert(m("?.c", "a.c") && !m("?.c", "ab.c"));
+  assert(m("[ab].c", "a.c") && m("[ab].c", "b.c") && !m("[ab].c", "c.c"));
+  assert(m("[a-c].c", "b.c") && !m("[a-c].c", "d.c"));
+  assert(m("[!a].c", "b.c") && !m("[!a].c", "a.c"));
+  assert(m("*.{js,py}", "x.py") && m("*.{js,py}", "x.js") && !m("*.{js,py}", "x.rb"));
+  assert(m("*.{c,h,}", "x.") && m("{a,{b,c}}.x", "c.x"));      // empty and nested alternatives
+  assert(m("v{1..3}.txt", "v2.txt") && !m("v{1..3}.txt", "v4.txt"));
+  assert(m("{single}", "{single}"));                           // one choice is no choice: literal
+  assert(m("a\\*b", "a*b") && !m("a\\*b", "axb"));             // an escaped star
+  assert(!m("*.c", "dir.c/file"));                              // the file name is what counts
+}
+REGISTER_TEST(test_editorconfig_globs);
+
+// A file's settings come from every .editorconfig above it up to one that says
+// root = true, the nearest winning and later sections beating earlier ones.
+void test_editorconfig_parse_and_merge()
+{
+  EditorConfigProps props;
+  bool root = false;
+  ApplyEditorConfigText(props, "# top\nroot = TRUE\n\n[*]\nindent_style = Space\nindent_size = 2\nend_of_line = LF\n"
+                               "trim_trailing_whitespace = true\n\n[*.md]\ntrim_trailing_whitespace = false\n"
+                               "\n[Makefile]\nindent_style = tab\n", "main.c", root);
+  assert(root);
+  assert(props.indent_tabs == false && props.indent_size == 2 && props.end_of_line == "lf");
+  assert(props.trim_trailing_whitespace == true && !props.insert_final_newline);
+  assert(!props.tab_width);
+
+  EditorConfigProps md;
+  ApplyEditorConfigText(md, "[*]\ntrim_trailing_whitespace = true\n[*.md]\ntrim_trailing_whitespace = false\n", "notes/a.md", root);
+  assert(md.trim_trailing_whitespace == false);          // the later, narrower section wins
+
+  EditorConfigProps make;
+  ApplyEditorConfigText(make, "[*]\nindent_style = space\n[Makefile]\nindent_style = tab\nindent_size = tab\ntab_width = 8\n", "Makefile", root);
+  assert(make.indent_tabs == true && make.indent_size == 0 && make.tab_width == 8);  // 0: "tab"
+
+  // unset takes a setting back; unknown keys, bad values and junk lines are ignored.
+  EditorConfigProps unset;
+  ApplyEditorConfigText(unset, "[*]\nindent_size = 4\nindent_size = unset\nindent_style = banana\ncharset = utf-8\nnonsense\n"
+                               "tab_width = x\ninsert_final_newline = true\n", "a.c", root);
+  assert(!unset.indent_size && !unset.indent_tabs && !unset.tab_width && unset.insert_final_newline == true);
+
+  // Nothing before the first section but root; keys there are not for any file.
+  EditorConfigProps pre;
+  ApplyEditorConfigText(pre, "indent_size = 8\nroot = false\n[*.x]\nindent_size = 3\n", "a.c", root);
+  assert(!root && !pre.indent_size);
+}
+REGISTER_TEST(test_editorconfig_parse_and_merge);
+
+void test_editorconfig_directory_chain()
+{
+  namespace fs = std::filesystem;
+  fs::path base = fs::temp_directory_path() / "test_editorconfig_chain";
+  fs::remove_all(base);
+  fs::create_directories(base / "a" / "b");
+  auto write = [](const fs::path &p, const char *text) { std::ofstream(p, std::ios::binary) << text; };
+  write(base / ".editorconfig", "[*]\nindent_size = 8\nend_of_line = crlf\ninsert_final_newline = true\n");
+  write(base / "a" / ".editorconfig", "[*.c]\nindent_size = 4\n");
+  write(base / "a" / "b" / ".editorconfig", "[*.c]\nindent_size = 2\n");
+
+  EditorConfigProps deep = EditorConfigFor(base / "a" / "b" / "x.c");
+  assert(deep.indent_size == 2 && deep.end_of_line == "crlf" && deep.insert_final_newline == true);
+  EditorConfigProps mid = EditorConfigFor(base / "a" / "y.c");
+  assert(mid.indent_size == 4);
+  EditorConfigProps other = EditorConfigFor(base / "a" / "z.h");
+  assert(other.indent_size == 8);
+
+  // root = true stops the climb.
+  write(base / "a" / ".editorconfig", "root = true\n[*.c]\nindent_size = 4\n");
+  EditorConfigProps cut = EditorConfigFor(base / "a" / "b" / "x.c");
+  assert(cut.indent_size == 2 && !cut.end_of_line && !cut.insert_final_newline);
+  // A directory that doesn't exist still gets the settings from above it.
+  assert(EditorConfigFor(base / "nowhere" / "x.c").indent_size == 8);
+  fs::remove_all(base);
+}
+REGISTER_TEST(test_editorconfig_directory_chain);
 
 // A regex replacement may use the match's groups; a plain one is literal.
 void test_search_matcher_expand_replacement()
