@@ -381,6 +381,12 @@ auto Config::LoadOver(Config &into, std::string_view path) -> std::optional<Erro
     toml_value_t acp = toml_table_bool(editor_tab, "auto_close_pairs");
     if (acp.ok) into.editor.auto_close_pairs = acp.u.b;
 
+    toml_value_t sw = toml_table_bool(editor_tab, "show_whitespace");
+    if (sw.ok) into.editor.show_whitespace = sw.u.b;
+
+    toml_value_t ig = toml_table_bool(editor_tab, "indent_guides");
+    if (ig.ok) into.editor.indent_guides = ig.u.b;
+
     toml_value_t ln = toml_table_bool(editor_tab, "line_numbers");
     if (ln.ok) into.editor.line_numbers = ln.u.b;
 
@@ -586,6 +592,8 @@ auto Config::Save(std::string_view path, const Config &defaults) const -> bool
   const EditorConfig &base_ed = defaults.editor;
   line(ed, "word_wrap", editor.word_wrap, base_ed.word_wrap, flag(editor.word_wrap));
   line(ed, "auto_close_pairs", editor.auto_close_pairs, base_ed.auto_close_pairs, flag(editor.auto_close_pairs));
+  line(ed, "show_whitespace", editor.show_whitespace, base_ed.show_whitespace, flag(editor.show_whitespace));
+  line(ed, "indent_guides", editor.indent_guides, base_ed.indent_guides, flag(editor.indent_guides));
   line(ed, "line_numbers", editor.line_numbers, base_ed.line_numbers, flag(editor.line_numbers));
   line(ed, "minimap", editor.minimap, base_ed.minimap, flag(editor.minimap));
   line(ed, "font_ligatures", editor.font_ligatures, base_ed.font_ligatures, flag(editor.font_ligatures));

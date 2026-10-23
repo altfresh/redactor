@@ -143,6 +143,12 @@ struct TextViewInfo
   // Block cursor (for Vim normal/visual modes)
   bool is_block_cursor = false;
 
+  // Faint marks over spaces and tabs, and a guide at the left edge of each
+  // level of indentation. indent_unit is how many columns a level is.
+  bool show_whitespace = false;
+  bool show_indent_guides = false;
+  I32 indent_unit = 4;
+
   // Optional cross-frame cache for MaxLineWidth; nullptr means no caching beyond
   // this struct's own lifetime.
   MaxLineWidthCache *max_line_width_cache = nullptr;

@@ -24,6 +24,9 @@ struct EditorConfig
 {
   bool word_wrap = false;
   bool auto_close_pairs = true;
+  // Faint marks over spaces and tabs, and a guide at each indentation level.
+  bool show_whitespace = false;
+  bool indent_guides = false;
   bool line_numbers = true;
   bool minimap = true;
   bool font_ligatures = true;

@@ -386,6 +386,28 @@ void RegisterLayoutCommands(RedactorApp &app)
   }
 
   reg.Register({
+    .id = "editor.action.toggleWhitespace",
+    .title = "Toggle Show Whitespace",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *editor = ctx.window->GetEditor()) editor->show_whitespace = !editor->show_whitespace;
+      return true;
+    }
+  });
+
+  reg.Register({
+    .id = "editor.action.toggleIndentGuides",
+    .title = "Toggle Indent Guides",
+    .category = "View",
+    .default_shortcut = "",
+    .execute = [](CommandContext &ctx) {
+      if (auto *editor = ctx.window->GetEditor()) editor->show_indent_guides = !editor->show_indent_guides;
+      return true;
+    }
+  });
+
+  reg.Register({
     .id = "editor.action.toggleWordWrap",
     .title = "Toggle Word Wrap",
     .category = "View",

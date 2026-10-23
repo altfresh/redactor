@@ -53,6 +53,7 @@ For how the pieces fit together, see `doc/architecture.md`.
 | Auto-closing brackets/quotes (`auto_close_pairs`) | `src/TextEngine/Editor.cpp` |
 | Find and replace in the current file (Ctrl+F): match case, whole word, JavaScript-syntax regex over the whole buffer (multi-line), group substitutions | `src/Redactor/RedactorWindow.cpp`, `src/Basics/StringSearch.cpp`, `src/Basics/JsRegex.cpp` (QuickJS engine, 500 ms budget) |
 | Replace in Files (preview, then apply; open editors get one undo step) | `src/Redactor/ReplaceInFiles.cpp`, `src/Redactor/SearchView.cpp`, `src/Redactor/Redactor_Views_Sidebar.cpp` |
+| Whitespace marks, indent guides (`show_whitespace`, `indent_guides`); editor settings applied to new editors | `src/TextEngine/TextEngine.cpp` (`DrawLineMarks`), `Editor::apply_default_settings` (installed in `src/Redactor/RedactorApp.cpp`) |
 | Go to Line (Ctrl+G, the file switcher in line mode) | `src/Redactor/Redactor_Views_Modals.cpp` |
 | Duplicate / delete / insert line, delete word, Enter keeps indentation | `src/TextEngine/Editor.cpp`, `src/Redactor/RegisterEditorCommands.cpp` |
 | Save options (`trim_trailing_whitespace`, `insert_final_newline`), `.editorconfig` | `src/TextEngine/Editor.cpp` (`ApplySaveTransforms`), `src/Basics/EditorConfig.cpp`, hooks installed in `src/Redactor/RedactorApp.cpp` |

@@ -130,6 +130,15 @@ RedactorApp::RedactorApp(std::span<char*> args)
     }
     return options;
   };
+  // Every new editor starts with the editor settings: word wrap, auto-closing
+  // pairs, whitespace marks and indent guides. (Settings changes reach the
+  // editors already open; this reaches the ones opened after.)
+  Editor::apply_default_settings = [this](Editor &editor) {
+    editor.word_wrap = this->config.editor.word_wrap;
+    editor.auto_close_pairs = this->config.editor.auto_close_pairs;
+    editor.show_whitespace = this->config.editor.show_whitespace;
+    editor.show_indent_guides = this->config.editor.indent_guides;
+  };
   // A file's indentation and line endings: what .editorconfig says, over
   // what was detected in the text.
   Editor::doc_info_override = [this](std::string_view path, DocInfo &info) {
@@ -556,6 +565,7 @@ RedactorApp::~RedactorApp()
 {
   Editor::save_options_for = nullptr;  // they hold this app
   Editor::doc_info_override = nullptr;
+  Editor::apply_default_settings = nullptr;
   this->dap.SetRemoteClient(nullptr);
   if (this->lsp_service) this->lsp_service->SetRemoteClient(nullptr);
   GitService::SetRemoteClient(nullptr);

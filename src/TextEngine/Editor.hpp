@@ -91,6 +91,8 @@ struct Editor
   bool is_selecting=false;
   bool word_wrap=false;
   bool auto_close_pairs=true;
+  bool show_whitespace=false;      // faint marks over spaces and tabs
+  bool show_indent_guides=false;   // a line at the left edge of each indentation level
 
   // Multi-cursor support
   std::vector<CursorPair> extra_cursors;
@@ -275,6 +277,9 @@ struct Editor
   // Called with a file's path once its document info (indentation, line
   // endings) is detected, to change it: the app applies .editorconfig here.
   static inline std::function<void(std::string_view, DocInfo &)> doc_info_override;
+  // Called on every new editor, to give it the app's settings (word wrap,
+  // auto-close pairs, whitespace marks, indent guides); the app sets it.
+  static inline std::function<void(Editor &)> apply_default_settings;
   // Trims and ends the text as asked, as one undo step with the cursors where
   // they were (clamped to what is left of their line).
   void ApplySaveTransforms(const SaveOptions &options);

@@ -668,6 +668,99 @@ static void DrawReviewControls(TextViewInfo &info, GfxBuilder &gfx, ResourcePack
   });
 }
 
+// ----------------------------------------------------- whitespace marks and indent guides
+
+// How a line's columns map to pixels, for placing marks over its text: in a
+// fixed-width font a column is a fixed width and a mark's place is arithmetic;
+// in a proportional one the text up to it is measured.
+struct MarkMetrics
+{
+  F32 cell_w = 0;
+  bool fixed_width = true;
+};
+
+static MarkMetrics GetMarkMetrics(const TextViewInfo &info, ResourcePack &res)
+{
+  // Measured over many characters: one is rounded to a whole pixel, and a
+  // column count times that drifts from where the text really is.
+  MarkMetrics m;
+  m.cell_w = GetTextSize(res, info.font_id, std::string(64, 'M')).x / 64.0f;
+  F32 narrow = GetTextSize(res, info.font_id, std::string(64, 'i')).x / 64.0f;
+  m.fixed_width = std::fabs(narrow - m.cell_w) < 0.05f;
+  return m;
+}
+
+// The x of byte `col` of `line` from that of byte `from`.
+static F32 MarkX(const TextViewInfo &info, ResourcePack &res, const MarkMetrics &m, I32 line, I32 from, I32 col)
+{
+  if (m.fixed_width) {
+    const std::string &text = info.buffer.lines[line].data;
+    return (TabsVisualColumn(text, col, res.tab_width) - TabsVisualColumn(text, from, res.tab_width)) * m.cell_w;
+  }
+  return GetTextSize(res, info.font_id, TxtShownText(info.buffer, res.tab_width, line, from, col)).x;
+}
+
+// The columns of leading whitespace of `line`, or -1 if it is empty or only whitespace.
+static I32 LeadingIndentColumns(const TextViewInfo &info, ResourcePack &res, I32 line)
+{
+  const std::string &text = info.buffer.lines[line].data;
+  size_t end = text.find_first_not_of(" \t");
+  if (end == std::string::npos) return -1;
+  return TabsVisualColumn(text, (I32)end, res.tab_width);
+}
+
+// How deep the guides run on `line`: its own indentation, or for an empty one
+// the lesser of the nearest text lines around it, so a guide runs through a
+// gap inside a block and stops at the block's end.
+static I32 GuideColumns(const TextViewInfo &info, ResourcePack &res, I32 line)
+{
+  I32 own = LeadingIndentColumns(info, res, line);
+  if (own >= 0) return own;
+  const I32 reach = 200;
+  I32 above = -1, below = -1;
+  for (I32 l = line - 1; l >= 0 && l >= line - reach && above < 0; l--) above = LeadingIndentColumns(info, res, l);
+  for (I32 l = line + 1; l < (I32)info.buffer.lines.size() && l <= line + reach && below < 0; l++) below = LeadingIndentColumns(info, res, l);
+  if (above < 0 || below < 0) return 0;
+  return Math::Min(above, below);
+}
+
+// Marks for bytes [from, to) of `line`, drawn from `line_x` (where byte `from` is) at row `y`.
+static void DrawLineMarks(const TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, const MarkMetrics &m,
+                          F32 line_x, F32 y, F32 h, I32 line, I32 from, I32 to)
+{
+  const std::string &text = info.buffer.lines[line].data;
+  to = Math::Min(to, (I32)text.size());
+
+  if (info.show_whitespace) {
+    const Rgba color = Th(0x8A8A8A66);
+    const F32 dot = Math::Max(2.0f, std::round(h * 0.11f));
+    const F32 stroke = Math::Max(1.0f, std::round(h / 18.0f));
+    for (I32 c = from; c < to; c++) {
+      if (text[c] != ' ' && text[c] != '\t') continue;
+      F32 x0 = line_x + MarkX(info, res, m, line, from, c);
+      F32 x1 = line_x + MarkX(info, res, m, line, from, c + 1);
+      if (text[c] == ' ') {
+        gfx.AddRect(color, {(x0 + x1) * 0.5f - dot * 0.5f, y + h * 0.5f - dot * 0.5f, dot, dot});
+      } else if (x1 - x0 > 6.0f) {
+        // A tab: a line across its width ending in a short upright tick.
+        gfx.AddRect(color, {x0 + 2.0f, y + h * 0.5f - stroke * 0.5f, x1 - x0 - 4.0f, stroke});
+        gfx.AddRect(color, {x1 - 2.0f - stroke, y + h * 0.5f - h * 0.15f, stroke, h * 0.3f});
+      }
+    }
+  }
+
+  if (info.show_indent_guides && from == 0) {
+    I32 columns = GuideColumns(info, res, line);
+    I32 unit = Math::Max(info.indent_unit, 1);
+    const Rgba color = Th(0x8A8A8A33);
+    for (I32 level = 0; (level + 1) * unit <= columns; level++) {
+      F32 x = line_x + (m.fixed_width ? level * unit * m.cell_w
+                                      : GetTextSize(res, info.font_id, std::string(level * unit, ' ')).x);
+      gfx.AddRect(color, {x, y, 1.0f, h});
+    }
+  }
+}
+
 void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
 {
   if (this->review_hits) this->review_hits->clear();
@@ -679,6 +772,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
   cursor_b = range.to;
 
   DrawInfo draw_info = GetDrawInfo(*this, res);
+  MarkMetrics marks = (show_whitespace || show_indent_guides) ? GetMarkMetrics(*this, res) : MarkMetrics{};
 
   auto style_current_line     = this->hl.GetOr(this->hl.Map("editor.current_line"), { 0x333333FF });
   auto style_border           = this->hl.GetOr(this->hl.Map("editor.gutter.border"), { 0xFFFFFF22 });
@@ -998,6 +1092,9 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       for (auto &seg : line.segments) {
         x += TxtDrawSeg(*this, gfx, res, seg, line_rect, x);
       }
+      if (show_whitespace || show_indent_guides) {
+        DrawLineMarks(*this, gfx, res, marks, line_rect.x, y, h, l, 0, buffer.LineLength(l));
+      }
 
       // If this line is a fold start that is collapsed, draw a placeholder
       if (fold_ranges && folded_lines && folded_lines->count(l)) {
@@ -1115,6 +1212,10 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
         Vector2f rem_size = GetTextSize(res, font_id, rem_part);
         DrawTextAligned(gfx, res, font_id, rem_part, style_text.color, {line_rect.x + x, y, rem_size.x, h}, 0.0, 0.5);
         x += rem_size.x;
+      }
+
+      if ((show_whitespace || show_indent_guides) && row.logical_line < (I32)buffer.lines.size()) {
+        DrawLineMarks(*this, gfx, res, marks, line_rect.x, y, h, row.logical_line, row.start_col, row.end_col);
       }
 
       // Extension EOL virtual text on the last row of logical line
