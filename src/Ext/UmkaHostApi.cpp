@@ -7,6 +7,7 @@
 #include "TaskHost.hpp"
 #include "SqliteHostApi.hpp"
 #include "Basics/FS.hpp"
+#include "Basics/Paths.hpp"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -229,6 +230,69 @@ std::string ReadProjectText(std::string_view rel)
   std::optional<std::string> text = FS::ReadRawFileString(full.string());
   if (!text || text->size() > 4u * 1024 * 1024) return "";
   return *text;
+}
+
+std::string g_course_bundled_dir, g_course_install_dir;
+std::function<void(RedactorWindow *, const std::string &)> g_open_folder_fn;
+
+std::string CourseBundledDir()
+{
+  return g_course_bundled_dir.empty() ? Paths::Resource("courses") : g_course_bundled_dir;
+}
+
+std::string CourseInstallDir()
+{
+  if (!g_course_install_dir.empty()) return g_course_install_dir;
+  const char *home = std::getenv("HOME");
+  if (!home || !*home) home = std::getenv("USERPROFILE");
+  return home && *home ? (std::filesystem::path(home) / "redactor-courses").string() : "";
+}
+
+// Copies the bundled course `name` to the user's course folder and returns
+// where it is, or "" if it can't. A course that is already there is left as it
+// is: it holds what the learner has done.
+std::string InstallCourse(std::string_view name)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  if (!runner || !runner->HasPermission("files") || !FS::IsBackendLocal()) return "";
+  if (name.empty() || name.size() > 64) return "";
+  for (char c : name) {
+    if (!std::isalnum((unsigned char)c) && c != '_' && c != '-') return "";
+  }
+
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::path from = fs::path(CourseBundledDir()) / std::string(name);
+  std::string install = CourseInstallDir();
+  if (install.empty() || !fs::is_directory(from, ec)) return "";
+  fs::path to = fs::path(install) / std::string(name);
+
+  if (fs::is_directory(to, ec) && !fs::is_empty(to, ec)) return to.string();
+  fs::create_directories(to.parent_path(), ec);
+  if (ec) return "";
+  fs::copy(from, to, fs::copy_options::recursive, ec);
+  if (ec) {
+    fs::remove_all(to, ec);  // not half a course
+    return "";
+  }
+  return to.string();
+}
+
+void Umka_WorkspaceInstallCourse(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  Umka *umka = umkaGetInstance(result);
+  std::string path = InstallCourse(ParamStr(params, 0));
+  umkaGetResult(params, result)->ptrVal = umkaMakeStr(umka, path.c_str());
+}
+
+void Umka_WorkspaceOpenFolder(UmkaStackSlot *params, UmkaStackSlot *result)
+{
+  RefCnt<UmkaRunner> runner = g_call.active_runner.Lock();
+  std::string path = ParamStr(params, 0);
+  bool ok = runner && runner->HasPermission("files") && g_open_folder_fn && g_call.active_window &&
+            !path.empty() && FS::IsDir(path);
+  if (ok) g_open_folder_fn(g_call.active_window, path);
+  umkaGetResult(params, result)->intVal = ok ? 1 : 0;
 }
 
 void Umka_WorkspaceReadText(UmkaStackSlot *params, UmkaStackSlot *result)
@@ -2143,6 +2207,17 @@ bool RegisterStorageModule(UmkaRunner &runner)
   return ok;
 }
 
+void SetCourseDirs(std::string bundled_dir, std::string install_dir)
+{
+  g_course_bundled_dir = std::move(bundled_dir);
+  g_course_install_dir = std::move(install_dir);
+}
+
+void SetOpenFolderFn(std::function<void(RedactorWindow *, const std::string &)> open_folder)
+{
+  g_open_folder_fn = std::move(open_folder);
+}
+
 void SetProjectRootFn(std::function<std::string(RedactorWindow *)> root_of)
 {
   g_project_root_fn = std::move(root_of);
@@ -2163,8 +2238,14 @@ bool RegisterWorkspaceModule(UmkaRunner &runner)
     "fn getOpenFiles*(): []str\n"
     "fn findFiles*(pattern: str): []str\n"
     "fn __workspace_read_text*(path: str): str\n"
-    "fn readText*(path: str): str { return __workspace_read_text(path) }\n");
+    "fn __workspace_install_course*(name: str): str\n"
+    "fn __workspace_open_folder*(path: str): bool\n"
+    "fn readText*(path: str): str { return __workspace_read_text(path) }\n"
+    "fn installCourse*(name: str): str { return __workspace_install_course(name) }\n"
+    "fn openFolder*(path: str): bool { return __workspace_open_folder(path) }\n");
   ok = runner.AddFunc("__workspace_read_text", &Umka_WorkspaceReadText) && ok;
+  ok = runner.AddFunc("__workspace_install_course", &Umka_WorkspaceInstallCourse) && ok;
+  ok = runner.AddFunc("__workspace_open_folder", &Umka_WorkspaceOpenFolder) && ok;
   ok = runner.AddFunc("getRoot", &Umka_WorkspaceGetRoot) && ok;
   ok = runner.AddFunc("getActiveFile", &Umka_WorkspaceGetActiveFile) && ok;
   ok = runner.AddFunc("getOpenFiles", &Umka_WorkspaceGetOpenFiles) && ok;

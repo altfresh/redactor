@@ -18,6 +18,10 @@ void WireGithubHost(RedactorApp &app) {
     app.ext_host.tasks.pool = &app.job_pool;
     app.ext_host.tasks.umka_cli = Paths::BundledTool("umka");
     app.ext_host.tasks.cwd_of = app.ext_host.github.cwd_of;
+    // workspace::openFolder: the window opens it as its project, as Open Folder does.
+    UmkaHostApi::SetOpenFolderFn([](RedactorWindow *window, const std::string &path) {
+        if (window) window->open_file_que.Send({(U8 *)path.data(), path.size()});
+    });
     // storage.um keeps a plugin's files in the project folder too.
     UmkaHostApi::SetProjectRootFn([](RedactorWindow *window) -> std::string {
         if (window && window->file_tree.has_value() && window->file_tree->GetRoot()) {

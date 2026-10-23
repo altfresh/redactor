@@ -44,6 +44,17 @@ struct Lessons
   TestApp &t;
   const std::string panel_id = "umka-lessons/course";
 
+  // The panel on screen (opening a folder shows the file tree instead).
+  void Show()
+  {
+    RedactorWindow &w = t.Window();
+    w.layout.show_sidebar = true;
+    w.layout.show_sidebar_panel = true;
+    w.sidebar_view = SidebarViewKind::PLUGIN_PANEL;
+    w.plugin_panel = panel_id;
+    t.Frames(3);
+  }
+
   explicit Lessons(TestApp &app) : t(app)
   {
     bool found = false;
@@ -250,3 +261,62 @@ void test_lessons_without_a_course()
   assert(!lessons.HasButton("check"));
 }
 REGISTER_TEST(test_lessons_without_a_course);
+
+// Start the course: the course that comes with the editor is installed in the
+// user's course folder and opened as the project, and the panel shows it; a
+// second start finds it there; opening another folder reloads the panel.
+void test_lessons_start_the_bundled_course()
+{
+  namespace fs = std::filesystem;
+  fs::path base = fs::temp_directory_path() / "test_lessons_bundled";
+  fs::remove_all(base);
+  fs::create_directories(base / "bundled" / "umka" / "exercises");
+  fs::create_directories(base / "bundled" / "umka" / "solutions");
+  WriteFile(base / "bundled" / "umka" / "exercises.json",
+    R"JSON([{"id": "01_hello", "name": "Hello", "path": "exercises/01_hello.um", "solution": "solutions/01_hello.um",
+             "mode": "exact", "input": "", "expected": "Hello Umka!", "hint": "printf prints a line."}])JSON");
+  WriteFile(base / "bundled" / "umka" / "exercises" / "01_hello.um", kHelloStarter);
+  WriteFile(base / "bundled" / "umka" / "solutions" / "01_hello.um", kHelloSolved);
+  UmkaHostApi::SetCourseDirs((base / "bundled").string(), (base / "courses").string());
+
+  {
+    TestApp t({{"readme.txt", "no course here\n"}});
+    Lessons lessons(t);
+    assert(lessons.Says("Open the folder of an Umka course"));
+    assert(lessons.HasButton("start") && !lessons.HasButton("check"));
+
+    lessons.Click("start");
+    std::string installed = (base / "courses" / "umka").string();
+    assert(t.FramesUntil([&] { return GetProjectRoot(t.Window()) == installed; }));
+    assert(fs::is_regular_file(base / "courses" / "umka" / "exercises" / "01_hello.um"));
+    assert(t.Window().sidebar_view == SidebarViewKind::FILE_TREE);   // a new folder shows its files
+    lessons.Show();
+    assert(lessons.WaitFor("0 of 1 done"));
+    assert(lessons.Says("01_hello: Hello") && lessons.HasButton("check"));
+
+    // Solve it there: it is the learner's copy that is checked, and kept.
+    WriteFile(base / "courses" / "umka" / "exercises" / "01_hello.um", kHelloSolved);
+    lessons.Run("umkaLessons.check");
+    assert(lessons.WaitFor("Passed!"));
+    assert(lessons.Says("1 of 1 done"));
+
+    // Another folder: the panel follows it instead of showing the old course.
+    std::string other = (base / "other").string();
+    fs::create_directories(base / "other");
+    t.Window().open_file_que.Send({(U8 *)other.data(), other.size()});
+    assert(t.FramesUntil([&] { return GetProjectRoot(t.Window()) == other; }));
+    lessons.Show();
+    assert(lessons.WaitFor("Open the folder of an Umka course"));
+
+    // Starting again finds the course as the learner left it.
+    lessons.Run("umkaLessons.start");
+    assert(t.FramesUntil([&] { return GetProjectRoot(t.Window()) == installed; }));
+    lessons.Show();
+    assert(lessons.WaitFor("1 of 1 done"));
+    assert(TestApp::ReadFile(base / "courses" / "umka" / "exercises" / "01_hello.um") == kHelloSolved);
+  }
+
+  UmkaHostApi::SetCourseDirs("", "");
+  fs::remove_all(base);
+}
+REGISTER_TEST(test_lessons_start_the_bundled_course);

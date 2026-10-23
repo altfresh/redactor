@@ -7,6 +7,12 @@ main = "main.um"
 permissions = ["tasks", "storage", "files"]
 
 [[commands]]
+id = "umkaLessons.start"
+title = "Umka Lessons: Start the Umka Course"
+category = "Umka Lessons"
+entry = "startCommand"
+
+[[commands]]
 id = "umkaLessons.check"
 title = "Umka Lessons: Check Exercise"
 category = "Umka Lessons"

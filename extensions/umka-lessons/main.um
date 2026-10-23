@@ -34,6 +34,7 @@ const newline = 10
 
 // The course, read from exercises.json when it loads.
 var manifest: str = ""
+var loadedRoot: str = ""   // the project folder the course was read from
 var ids: []str
 var names: []str
 var paths: []str
@@ -221,6 +222,7 @@ fn select(i: int) {
 
 fn loadCourse() {
   manifest = workspace::readText(manifestPath)
+  loadedRoot = root()
   ids = make([]str, 0)
   names = make([]str, 0)
   paths = make([]str, 0)
@@ -231,7 +233,7 @@ fn loadCourse() {
   select(0)
 
   if manifest == "" {
-    message = "Open the folder of an Umka course (it has an exercises.json)."
+    message = "Open the folder of an Umka course (it has an exercises.json), or start the one that comes with the editor."
     return
   }
   if !json::isValid(manifest) || json::getLen(manifest, "") < 1 {
@@ -255,9 +257,30 @@ fn loadCourse() {
 }
 
 fn ensureLoaded() {
-  if manifest == "" && root() != "" {
+  // Another folder is open now: what was read from the old one is out of date.
+  if manifest != "" && loadedRoot != root() {
+    manifest = ""
+  }
+  if manifest == "" && (root() != "" || loadedRoot != "") {
     loadCourse()
   }
+}
+
+// Puts the course that comes with the editor in the home folder (once) and
+// opens it as the project; the panel loads it when it is open.
+fn startCourse() {
+  path := workspace::installCourse("umka")
+  if path == "" {
+    message = "Can't set up the course in your home folder."
+    return
+  }
+  if !workspace::openFolder(path) {
+    message = "Can't open " + path + "."
+    return
+  }
+  // Opening a folder shows its files: the panel is a click away again.
+  message = "Opening the course in " + path
+  commands::notifyInfo("Umka Lessons", "The course is open in " + path + ". Open the Lessons panel to begin.")
 }
 
 // ------------------------------------------------------------ checking
@@ -453,6 +476,10 @@ fn hintCommand*() {
   showHint(selected)
 }
 
+fn startCommand*() {
+  startCourse()
+}
+
 fn reloadCommand*() {
   manifest = ""
   ensureLoaded()
@@ -474,6 +501,8 @@ fn onPanelEvent*(panel: str, id: str) {
   ensureLoaded()
   if id == "reload" {
     reloadCommand()
+  } else if id == "start" {
+    startCourse()
   } else if id == "check" {
     check(selected)
   } else if id == "open" {
@@ -532,6 +561,9 @@ fn renderCourse*(panel: str) {
 
   if count() == 0 {
     addProse(box, message)
+    ui::addChild(box, ui::newGap(0.0, 6.0))
+    ui::addChild(box, ui::newButton("start", "Start the Umka course"))
+    ui::addChild(box, ui::newGap(0.0, 4.0))
     ui::addChild(box, ui::newButton("reload", "Reload"))
     panel::setRoot(box)
     return

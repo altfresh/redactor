@@ -356,6 +356,7 @@ void FlushOpenFileQueue(RedactorWindow &window)
     if (FS::IsDir(std::string(fname))) {
       Doctor::LogInfo("Root dir: %.*s\n", (int)fname.size(), fname.data());
       window.file_tree = FileTree(std::string(fname), window.app->config.editor.file_exclude);
+      window.app->ext_host.InvalidatePanels();  // a panel may show the project
       WatchFileTree(window);
       window.app->crash_recovery.Init(std::string(fname));
       window.app->session_storage.Init(std::string(fname));

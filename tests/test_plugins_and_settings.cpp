@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <set>
 #include "Ext/Extension.hpp"
 #include "Ext/WasmRunner.hpp"
 #include "Ext/UmkaRunner.hpp"
@@ -18,6 +19,7 @@ extern "C" {
 #include "Redactor/Config.hpp"
 #include "Basics/FS.hpp"
 #include "Basics/Paths.hpp"
+#include "cJSON.h"
 #include "Services/CommandRegistry.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/Editor.hpp"
@@ -368,6 +370,12 @@ fn run*() {
 }
 
 namespace {
+std::string ReadAllText(const std::filesystem::path &path)
+{
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
 std::vector<std::string> g_test_log;
 
 void TestReportStr(UmkaStackSlot *params, UmkaStackSlot */*result*/)
@@ -4572,6 +4580,137 @@ fn run*(outside: str) {
   fs::remove_all(base);
 }
 REGISTER_TEST(test_umka_workspace_read_text);
+
+// workspace::installCourse copies a course the editor bundles into the user's
+// course folder (once: what the learner has done there is never overwritten),
+// and workspace::openFolder makes a folder the project. Both are for plugins
+// with "files", and a course name can't name a path.
+void test_umka_workspace_install_course_and_open_folder()
+{
+  namespace fs = std::filesystem;
+  fs::path base = fs::temp_directory_path() / "test_install_course";
+  fs::remove_all(base);
+  fs::create_directories(base / "bundled" / "mini" / "exercises");
+  fs::create_directories(base / "bundled" / "empty");
+  std::ofstream(base / "bundled" / "mini" / "exercises.json") << "[]";
+  std::ofstream(base / "bundled" / "mini" / "exercises" / "a.um") << "fn main() {}\n";
+  std::ofstream(base / "bundled" / "stray.txt") << "not a course";
+
+  UmkaHostApi::SetCourseDirs((base / "bundled").string(), (base / "installed").string());
+  std::string opened_path;
+  RedactorWindow *opened_in = nullptr;
+  RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);
+  UmkaHostApi::SetOpenFolderFn([&](RedactorWindow *window, const std::string &path) {
+    opened_in = window;
+    opened_path = path;
+  });
+  UmkaHostApi::SetActiveWindow(fake_win, {}, {}, {}, {});
+
+  std::string script = R"UM(
+import (
+  "workspace.um"
+  "report.um"
+)
+
+fn run*(dir: str) {
+  report::reportStr(workspace::installCourse("mini"))
+  report::reportStr(workspace::installCourse("mini"))      // again: as it is now
+  report::reportStr(workspace::installCourse("nope"))      // no such course
+  report::reportStr(workspace::installCourse("stray.txt")) // not a folder
+  report::reportStr(workspace::installCourse(""))
+  report::reportStr(workspace::installCourse("../mini"))
+  report::reportStr(workspace::installCourse("mini/exercises"))
+  report::reportStr(workspace::installCourse("mini "))
+  report::reportBool(workspace::openFolder(dir))
+  report::reportBool(workspace::openFolder(dir + "/does-not-exist"))
+  report::reportBool(workspace::openFolder(""))
+  report::reportBool(workspace::openFolder(dir + "/bundled/stray.txt"))   // a file, not a folder
+}
+)UM";
+
+  auto run_with = [&](std::vector<std::string> permissions) {
+    auto runner = RefCnt<UmkaRunner>::Make();
+    runner->plugin_name = "courses";
+    runner->permissions = permissions;
+    UmkaHostApi::SetActiveRunner(runner);
+    assert(runner->Init("main.um", script));
+    assert(UmkaHostApi::RegisterWorkspaceModule(*runner));
+    assert(RegisterTestReportModule(*runner));
+    assert(runner->Compile());
+    g_test_log.clear();
+    assert(runner->CallEntryWithArgs("run", {UmkaArg::Str(base.string())}));
+    return g_test_log;
+  };
+
+  // Without the permission: nothing is copied or opened.
+  std::vector<std::string> denied = run_with({});
+  assert(denied.size() == 12);
+  for (int i = 0; i < 8; i++) assert(denied[i].empty());
+  for (int i = 8; i < 12; i++) assert(denied[i] == "false");
+  assert(!fs::exists(base / "installed") && opened_path.empty());
+
+  std::string installed = (base / "installed" / "mini").string();
+  std::vector<std::string> allowed = run_with({"files"});
+  assert(allowed.size() == 12);
+  assert(allowed[0] == installed && allowed[1] == installed);
+  for (int i = 2; i < 8; i++) assert(allowed[i].empty());
+  assert(ReadAllText(base / "installed" / "mini" / "exercises.json") == "[]");
+  assert(fs::is_regular_file(base / "installed" / "mini" / "exercises" / "a.um"));
+  assert(allowed[8] == "true" && allowed[9] == "false" && allowed[10] == "false" && allowed[11] == "false");
+  assert(opened_in == fake_win && opened_path == base.string());
+
+  // The learner's work in the installed copy survives another install.
+  std::ofstream(base / "installed" / "mini" / "exercises" / "a.um") << "fn main() { /* mine */ }\n";
+  run_with({"files"});
+  assert(ReadAllText(base / "installed" / "mini" / "exercises" / "a.um").find("mine") != std::string::npos);
+
+  UmkaHostApi::SetCourseDirs("", "");
+  UmkaHostApi::SetOpenFolderFn(nullptr);
+  UmkaHostApi::SetActiveRunner({});
+  UmkaHostApi::SetActiveWindow(nullptr, {}, {}, {}, {});
+  fs::remove_all(base);
+}
+REGISTER_TEST(test_umka_workspace_install_course_and_open_folder);
+
+// The course that ships with the editor is complete: every exercise has its
+// starter (still marked not done) and its solution, a unique id, and something
+// to check the output against.
+void test_bundled_course_is_complete()
+{
+  namespace fs = std::filesystem;
+  fs::path course = Paths::Resource("courses/umka");
+  if (!fs::is_regular_file(course / "exercises.json")) return;  // not run from the source tree
+
+  std::string manifest = ReadAllText(course / "exercises.json");
+  cJSON *root = cJSON_ParseWithOpts(manifest.c_str(), nullptr, 1);
+  assert(root && cJSON_IsArray(root) && cJSON_GetArraySize(root) > 0);
+  std::set<std::string> ids;
+  cJSON *entry = nullptr;
+  cJSON_ArrayForEach(entry, root) {
+    auto text = [&](const char *key) -> std::string {
+      cJSON *item = cJSON_GetObjectItemCaseSensitive(entry, key);
+      return cJSON_IsString(item) && item->valuestring ? item->valuestring : "";
+    };
+    std::string id = text("id");
+    assert(!id.empty() && ids.insert(id).second);
+    assert(!text("name").empty() && !text("hint").empty());
+    for (const char *key : {"path", "solution"}) {
+      assert(fs::is_regular_file(course / text(key)));
+    }
+    assert(ReadAllText(course / text("path")).find("// I AM NOT DONE") != std::string::npos);
+    assert(ReadAllText(course / text("solution")).find("// I AM NOT DONE") == std::string::npos);
+    std::string mode = text("mode");
+    if (mode == "regex") {
+      cJSON *patterns = cJSON_GetObjectItemCaseSensitive(entry, "patterns");
+      assert(cJSON_IsArray(patterns) && cJSON_GetArraySize(patterns) > 0);
+    } else {
+      assert(mode == "exact" && cJSON_GetObjectItemCaseSensitive(entry, "expected"));
+    }
+  }
+  cJSON_Delete(root);
+  assert(ids.size() >= 49);
+}
+REGISTER_TEST(test_bundled_course_is_complete);
 
 // json.um reads a JSON text by path; regex.um tests a pattern (JavaScript's
 // syntax, as in the find bar). Both are for plugins that read data: a lesson
