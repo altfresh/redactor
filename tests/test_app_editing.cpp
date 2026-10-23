@@ -420,6 +420,112 @@ void test_app_editing_editorconfig_applies()
 }
 REGISTER_TEST(test_app_editing_editorconfig_applies);
 
+// Ctrl+] and Ctrl+[ indent and outdent whole lines, wherever the cursor is in
+// them, over the cursor's line or the selected ones (#463).
+void test_app_editing_indent_and_outdent_shortcuts()
+{
+  TestApp t({{"notes.txt", "a\n\nb\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  std::string unit = ed->doc_info.indent_style == DocIndentStyle::SPACES ? std::string(ed->doc_info.indent_size, ' ') : "\t";
+
+  _At(ed, 0, 1);
+  t.Key(SDLK_RIGHTBRACKET, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, unit + "a\n\nb\n"));
+  assert(_CursorAt(ed, 0, 1 + (int)unit.size()));       // stays on the same character
+  t.Key(SDLK_RIGHTBRACKET, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, unit + unit + "a\n\nb\n"));
+  t.Key(SDLK_LEFTBRACKET, SDL_KMOD_CTRL);
+  t.Key(SDLK_LEFTBRACKET, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, "a\n\nb\n"));
+  assert(_CursorAt(ed, 0, 1));
+  t.Key(SDLK_LEFTBRACKET, SDL_KMOD_CTRL);  // nothing left to take off
+  assert(_TextIs(ed, "a\n\nb\n"));
+
+  // A selection: every line it touches, the empty ones left empty; one undo.
+  _Select(ed, 0, 0, 2, 1);
+  t.Key(SDLK_RIGHTBRACKET, SDL_KMOD_CTRL);
+  assert(_TextIs(ed, unit + "a\n\n" + unit + "b\n"));
+  assert(t.Command("editor.action.undo"));
+  assert(_TextIs(ed, "a\n\nb\n"));
+}
+REGISTER_TEST(test_app_editing_indent_and_outdent_shortcuts);
+
+// Ctrl+Shift+\ goes to the bracket matching the one at the cursor, ending
+// just outside the pair; with no bracket there it does nothing (#466).
+void test_app_editing_jump_to_matching_bracket()
+{
+  TestApp t({{"notes.txt", "f(a(b)c)\n{\n  x\n}\nplain\n"}}, "notes.txt");
+  Editor *ed = _Open(t);
+  const SDL_Keymod jump = SDL_KMOD_CTRL | SDL_KMOD_SHIFT;
+
+  _At(ed, 0, 1);                                  // on the outer (
+  t.Key(SDLK_BACKSLASH, jump);
+  assert(_CursorAt(ed, 0, 8));                    // after the outer )
+  t.Key(SDLK_BACKSLASH, jump);
+  assert(_CursorAt(ed, 0, 1));                    // back, before the (
+  _At(ed, 0, 3);                                  // the inner pair
+  t.Key(SDLK_BACKSLASH, jump);
+  assert(_CursorAt(ed, 0, 6));
+  _At(ed, 0, 2);                                  // just after a ( counts as on it
+  t.Key(SDLK_BACKSLASH, jump);
+  assert(_CursorAt(ed, 0, 8));
+
+  _At(ed, 1, 0);                                  // across lines
+  t.Key(SDLK_BACKSLASH, jump);
+  assert(_CursorAt(ed, 3, 1));
+
+  _At(ed, 4, 2);                                  // no bracket here
+  t.Key(SDLK_BACKSLASH, jump);
+  assert(_CursorAt(ed, 4, 2));
+  assert(ed->cursor_a.line == ed->cursor_b.line && ed->cursor_a.column == ed->cursor_b.column);
+}
+REGISTER_TEST(test_app_editing_jump_to_matching_bracket);
+
+// Folding from the keyboard: fold the innermost block at the cursor (then the
+// one around it), unfold it again, fold or unfold everything; the cursor is
+// never left inside a folded block (#467).
+void test_app_editing_fold_shortcuts()
+{
+  TestApp t({{"main.cpp", "void f() {\n  if (x) {\n    y();\n  }\n  z();\n}\n"}}, "main.cpp");
+  Editor *ed = _Open(t, "main.cpp");
+  assert(t.FramesUntil([&] { return ed->fold_ranges.size() >= 2; }));
+  const SDL_Keymod ctrl_shift = SDL_KMOD_CTRL | SDL_KMOD_SHIFT;
+
+  _At(ed, 2, 4);                                   // inside the inner block
+  t.Key(SDLK_LEFTBRACKET, ctrl_shift);
+  assert(ed->folded_lines == std::set<I32>({1}));
+  assert(ed->cursor_a.line == 1 && ed->cursor_b.line == 1);  // out of the folded lines
+  t.Key(SDLK_LEFTBRACKET, ctrl_shift);             // the inner one is folded: the next one out
+  assert(ed->folded_lines == std::set<I32>({0, 1}));
+  assert(ed->cursor_a.line == 0);
+
+  t.Key(SDLK_RIGHTBRACKET, ctrl_shift);            // unfolds the one at the cursor
+  assert(ed->folded_lines == std::set<I32>({1}));
+  _At(ed, 1, 0);
+  t.Key(SDLK_RIGHTBRACKET, ctrl_shift);
+  assert(ed->folded_lines.empty());
+  t.Key(SDLK_RIGHTBRACKET, ctrl_shift);            // nothing folded: nothing happens
+  assert(ed->folded_lines.empty());
+
+  // All of them: Ctrl+K Ctrl+0 and Ctrl+K Ctrl+J.
+  _At(ed, 4, 2);
+  t.Key(SDLK_K, SDL_KMOD_CTRL);
+  t.Key(SDLK_0, SDL_KMOD_CTRL);
+  assert(ed->folded_lines == std::set<I32>({0, 1}));
+  assert(ed->cursor_a.line == 0);
+  t.Key(SDLK_K, SDL_KMOD_CTRL);
+  t.Key(SDLK_J, SDL_KMOD_CTRL);
+  assert(ed->folded_lines.empty());
+
+  // A line outside any block: nothing to fold.
+  ed->ReplaceLines(0, (I32)ed->buffer.lines.size(), "int x;\nint y;\n");
+  assert(t.FramesUntil([&] { return ed->fold_ranges.empty(); }));
+  _At(ed, 0, 0);
+  t.Key(SDLK_LEFTBRACKET, ctrl_shift);
+  assert(ed->folded_lines.empty());
+}
+REGISTER_TEST(test_app_editing_fold_shortcuts);
+
 // Tab over lines indents them (it used to replace them with the indentation);
 // Shift+Tab takes it back off; one undo each.
 void test_app_editing_tab_indents_selection()

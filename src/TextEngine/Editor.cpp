@@ -2733,6 +2733,102 @@ void Editor::InsertLine(bool below)
   _EdFocusCursor(*this);
 }
 
+void Editor::IndentLines()
+{
+  if (this->is_diff || this->read_only) return;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  bool had_selection = !buffer.CursorsEqual(cursor_a, cursor_b);
+  auto [first, last] = _EdSelectedLines(*this);
+  std::string unit = _EdIndentUnit(*this);
+  std::vector<std::string> lines;
+  bool changed = false;
+  for (I32 l = first; l <= last; l++) {
+    const std::string &line = buffer.lines[l].data;
+    changed |= !line.empty();
+    lines.push_back(line.empty() ? line : unit + line);  // empty lines stay empty
+  }
+  if (!changed) return;
+
+  BufferCurs cursor = cursor_a;
+  bool cursor_line_has_text = !buffer.lines[cursor.line].data.empty();
+  _EdReplaceSelectedLines(*this, first, last, lines);  // selects the lines whole
+  if (!had_selection) {
+    if (cursor_line_has_text) cursor.column += (I32)unit.size();
+    cursor_a = cursor_b = cursor;
+  }
+}
+
+void Editor::OutdentLines()
+{
+  if (this->is_diff || this->read_only) return;
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  _EdUntab(*this);
+}
+
+bool Editor::GoToMatchingBracket()
+{
+  auto [at, match] = _EdFindMatchingBracket(buffer, cursor_a);
+  if (!at || !match) return false;
+  char found = buffer.lines[match->line].data[match->column];
+  bool closing = found == ')' || found == ']' || found == '}';
+  if (!extra_cursors.empty()) CollapseToSingleCursor();
+  cursor_a = cursor_b = {match->line, match->column + (closing ? 1 : 0)};
+  _EdFocusCursor(*this);
+  return true;
+}
+
+// Moves the cursor (and the selection's other end) off the lines a fold hides.
+static void _EdKeepCursorOutOfFolds(Editor &editor)
+{
+  for (BufferCurs *cursor : {&editor.cursor_a, &editor.cursor_b}) {
+    const FoldRange *outermost = nullptr;
+    for (const FoldRange &range : editor.fold_ranges) {
+      bool hides = editor.folded_lines.count(range.start_line) && cursor->line > range.start_line && cursor->line <= range.end_line;
+      if (hides && (!outermost || range.start_line < outermost->start_line)) outermost = &range;
+    }
+    if (outermost) {
+      *cursor = {outermost->start_line, std::min(cursor->column, editor.buffer.LineLength(outermost->start_line))};
+    }
+  }
+}
+
+void Editor::FoldAtCursor()
+{
+  const FoldRange *best = nullptr;
+  for (const FoldRange &range : fold_ranges) {
+    if (range.Size() <= 0 || !range.Contains(cursor_a.line) || folded_lines.count(range.start_line)) continue;
+    if (!best || range.start_line > best->start_line) best = &range;  // the innermost starts last
+  }
+  if (!best) return;
+  folded_lines.insert(best->start_line);
+  _EdKeepCursorOutOfFolds(*this);
+  _EdFocusCursor(*this);
+}
+
+void Editor::UnfoldAtCursor()
+{
+  const FoldRange *best = nullptr;
+  for (const FoldRange &range : fold_ranges) {
+    if (!range.Contains(cursor_a.line) || !folded_lines.count(range.start_line)) continue;
+    if (!best || range.start_line > best->start_line) best = &range;
+  }
+  if (best) folded_lines.erase(best->start_line);
+}
+
+void Editor::FoldAll()
+{
+  for (const FoldRange &range : fold_ranges) {
+    if (range.Size() > 0) folded_lines.insert(range.start_line);
+  }
+  _EdKeepCursorOutOfFolds(*this);
+  _EdFocusCursor(*this);
+}
+
+void Editor::UnfoldAll()
+{
+  folded_lines.clear();
+}
+
 void Editor::StartReview(std::string target_path, std::string tab_name, ExtensionAPI *ext,
                          std::string_view original, std::string_view proposed)
 {
