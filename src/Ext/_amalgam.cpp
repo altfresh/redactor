@@ -7,6 +7,7 @@
 #include "WasmRunner.cpp"
 #include "UmkaRunner.cpp"
 #include "UmkaHostApi.cpp"
+#include "UmkaDataApi.cpp"
 #include "GithubHost.cpp"
 #include "GitHost.cpp"
 #include "SqlExtension.cpp"

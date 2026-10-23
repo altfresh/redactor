@@ -2561,6 +2561,8 @@ bool RegisterAllHostModules(UmkaRunner &runner)
          RegisterStorageModule(runner) &&
          RegisterConfigModule(runner) &&
          RegisterTasksModule(runner) &&
+         RegisterJsonModule(runner) &&
+         RegisterRegexModule(runner) &&
          RegisterPanelModule(runner) &&
          RegisterWorkspaceModule(runner) &&
          RegisterWindowModule(runner) &&

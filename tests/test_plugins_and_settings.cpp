@@ -4450,6 +4450,87 @@ void test_find_bundled_tool()
 }
 REGISTER_TEST(test_find_bundled_tool);
 
+// json.um reads a JSON text by path; regex.um tests a pattern (JavaScript's
+// syntax, as in the find bar). Both are for plugins that read data: a lesson
+// reads its course's manifest and checks a program's output.
+void test_umka_json_and_regex_modules()
+{
+  auto runner = RefCnt<UmkaRunner>::Make();
+  runner->plugin_name = "data_plugin";
+  UmkaHostApi::SetActiveRunner(runner);
+
+  std::string script = R"UM(
+import (
+  "json.um"
+  "regex.um"
+  "report.um"
+)
+
+fn run*() {
+  doc := `[{"id":"a","n":3,"ok":true,"tags":["x","y"],"nest":{"k":"v","list":[{"z":1.5}]}},{"id":"b\n\"q\"","n":-7,"ok":false,"tags":[]}]`
+
+  report::reportBool(json::isValid(doc))
+  report::reportBool(json::isValid("[1,"))
+  report::reportBool(json::isValid(""))
+
+  report::reportInt(json::getLen(doc, ""))
+  report::reportStr(json::getStr(doc, "[0].id"))
+  report::reportStr(json::getStr(doc, "[1].id"))
+  report::reportInt(json::getInt(doc, "[0].n", 99))
+  report::reportInt(json::getInt(doc, "[1].n", 99))
+  report::reportInt(json::getInt(doc, "[1].missing", 99))
+  report::reportBool(json::getBool(doc, "[0].ok", false))
+  report::reportBool(json::getBool(doc, "[1].ok", true))
+  report::reportInt(json::getLen(doc, "[0].tags"))
+  report::reportInt(json::getLen(doc, "[1].tags"))
+  report::reportStr(json::getStr(doc, "[0].tags[1]"))
+  report::reportStr(json::getStr(doc, "[0].nest.k"))
+  report::reportReal(json::getReal(doc, "[0].nest.list[0].z", 0.0))
+  report::reportBool(json::has(doc, "[0].nest"))
+  report::reportBool(json::has(doc, "[0].nope"))
+  report::reportBool(json::has(doc, "[5]"))
+  report::reportInt(json::getLen(doc, "[0].id"))          // not a container
+  report::reportInt(json::getLen(doc, "[0].nope"))        // missing
+  report::reportStr(json::getStr(doc, "[0].n"))           // a number as text
+  report::reportStr(json::getStr(doc, "[0].tags"))        // a container: nothing
+  report::reportStr(json::getStr("not json", "x"))
+
+  report::reportBool(regex::test("Word counts \\(9 unique", "Word counts (9 unique words)", false))
+  report::reportBool(regex::test("to\\s*:\\s*4", "to : 4\nbe: 3", false))
+  report::reportBool(regex::test("TO", "to be", false))
+  report::reportBool(regex::test("TO", "to be", true))
+  report::reportBool(regex::test("^be", "to\nbe", false))
+  report::reportBool(regex::test("zzz", "to be", false))
+  report::reportBool(regex::test("(", "to be", false))     // an invalid pattern matches nothing
+  report::reportBool(regex::isValid("a(b|c)+"))
+  report::reportBool(regex::isValid("("))
+}
+)UM";
+  assert(runner->Init("main.um", script));
+  assert(UmkaHostApi::RegisterJsonModule(*runner));
+  assert(UmkaHostApi::RegisterRegexModule(*runner));
+  assert(RegisterTestReportModule(*runner));
+  assert(runner->Compile());
+
+  g_test_log.clear();
+  assert(runner->CallEntry("run"));
+  std::vector<std::string> expected = {
+    "true", "false", "false",                      // valid
+    "2", "a", "b\n\"q\"", "3", "-7", "99",        // ids, numbers, fallback
+    "true", "false",                               // bools
+    "2", "0", "y", "v", std::to_string(1.5),       // lengths, nested
+    "true", "false", "false",                      // has
+    "-1", "-1", "3", "", "",                       // non-container, missing, number text
+    "true", "true", "false", "true", "true", "false", "false", "true", "false",
+  };
+  for (size_t i = 0; i < expected.size() && i < g_test_log.size(); i++) {
+    if (g_test_log[i] != expected[i]) printf("result %zu: [%s], expected [%s]\n", i, g_test_log[i].c_str(), expected[i].c_str());
+  }
+  assert(g_test_log == expected);
+  UmkaHostApi::SetActiveRunner({});
+}
+REGISTER_TEST(test_umka_json_and_regex_modules);
+
 void test_lua_tasks_module()
 {
   RedactorWindow *fake_win = reinterpret_cast<RedactorWindow *>(0x1);

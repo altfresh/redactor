@@ -97,6 +97,19 @@ RefCnt<LuaRunner> GetLuaRunner(const std::string &plugin_name);
 //   fn onTaskResult*(taskId: int, exitCode: int, output: str)
 bool RegisterTasksModule(UmkaRunner &runner);
 
+// "json.um": read a JSON text by path ("a.b[2].c"). Always available; nothing is kept
+// between calls (parse once yourself and keep what you need).
+//   import "json.um"
+//   n := json::getLen(text, "items")          // -1 if not an array or object
+//   name := json::getStr(text, "items[0].name")
+bool RegisterJsonModule(UmkaRunner &runner);
+
+// "regex.um": test a pattern (JavaScript syntax, ^ and $ at each line's edge)
+// against a text. Always available. A pattern that doesn't compile matches nothing.
+//   import "regex.um"
+//   ok := regex::test("to\\s*:\\s*4", output, false)
+bool RegisterRegexModule(UmkaRunner &runner);
+
 // "panel.um": the body of a sidebar panel the plugin declared in its manifest.
 // The panel's `render` function calls setRoot with a widget built through
 // ui.um; a button's click comes back to the plugin's
