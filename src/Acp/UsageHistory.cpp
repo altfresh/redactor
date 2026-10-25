@@ -127,9 +127,9 @@ auto UsageHistory::ToJson() const -> std::string
 auto UsageHistory::FromJson(const std::string &text) -> UsageHistory
 {
   UsageHistory history;
-  cJSON *root = cJSON_Parse(text.c_str());
+  JsonDocument doc(cJSON_Parse(text.c_str()));
   cJSON *item;
-  cJSON_ArrayForEach(item, root) {
+  cJSON_ArrayForEach(item, doc.root) {
     UsageRecord r;
     r.session = _UsageText(item, "session");
     r.agent = _UsageText(item, "agent");
@@ -144,7 +144,6 @@ auto UsageHistory::FromJson(const std::string &text) -> UsageHistory
     if (!r.currency.empty() && cJSON_IsNumber(cost)) r.cost = cost->valuedouble;
     history.Add(r);
   }
-  cJSON_Delete(root);
   return history;
 }
 

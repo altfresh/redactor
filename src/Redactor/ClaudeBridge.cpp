@@ -91,33 +91,32 @@ bool ClaudeBridge::Start(const std::string &ws_dir, int explicit_port) {
     if (!ec) {
       lockfile_path = dir + "/" + std::to_string(port) + ".lock";
 
-      cJSON *root = cJSON_CreateObject();
-      cJSON_AddNumberToObject(root, "port", port);
+      JsonDocument root(cJSON_CreateObject());
+      cJSON_AddNumberToObject(root.root, "port", port);
       cJSON *folders = cJSON_CreateArray();
       cJSON_AddItemToArray(folders, cJSON_CreateString(this->workspace_dir.c_str()));
-      cJSON_AddItemToObject(root, "workspaceFolders", folders);
-      cJSON_AddStringToObject(root, "ideName", "Redactor");
-      cJSON_AddStringToObject(root, "transport", "ws");
-      cJSON_AddNumberToObject(root, "pid", (double)
+      cJSON_AddItemToObject(root.root, "workspaceFolders", folders);
+      cJSON_AddStringToObject(root.root, "ideName", "Redactor");
+      cJSON_AddStringToObject(root.root, "transport", "ws");
+      cJSON_AddNumberToObject(root.root, "pid", (double)
 #ifdef _WIN32
         _getpid()
 #else
         getpid()
 #endif
       );
-      cJSON_AddBoolToObject(root, "runningInWindows",
+      cJSON_AddBoolToObject(root.root, "runningInWindows",
 #ifdef _WIN32
         true
 #else
         false
 #endif
       );
-      cJSON_AddStringToObject(root, "authToken", this->token.c_str());
+      cJSON_AddStringToObject(root.root, "authToken", this->token.c_str());
 
-      if (auto s = JsonPrint(root)) {
+      if (auto s = JsonPrint(root.root)) {
         FS::WriteRawFile(lockfile_path, {(U8*)s->data(), s->size()});
       }
-      cJSON_Delete(root);
     }
   }
 
@@ -247,46 +246,43 @@ static cJSON *_CbToolResult(const std::vector<std::string> &texts) {
 }
 
 static std::string _CbDeferredResponse(const std::string &id_json, const std::vector<std::string> &texts) {
-  cJSON *resp = cJSON_CreateObject();
-  cJSON_AddStringToObject(resp, "jsonrpc", "2.0");
+  JsonDocument resp(cJSON_CreateObject());
+  cJSON_AddStringToObject(resp.root, "jsonrpc", "2.0");
   cJSON *id = cJSON_Parse(id_json.c_str());
-  cJSON_AddItemToObject(resp, "id", id ? id : cJSON_CreateNull());
-  cJSON_AddItemToObject(resp, "result", _CbToolResult(texts));
-  std::string out = JsonPrint(resp).value_or("{}");
-  cJSON_Delete(resp);
-  return out;
+  cJSON_AddItemToObject(resp.root, "id", id ? id : cJSON_CreateNull());
+  cJSON_AddItemToObject(resp.root, "result", _CbToolResult(texts));
+  return JsonPrint(resp.root).value_or("{}");
 }
 
 std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
                                         std::function<void(const std::string &)> send_later) {
-  cJSON *req = cJSON_Parse(raw_json.c_str());
-  if (!req) {
+  JsonDocument req(cJSON_Parse(raw_json.c_str()));
+  if (!req.root) {
     return "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}";
   }
 
-  cJSON *id_item = cJSON_GetObjectItem(req, "id");
-  cJSON *method_item = cJSON_GetObjectItem(req, "method");
-  cJSON *params_item = cJSON_GetObjectItem(req, "params");
+  cJSON *id_item = cJSON_GetObjectItem(req.root, "id");
+  cJSON *method_item = cJSON_GetObjectItem(req.root, "method");
+  cJSON *params_item = cJSON_GetObjectItem(req.root, "params");
 
   std::string method = (method_item && cJSON_IsString(method_item)) ? method_item->valuestring : "";
 
   // JSON-RPC 2.0: a request with no "id" member is a notification and must
   // never receive a response, regardless of method or outcome.
   if (!id_item) {
-    cJSON_Delete(req);
     return "";
   }
 
   bool deferred = false;
-  cJSON *resp = cJSON_CreateObject();
-  cJSON_AddStringToObject(resp, "jsonrpc", "2.0");
+  JsonDocument resp(cJSON_CreateObject());
+  cJSON_AddStringToObject(resp.root, "jsonrpc", "2.0");
 
   if (cJSON_IsNumber(id_item)) {
-    cJSON_AddNumberToObject(resp, "id", id_item->valuedouble);
+    cJSON_AddNumberToObject(resp.root, "id", id_item->valuedouble);
   } else if (cJSON_IsString(id_item)) {
-    cJSON_AddStringToObject(resp, "id", id_item->valuestring);
+    cJSON_AddStringToObject(resp.root, "id", id_item->valuestring);
   } else {
-    cJSON_AddNullToObject(resp, "id");
+    cJSON_AddNullToObject(resp.root, "id");
   }
 
   if (method == "initialize") {
@@ -302,9 +298,9 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
     cJSON_AddStringToObject(server_info, "version", "1.0.0");
     cJSON_AddItemToObject(result, "serverInfo", server_info);
 
-    cJSON_AddItemToObject(resp, "result", result);
+    cJSON_AddItemToObject(resp.root, "result", result);
   } else if (method == "ping") {
-    cJSON_AddItemToObject(resp, "result", cJSON_CreateObject());
+    cJSON_AddItemToObject(resp.root, "result", cJSON_CreateObject());
   } else if (method == "tools/list") {
     cJSON *result = cJSON_CreateObject();
     cJSON *tools_arr = cJSON_CreateArray();
@@ -514,7 +510,7 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
     }
 
     cJSON_AddItemToObject(result, "tools", tools_arr);
-    cJSON_AddItemToObject(resp, "result", result);
+    cJSON_AddItemToObject(resp.root, "result", result);
   } else if (method == "tools/call") {
     cJSON *name_item = cJSON_GetObjectItem(params_item, "name");
     cJSON *args_item = cJSON_GetObjectItem(params_item, "arguments");
@@ -664,28 +660,23 @@ std::string ClaudeBridge::HandleJsonRpc(const std::string &raw_json,
       cJSON *err = cJSON_CreateObject();
       cJSON_AddNumberToObject(err, "code", -32601);
       cJSON_AddStringToObject(err, "message", ("Unknown tool: " + tool_name).c_str());
-      cJSON_AddItemToObject(resp, "error", err);
+      cJSON_AddItemToObject(resp.root, "error", err);
       goto finish_response;
     }
 
-    cJSON_AddItemToObject(resp, "result", _CbToolResult({text_output}));
+    cJSON_AddItemToObject(resp.root, "result", _CbToolResult({text_output}));
   } else {
     cJSON *err = cJSON_CreateObject();
     cJSON_AddNumberToObject(err, "code", -32601);
     cJSON_AddStringToObject(err, "message", "Method not found");
-    cJSON_AddItemToObject(resp, "error", err);
+    cJSON_AddItemToObject(resp.root, "error", err);
   }
 
 finish_response:
   if (deferred) {
-    cJSON_Delete(req);
-    cJSON_Delete(resp);
     return "";
   }
-  std::string response_payload = JsonPrint(resp).value_or("{}");
-
-  cJSON_Delete(req);
-  cJSON_Delete(resp);
+  std::string response_payload = JsonPrint(resp.root).value_or("{}");
   return response_payload;
 }
 
@@ -707,15 +698,13 @@ std::string ClaudeBridge::ToolGetWorkspaceFolders() {
   if (delegates.getWorkspaceFolders) {
     return delegates.getWorkspaceFolders();
   }
-  cJSON *root = cJSON_CreateObject();
+  JsonDocument root(cJSON_CreateObject());
   cJSON *folders_arr = cJSON_CreateArray();
   std::string ws = this->workspace_dir.empty() ? "." : this->workspace_dir;
   cJSON_AddItemToArray(folders_arr, cJSON_CreateString(ws.c_str()));
-  cJSON_AddItemToObject(root, "workspaceFolders", folders_arr);
+  cJSON_AddItemToObject(root.root, "workspaceFolders", folders_arr);
 
-  std::string result = JsonPrint(root).value_or("{}");
-  cJSON_Delete(root);
-  return result;
+  return JsonPrint(root.root).value_or("{}");
 }
 
 std::string ClaudeBridge::ToolGetDiagnostics(const std::string &uri_filter) {
@@ -732,12 +721,10 @@ std::string ClaudeBridge::ToolOpenFile(const std::string &path, int line, int co
   if (path.empty()) {
     return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
   }
-  cJSON *r = cJSON_CreateObject();
-  cJSON_AddBoolToObject(r, "success", true);
-  cJSON_AddStringToObject(r, "path", path.c_str());
-  std::string result = JsonPrint(r).value_or("{}");
-  cJSON_Delete(r);
-  return result;
+  JsonDocument r(cJSON_CreateObject());
+  cJSON_AddBoolToObject(r.root, "success", true);
+  cJSON_AddStringToObject(r.root, "path", path.c_str());
+  return JsonPrint(r.root).value_or("{}");
 }
 
 std::string ClaudeBridge::ToolSaveDocument(const std::string &path) {
@@ -747,12 +734,10 @@ std::string ClaudeBridge::ToolSaveDocument(const std::string &path) {
   if (path.empty()) {
     return "{\"success\":false,\"error\":\"File path cannot be empty\"}";
   }
-  cJSON *r = cJSON_CreateObject();
-  cJSON_AddBoolToObject(r, "success", true);
-  cJSON_AddStringToObject(r, "path", path.c_str());
-  std::string result = JsonPrint(r).value_or("{}");
-  cJSON_Delete(r);
-  return result;
+  JsonDocument r(cJSON_CreateObject());
+  cJSON_AddBoolToObject(r.root, "success", true);
+  cJSON_AddStringToObject(r.root, "path", path.c_str());
+  return JsonPrint(r.root).value_or("{}");
 }
 
 std::string ClaudeBridge::ToolCloseTab(const std::string &tab_name) {
@@ -813,15 +798,14 @@ void ClaudeBridge::SendNotification(const std::string &method, cJSON *params) {
   }
 
   if (client) {
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "jsonrpc", "2.0");
-    cJSON_AddStringToObject(root, "method", method.c_str());
-    cJSON_AddItemToObject(root, "params", params ? params : cJSON_CreateObject());
+    JsonDocument root(cJSON_CreateObject());
+    cJSON_AddStringToObject(root.root, "jsonrpc", "2.0");
+    cJSON_AddStringToObject(root.root, "method", method.c_str());
+    cJSON_AddItemToObject(root.root, "params", params ? params : cJSON_CreateObject());
 
-    if (auto json = JsonPrint(root)) {
+    if (auto json = JsonPrint(root.root)) {
       client->sendText(*json);
     }
-    cJSON_Delete(root);
     return;
   }
 #endif

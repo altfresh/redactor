@@ -695,20 +695,20 @@ auto TableView::FitColumn(Editor &editor, ResourcePack &res, I32 col) -> void
 
 auto TableView::SettingsJson() const -> std::string
 {
-  cJSON *root = cJSON_CreateObject();
+  JsonDocument doc(cJSON_CreateObject());
+  cJSON *root = doc.root;
   cJSON_AddBoolToObject(root, "header", this->header);
   cJSON *hidden_json = cJSON_AddArrayToObject(root, "hidden");
   for (I32 c : this->hidden) cJSON_AddItemToArray(hidden_json, cJSON_CreateNumber(c));
   cJSON *widths = cJSON_AddObjectToObject(root, "widths");
   for (const auto &[col, w] : this->manual_w) cJSON_AddNumberToObject(widths, std::to_string(col).c_str(), w);
-  std::string out = JsonPrint(root).value_or("{}");
-  cJSON_Delete(root);
-  return out;
+  return JsonPrint(root).value_or("{}");
 }
 
 auto TableView::LoadSettingsJson(std::string_view json) -> void
 {
-  cJSON *root = cJSON_ParseWithLength(json.data(), json.size());
+  JsonDocument doc(cJSON_ParseWithLength(json.data(), json.size()));
+  cJSON *root = doc.root;
   if (!root) return;
   if (cJSON *h = cJSON_GetObjectItem(root, "header"); cJSON_IsBool(h)) this->header = cJSON_IsTrue(h);
   this->hidden.clear();
@@ -722,7 +722,6 @@ auto TableView::LoadSettingsJson(std::string_view json) -> void
     if (cJSON_IsNumber(item) && item->string) this->manual_w.push_back({std::atoi(item->string), (F32)item->valuedouble});
   }
   std::sort(this->manual_w.begin(), this->manual_w.end());
-  cJSON_Delete(root);
   // Columns the file no longer has are ignored where it matters: IsHidden and
   // ColWidth are only asked about columns below index.ColCount().
   if ((I32)this->hidden.size() >= this->index.ColCount() && this->index.ColCount() > 0) this->hidden.clear();

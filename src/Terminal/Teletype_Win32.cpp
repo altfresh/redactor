@@ -98,6 +98,8 @@ struct TeletypeImpl
     if (!is_success) {
       Doctor::Fatal("TeletypeImpl[Win32]: Failed creating CMD process\n");
     }
+    // Only the process handle is used (exit code, terminate).
+    CloseHandle(pif.hThread);
   }
 
   auto Read(UZ n, U8 *buf) -> std::pair<bool, UZ>
@@ -151,6 +153,7 @@ struct TeletypeImpl
     if (TerminateProcess(pif.hProcess, 0) == FALSE) {
       Doctor::LogWarning("TeletypeImpl[Win32]: Failed to terminate the process.");
     }
+    CloseHandle(pif.hProcess);
     CloseHandle(in_pty);
     CloseHandle(out_pty);
     CloseHandle(in_my);

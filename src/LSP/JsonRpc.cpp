@@ -485,6 +485,11 @@ JsonRpc::JsonRpc(RefCnt<std::vector<std::string>> args, JsonRpcFraming framing, 
 
 JsonRpc::~JsonRpc()
 {
+  this->_Shutdown();
+}
+
+auto JsonRpc::_Shutdown() -> void
+{
   // The I/O thread holds its own reference to `shared` and drops it when it
   // ends, so it's freed by whichever of us lets go last.
   if (this->shared) {
@@ -502,6 +507,7 @@ JsonRpc::~JsonRpc()
   } else {
     SDL_DetachThread(this->thread);
   }
+  this->thread = nullptr;
 }
 
 auto JsonRpc::Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> UZ

@@ -368,11 +368,11 @@ auto AcpClient::HandleRequest(JsonRpcMsg &msg) -> void
     }
     // The tool call it's about may arrive only here.
     if (tool && !request.tool_call_id.empty()) {
-      cJSON *update = cJSON_Duplicate(tool, cJSON_True);
+      JsonDocument doc(cJSON_Duplicate(tool, cJSON_True));
+      cJSON *update = doc.root;
       cJSON_AddStringToObject(update, "sessionUpdate",
                               this->FindToolCall(request.tool_call_id) ? "tool_call_update" : "tool_call");
       this->HandleSessionUpdate(update);
-      cJSON_Delete(update);
     }
     // A rule the user made answers it.
     if (const AcpToolCall *call = this->FindToolCall(request.tool_call_id)) {
@@ -1231,13 +1231,12 @@ auto AcpClient::LoadPermissionRules() -> void
   if (path.empty()) return;
   auto text = FS::ReadRawFileString(path);
   if (!text) return;
-  cJSON *root = cJSON_Parse(text->c_str());
+  JsonDocument doc(cJSON_Parse(text->c_str()));
   cJSON *rule;
-  cJSON_ArrayForEach(rule, root) {
+  cJSON_ArrayForEach(rule, doc.root) {
     AcpPermissionRule loaded{_Str(rule, "kind"), _Str(rule, "command"), _Str(rule, "decision") != "reject"};
     if (!loaded.kind.empty()) this->permission_rules.push_back(std::move(loaded));
   }
-  cJSON_Delete(root);
 }
 
 auto AcpClient::SavePermissionRules() const -> void

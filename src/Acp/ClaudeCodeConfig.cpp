@@ -1,5 +1,6 @@
 #include "ClaudeCodeConfig.hpp"
 #include "Basics/FS.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include <algorithm>
 #include <filesystem>
@@ -80,7 +81,8 @@ static void _ScanHooks(const std::string &path, const char *source, std::vector<
 {
   auto text = FS::ReadRawFileString(path);
   if (!text) return;
-  cJSON *root = cJSON_Parse(text->c_str());
+  JsonDocument doc(cJSON_Parse(text->c_str()));
+  cJSON *root = doc.root;
   cJSON *hooks = root ? cJSON_GetObjectItemCaseSensitive(root, "hooks") : nullptr;
   cJSON *event;
   cJSON_ArrayForEach(event, hooks) {
@@ -107,7 +109,6 @@ static void _ScanHooks(const std::string &path, const char *source, std::vector<
       }
     }
   }
-  cJSON_Delete(root);
 }
 
 static void _ScanMcpServers(const std::string &path, const char *source,
@@ -116,7 +117,8 @@ static void _ScanMcpServers(const std::string &path, const char *source,
 {
   auto text = FS::ReadRawFileString(path);
   if (!text) return;
-  cJSON *root = cJSON_Parse(text->c_str());
+  JsonDocument doc(cJSON_Parse(text->c_str()));
+  cJSON *root = doc.root;
   if (!root) return;
   cJSON *servers = cJSON_GetObjectItemCaseSensitive(root, "mcpServers");
   if (!servers) {
@@ -171,7 +173,6 @@ static void _ScanMcpServers(const std::string &path, const char *source,
       out.push_back({ClaudeConfigEntry::Kind::MCP, name + _DOT + what, source, path, line});
     }
   }
-  cJSON_Delete(root);
 }
 
 static std::string _Row(const ClaudeFrontmatter &fm, const std::string &fallback_name)
@@ -220,7 +221,8 @@ auto ReadClaudeAccount(const std::string &home) -> ClaudeAccount
   if (!home.empty()) {
     std::string c_path = home + "/.claude.json";
     if (auto text = FS::ReadRawFileString(c_path)) {
-      cJSON *root = cJSON_Parse(text->c_str());
+      JsonDocument doc(cJSON_Parse(text->c_str()));
+      cJSON *root = doc.root;
       if (root) {
         cJSON *oa = cJSON_GetObjectItemCaseSensitive(root, "oauthAccount");
         if (oa && cJSON_IsObject(oa)) {
@@ -237,13 +239,13 @@ auto ReadClaudeAccount(const std::string &home) -> ClaudeAccount
             acc.line = _LineOfKey(*text, "oauthAccount");
           }
         }
-        cJSON_Delete(root);
       }
     }
 
     std::string cred_path = home + "/.claude/.credentials.json";
     if (auto text = FS::ReadRawFileString(cred_path)) {
-      cJSON *root = cJSON_Parse(text->c_str());
+      JsonDocument doc(cJSON_Parse(text->c_str()));
+      cJSON *root = doc.root;
       if (root) {
         cJSON *co = cJSON_GetObjectItemCaseSensitive(root, "claudeAiOauth");
         if (co && cJSON_IsObject(co)) {
@@ -261,14 +263,14 @@ auto ReadClaudeAccount(const std::string &home) -> ClaudeAccount
             }
           }
         }
-        cJSON_Delete(root);
       }
     }
 
     if (!acc.logged_in) {
       std::string s_path = home + "/.claude/settings.json";
       if (auto text = FS::ReadRawFileString(s_path)) {
-        cJSON *root = cJSON_Parse(text->c_str());
+        JsonDocument doc(cJSON_Parse(text->c_str()));
+        cJSON *root = doc.root;
         if (root) {
           cJSON *key = cJSON_GetObjectItemCaseSensitive(root, "apiKey");
           if (cJSON_IsString(key) && key->valuestring && key->valuestring[0]) {
@@ -279,7 +281,6 @@ auto ReadClaudeAccount(const std::string &home) -> ClaudeAccount
             acc.path = s_path;
             acc.line = _LineOfKey(*text, "apiKey");
           }
-          cJSON_Delete(root);
         }
       }
     }
@@ -347,13 +348,13 @@ auto ScanClaudeConfig(const std::string &home, const std::string &cwd) -> std::v
   std::vector<std::string> needs_auth;
   if (!home.empty()) {
     if (auto text = FS::ReadRawFileString(home + "/.claude/mcp-needs-auth-cache.json")) {
-      cJSON *root = cJSON_Parse(text->c_str());
+      JsonDocument doc(cJSON_Parse(text->c_str()));
+      cJSON *root = doc.root;
       if (root) {
         cJSON *item;
         cJSON_ArrayForEach(item, root) {
           if (item->string) needs_auth.push_back(item->string);
         }
-        cJSON_Delete(root);
       }
     }
   }

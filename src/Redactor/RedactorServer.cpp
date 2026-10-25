@@ -57,8 +57,8 @@ static cJSON *MakeError(int code, const std::string &message)
 
 static I64 FileTimeToEpochMillis(fs::file_time_type ft)
 {
-#if defined(__ANDROID__) && __ANDROID_API__ < 34
-  // NDK 26's libc++ has no std::chrono::clock_cast. Estimate the offset
+#if (defined(__ANDROID__) && __ANDROID_API__ < 34) || defined(__APPLE__)
+  // NDK 26's and Apple's libc++ have no std::chrono::clock_cast. Estimate the offset
   // between the file clock and the system clock, and apply it.
   auto offset = fs::file_time_type::clock::now().time_since_epoch() - std::chrono::system_clock::now().time_since_epoch();
   auto since_epoch = ft.time_since_epoch() - offset;
@@ -120,11 +120,6 @@ static int GetIntParam(cJSON *params, const char *key, int def)
   cJSON *item = cJSON_GetObjectItem(params, key);
   if (item && cJSON_IsNumber(item)) return (int)item->valuedouble;
   return def;
-}
-
-LspAnswer::~LspAnswer()
-{
-  if (this->result) cJSON_Delete(this->result);
 }
 
 // ---- lsp.complete/hover/definition/rename: send functions for
@@ -282,7 +277,8 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
     if (!ec) {
       lockfile_path = dir + "/" + std::to_string(port) + ".lock";
 
-      cJSON *root = cJSON_CreateObject();
+      JsonDocument root_doc(cJSON_CreateObject());
+      cJSON *root = root_doc.root;
       cJSON_AddNumberToObject(root, "port", port);
       cJSON_AddStringToObject(root, "workspaceDir", this->workspace_dir.c_str());
       cJSON_AddStringToObject(root, "transport", "ws");
@@ -298,7 +294,6 @@ bool RedactorServer::Start(const std::string &ws_dir, int explicit_port)
       if (auto s = JsonPrint(root)) {
         FS::Local::WriteRawFile(lockfile_path, {(U8*)s->data(), s->size()});
       }
-      cJSON_Delete(root);
     }
   }
 
@@ -734,7 +729,8 @@ void RedactorServer::RelayFlush(LspSession &session)
 
 bool RedactorServer::RelayTap(std::string_view body)
 {
-  cJSON *json = cJSON_ParseWithLength(body.data(), body.size());
+  JsonDocument json_doc(cJSON_ParseWithLength(body.data(), body.size()));
+  cJSON *json = json_doc.root;
   if (!json) return false;
   cJSON *id = cJSON_GetObjectItemCaseSensitive(json, "id");
   bool consumed = false;
@@ -750,7 +746,6 @@ bool RedactorServer::RelayTap(std::string_view body)
       consumed = true;
     }
   }
-  cJSON_Delete(json);
   return consumed;
 }
 
@@ -760,13 +755,13 @@ cJSON *RedactorServer::LspSend(cJSON *params, cJSON *&error_out)
   std::string message = GetStringParam(params, "message");
   if (session_id.empty() || message.empty()) { error_out = MakeError(-32602, "Requires 'sessionId' and 'message'"); return nullptr; }
 
-  cJSON *json = cJSON_Parse(message.c_str());
+  JsonDocument json_doc(cJSON_Parse(message.c_str()));
+  cJSON *json = json_doc.root;
   if (!json) { error_out = MakeError(-32602, "'message' is not JSON"); return nullptr; }
 
   std::lock_guard<std::mutex> lock(mtx);
   auto it = lsp_sessions.find(session_id);
   if (it == lsp_sessions.end() || !it->second->relay) {
-    cJSON_Delete(json);
     error_out = MakeError(-32006, "Unknown relay session");
     return nullptr;
   }
@@ -796,7 +791,6 @@ cJSON *RedactorServer::LspSend(cJSON *params, cJSON *&error_out)
   }
 
   if (auto text = JsonPrint(json)) session.relay_in.push_back(std::move(*text));
-  cJSON_Delete(json);
   RelayFlush(session);
 
   cJSON *result = cJSON_CreateObject();
@@ -930,7 +924,7 @@ cJSON *RedactorServer::LspRequestAndWait(cJSON *params, cJSON *&error_out,
     auto it = lsp_sessions.find(session_id);
     if (it == lsp_sessions.end()) { error_out = MakeError(-32006, "Unknown session"); return nullptr; }
     request_id = send_request(it->second->client, it->second->path, params, [answer](cJSON *result) {
-      answer->result = result;
+      answer->result = JsonDocument(result);
     });
   }
 
@@ -964,8 +958,8 @@ cJSON *RedactorServer::LspRequestAndWait(cJSON *params, cJSON *&error_out,
         return nullptr;
       }
       it->second->client->Update();
-      if (answer->result) {
-        return std::exchange(answer->result, nullptr);
+      if (answer->result.root) {
+        return std::exchange(answer->result.root, nullptr);
       }
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -1461,14 +1455,14 @@ void RedactorServer::PushNotification(const std::string &connection_id, const st
     if (it != connections.end()) client = it->second.lock();
   }
   if (client) {
-    cJSON *root = cJSON_CreateObject();
+    JsonDocument root_doc(cJSON_CreateObject());
+    cJSON *root = root_doc.root;
     cJSON_AddStringToObject(root, "jsonrpc", "2.0");
     cJSON_AddStringToObject(root, "method", method.c_str());
     cJSON_AddItemToObject(root, "params", params ? params : cJSON_CreateObject());
     if (auto json = JsonPrint(root)) {
       client->sendText(*json);
     }
-    cJSON_Delete(root);
     return;
   }
 #else
@@ -1592,7 +1586,8 @@ void RedactorServer::PumpSessions()
 
 std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std::string &connection_id)
 {
-  cJSON *req = cJSON_Parse(raw_json.c_str());
+  JsonDocument req_doc(cJSON_Parse(raw_json.c_str()));
+  cJSON *req = req_doc.root;
   if (!req) {
     return "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}";
   }
@@ -1604,11 +1599,11 @@ std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std
 
   // JSON-RPC 2.0: a request with no "id" is a notification, never answered.
   if (!id_item) {
-    cJSON_Delete(req);
     return "";
   }
 
-  cJSON *resp = cJSON_CreateObject();
+  JsonDocument resp_doc(cJSON_CreateObject());
+  cJSON *resp = resp_doc.root;
   cJSON_AddStringToObject(resp, "jsonrpc", "2.0");
   if (cJSON_IsNumber(id_item)) cJSON_AddNumberToObject(resp, "id", id_item->valuedouble);
   else if (cJSON_IsString(id_item)) cJSON_AddStringToObject(resp, "id", id_item->valuestring);
@@ -1665,8 +1660,6 @@ std::string RedactorServer::HandleJsonRpc(const std::string &raw_json, const std
 
   std::string response_payload = JsonPrint(resp).value_or("{}");
 
-  cJSON_Delete(req);
-  cJSON_Delete(resp);
   return response_payload;
 }
 

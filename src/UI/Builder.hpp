@@ -119,7 +119,7 @@ struct UiBuilderResult
   UiBuilderElement *root = nullptr;
   UZ element_count = 0;
   ResourcePack *res = nullptr; // the fonts WRAP_TEXT and MARKDOWN are laid out in
-  std::vector<std::shared_ptr<const MdDoc>> markdown_docs; // the MARKDOWN elements' documents (see MdParseCached)
+  std::vector<RefCnt<const MdDoc>> markdown_docs; // the MARKDOWN elements' documents (see MdParseCached)
   UiArena owned_arena;
   UiArena *arena = nullptr;
 
@@ -163,7 +163,7 @@ struct UiBuilder
   // width. Layout gives each one its real width and lays it out again, so this
   // is only the first guess.
   F32 wrap_width = 0;
-  std::vector<std::shared_ptr<const MdDoc>> markdown_docs; // parsed as the elements are built; moved to the result
+  std::vector<RefCnt<const MdDoc>> markdown_docs; // parsed as the elements are built; moved to the result
   U64 IdSeed() const { return this->id_scope ? this->id_scope : Fnv64::HashInit(); }
 
   // Element creation

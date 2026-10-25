@@ -43,9 +43,9 @@ void DapClient::SendRawJson(const std::string &json_str)
 int DapClient::SendRequest(const std::string &command, cJSON *arguments)
 {
   int seq = seq_counter++;
-  pending_requests[seq] = command;
 
-  cJSON *root = cJSON_CreateObject();
+  JsonDocument doc(cJSON_CreateObject());
+  cJSON *root = doc.root;
   cJSON_AddNumberToObject(root, "seq", seq);
   cJSON_AddStringToObject(root, "type", "request");
   cJSON_AddStringToObject(root, "command", command.c_str());
@@ -56,7 +56,6 @@ int DapClient::SendRequest(const std::string &command, cJSON *arguments)
   if (auto json = JsonPrint(root)) {
     SendRawJson(*json);
   }
-  cJSON_Delete(root);
   return seq;
 }
 
@@ -222,7 +221,8 @@ void DapClient::Update()
 
 void DapClient::HandleIncomingMessage(const std::string &raw_json)
 {
-  cJSON *root = cJSON_ParseWithLength(raw_json.data(), raw_json.size());
+  JsonDocument doc(cJSON_ParseWithLength(raw_json.data(), raw_json.size()));
+  cJSON *root = doc.root;
   if (!root) return;
 
   cJSON *type_item = cJSON_GetObjectItem(root, "type");
@@ -234,8 +234,6 @@ void DapClient::HandleIncomingMessage(const std::string &raw_json)
       HandleEvent(root);
     }
   }
-
-  cJSON_Delete(root);
 }
 
 void DapClient::HandleResponse(cJSON *root)

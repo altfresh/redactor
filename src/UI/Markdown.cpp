@@ -385,13 +385,13 @@ auto MdLooksLikePath(std::string_view text) -> bool
 // The parsed documents of the last few sources, most recent first. Matching is
 // by hash, then by the full text, so a collision can't hand back another
 // document.
-auto MdParseCached(std::string_view text) -> std::shared_ptr<const MdDoc>
+auto MdParseCached(std::string_view text) -> RefCnt<const MdDoc>
 {
   constexpr size_t CACHE_SIZE = 8;
   struct Entry {
     U64 hash;
     std::string source;
-    std::shared_ptr<const MdDoc> doc;
+    RefCnt<const MdDoc> doc;
   };
   static std::vector<Entry> cache;
 
@@ -402,7 +402,7 @@ auto MdParseCached(std::string_view text) -> std::shared_ptr<const MdDoc>
       return cache.front().doc;
     }
   }
-  Entry entry{hash, std::string(text), std::make_shared<const MdDoc>(MdParse(text))};
+  Entry entry{hash, std::string(text), RefCnt<const MdDoc>::Make(MdParse(text))};
   cache.insert(cache.begin(), std::move(entry));
   if (cache.size() > CACHE_SIZE) cache.pop_back();
   return cache.front().doc;

@@ -1,6 +1,7 @@
 #include "GitService.hpp"
 #include "Basics/PosixSpawnShim.hpp"
 #include "Services/RemoteClient.hpp"
+#include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include "Doctor/Doctor.hpp"
 #include "Basics/Defer.hpp"
@@ -205,11 +206,11 @@ auto GitService::DetectRepo(std::string_view search_path) -> std::optional<std::
   if (g_remote_git_client) {
     auto status_json = g_remote_git_client->GitStatus();
     if (!status_json) return std::nullopt;
-    cJSON *doc = cJSON_Parse(status_json->c_str());
+    JsonDocument parsed(cJSON_Parse(status_json->c_str()));
+    cJSON *doc = parsed.root;
     if (!doc) return std::nullopt;
     cJSON *rr = cJSON_GetObjectItem(doc, "repoRoot");
     std::string root = (rr && rr->valuestring) ? rr->valuestring : "";
-    cJSON_Delete(doc);
     return root.empty() ? std::nullopt : std::optional<std::string>(root);
   }
   return Local::DetectRepo(search_path);
@@ -296,7 +297,8 @@ auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileSta
     std::vector<GitFileStatus> result;
     auto status_json = g_remote_git_client->GitStatus();
     if (!status_json) return result;
-    cJSON *doc = cJSON_Parse(status_json->c_str());
+    JsonDocument parsed(cJSON_Parse(status_json->c_str()));
+    cJSON *doc = parsed.root;
     if (!doc) return result;
     cJSON *files = cJSON_GetObjectItem(doc, "files");
     if (files && cJSON_IsArray(files)) {
@@ -313,7 +315,6 @@ auto GitService::GetStatus(std::string_view repo_root) -> std::vector<GitFileSta
         });
       }
     }
-    cJSON_Delete(doc);
     return result;
   }
   return Local::GetStatus(repo_root);

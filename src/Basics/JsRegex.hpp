@@ -1,6 +1,6 @@
 #pragma once
 
-#include <memory>
+#include "Basics/Box.hpp"
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,5 +38,5 @@ public:
 
 private:
   struct Impl;
-  std::unique_ptr<Impl> impl_;
+  Box<Impl> impl_;
 };

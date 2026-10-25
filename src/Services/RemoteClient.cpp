@@ -106,7 +106,8 @@ void RemoteClient::Disconnect()
 
 std::string RemoteClient::BuildRequestJson(UZ id, const std::string &method, cJSON *params)
 {
-  cJSON *root = cJSON_CreateObject();
+  JsonDocument doc(cJSON_CreateObject());
+  cJSON *root = doc.root;
   cJSON_AddStringToObject(root, "jsonrpc", "2.0");
   cJSON_AddNumberToObject(root, "id", (double)id);
   cJSON_AddStringToObject(root, "method", method.c_str());
@@ -115,7 +116,6 @@ std::string RemoteClient::BuildRequestJson(UZ id, const std::string &method, cJS
   }
 
   std::string result = JsonPrint(root).value_or("");
-  cJSON_Delete(root);
   return result;
 }
 

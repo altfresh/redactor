@@ -10,9 +10,8 @@
 #include <string>
 
 static std::string _cJSON_PrintUnformatted_And_Free(cJSON *root) {
-    std::string res = JsonPrint(root).value_or("");
-    cJSON_Delete(root);
-    return res;
+    JsonDocument doc(root);
+    return JsonPrint(doc.root).value_or("");
 }
 
 static bool _SamePath(const std::string &a, const std::string &b) {

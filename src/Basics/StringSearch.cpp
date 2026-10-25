@@ -50,7 +50,7 @@ SearchMatcher::SearchMatcher(std::string_view query, const SearchOptions &option
   : query_(query), options_(options)
 {
   if (!options.regex || query.empty()) return;
-  regex_ = std::make_unique<JsRegex>(query, !options.match_case, options.whole_word);
+  regex_ = Box<JsRegex>::Make(query, !options.match_case, options.whole_word);
   if (!regex_->Ok()) error_ = regex_->Error();
 }
 

@@ -266,7 +266,14 @@ add_library(quickjs STATIC
   vendored/quickjs/libregexp.c
   vendored/quickjs/libunicode.c
   vendored/quickjs/quickjs.c)
-target_include_directories(quickjs PUBLIC vendored/quickjs)
+# Its VERSION file would shadow <version> on case-insensitive file systems (macOS),
+# so consumers see the folder only for "quickjs.h"-style includes.
+target_include_directories(quickjs PRIVATE vendored/quickjs)
+if(MSVC)
+  target_include_directories(quickjs INTERFACE vendored/quickjs)
+else()
+  target_compile_options(quickjs INTERFACE -iquote ${CMAKE_CURRENT_SOURCE_DIR}/vendored/quickjs)
+endif()
 target_compile_definitions(quickjs PRIVATE _GNU_SOURCE CONFIG_VERSION="2026-09-29")
 # Android's libc provides pthread, so it has no separate library to link.
 if(UNIX AND NOT ANDROID)
