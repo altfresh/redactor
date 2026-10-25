@@ -89,14 +89,30 @@ void test_temp_string_buf()
   TempStringBuf limit_buf(limit_str);
   assert(std::string_view(limit_buf.c_str()) == limit_str);
 
-  // Test overflow string (512 chars)
-  try {
-    std::string overflow_str(512, 'b');
-    TempStringBuf overflow_buf(overflow_str);
-    assert(false && "Should have thrown runtime_error on TempStringBuf overflow");
-  } catch (const std::runtime_error& e) {
-    // Passed TempStringBuf overflow check
-  }
+  // Longer than the inline buffer: kept whole on the heap, not cut off or thrown.
+  std::string long_str(512, 'b');
+  TempStringBuf long_buf(long_str);
+  assert(long_buf.view() == long_str && std::string_view(long_buf.c_str()) == long_str);
+
+  // An append that crosses the inline limit keeps what came before.
+  TempStringBuf grown(limit_str);
+  grown += "xyz";
+  assert(grown.size() == 514 && grown.view() == limit_str + "xyz");
+  grown += "!";
+  assert(grown.view() == limit_str + "xyz!");
+  grown.clear();
+  assert(grown.empty() && grown.view().empty());
+  grown += "short";
+  assert(grown == "short" && std::string_view(grown.c_str()) == "short");
+
+  // Fmt past the inline limit formats the whole text.
+  auto long_fmt = TempStringBuf::Fmt("%s-%d", std::string(600, 'c').c_str(), 7);
+  assert(long_fmt.size() == 602 && long_fmt.view() == std::string(600, 'c') + "-7");
+
+  // A copy of a spilled one is a separate string.
+  TempStringBuf copy = long_buf;
+  long_buf.clear();
+  assert(copy.view() == long_str);
 
   // Test size, empty, view, Fmt, append, operator+=
   TempStringBuf empty_buf;
@@ -722,6 +738,21 @@ void test_json_writer_another_writer_takes_tree()
   assert(packet.ToString() == R"({"method":"m","params":{"text":"whole file","list":[1]},"after":true})");
 }
 REGISTER_TEST(test_json_writer_another_writer_takes_tree);
+
+// A key longer than TempStringBuf's inline buffer (a deep file URI keying a
+// WorkspaceEdit's changes) is written whole; it used to throw.
+void test_json_writer_long_key()
+{
+  std::string uri = "file:///" + std::string(700, 'd') + "/main.cpp";
+  JsonWriter writer;
+  writer.BeginObject();
+    writer.Key(uri).BeginArray();
+    writer.EndArray();
+    writer.Key("after").Bool(true);
+  writer.EndObject();
+  assert(writer.ToString() == "{\"" + uri + "\":[],\"after\":true}");
+}
+REGISTER_TEST(test_json_writer_long_key);
 
 void test_structures_and_fold_detection()
 {

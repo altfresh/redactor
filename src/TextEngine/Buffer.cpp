@@ -268,6 +268,13 @@ auto Buffer::GetRange(BufferRange range) const -> std::string
   return buf;
 }
 
+auto Buffer::GetLineText(I32 line, I32 from, I32 to) const -> std::string_view
+{
+  BufferRange range = _BufUtifyRange(*this, this->SanitizeRange({BufferCurs{line, from}, BufferCurs{line, to}}));
+  if (range.from.line != range.to.line) return {};
+  return std::string_view(this->lines[range.from.line].data).substr(range.from.column, range.to.column - range.from.column);
+}
+
 auto Buffer::GetChar(BufferCurs at) const -> int 
 {
   if (at.line < 0)

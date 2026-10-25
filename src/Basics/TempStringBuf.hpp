@@ -1,16 +1,20 @@
 #pragma once
 
 #include <cstdarg>
+#include <cstdio>
+#include <string>
 #include <string_view>
-#include <cassert>
-#include <stdexcept>
 #include <cstring>
-#include <algorithm>
 
+// A short string held in place, for formatting a label or a key without the
+// heap. Text longer than the inline 511 bytes moves to `spill` (the heap)
+// rather than being cut off or failing. Writing into `data` directly (with
+// snprintf) is limited to those 512 bytes.
 struct TempStringBuf
 {
   char data[512];
   size_t len = 0;
+  std::string spill; // the text, once it outgrows data; empty until then
 
   inline
   TempStringBuf()
@@ -22,12 +26,8 @@ struct TempStringBuf
   inline
   TempStringBuf(std::string_view text)
   {
-    if (text.size() > sizeof(data) - 1) {
-      throw std::runtime_error("Too much data in TempStringBuf");
-    }
-    memcpy(data, text.data(), text.size());
-    data[text.size()] = 0;
-    len = text.size();
+    data[0] = 0;
+    append(text);
   }
 
   [[gnu::format(printf, 1, 2)]]
@@ -35,37 +35,50 @@ struct TempStringBuf
   auto Fmt(const char *fmt, ...) -> TempStringBuf
   {
     TempStringBuf buf;
-    va_list va;
+    va_list va, again;
     va_start(va, fmt);
+    va_copy(again, va);
     int n = vsnprintf(buf.data, sizeof(buf.data), fmt, va);
     va_end(va);
-    buf.len = (n > 0) ? (size_t)std::min<int>(n, sizeof(buf.data) - 1) : 0;
+    if (n >= (int)sizeof(buf.data)) {
+      buf.spill.resize((size_t)n);
+      vsnprintf(buf.spill.data(), (size_t)n + 1, fmt, again);
+    }
+    va_end(again);
+    buf.len = n > 0 ? (size_t)n : 0;
+    if (n < 0) buf.data[0] = 0;
     return buf;
   }
 
-  inline char *c_str() { return data; }
-  inline const char *c_str() const { return data; }
+  inline bool spilled() const { return !spill.empty(); }
 
-  inline operator std::string_view() const { return std::string_view(data, len); }
-  inline std::string_view view() const { return std::string_view(data, len); }
+  inline char *c_str() { return spilled() ? spill.data() : data; }
+  inline const char *c_str() const { return spilled() ? spill.c_str() : data; }
+
+  inline operator std::string_view() const { return view(); }
+  inline std::string_view view() const { return std::string_view(c_str(), len); }
 
   inline size_t size() const { return len; }
   inline bool empty() const { return len == 0; }
 
   inline void clear()
   {
+    spill.clear();
     data[0] = 0;
     len = 0;
   }
 
   inline void append(std::string_view text)
   {
-    if (len + text.size() > sizeof(data) - 1) {
-      throw std::runtime_error("TempStringBuf buffer overflow on append");
+    if (!spilled() && len + text.size() < sizeof(data)) {
+      memcpy(data + len, text.data(), text.size());
+      len += text.size();
+      data[len] = 0;
+      return;
     }
-    memcpy(data + len, text.data(), text.size());
-    len += text.size();
-    data[len] = 0;
+    if (!spilled()) spill.assign(data, len);
+    spill.append(text);
+    len = spill.size();
   }
 
   inline TempStringBuf &operator+=(std::string_view text)

@@ -81,6 +81,9 @@ struct Buffer
   auto MoveCursor(BufferCurs cursor, I32 hor, I32 ver) const -> BufferCurs;
   auto TryMoveCursor(BufferCurs &cursor, I32 hor, I32 ver) const -> bool;
   auto GetRange(BufferRange range) const -> std::string;
+  // Columns from..to (characters) of `line`, as GetRange gives them, but
+  // viewed in place: valid until the buffer changes.
+  auto GetLineText(I32 line, I32 from, I32 to) const -> std::string_view;
   auto GetChar(BufferCurs at) const -> I32;
   auto LineLength(I32 line) const -> I32;
   auto CursorLineOffset(BufferCurs cursor) const -> I32;

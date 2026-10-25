@@ -232,14 +232,29 @@ static std::vector<WrapRow> BuildWrapRows(TextViewInfo &info, ResourcePack &res,
 
 // Columns [from, to) of line `l` as drawn: tabs expanded to the stops they
 // reach on the line. Measuring this gives the range's width on screen.
-static auto TxtShownText(const Buffer &buf, I32 tab_width, I32 l, I32 from, I32 to) -> std::string
+// A part of a line as it's shown: tabs expanded. Most lines have no tab, and
+// those are viewed in place in the buffer rather than copied, as this runs
+// for every piece of text drawn or measured.
+struct TxtShown
 {
-  if (l < 0 || l >= (I32)buf.lines.size()) return {};
-  std::string text = buf.GetRange({BufferCurs{l, from}, BufferCurs{l, to}});
+  std::string_view in_line;
+  std::string expanded;
+  bool has_tabs = false;
+
+  operator std::string_view() const { return this->has_tabs ? std::string_view(this->expanded) : this->in_line; }
+};
+
+static auto TxtShownText(const Buffer &buf, I32 tab_width, I32 l, I32 from, I32 to) -> TxtShown
+{
+  TxtShown shown;
+  if (l < 0 || l >= (I32)buf.lines.size()) return shown;
+  shown.in_line = buf.GetLineText(l, from, to);
   const std::string &line = buf.lines[l].data;
-  // Most lines have no tab: skip walking the line up to `from`.
-  if (line.find('\t') == std::string::npos) return text;
-  return TabsExpand(text, TabsVisualColumn(line, from, tab_width), tab_width);
+  // Skip walking the line up to `from` when it has no tab.
+  if (line.find('\t') == std::string::npos) return shown;
+  shown.has_tabs = true;
+  shown.expanded = TabsExpand(shown.in_line, TabsVisualColumn(line, from, tab_width), tab_width);
+  return shown;
 }
 
 static
@@ -261,7 +276,7 @@ CursorScr MapCur2Scr(TextViewInfo &info, ResourcePack &res, DrawInfo draw_info, 
     if (row.logical_line == cursor.line && cursor.column >= row.start_col && cursor.column <= row.end_col) {
       result.y0 = row.y - info.scroll + draw_info.text_view_box.y;
       result.y1 = result.y0 + draw_info.line_height;
-      std::string text = TxtShownText(info.buffer, res.tab_width, cursor.line, row.start_col, cursor.column);
+      TxtShown text = TxtShownText(info.buffer, res.tab_width, cursor.line, row.start_col, cursor.column);
       result.x = draw_info.text_view_box.x + GetTextSize(res, info.font_id, text).x;
       return result;
     }
@@ -369,7 +384,7 @@ auto TxtDrawSeg(TextViewInfo &info, GfxBuilder &gfx, ResourcePack &res, TextSeg 
 {
   I32 l = seg.range.from.line;
   I32 to = seg.range.to.line == l ? seg.range.to.column : (I32)info.buffer.LineLength(l);
-  std::string seg_str = TxtShownText(info.buffer, res.tab_width, l, seg.range.from.column, to);
+  TxtShown seg_str = TxtShownText(info.buffer, res.tab_width, l, seg.range.from.column, to);
   Vector2f seg_dm = GetTextSize(res, info.font_id, seg_str);
   line_rect.x += x;
   DrawTextAligned(gfx, res, info.font_id, seg_str, seg.color, line_rect, 0.0, 0.5);
@@ -1167,8 +1182,8 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
           I32 sel_start = (row.logical_line == sel_min.line) ? Math::Max(row.start_col, sel_min.column) : row.start_col;
           I32 sel_end = (row.logical_line == sel_max.line) ? Math::Min(row.end_col, sel_max.column) : row.end_col;
           if (sel_start < sel_end) {
-            std::string pre_text = TxtShownText(buffer, res.tab_width, row.logical_line, row.start_col, sel_start);
-            std::string sel_text = TxtShownText(buffer, res.tab_width, row.logical_line, sel_start, sel_end);
+            TxtShown pre_text = TxtShownText(buffer, res.tab_width, row.logical_line, row.start_col, sel_start);
+            TxtShown sel_text = TxtShownText(buffer, res.tab_width, row.logical_line, sel_start, sel_end);
             F32 pre_w = GetTextSize(res, font_id, pre_text).x;
             F32 sel_w = GetTextSize(res, font_id, sel_text).x;
             gfx.AddRect(style_line_highlight.color, {line_rect.x + pre_w, y, sel_w, h});
@@ -1195,14 +1210,14 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
           I32 seg_to = Math::Min(seg.range.to.column, row.end_col);
 
           if (seg_from > cur_col) {
-            std::string gap_part = TxtShownText(buffer, res.tab_width, row.logical_line, cur_col, seg_from);
+            TxtShown gap_part = TxtShownText(buffer, res.tab_width, row.logical_line, cur_col, seg_from);
             Vector2f gap_size = GetTextSize(res, font_id, gap_part);
             DrawTextAligned(gfx, res, font_id, gap_part, style_text.color, {line_rect.x + x, y, gap_size.x, h}, 0.0, 0.5);
             x += gap_size.x;
             cur_col = seg_from;
           }
 
-          std::string seg_part = TxtShownText(buffer, res.tab_width, row.logical_line, seg_from, seg_to);
+          TxtShown seg_part = TxtShownText(buffer, res.tab_width, row.logical_line, seg_from, seg_to);
           Vector2f part_size = GetTextSize(res, font_id, seg_part);
           DrawTextAligned(gfx, res, font_id, seg_part, seg.color, {line_rect.x + x, y, part_size.x, h}, 0.0, 0.5);
           x += part_size.x;
@@ -1211,7 +1226,7 @@ void TextViewInfo::Draw(GfxBuilder &gfx, ResourcePack &res)
       }
 
       if (cur_col < row.end_col) {
-        std::string rem_part = TxtShownText(buffer, res.tab_width, row.logical_line, cur_col, row.end_col);
+        TxtShown rem_part = TxtShownText(buffer, res.tab_width, row.logical_line, cur_col, row.end_col);
         Vector2f rem_size = GetTextSize(res, font_id, rem_part);
         DrawTextAligned(gfx, res, font_id, rem_part, style_text.color, {line_rect.x + x, y, rem_size.x, h}, 0.0, 0.5);
         x += rem_size.x;
