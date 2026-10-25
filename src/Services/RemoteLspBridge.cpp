@@ -96,7 +96,8 @@ void RemoteLspBridge::Inject(const std::string &body)
 
 void RemoteLspBridge::Handle(std::string_view body)
 {
-  cJSON *json = cJSON_ParseWithLength(body.data(), body.size());
+  JsonDocument parsed(cJSON_ParseWithLength(body.data(), body.size()));
+  cJSON *json = parsed.root;
   if (!json) return;
 
   cJSON *method_item = cJSON_GetObjectItemCaseSensitive(json, "method");
@@ -104,13 +105,13 @@ void RemoteLspBridge::Handle(std::string_view body)
   std::string method = cJSON_IsString(method_item) ? method_item->valuestring : "";
 
   auto reply = [&](cJSON *result, cJSON *error) {
-    cJSON *response = cJSON_CreateObject();
+    JsonDocument response_doc(cJSON_CreateObject());
+    cJSON *response = response_doc.root;
     cJSON_AddStringToObject(response, "jsonrpc", "2.0");
     cJSON_AddItemToObject(response, "id", cJSON_Duplicate(id, 1));
     if (error) cJSON_AddItemToObject(response, "error", error);
     else cJSON_AddItemToObject(response, "result", result);
     this->Inject(_BridgePrint(response));
-    cJSON_Delete(response);
   };
 
   if (method == "initialize" && id) {
@@ -176,7 +177,6 @@ void RemoteLspBridge::Handle(std::string_view body)
       this->remote->LspSend(this->SessionId(), this->TranslateUris(std::string(body), true));
     }
   }
-  cJSON_Delete(json);
 }
 
 void RemoteLspBridge::DrainOutgoing()
@@ -221,12 +221,12 @@ void RemoteLspBridge::PollDiagnostics()
   cJSON *params = cJSON_CreateObject();
   cJSON_AddStringToObject(params, "uri", this->local_uri.c_str());
   cJSON_AddItemToObject(params, "diagnostics", list);
-  cJSON *note = cJSON_CreateObject();
+  JsonDocument note_doc(cJSON_CreateObject());
+  cJSON *note = note_doc.root;
   cJSON_AddStringToObject(note, "jsonrpc", "2.0");
   cJSON_AddStringToObject(note, "method", "textDocument/publishDiagnostics");
   cJSON_AddItemToObject(note, "params", params);
   this->Inject(_BridgePrint(note));
-  cJSON_Delete(note);
 }
 
 void RemoteLspBridge::Run()
