@@ -96,7 +96,7 @@ GfxRenderer GfxRenderer::Create(SDL_Renderer *sdl_renderer, SDL_Window *window, 
   renderer.text_engine = text_engine;
   int width, height;
   SDL_GetRenderOutputSize(sdl_renderer, &width, &height);
-  renderer.target = SDL_CreateTexture(sdl_renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height);
+  renderer.target.Reset(SDL_CreateTexture(sdl_renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height));
   renderer.target_w = width;
   renderer.target_h = height;
   renderer.cache = ScreenCache::Create((F32)width, (F32)height);
@@ -105,13 +105,19 @@ GfxRenderer GfxRenderer::Create(SDL_Renderer *sdl_renderer, SDL_Window *window, 
 
 void GfxRenderer::Resize()
 {
-  SDL_DestroyTexture(target);
+  target.Reset();
   int width, height;
   SDL_GetRenderOutputSize(renderer, &width, &height);
-  target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height);
+  target.Reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height));
   target_w = width;
   target_h = height;
   cache.Resize((F32)width, (F32)height);
+}
+
+void GfxRenderer::Release()
+{
+  texts.Clear();
+  target.Reset();
 }
 
 static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, Rect region)

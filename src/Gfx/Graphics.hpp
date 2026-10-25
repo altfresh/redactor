@@ -59,10 +59,15 @@ struct GfxRenderer
   // The texts drawn lately, laid out once. They belong to text_engine: clear
   // them before destroying it.
   TextCache<Owned<TTF_Text *, TTF_DestroyText>> texts;
-  SDL_Texture *target;
+  // What the frame is drawn into. It belongs to renderer, which frees it
+  // along with itself: Release() it first.
+  Owned<SDL_Texture *, SDL_DestroyTexture> target;
   int target_w = 0, target_h = 0;
 
   static GfxRenderer Create(SDL_Renderer *renderer, SDL_Window *window, TTF_TextEngine *text_engine);
   void Resize();
+  // Frees what belongs to the SDL renderer and the text engine (the target,
+  // the cached texts). Call it before destroying them.
+  void Release();
   void Render(GfxBuffer *buffer, ResourcePack *res);
 };
