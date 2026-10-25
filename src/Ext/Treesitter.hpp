@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/Box.hpp"
+#include "Basics/Owned.hpp"
 #include "Ext/HighlightScopes.hpp"
 #include "TextEngine/Buffer.hpp"
 #include "TextEngine/TextEdit.hpp"
@@ -9,6 +10,49 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+using TsParser = Owned<TSParser *, ts_parser_delete>;
+using TsQuery = Owned<TSQuery *, ts_query_delete>;
+
+// RAII wrapper for TSTree
+struct TsTree
+{
+  TSTree *ptr = nullptr;
+
+  TsTree() = default;
+  explicit TsTree(TSTree *p) : ptr(p) {}
+  ~TsTree() { if (ptr) ts_tree_delete(ptr); }
+
+  TsTree(const TsTree &) = delete;
+  TsTree &operator=(const TsTree &) = delete;
+
+  TsTree(TsTree &&other) noexcept : ptr(other.ptr) {
+    other.ptr = nullptr;
+  }
+  TsTree &operator=(TsTree &&other) noexcept {
+    if (this != &other) {
+      if (ptr) ts_tree_delete(ptr);
+      ptr = other.ptr;
+      other.ptr = nullptr;
+    }
+    return *this;
+  }
+
+  TSTree *get() const { return ptr; }
+  operator TSTree *() const { return ptr; }
+  explicit operator bool() const { return ptr != nullptr; }
+
+  TSTree *Release() {
+    TSTree *p = ptr;
+    ptr = nullptr;
+    return p;
+  }
+
+  void Reset(TSTree *p = nullptr) {
+    if (ptr) ts_tree_delete(ptr);
+    ptr = p;
+  }
+};
 
 struct TreeSitter
 {
@@ -53,16 +97,16 @@ struct TreeSitter
   // "typescript title=x"...), by name or file extension; NONE if unknown.
   static auto FindLanguageForFence(std::string_view tag) -> Language;
 
-  TSParser *parser;
-  TSQuery *query;
-  TSTree *tree = nullptr;
+  TsParser parser;
+  TsQuery query;
+  TsTree tree;
   std::vector<TextLine> lines;
 
   // extensions/treesitter/<language>/injections.scm says which parts of a document
   // another language highlights (the TypeScript in an Astro file's frontmatter, say).
   // Null when the language has no such file. Each injected language gets a parser of
   // its own, created the first time a document needs it.
-  TSQuery *injection_query = nullptr;
+  TsQuery injection_query;
   int injection_depth;
   mutable std::unordered_map<Language, Box<TreeSitter>> injected;
   auto GetInjected(Language lang) const -> TreeSitter *;
@@ -70,7 +114,6 @@ struct TreeSitter
   TreeSitter(const TreeSitter &other) = delete;
 
   TreeSitter(Language lang, int injection_depth = 0);
-  ~TreeSitter();
   auto Edit(const HighlightScopes &hl, const Buffer &buf, const TextEdit &edit) -> void;
   // What tree-sitter is told about an edit the buffer already holds.
   static auto InputEdit(const Buffer &buf, const TextEdit &edit) -> TSInputEdit;
