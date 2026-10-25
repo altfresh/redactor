@@ -587,6 +587,78 @@ void test_treesitter_edit_points_are_bytes()
 }
 REGISTER_TEST(test_treesitter_edit_points_are_bytes);
 
+// Edits a multi-line buffer one step at a time and checks that the incremental tree and
+// highlighting match a fresh parse after every step. The file has no trailing newline, so
+// tree-sitter's reads run off the end of the last line.
+void test_treesitter_incremental_matches_fresh_parse()
+{
+  HighlightScopes hl;
+  hl.Register("editor.scope.keyword", {0xFF0000FF});
+  hl.Register("editor.scope.type", {0x00FF00FF});
+  hl.Register("editor.scope.function", {0x0000FFFF});
+
+  Buffer buf;
+  buf.Insert({0, 0}, "#include <vector>\nint main() {\n    return 0;\n}\nint last = 1;");
+  TreeSitter ts(TreeSitter::Language::CPP);
+  ts.Reparse(hl, buf);
+
+  auto verify = [&]() {
+    TreeSitter fresh(TreeSitter::Language::CPP);
+    fresh.Reparse(hl, buf);
+    std::vector<std::tuple<TSSymbol, uint32_t, uint32_t>> got, want;
+    auto collect = [](auto &out) {
+      return [&out](TSNode n) {
+        out.emplace_back(ts_node_symbol(n), ts_node_start_byte(n), ts_node_end_byte(n));
+      };
+    };
+    _ForEachNode(ts.tree, collect(got));
+    _ForEachNode(fresh.tree, collect(want));
+    assert(got == want);
+
+    const auto &lines = ts.GetSegments();
+    const auto &fresh_lines = fresh.GetSegments();
+    assert(lines.size() == fresh_lines.size());
+    assert(lines.size() == buf.lines.size());
+    for (size_t l = 0; l < lines.size(); l++) {
+      assert(lines[l].segments.size() == fresh_lines[l].segments.size());
+      for (size_t s = 0; s < lines[l].segments.size(); s++) {
+        const TextSeg &a = lines[l].segments[s];
+        const TextSeg &b = fresh_lines[l].segments[s];
+        assert(a.range.from == b.range.from && a.range.to == b.range.to && a.color == b.color);
+      }
+    }
+  };
+
+  auto insert = [&](BufferCurs at, std::string text) {
+    BufferCurs to = buf.Insert(at, text);
+    ts.Edit(hl, buf, TextEdit{.kind = TextEdit::Kind::INSERT, .range = {at, to}, .value = text});
+    verify();
+  };
+  auto remove = [&](BufferRange range) {
+    std::string text = buf.GetRange(range);
+    buf.Remove(range);
+    ts.Edit(hl, buf, TextEdit{.kind = TextEdit::Kind::REMOVE, .range = range, .value = text});
+    verify();
+  };
+
+  // Insert across lines at the very end, where the last line has no newline after it.
+  insert({4, 13}, "\n    int y = 3;");
+  // Insert at the start of the last line.
+  insert({4, 0}, "void f() {}\n");
+  // Insert a new last line that ends in a newline, so the file now ends with one.
+  int last = (int)buf.lines.size() - 1;
+  insert({last, (int)buf.lines[last].length}, "\n");
+  // Remove across lines, from inside the function to inside the last line.
+  remove({{1, 4}, {3, 1}});
+  // Remove the newline that ends the file, so the last line has none after it again.
+  last = (int)buf.lines.size() - 1;
+  remove({{last - 1, (int)buf.lines[last - 1].length}, {last, 0}});
+  // Remove the final character of the file.
+  last = (int)buf.lines.size() - 1;
+  remove({{last, (int)buf.lines[last].length - 1}, {last, (int)buf.lines[last].length}});
+}
+REGISTER_TEST(test_treesitter_incremental_matches_fresh_parse);
+
 #include "Ext/UmkaExtension.hpp"
 
 void test_umka_extension()
