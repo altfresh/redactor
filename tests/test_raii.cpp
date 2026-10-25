@@ -1,6 +1,8 @@
 #include "test_common.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/RefCnt.hpp"
+#include "Basics/Owned.hpp"
+#include "Basics/JsValue.hpp"
 #include <cassert>
 #include <type_traits>
 #include <thread>
@@ -196,3 +198,63 @@ void test_refcnt_weak_lock_races_release()
   assert(refcnt_destructor_count == rounds);
 }
 REGISTER_TEST(test_refcnt_weak_lock_races_release);
+
+static int owned_freed_last = 0;
+static int owned_free_count = 0;
+static void OwnedTestFree(int v)
+{
+  owned_freed_last = v;
+  owned_free_count++;
+}
+
+void test_owned()
+{
+  using Fd = Owned<int, OwnedTestFree, -1>;
+  owned_free_count = 0;
+  {
+    Fd empty;
+    assert(!empty);
+    assert(empty.get() == -1);
+  }
+  assert(owned_free_count == 0); // the null value is never freed
+  {
+    Fd a(0); // 0 is a value, not null, for this handle
+    assert(a);
+    Fd b = std::move(a);
+    assert(!a && b.get() == 0);
+    b = Fd(7); // move-assign frees what b held
+    assert(owned_free_count == 1 && owned_freed_last == 0);
+    b.Reset(8);
+    assert(owned_free_count == 2 && owned_freed_last == 7);
+    assert(b.Release() == 8);
+    assert(!b);
+  }
+  assert(owned_free_count == 2); // released, so not freed again
+  {
+    Fd c(3);
+    *c.Out() = 4; // Out frees what it held, then takes the new handle
+    assert(owned_free_count == 3 && owned_freed_last == 3);
+  }
+  assert(owned_free_count == 4 && owned_freed_last == 4);
+}
+REGISTER_TEST(test_owned);
+
+void test_js_value()
+{
+  JsRuntimeOwned rt(JS_NewRuntime());
+  JsContextOwned ctx(JS_NewContext(rt));
+  assert(rt && ctx);
+  {
+    JsValue s(ctx, JS_NewString(ctx, "hello"));
+    JsValue moved = std::move(s);
+    assert(s.IsUndefined());
+    JsCString text(ctx, moved.get());
+    assert(text && text.view() == "hello");
+    JsValue thrown(ctx, JS_Eval(ctx, "throw 1", 7, "<test>", JS_EVAL_TYPE_GLOBAL));
+    assert(thrown.IsException());
+    JsValue exception(ctx, JS_GetException(ctx));
+  }
+  // Every value was freed before the context: JS_FreeRuntime asserts on leaks
+  // in debug builds of QuickJS, and the context and runtime go here.
+}
+REGISTER_TEST(test_js_value);
