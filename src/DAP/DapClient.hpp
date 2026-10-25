@@ -19,7 +19,6 @@ struct DapClient {
   Box<JsonRpc> rpc; // the adapter process and its I/O thread, from Start() to Stop()
 
   int seq_counter = 1;
-  std::unordered_map<int, std::string> pending_requests;
 
   // Callbacks for events
   std::function<void(const DapStoppedEvent &)> on_stopped;

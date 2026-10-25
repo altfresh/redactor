@@ -43,7 +43,6 @@ void DapClient::SendRawJson(const std::string &json_str)
 int DapClient::SendRequest(const std::string &command, cJSON *arguments)
 {
   int seq = seq_counter++;
-  pending_requests[seq] = command;
 
   cJSON *root = cJSON_CreateObject();
   cJSON_AddNumberToObject(root, "seq", seq);
