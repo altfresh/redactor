@@ -24,6 +24,7 @@
 #include "Redactor/PrView.hpp"
 #include "Redactor/ShortcutView.hpp"
 #include "Redactor/SessionStorage.hpp"
+#include "UI/Layout.hpp"
 #include "SDL3/SDL_mouse.h"
 #include "SDL3/SDL_render.h"
 #include "SDL3/SDL_video.h"
@@ -62,6 +63,7 @@ struct RedactorWindow
 
   // UI state
   FocusManager focus;
+  LayoutResult layout_result; // each frame's layout, reusing its buffers from the last one
   DockTree dock;
   SidebarViewKind sidebar_view = SidebarViewKind::FILE_TREE;
   std::string plugin_panel; // "<plugin>/<panel id>" when sidebar_view is PLUGIN_PANEL
@@ -152,6 +154,17 @@ struct RedactorWindow
     bool execute = false;
     bool hovered = false;
     TextInput search;
+    // Reused every frame: the commands matching the search (see PutActionMenu).
+    std::vector<const Command *> matching;
+    // The rows' labels, rebuilt only when `matching` or the registry or
+    // keymap generation they were built from changes.
+    struct Labels {
+      bool built = false;
+      U64 registry_generation = 0;
+      U64 keymap_generation = 0;
+      std::vector<const Command *> commands;
+      std::vector<std::string> text;
+    } labels;
   } action_menu;
 
   // A dialog shown by a plugin command via ui::showModal (see

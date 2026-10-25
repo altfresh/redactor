@@ -8,11 +8,8 @@ void HighlightScopes::Register(std::string_view scope, HighlightStyle style)
 
 auto HighlightScopes::Map(std::string_view scope) const -> Id
 {
-  std::string key(scope);
-  if (this->id_map.contains(key)) {
-    return this->id_map.at(std::string(scope));
-  }
-  return 0;
+  auto it = this->id_map.find(scope);
+  return it == this->id_map.end() ? 0 : it->second;
 }
 
 auto HighlightScopes::Get(Id id) const -> std::optional<HighlightStyle>
@@ -31,5 +28,5 @@ auto HighlightScopes::GetOr(Id id, HighlightStyle alt) const -> HighlightStyle
 
 auto HighlightScopes::HasScope(std::string_view scope) const -> bool
 {
-  return this->id_map.contains(std::string(scope));
+  return this->id_map.contains(scope);
 }

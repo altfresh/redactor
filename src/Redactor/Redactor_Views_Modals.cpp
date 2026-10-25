@@ -55,11 +55,14 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
       }
 
       // Hover popup, as markdown: a debugger value, the diagnostics on the
-      // cursor's line, and the server's documentation.
+      // cursor's line, and the server's documentation. Only built while the
+      // popup is shown (it is drawn below under the same condition): this runs
+      // every frame, and the text would otherwise be rebuilt each time.
+      bool hover_shown = ed->show_hover || (window.app->dap.state == DapSessionState::PAUSED && ed->is_hovered);
       std::string hover_md;
 
       // 1. DAP Debugger variable inspection
-      if (window.app->dap.state == DapSessionState::PAUSED) {
+      if (hover_shown && window.app->dap.state == DapSessionState::PAUSED) {
         std::string var_name = ed->GetWordAtCursor();
         if (!var_name.empty()) {
           for (const auto &var : window.app->dap.variables) {
@@ -72,7 +75,7 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
       }
 
       // 2. Diagnostics (LSP and plugin)
-      if (auto *diags = ed->GetDiagnostics()) {
+      if (auto *diags = hover_shown ? ed->GetDiagnostics() : nullptr) {
         for (const auto &diag : *diags) {
           if ((UZ)ed->cursor_a.line >= diag.line_start && (UZ)ed->cursor_a.line <= diag.line_end) {
             const char *prefix = diag.severity == 1 ? "**Error** " : diag.severity == 2 ? "**Warning** " : diag.severity == 4 ? "**Hint** " : "**Info** ";
@@ -91,7 +94,7 @@ void PutCompletions(RedactorWindow &window, UiBuilder &ui)
         if (!hover_md.empty()) hover_md += "\n\n---\n\n";
         hover_md += ed->lsp_hover->text;
       }
-      if (!hover_md.empty() && (ed->show_hover || (window.app->dap.state == DapSessionState::PAUSED && ed->is_hovered))) {
+      if (!hover_md.empty() && hover_shown) {
         constexpr F32 PAD_X = 10, PAD_Y = 8, MAX_W = 640;
         constexpr U64 KEY = 1;
         Rect cursor_rect = ed->GetCursorRect(window.res.pack);
@@ -775,9 +778,28 @@ void PutPopups(RedactorWindow &window, UiBuilder &ui)
 void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
 {
   if (window.action_menu.open) {
-    std::string query = window.action_menu.search.buf;
+    std::string_view query = window.action_menu.search.buf;
     CommandContext ctx{window};
-    auto matching_cmds = window.app->commands.FindMatching(query, ctx);
+    auto &matching_cmds = window.action_menu.matching;
+    window.app->commands.FindMatching(query, ctx, matching_cmds);
+
+    // The labels only change with the matches, the commands or the keymap, so
+    // an idle palette reuses them.
+    auto &labels = window.action_menu.labels;
+    Keymap &keymap = window.Keys();
+    if (!labels.built || labels.registry_generation != window.app->commands.generation || labels.keymap_generation != keymap.generation || labels.commands != matching_cmds) {
+      labels.built = true;
+      labels.registry_generation = window.app->commands.generation;
+      labels.keymap_generation = keymap.generation;
+      labels.commands = matching_cmds;
+      labels.text.clear();
+      for (const auto *cmd : matching_cmds) {
+        std::string label = cmd->category.empty() ? cmd->title : cmd->category + ": " + cmd->title;
+        std::string shortcut = keymap.ShortcutText(cmd->id);
+        if (!shortcut.empty()) label += " (" + shortcut + ")";
+        labels.text.push_back(std::move(label));
+      }
+    }
 
 
     auto [out_w, out_h] = window.GetOutputSize();
@@ -808,6 +830,7 @@ void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
     } else {
       IZ item_idx = 0;
       for (const auto *cmd : matching_cmds) {
+        const std::string &label = labels.text[item_idx];
         bool is_sel = (item_idx == window.action_menu.selected);
         if (is_sel) {
           if (auto *elem = window.focus.Get(ui.current->hash)) {
@@ -821,12 +844,13 @@ void PutActionMenu(RedactorWindow &window, UiBuilder &ui)
             }
           }
         }
-        std::string label = cmd->category.empty() ? cmd->title : cmd->category + ": " + cmd->title;
-        std::string shortcut = window.Keys().ShortcutText(cmd->id);
-        if (!shortcut.empty()) label += " (" + shortcut + ")";
-        if (action_menu.PutAction(label, [&window, cmd_id = cmd->id]() {
+        // Captures the command's pointer, not a copy of its id: small enough
+        // for std::function to hold without allocating. The id is copied on a
+        // click, as a command may register others and move the registry's.
+        if (action_menu.PutAction(label, [&window, cmd]() {
           CommandContext c{window};
-          window.app->commands.Execute(cmd_id, c);
+          std::string id = cmd->id;
+          window.app->commands.Execute(id, c);
         }, is_sel, exec_trigger)) {
           any_hovered = true;
         }

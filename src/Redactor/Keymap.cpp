@@ -205,6 +205,7 @@ auto KeyChordFromEvent(const SDL_KeyboardEvent &key) -> std::optional<KeyChord>
 
 void Keymap::Build(const std::vector<Command> &commands, const std::unordered_map<std::string, std::string> &overrides)
 {
+  this->generation++;
   this->bindings.clear();
   for (const Command &command : commands) {
     auto it = overrides.find(command.id);

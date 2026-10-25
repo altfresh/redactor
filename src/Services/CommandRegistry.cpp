@@ -4,6 +4,7 @@
 
 void CommandRegistry::Register(Command cmd)
 {
+  generation++;
   std::string id = cmd.id;
   auto it = id_index.find(id);
   if (it != id_index.end()) {
@@ -79,25 +80,48 @@ static int _MatchTier(std::string_view query, std::string_view label)
 
 auto CommandRegistry::FindMatching(std::string_view query, const CommandContext &ctx) const -> std::vector<const Command *>
 {
-  std::vector<std::pair<int, const Command *>> matches;
-  for (const auto &cmd : commands) {
-    if (cmd.is_enabled && !cmd.is_enabled(ctx)) {
-      continue;
-    }
-    std::string label = cmd.GetDisplayLabel();
-    if (FuzzyMatch(query, label) || FuzzyMatch(query, cmd.id)) {
-      matches.push_back({_MatchTier(query, label), &cmd});
+  std::vector<const Command *> result;
+  FindMatching(query, ctx, result);
+  return result;
+}
+
+void CommandRegistry::FindMatching(std::string_view query, const CommandContext &ctx, std::vector<const Command *> &out) const
+{
+  if (!labels_valid || labels_generation != generation || labels.size() != commands.size()) {
+    labels_valid = true;
+    labels_generation = generation;
+    labels.clear();
+    for (const Command &cmd : commands) {
+      labels.push_back(cmd.GetDisplayLabel());
     }
   }
-  // The closest first; in the order they were registered within each.
-  std::stable_sort(matches.begin(), matches.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-  std::vector<const Command *> result;
-  for (auto &[tier, cmd] : matches) result.push_back(cmd);
-  return result;
+  if (!match_valid || match_generation != generation || match_query != query) {
+    match_valid = true;
+    match_generation = generation;
+    match_query = query;
+    matches.clear();
+    for (size_t i = 0; i < commands.size(); i++) {
+      if (FuzzyMatch(query, labels[i]) || FuzzyMatch(query, commands[i].id)) {
+        matches.push_back({_MatchTier(query, labels[i]), i});
+      }
+    }
+    // The closest first; in the order they were registered within each.
+    std::stable_sort(matches.begin(), matches.end(), [](const Match &a, const Match &b) { return a.tier < b.tier; });
+  }
+  // Enablement is checked on every call: it can change while the query doesn't.
+  out.clear();
+  for (const Match &match : matches) {
+    const Command *cmd = &commands[match.index];
+    if (cmd->is_enabled && !cmd->is_enabled(ctx)) {
+      continue;
+    }
+    out.push_back(cmd);
+  }
 }
 
 void CommandRegistry::Clear()
 {
+  generation++;
   commands.clear();
   id_index.clear();
 }

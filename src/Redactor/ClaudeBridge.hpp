@@ -111,6 +111,8 @@ struct ClaudeBridge {
   std::string ToolRenameSymbol(const std::string &path, int line, int column, const std::string &new_name);
   std::string ToolGetSignatureHelp(const std::string &path, int line, int column);
 
+  // Whether a Claude Code client is connected to receive pushes.
+  bool HasClient() const;
   // Server-initiated push notifications to the connected Claude Code client.
   // NotifySelectionChanged is deduped internally, so it is safe to call every frame.
   void NotifySelectionChanged(const std::string &file, int start_line, int start_col,

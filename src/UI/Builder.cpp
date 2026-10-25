@@ -533,8 +533,7 @@ void UiBuilder::MediaText(std::string_view resource, std::string_view text, Exac
   TTF_Font *font = res->GetFont(resource);
   assert(font != nullptr);
 
-  int w;
-  TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
+  int w = res->MeasureWidth(font, text);
   UiBuilderElement *element = PlaceMedia(this, UiMediaType::TEXT, resource, w, TTF_GetFontHeight(font));
   element->color = color.rgba;
   element->text = GetArena()->strbuf.AddStr(text);

@@ -279,7 +279,8 @@ void test_tab_view_overflow_scroll()
     ui.End(); // End root
 
     UiBuilderResult ui_res = ui.Leak();
-    LayoutResult layout_res = Layout(&ui_res, &f, 1.0f);
+    LayoutResult layout_res;
+    Layout(&ui_res, &f, 1.0f, &layout_res);
     for (UZ i = 0; i < layout_res.count; i++) {
       LayoutResultObj *obj = &layout_res.results[i];
       if (obj->element->hash != 0) {
@@ -366,7 +367,8 @@ void test_layout_fixed_height_scroll()
     ui.End();
     ui.End();
     UiBuilderResult ui_res = ui.Leak();
-    LayoutResult layout_res = Layout(&ui_res, &focus, 1.0f);
+    LayoutResult layout_res;
+    Layout(&ui_res, &focus, 1.0f, &layout_res);
     for (UZ i = 0; i < layout_res.count; i++) {
       LayoutResultObj *obj = &layout_res.results[i];
       if (obj->element->hash != 0) focus.AddElement(obj->element->hash, obj->rect, obj->clip_rect);
@@ -409,7 +411,8 @@ void test_layout_nested_clip_outside_parent()
   ui.End();
   ui.End();
   UiBuilderResult ui_res = ui.Leak();
-  LayoutResult layout_res = Layout(&ui_res, &focus, 1.0f);
+  LayoutResult layout_res;
+  Layout(&ui_res, &focus, 1.0f, &layout_res);
   bool found = false;
   for (UZ i = 0; i < layout_res.count; i++) {
     LayoutResultObj *obj = &layout_res.results[i];

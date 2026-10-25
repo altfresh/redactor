@@ -812,6 +812,15 @@ void ClaudeBridge::SendNotification(const std::string &method, cJSON *params) {
   if (params) cJSON_Delete(params);
 }
 
+bool ClaudeBridge::HasClient() const {
+#if !defined(REDACTOR_WEB)
+  std::lock_guard<std::mutex> lock(mtx);
+  return !active_client.expired();
+#else
+  return false;
+#endif
+}
+
 void ClaudeBridge::NotifySelectionChanged(const std::string &file, int start_line, int start_col,
                                            int end_line, int end_col, const std::string &selected_text) {
   {

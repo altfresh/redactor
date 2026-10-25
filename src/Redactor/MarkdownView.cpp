@@ -34,11 +34,9 @@ static F32 _MdAscent(UiBuilder &ui, U8 style)
   return font ? (F32)TTF_GetFontAscent(font) : 0;
 }
 
-static F32 _MdTextWidth(TTF_Font *font, std::string_view text)
+static F32 _MdTextWidth(ResourcePack &res, std::string_view font_id, std::string_view text)
 {
-  int w = 0;
-  if (font && !text.empty()) TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
-  return (F32)w;
+  return (F32)res.MeasureWidth(res.GetFont(font_id), text);
 }
 
 auto MarkdownView::Measure(UiBuilder &ui, F32 scale, U8 style, std::string_view text) -> F32
@@ -51,10 +49,10 @@ auto MarkdownView::Measure(UiBuilder &ui, F32 scale, U8 style, std::string_view 
   if (it != this->measure_cache.end()) return it->second;
 
   const char *font_id = FontFor(style);
-  F32 w = _MdTextWidth(ui.res->GetFont(font_id), text);
+  F32 w = _MdTextWidth(*ui.res, font_id, text);
   FontPhase phase = ui.res->font_phase;
   ui.res->SetFontPhase(FontPhase::RENDER);
-  F32 drawn = _MdTextWidth(ui.res->GetFont(font_id), text);
+  F32 drawn = _MdTextWidth(*ui.res, font_id, text);
   ui.res->SetFontPhase(phase);
   if (scale > 0) w = Math::Max(w, drawn / scale);
 
@@ -71,7 +69,7 @@ auto MarkdownView::ElementWidth(UiBuilder &ui, U8 style, std::string_view text) 
   key += text;
   auto it = this->measure_cache.find(key);
   if (it != this->measure_cache.end()) return it->second;
-  F32 w = _MdTextWidth(ui.res->GetFont(FontFor(style)), text);
+  F32 w = _MdTextWidth(*ui.res, FontFor(style), text);
   this->measure_cache.emplace(std::move(key), w);
   return w;
 }

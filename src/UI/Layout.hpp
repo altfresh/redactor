@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Basics/Math.hpp"
+#include "Basics/ScratchArena.hpp"
 #include "UI/Builder.hpp"
 #include "UI/Markdown.hpp"
 #include "UI/Focus.hpp"
@@ -76,10 +77,14 @@ struct LayoutResultObj
   UZ wrap_count = 0;
 };
 
+// Its buffers belong to whoever holds it and are reused by the next Layout into it,
+// so they only grow: a layout does no heap allocation once they fit its elements.
 struct LayoutResult
 {
   ArrayBox<LayoutResultObj> results;
+  UZ results_capacity = 0;
   UZ count;
+  ScratchArena fit_scratch; // LayoutFitProportions' per-node sizes, reset each pass
   ResourcePack *res = nullptr;
   F32 scale = 1; // the window's scale: the drawn text is that much wider than the layout's
   std::vector<std::string_view> wrap_lines; // the lines of every WRAP_TEXT, in order
@@ -103,7 +108,8 @@ auto FitLayoutDimensions(FlexDimension *dimensions, UZ count, F32 size) -> void;
 auto CalculateAutoSize(FlexDimension *dimensions, UZ count) -> F32;
 auto CalculateMaxSize(FlexDimension *dimensions, UZ count) -> F32;
 
-LayoutResult Layout(UiBuilderResult *result, FocusManager *focus, F32 scale);
+// Lays out `result` into `out`, reusing the buffers `out` already has.
+void Layout(UiBuilderResult *result, FocusManager *focus, F32 scale, LayoutResult *out);
 
 // How many times a markdown document has been laid out, rather than served
 // from the layout cache. For tests.

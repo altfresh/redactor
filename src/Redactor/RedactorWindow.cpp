@@ -542,7 +542,9 @@ const RedactorWindow::ContextZoneEntry *RedactorWindow::FindContextZone(Vector2f
 
 static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
 {
-  window.context_zones_prev = std::move(window.context_zones);
+  // Swap rather than move: the moved-from vector would lose its capacity, and
+  // every frame would then regrow it from nothing.
+  std::swap(window.context_zones, window.context_zones_prev);
   window.context_zones.clear();
   window.res.pack.SetRenderFontSize("font.ui", window.scale*20);
   window.res.pack.SetRenderFontSize("font.ui.small", window.scale*15);
@@ -560,7 +562,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   window.res.pack.SetFontPhase(FontPhase::RENDER);
 
   UiBuilderResult ui_result = ui.Leak();
-  LayoutResult layout_result = Layout(&ui_result, &window.focus, window.scale);
+  LayoutResult &layout_result = window.layout_result;
+  Layout(&ui_result, &window.focus, window.scale, &layout_result);
 
   GfxBuilder gfx = GfxBuilder::Begin(&window.gfx_buffer);
 
@@ -1147,6 +1150,8 @@ RedactorWindow::~RedactorWindow()
   cursor_text.Reset();
   cursor_pointer.Reset();
 
+  // The cached texts belong to the text engine.
+  gfx.texts.Clear();
   TTF_DestroyRendererTextEngine(sdl_textengine);
   SDL_DestroyRenderer(sdl_renderer);
   SDL_DestroyWindow(sdl_window);
@@ -1289,10 +1294,14 @@ auto RedactorWindow::Frame() -> SDL_AppResult
   AgentTick(*this);
   if (this->app->claude_bridge.running) {
     this->app->claude_bridge.Update();
-    ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*this);
-    if (sel.has_file) {
-      this->app->claude_bridge.NotifySelectionChanged(sel.file, sel.start_line, sel.start_col,
-                                                  sel.end_line, sel.end_col, sel.text);
+    // Building the selection copies strings every frame, so only do it while
+    // a client is connected to receive the push.
+    if (this->app->claude_bridge.HasClient()) {
+      ClaudeSelectionInfo sel = GetClaudeSelectionInfo(*this);
+      if (sel.has_file) {
+        this->app->claude_bridge.NotifySelectionChanged(sel.file, sel.start_line, sel.start_col,
+                                                    sel.end_line, sel.end_col, sel.text);
+      }
     }
   }
 
