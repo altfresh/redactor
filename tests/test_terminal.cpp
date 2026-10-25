@@ -543,6 +543,10 @@ void test_terminal_fds_not_inherited()
 }
 REGISTER_TEST(test_terminal_fds_not_inherited);
 
+// Destroying a terminal whose child has output nobody read used to hang
+// forever on macOS: the child blocks in exit until the output drains, and
+// the master was only closed after waiting for it (#155). Destroy on a
+// worker thread so a regression fails the deadline instead of hanging the run.
 void test_teletype_teardown_with_unread_output()
 {
   const char *scripts[] = {
