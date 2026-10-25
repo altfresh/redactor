@@ -259,27 +259,8 @@ ResourcePack::ResourcePack(ResourcePack &&other) noexcept
   other.str_buf.capacity = 0;
 }
 
-ResourcePack &ResourcePack::operator=(ResourcePack &&other) noexcept
-{
-  if (this != &other) {
-    if (str_buf.data) {
-      str_buf.Destroy();
-    }
-    renderer = other.renderer;
-    str_buf = std::move(other.str_buf);
-    files = std::move(other.files);
-    font_phase = other.font_phase;
-    ligatures = other.ligatures;
-    tab_width = other.tab_width;
-    other.renderer = nullptr;
-    other.str_buf.data = nullptr;
-    other.str_buf.size = 0;
-    other.str_buf.capacity = 0;
-  }
-  return *this;
-}
-
-ResourcePack::~ResourcePack()
+// Destroys the textures and closes the fonts the pack's files hold.
+static void _CloseFiles(std::vector<ResPackFile> &files)
 {
   for (UZ i = 0; i < files.size(); i++) {
     ResPackFile *file = &files[i];
@@ -300,7 +281,33 @@ ResourcePack::~ResourcePack()
       break;
     }
   }
-  
+  files.clear();
+}
+
+ResourcePack &ResourcePack::operator=(ResourcePack &&other) noexcept
+{
+  if (this != &other) {
+    _CloseFiles(files);
+    if (str_buf.data) {
+      str_buf.Destroy();
+    }
+    renderer = other.renderer;
+    str_buf = std::move(other.str_buf);
+    files = std::move(other.files);
+    font_phase = other.font_phase;
+    ligatures = other.ligatures;
+    tab_width = other.tab_width;
+    other.renderer = nullptr;
+    other.str_buf.data = nullptr;
+    other.str_buf.size = 0;
+    other.str_buf.capacity = 0;
+  }
+  return *this;
+}
+
+ResourcePack::~ResourcePack()
+{
+  _CloseFiles(files);
   // str_buf is cleaned up by ~StrBuf() (implicit member destructor)
 }
 
