@@ -266,9 +266,9 @@ static auto pr_reduce_checks(const cJSON *rollup) -> PrChecks
 auto ParsePrs(std::string_view json, std::vector<PrInfo> &out) -> PrError
 {
   out.clear();
-  cJSON *root = cJSON_ParseWithLength(json.data(), json.size());
+  JsonDocument doc(cJSON_ParseWithLength(json.data(), json.size()));
+  cJSON *root = doc.root;
   if (!cJSON_IsArray(root)) {
-    cJSON_Delete(root);
     return {PrError::BAD_OUTPUT, "gh did not answer with a list of pull requests"};
   }
   const cJSON *item;
@@ -278,7 +278,6 @@ auto ParsePrs(std::string_view json, std::vector<PrInfo> &out) -> PrError
     pr.head = pr_str(item, "headRefName");
     pr.base = pr_str(item, "baseRefName");
     if (!cJSON_IsNumber(number) || pr.head.empty() || pr.base.empty()) {
-      cJSON_Delete(root);
       out.clear();
       return {PrError::BAD_OUTPUT, "a pull request in gh's answer lacks its number or branches"};
     }
@@ -293,7 +292,6 @@ auto ParsePrs(std::string_view json, std::vector<PrInfo> &out) -> PrError
     pr.checks = pr_reduce_checks(cJSON_GetObjectItemCaseSensitive(item, "statusCheckRollup"));
     out.push_back(std::move(pr));
   }
-  cJSON_Delete(root);
   return {};
 }
 
@@ -391,11 +389,11 @@ static bool pr_valid_id(const std::string &id)
 
 auto PrParseMergeStart(std::string_view output, std::string &uuid) -> bool
 {
-  cJSON *root = cJSON_ParseWithLength(output.data(), output.size());
+  JsonDocument doc(cJSON_ParseWithLength(output.data(), output.size()));
+  cJSON *root = doc.root;
   // GitHub answers {"status":"pending","details":{"uuid":"...",...}}
   std::string id = pr_str(cJSON_GetObjectItemCaseSensitive(root, "details"), "uuid");
   if (id.empty()) id = pr_str(root, "uuid");
-  cJSON_Delete(root);
   if (!pr_valid_id(id)) return false;
   uuid = id;
   return true;
@@ -403,10 +401,10 @@ auto PrParseMergeStart(std::string_view output, std::string &uuid) -> bool
 
 auto PrParseMergePoll(std::string_view output) -> PrAsyncState
 {
-  cJSON *root = cJSON_ParseWithLength(output.data(), output.size());
+  JsonDocument doc(cJSON_ParseWithLength(output.data(), output.size()));
+  cJSON *root = doc.root;
   std::string state = pr_str(root, "status");
   if (state.empty()) state = pr_str(root, "state");
-  cJSON_Delete(root);
   std::transform(state.begin(), state.end(), state.begin(), [](unsigned char c) { return (char)tolower(c); });
   if (state == "pending") return PrAsyncState::PENDING;
   if (state == "merged") return PrAsyncState::MERGED;
@@ -460,11 +458,11 @@ auto DetectRepo(IProcessRunner &runner, const PrConfig &cfg, const std::string &
   ProcessResult result = pr_run_logged(runner, spec);
   if (PrError err = pr_classify(result)) return err;
 
-  cJSON *root = cJSON_ParseWithLength(result.output.data(), result.output.size());
+  JsonDocument doc(cJSON_ParseWithLength(result.output.data(), result.output.size()));
+  cJSON *root = doc.root;
   std::string name = pr_str(root, "nameWithOwner");
   std::string branch;
   if (const cJSON *ref = cJSON_GetObjectItemCaseSensitive(root, "defaultBranchRef")) branch = pr_str(ref, "name");
-  cJSON_Delete(root);
   if (name.empty() || branch.empty()) return {PrError::BAD_OUTPUT, "gh did not say which repository this is"};
   out = {name, branch};
   return {};
@@ -511,9 +509,9 @@ auto ParseUtcSeconds(std::string_view iso, U64 &out) -> bool
 auto ParseIssues(std::string_view json, std::vector<IssueInfo> &out) -> PrError
 {
   out.clear();
-  cJSON *root = cJSON_ParseWithLength(json.data(), json.size());
+  JsonDocument doc(cJSON_ParseWithLength(json.data(), json.size()));
+  cJSON *root = doc.root;
   if (!cJSON_IsArray(root)) {
-    cJSON_Delete(root);
     return {PrError::BAD_OUTPUT, "gh did not answer with a list of issues"};
   }
   const cJSON *item;
@@ -521,7 +519,6 @@ auto ParseIssues(std::string_view json, std::vector<IssueInfo> &out) -> PrError
     const cJSON *number = cJSON_GetObjectItemCaseSensitive(item, "number");
     IssueInfo issue;
     if (!cJSON_IsNumber(number)) {
-      cJSON_Delete(root);
       out.clear();
       return {PrError::BAD_OUTPUT, "an issue in gh's answer lacks its number"};
     }
@@ -539,7 +536,6 @@ auto ParseIssues(std::string_view json, std::vector<IssueInfo> &out) -> PrError
     }
     out.push_back(std::move(issue));
   }
-  cJSON_Delete(root);
   return {};
 }
 

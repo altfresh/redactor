@@ -63,20 +63,19 @@ template <class Use>
 bool WithJson(const char *text, const char *path, Use use)
 {
   const char *end = nullptr;
-  cJSON *root = cJSON_ParseWithOpts(text, &end, 1);
+  JsonDocument doc(cJSON_ParseWithOpts(text, &end, 1));
+  cJSON *root = doc.root;
   if (!root) return false;
   const cJSON *value = JsonFind(root, path);
   bool found = value != nullptr;
   if (found) use(*value);
-  cJSON_Delete(root);
   return found;
 }
 
 void Umka_JsonValid(UmkaStackSlot *params, UmkaStackSlot *result)
 {
-  cJSON *root = cJSON_ParseWithOpts(ParamText(params, 0), nullptr, 1);
-  umkaGetResult(params, result)->intVal = root ? 1 : 0;
-  cJSON_Delete(root);
+  JsonDocument doc(cJSON_ParseWithOpts(ParamText(params, 0), nullptr, 1));
+  umkaGetResult(params, result)->intVal = doc.root ? 1 : 0;
 }
 
 void Umka_JsonHas(UmkaStackSlot *params, UmkaStackSlot *result)
