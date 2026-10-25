@@ -743,7 +743,7 @@ static AcpAttachment _AgentFileAttachment(RedactorApp &app, const std::string &p
     if (std::filesystem::file_size(attachment.path, ec) <= MAX_IMAGE_BYTES && !ec) {
       if (auto bytes = FS::ReadRawFileString(attachment.path)) {
         attachment.mime_type = mime;
-        attachment.data = std::move(*bytes);
+        attachment.data = RefCnt<const std::string>::Make(std::move(*bytes));
       }
     }
     return attachment;
@@ -757,7 +757,7 @@ static AcpAttachment _AgentFileAttachment(RedactorApp &app, const std::string &p
       text = FS::ReadRawFileString(attachment.path);
     }
   }
-  if (text && text->size() <= MAX_EMBEDDED_FILE) attachment.text = std::move(*text);
+  if (text && text->size() <= MAX_EMBEDDED_FILE) attachment.text = RefCnt<const std::string>::Make(std::move(*text));
   return attachment;
 }
 
@@ -793,7 +793,7 @@ bool AgentView::AddSelection(RedactorWindow &window)
   // A selection ending at the start of a line doesn't include that line.
   int last = info.end_col == 0 && info.end_line > info.start_line ? info.end_line : info.end_line + 1;
   attachment.last_line = Math::Max(last, attachment.first_line);
-  attachment.text = std::move(info.text);
+  attachment.text = RefCnt<const std::string>::Make(std::move(info.text));
   _AgentAttach(*this, std::move(attachment));
   return true;
 }
@@ -1186,7 +1186,7 @@ bool AgentView::HandleEvent(RedactorWindow &window, SDL_Event &event)
         AcpAttachment image;
         image.name = "Pasted image";
         image.mime_type = mime;
-        image.data.assign((const char *)bytes.get(), size);
+        image.data = RefCnt<const std::string>::Make((const char *)bytes.get(), size);
         image.id = this->next_attachment_id++;
 
         const char *ext = ".png";

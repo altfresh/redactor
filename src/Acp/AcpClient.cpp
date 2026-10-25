@@ -782,12 +782,12 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
         writer.Key("text").String(text);
       writer.EndObject();
       for (const auto &attachment : attachments) {
-        if (!attachment.data.empty()) {
+        if (attachment.data && !attachment.data->empty()) {
           if (!this->can_send_images) continue; // noted in the transcript below
           writer.BeginObject();
             writer.Key("type").String("image");
             writer.Key("mimeType").String(attachment.mime_type);
-            writer.Key("data").String(Base64::Encode({(const U8 *)attachment.data.data(), attachment.data.size()}));
+            writer.Key("data").String(Base64::Encode({(const U8 *)attachment.data->data(), attachment.data->size()}));
             if (!attachment.path.empty()) writer.Key("uri").String("file://" + attachment.path);
           writer.EndObject();
           continue;
@@ -798,12 +798,12 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
           if (attachment.last_line > attachment.first_line) uri += "-L" + std::to_string(attachment.last_line);
         }
         writer.BeginObject();
-        if (!attachment.text.empty() && this->can_embed_context) {
+        if (attachment.text && !attachment.text->empty() && this->can_embed_context) {
           writer.Key("type").String("resource");
           writer.Key("resource").BeginObject();
             writer.Key("uri").String(uri);
             writer.Key("mimeType").String("text/plain");
-            writer.Key("text").String(attachment.text);
+            writer.Key("text").String(*attachment.text);
           writer.EndObject();
         } else {
           // The agent reads it itself.
@@ -819,7 +819,7 @@ auto AcpClient::StartPrompt(const std::string &text, const std::vector<AcpAttach
   this->context_notes.clear();
   if (!this->can_send_images) {
     for (const auto &attachment : attachments) {
-      if (!attachment.data.empty()) {
+      if (attachment.data && !attachment.data->empty()) {
         this->AddNotice("Not sent: " + attachment.Label(this->cwd) + " (this agent doesn't take images)");
       }
     }
