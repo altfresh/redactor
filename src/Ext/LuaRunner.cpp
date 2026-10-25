@@ -17,15 +17,13 @@ LuaRunner::~LuaRunner()
       }
     }
     event_callbacks.clear();
-    lua_close(L);
-    L = nullptr;
   }
 }
 
 bool LuaRunner::Init(const std::string &name)
 {
   plugin_name = name;
-  L = luaL_newstate();
+  L.Reset(luaL_newstate());
   if (!L) {
     last_error = "luaL_newstate failed";
     return false;
@@ -61,7 +59,7 @@ bool LuaRunner::Init(const std::string &name)
   }
 
   // The hook finds its runner through the state's extra space.
-  *static_cast<LuaRunner **>(lua_getextraspace(L)) = this;
+  *static_cast<LuaRunner **>(lua_getextraspace(L.get())) = this;
   lua_sethook(L, [](lua_State *state, lua_Debug *) {
     LuaRunner *runner = *static_cast<LuaRunner **>(lua_getextraspace(state));
     if (runner && std::chrono::steady_clock::now() > runner->deadline) {

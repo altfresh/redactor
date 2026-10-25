@@ -2,7 +2,6 @@
 #include "Gfx/FontFallback.hpp"
 #include "UI/PixelScale.hpp"
 #include "Basics/Paths.hpp"
-#include "Basics/Defer.hpp"
 #include "RedactorApp.hpp"
 #include "Ext/TreeSitterExtension.hpp"
 #include "Redactor/RegisterBuiltinCommands.hpp"
@@ -796,9 +795,8 @@ static void RenderFrame(RedactorWindow &window, UiBuilder &ui)
   ui.Free();
 
   if (!window.screenshot_and_exit_path.empty()) {
-    SDL_Surface *surface = SDL_RenderReadPixels(window.sdl_renderer, NULL);
+    Owned<SDL_Surface *, SDL_DestroySurface> surface(SDL_RenderReadPixels(window.sdl_renderer, NULL));
     if (surface) {
-      Defer free_surface([&] { SDL_DestroySurface(surface); });
       SDL_SaveBMP(surface, window.screenshot_and_exit_path.c_str());
     }
     window.app->quit = true;
@@ -995,11 +993,11 @@ RedactorWindow::RedactorWindow(RedactorApp *owner, const char *title, int w, int
 
   SDL_SetWindowHitTest(this->sdl_window, HitTest, this);
 
-  this->cursor_default = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
-  this->cursor_ew_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
-  this->cursor_ns_resize = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
-  this->cursor_text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
-  this->cursor_pointer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+  this->cursor_default.Reset(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT));
+  this->cursor_ew_resize.Reset(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE));
+  this->cursor_ns_resize.Reset(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE));
+  this->cursor_text.Reset(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT));
+  this->cursor_pointer.Reset(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER));
 #if defined(__ANDROID__)
   this->show_accessory_bar = true;
 #endif
@@ -1143,11 +1141,11 @@ RedactorWindow::~RedactorWindow()
   // ResourcePack frees SDL_Textures and TTF_Fonts.
   res.Destroy();
 
-  SDL_DestroyCursor(cursor_default);
-  SDL_DestroyCursor(cursor_ew_resize);
-  SDL_DestroyCursor(cursor_ns_resize);
-  SDL_DestroyCursor(cursor_text);
-  SDL_DestroyCursor(cursor_pointer);
+  cursor_default.Reset();
+  cursor_ew_resize.Reset();
+  cursor_ns_resize.Reset();
+  cursor_text.Reset();
+  cursor_pointer.Reset();
 
   TTF_DestroyRendererTextEngine(sdl_textengine);
   SDL_DestroyRenderer(sdl_renderer);

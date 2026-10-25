@@ -25,11 +25,9 @@ static bool ArgText(JSContext *ctx, int argc, JSValueConst *argv, int i, std::st
     out = fallback;
     return true;
   }
-  size_t len = 0;
-  const char *s = JS_ToCStringLen(ctx, &len, argv[i]);
+  JsCString s(ctx, argv[i]);
   if (!s) return false;
-  out.assign(s, len);
-  JS_FreeCString(ctx, s);
+  out.assign(s.view());
   return true;
 }
 
@@ -311,15 +309,14 @@ bool SetFunctions(JSContext *ctx, JSValueConst obj, const FnEntry (&entries)[N])
 
 bool QuickJsHostApi::InstallModules(JSContext *ctx)
 {
-  JSValue global = JS_GetGlobalObject(ctx);
-  JSValue redactor = JS_NewObject(ctx);
-  JSValue commands = JS_NewObject(ctx);
-  JSValue editor = JS_NewObject(ctx);
-  bool ok = SetFunctions(ctx, commands, kCommandsFns) && SetFunctions(ctx, editor, kEditorFns);
-  JS_SetPropertyStr(ctx, redactor, "commands", commands);
-  JS_SetPropertyStr(ctx, redactor, "editor", editor);
-  JS_SetPropertyStr(ctx, global, "redactor", redactor);
-  JS_FreeValue(ctx, global);
+  JsValue global(ctx, JS_GetGlobalObject(ctx));
+  JsValue redactor(ctx, JS_NewObject(ctx));
+  JsValue commands(ctx, JS_NewObject(ctx));
+  JsValue editor(ctx, JS_NewObject(ctx));
+  bool ok = SetFunctions(ctx, commands.get(), kCommandsFns) && SetFunctions(ctx, editor.get(), kEditorFns);
+  JS_SetPropertyStr(ctx, redactor.get(), "commands", commands.Release());
+  JS_SetPropertyStr(ctx, redactor.get(), "editor", editor.Release());
+  JS_SetPropertyStr(ctx, global.get(), "redactor", redactor.Release());
   return ok;
 }
 

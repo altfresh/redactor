@@ -23,9 +23,9 @@ bool ContextRetriever::InitFts(const std::string &db_path)
 {
   CloseFts();
 
-  int rc = sqlite3_open(db_path.c_str(), &fts_db);
+  int rc = sqlite3_open(db_path.c_str(), fts_db.Out());
   if (rc != SQLITE_OK) {
-    if (fts_db) { sqlite3_close(fts_db); fts_db = nullptr; }
+    fts_db.Reset();
     return false;
   }
 
@@ -45,8 +45,7 @@ bool ContextRetriever::InitFts(const std::string &db_path)
   SqliteErrMsg err;
   rc = sqlite3_exec(fts_db, sql, nullptr, nullptr, err.ptr());
   if (rc != SQLITE_OK) {
-    sqlite3_close(fts_db);
-    fts_db = nullptr;
+    fts_db.Reset();
     return false;
   }
 
@@ -55,10 +54,7 @@ bool ContextRetriever::InitFts(const std::string &db_path)
 
 void ContextRetriever::CloseFts()
 {
-  if (fts_db) {
-    sqlite3_close(fts_db);
-    fts_db = nullptr;
-  }
+  fts_db.Reset();
 }
 
 void ContextRetriever::InsertChunkFts(const CodeChunk &chunk, int chunk_id)

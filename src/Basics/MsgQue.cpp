@@ -2,14 +2,8 @@
 #include "SDL3/SDL_mutex.h"
 #include <cstring>
 
-MsgQue::MsgQue()
+MsgQue::MsgQue() : mux(SDL_CreateMutex())
 {
-  mux = SDL_CreateMutex();
-}
-
-MsgQue::~MsgQue()
-{
-  SDL_DestroyMutex(this->mux);
 }
 
 auto MsgQue::Send(PacketView packet) -> void

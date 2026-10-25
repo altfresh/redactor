@@ -142,6 +142,7 @@ struct FileWatcherImpl
 #include <CoreServices/CoreServices.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
+#include "Basics/Owned.hpp"
 #include <atomic>
 
 struct FileWatcherImpl
@@ -225,12 +226,12 @@ struct FileWatcherImpl
     this->root_dir = new_root;
     if (this->root_dir.empty()) return;
 
-    CFStringRef cf_path = CFStringCreateWithCString(kCFAllocatorDefault, this->root_dir.c_str(), kCFStringEncodingUTF8);
+    Owned<CFStringRef, [](CFTypeRef p) { CFRelease(p); }> cf_path(CFStringCreateWithCString(kCFAllocatorDefault, this->root_dir.c_str(), kCFStringEncodingUTF8));
     if (!cf_path) return;
 
-    const void *paths_arr[] = { cf_path };
-    CFArrayRef paths_to_watch = CFArrayCreate(kCFAllocatorDefault, paths_arr, 1, &kCFTypeArrayCallBacks);
-    CFRelease(cf_path);
+    const void *paths_arr[] = { cf_path.get() };
+    Owned<CFArrayRef, [](CFTypeRef p) { CFRelease(p); }> paths_to_watch(CFArrayCreate(kCFAllocatorDefault, paths_arr, 1, &kCFTypeArrayCallBacks));
+    cf_path.Reset();
     if (!paths_to_watch) return;
 
     FSEventStreamContext ctx = { 0, this, nullptr, nullptr, nullptr };
@@ -247,7 +248,7 @@ struct FileWatcherImpl
         0.05,
         flags
     );
-    CFRelease(paths_to_watch);
+    paths_to_watch.Reset();
 
     if (this->stream) {
       FSEventStreamSetDispatchQueue(this->stream, this->queue);

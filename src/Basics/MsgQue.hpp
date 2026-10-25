@@ -1,6 +1,7 @@
 /* multi-thread message queue */
 #pragma once
 
+#include "Basics/Owned.hpp"
 #include "Basics/Types.hpp"
 #include "SDL3/SDL_mutex.h"
 #include <queue>
@@ -16,7 +17,6 @@ public:
   using Packet = std::vector<U8>;
 
   MsgQue();
-  ~MsgQue();
 
   MsgQue(const MsgQue &) = delete;
   MsgQue &operator=(const MsgQue &) = delete;
@@ -25,6 +25,6 @@ public:
   /* returns true if there was a message in the queue */
   auto Peek(Packet &packet) -> bool;
 private:
-  SDL_Mutex *mux;
+  Owned<SDL_Mutex *, SDL_DestroyMutex> mux;
   std::queue<Packet> packets;
 };

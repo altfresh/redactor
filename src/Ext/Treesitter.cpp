@@ -45,46 +45,6 @@ struct TsQueryCursor
   explicit operator bool() const { return ptr != nullptr; }
 };
 
-// RAII wrapper for TSTree
-struct TsTree
-{
-  TSTree *ptr = nullptr;
-
-  TsTree() = default;
-  explicit TsTree(TSTree *p) : ptr(p) {}
-  ~TsTree() { if (ptr) ts_tree_delete(ptr); }
-
-  TsTree(const TsTree &) = delete;
-  TsTree &operator=(const TsTree &) = delete;
-
-  TsTree(TsTree &&other) noexcept : ptr(other.ptr) {
-    other.ptr = nullptr;
-  }
-  TsTree &operator=(TsTree &&other) noexcept {
-    if (this != &other) {
-      if (ptr) ts_tree_delete(ptr);
-      ptr = other.ptr;
-      other.ptr = nullptr;
-    }
-    return *this;
-  }
-
-  TSTree *get() const { return ptr; }
-  operator TSTree *() const { return ptr; }
-  explicit operator bool() const { return ptr != nullptr; }
-
-  TSTree *Release() {
-    TSTree *p = ptr;
-    ptr = nullptr;
-    return p;
-  }
-
-  void Reset(TSTree *p = nullptr) {
-    if (ptr) ts_tree_delete(ptr);
-    ptr = p;
-  }
-};
-
 // RAII wrapper for TSRange buffer returned by ts_tree_get_changed_ranges
 struct TsChangedRanges
 {
@@ -657,7 +617,7 @@ TreeSitter::TreeSitter(Language lang, int depth)
   const LanguageInfo *info = FindLanguage(lang);
   if (!info) info = FindLanguage(Language::MARKDOWN);
 
-  parser = ts_parser_new();
+  parser.Reset(ts_parser_new());
   ts_parser_set_language(parser, info->grammar());
 
   std::string dir = "../extensions/treesitter/" + std::string(info->query_dir);
@@ -669,8 +629,8 @@ TreeSitter::TreeSitter(Language lang, int depth)
 
   U32 query_error_offset;
   TSQueryError query_error;
-  this->query = ts_query_new(ts_parser_language(parser), file->c_str(), file->size(), &query_error_offset, &query_error);
-  if (this->query == nullptr) {
+  this->query.Reset(ts_query_new(ts_parser_language(parser), file->c_str(), file->size(), &query_error_offset, &query_error));
+  if (!this->query) {
     Doctor::Fatal("Query parsing error: %s %d:%d\n", file->c_str()+query_error_offset, query_error_offset, query_error);
   }
 
@@ -679,8 +639,8 @@ TreeSitter::TreeSitter(Language lang, int depth)
   if (injection_depth < MAX_INJECTION_DEPTH) {
     auto injections = _TS_ReadBundledFile(dir + "/injections.scm");
     if (injections.has_value()) {
-      this->injection_query = ts_query_new(ts_parser_language(parser), injections->c_str(), injections->size(), &query_error_offset, &query_error);
-      if (this->injection_query == nullptr) {
+      this->injection_query.Reset(ts_query_new(ts_parser_language(parser), injections->c_str(), injections->size(), &query_error_offset, &query_error));
+      if (!this->injection_query) {
         Doctor::LogError("%.*s injections.scm: query error %d at offset %d", (int)info->name.size(), info->name.data(), (int)query_error, (int)query_error_offset);
       } else {
         _TS_WarnAboutPredicates(this->injection_query, std::string(info->name) + " injections.scm");
@@ -698,27 +658,11 @@ auto TreeSitter::GetInjected(Language lang) const -> TreeSitter *
   return it->second.get();
 }
 
-TreeSitter::~TreeSitter()
-{
-  if (tree) {
-    ts_tree_delete(tree);
-    tree = nullptr;
-  }
-  if (injection_query) ts_query_delete(injection_query);
-  ts_query_delete(query);
-  ts_parser_delete(parser);
-}
-
 auto TreeSitter::Reparse(const HighlightScopes &hl, const Buffer &buf) -> void
 {
   std::string buf_data = buf.GetRange(buf.GetWholeRange());
 
-  if (tree) {
-    ts_tree_delete(tree);
-    tree = nullptr;
-  }
-
-  tree = ts_parser_parse_string(parser, NULL, buf_data.data(), buf_data.size());
+  tree.Reset(ts_parser_parse_string(parser, NULL, buf_data.data(), buf_data.size()));
   if (tree) {
     _TS_Tokenize(*this, hl, buf, buf_data, lines, tree);
   }
@@ -788,8 +732,7 @@ auto TreeSitter::Edit(const HighlightScopes &hl, const Buffer &buf, const TextEd
     max_end = std::max(max_end, ts_ranges[i].end_byte);
   }
 
-  ts_tree_delete(tree);
-  tree = new_tree.Release();
+  tree.Reset(new_tree.Release());
 
   int old_lines_count = (int)this->lines.size();
   int new_lines_count = (int)buf.lines.size();

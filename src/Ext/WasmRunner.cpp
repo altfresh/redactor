@@ -1,6 +1,5 @@
 #include "WasmRunner.hpp"
 #include "Basics/FS.hpp"
-#include "Basics/Defer.hpp"
 #include "Doctor/Doctor.hpp"
 #include "Notify.hpp"
 #include "UmkaHostApi.hpp"
@@ -8,12 +7,6 @@
 #include "UI/DeclarativeUi.hpp"
 #include <algorithm>
 #include <cstring>
-
-WasmPlugin::~WasmPlugin()
-{
-  if (runtime) m3_FreeRuntime(runtime);
-  if (env) m3_FreeEnvironment(env);
-}
 
 static m3ApiRawFunction(wasm_env_log)
 {
@@ -323,38 +316,33 @@ bool WasmRunner::LoadPlugin(const std::string &wasm_path, const std::string &nam
 
   auto plugin = Box<WasmPlugin>::Make();
   plugin->name = name;
-  plugin->env = m3_NewEnvironment();
+  plugin->env.Reset(m3_NewEnvironment());
   if (!plugin->env) {
     Doctor::LogError("WasmRunner: m3_NewEnvironment failed");
     return false;
   }
 
   // The runtime's userdata is the plugin, for the imports that need its name.
-  plugin->runtime = m3_NewRuntime(plugin->env, 64 * 1024, plugin.get());
+  plugin->runtime.Reset(m3_NewRuntime(plugin->env, 64 * 1024, plugin.get()));
   if (!plugin->runtime) {
     Doctor::LogError("WasmRunner: m3_NewRuntime failed");
     return false;
   }
 
-  IM3Module parsed_module = nullptr;
-  M3Result result = m3_ParseModule(plugin->env, &parsed_module,
+  Owned<IM3Module, m3_FreeModule> parsed_module;
+  M3Result result = m3_ParseModule(plugin->env, parsed_module.Out(),
                                    file_data->data(), file_data->size());
   if (result) {
     Doctor::LogError("WasmRunner: m3_ParseModule: %s", result);
     return false;
   }
-  Defer free_module([&] {
-    if (parsed_module) m3_FreeModule(parsed_module);
-  });
 
   result = m3_LoadModule(plugin->runtime, parsed_module);
   if (result) {
     Doctor::LogError("WasmRunner: m3_LoadModule: %s", result);
     return false;
   }
-  // Ownership transferred to runtime; disarm the defer cleanup
-  plugin->module = parsed_module;
-  parsed_module = nullptr;
+  plugin->module = parsed_module.Release();
 
   // Link host functions
   m3_LinkRawFunction(plugin->module, "env", "log", "i(i*)", &wasm_env_log);

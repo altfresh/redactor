@@ -3,6 +3,7 @@
 #include "Basics/Types.hpp"
 #include "Redactor/DockTree.hpp"
 #include "Redactor/RedactorCommon.hpp"
+#include "Redactor/SqliteStmt.hpp"
 #include <string>
 #include <vector>
 #include <optional>
@@ -101,7 +102,7 @@ public:
 
 private:
   std::string db_path;
-  void *sqlite_db = nullptr;
+  SqliteDb sqlite_db;
 };
 
 } // namespace Sessions

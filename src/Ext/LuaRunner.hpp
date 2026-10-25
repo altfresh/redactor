@@ -2,9 +2,11 @@
 #include <chrono>
 #include <string>
 #include <vector>
+#include "Basics/Owned.hpp"
 #include "Basics/RefCnt.hpp"
 
 struct lua_State;
+extern "C" void lua_close(lua_State *L);
 
 // Thin RAII wrapper around the embedded Lua 5.4 interpreter (vendored/lua).
 //
@@ -20,7 +22,7 @@ struct lua_State;
 // the script (loading it, an entry point) may run for max_script_ms of
 // wall-clock time; past that it stops with an error instead of freezing the UI.
 struct LuaRunner {
-  lua_State *L = nullptr;
+  Owned<lua_State *, lua_close> L;
   std::string plugin_name;
   std::vector<std::string> permissions;
   bool HasPermission(const std::string &name) const {

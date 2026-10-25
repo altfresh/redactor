@@ -4,7 +4,7 @@
 #include "LSP/JsonWriter.hpp"
 #include "cJSON.h"
 #include "Doctor/Doctor.hpp"
-#include "Basics/Defer.hpp"
+#include "Basics/Owned.hpp"
 #include <sstream>
 #include <filesystem>
 
@@ -38,22 +38,19 @@ static bool RunGit(std::string_view repo_root, const std::vector<std::string> &a
   argv.push_back(nullptr);
 
 #if defined(_WIN32)
-  SDL_PropertiesID props = SDL_CreateProperties();
-  Defer free_props([&]{ SDL_DestroyProperties(props); });
+  Owned<SDL_PropertiesID, SDL_DestroyProperties, 0> props(SDL_CreateProperties());
   SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, out ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, (out && capture_stderr) ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
-  SDL_Process *proc = SDL_CreateProcessWithProperties(props);
+  Owned<SDL_Process *, SDL_DestroyProcess> proc(SDL_CreateProcessWithProperties(props));
   if (!proc) return false;
-  Defer free_proc([&]{ SDL_DestroyProcess(proc); });
 
   if (out) {
     size_t size = 0;
-    void *data = SDL_ReadProcess(proc, &size, nullptr);
+    Owned<void *, SDL_free> data(SDL_ReadProcess(proc, &size, nullptr));
     if (data) {
-      Defer free_data([&]{ SDL_free(data); });
-      out->assign((const char *)data, size);
+      out->assign((const char *)data.get(), size);
     }
   }
   int exit_code = -1;

@@ -1,5 +1,5 @@
 #include "JsRegex.hpp"
-#include "quickjs.h"
+#include "JsValue.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -66,9 +66,10 @@ static const char kSource[] = R"JS(
 
 struct JsRegex::Impl
 {
-  JSRuntime *rt = nullptr;
-  JSContext *ctx = nullptr;
-  JSValue object = JS_UNDEFINED;   // what kSource returned
+  // In this order, so they're freed object first, runtime last.
+  JsRuntimeOwned rt;
+  JsContextOwned ctx;
+  JsValue object;   // what kSource returned
   std::string error;
   bool timed_out = false;
   std::chrono::steady_clock::time_point deadline;
@@ -79,15 +80,6 @@ struct JsRegex::Impl
   bool has_text = false;
   std::vector<uint32_t> unit_byte;
 
-  ~Impl()
-  {
-    if (ctx) {
-      JS_FreeValue(ctx, object);
-      JS_FreeContext(ctx);
-    }
-    if (rt) JS_FreeRuntime(rt);
-  }
-
   static int Interrupt(JSRuntime *, void *opaque)
   {
     return std::chrono::steady_clock::now() > static_cast<Impl *>(opaque)->deadline;
@@ -96,23 +88,19 @@ struct JsRegex::Impl
   // The message of the pending exception, which is cleared.
   std::string TakeException()
   {
-    JSValue exception = JS_GetException(ctx);
-    const char *message = JS_ToCString(ctx, exception);
-    std::string out = message ? message : "error";
-    if (message) JS_FreeCString(ctx, message);
-    JS_FreeValue(ctx, exception);
-    return out;
+    JsValue exception(ctx, JS_GetException(ctx));
+    JsCString message(ctx, exception.get());
+    return message ? std::string(message.view()) : "error";
   }
 
-  // Calls object.<method>(args...); the result must be freed, and is an
-  // exception value on failure (after which timed_out and error are set).
-  JSValue Call(const char *method, int argc, JSValue *argv)
+  // Calls object.<method>(args...); the result is an exception value on
+  // failure (after which timed_out and error are set).
+  JsValue Call(const char *method, int argc, JSValue *argv)
   {
-    JSValue fn = JS_GetPropertyStr(ctx, object, method);
+    JsValue fn(ctx, JS_GetPropertyStr(ctx, object.get(), method));
     deadline = std::chrono::steady_clock::now() + kBudget;
-    JSValue result = JS_Call(ctx, fn, object, argc, argv);
-    JS_FreeValue(ctx, fn);
-    if (JS_IsException(result)) {
+    JsValue result(ctx, JS_Call(ctx, fn.get(), object.get(), argc, argv));
+    if (result.IsException()) {
       error = TakeException();
       timed_out = error.find("interrupted") != std::string::npos;
     }
@@ -153,11 +141,9 @@ struct JsRegex::Impl
     }
     unit_byte.push_back((uint32_t)bytes.size());
 
-    JSValue arg = JS_NewStringLen(ctx, clean.data(), clean.size());
-    JSValue result = Call("setText", 1, &arg);
-    JS_FreeValue(ctx, arg);
-    bool ok = !JS_IsException(result);
-    JS_FreeValue(ctx, result);
+    JsValue arg(ctx, JS_NewStringLen(ctx, clean.data(), clean.size()));
+    JSValue argv = arg.get();
+    bool ok = !Call("setText", 1, &argv).IsException();
     text = bytes;
     has_text = ok;
     return ok;
@@ -168,27 +154,26 @@ JsRegex::JsRegex(std::string_view pattern, bool ignore_case, bool whole_word)
   : impl_(Box<Impl>::Make())
 {
   Impl &s = *impl_;
-  s.rt = JS_NewRuntime();
+  s.rt.Reset(JS_NewRuntime());
   if (!s.rt) { s.error = "out of memory"; return; }
   JS_SetMemoryLimit(s.rt, 256u * 1024 * 1024);
   JS_SetInterruptHandler(s.rt, Impl::Interrupt, &s);
-  s.ctx = JS_NewContext(s.rt);
+  s.ctx.Reset(JS_NewContext(s.rt));
   if (!s.ctx) { s.error = "out of memory"; return; }
 
   std::string source = whole_word ? "\\b(?:" + std::string(pattern) + ")\\b" : std::string(pattern);
   std::string flags = std::string("gm") + (ignore_case ? "i" : "");
 
   s.deadline = std::chrono::steady_clock::now() + kBudget;
-  JSValue factory = JS_Eval(s.ctx, kSource, sizeof(kSource) - 1, "<regex>", JS_EVAL_TYPE_GLOBAL);
-  if (JS_IsException(factory)) { s.error = s.TakeException(); return; }
-  JSValue args[2] = {JS_NewStringLen(s.ctx, source.data(), source.size()), JS_NewStringLen(s.ctx, flags.data(), flags.size())};
-  s.object = JS_Call(s.ctx, factory, JS_UNDEFINED, 2, args);
-  JS_FreeValue(s.ctx, args[0]);
-  JS_FreeValue(s.ctx, args[1]);
-  JS_FreeValue(s.ctx, factory);
-  if (JS_IsException(s.object)) {
+  JsValue factory(s.ctx, JS_Eval(s.ctx, kSource, sizeof(kSource) - 1, "<regex>", JS_EVAL_TYPE_GLOBAL));
+  if (factory.IsException()) { s.error = s.TakeException(); return; }
+  JsValue pattern_arg(s.ctx, JS_NewStringLen(s.ctx, source.data(), source.size()));
+  JsValue flags_arg(s.ctx, JS_NewStringLen(s.ctx, flags.data(), flags.size()));
+  JSValue args[2] = {pattern_arg.get(), flags_arg.get()};
+  s.object = JsValue(s.ctx, JS_Call(s.ctx, factory.get(), JS_UNDEFINED, 2, args));
+  if (s.object.IsException()) {
     s.error = s.TakeException();
-    s.object = JS_UNDEFINED;
+    s.object = JsValue();
   }
 }
 
@@ -202,49 +187,41 @@ auto JsRegex::FindAll(std::string_view text) -> std::vector<std::pair<size_t, si
 {
   std::vector<std::pair<size_t, size_t>> matches;
   Impl &s = *impl_;
-  if (JS_IsUndefined(s.object)) return matches;
+  if (s.object.IsUndefined()) return matches;
   s.timed_out = false;
   s.error.clear();
   if (!s.SetText(text)) return matches;
 
-  JSValue list = s.Call("findAll", 0, nullptr);
-  if (JS_IsException(list)) return matches;
-  JSValue length = JS_GetPropertyStr(s.ctx, list, "length");
+  JsValue list = s.Call("findAll", 0, nullptr);
+  if (list.IsException()) return matches;
+  JsValue length(s.ctx, JS_GetPropertyStr(s.ctx, list.get(), "length"));
   uint32_t count = 0;
-  JS_ToUint32(s.ctx, &count, length);
-  JS_FreeValue(s.ctx, length);
+  JS_ToUint32(s.ctx, &count, length.get());
   for (uint32_t i = 0; i + 1 < count; i += 2) {
-    JSValue a = JS_GetPropertyUint32(s.ctx, list, i);
-    JSValue b = JS_GetPropertyUint32(s.ctx, list, i + 1);
+    JsValue a(s.ctx, JS_GetPropertyUint32(s.ctx, list.get(), i));
+    JsValue b(s.ctx, JS_GetPropertyUint32(s.ctx, list.get(), i + 1));
     int32_t index = 0, units = 0;
-    JS_ToInt32(s.ctx, &index, a);
-    JS_ToInt32(s.ctx, &units, b);
-    JS_FreeValue(s.ctx, a);
-    JS_FreeValue(s.ctx, b);
+    JS_ToInt32(s.ctx, &index, a.get());
+    JS_ToInt32(s.ctx, &units, b.get());
     size_t end_unit = std::min((size_t)index + units, s.unit_byte.size() - 1);
     size_t from = s.unit_byte[std::min((size_t)index, s.unit_byte.size() - 1)], to = s.unit_byte[end_unit];
     if (to > from) matches.push_back({from, to - from});
   }
-  JS_FreeValue(s.ctx, list);
   return matches;
 }
 
 auto JsRegex::Expand(std::string_view text, size_t pos, std::string_view replacement) -> std::string
 {
   Impl &s = *impl_;
-  if (JS_IsUndefined(s.object) || !s.SetText(text)) return std::string(replacement);
+  if (s.object.IsUndefined() || !s.SetText(text)) return std::string(replacement);
   s.timed_out = false;
   s.error.clear();
 
   size_t unit = std::lower_bound(s.unit_byte.begin(), s.unit_byte.end(), (uint32_t)pos) - s.unit_byte.begin();
-  JSValue args[2] = {JS_NewInt32(s.ctx, (int32_t)unit), JS_NewStringLen(s.ctx, replacement.data(), replacement.size())};
-  JSValue result = s.Call("expand", 2, args);
-  JS_FreeValue(s.ctx, args[1]);
-  if (JS_IsException(result)) return std::string(replacement);
-  size_t len = 0;
-  const char *out = JS_ToCStringLen(s.ctx, &len, result);
-  std::string expanded = out ? std::string(out, len) : std::string(replacement);
-  if (out) JS_FreeCString(s.ctx, out);
-  JS_FreeValue(s.ctx, result);
-  return expanded;
+  JsValue replacement_arg(s.ctx, JS_NewStringLen(s.ctx, replacement.data(), replacement.size()));
+  JSValue args[2] = {JS_NewInt32(s.ctx, (int32_t)unit), replacement_arg.get()};
+  JsValue result = s.Call("expand", 2, args);
+  if (result.IsException()) return std::string(replacement);
+  JsCString out(s.ctx, result.get());
+  return std::string(out ? out.view() : replacement);
 }

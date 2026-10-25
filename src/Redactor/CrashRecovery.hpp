@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basics/FS.hpp"
+#include "Redactor/SqliteStmt.hpp"
 #include <string>
 #include <vector>
 #include <optional>
@@ -11,7 +12,7 @@ struct Editor;
 
 struct CrashRecovery {
   std::string db_path;
-  void *sqlite_db = nullptr;
+  SqliteDb sqlite_db;
   
   CrashRecovery();
   ~CrashRecovery();
