@@ -11,6 +11,7 @@
 #include "Redactor/Toasts.hpp"
 #include "Redactor/ColorPicker.hpp"
 #include "Redactor/DockTree.hpp"
+#include "Redactor/DropdownMenu.hpp"
 #include "Redactor/FileTree.hpp"
 #include "Basics/FileWatcher.hpp"
 #include "Services/GitService.hpp"
@@ -145,6 +146,7 @@ struct RedactorWindow
 
   // Titlebar
   U64 titlebar_hash = 0;
+  MenuBarState menu_bar;
 
   // Modals and menus
   struct ActionMenuState {
@@ -598,6 +600,7 @@ struct RedactorWindow
   void ShowFind(bool replace);
 
   // Event handlers
+  bool HandleMenuBarEvent(SDL_Event &event);
   bool HandleActionMenuEvent(SDL_Event &event);
   // Touch: two fingers on the text scroll it; one keeps selecting.
   void HandleTouchFinger(SDL_Event &event);

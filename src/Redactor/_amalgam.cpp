@@ -22,6 +22,7 @@
 #include "ShortcutView.cpp"
 #include "SearchView.cpp"
 #include "ContextMenu.cpp"
+#include "DropdownMenu.cpp"
 #include "ActionMenu.cpp"
 #include "PrService.cpp"
 #include "PrConfirm.cpp"

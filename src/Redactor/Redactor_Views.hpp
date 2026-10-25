@@ -26,6 +26,9 @@ bool OpenSqliteDatabase(RedactorWindow &window, const std::string &path);
 
 // Popups, Menus, Modals & Pickers (implemented in Redactor_Views_Modals.cpp)
 void PutCompletions(RedactorWindow &window, UiBuilder &ui);
+void PutMenuBarDropdown(RedactorWindow &window, UiBuilder &ui);
+// Rebuilds the title bar's menus: their items' enabled state and shortcuts.
+void RefreshMenuBar(RedactorWindow &window);
 void PutContextMenu(RedactorWindow &window, UiBuilder &ui);
 void PutPopups(RedactorWindow &window, UiBuilder &ui);
 void PutActionMenu(RedactorWindow &window, UiBuilder &ui);

@@ -405,7 +405,7 @@ static void PutTooltips(RedactorWindow &window, UiBuilder &ui)
 
   // Suppress during modals
   if (window.action_menu.open || window.file_switcher.open || window.symbol_picker.open || window.color_picker.open ||
-      window.context_menu.open || window.tab_drag.dragging) return;
+      window.context_menu.open || window.menu_bar.IsOpen() || window.tab_drag.dragging) return;
 
   // Render floating tooltip near cursor
   auto [out_w, out_h] = window.GetOutputSize();
@@ -1373,6 +1373,7 @@ auto RedactorWindow::Frame() -> SDL_AppResult
     ui.End();
 
     PutCompletions(*this, ui);
+    PutMenuBarDropdown(*this, ui);
     PutContextMenu(*this, ui);
     PutPopups(*this, ui);
     PutActionMenu(*this, ui);

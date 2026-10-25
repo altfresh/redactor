@@ -5,6 +5,7 @@
 
 #include "FileIcons.hpp"
 #include "ContextMenu.hpp"
+#include "DropdownMenu.hpp"
 #include "ActionMenu.hpp"
 #include "Popup.hpp"
 #include "Terminal/TerminalUI.hpp"
@@ -16,6 +17,14 @@
 #include "Basics/Clipboard.hpp"
 
 void MaximizeOrRestore(SDL_Window *window);
+
+void RefreshMenuBar(RedactorWindow &window)
+{
+  CommandContext ctx(window);
+  Keymap &keys = window.Keys();
+  window.menu_bar.UpdateSections(BuildDefaultMenuBar(window.app->commands, keys, ctx, window.app->windows.size()));
+  window.menu_bar.keymap_generation = keys.generation;
+}
 
 void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
 {
@@ -38,14 +47,47 @@ void PutTitleBar(RedactorWindow &window, UiBuilder &ui)
           ui.End();
         ui.End();
 
-        if (PutIconButton(ui, "img.icons.open_empty", 21, "new_empty", false, "New File")) {
-          OpenEmptyFile(window);
+        // Rebuilt only while a menu shows (its items' enabled state) or the
+        // shortcuts changed, not every frame.
+        if (window.menu_bar.sections.empty() || window.menu_bar.IsOpen() ||
+            window.menu_bar.keymap_generation != window.Keys().generation) {
+          RefreshMenuBar(window);
         }
-        if (PutIconButton(ui, "img.icons.open_file", 21, "open_file", false, "Open File")) {
-          window.OpenFileDialog();
-        }
-        if (PutIconButton(ui, "img.icons.open_dir", 21, "open_dir", false, "Open Folder")) {
-          OpenFolderDialog(window);
+
+        Rgba menu_text_c = window.app->hl.GetOr(window.app->hl.Map("ui.text"), {0xCCCCCCFF}).color;
+        Rgba menu_hover_bg = 0x444444FF;
+
+        for (int idx = 0; idx < (int)window.menu_bar.sections.size(); idx++) {
+          auto &sec = window.menu_bar.sections[idx];
+          bool is_active = (window.menu_bar.active_menu == idx);
+
+          ui.BeginRow();
+            ui.SetID(TempStringBuf::Fmt("menu_bar_%s", sec.title.c_str()));
+            sec.button_hash = ui.current->hash;
+            if (FocusElement *fe = window.focus.Get(sec.button_hash)) {
+              sec.button_x = fe->rect.x / window.scale;
+              sec.button_y = (fe->rect.y + fe->rect.h) / window.scale;
+            }
+            ui.SetPointerCursor();
+            ui.SetPadding(10, 7);
+            ui.SetAlign(0.0f, 0.5f);
+
+            bool hovered = ui.IsHovered();
+            if (hovered || is_active) {
+              ui.SetColor(menu_hover_bg);
+            }
+            ui.MediaText("font.ui", sec.title, menu_text_c);
+
+            if (ui.IsClicked()) {
+              if (is_active) {
+                window.menu_bar.Close();
+              } else {
+                window.menu_bar.OpenMenu(idx, false);
+              }
+            } else if (hovered && window.menu_bar.IsOpen() && !is_active) {
+              window.menu_bar.OpenMenu(idx, false);
+            }
+          ui.End();
         }
 
         window.tab_drag.drop_zones.clear();

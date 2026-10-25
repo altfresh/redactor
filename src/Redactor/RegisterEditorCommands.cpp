@@ -88,6 +88,12 @@ void RegisterEditorCommands(RedactorApp &app)
   line_command("editor.action.unfold", "Unfold", "Ctrl+Shift+]", [](Editor &ed) { ed.UnfoldAtCursor(); });
   line_command("editor.action.foldAll", "Fold All", "Ctrl+K Ctrl+0", [](Editor &ed) { ed.FoldAll(); });
   line_command("editor.action.unfoldAll", "Unfold All", "Ctrl+K Ctrl+J", [](Editor &ed) { ed.UnfoldAll(); });
+  // For the Edit menu: the editor handles these keys itself, so no shortcut.
+  line_command("editor.action.cut", "Cut", "", [](Editor &ed) { if (!ed.read_only) ed.Cut(); });
+  line_command("editor.action.copy", "Copy", "", [](Editor &ed) { ed.Copy(); });
+  line_command("editor.action.paste", "Paste", "", [](Editor &ed) { if (!ed.read_only) ed.Paste(); });
+  line_command("editor.action.selectAll", "Select All", "", [](Editor &ed) { ed.SelectAll(); });
+  line_command("editor.action.selectLine", "Select Line", "", [](Editor &ed) { ed.SelectLine(); });
   // Ctrl+Enter is also the SQLite query editor's "run": there it stays that.
   auto not_sql = [](const CommandContext &ctx) {
     return _EditorHasKeys(ctx) && !ctx.window->GetEditor()->is_sql_scratch;
