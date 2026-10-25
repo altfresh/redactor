@@ -155,7 +155,13 @@ auto JsonWriter::Raw(std::string_view json) -> void
   if (container && !is_root) PopCurrentObject(*this);
 }
 
-auto JsonWriter::AnotherWriter(const JsonWriter &other) -> void
+auto JsonWriter::AnotherWriter(JsonWriter &&other) -> void
 {
-  AddObject(*this, other.ToCJson());
+  cJSON *value = other.TakeCJson();
+  if (!value) value = cJSON_CreateNull();
+  bool container = cJSON_IsObject(value) || cJSON_IsArray(value);
+  bool is_root = root == nullptr;
+  AddObject(*this, value);
+  // Nothing more goes into it.
+  if (container && !is_root) PopCurrentObject(*this);
 }

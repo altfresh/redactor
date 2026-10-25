@@ -71,7 +71,8 @@ struct JsonWriter
   auto Null() -> void;
   // A value given as JSON text, complete; null if it doesn't parse.
   auto Raw(std::string_view json) -> void;
-  auto AnotherWriter(const JsonWriter &other) -> void;
+  // Puts `other`'s tree here, taking it (other is left empty).
+  auto AnotherWriter(JsonWriter &&other) -> void;
 
   inline
   auto ToString() const -> std::string
@@ -84,6 +85,15 @@ struct JsonWriter
   auto ToCJson() const -> cJSON*
   {
     return cJSON_Duplicate(root, cJSON_True);
+  }
+
+  // Hands over the tree (owned by the caller) and leaves the writer empty.
+  inline
+  auto TakeCJson() -> cJSON*
+  {
+    stack.clear();
+    has_key = false;
+    return std::exchange(root, nullptr);
   }
 
   inline

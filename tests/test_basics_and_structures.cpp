@@ -701,6 +701,28 @@ void test_json_writer_and_reader()
 }
 REGISTER_TEST(test_json_writer_and_reader);
 
+void test_json_writer_another_writer_takes_tree()
+{
+  JsonWriter params;
+  params.BeginObject();
+    params.Key("text").String("whole file");
+    params.Key("list").BeginArray();
+      params.Number(1);
+    params.EndArray();
+  params.EndObject();
+
+  JsonWriter packet;
+  packet.BeginObject();
+    packet.Key("method").String("m");
+    packet.Key("params").AnotherWriter(std::move(params));
+    packet.Key("after").Bool(true); // still goes into the outer object
+  packet.EndObject();
+
+  assert(params.root == nullptr && params.IsEmpty());
+  assert(packet.ToString() == R"({"method":"m","params":{"text":"whole file","list":[1]},"after":true})");
+}
+REGISTER_TEST(test_json_writer_another_writer_takes_tree);
+
 void test_structures_and_fold_detection()
 {
   // 2. Test Fold Detection (C++ braces)

@@ -12,7 +12,6 @@
 #include "SDL3/SDL_timer.h"
 #include "SDL3/SDL_process.h"
 #include "cJSON.h"
-#include <sstream>
 #include <string>
 
 Doctor::LogContext _RPCAt()
@@ -49,17 +48,15 @@ static auto _VectorToCStrParams(ScratchArena &arena, const std::vector<std::stri
   return params;
 }
 
-static auto JsonRpcFmtPayload(JsonRpcFraming framing, std::string_view data) -> std::string
+static auto JsonRpcFmtPayload(JsonRpcFraming framing, std::string data) -> std::string
 {
   if (framing == JsonRpcFraming::NEWLINE) {
     // cJSON escapes newlines inside strings, so the message is one line.
-    std::string line(data);
-    line += '\n';
-    return line;
+    data += '\n';
+    return data;
   }
-  std::stringstream str;
-  str << "Content-Length: " << data.size() << "\r\n\r\n" << data;
-  return str.str();
+  std::string header = "Content-Length: " + std::to_string(data.size()) + "\r\n\r\n";
+  return data.insert(0, header);
 }
 
 [[nodiscard]]
@@ -450,19 +447,19 @@ void JsonRpcFlush(JsonRpc &json_rpc)
 }
 
 static inline
-auto JsonRpcMakePacket(JsonRpc &json_rpc, JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> std::string
+auto JsonRpcMakePacket(JsonRpc &json_rpc, JsonRpcMsg::Kind kind, std::string_view method, JsonWriter &writer) -> std::string
 {
   JsonWriter rpc_info_writer;
   rpc_info_writer.BeginObject();
   rpc_info_writer.Key("jsonrpc").String("2.0");
-  rpc_info_writer.Key("method").String(method.c_str());
+  rpc_info_writer.Key("method").String(method);
   if (kind == JsonRpcMsg::Kind::REQUEST) {
     json_rpc.id_last++;
-    json_rpc.ids.push_back({json_rpc.id_last, method});
+    json_rpc.ids.push_back({json_rpc.id_last, std::string(method)});
     rpc_info_writer.Key("id").Number((double)json_rpc.id_last);
   }
   if (!writer.IsEmpty()) {
-    rpc_info_writer.Key("params").AnotherWriter(writer);
+    rpc_info_writer.Key("params").AnotherWriter(std::move(writer));
   }
   rpc_info_writer.EndObject();
 
@@ -512,7 +509,8 @@ auto JsonRpc::_Shutdown() -> void
 
 auto JsonRpc::Send(JsonRpcMsg::Kind kind, std::string method, JsonWriter &writer) -> UZ
 {
-  this->pending.push_back({method, JsonRpcMakePacket(*this, kind, method, writer)});
+  std::string packet = JsonRpcMakePacket(*this, kind, method, writer);
+  this->pending.push_back({std::move(method), std::move(packet)});
   JsonRpcFlush(*this);
   return kind == JsonRpcMsg::Kind::REQUEST ? this->id_last : 0;
 }
@@ -539,7 +537,7 @@ auto JsonRpc::Unlock() -> void
 auto JsonRpc::SendRaw(std::string_view json) -> void
 {
   JsonRpcRestartThread(*this);
-  std::string payload = JsonRpcFmtPayload(this->shared->framing, json);
+  std::string payload = JsonRpcFmtPayload(this->shared->framing, std::string(json));
   this->shared->msg_in.Send({(U8 *)payload.data(), payload.size()});
 }
 
@@ -666,14 +664,14 @@ static void JsonRpcSendReply(JsonRpc &json_rpc, const cJSON *id, const char *key
 
   JsonRpcPendingMsg msg;
   msg.method = "(reply)";
-  msg.message = JsonRpcFmtPayload(json_rpc.shared->framing, json);
+  msg.message = JsonRpcFmtPayload(json_rpc.shared->framing, std::move(json));
   json_rpc.pending.push_back(std::move(msg));
   JsonRpcFlush(json_rpc);
 }
 
 auto JsonRpc::Respond(const cJSON *id, JsonWriter &result) -> void
 {
-  JsonRpcSendReply(*this, id, "result", result.IsEmpty() ? cJSON_CreateObject() : result.ToCJson());
+  JsonRpcSendReply(*this, id, "result", result.IsEmpty() ? cJSON_CreateObject() : result.TakeCJson());
 }
 
 auto JsonRpc::RespondJson(const cJSON *id, cJSON *result) -> void
