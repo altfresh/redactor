@@ -11,6 +11,7 @@
 #include "Basics/StrBuf.hpp"
 #include "Basics/Box.hpp"
 #include "Basics/Owned.hpp"
+#include "Gfx/TextCache.hpp"
 
 using TtfFont = Owned<TTF_Font *, TTF_CloseFont>;
 
@@ -76,6 +77,8 @@ struct ResourcePack
   // Visual columns a tab spans at most (editor.tab_size). Text views expand
   // tabs to this when they draw and measure buffer text.
   I32 tab_width = 4;
+  // MeasureWidth's results.
+  TextCache<int> text_widths;
 
   ~ResourcePack();
   ResourcePack() = default;
@@ -92,6 +95,9 @@ struct ResourcePack
   void SetRenderFontSize(std::string_view id, F32 size);
   // Resizes the LAYOUT handle. A no-op when the size is unchanged.
   void SetLayoutFontSize(std::string_view id, F32 size);
+  // How wide `text` is in `font` (TTF_MeasureString with no limit), from
+  // text_widths when it was measured lately.
+  int MeasureWidth(TTF_Font *font, std::string_view text);
   ResourceImage *GetImage(std::string_view id);
   // An image made while running (a decoded thumbnail, say); the pack owns the
   // texture from now on. RemoveTexture frees it again.

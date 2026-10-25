@@ -359,10 +359,7 @@ void TextArea::Render(UiBuilder &ui, const char *id, const char *placeholder, F3
   ResourcePack *res = ui.res;
   this->measure = [res](std::string_view text) -> F32 {
     TTF_Font *font = res->GetFont("font.ui");
-    if (!font || text.empty()) return 0;
-    int w = 0;
-    TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
-    return (F32)w;
+    return (F32)res->MeasureWidth(font, text);
   };
   if (TTF_Font *font = res->GetFont("font.ui")) this->line_height = (F32)TTF_GetFontHeight(font);
   if (this->cursor > this->buf.size()) this->cursor = this->buf.size();

@@ -29,9 +29,7 @@ Vector2f GetTextSize(ResourcePack &res, std::string_view font_id, std::string_vi
     return {0, TTF_GetFontSize(font)};
   }
 
-  int w;
-  TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
-  return {(float)w, TTF_GetFontSize(font)};
+  return {(float)res.MeasureWidth(font, text), TTF_GetFontSize(font)};
 }
 
 static void InitResourcePack(ResourcePack *pack)
@@ -245,7 +243,8 @@ void ResLoader::Load(SDL_Renderer *renderer)
 }
 
 ResourcePack::ResourcePack(ResourcePack &&other) noexcept
-  : renderer(other.renderer), str_buf(std::move(other.str_buf)), files(std::move(other.files)), font_phase(other.font_phase), ligatures(other.ligatures), tab_width(other.tab_width)
+  : renderer(other.renderer), str_buf(std::move(other.str_buf)), files(std::move(other.files)), font_phase(other.font_phase), ligatures(other.ligatures), tab_width(other.tab_width),
+    text_widths(std::move(other.text_widths))
 {
   other.renderer = nullptr;
   other.str_buf.data = nullptr;
@@ -291,6 +290,7 @@ ResourcePack &ResourcePack::operator=(ResourcePack &&other) noexcept
     font_phase = other.font_phase;
     ligatures = other.ligatures;
     tab_width = other.tab_width;
+    text_widths = std::move(other.text_widths);
     other.renderer = nullptr;
     other.str_buf.data = nullptr;
     other.str_buf.size = 0;
@@ -364,6 +364,16 @@ TTF_Font *ResourcePack::GetFont(std::string_view id)
   return file->font.get();
 }
 
+int ResourcePack::MeasureWidth(TTF_Font *font, std::string_view text)
+{
+  if (!font || text.empty()) return 0;
+  return text_widths.Get(font, text, [&] {
+    int w = 0;
+    TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
+    return w;
+  });
+}
+
 void ResourcePack::SetFontPhase(FontPhase phase)
 {
   font_phase = phase;
@@ -419,6 +429,7 @@ auto ResourcePack::ReplaceFont(std::string_view id, std::string_view path, U32 s
   file->layout_font = std::move(replacement.layout_font);
   file->fallbacks = std::move(replacement.fallbacks);
   file->layout_fallbacks = std::move(replacement.layout_fallbacks);
+  text_widths.Clear();
   SetRenderFontSize(id, render_size);
   if (!ligatures) SetLigatures(false);
   return true;
@@ -427,6 +438,8 @@ auto ResourcePack::ReplaceFont(std::string_view id, std::string_view path, U32 s
 void ResourcePack::SetLigatures(bool enable)
 {
   ligatures = enable;
+  // Direction and script don't change a font's generation.
+  text_widths.Clear();
   for (UZ i = 0; i < files.size(); i++) {
     if (files[i].type != ResPackFile::Type::FONT) continue;
     std::vector<TTF_Font *> fonts = {files[i].font.get(), files[i].layout_font.get()};

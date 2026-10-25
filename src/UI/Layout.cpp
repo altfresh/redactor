@@ -232,9 +232,7 @@ static F32 MarkdownTextWidth(ResourcePack *res, U8 style, std::string_view text,
     ScopedFontPhase font_phase(*res, phase);
     TTF_Font *font = res->GetFont(MdFontId(style));
     if (!font) return 0;
-    int w = 0;
-    TTF_MeasureString(font, text.data(), text.size(), 0, &w, nullptr);
-    return (F32)w;
+    return (F32)res->MeasureWidth(font, text);
   };
   F32 layout_width = width_in(FontPhase::LAYOUT);
   if (scale <= 0) return layout_width;

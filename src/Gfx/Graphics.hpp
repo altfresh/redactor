@@ -56,6 +56,9 @@ struct GfxRenderer
   SDL_Window *window;
   TTF_TextEngine *text_engine;
   ScreenCache cache;
+  // The texts drawn lately, laid out once. They belong to text_engine: clear
+  // them before destroying it.
+  TextCache<Owned<TTF_Text *, TTF_DestroyText>> texts;
   SDL_Texture *target;
   int target_w = 0, target_h = 0;
 

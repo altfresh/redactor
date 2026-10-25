@@ -220,7 +220,53 @@ void test_font_replace()
   TTF_Quit();
 }
 
+// Widths come from the cache while the font is unchanged, and are measured
+// again once it's resized, replaced or its ligatures switched; unused ones go.
+void test_font_measure_cache()
+{
+  assert(TTF_Init());
+  {
+    ResLoader loader = ResLoader::Create();
+    loader.AddFont("font.ui", "assets/uifont.ttf", 20);
+    loader.Load(nullptr);
+    ResourcePack &pack = loader.pack;
+    const char *text = "The quick brown fox";
+    auto measured = [&] {
+      int w = 0;
+      TTF_MeasureString(pack.GetFont("font.ui"), text, 0, 0, &w, nullptr);
+      return w;
+    };
+
+    int made = 0;
+    TextCache<int> cache;
+    for (int i = 0; i < 3; i++) cache.Get(pack.GetFont("font.ui"), text, [&] { return ++made; });
+    assert(made == 1 && cache.entries.size() == 1);
+
+    int small = pack.MeasureWidth(pack.GetFont("font.ui"), text);
+    assert(small == measured() && pack.MeasureWidth(pack.GetFont("font.ui"), text) == small);
+    assert(pack.text_widths.entries.size() == 1);
+    assert(pack.MeasureWidth(pack.GetFont("font.ui"), "") == 0 && pack.MeasureWidth(nullptr, text) == 0);
+
+    pack.SetRenderFontSize("font.ui", 30.0f);
+    int big = pack.MeasureWidth(pack.GetFont("font.ui"), text);
+    assert(big > small && big == measured());
+
+    pack.SetLigatures(false);
+    assert(pack.text_widths.entries.empty());
+    assert(pack.ReplaceFont("font.ui", "assets/d2coding.ttf"));
+    assert(pack.text_widths.entries.empty());
+    assert(pack.MeasureWidth(pack.GetFont("font.ui"), text) == measured());
+
+    for (int i = 0; i < 119; i++) pack.text_widths.EndFrame();
+    assert(pack.text_widths.entries.size() == 1);
+    for (int i = 0; i < 61; i++) pack.text_widths.EndFrame();
+    assert(pack.text_widths.entries.empty());
+  }
+  TTF_Quit();
+}
+
 REGISTER_TEST(test_font_fallback_pick);
+REGISTER_TEST(test_font_measure_cache);
 REGISTER_TEST(test_font_face_names);
 REGISTER_TEST(test_font_families_grouped);
 REGISTER_TEST(test_font_replace);

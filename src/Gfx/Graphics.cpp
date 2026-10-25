@@ -157,11 +157,12 @@ static void _DrawRegion(GfxRenderer *gfx, GfxBuffer *buffer, ResourcePack *res, 
           break;
         }
 
-        TTF_Text *text = TTF_CreateText(TextEngine, font, command->text.data(), command->text.size());
+        TTF_Text *text = gfx->texts.Get(font, command->text, [&] {
+          return Owned<TTF_Text *, TTF_DestroyText>(TTF_CreateText(TextEngine, font, command->text.data(), command->text.size()));
+        });
         if (text) {
           TTF_SetTextColor(text, r, g, b, a);
           TTF_DrawRendererText(text, command->rect.x, command->rect.y);
-          TTF_DestroyText(text);
         }
       }
       break;
@@ -227,8 +228,7 @@ void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
     if (command->type == GfxCmd::Type::TEXT) {
       TTF_Font *font = Res->GetFont(command->resource_path);
       if (font != nullptr) {
-        int w = 0;
-        TTF_MeasureString(font, command->text.data(), command->text.size(), 0, &w, NULL);
+        int w = Res->MeasureWidth(font, command->text);
         if (command->rect.w <= 0.0f || (F32)w > command->rect.w) {
           command->rect.w = (F32)w;
         }
@@ -273,4 +273,6 @@ void GfxRenderer::Render(GfxBuffer *buffer, ResourcePack *Res)
   });
   SDL_SetRenderTarget(renderer, NULL);
   SDL_RenderTexture(renderer, target, NULL, NULL);
+  texts.EndFrame();
+  Res->text_widths.EndFrame();
 }
