@@ -2,6 +2,7 @@
 #include "RegisterBuiltinCommands.hpp"
 #include "RedactorApp.hpp"
 #include "RedactorWindow.hpp"
+#include "Redactor_Views.hpp"
 
 // Opens the file switcher with `prefill` in its box, or closes it if it is open.
 static void ToggleFileSwitcher(RedactorWindow &window, const std::string &prefill)
@@ -180,6 +181,18 @@ void RegisterLayoutCommands(RedactorApp &app)
     .is_enabled = [](const CommandContext &ctx) {
       auto *editor = ctx.window->GetEditor();
       return editor && !editor->table_view;
+    }
+  });
+
+  reg.Register({
+    .id = "workbench.action.openMenu",
+    .title = "Open Application Menu",
+    .category = "View",
+    .execute = [](CommandContext &ctx) {
+      if (!ctx.window) return false;
+      RefreshMenuBar(*ctx.window);
+      ctx.window->menu_bar.OpenMenu(0, true);
+      return true;
     }
   });
 

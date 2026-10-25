@@ -4,6 +4,7 @@
 
 #include "FileIcons.hpp"
 #include "ContextMenu.hpp"
+#include "DropdownMenu.hpp"
 #include "ActionMenu.hpp"
 #include "Popup.hpp"
 #include "Terminal/TerminalUI.hpp"
@@ -319,6 +320,39 @@ static void PutEditorContextMenu(RedactorWindow &window, ContextMenu &menu)
     if (menu.AddButton(has_breakpoint ? "Remove Breakpoint" : "Add Breakpoint")) {
       window.app->dap.ToggleBreakpoint(file, line);
     }
+  }
+}
+
+void PutMenuBarDropdown(RedactorWindow &window, UiBuilder &ui)
+{
+  if (!window.menu_bar.IsOpen()) return;
+
+  auto &sec = window.menu_bar.sections[window.menu_bar.active_menu];
+  F32 pos_x = sec.button_x > 0.0f ? sec.button_x : (44.0f + (F32)window.menu_bar.active_menu * 56.0f);
+  F32 pos_y = sec.button_y > 0.0f ? sec.button_y : 34.0f;
+
+  ui.BeginScreen();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+    ui.SetPadding(pos_x, pos_y);
+    {
+      DropdownMenu dropdown(ui, &window.app->hl, 280.0f);
+      window.menu_bar.dropdown_panel_hash = dropdown.panel_hash;
+
+      for (int i = 0; i < (int)sec.items.size(); i++) {
+        const auto &item = sec.items[i];
+        if (dropdown.AddItem(item, i, window.menu_bar.selected_item)) {
+          std::string cmd_id = item.command_id;
+          window.menu_bar.Close();
+          CommandContext ctx(window);
+          window.app->commands.Execute(cmd_id, ctx);
+          break;
+        }
+      }
+    }
+  ui.End();
+
+  if (window.menu_bar.closing) {
+    window.menu_bar.Close();
   }
 }
 

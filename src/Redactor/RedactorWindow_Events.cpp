@@ -415,6 +415,8 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
     this->outline.filter.focused = false;
   }
 
+  if (HandleMenuBarEvent(event)) return SDL_APP_CONTINUE;
+
   if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
     F32 mx = event.button.x;
     F32 my = event.button.y;
@@ -1015,9 +1017,9 @@ auto RedactorWindow::Event(SDL_Event &event) -> SDL_AppResult
       // A press in the file tree: otherwise the focused editor treats the
       // drag as a text selection.
       this->file_tree_drag.drag_path.empty() &&
-      // Clicking a context menu item over the text would move the cursor
-      // there before the item acts on it.
-      !(this->context_menu.open && (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_MOTION))) {
+      // Clicking a context menu or dropdown menu item over the text would
+      // move the cursor there before the item acts on it.
+      !((this->context_menu.open || this->menu_bar.IsOpen()) && (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_MOTION))) {
 
     bool term_consumed = false;
     if (this->layout.show_term) {
@@ -1123,6 +1125,62 @@ void RedactorWindow::HandleEditorEvent(const EditorEvent &event)
       if (Editor *ed = this->GetEditor()) AskSaveOverwrite(*this, *ed);
       break;
   }
+}
+
+bool RedactorWindow::HandleMenuBarEvent(SDL_Event &event)
+{
+  if (!this->menu_bar.IsOpen()) return false;
+
+  if (event.type == SDL_EVENT_KEY_DOWN) {
+    switch (event.key.key) {
+    case SDLK_ESCAPE: this->menu_bar.Close(); return true;
+    case SDLK_DOWN: this->menu_bar.NextItem(); return true;
+    case SDLK_UP: this->menu_bar.PrevItem(); return true;
+    case SDLK_RIGHT: this->menu_bar.NextMenu(); return true;
+    case SDLK_LEFT: this->menu_bar.PrevMenu(); return true;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+      if (const DropdownItem *item = this->menu_bar.GetSelectedItem()) {
+        std::string cmd_id = item->command_id;
+        this->menu_bar.Close();
+        CommandContext ctx(*this);
+        this->app->commands.Execute(cmd_id, ctx);
+      }
+      return true;
+    default: break;
+    }
+  }
+
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+    SDL_FPoint mp = {event.button.x, event.button.y};
+    bool inside_dropdown = false;
+    if (FocusElement *panel = this->focus.Get(this->menu_bar.dropdown_panel_hash)) {
+      inside_dropdown = SDL_PointInRectFloat(&mp, &panel->rect);
+    }
+    bool on_menu_bar_btn = false;
+    for (const auto &sec : this->menu_bar.sections) {
+      if (FocusElement *btn = this->focus.Get(sec.button_hash)) {
+        if (SDL_PointInRectFloat(&mp, &btn->rect)) {
+          on_menu_bar_btn = true;
+          break;
+        }
+      }
+    }
+
+    if (event.button.button == SDL_BUTTON_LEFT && (inside_dropdown || on_menu_bar_btn)) {
+      this->focus.EventMouseDown(event.button.clicks);
+      return true;
+    }
+
+    // A press anywhere else only closes the menu.
+    this->menu_bar.Close();
+    this->focus.clicked_element_hash = 0;
+    if (event.button.button == SDL_BUTTON_LEFT) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 bool RedactorWindow::HandleActionMenuEvent(SDL_Event &event)

@@ -223,6 +223,9 @@ REGISTER_TEST(test_dock_tree_divider_hit_test_and_ratio_adjustment);
 #include "UI/Builder.hpp"
 #include "UI/Layout.hpp"
 #include "UI/Focus.hpp"
+#include "Redactor/DropdownMenu.hpp"
+#include "Services/CommandRegistry.hpp"
+#include "Redactor/Keymap.hpp"
 
 void test_tab_view_overflow_scroll()
 {
@@ -341,6 +344,205 @@ void test_tab_view_overflow_scroll()
   assert(tab_view_obj3->child->rect.x == 0.0f);
 }
 REGISTER_TEST(test_tab_view_overflow_scroll);
+
+void test_menu_bar_keyboard_navigation()
+{
+  MenuBarState mb;
+  DropdownSection file_sec;
+  file_sec.title = "File";
+  file_sec.items = {
+    DropdownItem::Action("New File", "workbench.action.newFile", "Ctrl+N", true),
+    DropdownItem::Separator(),
+    DropdownItem::Action("Disabled Item", "noop", "", false),
+    DropdownItem::Action("Save", "workbench.action.saveFile", "Ctrl+S", true),
+  };
+
+  DropdownSection edit_sec;
+  edit_sec.title = "Edit";
+  edit_sec.items = {
+    DropdownItem::Action("Undo", "editor.action.undo", "Ctrl+Z", true),
+    DropdownItem::Action("Redo", "editor.action.redo", "Ctrl+Shift+Z", true),
+  };
+
+  mb.sections = {file_sec, edit_sec};
+  assert(!mb.IsOpen());
+
+  // Open File menu without initial selection
+  mb.OpenMenu(0, false);
+  assert(mb.IsOpen());
+  assert(mb.active_menu == 0);
+  assert(mb.selected_item == -1);
+  assert(mb.GetSelectedItem() == nullptr);
+
+  // Down arrow selects first enabled item ("New File" at 0)
+  mb.NextItem();
+  assert(mb.selected_item == 0);
+  assert(mb.GetSelectedItem() != nullptr);
+  assert(mb.GetSelectedItem()->label == "New File");
+
+  // Down arrow skips separator (1) and disabled item (2), landing on "Save" (3)
+  mb.NextItem();
+  assert(mb.selected_item == 3);
+  assert(mb.GetSelectedItem()->label == "Save");
+
+  // Down arrow wraps back to 0
+  mb.NextItem();
+  assert(mb.selected_item == 0);
+
+  // Up arrow wraps back to 3
+  mb.PrevItem();
+  assert(mb.selected_item == 3);
+
+  // Right arrow switches to Edit menu and selects its first enabled item ("Undo" at 0)
+  mb.NextMenu();
+  assert(mb.active_menu == 1);
+  assert(mb.selected_item == 0);
+  assert(mb.GetSelectedItem()->label == "Undo");
+
+  // Left arrow wraps back to File menu
+  mb.PrevMenu();
+  assert(mb.active_menu == 0);
+  assert(mb.selected_item == 0);
+
+  // Close resets state
+  mb.Close();
+  assert(!mb.IsOpen());
+  assert(mb.active_menu == -1);
+  assert(mb.selected_item == -1);
+}
+REGISTER_TEST(test_menu_bar_keyboard_navigation);
+
+void test_dropdown_menu_over_background()
+{
+  FocusManager focus = FocusManager::Create();
+  int selected = -1;
+  bool item_clicked = false;
+  bool bg_button_clicked = false;
+
+  auto build_frame = [&](FocusManager &f) {
+    UiBuilder ui = UiBuilder::BeginRoot(&f, nullptr, 600.0f, 400.0f);
+    ui.BeginScreen();
+    ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+
+    // Background screen with a small 20x20 button at (50, 50)
+    ui.BeginScreen();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+      ui.SetPadding(50.0f, 50.0f);
+      ui.BeginRow();
+        ui.SetID("tiny_bg_close_btn");
+        ui.SetDims(ui.DimPx(20.0f), ui.DimPx(20.0f));
+        ui.SetPointerCursor();
+        if (ui.IsClicked()) bg_button_clicked = true;
+      ui.End();
+    ui.End();
+
+    // Overlay screen with DropdownMenu at (40, 34) overlapping (50, 50)
+    ui.BeginScreen();
+      ui.SetDims(ui.DimProp(1.0f), ui.DimProp(1.0f));
+      ui.SetPadding(40.0f, 34.0f);
+      {
+        DropdownMenu dropdown(ui, nullptr, 240.0f);
+        if (dropdown.AddItem(DropdownItem::Action("New File", "workbench.action.newFile", "Ctrl+N", true), 0, selected)) {
+          item_clicked = true;
+        }
+        dropdown.AddSeparator();
+        dropdown.AddItem(DropdownItem::Action("Save", "workbench.action.saveFile", "Ctrl+S", true), 2, selected);
+      }
+    ui.End();
+
+    ui.End(); // End outer screen
+    ui.End(); // End root
+
+    UiBuilderResult ui_res = ui.Leak();
+    LayoutResult layout_res;
+    Layout(&ui_res, &f, 1.0f, &layout_res);
+    for (UZ i = 0; i < layout_res.count; i++) {
+      LayoutResultObj *obj = &layout_res.results[i];
+      if (obj->element->hash != 0) {
+        f.AddElement(obj->element->hash, obj->rect, obj->clip_rect, i); // in draw order, as the app does
+      }
+    }
+  };
+
+  // Frame 1: register rects
+  build_frame(focus);
+
+  // Move mouse to (55, 52), which is inside both tiny_bg_close_btn (50..70, 50..70)
+  // and the first dropdown menu item (40..280, 38..64).
+  // The dropdown is drawn after the button, so it is on top and wins even though it is larger.
+  focus.EventMouseMove(55, 52);
+  focus.EventMouseDown(1);
+  focus.EventMouseUp();
+
+  // Frame 2: resolve hover and click
+  focus.Clear();
+  build_frame(focus);
+
+  assert(selected == 0);
+  assert(item_clicked);
+  assert(!bg_button_clicked);
+}
+REGISTER_TEST(test_dropdown_menu_over_background);
+
+void test_default_menu_bar_shortcuts_and_commands()
+{
+  CommandRegistry reg;
+  reg.Register({
+    .id = "workbench.action.newFile",
+    .title = "New File",
+    .category = "File",
+    .default_shortcut = "Ctrl+N",
+    .execute = [](CommandContext &) { return true; }
+  });
+  reg.Register({
+    .id = "workbench.action.saveFile",
+    .title = "Save File",
+    .category = "File",
+    .default_shortcut = "Ctrl+S",
+    .execute = [](CommandContext &) { return true; },
+    .is_enabled = [](const CommandContext &) { return false; }
+  });
+
+  Keymap keys;
+  keys.Build(reg.GetAll(), {{"workbench.action.newFile", "Ctrl+Alt+N"}});
+
+  CommandContext ctx;
+  auto sections = BuildDefaultMenuBar(reg, keys, ctx, 2);
+  assert(sections.size() == 6);
+  assert(sections[0].title == "File");
+  assert(sections[1].title == "Edit");
+  assert(sections[2].title == "View");
+  assert(sections[3].title == "Go");
+  assert(sections[4].title == "Terminal");
+  assert(sections[5].title == "Help");
+
+  // Verify custom keybinding override is reflected in File -> New File
+  assert(!sections[0].items.empty());
+  assert(sections[0].items[0].command_id == "workbench.action.newFile");
+  assert(sections[0].items[0].shortcut == "Ctrl+Alt+N");
+  assert(sections[0].items[0].enabled == true);
+
+  // Verify disabled state from Command::is_enabled is reflected in File -> Save
+  bool found_save = false;
+  for (const auto &it : sections[0].items) {
+    if (it.command_id == "workbench.action.saveFile") {
+      found_save = true;
+      assert(it.shortcut == "Ctrl+S");
+      assert(it.enabled == false);
+    }
+  }
+  assert(found_save);
+
+  // Not registered here: shown disabled, Copy with the key the editor handles itself
+  for (const auto &it : sections[1].items) {
+    if (it.command_id == "editor.action.copy") {
+      assert(it.enabled == false);
+      assert(it.shortcut == "Ctrl+C");
+    }
+  }
+}
+REGISTER_TEST(test_default_menu_bar_shortcuts_and_commands);
+
 
 
 
