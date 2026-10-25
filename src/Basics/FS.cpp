@@ -1,4 +1,5 @@
 #include "FS.hpp"
+#include "Basics/Owned.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,25 +44,22 @@ struct LocalVFS : public IVFS
   {
     std::string _path{path};
     std::vector<U8> result;
-    FILE *file = fopen(_path.c_str(), "rb");
+    Owned<FILE *, [](FILE *f) { fclose(f); }> file(fopen(_path.c_str(), "rb"));
     if (!file) {
       return std::nullopt;
     }
 
     if (fseek(file, 0, SEEK_END) != 0) {
-      fclose(file);
       return std::nullopt;
     }
     long file_size = ftell(file);
     if (file_size < 0) {
-      fclose(file);
       return std::nullopt;
     }
     result.resize((size_t)file_size);
     fseek(file, 0, SEEK_SET);
 
     size_t read = fread(result.data(), 1, result.size(), file);
-    fclose(file);
     result.resize(read);
 
     return result;
@@ -71,25 +69,22 @@ struct LocalVFS : public IVFS
   {
     std::string _path{path};
     std::string result;
-    FILE *file = fopen(_path.c_str(), "rb");
+    Owned<FILE *, [](FILE *f) { fclose(f); }> file(fopen(_path.c_str(), "rb"));
     if (!file) {
       return std::nullopt;
     }
 
     if (fseek(file, 0, SEEK_END) != 0) {
-      fclose(file);
       return std::nullopt;
     }
     long file_size = ftell(file);
     if (file_size < 0) {
-      fclose(file);
       return std::nullopt;
     }
     result.resize((size_t)file_size);
     fseek(file, 0, SEEK_SET);
 
     size_t read = fread(result.data(), 1, result.size(), file);
-    fclose(file);
     result.resize(read);
 
     return result;
@@ -98,13 +93,13 @@ struct LocalVFS : public IVFS
   bool WriteRawFile(std::string_view path, std::span<const U8> span) override
   {
     std::string _path{path};
-    FILE *file = fopen(_path.c_str(), "wb");
+    Owned<FILE *, [](FILE *f) { fclose(f); }> file(fopen(_path.c_str(), "wb"));
     if (!file) {
       return false;
     }
 
     size_t written = fwrite(span.data(), 1, span.size(), file);
-    int close_res = fclose(file);
+    int close_res = fclose(file.Release());
 
     return (written == span.size()) && (close_res == 0);
   }

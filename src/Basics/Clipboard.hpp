@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Basics/Owned.hpp"
 #include <SDL3/SDL_clipboard.h>
 #include <string>
 
@@ -9,11 +10,9 @@ namespace Clipboard {
 
 inline auto GetText() -> std::string
 {
-  char *text = SDL_GetClipboardText();
+  Owned<char *, [](char *p) { SDL_free(p); }> text(SDL_GetClipboardText());
   if (!text) return "";
-  std::string result(text);
-  SDL_free(text);
-  return result;
+  return std::string(text.get());
 }
 
 inline auto HasText() -> bool

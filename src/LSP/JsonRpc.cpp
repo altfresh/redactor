@@ -2,6 +2,7 @@
 #include "Basics/ScratchArena.hpp"
 #include "Basics/MsgQue.hpp"
 #include "Basics/Defer.hpp"
+#include "Basics/Owned.hpp"
 #include "Doctor/Doctor.hpp"
 #include "LSP/JsonReader.hpp"
 #include "LSP/JsonWriter.hpp"
@@ -308,8 +309,7 @@ static auto JsonRpcThreadHandler(void *data) -> int
   return 0;
 #else
   ScratchArena arena(1<<16);
-  SDL_PropertiesID propid = SDL_CreateProperties();
-  Defer free_props([&] { SDL_DestroyProperties(propid); });
+  Owned<SDL_PropertiesID, SDL_DestroyProperties, 0> propid(SDL_CreateProperties());
 
   {
     static const std::vector<std::string> empty_args;
