@@ -29,11 +29,11 @@ struct DapClient {
   std::function<void()> on_terminated;
 
   // Callbacks for response handling
-  std::function<void(const std::vector<DapThread> &)> on_threads_response;
-  std::function<void(const std::vector<DapStackFrame> &)> on_stack_trace_response;
-  std::function<void(const std::vector<DapScope> &)> on_scopes_response;
-  std::function<void(int variables_ref, const std::vector<DapVariable> &)> on_variables_response;
-  std::function<void(const std::string &result)> on_evaluate_response;
+  std::function<void(std::vector<DapThread>)> on_threads_response;
+  std::function<void(std::vector<DapStackFrame>)> on_stack_trace_response;
+  std::function<void(std::vector<DapScope>)> on_scopes_response;
+  std::function<void(int variables_ref, std::vector<DapVariable>)> on_variables_response;
+  std::function<void(std::string result)> on_evaluate_response;
 
   DapClient(std::vector<std::string> args = {});
   ~DapClient();
