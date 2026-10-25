@@ -48,9 +48,12 @@ int GetCharWidth(ResourcePack &res, std::string_view font_id, U32 chr)
 // The start_line of a fold is always visible (it shows the chevron + first line).
 static bool IsLineFolded(const TextViewInfo &info, I32 line)
 {
-  if (!info.fold_ranges || !info.folded_lines) return false;
+  // Called for every visible line, several times a frame: nothing folded (the
+  // usual case) answers at once, and the set is only asked about the ranges
+  // the line is in.
+  if (!info.fold_ranges || !info.folded_lines || info.folded_lines->empty()) return false;
   for (const auto &fr : *info.fold_ranges) {
-    if (info.folded_lines->count(fr.start_line) && line > fr.start_line && line <= fr.end_line)
+    if (line > fr.start_line && line <= fr.end_line && info.folded_lines->count(fr.start_line))
       return true;
   }
   return false;

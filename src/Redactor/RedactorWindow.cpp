@@ -1150,8 +1150,7 @@ RedactorWindow::~RedactorWindow()
   cursor_text.Reset();
   cursor_pointer.Reset();
 
-  // The cached texts belong to the text engine.
-  gfx.texts.Clear();
+  gfx.Release();
   TTF_DestroyRendererTextEngine(sdl_textengine);
   SDL_DestroyRenderer(sdl_renderer);
   SDL_DestroyWindow(sdl_window);
